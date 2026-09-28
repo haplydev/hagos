@@ -1,0 +1,252 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	watchLabel    = "dev.agentctl.watch"
+	watchInterval = 2 * time.Second
+)
+
+// watch polls herdr and sends a macOS notification when an agent needs input
+// or finishes a turn. Polling is simple and picks up new agents for free;
+// herdr's event subscriptions are per pane.
+func (a *app) watch() error {
+	switch {
+	case a.o.install:
+		return installWatch()
+	case a.o.uninstall:
+		return uninstallWatch()
+	}
+
+	unlock, err := watchLock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	fmt.Println("agentctl watch: notifying when agents need you or finish (Ctrl-C to stop)")
+
+	type state struct{ status string }
+	prev := map[string]state{}
+	first := true
+	for ; ; time.Sleep(watchInterval) {
+		agents, err := a.h.Agents()
+		if err != nil {
+			continue // herdr may be restarting; try again
+		}
+		var labels map[string]string
+		live := map[string]bool{}
+		for _, ag := range agents {
+			key := ag.PaneID + "|" + ag.Kind
+			live[key] = true
+			old, seen := prev[key]
+			prev[key] = state{ag.AgentStatus}
+			if first || !seen {
+				continue
+			}
+			title, sound, ok := notification(old.status, ag.AgentStatus)
+			// herdr marks the focused pane even when nobody looks at herdr, so
+			// only skip when the terminal is also the app in front.
+			if !ok || (ag.Focused && terminalInFront()) {
+				continue
+			}
+			if labels == nil {
+				labels = workspaceLabels(a.h)
+			}
+			name := firstNonEmpty(labels[ag.WorkspaceID], ag.Name)
+			body := describeAgent(ag)
+			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
+			notify(name+" "+title, body, sound, ag.Name)
+		}
+		for key := range prev {
+			if !live[key] {
+				delete(prev, key)
+			}
+		}
+		first = false
+	}
+}
+
+// notification decides if a status change is worth telling you about.
+func notification(old, cur string) (title, sound string, ok bool) {
+	switch {
+	case old == cur:
+		return "", "", false
+	case cur == "blocked":
+		return "needs your input", "Ping", true
+	case old == "working" && (cur == "done" || cur == "idle"):
+		return "is done", "Glass", true
+	}
+	return "", "", false
+}
+
+func terminalInFront() bool {
+	app := os.Getenv("AGENTCTL_TERMINAL_APP")
+	if app == "" {
+		return false
+	}
+	asn, err := exec.Command("lsappinfo", "front").Output()
+	if err != nil {
+		return false
+	}
+	out, err := exec.Command("lsappinfo", "info", "-only", "bundleid", strings.TrimSpace(string(asn))).Output()
+	return err == nil && strings.Contains(string(out), `"`+app+`"`)
+}
+
+func workspaceLabels(h Herdr) map[string]string {
+	labels := map[string]string{}
+	wss, _ := h.Workspaces()
+	for _, w := range wss {
+		labels[w.WorkspaceID] = w.Label
+	}
+	return labels
+}
+
+// describeAgent gives "myapp · sentry-myapp-2tb" style context.
+func describeAgent(ag Agent) string {
+	r, err := findRepo(ag.Cwd)
+	if err != nil {
+		return tilde(ag.Cwd)
+	}
+	return r.Name + " · " + orDash(r.Branch)
+}
+
+// notify shows a macOS notification. With terminal-notifier, clicking it
+// focuses the agent in herdr and brings the terminal forward.
+func notify(title, body, sound, agent string) {
+	if tn, err := exec.LookPath("terminal-notifier"); err == nil {
+		args := []string{"-title", "agentctl", "-subtitle", title, "-message", body,
+			"-sound", sound, "-group", "agentctl-" + agent}
+		if self, err := os.Executable(); err == nil && agent != "" {
+			args = append(args, "-execute", shellQuote(self)+" go "+shellQuote(agent))
+		}
+		if app := os.Getenv("AGENTCTL_TERMINAL_APP"); app != "" {
+			args = append(args, "-activate", app)
+		}
+		if exec.Command(tn, args...).Run() == nil {
+			return
+		}
+	}
+	script := fmt.Sprintf("display notification %s with title %s subtitle %s sound name %s",
+		appleQuote(body), appleQuote("agentctl"), appleQuote(title), appleQuote(sound))
+	_ = exec.Command("osascript", "-e", script).Run()
+}
+
+func appleQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+func stateDir() string {
+	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
+		return filepath.Join(d, "agentctl")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "agentctl")
+}
+
+// watchLock makes sure only one watcher runs, so you never get the same
+// notification twice.
+func watchLock() (func(), error) {
+	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(stateDir(), "watch.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("watch is already running (see: agentctl watch --uninstall to stop the background one)")
+	}
+	return func() { f.Close() }, nil
+}
+
+func plistPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Library", "LaunchAgents", watchLabel+".plist")
+}
+
+// installWatch registers a LaunchAgent that runs `agentctl watch` at login
+// and restarts it if it stops.
+func installWatch() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	home, _ := os.UserHomeDir()
+	logPath := filepath.Join(home, "Library", "Logs", "agentctl-watch.log")
+	env := map[string]string{"PATH": os.Getenv("PATH")}
+	if app := firstNonEmpty(os.Getenv("AGENTCTL_TERMINAL_APP"), os.Getenv("__CFBundleIdentifier")); app != "" {
+		env["AGENTCTL_TERMINAL_APP"] = app
+	}
+	var envXML strings.Builder
+	for _, k := range sortedKeys(env) {
+		fmt.Fprintf(&envXML, "\t\t<key>%s</key>\n\t\t<string>%s</string>\n", xmlEscape(k), xmlEscape(env[k]))
+	}
+	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>%s</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>%s</string>
+		<string>watch</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+%s	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>30</integer>
+	<key>StandardOutPath</key>
+	<string>%s</string>
+	<key>StandardErrorPath</key>
+	<string>%s</string>
+</dict>
+</plist>
+`, watchLabel, xmlEscape(self), envXML.String(), xmlEscape(logPath), xmlEscape(logPath))
+
+	if err := os.MkdirAll(filepath.Dir(plistPath()), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(plistPath(), []byte(plist), 0o644); err != nil {
+		return err
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	_ = exec.Command("launchctl", "bootout", domain+"/"+watchLabel).Run()
+	if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath()).CombinedOutput(); err != nil {
+		return fmt.Errorf("launchctl bootstrap: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	notify("watch is on", "You get a notification when an agent needs you or is done.", "Glass", "")
+	fmt.Printf("Installed %s. It runs now and at every login.\nLog: %s\nStop it with: agentctl watch --uninstall\n", tilde(plistPath()), tilde(logPath))
+	return nil
+}
+
+func uninstallWatch() error {
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	_ = exec.Command("launchctl", "bootout", domain+"/"+watchLabel).Run()
+	if err := os.Remove(plistPath()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	fmt.Println("Stopped agentctl watch and removed it from login.")
+	return nil
+}
+
+func xmlEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}

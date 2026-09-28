@@ -136,3 +136,25 @@ func TestTemplateVarsEnv(t *testing.T) {
 		t.Errorf("expand = %q", got)
 	}
 }
+
+func TestNotification(t *testing.T) {
+	tests := []struct {
+		old, cur string
+		want     string
+	}{
+		{"working", "blocked", "needs your input"},
+		{"idle", "blocked", "needs your input"},
+		{"working", "done", "is done"},
+		{"working", "idle", "is done"},
+		{"done", "idle", ""},    // you looked at it
+		{"idle", "working", ""}, // started
+		{"blocked", "blocked", ""},
+		{"blocked", "working", ""},
+	}
+	for _, tt := range tests {
+		got, _, ok := notification(tt.old, tt.cur)
+		if got != tt.want || ok != (tt.want != "") {
+			t.Errorf("notification(%s -> %s) = %q, %v; want %q", tt.old, tt.cur, got, ok, tt.want)
+		}
+	}
+}

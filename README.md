@@ -13,7 +13,11 @@ agentctl --here ENG-123           # current checkout and branch, no worktree
 agentctl list                     # running agents (all repos) + this repo's worktrees
 agentctl go eng-123               # focus it in Herdr (agent name or branch)
 agentctl destroy eng-123          # stop agent, teardown, remove worktree + branch
+
+agentctl watch --install          # notifications, runs at login
 ```
+
+`agentctl watch` sends a macOS notification when an agent needs your input or finishes a turn. Clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. `--install` adds a LaunchAgent (`dev.agentctl.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/agentctl-watch.log`.
 
 `destroy` works from anywhere. It refuses when there are uncommitted changes or commits that only exist on that branch; `--force` skips the check, `--keep-branch` keeps the branch.
 
@@ -44,5 +48,5 @@ Templates in `prepare`, `setup`, `teardown`, `[env]` and `[prompts]`: `{n}`, `{b
 ## Install
 
 ```sh
-make install   # builds to ~/.local/bin/agentctl
+make install   # builds to ~/.local/bin/agentctl and restarts the watcher
 ```

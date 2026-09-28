@@ -20,6 +20,8 @@ Usage:
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl destroy <agent|branch>  stop the agent, run teardown, remove the
                                    worktree and its branch
+  agentctl watch [--install]       notify when an agent needs you or is done;
+                                   --install runs it at login (--uninstall)
 
 Examples:
   agentctl                         new worktree, empty agent
@@ -46,9 +48,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, help bool
-	branch, base, agent, session, forceKind               string
-	args                                                  []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, help bool
+	branch, base, agent, session, forceKind                                   string
+	args                                                                      []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -84,6 +86,10 @@ func parseArgs(argv []string) (options, error) {
 			o.force = true
 		case "--keep-branch":
 			o.keepBranch = true
+		case "--install":
+			o.install = true
+		case "--uninstall":
+			o.uninstall = true
 		case "--linear":
 			o.forceKind = "linear"
 		case "--sentry":
@@ -150,6 +156,8 @@ func run(argv []string) error {
 			return a.goTo(o.args[1:])
 		case "destroy", "rm", "remove":
 			return a.destroy(o.args[1:])
+		case "watch":
+			return a.watch()
 		}
 	}
 	if repoErr != nil {
