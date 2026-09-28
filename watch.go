@@ -78,7 +78,7 @@ func (a *app) watch() error {
 				continue
 			}
 			name := firstNonEmpty(labels[ag.WorkspaceID], ag.Name)
-			body := describeAgent(ag)
+			body := describeAgent(ag) + " · " + ag.Kind
 			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
 			notify(name+" "+title, body, sound, ag.Name)
 		}

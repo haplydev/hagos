@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -117,22 +118,46 @@ func (a *app) list() error {
 	for _, w := range wss {
 		byID[w.WorkspaceID] = w
 	}
+	// Reviewer agents live in "review" tabs; they show in the REVIEW column
+	// instead of as rows of their own.
+	reviewTabs, reviewing := map[string]bool{}, map[string]bool{}
+	for _, w := range wss {
+		if w.Worktree == nil || !w.Worktree.IsLinked {
+			continue
+		}
+		tabs, _ := a.h.Tabs(w.WorkspaceID)
+		for _, tab := range tabs {
+			if tab.Label == "review" {
+				reviewTabs[tab.TabID] = true
+			}
+		}
+	}
+	for _, ag := range agents {
+		if reviewTabs[ag.TabID] && (ag.AgentStatus == "working" || ag.AgentStatus == "blocked") {
+			reviewing[ag.WorkspaceID] = true
+		}
+	}
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	// NAME is what go/dev/destroy take. AGENT is herdr's name for the agent,
 	// which herdr drops when the agent in the pane exits or is replaced.
-	fmt.Fprintln(tw, "NAME\tSTATUS\tAGENT\tREPO\tBRANCH\tSLOT\tWORKSPACE\tPATH")
+	fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tAGENT\tREPO\tBRANCH\tSLOT\tWORKSPACE\tPATH")
 	seen := map[string]bool{}
 	row := func(agent, status, path, ws string) {
-		repo, branch, slot := "-", "-", "-"
+		repo, branch, slot, review := "-", "-", "-", "-"
 		if r, err := findRepo(path); err == nil {
+			cfg := a.cfgFor(r)
 			repo, branch = r.Name, orDash(r.Branch)
-			slot = orDash(readEnv(filepath.Join(r.Checkout, a.cfgFor(r).EnvFile))[slotVar])
+			slot = orDash(readEnv(filepath.Join(r.Checkout, cfg.EnvFile))[slotVar])
+			review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ws])
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			filepath.Base(path), status, agent, repo, branch, slot, orDash(ws), tilde(path))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			filepath.Base(path), status, review, agent, repo, branch, slot, orDash(ws), tilde(path))
 	}
 	for _, ag := range agents {
+		if reviewTabs[ag.TabID] {
+			continue
+		}
 		path := ag.Cwd
 		if w := byID[ag.WorkspaceID]; w.Worktree != nil {
 			path = w.Worktree.CheckoutPath
@@ -290,21 +315,7 @@ func (a *app) destroy(args []string) error {
 // Files agentctl wrote itself (env file, copied files) do not count.
 func lostWork(t *target, keepBranch bool) []string {
 	var problems []string
-	ours := map[string]bool{t.cfg.EnvFile: true}
-	for _, f := range t.cfg.Copy {
-		ours[f] = true
-	}
-	for f := range t.cfg.Files {
-		ours[f] = true
-	}
-	status, _ := git(t.path, "status", "--porcelain")
-	var dirty []string
-	for _, line := range strings.Split(status, "\n") {
-		if len(line) < 4 || ours[strings.TrimSpace(line[3:])] {
-			continue
-		}
-		dirty = append(dirty, strings.TrimSpace(line[3:]))
-	}
+	dirty := changedFiles(t)
 	if len(dirty) > 0 {
 		if len(dirty) > 5 {
 			dirty = append(dirty[:5], "...")
@@ -365,3 +376,88 @@ func stopProcessesIn(dir string) int {
 	}
 	return stopped
 }
+
+// changedFiles lists uncommitted changes, leaving out files agentctl wrote
+// itself (env file, copied files, [files], .agentctl/).
+func changedFiles(t *target) []string {
+	ours := map[string]bool{t.cfg.EnvFile: true}
+	for _, f := range t.cfg.Copy {
+		ours[f] = true
+	}
+	for f := range t.cfg.Files {
+		ours[f] = true
+	}
+	// Not git(): it trims the output, and the leading space of " M file" matters.
+	out, _ := exec.Command("git", "-C", t.path, "status", "--porcelain", "-z").Output()
+	var files []string
+	entries := strings.Split(string(out), "\x00")
+	for i := 0; i < len(entries); i++ {
+		e := entries[i]
+		if len(e) < 4 {
+			continue
+		}
+		if e[0] == 'R' || e[0] == 'C' {
+			i++ // renames and copies are followed by the old path
+		}
+		path := e[3:]
+		if ours[path] || strings.HasPrefix(path, ".agentctl/") {
+			continue
+		}
+		files = append(files, path)
+	}
+	return files
+}
+
+// reviewState says whether a worktree needs a review: "-" (no changes),
+// "needed", "reviewing", "outdated" (changed after the review), "clean" or
+// "N findings".
+func reviewState(t *target, reviewing bool) string {
+	if t.path == t.repo.Primary {
+		return "-"
+	}
+	if reviewing {
+		return "reviewing"
+	}
+	base := reviewBase(t)
+	ahead, _ := git(t.path, "rev-list", "--count", base+"..HEAD")
+	dirty := changedFiles(t)
+	if (ahead == "0" || ahead == "") && len(dirty) == 0 {
+		return "-"
+	}
+	var last time.Time
+	if ahead != "0" {
+		if ct, err := git(t.path, "log", "-1", "--format=%ct"); err == nil {
+			if sec, err := strconv.ParseInt(ct, 10, 64); err == nil {
+				last = time.Unix(sec, 0)
+			}
+		}
+	}
+	for _, f := range dirty {
+		if info, err := os.Stat(filepath.Join(t.path, f)); err == nil && info.ModTime().After(last) {
+			last = info.ModTime()
+		}
+	}
+	info, err := os.Stat(filepath.Join(t.path, reviewFile))
+	if err != nil {
+		return "needed"
+	}
+	if info.ModTime().Before(last) {
+		return "outdated"
+	}
+	data, _ := os.ReadFile(filepath.Join(t.path, reviewFile))
+	n := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if findingLine.MatchString(line) {
+			n++
+		}
+	}
+	switch n {
+	case 0:
+		return "clean"
+	case 1:
+		return "1 finding"
+	}
+	return fmt.Sprintf("%d findings", n)
+}
+
+var findingLine = regexp.MustCompile(`^\s*\d+\.\s`)

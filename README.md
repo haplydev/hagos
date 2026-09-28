@@ -15,8 +15,18 @@ agentctl go eng-123               # focus it in Herdr (agent name or branch)
 agentctl destroy eng-123          # stop agent, teardown, remove worktree + branch
 
 agentctl dev eng-123              # start the dev server, open http://eng-123.myapp.local
+agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
 agentctl watch --install          # notifications + local names, runs at login
 ```
+
+## Review
+
+`agentctl review eng-123` opens a `review` tab where a second agent reviews the branch: the commits since it left origin's default branch plus uncommitted changes, checked against the issue when there is one. It uses Codex when installed (a different model gives a real second opinion), else Claude; set `review_agent` to choose. It changes no code and writes its findings to `.agentctl/review.md` (kept out of git).
+
+- `--fix` waits for the review, then asks the agent that wrote the code to fix the findings.
+- `--send` hands an existing review to that agent.
+
+`agentctl list` shows the review state per worktree in the REVIEW column: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
 
 ## Local names
 

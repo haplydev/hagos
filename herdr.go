@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -208,4 +209,21 @@ func (h Herdr) AgentStart(name, kind, paneID string, agentArgs []string) (blocke
 		}
 		return false, err
 	}
+}
+
+// AgentWait blocks until the agent reaches one of the states (herdr's
+// default settled states when none are given).
+func (h Herdr) AgentWait(target string, timeout time.Duration, until ...string) (Agent, error) {
+	args := []string{"agent", "wait", target, "--timeout", strconv.FormatInt(timeout.Milliseconds(), 10)}
+	for _, u := range until {
+		args = append(args, "--until", u)
+	}
+	var r struct {
+		Agent Agent `json:"agent"`
+	}
+	return r.Agent, h.call(&r, args...)
+}
+
+func (h Herdr) AgentPrompt(target, text string) error {
+	return h.call(nil, "agent", "prompt", target, text)
 }

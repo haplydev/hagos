@@ -27,6 +27,8 @@ type Config struct {
 	PortStride     int               `toml:"port_stride"`
 	Ports          map[string]int    `toml:"ports"`
 	Env            map[string]string `toml:"env"`
+	ReviewAgent    string            `toml:"review_agent"`
+	ReviewArgs     []string          `toml:"review_args"`
 	Dev            string            `toml:"dev"`
 	WebPort        string            `toml:"web_port"`
 	ProxyPort      int               `toml:"proxy_port"`

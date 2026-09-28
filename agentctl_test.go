@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -252,5 +253,62 @@ func TestRepoDiscoveryAndOwners(t *testing.T) {
 		if strings.Join(got, ",") != want {
 			t.Errorf("issueOwners(%s) = %v, want %s", id, got, want)
 		}
+	}
+}
+
+func TestReviewState(t *testing.T) {
+	dir := t.TempDir()
+	run := func(d string, args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	primary := filepath.Join(dir, "repo")
+	os.MkdirAll(primary, 0o755)
+	run(primary, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(primary, "a.txt"), []byte("a\n"), 0o644)
+	run(primary, "add", ".")
+	run(primary, "commit", "-qm", "init")
+	wt := filepath.Join(dir, "wt")
+	run(primary, "worktree", "add", "-q", "-b", "feat", wt)
+
+	r, err := findRepo(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
+	if got := reviewState(tg, false); got != "-" {
+		t.Errorf("no changes: %q", got)
+	}
+	os.WriteFile(filepath.Join(wt, ".env"), []byte("PORT=3010\n"), 0o644) // ours, ignored
+	os.WriteFile(filepath.Join(wt, "a.txt"), []byte("changed\n"), 0o644)
+	if files := changedFiles(tg); len(files) != 1 || files[0] != "a.txt" {
+		t.Errorf("changedFiles = %q", files)
+	}
+	if got := reviewState(tg, false); got != "needed" {
+		t.Errorf("changed: %q", got)
+	}
+	if got := reviewState(tg, true); got != "reviewing" {
+		t.Errorf("reviewing: %q", got)
+	}
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	review := filepath.Join(wt, reviewFile)
+	os.WriteFile(review, []byte("1. **a.txt:1** bad\n2. **a.txt:2** worse\n   more text\n"), 0o644)
+	future := time.Now().Add(time.Minute)
+	os.Chtimes(review, future, future)
+	if got := reviewState(tg, false); got != "2 findings" {
+		t.Errorf("reviewed: %q", got)
+	}
+	later := future.Add(time.Minute)
+	os.Chtimes(filepath.Join(wt, "a.txt"), later, later)
+	if got := reviewState(tg, false); got != "outdated" {
+		t.Errorf("changed after review: %q", got)
+	}
+	os.WriteFile(review, []byte("No findings.\n"), 0o644)
+	os.Chtimes(review, later.Add(time.Minute), later.Add(time.Minute))
+	if got := reviewState(tg, false); got != "clean" {
+		t.Errorf("clean review: %q", got)
 	}
 }

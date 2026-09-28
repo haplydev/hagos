@@ -22,6 +22,9 @@ Usage:
                                    worktree and its branch
   agentctl dev [agent|branch]      start the dev server in a "dev" tab and open
                                    http://<agent>.<repo>.local (--no-open)
+  agentctl review [name]           a second agent (codex if installed) reviews the
+                                   branch; --fix then sends the findings to the
+                                   author, --send sends an existing review
   agentctl watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
                                    at login (--uninstall)
@@ -53,9 +56,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, help bool
-	branch, base, agent, session, forceKind, repo                                     string
-	args                                                                              []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, help bool
+	branch, base, agent, session, forceKind, repo                                                string
+	args                                                                                         []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -91,6 +94,10 @@ func parseArgs(argv []string) (options, error) {
 			o.force = true
 		case "--keep-branch":
 			o.keepBranch = true
+		case "--fix":
+			o.fix = true
+		case "--send":
+			o.send = true
 		case "--no-open":
 			o.noOpen = true
 		case "--install":
@@ -172,6 +179,8 @@ func run(argv []string) error {
 			return a.watch()
 		case "dev":
 			return a.dev(o.args[1:])
+		case "review":
+			return a.review(o.args[1:])
 		}
 	}
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
@@ -499,6 +508,10 @@ func (a *app) launchHere(task Task) error {
 var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 func (a *app) startAgent(pane, base, prompt string) (blocked bool, name string, err error) {
+	return a.startAgentKind(a.cfg.Agent, a.cfg.AgentArgs, pane, base, prompt)
+}
+
+func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt string) (blocked bool, name string, err error) {
 	base = slugify(base, 28)
 	if base == "" || !agentNameRe.MatchString(base) {
 		base = "a-" + base
@@ -512,12 +525,12 @@ func (a *app) startAgent(pane, base, prompt string) (blocked bool, name string, 
 	for i := 2; taken[name]; i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
-	args := append([]string{}, a.cfg.AgentArgs...)
+	args := append([]string{}, extra...)
 	if prompt != "" {
 		// herdr refuses agent arguments with newlines, so send one line.
 		args = append(args, strings.Join(strings.Fields(prompt), " "))
 	}
-	blocked, err = a.h.AgentStart(name, a.cfg.Agent, pane, args)
+	blocked, err = a.h.AgentStart(name, kind, pane, args)
 	return blocked, name, err
 }
 

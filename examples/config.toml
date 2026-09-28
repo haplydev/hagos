@@ -13,6 +13,8 @@
 # dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
+# review_agent = "codex"          # agent for `agentctl review` (default: codex if installed, else claude)
+# review_args = []                # extra args for the review agent
 # prepare = []                   # commands run before herdr opens the worktree (blocking)
 # setup = []                     # commands run in the "shell" tab
 # teardown = []                  # commands run by agentctl destroy
@@ -25,5 +27,5 @@
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000
 #
-# [prompts]                       # override the prompt per task kind: linear, sentry, issue, prompt
+# [prompts]                       # override prompts: linear, sentry, issue, prompt, review ({base}, {issue}), fix
 # sentry = "Fix Sentry issue {id}. ..."
