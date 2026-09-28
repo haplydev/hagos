@@ -16,10 +16,13 @@ import (
 //	agentctl config edit       open ~/.config/agentctl/config.toml
 func (a *app) configCmd(args []string) error {
 	if len(args) > 0 {
-		if args[0] != "edit" {
-			return errors.New("usage: agentctl config [edit] [--repo NAME]")
+		switch args[0] {
+		case "edit":
+			return editConfig()
+		case "init":
+			return a.configInit()
 		}
-		return editConfig()
+		return errors.New("usage: agentctl config [edit | init [--local] [--yes]] [--repo NAME]")
 	}
 
 	cfg, where := a.cfg, "outside a repo"

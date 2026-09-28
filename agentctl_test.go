@@ -385,3 +385,58 @@ func TestFormatConfigRoundTrip(t *testing.T) {
 		t.Errorf("round trip lost data:\n%s", out)
 	}
 }
+
+const homeSample = `# my config
+repos_dirs = ["~/dev"]
+
+# the shop app
+[repos.shop]
+dev = "npm run dev"
+
+[repos.shop.ports]
+PORT = 3000
+
+# next one
+[repos.other]
+dev = "make run"
+`
+
+func TestSectionEditing(t *testing.T) {
+	if got := sectionNames(homeSample); strings.Join(got, ",") != "shop,other" {
+		t.Errorf("sectionNames = %v", got)
+	}
+	want := "# the shop app\n[repos.shop]\ndev = \"npm run dev\"\n\n[repos.shop.ports]\nPORT = 3000"
+	if got := repoSection(homeSample, "shop"); got != want {
+		t.Errorf("repoSection:\n%q\nwant\n%q", got, want)
+	}
+	replaced := replaceSection(homeSample, "shop", "[repos.shop]\ndev = \"pnpm dev\"\n")
+	if strings.Contains(replaced, "npm run dev") || !strings.Contains(replaced, `dev = "pnpm dev"`) ||
+		!strings.Contains(replaced, "# next one\n[repos.other]") || !strings.HasPrefix(replaced, "# my config") {
+		t.Errorf("replaceSection:\n%s", replaced)
+	}
+	added := replaceSection(homeSample, "new", "[repos.new]\ndev = \"x\"\n")
+	if !strings.HasSuffix(added, "dev = \"make run\"\n\n[repos.new]\ndev = \"x\"\n") {
+		t.Errorf("append:\n%s", added)
+	}
+	if got := toLocal("[repos.shop]\ndev = \"x\"\n[repos.shop.ports]\nPORT = 1\n", "shop"); got != "# agentctl config for shop\ndev = \"x\"\n[ports]\nPORT = 1\n" {
+		t.Errorf("toLocal = %q", got)
+	}
+}
+
+func TestExtractAndCheck(t *testing.T) {
+	out := "Here it is:\n\n```toml\n[repos.shop]\ndev = \"npm run dev\"\nweb_port = \"PORT\"\n[repos.shop.ports]\nPORT = 3000\n```\nDone."
+	section := extractTOML(out)
+	r := &Repo{Name: "shop", Primary: t.TempDir()}
+	if err := checkSection(r, section); err != nil {
+		t.Errorf("valid draft rejected: %v\n%s", err, section)
+	}
+	if err := checkSection(r, "[repos.shop]\nnot_a_key = 1\n"); err == nil || !strings.Contains(err.Error(), "not_a_key") {
+		t.Errorf("unknown key not caught: %v", err)
+	}
+	if err := checkSection(r, "[repos.other]\ndev = \"x\"\n"); err == nil {
+		t.Error("wrong repo name not caught")
+	}
+	if err := checkSection(r, "dev = \"x\"\n"); err == nil {
+		t.Error("missing [repos.shop] not caught")
+	}
+}

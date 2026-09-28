@@ -75,6 +75,8 @@ Without config, agentctl reads `PORT` and `*_PORT` from `.env`, `.env.local`, `.
 
 ## Config
 
+`agentctl config init` sets up a new repo: Claude studies it read-only (dependencies, dev server, ports, database, settings a second copy needs), drafts a `[repos.<name>]` section with a comment on each choice, agentctl checks that it loads, shows it and asks before writing it to the home config (`--local` writes `<repo>/.agentctl.toml` instead, to share with the team; `--yes` skips the question). It takes a few minutes. The old file is kept as `.bak`.
+
 `agentctl config` prints the config in use for the current repo (`--repo NAME` for another), merged from all files, and lists the files it came from. `agentctl config edit` opens the home config in `$EDITOR`.
 
 `~/.config/agentctl/config.toml` (with `[repos.<name>]` sections) and `<repo>/.agentctl.toml`. See [examples/config.toml](examples/config.toml) for all keys and an example repo setup. Keep your own repo setups in the home folder config, not in this repo.

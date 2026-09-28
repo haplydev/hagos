@@ -28,6 +28,8 @@ Usage:
                                    --show prints it
   agentctl config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
+  agentctl config init             let Claude study the repo and draft its config
+                                   (--local: <repo>/.agentctl.toml, --yes)
   agentctl watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
                                    at login (--uninstall)
@@ -59,9 +61,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, wide, help bool
-	branch, base, agent, session, forceKind, repo                                                            string
-	args                                                                                                     []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, wide, local, yes, help bool
+	branch, base, agent, session, forceKind, repo                                                                        string
+	args                                                                                                                 []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -97,6 +99,10 @@ func parseArgs(argv []string) (options, error) {
 			o.force = true
 		case "--keep-branch":
 			o.keepBranch = true
+		case "--local":
+			o.local = true
+		case "-y", "--yes":
+			o.yes = true
 		case "-w", "--wide":
 			o.wide = true
 		case "--fix":
