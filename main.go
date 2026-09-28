@@ -231,7 +231,7 @@ func (a *app) launch(task Task) error {
 		return err
 	}
 
-	vars := map[string]string{"repo": a.r.Name, "primary": a.r.Primary, "worktree": path, "branch": branch, "slug": slug}
+	vars := templateVars(a.r, a.cfg, path, branch, slug)
 	for _, f := range a.cfg.Copy {
 		src, dst := filepath.Join(a.r.Primary, f), filepath.Join(path, f)
 		if _, err := os.Stat(dst); err == nil {
@@ -364,7 +364,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 
 	envFile := readEnv(filepath.Join(path, a.cfg.EnvFile))
 	env, portEnv := map[string]string{}, map[string]string{}
-	vars := map[string]string{"repo": a.r.Name, "primary": a.r.Primary, "worktree": path, "branch": branch, "slug": filepath.Base(path)}
+	vars := templateVars(a.r, a.cfg, path, branch, filepath.Base(path))
 	if n, ok := envFile[slotVar]; ok {
 		env[slotVar], vars["n"] = n, n
 		for k := range a.cfg.Ports {
@@ -439,7 +439,7 @@ func (a *app) launchHere(task Task) error {
 		}
 		pane, tab = opened.RootPane.PaneID, opened.Tab.TabID
 	}
-	vars := map[string]string{"repo": a.r.Name, "primary": a.r.Primary, "worktree": a.r.Checkout, "branch": a.r.Branch, "slug": name}
+	vars := templateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)
 	blocked, agentName, err := a.startAgent(pane, name, task.Prompt(a.cfg, vars, nil))
 	if err != nil {
 		return err

@@ -39,7 +39,7 @@ Without config, agentctl reads `PORT` and `*_PORT` from `.env`, `.env.local`, `.
 
 `~/.config/agentctl/config.toml` (with `[repos.<name>]` sections) and `<repo>/.agentctl.toml`. See [examples/config.toml](examples/config.toml), which has a setup for myapp.
 
-Templates in `prepare`, `setup`, `teardown`, `[env]` and `[prompts]`: `{n}`, `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{DJANGO_PORT}`), and in prompts `{id}` and `{notes}`.
+Templates in `prepare`, `setup`, `teardown`, `[env]` and `[prompts]`: `{n}`, `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{DJANGO_PORT}`), `{env.NAME}` from the primary checkout's env files, and in prompts `{id}` and `{notes}`.
 
 ## Install
 

@@ -226,8 +226,11 @@ func (a *app) destroy(args []string) error {
 
 	if len(t.cfg.Teardown) > 0 && dirExists(t.path) {
 		env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
-		vars := map[string]string{"repo": t.repo.Name, "primary": t.repo.Primary, "worktree": t.path,
-			"branch": t.branch, "slug": filepath.Base(t.path), "n": env[slotVar]}
+		vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+		vars["n"] = env[slotVar]
+		for k, v := range env {
+			vars["env."+k] = v
+		}
 		for k := range t.cfg.Ports {
 			vars[k] = env[k]
 		}

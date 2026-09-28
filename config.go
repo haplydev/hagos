@@ -175,3 +175,16 @@ func expand(s string, vars map[string]string) string {
 	}
 	return s
 }
+
+// templateVars are the placeholders every command and template can use.
+// {env.NAME} comes from the primary checkout's env files, so worktrees can
+// follow settings like a TENANT or REGION.
+func templateVars(r *Repo, cfg Config, worktree, branch, slug string) map[string]string {
+	vars := map[string]string{"repo": r.Name, "primary": r.Primary, "worktree": worktree, "branch": branch, "slug": slug}
+	for _, name := range append(append([]string{}, cfg.EnvFile), cfg.Copy...) {
+		for k, v := range readEnv(filepath.Join(r.Primary, name)) {
+			vars["env."+k] = v
+		}
+	}
+	return vars
+}

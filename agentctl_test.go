@@ -126,3 +126,13 @@ branch_prefix = "nope/"
 		t.Error("expected error for unknown key")
 	}
 }
+
+func TestTemplateVarsEnv(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, ".env"), []byte("export REGION=eu\n"), 0o644)
+	vars := templateVars(&Repo{Primary: dir, Name: "myapp"}, defaultConfig(), "/wt", "b", "b")
+	vars["n"] = "3"
+	if got := expand("myapp_{env.REGION}_wt{n}", vars); got != "myapp_eu_wt3" {
+		t.Errorf("expand = %q", got)
+	}
+}

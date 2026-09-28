@@ -92,6 +92,10 @@ func (h Herdr) call(out any, args ...string) error {
 	if runErr != nil && len(bytes.TrimSpace(stderr.Bytes())) > 0 {
 		raw = stderr.Bytes()
 	}
+	// Some commands (pane run) print nothing when they succeed.
+	if runErr == nil && len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		msg := strings.TrimSpace(stderr.String() + stdout.String())
 		if runErr != nil {
