@@ -277,6 +277,9 @@ func shortRef(dir, sha string) string {
 }
 
 func workspaceLabel(h Herdr, ws string) string {
+	if ws == "" {
+		return ""
+	}
 	wss, _ := h.Workspaces()
 	for _, w := range wss {
 		if w.WorkspaceID == ws {

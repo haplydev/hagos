@@ -440,3 +440,116 @@ func TestExtractAndCheck(t *testing.T) {
 		t.Error("missing [repos.shop] not caught")
 	}
 }
+
+// gitRepoWithOrigin makes a repo with a bare "origin" and a worktree on
+// branch feat, like agentctl would.
+func gitRepoWithOrigin(t *testing.T) (primary, wt string, run func(dir string, args ...string)) {
+	dir := t.TempDir()
+	run = func(d string, args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	origin := filepath.Join(dir, "origin.git")
+	primary = filepath.Join(dir, "repo")
+	os.MkdirAll(primary, 0o755)
+	run(dir, "init", "-q", "--bare", "-b", "main", origin)
+	run(primary, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(primary, "a.txt"), []byte("a\n"), 0o644)
+	run(primary, "add", ".")
+	run(primary, "commit", "-qm", "init")
+	run(primary, "remote", "add", "origin", origin)
+	run(primary, "push", "-q", "-u", "origin", "main")
+	run(primary, "remote", "set-head", "origin", "main")
+	wt = filepath.Join(primary, ".worktrees", "feat")
+	run(primary, "worktree", "add", "-q", "-b", "you/feat", wt)
+	return primary, wt, run
+}
+
+func TestGCReason(t *testing.T) {
+	_, wt, run := gitRepoWithOrigin(t)
+	r, _ := findRepo(wt)
+	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
+
+	if got := gcReason(tg, false, true); got != "" {
+		t.Errorf("fresh worktree with an agent: %q", got)
+	}
+	if got := gcReason(tg, false, false); !strings.Contains(got, "nothing was done") {
+		t.Errorf("empty worktree without agent: %q", got)
+	}
+	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
+	run(wt, "add", ".")
+	run(wt, "commit", "-qm", "Add b")
+	if got := gcReason(tg, false, false); got != "" {
+		t.Errorf("unpushed work: %q", got)
+	}
+	run(wt, "push", "-q", "-u", "origin", "you/feat")
+	run(wt, "push", "-q", "origin", "--delete", "you/feat")
+	run(wt, "fetch", "-q", "--prune", "origin")
+	if got := gcReason(tg, false, false); got != "branch deleted on origin" {
+		t.Errorf("deleted on origin: %q", got)
+	}
+}
+
+func TestPRText(t *testing.T) {
+	_, wt, run := gitRepoWithOrigin(t)
+	for _, msg := range []string{"Fix the zoom level", "Add a regression test"} {
+		os.WriteFile(filepath.Join(wt, msg+".txt"), []byte(msg), 0o644)
+		run(wt, "add", ".")
+		run(wt, "commit", "-qm", msg)
+	}
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.WriteFile(filepath.Join(wt, taskFile), []byte("Linear ENG-42 backend only\n"), 0o644)
+	r, _ := findRepo(wt)
+	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
+	a := &app{cfg: defaultConfig()}
+	title, body := a.prText(tg, reviewBase(tg))
+	if title != "ENG-42: Fix the zoom level" {
+		t.Errorf("title = %q", title)
+	}
+	for _, want := range []string{"Fixes ENG-42", "- Fix the zoom level", "- Add a regression test"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body missing %q:\n%s", want, body)
+		}
+	}
+	if got := defaultBranch(tg); got != "main" {
+		t.Errorf("defaultBranch = %q", got)
+	}
+}
+
+func TestSessionCost(t *testing.T) {
+	if p, _ := priceFor("claude-opus-5-5"); p.input != 4 {
+		t.Errorf("opus 5.5 matched %v", p)
+	}
+	if p, _ := priceFor("claude-opus-5-20260401"); p.input != 5 {
+		t.Errorf("opus 5 matched %v", p)
+	}
+	if p, _ := priceFor("claude-sonnet-4-6"); p.input != 3 {
+		t.Errorf("sonnet 4.6 matched %v", p)
+	}
+	if _, ok := priceFor("gpt-6"); ok {
+		t.Error("unknown model priced")
+	}
+
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	lines := []string{
+		`{"type":"user","message":{"role":"user","content":"hi"}}`,
+		// One message, logged twice (one line per content block): counted once.
+		`{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":100000,"cache_creation_input_tokens":1000000,"cache_read_input_tokens":1000000,"cache_creation":{"ephemeral_1h_input_tokens":1000000,"ephemeral_5m_input_tokens":0}}}}`,
+		`{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":100000,"cache_creation_input_tokens":1000000,"cache_read_input_tokens":1000000,"cache_creation":{"ephemeral_1h_input_tokens":1000000,"ephemeral_5m_input_tokens":0}}}}`,
+		// Fast mode costs double; 5m cache write is 1.25x input.
+		`{"type":"assistant","message":{"id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":1000000,"speed":"fast"}}}`,
+		`{"type":"assistant","message":{"id":"m3","model":"gpt-6","usage":{"input_tokens":5000000}}}`,
+	}
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	// m1: 1M in $4 + 0.1M out $2 + 1M 1h write $8 + 1M read $0.20 = $14.20
+	// m2: 1M 5m write $5 x2 (fast) = $10
+	if got := sessionCost(path); got < 24.19 || got > 24.21 {
+		t.Errorf("sessionCost = %.4f, want 24.20", got)
+	}
+	if got := claudeLogDir("/Users/x/dev/camino/.worktrees/eng-1"); !strings.HasSuffix(got, "/.claude/projects/-Users-x-dev-camino--worktrees-eng-1") {
+		t.Errorf("claudeLogDir = %s", got)
+	}
+}

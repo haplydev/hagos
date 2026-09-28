@@ -107,6 +107,9 @@ _agentctl() {
   commands=(
     'list:running agents and worktrees'
     'go:focus a worktree in Herdr'
+    'next:focus the next agent that needs you'
+    'ship:push and open a draft PR'
+    'gc:remove finished worktrees'
     'dev:start the dev server and open the app'
     'review:review the branch with a second agent'
     'board:explain the change on Whiteboard'
@@ -154,6 +157,10 @@ _agentctl() {
             '1:worktree:_agentctl_names' ;;
         board)
           _arguments $common '1:worktree:_agentctl_names' ;;
+        ship)
+          _arguments $common '--ready[open as ready for review, not a draft]' '1:worktree:_agentctl_names' ;;
+        gc)
+          _arguments $common '--all[all repos, not just this one]' '(-y --yes)'{-y,--yes}'[remove without asking]' ;;
         destroy|rm|remove)
           _arguments $common \
             '--force[also with uncommitted or unpushed work]' \

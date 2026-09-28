@@ -142,26 +142,39 @@ func (a *app) list() error {
 	// NAME is what go/dev/destroy take. AGENT is herdr's name for the agent,
 	// which herdr drops when the agent in the pane exits or is replaced.
 	if a.o.wide {
-		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tREPO\tBRANCH\tDESCRIPTION\tAGENT\tSLOT\tWORKSPACE\tPATH")
+		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tCOST\tREPO\tBRANCH\tDESCRIPTION\tAGENT\tSLOT\tWORKSPACE\tPATH")
 	} else {
-		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tREPO\tBRANCH\tDESCRIPTION")
+		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tCOST\tREPO\tBRANCH\tDESCRIPTION")
 	}
+	costs := loadCostCache()
+	defer costs.save()
+	total, counted := 0.0, map[string]bool{}
 	seen := map[string]bool{}
 	row := func(agent, kind, title, status, path, ws string) {
 		desc := orDash(describeWork(kind, title, path))
-		repo, branch, slot, review := "-", "-", "-", "-"
+		repo, branch, slot, review, cost := "-", "-", "-", "-", "-"
 		if r, err := findRepo(path); err == nil {
 			cfg := a.cfgFor(r)
 			repo, branch = r.Name, orDash(r.Branch)
 			slot = orDash(readEnv(filepath.Join(r.Checkout, cfg.EnvFile))[slotVar])
 			review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ws])
+			// The primary checkout's logs are all your own sessions there,
+			// not one agent's work.
+			if r.Checkout != r.Primary {
+				usd, ok := costs.worktreeCost(r.Checkout)
+				cost = formatUSD(usd, ok)
+				if ok && !counted[r.Checkout] {
+					counted[r.Checkout] = true
+					total += usd
+				}
+			}
 		}
 		if a.o.wide {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				filepath.Base(path), status, review, repo, branch, desc, agent, slot, orDash(ws), tilde(path))
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				filepath.Base(path), status, review, cost, repo, branch, desc, agent, slot, orDash(ws), tilde(path))
 			return
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", filepath.Base(path), status, review, repo, branch, truncate(desc, 50))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", filepath.Base(path), status, review, cost, repo, branch, truncate(desc, 50))
 	}
 	for _, ag := range agents {
 		if reviewTabs[ag.TabID] {
@@ -192,7 +205,13 @@ func (a *app) list() error {
 			row("-", "", "", status, wt.Path, ws)
 		}
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if len(counted) > 0 {
+		fmt.Printf("\nCost at API prices, all Claude sessions in each worktree: %s total\n", formatUSD(total, true))
+	}
+	return nil
 }
 
 func (a *app) cfgFor(r *Repo) Config {
@@ -280,7 +299,12 @@ func (a *app) destroy(args []string) error {
 			orDash(t.ws), t.cfg.Teardown, t.path, orDash(t.branch))
 		return nil
 	}
+	return a.removeWorktree(t, a.o.keepBranch)
+}
 
+// removeWorktree stops everything in a worktree, runs teardown, removes it
+// and (unless keepBranch) deletes its branch. Callers check for lost work.
+func (a *app) removeWorktree(t *target, keepBranch bool) error {
 	// Close the workspace first so the agent and dev servers stop before
 	// teardown drops their database.
 	if t.ws != "" {
@@ -325,7 +349,7 @@ func (a *app) destroy(args []string) error {
 	_, _ = git(t.repo.Primary, "worktree", "prune")
 	fmt.Printf("Removed %s\n", tilde(t.path))
 
-	if !a.o.keepBranch && t.branch != "" {
+	if !keepBranch && t.branch != "" {
 		if _, err := git(t.repo.Primary, "branch", "-D", t.branch); err != nil {
 			return err
 		}

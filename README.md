@@ -13,12 +13,21 @@ agentctl --here ENG-123           # current checkout and branch, no worktree
 
 agentctl list                     # running agents (all repos) + this repo's worktrees, --wide for more
 agentctl go eng-123               # focus it in Herdr (agent name or branch)
+agentctl next                     # focus the next agent that needs you
+agentctl ship eng-123             # push and open a draft PR
+agentctl gc                       # remove worktrees whose PR merged or closed
 agentctl destroy eng-123          # stop agent, teardown, remove worktree + branch
 
 agentctl dev eng-123              # start the dev server, open http://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
 agentctl watch --install          # notifications + local names, runs at login
 ```
+
+## Ship, next, gc
+
+- `agentctl next` focuses the next agent that needs you: waiting for input first, then finished. Run it again for the one after, like an inbox.
+- `agentctl ship eng-123` pushes the branch and opens a draft PR (`--ready` for a normal one) against origin's default branch. The title and body come from the commits and the issue (`Fixes ENG-123`, so Linear and Sentry link it); no agent is asked. It refuses with uncommitted changes, and warns when the last review had findings or is out of date. With a PR already open it just pushes. `-n` shows the PR text.
+- `agentctl gc` removes worktrees whose PR was merged or closed, whose branch is gone on origin, or that have no agent and no work. It keeps anything with uncommitted changes or a busy agent, shows the list and asks first (`--yes` skips, `-n` only shows). Inside a repo it looks at that repo; outside, or with `--all`, at all repos.
 
 ## Review
 
@@ -27,6 +36,8 @@ agentctl watch --install          # notifications + local names, runs at login
 - `--fix` waits for the review, then asks the agent that wrote the code to fix the findings.
 - `--send` hands an existing review to that agent.
 - `--show` prints the review. The file is `<worktree>/.agentctl/review.md`: a hidden folder, kept out of git.
+
+`agentctl list` shows a COST per worktree: every Claude session that ran in it (the agent, reviews, subagents), added up from Claude Code's own logs in `~/.claude/projects/` at API list prices, plus a total. On a Claude subscription that is what the work would have cost, not what you pay. The primary checkout shows `-` (its logs are your own sessions). Codex sessions are not counted. Results are cached per log file in `~/.local/state/agentctl/cost-cache.json`, so `list` stays fast.
 
 `agentctl list` shows what each agent works on in the DESCRIPTION column: the agent's own terminal title (Claude and Codex set it to a short summary of the conversation), or else the task it was started with. It also shows the review state per worktree in the REVIEW column: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
 

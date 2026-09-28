@@ -18,6 +18,9 @@ Usage:
   agentctl [options] [ISSUE | URL | PROMPT...]
   agentctl list [--wide]           running agents, and this repo's worktrees
   agentctl go <agent|branch>       focus an agent's Herdr workspace
+  agentctl next                    focus the next agent that needs you
+  agentctl ship [name]             push and open a draft PR (--ready: not a draft)
+  agentctl gc [--all]              remove worktrees whose PR merged or closed
   agentctl destroy <agent|branch>  stop the agent, run teardown, remove the
                                    worktree and its branch
   agentctl dev [agent|branch]      start the dev server in a "dev" tab and open
@@ -64,9 +67,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, wide, local, yes, help bool
-	branch, base, agent, session, forceKind, repo                                                                        string
-	args                                                                                                                 []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, wide, local, yes, ready, all, help bool
+	branch, base, agent, session, forceKind, repo                                                                                    string
+	args                                                                                                                             []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -102,6 +105,10 @@ func parseArgs(argv []string) (options, error) {
 			o.force = true
 		case "--keep-branch":
 			o.keepBranch = true
+		case "--ready":
+			o.ready = true
+		case "--all":
+			o.all = true
 		case "--local":
 			o.local = true
 		case "-y", "--yes":
@@ -205,6 +212,12 @@ func run(argv []string) error {
 			return a.configCmd(o.args[1:])
 		case "board":
 			return a.board(o.args[1:])
+		case "ship":
+			return a.ship(o.args[1:])
+		case "next":
+			return a.next()
+		case "gc":
+			return a.gc()
 		case "__complete":
 			return a.complete(o.args[1:])
 		case "__preview":

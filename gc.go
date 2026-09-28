@@ -1,0 +1,158 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+)
+
+// gc removes worktrees whose work is finished: the PR was merged or closed,
+// or the branch is gone on origin. It also offers worktrees where nothing
+// was ever done. It never touches uncommitted changes or a busy agent, and
+// asks before removing anything.
+func (a *app) gc() error {
+	var repos []*Repo
+	if a.r != nil && !a.o.all {
+		repos = []*Repo{a.r}
+	} else {
+		for _, kr := range knownRepos(a.cfg) {
+			if r, err := findRepo(kr.Path); err == nil {
+				repos = append(repos, r)
+			}
+		}
+	}
+	hasGH := false
+	if _, err := exec.LookPath("gh"); err == nil {
+		hasGH = true
+	}
+	wss, _ := a.h.Workspaces()
+	agents, _ := a.h.Agents()
+	cwd, _ := os.Getwd()
+
+	type item struct {
+		t      *target
+		reason string
+	}
+	var remove, keep []item
+	for _, r := range repos {
+		cfg, err := loadConfig(r)
+		if err != nil {
+			continue
+		}
+		root := cfg.worktreeRoot(r)
+		wts, _ := r.Worktrees()
+		fetched := false
+		for _, wt := range wts {
+			// Only worktrees agentctl made.
+			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
+				continue
+			}
+			if !fetched {
+				// Learn which branches are gone on origin.
+				_ = exec.Command("git", "-C", r.Primary, "fetch", "--prune", "--quiet", "origin").Run()
+				fetched = true
+			}
+			t := &target{repo: r, cfg: cfg, path: wt.Path, branch: wt.Branch}
+			for _, w := range wss {
+				if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, wt.Path) {
+					t.ws = w.WorkspaceID
+				}
+			}
+			busy, hasAgent := false, false
+			for _, ag := range agents {
+				if ag.WorkspaceID == t.ws && t.ws != "" {
+					hasAgent = true
+					busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
+				}
+			}
+			reason := gcReason(t, hasGH, hasAgent)
+			if reason == "" {
+				continue
+			}
+			switch {
+			case samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
+				keep = append(keep, item{t, reason + ", but you are inside it"})
+			case busy:
+				keep = append(keep, item{t, reason + ", but its agent is busy"})
+			case len(changedFiles(t)) > 0:
+				keep = append(keep, item{t, reason + ", but it has uncommitted changes"})
+			default:
+				remove = append(remove, item{t, reason})
+			}
+		}
+	}
+
+	if len(remove) == 0 && len(keep) == 0 {
+		fmt.Println("Nothing to clean up.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	if len(remove) > 0 {
+		fmt.Fprintln(tw, "REMOVE\tREPO\tWHY")
+		for _, it := range remove {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", filepath.Base(it.t.path), it.t.repo.Name, it.reason)
+		}
+	}
+	if len(keep) > 0 {
+		fmt.Fprintln(tw, "KEEP\tREPO\tWHY")
+		for _, it := range keep {
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", filepath.Base(it.t.path), it.t.repo.Name, it.reason)
+		}
+	}
+	tw.Flush()
+	if len(remove) == 0 || a.o.dryRun {
+		return nil
+	}
+
+	if !a.o.yes {
+		if !interactive() {
+			return errors.New("run again with --yes to remove them")
+		}
+		fmt.Printf("\nRemove %d worktree(s), their branches and databases? [y/N] ", len(remove))
+		var answer string
+		_, _ = fmt.Scanln(&answer)
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			fmt.Println("Nothing removed.")
+			return nil
+		}
+	}
+	for _, it := range remove {
+		fmt.Printf("\n%s:\n", filepath.Base(it.t.path))
+		if err := a.removeWorktree(it.t, false); err != nil {
+			fmt.Fprintf(os.Stderr, "  could not remove: %v\n", err)
+		}
+	}
+	return nil
+}
+
+// gcReason says why a worktree's work is finished, or "" when it is not.
+func gcReason(t *target, hasGH, hasAgent bool) string {
+	if t.branch == "" {
+		return ""
+	}
+	if hasGH {
+		if pr := findPR(t.path, t.branch); pr != nil {
+			switch pr.State {
+			case "MERGED":
+				return fmt.Sprintf("PR #%d merged", pr.Number)
+			case "CLOSED":
+				return fmt.Sprintf("PR #%d closed", pr.Number)
+			}
+			return "" // an open PR means work is still going on
+		}
+	}
+	if track, _ := git(t.path, "for-each-ref", "--format=%(upstream:track)", "refs/heads/"+t.branch); strings.Contains(track, "gone") {
+		return "branch deleted on origin"
+	}
+	// An empty worktree with an agent may just have started; only an
+	// abandoned one (no agent) counts.
+	ahead, _ := git(t.path, "rev-list", "--count", reviewBase(t)+"..HEAD")
+	if !hasAgent && (ahead == "0" || ahead == "") && len(changedFiles(t)) == 0 {
+		return "no agent, and nothing was done in it"
+	}
+	return ""
+}
