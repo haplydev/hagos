@@ -1,0 +1,82 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+)
+
+// configCmd prints the config agentctl uses here (defaults merged with every
+// file that applies), or opens the home config in an editor.
+//
+//	agentctl config            the current repo (or the home config outside one)
+//	agentctl config -r myapp   another repo
+//	agentctl config edit       open ~/.config/agentctl/config.toml
+func (a *app) configCmd(args []string) error {
+	if len(args) > 0 {
+		if args[0] != "edit" {
+			return errors.New("usage: agentctl config [edit] [--repo NAME]")
+		}
+		return editConfig()
+	}
+
+	cfg, where := a.cfg, "outside a repo"
+	if a.o.repo != "" {
+		r, err := pickRepo(a.cfg, a.o.repo, Task{})
+		if err != nil {
+			return err
+		}
+		if cfg, err = loadConfig(r); err != nil {
+			return err
+		}
+		where = r.Name
+	} else if a.r != nil {
+		where = a.r.Name
+	}
+
+	fmt.Printf("# agentctl config for %s\n", where)
+	if len(cfg.Sources) == 0 {
+		fmt.Println("# read from: (only defaults)")
+	} else {
+		fmt.Println("# read from, later wins:")
+		for _, s := range cfg.Sources {
+			fmt.Printf("#   %s\n", tilde(s))
+		}
+	}
+	if a.r != nil && a.o.repo == "" && !cfg.portsSet {
+		if ports := detectPorts(a.r, cfg); len(ports) > 0 {
+			fmt.Println("# [ports] is not set; found in the repo's env files:")
+			for _, k := range sortedKeys(ports) {
+				fmt.Printf("#   %s = %d\n", k, ports[k])
+			}
+		}
+	}
+	fmt.Println()
+
+	fmt.Print(formatConfig(cfg))
+	return nil
+}
+
+func editConfig() error {
+	path := filepath.Join(configHome(), "config.toml")
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		starter := "# agentctl config. All keys: examples/config.toml in the agentctl repo.\n\n# [repos.myapp]\n# dev = \"npm run dev\"\n"
+		if err := os.WriteFile(path, []byte(starter), 0o644); err != nil {
+			return err
+		}
+	}
+	editor := firstNonEmpty(os.Getenv("VISUAL"), os.Getenv("EDITOR"))
+	var cmd *exec.Cmd
+	if editor != "" {
+		cmd = exec.Command("sh", "-c", editor+" "+shellQuote(path))
+	} else {
+		cmd = exec.Command("open", "-t", path)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}

@@ -17,35 +17,36 @@ import (
 //  2. ~/.config/agentctl/config.toml [repos.<repo name>]
 //  3. <primary checkout>/.agentctl.toml
 type Config struct {
-	Agent          string            `toml:"agent"`
-	AgentArgs      []string          `toml:"agent_args"`
-	BranchPrefix   string            `toml:"branch_prefix"`
-	WorktreeDir    string            `toml:"worktree_dir"`
-	Base           string            `toml:"base"`
-	EnvFile        string            `toml:"env_file"`
-	Copy           []string          `toml:"copy"`
-	PortStride     int               `toml:"port_stride"`
-	Ports          map[string]int    `toml:"ports"`
-	Env            map[string]string `toml:"env"`
-	ReviewAgent    string            `toml:"review_agent"`
-	AutoReview     bool              `toml:"auto_review"`
-	AutoRounds     int               `toml:"auto_review_rounds"`
-	ReviewArgs     []string          `toml:"review_args"`
-	Dev            string            `toml:"dev"`
-	WebPort        string            `toml:"web_port"`
-	ProxyPort      int               `toml:"proxy_port"`
-	Files          map[string]string `toml:"files"`
-	Prepare        []string          `toml:"prepare"`
-	Setup          []string          `toml:"setup"`
-	Teardown       []string          `toml:"teardown"`
-	LinearTeams    []string          `toml:"linear_teams"`
-	SentryProjects []string          `toml:"sentry_projects"`
-	Prompts        map[string]string `toml:"prompts"`
-	ReposDirs      []string          `toml:"repos_dirs"`
-	DefaultRepo    string            `toml:"default_repo"`
-	Path           string            `toml:"path"` // in [repos.<name>]: where the repo lives
+	Agent          string            `toml:"agent,omitempty"`
+	AgentArgs      []string          `toml:"agent_args,omitempty"`
+	BranchPrefix   string            `toml:"branch_prefix,omitempty"`
+	WorktreeDir    string            `toml:"worktree_dir,omitempty"`
+	Base           string            `toml:"base,omitempty"`
+	EnvFile        string            `toml:"env_file,omitempty"`
+	Copy           []string          `toml:"copy,omitempty"`
+	PortStride     int               `toml:"port_stride,omitempty"`
+	Ports          map[string]int    `toml:"ports,omitempty"`
+	Env            map[string]string `toml:"env,omitempty"`
+	ReviewAgent    string            `toml:"review_agent,omitempty"`
+	AutoReview     bool              `toml:"auto_review,omitempty"`
+	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
+	ReviewArgs     []string          `toml:"review_args,omitempty"`
+	Dev            string            `toml:"dev,omitempty"`
+	WebPort        string            `toml:"web_port,omitempty"`
+	ProxyPort      int               `toml:"proxy_port,omitempty"`
+	Files          map[string]string `toml:"files,omitempty"`
+	Prepare        []string          `toml:"prepare,omitempty"`
+	Setup          []string          `toml:"setup,omitempty"`
+	Teardown       []string          `toml:"teardown,omitempty"`
+	LinearTeams    []string          `toml:"linear_teams,omitempty"`
+	SentryProjects []string          `toml:"sentry_projects,omitempty"`
+	Prompts        map[string]string `toml:"prompts,omitempty"`
+	ReposDirs      []string          `toml:"repos_dirs,omitempty"`
+	DefaultRepo    string            `toml:"default_repo,omitempty"`
+	Path           string            `toml:"path,omitempty"` // in [repos.<name>]: where the repo lives
 
-	RepoPaths []string // every [repos.<name>] path, for finding repos from anywhere
+	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
+	Sources   []string `toml:"-"` // the files (and sections) this config was read from
 
 	portsSet bool // true when some layer defined [ports], which turns off auto-detection
 }
@@ -101,6 +102,7 @@ func loadConfig(r *Repo) (Config, error) {
 		if err := cfg.apply(md, raw); err != nil {
 			return cfg, fmt.Errorf("%s: %w", global, err)
 		}
+		cfg.Sources = append(cfg.Sources, global)
 		if p, ok := raw["repos"]; ok {
 			var repos map[string]map[string]toml.Primitive
 			if err := md.PrimitiveDecode(p, &repos); err != nil {
@@ -114,14 +116,18 @@ func loadConfig(r *Repo) (Config, error) {
 					}
 				}
 			}
-			if rc, ok := repos[r.Name]; ok {
+			if rc, ok := repos[r.Name]; ok && r.Name != "" {
 				if err := cfg.apply(md, rc); err != nil {
 					return cfg, fmt.Errorf("%s: repos.%s: %w", global, r.Name, err)
 				}
+				cfg.Sources = append(cfg.Sources, global+" [repos."+r.Name+"]")
 			}
 		}
 	}
 
+	if r.Primary == "" {
+		return cfg, nil // outside a repo: only the home config applies
+	}
 	local := filepath.Join(r.Primary, ".agentctl.toml")
 	if data, err := os.ReadFile(local); err == nil {
 		var raw map[string]toml.Primitive
@@ -132,6 +138,7 @@ func loadConfig(r *Repo) (Config, error) {
 		if err := cfg.apply(md, raw); err != nil {
 			return cfg, fmt.Errorf("%s: %w", local, err)
 		}
+		cfg.Sources = append(cfg.Sources, local)
 	}
 	return cfg, nil
 }
@@ -143,8 +150,8 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 	t := v.Type()
 	known := map[string]bool{"repos": true}
 	for i := 0; i < t.NumField(); i++ {
-		key := t.Field(i).Tag.Get("toml")
-		if key == "" {
+		key, _, _ := strings.Cut(t.Field(i).Tag.Get("toml"), ",")
+		if key == "" || key == "-" {
 			continue
 		}
 		known[key] = true

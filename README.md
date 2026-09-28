@@ -75,6 +75,8 @@ Without config, agentctl reads `PORT` and `*_PORT` from `.env`, `.env.local`, `.
 
 ## Config
 
+`agentctl config` prints the config in use for the current repo (`--repo NAME` for another), merged from all files, and lists the files it came from. `agentctl config edit` opens the home config in `$EDITOR`.
+
 `~/.config/agentctl/config.toml` (with `[repos.<name>]` sections) and `<repo>/.agentctl.toml`. See [examples/config.toml](examples/config.toml) for all keys and an example repo setup. Keep your own repo setups in the home folder config, not in this repo.
 
 Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's env files, and in prompts `{id}` and `{notes}`.

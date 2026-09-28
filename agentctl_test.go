@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/BurntSushi/toml"
 )
 
 func TestParseTask(t *testing.T) {
@@ -366,5 +368,20 @@ func TestAutoState(t *testing.T) {
 	}
 	if plural(1, "finding") != "1 finding" || plural(3, "finding") != "3 findings" {
 		t.Error("plural")
+	}
+}
+
+func TestFormatConfigRoundTrip(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Prepare = []string{"a 'quoted' cmd", `b "x"`}
+	cfg.Files = map[string]string{"local.toml": "[env]\nX = \"{host}\"\n"}
+	cfg.Ports = map[string]int{"PORT": 3000}
+	out := formatConfig(cfg)
+	var back Config
+	if _, err := toml.Decode(out, &back); err != nil {
+		t.Fatalf("output is not valid TOML: %v\n%s", err, out)
+	}
+	if back.Files["local.toml"] != cfg.Files["local.toml"] || back.Prepare[1] != cfg.Prepare[1] || back.Ports["PORT"] != 3000 {
+		t.Errorf("round trip lost data:\n%s", out)
 	}
 }

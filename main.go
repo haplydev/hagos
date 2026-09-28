@@ -26,6 +26,8 @@ Usage:
                                    branch; --fix then sends the findings to the
                                    author, --send sends an existing review,
                                    --show prints it
+  agentctl config [edit]           show the config in use here (merged, with its
+                                   files), or open the home config
   agentctl watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
                                    at login (--uninstall)
@@ -187,6 +189,8 @@ func run(argv []string) error {
 			return a.dev(o.args[1:])
 		case "review":
 			return a.review(o.args[1:])
+		case "config":
+			return a.configCmd(o.args[1:])
 		}
 	}
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
