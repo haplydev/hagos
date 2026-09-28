@@ -72,6 +72,18 @@ func (a *app) resolve(name string) (*target, error) {
 		}
 	}
 	if path == "" {
+		// A closed worktree in some other repo.
+		for _, kr := range knownRepos(a.cfg) {
+			r := &Repo{Primary: kr.Path}
+			wts, _ := r.Worktrees()
+			for _, wt := range wts {
+				if wt.Path != kr.Path && (wt.Branch == name || filepath.Base(wt.Path) == name) {
+					path = wt.Path
+				}
+			}
+		}
+	}
+	if path == "" {
 		return nil, fmt.Errorf("no agent or worktree matches %q (see agentctl list)", name)
 	}
 
@@ -107,7 +119,9 @@ func (a *app) list() error {
 	}
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "AGENT\tSTATUS\tREPO\tBRANCH\tSLOT\tWORKSPACE\tPATH")
+	// NAME is what go/dev/destroy take. AGENT is herdr's name for the agent,
+	// which herdr drops when the agent in the pane exits or is replaced.
+	fmt.Fprintln(tw, "NAME\tSTATUS\tAGENT\tREPO\tBRANCH\tSLOT\tWORKSPACE\tPATH")
 	seen := map[string]bool{}
 	row := func(agent, status, path, ws string) {
 		repo, branch, slot := "-", "-", "-"
@@ -115,7 +129,8 @@ func (a *app) list() error {
 			repo, branch = r.Name, orDash(r.Branch)
 			slot = orDash(readEnv(filepath.Join(r.Checkout, a.cfgFor(r).EnvFile))[slotVar])
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", agent, status, repo, branch, slot, orDash(ws), tilde(path))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			filepath.Base(path), status, agent, repo, branch, slot, orDash(ws), tilde(path))
 	}
 	for _, ag := range agents {
 		path := ag.Cwd
