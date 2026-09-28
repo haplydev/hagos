@@ -1,31 +1,61 @@
 # ~/.config/agentctl/config.toml
 #
 # Top level keys apply to all repos. [repos.<dir name>] overrides them for one
-# repo, and <repo>/.agentctl.toml overrides both.
+# repo, and <repo>/.agentctl.toml overrides both. Everything is optional.
 
-# repos_dirs = ["~/dev"]          # where to find repos when you run agentctl outside one
-# default_repo = "myapp"         # listed first in the repo picker; used when there is no terminal
+# repos_dirs = ["~/dev", "~/src", "~/code", "~/projects"]  # where to find repos from anywhere
+# default_repo = "myapp"          # listed first in the repo picker; used when there is no terminal
 # agent = "claude"                # herdr agent kind (claude, codex, opencode, ...)
 # agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
-# branch_prefix = "you/"        # default: "<your login name>/"; "" for none
+# branch_prefix = "you/"          # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
 # base = "origin/main"            # default: fresh fetch of origin's default branch
+# review_agent = "codex"          # agent for `agentctl review` (default: codex if installed, else claude)
+# review_args = []                # extra args for the review agent
 # dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
-# review_agent = "codex"          # agent for `agentctl review` (default: codex if installed, else claude)
-# review_args = []                # extra args for the review agent
-# prepare = []                   # commands run before herdr opens the worktree (blocking)
-# setup = []                     # commands run in the "shell" tab
-# teardown = []                  # commands run by agentctl destroy
+# prepare = []                    # commands run before herdr opens the worktree (blocking)
+# setup = []                      # commands run in the "shell" tab
+# teardown = []                   # commands run by agentctl destroy
 # env_file = ".env"               # gets the port vars in each worktree
 # copy = [".env", ".env.local"]   # copied from the primary checkout before ports are set
 # port_stride = 10                # slot N gets base + N * stride
-# linear_teams = ["ENG"]          # IDs with these prefixes are Linear issues
-# sentry_projects = ["MYAPP"]    # IDs with these prefixes are Sentry issues
+# linear_teams = ["ENG"]          # IDs with these prefixes are Linear issues of this repo
+# sentry_projects = ["MYAPP"]     # IDs with these prefixes are Sentry issues of this repo
 #
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000
 #
 # [prompts]                       # override prompts: linear, sentry, issue, prompt, review ({base}, {issue}), fix
 # sentry = "Fix Sentry issue {id}. ..."
+
+# Example: a web app with an API, a Vite frontend and a Postgres database.
+# Each worktree gets its own ports and its own copy of the local database.
+[repos.myapp]
+linear_teams = ["ENG"]
+port_stride = 1
+# Commands run in the worktree before any shell opens there.
+prepare = [
+  "npm ci --no-audit --no-fund",
+  # Postgres copies a database that nothing is connected to. With Postgres 18
+  # and file_copy_method = clone (APFS, btrfs, XFS) the copy is instant.
+  "psql -d postgres -c 'CREATE DATABASE myapp_wt{n} TEMPLATE myapp_dev' || echo '!! Could not copy myapp_dev (is something connected to it?)'",
+]
+teardown = [
+  "dropdb --if-exists myapp_wt{n}",
+]
+dev = "npm run dev"
+web_port = "PORT"
+
+[repos.myapp.ports]
+PORT = 3000
+VITE_PORT = 5173
+
+[repos.myapp.env]
+DATABASE_URL = "postgresql://localhost/myapp_wt{n}"
+PUBLIC_URL = "http://{host}"
+
+# Files written into every new worktree, with the same {placeholders}.
+# [repos.myapp.files]
+# "config/local.json" = """{"baseUrl": "http://{host}"}"""

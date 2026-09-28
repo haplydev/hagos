@@ -36,11 +36,11 @@ The watch service makes this work:
 - It publishes each name with `dns-sd -lo`: mDNS on the local-only interface, so macOS resolves it to 127.0.0.1/::1 without `/etc/hosts` or sudo, and nothing is announced on the network.
 - It runs a proxy on port 80 that sends each name to the worktree's `web_port` and keeps the `Host` header, so the app sees its own name. macOS only lets normal users listen on port 80 on all interfaces, so the proxy refuses requests that don't come from this machine.
 
-Set `dev` and `web_port` per repo. Use `[files]` to write per-worktree config files, e.g. myapp's `mise.dev.local.toml` that points `MYAPP_BASE_URL` at the name.
+Set `dev` and `web_port` per repo. Use `[files]` to write per-worktree config files, e.g. a local settings file that points the app's base URL at the name.
 
 `agentctl watch` sends a macOS notification when an agent needs your input or finishes a turn. Clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. `--install` adds a LaunchAgent (`dev.agentctl.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/agentctl-watch.log`.
 
-`destroy` works from anywhere. It also stops processes still running in the worktree (Caddy survives its tab closing). It refuses when there are uncommitted changes or commits that only exist on that branch; `--force` skips the check, `--keep-branch` keeps the branch.
+`destroy` works from anywhere. It also stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing). It refuses when there are uncommitted changes or commits that only exist on that branch; `--force` skips the check, `--keep-branch` keeps the branch.
 
 ## From anywhere
 
@@ -51,7 +51,7 @@ You don't have to `cd` into a repo first. Outside a repo, agentctl picks one lik
 3. otherwise it asks, with fzf when installed (a numbered list if not). `default_repo` is listed first, so Enter picks it
 4. with no terminal to ask in (a script), it uses `default_repo`
 
-Repos are found under `repos_dirs` (default `~/dev`, four levels deep), plus any `[repos.<name>] path`.
+Repos are found under `repos_dirs` (default `~/dev`, `~/src`, `~/code`, `~/projects`, four levels deep), plus any `[repos.<name>] path`.
 
 ## What happens
 
@@ -73,9 +73,9 @@ Without config, agentctl reads `PORT` and `*_PORT` from `.env`, `.env.local`, `.
 
 ## Config
 
-`~/.config/agentctl/config.toml` (with `[repos.<name>]` sections) and `<repo>/.agentctl.toml`. See [examples/config.toml](examples/config.toml), which has a setup for myapp.
+`~/.config/agentctl/config.toml` (with `[repos.<name>]` sections) and `<repo>/.agentctl.toml`. See [examples/config.toml](examples/config.toml) for all keys and an example repo setup. Keep your own repo setups in the home folder config, not in this repo.
 
-Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{DJANGO_PORT}`), `{env.NAME}` from the primary checkout's env files, and in prompts `{id}` and `{notes}`.
+Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's env files, and in prompts `{id}` and `{notes}`.
 
 ## Install
 

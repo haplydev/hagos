@@ -240,11 +240,11 @@ func TestRepoDiscoveryAndOwners(t *testing.T) {
 
 	os.WriteFile(filepath.Join(root, "github.com/me/tool/.agentctl.toml"), []byte(`linear_teams = ["TL"]`), 0o644)
 	for id, want := range map[string]string{
-		"MYAPP-2TB":       "myapp",
-		"MYAPP-JS-19E":    "myapp",
+		"MYAPP-2TB":      "myapp",
+		"MYAPP-JS-19E":   "myapp",
 		"MYAPP-ADMIN-1A": "myapp-admin",
-		"TL-12":            "tool",
-		"XYZ-1":            "",
+		"TL-12":          "tool",
+		"XYZ-1":          "",
 	} {
 		var got []string
 		for _, kr := range issueOwners(repos, id) {

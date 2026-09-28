@@ -61,7 +61,7 @@ func defaultConfig() Config {
 		Ports:        map[string]int{},
 		Env:          map[string]string{},
 		Prompts:      map[string]string{},
-		ReposDirs:    []string{"~/dev"},
+		ReposDirs:    []string{"~/dev", "~/src", "~/code", "~/projects"},
 	}
 }
 

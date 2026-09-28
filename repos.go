@@ -19,7 +19,7 @@ type knownRepo struct {
 	Path string
 }
 
-// knownRepos finds primary checkouts under repos_dirs (default ~/dev, up to
+// knownRepos finds primary checkouts under repos_dirs (default ~/dev, ~/src, ~/code, ~/projects, up to
 // four levels deep) plus any [repos.<name>] path from the config.
 func knownRepos(cfg Config) []knownRepo {
 	seen := map[string]bool{}

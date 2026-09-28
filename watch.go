@@ -117,7 +117,7 @@ func terminalInFront() bool {
 	return err == nil && strings.Contains(string(out), `"`+app+`"`)
 }
 
-// describeAgent gives "myapp · sentry-myapp-2tb" style context.
+// describeAgent gives "myapp · you/eng-123" style context.
 func describeAgent(ag Agent) string {
 	r, err := findRepo(ag.Cwd)
 	if err != nil {

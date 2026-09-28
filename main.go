@@ -32,7 +32,7 @@ Usage:
 Examples:
   agentctl                         new worktree, empty agent
   agentctl ENG-123                 Linear or Sentry issue (the agent looks it up)
-  agentctl MYAPP-JS-19E           Sentry issue
+  agentctl MYAPP-JS-19E            Sentry issue
   agentctl https://linear.app/...  issue by URL
   agentctl "fix the flaky test"    free text prompt
   agentctl --here ENG-123          work in the current checkout, no worktree
@@ -221,7 +221,7 @@ func (a *app) launch(task Task) error {
 		branch = a.cfg.BranchPrefix + task.Branch(time.Now())
 	case !strings.Contains(branch, "/"):
 		// A plain -b name gets the prefix too. Names with a slash
-		// (ola/fix-x, you/foo) are used as given.
+		// (someone/fix-x) are used as given.
 		branch = a.cfg.BranchPrefix + branch
 	}
 	short := branch[strings.LastIndex(branch, "/")+1:]
