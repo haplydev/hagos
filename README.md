@@ -32,6 +32,17 @@ Set `dev` and `web_port` per repo. Use `[files]` to write per-worktree config fi
 
 `destroy` works from anywhere. It also stops processes still running in the worktree (Caddy survives its tab closing). It refuses when there are uncommitted changes or commits that only exist on that branch; `--force` skips the check, `--keep-branch` keeps the branch.
 
+## From anywhere
+
+You don't have to `cd` into a repo first. Outside a repo, agentctl picks one like this:
+
+1. `--repo myapp` (a name, or a path)
+2. from the issue ID: Sentry short IDs start with the project name (`MYAPP-2TB` → myapp), and `linear_teams` / `sentry_projects` in a repo's config map other prefixes
+3. otherwise it asks, with fzf when installed (a numbered list if not). `default_repo` is listed first, so Enter picks it
+4. with no terminal to ask in (a script), it uses `default_repo`
+
+Repos are found under `repos_dirs` (default `~/dev`, four levels deep), plus any `[repos.<name>] path`.
+
 ## What happens
 
 1. Makes a branch from the task, starting with your login name (`you/eng-123`, `you/sentry-myapp-js-19e`, `you/fix-the-flaky-test`), based on a fresh `origin/<default branch>`.

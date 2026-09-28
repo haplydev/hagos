@@ -3,6 +3,8 @@
 # Top level keys apply to all repos. [repos.<dir name>] overrides them for one
 # repo, and <repo>/.agentctl.toml overrides both.
 
+# repos_dirs = ["~/dev"]          # where to find repos when you run agentctl outside one
+# default_repo = "myapp"         # listed first in the repo picker; used when there is no terminal
 # agent = "claude"                # herdr agent kind (claude, codex, opencode, ...)
 # agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
 # branch_prefix = "you/"        # default: "<your login name>/"; "" for none

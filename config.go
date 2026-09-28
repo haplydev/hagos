@@ -37,6 +37,11 @@ type Config struct {
 	LinearTeams    []string          `toml:"linear_teams"`
 	SentryProjects []string          `toml:"sentry_projects"`
 	Prompts        map[string]string `toml:"prompts"`
+	ReposDirs      []string          `toml:"repos_dirs"`
+	DefaultRepo    string            `toml:"default_repo"`
+	Path           string            `toml:"path"` // in [repos.<name>]: where the repo lives
+
+	RepoPaths []string // every [repos.<name>] path, for finding repos from anywhere
 
 	portsSet bool // true when some layer defined [ports], which turns off auto-detection
 }
@@ -54,6 +59,7 @@ func defaultConfig() Config {
 		Ports:        map[string]int{},
 		Env:          map[string]string{},
 		Prompts:      map[string]string{},
+		ReposDirs:    []string{"~/dev"},
 	}
 }
 
@@ -94,6 +100,14 @@ func loadConfig(r *Repo) (Config, error) {
 			var repos map[string]map[string]toml.Primitive
 			if err := md.PrimitiveDecode(p, &repos); err != nil {
 				return cfg, fmt.Errorf("%s: repos: %w", global, err)
+			}
+			for _, name := range sortedKeys(repos) {
+				if p, ok := repos[name]["path"]; ok {
+					var path string
+					if err := md.PrimitiveDecode(p, &path); err == nil {
+						cfg.RepoPaths = append(cfg.RepoPaths, path)
+					}
+				}
 			}
 			if rc, ok := repos[r.Name]; ok {
 				if err := cfg.apply(md, rc); err != nil {

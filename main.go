@@ -36,6 +36,8 @@ Examples:
 
 Options:
   --here              use the current checkout and branch, no new worktree
+  -r, --repo NAME     repo to use when not inside one (default: from the issue ID,
+                      or pick from a list)
   -b, --branch NAME   branch for the new worktree (default: from the task)
   --base REF          base for a new branch (default: origin's default branch)
   --linear, --sentry  treat the issue ID as Linear / Sentry
@@ -52,7 +54,7 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, help bool
-	branch, base, agent, session, forceKind                                           string
+	branch, base, agent, session, forceKind, repo                                     string
 	args                                                                              []string
 }
 
@@ -103,6 +105,8 @@ func parseArgs(argv []string) (options, error) {
 			o.branch, err = value()
 		case "--base":
 			o.base, err = value()
+		case "-r", "--repo":
+			o.repo, err = value()
 		case "-a", "--agent":
 			o.agent, err = value()
 		case "--session":
@@ -170,8 +174,18 @@ func run(argv []string) error {
 			return a.dev(o.args[1:])
 		}
 	}
-	if repoErr != nil {
-		return repoErr
+	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
+	if repoErr != nil || o.repo != "" {
+		if r, err = pickRepo(cfg, o.repo, parseTask(o.args, o.forceKind, cfg)); err != nil {
+			return err
+		}
+		if cfg, err = loadConfig(r); err != nil {
+			return err
+		}
+		if o.agent != "" {
+			cfg.Agent = o.agent
+		}
+		a.r, a.cfg = r, cfg
 	}
 	task := parseTask(o.args, o.forceKind, cfg)
 	if o.here {

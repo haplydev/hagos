@@ -214,3 +214,43 @@ func TestHostName(t *testing.T) {
 		t.Errorf("hostName = %q", got)
 	}
 }
+
+func TestRepoDiscoveryAndOwners(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	for _, p := range []string{"github.com/org/myapp", "github.com/org/myapp-admin", "github.com/me/tool"} {
+		os.MkdirAll(filepath.Join(root, p, ".git"), 0o755)
+	}
+	// A linked worktree (.git file) and dirs inside a repo are not repos.
+	os.MkdirAll(filepath.Join(root, "github.com/org/myapp/.worktrees/x"), 0o755)
+	os.WriteFile(filepath.Join(root, "github.com/org/myapp/.worktrees/x/.git"), []byte("gitdir: ..."), 0o644)
+	os.MkdirAll(filepath.Join(root, "github.com/org/myapp/sub/.git"), 0o755)
+
+	cfg := defaultConfig()
+	cfg.ReposDirs = []string{root}
+	repos := knownRepos(cfg)
+	var names []string
+	for _, kr := range repos {
+		names = append(names, kr.Name)
+	}
+	if strings.Join(names, ",") != "myapp,myapp-admin,tool" {
+		t.Fatalf("knownRepos = %v", names)
+	}
+
+	os.WriteFile(filepath.Join(root, "github.com/me/tool/.agentctl.toml"), []byte(`linear_teams = ["TL"]`), 0o644)
+	for id, want := range map[string]string{
+		"MYAPP-2TB":       "myapp",
+		"MYAPP-JS-19E":    "myapp",
+		"MYAPP-ADMIN-1A": "myapp-admin",
+		"TL-12":            "tool",
+		"XYZ-1":            "",
+	} {
+		var got []string
+		for _, kr := range issueOwners(repos, id) {
+			got = append(got, kr.Name)
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("issueOwners(%s) = %v, want %s", id, got, want)
+		}
+	}
+}
