@@ -1,0 +1,24 @@
+# ~/.config/agentctl/config.toml
+#
+# Top level keys apply to all repos. [repos.<dir name>] overrides them for one
+# repo, and <repo>/.agentctl.toml overrides both.
+
+# agent = "claude"                # herdr agent kind (claude, codex, opencode, ...)
+# agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
+# branch_prefix = "you/"
+# worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
+# base = "origin/main"            # default: fresh fetch of origin's default branch
+# prepare = []                   # commands run before herdr opens the worktree (blocking)
+# setup = []                     # commands run in the "shell" tab
+# teardown = []                  # commands run by agentctl destroy
+# env_file = ".env"               # gets the port vars in each worktree
+# copy = [".env", ".env.local"]   # copied from the primary checkout before ports are set
+# port_stride = 10                # slot N gets base + N * stride
+# linear_teams = ["ENG"]          # IDs with these prefixes are Linear issues
+# sentry_projects = ["MYAPP"]    # IDs with these prefixes are Sentry issues
+#
+# [ports]                         # set this to turn off auto-detection from .env files
+# PORT = 3000
+#
+# [prompts]                       # override the prompt per task kind: linear, sentry, issue, prompt
+# sentry = "Fix Sentry issue {id}. ..."

@@ -1,0 +1,564 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const usage = `agentctl - start coding agents in Herdr, one git worktree per task
+
+Usage:
+  agentctl [options] [ISSUE | URL | PROMPT...]
+  agentctl list                    running agents, and this repo's worktrees
+  agentctl go <agent|branch>       focus an agent's Herdr workspace
+  agentctl destroy <agent|branch>  stop the agent, run teardown, remove the
+                                   worktree and its branch
+
+Examples:
+  agentctl                         new worktree, empty agent
+  agentctl ENG-123                 Linear or Sentry issue (the agent looks it up)
+  agentctl MYAPP-JS-19E           Sentry issue
+  agentctl https://linear.app/...  issue by URL
+  agentctl "fix the flaky test"    free text prompt
+  agentctl --here ENG-123          work in the current checkout, no worktree
+
+Options:
+  --here              use the current checkout and branch, no new worktree
+  -b, --branch NAME   branch for the new worktree (default: from the task)
+  --base REF          base for a new branch (default: origin's default branch)
+  --linear, --sentry  treat the issue ID as Linear / Sentry
+  -a, --agent KIND    herdr agent kind (default: claude)
+  -f, --focus         focus the new tab in Herdr
+  --no-setup          skip the configured setup commands
+  -n, --dry-run       show what would happen
+  --force             (destroy) also when there are uncommitted or unpushed changes
+  --keep-branch       (destroy) keep the git branch
+  --session NAME      herdr session to use (or AGENTCTL_HERDR_SESSION)
+
+Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
+`
+
+type options struct {
+	here, focus, dryRun, noSetup, force, keepBranch, help bool
+	branch, base, agent, session, forceKind               string
+	args                                                  []string
+}
+
+func parseArgs(argv []string) (options, error) {
+	o := options{session: os.Getenv("AGENTCTL_HERDR_SESSION")}
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		value := func() (string, error) {
+			if k, v, ok := strings.Cut(a, "="); ok && strings.HasPrefix(k, "--") {
+				return v, nil
+			}
+			if i+1 >= len(argv) {
+				return "", fmt.Errorf("%s needs a value", a)
+			}
+			i++
+			return argv[i], nil
+		}
+		var err error
+		switch name, _, _ := strings.Cut(a, "="); name {
+		case "--":
+			o.args = append(o.args, argv[i+1:]...)
+			return o, nil
+		case "-h", "--help":
+			o.help = true
+		case "--here":
+			o.here = true
+		case "-f", "--focus":
+			o.focus = true
+		case "-n", "--dry-run":
+			o.dryRun = true
+		case "--no-setup":
+			o.noSetup = true
+		case "--force":
+			o.force = true
+		case "--keep-branch":
+			o.keepBranch = true
+		case "--linear":
+			o.forceKind = "linear"
+		case "--sentry":
+			o.forceKind = "sentry"
+		case "-b", "--branch":
+			o.branch, err = value()
+		case "--base":
+			o.base, err = value()
+		case "-a", "--agent":
+			o.agent, err = value()
+		case "--session":
+			o.session, err = value()
+		default:
+			if strings.HasPrefix(a, "-") && len(a) > 1 {
+				return o, fmt.Errorf("unknown option %s (see --help)", a)
+			}
+			o.args = append(o.args, a)
+		}
+		if err != nil {
+			return o, err
+		}
+	}
+	return o, nil
+}
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "agentctl:", err)
+		os.Exit(1)
+	}
+}
+
+func run(argv []string) error {
+	o, err := parseArgs(argv)
+	if err != nil {
+		return err
+	}
+	if o.help || (len(o.args) > 0 && o.args[0] == "help") {
+		fmt.Print(usage)
+		return nil
+	}
+	if _, err := exec.LookPath("herdr"); err != nil {
+		return errors.New("herdr is not installed (https://herdr.dev)")
+	}
+	cwd, _ := os.Getwd()
+	r, repoErr := findRepo(cwd)
+	cfg := defaultConfig()
+	if r != nil {
+		if cfg, err = loadConfig(r); err != nil {
+			return err
+		}
+	}
+	if o.agent != "" {
+		cfg.Agent = o.agent
+	}
+	a := &app{o: o, r: r, cfg: cfg, h: Herdr{Session: o.session}}
+
+	// These work from anywhere, not only inside a repo.
+	if len(o.args) > 0 {
+		switch o.args[0] {
+		case "list", "ls":
+			return a.list()
+		case "go", "open":
+			return a.goTo(o.args[1:])
+		case "destroy", "rm", "remove":
+			return a.destroy(o.args[1:])
+		}
+	}
+	if repoErr != nil {
+		return repoErr
+	}
+	task := parseTask(o.args, o.forceKind, cfg)
+	if o.here {
+		if o.branch != "" {
+			return errors.New("--here works on the current branch; drop --branch")
+		}
+		return a.launchHere(task)
+	}
+	return a.launch(task)
+}
+
+type app struct {
+	o   options
+	r   *Repo
+	cfg Config
+	h   Herdr
+}
+
+// launch creates (or reuses) a worktree for the task and starts the agent in it.
+func (a *app) launch(task Task) error {
+	branch := a.o.branch
+	if branch == "" {
+		branch = a.cfg.BranchPrefix + task.Branch(time.Now())
+	}
+	slug := slugify(branch[strings.LastIndex(branch, "/")+1:], 60)
+	label := task.Label(branch)
+
+	if wt := a.r.FindWorktree(branch); wt != nil {
+		if wt.Path == a.r.Primary {
+			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
+		}
+		return a.reuse(task, branch, label, wt.Path)
+	}
+
+	root := a.cfg.worktreeRoot(a.r)
+	path := filepath.Join(root, slug)
+	if _, err := os.Stat(path); err == nil {
+		return fmt.Errorf("%s already exists but is not a worktree for %s", path, branch)
+	}
+	base, err := a.resolveBase(branch)
+	if err != nil {
+		return err
+	}
+	bases := a.cfg.Ports
+	if !a.cfg.portsSet {
+		bases = detectPorts(a.r, a.cfg)
+	}
+
+	if a.o.dryRun {
+		fmt.Printf("task      %s %s\nbranch    %s (base %s)\nworktree  %s\nports     %v\nprepare   %q\nsetup     %q\n",
+			orDash(task.Kind), task.ID, branch, orDash(base), path, bases, a.cfg.Prepare, a.cfg.Setup)
+		return nil
+	}
+
+	if err := a.r.ExcludeDir(root); err != nil {
+		return fmt.Errorf("add %s to .git/info/exclude: %w", root, err)
+	}
+	fmt.Printf("Creating worktree %s on branch %s\n", tilde(path), branch)
+	// git makes the worktree, not herdr: herdr would open a shell in it right
+	// away, before env and prepare are done (a fresh shell can trip mise, for
+	// example, into making a venv in a loop).
+	addArgs := []string{"worktree", "add"}
+	_, noBranch := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	switch {
+	case noBranch == nil:
+		addArgs = append(addArgs, path, branch)
+	case base == "origin/"+branch:
+		addArgs = append(addArgs, "--track", "-b", branch, path, base)
+	case base == "":
+		addArgs = append(addArgs, "-b", branch, path)
+	default:
+		addArgs = append(addArgs, "-b", branch, path, base)
+	}
+	if _, err := git(a.r.Primary, addArgs...); err != nil {
+		return err
+	}
+
+	vars := map[string]string{"repo": a.r.Name, "primary": a.r.Primary, "worktree": path, "branch": branch, "slug": slug}
+	for _, f := range a.cfg.Copy {
+		src, dst := filepath.Join(a.r.Primary, f), filepath.Join(path, f)
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+		if _, err := os.Stat(src); err == nil {
+			if err := copyFile(src, dst); err != nil {
+				return err
+			}
+		}
+	}
+
+	env, portEnv := map[string]string{}, map[string]string{}
+	if len(bases) > 0 || len(a.cfg.Env) > 0 {
+		n, ports, err := allocatePorts(a.r, a.cfg, bases, path)
+		if err != nil {
+			return err
+		}
+		vars["n"] = strconv.Itoa(n)
+		for k, p := range ports {
+			vars[k] = strconv.Itoa(p)
+			portEnv[k] = strconv.Itoa(p)
+			env[k] = strconv.Itoa(p)
+		}
+		env[slotVar] = vars["n"]
+		for k, v := range a.cfg.Env {
+			env[k] = expand(v, vars)
+		}
+		if err := writeEnv(filepath.Join(path, a.cfg.EnvFile), env); err != nil {
+			return err
+		}
+	}
+
+	if !a.o.noSetup {
+		for _, c := range a.cfg.Prepare {
+			c = expand(c, vars)
+			fmt.Println("$", c)
+			cmd := exec.Command("sh", "-c", c)
+			cmd.Dir, cmd.Stdout, cmd.Stderr = path, os.Stdout, os.Stderr
+			cmd.Env = os.Environ()
+			for _, k := range sortedKeys(env) {
+				cmd.Env = append(cmd.Env, k+"="+env[k])
+			}
+			if err := cmd.Run(); err != nil {
+				return fmt.Errorf("prepare failed: %w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), branch)
+			}
+		}
+	}
+
+	opened, err := a.h.WorktreeOpen(a.r.Primary, path, label)
+	if err != nil {
+		return err
+	}
+	ws := opened.Workspace.WorkspaceID
+
+	// The root tab herdr made has no port env. Replace it with our own tabs.
+	agentTab, err := a.h.TabCreate(ws, path, a.cfg.Agent, env)
+	if err != nil {
+		return err
+	}
+	shellTab, err := a.h.TabCreate(ws, path, "shell", env)
+	if err != nil {
+		return err
+	}
+	_ = a.h.TabClose(opened.Tab.TabID)
+
+	setupRunning := false
+	if len(a.cfg.Setup) > 0 && !a.o.noSetup {
+		var cmds []string
+		for _, c := range a.cfg.Setup {
+			cmds = append(cmds, expand(c, vars))
+		}
+		script := "set -e\n" + strings.Join(cmds, "\n")
+		if err := a.h.PaneRun(shellTab.RootPane.PaneID, "sh -c "+shellQuote(script)); err != nil {
+			return err
+		}
+		setupRunning = true
+	}
+
+	blocked, name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv))
+	if err != nil {
+		return err
+	}
+	if a.o.focus {
+		_ = a.h.Focus(ws, agentTab.Tab.TabID)
+	}
+
+	fmt.Printf("\n%s is working on %s\n", a.cfg.Agent, describe(task, branch))
+	fmt.Printf("  worktree   %s\n", tilde(path))
+	if len(portEnv) > 0 {
+		fmt.Printf("  ports      %s\n", formatEnv(portEnv))
+	}
+	tabs := fmt.Sprintf("%s (agent %s), shell", a.cfg.Agent, name)
+	if setupRunning {
+		tabs += " (running setup)"
+	}
+	fmt.Printf("  herdr      workspace %s %q: %s\n", ws, label, tabs)
+	if blocked {
+		fmt.Printf("\n  ! %s is waiting for input (trust or login prompt?). Open the tab to answer it.\n", a.cfg.Agent)
+	}
+	if !a.o.focus {
+		fmt.Printf("\nJump in with: agentctl go %s\n", slug)
+	}
+	return nil
+}
+
+// reuse opens an existing worktree. If an agent already runs there we just
+// point at it, otherwise we start a new one.
+func (a *app) reuse(task Task, branch, label, path string) error {
+	if a.o.dryRun {
+		fmt.Printf("worktree for %s exists at %s; would reopen it\n", branch, path)
+		return nil
+	}
+	opened, err := a.h.WorktreeOpen(a.r.Primary, path, label)
+	if err != nil {
+		return err
+	}
+	ws := opened.Workspace.WorkspaceID
+	agents, _ := a.h.Agents()
+	for _, ag := range agents {
+		if ag.WorkspaceID == ws {
+			fmt.Printf("%s already has agent %s (%s) in herdr workspace %s\n", branch, ag.Name, ag.AgentStatus, ws)
+			if a.o.focus {
+				return a.h.Focus(ws, ag.TabID)
+			}
+			fmt.Printf("Jump in with: agentctl go %s\n", filepath.Base(path))
+			return nil
+		}
+	}
+
+	envFile := readEnv(filepath.Join(path, a.cfg.EnvFile))
+	env, portEnv := map[string]string{}, map[string]string{}
+	vars := map[string]string{"repo": a.r.Name, "primary": a.r.Primary, "worktree": path, "branch": branch, "slug": filepath.Base(path)}
+	if n, ok := envFile[slotVar]; ok {
+		env[slotVar], vars["n"] = n, n
+		for k := range a.cfg.Ports {
+			if v, ok := envFile[k]; ok {
+				env[k], portEnv[k], vars[k] = v, v, v
+			}
+		}
+		for k := range a.cfg.Env {
+			if v, ok := envFile[k]; ok {
+				env[k] = v
+			}
+		}
+	}
+	tab, err := a.h.TabCreate(ws, path, a.cfg.Agent, env)
+	if err != nil {
+		return err
+	}
+	blocked, name, err := a.startAgent(tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv))
+	if err != nil {
+		return err
+	}
+	if a.o.focus {
+		_ = a.h.Focus(ws, tab.Tab.TabID)
+	}
+	fmt.Printf("Started %s (agent %s) in existing worktree %s, herdr workspace %s\n", a.cfg.Agent, name, tilde(path), ws)
+	if blocked {
+		fmt.Printf("  ! %s is waiting for input. Open the tab to answer it.\n", a.cfg.Agent)
+	}
+	return nil
+}
+
+// launchHere starts the agent in the current checkout, in a new tab of the
+// herdr workspace that already shows this checkout (or a new workspace).
+func (a *app) launchHere(task Task) error {
+	ws := ""
+	if os.Getenv("HERDR_ENV") == "1" && a.o.session == "" {
+		ws = os.Getenv("HERDR_WORKSPACE_ID")
+	}
+	if ws == "" {
+		wss, err := a.h.Workspaces()
+		if err != nil {
+			return err
+		}
+		for _, w := range wss {
+			if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, a.r.Checkout) {
+				ws = w.WorkspaceID
+				break
+			}
+		}
+	}
+	name := slugify(a.r.Branch, 60)
+	if name == "" {
+		name = a.r.Name
+	}
+	if a.o.dryRun {
+		fmt.Printf("task      %s %s\ncheckout  %s (%s)\nworkspace %s\n", orDash(task.Kind), task.ID, a.r.Checkout, orDash(a.r.Branch), orDash(ws))
+		return nil
+	}
+
+	var pane, tab string
+	if ws == "" {
+		opened, err := a.h.WorkspaceCreate(a.r.Checkout, a.r.Name)
+		if err != nil {
+			return err
+		}
+		ws, pane, tab = opened.Workspace.WorkspaceID, opened.RootPane.PaneID, opened.Tab.TabID
+		_ = a.h.TabRename(tab, a.cfg.Agent)
+	} else {
+		opened, err := a.h.TabCreate(ws, a.r.Checkout, a.cfg.Agent, nil)
+		if err != nil {
+			return err
+		}
+		pane, tab = opened.RootPane.PaneID, opened.Tab.TabID
+	}
+	vars := map[string]string{"repo": a.r.Name, "primary": a.r.Primary, "worktree": a.r.Checkout, "branch": a.r.Branch, "slug": name}
+	blocked, agentName, err := a.startAgent(pane, name, task.Prompt(a.cfg, vars, nil))
+	if err != nil {
+		return err
+	}
+	if a.o.focus {
+		_ = a.h.Focus(ws, tab)
+	}
+	fmt.Printf("%s (agent %s) is working on %s in %s, herdr workspace %s\n",
+		a.cfg.Agent, agentName, describe(task, orDash(a.r.Branch)), tilde(a.r.Checkout), ws)
+	if blocked {
+		fmt.Printf("  ! %s is waiting for input. Open the tab to answer it.\n", a.cfg.Agent)
+	}
+	return nil
+}
+
+var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func (a *app) startAgent(pane, base, prompt string) (blocked bool, name string, err error) {
+	base = slugify(base, 28)
+	if base == "" || !agentNameRe.MatchString(base) {
+		base = "a-" + base
+	}
+	taken := map[string]bool{}
+	agents, _ := a.h.Agents()
+	for _, ag := range agents {
+		taken[ag.Name] = true
+	}
+	name = base
+	for i := 2; taken[name]; i++ {
+		name = fmt.Sprintf("%s-%d", base, i)
+	}
+	args := append([]string{}, a.cfg.AgentArgs...)
+	if prompt != "" {
+		// herdr refuses agent arguments with newlines, so send one line.
+		args = append(args, strings.Join(strings.Fields(prompt), " "))
+	}
+	blocked, err = a.h.AgentStart(name, a.cfg.Agent, pane, args)
+	return blocked, name, err
+}
+
+// resolveBase picks what a new branch starts from. Existing branches need no
+// base. Otherwise --base, then config, then a fresh fetch of origin's default
+// branch (as a commit, so the new branch does not track main).
+func (a *app) resolveBase(branch string) (string, error) {
+	if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+		return "", nil
+	}
+	if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); err == nil {
+		return "origin/" + branch, nil
+	}
+	if b := firstNonEmpty(a.o.base, a.cfg.Base); b != "" {
+		return b, nil
+	}
+	head, err := git(a.r.Primary, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	if err != nil {
+		return "", nil // no origin: let git use HEAD
+	}
+	remoteBranch := strings.TrimPrefix(head, "origin/")
+	fetch := exec.Command("git", "-C", a.r.Primary, "fetch", "--quiet", "origin", remoteBranch)
+	fetch.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	if err := fetch.Run(); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not fetch origin/%s, using the local copy\n", remoteBranch)
+	}
+	return git(a.r.Primary, "rev-parse", head)
+}
+
+func describe(t Task, branch string) string {
+	switch t.Kind {
+	case "linear":
+		return fmt.Sprintf("Linear %s (branch %s)", t.ID, branch)
+	case "sentry":
+		return fmt.Sprintf("Sentry %s (branch %s)", t.ID, branch)
+	case "issue":
+		return fmt.Sprintf("%s (branch %s)", t.ID, branch)
+	}
+	return "branch " + branch
+}
+
+func formatEnv(env map[string]string) string {
+	var parts []string
+	for _, k := range sortedKeys(env) {
+		parts = append(parts, k+"="+env[k])
+	}
+	return strings.Join(parts, " ")
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func samePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
+func tilde(p string) string {
+	home, _ := os.UserHomeDir()
+	if home != "" && strings.HasPrefix(p, home+"/") {
+		return "~" + strings.TrimPrefix(p, home)
+	}
+	return p
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func firstNonEmpty(ss ...string) string {
+	for _, s := range ss {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

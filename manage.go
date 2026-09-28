@@ -1,0 +1,297 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"text/tabwriter"
+)
+
+// target is one worktree we manage, found by agent name, branch or dir.
+type target struct {
+	repo   *Repo
+	cfg    Config
+	path   string
+	branch string
+	ws     string // open herdr workspace, "" when closed
+}
+
+func (a *app) findWorktree(name string) (*GitWorktree, error) {
+	wts, err := a.r.Worktrees()
+	if err != nil {
+		return nil, err
+	}
+	abs, _ := filepath.Abs(name)
+	for _, wt := range wts {
+		if wt.Branch == name || filepath.Base(wt.Path) == name || samePath(wt.Path, abs) {
+			return &wt, nil
+		}
+	}
+	return nil, fmt.Errorf("no worktree matches %q (see agentctl list)", name)
+}
+
+// resolve finds a worktree by live agent name or workspace label (works from
+// anywhere), or by branch / dir name in the current repo.
+func (a *app) resolve(name string) (*target, error) {
+	wss, err := a.h.Workspaces()
+	if err != nil {
+		return nil, err
+	}
+	agents, _ := a.h.Agents()
+	checkout := func(wsID string) string {
+		for _, w := range wss {
+			if w.WorkspaceID == wsID && w.Worktree != nil {
+				return w.Worktree.CheckoutPath
+			}
+		}
+		return ""
+	}
+
+	path := ""
+	for _, ag := range agents {
+		if ag.Name == name {
+			path = firstNonEmpty(checkout(ag.WorkspaceID), ag.Cwd)
+		}
+	}
+	if path == "" && a.r != nil {
+		if wt, err := a.findWorktree(name); err == nil {
+			path = wt.Path
+		}
+	}
+	if path == "" {
+		for _, w := range wss {
+			if w.Worktree != nil && (w.Label == name || filepath.Base(w.Worktree.CheckoutPath) == name) {
+				path = w.Worktree.CheckoutPath
+			}
+		}
+	}
+	if path == "" {
+		return nil, fmt.Errorf("no agent or worktree matches %q (see agentctl list)", name)
+	}
+
+	r, err := findRepo(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	cfg, err := loadConfig(r)
+	if err != nil {
+		return nil, err
+	}
+	t := &target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}
+	for _, w := range wss {
+		if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, t.path) {
+			t.ws = w.WorkspaceID
+		}
+	}
+	return t, nil
+}
+
+func (a *app) list() error {
+	wss, err := a.h.Workspaces()
+	if err != nil {
+		return err
+	}
+	agents, err := a.h.Agents()
+	if err != nil {
+		return err
+	}
+	byID := map[string]Workspace{}
+	for _, w := range wss {
+		byID[w.WorkspaceID] = w
+	}
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "AGENT\tSTATUS\tREPO\tBRANCH\tSLOT\tWORKSPACE\tPATH")
+	seen := map[string]bool{}
+	row := func(agent, status, path, ws string) {
+		repo, branch, slot := "-", "-", "-"
+		if r, err := findRepo(path); err == nil {
+			repo, branch = r.Name, orDash(r.Branch)
+			slot = orDash(readEnv(filepath.Join(r.Checkout, a.cfgFor(r).EnvFile))[slotVar])
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", agent, status, repo, branch, slot, orDash(ws), tilde(path))
+	}
+	for _, ag := range agents {
+		path := ag.Cwd
+		if w := byID[ag.WorkspaceID]; w.Worktree != nil {
+			path = w.Worktree.CheckoutPath
+		}
+		seen[path] = true
+		row(ag.Name, ag.AgentStatus, path, ag.WorkspaceID)
+	}
+
+	// Worktrees in this repo that have no agent right now.
+	if a.r != nil {
+		wts, _ := a.r.Worktrees()
+		for _, wt := range wts {
+			// Tools like review bots keep throwaway worktrees inside .git; skip them.
+			if seen[wt.Path] || wt.Path == a.r.Primary || strings.Contains(wt.Path, "/.git/") {
+				continue
+			}
+			ws, status := "", "stopped"
+			for _, w := range wss {
+				if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, wt.Path) {
+					ws, status = w.WorkspaceID, "no agent"
+				}
+			}
+			row("-", status, wt.Path, ws)
+		}
+	}
+	return tw.Flush()
+}
+
+func (a *app) cfgFor(r *Repo) Config {
+	if a.r != nil && a.r.Primary == r.Primary {
+		return a.cfg
+	}
+	if cfg, err := loadConfig(r); err == nil {
+		return cfg
+	}
+	return defaultConfig()
+}
+
+func (a *app) goTo(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: agentctl go <agent|branch>")
+	}
+	t, err := a.resolve(args[0])
+	if err != nil {
+		return err
+	}
+	if t.ws == "" {
+		opened, err := a.h.WorktreeOpen(t.repo.Primary, t.path, filepath.Base(t.path))
+		if err != nil {
+			return err
+		}
+		t.ws = opened.Workspace.WorkspaceID
+	}
+	tab := ""
+	agents, _ := a.h.Agents()
+	for _, ag := range agents {
+		if ag.WorkspaceID == t.ws {
+			tab = ag.TabID
+			break
+		}
+	}
+	if err := a.h.Focus(t.ws, tab); err != nil {
+		return err
+	}
+	if os.Getenv("HERDR_ENV") != "1" {
+		fmt.Printf("Focused herdr workspace %s. Run `herdr` to attach.\n", t.ws)
+	}
+	return nil
+}
+
+// destroy stops the agent (by closing its herdr workspace), runs teardown,
+// removes the worktree and deletes the branch. Without --force it refuses
+// when work would be lost.
+func (a *app) destroy(args []string) error {
+	if len(args) != 1 {
+		return errors.New("usage: agentctl destroy <agent|branch> [--force] [--keep-branch]")
+	}
+	t, err := a.resolve(args[0])
+	if err != nil {
+		return err
+	}
+	if t.path == t.repo.Primary {
+		return errors.New("refusing to destroy the primary checkout")
+	}
+	if cwd, _ := os.Getwd(); samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/") {
+		return errors.New("you are inside this worktree; cd out of it first")
+	}
+
+	if !a.o.force {
+		if problems := lostWork(t, a.o.keepBranch); len(problems) > 0 {
+			return fmt.Errorf("%s has work that would be lost:\n  %s\nCommit and push it, or run again with --force",
+				tilde(t.path), strings.Join(problems, "\n  "))
+		}
+	}
+	if a.o.dryRun {
+		fmt.Printf("would close workspace %s, run teardown %q, remove %s and delete branch %s\n",
+			orDash(t.ws), t.cfg.Teardown, t.path, orDash(t.branch))
+		return nil
+	}
+
+	// Close the workspace first so the agent and dev servers stop before
+	// teardown drops their database.
+	if t.ws != "" {
+		if err := a.h.WorkspaceClose(t.ws); err != nil {
+			return err
+		}
+		fmt.Printf("Stopped agent and closed herdr workspace %s\n", t.ws)
+	}
+
+	if len(t.cfg.Teardown) > 0 && dirExists(t.path) {
+		env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
+		vars := map[string]string{"repo": t.repo.Name, "primary": t.repo.Primary, "worktree": t.path,
+			"branch": t.branch, "slug": filepath.Base(t.path), "n": env[slotVar]}
+		for k := range t.cfg.Ports {
+			vars[k] = env[k]
+		}
+		for _, c := range t.cfg.Teardown {
+			c = expand(c, vars)
+			fmt.Println("$", c)
+			cmd := exec.Command("sh", "-c", c)
+			cmd.Dir, cmd.Stdout, cmd.Stderr = t.path, os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				fmt.Fprintf(os.Stderr, "warning: teardown command failed: %v\n", err)
+			}
+		}
+	}
+
+	if dirExists(t.path) {
+		if _, err := git(t.repo.Primary, "worktree", "remove", "--force", t.path); err != nil {
+			return err
+		}
+	}
+	_, _ = git(t.repo.Primary, "worktree", "prune")
+	fmt.Printf("Removed %s\n", tilde(t.path))
+
+	if !a.o.keepBranch && t.branch != "" {
+		if _, err := git(t.repo.Primary, "branch", "-D", t.branch); err != nil {
+			return err
+		}
+		fmt.Printf("Deleted branch %s\n", t.branch)
+	}
+	return nil
+}
+
+// lostWork lists uncommitted changes and commits that exist nowhere else.
+// Files agentctl wrote itself (env file, copied files) do not count.
+func lostWork(t *target, keepBranch bool) []string {
+	var problems []string
+	ours := map[string]bool{t.cfg.EnvFile: true}
+	for _, f := range t.cfg.Copy {
+		ours[f] = true
+	}
+	status, _ := git(t.path, "status", "--porcelain")
+	var dirty []string
+	for _, line := range strings.Split(status, "\n") {
+		if len(line) < 4 || ours[strings.TrimSpace(line[3:])] {
+			continue
+		}
+		dirty = append(dirty, strings.TrimSpace(line[3:]))
+	}
+	if len(dirty) > 0 {
+		if len(dirty) > 5 {
+			dirty = append(dirty[:5], "...")
+		}
+		problems = append(problems, fmt.Sprintf("uncommitted changes: %s", strings.Join(dirty, ", ")))
+	}
+	if t.branch != "" && !keepBranch {
+		// Commits only this branch has: not on a remote, not on another branch.
+		out, _ := git(t.path, "rev-list", "--count", t.branch, "--not", "--remotes", "--exclude="+t.branch, "--branches")
+		if out != "" && out != "0" {
+			problems = append(problems, fmt.Sprintf("%s commit(s) on %s that are not pushed", out, t.branch))
+		}
+	}
+	return problems
+}
+
+func dirExists(p string) bool {
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}

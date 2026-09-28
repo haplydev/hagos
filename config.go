@@ -1,0 +1,177 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+// Config is merged from three layers, later wins:
+//  1. ~/.config/agentctl/config.toml (top level)
+//  2. ~/.config/agentctl/config.toml [repos.<repo name>]
+//  3. <primary checkout>/.agentctl.toml
+type Config struct {
+	Agent          string            `toml:"agent"`
+	AgentArgs      []string          `toml:"agent_args"`
+	BranchPrefix   string            `toml:"branch_prefix"`
+	WorktreeDir    string            `toml:"worktree_dir"`
+	Base           string            `toml:"base"`
+	EnvFile        string            `toml:"env_file"`
+	Copy           []string          `toml:"copy"`
+	PortStride     int               `toml:"port_stride"`
+	Ports          map[string]int    `toml:"ports"`
+	Env            map[string]string `toml:"env"`
+	Prepare        []string          `toml:"prepare"`
+	Setup          []string          `toml:"setup"`
+	Teardown       []string          `toml:"teardown"`
+	LinearTeams    []string          `toml:"linear_teams"`
+	SentryProjects []string          `toml:"sentry_projects"`
+	Prompts        map[string]string `toml:"prompts"`
+
+	portsSet bool // true when some layer defined [ports], which turns off auto-detection
+}
+
+func defaultConfig() Config {
+	return Config{
+		Agent:       "claude",
+		WorktreeDir: ".worktrees",
+		EnvFile:     ".env",
+		Copy:        []string{".env", ".env.local"},
+		PortStride:  10,
+		Ports:       map[string]int{},
+		Env:         map[string]string{},
+		Prompts:     map[string]string{},
+	}
+}
+
+func configHome() string {
+	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
+		return filepath.Join(d, "agentctl")
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".config", "agentctl")
+}
+
+func loadConfig(r *Repo) (Config, error) {
+	cfg := defaultConfig()
+
+	global := filepath.Join(configHome(), "config.toml")
+	if data, err := os.ReadFile(global); err == nil {
+		var raw map[string]toml.Primitive
+		md, err := toml.Decode(string(data), &raw)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: %w", global, err)
+		}
+		if err := cfg.apply(md, raw); err != nil {
+			return cfg, fmt.Errorf("%s: %w", global, err)
+		}
+		if p, ok := raw["repos"]; ok {
+			var repos map[string]map[string]toml.Primitive
+			if err := md.PrimitiveDecode(p, &repos); err != nil {
+				return cfg, fmt.Errorf("%s: repos: %w", global, err)
+			}
+			if rc, ok := repos[r.Name]; ok {
+				if err := cfg.apply(md, rc); err != nil {
+					return cfg, fmt.Errorf("%s: repos.%s: %w", global, r.Name, err)
+				}
+			}
+		}
+	}
+
+	local := filepath.Join(r.Primary, ".agentctl.toml")
+	if data, err := os.ReadFile(local); err == nil {
+		var raw map[string]toml.Primitive
+		md, err := toml.Decode(string(data), &raw)
+		if err != nil {
+			return cfg, fmt.Errorf("%s: %w", local, err)
+		}
+		if err := cfg.apply(md, raw); err != nil {
+			return cfg, fmt.Errorf("%s: %w", local, err)
+		}
+	}
+	return cfg, nil
+}
+
+// apply overwrites only the keys a layer defines. Tables ([ports], [env],
+// [prompts]) are merged key by key.
+func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
+	v := reflect.ValueOf(c).Elem()
+	t := v.Type()
+	known := map[string]bool{"repos": true}
+	for i := 0; i < t.NumField(); i++ {
+		key := t.Field(i).Tag.Get("toml")
+		if key == "" {
+			continue
+		}
+		known[key] = true
+		p, ok := raw[key]
+		if !ok {
+			continue
+		}
+		field := v.Field(i)
+		if field.Kind() == reflect.Map {
+			fresh := reflect.New(field.Type())
+			if err := md.PrimitiveDecode(p, fresh.Interface()); err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			if field.IsNil() {
+				field.Set(reflect.MakeMap(field.Type()))
+			}
+			iter := fresh.Elem().MapRange()
+			for iter.Next() {
+				field.SetMapIndex(iter.Key(), iter.Value())
+			}
+			if key == "ports" {
+				c.portsSet = true
+			}
+			continue
+		}
+		if err := md.PrimitiveDecode(p, field.Addr().Interface()); err != nil {
+			return fmt.Errorf("%s: %w", key, err)
+		}
+	}
+	for k := range raw {
+		if !known[k] {
+			return fmt.Errorf("unknown key %q", k)
+		}
+	}
+	return nil
+}
+
+func (c Config) worktreeRoot(r *Repo) string {
+	dir := expandHome(strings.ReplaceAll(c.WorktreeDir, "{repo}", r.Name))
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(r.Primary, dir)
+	}
+	return dir
+}
+
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		return filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	return p
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// expand replaces {name} placeholders. Unknown placeholders are left alone.
+func expand(s string, vars map[string]string) string {
+	for k, v := range vars {
+		s = strings.ReplaceAll(s, "{"+k+"}", v)
+	}
+	return s
+}

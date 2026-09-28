@@ -1,0 +1,189 @@
+package main
+
+import (
+	"fmt"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Task is what the agent should work on, parsed from the positional args.
+type Task struct {
+	Kind  string // "", "linear", "sentry", "issue" (either one), "prompt"
+	ID    string // issue identifier, or the URL we got
+	Title string // slug hint from a URL, used in the branch name
+	Notes string // free text after the issue, passed on to the agent
+}
+
+var (
+	linearLike = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,9}-[0-9]+$`)
+	sentryLike = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(-[A-Za-z0-9_]+)*-[0-9A-Za-z]+$`)
+)
+
+// parseTask decides what the args mean. force is "linear" or "sentry" from
+// --linear / --sentry.
+func parseTask(args []string, force string, cfg Config) Task {
+	if len(args) == 0 {
+		return Task{}
+	}
+	first, rest := args[0], strings.Join(args[1:], " ")
+
+	if t, ok := parseURL(first); ok {
+		t.Notes = rest
+		return t
+	}
+	last := first[strings.LastIndex(first, "-")+1:]
+	if strings.ContainsAny(first, " \t\n") || !sentryLike.MatchString(first) || !strings.ContainsAny(last, "0123456789") {
+		return Task{Kind: "prompt", Notes: strings.Join(args, " ")}
+	}
+
+	id := strings.ToUpper(first)
+	t := Task{ID: id, Notes: rest}
+	prefix := id[:strings.LastIndex(id, "-")]
+	switch {
+	case force != "":
+		t.Kind = force
+	case containsFold(cfg.LinearTeams, prefix):
+		t.Kind = "linear"
+	case containsFold(cfg.SentryProjects, prefix):
+		t.Kind = "sentry"
+	case linearLike.MatchString(id) && len(cfg.LinearTeams) > 0:
+		// Teams are configured and this is not one of them: most likely Sentry.
+		t.Kind = "sentry"
+	case linearLike.MatchString(id):
+		// TEAM-123 is valid for both Linear and Sentry. Let the agent look it up.
+		t.Kind = "issue"
+	default:
+		// Letters in the suffix (MYAPP-1A3) or several dashes (MYAPP-JS-19E)
+		// only fit Sentry short IDs.
+		t.Kind = "sentry"
+	}
+	return t
+}
+
+func parseURL(s string) (Task, bool) {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return Task{}, false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	switch {
+	case strings.HasSuffix(u.Host, "linear.app"):
+		// https://linear.app/<workspace>/issue/<ID>/<title-slug>
+		for i, p := range parts {
+			if p == "issue" && i+1 < len(parts) {
+				t := Task{Kind: "linear", ID: strings.ToUpper(parts[i+1])}
+				if i+2 < len(parts) {
+					t.Title = parts[i+2]
+				}
+				return t, true
+			}
+		}
+		return Task{Kind: "linear", ID: s}, true
+	case strings.Contains(u.Host, "sentry"):
+		// https://<org>.sentry.io/issues/<numeric id>/
+		for i, p := range parts {
+			if p == "issues" && i+1 < len(parts) {
+				return Task{Kind: "sentry", ID: s, Title: parts[i+1]}, true
+			}
+		}
+		return Task{Kind: "sentry", ID: s}, true
+	}
+	return Task{Kind: "prompt", Notes: s}, true
+}
+
+func containsFold(list []string, s string) bool {
+	return slices.ContainsFunc(list, func(x string) bool { return strings.EqualFold(x, s) })
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slugify(s string, max int) string {
+	s = strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
+	if len(s) > max {
+		s = strings.TrimRight(s[:max], "-")
+		if i := strings.LastIndex(s, "-"); i > max/2 {
+			s = s[:i]
+		}
+	}
+	return s
+}
+
+// Branch is the default branch name for a task (before branch_prefix).
+func (t Task) Branch(now time.Time) string {
+	switch t.Kind {
+	case "linear", "issue":
+		if strings.HasPrefix(t.ID, "http") {
+			break
+		}
+		return slugify(strings.TrimSpace(t.ID+" "+t.Title), 50)
+	case "sentry":
+		if strings.HasPrefix(t.ID, "http") {
+			return "sentry-" + slugify(t.Title, 40)
+		}
+		return "sentry-" + slugify(t.ID, 40)
+	case "prompt":
+		words := strings.Fields(t.Notes)
+		if len(words) > 6 {
+			words = words[:6]
+		}
+		if s := slugify(strings.Join(words, " "), 40); s != "" {
+			return s
+		}
+	}
+	return "agent-" + now.Format("0102-1504")
+}
+
+// Label is the short name shown for the workspace in herdr.
+func (t Task) Label(branch string) string {
+	if (t.Kind == "linear" || t.Kind == "issue" || t.Kind == "sentry") && !strings.HasPrefix(t.ID, "http") {
+		return t.ID
+	}
+	return branch
+}
+
+var defaultPrompts = map[string]string{
+	"linear": `Work on Linear issue {id}.
+
+Fetch the issue (description, comments, linked issues) with your Linear tools. Understand what is asked and look at the relevant code, then implement it. Run the relevant tests and linters. When you are done, give a short summary of what you changed and what I should check.`,
+
+	"sentry": `Investigate Sentry issue {id}.
+
+Fetch the issue and its latest events (stack trace, breadcrumbs, tags) with your Sentry tools. Find the root cause in this codebase and fix it, with a regression test where it makes sense. If it is not a real bug or cannot be fixed in code, explain why instead of changing code. When you are done, summarize the root cause and the fix.`,
+
+	"issue": `Work on issue {id}.
+
+It is either a Linear issue or a Sentry short ID. Look it up with your Linear tools first, and with your Sentry tools if Linear does not have it. For a Linear issue: implement what it asks. For a Sentry issue: find the root cause and fix it, with a regression test where it makes sense. Run the relevant tests and linters. When you are done, give a short summary of what you changed and what I should check.`,
+
+	"prompt": `{notes}`,
+}
+
+// Prompt builds the initial prompt for the agent, or "" to start it empty.
+func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]string) string {
+	if t.Kind == "" {
+		return ""
+	}
+	tmpl := cfg.Prompts[t.Kind]
+	if tmpl == "" {
+		tmpl = defaultPrompts[t.Kind]
+	}
+	v := map[string]string{"id": t.ID, "notes": t.Notes}
+	for k, val := range vars {
+		v[k] = val
+	}
+	p := expand(tmpl, v)
+	if t.Kind != "prompt" && t.Notes != "" && !strings.Contains(tmpl, "{notes}") {
+		p += "\n\nExtra instructions: " + t.Notes
+	}
+	if len(portEnv) > 0 {
+		var kv []string
+		for _, k := range sortedKeys(portEnv) {
+			kv = append(kv, k+"="+portEnv[k])
+		}
+		p += fmt.Sprintf("\n\n(Context: you are in a git worktree on branch %s. It has its own dev server ports so it can run next to other checkouts: %s. These are set in your environment and in %s.)",
+			vars["branch"], strings.Join(kv, ", "), cfg.EnvFile)
+	}
+	return p
+}
