@@ -7,3 +7,9 @@ install:
 
 test:
 	go test ./...
+
+# Format all Go files in place and list the ones that changed.
+fmt:
+	gofmt -l -w .
+
+.PHONY: install test fmt
