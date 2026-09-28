@@ -195,6 +195,10 @@ func TestProxy(t *testing.T) {
 	if rec := do("eng-1.myapp.local", "127.0.0.1:5000"); rec.Code != 200 || rec.Body.String() != "host=eng-1.myapp.local" {
 		t.Errorf("proxied: %d %q", rec.Code, rec.Body.String())
 	}
+	r.routes["sb-1.lib.local"] = route{host: "sb-1.lib.local", name: "sb-1", port: port, localhost: true}
+	if rec := do("sb-1.lib.local", "127.0.0.1:5000"); rec.Body.String() != "host=localhost:"+strconv.Itoa(port) {
+		t.Errorf("proxy_localhost: %q", rec.Body.String())
+	}
 	if rec := do("eng-1.myapp.local", "192.168.1.20:5000"); rec.Code != http.StatusForbidden {
 		t.Errorf("remote client: got %d, want 403", rec.Code)
 	}

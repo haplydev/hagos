@@ -38,7 +38,10 @@ func (a *app) dev(args []string) error {
 		return fmt.Errorf("no dev command for %s: set dev = \"...\" in the config", t.repo.Name)
 	}
 
-	fileEnv := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
+	fileEnv, err := ensurePorts(t)
+	if err != nil {
+		return err
+	}
 	name := filepath.Base(t.path)
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, name)
 	vars["n"] = fileEnv[slotVar]
@@ -68,12 +71,20 @@ func (a *app) dev(args []string) error {
 		}
 		t.ws = opened.Workspace.WorkspaceID
 	}
+	port, _ := strconv.Atoi(fileEnv[t.cfg.WebPort])
 	tabID := ""
 	tabs, _ := a.h.Tabs(t.ws)
 	for _, tab := range tabs {
 		if tab.Label == "dev" {
 			tabID = tab.TabID
 		}
+	}
+	// A dev tab whose app does not answer has stopped or failed (for example
+	// started before the worktree had its ports): replace it.
+	if tabID != "" && port > 0 && !portBusy(port) {
+		_ = a.h.TabClose(tabID)
+		fmt.Printf("The old dev tab was not serving port %d; starting it again\n", port)
+		tabID = ""
 	}
 	if tabID == "" {
 		opened, err := a.h.TabCreate(t.ws, t.path, "dev", env)
@@ -92,7 +103,6 @@ func (a *app) dev(args []string) error {
 		_ = a.h.Focus(t.ws, tabID)
 	}
 
-	port, _ := strconv.Atoi(fileEnv[t.cfg.WebPort])
 	local := ""
 	if port > 0 {
 		local = fmt.Sprintf("http://localhost:%d", port)
@@ -123,4 +133,56 @@ func (a *app) dev(args []string) error {
 	}
 	fmt.Println()
 	return errors.New("the app did not answer within 2 minutes; check the dev tab")
+}
+
+// ensurePorts gives a worktree the configured ports it does not have yet, for
+// example when the repo got its config after the worktree was made. It keeps
+// the worktree's slot when it has one.
+func ensurePorts(t *target) (map[string]string, error) {
+	envPath := filepath.Join(t.path, t.cfg.EnvFile)
+	fileEnv := readEnv(envPath)
+	missing := map[string]int{}
+	for k, base := range t.cfg.Ports {
+		if _, ok := fileEnv[k]; !ok {
+			missing[k] = base
+		}
+	}
+	if len(missing) == 0 {
+		return fileEnv, nil
+	}
+	env := map[string]string{}
+	n, err := strconv.Atoi(fileEnv[slotVar])
+	if err != nil || n < 1 {
+		var ports map[string]int
+		if n, ports, err = allocatePorts(t.repo, t.cfg, t.cfg.Ports, t.path); err != nil {
+			return nil, err
+		}
+		for k := range missing {
+			env[k] = strconv.Itoa(ports[k])
+		}
+		env[slotVar] = strconv.Itoa(n)
+	} else {
+		for k, base := range missing {
+			env[k] = strconv.Itoa(base + n*max(t.cfg.PortStride, 1))
+		}
+	}
+	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+	vars["n"] = strconv.Itoa(n)
+	for k, v := range fileEnv {
+		vars[k] = v
+	}
+	for k, v := range env {
+		vars[k] = v
+	}
+	for k, v := range t.cfg.Env {
+		if _, ok := fileEnv[k]; !ok {
+			env[k] = expand(v, vars)
+		}
+	}
+	if err := writeEnv(envPath, env); err != nil {
+		return nil, err
+	}
+	_ = t.repo.ExcludePath(t.path, t.cfg.EnvFile)
+	fmt.Printf("Gave %s its own ports: %s\n", filepath.Base(t.path), formatEnv(env))
+	return readEnv(envPath), nil
 }

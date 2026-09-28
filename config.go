@@ -34,6 +34,7 @@ type Config struct {
 	Dev            string            `toml:"dev,omitempty"`
 	WebPort        string            `toml:"web_port,omitempty"`
 	ProxyPort      int               `toml:"proxy_port,omitempty"`
+	ProxyLocalhost bool              `toml:"proxy_localhost,omitempty"`
 	Files          map[string]string `toml:"files,omitempty"`
 	Prepare        []string          `toml:"prepare,omitempty"`
 	Setup          []string          `toml:"setup,omitempty"`

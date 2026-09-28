@@ -366,6 +366,8 @@ func (a *app) launch(task Task) error {
 		if err := writeEnv(filepath.Join(path, a.cfg.EnvFile), env); err != nil {
 			return err
 		}
+		// The env file is agentctl's; keep agents from committing it.
+		_ = a.r.ExcludePath(path, a.cfg.EnvFile)
 	}
 	if err := writeFiles(a.r, a.cfg, path, vars); err != nil {
 		return err

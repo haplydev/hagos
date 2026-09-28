@@ -36,6 +36,7 @@ type route struct {
 	port             int
 	index            bool
 	agent            string // agent status, "" when no agent runs
+	localhost        bool   // send Host: localhost:<port> (proxy_localhost)
 }
 
 type router struct {
@@ -138,6 +139,10 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = pr.In.Host // the app sees its own name (CSRF, links)
+			if rt.localhost {
+				// For apps that only accept localhost (Storybook's host check).
+				pr.Out.Host = "localhost:" + strconv.Itoa(rt.port)
+			}
 			pr.SetXForwarded()
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
@@ -240,7 +245,8 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 		}
 		repo := filepath.Base(root)
 		host := hostName(repo, path)
-		routes[host] = route{host: host, name: filepath.Base(path), repo: repo, path: path, port: port, agent: agentByWS[w.WorkspaceID]}
+		routes[host] = route{host: host, name: filepath.Base(path), repo: repo, path: path, port: port,
+			agent: agentByWS[w.WorkspaceID], localhost: cfg.ProxyLocalhost}
 		index := slugify(repo, 30) + ".local"
 		routes[index] = route{host: index, repo: repo, index: true}
 	}

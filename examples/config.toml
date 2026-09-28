@@ -15,6 +15,7 @@
 # dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
+# proxy_localhost = true          # send the app Host: localhost:<port>, for apps that only accept localhost (Storybook)
 # prepare = []                    # commands run before herdr opens the worktree (blocking)
 # setup = []                      # commands run in the "shell" tab
 # teardown = []                   # commands run by agentctl destroy
