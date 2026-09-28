@@ -183,11 +183,17 @@ type app struct {
 // launch creates (or reuses) a worktree for the task and starts the agent in it.
 func (a *app) launch(task Task) error {
 	branch := a.o.branch
-	if branch == "" {
+	switch {
+	case branch == "":
 		branch = a.cfg.BranchPrefix + task.Branch(time.Now())
+	case !strings.Contains(branch, "/"):
+		// A plain -b name gets the prefix too. Names with a slash
+		// (ola/fix-x, you/foo) are used as given.
+		branch = a.cfg.BranchPrefix + branch
 	}
-	slug := slugify(branch[strings.LastIndex(branch, "/")+1:], 60)
-	label := task.Label(branch)
+	short := branch[strings.LastIndex(branch, "/")+1:]
+	slug := slugify(short, 60)
+	label := task.Label(short)
 
 	if wt := a.r.FindWorktree(branch); wt != nil {
 		if wt.Path == a.r.Primary {

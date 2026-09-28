@@ -5,7 +5,7 @@
 
 # agent = "claude"                # herdr agent kind (claude, codex, opencode, ...)
 # agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
-# branch_prefix = "you/"
+# branch_prefix = "you/"        # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
 # base = "origin/main"            # default: fresh fetch of origin's default branch
 # prepare = []                   # commands run before herdr opens the worktree (blocking)

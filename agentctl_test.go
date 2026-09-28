@@ -158,3 +158,10 @@ func TestNotification(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultBranchPrefix(t *testing.T) {
+	p := defaultConfig().BranchPrefix
+	if p == "" || !strings.HasSuffix(p, "/") || strings.Count(p, "/") != 1 {
+		t.Errorf("BranchPrefix = %q, want \"<user>/\"", p)
+	}
+}

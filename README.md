@@ -23,7 +23,7 @@ agentctl watch --install          # notifications, runs at login
 
 ## What happens
 
-1. Makes a branch from the task (`eng-123`, `sentry-myapp-js-19e`, `fix-the-flaky-test`), based on a fresh `origin/<default branch>`.
+1. Makes a branch from the task, starting with your login name (`you/eng-123`, `you/sentry-myapp-js-19e`, `you/fix-the-flaky-test`), based on a fresh `origin/<default branch>`.
 2. `git worktree add` puts the worktree in `<repo>/.worktrees/<slug>` (added to `.git/info/exclude`). Being inside the repo means Claude's folder trust carries over.
 3. Picks a free port slot N and writes the ports to the worktree's `.env`, plus `AGENTCTL_SLOT=N`. A slot is free when none of its ports are listening and no other worktree's `.env` claims them.
 4. Runs the `prepare` commands in your terminal. Nothing in Herdr has opened a shell there yet, so shell hooks (mise, direnv) see a ready worktree.

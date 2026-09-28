@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -38,15 +39,28 @@ type Config struct {
 
 func defaultConfig() Config {
 	return Config{
-		Agent:       "claude",
-		WorktreeDir: ".worktrees",
-		EnvFile:     ".env",
-		Copy:        []string{".env", ".env.local"},
-		PortStride:  10,
-		Ports:       map[string]int{},
-		Env:         map[string]string{},
-		Prompts:     map[string]string{},
+		Agent:        "claude",
+		BranchPrefix: userPrefix(),
+		WorktreeDir:  ".worktrees",
+		EnvFile:      ".env",
+		Copy:         []string{".env", ".env.local"},
+		PortStride:   10,
+		Ports:        map[string]int{},
+		Env:          map[string]string{},
+		Prompts:      map[string]string{},
 	}
+}
+
+// userPrefix is "<login name>/", the default start of every branch name.
+func userPrefix() string {
+	name := os.Getenv("USER")
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		name = u.Username
+	}
+	if name = slugify(name, 30); name == "" {
+		return ""
+	}
+	return name + "/"
 }
 
 func configHome() string {
