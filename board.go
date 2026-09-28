@@ -28,7 +28,13 @@ func (a *app) board(args []string) error {
 	case len(args) == 0 && a.r != nil && a.r.Checkout != a.r.Primary:
 		t, err = a.resolve(a.r.Checkout)
 	default:
-		return errors.New("usage: agentctl board <name>")
+		name, err := a.pickWorktree("board")
+		if err != nil {
+			return err
+		}
+		if t, err = a.resolve(name); err != nil {
+			return err
+		}
 	}
 	if err != nil {
 		return err

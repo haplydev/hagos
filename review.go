@@ -34,7 +34,13 @@ func (a *app) review(args []string) error {
 	case len(args) == 0 && a.r != nil && a.r.Checkout != a.r.Primary:
 		t, err = a.resolve(a.r.Checkout)
 	default:
-		return errors.New("usage: agentctl review <name> [--fix | --send] [--agent KIND]")
+		name, err := a.pickWorktree("review")
+		if err != nil {
+			return err
+		}
+		if t, err = a.resolve(name); err != nil {
+			return err
+		}
 	}
 	if err != nil {
 		return err
@@ -62,6 +68,7 @@ func (a *app) review(args []string) error {
 		return a.sendReview(t, "")
 	}
 
+	fmt.Printf("Starting a review of %s (the reviewer takes a few seconds to start)...\n", filepath.Base(t.path))
 	rv, err := a.startReview(t, a.o.agent)
 	if err != nil {
 		return err

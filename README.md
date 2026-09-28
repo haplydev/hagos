@@ -34,6 +34,14 @@ agentctl watch --install          # notifications + local names, runs at login
 
 `agentctl board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked.
 
+## Picking a worktree
+
+Leave out the name and `go`, `dev`, `review`, `board` and `destroy` open an fzf picker with your worktrees (name, repo, status, description) and a live preview of the agent's screen. Inside a worktree, `dev`, `review` and `board` use that worktree.
+
+## Completion
+
+zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_agentctl`); elsewhere run `agentctl completion zsh > <dir in $fpath>/_agentctl`. Worktree names complete with their repo, status and description, e.g. after `agentctl review <Tab>`.
+
 ## Local names
 
 `agentctl dev <agent>` runs the repo's `dev` command in a `dev` tab (with the worktree's ports) and opens `http://<agent>.<repo>.local`. `http://<repo>.local` lists all worktrees of that repo with branch, agent status and whether the app runs.
@@ -90,5 +98,5 @@ Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[pro
 ## Install
 
 ```sh
-make install   # builds to ~/.local/bin/agentctl and restarts the watcher
+make install   # builds to ~/.local/bin/agentctl, installs zsh completion, restarts the watcher
 ```

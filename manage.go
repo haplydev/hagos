@@ -206,6 +206,13 @@ func (a *app) cfgFor(r *Repo) Config {
 }
 
 func (a *app) goTo(args []string) error {
+	if len(args) == 0 {
+		name, err := a.pickWorktree("go")
+		if err != nil {
+			return err
+		}
+		args = []string{name}
+	}
 	if len(args) != 1 {
 		return errors.New("usage: agentctl go <agent|branch>")
 	}
@@ -241,6 +248,13 @@ func (a *app) goTo(args []string) error {
 // removes the worktree and deletes the branch. Without --force it refuses
 // when work would be lost.
 func (a *app) destroy(args []string) error {
+	if len(args) == 0 {
+		name, err := a.pickWorktree("destroy")
+		if err != nil {
+			return err
+		}
+		args = []string{name}
+	}
 	if len(args) != 1 {
 		return errors.New("usage: agentctl destroy <agent|branch> [--force] [--keep-branch]")
 	}

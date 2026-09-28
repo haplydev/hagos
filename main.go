@@ -32,6 +32,7 @@ Usage:
                                    files), or open the home config
   agentctl config init             let Claude study the repo and draft its config
                                    (--local: <repo>/.agentctl.toml, --yes)
+  agentctl completion zsh          print the zsh completion script
   agentctl watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
                                    at login (--uninstall)
@@ -158,6 +159,9 @@ func run(argv []string) error {
 	if err != nil {
 		return err
 	}
+	if len(o.args) > 0 && o.args[0] == "completion" {
+		return completion(o.args[1:])
+	}
 	// A bare `agentctl` is most likely a mistake, not a request for an agent.
 	if len(argv) == 0 || o.help || (len(o.args) > 0 && o.args[0] == "help") {
 		fmt.Print(usage)
@@ -201,6 +205,10 @@ func run(argv []string) error {
 			return a.configCmd(o.args[1:])
 		case "board":
 			return a.board(o.args[1:])
+		case "__complete":
+			return a.complete(o.args[1:])
+		case "__preview":
+			return a.preview(o.args[1:])
 		}
 	}
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.

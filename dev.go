@@ -26,7 +26,13 @@ func (a *app) dev(args []string) error {
 			return err
 		}
 	default:
-		return errors.New("usage: agentctl dev <agent|branch> (or run it inside a worktree)")
+		name, err := a.pickWorktree("dev")
+		if err != nil {
+			return err
+		}
+		if t, err = a.resolve(name); err != nil {
+			return err
+		}
 	}
 	if t.cfg.Dev == "" {
 		return fmt.Errorf("no dev command for %s: set dev = \"...\" in the config", t.repo.Name)
