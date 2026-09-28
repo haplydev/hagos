@@ -26,6 +26,8 @@ Usage:
                                    branch; --fix then sends the findings to the
                                    author, --send sends an existing review,
                                    --show prints it
+  agentctl board [name]            the agent explains its change on Whiteboard
+                                   (dev.fast), which then opens it
   agentctl config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
   agentctl config init             let Claude study the repo and draft its config
@@ -197,6 +199,8 @@ func run(argv []string) error {
 			return a.review(o.args[1:])
 		case "config":
 			return a.configCmd(o.args[1:])
+		case "board":
+			return a.board(o.args[1:])
 		}
 	}
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.

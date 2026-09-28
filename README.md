@@ -30,6 +30,10 @@ agentctl watch --install          # notifications + local names, runs at login
 
 `agentctl list` shows what each agent works on in the DESCRIPTION column: the agent's own terminal title (Claude and Codex set it to a short summary of the conversation), or else the task it was started with. It also shows the review state per worktree in the REVIEW column: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
 
+## Whiteboard
+
+`agentctl board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked.
+
 ## Local names
 
 `agentctl dev <agent>` runs the repo's `dev` command in a `dev` tab (with the worktree's ports) and opens `http://<agent>.<repo>.local`. `http://<repo>.local` lists all worktrees of that repo with branch, agent status and whether the app runs.
