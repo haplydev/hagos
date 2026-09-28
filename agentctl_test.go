@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -310,5 +311,18 @@ func TestReviewState(t *testing.T) {
 	os.Chtimes(review, later.Add(time.Minute), later.Add(time.Minute))
 	if got := reviewState(tg, false); got != "clean" {
 		t.Errorf("clean review: %q", got)
+	}
+}
+
+func TestBareCommandPrintsHelp(t *testing.T) {
+	old := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	err := run(nil)
+	w.Close()
+	os.Stdout = old
+	out, _ := io.ReadAll(r)
+	if err != nil || !strings.Contains(string(out), "Usage:") {
+		t.Errorf("run() = %v, output %q", err, out)
 	}
 }

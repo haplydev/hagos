@@ -3,7 +3,8 @@
 Start coding agents in [Herdr](https://herdr.dev), one git worktree per task.
 
 ```sh
-agentctl                          # new worktree + claude
+agentctl                          # prints help
+agentctl -b my-idea               # new worktree + agent without a task
 agentctl ENG-123                  # Linear or Sentry issue
 agentctl MYAPP-JS-19E            # Sentry short ID
 agentctl https://linear.app/...   # issue URL (Linear or Sentry)

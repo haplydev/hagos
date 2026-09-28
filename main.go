@@ -30,7 +30,7 @@ Usage:
                                    at login (--uninstall)
 
 Examples:
-  agentctl                         new worktree, empty agent
+  agentctl -b my-idea              new worktree, agent without a task
   agentctl ENG-123                 Linear or Sentry issue (the agent looks it up)
   agentctl MYAPP-JS-19E            Sentry issue
   agentctl https://linear.app/...  issue by URL
@@ -143,7 +143,8 @@ func run(argv []string) error {
 	if err != nil {
 		return err
 	}
-	if o.help || (len(o.args) > 0 && o.args[0] == "help") {
+	// A bare `agentctl` is most likely a mistake, not a request for an agent.
+	if len(argv) == 0 || o.help || (len(o.args) > 0 && o.args[0] == "help") {
 		fmt.Print(usage)
 		return nil
 	}
