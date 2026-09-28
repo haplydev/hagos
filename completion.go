@@ -116,6 +116,7 @@ _agentctl() {
     'destroy:stop the agent and remove the worktree'
     'config:show, edit or set up the config'
     'watch:notifications and local names'
+    'doctor:check the setup'
     'completion:print the shell completion script'
     'help:show help'
   )

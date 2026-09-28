@@ -106,6 +106,10 @@ Without config, agentctl reads `PORT` and `*_PORT` from `.env`, `.env.local`, `.
 
 Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's env files, and in prompts `{id}` and `{notes}`.
 
+## Doctor
+
+`agentctl doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier, Whiteboard), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.
+
 ## Install
 
 ```sh

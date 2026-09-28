@@ -1,0 +1,316 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// doctor checks everything agentctl relies on and says how to fix what is
+// missing. It changes nothing.
+type doctorReport struct {
+	fails, warns int
+}
+
+func (d *doctorReport) section(name string) { fmt.Printf("\n%s\n", name) }
+func (d *doctorReport) ok(msg string)       { fmt.Printf("  ✓ %s\n", msg) }
+func (d *doctorReport) warn(msg, fix string) {
+	d.warns++
+	fmt.Printf("  ! %s\n", msg)
+	if fix != "" {
+		fmt.Printf("    → %s\n", fix)
+	}
+}
+func (d *doctorReport) fail(msg, fix string) {
+	d.fails++
+	fmt.Printf("  ✗ %s\n", msg)
+	if fix != "" {
+		fmt.Printf("    → %s\n", fix)
+	}
+}
+
+func (a *app) doctor() error {
+	d := &doctorReport{}
+	fmt.Println("agentctl doctor")
+
+	d.section("Tools")
+	self, _ := os.Executable()
+	if onPath, err := exec.LookPath("agentctl"); err != nil {
+		d.warn("agentctl is not on your PATH", "add ~/.local/bin to PATH, or run make install")
+	} else if !samePath(onPath, self) {
+		d.warn("agentctl on your PATH is "+tilde(onPath)+", not this build ("+tilde(self)+")", "run make install")
+	} else {
+		d.ok("agentctl " + tilde(self))
+	}
+	d.checkHerdr(a.h)
+	d.tool("git", []string{"--version"}, true, "brew install git", "")
+	for _, kind := range uniq([]string{a.cfg.Agent, firstNonEmpty(a.cfg.ReviewAgent, "claude")}) {
+		d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the agent")
+	}
+	if a.cfg.ReviewAgent == "" {
+		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_agent chooses")
+	}
+	if d.tool("gh", []string{"--version"}, false, "brew install gh", "needed for ship and gc") {
+		if exec.Command("gh", "auth", "status").Run() != nil {
+			d.warn("gh is not logged in (ship and gc need it)", "gh auth login")
+		}
+	}
+	d.tool("fzf", []string{"--version"}, false, "brew install fzf", "for the worktree and repo pickers")
+	d.tool("terminal-notifier", []string{"-version"}, false, "brew install terminal-notifier", "so clicking a notification jumps to the agent")
+	if d.tool("whiteboard", []string{"version"}, false, "https://dev.fast/install", "for agentctl board") {
+		if !hasWhiteboardPlugin("claude") {
+			d.warn("claude is not connected to Whiteboard (agentctl board needs it)", "whiteboard connect claude")
+		}
+	}
+
+	d.section("Config")
+	home := filepath.Join(configHome(), "config.toml")
+	homeText, err := os.ReadFile(home)
+	switch {
+	case os.IsNotExist(err):
+		d.warn("no "+tilde(home)+" (defaults only)", "agentctl config init, in a repo you use")
+	default:
+		if _, err := loadConfig(&Repo{}); err != nil {
+			d.fail("config does not load: "+err.Error(), "agentctl config edit")
+		} else {
+			d.ok(tilde(home) + " loads")
+		}
+	}
+	known := map[string]bool{}
+	for _, kr := range knownRepos(a.cfg) {
+		known[kr.Name] = true
+	}
+	for _, name := range sectionNames(string(homeText)) {
+		r := &Repo{Name: name}
+		for _, kr := range knownRepos(a.cfg) {
+			if kr.Name == name {
+				r.Primary = kr.Path
+			}
+		}
+		if !known[name] {
+			d.warn(fmt.Sprintf("[repos.%s] is configured, but no repo %s was found in %s", name, name, strings.Join(a.cfg.ReposDirs, ", ")),
+				"set path in [repos."+name+"] or repos_dirs")
+			continue
+		}
+		if _, err := loadConfig(r); err != nil {
+			d.fail(fmt.Sprintf("[repos.%s] does not load: %v", name, err), "agentctl config edit")
+		} else {
+			d.ok(fmt.Sprintf("[repos.%s] → %s", name, tilde(r.Primary)))
+		}
+	}
+
+	d.section("Watch service (notifications, local names)")
+	plist := plistPath()
+	if _, err := os.Stat(plist); err != nil {
+		d.warn("not set up to start at login", "agentctl watch --install")
+	} else if out, err := exec.Command("plutil", "-extract", "ProgramArguments.0", "raw", plist).Output(); err == nil {
+		if bin := strings.TrimSpace(string(out)); !samePath(bin, self) {
+			d.warn("the LaunchAgent runs "+tilde(bin)+", not this build", "agentctl watch --install")
+		} else {
+			d.ok("starts at login (" + watchLabel + ")")
+		}
+	}
+	if watchServiceRunning() {
+		d.ok("running")
+		d.checkProxy(a.cfg.ProxyPort)
+	} else {
+		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "agentctl watch --install (or check ~/Library/Logs/agentctl-watch.log)")
+	}
+
+	d.section("Shell completion")
+	comp := filepath.Join(os.Getenv("HOME"), ".local", "share", "zsh", "site-functions", "_agentctl")
+	if data, err := os.ReadFile(comp); err != nil {
+		d.warn("zsh completion is not installed", "make install, or agentctl completion zsh > <dir in $fpath>/_agentctl")
+	} else if string(data) != zshCompletion {
+		d.warn("zsh completion is out of date", "make install")
+	} else {
+		d.ok("zsh completion is current")
+	}
+
+	if a.r != nil {
+		d.section("This repo: " + a.r.Name)
+		d.checkRepo(a.r, a.cfg)
+	}
+
+	fmt.Println()
+	switch {
+	case d.fails > 0:
+		fmt.Printf("%d problem(s), %d warning(s).\n", d.fails, d.warns)
+		return errors.New("some checks failed")
+	case d.warns > 0:
+		fmt.Printf("All good, %d warning(s).\n", d.warns)
+	default:
+		fmt.Println("All good.")
+	}
+	return nil
+}
+
+// tool checks that a command runs and shows its version. Required tools
+// fail, optional ones warn.
+func (d *doctorReport) tool(name string, versionArgs []string, required bool, fix, why string) bool {
+	path, err := exec.LookPath(name)
+	if err != nil {
+		msg := name + " not found"
+		if why != "" {
+			msg += " (" + why + ")"
+		}
+		if required {
+			d.fail(msg, fix)
+		} else {
+			d.warn(msg, fix)
+		}
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, path, versionArgs...).CombinedOutput()
+	version := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+	d.ok(strings.TrimSpace(name + " " + strings.TrimPrefix(version, name+" ")))
+	return true
+}
+
+func (d *doctorReport) checkHerdr(h Herdr) {
+	if _, err := exec.LookPath("herdr"); err != nil {
+		d.fail("herdr not found", "https://herdr.dev")
+		return
+	}
+	args := []string{"status"}
+	if h.Session != "" {
+		args = append([]string{"--session", h.Session}, args...)
+	}
+	out, _ := exec.Command("herdr", args...).CombinedOutput()
+	status := string(out)
+	field := func(section, key string) string {
+		i := strings.Index(status, section+":")
+		if i < 0 {
+			return ""
+		}
+		for _, line := range strings.Split(status[i:], "\n")[1:] {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasSuffix(line, ":") {
+				break
+			}
+			if k, v, ok := strings.Cut(line, ":"); ok && k == key {
+				return strings.TrimSpace(v)
+			}
+		}
+		return ""
+	}
+	client, server := field("client", "version"), field("server", "version")
+	switch {
+	case field("server", "status") != "running":
+		d.fail("herdr "+client+": the server is not running", "start herdr")
+	case field("server", "endpoint_compatible") == "no":
+		d.fail("herdr "+client+": the server ("+server+") is not compatible", "restart the herdr server when your agents are done")
+	case field("update", "server_binary_stale") == "yes":
+		d.warn("herdr "+client+": the server still runs "+server, "restart the herdr server when your agents are done")
+	default:
+		d.ok("herdr " + client + ", server running")
+	}
+}
+
+// checkProxy asks the proxy for a name that does not exist: agentctl's own
+// 404 page proves it answers on the port.
+func (d *doctorReport) checkProxy(port int) {
+	req, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+	req.Host = "agentctl-doctor.invalid"
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		d.fail(fmt.Sprintf("the proxy does not answer on port %d", port), "check ~/Library/Logs/agentctl-watch.log (is something else on the port?)")
+		return
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	resp.Body.Close()
+	if !bytes.Contains(body, []byte("No worktree called")) {
+		d.fail(fmt.Sprintf("something else answers on port %d", port), "stop it, or set proxy_port")
+		return
+	}
+	d.ok(fmt.Sprintf("proxy answers on port %d", port))
+	// Names only exist for open worktrees with a web_port; check one if any.
+	for _, line := range bytes.Split(body, []byte("\n")) {
+		i := bytes.Index(line, []byte(`href="http://`))
+		if i < 0 {
+			continue
+		}
+		host := string(line[i+len(`href="http://`):])
+		host = host[:strings.IndexAny(host, `"/`)]
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		start := time.Now()
+		addrs, err := net.DefaultResolver.LookupHost(ctx, host)
+		cancel()
+		switch {
+		case err != nil || len(addrs) == 0:
+			d.fail(host+" does not resolve", "restart the watch service: agentctl watch --install")
+		case time.Since(start) > time.Second:
+			d.warn(fmt.Sprintf("%s resolves, but slowly (%s)", host, time.Since(start).Round(time.Millisecond)), "restart the watch service: agentctl watch --install")
+		default:
+			d.ok(host + " resolves")
+		}
+		return
+	}
+}
+
+func (d *doctorReport) checkRepo(r *Repo, cfg Config) {
+	if _, err := git(r.Primary, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err != nil {
+		if _, err := git(r.Primary, "remote", "get-url", "origin"); err == nil {
+			d.warn("origin's default branch is unknown, so new branches start from HEAD", "git remote set-head origin --auto")
+		} else {
+			d.warn("no origin remote: new branches start from HEAD, and ship/gc cannot work", "")
+		}
+	} else {
+		d.ok("new branches start from origin/" + defaultBranch(&target{repo: r}))
+	}
+	if len(cfg.Sources) < 2 {
+		d.warn("no config for this repo: only ports in .env files are detected", "agentctl config init")
+	}
+	bases := cfg.Ports
+	if !cfg.portsSet {
+		bases = detectPorts(r, cfg)
+	}
+	if len(bases) == 0 {
+		d.warn("no ports to move per worktree: parallel dev servers will clash", "set [ports] in the config")
+	} else {
+		d.ok(fmt.Sprintf("ports per worktree: %s", strings.Join(sortedKeys(bases), ", ")))
+	}
+	switch {
+	case cfg.Dev == "":
+		d.warn("no dev command: agentctl dev does not work here", "set dev in the config")
+	case cfg.WebPort == "":
+		d.warn("no web_port: agentctl dev works, but without a local name", "set web_port in the config")
+	default:
+		d.ok(fmt.Sprintf("dev: %s, served at %s", cfg.Dev, cfg.webURL(hostName(r.Name, "<name>"))))
+	}
+	for _, c := range append(append([]string{}, cfg.Prepare...), cfg.Setup...) {
+		fields := strings.Fields(c)
+		for len(fields) > 0 && strings.Contains(fields[0], "=") {
+			fields = fields[1:] // FOO=bar cmd
+		}
+		if len(fields) == 0 || strings.ContainsAny(fields[0], "()$") {
+			continue
+		}
+		if _, err := exec.LookPath(fields[0]); err != nil && !strings.HasPrefix(fields[0], ".") && !strings.Contains(fields[0], "/") {
+			d.fail(fields[0]+" (used in prepare/setup) is not installed", "")
+		}
+	}
+}
+
+func uniq(list []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, s := range list {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}

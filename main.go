@@ -35,6 +35,7 @@ Usage:
                                    files), or open the home config
   agentctl config init             let Claude study the repo and draft its config
                                    (--local: <repo>/.agentctl.toml, --yes)
+  agentctl doctor                  check the setup and say how to fix problems
   agentctl completion zsh          print the zsh completion script
   agentctl watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
@@ -174,8 +175,22 @@ func run(argv []string) error {
 		fmt.Print(usage)
 		return nil
 	}
+	// doctor must run even when herdr is missing or the config is broken.
+	if len(o.args) > 0 && o.args[0] == "doctor" {
+		cwd, _ := os.Getwd()
+		r, _ := findRepo(cwd)
+		cfgRepo := r
+		if cfgRepo == nil {
+			cfgRepo = &Repo{}
+		}
+		cfg, err := loadConfig(cfgRepo)
+		if err != nil {
+			cfg = defaultConfig()
+		}
+		return (&app{o: o, r: r, cfg: cfg, h: Herdr{Session: o.session}}).doctor()
+	}
 	if _, err := exec.LookPath("herdr"); err != nil {
-		return errors.New("herdr is not installed (https://herdr.dev)")
+		return errors.New("herdr is not installed (https://herdr.dev); agentctl doctor checks the rest")
 	}
 	cwd, _ := os.Getwd()
 	r, repoErr := findRepo(cwd)
