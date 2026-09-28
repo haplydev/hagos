@@ -1,0 +1,258 @@
+package main
+
+import (
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The watch service also serves each worktree's app on a local name:
+// http://eng-123.myapp.local -> localhost:<web_port of that worktree>.
+//
+//   - Names: one `dns-sd -lo -P` process per name publishes it through
+//     mDNS on the local-only interface, so macOS resolves it to 127.0.0.1
+//     without /etc/hosts or sudo, and nothing is announced on the network.
+//   - Port 80: macOS lets normal users listen on low ports only on the
+//     wildcard address, so the proxy refuses anything not from this machine.
+
+const mdnsServicePrefix = "agentctl-"
+
+// route is one local name: a worktree's app, or (index) the list of all
+// worktrees of a repo on <repo>.local.
+type route struct {
+	host, name, repo string
+	path             string
+	port             int
+	index            bool
+	agent            string // agent status, "" when no agent runs
+}
+
+type router struct {
+	mu     sync.RWMutex
+	routes map[string]route
+	mdns   map[string][]*exec.Cmd
+}
+
+func newRouter() *router {
+	// dns-sd processes left over from a watcher that was killed hard.
+	_ = exec.Command("pkill", "-f", "dns-sd -lo -P "+mdnsServicePrefix).Run()
+	return &router{routes: map[string]route{}, mdns: map[string][]*exec.Cmd{}}
+}
+
+// publish announces host on this machine only. Both an IPv4 and an IPv6
+// record are needed: with only one, lookups wait 5s for the other to time out.
+func publish(host string) []*exec.Cmd {
+	var cmds []*exec.Cmd
+	for _, ip := range []string{"127.0.0.1", "::1"} {
+		cmd := exec.Command("dns-sd", "-lo", "-P", mdnsServicePrefix+host, "_http._tcp", "local", "80", host, ip)
+		if err := cmd.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "publish %s: %v\n", host, err)
+			continue
+		}
+		go func() { _ = cmd.Wait() }()
+		cmds = append(cmds, cmd)
+	}
+	return cmds
+}
+
+// update replaces the route table and starts/stops name publishing to match.
+func (r *router) update(routes map[string]route) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.routes = routes
+	for host, cmds := range r.mdns {
+		if _, ok := routes[host]; !ok {
+			for _, cmd := range cmds {
+				_ = cmd.Process.Kill()
+			}
+			delete(r.mdns, host)
+		}
+	}
+	for host := range routes {
+		if _, ok := r.mdns[host]; !ok {
+			r.mdns[host] = publish(host)
+		}
+	}
+}
+
+func (r *router) stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, cmds := range r.mdns {
+		for _, cmd := range cmds {
+			_ = cmd.Process.Kill()
+		}
+	}
+	r.mdns = map[string][]*exec.Cmd{}
+}
+
+func (r *router) lookup(host string) (route, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	rt, ok := r.routes[host]
+	return rt, ok
+}
+
+func (r *router) list() []route {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []route
+	for _, rt := range r.routes {
+		out = append(out, rt)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].host < out[j].host })
+	return out
+}
+
+func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if ip, _, err := net.SplitHostPort(req.RemoteAddr); err != nil || !net.ParseIP(ip).IsLoopback() {
+		http.Error(w, "agentctl only serves this machine", http.StatusForbidden)
+		return
+	}
+	host := strings.ToLower(req.Host)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	rt, ok := r.lookup(host)
+	if !ok {
+		page(w, http.StatusNotFound, "No worktree called "+host, r.table(""))
+		return
+	}
+	if rt.index {
+		page(w, http.StatusOK, rt.repo+" worktrees", r.table(rt.repo))
+		return
+	}
+	target := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(rt.port)}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = pr.In.Host // the app sees its own name (CSRF, links)
+			pr.SetXForwarded()
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			page(w, http.StatusBadGateway, rt.name+" is not running",
+				fmt.Sprintf("<p>Nothing answers on port %d. Start it with:</p><pre>agentctl dev %s</pre><p>This page reloads by itself.</p>",
+					rt.port, html.EscapeString(rt.name)))
+		},
+	}
+	proxy.ServeHTTP(w, req)
+}
+
+// table lists the worktrees of one repo ("" = all repos) with their state.
+func (r *router) table(repo string) string {
+	var rows []string
+	for _, rt := range r.list() {
+		if rt.index || (repo != "" && rt.repo != repo) {
+			continue
+		}
+		branch := "-"
+		if gr, err := findRepo(rt.path); err == nil && gr.Branch != "" {
+			branch = gr.Branch
+		}
+		app := `<span class="off">stopped</span> <code>agentctl dev ` + html.EscapeString(rt.name) + `</code>`
+		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", rt.port), 200*time.Millisecond); err == nil {
+			c.Close()
+			app = `<span class="on">running</span>`
+		}
+		agent := `<span class="off">no agent</span>`
+		if rt.agent != "" {
+			agent = html.EscapeString(rt.agent)
+		}
+		rows = append(rows, fmt.Sprintf(`<tr><td><a href="http://%[1]s">%[1]s</a></td><td>%[2]s</td><td>%[3]s</td><td>%[4]s</td><td>:%[5]d</td></tr>`,
+			html.EscapeString(rt.host), html.EscapeString(branch), agent, app, rt.port))
+	}
+	if len(rows) == 0 {
+		return "<p>No worktrees yet. Start one with <code>agentctl ENG-123</code>.</p>"
+	}
+	return `<table><tr><th>Worktree</th><th>Branch</th><th>Agent</th><th>App</th><th>Port</th></tr>` + strings.Join(rows, "") + `</table>`
+}
+
+func page(w http.ResponseWriter, status int, title, body string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	refresh := ""
+	if status == http.StatusBadGateway {
+		refresh = `<meta http-equiv="refresh" content="2">`
+	}
+	fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8">%s<title>%s</title>
+<style>body{font-family:system-ui,sans-serif;max-width:56rem;margin:4rem auto;padding:0 1rem;color:#222}pre,code{background:#f3f3f3;padding:.1rem .3rem}pre{padding:.6rem}table{border-collapse:collapse;width:100%%}td,th{text-align:left;padding:.45rem .6rem;border-bottom:1px solid #e5e5e5}.on{color:#1a7f37}.off{color:#888}</style>
+</head><body><h1>%s</h1>%s</body></html>`, refresh, html.EscapeString(title), html.EscapeString(title), body)
+}
+
+// serveProxy listens on the proxy port. Failure is not fatal: notifications
+// keep working and the apps stay reachable on localhost:<port>.
+func (r *router) serve(port int) {
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: r, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil {
+			fmt.Fprintf(os.Stderr, "proxy on port %d: %v (local names will not work)\n", port, err)
+		}
+	}()
+}
+
+// discoverRoutes finds the open herdr worktree workspaces whose repo has a
+// web_port configured and whose env file sets it.
+type routeCache struct {
+	configs map[string]Config // by repo root
+	loaded  time.Time
+}
+
+func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
+	agentByWS := map[string]string{}
+	for _, ag := range agents {
+		agentByWS[ag.WorkspaceID] = ag.AgentStatus
+	}
+	if time.Since(c.loaded) > 30*time.Second {
+		c.configs, c.loaded = map[string]Config{}, time.Now()
+	}
+	routes := map[string]route{}
+	for _, w := range wss {
+		if w.Worktree == nil || !w.Worktree.IsLinked {
+			continue
+		}
+		root := w.Worktree.RepoRoot
+		cfg, ok := c.configs[root]
+		if !ok {
+			var err error
+			if cfg, err = loadConfig(&Repo{Primary: root, Name: filepath.Base(root)}); err != nil {
+				cfg = defaultConfig()
+			}
+			c.configs[root] = cfg
+		}
+		if cfg.WebPort == "" {
+			continue
+		}
+		path := w.Worktree.CheckoutPath
+		port, err := strconv.Atoi(readEnv(filepath.Join(path, cfg.EnvFile))[cfg.WebPort])
+		if err != nil {
+			continue
+		}
+		repo := filepath.Base(root)
+		host := hostName(repo, path)
+		routes[host] = route{host: host, name: filepath.Base(path), repo: repo, path: path, port: port, agent: agentByWS[w.WorkspaceID]}
+		index := slugify(repo, 30) + ".local"
+		routes[index] = route{host: index, repo: repo, index: true}
+	}
+	return routes
+}
+
+// watchServiceRunning tells whether some `agentctl watch` holds the lock.
+func watchServiceRunning() bool {
+	unlock, err := watchLock()
+	if err != nil {
+		return true
+	}
+	unlock()
+	return false
+}

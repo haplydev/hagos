@@ -8,6 +8,9 @@
 # branch_prefix = "you/"        # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
 # base = "origin/main"            # default: fresh fetch of origin's default branch
+# dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
+# web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
+# proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
 # prepare = []                   # commands run before herdr opens the worktree (blocking)
 # setup = []                     # commands run in the "shell" tab
 # teardown = []                  # commands run by agentctl destroy

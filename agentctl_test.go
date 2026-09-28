@@ -1,8 +1,12 @@
 package main
 
 import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -163,5 +167,50 @@ func TestDefaultBranchPrefix(t *testing.T) {
 	p := defaultConfig().BranchPrefix
 	if p == "" || !strings.HasSuffix(p, "/") || strings.Count(p, "/") != 1 {
 		t.Errorf("BranchPrefix = %q, want \"<user>/\"", p)
+	}
+}
+
+func TestProxy(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "host=%s", r.Host)
+	}))
+	defer app.Close()
+	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
+
+	r := &router{routes: map[string]route{
+		"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", port: port},
+		"eng-2.myapp.local": {host: "eng-2.myapp.local", name: "eng-2", port: 1},
+	}}
+	do := func(host, remote string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "http://"+host+"/x", nil)
+		req.RemoteAddr = remote
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("eng-1.myapp.local", "127.0.0.1:5000"); rec.Code != 200 || rec.Body.String() != "host=eng-1.myapp.local" {
+		t.Errorf("proxied: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do("eng-1.myapp.local", "192.168.1.20:5000"); rec.Code != http.StatusForbidden {
+		t.Errorf("remote client: got %d, want 403", rec.Code)
+	}
+	if rec := do("eng-2.myapp.local", "127.0.0.1:5000"); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "agentctl dev eng-2") {
+		t.Errorf("not running: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do("nope.myapp.local", "[::1]:5000"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "eng-1.myapp.local") {
+		t.Errorf("unknown host: %d", rec.Code)
+	}
+	r.routes["myapp.local"] = route{host: "myapp.local", repo: "myapp", index: true}
+	r.routes["eng-1.myapp.local"] = route{host: "eng-1.myapp.local", name: "eng-1", repo: "myapp", port: port, agent: "working"}
+	r.routes["web-1.other.local"] = route{host: "web-1.other.local", name: "web-1", repo: "other", port: 1}
+	body := do("myapp.local", "127.0.0.1:5000").Body.String()
+	if !strings.Contains(body, "eng-1.myapp.local") || !strings.Contains(body, "working") || !strings.Contains(body, "running") || strings.Contains(body, "web-1") {
+		t.Errorf("index page:\n%s", body)
+	}
+}
+
+func TestHostName(t *testing.T) {
+	if got := hostName("myapp", "/x/.worktrees/sentry-myapp-2tb"); got != "sentry-myapp-2tb.myapp.local" {
+		t.Errorf("hostName = %q", got)
 	}
 }

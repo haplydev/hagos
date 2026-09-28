@@ -20,8 +20,11 @@ Usage:
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl destroy <agent|branch>  stop the agent, run teardown, remove the
                                    worktree and its branch
-  agentctl watch [--install]       notify when an agent needs you or is done;
-                                   --install runs it at login (--uninstall)
+  agentctl dev [agent|branch]      start the dev server in a "dev" tab and open
+                                   http://<agent>.<repo>.local (--no-open)
+  agentctl watch [--install]       notify when an agent needs you or is done,
+                                   and serve the local names; --install runs it
+                                   at login (--uninstall)
 
 Examples:
   agentctl                         new worktree, empty agent
@@ -48,9 +51,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, help bool
-	branch, base, agent, session, forceKind                                   string
-	args                                                                      []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, help bool
+	branch, base, agent, session, forceKind                                           string
+	args                                                                              []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -86,6 +89,8 @@ func parseArgs(argv []string) (options, error) {
 			o.force = true
 		case "--keep-branch":
 			o.keepBranch = true
+		case "--no-open":
+			o.noOpen = true
 		case "--install":
 			o.install = true
 		case "--uninstall":
@@ -136,11 +141,14 @@ func run(argv []string) error {
 	}
 	cwd, _ := os.Getwd()
 	r, repoErr := findRepo(cwd)
-	cfg := defaultConfig()
-	if r != nil {
-		if cfg, err = loadConfig(r); err != nil {
-			return err
-		}
+	// Outside a repo only the global config applies.
+	cfgRepo := r
+	if cfgRepo == nil {
+		cfgRepo = &Repo{}
+	}
+	cfg, err := loadConfig(cfgRepo)
+	if err != nil {
+		return err
 	}
 	if o.agent != "" {
 		cfg.Agent = o.agent
@@ -158,6 +166,8 @@ func run(argv []string) error {
 			return a.destroy(o.args[1:])
 		case "watch":
 			return a.watch()
+		case "dev":
+			return a.dev(o.args[1:])
 		}
 	}
 	if repoErr != nil {
@@ -277,6 +287,9 @@ func (a *app) launch(task Task) error {
 		if err := writeEnv(filepath.Join(path, a.cfg.EnvFile), env); err != nil {
 			return err
 		}
+	}
+	if err := writeFiles(a.r, a.cfg, path, vars); err != nil {
+		return err
 	}
 
 	if !a.o.noSetup {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -33,6 +34,17 @@ func (a *app) watch() error {
 	defer unlock()
 	fmt.Println("agentctl watch: notifying when agents need you or finish (Ctrl-C to stop)")
 
+	rt := newRouter()
+	rt.serve(a.cfg.ProxyPort)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-stop
+		rt.stop()
+		os.Exit(0)
+	}()
+	cache := &routeCache{}
+
 	type state struct{ status string }
 	prev := map[string]state{}
 	first := true
@@ -41,7 +53,15 @@ func (a *app) watch() error {
 		if err != nil {
 			continue // herdr may be restarting; try again
 		}
-		var labels map[string]string
+		wss, err := a.h.Workspaces()
+		if err != nil {
+			continue
+		}
+		labels := map[string]string{}
+		for _, w := range wss {
+			labels[w.WorkspaceID] = w.Label
+		}
+		rt.update(cache.routes(wss, agents))
 		live := map[string]bool{}
 		for _, ag := range agents {
 			key := ag.PaneID + "|" + ag.Kind
@@ -56,9 +76,6 @@ func (a *app) watch() error {
 			// only skip when the terminal is also the app in front.
 			if !ok || (ag.Focused && terminalInFront()) {
 				continue
-			}
-			if labels == nil {
-				labels = workspaceLabels(a.h)
 			}
 			name := firstNonEmpty(labels[ag.WorkspaceID], ag.Name)
 			body := describeAgent(ag)
@@ -98,15 +115,6 @@ func terminalInFront() bool {
 	}
 	out, err := exec.Command("lsappinfo", "info", "-only", "bundleid", strings.TrimSpace(string(asn))).Output()
 	return err == nil && strings.Contains(string(out), `"`+app+`"`)
-}
-
-func workspaceLabels(h Herdr) map[string]string {
-	labels := map[string]string{}
-	wss, _ := h.Workspaces()
-	for _, w := range wss {
-		labels[w.WorkspaceID] = w.Label
-	}
-	return labels
 }
 
 // describeAgent gives "myapp · sentry-myapp-2tb" style context.

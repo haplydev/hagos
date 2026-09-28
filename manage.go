@@ -6,8 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
+	"time"
 )
 
 // target is one worktree we manage, found by agent name, branch or dir.
@@ -120,7 +123,7 @@ func (a *app) list() error {
 			path = w.Worktree.CheckoutPath
 		}
 		seen[path] = true
-		row(ag.Name, ag.AgentStatus, path, ag.WorkspaceID)
+		row(orDash(ag.Name), ag.AgentStatus, path, ag.WorkspaceID)
 	}
 
 	// Worktrees in this repo that have no agent right now.
@@ -224,6 +227,12 @@ func (a *app) destroy(args []string) error {
 		fmt.Printf("Stopped agent and closed herdr workspace %s\n", t.ws)
 	}
 
+	// Some dev servers (Caddy) leave the terminal's process group and survive
+	// the workspace closing. Stop whatever still runs inside the worktree.
+	if n := stopProcessesIn(t.path); n > 0 {
+		fmt.Printf("Stopped %d leftover process(es) running in the worktree\n", n)
+	}
+
 	if len(t.cfg.Teardown) > 0 && dirExists(t.path) {
 		env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
 		vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
@@ -270,6 +279,9 @@ func lostWork(t *target, keepBranch bool) []string {
 	for _, f := range t.cfg.Copy {
 		ours[f] = true
 	}
+	for f := range t.cfg.Files {
+		ours[f] = true
+	}
 	status, _ := git(t.path, "status", "--porcelain")
 	var dirty []string
 	for _, line := range strings.Split(status, "\n") {
@@ -297,4 +309,44 @@ func lostWork(t *target, keepBranch bool) []string {
 func dirExists(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && info.IsDir()
+}
+
+// stopProcessesIn sends SIGTERM (then SIGKILL) to processes whose working
+// directory is dir or below it.
+func stopProcessesIn(dir string) int {
+	out, err := exec.Command("lsof", "-d", "cwd", "-Fpn").Output()
+	if err != nil && len(out) == 0 {
+		return 0
+	}
+	var pids []int
+	pid := 0
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid, _ = strconv.Atoi(line[1:])
+		case strings.HasPrefix(line, "n"):
+			p := line[1:]
+			if pid > 0 && pid != os.Getpid() && (p == dir || strings.HasPrefix(p, dir+"/")) {
+				pids = append(pids, pid)
+			}
+		}
+	}
+	stopped := len(pids)
+	for _, p := range pids {
+		_ = syscall.Kill(p, syscall.SIGTERM)
+	}
+	for i := 0; i < 20 && len(pids) > 0; i++ {
+		time.Sleep(100 * time.Millisecond)
+		alive := pids[:0]
+		for _, p := range pids {
+			if syscall.Kill(p, 0) == nil {
+				alive = append(alive, p)
+			}
+		}
+		pids = alive
+	}
+	for _, p := range pids {
+		_ = syscall.Kill(p, syscall.SIGKILL)
+	}
+	return stopped
 }

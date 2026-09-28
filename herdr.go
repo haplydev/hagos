@@ -150,6 +150,13 @@ func (h Herdr) TabCreate(workspaceID, cwd, label string, env map[string]string) 
 	return &o, h.call(&o, args...)
 }
 
+func (h Herdr) Tabs(workspaceID string) ([]Tab, error) {
+	var r struct {
+		Tabs []Tab `json:"tabs"`
+	}
+	return r.Tabs, h.call(&r, "tab", "list", "--workspace", workspaceID)
+}
+
 func (h Herdr) TabRename(tabID, label string) error {
 	return h.call(nil, "tab", "rename", tabID, label)
 }

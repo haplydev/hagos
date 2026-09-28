@@ -184,6 +184,9 @@ func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]stri
 		}
 		p += fmt.Sprintf("\n\n(Context: you are in a git worktree on branch %s. It has its own dev server ports so it can run next to other checkouts: %s. These are set in your environment and in %s.)",
 			vars["branch"], strings.Join(kv, ", "), cfg.EnvFile)
+		if cfg.WebPort != "" && cfg.Dev != "" && vars["host"] != "" {
+			p += fmt.Sprintf(" (When the dev server runs, started with `agentctl dev`, the app is at %s.)", cfg.webURL(vars["host"]))
+		}
 	}
 	return p
 }

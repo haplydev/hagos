@@ -78,6 +78,25 @@ func (r *Repo) FindWorktree(branch string) *GitWorktree {
 	return nil
 }
 
+// ExcludePath adds a file path (relative to any checkout) to the shared
+// .git/info/exclude unless git already ignores it.
+func (r *Repo) ExcludePath(checkout, rel string) error {
+	if _, err := git(checkout, "check-ignore", "-q", rel); err == nil {
+		return nil
+	}
+	common, err := git(r.Primary, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(common, "info", "exclude"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "\n# added by agentctl\n/%s\n", filepath.ToSlash(rel))
+	return err
+}
+
 // ExcludeDir makes sure a worktree dir inside the repo does not show up as
 // untracked, using the local .git/info/exclude (never committed).
 func (r *Repo) ExcludeDir(dir string) error {

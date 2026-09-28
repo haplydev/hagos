@@ -27,6 +27,10 @@ type Config struct {
 	PortStride     int               `toml:"port_stride"`
 	Ports          map[string]int    `toml:"ports"`
 	Env            map[string]string `toml:"env"`
+	Dev            string            `toml:"dev"`
+	WebPort        string            `toml:"web_port"`
+	ProxyPort      int               `toml:"proxy_port"`
+	Files          map[string]string `toml:"files"`
 	Prepare        []string          `toml:"prepare"`
 	Setup          []string          `toml:"setup"`
 	Teardown       []string          `toml:"teardown"`
@@ -45,6 +49,8 @@ func defaultConfig() Config {
 		EnvFile:      ".env",
 		Copy:         []string{".env", ".env.local"},
 		PortStride:   10,
+		ProxyPort:    80,
+		Files:        map[string]string{},
 		Ports:        map[string]int{},
 		Env:          map[string]string{},
 		Prompts:      map[string]string{},
@@ -194,11 +200,44 @@ func expand(s string, vars map[string]string) string {
 // {env.NAME} comes from the primary checkout's env files, so worktrees can
 // follow settings like a TENANT or REGION.
 func templateVars(r *Repo, cfg Config, worktree, branch, slug string) map[string]string {
-	vars := map[string]string{"repo": r.Name, "primary": r.Primary, "worktree": worktree, "branch": branch, "slug": slug}
+	vars := map[string]string{"repo": r.Name, "primary": r.Primary, "worktree": worktree, "branch": branch, "slug": slug,
+		"host": hostName(r.Name, worktree)}
 	for _, name := range append(append([]string{}, cfg.EnvFile), cfg.Copy...) {
 		for k, v := range readEnv(filepath.Join(r.Primary, name)) {
 			vars["env."+k] = v
 		}
 	}
 	return vars
+}
+
+// hostName is the local name a worktree's app is served on, like
+// eng-123.myapp.local. See proxy.go.
+func hostName(repo, worktree string) string {
+	return slugify(filepath.Base(worktree), 50) + "." + slugify(repo, 30) + ".local"
+}
+
+// webURL is where the app of a worktree can be opened through the proxy.
+func (c Config) webURL(host string) string {
+	if c.ProxyPort == 80 {
+		return "http://" + host
+	}
+	return fmt.Sprintf("http://%s:%d", host, c.ProxyPort)
+}
+
+// writeFiles writes the [files] templates into a worktree and keeps them out
+// of git status.
+func writeFiles(r *Repo, cfg Config, worktree string, vars map[string]string) error {
+	for _, name := range sortedKeys(cfg.Files) {
+		path := filepath.Join(worktree, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, []byte(expand(cfg.Files[name], vars)), 0o644); err != nil {
+			return err
+		}
+		if err := r.ExcludePath(worktree, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
