@@ -16,7 +16,7 @@ const usage = `agentctl - start coding agents in Herdr, one git worktree per tas
 
 Usage:
   agentctl [options] [ISSUE | URL | PROMPT...]
-  agentctl list                    running agents, and this repo's worktrees
+  agentctl list [--wide]           running agents, and this repo's worktrees
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl destroy <agent|branch>  stop the agent, run teardown, remove the
                                    worktree and its branch
@@ -24,7 +24,8 @@ Usage:
                                    http://<agent>.<repo>.local (--no-open)
   agentctl review [name]           a second agent (codex if installed) reviews the
                                    branch; --fix then sends the findings to the
-                                   author, --send sends an existing review
+                                   author, --send sends an existing review,
+                                   --show prints it
   agentctl watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
                                    at login (--uninstall)
@@ -56,9 +57,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, help bool
-	branch, base, agent, session, forceKind, repo                                                string
-	args                                                                                         []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, wide, help bool
+	branch, base, agent, session, forceKind, repo                                                            string
+	args                                                                                                     []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -94,10 +95,14 @@ func parseArgs(argv []string) (options, error) {
 			o.force = true
 		case "--keep-branch":
 			o.keepBranch = true
+		case "-w", "--wide":
+			o.wide = true
 		case "--fix":
 			o.fix = true
 		case "--send":
 			o.send = true
+		case "--show":
+			o.show = true
 		case "--no-open":
 			o.noOpen = true
 		case "--install":
@@ -362,6 +367,7 @@ func (a *app) launch(task Task) error {
 		setupRunning = true
 	}
 
+	saveTask(a.r, path, task)
 	blocked, name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv))
 	if err != nil {
 		return err
@@ -433,6 +439,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	if err != nil {
 		return err
 	}
+	saveTask(a.r, path, task)
 	blocked, name, err := a.startAgent(tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv))
 	if err != nil {
 		return err

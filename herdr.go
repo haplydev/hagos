@@ -63,6 +63,7 @@ type Agent struct {
 	Kind        string `json:"agent"`
 	AgentStatus string `json:"agent_status"`
 	Focused     bool   `json:"focused"`
+	Title       string `json:"terminal_title_stripped"`
 	PaneID      string `json:"pane_id"`
 	TabID       string `json:"tab_id"`
 	WorkspaceID string `json:"workspace_id"`

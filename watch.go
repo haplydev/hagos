@@ -45,10 +45,17 @@ func (a *app) watch() error {
 	}()
 	cache := &routeCache{}
 
-	type state struct{ status string }
+	type state struct {
+		status string
+		since  time.Time // when the status last changed
+	}
 	prev := map[string]state{}
+	since := map[string]time.Time{}
 	first := true
-	for ; ; time.Sleep(watchInterval) {
+	for tick := 0; ; tick++ {
+		if tick > 0 {
+			time.Sleep(watchInterval)
+		}
 		agents, err := a.h.Agents()
 		if err != nil {
 			continue // herdr may be restarting; try again
@@ -62,13 +69,28 @@ func (a *app) watch() error {
 			labels[w.WorkspaceID] = w.Label
 		}
 		rt.update(cache.routes(wss, agents))
+		reviewTabs := a.reviewTabIDs(wss, agents)
+		byWS := map[string]Workspace{}
+		for _, w := range wss {
+			byWS[w.WorkspaceID] = w
+		}
 		live := map[string]bool{}
 		for _, ag := range agents {
 			key := ag.PaneID + "|" + ag.Kind
 			live[key] = true
 			old, seen := prev[key]
-			prev[key] = state{ag.AgentStatus}
+			if !seen || old.status != ag.AgentStatus {
+				prev[key] = state{ag.AgentStatus, time.Now()}
+			}
+			since[key] = prev[key].since
 			if first || !seen {
+				continue
+			}
+			// A reviewer finishing gets its own notification with the result.
+			if reviewTabs[ag.TabID] && old.status == "working" && (ag.AgentStatus == "done" || ag.AgentStatus == "idle") {
+				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
+					a.reviewFinished(w, firstNonEmpty(labels[ag.WorkspaceID], ag.Name))
+				}
 				continue
 			}
 			title, sound, ok := notification(old.status, ag.AgentStatus)
@@ -85,7 +107,11 @@ func (a *app) watch() error {
 		for key := range prev {
 			if !live[key] {
 				delete(prev, key)
+				delete(since, key)
 			}
+		}
+		if !first && tick%autoReviewTick == 0 {
+			a.autoReview(wss, agents, reviewTabs, since)
 		}
 		first = false
 	}

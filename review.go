@@ -18,7 +18,7 @@ What to review: the commits since {base} (git diff {base}...HEAD) and any uncomm
 
 Look for bugs, missed edge cases, missing or weak tests, security problems, performance traps, and code that does not follow this repo's conventions (see CLAUDE.md / AGENTS.md if present). Skip style nits.
 
-Do not change any files except ` + reviewFile + `. Write your findings there as a numbered list, most important first. For each: file:line, what is wrong, and a suggested fix. If nothing important is wrong, write only "No findings.". Then reply with a two line summary.`
+Do not change any files except {review_file}. Write your findings there as a numbered list, most important first. For each: file:line, what is wrong, and a suggested fix. If nothing important is wrong, write only "No findings.". Then reply with a two line summary.`
 
 var defaultFixPrompt = `A reviewer looked at your changes. The findings are in ` + reviewFile + `. Read them, fix the ones you agree with, and explain briefly why for any you skip. Run the relevant tests. Do not commit ` + reviewFile + `.`
 
@@ -49,15 +49,55 @@ func (a *app) review(args []string) error {
 		}
 		t.ws = opened.Workspace.WorkspaceID
 	}
+	if a.o.show {
+		path := filepath.Join(t.path, reviewFile)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("no review yet for %s (start one with: agentctl review %s)", filepath.Base(t.path), filepath.Base(t.path))
+		}
+		fmt.Printf("%s  (%s)\n\n%s", tilde(path), reviewState(t, false), data)
+		return nil
+	}
 	if a.o.send {
 		return a.sendReview(t, "")
 	}
 
+	rv, err := a.startReview(t, a.o.agent)
+	if err != nil {
+		return err
+	}
+	// Reviewing by hand takes back control: automatic rounds start over.
+	st := loadAuto(t.path)
+	st.Rounds, st.LimitNotified, st.SendWaiting = 0, false, false
+	saveAuto(t.path, st)
+	kind, name, blocked, base, tab := rv.kind, rv.name, rv.blocked, rv.base, rv.tab
+	fmt.Printf("%s (agent %s) is reviewing %s against %s in herdr workspace %s\n", kind, name, orDash(t.branch), shortRef(t.path, base), t.ws)
+	if blocked {
+		fmt.Printf("  ! %s is waiting for input. Open the review tab to answer it.\n", kind)
+	}
+	if a.o.focus {
+		_ = a.h.Focus(t.ws, tab.Tab.TabID)
+	}
+	if !a.o.fix {
+		fmt.Printf("Findings go to %s\nRead them with:  agentctl review %s --show\nSend them with:  agentctl review %s --send\n",
+			tilde(filepath.Join(t.path, reviewFile)), filepath.Base(t.path), filepath.Base(t.path))
+		return nil
+	}
+	return a.waitAndSend(t, tab.RootPane.PaneID)
+}
+
+type startedReview struct {
+	kind, name, base string
+	blocked          bool
+	tab              *Opened
+}
+
+// startReview opens a "review" tab and starts the reviewer agent in it.
+// kindOverride is --agent; "" uses review_agent, then codex, then claude.
+func (a *app) startReview(t *target, kindOverride string) (*startedReview, error) {
 	base := reviewBase(t)
-	if commits, _ := git(t.path, "rev-list", "--count", base+"..HEAD"); commits == "0" {
-		if status, _ := git(t.path, "status", "--porcelain"); status == "" {
-			return fmt.Errorf("%s has no changes to review yet", filepath.Base(t.path))
-		}
+	if commits, _ := git(t.path, "rev-list", "--count", base+"..HEAD"); commits == "0" && len(changedFiles(t)) == 0 {
+		return nil, fmt.Errorf("%s has no changes to review yet", filepath.Base(t.path))
 	}
 
 	// One review at a time; an old review tab is replaced.
@@ -69,21 +109,21 @@ func (a *app) review(args []string) error {
 		}
 		for _, ag := range agents {
 			if ag.TabID == tab.TabID && ag.AgentStatus == "working" {
-				return fmt.Errorf("a review is still running in herdr workspace %s", t.ws)
+				return nil, fmt.Errorf("a review is still running in herdr workspace %s", t.ws)
 			}
 		}
 		_ = a.h.TabClose(tab.TabID)
 	}
 
 	if err := os.MkdirAll(filepath.Join(t.path, ".agentctl"), 0o755); err != nil {
-		return err
+		return nil, err
 	}
 	_ = os.Remove(filepath.Join(t.path, reviewFile))
 	if err := t.repo.ExcludePath(t.path, ".agentctl/"); err != nil {
-		return err
+		return nil, err
 	}
 
-	kind := firstNonEmpty(a.o.agent, t.cfg.ReviewAgent)
+	kind := firstNonEmpty(kindOverride, t.cfg.ReviewAgent)
 	if kind == "" {
 		kind = "claude"
 		if _, err := exec.LookPath("codex"); err == nil {
@@ -92,6 +132,7 @@ func (a *app) review(args []string) error {
 	}
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["base"] = base
+	vars["review_file"] = filepath.Join(t.path, reviewFile)
 	vars["issue"] = ""
 	if task := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg); task.ID != "" && task.Kind != "prompt" {
 		vars["issue"] = fmt.Sprintf(" The branch is for issue %s: look it up (Linear or Sentry) and check that the change does what was asked.", task.ID)
@@ -100,24 +141,19 @@ func (a *app) review(args []string) error {
 
 	tab, err := a.h.TabCreate(t.ws, t.path, "review", nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	blocked, name, err := a.startAgentKind(kind, t.cfg.ReviewArgs, tab.RootPane.PaneID, "review-"+filepath.Base(t.path), prompt)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	fmt.Printf("%s (agent %s) is reviewing %s against %s in herdr workspace %s\n", kind, name, orDash(t.branch), shortRef(t.path, base), t.ws)
-	if blocked {
-		fmt.Printf("  ! %s is waiting for input. Open the review tab to answer it.\n", kind)
+	st := loadAuto(t.path)
+	if head, err := git(t.path, "rev-parse", "HEAD"); err == nil {
+		st.ReviewedHead = head
 	}
-	if a.o.focus {
-		_ = a.h.Focus(t.ws, tab.Tab.TabID)
-	}
-	if !a.o.fix {
-		fmt.Printf("Findings go to %s. Send them to the author with: agentctl review %s --send\n", reviewFile, filepath.Base(t.path))
-		return nil
-	}
-	return a.waitAndSend(t, tab.RootPane.PaneID)
+	st.Pending = false
+	saveAuto(t.path, st)
+	return &startedReview{kind: kind, name: name, base: base, blocked: blocked, tab: tab}, nil
 }
 
 // waitAndSend waits for the reviewer to finish, then hands over the findings.
@@ -144,14 +180,30 @@ func (a *app) waitAndSend(t *target, reviewer string) error {
 // sendReview prompts the author agent (the one that is not the reviewer) to
 // act on the findings.
 func (a *app) sendReview(t *target, reviewer string) error {
-	data, err := os.ReadFile(filepath.Join(t.path, reviewFile))
+	n, err := countFindings(t.path)
 	if err != nil {
-		return fmt.Errorf("no review found at %s (is the review done?)", filepath.Join(filepath.Base(t.path), reviewFile))
+		return fmt.Errorf("no review found at %s (is the review done?)", tilde(filepath.Join(t.path, reviewFile)))
 	}
-	if strings.Contains(strings.ToLower(string(data)), "no findings") && len(strings.TrimSpace(string(data))) < 40 {
+	if n == 0 {
 		fmt.Println("The reviewer found nothing important. Nothing to send.")
 		return nil
 	}
+	author := a.authorAgent(t, reviewer)
+	switch {
+	case author == nil:
+		return fmt.Errorf("no author agent runs in %s; the findings are in %s", filepath.Base(t.path), tilde(filepath.Join(t.path, reviewFile)))
+	case author.AgentStatus == "blocked":
+		return fmt.Errorf("the author agent is waiting for input; answer it first, then run: agentctl review %s --send", filepath.Base(t.path))
+	}
+	if err := a.sendFindings(t, author); err != nil {
+		return err
+	}
+	fmt.Printf("Sent the review to %s. It is working on the findings.\n", firstNonEmpty(author.Name, author.PaneID))
+	return nil
+}
+
+// authorAgent is the agent in the worktree's workspace that is not a reviewer.
+func (a *app) authorAgent(t *target, reviewer string) *Agent {
 	agents, _ := a.h.Agents()
 	tabs, _ := a.h.Tabs(t.ws)
 	reviewTabs := map[string]bool{}
@@ -161,20 +213,34 @@ func (a *app) sendReview(t *target, reviewer string) error {
 		}
 	}
 	for _, ag := range agents {
-		if ag.WorkspaceID != t.ws || ag.PaneID == reviewer || reviewTabs[ag.TabID] {
-			continue
+		if ag.WorkspaceID == t.ws && ag.PaneID != reviewer && !reviewTabs[ag.TabID] {
+			return &ag
 		}
-		if ag.AgentStatus == "blocked" {
-			return fmt.Errorf("the author agent is waiting for input; answer it first, then run: agentctl review %s --send", filepath.Base(t.path))
-		}
-		prompt := firstNonEmpty(t.cfg.Prompts["fix"], defaultFixPrompt)
-		if err := a.h.AgentPrompt(ag.PaneID, prompt); err != nil {
-			return err
-		}
-		fmt.Printf("Sent the review to %s. It is working on the findings.\n", firstNonEmpty(ag.Name, ag.PaneID))
-		return nil
 	}
-	return fmt.Errorf("no author agent runs in %s; the findings are in %s", filepath.Base(t.path), filepath.Join(t.path, reviewFile))
+	return nil
+}
+
+func (a *app) sendFindings(t *target, author *Agent) error {
+	prompt := firstNonEmpty(t.cfg.Prompts["fix"], defaultFixPrompt)
+	if t.cfg.AutoReview {
+		prompt += " When you are done, commit the fixes; the commit gets reviewed again."
+	}
+	return a.h.AgentPrompt(author.PaneID, prompt)
+}
+
+// countFindings counts the numbered findings in the review file.
+func countFindings(worktree string) (int, error) {
+	data, err := os.ReadFile(filepath.Join(worktree, reviewFile))
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if findingLine.MatchString(line) {
+			n++
+		}
+	}
+	return n, nil
 }
 
 // reviewBase is where the branch left origin's default branch (or the

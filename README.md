@@ -11,7 +11,7 @@ agentctl https://linear.app/...   # issue URL (Linear or Sentry)
 agentctl "fix the flaky test"     # free text
 agentctl --here ENG-123           # current checkout and branch, no worktree
 
-agentctl list                     # running agents (all repos) + this repo's worktrees
+agentctl list                     # running agents (all repos) + this repo's worktrees, --wide for more
 agentctl go eng-123               # focus it in Herdr (agent name or branch)
 agentctl destroy eng-123          # stop agent, teardown, remove worktree + branch
 
@@ -26,8 +26,9 @@ agentctl watch --install          # notifications + local names, runs at login
 
 - `--fix` waits for the review, then asks the agent that wrote the code to fix the findings.
 - `--send` hands an existing review to that agent.
+- `--show` prints the review. The file is `<worktree>/.agentctl/review.md`: a hidden folder, kept out of git.
 
-`agentctl list` shows the review state per worktree in the REVIEW column: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
+`agentctl list` shows what each agent works on in the DESCRIPTION column: the agent's own terminal title (Claude and Codex set it to a short summary of the conversation), or else the task it was started with. It also shows the review state per worktree in the REVIEW column: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
 
 ## Local names
 

@@ -141,9 +141,14 @@ func (a *app) list() error {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	// NAME is what go/dev/destroy take. AGENT is herdr's name for the agent,
 	// which herdr drops when the agent in the pane exits or is replaced.
-	fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tAGENT\tREPO\tBRANCH\tSLOT\tWORKSPACE\tPATH")
+	if a.o.wide {
+		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tREPO\tBRANCH\tDESCRIPTION\tAGENT\tSLOT\tWORKSPACE\tPATH")
+	} else {
+		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tREPO\tBRANCH\tDESCRIPTION")
+	}
 	seen := map[string]bool{}
-	row := func(agent, status, path, ws string) {
+	row := func(agent, kind, title, status, path, ws string) {
+		desc := orDash(describeWork(kind, title, path))
 		repo, branch, slot, review := "-", "-", "-", "-"
 		if r, err := findRepo(path); err == nil {
 			cfg := a.cfgFor(r)
@@ -151,8 +156,12 @@ func (a *app) list() error {
 			slot = orDash(readEnv(filepath.Join(r.Checkout, cfg.EnvFile))[slotVar])
 			review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ws])
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			filepath.Base(path), status, review, agent, repo, branch, slot, orDash(ws), tilde(path))
+		if a.o.wide {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				filepath.Base(path), status, review, repo, branch, desc, agent, slot, orDash(ws), tilde(path))
+			return
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", filepath.Base(path), status, review, repo, branch, truncate(desc, 50))
 	}
 	for _, ag := range agents {
 		if reviewTabs[ag.TabID] {
@@ -163,7 +172,7 @@ func (a *app) list() error {
 			path = w.Worktree.CheckoutPath
 		}
 		seen[path] = true
-		row(orDash(ag.Name), ag.AgentStatus, path, ag.WorkspaceID)
+		row(orDash(ag.Name), ag.Kind, ag.Title, ag.AgentStatus, path, ag.WorkspaceID)
 	}
 
 	// Worktrees in this repo that have no agent right now.
@@ -180,7 +189,7 @@ func (a *app) list() error {
 					ws, status = w.WorkspaceID, "no agent"
 				}
 			}
-			row("-", status, wt.Path, ws)
+			row("-", "", "", status, wt.Path, ws)
 		}
 	}
 	return tw.Flush()
@@ -444,13 +453,7 @@ func reviewState(t *target, reviewing bool) string {
 	if info.ModTime().Before(last) {
 		return "outdated"
 	}
-	data, _ := os.ReadFile(filepath.Join(t.path, reviewFile))
-	n := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		if findingLine.MatchString(line) {
-			n++
-		}
-	}
+	n, _ := countFindings(t.path)
 	switch n {
 	case 0:
 		return "clean"

@@ -1,0 +1,205 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Automatic review, run by the watch service for repos with auto_review:
+//
+//  1. The branch gets a new commit (a commit is the agent's "this part is
+//     done"; ends of turns are far too frequent).
+//  2. Once the author agent has been idle for a while, a reviewer starts.
+//  3. When it is done, findings go straight to the author, who fixes and
+//     commits, which starts the next round.
+//
+// At most auto_review_rounds rounds per branch, so reviewer and author cannot
+// loop forever. A manual `agentctl review` starts the count again.
+
+const (
+	autoStateFile  = ".agentctl/auto.json"
+	authorSettle   = 30 * time.Second
+	autoReviewTick = 5 // watch loops (of watchInterval) between auto-review checks
+)
+
+type autoState struct {
+	ReviewedHead  string `json:"reviewed_head"`  // last commit a review started for
+	Rounds        int    `json:"rounds"`         // automatic rounds so far
+	Pending       bool   `json:"pending"`        // started by auto review, result not handled yet
+	SendWaiting   bool   `json:"send_waiting"`   // findings to hand over when the author is free
+	LimitNotified bool   `json:"limit_notified"` // told the user the round limit was reached
+}
+
+func loadAuto(worktree string) autoState {
+	var st autoState
+	if data, err := os.ReadFile(filepath.Join(worktree, autoStateFile)); err == nil {
+		_ = json.Unmarshal(data, &st)
+	}
+	return st
+}
+
+func saveAuto(worktree string, st autoState) {
+	data, _ := json.MarshalIndent(st, "", "  ")
+	_ = os.MkdirAll(filepath.Join(worktree, ".agentctl"), 0o755)
+	_ = os.WriteFile(filepath.Join(worktree, autoStateFile), append(data, '\n'), 0o644)
+}
+
+// targetFor builds the target for an open worktree workspace.
+func targetFor(w Workspace) (*target, error) {
+	r, err := findRepo(w.Worktree.CheckoutPath)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := loadConfig(r)
+	if err != nil {
+		return nil, err
+	}
+	return &target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch, ws: w.WorkspaceID}, nil
+}
+
+// reviewTabIDs returns the ids of all "review" tabs in worktree workspaces.
+func (a *app) reviewTabIDs(wss []Workspace, agents []Agent) map[string]bool {
+	hasAgent := map[string]bool{}
+	for _, ag := range agents {
+		hasAgent[ag.WorkspaceID] = true
+	}
+	ids := map[string]bool{}
+	for _, w := range wss {
+		if w.Worktree == nil || !w.Worktree.IsLinked || !hasAgent[w.WorkspaceID] {
+			continue
+		}
+		tabs, _ := a.h.Tabs(w.WorkspaceID)
+		for _, tab := range tabs {
+			if tab.Label == "review" {
+				ids[tab.TabID] = true
+			}
+		}
+	}
+	return ids
+}
+
+// reviewFinished runs when a reviewer agent finishes its turn: tell the user
+// what it found and, for automatic reviews, hand the findings to the author.
+func (a *app) reviewFinished(w Workspace, label string) {
+	t, err := targetFor(w)
+	if err != nil {
+		return
+	}
+	name := filepath.Base(t.path)
+	st := loadAuto(t.path)
+	defer func() { saveAuto(t.path, st) }()
+	auto := st.Pending && t.cfg.AutoReview
+	st.Pending = false
+
+	n, err := countFindings(t.path)
+	switch {
+	case err != nil:
+		a.tell(label+" review finished", "No review file was written. Check the review tab.", "Ping", name)
+	case n == 0:
+		a.tell(label+" review is clean", "No findings.", "Glass", name)
+	case !auto:
+		a.tell(fmt.Sprintf("%s review: %s", label, plural(n, "finding")), "Read them with: agentctl review "+name+" --show", "Glass", name)
+	default:
+		author := a.authorAgent(t, "")
+		if author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") {
+			if a.sendFindings(t, author) == nil {
+				a.tell(fmt.Sprintf("%s review: %s, sent to the agent", label, plural(n, "finding")), "It is fixing them now.", "Glass", name)
+				return
+			}
+		}
+		st.SendWaiting = true
+		a.tell(fmt.Sprintf("%s review: %s", label, plural(n, "finding")), "They go to the agent when it is free.", "Glass", name)
+	}
+}
+
+// autoReview checks every worktree with auto_review and starts reviews or
+// hands over waiting findings.
+func (a *app) autoReview(wss []Workspace, agents []Agent, reviewTabs map[string]bool, since map[string]time.Time) {
+	for _, w := range wss {
+		if w.Worktree == nil || !w.Worktree.IsLinked {
+			continue
+		}
+		var author *Agent
+		reviewing := false
+		for i, ag := range agents {
+			if ag.WorkspaceID != w.WorkspaceID {
+				continue
+			}
+			if reviewTabs[ag.TabID] {
+				reviewing = reviewing || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
+			} else if author == nil {
+				author = &agents[i]
+			}
+		}
+		if author == nil || reviewing {
+			continue
+		}
+		t, err := targetFor(w)
+		if err != nil || !t.cfg.AutoReview {
+			continue
+		}
+		label := firstNonEmpty(w.Label, filepath.Base(t.path))
+		st := loadAuto(t.path)
+		if st.Pending {
+			// The reviewer is gone or finished while we were not looking.
+			a.reviewFinished(w, label)
+			continue
+		}
+		settled := (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
+			time.Since(since[author.PaneID+"|"+author.Kind]) >= authorSettle
+		if !settled {
+			continue
+		}
+		if st.SendWaiting {
+			if a.sendFindings(t, author) == nil {
+				st.SendWaiting = false
+				saveAuto(t.path, st)
+				a.tell(label+" review sent to the agent", "It is fixing the findings now.", "Glass", filepath.Base(t.path))
+			}
+			continue
+		}
+		head, err := git(t.path, "rev-parse", "HEAD")
+		if err != nil || head == st.ReviewedHead {
+			continue
+		}
+		if ahead, _ := git(t.path, "rev-list", "--count", reviewBase(t)+"..HEAD"); ahead == "0" || ahead == "" {
+			continue
+		}
+		if st.Rounds >= t.cfg.AutoRounds {
+			if !st.LimitNotified {
+				st.LimitNotified = true
+				saveAuto(t.path, st)
+				a.tell(label+" auto review paused", fmt.Sprintf("After %d rounds. Run agentctl review %s yourself.", st.Rounds, filepath.Base(t.path)), "Ping", filepath.Base(t.path))
+			}
+			continue
+		}
+		rv, err := a.startReview(t, "")
+		st = loadAuto(t.path) // startReview recorded the head
+		st.ReviewedHead = head
+		if err != nil {
+			saveAuto(t.path, st) // do not retry the same commit
+			fmt.Printf("%s  %s: auto review not started: %v\n", time.Now().Format("15:04:05"), label, err)
+			continue
+		}
+		st.Rounds++
+		st.Pending = true
+		saveAuto(t.path, st)
+		fmt.Printf("%s  %s: auto review %d started (%s)\n", time.Now().Format("15:04:05"), label, st.Rounds, rv.kind)
+	}
+}
+
+// tell logs and shows a notification that jumps to the worktree on click.
+func (a *app) tell(title, body, sound, target string) {
+	fmt.Printf("%s  %s (%s)\n", time.Now().Format("15:04:05"), title, body)
+	notify(title, body, sound, target)
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}

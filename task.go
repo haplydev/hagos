@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -177,6 +179,9 @@ func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]stri
 	if t.Kind != "prompt" && t.Notes != "" && !strings.Contains(tmpl, "{notes}") {
 		p += "\n\nExtra instructions: " + t.Notes
 	}
+	if cfg.AutoReview {
+		p += "\n\nWhen you finish a piece of work, commit it with a clear message. Each commit gets an automatic code review, and the findings come back to you."
+	}
 	if len(portEnv) > 0 {
 		var kv []string
 		for _, k := range sortedKeys(portEnv) {
@@ -189,4 +194,60 @@ func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]stri
 		}
 	}
 	return p
+}
+
+const taskFile = ".agentctl/task"
+
+// Summary is a one line description of the task, for agentctl list.
+func (t Task) Summary() string {
+	switch t.Kind {
+	case "linear":
+		return strings.TrimSpace("Linear " + t.ID + " " + t.Notes)
+	case "sentry":
+		return strings.TrimSpace("Sentry " + t.ID + " " + t.Notes)
+	case "issue":
+		return strings.TrimSpace(t.ID + " " + t.Notes)
+	}
+	return strings.Join(strings.Fields(t.Notes), " ")
+}
+
+// saveTask remembers what an agent was started with, in the worktree.
+func saveTask(r *Repo, worktree string, t Task) {
+	summary := t.Summary()
+	if summary == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Join(worktree, ".agentctl"), 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(worktree, taskFile), []byte(summary+"\n"), 0o644)
+	_ = r.ExcludePath(worktree, ".agentctl/")
+}
+
+// describeWork picks the best short description of what goes on in a worktree:
+// the agent's own terminal title (Claude and Codex set it to a summary of
+// the conversation), else the task it was started with.
+func describeWork(agentKind, title, worktree string) string {
+	title = strings.TrimSpace(title)
+	if i := strings.LastIndex(title, " | "); i > 0 {
+		title = title[:i] // codex adds " | <folder>"
+	}
+	generic := title == "" || strings.EqualFold(title, agentKind) || strings.EqualFold(title, "Claude Code") ||
+		strings.HasPrefix(strings.ToLower(title), strings.ToLower(agentKind)+" ") || // the shell's "claude '...'"
+		strings.HasPrefix(title, "~") || strings.HasPrefix(title, "/")
+	if !generic {
+		return title
+	}
+	if data, err := os.ReadFile(filepath.Join(worktree, taskFile)); err == nil {
+		return strings.TrimSpace(string(data))
+	}
+	return ""
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return strings.TrimSpace(string(r[:n-1])) + "…"
 }

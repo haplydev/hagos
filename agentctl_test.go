@@ -326,3 +326,45 @@ func TestBareCommandPrintsHelp(t *testing.T) {
 		t.Errorf("run() = %v, output %q", err, out)
 	}
 }
+
+func TestDescribeWork(t *testing.T) {
+	wt := t.TempDir()
+	cases := []struct{ kind, title, want string }{
+		{"claude", "Sentry issue MYAPP-JS-1BD", "Sentry issue MYAPP-JS-1BD"},
+		{"codex", "Review ENG-1 changes | eng-1", "Review ENG-1 changes"},
+		{"claude", "Claude Code", ""},
+		{"claude", "claude 'Work on Linear issue ENG-1'", ""},
+		{"claude", "~/dev/myapp/.worktrees/eng-1", ""},
+		{"claude", "", ""},
+	}
+	for _, c := range cases {
+		if got := describeWork(c.kind, c.title, wt); got != c.want {
+			t.Errorf("describeWork(%q) = %q, want %q", c.title, got, c.want)
+		}
+	}
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.WriteFile(filepath.Join(wt, taskFile), []byte("Linear ENG-1 backend only\n"), 0o644)
+	if got := describeWork("claude", "Claude Code", wt); got != "Linear ENG-1 backend only" {
+		t.Errorf("fallback to task file: %q", got)
+	}
+	if got := (Task{Kind: "prompt", Notes: "fix  the\nflaky test"}).Summary(); got != "fix the flaky test" {
+		t.Errorf("Summary = %q", got)
+	}
+	if got := truncate("abcdefghij", 5); got != "abcd…" {
+		t.Errorf("truncate = %q", got)
+	}
+}
+
+func TestAutoState(t *testing.T) {
+	wt := t.TempDir()
+	if st := loadAuto(wt); st != (autoState{}) {
+		t.Errorf("empty state = %+v", st)
+	}
+	saveAuto(wt, autoState{ReviewedHead: "abc", Rounds: 2, Pending: true})
+	if st := loadAuto(wt); st.ReviewedHead != "abc" || st.Rounds != 2 || !st.Pending {
+		t.Errorf("round trip = %+v", st)
+	}
+	if plural(1, "finding") != "1 finding" || plural(3, "finding") != "3 findings" {
+		t.Error("plural")
+	}
+}

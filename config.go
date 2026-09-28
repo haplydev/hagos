@@ -28,6 +28,8 @@ type Config struct {
 	Ports          map[string]int    `toml:"ports"`
 	Env            map[string]string `toml:"env"`
 	ReviewAgent    string            `toml:"review_agent"`
+	AutoReview     bool              `toml:"auto_review"`
+	AutoRounds     int               `toml:"auto_review_rounds"`
 	ReviewArgs     []string          `toml:"review_args"`
 	Dev            string            `toml:"dev"`
 	WebPort        string            `toml:"web_port"`
@@ -57,6 +59,7 @@ func defaultConfig() Config {
 		Copy:         []string{".env", ".env.local"},
 		PortStride:   10,
 		ProxyPort:    80,
+		AutoRounds:   2,
 		Files:        map[string]string{},
 		Ports:        map[string]int{},
 		Env:          map[string]string{},
