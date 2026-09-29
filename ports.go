@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -184,4 +186,81 @@ func copyFile(src, dst string) error {
 	}
 	info, _ := os.Stat(src)
 	return os.WriteFile(dst, data, info.Mode().Perm())
+}
+
+// netstat -anv lines end the process column with "name:pid" before a 5-digit
+// hex state; the local address ends with ".port".
+var listenLine = regexp.MustCompile(`^tcp(?:4|6|46)\s+\d+\s+\d+\s+(\S+)\s+\S+\s+LISTEN\s.*:(\d+)\s+[0-9a-f]{5}\s`)
+
+// listeningByDir maps each working folder to the TCP ports that processes
+// running in it listen on. netstat finds the listeners quickly; lsof then
+// only looks up the working folders of those processes.
+func listeningByDir() map[string][]int {
+	out, err := exec.Command("netstat", "-anv", "-p", "tcp").Output()
+	if err != nil {
+		return nil
+	}
+	portsByPID := map[string]map[int]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		m := listenLine.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		addr, pid := m[1], m[2]
+		port, err := strconv.Atoi(addr[strings.LastIndex(addr, ".")+1:])
+		if err != nil {
+			continue
+		}
+		if portsByPID[pid] == nil {
+			portsByPID[pid] = map[int]bool{}
+		}
+		portsByPID[pid][port] = true
+	}
+	if len(portsByPID) == 0 {
+		return nil
+	}
+	pids := make([]string, 0, len(portsByPID))
+	for pid := range portsByPID {
+		pids = append(pids, pid)
+	}
+	// -b -w: skip calls that can block and warnings; about twice as fast.
+	out, _ = exec.Command("lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
+	byDir := map[string][]int{}
+	pid := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid = line[1:]
+		case strings.HasPrefix(line, "n") && pid != "":
+			for port := range portsByPID[pid] {
+				byDir[line[1:]] = append(byDir[line[1:]], port)
+			}
+		}
+	}
+	return byDir
+}
+
+// portsIn lists the ports used by processes in dir or below it, the web port
+// first, then the rest in order.
+func portsIn(byDir map[string][]int, dir string, webPort int) []int {
+	seen := map[int]bool{}
+	var ports []int
+	for d, ps := range byDir {
+		if d != dir && !strings.HasPrefix(d, dir+"/") {
+			continue
+		}
+		for _, p := range ps {
+			if !seen[p] {
+				seen[p] = true
+				ports = append(ports, p)
+			}
+		}
+	}
+	sort.Slice(ports, func(i, j int) bool {
+		if (ports[i] == webPort) != (ports[j] == webPort) {
+			return ports[i] == webPort
+		}
+		return ports[i] < ports[j]
+	})
+	return ports
 }

@@ -557,3 +557,41 @@ func TestSessionCost(t *testing.T) {
 		t.Errorf("claudeLogDir = %s", got)
 	}
 }
+
+func TestListenLineAndPortsIn(t *testing.T) {
+	lines := map[string][2]string{
+		"tcp4       0      0  127.0.0.1.631          *.*                    LISTEN                 0            0  131072  131072            cupsd:71362  00080 00000006 000000000065b332 00000001 00000800      1      0 000000": {"127.0.0.1.631", "71362"},
+		"tcp6       0      0  ::1.631                *.*                    LISTEN                 0            0  131072  131072            cupsd:71362  00080 00000006 000000000065b331 00000001 00000800      1      0 000000": {"::1.631", "71362"},
+		"tcp4       0      0  127.0.0.1.64486        *.*                    LISTEN                 0            0  131072  131072      Code Helper:3628   00100 00000106 0000000000610ef9 00000001 00000800      1      0 000000": {"127.0.0.1.64486", "3628"},
+		"tcp46      0      0  *.8081                 *.*                    LISTEN                 0            0  131072  131072           caddy:4242   00100 00000006 0000000000610ef9 00000001 00000800      1      0 000000":  {"*.8081", "4242"},
+	}
+	for line, want := range lines {
+		m := listenLine.FindStringSubmatch(line)
+		if m == nil || m[1] != want[0] || m[2] != want[1] {
+			t.Errorf("listenLine(%q) = %v, want %v", line[:40], m, want)
+		}
+	}
+	if listenLine.MatchString("tcp4       0      0  127.0.0.1.5432         127.0.0.1.50000        ESTABLISHED            0            0  131072  131072        postgres:1   00102 00000106 0000000000610ef9 00000001 00000800      1      0 000000") {
+		t.Error("matched a non-listening socket")
+	}
+	byDir := map[string][]int{
+		"/r/.worktrees/a":     {8081, 5174},
+		"/r/.worktrees/a/sub": {3000, 8081},
+		"/r/.worktrees/ab":    {9999},
+	}
+	if got := portsIn(byDir, "/r/.worktrees/a", 8081); fmt.Sprint(got) != "[8081 3000 5174]" {
+		t.Errorf("portsIn = %v", got)
+	}
+}
+
+func TestOutputFlag(t *testing.T) {
+	for _, argv := range [][]string{{"list", "-o", "wide"}, {"list", "-owide"}, {"list", "--output", "wide"}, {"list", "--output=wide"}} {
+		o, err := parseArgs(argv)
+		if err != nil || o.output != "wide" || len(o.args) != 1 {
+			t.Errorf("parseArgs(%v) = %+v, %v", argv, o.output, err)
+		}
+	}
+	if _, err := parseArgs([]string{"list", "--wide"}); err == nil {
+		t.Error("--wide should be gone")
+	}
+}

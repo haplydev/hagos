@@ -16,7 +16,7 @@ const usage = `agentctl - start coding agents in Herdr, one git worktree per tas
 
 Usage:
   agentctl [options] [ISSUE | URL | PROMPT...]
-  agentctl list [--wide]           running agents, and this repo's worktrees
+  agentctl list [-o wide]          running agents, and this repo's worktrees
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl next                    focus the next agent that needs you
   agentctl ship [name]             push and open a draft PR (--ready: not a draft)
@@ -68,9 +68,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, wide, local, yes, ready, all, help bool
-	branch, base, agent, session, forceKind, repo                                                                                    string
-	args                                                                                                                             []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, ready, all, help bool
+	branch, base, agent, session, forceKind, repo, output                                                                      string
+	args                                                                                                                       []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -114,8 +114,6 @@ func parseArgs(argv []string) (options, error) {
 			o.local = true
 		case "-y", "--yes":
 			o.yes = true
-		case "-w", "--wide":
-			o.wide = true
 		case "--fix":
 			o.fix = true
 		case "--send":
@@ -142,7 +140,14 @@ func parseArgs(argv []string) (options, error) {
 			o.agent, err = value()
 		case "--session":
 			o.session, err = value()
+		case "-o", "--output":
+			o.output, err = value()
 		default:
+			// kubectl style: -owide
+			if strings.HasPrefix(a, "-o") && len(a) > 2 && !strings.HasPrefix(a, "--") {
+				o.output = a[2:]
+				continue
+			}
 			if strings.HasPrefix(a, "-") && len(a) > 1 {
 				return o, fmt.Errorf("unknown option %s (see --help)", a)
 			}

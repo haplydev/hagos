@@ -106,6 +106,14 @@ func (a *app) resolve(name string) (*target, error) {
 }
 
 func (a *app) list() error {
+	var wide bool
+	switch a.o.output {
+	case "":
+	case "wide":
+		wide = true
+	default:
+		return fmt.Errorf("unknown output format %q (supported: wide)", a.o.output)
+	}
 	wss, err := a.h.Workspaces()
 	if err != nil {
 		return err
@@ -141,22 +149,56 @@ func (a *app) list() error {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	// NAME is what go/dev/destroy take. AGENT is herdr's name for the agent,
 	// which herdr drops when the agent in the pane exits or is replaced.
-	if a.o.wide {
-		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tCOST\tREPO\tBRANCH\tDESCRIPTION\tAGENT\tSLOT\tWORKSPACE\tPATH")
+	if wide {
+		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tCOST\tPORTS\tREPO\tBRANCH\tDESCRIPTION\tAGENT\tSLOT\tASSIGNED\tWORKSPACE\tPATH")
 	} else {
-		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tCOST\tREPO\tBRANCH\tDESCRIPTION")
+		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tCOST\tPORTS\tREPO\tBRANCH\tDESCRIPTION")
 	}
+	// Finding ports takes a few hundred ms (lsof); do it while the rest runs.
+	listeningCh := make(chan map[string][]int, 1)
+	go func() { listeningCh <- listeningByDir() }()
+	var listening map[string][]int
+	gotListening := false
 	costs := loadCostCache()
 	defer costs.save()
 	total, counted := 0.0, map[string]bool{}
 	seen := map[string]bool{}
 	row := func(agent, kind, title, status, path, ws string) {
 		desc := orDash(describeWork(kind, title, path))
-		repo, branch, slot, review, cost := "-", "-", "-", "-", "-"
+		repo, branch, slot, review, cost, ports, assigned := "-", "-", "-", "-", "-", "-", "-"
 		if r, err := findRepo(path); err == nil {
 			cfg := a.cfgFor(r)
 			repo, branch = r.Name, orDash(r.Branch)
-			slot = orDash(readEnv(filepath.Join(r.Checkout, cfg.EnvFile))[slotVar])
+			env := readEnv(filepath.Join(r.Checkout, cfg.EnvFile))
+			slot = orDash(env[slotVar])
+			var set []string
+			for _, k := range sortedKeys(cfg.Ports) {
+				if v, ok := env[k]; ok {
+					set = append(set, k+"="+v)
+				}
+			}
+			if len(set) > 0 {
+				assigned = strings.Join(set, " ")
+			}
+			if !gotListening {
+				listening, gotListening = <-listeningCh, true
+			}
+			// The primary checkout's folder contains every worktree, so only
+			// count processes running in the checkout itself, not below it.
+			web, _ := strconv.Atoi(env[cfg.WebPort])
+			var inUse []int
+			if r.Checkout == r.Primary {
+				inUse = portsIn(map[string][]int{r.Checkout: listening[r.Checkout]}, r.Checkout, web)
+			} else {
+				inUse = portsIn(listening, r.Checkout, web)
+			}
+			if len(inUse) > 0 {
+				var ps []string
+				for _, p := range inUse {
+					ps = append(ps, strconv.Itoa(p))
+				}
+				ports = strings.Join(ps, " ")
+			}
 			review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ws])
 			// The primary checkout's logs are all your own sessions there,
 			// not one agent's work.
@@ -169,12 +211,12 @@ func (a *app) list() error {
 				}
 			}
 		}
-		if a.o.wide {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				filepath.Base(path), status, review, cost, repo, branch, desc, agent, slot, orDash(ws), tilde(path))
+		if wide {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+				filepath.Base(path), status, review, cost, ports, repo, branch, desc, agent, slot, assigned, orDash(ws), tilde(path))
 			return
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", filepath.Base(path), status, review, cost, repo, branch, truncate(desc, 50))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", filepath.Base(path), status, review, cost, ports, repo, branch, truncate(desc, 50))
 	}
 	for _, ag := range agents {
 		if reviewTabs[ag.TabID] {

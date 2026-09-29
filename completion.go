@@ -168,7 +168,7 @@ _agentctl() {
             '--keep-branch[keep the git branch]' \
             '1:worktree:_agentctl_names' ;;
         list|ls)
-          _arguments $common '(-w --wide)'{-w,--wide}'[show all columns]' ;;
+          _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns"))' ;;
         config)
           _arguments $common \
             '--local[write <repo>/.agentctl.toml]' \

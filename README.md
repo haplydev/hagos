@@ -11,7 +11,7 @@ agentctl https://linear.app/...   # issue URL (Linear or Sentry)
 agentctl "fix the flaky test"     # free text
 agentctl --here ENG-123           # current checkout and branch, no worktree
 
-agentctl list                     # running agents (all repos) + this repo's worktrees, --wide for more
+agentctl list                     # running agents (all repos) + this repo's worktrees, -o wide for more
 agentctl go eng-123               # focus it in Herdr (agent name or branch)
 agentctl next                     # focus the next agent that needs you
 agentctl ship eng-123             # push and open a draft PR
@@ -37,6 +37,8 @@ agentctl watch --install          # notifications + local names, runs at login
 - `--send` hands an existing review to that agent.
 - `--show` prints the review. The file is `<worktree>/.agentctl/review.md`: a hidden folder, kept out of git.
 
+`agentctl list` shows the PORTS each worktree uses right now: every TCP port a process running inside the worktree listens on (the web port first), so it also catches servers an agent started on its own. `-o wide` adds ASSIGNED, the ports agentctl gave the worktree, whether or not they are in use.
+
 `agentctl list` shows a COST per worktree: every Claude session that ran in it (the agent, reviews, subagents), added up from Claude Code's own logs in `~/.claude/projects/` at API list prices, plus a total. On a Claude subscription that is what the work would have cost, not what you pay. The primary checkout shows `-` (its logs are your own sessions). Codex sessions are not counted. Results are cached per log file in `~/.local/state/agentctl/cost-cache.json`, so `list` stays fast.
 
 `agentctl list` shows what each agent works on in the DESCRIPTION column: the agent's own terminal title (Claude and Codex set it to a short summary of the conversation), or else the task it was started with. It also shows the review state per worktree in the REVIEW column: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
@@ -47,7 +49,7 @@ agentctl watch --install          # notifications + local names, runs at login
 
 ## Picking a worktree
 
-Leave out the name and `go`, `dev`, `review`, `board` and `destroy` open an fzf picker with your worktrees (name, repo, status, description) and a live preview of the agent's screen. Inside a worktree, `dev`, `review` and `board` use that worktree.
+Leave out the name and `go`, `dev`, `review`, `board`, `ship` and `destroy` open an fzf picker with your worktrees (name, repo, status, description) and a live preview of the agent's screen. Inside a worktree (or any folder in it), `dev`, `review`, `board` and `ship` use that worktree.
 
 ## Completion
 
