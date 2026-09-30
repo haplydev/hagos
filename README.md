@@ -71,6 +71,8 @@ Set `dev` and `web_port` per repo. Use `[files]` to write per-worktree config fi
 
 `agentctl watch` sends a macOS notification when an agent needs your input or finishes a turn. Clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. `--install` adds a LaunchAgent (`dev.agentctl.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/agentctl-watch.log`.
 
+**Ask the agent.** agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/agentctl`) and Codex (`~/.codex/skills/agentctl`), so inside a worktree you can just tell the agent "destroy yourself", "ship it", "review this" or "start the dev server". `agentctl destroy` run inside a worktree (no name needed) checks for lost work, answers right away, and a detached process closes the workspace, runs teardown and removes the worktree about 8 seconds later; you get a notification when it is done (log: `~/Library/Logs/agentctl-destroy.log`). Codex may ask to run it outside its sandbox.
+
 `destroy` works from anywhere. It also stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing). It refuses when there are uncommitted changes or commits that only exist on that branch; `--force` skips the check, `--keep-branch` keeps the branch.
 
 ## From anywhere

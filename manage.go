@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -280,6 +281,13 @@ func (a *app) goTo(args []string) error {
 // removes the worktree and deletes the branch. Without --force it refuses
 // when work would be lost.
 func (a *app) destroy(args []string) error {
+	// Run by destroyLater: give the agent that asked a moment to answer.
+	if d, err := time.ParseDuration(os.Getenv("AGENTCTL_DESTROY_DELAY")); err == nil {
+		time.Sleep(d)
+	}
+	if len(args) == 0 && a.r != nil && a.r.Checkout != a.r.Primary {
+		args = []string{a.r.Checkout} // inside a worktree: this one
+	}
 	if len(args) == 0 {
 		name, err := a.pickWorktree("destroy")
 		if err != nil {
@@ -297,9 +305,8 @@ func (a *app) destroy(args []string) error {
 	if t.path == t.repo.Primary {
 		return errors.New("refusing to destroy the primary checkout")
 	}
-	if cwd, _ := os.Getwd(); samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/") {
-		return errors.New("you are inside this worktree; cd out of it first")
-	}
+	cwd, _ := os.Getwd()
+	inside := samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/")
 
 	if !a.o.force {
 		if problems := lostWork(t, a.o.keepBranch); len(problems) > 0 {
@@ -312,7 +319,90 @@ func (a *app) destroy(args []string) error {
 			orDash(t.ws), t.cfg.Teardown, t.path, orDash(t.branch))
 		return nil
 	}
-	return a.removeWorktree(t, a.o.keepBranch)
+	if inside {
+		// Closing the workspace would kill whoever runs this (often the agent
+		// itself), and an agent's sandbox may not allow the removal at all.
+		// So hand it to the watch service, or else a detached process.
+		return a.destroyLater(t)
+	}
+	err = a.removeWorktree(t, a.o.keepBranch)
+	if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
+		if err != nil {
+			notify(filepath.Base(t.path)+" was not destroyed", err.Error(), "Ping", "")
+		} else {
+			notify(filepath.Base(t.path)+" destroyed", "Worktree, branch and workspace are gone.", "Glass", "")
+		}
+	}
+	return err
+}
+
+func destroyLogPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Library", "Logs", "agentctl-destroy.log")
+}
+
+const destroyRequestFile = ".agentctl/destroy"
+
+type destroyRequest struct {
+	NotBefore  int64 `json:"not_before"` // unix seconds: time for the agent to answer
+	KeepBranch bool  `json:"keep_branch"`
+}
+
+func (a *app) destroyLater(t *target) error {
+	name := filepath.Base(t.path)
+	branch := "and its branch " + t.branch
+	if a.o.keepBranch || t.branch == "" {
+		branch = "(the branch stays)"
+	}
+	done := fmt.Sprintf("%s will be destroyed in about 8 seconds: its herdr workspace closes (this session too), teardown runs, and the worktree is removed %s.\n", name, branch)
+
+	// The watch service runs outside any sandbox; a request file inside the
+	// worktree is something even a sandboxed agent may write.
+	if watchServiceRunning() {
+		req, _ := json.Marshal(destroyRequest{NotBefore: time.Now().Add(8 * time.Second).Unix(), KeepBranch: a.o.keepBranch})
+		if err := os.MkdirAll(filepath.Join(t.path, ".agentctl"), 0o755); err == nil {
+			if err := os.WriteFile(filepath.Join(t.path, destroyRequestFile), req, 0o644); err == nil {
+				fmt.Print(done)
+				return nil
+			}
+		}
+	}
+
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	args := []string{"destroy", t.path, "--force"} // work was checked just now
+	if a.o.keepBranch {
+		args = append(args, "--keep-branch")
+	}
+	if a.o.session != "" {
+		args = append(args, "--session", a.o.session)
+	}
+	if err := startDestroy(self, t.repo.Primary, args, "8s"); err != nil {
+		return fmt.Errorf("could not start the removal (a sandbox?): %w. Start the watch service (agentctl watch --install) or run agentctl destroy %s outside the sandbox", err, name)
+	}
+	fmt.Print(done)
+	return nil
+}
+
+// startDestroy runs `agentctl destroy ...` detached, from dir, after delay.
+func startDestroy(self, dir string, args []string, delay string) error {
+	log, err := os.OpenFile(destroyLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	fmt.Fprintf(log, "\n%s  destroy %s\n", time.Now().Format("2006-01-02 15:04:05"), strings.Join(args[1:], " "))
+	cmd := exec.Command(self, args...)
+	cmd.Dir = dir // outside the worktree, so nothing there holds it
+	cmd.Env = append(os.Environ(), "AGENTCTL_DESTROY_DELAY="+delay)
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // survives the workspace closing
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
 }
 
 // removeWorktree stops everything in a worktree, runs teardown, removes it

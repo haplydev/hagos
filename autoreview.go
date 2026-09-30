@@ -203,3 +203,42 @@ func plural(n int, word string) string {
 	}
 	return fmt.Sprintf("%d %ss", n, word)
 }
+
+// destroyRequested carries out destroy requests that agents left in their
+// worktree (agentctl destroy run inside it, possibly in a sandbox).
+func (a *app) destroyRequested(wss []Workspace) {
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	for _, w := range wss {
+		if w.Worktree == nil || !w.Worktree.IsLinked {
+			continue
+		}
+		path := filepath.Join(w.Worktree.CheckoutPath, destroyRequestFile)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var req destroyRequest
+		if json.Unmarshal(data, &req) != nil {
+			_ = os.Remove(path)
+			continue
+		}
+		if time.Now().Unix() < req.NotBefore {
+			continue
+		}
+		_ = os.Remove(path)
+		args := []string{"destroy", w.Worktree.CheckoutPath, "--force"} // checked when asked
+		if req.KeepBranch {
+			args = append(args, "--keep-branch")
+		}
+		if a.o.session != "" {
+			args = append(args, "--session", a.o.session)
+		}
+		fmt.Printf("%s  destroying %s (asked from inside)\n", time.Now().Format("15:04:05"), filepath.Base(w.Worktree.CheckoutPath))
+		if err := startDestroy(self, w.Worktree.RepoRoot, args, "0s"); err != nil {
+			fmt.Printf("%s  could not destroy %s: %v\n", time.Now().Format("15:04:05"), filepath.Base(w.Worktree.CheckoutPath), err)
+		}
+	}
+}

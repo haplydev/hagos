@@ -79,6 +79,7 @@ func (a *app) watch() error {
 			labels[w.WorkspaceID] = w.Label
 		}
 		rt.update(cache.routes(wss, agents))
+		a.destroyRequested(wss)
 		reviewTabs := a.reviewTabIDs(wss, agents)
 		byWS := map[string]Workspace{}
 		for _, w := range wss {
@@ -102,6 +103,12 @@ func (a *app) watch() error {
 					a.reviewFinished(w, firstNonEmpty(labels[ag.WorkspaceID], ag.Name))
 				}
 				continue
+			}
+			// An agent that just asked to be destroyed is not "done" for you.
+			if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
+				if _, err := os.Stat(filepath.Join(w.Worktree.CheckoutPath, destroyRequestFile)); err == nil {
+					continue
+				}
 			}
 			title, sound, ok := notification(old.status, ag.AgentStatus)
 			// herdr marks the focused pane even when nobody looks at herdr, so

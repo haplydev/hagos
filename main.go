@@ -405,6 +405,9 @@ func (a *app) launch(task Task) error {
 	}
 	ws := opened.Workspace.WorkspaceID
 
+	env["AGENTCTL_WORKTREE"] = slug // lets the agentctl skill know where it runs
+	_, _ = ensureSkill()
+
 	// The root tab herdr made has no port env. Replace it with our own tabs.
 	agentTab, err := a.h.TabCreate(ws, path, a.cfg.Agent, env)
 	if err != nil {
@@ -497,6 +500,8 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 			}
 		}
 	}
+	env["AGENTCTL_WORKTREE"] = filepath.Base(path)
+	_, _ = ensureSkill()
 	tab, err := a.h.TabCreate(ws, path, a.cfg.Agent, env)
 	if err != nil {
 		return err

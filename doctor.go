@@ -129,6 +129,17 @@ func (a *app) doctor() error {
 		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "agentctl watch --install (or check ~/Library/Logs/agentctl-watch.log)")
 	}
 
+	d.section("Agent skill (destroy, ship, review from inside a worktree)")
+	for _, path := range skillPaths() {
+		if data, err := os.ReadFile(path); err != nil {
+			d.warn("not installed at "+tilde(path), "start any agent with agentctl, or run make install")
+		} else if string(data) != skillText {
+			d.warn("out of date at "+tilde(path), "start any agent with agentctl, or run make install")
+		} else {
+			d.ok("installed at " + tilde(path))
+		}
+	}
+
 	d.section("Shell completion")
 	comp := filepath.Join(os.Getenv("HOME"), ".local", "share", "zsh", "site-functions", "_agentctl")
 	if data, err := os.ReadFile(comp); err != nil {
