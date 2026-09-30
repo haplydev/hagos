@@ -34,6 +34,11 @@ func (a *app) dev(args []string) error {
 			return err
 		}
 	}
+	// The main checkout has its own setup (ports, URLs); agentctl only
+	// manages worktrees and must not write worktree files into it.
+	if t.path == t.repo.Primary {
+		return fmt.Errorf("%s is the main checkout of %s; agentctl dev works on worktrees. Start its dev server the usual way", filepath.Base(t.path), t.repo.Name)
+	}
 	if t.cfg.Dev == "" {
 		return fmt.Errorf("no dev command for %s: set dev = \"...\" in the config", t.repo.Name)
 	}
@@ -140,6 +145,9 @@ func (a *app) dev(args []string) error {
 // the worktree's slot when it has one.
 func ensurePorts(t *target) (map[string]string, error) {
 	envPath := filepath.Join(t.path, t.cfg.EnvFile)
+	if t.path == t.repo.Primary {
+		return readEnv(envPath), nil // never give the main checkout worktree ports
+	}
 	fileEnv := readEnv(envPath)
 	missing := map[string]int{}
 	for k, base := range t.cfg.Ports {

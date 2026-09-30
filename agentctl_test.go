@@ -595,3 +595,27 @@ func TestOutputFlag(t *testing.T) {
 		t.Error("--wide should be gone")
 	}
 }
+
+func TestNoWorktreeFilesInPrimary(t *testing.T) {
+	primary, wt, _ := gitRepoWithOrigin(t)
+	cfg := defaultConfig()
+	cfg.Files = map[string]string{"local.toml": "url = \"http://{host}\"\n"}
+	cfg.Ports = map[string]int{"PORT": 3000}
+	pr, _ := findRepo(primary)
+	if err := writeFiles(pr, cfg, primary, map[string]string{"host": "x.repo.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(primary, "local.toml")); err == nil {
+		t.Error("[files] written into the main checkout")
+	}
+	if env, _ := ensurePorts(&target{repo: pr, cfg: cfg, path: pr.Checkout}); env["PORT"] != "" {
+		t.Errorf("main checkout got ports: %v", env)
+	}
+	wr, _ := findRepo(wt)
+	if err := writeFiles(wr, cfg, wr.Checkout, map[string]string{"host": "x.repo.local"}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(wt, "local.toml")); !strings.Contains(string(data), "http://x.repo.local") {
+		t.Errorf("worktree file = %q", data)
+	}
+}

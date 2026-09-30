@@ -254,6 +254,9 @@ func (c Config) webURL(host string) string {
 // writeFiles writes the [files] templates into a worktree and keeps them out
 // of git status.
 func writeFiles(r *Repo, cfg Config, worktree string, vars map[string]string) error {
+	if samePath(worktree, r.Primary) {
+		return nil // [files] are per worktree; the main checkout keeps its own
+	}
 	for _, name := range sortedKeys(cfg.Files) {
 		path := filepath.Join(worktree, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
