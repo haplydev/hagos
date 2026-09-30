@@ -35,6 +35,8 @@ type Config struct {
 	WebPort        string            `toml:"web_port,omitempty"`
 	ProxyPort      int               `toml:"proxy_port,omitempty"`
 	ProxyLocalhost bool              `toml:"proxy_localhost,omitempty"`
+	HTTPS          bool              `toml:"https,omitempty"`
+	HTTPSPort      int               `toml:"https_port,omitempty"`
 	Files          map[string]string `toml:"files,omitempty"`
 	Prepare        []string          `toml:"prepare,omitempty"`
 	Setup          []string          `toml:"setup,omitempty"`
@@ -61,6 +63,7 @@ func defaultConfig() Config {
 		Copy:         []string{".env", ".env.local"},
 		PortStride:   10,
 		ProxyPort:    80,
+		HTTPSPort:    443,
 		AutoRounds:   2,
 		Files:        map[string]string{},
 		Ports:        map[string]int{},
@@ -229,6 +232,7 @@ func expand(s string, vars map[string]string) string {
 func templateVars(r *Repo, cfg Config, worktree, branch, slug string) map[string]string {
 	vars := map[string]string{"repo": r.Name, "primary": r.Primary, "worktree": worktree, "branch": branch, "slug": slug,
 		"host": hostName(r.Name, worktree)}
+	vars["url"] = cfg.webURL(vars["host"])
 	for _, name := range append(append([]string{}, cfg.EnvFile), cfg.Copy...) {
 		for k, v := range readEnv(filepath.Join(r.Primary, name)) {
 			vars["env."+k] = v
@@ -243,9 +247,15 @@ func hostName(repo, worktree string) string {
 	return slugify(filepath.Base(worktree), 50) + "." + slugify(repo, 30) + ".local"
 }
 
-// webURL is where the app of a worktree can be opened through the proxy.
+// webURL is where the app of a worktree can be opened through the proxy:
+// https when the repo has https = true, else http.
 func (c Config) webURL(host string) string {
-	if c.ProxyPort == 80 {
+	switch {
+	case c.HTTPS && c.HTTPSPort == 443:
+		return "https://" + host
+	case c.HTTPS:
+		return fmt.Sprintf("https://%s:%d", host, c.HTTPSPort)
+	case c.ProxyPort == 80:
 		return "http://" + host
 	}
 	return fmt.Sprintf("http://%s:%d", host, c.ProxyPort)

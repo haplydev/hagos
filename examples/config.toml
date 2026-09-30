@@ -16,6 +16,8 @@
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
 # proxy_localhost = true          # send the app Host: localhost:<port>, for apps that only accept localhost (Storybook)
+# https = true                    # open the names over https ({url} becomes https://...); trust the CA with agentctl watch --trust
+# https_port = 443                # port of the https proxy
 # prepare = []                    # commands run before herdr opens the worktree (blocking)
 # setup = []                      # commands run in the "shell" tab
 # teardown = []                   # commands run by agentctl destroy
@@ -55,8 +57,8 @@ VITE_PORT = 5173
 
 [repos.myapp.env]
 DATABASE_URL = "postgresql://localhost/myapp_wt{n}"
-PUBLIC_URL = "http://{host}"
+PUBLIC_URL = "{url}"
 
 # Files written into every new worktree, with the same {placeholders}.
 # [repos.myapp.files]
-# "config/local.json" = """{"baseUrl": "http://{host}"}"""
+# "config/local.json" = """{"baseUrl": "{url}"}"""

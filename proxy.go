@@ -127,11 +127,11 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	rt, ok := r.lookup(host)
 	if !ok {
-		page(w, http.StatusNotFound, "No worktree called "+host, r.table(""))
+		page(w, http.StatusNotFound, "No worktree called "+host, r.table("", scheme(req)))
 		return
 	}
 	if rt.index {
-		page(w, http.StatusOK, rt.repo+" worktrees", r.table(rt.repo))
+		page(w, http.StatusOK, rt.repo+" worktrees", r.table(rt.repo, scheme(req)))
 		return
 	}
 	target := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(rt.port)}
@@ -158,7 +158,14 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 // table lists the worktrees of one repo ("" = all repos) with their state.
-func (r *router) table(repo string) string {
+func scheme(req *http.Request) string {
+	if req.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+func (r *router) table(repo, scheme string) string {
 	var rows []string
 	for _, rt := range r.list() {
 		if rt.index || (repo != "" && rt.repo != repo) {
@@ -177,8 +184,8 @@ func (r *router) table(repo string) string {
 		if rt.agent != "" {
 			agent = html.EscapeString(rt.agent)
 		}
-		rows = append(rows, fmt.Sprintf(`<tr><td><a href="http://%[1]s">%[1]s</a></td><td>%[2]s</td><td>%[3]s</td><td>%[4]s</td><td>:%[5]d</td></tr>`,
-			html.EscapeString(rt.host), html.EscapeString(branch), agent, app, rt.port))
+		rows = append(rows, fmt.Sprintf(`<tr><td><a href="%[6]s://%[1]s">%[1]s</a></td><td>%[2]s</td><td>%[3]s</td><td>%[4]s</td><td>:%[5]d</td></tr>`,
+			html.EscapeString(rt.host), html.EscapeString(branch), agent, app, rt.port, scheme))
 	}
 	if len(rows) == 0 {
 		return "<p>No worktrees yet. Start one with <code>agentctl ENG-123</code>.</p>"
@@ -200,6 +207,15 @@ func page(w http.ResponseWriter, status int, title, body string) {
 
 // serveProxy listens on the proxy port. Failure is not fatal: notifications
 // keep working and the apps stay reachable on localhost:<port>.
+func (r *router) serveTLS(port int, ca *localCA) {
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: r, TLSConfig: ca.tlsConfig(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.ListenAndServeTLS("", ""); err != nil {
+			fmt.Fprintf(os.Stderr, "https proxy on port %d: %v\n", port, err)
+		}
+	}()
+}
+
 func (r *router) serve(port int) {
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: r, ReadHeaderTimeout: 10 * time.Second}
 	go func() {

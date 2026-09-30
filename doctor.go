@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -122,6 +124,7 @@ func (a *app) doctor() error {
 	if watchServiceRunning() {
 		d.ok("running")
 		d.checkProxy(a.cfg.ProxyPort)
+		d.checkHTTPS(a.cfg.HTTPSPort)
 	} else {
 		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "agentctl watch --install (or check ~/Library/Logs/agentctl-watch.log)")
 	}
@@ -313,4 +316,35 @@ func uniq(list []string) []string {
 		}
 	}
 	return out
+}
+
+// checkHTTPS makes sure the https proxy answers with agentctl's certificate
+// and that macOS trusts it.
+func (d *doctorReport) checkHTTPS(port int) {
+	ca, err := loadOrCreateCA()
+	if err != nil {
+		d.fail("no https: "+err.Error(), "")
+		return
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.cert)
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", fmt.Sprintf("127.0.0.1:%d", port),
+		&tls.Config{RootCAs: pool, ServerName: "agentctl-doctor.local"})
+	if err != nil {
+		d.fail(fmt.Sprintf("https does not answer on port %d: %v", port, err), "agentctl watch --install (check ~/Library/Logs/agentctl-watch.log)")
+		return
+	}
+	conn.Close()
+	d.ok(fmt.Sprintf("https answers on port %d", port))
+	if caTrusted() {
+		d.ok("macOS trusts its certificates (Safari, Chrome)")
+		if os.Getenv("NODE_EXTRA_CA_CERTS") == "" || os.Getenv("REQUESTS_CA_BUNDLE") == "" {
+			d.warn("command line tools (Node, Python, HTTPie) do not trust it yet", "add to your shell profile:\n      "+strings.ReplaceAll(shellTrustLines(), "\n", "\n      "))
+		}
+		if missing := firefoxMissingKeychain(); len(missing) > 0 {
+			d.warn("Firefox does not trust the macOS keychain in profile(s) "+strings.Join(missing, ", "), "agentctl watch --trust, then restart Firefox")
+		}
+	} else {
+		d.warn("macOS does not trust agentctl's CA yet, so browsers warn on https://…local", "agentctl watch --trust")
+	}
 }

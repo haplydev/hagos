@@ -1,5 +1,9 @@
 install:
-	go build -o $(HOME)/.local/bin/agentctl .
+	@# Build next to the target and move it into place: overwriting a binary in
+	@# place makes macOS kill the new one (OS_REASON_CODESIGNING).
+	@mkdir -p $(HOME)/.local/bin
+	go build -o $(HOME)/.local/bin/.agentctl.new .
+	@mv -f $(HOME)/.local/bin/.agentctl.new $(HOME)/.local/bin/agentctl
 	@mkdir -p $(HOME)/.local/share/zsh/site-functions
 	@$(HOME)/.local/bin/agentctl completion zsh > $(HOME)/.local/share/zsh/site-functions/_agentctl
 	@# Restart the background watcher so it runs the new build.

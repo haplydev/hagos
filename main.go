@@ -39,7 +39,8 @@ Usage:
   agentctl completion zsh          print the zsh completion script
   agentctl watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
-                                   at login (--uninstall)
+                                   at login (--uninstall); --trust trusts its
+                                   https CA in your keychain (--untrust)
 
 Examples:
   agentctl -b my-idea              new worktree, agent without a task
@@ -68,9 +69,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, ready, all, help bool
-	branch, base, agent, session, forceKind, repo, output                                                                      string
-	args                                                                                                                       []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, ready, all, trust, untrust, help bool
+	branch, base, agent, session, forceKind, repo, output                                                                                      string
+	args                                                                                                                                       []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -122,6 +123,10 @@ func parseArgs(argv []string) (options, error) {
 			o.show = true
 		case "--no-open":
 			o.noOpen = true
+		case "--trust":
+			o.trust = true
+		case "--untrust":
+			o.untrust = true
 		case "--install":
 			o.install = true
 		case "--uninstall":

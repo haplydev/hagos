@@ -25,6 +25,10 @@ func (a *app) watch() error {
 		return installWatch()
 	case a.o.uninstall:
 		return uninstallWatch()
+	case a.o.trust:
+		return trustCA()
+	case a.o.untrust:
+		return untrustCA()
 	}
 
 	unlock, err := watchLock()
@@ -36,6 +40,12 @@ func (a *app) watch() error {
 
 	rt := newRouter()
 	rt.serve(a.cfg.ProxyPort)
+	if ca, err := loadOrCreateCA(); err != nil {
+		fmt.Fprintf(os.Stderr, "no https: %v\n", err)
+	} else {
+		rt.serveTLS(a.cfg.HTTPSPort, ca)
+		_ = writeCABundle() // follows macOS root certificate updates
+	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

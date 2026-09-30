@@ -175,7 +175,7 @@ _agentctl() {
             '(-y --yes)'{-y,--yes}'[write without asking]' \
             '1:action:((edit\:"open the home config" init\:"let Claude draft the config"))' ;;
         watch)
-          _arguments '--install[run at login]' '--uninstall[stop and remove]' ;;
+          _arguments '--install[run at login]' '--uninstall[stop and remove]' '--trust[trust the https CA in your keychain]' '--untrust[remove the https CA from your keychain]' ;;
         completion)
           _arguments '1:shell:(zsh)' ;;
       esac
