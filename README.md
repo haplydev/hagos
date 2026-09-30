@@ -36,6 +36,7 @@ agentctl watch --install          # notifications + local names, runs at login
 - `--fix` waits for the review, then asks the agent that wrote the code to fix the findings.
 - `--send` hands an existing review to that agent.
 - `--show` prints the review. The file is `<worktree>/.agentctl/review.md`: a hidden folder, kept out of git.
+- Re-reviews keep the earlier ones: before a new review starts, the old one moves to `.agentctl/reviews/<date>-<commit>.md`, `--show` lists them, and the new reviewer is told to check which earlier findings are fixed instead of repeating them.
 
 `agentctl list` shows the PORTS each worktree uses right now: every TCP port a process running inside the worktree listens on (the web port first), so it also catches servers an agent started on its own. `-o wide` adds ASSIGNED, the ports agentctl gave the worktree, whether or not they are in use.
 

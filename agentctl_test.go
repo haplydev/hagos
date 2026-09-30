@@ -774,3 +774,33 @@ func TestResolveSameNameInTwoRepos(t *testing.T) {
 		t.Errorf("repo/name from inside another repo: %q %v", p, err)
 	}
 }
+
+func TestArchiveReview(t *testing.T) {
+	wt := t.TempDir()
+	tg := &target{path: wt}
+	if n := archiveReview(tg); n != 0 {
+		t.Errorf("nothing to archive: %d", n)
+	}
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	saveAuto(wt, autoState{ReviewedHead: "abcdef1234567890"})
+	os.WriteFile(filepath.Join(wt, reviewFile), []byte("1. first round\n2. another\n"), 0o644)
+	if n := archiveReview(tg); n != 1 {
+		t.Errorf("after one: %d", n)
+	}
+	if _, err := os.Stat(filepath.Join(wt, reviewFile)); err == nil {
+		t.Error("the current review should have moved")
+	}
+	os.WriteFile(filepath.Join(wt, reviewFile), []byte("No findings.\n"), 0o644)
+	later := time.Now().Add(time.Second) // a second round, written later
+	os.Chtimes(filepath.Join(wt, reviewFile), later, later)
+	if n := archiveReview(tg); n != 2 {
+		t.Errorf("after two: %d", n)
+	}
+	files := earlierReviews(wt)
+	if len(files) != 2 || !strings.Contains(files[0], "-abcdef1.md") || !strings.HasSuffix(files[1], "-abcdef1-2.md") {
+		t.Errorf("archived names = %v", files)
+	}
+	if n, _ := countFindingsIn(files[0]); n != 2 {
+		t.Errorf("first archive findings = %d", n)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -14,7 +15,7 @@ const reviewFile = ".agentctl/review.md"
 
 var defaultReviewPrompt = `Review the changes on branch {branch} like a careful senior engineer.
 
-What to review: the commits since {base} (git diff {base}...HEAD) and any uncommitted changes (git diff HEAD, git status).{issue}
+What to review: the commits since {base} (git diff {base}...HEAD) and any uncommitted changes (git diff HEAD, git status).{issue}{earlier}
 
 Look for bugs, missed edge cases, missing or weak tests, security problems, performance traps, and code that does not follow this repo's conventions (see CLAUDE.md / AGENTS.md if present). Skip style nits.
 
@@ -62,6 +63,13 @@ func (a *app) review(args []string) error {
 			return fmt.Errorf("no review yet for %s (start one with: agentctl review %s)", filepath.Base(t.path), filepath.Base(t.path))
 		}
 		fmt.Printf("%s  (%s)\n\n%s", tilde(path), reviewState(t, false), data)
+		if earlier := earlierReviews(t.path); len(earlier) > 0 {
+			fmt.Printf("\nEarlier reviews (%d), oldest first:\n", len(earlier))
+			for _, f := range earlier {
+				n, _ := countFindingsIn(f)
+				fmt.Printf("  %s  (%s)\n", tilde(f), plural(n, "finding"))
+			}
+		}
 		return nil
 	}
 	if a.o.send {
@@ -125,7 +133,7 @@ func (a *app) startReview(t *target, kindOverride string) (*startedReview, error
 	if err := os.MkdirAll(filepath.Join(t.path, ".agentctl"), 0o755); err != nil {
 		return nil, err
 	}
-	_ = os.Remove(filepath.Join(t.path, reviewFile))
+	earlier := archiveReview(t)
 	if err := t.repo.ExcludePath(t.path, ".agentctl/"); err != nil {
 		return nil, err
 	}
@@ -141,6 +149,10 @@ func (a *app) startReview(t *target, kindOverride string) (*startedReview, error
 	vars["base"] = base
 	vars["review_file"] = filepath.Join(t.path, reviewFile)
 	vars["issue"] = ""
+	vars["earlier"] = ""
+	if earlier > 0 {
+		vars["earlier"] = fmt.Sprintf(" This branch was reviewed before: the earlier reviews are in %s (oldest first). Check which of those findings are fixed now; do not repeat fixed ones, and say so when an earlier finding is still open.", filepath.Join(t.path, reviewsDir))
+	}
 	if task := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg); task.ID != "" && task.Kind != "prompt" {
 		vars["issue"] = fmt.Sprintf(" The branch is for issue %s: look it up (Linear or Sentry) and check that the change does what was asked.", task.ID)
 	}
@@ -237,7 +249,11 @@ func (a *app) sendFindings(t *target, author *Agent) error {
 
 // countFindings counts the numbered findings in the review file.
 func countFindings(worktree string) (int, error) {
-	data, err := os.ReadFile(filepath.Join(worktree, reviewFile))
+	return countFindingsIn(filepath.Join(worktree, reviewFile))
+}
+
+func countFindingsIn(path string) (int, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err
 	}
@@ -287,4 +303,50 @@ func workspaceLabel(h Herdr, ws string) string {
 		}
 	}
 	return ""
+}
+
+const reviewsDir = ".agentctl/reviews"
+
+// archiveReview moves the current review into .agentctl/reviews/, named by
+// when it was written and the commit it looked at, so a new review does not
+// wipe it. It returns how many earlier reviews there are now.
+func archiveReview(t *target) int {
+	current := filepath.Join(t.path, reviewFile)
+	dir := filepath.Join(t.path, reviewsDir)
+	if info, err := os.Stat(current); err == nil {
+		name := info.ModTime().Format("2006-01-02-1504")
+		if head := loadAuto(t.path).ReviewedHead; len(head) >= 7 {
+			name += "-" + head[:7]
+		}
+		if os.MkdirAll(dir, 0o755) == nil {
+			dst := filepath.Join(dir, name+".md")
+			for i := 2; ; i++ {
+				if _, err := os.Stat(dst); os.IsNotExist(err) {
+					break
+				}
+				dst = filepath.Join(dir, fmt.Sprintf("%s-%d.md", name, i))
+			}
+			_ = os.Rename(current, dst)
+		}
+	}
+	return len(earlierReviews(t.path))
+}
+
+// earlierReviews lists the archived reviews, oldest first (by when they
+// were written; names can tie within a minute).
+func earlierReviews(worktree string) []string {
+	files, _ := filepath.Glob(filepath.Join(worktree, reviewsDir, "*.md"))
+	mod := map[string]time.Time{}
+	for _, f := range files {
+		if info, err := os.Stat(f); err == nil {
+			mod[f] = info.ModTime()
+		}
+	}
+	sort.SliceStable(files, func(i, j int) bool {
+		if !mod[files[i]].Equal(mod[files[j]]) {
+			return mod[files[i]].Before(mod[files[j]])
+		}
+		return files[i] < files[j]
+	})
+	return files
 }
