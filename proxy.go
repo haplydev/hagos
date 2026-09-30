@@ -37,6 +37,8 @@ type route struct {
 	index            bool
 	agent            string // agent status, "" when no agent runs
 	localhost        bool   // send Host: localhost:<port> (proxy_localhost)
+	https            bool   // the repo has https = true: send http to https
+	httpsPort        int
 }
 
 type router struct {
@@ -126,6 +128,15 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		host = h
 	}
 	rt, ok := r.lookup(host)
+	if ok && rt.https && req.TLS == nil {
+		// 307: browsers do not remember it, so turning https off works at once.
+		target := "https://" + host
+		if rt.httpsPort != 443 && rt.httpsPort != 0 {
+			target += ":" + strconv.Itoa(rt.httpsPort)
+		}
+		http.Redirect(w, req, target+req.URL.RequestURI(), http.StatusTemporaryRedirect)
+		return
+	}
 	if !ok {
 		page(w, http.StatusNotFound, "No worktree called "+host, r.table("", scheme(req)))
 		return
@@ -273,9 +284,10 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 		}
 		repo := filepath.Base(kr.Path)
 		host := "main." + slugify(repo, 30) + ".local"
-		routes[host] = route{host: host, name: "main", repo: repo, path: kr.Path, port: port, localhost: cfg.ProxyLocalhost}
+		routes[host] = route{host: host, name: "main", repo: repo, path: kr.Path, port: port, localhost: cfg.ProxyLocalhost,
+			https: cfg.HTTPS, httpsPort: cfg.HTTPSPort}
 		index := slugify(repo, 30) + ".local"
-		routes[index] = route{host: index, repo: repo, index: true}
+		routes[index] = route{host: index, repo: repo, index: true, https: cfg.HTTPS, httpsPort: cfg.HTTPSPort}
 	}
 
 	for _, w := range wss {
@@ -298,9 +310,9 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 			continue // a worktree named "main" does not replace the main checkout
 		}
 		routes[host] = route{host: host, name: filepath.Base(path), repo: repo, path: path, port: port,
-			agent: agentByWS[w.WorkspaceID], localhost: cfg.ProxyLocalhost}
+			agent: agentByWS[w.WorkspaceID], localhost: cfg.ProxyLocalhost, https: cfg.HTTPS, httpsPort: cfg.HTTPSPort}
 		index := slugify(repo, 30) + ".local"
-		routes[index] = route{host: index, repo: repo, index: true}
+		routes[index] = route{host: index, repo: repo, index: true, https: cfg.HTTPS, httpsPort: cfg.HTTPSPort}
 	}
 	return routes
 }

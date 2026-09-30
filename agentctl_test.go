@@ -706,3 +706,24 @@ func TestHTTPSProxy(t *testing.T) {
 		t.Errorf("proxied over https: %q", body)
 	}
 }
+
+func TestHTTPRedirectsToHTTPS(t *testing.T) {
+	r := &router{routes: map[string]route{
+		"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", port: 1, https: true, httpsPort: 443},
+		"eng-2.other.local": {host: "eng-2.other.local", name: "eng-2", port: 1},
+	}}
+	req := httptest.NewRequest("POST", "http://eng-1.myapp.local/admin/login/?next=/app", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "https://eng-1.myapp.local/admin/login/?next=/app" {
+		t.Errorf("redirect: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	req = httptest.NewRequest("GET", "http://eng-2.other.local/", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code == http.StatusTemporaryRedirect {
+		t.Error("redirected a repo without https")
+	}
+}
