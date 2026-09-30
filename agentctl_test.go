@@ -727,3 +727,50 @@ func TestHTTPRedirectsToHTTPS(t *testing.T) {
 		t.Error("redirected a repo without https")
 	}
 }
+
+func TestResolveSameNameInTwoRepos(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	run := func(d string, args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	paths := map[string]string{}
+	for _, repo := range []string{"shop", "lib"} {
+		p := filepath.Join(root, repo)
+		os.MkdirAll(p, 0o755)
+		run(p, "init", "-q", "-b", "main")
+		run(p, "commit", "-q", "--allow-empty", "-m", "init")
+		wt := filepath.Join(p, ".worktrees", "browser-test")
+		run(p, "worktree", "add", "-q", "-b", "you/browser-test", wt)
+		paths[repo], _ = filepath.EvalSymlinks(wt)
+	}
+	cfg := defaultConfig()
+	cfg.ReposDirs = []string{root}
+	a := &app{cfg: cfg}
+	none := func(string) string { return "" }
+	resolve := func(name string) (string, error) {
+		p, err := a.resolvePath(name, nil, nil, none)
+		if p != "" {
+			p, _ = filepath.EvalSymlinks(p)
+		}
+		return p, err
+	}
+
+	if _, err := resolve("browser-test"); err == nil || !strings.Contains(err.Error(), "shop/browser-test") || !strings.Contains(err.Error(), "lib/browser-test") {
+		t.Errorf("ambiguous name from outside: %v", err)
+	}
+	if p, err := resolve("lib/browser-test"); err != nil || p != paths["lib"] {
+		t.Errorf("repo/name: %q %v", p, err)
+	}
+	a.r, _ = findRepo(filepath.Join(root, "shop"))
+	if p, err := resolve("browser-test"); err != nil || p != paths["shop"] {
+		t.Errorf("inside shop: %q %v", p, err)
+	}
+	if p, err := resolve("lib/browser-test"); err != nil || p != paths["lib"] {
+		t.Errorf("repo/name from inside another repo: %q %v", p, err)
+	}
+}

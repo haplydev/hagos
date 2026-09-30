@@ -54,38 +54,9 @@ func (a *app) resolve(name string) (*target, error) {
 		return ""
 	}
 
-	path := ""
-	for _, ag := range agents {
-		if ag.Name == name {
-			path = firstNonEmpty(checkout(ag.WorkspaceID), ag.Cwd)
-		}
-	}
-	if path == "" && a.r != nil {
-		if wt, err := a.findWorktree(name); err == nil {
-			path = wt.Path
-		}
-	}
-	if path == "" {
-		for _, w := range wss {
-			if w.Worktree != nil && (w.Label == name || filepath.Base(w.Worktree.CheckoutPath) == name) {
-				path = w.Worktree.CheckoutPath
-			}
-		}
-	}
-	if path == "" {
-		// A closed worktree in some other repo.
-		for _, kr := range knownRepos(a.cfg) {
-			r := &Repo{Primary: kr.Path}
-			wts, _ := r.Worktrees()
-			for _, wt := range wts {
-				if wt.Path != kr.Path && (wt.Branch == name || filepath.Base(wt.Path) == name) {
-					path = wt.Path
-				}
-			}
-		}
-	}
-	if path == "" {
-		return nil, fmt.Errorf("no agent or worktree matches %q (see agentctl list)", name)
+	path, err := a.resolvePath(name, wss, agents, checkout)
+	if err != nil {
+		return nil, err
 	}
 
 	r, err := findRepo(path)
@@ -544,3 +515,114 @@ func reviewState(t *target, reviewing bool) string {
 }
 
 var findingLine = regexp.MustCompile(`^\s*\d+\.\s`)
+
+// resolvePath finds the worktree a name means. It collects every match
+// (herdr agent name, worktree folder or branch, in any repo) and only picks
+// one when that is clear: a single match, or one in the repo you are in.
+// "repo/name" (camino/browser-test) names it exactly.
+func (a *app) resolvePath(name string, wss []Workspace, agents []Agent, checkout func(string) string) (string, error) {
+	repos := knownRepos(a.cfg)
+	repoFilter, short := "", name
+	if i := strings.Index(name, "/"); i > 0 {
+		for _, kr := range repos {
+			if kr.Name == name[:i] {
+				repoFilter, short = kr.Name, name[i+1:]
+			}
+		}
+	}
+	if abs, err := filepath.Abs(name); err == nil && (filepath.IsAbs(name) || strings.HasPrefix(name, ".")) && dirExists(abs) {
+		return abs, nil
+	}
+
+	var found []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p != "" && !seen[p] {
+			seen[p] = true
+			found = append(found, p)
+		}
+	}
+	if repoFilter == "" {
+		for _, ag := range agents {
+			if ag.Name == name {
+				add(firstNonEmpty(checkout(ag.WorkspaceID), ag.Cwd))
+			}
+		}
+	}
+	for _, w := range wss {
+		if w.Worktree != nil && w.Worktree.IsLinked && (w.Label == name || filepath.Base(w.Worktree.CheckoutPath) == short) {
+			add(w.Worktree.CheckoutPath)
+		}
+	}
+	for _, kr := range repos {
+		if repoFilter != "" && kr.Name != repoFilter {
+			continue
+		}
+		wts, _ := (&Repo{Primary: kr.Path}).Worktrees()
+		for _, wt := range wts {
+			if strings.Contains(wt.Path, "/.git/") {
+				continue
+			}
+			if wt.Branch == name || wt.Branch == short || filepath.Base(wt.Path) == short {
+				add(wt.Path)
+			}
+		}
+	}
+	if a.r != nil {
+		if wt, err := a.findWorktree(name); err == nil {
+			add(wt.Path)
+		}
+	}
+
+	repoOf := func(p string) string {
+		if r, err := findRepo(p); err == nil {
+			return r.Name
+		}
+		return ""
+	}
+	if repoFilter != "" {
+		var keep []string
+		for _, p := range found {
+			if repoOf(p) == repoFilter {
+				keep = append(keep, p)
+			}
+		}
+		found = keep
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("no agent or worktree matches %q (see agentctl list)", name)
+	case 1:
+		return found[0], nil
+	}
+	if a.r != nil {
+		var here []string
+		for _, p := range found {
+			if p == a.r.Primary || strings.HasPrefix(p, a.r.Primary+"/") {
+				here = append(here, p)
+			}
+		}
+		if len(here) == 1 {
+			return here[0], nil
+		}
+	}
+	var options []string
+	for _, p := range found {
+		options = append(options, repoOf(p)+"/"+filepath.Base(p))
+	}
+	if fzf, err := exec.LookPath("fzf"); err == nil && interactive() {
+		cmd := exec.Command(fzf, "--height=40%", "--reverse", "--prompt=which> ",
+			"--header="+name+" is in more than one repo")
+		cmd.Stdin, cmd.Stderr = strings.NewReader(strings.Join(options, "\n")+"\n"), os.Stderr
+		if out, err := cmd.Output(); err == nil {
+			picked := strings.TrimSpace(string(out))
+			for i, o := range options {
+				if o == picked {
+					return found[i], nil
+				}
+			}
+		}
+		return "", errors.New("nothing picked")
+	}
+	return "", fmt.Errorf("%q matches more than one worktree: %s. Use repo/name", name, strings.Join(options, ", "))
+}

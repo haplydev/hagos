@@ -58,21 +58,30 @@ func (a *app) completeNames() []string {
 		if e.desc == "" {
 			e.desc = describeWork("", "", path)
 		}
-		found[filepath.Base(path)] = e
+		found[filepath.Base(path)+"\x00"+e.repo] = e
 	}
 	// Closed worktrees of the repo we are in.
 	if a.r != nil {
 		wts, _ := a.r.Worktrees()
 		for _, wt := range wts {
-			name := filepath.Base(wt.Path)
-			if _, ok := found[name]; ok || wt.Path == a.r.Primary || strings.Contains(wt.Path, "/.git/") {
+			key := filepath.Base(wt.Path) + "\x00" + a.r.Name
+			if _, ok := found[key]; ok || wt.Path == a.r.Primary || strings.Contains(wt.Path, "/.git/") {
 				continue
 			}
-			found[name] = entry{repo: a.r.Name, status: "stopped", desc: describeWork("", "", wt.Path)}
+			found[key] = entry{repo: a.r.Name, status: "stopped", desc: describeWork("", "", wt.Path)}
 		}
 	}
+	// Names that exist in more than one repo complete as repo/name.
+	count := map[string]int{}
+	for name := range found {
+		count[strings.SplitN(name, "\x00", 2)[0]]++
+	}
 	var lines []string
-	for name, e := range found {
+	for key, e := range found {
+		name := strings.SplitN(key, "\x00", 2)[0]
+		if count[name] > 1 {
+			name = e.repo + "/" + name
+		}
 		desc := e.repo + " · " + e.status
 		if e.desc != "" {
 			desc += " · " + truncate(e.desc, 60)
