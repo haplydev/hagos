@@ -43,7 +43,7 @@ func (a *app) watch() error {
 		rt.stop()
 		os.Exit(0)
 	}()
-	cache := &routeCache{}
+	cache := &routeCache{global: a.cfg}
 
 	type state struct {
 		status string

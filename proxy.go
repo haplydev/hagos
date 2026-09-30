@@ -146,9 +146,12 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			pr.SetXForwarded()
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			page(w, http.StatusBadGateway, rt.name+" is not running",
-				fmt.Sprintf("<p>Nothing answers on port %d. Start it with:</p><pre>agentctl dev %s</pre><p>This page reloads by itself.</p>",
-					rt.port, html.EscapeString(rt.name)))
+			start := fmt.Sprintf("<pre>agentctl dev %s</pre>", html.EscapeString(rt.name))
+			if rt.name == "main" {
+				start = "<p>its dev server in the main checkout (" + html.EscapeString(tilde(rt.path)) + "), the way you usually do.</p>"
+			}
+			page(w, http.StatusBadGateway, rt.name+"."+rt.repo+" is not running",
+				fmt.Sprintf("<p>Nothing answers on port %d. Start %s</p><p>This page reloads by itself.</p>", rt.port, start))
 		},
 	}
 	proxy.ServeHTTP(w, req)
@@ -209,8 +212,22 @@ func (r *router) serve(port int) {
 // discoverRoutes finds the open herdr worktree workspaces whose repo has a
 // web_port configured and whose env file sets it.
 type routeCache struct {
+	global  Config            // home config, to find repos (repos_dirs)
 	configs map[string]Config // by repo root
+	repos   []knownRepo       // repos with a web_port, for main.<repo>.local
 	loaded  time.Time
+}
+
+func (c *routeCache) configFor(root string) Config {
+	cfg, ok := c.configs[root]
+	if !ok {
+		var err error
+		if cfg, err = loadConfig(&Repo{Primary: root, Name: filepath.Base(root)}); err != nil {
+			cfg = defaultConfig()
+		}
+		c.configs[root] = cfg
+	}
+	return cfg
 }
 
 func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
@@ -219,22 +236,38 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 		agentByWS[ag.WorkspaceID] = ag.AgentStatus
 	}
 	if time.Since(c.loaded) > 30*time.Second {
-		c.configs, c.loaded = map[string]Config{}, time.Now()
+		c.configs, c.loaded, c.repos = map[string]Config{}, time.Now(), nil
+		for _, kr := range knownRepos(c.global) {
+			if c.configFor(kr.Path).WebPort != "" {
+				c.repos = append(c.repos, kr)
+			}
+		}
 	}
 	routes := map[string]route{}
+
+	// main.<repo>.local: the main checkout, on the port it uses (its env
+	// file, else the configured base port, which is what main runs on).
+	for _, kr := range c.repos {
+		cfg := c.configFor(kr.Path)
+		port, err := strconv.Atoi(readEnv(filepath.Join(kr.Path, cfg.EnvFile))[cfg.WebPort])
+		if err != nil {
+			if port = cfg.Ports[cfg.WebPort]; port == 0 {
+				continue
+			}
+		}
+		repo := filepath.Base(kr.Path)
+		host := "main." + slugify(repo, 30) + ".local"
+		routes[host] = route{host: host, name: "main", repo: repo, path: kr.Path, port: port, localhost: cfg.ProxyLocalhost}
+		index := slugify(repo, 30) + ".local"
+		routes[index] = route{host: index, repo: repo, index: true}
+	}
+
 	for _, w := range wss {
 		if w.Worktree == nil || !w.Worktree.IsLinked {
 			continue
 		}
 		root := w.Worktree.RepoRoot
-		cfg, ok := c.configs[root]
-		if !ok {
-			var err error
-			if cfg, err = loadConfig(&Repo{Primary: root, Name: filepath.Base(root)}); err != nil {
-				cfg = defaultConfig()
-			}
-			c.configs[root] = cfg
-		}
+		cfg := c.configFor(root)
 		if cfg.WebPort == "" {
 			continue
 		}
@@ -245,6 +278,9 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 		}
 		repo := filepath.Base(root)
 		host := hostName(repo, path)
+		if _, taken := routes[host]; taken {
+			continue // a worktree named "main" does not replace the main checkout
+		}
 		routes[host] = route{host: host, name: filepath.Base(path), repo: repo, path: path, port: port,
 			agent: agentByWS[w.WorkspaceID], localhost: cfg.ProxyLocalhost}
 		index := slugify(repo, 30) + ".local"

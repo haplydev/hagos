@@ -59,6 +59,8 @@ zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_ag
 
 `agentctl dev <agent>` runs the repo's `dev` command in a `dev` tab (with the worktree's ports) and opens `http://<agent>.<repo>.local`. `http://<repo>.local` lists all worktrees of that repo with branch, agent status and whether the app runs.
 
+`http://main.<repo>.local` is the repo's main checkout, for every repo with a `web_port`, on the port the main checkout uses (its env file, else the base port from `[ports]`). You start its dev server yourself, as usual. Apps with relative URLs work there as they are. Apps that load their scripts from an absolute `http://localhost:<port>` (like a `JS_DEVSERVER_URL`) need that setting pointed at the name first, and then `localhost:<port>` stops loading them; agentctl never changes the main checkout for you.
+
 The watch service makes this work:
 - It publishes each name with `dns-sd -lo`: mDNS on the local-only interface, so macOS resolves it to 127.0.0.1/::1 without `/etc/hosts` or sudo, and nothing is announced on the network.
 - It runs a proxy on port 80 that sends each name to the worktree's `web_port` and keeps the `Host` header, so the app sees its own name. macOS only lets normal users listen on port 80 on all interfaces, so the proxy refuses requests that don't come from this machine.
