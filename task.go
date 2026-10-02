@@ -36,8 +36,12 @@ func parseTask(args []string, force string, cfg Config) Task {
 		t.Notes = rest
 		return t
 	}
+	// An issue ID ends in a part with a digit (ENG-123, MYAPP-1A3), or is
+	// written in capitals: Sentry suffixes can be letters only (NAVEGANTE-API-EM).
+	// That keeps words like refactor-auth from being taken as an ID.
 	last := first[strings.LastIndex(first, "-")+1:]
-	if strings.ContainsAny(first, " \t\n") || !sentryLike.MatchString(first) || !strings.ContainsAny(last, "0123456789") {
+	isID := sentryLike.MatchString(first) && (strings.ContainsAny(last, "0123456789") || first == strings.ToUpper(first))
+	if strings.ContainsAny(first, " \t\n") || !isID {
 		return Task{Kind: "prompt", Notes: strings.Join(args, " ")}
 	}
 

@@ -46,6 +46,8 @@ func TestParseTask(t *testing.T) {
 		{args: []string{"fix the flaky login test please now ok"}, kind: "prompt", branch: "fix-the-flaky-login-test-please"},
 		{args: []string{"fix", "flaky", "test"}, kind: "prompt", branch: "fix-flaky-test"},
 		{args: []string{"refactor-auth"}, kind: "prompt", branch: "refactor-auth"},
+		{args: []string{"NAVEGANTE-API-EM"}, kind: "sentry", id: "NAVEGANTE-API-EM", branch: "sentry-navegante-api-em"},
+		{args: []string{"MYAPP-EM"}, kind: "sentry", id: "MYAPP-EM", branch: "sentry-myapp-em"},
 	}
 	now := time.Date(2026, 9, 28, 10, 30, 0, 0, time.UTC)
 	for _, tt := range tests {
