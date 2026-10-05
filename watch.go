@@ -46,6 +46,7 @@ func (a *app) watch() error {
 		rt.serveTLS(a.cfg.HTTPSPort, ca)
 		_ = writeCABundle() // follows macOS root certificate updates
 	}
+	newRemote(a).serve()
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {

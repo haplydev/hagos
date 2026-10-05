@@ -25,6 +25,8 @@ Usage:
                                    worktree and its branch
   agentctl share [name]            open the worktree's app to your tailnet
                                    (tailscale serve); unshare turns it off
+  agentctl phone [off]             put the phone app on your tailnet: list agents,
+                                   reply to them, start new work
   agentctl dev [agent|branch]      start the dev server in a "dev" tab and open
                                    http://<agent>.<repo>.local (--no-open)
   agentctl review [name]           a second agent (codex if installed) reviews the
@@ -250,6 +252,8 @@ func run(argv []string) error {
 			return a.share(o.args[1:], true)
 		case "unshare":
 			return a.share(o.args[1:], false)
+		case "phone":
+			return a.phone(o.args[1:])
 		case "next":
 			return a.next()
 		case "gc":

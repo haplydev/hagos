@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -905,5 +906,43 @@ func TestCountFindings(t *testing.T) {
 		if n, _ := countFindingsIn(path); n != want {
 			t.Errorf("%q: %d findings, want %d", text, n, want)
 		}
+	}
+}
+
+func TestStartArgs(t *testing.T) {
+	cases := []struct {
+		text, repo string
+		want       string
+	}{
+		{"ENG-123", "", "-- ENG-123"},
+		{"  ENG-123 backend only ", "myapp", "--repo myapp -- ENG-123|backend only"},
+		{"https://linear.app/x/issue/ENG-1/foo please", "", "-- https://linear.app/x/issue/ENG-1/foo|please"},
+		{"review the login code\nand fix it", "", "-- review the login code and fix it"},
+	}
+	for _, c := range cases {
+		args, err := startArgs(c.text, c.repo, "")
+		if err != nil {
+			t.Fatalf("%q: %v", c.text, err)
+		}
+		i := slices.Index(args, "--")
+		got := strings.Join(args[:i+1], " ") + " " + strings.Join(args[i+1:], "|")
+		if got != c.want {
+			t.Errorf("%q: got %q, want %q", c.text, got, c.want)
+		}
+	}
+	for _, bad := range []string{"", "   ", "review"} {
+		if _, err := startArgs(bad, "", ""); err == nil {
+			t.Errorf("%q: want an error", bad)
+		}
+	}
+}
+
+func TestForPhone(t *testing.T) {
+	full := strings.Repeat("word ", 20) // 100 wide: the terminal
+	text := full + "\n  goes on here.\n\n  - a list item\n" + strings.Repeat("─", 100) + "\n❯ prompt"
+	got := forPhone(text)
+	want := strings.TrimSpace(full) + " goes on here.\n\n  - a list item\n" + strings.Repeat("─", 30) + "\n❯ prompt"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }

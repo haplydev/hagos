@@ -121,6 +121,7 @@ _agentctl() {
     'gc:remove finished worktrees'
     'share:open the app to your tailnet'
     'unshare:stop sharing on the tailnet'
+    'phone:the phone app on your tailnet'
     'dev:start the dev server and open the app'
     'review:review the branch with a second agent'
     'board:explain the change on Whiteboard'
@@ -189,6 +190,8 @@ _agentctl() {
           _arguments '--install[run at login]' '--uninstall[stop and remove]' '--trust[trust the https CA in your keychain]' '--untrust[remove the https CA from your keychain]' ;;
         completion)
           _arguments '1:shell:(zsh)' ;;
+        phone)
+          _arguments '1:action:((off\:"take the phone app off the tailnet"))' ;;
       esac
       ;;
   esac

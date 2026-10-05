@@ -28,7 +28,7 @@ Start coding agents in [Herdr](https://herdr.dev), one git worktree per task. Ea
   <tr>
     <td width="33%">🔍 <b>Second-agent review</b><br>findings go back to the author</td>
     <td width="33%">🔔 <b>Notifications</b><br>when an agent needs you</td>
-    <td width="33%">📱 <b>Share to your phone</b><br>on your tailnet, with a QR code</td>
+    <td width="33%">📱 <b>Phone app</b><br>start work, reply to agents, from anywhere</td>
   </tr>
 </table>
 
@@ -52,6 +52,7 @@ agentctl destroy eng-123          # stop agent, teardown, remove worktree + bran
 agentctl dev eng-123              # start the dev server, open https://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
 agentctl share eng-123            # open its app to your tailnet, with a QR code
+agentctl phone                    # the phone app: see agents, reply, start new work
 agentctl watch --install          # notifications + local names, runs at login
 ```
 
@@ -168,6 +169,18 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 
 **Tailscale.** `agentctl share eng-123` opens a worktree's app to the devices on your tailnet (never the public internet) with `tailscale serve`: its own HTTPS port (from 8443) on this Mac's tailnet name, e.g. `https://my-mac.tail1234.ts.net:8443`, with a real certificate from Tailscale, so other devices need no setup. It prints a QR code to open it on your phone. The worktree's `{url}` becomes that address (so `[env]`/`[files]` follow, and logins work there) and its dev server restarts; while shared, use that address on this Mac too. `agentctl unshare eng-123` (and `destroy`) turns it off and puts the local name back. Needs Tailscale running with HTTPS certificates on for the tailnet (admin console, DNS page). The machine name is part of the address, so a short one helps (`tailscale set --hostname=mac`).
 
+## Phone
+
+`agentctl phone` puts a small web app on your tailnet at `https://<mac>.<tailnet>.ts.net:8400` and prints a QR code. Open it on your phone with Tailscale on, then Share → Add to Home Screen, and it works like an app:
+
+- **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`) and the agent, and Start. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
+- **Agents:** all running agents, the ones that need you first, with repo, branch, what they work on and the review state.
+- **One agent:** what its terminal shows right now (lines joined so they fit the phone), a reply box, and keys for its questions and permission prompts (Enter, Esc, 1-3, arrows, y/n). "Open app" when it is shared.
+
+The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on the tailnet, never the public internet. Only your own Tailscale user gets in (tailscale serve tells the app who calls), and it can only do these things, never run a shell. `agentctl phone off` takes it off the tailnet. The Mac must be awake.
+
+**Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one), then "Show Result".
+
 ## Ports
 
 Without config, agentctl reads `PORT` and `*_PORT` from `.env`, `.env.local`, `.env.example` in the primary checkout and moves them by `N * port_stride` (default 10). Ports for shared services (Postgres, Redis, RabbitMQ, ...) are left alone. Set `[ports]` to control it exactly.
@@ -188,4 +201,4 @@ zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_ag
 
 ## Doctor
 
-`agentctl doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier, Whiteboard), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.
+`agentctl doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier, Whiteboard), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale and the phone app, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.

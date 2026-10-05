@@ -156,6 +156,11 @@ func (a *app) doctor() error {
 		d.warn(err.Error(), "")
 	} else {
 		d.ok("ready: shared worktrees get https://" + name + ":<port>")
+		if served := servedPorts(); served[remoteTailPort] {
+			d.ok(fmt.Sprintf("phone app: https://%s:%d", name, remoteTailPort))
+		} else {
+			d.ok("phone app is off (agentctl phone turns it on)")
+		}
 	}
 
 	d.section("Shell completion")

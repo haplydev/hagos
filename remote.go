@@ -1,0 +1,562 @@
+package main
+
+import (
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The phone app: a small web app and API in the watch service. It lists the
+// agents, shows what one is doing, sends it a reply or a key press, and
+// starts new work. It listens on 127.0.0.1 only; `agentctl phone` puts it on
+// your tailnet with tailscale serve, which also tells us who is calling. Only
+// the tailnet user that owns this Mac gets in, and it can only do these
+// fixed things, never run a shell.
+
+const (
+	remoteLocalPort = 8399 // the watch service listens here, on 127.0.0.1
+	remoteTailPort  = 8400 // HTTPS port on the tailnet name
+)
+
+//go:embed phone
+var phoneFS embed.FS
+
+type remote struct {
+	a       *app
+	startMu sync.Mutex // one start at a time: free port slots are found by looking
+
+	mu      sync.Mutex
+	jobs    []*job
+	owner   string // Tailscale login allowed in
+	ownerAt time.Time
+	repos   []string
+	reposAt time.Time
+}
+
+// job is one start of new work from the phone.
+type job struct {
+	ID      string    `json:"id"`
+	Text    string    `json:"text"`
+	Repo    string    `json:"repo"`
+	Agent   string    `json:"agent"`
+	Status  string    `json:"status"` // waiting, running, done, failed
+	Log     string    `json:"log"`
+	Name    string    `json:"name,omitempty"` // the worktree, once known
+	Started time.Time `json:"started"`
+}
+
+func newRemote(a *app) *remote {
+	// Its own app value: handlers run next to the watch loop.
+	return &remote{a: &app{o: a.o, cfg: a.cfg, h: a.h}}
+}
+
+func (rm *remote) serve() {
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+	mux := http.NewServeMux()
+	static, _ := fs.Sub(phoneFS, "phone")
+	mux.Handle("GET /", http.FileServerFS(static))
+	mux.HandleFunc("GET /api/state", rm.handleState)
+	mux.HandleFunc("GET /api/agents/{pane}/screen", rm.handleScreen)
+	mux.HandleFunc("POST /api/agents/{pane}/prompt", rm.handlePrompt)
+	mux.HandleFunc("POST /api/agents/{pane}/keys", rm.handleKeys)
+	mux.HandleFunc("POST /api/start", rm.handleStart)
+	mux.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf("127.0.0.1:%d", remoteLocalPort),
+		Handler:           rm.guard(mux),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil {
+			fmt.Fprintf(os.Stderr, "phone app: %v\n", err)
+		}
+	}()
+}
+
+// guard lets a request in only when it came through tailscale serve from the
+// tailnet user that owns this Mac. tailscale serve removes any identity
+// headers the caller sent and sets its own. The Host check stops DNS
+// rebinding, and POSTs must be JSON, which a page on another site cannot send
+// here without a CORS preflight we never answer.
+func (rm *remote) guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if err != nil || !net.ParseIP(host).IsLoopback() {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		h := r.Host
+		if hh, _, err := net.SplitHostPort(h); err == nil {
+			h = hh
+		}
+		if !strings.HasSuffix(h, ".ts.net") && h != "127.0.0.1" && h != "localhost" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		login := r.Header.Get("Tailscale-User-Login")
+		if owner := rm.ownerLogin(); login == "" || owner == "" || login != owner {
+			http.Error(w, "only "+firstNonEmpty(owner, "this Mac's Tailscale user")+" can use this", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			http.Error(w, "send JSON", http.StatusUnsupportedMediaType)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// ownerLogin is the Tailscale login of this Mac's user (you@github).
+func (rm *remote) ownerLogin() string {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if rm.owner != "" && time.Since(rm.ownerAt) < 5*time.Minute {
+		return rm.owner
+	}
+	out, err := exec.Command("tailscale", "status", "--json").Output()
+	if err != nil {
+		return rm.owner
+	}
+	var st struct {
+		Self struct {
+			UserID json.Number `json:"UserID"`
+		} `json:"Self"`
+		User map[string]struct {
+			LoginName string `json:"LoginName"`
+		} `json:"User"`
+	}
+	if json.Unmarshal(out, &st) == nil {
+		if u, ok := st.User[st.Self.UserID.String()]; ok && u.LoginName != "" {
+			rm.owner, rm.ownerAt = u.LoginName, time.Now()
+		}
+	}
+	return rm.owner
+}
+
+type phoneAgent struct {
+	Pane        string `json:"pane"`
+	Name        string `json:"name"`
+	Repo        string `json:"repo"`
+	Branch      string `json:"branch"`
+	Kind        string `json:"kind"`
+	Status      string `json:"status"`
+	Description string `json:"description"`
+	Review      string `json:"review"`
+	URL         string `json:"url,omitempty"` // when shared on the tailnet
+}
+
+func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
+	agents, err := rm.agents()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	var kinds []string
+	for _, k := range []string{"claude", "codex", "pi", "agy"} {
+		if _, err := exec.LookPath(k); err == nil || k == rm.a.cfg.Agent {
+			kinds = append(kinds, k)
+		}
+	}
+	rm.mu.Lock()
+	jobs := make([]job, 0, len(rm.jobs))
+	for i := len(rm.jobs) - 1; i >= 0 && len(jobs) < 5; i-- {
+		j := *rm.jobs[i]
+		j.Log = tail(j.Log, 4000)
+		jobs = append(jobs, j)
+	}
+	rm.mu.Unlock()
+	writeJSON(w, map[string]any{
+		"agents":      agents,
+		"repos":       rm.repoNames(),
+		"defaultRepo": rm.a.cfg.DefaultRepo,
+		"kinds":       kinds,
+		"agent":       rm.a.cfg.Agent,
+		"jobs":        jobs,
+	})
+}
+
+// agents is what agentctl list shows, without the slow columns.
+func (rm *remote) agents() ([]phoneAgent, error) {
+	a := rm.a
+	wss, err := a.h.Workspaces()
+	if err != nil {
+		return nil, err
+	}
+	agents, err := a.h.Agents()
+	if err != nil {
+		return nil, err
+	}
+	reviewTabs := a.reviewTabIDs(wss, agents)
+	reviewing := map[string]bool{}
+	for _, ag := range agents {
+		if reviewTabs[ag.TabID] && (ag.AgentStatus == "working" || ag.AgentStatus == "blocked") {
+			reviewing[ag.WorkspaceID] = true
+		}
+	}
+	byID := map[string]Workspace{}
+	for _, w := range wss {
+		byID[w.WorkspaceID] = w
+	}
+	out := []phoneAgent{}
+	for _, ag := range agents {
+		if reviewTabs[ag.TabID] {
+			continue
+		}
+		path := ag.Cwd
+		if w := byID[ag.WorkspaceID]; w.Worktree != nil {
+			path = w.Worktree.CheckoutPath
+		}
+		p := phoneAgent{Pane: ag.PaneID, Name: filepath.Base(path), Kind: ag.Kind, Status: ag.AgentStatus,
+			Description: describeWork(ag.Kind, ag.Title, path), Review: "-"}
+		if r, err := findRepo(path); err == nil {
+			p.Repo, p.Branch = r.Name, r.Branch
+			if r.Checkout == r.Primary {
+				p.Name = "main"
+			} else {
+				cfg := a.cfgFor(r)
+				p.Review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ag.WorkspaceID])
+				if st, ok := loadShare(r.Checkout); ok {
+					p.URL = st.URL
+				}
+			}
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// repoNames are the repos you can start work in, default_repo first.
+func (rm *remote) repoNames() []string {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if rm.repos == nil || time.Since(rm.reposAt) > time.Minute {
+		rm.repos = nil
+		for _, kr := range knownRepos(rm.a.cfg) {
+			rm.repos = append(rm.repos, kr.Name)
+		}
+		def := rm.a.cfg.DefaultRepo
+		sort.SliceStable(rm.repos, func(i, j int) bool { return rm.repos[i] == def && rm.repos[j] != def })
+		rm.reposAt = time.Now()
+	}
+	return rm.repos
+}
+
+// agentFor checks that pane runs an agent, so the API only ever talks to
+// agents, not to any pane.
+func (rm *remote) agentFor(pane string) (Agent, bool) {
+	agents, _ := rm.a.h.Agents()
+	for _, ag := range agents {
+		if ag.PaneID == pane {
+			return ag, true
+		}
+	}
+	return Agent{}, false
+}
+
+var ruleLine = regexp.MustCompile(`^[\s─━═╌┄\-_]+$`)
+
+func (rm *remote) handleScreen(w http.ResponseWriter, r *http.Request) {
+	ag, ok := rm.agentFor(r.PathValue("pane"))
+	if !ok {
+		http.Error(w, "that agent is gone", http.StatusNotFound)
+		return
+	}
+	out, err := exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "recent", "--lines", "200").Output()
+	if err != nil {
+		http.Error(w, "could not read the agent's screen", http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]any{"status": ag.AgentStatus, "text": forPhone(string(out))})
+}
+
+var listStart = regexp.MustCompile(`^\s*([-*•●⏺❯>›]|\d+[.)])\s`)
+
+// forPhone makes terminal text readable on a narrow screen. Agents break
+// lines at the width of the Mac's terminal; a line that was only broken
+// because it was full is joined to the next, so the phone can wrap it at its
+// own width. Rules as wide as the terminal get short.
+func forPhone(text string) string {
+	lines := strings.Split(text, "\n")
+	width := 0
+	for i, line := range lines {
+		line = strings.TrimRight(line, " \t")
+		if trimmed := strings.TrimLeft(line, " "); len(line)-len(trimmed) > 40 {
+			line = trimmed // right-aligned text, like an update notice
+		}
+		if strings.TrimSpace(line) != "" && ruleLine.MatchString(line) && len([]rune(line)) > 30 {
+			line = strings.Repeat("─", 30)
+		}
+		lines[i] = line
+		width = max(width, len([]rune(line)))
+	}
+	var out []string
+	full := false // the line before filled the terminal
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if full && trimmed != "" && !listStart.MatchString(line) && len(out) > 0 {
+			out[len(out)-1] += " " + trimmed
+		} else {
+			out = append(out, line)
+		}
+		full = width > 60 && len([]rune(line)) >= width-20 && !ruleLine.MatchString(line)
+	}
+	return strings.TrimRight(strings.Join(out, "\n"), "\n")
+}
+
+func (rm *remote) handlePrompt(w http.ResponseWriter, r *http.Request) {
+	ag, ok := rm.agentFor(r.PathValue("pane"))
+	if !ok {
+		http.Error(w, "that agent is gone", http.StatusNotFound)
+		return
+	}
+	var body struct {
+		Text string `json:"text"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || strings.TrimSpace(body.Text) == "" {
+		http.Error(w, "nothing to send", http.StatusBadRequest)
+		return
+	}
+	// herdr takes a prompt as one line.
+	text := strings.Join(strings.Fields(body.Text), " ")
+	if err := rm.a.h.AgentPrompt(ag.PaneID, text); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]string{"ok": "sent"})
+}
+
+// phoneKeys are the keys the app can press: enough to answer an agent's
+// questions and permission prompts.
+var phoneKeys = map[string]bool{"enter": true, "esc": true, "up": true, "down": true, "tab": true,
+	"1": true, "2": true, "3": true, "4": true, "y": true, "n": true}
+
+func (rm *remote) handleKeys(w http.ResponseWriter, r *http.Request) {
+	ag, ok := rm.agentFor(r.PathValue("pane"))
+	if !ok {
+		http.Error(w, "that agent is gone", http.StatusNotFound)
+		return
+	}
+	var body struct {
+		Keys []string `json:"keys"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Keys) == 0 || len(body.Keys) > 10 {
+		http.Error(w, "no keys", http.StatusBadRequest)
+		return
+	}
+	for _, k := range body.Keys {
+		if !phoneKeys[k] {
+			http.Error(w, "key not allowed: "+k, http.StatusBadRequest)
+			return
+		}
+	}
+	args := append([]string{"agent", "send-keys", ag.PaneID}, body.Keys...)
+	if out, err := exec.Command("herdr", args...).CombinedOutput(); err != nil {
+		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadGateway)
+		return
+	}
+	writeJSON(w, map[string]string{"ok": "sent"})
+}
+
+func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text   string `json:"text"`
+		Repo   string `json:"repo"`
+		Agent  string `json:"agent"`
+		DryRun bool   `json:"dry_run"` // only show what would happen
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "send {\"text\": \"ENG-123 or what to do\"}", http.StatusBadRequest)
+		return
+	}
+	args, err := startArgs(body.Text, body.Repo, body.Agent)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if body.DryRun {
+		args = append([]string{"-n"}, args...)
+	}
+	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: strings.TrimSpace(body.Text),
+		Repo: body.Repo, Agent: body.Agent, Status: "waiting", Started: time.Now()}
+	rm.mu.Lock()
+	rm.jobs = append(rm.jobs, j)
+	if len(rm.jobs) > 20 {
+		rm.jobs = rm.jobs[len(rm.jobs)-20:]
+	}
+	rm.mu.Unlock()
+	go rm.run(j, args)
+
+	where := firstNonEmpty(body.Repo, "the repo it belongs to")
+	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting %s in %s.", truncate(j.Text, 60), where)})
+}
+
+func (rm *remote) handleJob(w http.ResponseWriter, r *http.Request) {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	for _, j := range rm.jobs {
+		if j.ID == r.PathValue("id") {
+			writeJSON(w, j)
+			return
+		}
+	}
+	http.Error(w, "no such job", http.StatusNotFound)
+}
+
+// subcommands are words the CLI would take as a command, not a task.
+var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
+	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
+	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true}
+
+// startArgs turns what you typed on the phone into agentctl's arguments: an
+// issue ID or URL first, with anything after it as notes, or else the whole
+// text as one prompt.
+func startArgs(text, repo, agent string) ([]string, error) {
+	words := strings.Fields(text)
+	if len(words) == 0 {
+		return nil, errors.New("say what to work on: an issue ID, a URL, or what to do")
+	}
+	var args []string
+	if repo != "" {
+		args = append(args, "--repo", repo)
+	}
+	if agent != "" {
+		args = append(args, "--agent", agent)
+	}
+	args = append(args, "--")
+	if t := parseTask(words[:1], "", Config{}); t.Kind != "prompt" || strings.HasPrefix(words[0], "http") {
+		args = append(args, words[0])
+		if len(words) > 1 {
+			args = append(args, strings.Join(words[1:], " "))
+		}
+		return args, nil
+	}
+	if len(words) == 1 && subcommands[strings.ToLower(words[0])] {
+		return nil, fmt.Errorf("%q is an agentctl command; say a bit more about the task", words[0])
+	}
+	return append(args, strings.Join(words, " ")), nil
+}
+
+var zleNoise = regexp.MustCompile(`(?m)^.*can't change option: zle\n`)
+
+var worktreeLine = regexp.MustCompile(`(?m)^\s*worktree\s+(\S+)`)
+
+// run starts the work like `agentctl ...` in a terminal tab would: through
+// an interactive login shell, so prepare commands get what your shell setup
+// gives a terminal (mise activate and the like usually live in .zshrc, which
+// a login shell alone does not read).
+func (rm *remote) run(j *job, args []string) {
+	rm.startMu.Lock()
+	defer rm.startMu.Unlock()
+	rm.update(j, func() { j.Status = "running" })
+
+	self, err := os.Executable()
+	if err != nil {
+		self = "agentctl"
+	}
+	shell := firstNonEmpty(os.Getenv("SHELL"), "/bin/zsh")
+	cmd := exec.Command(shell, append([]string{"-i", "-l", "-c", `exec "$0" "$@"`, self}, args...)...)
+	cmd.Dir, _ = os.UserHomeDir()
+	cmd.Env = os.Environ()
+	if os.Getenv("TERM") == "" {
+		cmd.Env = append(cmd.Env, "TERM=xterm-256color")
+	}
+	cmd.Stdout = jobWriter{rm, j}
+	cmd.Stderr = cmd.Stdout
+	err = cmd.Run()
+
+	rm.update(j, func() {
+		if m := worktreeLine.FindStringSubmatch(j.Log); m != nil {
+			j.Name = filepath.Base(m[1])
+		}
+		if err != nil {
+			j.Status = "failed"
+			j.Log += "\n" + err.Error()
+		} else {
+			j.Status = "done"
+		}
+	})
+}
+
+func (rm *remote) update(j *job, f func()) {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	f()
+}
+
+type jobWriter struct {
+	rm *remote
+	j  *job
+}
+
+func (w jobWriter) Write(p []byte) (int, error) {
+	// zsh says this when it runs interactive without a terminal; harmless.
+	text := zleNoise.ReplaceAllString(string(p), "")
+	w.rm.update(w.j, func() { w.j.Log = tail(w.j.Log+text, 64000) })
+	return len(p), nil
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[len(s)-n:]
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// agentctl phone puts the phone app on your tailnet; agentctl phone off
+// takes it off.
+func (a *app) phone(args []string) error {
+	if len(args) == 1 && args[0] == "off" {
+		unserve(remoteTailPort)
+		fmt.Println("The phone app is off your tailnet.")
+		return nil
+	}
+	if len(args) > 0 {
+		return errors.New("usage: agentctl phone [off]")
+	}
+	host, err := tailnetName()
+	if err != nil {
+		return err
+	}
+	out, err := exec.Command("tailscale", "serve", "--bg", "--yes", fmt.Sprintf("--https=%d", remoteTailPort),
+		fmt.Sprintf("http://127.0.0.1:%d", remoteLocalPort)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	url := fmt.Sprintf("https://%s:%d", host, remoteTailPort)
+	fmt.Printf("The phone app is on your tailnet at\n\n  %s\n\n%s\n", url, terminalQR(url))
+	fmt.Println("Open it on your phone (with Tailscale on), then Share → Add to Home Screen.")
+	fmt.Println("Only your own Tailscale user gets in. Turn it off with: agentctl phone off")
+	if !watchServiceRunning() {
+		fmt.Println("\n! The watch service runs the app, and it is not running. Start it with: agentctl watch --install")
+	}
+	fmt.Printf(`
+To start work from the share sheet (Linear, Sentry, Safari) or Siri, make a
+Shortcut: "Receive text and URLs from Share Sheet", then "Get Contents of URL"
+with %s/api/start, method POST, request body JSON with
+text = Shortcut Input (add repo = <name> to pick the repo), then
+"Show Result". The Mac answers with what it starts.
+`, url)
+	return nil
+}

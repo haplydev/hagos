@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="agentctl">
+<meta name="theme-color" content="#0d1117">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<title>agentctl</title>
+<style>
+:root {
+  --bg: #f6f8fa; --card: #ffffff; --line: #d0d7de; --text: #1f2328; --dim: #656d76;
+  --accent: #8250df; --accent2: #bf3989; --screen: #0d1117; --screen-text: #e6edf3;
+  --working: #bf8700; --blocked: #0969da; --done: #1a7f37; --idle: #8c959f; --bad: #cf222e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117; --card: #161b22; --line: #30363d; --text: #e6edf3; --dim: #8b949e;
+    --accent: #a78bfa; --accent2: #db61a2; --screen: #010409;
+    --working: #d29922; --blocked: #58a6ff; --done: #3fb950; --idle: #6e7681; --bad: #f85149;
+  }
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body {
+  font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  min-height: 100dvh;
+}
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+header {
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
+  padding: 12px 16px; background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+}
+header h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px; flex: 1; min-width: 0; }
+header h1 .ctl { background: linear-gradient(90deg, #f0883e, var(--accent2), var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+header .conn { font-size: 12px; color: var(--dim); }
+header .conn.bad { color: var(--bad); }
+main { padding: 12px 16px 24px; max-width: 720px; margin: 0 auto; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+
+/* new task */
+.new { padding: 12px; }
+.new textarea {
+  width: 100%; min-height: 76px; resize: vertical; border: 0; outline: 0; background: transparent;
+  color: var(--text); font: inherit; font-size: 17px; padding: 2px;
+}
+.new .row { display: flex; gap: 8px; margin-top: 8px; }
+select, button, input { font: inherit; }
+select {
+  flex: 1; min-width: 0; appearance: none; -webkit-appearance: none; background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px; padding: 9px 28px 9px 10px; font-size: 15px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
+}
+.btn {
+  border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; color: #fff; cursor: pointer;
+  background: linear-gradient(135deg, var(--accent2), var(--accent));
+}
+.btn:disabled { opacity: .5; }
+.btn.plain { background: var(--bg); color: var(--text); border: 1px solid var(--line); font-weight: 600; }
+
+/* jobs */
+.job { padding: 10px 12px; margin-bottom: 8px; }
+.job .top { display: flex; gap: 8px; align-items: center; }
+.job .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.job pre { margin: 8px 0 0; max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--dim); }
+.pill { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.running, .pill.waiting { color: var(--working); }
+.pill.done { color: var(--done); }
+.pill.failed { color: var(--bad); }
+
+/* agents */
+.agent { display: flex; gap: 12px; padding: 12px; margin-bottom: 8px; cursor: pointer; align-items: flex-start; }
+.agent:active { transform: scale(.99); }
+.dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--idle); }
+.dot.working { background: var(--working); animation: pulse 1.6s infinite; }
+.dot.blocked { background: var(--blocked); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blocked) 25%, transparent); }
+.dot.done { background: var(--done); }
+@keyframes pulse { 50% { opacity: .3; } }
+.agent .body { flex: 1; min-width: 0; }
+.agent .name { font-weight: 700; display: flex; gap: 6px; align-items: baseline; }
+.agent .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent .meta { font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent .desc { font-size: 14px; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tag { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; flex: none; }
+.tag.findings { color: var(--working); border-color: currentColor; }
+.empty { color: var(--dim); text-align: center; padding: 28px 12px; }
+
+/* agent view */
+.view { display: flex; flex-direction: column; height: 100dvh; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.view header { position: static; }
+.back { background: none; border: 0; color: var(--accent); font-size: 17px; padding: 4px 8px 4px 0; cursor: pointer; }
+.view .sub { padding: 8px 16px; font-size: 13px; color: var(--dim); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+.view .sub a { color: var(--accent); }
+.screen {
+  flex: 1; overflow: auto; margin: 0; padding: 12px; background: var(--screen); color: var(--screen-text);
+  font-size: 11.5px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; -webkit-overflow-scrolling: touch;
+}
+.keys { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; }
+.keys button {
+  flex: none; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px;
+  padding: 6px 12px; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.reply { display: flex; gap: 8px; padding: 8px 12px 10px; align-items: flex-end; }
+.reply textarea {
+  flex: 1; min-height: 42px; max-height: 140px; resize: none; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); color: var(--text); font: inherit; padding: 9px 12px; outline: 0;
+}
+.toast {
+  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  background: var(--text); color: var(--bg); padding: 9px 14px; border-radius: 10px; font-size: 14px;
+  max-width: calc(100% - 32px); z-index: 20; opacity: 0; transition: opacity .2s; pointer-events: none;
+}
+.toast.show { opacity: 1; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<div id="home">
+  <header>
+    <h1 class="mono">agent<span class="ctl">ctl</span></h1>
+    <span class="conn" id="conn"></span>
+  </header>
+  <main>
+    <h2>New work</h2>
+    <form class="card new" id="new">
+      <textarea id="task" placeholder="ENG-123, a Linear or Sentry link, or what to do…" autocapitalize="sentences"></textarea>
+      <div class="row">
+        <select id="repo" aria-label="Repo"></select>
+        <select id="kind" aria-label="Agent" style="flex:0 0 96px"></select>
+        <button class="btn" id="start" type="submit">Start</button>
+      </div>
+    </form>
+    <div id="jobsWrap" hidden><h2>Starting</h2><div id="jobs"></div></div>
+    <h2>Agents</h2>
+    <div id="agents"></div>
+  </main>
+</div>
+
+<div id="agentView" class="view" hidden>
+  <header>
+    <button class="back" id="back" aria-label="Back">‹ Agents</button>
+    <h1 class="mono" id="aName" style="font-size:17px"></h1>
+  </header>
+  <div class="sub" id="aSub"></div>
+  <pre class="screen mono" id="screen">…</pre>
+  <div class="keys" id="keys"></div>
+  <form class="reply" id="reply">
+    <textarea id="msg" rows="1" placeholder="Reply…" autocapitalize="sentences"></textarea>
+    <button class="btn" type="submit">Send</button>
+  </form>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+const STATUS = { blocked: "needs you", done: "done", idle: "idle", working: "working", unknown: "?" };
+const ORDER = { blocked: 0, done: 1, idle: 2, working: 3 };
+let state = null, current = null, screenTimer = null, stateTimer = null;
+
+async function api(path, body) {
+  const opt = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const r = await fetch(path, opt);
+  const t = await r.text();
+  if (!r.ok) throw new Error(t.trim() || r.statusText);
+  return t ? JSON.parse(t) : null;
+}
+
+function toast(msg) {
+  const el = $("#toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function fillSelect(sel, items, chosen) {
+  const key = items.map(i => i.value).join("|");
+  if (sel.dataset.key !== key) {
+    sel.innerHTML = items.map(i => `<option value="${esc(i.value)}">${esc(i.label)}</option>`).join("");
+    sel.dataset.key = key;
+    if (items.some(i => i.value === chosen)) sel.value = chosen;
+  }
+}
+
+function renderHome() {
+  if (!state) return;
+  const repos = [{ value: "", label: state.defaultRepo ? `Auto (${state.defaultRepo})` : "Auto" }]
+    .concat(state.repos.map(r => ({ value: r, label: r })));
+  fillSelect($("#repo"), repos, store.get("repo") ?? "");
+  fillSelect($("#kind"), state.kinds.map(k => ({ value: k, label: k })), store.get("kind") ?? state.agent);
+
+  // Finished starts stay for 15 minutes; failed ones until they scroll out.
+  const jobs = state.jobs.filter(j => j.status !== "done" || Date.now() - Date.parse(j.started) < 15 * 60e3);
+  $("#jobsWrap").hidden = jobs.length === 0;
+  $("#jobs").innerHTML = jobs.map(j => `
+    <div class="card job">
+      <div class="top"><span class="text">${esc(j.text)}</span><span class="pill ${esc(j.status)}">${esc(j.status === "done" ? "started" : j.status)}</span></div>
+      ${j.status === "done" && j.name ? `<div class="meta mono" style="font-size:13px;color:var(--dim);margin-top:2px">→ ${esc(j.name)}${j.repo ? " · " + esc(j.repo) : ""}</div>` : ""}
+      ${j.status !== "done" && j.log ? `<pre class="mono">${esc(jobLog(j))}</pre>` : ""}
+    </div>`).join("");
+
+  const agents = [...state.agents].sort((a, b) => (ORDER[a.status] ?? 4) - (ORDER[b.status] ?? 4) || a.name.localeCompare(b.name));
+  $("#agents").innerHTML = agents.length ? agents.map(a => `
+    <div class="card agent" data-pane="${esc(a.pane)}">
+      <span class="dot ${esc(a.status)}"></span>
+      <div class="body">
+        <div class="name"><span>${esc(a.name)}</span>${reviewTag(a.review)}<span class="tag">${esc(a.kind)}</span></div>
+        <div class="meta">${esc(STATUS[a.status] ?? a.status)} · ${esc(a.repo || "?")}${a.branch ? " · " + esc(a.branch) : ""}</div>
+        ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ""}
+      </div>
+    </div>`).join("") : `<div class="card empty">No agents run right now. Start one above.</div>`;
+  const waiting = agents.filter(a => a.status === "blocked").length;
+  document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
+}
+
+// The end of a start's output; for a failed one, its error lines first, since
+// tools print lots after them.
+function jobLog(j) {
+  const lines = j.log.trim().split("\n");
+  const last = lines.slice(-12);
+  if (j.status !== "failed") return last.join("\n");
+  const errors = lines.filter(l => /error|failed|!!|not found|denied/i.test(l) && !last.includes(l)).slice(-8);
+  return (errors.length ? errors.join("\n") + "\n…\n" : "") + last.join("\n");
+}
+
+function reviewTag(r) {
+  if (!r || r === "-") return "";
+  return `<span class="tag ${/finding/.test(r) ? "findings" : ""}">${esc(r)}</span>`;
+}
+
+async function loadState() {
+  try {
+    state = await api("api/state");
+    $("#conn").textContent = "";
+    $("#conn").classList.remove("bad");
+    renderHome();
+    if (current) renderAgentHeader();
+  } catch (e) {
+    $("#conn").textContent = /forbidden|only /i.test(e.message) ? e.message : "Mac not reachable";
+    $("#conn").classList.add("bad");
+  }
+}
+
+function schedule() {
+  clearTimeout(stateTimer);
+  if (document.visibilityState !== "visible") return;
+  const busy = state && state.jobs.some(j => j.status === "running" || j.status === "waiting");
+  stateTimer = setTimeout(async () => { await loadState(); schedule(); }, busy ? 1500 : 4000);
+}
+
+$("#new").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = $("#task").value.trim();
+  if (!text) { $("#task").focus(); return; }
+  const repo = $("#repo").value, agent = $("#kind").value;
+  store.set("repo", repo); store.set("kind", agent);
+  $("#start").disabled = true;
+  try {
+    const r = await api("api/start", { text, repo, agent });
+    $("#task").value = "";
+    toast(r.message);
+    await loadState();
+    schedule();
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    $("#start").disabled = false;
+  }
+});
+
+$("#agents").addEventListener("click", e => {
+  const card = e.target.closest(".agent");
+  if (card) location.hash = "a/" + encodeURIComponent(card.dataset.pane);
+});
+
+// Agent view
+const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", "3"], ["↑", "up"], ["↓", "down"], ["Tab", "tab"], ["y", "y"], ["n", "n"]];
+$("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}">${label}</button>`).join("");
+$("#keys").addEventListener("click", async e => {
+  const key = e.target.dataset.key;
+  if (!key || !current) return;
+  try { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys: [key] }); setTimeout(loadScreen, 400); }
+  catch (err) { toast(err.message); }
+});
+
+$("#reply").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = $("#msg").value.trim();
+  if (!text || !current) return;
+  try {
+    await api(`api/agents/${encodeURIComponent(current)}/prompt`, { text });
+    $("#msg").value = "";
+    autosize();
+    toast("Sent");
+    setTimeout(loadScreen, 600);
+  } catch (err) { toast(err.message); }
+});
+const autosize = () => { const m = $("#msg"); m.style.height = "auto"; m.style.height = Math.min(m.scrollHeight, 140) + "px"; };
+$("#msg").addEventListener("input", autosize);
+$("#back").addEventListener("click", () => { location.hash = ""; });
+
+function renderAgentHeader() {
+  const a = state && state.agents.find(x => x.pane === current);
+  if (!a) { $("#aSub").textContent = "This agent is gone."; return; }
+  $("#aName").textContent = a.name;
+  $("#aSub").innerHTML = `<span><span class="dot ${esc(a.status)}" style="display:inline-block;margin:0 6px 0 0"></span>${esc(STATUS[a.status] ?? a.status)} · ${esc(a.kind)} · ${esc(a.repo)}${a.branch ? " · " + esc(a.branch) : ""}</span>
+    ${reviewTag(a.review)}
+    ${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">Open app ↗</a>` : ""}`;
+}
+
+async function loadScreen() {
+  if (!current) return;
+  const el = $("#screen");
+  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  try {
+    const r = await api(`api/agents/${encodeURIComponent(current)}/screen`);
+    if (el.textContent !== r.text) {
+      el.textContent = r.text || "(nothing yet)";
+      if (atBottom || el.dataset.first !== "no") { el.scrollTop = el.scrollHeight; el.dataset.first = "no"; }
+    }
+  } catch (err) {
+    el.textContent = err.message;
+  }
+}
+
+function route() {
+  clearInterval(screenTimer);
+  const m = location.hash.match(/^#a\/(.+)$/);
+  current = m ? decodeURIComponent(m[1]) : null;
+  $("#home").hidden = !!current;
+  $("#agentView").hidden = !current;
+  if (current) {
+    $("#screen").textContent = "…";
+    $("#screen").dataset.first = "";
+    renderAgentHeader();
+    loadScreen();
+    screenTimer = setInterval(() => { if (document.visibilityState === "visible") loadScreen(); }, 2500);
+  } else {
+    renderHome();
+  }
+}
+window.addEventListener("hashchange", route);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadState(); schedule(); loadScreen(); } });
+
+route();
+loadState().then(schedule);
+</script>
+</body>
+</html>
