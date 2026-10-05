@@ -116,6 +116,9 @@ func (a *app) dev(args []string) error {
 	if port > 0 && watchServiceRunning() {
 		url = t.cfg.webURL(hostName(t.repo.Name, t.path))
 	}
+	if st, shared := loadShare(t.path); shared {
+		url = st.URL
+	}
 	switch {
 	case url == "":
 		fmt.Println("Set web_port in the config to get a URL for it.")

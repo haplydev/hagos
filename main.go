@@ -23,6 +23,8 @@ Usage:
   agentctl gc [--all]              remove worktrees whose PR merged or closed
   agentctl destroy <agent|branch>  stop the agent, run teardown, remove the
                                    worktree and its branch
+  agentctl share [name]            open the worktree's app to your tailnet
+                                   (tailscale serve); unshare turns it off
   agentctl dev [agent|branch]      start the dev server in a "dev" tab and open
                                    http://<agent>.<repo>.local (--no-open)
   agentctl review [name]           a second agent (codex if installed) reviews the
@@ -241,6 +243,10 @@ func run(argv []string) error {
 			return a.board(o.args[1:])
 		case "ship":
 			return a.ship(o.args[1:])
+		case "share":
+			return a.share(o.args[1:], true)
+		case "unshare":
+			return a.share(o.args[1:], false)
 		case "next":
 			return a.next()
 		case "gc":

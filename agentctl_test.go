@@ -852,3 +852,42 @@ func TestAgyTrust(t *testing.T) {
 		t.Errorf("after untrust: %v", m)
 	}
 }
+
+func TestShareURL(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	_, wt, _ := gitRepoWithOrigin(t)
+	r, _ := findRepo(wt)
+	cfg := defaultConfig()
+	cfg.HTTPS = true
+	cfg.Ports = map[string]int{"PORT": 3000}
+	cfg.Env = map[string]string{"PUBLIC_URL": "{url}", "OTHER": "x"}
+	cfg.Files = map[string]string{"local.toml": "base = \"{url}\"\n"}
+	tg := &target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}
+	os.WriteFile(filepath.Join(wt, ".env"), []byte("PORT=3001\nPUBLIC_URL=https://feat.repo.local\nOTHER=x\nAGENTCTL_SLOT=1\n"), 0o644)
+
+	if v := templateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://feat.repo.local" {
+		t.Errorf("unshared url = %q", v["url"])
+	}
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.WriteFile(filepath.Join(wt, shareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
+	if v := templateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://mac.tail1.ts.net:8443" {
+		t.Errorf("shared url = %q", v["url"])
+	}
+	if err := applyURL(tg, "https://mac.tail1.ts.net:8443"); err != nil {
+		t.Fatal(err)
+	}
+	env := readEnv(filepath.Join(wt, ".env"))
+	if env["PUBLIC_URL"] != "https://mac.tail1.ts.net:8443" || env["PORT"] != "3001" || env["OTHER"] != "x" {
+		t.Errorf("env after share: %v", env)
+	}
+	if data, _ := os.ReadFile(filepath.Join(wt, "local.toml")); string(data) != "base = \"https://mac.tail1.ts.net:8443\"\n" {
+		t.Errorf("file after share: %q", data)
+	}
+	os.Remove(filepath.Join(wt, shareFile))
+	if err := applyURL(tg, cfg.webURL(hostName(r.Name, wt))); err != nil {
+		t.Fatal(err)
+	}
+	if env := readEnv(filepath.Join(wt, ".env")); !strings.HasSuffix(env["PUBLIC_URL"], ".local") {
+		t.Errorf("env after unshare: %v", env)
+	}
+}

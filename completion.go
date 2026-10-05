@@ -119,6 +119,8 @@ _agentctl() {
     'next:focus the next agent that needs you'
     'ship:push and open a draft PR'
     'gc:remove finished worktrees'
+    'share:open the app to your tailnet'
+    'unshare:stop sharing on the tailnet'
     'dev:start the dev server and open the app'
     'review:review the branch with a second agent'
     'board:explain the change on Whiteboard'
@@ -165,7 +167,7 @@ _agentctl() {
             '--send[send an existing review to the author]' \
             '--show[print the review]' \
             '1:worktree:_agentctl_names' ;;
-        board)
+        board|share|unshare)
           _arguments $common '1:worktree:_agentctl_names' ;;
         ship)
           _arguments $common '--ready[open as ready for review, not a draft]' '1:worktree:_agentctl_names' ;;

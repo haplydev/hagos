@@ -445,6 +445,10 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 	}
 
 	agyTrust(t.repo.Primary, t.path, false)
+	if st, shared := loadShare(t.path); shared {
+		unserve(st.Port)
+		fmt.Printf("Stopped sharing %s on the tailnet\n", st.URL)
+	}
 	if dirExists(t.path) {
 		if _, err := git(t.repo.Primary, "worktree", "remove", "--force", t.path); err != nil {
 			return err

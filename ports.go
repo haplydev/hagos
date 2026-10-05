@@ -192,10 +192,16 @@ func copyFile(src, dst string) error {
 // hex state; the local address ends with ".port".
 var listenLine = regexp.MustCompile(`^tcp(?:4|6|46)\s+\d+\s+\d+\s+(\S+)\s+\S+\s+LISTEN\s.*:(\d+)\s+[0-9a-f]{5}\s`)
 
-// listeningByDir maps each working folder to the TCP ports that processes
-// running in it listen on. netstat finds the listeners quickly; lsof then
-// only looks up the working folders of those processes.
-func listeningByDir() map[string][]int {
+type listener struct {
+	pid   int
+	cwd   string
+	ports []int
+}
+
+// listeners finds the processes listening on TCP ports and their working
+// folders. netstat finds the listeners quickly; lsof then only looks up the
+// working folders of those processes.
+func listeners() []listener {
 	out, err := exec.Command("netstat", "-anv", "-p", "tcp").Output()
 	if err != nil {
 		return nil
@@ -225,17 +231,30 @@ func listeningByDir() map[string][]int {
 	}
 	// -b -w: skip calls that can block and warnings; about twice as fast.
 	out, _ = exec.Command("lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
-	byDir := map[string][]int{}
+	var list []listener
 	pid := ""
 	for _, line := range strings.Split(string(out), "\n") {
 		switch {
 		case strings.HasPrefix(line, "p"):
 			pid = line[1:]
 		case strings.HasPrefix(line, "n") && pid != "":
+			l := listener{cwd: line[1:]}
+			l.pid, _ = strconv.Atoi(pid)
 			for port := range portsByPID[pid] {
-				byDir[line[1:]] = append(byDir[line[1:]], port)
+				l.ports = append(l.ports, port)
 			}
+			list = append(list, l)
 		}
+	}
+	return list
+}
+
+// listeningByDir maps each working folder to the TCP ports that processes
+// running in it listen on.
+func listeningByDir() map[string][]int {
+	byDir := map[string][]int{}
+	for _, l := range listeners() {
+		byDir[l.cwd] = append(byDir[l.cwd], l.ports...)
 	}
 	return byDir
 }

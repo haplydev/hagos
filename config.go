@@ -233,6 +233,9 @@ func templateVars(r *Repo, cfg Config, worktree, branch, slug string) map[string
 	vars := map[string]string{"repo": r.Name, "primary": r.Primary, "worktree": worktree, "branch": branch, "slug": slug,
 		"host": hostName(r.Name, worktree)}
 	vars["url"] = cfg.webURL(vars["host"])
+	if st, shared := loadShare(worktree); shared {
+		vars["url"] = st.URL // shared on the tailnet: the app uses that address
+	}
 	for _, name := range append(append([]string{}, cfg.EnvFile), cfg.Copy...) {
 		for k, v := range readEnv(filepath.Join(r.Primary, name)) {
 			vars["env."+k] = v

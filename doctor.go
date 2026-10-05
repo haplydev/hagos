@@ -149,6 +149,15 @@ func (a *app) doctor() error {
 		}
 	}
 
+	d.section("Tailscale (agentctl share)")
+	if _, err := exec.LookPath("tailscale"); err != nil {
+		d.warn("tailscale not found, so agentctl share does not work", "brew install tailscale, or the Tailscale app")
+	} else if name, err := tailnetName(); err != nil {
+		d.warn(err.Error(), "")
+	} else {
+		d.ok("ready: shared worktrees get https://" + name + ":<port>")
+	}
+
 	d.section("Shell completion")
 	comp := filepath.Join(os.Getenv("HOME"), ".local", "share", "zsh", "site-functions", "_agentctl")
 	if data, err := os.ReadFile(comp); err != nil {

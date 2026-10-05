@@ -1,0 +1,259 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// agentctl share <name> makes a worktree's app reachable from the devices on
+// your tailnet (never the public internet) with `tailscale serve`: its own
+// HTTPS port on this Mac's tailnet name, with a real certificate from
+// Tailscale. The app's {url} becomes that address and its dev server restarts,
+// so logins, CSRF and scripts work there. agentctl unshare (and destroy)
+// turns it off and puts the local name back.
+
+const shareFile = ".agentctl/share.json"
+
+type shareState struct {
+	URL  string `json:"url"`
+	Port int    `json:"port"` // the HTTPS port on the tailnet name
+}
+
+func loadShare(worktree string) (shareState, bool) {
+	var st shareState
+	data, err := os.ReadFile(filepath.Join(worktree, shareFile))
+	if err != nil || json.Unmarshal(data, &st) != nil || st.URL == "" {
+		return shareState{}, false
+	}
+	return st, true
+}
+
+type tailscaleStatus struct {
+	BackendState string   `json:"BackendState"`
+	CertDomains  []string `json:"CertDomains"`
+	Self         struct {
+		DNSName string `json:"DNSName"`
+	} `json:"Self"`
+}
+
+// tailnetName checks that Tailscale runs and can issue certificates, and
+// returns this Mac's tailnet name (hanse-mac.tail1234.ts.net).
+func tailnetName() (string, error) {
+	if _, err := exec.LookPath("tailscale"); err != nil {
+		return "", errors.New("share needs Tailscale (brew install tailscale, or the Tailscale app)")
+	}
+	out, err := exec.Command("tailscale", "status", "--json").Output()
+	var st tailscaleStatus
+	if err != nil || json.Unmarshal(out, &st) != nil {
+		return "", errors.New("Tailscale does not answer; start it (tailscale up, or open the Tailscale app)")
+	}
+	if st.BackendState != "Running" {
+		return "", fmt.Errorf("Tailscale is %s; start it (tailscale up, or open the Tailscale app)", strings.ToLower(st.BackendState))
+	}
+	name := strings.TrimSuffix(st.Self.DNSName, ".")
+	if name == "" {
+		return "", errors.New("Tailscale did not report this machine's name")
+	}
+	if len(st.CertDomains) == 0 {
+		return "", errors.New("HTTPS is off for your tailnet. Turn on \"HTTPS Certificates\" in the Tailscale admin console (DNS page), then run this again")
+	}
+	return name, nil
+}
+
+// servedPorts are the HTTPS ports `tailscale serve` already uses.
+func servedPorts() map[int]bool {
+	used := map[int]bool{}
+	out, err := exec.Command("tailscale", "serve", "status", "--json").Output()
+	if err != nil {
+		return used
+	}
+	var cfg struct {
+		TCP map[string]json.RawMessage `json:"TCP"`
+	}
+	if json.Unmarshal(out, &cfg) == nil {
+		for p := range cfg.TCP {
+			if n, err := strconv.Atoi(p); err == nil {
+				used[n] = true
+			}
+		}
+	}
+	return used
+}
+
+func (a *app) share(args []string, on bool) error {
+	action := "share"
+	if !on {
+		action = "unshare"
+	}
+	var t *target
+	var err error
+	switch {
+	case len(args) == 1:
+		t, err = a.resolve(args[0])
+	case len(args) == 0 && a.r != nil && a.r.Checkout != a.r.Primary:
+		t, err = a.resolve(a.r.Checkout)
+	default:
+		name, perr := a.pickWorktree(action)
+		if perr != nil {
+			return perr
+		}
+		t, err = a.resolve(name)
+	}
+	if err != nil {
+		return err
+	}
+	name := filepath.Base(t.path)
+	if t.path == t.repo.Primary {
+		return fmt.Errorf("%s works on worktrees, not the main checkout", action)
+	}
+
+	if !on {
+		st, shared := loadShare(t.path)
+		if !shared {
+			fmt.Printf("%s is not shared.\n", name)
+			return nil
+		}
+		unserve(st.Port)
+		_ = os.Remove(filepath.Join(t.path, shareFile))
+		local := t.cfg.webURL(hostName(t.repo.Name, t.path))
+		if err := applyURL(t, local); err != nil {
+			return err
+		}
+		fmt.Printf("%s is no longer shared; it is back at %s.\n", name, local)
+		return a.restartDev(t)
+	}
+
+	if st, shared := loadShare(t.path); shared {
+		fmt.Printf("%s is already shared at\n\n  %s\n\n%s", name, st.URL, terminalQR(st.URL))
+		return nil
+	}
+	if t.cfg.WebPort == "" {
+		return fmt.Errorf("no web_port for %s, so there is nothing to share (set web_port in the config)", t.repo.Name)
+	}
+	fileEnv, err := ensurePorts(t)
+	if err != nil {
+		return err
+	}
+	webPort, err := strconv.Atoi(fileEnv[t.cfg.WebPort])
+	if err != nil {
+		return fmt.Errorf("%s has no %s yet", name, t.cfg.WebPort)
+	}
+	host, err := tailnetName()
+	if err != nil {
+		return err
+	}
+	used := servedPorts()
+	port := 0
+	for p := 8443; p < 8543; p++ {
+		if !used[p] && !portBusy(p) {
+			port = p
+			break
+		}
+	}
+	if port == 0 {
+		return errors.New("no free port for tailscale serve in 8443-8542")
+	}
+	out, err := exec.Command("tailscale", "serve", "--bg", "--yes", fmt.Sprintf("--https=%d", port),
+		fmt.Sprintf("http://127.0.0.1:%d", webPort)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	url := fmt.Sprintf("https://%s:%d", host, port)
+	st := shareState{URL: url, Port: port}
+	data, _ := json.Marshal(st)
+	if err := os.MkdirAll(filepath.Join(t.path, ".agentctl"), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(t.path, shareFile), data, 0o644); err != nil {
+		unserve(port)
+		return err
+	}
+	if err := applyURL(t, url); err != nil {
+		return err
+	}
+	fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. The app now uses that address, also on this Mac. Stop with: agentctl unshare %s\n", name, url, terminalQR(url), name)
+	return a.restartDev(t)
+}
+
+func unserve(port int) {
+	_ = exec.Command("tailscale", "serve", "--yes", fmt.Sprintf("--https=%d", port), "off").Run()
+}
+
+// applyURL renders the worktree's [env] and [files] again with {url} set to
+// url, so the app uses that address.
+func applyURL(t *target, url string) error {
+	envPath := filepath.Join(t.path, t.cfg.EnvFile)
+	fileEnv := readEnv(envPath)
+	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+	vars["url"] = url
+	vars["n"] = fileEnv[slotVar]
+	for k, v := range fileEnv {
+		if _, isPort := t.cfg.Ports[k]; isPort {
+			vars[k] = v
+		}
+	}
+	update := map[string]string{}
+	for k, v := range t.cfg.Env {
+		if strings.Contains(v, "{url}") {
+			update[k] = expand(v, vars)
+		}
+	}
+	if len(update) > 0 {
+		if err := writeEnv(envPath, update); err != nil {
+			return err
+		}
+	}
+	return writeFiles(t.repo, t.cfg, t.path, vars)
+}
+
+// restartDev restarts the worktree's dev server so it picks up the new URL.
+// Only processes that listen on the worktree's own ports are stopped, never
+// the agent.
+func (a *app) restartDev(t *target) error {
+	if t.cfg.Dev == "" || t.ws == "" {
+		return nil
+	}
+	ports := map[int]bool{}
+	env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
+	for k := range t.cfg.Ports {
+		if p, err := strconv.Atoi(env[k]); err == nil {
+			ports[p] = true
+		}
+	}
+	running := false
+	tabs, _ := a.h.Tabs(t.ws)
+	for _, tab := range tabs {
+		if tab.Label == "dev" {
+			running = true
+			_ = a.h.TabClose(tab.TabID)
+		}
+	}
+	for _, l := range listeners() {
+		if l.cwd != t.path && !strings.HasPrefix(l.cwd, t.path+"/") {
+			continue
+		}
+		for _, p := range l.ports {
+			if ports[p] {
+				running = true
+				_ = syscall.Kill(l.pid, syscall.SIGTERM)
+				break
+			}
+		}
+	}
+	if !running {
+		fmt.Printf("Start its dev server with: agentctl dev %s\n", filepath.Base(t.path))
+		return nil
+	}
+	time.Sleep(time.Second)
+	fmt.Println("Restarting its dev server so it uses the new address...")
+	a.o.noOpen = true
+	return a.dev([]string{t.path})
+}

@@ -20,6 +20,7 @@ agentctl destroy eng-123          # stop agent, teardown, remove worktree + bran
 
 agentctl dev eng-123              # start the dev server, open http://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
+agentctl share eng-123            # open its app to your tailnet (tailscale serve)
 agentctl watch --install          # notifications + local names, runs at login
 ```
 
@@ -67,6 +68,8 @@ The watch service makes this work:
 - It runs a proxy on port 80 that sends each name to the worktree's `web_port` and keeps the `Host` header, so the app sees its own name. macOS only lets normal users listen on port 80 on all interfaces, so the proxy refuses requests that don't come from this machine.
 
 **HTTPS.** The proxy also serves every name on port 443 with certificates from agentctl's own local CA (in `~/.local/state/agentctl/ca`, made on first use). The CA is name-constrained to `.local`: browsers reject anything it signs for another domain, so trusting it cannot be abused for real sites. Trust it once with `agentctl watch --trust` (macOS asks for your password; Firefox has its own store, import `ca.pem` there); `--untrust` removes it. Set `https = true` (globally or per repo) and plain http requests are redirected to https (307, so browsers do not remember it), `agentctl dev` opens `https://…`, and `{url}` in `[env]`/`[files]` becomes `https://<name>`. Apps that load scripts by absolute URL must use `{url}`, since an https page cannot load `http://` scripts. Behind the proxy the app sees `X-Forwarded-Proto: https` (Django: `SECURE_PROXY_SSL_HEADER`). curl, Python and Node do not use the keychain; pass `--cacert ~/.local/state/agentctl/ca/ca.pem` or similar.
+
+**Tailscale.** `agentctl share eng-123` opens a worktree's app to the devices on your tailnet (never the public internet) with `tailscale serve`: its own HTTPS port on this Mac's tailnet name, e.g. `https://my-mac.tail1234.ts.net:8443`, with a real certificate from Tailscale, so other devices need no setup. The worktree's `{url}` becomes that address (so `[env]`/`[files]` follow) and its dev server restarts; while shared, use that address on this Mac too. `agentctl unshare eng-123` (and `destroy`) turns it off and puts the local name back. Needs Tailscale running with HTTPS certificates on for the tailnet (admin console, DNS page).
 
 Set `dev` and `web_port` per repo. Use `[files]` to write per-worktree config files, e.g. a local settings file that points the app's base URL at the name.
 
