@@ -132,7 +132,7 @@ _agentctl() {
   local -a common
   common=(
     '(-r --repo)'{-r,--repo}'[repo to use]:repo:_agentctl_repos'
-    '(-a --agent)'{-a,--agent}'[agent kind]:kind:(claude codex opencode gemini cursor)'
+    '(-a --agent)'{-a,--agent}'[agent kind]:kind:(claude codex pi agy opencode gemini cursor)'
     '(-f --focus)'{-f,--focus}'[focus the tab in Herdr]'
     '(-n --dry-run)'{-n,--dry-run}'[show what would happen]'
     '--session[herdr session]:session:'

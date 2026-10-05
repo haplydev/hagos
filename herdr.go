@@ -228,3 +228,14 @@ func (h Herdr) AgentWait(target string, timeout time.Duration, until ...string) 
 func (h Herdr) AgentPrompt(target, text string) error {
 	return h.call(nil, "agent", "prompt", target, text)
 }
+
+// PaneCwd is the folder a pane's shell runs in.
+func (h Herdr) PaneCwd(pane string) (string, error) {
+	var r struct {
+		Pane Pane `json:"pane"`
+	}
+	if err := h.call(&r, "pane", "get", pane); err != nil {
+		return "", err
+	}
+	return r.Pane.Cwd, nil
+}

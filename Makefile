@@ -9,9 +9,11 @@ install:
 	@mv -f $(HOME)/.local/bin/.agentctl.new $(HOME)/.local/bin/agentctl
 	@mkdir -p $(HOME)/.local/share/zsh/site-functions
 	@$(HOME)/.local/bin/agentctl completion zsh > $(HOME)/.local/share/zsh/site-functions/_agentctl
-	@# The agentctl skill, for Claude Code and (when set up) Codex.
+	@# The agentctl skill, for Claude Code and (when set up) Codex, Pi and Antigravity.
 	@mkdir -p $(HOME)/.claude/skills/agentctl && cp skill/SKILL.md $(HOME)/.claude/skills/agentctl/SKILL.md
 	@if [ -d $(HOME)/.codex ]; then mkdir -p $(HOME)/.codex/skills/agentctl && cp skill/SKILL.md $(HOME)/.codex/skills/agentctl/SKILL.md; fi
+	@if [ -d $(HOME)/.pi/agent ]; then mkdir -p $(HOME)/.pi/agent/skills/agentctl && cp skill/SKILL.md $(HOME)/.pi/agent/skills/agentctl/SKILL.md; fi
+	@if [ -d $(HOME)/.gemini ]; then mkdir -p $(HOME)/.gemini/config/skills/agentctl && cp skill/SKILL.md $(HOME)/.gemini/config/skills/agentctl/SKILL.md; fi
 	@# Load the watcher again (starts at once) if it is installed.
 	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist 2>/dev/null || true; fi
 

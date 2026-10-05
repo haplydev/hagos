@@ -444,6 +444,7 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 		}
 	}
 
+	agyTrust(t.repo.Primary, t.path, false)
 	if dirExists(t.path) {
 		if _, err := git(t.repo.Primary, "worktree", "remove", "--force", t.path); err != nil {
 			return err

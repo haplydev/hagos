@@ -61,6 +61,15 @@ func (a *app) doctor() error {
 	if a.cfg.ReviewAgent == "" {
 		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_agent chooses")
 	}
+	if _, err := exec.LookPath("pi"); err == nil && a.cfg.Agent != "pi" && a.cfg.ReviewAgent != "pi" {
+		d.tool("pi", []string{"--version"}, false, "", "use it with --agent pi or agent = \"pi\"")
+	}
+	if _, err := exec.LookPath("agy"); err == nil && a.cfg.Agent != "agy" && a.cfg.ReviewAgent != "agy" {
+		d.tool("agy", []string{"--version"}, false, "", "Antigravity; use it with --agent agy")
+		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".gemini")); err != nil {
+			d.warn("Antigravity has not been set up yet, so it has no agentctl skill", "run agy once and log in")
+		}
+	}
 	if d.tool("gh", []string{"--version"}, false, "brew install gh", "needed for ship and gc") {
 		if exec.Command("gh", "auth", "status").Run() != nil {
 			d.warn("gh is not logged in (ship and gc need it)", "gh auth login")

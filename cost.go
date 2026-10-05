@@ -116,35 +116,80 @@ func claudeLogDir(dir string) string {
 	return filepath.Join(home, ".claude", "projects", nonAlnum.ReplaceAllString(dir, "-"))
 }
 
-// worktreeCost adds up all Claude sessions (author, reviewers, subagents)
-// that ran in the worktree. ok is false when there are no logs.
+// piLogDir is where Pi keeps the sessions started in dir.
+func piLogDir(dir string) string {
+	home, _ := os.UserHomeDir()
+	safe := "--" + strings.NewReplacer("/", "-", "\\", "-", ":", "-").Replace(strings.TrimPrefix(dir, "/")) + "--"
+	return filepath.Join(home, ".pi", "agent", "sessions", safe)
+}
+
+// worktreeCost adds up all Claude and Pi sessions (author, reviewers,
+// subagents) that ran in the worktree. ok is false when there are no logs.
 func (c *costCache) worktreeCost(dir string) (usd float64, ok bool) {
-	root := claudeLogDir(dir)
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+	for _, src := range []struct {
+		root string
+		cost func(string) float64
+	}{{claudeLogDir(dir), sessionCost}, {piLogDir(dir), piSessionCost}} {
+		_ = filepath.WalkDir(src.root, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+				return nil
+			}
+			info, err := d.Info()
+			if err != nil {
+				return nil
+			}
+			ok = true
+			c.mu.Lock()
+			cached, hit := c.Files[path]
+			c.mu.Unlock()
+			if hit && cached.Size == info.Size() && cached.ModTime == info.ModTime().Unix() {
+				usd += cached.USD
+				return nil
+			}
+			fileUSD := src.cost(path)
+			c.mu.Lock()
+			c.Files[path] = fileCost{Size: info.Size(), ModTime: info.ModTime().Unix(), USD: fileUSD}
+			c.dirty = true
+			c.mu.Unlock()
+			usd += fileUSD
 			return nil
-		}
-		info, err := d.Info()
-		if err != nil {
-			return nil
-		}
-		ok = true
-		c.mu.Lock()
-		cached, hit := c.Files[path]
-		c.mu.Unlock()
-		if hit && cached.Size == info.Size() && cached.ModTime == info.ModTime().Unix() {
-			usd += cached.USD
-			return nil
-		}
-		fileUSD := sessionCost(path)
-		c.mu.Lock()
-		c.Files[path] = fileCost{Size: info.Size(), ModTime: info.ModTime().Unix(), USD: fileUSD}
-		c.dirty = true
-		c.mu.Unlock()
-		usd += fileUSD
-		return nil
-	})
+		})
+	}
 	return usd, ok
+}
+
+// piSessionCost adds up a Pi session log. Pi writes each message's cost
+// itself (usage.cost.total, in USD, for whatever provider it used).
+func piSessionCost(path string) float64 {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	var entry struct {
+		Message struct {
+			Usage struct {
+				Cost struct {
+					Total float64 `json:"total"`
+				} `json:"cost"`
+			} `json:"usage"`
+		} `json:"message"`
+	}
+	total := 0.0
+	r := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 && bytes.Contains(line, []byte(`"cost"`)) {
+			entry.Message.Usage.Cost.Total = 0
+			if json.Unmarshal(line, &entry) == nil {
+				total += entry.Message.Usage.Cost.Total
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	return total
 }
 
 // sessionCost reads one session log. A message is logged once per content

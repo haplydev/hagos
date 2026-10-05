@@ -600,10 +600,20 @@ func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt str
 	for i := 2; taken[name]; i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
+	if kind == "agy" {
+		if p, err := a.h.PaneCwd(pane); err == nil && a.r != nil {
+			agyTrust(a.r.Primary, p, true)
+		}
+	}
 	args := append([]string{}, extra...)
 	if prompt != "" {
 		// herdr refuses agent arguments with newlines, so send one line.
-		args = append(args, strings.Join(strings.Fields(prompt), " "))
+		line := strings.Join(strings.Fields(prompt), " ")
+		if kind == "agy" {
+			args = append(args, "-i", line) // Antigravity takes a first prompt with -i
+		} else {
+			args = append(args, line)
+		}
 	}
 	blocked, err = a.h.AgentStart(name, kind, pane, args)
 	return blocked, name, err

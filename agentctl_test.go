@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"io"
 	"math/big"
@@ -352,6 +353,7 @@ func TestDescribeWork(t *testing.T) {
 		{"claude", "claude 'Work on Linear issue ENG-1'", ""},
 		{"claude", "~/dev/myapp/.worktrees/eng-1", ""},
 		{"claude", "", ""},
+		{"pi", "π - " + filepath.Base(wt), ""},
 	}
 	for _, c := range cases {
 		if got := describeWork(c.kind, c.title, wt); got != c.want {
@@ -804,5 +806,49 @@ func TestArchiveReview(t *testing.T) {
 	}
 	if n, _ := countFindingsIn(files[0]); n != 2 {
 		t.Errorf("first archive findings = %d", n)
+	}
+}
+
+func TestPiCost(t *testing.T) {
+	if got := piLogDir("/Users/x/dev/github.com/acme/myapp/.worktrees/eng-1"); !strings.HasSuffix(got, "/.pi/agent/sessions/--Users-x-dev-github.com-acme-myapp-.worktrees-eng-1--") {
+		t.Errorf("piLogDir = %s", got)
+	}
+	path := filepath.Join(t.TempDir(), "s.jsonl")
+	os.WriteFile(path, []byte(strings.Join([]string{
+		`{"type":"session","id":"x"}`,
+		`{"type":"message","message":{"role":"user","content":"hi"}}`,
+		`{"type":"message","message":{"role":"assistant","usage":{"input":10,"cost":{"input":0.01,"total":0.25}}}}`,
+		`{"type":"message","message":{"role":"assistant","usage":{"input":10,"cost":{"total":1.5}}}}`,
+	}, "\n")+"\n"), 0o644)
+	if got := piSessionCost(path); got < 1.749 || got > 1.751 {
+		t.Errorf("piSessionCost = %v, want 1.75", got)
+	}
+}
+
+func TestAgyTrust(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, ".gemini", "antigravity-cli"), 0o755)
+	repo, other := filepath.Join(home, "repo"), filepath.Join(home, "other")
+	os.MkdirAll(filepath.Join(repo, ".worktrees", "a"), 0o755)
+	os.MkdirAll(filepath.Join(other, ".worktrees", "b"), 0o755)
+	os.WriteFile(agySettingsPath(), []byte(`{"theme":"dark","trustedWorkspaces":["`+repo+`"]}`), 0o600)
+	read := func() map[string]any {
+		var m map[string]any
+		data, _ := os.ReadFile(agySettingsPath())
+		json.Unmarshal(data, &m)
+		return m
+	}
+	wtA := filepath.Join(repo, ".worktrees", "a")
+	agyTrust(repo, wtA, true)
+	agyTrust(repo, wtA, true) // twice: no duplicate
+	agyTrust(other, filepath.Join(other, ".worktrees", "b"), true)
+	m := read()
+	if fmt.Sprint(m["trustedWorkspaces"]) != fmt.Sprint([]any{repo, wtA}) || m["theme"] != "dark" {
+		t.Errorf("after trust: %v", m)
+	}
+	agyTrust(repo, wtA, false)
+	if m := read(); fmt.Sprint(m["trustedWorkspaces"]) != fmt.Sprint([]any{repo}) {
+		t.Errorf("after untrust: %v", m)
 	}
 }
