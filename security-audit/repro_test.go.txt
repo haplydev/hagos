@@ -1,0 +1,249 @@
+package main
+
+// These tests confirm vulnerable behavior at the audited revision. They are
+// intentionally outside the normal test suite. After fixes, invert their
+// assertions and move the relevant tests into the regression suite.
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+var auditDestroyArgs []string
+
+// run.py replaces only the destructive dispatch with this recording stub.
+func auditCaptureDestroy(self, dir string, args []string, delay string) error {
+	auditDestroyArgs = append([]string{}, args...)
+	return nil
+}
+
+func auditWrite(t *testing.T, path, value string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSecurityAuditForgedDestroyRequest(t *testing.T) {
+	dir := t.TempDir()
+	// No preceding agentctl command or lost-work check; even {} is accepted.
+	auditWrite(t, filepath.Join(dir, destroyRequestFile), "{}")
+	auditWrite(t, filepath.Join(dir, "uncommitted-work.txt"), "important work")
+	auditDestroyArgs = nil
+	(&app{}).destroyRequested([]Workspace{{Worktree: &WorkspaceWorktree{
+		CheckoutPath: dir, RepoRoot: dir, IsLinked: true,
+	}}})
+	if !slices.Equal(auditDestroyArgs, []string{"destroy", dir, "--force"}) {
+		t.Fatalf("unexpected dispatch: %q", auditDestroyArgs)
+	}
+	t.Log("Forged {} request dispatched destroy --force; no deletion was performed")
+}
+
+func TestSecurityAuditTeardownInterpolation(t *testing.T) {
+	dir := t.TempDir()
+	auditWrite(t, filepath.Join(dir, ".env"), "AGENTCTL_SLOT=1; printf AUDIT_INJECTED #\n")
+	vars := map[string]string{"n": readEnv(filepath.Join(dir, ".env"))[slotVar]}
+	// Same expansion and shell execution as removeWorktree; replace the
+	// example's dropdb with printf so the reproduction has no side effects.
+	command := expand("printf '%s\\n' myapp_wt{n}", vars)
+	out, err := exec.Command("/bin/sh", "-c", command).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "AUDIT_INJECTED") {
+		t.Fatalf("injection did not reproduce: %q %v", out, err)
+	}
+	t.Logf("Worktree dotenv value executed a second command: %q", out)
+}
+
+func TestSecurityAuditDoctorRepoExecutable(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Chdir(dir)
+	marker := filepath.Join(dir, "doctor-executed")
+	auditWrite(t, filepath.Join(dir, ".agentctl.toml"), "agent = \"./repo-probe\"\n")
+	probe := filepath.Join(dir, "repo-probe")
+	auditWrite(t, probe, "#!/bin/sh\nprintf audit > "+shellQuote(marker)+"\n")
+	if err := os.Chmod(probe, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(&Repo{Primary: dir, Name: "audit-repo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// doctor passes the repository's Agent string directly into this helper.
+	if !(&doctorReport{}).tool(cfg.Agent, []string{"--version"}, true, "", "") {
+		t.Fatal("repo executable was not accepted")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("repository-controlled executable was not run")
+	}
+	t.Log("A repository agent setting ran a local executable during the version check")
+}
+
+func TestSecurityAuditSymlinkWrites(t *testing.T) {
+	for _, kind := range []string{"dotenv", "file-template"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			wt := filepath.Join(dir, "worktree")
+			if err := os.Mkdir(wt, 0700); err != nil {
+				t.Fatal(err)
+			}
+			outside := filepath.Join(dir, "outside-worktree.txt")
+			auditWrite(t, outside, "ORIGINAL\n")
+			name := ".env"
+			if kind == "file-template" {
+				name = "local.conf"
+			}
+			if err := os.Symlink(outside, filepath.Join(wt, name)); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "dotenv" {
+				if err := writeEnv(filepath.Join(wt, name), map[string]string{"PORT": "31337"}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// The later git-exclusion error is immaterial: the write
+				// has already followed the symlink and overwritten outside.
+				_ = writeFiles(&Repo{Primary: filepath.Join(dir, "primary")},
+					Config{Files: map[string]string{name: "OVERWRITTEN\n"}}, wt, nil)
+			}
+			data, err := os.ReadFile(outside)
+			if err != nil || string(data) == "ORIGINAL\n" {
+				t.Fatalf("no overwrite: %q %v", data, err)
+			}
+			t.Logf("%s changed a file outside the worktree to %q", kind, data)
+		})
+	}
+}
+
+func TestSecurityAuditPhoneIdentitySpoof(t *testing.T) {
+	rm := &remote{owner: "owner@example.invalid", ownerAt: time.Now()}
+	reached := false
+	handler := rm.guard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	// Direct localhost connection: no Tailscale proxy participated.
+	request := httptest.NewRequest("POST", "http://127.0.0.1:8399/api/start", strings.NewReader(`{"text":"test task"}`))
+	request.RemoteAddr = "127.0.0.1:43210"
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Tailscale-User-Login", "owner@example.invalid")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if !reached || recorder.Code != http.StatusNoContent {
+		t.Fatalf("spoof rejected: %d", recorder.Code)
+	}
+	request.Header.Del("Tailscale-User-Login")
+	recorder = httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if !strings.Contains(recorder.Body.String(), "owner@example.invalid") {
+		t.Fatal("owner was not disclosed")
+	}
+	t.Log("Unauthenticated response discloses owner; a forged identity header passes authorization")
+}
+
+type auditRemoteConn struct{ net.Conn }
+
+func (auditRemoteConn) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 43210}
+}
+
+func TestSecurityAuditTLSUnknownNames(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ca, err := loadOrCreateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := ca.tlsConfig()
+	const count = 128 // bounded proof of growth; no load test
+	for i := 0; i < count; i++ {
+		_, err := cfg.GetCertificate(&tls.ClientHelloInfo{
+			ServerName: fmt.Sprintf("unconfigured-%d.local", i), Conn: auditRemoteConn{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ca.leafs) != count {
+		t.Fatalf("cache size = %d", len(ca.leafs))
+	}
+	t.Logf("Non-loopback ClientHello metadata caused %d unconfigured certificate entries", count)
+}
+
+func TestSecurityAuditUnknownHostDisclosure(t *testing.T) {
+	rt := &router{routes: map[string]route{
+		"secret-feature.internal-project.local": {
+			host: "secret-feature.internal-project.local", name: "secret-feature",
+			repo: "internal-project", path: t.TempDir(), port: 0, agent: "working",
+		},
+	}}
+	req := httptest.NewRequest("GET", "http://attacker.invalid/", nil)
+	req.RemoteAddr = "127.0.0.1:43210"
+	response := httptest.NewRecorder()
+	rt.ServeHTTP(response, req)
+	if response.Code != 404 || !strings.Contains(response.Body.String(), "secret-feature.internal-project.local") {
+		t.Fatalf("disclosure not reproduced: %d", response.Code)
+	}
+	t.Log("An attacker-controlled Host receives the complete route table in the 404 body")
+}
+
+func TestSecurityAuditShareOffFailure(t *testing.T) {
+	bin := t.TempDir()
+	path := filepath.Join(bin, "tailscale")
+	auditWrite(t, path, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if err := (&app{}).phone([]string{"off"}); err != nil {
+		t.Fatalf("unexpected error propagation: %v", err)
+	}
+	t.Log("phone off reports success even when tailscale serve exits unsuccessfully")
+}
+
+func TestSecurityAuditCAIPConstraint(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ca, err := loadOrCreateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := &x509.Certificate{
+		SerialNumber: big.NewInt(42), IPAddresses: []net.IP{net.ParseIP("203.0.113.7")},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(ca.cert)
+	if _, err := cert.Verify(x509.VerifyOptions{DNSName: "203.0.113.7", Roots: pool}); err != nil {
+		t.Fatalf("IP certificate rejected: %v", err)
+	}
+	t.Log("A leaf signed using the CA key verifies for an IP outside .local (key compromise required)")
+}

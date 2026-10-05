@@ -1,0 +1,37 @@
+=== RUN   TestSecurityAuditForgedDestroyRequest
+14:44:50  destroying 001 (asked from inside)
+    security_audit_test.go:57: Forged {} request dispatched destroy --force; no deletion was performed
+--- PASS: TestSecurityAuditForgedDestroyRequest (0.00s)
+=== RUN   TestSecurityAuditTeardownInterpolation
+    security_audit_test.go:71: Worktree dotenv value executed a second command: "myapp_wt1\nAUDIT_INJECTED"
+--- PASS: TestSecurityAuditTeardownInterpolation (0.01s)
+=== RUN   TestSecurityAuditDoctorRepoExecutable
+  ✓ ./repo-probe
+    security_audit_test.go:96: A repository agent setting ran a local executable during the version check
+--- PASS: TestSecurityAuditDoctorRepoExecutable (0.23s)
+=== RUN   TestSecurityAuditSymlinkWrites
+=== RUN   TestSecurityAuditSymlinkWrites/dotenv
+    security_audit_test.go:130: dotenv changed a file outside the worktree to "ORIGINAL\n\n# Set by agentctl for this worktree\nPORT=31337\n"
+=== RUN   TestSecurityAuditSymlinkWrites/file-template
+    security_audit_test.go:130: file-template changed a file outside the worktree to "OVERWRITTEN\n"
+--- PASS: TestSecurityAuditSymlinkWrites (0.03s)
+    --- PASS: TestSecurityAuditSymlinkWrites/dotenv (0.00s)
+    --- PASS: TestSecurityAuditSymlinkWrites/file-template (0.02s)
+=== RUN   TestSecurityAuditPhoneIdentitySpoof
+    security_audit_test.go:158: Unauthenticated response discloses owner; a forged identity header passes authorization
+--- PASS: TestSecurityAuditPhoneIdentitySpoof (0.00s)
+=== RUN   TestSecurityAuditTLSUnknownNames
+    security_audit_test.go:186: Non-loopback ClientHello metadata caused 128 unconfigured certificate entries
+--- PASS: TestSecurityAuditTLSUnknownNames (0.05s)
+=== RUN   TestSecurityAuditUnknownHostDisclosure
+    security_audit_test.go:203: An attacker-controlled Host receives the complete route table in the 404 body
+--- PASS: TestSecurityAuditUnknownHostDisclosure (0.01s)
+=== RUN   TestSecurityAuditShareOffFailure
+The phone app is off your tailnet.
+    security_audit_test.go:217: phone off reports success even when tailscale serve exits unsuccessfully
+--- PASS: TestSecurityAuditShareOffFailure (0.12s)
+=== RUN   TestSecurityAuditCAIPConstraint
+    security_audit_test.go:248: A leaf signed using the CA key verifies for an IP outside .local (key compromise required)
+--- PASS: TestSecurityAuditCAIPConstraint (0.03s)
+PASS
+ok  	github.com/hanse/agentctl	1.869s
