@@ -208,8 +208,27 @@ func (h Herdr) AgentStart(name, kind, paneID string, agentArgs []string) (blocke
 		if ok && he.Code == "agent_not_ready" {
 			return true, nil
 		}
+		if ok && he.Code == "timeout" {
+			// herdr gave up waiting, but the agent was typed into the pane and
+			// is often still starting (a busy machine, a slow shell setup).
+			return h.awaitAgent(paneID, 60*time.Second), nil
+		}
 		return false, err
 	}
+}
+
+// awaitAgent waits for herdr to see an agent in the pane. It returns
+// blocked = true when none shows up: then the tab needs a look.
+func (h Herdr) awaitAgent(paneID string, wait time.Duration) (blocked bool) {
+	for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
+		agents, _ := h.Agents()
+		for _, ag := range agents {
+			if ag.PaneID == paneID {
+				return ag.AgentStatus == "blocked"
+			}
+		}
+	}
+	return true
 }
 
 // AgentWait blocks until the agent reaches one of the states (herdr's

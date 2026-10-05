@@ -55,7 +55,8 @@ type job struct {
 	Agent   string    `json:"agent"`
 	Status  string    `json:"status"` // waiting, running, done, failed
 	Log     string    `json:"log"`
-	Name    string    `json:"name,omitempty"` // the worktree, once known
+	Name    string    `json:"name,omitempty"`     // the worktree, once known
+	Warn    []string  `json:"warnings,omitempty"` // "!!" lines from prepare and the like
 	Started time.Time `json:"started"`
 }
 
@@ -484,6 +485,14 @@ func (rm *remote) run(j *job, args []string) {
 	rm.update(j, func() {
 		if m := worktreeLine.FindStringSubmatch(j.Log); m != nil {
 			j.Name = filepath.Base(m[1])
+		}
+		// prepare commands mark trouble that does not stop the start with
+		// "!!" (a database that could not be copied); in a terminal you see
+		// it, on the phone it must not drown in the log.
+		for _, line := range strings.Split(j.Log, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "!!") || strings.HasPrefix(strings.TrimSpace(line), "! ") {
+				j.Warn = append(j.Warn, strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "!")))
+			}
 		}
 		if err != nil {
 			j.Status = "failed"

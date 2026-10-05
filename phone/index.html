@@ -77,6 +77,8 @@ select {
 .pill.running, .pill.waiting { color: var(--working); }
 .pill.done { color: var(--done); }
 .pill.failed { color: var(--bad); }
+.pill.warn { color: var(--working); }
+.job .warn { margin-top: 6px; font-size: 14px; color: var(--working); }
 
 /* agents */
 .agent { display: flex; gap: 12px; padding: 12px; margin-bottom: 8px; cursor: pointer; align-items: flex-start; }
@@ -207,11 +209,12 @@ function renderHome() {
   fillSelect($("#kind"), state.kinds.map(k => ({ value: k, label: k })), store.get("kind") ?? state.agent);
 
   // Finished starts stay for 15 minutes; failed ones until they scroll out.
-  const jobs = state.jobs.filter(j => j.status !== "done" || Date.now() - Date.parse(j.started) < 15 * 60e3);
+  const jobs = state.jobs.filter(j => j.status !== "done" || j.warnings || Date.now() - Date.parse(j.started) < 15 * 60e3);
   $("#jobsWrap").hidden = jobs.length === 0;
   $("#jobs").innerHTML = jobs.map(j => `
     <div class="card job">
-      <div class="top"><span class="text">${esc(j.text)}</span><span class="pill ${esc(j.status)}">${esc(j.status === "done" ? "started" : j.status)}</span></div>
+      <div class="top"><span class="text">${esc(j.text)}</span><span class="pill ${esc(j.warnings && j.status === "done" ? "warn" : j.status)}">${esc(j.status === "done" ? (j.warnings ? "started, but" : "started") : j.status)}</span></div>
+      ${(j.warnings || []).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join("")}
       ${j.status === "done" && j.name ? `<div class="meta mono" style="font-size:13px;color:var(--dim);margin-top:2px">→ ${esc(j.name)}${j.repo ? " · " + esc(j.repo) : ""}</div>` : ""}
       ${j.status !== "done" && j.log ? `<pre class="mono">${esc(jobLog(j))}</pre>` : ""}
     </div>`).join("");
