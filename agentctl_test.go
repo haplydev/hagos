@@ -891,3 +891,19 @@ func TestShareURL(t *testing.T) {
 		t.Errorf("env after unshare: %v", env)
 	}
 }
+
+func TestCountFindings(t *testing.T) {
+	dir := t.TempDir()
+	cases := map[string]int{
+		"# Review of b\n\nNo findings.\n": 0,
+		"1. old style\n2. list\n":         2,
+		"# Review of b\n\n## 1. First\n\nSteps:\n1. do this\n2. then that\n\n---\n\n## 2. Second\n": 2,
+	}
+	for text, want := range cases {
+		path := filepath.Join(dir, "review.md")
+		os.WriteFile(path, []byte(text), 0o644)
+		if n, _ := countFindingsIn(path); n != want {
+			t.Errorf("%q: %d findings, want %d", text, n, want)
+		}
+	}
+}

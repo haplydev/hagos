@@ -609,7 +609,11 @@ func reviewState(t *target, reviewing bool) string {
 	return fmt.Sprintf("%d findings", n)
 }
 
-var findingLine = regexp.MustCompile(`^\s*\d+\.\s`)
+// A finding: "## 1. Title" (findingHeading), or "1. ..." in older reviews.
+var (
+	findingHeading = regexp.MustCompile(`^#{2,3}\s+\d+[.)]\s`)
+	findingLine    = regexp.MustCompile(`^\s*\d+\.\s`)
+)
 
 // resolvePath finds the worktree a name means. It collects every match
 // (herdr agent name, worktree folder or branch, in any repo) and only picks

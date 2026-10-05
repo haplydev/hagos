@@ -133,7 +133,7 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 
 - `--fix` waits for the review, then asks the agent that wrote the code to fix the findings.
 - `--send` hands an existing review to that agent.
-- `--show` prints the review.
+- `--show` prints the review, rendered with [Glow](https://github.com/charmbracelet/glow) when installed (`GLAMOUR_STYLE=light` for a light terminal). Each finding is its own `## N.` section with severity, location and fix, so it also reads well in `glow` directly.
 - Re-reviews keep the earlier ones: before a new review starts, the old one moves to `.agentctl/reviews/<date>-<commit>.md`, `--show` lists them, and the new reviewer is told to check which earlier findings are fixed instead of repeating them.
 
 **Auto review.** With `auto_review = true` for a repo, the watch service reviews every new commit on a branch: once the author has been idle for 30 seconds a reviewer starts, and its findings go straight to the author, who fixes and commits, which starts the next round. At most `auto_review_rounds` (default 2) rounds per branch, so they cannot loop forever; a manual `agentctl review` starts the count again. The agent is told to commit when a piece of work is done. Each review costs tokens.

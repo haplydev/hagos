@@ -19,7 +19,7 @@ These commands work outside the worktree too: they use git's data in the main ch
 
 ## The code review
 
-A second agent can review this branch (started by the user, or automatically after a commit). It never changes code; it writes its findings to `.agentctl/review.md` in this worktree, a numbered list with file:line and a suggested fix, or just "No findings.".
+A second agent can review this branch (started by the user, or automatically after a commit). It never changes code; it writes its findings to `.agentctl/review.md` in this worktree, one `## N. Title` section per finding (severity, file:line, what is wrong, a fix), or just "No findings.".
 
 - When the user asks about the review ("did the review find anything?", "what did the reviewer say?"), read `.agentctl/review.md`. If it does not exist, no review has been written yet; `agentctl list` shows whether one is running (REVIEW column: `reviewing`).
 - `agentctl review --show` prints it together with its state: `clean`, `N findings`, or `outdated` (the code changed after the review), and lists the earlier reviews.

@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unsafe"
 )
 
 const reviewFile = ".agentctl/review.md"
@@ -19,7 +23,25 @@ What to review: the commits since {base} (git diff {base}...HEAD) and any uncomm
 
 Look for bugs, missed edge cases, missing or weak tests, security problems, performance traps, and code that does not follow this repo's conventions (see CLAUDE.md / AGENTS.md if present). Skip style nits.
 
-Do not change any files except {review_file}. Write your findings there as a numbered list, most important first. For each: file:line, what is wrong, and a suggested fix. If nothing important is wrong, write only "No findings.". Then reply with a two line summary.`
+Do not change any files except {review_file}. Write your findings there in Markdown, most important first, in exactly this layout (it is read in a terminal Markdown viewer, so use blank lines between paragraphs and keep paragraphs short):
+
+# Review of {branch}
+
+One or two sentences: the overall verdict, and on a re-review which earlier findings are fixed.
+
+## 1. Short title of the problem
+
+**Severity:** high · **Where:** ` + "`path/to/file.py:120-140`" + `
+
+What is wrong and why it matters. Code in fenced blocks with a language tag.
+
+**Fix:** what to change, and the test to add.
+
+---
+
+## 2. Next finding
+
+Severity is high (a bug or security problem users will hit), medium (likely trouble, a missing test) or low (worth fixing, not urgent). If nothing important is wrong, write only the heading and "No findings." under it. Then reply with a two line summary.`
 
 var defaultFixPrompt = `A reviewer looked at your changes. The findings are in ` + reviewFile + `. Read them, fix the ones you agree with, and explain briefly why for any you skip. Run the relevant tests. Do not commit ` + reviewFile + `.`
 
@@ -62,7 +84,8 @@ func (a *app) review(args []string) error {
 		if err != nil {
 			return fmt.Errorf("no review yet for %s (start one with: agentctl review %s)", filepath.Base(t.path), filepath.Base(t.path))
 		}
-		fmt.Printf("%s  (%s)\n\n%s", tilde(path), reviewState(t, false), data)
+		fmt.Printf("%s  (%s)\n\n", tilde(path), reviewState(t, false))
+		printMarkdown(path, data)
 		if earlier := earlierReviews(t.path); len(earlier) > 0 {
 			fmt.Printf("\nEarlier reviews (%d), oldest first:\n", len(earlier))
 			for _, f := range earlier {
@@ -257,13 +280,51 @@ func countFindingsIn(path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	// Findings are "## 1. Title" headings. Older reviews are a plain
+	// numbered list; count that only when there are no such headings, so a
+	// numbered list inside a finding is not counted.
+	headings, items := 0, 0
 	for _, line := range strings.Split(string(data), "\n") {
-		if findingLine.MatchString(line) {
-			n++
+		if findingHeading.MatchString(line) {
+			headings++
+		} else if findingLine.MatchString(line) {
+			items++
 		}
 	}
-	return n, nil
+	if headings > 0 {
+		return headings, nil
+	}
+	return items, nil
+}
+
+// printMarkdown shows a Markdown file, rendered by Glow when it is installed
+// and the output is a terminal, else as it is. Glow writes to a buffer, not
+// the terminal: on a terminal it asks for its colors and waits for an answer
+// that not every terminal (or multiplexer) gives. GLAMOUR_STYLE picks the
+// style (default dark).
+func printMarkdown(path string, data []byte) {
+	width := terminalWidth()
+	if glow, err := exec.LookPath("glow"); err == nil && width > 0 {
+		style := firstNonEmpty(os.Getenv("GLAMOUR_STYLE"), "dark")
+		var out bytes.Buffer
+		cmd := exec.Command(glow, "-s", style, "-w", strconv.Itoa(min(width, 100)), path)
+		cmd.Stdout = &out
+		if cmd.Run() == nil && out.Len() > 0 {
+			os.Stdout.Write(out.Bytes())
+			return
+		}
+	}
+	os.Stdout.Write(data)
+}
+
+// terminalWidth is the width of the terminal on stdout, 0 when it is not one.
+func terminalWidth() int {
+	var ws struct{ Row, Col, X, Y uint16 }
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdout.Fd(), syscall.TIOCGWINSZ, uintptr(unsafe.Pointer(&ws)))
+	if errno != 0 {
+		return 0
+	}
+	return int(ws.Col)
 }
 
 // reviewBase is where the branch left origin's default branch (or the
