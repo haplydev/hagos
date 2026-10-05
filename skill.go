@@ -24,7 +24,7 @@ func skillPaths() []string {
 	if info, err := os.Stat(filepath.Join(home, ".pi", "agent")); err == nil && info.IsDir() {
 		paths = append(paths, filepath.Join(home, ".pi", "agent", "skills", "agentctl", "SKILL.md"))
 	}
-	// Antigravity (agy) creates ~/.gemini on first run.
+	// Antigravity (agy) keeps its config in ~/.gemini (made on its first run).
 	if info, err := os.Stat(filepath.Join(home, ".gemini")); err == nil && info.IsDir() {
 		paths = append(paths, filepath.Join(home, ".gemini", "config", "skills", "agentctl", "SKILL.md"))
 	}
