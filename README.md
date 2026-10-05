@@ -19,10 +19,18 @@
 
 Start coding agents in [Herdr](https://herdr.dev), one git worktree per task. Each worktree gets its own ports, env and local name, so many agents can run the same app side by side.
 
-| | | |
-|---|---|---|
-| 🌳 **One worktree per task**<br>from an issue ID, URL or plain text | 🔌 **Own ports and env**<br>even its own copy of the database | 🌐 **`https://eng-123.myapp.local`**<br>real names, trusted HTTPS |
-| 🔍 **Second-agent review**<br>findings go back to the author | 🔔 **Notifications**<br>when an agent needs you | 📱 **Share to your phone**<br>on your tailnet, with a QR code |
+<table>
+  <tr>
+    <td width="33%">🌳 <b>One worktree per task</b><br>from an issue ID, URL or plain text</td>
+    <td width="33%">🔌 <b>Own ports and env</b><br>even its own copy of the database</td>
+    <td width="33%">🌐 <b><code>https://eng-123.myapp.local</code></b><br>real names, trusted HTTPS</td>
+  </tr>
+  <tr>
+    <td width="33%">🔍 <b>Second-agent review</b><br>findings go back to the author</td>
+    <td width="33%">🔔 <b>Notifications</b><br>when an agent needs you</td>
+    <td width="33%">📱 <b>Share to your phone</b><br>on your tailnet, with a QR code</td>
+  </tr>
+</table>
 
 ```sh
 agentctl                          # prints help
