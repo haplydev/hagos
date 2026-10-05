@@ -1,6 +1,28 @@
-# agentctl
+<p align="center">
+  <img src="assets/banner.svg" alt="agentctl: herd your coding agents, one worktree each" width="100%">
+</p>
+
+<p align="center">
+  <img alt="macOS" src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white">
+  <img alt="Go" src="https://img.shields.io/badge/Go-00ADD8?style=flat-square&logo=go&logoColor=white">
+  <img alt="runs on Herdr" src="https://img.shields.io/badge/runs_on-Herdr-a78bfa?style=flat-square">
+  <img alt="agents" src="https://img.shields.io/badge/agents-claude_·_codex_·_pi_·_agy-f0883e?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> ·
+  <a href="#what-happens">How it works</a> ·
+  <a href="#review">Review</a> ·
+  <a href="#local-names">Local names</a> ·
+  <a href="#config">Config</a>
+</p>
 
 Start coding agents in [Herdr](https://herdr.dev), one git worktree per task. Each worktree gets its own ports, env and local name, so many agents can run the same app side by side.
+
+| | | |
+|---|---|---|
+| 🌳 **One worktree per task**<br>from an issue ID, URL or plain text | 🔌 **Own ports and env**<br>even its own copy of the database | 🌐 **`https://eng-123.myapp.local`**<br>real names, trusted HTTPS |
+| 🔍 **Second-agent review**<br>findings go back to the author | 🔔 **Notifications**<br>when an agent needs you | 📱 **Share to your phone**<br>on your tailnet, with a QR code |
 
 ```sh
 agentctl                          # prints help
