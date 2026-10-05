@@ -57,7 +57,9 @@ Options:
   -b, --branch NAME   branch for the new worktree (default: from the task)
   --base REF          base for a new branch (default: origin's default branch)
   --linear, --sentry  treat the issue ID as Linear / Sentry
-  -a, --agent KIND    herdr agent kind (default: claude)
+  -a, --agent KIND    agent to run (default: claude, or agent in the config):
+                      claude, codex, pi, agy (Antigravity). Other herdr agent
+                      kinds start too, but without the agentctl skill
   -f, --focus         focus the new tab in Herdr
   --no-setup          skip the configured setup commands
   -n, --dry-run       show what would happen
