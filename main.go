@@ -21,7 +21,7 @@ Usage:
   agentctl next                    focus the next agent that needs you
   agentctl ship [name]             push and open a draft PR (--ready: not a draft)
   agentctl gc [--all]              remove worktrees whose PR merged or closed
-  agentctl destroy <agent|branch>  stop the agent, run teardown, remove the
+  agentctl destroy [name]          stop the agent, run teardown, remove the
                                    worktree and its branch
   agentctl share [name]            open the worktree's app to your tailnet
                                    (tailscale serve); unshare turns it off
@@ -43,6 +43,9 @@ Usage:
                                    and serve the local names; --install runs it
                                    at login (--uninstall); --trust trusts its
                                    https CA in your keychain (--untrust)
+
+Inside a worktree, [name] can be left out: the command uses that worktree.
+Elsewhere, leaving it out opens a picker.
 
 Examples:
   agentctl -b my-idea              new worktree, agent without a task

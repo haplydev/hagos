@@ -5,13 +5,15 @@
 
 # repos_dirs = ["~/dev", "~/src", "~/code", "~/projects"]  # where to find repos from anywhere
 # default_repo = "myapp"          # listed first in the repo picker; used when there is no terminal
-# agent = "claude"                # herdr agent kind (claude, codex, opencode, ...)
+# agent = "claude"                # herdr agent kind: claude, codex, pi, agy (others start, without the skill)
 # agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
 # branch_prefix = "you/"          # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
 # base = "origin/main"            # default: fresh fetch of origin's default branch
 # review_agent = "codex"          # agent for `agentctl review` (default: codex if installed, else claude)
 # review_args = []                # extra args for the review agent
+# auto_review = true              # the watch service reviews each new commit, findings go to the author
+# auto_review_rounds = 2          # max automatic rounds per branch
 # dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
@@ -30,7 +32,7 @@
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000
 #
-# [prompts]                       # override prompts: linear, sentry, issue, prompt, review ({base}, {issue}), fix
+# [prompts]                       # override prompts: linear, sentry, issue, prompt, review ({base}, {issue}), fix, board
 # sentry = "Fix Sentry issue {id}. ..."
 
 # Example: a web app with an API, a Vite frontend and a Postgres database.
