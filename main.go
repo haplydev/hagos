@@ -38,7 +38,8 @@ Usage:
   agentctl config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
   agentctl config init             let Claude study the repo and draft its config
-                                   (--local: <repo>/.agentctl.toml, --yes)
+                                   (--local: <repo>/.agentctl.toml, --yes); copies
+                                   an existing home or local config the other way
   agentctl doctor                  check the setup and say how to fix problems
   agentctl completion zsh          print the zsh completion script
   agentctl watch [--install]       notify when an agent needs you or is done,
@@ -181,6 +182,22 @@ func main() {
 	}
 }
 
+// looseApp is the app for commands that must work when the config is broken:
+// with the defaults then, and the error to show.
+func looseApp(o options) (*app, error) {
+	cwd, _ := os.Getwd()
+	r, _ := findRepo(cwd)
+	cfgRepo := r
+	if cfgRepo == nil {
+		cfgRepo = &Repo{}
+	}
+	cfg, err := loadConfig(cfgRepo)
+	if err != nil {
+		cfg = defaultConfig()
+	}
+	return &app{o: o, r: r, cfg: cfg, h: Herdr{Session: o.session}}, err
+}
+
 func run(argv []string) error {
 	o, err := parseArgs(argv)
 	if err != nil {
@@ -196,17 +213,16 @@ func run(argv []string) error {
 	}
 	// doctor must run even when herdr is missing or the config is broken.
 	if len(o.args) > 0 && o.args[0] == "doctor" {
-		cwd, _ := os.Getwd()
-		r, _ := findRepo(cwd)
-		cfgRepo := r
-		if cfgRepo == nil {
-			cfgRepo = &Repo{}
+		a, _ := looseApp(o)
+		return a.doctor()
+	}
+	// So must config edit and init: they are how a broken config gets fixed.
+	if len(o.args) > 1 && o.args[0] == "config" && (o.args[1] == "edit" || o.args[1] == "init") {
+		a, err := looseApp(o)
+		if err != nil && o.args[1] == "edit" {
+			fmt.Fprintf(os.Stderr, "%v\n\n", err)
 		}
-		cfg, err := loadConfig(cfgRepo)
-		if err != nil {
-			cfg = defaultConfig()
-		}
-		return (&app{o: o, r: r, cfg: cfg, h: Herdr{Session: o.session}}).doctor()
+		return a.configCmd(o.args[1:])
 	}
 	if _, err := exec.LookPath("herdr"); err != nil {
 		return errors.New("herdr is not installed (https://herdr.dev); agentctl doctor checks the rest")
@@ -220,7 +236,7 @@ func run(argv []string) error {
 	}
 	cfg, err := loadConfig(cfgRepo)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w\n(agentctl config edit and config init still work)", err)
 	}
 	if o.agent != "" {
 		cfg.Agent = o.agent

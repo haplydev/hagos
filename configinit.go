@@ -38,13 +38,28 @@ func (a *app) configInit() error {
 	if a.o.local {
 		dest = filepath.Join(r.Primary, ".agentctl.toml")
 	}
+	if err := validTOML(string(homeText)); err != nil {
+		return fmt.Errorf("%s is not valid TOML: %v\nFix it first: agentctl config edit", tilde(home), err)
+	}
 	existing := repoSection(string(homeText), r.Name)
+	localPath := filepath.Join(r.Primary, ".agentctl.toml")
+	localText, _ := os.ReadFile(localPath)
+	if err := validTOML(string(localText)); err != nil {
+		if !a.o.local {
+			return fmt.Errorf("%s is not valid TOML: %v\nFix it, or replace it with: agentctl config init --local", tilde(localPath), err)
+		}
+		fmt.Printf("%s is not valid TOML (%v). The new config replaces it.\n\n", tilde(localPath), err)
+	}
 	if existing != "" && a.o.local {
-		if done, err := a.moveToLocal(r, home, string(homeText), existing); done || err != nil {
+		if done, err := a.copyToLocal(r, home, existing); done || err != nil {
 			return err
 		}
 	}
-	localText, _ := os.ReadFile(filepath.Join(r.Primary, ".agentctl.toml"))
+	if len(localText) > 0 && !a.o.local {
+		if done, err := a.copyToHome(r, home, string(homeText), existing, string(localText)); done || err != nil {
+			return err
+		}
+	}
 	promptHome, promptLocal := string(homeText), string(localText)
 	// Ask before Claude spends minutes on it: improve what is there, or start over.
 	if ((!a.o.local && existing != "") || (a.o.local && len(localText) > 0)) && !a.o.yes && interactive() {
@@ -106,30 +121,21 @@ func (a *app) configInit() error {
 			fmt.Println("Not written (no terminal to ask in). Run again with --yes to write it.")
 			return nil
 		}
-		fmt.Printf("Write it to %s? [Y/n] ", tilde(dest))
-		var answer string
-		_, _ = fmt.Scanln(&answer)
-		if a := strings.ToLower(strings.TrimSpace(answer)); a != "" && a != "y" && a != "yes" {
+		if !confirm("Write it to " + tilde(dest) + "?") {
 			fmt.Println("Not written.")
 			return nil
 		}
 	}
 
 	if a.o.local {
-		if _, err := os.Stat(dest); err == nil {
-			_ = os.Rename(dest, dest+".bak")
-		}
-		if err := os.WriteFile(dest, []byte(text), 0o644); err != nil {
+		if err := writeTOML(dest, text); err != nil {
 			return err
 		}
 	} else {
-		if len(homeText) > 0 {
-			_ = os.WriteFile(home+".bak", homeText, 0o644)
-		}
 		if err := os.MkdirAll(filepath.Dir(home), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(home, []byte(replaceSection(string(homeText), r.Name, section)), 0o644); err != nil {
+		if err := writeTOML(home, replaceSection(string(homeText), r.Name, section)); err != nil {
 			return err
 		}
 	}
@@ -137,50 +143,106 @@ func (a *app) configInit() error {
 	return nil
 }
 
-// moveToLocal offers to move the repo's section from the home config to
-// <repo>/.agentctl.toml as it is, without asking Claude. It reports whether
-// it is done; false means go on and ask Claude for a new draft.
-func (a *app) moveToLocal(r *Repo, home, homeText, section string) (bool, error) {
+// copyToLocal offers to copy the repo's section from the home config to
+// <repo>/.agentctl.toml as it is, without asking Claude. The home config is
+// not changed. It reports whether it is done; false means go on and ask
+// Claude for a new draft.
+func (a *app) copyToLocal(r *Repo, home, section string) (bool, error) {
 	dest := filepath.Join(r.Primary, ".agentctl.toml")
-	rest, path := splitPath(section)
+	// path only means something in the home config, where agentctl finds repos.
+	rest, _ := splitPath(section)
 	text := toLocal(strings.TrimRight(rest, "\n")+"\n", r.Name)
-	fmt.Printf("%s already has [repos.%s]. Moved to %s it becomes:\n\n%s\n\n", tilde(home), r.Name, tilde(dest), indent(text))
-	if path != "" {
-		fmt.Printf("The path key stays in %s, so agentctl still finds the repo.\n", tilde(home))
-	}
+	fmt.Printf("%s already has [repos.%s]. Copied to %s it becomes:\n\n%s\n\n", tilde(home), r.Name, tilde(dest), indent(text))
 	if _, err := os.Stat(dest); err == nil {
 		fmt.Printf("This replaces %s (kept as .bak).\n", tilde(dest))
 	}
 	if !a.o.yes {
 		if !interactive() {
-			fmt.Println("Not moved (no terminal to ask in). Run again with --yes to move it.")
+			fmt.Println("Not copied (no terminal to ask in). Run again with --yes to copy it.")
 			return true, nil
 		}
-		fmt.Print("Move it? No asks Claude for a new draft instead. [Y/n] ")
-		var answer string
-		_, _ = fmt.Scanln(&answer)
-		if a := strings.ToLower(strings.TrimSpace(answer)); a != "" && a != "y" && a != "yes" {
+		if !confirm("Copy it? No asks Claude for a new draft instead.") {
 			fmt.Println()
 			return false, nil
 		}
 	}
 
-	if _, err := os.Stat(dest); err == nil {
-		_ = os.Rename(dest, dest+".bak")
-	}
-	if err := os.WriteFile(dest, []byte(text), 0o644); err != nil {
+	if err := writeTOML(dest, text); err != nil {
 		return true, err
 	}
-	newHome := removeSection(homeText, r.Name)
-	if path != "" {
-		newHome = replaceSection(homeText, r.Name, "[repos."+r.Name+"]\n"+path+"\n")
-	}
-	_ = os.WriteFile(home+".bak", []byte(homeText), 0o644)
-	if err := os.WriteFile(home, []byte(newHome), 0o644); err != nil {
-		return true, err
-	}
-	fmt.Printf("Moved to %s. Check the result with: agentctl config -r %s\n", tilde(dest), r.Name)
+	fmt.Printf("Copied to %s. [repos.%s] in %s is not changed; the local file wins where both set a key.\n", tilde(dest), r.Name, tilde(home))
+	fmt.Printf("Check the result with: agentctl config -r %s\n", r.Name)
 	return true, nil
+}
+
+// copyToHome offers to copy <repo>/.agentctl.toml to [repos.<name>] in the
+// home config as it is, without asking Claude. The local file is not changed.
+// It reports whether it is done; false means go on and ask Claude.
+func (a *app) copyToHome(r *Repo, home, homeText, existing, localText string) (bool, error) {
+	local := filepath.Join(r.Primary, ".agentctl.toml")
+	section := fromLocal(localText, r.Name)
+	if _, path := splitPath(existing); path != "" {
+		header := "[repos." + r.Name + "]\n"
+		section = strings.Replace(section, header, header+path+"\n", 1)
+	}
+	if err := checkSection(r, section); err != nil {
+		fmt.Printf("%s can not be copied to the home config: %v\n\n", tilde(local), err)
+		return false, nil
+	}
+	fmt.Printf("%s exists. Copied to %s it becomes:\n\n%s\n\n", tilde(local), tilde(home), indent(section))
+	if existing != "" {
+		fmt.Printf("This replaces the current [repos.%s] in %s (old file kept as .bak).\n", r.Name, tilde(home))
+	}
+	if !a.o.yes {
+		if !interactive() {
+			fmt.Println("Not copied (no terminal to ask in). Run again with --yes to copy it.")
+			return true, nil
+		}
+		if !confirm("Copy it? No asks Claude for a new draft instead.") {
+			fmt.Println()
+			return false, nil
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(home), 0o755); err != nil {
+		return true, err
+	}
+	if err := writeTOML(home, replaceSection(homeText, r.Name, section)); err != nil {
+		return true, err
+	}
+	fmt.Printf("Copied to %s. %s is not changed and still wins where both set a key; delete it if the home config should apply.\n", tilde(home), tilde(local))
+	fmt.Printf("Check the result with: agentctl config -r %s\n", r.Name)
+	return true, nil
+}
+
+// writeTOML writes a config file and keeps the old one as .bak. It only
+// writes if the result parses, so a bug in the section editing can not leave
+// a broken config behind.
+func writeTOML(path, text string) error {
+	if err := validTOML(text); err != nil {
+		return fmt.Errorf("not written: the result for %s would not be valid TOML (%v). This is a bug in agentctl", tilde(path), err)
+	}
+	if old, err := os.ReadFile(path); err == nil && len(old) > 0 {
+		if err := os.WriteFile(path+".bak", old, 0o644); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, []byte(text), 0o644)
+}
+
+func validTOML(text string) error {
+	var v map[string]any
+	_, err := toml.Decode(text, &v)
+	return err
+}
+
+// confirm asks a question where Enter means yes.
+func confirm(question string) bool {
+	fmt.Print(question + " [Y/n] ")
+	var answer string
+	_, _ = fmt.Scanln(&answer)
+	a := strings.ToLower(strings.TrimSpace(answer))
+	return a == "" || a == "y" || a == "yes"
 }
 
 var pathLine = regexp.MustCompile(`(?m)^[ \t]*path[ \t]*=.*\n?`)
@@ -189,11 +251,11 @@ var pathLine = regexp.MustCompile(`(?m)^[ \t]*path[ \t]*=.*\n?`)
 // the home config: that is how agentctl finds repos outside repos_dirs.
 func splitPath(section string) (rest, path string) {
 	top := section
-	if locs := tableHeader.FindAllStringIndex(section, 2); len(locs) == 2 {
+	if locs := headerLocs(section); len(locs) >= 2 {
 		top = section[:locs[1][0]]
 	}
 	loc := pathLine.FindStringIndex(top)
-	if loc == nil {
+	if loc == nil || inString(stringRanges(section), loc[0]) {
 		return section, ""
 	}
 	return section[:loc[0]] + section[loc[1]:], strings.TrimSpace(section[loc[0]:loc[1]])
@@ -380,17 +442,112 @@ func checkSection(r *Repo, section string) error {
 
 var tableHeader = regexp.MustCompile(`(?m)^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$`)
 
+// headerLocs finds table headers like tableHeader.FindAllStringSubmatchIndex,
+// but skips lines inside strings: a [files] entry often holds a whole file,
+// and its "[env]" line is not a header.
+func headerLocs(text string) [][]int {
+	strs := stringRanges(text)
+	var locs [][]int
+	for _, loc := range tableHeader.FindAllStringSubmatchIndex(text, -1) {
+		if !inString(strs, loc[0]+strings.Index(text[loc[0]:], "[")) {
+			locs = append(locs, loc)
+		}
+	}
+	return locs
+}
+
+// replaceHeaders is tableHeader.ReplaceAllStringFunc without the lines inside
+// strings.
+func replaceHeaders(text string, f func(h, key string) string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range headerLocs(text) {
+		b.WriteString(text[last:loc[0]])
+		b.WriteString(f(text[loc[0]:loc[1]], text[loc[2]:loc[3]]))
+		last = loc[1]
+	}
+	return b.String() + text[last:]
+}
+
+// stringRanges finds where the TOML strings in text are, as [start, end).
+func stringRanges(text string) [][2]int {
+	var ranges [][2]int
+	for i := 0; i < len(text); {
+		switch c := text[i]; {
+		case c == '#':
+			j := strings.IndexByte(text[i:], '\n')
+			if j < 0 {
+				return ranges
+			}
+			i += j
+		case strings.HasPrefix(text[i:], `"""`) || strings.HasPrefix(text[i:], `'''`):
+			q, j := text[i:i+3], i+3
+			for {
+				k := strings.Index(text[j:], q)
+				if k < 0 {
+					j = len(text)
+					break
+				}
+				if j += k; q == `"""` && escaped(text, j) {
+					j++
+					continue
+				}
+				// Up to two quotes right before the closing ones belong to the string.
+				for n := 0; n < 2 && j+3 < len(text) && text[j+3] == q[0]; n++ {
+					j++
+				}
+				j += 3
+				break
+			}
+			ranges = append(ranges, [2]int{i, j})
+			i = j
+		case c == '"' || c == '\'':
+			j := i + 1
+			for j < len(text) && text[j] != c && text[j] != '\n' {
+				if c == '"' && text[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			ranges = append(ranges, [2]int{i, j + 1})
+			i = j + 1
+		default:
+			i++
+		}
+	}
+	return ranges
+}
+
+// escaped reports whether text[i] comes after an odd number of backslashes.
+func escaped(text string, i int) bool {
+	n := 0
+	for i-n > 0 && text[i-n-1] == '\\' {
+		n++
+	}
+	return n%2 == 1
+}
+
+func inString(ranges [][2]int, i int) bool {
+	for _, r := range ranges {
+		if i >= r[0] && i < r[1] {
+			return true
+		}
+	}
+	return false
+}
+
 // sectionBounds finds [repos.<name>] and its sub-tables in config text,
 // including the comment lines right above it.
 func sectionBounds(text, name string) (start, end int, ok bool) {
 	prefix := "repos." + name
-	locs := tableHeader.FindAllStringSubmatchIndex(text, -1)
+	locs := headerLocs(text)
 	for i, loc := range locs {
 		key := strings.Trim(text[loc[2]:loc[3]], `"`)
 		if key != prefix {
 			continue
 		}
-		start, end = loc[0], len(text)
+		// The match can take blank lines above the header along; start at its line.
+		start, end = strings.LastIndex(text[:loc[0]+strings.Index(text[loc[0]:], "[")], "\n")+1, len(text)
 		for _, next := range locs[i+1:] {
 			k := text[next[2]:next[3]]
 			if k != prefix && !strings.HasPrefix(k, prefix+".") {
@@ -456,8 +613,8 @@ func removeSection(text, name string) string {
 func sectionNames(text string) []string {
 	var names []string
 	seen := map[string]bool{}
-	for _, m := range tableHeader.FindAllStringSubmatch(text, -1) {
-		parts := strings.SplitN(strings.Trim(m[1], `"`), ".", 3)
+	for _, loc := range headerLocs(text) {
+		parts := strings.SplitN(strings.Trim(text[loc[2]:loc[3]], `"`), ".", 3)
 		if len(parts) >= 2 && parts[0] == "repos" && !seen[parts[1]] {
 			seen[parts[1]] = true
 			names = append(names, parts[1])
@@ -469,17 +626,33 @@ func sectionNames(text string) []string {
 // toLocal turns a [repos.<name>] section into a stand-alone .agentctl.toml.
 func toLocal(section, name string) string {
 	prefix := "repos." + name
-	return tableHeader.ReplaceAllStringFunc(section, func(h string) string {
-		m := tableHeader.FindStringSubmatch(h)
-		key := strings.Trim(m[1], `"`)
+	return replaceHeaders(section, func(h, key string) string {
+		key = strings.Trim(key, `"`)
 		switch {
 		case key == prefix:
-			return "# agentctl config for " + name
+			return keepSpace(h, "# agentctl config for "+name)
 		case strings.HasPrefix(key, prefix+"."):
-			return "[" + strings.TrimPrefix(key, prefix+".") + "]"
+			return keepSpace(h, "["+strings.TrimPrefix(key, prefix+".")+"]")
 		}
 		return h
 	})
+}
+
+// fromLocal turns a stand-alone .agentctl.toml into a [repos.<name>] section.
+func fromLocal(text, name string) string {
+	prefix := "repos." + name
+	text = strings.Replace(text, "# agentctl config for "+name+"\n", "", 1)
+	text = replaceHeaders(text, func(h, key string) string {
+		return strings.Replace(h, key, prefix+"."+key, 1)
+	})
+	return "[" + prefix + "]\n" + strings.TrimLeft(text, "\n")
+}
+
+// keepSpace swaps the header in a tableHeader match for repl, keeping the
+// blank lines the match took along around it.
+func keepSpace(h, repl string) string {
+	start, end := strings.Index(h, "["), strings.LastIndex(h, "]")+1
+	return h[:start] + repl + h[end:]
 }
 
 func indent(s string) string {

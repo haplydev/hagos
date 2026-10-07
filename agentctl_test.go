@@ -446,6 +446,16 @@ func TestSectionEditing(t *testing.T) {
 	if got := removeSection(homeSample, "other"); strings.Contains(got, "other") || !strings.HasSuffix(got, "PORT = 3000\n") {
 		t.Errorf("removeSection last:\n%q", got)
 	}
+	if got := replaceSection("a = 1\n\n[repos.shop]\ndev = \"x\"\n", "shop", "[repos.shop]\ndev = \"y\"\n"); got != "a = 1\n\n[repos.shop]\ndev = \"y\"\n" {
+		t.Errorf("replaceSection lost the blank line: %q", got)
+	}
+	section := "[repos.shop]\ndev = \"x\"\n\n[repos.shop.ports]\nPORT = 1\n"
+	if got := fromLocal(toLocal(section, "shop"), "shop"); got != section {
+		t.Errorf("fromLocal(toLocal) = %q", got)
+	}
+	if got := fromLocal("# team config\n[env]\nA = \"b\"\n", "shop"); got != "[repos.shop]\n# team config\n[repos.shop.env]\nA = \"b\"\n" {
+		t.Errorf("fromLocal = %q", got)
+	}
 	rest, path := splitPath("[repos.shop]\npath = \"~/x/shop\"\ndev = \"x\"\n[repos.shop.files]\npath = \"keep\"\n")
 	if path != `path = "~/x/shop"` || rest != "[repos.shop]\ndev = \"x\"\n[repos.shop.files]\npath = \"keep\"\n" {
 		t.Errorf("splitPath = %q, %q", rest, path)
@@ -460,6 +470,59 @@ func TestSectionEditing(t *testing.T) {
 	}
 	if p := initPrompt(&Repo{Name: "new", Primary: "/x/new"}, homeSample, ""); strings.Contains(p, "starting point") {
 		t.Error("initPrompt claims config for a new repo")
+	}
+}
+
+// A [files] entry holds a whole file, so it can have lines that look like
+// table headers.
+const homeWithFiles = `a = 1
+
+[repos.shop]
+dev = "x"
+
+[repos.shop.files]
+"mise.local.toml" = """
+# made by agentctl
+[env]
+URL = "{url}"
+"""
+other = '''
+[tools]
+'''
+
+[repos.next]
+dev = "y"
+`
+
+func TestSectionWithFileContents(t *testing.T) {
+	if got := sectionNames(homeWithFiles); strings.Join(got, ",") != "shop,next" {
+		t.Errorf("sectionNames = %v", got)
+	}
+	section := repoSection(homeWithFiles, "shop")
+	if !strings.HasSuffix(section, "other = '''\n[tools]\n'''") {
+		t.Errorf("repoSection stops early:\n%s", section)
+	}
+	if got := removeSection(homeWithFiles, "shop"); got != "a = 1\n\n[repos.next]\ndev = \"y\"\n" {
+		t.Errorf("removeSection = %q", got)
+	}
+	local := toLocal(section, "shop")
+	if !strings.Contains(local, "\n[files]\n") || !strings.Contains(local, "\n[env]\nURL") || !strings.Contains(local, "\n[tools]\n") {
+		t.Errorf("toLocal changed the file contents:\n%s", local)
+	}
+	if got := fromLocal(local, "shop"); got != section {
+		t.Errorf("fromLocal(toLocal) =\n%s\nwant\n%s", got, section)
+	}
+	if _, path := splitPath("[repos.shop]\nx = \"\"\"\npath = 1\n\"\"\"\n"); path != "" {
+		t.Errorf("splitPath found %q inside a string", path)
+	}
+	for _, text := range []string{homeWithFiles, local, removeSection(homeWithFiles, "shop")} {
+		var v map[string]any
+		if _, err := toml.Decode(text, &v); err != nil {
+			t.Errorf("not valid TOML: %v\n%s", err, text)
+		}
+	}
+	if err := writeTOML(filepath.Join(t.TempDir(), "c.toml"), "x = \"\"\"\n"); err == nil {
+		t.Error("writeTOML wrote broken TOML")
 	}
 }
 
