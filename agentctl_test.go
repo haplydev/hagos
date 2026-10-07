@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -455,6 +456,23 @@ func TestExtractAndCheck(t *testing.T) {
 	}
 	if err := checkSection(r, "dev = \"x\"\n"); err == nil {
 		t.Error("missing [repos.shop] not caught")
+	}
+}
+
+func TestClaudeResult(t *testing.T) {
+	if got, err := claudeResult("/x", []byte(`{"is_error":false,"subtype":"success","result":"ok"}`), nil); err != nil || got != "ok" {
+		t.Errorf("success: %q, %v", got, err)
+	}
+	fail := errors.New("exit status 1")
+	out := `{"is_error":true,"subtype":"error_max_turns","result":"Credit balance is too low","terminal_reason":"api_error","api_error_status":400,"permission_denials":[{"tool_name":"Bash"},{"tool_name":"Bash"}]}`
+	_, err := claudeResult("/x", []byte(out), fail)
+	for _, want := range []string{"exit status 1", "Credit balance is too low", "error_max_turns", "api_error", "400", "Denied tools: Bash\n"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q: %v", want, err)
+		}
+	}
+	if _, err := claudeResult("/x", []byte("Not logged in\n"), fail); err == nil || !strings.Contains(err.Error(), "Not logged in") {
+		t.Errorf("plain stdout lost: %v", err)
 	}
 }
 

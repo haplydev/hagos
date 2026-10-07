@@ -2,6 +2,7 @@ package main
 
 import (
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -136,7 +137,7 @@ Answer with only one TOML block for [repos.%[1]s] and its sub-tables ([repos.%[1
 // askClaude runs Claude read-only in the repo and returns its answer.
 func askClaude(dir, prompt string) (string, error) {
 	cmd := exec.Command("claude", "-p", prompt,
-		"--output-format", "text",
+		"--output-format", "json",
 		"--permission-mode", "default",
 		"--allowedTools", "Read", "Glob", "Grep", "Bash(ls:*)", "Bash(git ls-files:*)", "Bash(git log:*)",
 		"--disallowedTools", "Edit", "Write", "NotebookEdit")
@@ -156,10 +157,73 @@ func askClaude(dir, prompt string) (string, error) {
 	out, err := cmd.Output()
 	close(done)
 	fmt.Println()
-	if err != nil {
-		return "", fmt.Errorf("claude: %w", err)
+	return claudeResult(dir, out, err)
+}
+
+// claudeResult reads the JSON answer from claude -p. Claude prints why it
+// failed on stdout, not stderr, so that is where the error message comes from.
+func claudeResult(dir string, out []byte, runErr error) (string, error) {
+	var res struct {
+		IsError        bool   `json:"is_error"`
+		Subtype        string `json:"subtype"`
+		Result         string `json:"result"`
+		TerminalReason string `json:"terminal_reason"`
+		APIStatus      int    `json:"api_error_status"`
+		Denials        []struct {
+			ToolName string `json:"tool_name"`
+		} `json:"permission_denials"`
 	}
-	return string(out), nil
+	if err := json.Unmarshal(out, &res); err != nil {
+		if runErr == nil {
+			return "", fmt.Errorf("claude: could not read its answer: %v", err)
+		}
+		msg := fmt.Sprintf("claude failed (%v)", runErr)
+		if s := strings.TrimSpace(string(out)); s != "" {
+			msg += ":\n\n" + indent(s)
+		}
+		return "", errors.New(msg)
+	}
+	if runErr == nil && !res.IsError && res.Subtype == "success" {
+		return res.Result, nil
+	}
+
+	var b strings.Builder
+	b.WriteString("claude failed")
+	if runErr != nil {
+		fmt.Fprintf(&b, " (%v)", runErr)
+	}
+	b.WriteString(":\n\n")
+	if s := strings.TrimSpace(res.Result); s != "" {
+		b.WriteString(indent(s) + "\n")
+	} else {
+		b.WriteString("  (no message)\n")
+	}
+	var details []string
+	if res.Subtype != "" && res.Subtype != "success" {
+		details = append(details, "type: "+res.Subtype)
+	}
+	if res.TerminalReason != "" && res.TerminalReason != "completed" {
+		details = append(details, "reason: "+res.TerminalReason)
+	}
+	if res.APIStatus != 0 {
+		details = append(details, fmt.Sprintf("API status: %d", res.APIStatus))
+	}
+	if len(details) > 0 {
+		b.WriteString("\n  " + strings.Join(details, ", ") + "\n")
+	}
+	if len(res.Denials) > 0 {
+		seen := map[string]bool{}
+		var tools []string
+		for _, d := range res.Denials {
+			if !seen[d.ToolName] {
+				seen[d.ToolName] = true
+				tools = append(tools, d.ToolName)
+			}
+		}
+		fmt.Fprintf(&b, "  Denied tools: %s\n", strings.Join(tools, ", "))
+	}
+	fmt.Fprintf(&b, "\nTo check that Claude works here, run: cd %s && claude -p hi", tilde(dir))
+	return "", errors.New(b.String())
 }
 
 var tomlFence = regexp.MustCompile("(?s)```(?:toml)?\\s*\\n(.*?)```")
