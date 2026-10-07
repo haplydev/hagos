@@ -16,6 +16,17 @@ import (
 
 const slotVar = "AGENTCTL_SLOT"
 
+// The env file of a worktree is in the worktree, where the agent or the branch
+// can change it, and its values end up in shell commands. setNumber only takes
+// a slot or port that is a plain number; shellSafe values need no quoting.
+func setNumber(vars map[string]string, k, v string) {
+	if _, err := strconv.Atoi(v); err == nil {
+		vars[k] = v
+	}
+}
+
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]*$`)
+
 var envLine = regexp.MustCompile(`^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 
 // readEnv parses a dotenv file (KEY=VALUE, optional "export", # comments).
@@ -122,10 +133,11 @@ func allocatePorts(r *Repo, cfg Config, bases map[string]int, skip string) (int,
 	return 0, nil, fmt.Errorf("no free port slot found for %v", sortedKeys(bases))
 }
 
-// writeEnv sets vars in a dotenv file: existing lines are updated in place
-// (keeping "export"), new ones are appended in an agentctl block.
-func writeEnv(path string, vars map[string]string) error {
-	data, err := os.ReadFile(path)
+// writeEnv sets vars in the dotenv file name in a worktree: existing lines
+// are updated in place (keeping "export"), new ones are appended in an
+// agentctl block.
+func writeEnv(worktree, name string, vars map[string]string) error {
+	data, err := readIn(worktree, name)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -166,7 +178,7 @@ func writeEnv(path string, vars map[string]string) error {
 		lines = append(lines, "# Set by agentctl for this worktree")
 		lines = append(lines, added...)
 	}
-	return os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	return writeIn(worktree, name, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 }
 
 func quoteEnv(v string) string {
@@ -176,16 +188,14 @@ func quoteEnv(v string) string {
 	return v
 }
 
-func copyFile(src, dst string) error {
+// copyFile copies src to name in a worktree.
+func copyFile(src, worktree, name string) error {
 	data, err := os.ReadFile(src)
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
 	info, _ := os.Stat(src)
-	return os.WriteFile(dst, data, info.Mode().Perm())
+	return writeIn(worktree, name, data, info.Mode().Perm())
 }
 
 // netstat -anv lines end the process column with "name:pid" before a 5-digit

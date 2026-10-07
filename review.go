@@ -153,7 +153,7 @@ func (a *app) startReview(t *target, kindOverride string) (*startedReview, error
 		_ = a.h.TabClose(tab.TabID)
 	}
 
-	if err := os.MkdirAll(filepath.Join(t.path, ".agentctl"), 0o755); err != nil {
+	if err := mkdirIn(t.path, ".agentctl"); err != nil {
 		return nil, err
 	}
 	earlier := archiveReview(t)
@@ -372,24 +372,27 @@ const reviewsDir = ".agentctl/reviews"
 // when it was written and the commit it looked at, so a new review does not
 // wipe it. It returns how many earlier reviews there are now.
 func archiveReview(t *target) int {
-	current := filepath.Join(t.path, reviewFile)
-	dir := filepath.Join(t.path, reviewsDir)
-	if info, err := os.Stat(current); err == nil {
+	_ = inRoot(t.path, func(root *os.Root) error {
+		info, err := root.Stat(reviewFile)
+		if err != nil {
+			return err
+		}
 		name := info.ModTime().Format("2006-01-02-1504")
 		if head := loadAuto(t.path).ReviewedHead; len(head) >= 7 {
 			name += "-" + head[:7]
 		}
-		if os.MkdirAll(dir, 0o755) == nil {
-			dst := filepath.Join(dir, name+".md")
-			for i := 2; ; i++ {
-				if _, err := os.Stat(dst); os.IsNotExist(err) {
-					break
-				}
-				dst = filepath.Join(dir, fmt.Sprintf("%s-%d.md", name, i))
-			}
-			_ = os.Rename(current, dst)
+		if err := root.MkdirAll(reviewsDir, 0o755); err != nil {
+			return err
 		}
-	}
+		dst := filepath.Join(reviewsDir, name+".md")
+		for i := 2; ; i++ {
+			if _, err := root.Lstat(dst); os.IsNotExist(err) {
+				break
+			}
+			dst = filepath.Join(reviewsDir, fmt.Sprintf("%s-%d.md", name, i))
+		}
+		return root.Rename(reviewFile, dst)
+	})
 	return len(earlierReviews(t.path))
 }
 

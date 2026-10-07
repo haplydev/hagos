@@ -43,8 +43,7 @@ func loadAuto(worktree string) autoState {
 
 func saveAuto(worktree string, st autoState) {
 	data, _ := json.MarshalIndent(st, "", "  ")
-	_ = os.MkdirAll(filepath.Join(worktree, ".agentctl"), 0o755)
-	_ = os.WriteFile(filepath.Join(worktree, autoStateFile), append(data, '\n'), 0o644)
+	_ = writeIn(worktree, autoStateFile, append(data, '\n'), 0o644)
 }
 
 // targetFor builds the target for an open worktree workspace.
@@ -215,21 +214,12 @@ func (a *app) destroyRequested(wss []Workspace) {
 		if w.Worktree == nil || !w.Worktree.IsLinked {
 			continue
 		}
-		path := filepath.Join(w.Worktree.CheckoutPath, destroyRequestFile)
-		data, err := os.ReadFile(path)
-		if err != nil {
+		dir := w.Worktree.CheckoutPath
+		req, ok := takeDestroyRequest(dir)
+		if !ok {
 			continue
 		}
-		var req destroyRequest
-		if json.Unmarshal(data, &req) != nil {
-			_ = os.Remove(path)
-			continue
-		}
-		if time.Now().Unix() < req.NotBefore {
-			continue
-		}
-		_ = os.Remove(path)
-		args := []string{"destroy", w.Worktree.CheckoutPath, "--force"} // checked when asked
+		args := []string{"destroy", dir}
 		if req.KeepBranch {
 			args = append(args, "--keep-branch")
 		}
@@ -241,4 +231,31 @@ func (a *app) destroyRequested(wss []Workspace) {
 			fmt.Printf("%s  could not destroy %s: %v\n", time.Now().Format("15:04:05"), filepath.Base(w.Worktree.CheckoutPath), err)
 		}
 	}
+}
+
+// takeDestroyRequest returns the destroy request in a worktree once it is
+// due, and removes it.
+//
+// Anything in the worktree can write the request, the branch too, so it is
+// not trusted: it must be new and not tracked by git, and destroy checks for
+// lost work again (never --force). Forcing is for you, outside the worktree.
+func takeDestroyRequest(dir string) (destroyRequest, bool) {
+	var req destroyRequest
+	data, err := readIn(dir, destroyRequestFile)
+	if err != nil {
+		return req, false
+	}
+	if _, err := git(dir, "ls-files", "--error-unmatch", destroyRequestFile); err == nil {
+		return req, false // checked in, so not asked by anyone here
+	}
+	now := time.Now().Unix()
+	if json.Unmarshal(data, &req) != nil || req.NotBefore < now-destroyRequestTTL || req.NotBefore > now+destroyRequestTTL {
+		_ = removeIn(dir, destroyRequestFile)
+		return req, false
+	}
+	if now < req.NotBefore {
+		return req, false
+	}
+	_ = removeIn(dir, destroyRequestFile)
+	return req, true
 }

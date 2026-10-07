@@ -384,7 +384,7 @@ func (a *app) launch(task Task) error {
 			continue
 		}
 		if _, err := os.Stat(src); err == nil {
-			if err := copyFile(src, dst); err != nil {
+			if err := copyFile(src, path, f); err != nil {
 				return err
 			}
 		}
@@ -406,7 +406,7 @@ func (a *app) launch(task Task) error {
 		for k, v := range a.cfg.Env {
 			env[k] = expand(v, vars)
 		}
-		if err := writeEnv(filepath.Join(path, a.cfg.EnvFile), env); err != nil {
+		if err := writeEnv(path, a.cfg.EnvFile, env); err != nil {
 			return err
 		}
 		// The env file is agentctl's; keep agents from committing it.
@@ -521,10 +521,12 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	env, portEnv := map[string]string{}, map[string]string{}
 	vars := templateVars(a.r, a.cfg, path, branch, filepath.Base(path))
 	if n, ok := envFile[slotVar]; ok {
-		env[slotVar], vars["n"] = n, n
+		env[slotVar] = n
+		setNumber(vars, "n", n)
 		for k := range a.cfg.Ports {
 			if v, ok := envFile[k]; ok {
-				env[k], portEnv[k], vars[k] = v, v, v
+				env[k], portEnv[k] = v, v
+				setNumber(vars, k, v)
 			}
 		}
 		for k := range a.cfg.Env {

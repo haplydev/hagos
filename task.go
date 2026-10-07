@@ -221,10 +221,9 @@ func saveTask(r *Repo, worktree string, t Task) {
 	if summary == "" {
 		return
 	}
-	if err := os.MkdirAll(filepath.Join(worktree, ".agentctl"), 0o755); err != nil {
+	if err := writeIn(worktree, taskFile, []byte(summary+"\n"), 0o644); err != nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(worktree, taskFile), []byte(summary+"\n"), 0o644)
 	_ = r.ExcludePath(worktree, ".agentctl/")
 }
 

@@ -310,6 +310,9 @@ func (a *app) destroy(args []string) error {
 
 	if !a.o.force {
 		if problems := lostWork(t, a.o.keepBranch); len(problems) > 0 {
+			if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
+				notify(filepath.Base(t.path)+" was not destroyed", "It has work that would be lost: "+strings.Join(problems, "; "), "Ping", "")
+			}
 			return fmt.Errorf("%s has work that would be lost:\n  %s\nCommit and push it, or run again with --force",
 				tilde(t.path), strings.Join(problems, "\n  "))
 		}
@@ -343,6 +346,10 @@ func destroyLogPath() string {
 
 const destroyRequestFile = ".agentctl/destroy"
 
+// destroyRequestTTL (seconds): the watch service drops requests whose time is
+// further off than this, like old ones checked in to a branch.
+const destroyRequestTTL = 5 * 60
+
 type destroyRequest struct {
 	NotBefore  int64 `json:"not_before"` // unix seconds: time for the agent to answer
 	KeepBranch bool  `json:"keep_branch"`
@@ -357,14 +364,16 @@ func (a *app) destroyLater(t *target) error {
 	done := fmt.Sprintf("%s will be destroyed in about 8 seconds: its herdr workspace closes (this session too), teardown runs, and the worktree is removed %s.\n", name, branch)
 
 	// The watch service runs outside any sandbox; a request file inside the
-	// worktree is something even a sandboxed agent may write.
+	// worktree is something even a sandboxed agent may write. The service
+	// never forces: it checks for lost work again and leaves it be if any.
 	if watchServiceRunning() {
 		req, _ := json.Marshal(destroyRequest{NotBefore: time.Now().Add(8 * time.Second).Unix(), KeepBranch: a.o.keepBranch})
-		if err := os.MkdirAll(filepath.Join(t.path, ".agentctl"), 0o755); err == nil {
-			if err := os.WriteFile(filepath.Join(t.path, destroyRequestFile), req, 0o644); err == nil {
-				fmt.Print(done)
-				return nil
+		if err := writeIn(t.path, destroyRequestFile, req, 0o644); err == nil {
+			fmt.Print(done)
+			if a.o.force {
+				fmt.Printf("--force is not used from inside a worktree: if work would be lost, %s stays. Run agentctl destroy %s --force from outside it.\n", name, name)
 			}
+			return nil
 		}
 	}
 
@@ -372,7 +381,10 @@ func (a *app) destroyLater(t *target) error {
 	if err != nil {
 		return err
 	}
-	args := []string{"destroy", t.path, "--force"} // work was checked just now
+	args := []string{"destroy", t.path} // checks again after the delay
+	if a.o.force {
+		args = append(args, "--force")
+	}
 	if a.o.keepBranch {
 		args = append(args, "--keep-branch")
 	}
@@ -424,15 +436,7 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 	}
 
 	if len(t.cfg.Teardown) > 0 && dirExists(t.path) {
-		env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
-		vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
-		vars["n"] = env[slotVar]
-		for k, v := range env {
-			vars["env."+k] = v
-		}
-		for k := range t.cfg.Ports {
-			vars[k] = env[k]
-		}
+		vars := teardownVars(t)
 		for _, c := range t.cfg.Teardown {
 			c = expand(c, vars)
 			fmt.Println("$", c)
@@ -464,6 +468,28 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 		fmt.Printf("Deleted branch %s\n", t.branch)
 	}
 	return nil
+}
+
+// teardownVars are the placeholders for teardown commands, with the values
+// of the worktree's env file that are safe to put in a shell command.
+func teardownVars(t *target) map[string]string {
+	env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
+	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+	setNumber(vars, "n", env[slotVar])
+	for k := range t.cfg.Ports {
+		setNumber(vars, k, env[k])
+	}
+	for k, v := range env {
+		if shellSafe.MatchString(v) {
+			vars["env."+k] = v
+			continue
+		}
+		delete(vars, "env."+k) // the main checkout's value is not this worktree's
+		if strings.Contains(strings.Join(t.cfg.Teardown, "\n"), "{env."+k+"}") {
+			fmt.Fprintf(os.Stderr, "warning: not using %s from %s in teardown: %q has characters the shell would read\n", k, t.cfg.EnvFile, v)
+		}
+	}
+	return vars
 }
 
 // lostWork lists uncommitted changes and commits that exist nowhere else.

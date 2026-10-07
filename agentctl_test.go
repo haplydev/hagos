@@ -83,9 +83,10 @@ func TestPromptNotesAndPorts(t *testing.T) {
 }
 
 func TestWriteEnv(t *testing.T) {
-	path := filepath.Join(t.TempDir(), ".env")
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".env")
 	os.WriteFile(path, []byte("# comment\nexport DJANGO_PORT=8002\nexport DEBUG=True\n"), 0o644)
-	if err := writeEnv(path, map[string]string{"DJANGO_PORT": "8012", "VITE_PORT": "5183", "URL": "a b"}); err != nil {
+	if err := writeEnv(dir, ".env", map[string]string{"DJANGO_PORT": "8012", "VITE_PORT": "5183", "URL": "a b"}); err != nil {
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
@@ -1047,5 +1048,121 @@ func TestForPhone(t *testing.T) {
 	want := strings.TrimSpace(full) + " goes on here.\n\n  - a list item\n" + strings.Repeat("─", 30) + "\n❯ prompt"
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A destroy request is only taken when it is new and not checked in.
+func TestTakeDestroyRequest(t *testing.T) {
+	_, wt, run := gitRepoWithOrigin(t)
+	path := filepath.Join(wt, destroyRequestFile)
+	write := func(s string) {
+		os.MkdirAll(filepath.Dir(path), 0o755)
+		os.WriteFile(path, []byte(s), 0o644)
+	}
+	now := time.Now().Unix()
+
+	write("{}")
+	if _, ok := takeDestroyRequest(wt); ok {
+		t.Error("{} was taken")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("{} was not removed")
+	}
+
+	write(fmt.Sprintf(`{"not_before": %d}`, now+30))
+	if _, ok := takeDestroyRequest(wt); ok {
+		t.Error("request taken before it was due")
+	}
+	write(fmt.Sprintf(`{"not_before": %d, "keep_branch": true}`, now))
+	if req, ok := takeDestroyRequest(wt); !ok || !req.KeepBranch {
+		t.Errorf("due request: %v %v", req, ok)
+	}
+
+	write(fmt.Sprintf(`{"not_before": %d}`, now))
+	run(wt, "add", "-f", destroyRequestFile)
+	run(wt, "commit", "-qm", "destroy")
+	if _, ok := takeDestroyRequest(wt); ok {
+		t.Error("checked-in request was taken")
+	}
+}
+
+// Values from a worktree's env file go into teardown shell commands.
+func TestTeardownVarsInjection(t *testing.T) {
+	primary, wt, _ := gitRepoWithOrigin(t)
+	r, _ := findRepo(primary)
+	cfg := defaultConfig()
+	cfg.Ports = map[string]int{"PORT": 8000}
+	os.WriteFile(filepath.Join(primary, ".env"), []byte("DB=main_db\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, ".env"), []byte(
+		"AGENTCTL_SLOT=1; printf INJECTED #\nPORT=$(printf INJECTED)\nDB=\"x`printf INJECTED`\"\nNAME=myapp_wt1\n"), 0o644)
+	vars := teardownVars(&target{repo: r, cfg: cfg, path: wt, branch: "you/feat"})
+	out, err := exec.Command("sh", "-c", expand("printf '%s\\n' db{n} {PORT} {env.DB} {env.NAME}", vars)).CombinedOutput()
+	if err != nil || strings.Contains(string(out), "INJECTED") {
+		t.Errorf("teardown ran injected commands: %q %v", out, err)
+	}
+	if _, ok := vars["env.DB"]; ok {
+		t.Errorf("env.DB = %q, want unset (not the main checkout's)", vars["env.DB"])
+	}
+	if vars["env.NAME"] != "myapp_wt1" {
+		t.Errorf("env.NAME = %q", vars["env.NAME"])
+	}
+}
+
+// Symlinks checked in to a worktree must not lead agentctl's writes outside.
+func TestWorktreeWritesStayInside(t *testing.T) {
+	dir := t.TempDir()
+	wt := filepath.Join(dir, "wt")
+	os.Mkdir(wt, 0o755)
+	outside := filepath.Join(dir, "outside")
+	os.WriteFile(outside, []byte("ORIGINAL\n"), 0o644)
+	os.Symlink(outside, filepath.Join(wt, ".env"))
+	os.Symlink("../outside", filepath.Join(wt, "local.conf"))
+	os.Symlink(dir, filepath.Join(wt, "up"))
+
+	if err := writeEnv(wt, ".env", map[string]string{"PORT": "31337"}); err == nil {
+		t.Error("writeEnv followed a link out of the worktree")
+	}
+	r := &Repo{Primary: filepath.Join(dir, "primary")}
+	if err := writeFiles(r, Config{Files: map[string]string{"local.conf": "X\n"}}, wt, nil); err == nil {
+		t.Error("writeFiles followed a link out of the worktree")
+	}
+	if err := writeFiles(r, Config{Files: map[string]string{"up/outside": "X\n"}}, wt, nil); err == nil {
+		t.Error("writeFiles followed a parent link out of the worktree")
+	}
+	if err := writeFiles(r, Config{Files: map[string]string{"../outside": "X\n"}}, wt, nil); err == nil {
+		t.Error("writeFiles wrote to ../")
+	}
+	if err := copyFile(filepath.Join(dir, "outside"), wt, "local.conf"); err == nil {
+		t.Error("copyFile followed a link out of the worktree")
+	}
+	if data, _ := os.ReadFile(outside); string(data) != "ORIGINAL\n" {
+		t.Errorf("file outside the worktree changed to %q", data)
+	}
+
+	// Links inside the worktree are fine.
+	os.WriteFile(filepath.Join(wt, "real.env"), nil, 0o644)
+	os.Symlink("real.env", filepath.Join(wt, "inner.env"))
+	if err := writeEnv(wt, "inner.env", map[string]string{"PORT": "1"}); err != nil {
+		t.Error(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(wt, "real.env")); !strings.Contains(string(data), "PORT=1") {
+		t.Errorf("real.env = %q", data)
+	}
+}
+
+// doctor must not run a program the repo's config names as its agent.
+func TestDoctorAgentFromRepo(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	marker := filepath.Join(dir, "ran")
+	os.WriteFile(filepath.Join(dir, "probe"), []byte("#!/bin/sh\ntouch "+shellQuote(marker)+"\n"), 0o755)
+	d := &doctorReport{}
+	d.agent("./probe")
+	d.agent(filepath.Join(dir, "probe"))
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("doctor ran the repo's program")
+	}
+	if d.warns != 2 {
+		t.Errorf("warns = %d, want 2", d.warns)
 	}
 }

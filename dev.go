@@ -49,11 +49,12 @@ func (a *app) dev(args []string) error {
 	}
 	name := filepath.Base(t.path)
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, name)
-	vars["n"] = fileEnv[slotVar]
+	setNumber(vars, "n", fileEnv[slotVar])
 	env := map[string]string{}
 	for k := range t.cfg.Ports {
 		if v, ok := fileEnv[k]; ok {
-			env[k], vars[k] = v, v
+			env[k] = v
+			setNumber(vars, k, v)
 		}
 	}
 	for k := range t.cfg.Env {
@@ -190,7 +191,7 @@ func ensurePorts(t *target) (map[string]string, error) {
 			env[k] = expand(v, vars)
 		}
 	}
-	if err := writeEnv(envPath, env); err != nil {
+	if err := writeEnv(t.path, t.cfg.EnvFile, env); err != nil {
 		return nil, err
 	}
 	_ = t.repo.ExcludePath(t.path, t.cfg.EnvFile)

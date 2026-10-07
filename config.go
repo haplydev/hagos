@@ -271,11 +271,7 @@ func writeFiles(r *Repo, cfg Config, worktree string, vars map[string]string) er
 		return nil // [files] are per worktree; the main checkout keeps its own
 	}
 	for _, name := range sortedKeys(cfg.Files) {
-		path := filepath.Join(worktree, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, []byte(expand(cfg.Files[name], vars)), 0o644); err != nil {
+		if err := writeIn(worktree, name, []byte(expand(cfg.Files[name], vars)), 0o644); err != nil {
 			return err
 		}
 		if err := r.ExcludePath(worktree, name); err != nil {

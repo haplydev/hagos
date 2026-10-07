@@ -170,7 +170,7 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var kinds []string
-	for _, k := range []string{"claude", "codex", "pi", "agy"} {
+	for _, k := range agentKinds {
 		if _, err := exec.LookPath(k); err == nil || k == rm.a.cfg.Agent {
 			kinds = append(kinds, k)
 		}

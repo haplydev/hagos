@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -40,6 +41,9 @@ func (d *doctorReport) fail(msg, fix string) {
 	}
 }
 
+// agentKinds are the agent CLIs agentctl knows how to start.
+var agentKinds = []string{"claude", "codex", "pi", "agy"}
+
 func (a *app) doctor() error {
 	d := &doctorReport{}
 	fmt.Println("agentctl doctor")
@@ -56,7 +60,7 @@ func (a *app) doctor() error {
 	d.checkHerdr(a.h)
 	d.tool("git", []string{"--version"}, true, "brew install git", "")
 	for _, kind := range uniq([]string{a.cfg.Agent, firstNonEmpty(a.cfg.ReviewAgent, "claude")}) {
-		d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the agent")
+		d.agent(kind)
 	}
 	if a.cfg.ReviewAgent == "" {
 		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_agent chooses")
@@ -189,6 +193,17 @@ func (a *app) doctor() error {
 		fmt.Println("All good.")
 	}
 	return nil
+}
+
+// agent checks an agent CLI. The repo's config may name any program, like
+// ./probe in the checkout, so only agents agentctl knows are run.
+func (d *doctorReport) agent(kind string) {
+	if !slices.Contains(agentKinds, kind) {
+		d.warn(fmt.Sprintf("agent %q is not one agentctl knows (%s), so doctor does not run it", kind, strings.Join(agentKinds, ", ")),
+			"set agent or review_agent to one of them")
+		return
+	}
+	d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the agent")
 }
 
 // tool checks that a command runs and shows its version. Required tools

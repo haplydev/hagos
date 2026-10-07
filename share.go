@@ -122,7 +122,7 @@ func (a *app) share(args []string, on bool) error {
 			return nil
 		}
 		unserve(st.Port)
-		_ = os.Remove(filepath.Join(t.path, shareFile))
+		_ = removeIn(t.path, shareFile)
 		local := t.cfg.webURL(hostName(t.repo.Name, t.path))
 		if err := applyURL(t, local); err != nil {
 			return err
@@ -169,10 +169,7 @@ func (a *app) share(args []string, on bool) error {
 	url := fmt.Sprintf("https://%s:%d", host, port)
 	st := shareState{URL: url, Port: port}
 	data, _ := json.Marshal(st)
-	if err := os.MkdirAll(filepath.Join(t.path, ".agentctl"), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(t.path, shareFile), data, 0o644); err != nil {
+	if err := writeIn(t.path, shareFile, data, 0o644); err != nil {
 		unserve(port)
 		return err
 	}
@@ -194,10 +191,10 @@ func applyURL(t *target, url string) error {
 	fileEnv := readEnv(envPath)
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["url"] = url
-	vars["n"] = fileEnv[slotVar]
+	setNumber(vars, "n", fileEnv[slotVar])
 	for k, v := range fileEnv {
 		if _, isPort := t.cfg.Ports[k]; isPort {
-			vars[k] = v
+			setNumber(vars, k, v)
 		}
 	}
 	update := map[string]string{}
@@ -207,7 +204,7 @@ func applyURL(t *target, url string) error {
 		}
 	}
 	if len(update) > 0 {
-		if err := writeEnv(envPath, update); err != nil {
+		if err := writeEnv(t.path, t.cfg.EnvFile, update); err != nil {
 			return err
 		}
 	}
