@@ -38,11 +38,36 @@ func (a *app) configInit() error {
 	if a.o.local {
 		dest = filepath.Join(r.Primary, ".agentctl.toml")
 	}
-	if existing := repoSection(string(homeText), r.Name); existing != "" && !a.o.local {
-		fmt.Printf("%s already has [repos.%s]; the new draft replaces it if you say yes.\n\n", tilde(home), r.Name)
+	existing := repoSection(string(homeText), r.Name)
+	if existing != "" && a.o.local {
+		if done, err := a.moveToLocal(r, home, string(homeText), existing); done || err != nil {
+			return err
+		}
+	}
+	localText, _ := os.ReadFile(filepath.Join(r.Primary, ".agentctl.toml"))
+	promptHome, promptLocal := string(homeText), string(localText)
+	// Ask before Claude spends minutes on it: improve what is there, or start over.
+	if ((!a.o.local && existing != "") || (a.o.local && len(localText) > 0)) && !a.o.yes && interactive() {
+		fmt.Printf("%s already has config for %s.\n", tilde(dest), r.Name)
+		fmt.Print("Improve it (i), start over (s) or quit (q)? [I/s/q] ")
+		var answer string
+		_, _ = fmt.Scanln(&answer)
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "", "i", "improve":
+		case "s":
+			// Claude gets the other repos as examples but not this one.
+			promptHome, promptLocal = removeSection(promptHome, r.Name), ""
+		default:
+			fmt.Println("Not changed.")
+			return nil
+		}
+		fmt.Println()
+	}
+	if repoSection(promptHome, r.Name) != "" || promptLocal != "" {
+		fmt.Println("Claude starts from the config this repo already has.")
 	}
 
-	prompt := initPrompt(r, string(homeText))
+	prompt := initPrompt(r, promptHome, promptLocal)
 	fmt.Printf("Asking Claude to study %s. This takes a minute or two...\n", r.Name)
 	var section string
 	var lastErr error
@@ -67,6 +92,15 @@ func (a *app) configInit() error {
 		text = toLocal(section, r.Name)
 	}
 	fmt.Printf("\nDraft for %s:\n\n%s\n", tilde(dest), indent(text))
+	switch {
+	case !a.o.local && existing != "":
+		fmt.Printf("\nThis replaces the current [repos.%s] in %s (old file kept as .bak).\n", r.Name, tilde(home))
+	case a.o.local && len(localText) > 0:
+		fmt.Printf("\nThis replaces the current %s (kept as .bak).\n", tilde(dest))
+	}
+	if a.o.local && existing != "" {
+		fmt.Printf("[repos.%s] in %s stays and still applies; this file wins where both set a key.\n", r.Name, tilde(home))
+	}
 	if !a.o.yes {
 		if !interactive() {
 			fmt.Println("Not written (no terminal to ask in). Run again with --yes to write it.")
@@ -103,7 +137,69 @@ func (a *app) configInit() error {
 	return nil
 }
 
-func initPrompt(r *Repo, homeText string) string {
+// moveToLocal offers to move the repo's section from the home config to
+// <repo>/.agentctl.toml as it is, without asking Claude. It reports whether
+// it is done; false means go on and ask Claude for a new draft.
+func (a *app) moveToLocal(r *Repo, home, homeText, section string) (bool, error) {
+	dest := filepath.Join(r.Primary, ".agentctl.toml")
+	rest, path := splitPath(section)
+	text := toLocal(strings.TrimRight(rest, "\n")+"\n", r.Name)
+	fmt.Printf("%s already has [repos.%s]. Moved to %s it becomes:\n\n%s\n\n", tilde(home), r.Name, tilde(dest), indent(text))
+	if path != "" {
+		fmt.Printf("The path key stays in %s, so agentctl still finds the repo.\n", tilde(home))
+	}
+	if _, err := os.Stat(dest); err == nil {
+		fmt.Printf("This replaces %s (kept as .bak).\n", tilde(dest))
+	}
+	if !a.o.yes {
+		if !interactive() {
+			fmt.Println("Not moved (no terminal to ask in). Run again with --yes to move it.")
+			return true, nil
+		}
+		fmt.Print("Move it? No asks Claude for a new draft instead. [Y/n] ")
+		var answer string
+		_, _ = fmt.Scanln(&answer)
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "" && a != "y" && a != "yes" {
+			fmt.Println()
+			return false, nil
+		}
+	}
+
+	if _, err := os.Stat(dest); err == nil {
+		_ = os.Rename(dest, dest+".bak")
+	}
+	if err := os.WriteFile(dest, []byte(text), 0o644); err != nil {
+		return true, err
+	}
+	newHome := removeSection(homeText, r.Name)
+	if path != "" {
+		newHome = replaceSection(homeText, r.Name, "[repos."+r.Name+"]\n"+path+"\n")
+	}
+	_ = os.WriteFile(home+".bak", []byte(homeText), 0o644)
+	if err := os.WriteFile(home, []byte(newHome), 0o644); err != nil {
+		return true, err
+	}
+	fmt.Printf("Moved to %s. Check the result with: agentctl config -r %s\n", tilde(dest), r.Name)
+	return true, nil
+}
+
+var pathLine = regexp.MustCompile(`(?m)^[ \t]*path[ \t]*=.*\n?`)
+
+// splitPath takes the path key out of a [repos.<name>] section. It belongs in
+// the home config: that is how agentctl finds repos outside repos_dirs.
+func splitPath(section string) (rest, path string) {
+	top := section
+	if locs := tableHeader.FindAllStringIndex(section, 2); len(locs) == 2 {
+		top = section[:locs[1][0]]
+	}
+	loc := pathLine.FindStringIndex(top)
+	if loc == nil {
+		return section, ""
+	}
+	return section[:loc[0]] + section[loc[1]:], strings.TrimSpace(section[loc[0]:loc[1]])
+}
+
+func initPrompt(r *Repo, homeText, localText string) string {
 	var others []string
 	for _, name := range sectionNames(homeText) {
 		if name != r.Name {
@@ -113,6 +209,17 @@ func initPrompt(r *Repo, homeText string) string {
 	examples := "(none yet)"
 	if len(others) > 0 {
 		examples = strings.Join(others, "\n\n")
+	}
+	var current []string
+	if s := repoSection(homeText, r.Name); s != "" {
+		current = append(current, "From the home config:\n\n"+s)
+	}
+	if s := strings.TrimSpace(localText); s != "" {
+		current = append(current, "From .agentctl.toml in the repo (same keys without the [repos."+r.Name+"] prefix; it wins over the home config):\n\n"+s)
+	}
+	start := ""
+	if len(current) > 0 {
+		start = "\n\nThis repo already has config. Use it as the starting point: the user may have written or fixed parts of it by hand, so keep what is there and keep its comments, unless the repo shows it is wrong. Then fill in what is missing. Keep a path key if there is one.\n\n" + strings.Join(current, "\n\n")
 	}
 	return fmt.Sprintf(`You are setting up agentctl for the repo in the current directory (%[1]s, at %[2]s).
 
@@ -130,8 +237,8 @@ Configs this user already has for other repos (follow their style where it fits)
 
 Study this repo: how dependencies are installed, how the dev server is started, which ports it listens on and where they are set (env files, mise.toml/mise.*.toml, package.json, docker-compose files, Caddyfile, Procfile, mprocs.yaml, Makefile, justfile, bin/ scripts, README, AGENTS.md, CLAUDE.md), which settings a second copy needs to run next to the first, and which database it uses. Look for existing worktree scripts in the repo and match their scheme. Only use commands and files that exist. Shared services (one Postgres, Redis, RabbitMQ) stay shared: do not move their ports. Never copy secret values into the config.
 
-Answer with only one TOML block for [repos.%[1]s] and its sub-tables ([repos.%[1]s.ports], [repos.%[1]s.env], [repos.%[1]s.files]). Put a short comment above each non-obvious choice saying why. Leave out keys where the default is right.`,
-		r.Name, r.Primary, exampleConfig, examples)
+Answer with only one TOML block for [repos.%[1]s] and its sub-tables ([repos.%[1]s.ports], [repos.%[1]s.env], [repos.%[1]s.files]). Put a short comment above each non-obvious choice saying why. Leave out keys where the default is right.%[5]s`,
+		r.Name, r.Primary, exampleConfig, examples, start)
 }
 
 // askClaude runs Claude read-only in the repo and returns its answer.
@@ -329,6 +436,21 @@ func replaceSection(text, name, section string) string {
 		return section + "\n"
 	}
 	return strings.TrimRight(text, "\n") + "\n\n" + section + "\n"
+}
+
+func removeSection(text, name string) string {
+	s, e, ok := sectionBounds(text, name)
+	if !ok {
+		return text
+	}
+	before, after := strings.TrimRight(text[:s], "\n"), strings.TrimLeft(text[e:], "\n")
+	switch {
+	case before == "":
+		return after
+	case after == "":
+		return before + "\n"
+	}
+	return before + "\n\n" + after
 }
 
 func sectionNames(text string) []string {

@@ -439,6 +439,28 @@ func TestSectionEditing(t *testing.T) {
 	if got := toLocal("[repos.shop]\ndev = \"x\"\n[repos.shop.ports]\nPORT = 1\n", "shop"); got != "# agentctl config for shop\ndev = \"x\"\n[ports]\nPORT = 1\n" {
 		t.Errorf("toLocal = %q", got)
 	}
+	if got := removeSection(homeSample, "shop"); strings.Contains(got, "shop") || !strings.HasPrefix(got, "# my config") ||
+		!strings.HasSuffix(got, "\n\n# next one\n[repos.other]\ndev = \"make run\"\n") {
+		t.Errorf("removeSection:\n%s", got)
+	}
+	if got := removeSection(homeSample, "other"); strings.Contains(got, "other") || !strings.HasSuffix(got, "PORT = 3000\n") {
+		t.Errorf("removeSection last:\n%q", got)
+	}
+	rest, path := splitPath("[repos.shop]\npath = \"~/x/shop\"\ndev = \"x\"\n[repos.shop.files]\npath = \"keep\"\n")
+	if path != `path = "~/x/shop"` || rest != "[repos.shop]\ndev = \"x\"\n[repos.shop.files]\npath = \"keep\"\n" {
+		t.Errorf("splitPath = %q, %q", rest, path)
+	}
+	if _, path := splitPath("[repos.shop]\ndev = \"x\"\n"); path != "" {
+		t.Errorf("splitPath found %q", path)
+	}
+	r := &Repo{Name: "shop", Primary: "/x/shop"}
+	if p := initPrompt(r, homeSample, "dev = \"local\"\n"); !strings.Contains(p, "starting point") ||
+		!strings.Contains(p, `dev = "npm run dev"`) || !strings.Contains(p, `dev = "local"`) {
+		t.Error("initPrompt leaves out the existing config")
+	}
+	if p := initPrompt(&Repo{Name: "new", Primary: "/x/new"}, homeSample, ""); strings.Contains(p, "starting point") {
+		t.Error("initPrompt claims config for a new repo")
+	}
 }
 
 func TestExtractAndCheck(t *testing.T) {
