@@ -145,7 +145,7 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 
 ## Watch
 
-`agentctl watch` sends a macOS notification when an agent needs your input or finishes a turn. With `terminal-notifier`, clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. It also serves the local names below, runs auto reviews and handles destroy requests. `--install` adds a LaunchAgent (`dev.agentctl.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/agentctl-watch.log`.
+`agentctl watch` sends a macOS notification when an agent needs your input or finishes a turn. With `terminal-notifier`, clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. It also serves the local names below, runs auto reviews and handles destroy requests. When a pushed branch gets commits that are not on origin yet, the agent's tab shows it (`claude ⇡2`), so you do not merge the PR without them. `--install` adds a LaunchAgent (`dev.agentctl.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/agentctl-watch.log`.
 
 ## Local names
 

@@ -1166,3 +1166,43 @@ func TestDoctorAgentFromRepo(t *testing.T) {
 		t.Errorf("warns = %d, want 2", d.warns)
 	}
 }
+
+func TestUnpushed(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		n     int
+		want  string
+	}{
+		{"claude", 0, "claude"},
+		{"claude", 2, "claude ⇡2"},
+		{"claude ⇡2", 3, "claude ⇡3"},
+		{"claude ⇡2", 0, "claude"},
+	} {
+		if got := unpushedLabel(tc.label, tc.n); got != tc.want {
+			t.Errorf("unpushedLabel(%q, %d) = %q, want %q", tc.label, tc.n, got, tc.want)
+		}
+	}
+
+	dir := t.TempDir()
+	run := func(d string, args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	origin, repo := filepath.Join(dir, "origin.git"), filepath.Join(dir, "repo")
+	run(dir, "init", "-q", "--bare", origin)
+	run(dir, "clone", "-q", origin, repo)
+	run(repo, "checkout", "-q", "-b", "feat")
+	run(repo, "commit", "-q", "--allow-empty", "-m", "one")
+	if n := unpushed(repo, "feat"); n != 0 {
+		t.Errorf("never pushed: %d", n)
+	}
+	run(repo, "push", "-q", "origin", "feat") // no -u, like an agent might
+	run(repo, "commit", "-q", "--allow-empty", "-m", "two")
+	run(repo, "commit", "-q", "--allow-empty", "-m", "three")
+	if n := unpushed(repo, "feat"); n != 2 {
+		t.Errorf("two new commits: %d", n)
+	}
+}
