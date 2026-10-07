@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// ship pushes a worktree's branch and opens a draft PR for it (or pushes to
+// ship pushes a worktree's branch and opens a PR for it (a draft with --draft) (or pushes to
 // the PR it already has). The PR text comes from the commits, the issue and
 // the review; no agent is asked, so it costs nothing.
 func (a *app) ship(args []string) error {
@@ -65,7 +65,7 @@ func (a *app) ship(args []string) error {
 			fmt.Printf("would push %s to its PR %s\n", t.branch, pr.URL)
 			return nil
 		}
-		fmt.Printf("would push %s and open %s PR against %s:\n\n%s\n\n%s\n", t.branch, prKind(a.o.ready), defaultBranch(t), title, body)
+		fmt.Printf("would push %s and open %s PR against %s:\n\n%s\n\n%s\n", t.branch, prKind(a.o.draft), defaultBranch(t), title, body)
 		return nil
 	}
 
@@ -80,7 +80,7 @@ func (a *app) ship(args []string) error {
 	}
 
 	create := []string{"pr", "create", "--head", t.branch, "--base", defaultBranch(t), "--title", title, "--body", body}
-	if !a.o.ready {
+	if a.o.draft {
 		create = append(create, "--draft")
 	}
 	cmd := exec.Command("gh", create...)
@@ -89,15 +89,15 @@ func (a *app) ship(args []string) error {
 	if err != nil {
 		return fmt.Errorf("gh pr create failed: %w", err)
 	}
-	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.ready), strings.TrimSpace(string(out)))
+	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.draft), strings.TrimSpace(string(out)))
 	return nil
 }
 
-func prKind(ready bool) string {
-	if ready {
-		return "a"
+func prKind(draft bool) string {
+	if draft {
+		return "a draft"
 	}
-	return "a draft"
+	return "a"
 }
 
 // prText builds the PR title and body from the issue, the commits and the review.

@@ -117,7 +117,7 @@ _agentctl() {
     'list:running agents and worktrees'
     'go:focus a worktree in Herdr'
     'next:focus the next agent that needs you'
-    'ship:push and open a draft PR'
+    'ship:push and open a PR'
     'gc:remove finished worktrees'
     'share:open the app to your tailnet'
     'unshare:stop sharing on the tailnet'
@@ -171,7 +171,7 @@ _agentctl() {
         board|share|unshare)
           _arguments $common '1:worktree:_agentctl_names' ;;
         ship)
-          _arguments $common '--ready[open as ready for review, not a draft]' '1:worktree:_agentctl_names' ;;
+          _arguments $common '--draft[open as a draft]' '1:worktree:_agentctl_names' ;;
         gc)
           _arguments $common '--all[all repos, not just this one]' '(-y --yes)'{-y,--yes}'[remove without asking]' ;;
         destroy|rm|remove)

@@ -19,7 +19,7 @@ Usage:
   agentctl list [-o wide]          running agents, and this repo's worktrees
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl next                    focus the next agent that needs you
-  agentctl ship [name]             push and open a draft PR (--ready: not a draft)
+  agentctl ship [name]             push and open a PR (--draft: as a draft)
   agentctl gc [--all]              remove worktrees whose PR merged or closed
   agentctl destroy [name]          stop the agent, run teardown, remove the
                                    worktree and its branch
@@ -79,7 +79,7 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, ready, all, trust, untrust, help bool
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help bool
 	branch, base, agent, session, forceKind, repo, output                                                                                      string
 	args                                                                                                                                       []string
 }
@@ -117,8 +117,10 @@ func parseArgs(argv []string) (options, error) {
 			o.force = true
 		case "--keep-branch":
 			o.keepBranch = true
-		case "--ready":
-			o.ready = true
+		case "--draft":
+			o.draft = true
+		case "--ready": // the default now; kept so old commands still work
+			o.draft = false
 		case "--all":
 			o.all = true
 		case "--local":

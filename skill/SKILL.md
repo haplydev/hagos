@@ -29,7 +29,7 @@ A second agent can review this branch (started by the user, or automatically aft
 
 ## Other commands
 
-- `agentctl ship` pushes the branch and opens a draft pull request (`--ready` for a normal one). Commit your work first. `agentctl ship -n` shows the PR title and text without pushing.
+- `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft). Commit your work first. `agentctl ship -n` shows the PR title and text without pushing.
 - `agentctl review` starts a second agent that reviews this branch in another tab.
 - `agentctl dev --no-open` starts the dev server in a "dev" tab and prints the URL.
 - `agentctl share` makes the app reachable from the user's other devices on their tailnet and prints the address; `agentctl unshare` stops it.

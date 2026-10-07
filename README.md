@@ -45,7 +45,7 @@ agentctl -a codex ENG-123         # another agent: claude (default), codex, pi, 
 agentctl list                     # running agents (all repos) + this repo's worktrees, -o wide for more
 agentctl go eng-123               # focus it in Herdr (agent name or branch)
 agentctl next                     # focus the next agent that needs you
-agentctl ship eng-123             # push and open a draft PR
+agentctl ship eng-123             # push and open a PR
 agentctl gc                       # remove worktrees whose PR merged or closed
 agentctl destroy eng-123          # stop agent, teardown, remove worktree + branch
 
@@ -115,7 +115,7 @@ When two repos have a worktree with the same name, write `repo/name` (`myapp/bro
 ## Ship, next, gc
 
 - `agentctl next` focuses the next agent that needs you: waiting for input first, then finished. Run it again for the one after, like an inbox.
-- `agentctl ship eng-123` pushes the branch and opens a draft PR (`--ready` for a normal one) against origin's default branch. The title and body come from the commits and the issue (`Fixes ENG-123`, so Linear and Sentry link it); no agent is asked. It refuses with uncommitted changes, and warns when the last review had findings or is out of date. With a PR already open it just pushes. `-n` shows the PR text.
+- `agentctl ship eng-123` pushes the branch and opens a PR (`--draft` for a draft) against origin's default branch. The title and body come from the commits and the issue (`Fixes ENG-123`, so Linear and Sentry link it); no agent is asked. It refuses with uncommitted changes, and warns when the last review had findings or is out of date. With a PR already open it just pushes. `-n` shows the PR text.
 - `agentctl gc` removes worktrees whose PR was merged or closed, whose branch is gone on origin, or that have no agent and no work. It keeps anything with uncommitted changes or a busy agent, shows the list and asks first (`--yes` skips, `-n` only shows). Inside a repo it looks at that repo; outside, or with `--all`, at all repos.
 
 ## Destroy
