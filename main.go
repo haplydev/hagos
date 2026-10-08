@@ -452,6 +452,12 @@ func (a *app) launch(task Task) error {
 	if err != nil {
 		return err
 	}
+	diffTab := false
+	if hasHunk() && setDiffBase(&target{repo: a.r, path: path, branch: branch}, true) == nil {
+		if tab, err := a.h.TabCreate(ws, path, "diff", env); err == nil {
+			diffTab = a.h.PaneRun(tab.RootPane.PaneID, diffCommand) == nil
+		}
+	}
 	_ = a.h.TabClose(opened.Tab.TabID)
 
 	setupRunning := false
@@ -484,6 +490,9 @@ func (a *app) launch(task Task) error {
 	tabs := fmt.Sprintf("%s (agent %s), shell", a.cfg.Agent, name)
 	if setupRunning {
 		tabs += " (running setup)"
+	}
+	if diffTab {
+		tabs += ", diff"
 	}
 	fmt.Printf("  herdr      workspace %s %q: %s\n", ws, label, tabs)
 	if !a.o.focus {

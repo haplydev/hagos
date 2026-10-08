@@ -131,6 +131,7 @@ func (a *app) watch() error {
 		if !first && tick%autoReviewTick == 0 {
 			a.autoReview(wss, agents, reviewTabs, since)
 			a.markUnpushed(wss, agents, reviewTabs)
+			a.updateDiffBases(wss)
 		}
 		first = false
 	}

@@ -66,7 +66,7 @@ agentctl watch --install   # once: notifications and local names, at every login
 agentctl doctor            # checks the rest
 ```
 
-Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (ship, gc), `fzf` (pickers), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share), Whiteboard (board). `make test` runs the tests, `make fmt` formats the code.
+Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (ship, gc), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share), Whiteboard (board). `make test` runs the tests, `make fmt` formats the code.
 
 ## What happens
 
@@ -74,7 +74,7 @@ Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code b
 2. `git worktree add` puts the worktree in `<repo>/.worktrees/<slug>` (added to `.git/info/exclude`). Being inside the repo means the agent's folder trust carries over.
 3. Copies files like `.env` from the primary checkout, picks a free port slot N and writes the ports to the worktree's `.env`, plus `AGENTCTL_SLOT=N`. A slot is free when none of its ports are listening and no other worktree's `.env` claims them.
 4. Runs the `prepare` commands in your terminal. Nothing in Herdr has opened a shell there yet, so shell hooks (mise, direnv) see a ready worktree.
-5. Opens the worktree in Herdr with two tabs, both with the port env set: one named after the agent (`claude`, `codex`, ...) running it with the task prompt, and `shell`, which runs the `setup` commands. agentctl returns before the agent is ready; you get a notification if it does not start or waits at a trust or login prompt.
+5. Opens the worktree in Herdr with tabs that have the port env set: one named after the agent (`claude`, `codex`, ...) running it with the task prompt, `shell`, which runs the `setup` commands, and `diff`, which runs [hunk](https://github.com/modem-dev/hunk) (when installed) on everything the branch changed: commits, uncommitted edits and new files. It reloads as files change, and the watch service moves its base when the branch is rebased. agentctl returns before the agent is ready; you get a notification if it does not start or waits at a trust or login prompt.
 
 Running `agentctl ENG-123` again reuses the worktree and points you to the running agent. agentctl never writes files or ports into your main checkout.
 

@@ -1292,3 +1292,47 @@ func TestLostWorkAfterSquashMerge(t *testing.T) {
 		t.Errorf("commit after merge: %q", p)
 	}
 }
+
+func TestDiffBase(t *testing.T) {
+	dir := t.TempDir()
+	run := func(d string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	primary, wt := filepath.Join(dir, "repo"), filepath.Join(dir, "wt")
+	os.MkdirAll(primary, 0o755)
+	run(primary, "init", "-q", "-b", "main")
+	run(primary, "commit", "-q", "--allow-empty", "-m", "one")
+	run(primary, "worktree", "add", "-q", "-b", "feat", wt)
+	run(wt, "commit", "-q", "--allow-empty", "-m", "work")
+	r, err := findRepo(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := &target{repo: r, path: r.Checkout, branch: r.Branch}
+	ref := func() string { out, _ := git(wt, "rev-parse", "--verify", "--quiet", diffBaseRef); return out }
+
+	setDiffBase(tg, false)
+	if ref() != "" {
+		t.Errorf("made a ref without create")
+	}
+	setDiffBase(tg, true)
+	if base := run(primary, "rev-parse", "main"); ref() != base {
+		t.Errorf("base = %q, want main %q", ref(), base)
+	}
+	if _, err := git(primary, "rev-parse", "--verify", "--quiet", diffBaseRef); err == nil {
+		t.Errorf("the ref is visible in the primary checkout")
+	}
+	// main moves on and the branch is rebased onto it: the ref follows.
+	run(primary, "commit", "-q", "--allow-empty", "-m", "two")
+	run(wt, "rebase", "-q", "main")
+	setDiffBase(tg, false)
+	if base := run(primary, "rev-parse", "main"); ref() != base {
+		t.Errorf("after rebase base = %q, want %q", ref(), base)
+	}
+}
