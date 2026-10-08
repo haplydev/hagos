@@ -1192,6 +1192,24 @@ func TestDoctorAgentFromRepo(t *testing.T) {
 	}
 }
 
+// A tool that is found but fails to run (wrong CPU type) is not ok.
+func TestDoctorToolDoesNotRun(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "broken"), []byte("#!/bin/sh\necho 'Bad CPU type in executable' >&2\nexit 1\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "works"), []byte("#!/bin/sh\necho 'works 1.0'\n"), 0o755)
+	t.Setenv("PATH", dir)
+	d := &doctorReport{}
+	if d.tool("broken", []string{"-version"}, false, "", "") {
+		t.Error("tool(broken) = true")
+	}
+	if !d.tool("works", []string{"--version"}, false, "", "") {
+		t.Error("tool(works) = false")
+	}
+	if d.warns != 1 {
+		t.Errorf("warns = %d, want 1", d.warns)
+	}
+}
+
 func TestUnpushed(t *testing.T) {
 	for _, tc := range []struct {
 		label string

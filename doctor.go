@@ -209,9 +209,7 @@ func (d *doctorReport) agent(kind string) {
 // tool checks that a command runs and shows its version. Required tools
 // fail, optional ones warn.
 func (d *doctorReport) tool(name string, versionArgs []string, required bool, fix, why string) bool {
-	path, err := exec.LookPath(name)
-	if err != nil {
-		msg := name + " not found"
+	problem := func(msg string) bool {
 		if why != "" {
 			msg += " (" + why + ")"
 		}
@@ -222,9 +220,18 @@ func (d *doctorReport) tool(name string, versionArgs []string, required bool, fi
 		}
 		return false
 	}
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return problem(name + " not found")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, _ := exec.CommandContext(ctx, path, versionArgs...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, path, versionArgs...).CombinedOutput()
+	if err != nil {
+		// A broken install, like a Ruby gem's x86-only terminal-notifier on
+		// Apple Silicon, is found but does not run.
+		return problem(name + " at " + tilde(path) + " does not run")
+	}
 	version := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 	d.ok(strings.TrimSpace(name + " " + strings.TrimPrefix(version, name+" ")))
 	return true
