@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"html"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -216,24 +218,58 @@ func page(w http.ResponseWriter, status int, title, body string) {
 </head><body><h1>%s</h1>%s</body></html>`, refresh, html.EscapeString(title), html.EscapeString(title), body)
 }
 
-// serveProxy listens on the proxy port. Failure is not fatal: notifications
-// keep working and the apps stay reachable on localhost:<port>.
+// serveTLS and serve listen on the proxy ports. Failure is not fatal:
+// notifications keep working and the apps stay reachable on localhost:<port>.
 func (r *router) serveTLS(port int, ca *localCA) {
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: r, TLSConfig: ca.tlsConfig(), ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		if err := srv.ListenAndServeTLS("", ""); err != nil {
-			fmt.Fprintf(os.Stderr, "https proxy on port %d: %v\n", port, err)
-		}
-	}()
+	srv := &http.Server{Handler: r, TLSConfig: ca.tlsConfig(), ReadHeaderTimeout: 10 * time.Second}
+	ls, err := listenAll(port)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "https proxy on port %d: %v\n", port, err)
+		return
+	}
+	for _, l := range ls {
+		go func() {
+			if err := srv.ServeTLS(l, "", ""); err != nil {
+				fmt.Fprintf(os.Stderr, "https proxy on port %d: %v\n", port, err)
+			}
+		}()
+	}
 }
 
 func (r *router) serve(port int) {
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", port), Handler: r, ReadHeaderTimeout: 10 * time.Second}
-	go func() {
-		if err := srv.ListenAndServe(); err != nil {
-			fmt.Fprintf(os.Stderr, "proxy on port %d: %v (local names will not work)\n", port, err)
-		}
-	}()
+	srv := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
+	ls, err := listenAll(port)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "proxy on port %d: %v (local names will not work)\n", port, err)
+		return
+	}
+	for _, l := range ls {
+		go func() {
+			if err := srv.Serve(l); err != nil {
+				fmt.Fprintf(os.Stderr, "proxy on port %d: %v (local names will not work)\n", port, err)
+			}
+		}()
+	}
+}
+
+// listenAll listens on port on all IPv4 and IPv6 addresses. It does not use
+// one dual-stack listener: macOS lets that bind even when another process
+// (puma-dev, say) holds the IPv4 port, and then 127.0.0.1 reaches the other
+// process. A separate IPv4 listener fails instead. IPv6 counts only when the
+// port is taken there, not when the machine has no IPv6.
+func listenAll(port int) ([]net.Listener, error) {
+	l4, err := net.Listen("tcp4", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return nil, err
+	}
+	ls := []net.Listener{l4}
+	if l6, err := net.Listen("tcp6", fmt.Sprintf(":%d", port)); err == nil {
+		ls = append(ls, l6)
+	} else if errors.Is(err, syscall.EADDRINUSE) {
+		l4.Close()
+		return nil, err
+	}
+	return ls, nil
 }
 
 // discoverRoutes finds the open herdr worktree workspaces whose repo has a

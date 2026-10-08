@@ -188,6 +188,31 @@ func TestDefaultBranchPrefix(t *testing.T) {
 	}
 }
 
+// Another process on the IPv4 port (puma-dev on 80) must make the proxy
+// fail, not leave it on IPv6 only while 127.0.0.1 reaches the other process.
+func TestListenAllIPv4Taken(t *testing.T) {
+	other, err := net.Listen("tcp4", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	port := other.Addr().(*net.TCPAddr).Port
+	if ls, err := listenAll(port); err == nil {
+		for _, l := range ls {
+			l.Close()
+		}
+		t.Fatalf("listenAll(%d) succeeded with the IPv4 port taken", port)
+	}
+	other.Close()
+	ls, err := listenAll(port)
+	if err != nil {
+		t.Fatalf("listenAll(%d) on a free port: %v", port, err)
+	}
+	for _, l := range ls {
+		l.Close()
+	}
+}
+
 func TestProxy(t *testing.T) {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "host=%s", r.Host)
