@@ -1206,3 +1206,46 @@ func TestUnpushed(t *testing.T) {
 		t.Errorf("two new commits: %d", n)
 	}
 }
+
+func TestLostWorkAfterSquashMerge(t *testing.T) {
+	dir := t.TempDir()
+	run := func(d string, args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	origin, repo := filepath.Join(dir, "origin.git"), filepath.Join(dir, "repo")
+	run(dir, "init", "-q", "--bare", "-b", "main", origin)
+	run(dir, "clone", "-q", origin, repo)
+	run(repo, "commit", "-q", "--allow-empty", "-m", "init")
+	run(repo, "push", "-q", "origin", "HEAD:main")
+	run(repo, "checkout", "-q", "-b", "feat")
+	run(repo, "commit", "-q", "--allow-empty", "-m", "work")
+	run(repo, "push", "-q", "origin", "feat")
+	head := run(repo, "rev-parse", "HEAD")
+	// The PR is squash merged and origin deletes the branch.
+	run(repo, "push", "-q", "origin", "--delete", "feat")
+
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	gh := fmt.Sprintf("#!/bin/sh\necho '[{\"number\":7,\"state\":\"MERGED\",\"url\":\"u\",\"headRefOid\":\"%s\"}]'\n", head)
+	os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	r, err := findRepo(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: "feat"}
+	if p := lostWork(tg, false); len(p) != 0 {
+		t.Errorf("merged PR has the commits: %q", p)
+	}
+	run(repo, "commit", "-q", "--allow-empty", "-m", "too late")
+	if p := lostWork(tg, false); len(p) != 1 || !strings.Contains(p[0], "1 commit(s) on feat made after PR #7 was merged") {
+		t.Errorf("commit after merge: %q", p)
+	}
+}

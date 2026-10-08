@@ -120,7 +120,7 @@ When two repos have a worktree with the same name, write `repo/name` (`myapp/bro
 
 ## Destroy
 
-`agentctl destroy eng-123` closes the Herdr workspace (which stops the agent), runs `teardown`, stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing), removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch; `--force` skips the check, `--keep-branch` keeps the branch. It also stops a share. Run from inside a worktree (by its agent), the watch service does the removal and always checks for lost work again: `--force` only works from outside.
+`agentctl destroy eng-123` closes the Herdr workspace (which stops the agent), runs `teardown`, stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing), removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` skips the check, `--keep-branch` keeps the branch. It also stops a share. Run from inside a worktree (by its agent), the watch service does the removal and always checks for lost work again: `--force` only works from outside.
 
 Run inside a worktree, it checks for lost work, answers right away, and the worktree is removed about 8 seconds later, so the agent that asked has time to answer. The watch service does the work when it runs (so it also works from Codex's sandbox), else a detached process (log: `~/Library/Logs/agentctl-destroy.log`). You get a notification when it is done.
 

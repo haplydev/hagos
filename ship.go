@@ -138,14 +138,15 @@ func (a *app) prText(t *target, base string) (string, string) {
 }
 
 type pullRequest struct {
-	Number int    `json:"number"`
-	State  string `json:"state"` // OPEN, CLOSED, MERGED
-	URL    string `json:"url"`
+	Number  int    `json:"number"`
+	State   string `json:"state"` // OPEN, CLOSED, MERGED
+	URL     string `json:"url"`
+	HeadOid string `json:"headRefOid"` // the PR's last commit
 }
 
 // findPR returns the newest PR for a branch, or nil.
 func findPR(dir, branch string) *pullRequest {
-	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url", "--limit", "1")
+	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid", "--limit", "1")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

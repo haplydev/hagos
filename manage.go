@@ -507,10 +507,35 @@ func lostWork(t *target, keepBranch bool) []string {
 		// Commits only this branch has: not on a remote, not on another branch.
 		out, _ := git(t.path, "rev-list", "--count", t.branch, "--not", "--remotes", "--exclude="+t.branch, "--branches")
 		if out != "" && out != "0" {
-			problems = append(problems, fmt.Sprintf("%s commit(s) on %s that are not pushed", out, t.branch))
+			if p := unpushedProblem(t, out); p != "" {
+				problems = append(problems, p)
+			}
 		}
 	}
 	return problems
+}
+
+// unpushedProblem describes commits that look unpushed. After a squash merge
+// the branch's commits are on no remote once origin deletes the branch, but
+// the PR has them: then only commits made after the PR's last one count.
+func unpushedProblem(t *target, count string) string {
+	msg := fmt.Sprintf("%s commit(s) on %s that are not pushed", count, t.branch)
+	if _, err := exec.LookPath("gh"); err != nil {
+		return msg
+	}
+	pr := findPR(t.path, t.branch)
+	if pr == nil || pr.State != "MERGED" || pr.HeadOid == "" {
+		return msg
+	}
+	// Fails when the PR's last commit is not here, so it was not pushed from here.
+	after, err := git(t.path, "rev-list", "--count", pr.HeadOid+".."+t.branch)
+	switch {
+	case err != nil:
+		return msg
+	case after == "0":
+		return ""
+	}
+	return fmt.Sprintf("%s commit(s) on %s made after PR #%d was merged", after, t.branch, pr.Number)
 }
 
 func dirExists(p string) bool {
