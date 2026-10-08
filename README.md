@@ -74,7 +74,7 @@ Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code b
 2. `git worktree add` puts the worktree in `<repo>/.worktrees/<slug>` (added to `.git/info/exclude`). Being inside the repo means the agent's folder trust carries over.
 3. Copies files like `.env` from the primary checkout, picks a free port slot N and writes the ports to the worktree's `.env`, plus `AGENTCTL_SLOT=N`. A slot is free when none of its ports are listening and no other worktree's `.env` claims them.
 4. Runs the `prepare` commands in your terminal. Nothing in Herdr has opened a shell there yet, so shell hooks (mise, direnv) see a ready worktree.
-5. Opens the worktree in Herdr with two tabs, both with the port env set: one named after the agent (`claude`, `codex`, ...) running it with the task prompt, and `shell`, which runs the `setup` commands.
+5. Opens the worktree in Herdr with two tabs, both with the port env set: one named after the agent (`claude`, `codex`, ...) running it with the task prompt, and `shell`, which runs the `setup` commands. agentctl returns before the agent is ready; you get a notification if it does not start or waits at a trust or login prompt.
 
 Running `agentctl ENG-123` again reuses the worktree and points you to the running agent. agentctl never writes files or ports into your main checkout.
 

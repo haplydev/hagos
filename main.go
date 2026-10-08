@@ -280,6 +280,8 @@ func run(argv []string) error {
 			return a.complete(o.args[1:])
 		case "__preview":
 			return a.preview(o.args[1:])
+		case "__start-agent":
+			return a.startAgentJob()
 		}
 	}
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
@@ -466,7 +468,7 @@ func (a *app) launch(task Task) error {
 	}
 
 	saveTask(a.r, path, task)
-	blocked, name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv))
+	name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv))
 	if err != nil {
 		return err
 	}
@@ -474,7 +476,7 @@ func (a *app) launch(task Task) error {
 		_ = a.h.Focus(ws, agentTab.Tab.TabID)
 	}
 
-	fmt.Printf("\n%s is working on %s\n", a.cfg.Agent, describe(task, branch))
+	fmt.Printf("\n%s is starting on %s\n", a.cfg.Agent, describe(task, branch))
 	fmt.Printf("  worktree   %s\n", tilde(path))
 	if len(portEnv) > 0 {
 		fmt.Printf("  ports      %s\n", formatEnv(portEnv))
@@ -484,9 +486,6 @@ func (a *app) launch(task Task) error {
 		tabs += " (running setup)"
 	}
 	fmt.Printf("  herdr      workspace %s %q: %s\n", ws, label, tabs)
-	if blocked {
-		fmt.Printf("\n  ! %s is waiting for input (trust or login prompt?). Open the tab to answer it.\n", a.cfg.Agent)
-	}
 	if !a.o.focus {
 		fmt.Printf("\nJump in with: agentctl go %s\n", slug)
 	}
@@ -542,17 +541,14 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		return err
 	}
 	saveTask(a.r, path, task)
-	blocked, name, err := a.startAgent(tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv))
+	name, err := a.startAgent(tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv))
 	if err != nil {
 		return err
 	}
 	if a.o.focus {
 		_ = a.h.Focus(ws, tab.Tab.TabID)
 	}
-	fmt.Printf("Started %s (agent %s) in existing worktree %s, herdr workspace %s\n", a.cfg.Agent, name, tilde(path), ws)
-	if blocked {
-		fmt.Printf("  ! %s is waiting for input. Open the tab to answer it.\n", a.cfg.Agent)
-	}
+	fmt.Printf("Starting %s (agent %s) in existing worktree %s, herdr workspace %s\n", a.cfg.Agent, name, tilde(path), ws)
 	return nil
 }
 
@@ -600,28 +596,35 @@ func (a *app) launchHere(task Task) error {
 		pane, tab = opened.RootPane.PaneID, opened.Tab.TabID
 	}
 	vars := templateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)
-	blocked, agentName, err := a.startAgent(pane, name, task.Prompt(a.cfg, vars, nil))
+	agentName, err := a.startAgent(pane, name, task.Prompt(a.cfg, vars, nil))
 	if err != nil {
 		return err
 	}
 	if a.o.focus {
 		_ = a.h.Focus(ws, tab)
 	}
-	fmt.Printf("%s (agent %s) is working on %s in %s, herdr workspace %s\n",
+	fmt.Printf("%s (agent %s) is starting on %s in %s, herdr workspace %s\n",
 		a.cfg.Agent, agentName, describe(task, orDash(a.r.Branch)), tilde(a.r.Checkout), ws)
-	if blocked {
-		fmt.Printf("  ! %s is waiting for input. Open the tab to answer it.\n", a.cfg.Agent)
-	}
 	return nil
 }
 
 var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
-func (a *app) startAgent(pane, base, prompt string) (blocked bool, name string, err error) {
-	return a.startAgentKind(a.cfg.Agent, a.cfg.AgentArgs, pane, base, prompt)
+// startAgent starts the configured agent in the background (see
+// startInBackground), so agentctl returns before the agent is ready.
+func (a *app) startAgent(pane, base, prompt string) (name string, err error) {
+	name, args := a.agentStart(a.cfg.Agent, a.cfg.AgentArgs, pane, base, prompt)
+	return name, a.startInBackground(name, a.cfg.Agent, pane, args)
 }
 
 func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt string) (blocked bool, name string, err error) {
+	name, args := a.agentStart(kind, extra, pane, base, prompt)
+	blocked, err = a.h.AgentStart(name, kind, pane, args)
+	return blocked, name, err
+}
+
+// agentStart picks a free agent name and builds the agent's arguments.
+func (a *app) agentStart(kind string, extra []string, pane, base, prompt string) (name string, args []string) {
 	base = slugify(base, 28)
 	if base == "" || !agentNameRe.MatchString(base) {
 		base = "a-" + base
@@ -640,7 +643,7 @@ func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt str
 			agyTrust(a.r.Primary, p, true)
 		}
 	}
-	args := append([]string{}, extra...)
+	args = append([]string{}, extra...)
 	if prompt != "" {
 		// herdr refuses agent arguments with newlines, so send one line.
 		line := strings.Join(strings.Fields(prompt), " ")
@@ -650,8 +653,7 @@ func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt str
 			args = append(args, line)
 		}
 	}
-	blocked, err = a.h.AgentStart(name, kind, pane, args)
-	return blocked, name, err
+	return name, args
 }
 
 // resolveBase picks what a new branch starts from. Existing branches need no
