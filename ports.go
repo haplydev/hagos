@@ -77,7 +77,7 @@ func detectPorts(r *Repo, cfg Config) map[string]int {
 }
 
 func portBusy(p int) bool {
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", p), 150*time.Millisecond)
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", p), 150*time.Millisecond)
 	if err == nil {
 		c.Close()
 		return true

@@ -134,7 +134,7 @@ func (a *app) dev(args []string) error {
 	}
 	fmt.Print("Waiting for the app to answer... ")
 	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(time.Second) {
-		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second); err == nil {
+		if c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", port), time.Second); err == nil {
 			c.Close()
 			fmt.Println("up.")
 			return exec.Command("open", url).Run()

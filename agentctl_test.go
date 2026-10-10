@@ -213,6 +213,42 @@ func TestListenAllIPv4Taken(t *testing.T) {
 	}
 }
 
+// Vite on Node 17+ listens on localhost, which macOS resolves to ::1, so
+// the app answers on ::1 only. The proxy and the index page must find it.
+func TestProxyIPv6App(t *testing.T) {
+	l, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback:", err)
+	}
+	app := &httptest.Server{Listener: l, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ipv6 app")
+	})}}
+	app.Start()
+	defer app.Close()
+	port := l.Addr().(*net.TCPAddr).Port
+
+	r := &router{routes: map[string]route{
+		"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", repo: "myapp", port: port},
+		"myapp.local":       {host: "myapp.local", repo: "myapp", index: true},
+	}}
+	do := func(host string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "http://"+host+"/", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("eng-1.myapp.local"); rec.Code != 200 || rec.Body.String() != "ipv6 app" {
+		t.Errorf("proxied: %d %q", rec.Code, rec.Body.String())
+	}
+	if body := do("myapp.local").Body.String(); !strings.Contains(body, `class="on">running`) {
+		t.Errorf("index page does not show the app running:\n%s", body)
+	}
+	if !portBusy(port) {
+		t.Errorf("portBusy(%d) = false with the app on ::1", port)
+	}
+}
+
 func TestProxy(t *testing.T) {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "host=%s", r.Host)

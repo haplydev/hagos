@@ -147,7 +147,8 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		page(w, http.StatusOK, rt.repo+" worktrees", r.table(rt.repo, scheme(req)))
 		return
 	}
-	target := &url.URL{Scheme: "http", Host: "127.0.0.1:" + strconv.Itoa(rt.port)}
+	// localhost, not 127.0.0.1: Node dev servers (Vite) often listen on ::1 only.
+	target := &url.URL{Scheme: "http", Host: "localhost:" + strconv.Itoa(rt.port)}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
@@ -189,7 +190,7 @@ func (r *router) table(repo, scheme string) string {
 			branch = gr.Branch
 		}
 		app := `<span class="off">stopped</span> <code>agentctl dev ` + html.EscapeString(rt.name) + `</code>`
-		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", rt.port), 200*time.Millisecond); err == nil {
+		if c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", rt.port), 200*time.Millisecond); err == nil {
 			c.Close()
 			app = `<span class="on">running</span>`
 		}
