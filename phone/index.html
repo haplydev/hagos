@@ -7,123 +7,199 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="agentctl">
-<meta name="theme-color" content="#0d1117">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <title>agentctl</title>
 <style>
 :root {
-  --bg: #f6f8fa; --card: #ffffff; --line: #d0d7de; --text: #1f2328; --dim: #656d76;
+  --bg: #f6f7f9; --card: #ffffff; --line: #e3e6ea; --line-strong: #d0d7de; --text: #1f2328; --dim: #656d76; --faint: #8c959f;
   --accent: #8250df; --accent2: #bf3989; --screen: #0d1117; --screen-text: #e6edf3;
-  --working: #bf8700; --blocked: #0969da; --done: #1a7f37; --idle: #8c959f; --bad: #cf222e;
+  --working: #9a6700; --blocked: #0969da; --done: #1a7f37; --idle: #8c959f; --bad: #cf222e;
+  --shadow: 0 1px 2px rgba(31, 35, 40, .04), 0 2px 6px rgba(31, 35, 40, .04);
+  --radius: 14px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0d1117; --card: #161b22; --line: #30363d; --text: #e6edf3; --dim: #8b949e;
+    --bg: #0d1117; --card: #161b22; --line: #262c34; --line-strong: #30363d; --text: #e6edf3; --dim: #8b949e; --faint: #6e7681;
     --accent: #a78bfa; --accent2: #db61a2; --screen: #010409;
     --working: #d29922; --blocked: #58a6ff; --done: #3fb950; --idle: #6e7681; --bad: #f85149;
+    --shadow: none;
   }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body {
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
-  min-height: 100dvh;
+  padding-bottom: env(safe-area-inset-bottom);
+  min-height: 100dvh; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
 }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+select, button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+
 header {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 10px;
-  padding: 12px 16px; background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  padding: calc(10px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+  min-height: calc(52px + env(safe-area-inset-top));
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  backdrop-filter: saturate(1.4) blur(14px); -webkit-backdrop-filter: saturate(1.4) blur(14px);
   border-bottom: 1px solid var(--line);
 }
-header h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px; flex: 1; min-width: 0; }
+header h1 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 header h1 .ctl { background: linear-gradient(90deg, #f0883e, var(--accent2), var(--accent)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-header .conn { font-size: 12px; color: var(--dim); }
-header .conn.bad { color: var(--bad); }
-main { padding: 12px 16px 24px; max-width: 720px; margin: 0 auto; }
-h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.conn { display: none; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--bad); padding: 3px 9px; border-radius: 99px; background: color-mix(in srgb, var(--bad) 12%, transparent); white-space: nowrap; }
+.conn.show { display: inline-flex; }
+.conn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+
+main { padding: 4px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); max-width: 720px; margin: 0 auto; }
+h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
+h2 .count { font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--faint); font-weight: 500; }
+h2 .count.hot { color: var(--blocked); font-weight: 600; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+.stack { display: flex; flex-direction: column; gap: 8px; }
 
 /* new task */
-.new { padding: 12px; }
+.new { padding: 12px; transition: border-color .15s, box-shadow .15s; }
+.new:focus-within { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent); }
 .new textarea {
-  width: 100%; min-height: 76px; resize: vertical; border: 0; outline: 0; background: transparent;
-  color: var(--text); font: inherit; font-size: 17px; padding: 2px;
+  display: block; width: 100%; min-height: 72px; max-height: 40vh; resize: none; border: 0; outline: 0; background: transparent;
+  color: var(--text); font-size: 17px; padding: 2px;
 }
+.new textarea::placeholder, .reply textarea::placeholder { color: var(--faint); }
 .new .row { display: flex; gap: 8px; margin-top: 8px; }
-select, button, input { font: inherit; }
 select {
-  flex: 1; min-width: 0; appearance: none; -webkit-appearance: none; background: var(--bg); color: var(--text);
-  border: 1px solid var(--line); border-radius: 10px; padding: 9px 28px 9px 10px; font-size: 15px;
+  flex: 1; min-width: 0; height: 42px; appearance: none; -webkit-appearance: none; background-color: var(--bg); color: var(--text);
+  border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 28px 0 10px; font-size: 15px; text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
   background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
 }
+select#kind { flex: 0 0 100px; }
 .btn {
-  border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 700; color: #fff; cursor: pointer;
-  background: linear-gradient(135deg, var(--accent2), var(--accent));
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 42px; border: 0; border-radius: 10px; padding: 0 16px; font-weight: 700; color: #fff; white-space: nowrap;
+  background: linear-gradient(135deg, var(--accent2), var(--accent)); transition: opacity .15s, transform .1s, filter .15s;
 }
-.btn:disabled { opacity: .5; }
-.btn.plain { background: var(--bg); color: var(--text); border: 1px solid var(--line); font-weight: 600; }
+.btn:active:not(:disabled) { transform: scale(.97); filter: brightness(.95); }
+.btn:disabled { opacity: .45; }
+.btn.plain { background: var(--bg); color: var(--text); border: 1px solid var(--line-strong); font-weight: 600; }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.hint { font-size: 12px; color: var(--faint); margin: 6px 4px 0; }
 
 /* jobs */
-.job { padding: 10px 12px; margin-bottom: 8px; }
+.job { padding: 10px 12px; }
 .job .top { display: flex; gap: 8px; align-items: center; }
 .job .text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.job pre { margin: 8px 0 0; max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--dim); }
-.pill { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
-.pill.running, .pill.waiting { color: var(--working); }
+.job .meta { display: flex; gap: 6px; align-items: center; margin-top: 3px; font-size: 13px; color: var(--dim); min-width: 0; }
+.job .meta a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; text-decoration: none; }
+.job pre { margin: 8px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--dim); background: var(--bg); border-radius: 8px; }
+.job .warn { margin-top: 6px; font-size: 14px; color: var(--working); display: flex; gap: 6px; }
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; white-space: nowrap; color: var(--dim); background: color-mix(in srgb, currentColor 13%, transparent); }
+.pill .spin { width: 10px; height: 10px; border-width: 1.5px; }
+.pill.running, .pill.waiting, .pill.warn { color: var(--working); }
 .pill.done { color: var(--done); }
 .pill.failed { color: var(--bad); }
-.pill.warn { color: var(--working); }
-.job .warn { margin-top: 6px; font-size: 14px; color: var(--working); }
+.x { flex: none; width: 28px; height: 28px; margin: -4px -6px -4px 0; border: 0; border-radius: 8px; background: none; color: var(--faint); font-size: 18px; line-height: 1; }
+.x:active { background: var(--bg); }
 
 /* agents */
-.agent { display: flex; gap: 12px; padding: 12px; margin-bottom: 8px; cursor: pointer; align-items: flex-start; }
-.agent:active { transform: scale(.99); }
+.agent {
+  display: flex; gap: 12px; padding: 12px 10px 12px 12px; align-items: flex-start; color: inherit; text-decoration: none;
+  transition: transform .1s, background-color .15s, border-color .15s;
+}
+.agent:active { transform: scale(.985); }
+.agent.blocked { border-color: color-mix(in srgb, var(--blocked) 45%, var(--line)); background: color-mix(in srgb, var(--blocked) 5%, var(--card)); }
+@media (hover: hover) { .agent:hover { border-color: var(--line-strong); } .agent.blocked:hover { border-color: var(--blocked); } }
 .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--idle); }
-.dot.working { background: var(--working); animation: pulse 1.6s infinite; }
-.dot.blocked { background: var(--blocked); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blocked) 25%, transparent); }
+.dot.working { background: var(--working); animation: pulse 1.6s ease-in-out infinite; }
+.dot.blocked { background: var(--blocked); box-shadow: 0 0 0 4px color-mix(in srgb, var(--blocked) 22%, transparent); }
 .dot.done { background: var(--done); }
 @keyframes pulse { 50% { opacity: .3; } }
 .agent .body { flex: 1; min-width: 0; }
-.agent .name { font-weight: 700; display: flex; gap: 6px; align-items: baseline; }
-.agent .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent .meta { font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent .desc { font-size: 14px; margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.tag { font-size: 11px; color: var(--dim); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; flex: none; }
-.tag.findings { color: var(--working); border-color: currentColor; }
-.empty { color: var(--dim); text-align: center; padding: 28px 12px; }
+.agent .name { font-weight: 700; display: flex; gap: 6px; align-items: center; min-width: 0; }
+.agent .name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent .meta { font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+.agent .desc { font-size: 14px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.agent .chev { flex: none; align-self: center; color: var(--faint); font-size: 22px; line-height: 1; margin-left: -2px; }
+.st { font-weight: 600; }
+.st.working { color: var(--working); } .st.blocked { color: var(--blocked); } .st.done { color: var(--done); }
+.tag { font-size: 11px; font-weight: 600; color: var(--dim); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 5px; line-height: 17px; flex: none; }
+.tag.findings { color: var(--working); border-color: color-mix(in srgb, currentColor 50%, transparent); }
+.tag.clean { color: var(--done); border-color: color-mix(in srgb, currentColor 40%, transparent); }
+.empty { color: var(--dim); text-align: center; padding: 28px 16px; }
+.empty b { display: block; color: var(--text); margin-bottom: 4px; }
+.empty .btn { margin-top: 12px; }
+
+/* loading placeholders */
+.skel { height: 74px; position: relative; overflow: hidden; }
+.skel::before, .skel::after { content: ""; position: absolute; left: 34px; height: 10px; border-radius: 5px; background: var(--line); }
+.skel::before { top: 18px; width: 40%; }
+.skel::after { top: 42px; width: 65%; }
+.skel { animation: fade 1.2s ease-in-out infinite alternate; }
+@keyframes fade { from { opacity: 1; } to { opacity: .5; } }
 
 /* agent view */
-.view { display: flex; flex-direction: column; height: 100dvh; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
-.view header { position: static; }
-.back { background: none; border: 0; color: var(--accent); font-size: 17px; padding: 4px 8px 4px 0; cursor: pointer; }
-.view .sub { padding: 8px 16px; font-size: 13px; color: var(--dim); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
-.view .sub a { color: var(--accent); }
+.view {
+  position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-h, 100dvh); z-index: 10;
+  display: flex; flex-direction: column; background: var(--bg); padding-bottom: env(safe-area-inset-bottom);
+}
+.view.kb { padding-bottom: 0; }
+.view header { position: static; gap: 6px; padding-left: max(8px, env(safe-area-inset-left)); }
+.back { display: inline-flex; align-items: center; gap: 2px; height: 36px; background: none; border: 0; color: var(--accent); font-size: 17px; padding: 0 8px 0 4px; border-radius: 8px; flex: none; }
+.back b { font-size: 26px; font-weight: 400; line-height: 1; margin-top: -3px; }
+.back:active { opacity: .6; }
+.view h1 { font-size: 17px; text-align: center; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-strong); color: var(--text); background: var(--card); text-decoration: none; font-size: 13px; font-weight: 600; flex: none; }
+.side { flex: none; min-width: 84px; display: flex; justify-content: flex-end; }
+.view .sub { padding: 8px 16px; font-size: 13px; color: var(--dim); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); min-height: 37px; }
+.view .sub .dot { margin: 0; width: 8px; height: 8px; }
+.screenWrap { flex: 1; min-height: 0; position: relative; display: flex; background: var(--screen); }
 .screen {
-  flex: 1; overflow: auto; margin: 0; padding: 12px; background: var(--screen); color: var(--screen-text);
-  font-size: 11.5px; line-height: 1.35; white-space: pre-wrap; word-break: break-word; -webkit-overflow-scrolling: touch;
+  flex: 1; overflow: auto; margin: 0; padding: 12px 14px 16px; color: var(--screen-text); overscroll-behavior: contain;
+  font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; -webkit-overflow-scrolling: touch;
 }
-.keys { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; }
+.screen:empty::before { content: "Nothing on screen yet."; color: #8b949e; }
+.screen.loading:empty::before { content: "Loading…"; }
+.latest {
+  position: absolute; right: 12px; bottom: 12px; height: 34px; padding: 0 12px; border-radius: 99px; border: 1px solid #30363d;
+  background: rgba(22, 27, 34, .92); color: #e6edf3; font-size: 13px; font-weight: 600; box-shadow: 0 4px 14px rgba(0, 0, 0, .35);
+  opacity: 0; transform: translateY(6px); pointer-events: none; transition: opacity .15s, transform .15s;
+}
+.latest.show { opacity: 1; transform: none; pointer-events: auto; }
+.note { padding: 7px 16px; font-size: 13px; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--bg)); border-top: 1px solid var(--line); }
+.keys { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; }
+.keys::-webkit-scrollbar { display: none; }
 .keys button {
-  flex: none; border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px;
-  padding: 6px 12px; font-size: 14px; font-weight: 600; cursor: pointer;
+  flex: none; min-width: 44px; height: 36px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text); border-radius: 9px;
+  padding: 0 12px; font-size: 14px; font-weight: 600; transition: background-color .1s, transform .1s, opacity .15s;
 }
+.keys button:active:not(:disabled) { transform: scale(.94); background: var(--line); }
+.keys button:disabled, .reply textarea:disabled { opacity: .45; }
 .reply { display: flex; gap: 8px; padding: 8px 12px 10px; align-items: flex-end; }
 .reply textarea {
-  flex: 1; min-height: 42px; max-height: 140px; resize: none; border: 1px solid var(--line); border-radius: 12px;
-  background: var(--card); color: var(--text); font: inherit; padding: 9px 12px; outline: 0;
+  flex: 1; min-height: 42px; max-height: 140px; resize: none; border: 1px solid var(--line-strong); border-radius: 12px;
+  background: var(--card); color: var(--text); padding: 10px 12px; outline: 0; font-size: 16px; line-height: 1.3; transition: border-color .15s;
 }
+.reply textarea:focus { border-color: var(--accent); }
+
 .toast {
-  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
-  background: var(--text); color: var(--bg); padding: 9px 14px; border-radius: 10px; font-size: 14px;
-  max-width: calc(100% - 32px); z-index: 20; opacity: 0; transition: opacity .2s; pointer-events: none;
+  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translate(-50%, 8px);
+  background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: 12px; font-size: 14px; font-weight: 500;
+  max-width: calc(100% - 32px); width: max-content; z-index: 30; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .2);
 }
-.toast.show { opacity: 1; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.bad { background: var(--bad); color: #fff; }
+.view:not([hidden]) ~ .toast { bottom: calc(var(--vv-bottom, 0px) + 120px); }
 [hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
@@ -131,106 +207,177 @@ select {
 <div id="home">
   <header>
     <h1 class="mono">agent<span class="ctl">ctl</span></h1>
-    <span class="conn" id="conn"></span>
+    <span class="conn" id="conn" role="status"></span>
   </header>
   <main>
     <h2>New work</h2>
     <form class="card new" id="new">
-      <textarea id="task" placeholder="ENG-123, a Linear or Sentry link, or what to do…" autocapitalize="sentences"></textarea>
+      <textarea id="task" rows="3" placeholder="ENG-123, a Linear or Sentry link, or what to do…" autocapitalize="sentences" enterkeyhint="go" aria-label="Task"></textarea>
       <div class="row">
-        <select id="repo" aria-label="Repo"></select>
-        <select id="kind" aria-label="Agent" style="flex:0 0 96px"></select>
-        <button class="btn" id="start" type="submit">Start</button>
+        <select id="repo" aria-label="Repo"><option value="">Auto</option></select>
+        <select id="kind" aria-label="Agent"><option value="">…</option></select>
+        <button class="btn" id="start" type="submit" disabled>Start</button>
       </div>
     </form>
-    <div id="jobsWrap" hidden><h2>Starting</h2><div id="jobs"></div></div>
-    <h2>Agents</h2>
-    <div id="agents"></div>
+    <div id="jobsWrap" hidden><h2 id="jobsTitle">Starting</h2><div class="stack" id="jobs"></div></div>
+    <h2>Agents <span class="count" id="agentCount"></span></h2>
+    <div class="stack" id="agents"></div>
   </main>
 </div>
 
 <div id="agentView" class="view" hidden>
   <header>
-    <button class="back" id="back" aria-label="Back">‹ Agents</button>
-    <h1 class="mono" id="aName" style="font-size:17px"></h1>
+    <div class="side" style="justify-content:flex-start"><button class="back" id="back" type="button"><b>‹</b>Agents</button></div>
+    <h1 class="mono" id="aName"></h1>
+    <div class="side" id="aLink"></div>
   </header>
   <div class="sub" id="aSub"></div>
-  <pre class="screen mono" id="screen">…</pre>
+  <div class="screenWrap">
+    <pre class="screen mono" id="screen"></pre>
+    <button class="latest" id="latest" type="button">↓ Latest</button>
+  </div>
+  <div class="note" id="note" role="status" hidden></div>
   <div class="keys" id="keys"></div>
   <form class="reply" id="reply">
-    <textarea id="msg" rows="1" placeholder="Reply…" autocapitalize="sentences"></textarea>
-    <button class="btn" type="submit">Send</button>
+    <textarea id="msg" rows="1" placeholder="Reply…" autocapitalize="sentences" enterkeyhint="send" aria-label="Reply"></textarea>
+    <button class="btn" id="send" type="submit" disabled>Send</button>
   </form>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
 };
 const STATUS = { blocked: "needs you", done: "done", idle: "idle", working: "working", unknown: "?" };
 const ORDER = { blocked: 0, done: 1, idle: 2, working: 3 };
-let state = null, current = null, screenTimer = null, stateTimer = null;
+let state = null, stateErr = null, current = null, gone = false, stateTimer = null, stateSeq = 0;
 
-async function api(path, body) {
-  const opt = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
-  const r = await fetch(path, opt);
+// api calls the Mac. A request that hangs (the phone switched networks) is
+// given up, so polling never stops.
+async function api(path, body, timeout = 10000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeout);
+  let r;
+  try {
+    r = await fetch(path, {
+      method: body ? "POST" : "GET", cache: "no-store", signal: ctl.signal,
+      headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch (e) {
+    const err = new Error(ctl.signal.aborted ? (body ? "No answer from your Mac. It may have gone through." : "Your Mac does not answer") : "Can't reach your Mac");
+    err.offline = true;
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   const t = await r.text();
-  if (!r.ok) throw new Error(t.trim() || r.statusText);
+  if (!r.ok) { const e = new Error(t.trim() || r.statusText); e.status = r.status; throw e; }
   return t ? JSON.parse(t) : null;
 }
 
-function toast(msg) {
+function toast(msg, bad) {
   const el = $("#toast");
   el.textContent = msg;
+  el.classList.toggle("bad", !!bad);
   el.classList.add("show");
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => el.classList.remove("show"), 2600);
+  toast.t = setTimeout(() => el.classList.remove("show"), bad ? 4500 : 2600);
+}
+
+// setHTML only touches the DOM when something changed, so a card does not
+// vanish under your finger on every poll.
+function setHTML(el, html) {
+  if (el._html !== html) { el.innerHTML = html; el._html = html; }
 }
 
 function fillSelect(sel, items, chosen) {
-  const key = items.map(i => i.value).join("|");
+  const key = items.map(i => i.value + "=" + i.label).join("|");
   if (sel.dataset.key !== key) {
+    const keep = sel.dataset.key ? sel.value : chosen;
     sel.innerHTML = items.map(i => `<option value="${esc(i.value)}">${esc(i.label)}</option>`).join("");
     sel.dataset.key = key;
-    if (items.some(i => i.value === chosen)) sel.value = chosen;
+    if (items.some(i => i.value === keep)) sel.value = keep;
   }
 }
 
+function ago(iso) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 45) return "just now";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  if (s < 86400) return Math.round(s / 3600) + "h ago";
+  return Math.round(s / 86400) + "d ago";
+}
+
+const dismissed = new Set(JSON.parse(store.get("dismissed") || "[]"));
+function dismiss(id) {
+  dismissed.add(id);
+  store.set("dismissed", JSON.stringify([...dismissed].slice(-50)));
+  renderHome();
+}
+
 function renderHome() {
-  if (!state) return;
+  setConn();
+  if (!state) {
+    setHTML($("#agents"), stateErr
+      ? `<div class="card empty"><b>Can't load your agents</b>${esc(stateErr.message)}<br><button class="btn plain" type="button" data-retry>Try again</button></div>`
+      : `<div class="card skel"></div><div class="card skel"></div><div class="card skel"></div>`);
+    return;
+  }
   const repos = [{ value: "", label: state.defaultRepo ? `Auto (${state.defaultRepo})` : "Auto" }]
     .concat(state.repos.map(r => ({ value: r, label: r })));
   fillSelect($("#repo"), repos, store.get("repo") ?? "");
   fillSelect($("#kind"), state.kinds.map(k => ({ value: k, label: k })), store.get("kind") ?? state.agent);
 
-  // Finished starts stay for 15 minutes; failed ones until they scroll out.
-  const jobs = state.jobs.filter(j => j.status !== "done" || j.warnings || Date.now() - Date.parse(j.started) < 15 * 60e3);
+  // Finished starts stay for 15 minutes; ones with trouble until dismissed.
+  const jobs = state.jobs.filter(j => !dismissed.has(j.id) &&
+    (j.status !== "done" || j.warnings || Date.now() - Date.parse(j.started) < 15 * 60e3));
+  const busy = jobs.some(j => j.status === "running" || j.status === "waiting");
   $("#jobsWrap").hidden = jobs.length === 0;
-  $("#jobs").innerHTML = jobs.map(j => `
-    <div class="card job">
-      <div class="top"><span class="text">${esc(j.text)}</span><span class="pill ${esc(j.warnings && j.status === "done" ? "warn" : j.status)}">${esc(j.status === "done" ? (j.warnings ? "started, but" : "started") : j.status)}</span></div>
-      ${(j.warnings || []).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join("")}
-      ${j.status === "done" && j.name ? `<div class="meta mono" style="font-size:13px;color:var(--dim);margin-top:2px">→ ${esc(j.name)}${j.repo ? " · " + esc(j.repo) : ""}</div>` : ""}
-      ${j.status !== "done" && j.log ? `<pre class="mono">${esc(jobLog(j))}</pre>` : ""}
-    </div>`).join("");
+  $("#jobsTitle").textContent = busy ? "Starting" : "Recent starts";
+  setHTML($("#jobs"), jobs.map(renderJob).join(""));
 
   const agents = [...state.agents].sort((a, b) => (ORDER[a.status] ?? 4) - (ORDER[b.status] ?? 4) || a.name.localeCompare(b.name));
-  $("#agents").innerHTML = agents.length ? agents.map(a => `
-    <div class="card agent" data-pane="${esc(a.pane)}">
+  const waiting = agents.filter(a => a.status === "blocked").length;
+  const count = $("#agentCount");
+  count.textContent = waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : agents.length || "";
+  count.classList.toggle("hot", waiting > 0);
+  setHTML($("#agents"), agents.length ? agents.map(a => `
+    <a class="card agent ${esc(a.status)}" href="#a/${encodeURIComponent(a.pane)}">
       <span class="dot ${esc(a.status)}"></span>
       <div class="body">
         <div class="name"><span>${esc(a.name)}</span>${reviewTag(a.review)}<span class="tag">${esc(a.kind)}</span></div>
-        <div class="meta">${esc(STATUS[a.status] ?? a.status)} · ${esc(a.repo || "?")}${a.branch ? " · " + esc(a.branch) : ""}</div>
+        <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span> · ${esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
         ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ""}
       </div>
-    </div>`).join("") : `<div class="card empty">No agents run right now. Start one above.</div>`;
-  const waiting = agents.filter(a => a.status === "blocked").length;
+      <span class="chev" aria-hidden="true">›</span>
+    </a>`).join("") : `<div class="card empty"><b>No agents running</b>Start one above, or with agentctl on your Mac.</div>`);
   document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
+}
+
+function renderJob(j) {
+  const warn = j.status === "done" && j.warnings;
+  const pill = { waiting: "queued", running: "starting", done: "started", failed: "failed" }[j.status] ?? j.status;
+  const agent = j.name && state.agents.find(a => a.name === j.name);
+  const name = !j.name ? "" : agent
+    ? `<a href="#a/${encodeURIComponent(agent.pane)}">${esc(j.name)} ›</a>`
+    : `<span class="mono">${esc(j.name)}</span>`;
+  const canDismiss = j.status === "done" || j.status === "failed";
+  return `
+    <div class="card job">
+      <div class="top">
+        <span class="text">${esc(j.text)}</span>
+        <span class="pill ${warn ? "warn" : esc(j.status)}">${j.status === "running" ? `<span class="spin"></span>` : ""}${esc(pill)}</span>
+        ${canDismiss ? `<button class="x" type="button" data-dismiss="${esc(j.id)}" aria-label="Dismiss">×</button>` : ""}
+      </div>
+      <div class="meta">${name ? name + " · " : ""}${j.repo ? esc(j.repo) + " · " : ""}${esc(ago(j.started))}</div>
+      ${(j.warnings || []).map(w => `<div class="warn"><span>⚠</span><span>${esc(w)}</span></div>`).join("")}
+      ${j.status !== "done" && j.log ? `<pre class="mono">${esc(jobLog(j))}</pre>` : ""}
+    </div>`;
 }
 
 // The end of a start's output; for a failed one, its error lines first, since
@@ -245,125 +392,264 @@ function jobLog(j) {
 
 function reviewTag(r) {
   if (!r || r === "-") return "";
-  return `<span class="tag ${/finding/.test(r) ? "findings" : ""}">${esc(r)}</span>`;
+  return `<span class="tag ${/finding/.test(r) ? "findings" : r === "clean" ? "clean" : ""}">${esc(r)}</span>`;
+}
+
+function setConn() {
+  const el = $("#conn");
+  el.classList.toggle("show", !!stateErr);
+  el.textContent = !stateErr ? "" : stateErr.offline ? "Offline" : /forbidden|only /i.test(stateErr.message) ? "No access" : "Error";
+  el.title = stateErr ? stateErr.message : "";
 }
 
 async function loadState() {
+  const seq = ++stateSeq;
   try {
-    state = await api("api/state");
-    $("#conn").textContent = "";
-    $("#conn").classList.remove("bad");
-    renderHome();
-    if (current) renderAgentHeader();
+    const s = await api("api/state");
+    if (seq !== stateSeq) return;
+    state = s;
+    stateErr = null;
   } catch (e) {
-    $("#conn").textContent = /forbidden|only /i.test(e.message) ? e.message : "Mac not reachable";
-    $("#conn").classList.add("bad");
+    if (seq !== stateSeq) return;
+    stateErr = e;
   }
+  renderHome();
+  if (current) renderAgentHeader();
 }
 
 function schedule() {
   clearTimeout(stateTimer);
   if (document.visibilityState !== "visible") return;
   const busy = state && state.jobs.some(j => j.status === "running" || j.status === "waiting");
-  stateTimer = setTimeout(async () => { await loadState(); schedule(); }, busy ? 1500 : 4000);
+  stateTimer = setTimeout(async () => { await loadState(); schedule(); }, busy ? 1500 : stateErr ? 5000 : 4000);
 }
+
+function refresh() { loadState().then(schedule); }
+
+// New work
+const task = $("#task");
+const fitTask = () => { task.style.height = "auto"; task.style.height = task.scrollHeight + "px"; };
+const syncStart = () => { $("#start").disabled = !task.value.trim() || $("#start").dataset.busy === "1"; };
+task.value = store.get("task") || "";
+task.addEventListener("input", () => { store.set("task", task.value); fitTask(); syncStart(); });
+task.addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#new").requestSubmit(); }
+});
+syncStart();
 
 $("#new").addEventListener("submit", async e => {
   e.preventDefault();
-  const text = $("#task").value.trim();
-  if (!text) { $("#task").focus(); return; }
+  const text = task.value.trim();
+  if (!text) { task.focus(); return; }
   const repo = $("#repo").value, agent = $("#kind").value;
   store.set("repo", repo); store.set("kind", agent);
-  $("#start").disabled = true;
+  const btn = $("#start");
+  btn.dataset.busy = "1";
+  btn.innerHTML = `<span class="spin"></span>Start`;
+  syncStart();
   try {
     const r = await api("api/start", { text, repo, agent });
-    $("#task").value = "";
+    task.value = "";
+    store.set("task", "");
+    fitTask();
+    task.blur();
     toast(r.message);
-    await loadState();
-    schedule();
+    refresh();
   } catch (err) {
-    toast(err.message);
+    toast(err.message, true);
   } finally {
-    $("#start").disabled = false;
+    btn.dataset.busy = "";
+    btn.textContent = "Start";
+    syncStart();
   }
 });
 
-$("#agents").addEventListener("click", e => {
-  const card = e.target.closest(".agent");
-  if (card) location.hash = "a/" + encodeURIComponent(card.dataset.pane);
+$("#home").addEventListener("click", e => {
+  const d = e.target.closest("[data-dismiss]");
+  if (d) dismiss(d.dataset.dismiss);
+  if (e.target.closest("[data-retry]")) { stateErr = null; renderHome(); refresh(); }
 });
 
 // Agent view
 const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", "3"], ["↑", "up"], ["↓", "down"], ["Tab", "tab"], ["y", "y"], ["n", "n"]];
-$("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}">${label}</button>`).join("");
+$("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("");
+let keyBusy = false;
 $("#keys").addEventListener("click", async e => {
-  const key = e.target.dataset.key;
-  if (!key || !current) return;
-  try { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys: [key] }); setTimeout(loadScreen, 400); }
-  catch (err) { toast(err.message); }
+  const key = e.target.closest("button")?.dataset.key;
+  if (!key || !current || gone || keyBusy) return;
+  // Esc stops a working agent; a stray tap should not do that.
+  if (key === "esc" && agentNow()?.status === "working" && !confirm("Esc interrupts the agent. Send it?")) return;
+  keyBusy = true;
+  try { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys: [key] }); pollScreen(350); }
+  catch (err) { toast(err.message, true); }
+  finally { keyBusy = false; }
+});
+
+// Each agent has its own unsent reply, so text never goes to the wrong one.
+const msg = $("#msg");
+const draftKey = () => "draft:" + current;
+const autosize = () => { msg.style.height = "auto"; msg.style.height = Math.min(msg.scrollHeight, 140) + "px"; };
+let sending = false;
+const syncSend = () => { $("#send").disabled = sending || gone || !msg.value.trim(); };
+msg.addEventListener("input", () => { if (current) store.set(draftKey(), msg.value); autosize(); syncSend(); });
+// The agent gets the reply as one line anyway, so Enter sends.
+msg.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#reply").requestSubmit(); }
 });
 
 $("#reply").addEventListener("submit", async e => {
   e.preventDefault();
-  const text = $("#msg").value.trim();
-  if (!text || !current) return;
+  const text = msg.value.trim();
+  const pane = current;
+  if (!text || !pane || sending || gone) return;
+  sending = true;
+  syncSend();
   try {
-    await api(`api/agents/${encodeURIComponent(current)}/prompt`, { text });
-    $("#msg").value = "";
-    autosize();
+    await api(`api/agents/${encodeURIComponent(pane)}/prompt`, { text }, 15000);
+    store.set("draft:" + pane, "");
+    if (pane === current) { msg.value = ""; autosize(); stick = true; pollScreen(500); }
     toast("Sent");
-    setTimeout(loadScreen, 600);
-  } catch (err) { toast(err.message); }
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sending = false;
+    syncSend();
+  }
 });
-const autosize = () => { const m = $("#msg"); m.style.height = "auto"; m.style.height = Math.min(m.scrollHeight, 140) + "px"; };
-$("#msg").addEventListener("input", autosize);
-$("#back").addEventListener("click", () => { location.hash = ""; });
+
+// Back goes back in history when we came from the list, so the swipe-back
+// gesture and the button agree.
+let fromHome = false, homeScroll = 0;
+function goHome() {
+  if (fromHome) { history.back(); return; }
+  history.replaceState(null, "", location.pathname + location.search);
+  route();
+}
+$("#back").addEventListener("click", goHome);
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !current) return;
+  if (e.target === msg) msg.blur(); else goHome();
+});
+
+const agentNow = () => state && state.agents.find(x => x.pane === current);
 
 function renderAgentHeader() {
-  const a = state && state.agents.find(x => x.pane === current);
-  if (!a) { $("#aSub").textContent = "This agent is gone."; return; }
-  $("#aName").textContent = a.name;
-  $("#aSub").innerHTML = `<span><span class="dot ${esc(a.status)}" style="display:inline-block;margin:0 6px 0 0"></span>${esc(STATUS[a.status] ?? a.status)} · ${esc(a.kind)} · ${esc(a.repo)}${a.branch ? " · " + esc(a.branch) : ""}</span>
-    ${reviewTag(a.review)}
-    ${a.url ? `<a href="${esc(a.url)}" target="_blank" rel="noopener">Open app ↗</a>` : ""}`;
+  const a = agentNow();
+  if (a) gone = false;
+  else if (state && !stateErr) gone = true;
+  $("#aName").textContent = a ? a.name : "";
+  setHTML($("#aLink"), a && a.url ? `<a class="icon-btn" href="${esc(a.url)}" target="_blank" rel="noopener">Open app ↗</a>` : "");
+  setHTML($("#aSub"), a
+    ? `<span class="dot ${esc(a.status)}"></span><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>
+       <span>${esc(a.kind)} · ${esc(a.repo)}${a.branch ? " · " + esc(a.branch) : ""}</span>${reviewTag(a.review)}`
+    : gone ? `This agent has stopped.` : `Loading…`);
+  for (const b of $("#keys").children) b.disabled = gone;
+  msg.disabled = gone;
+  msg.placeholder = gone ? "This agent has stopped" : a && a.status === "blocked" ? "Answer…" : "Reply…";
+  syncSend();
 }
 
+function setNote(text) {
+  $("#note").textContent = text;
+  $("#note").hidden = !text;
+}
+
+// The screen sticks to the bottom unless you scrolled up to read.
+const screen = $("#screen");
+let stick = true, screenTimer = null, screenBusy = false;
+const atBottom = () => screen.scrollHeight - screen.scrollTop - screen.clientHeight < 40;
+screen.addEventListener("scroll", () => { stick = atBottom(); $("#latest").classList.toggle("show", !stick); }, { passive: true });
+$("#latest").addEventListener("click", () => { screen.scrollTo({ top: screen.scrollHeight, behavior: "smooth" }); });
+
 async function loadScreen() {
-  if (!current) return;
-  const el = $("#screen");
-  const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  const pane = current;
+  if (!pane) return;
+  screenBusy = true;
   try {
-    const r = await api(`api/agents/${encodeURIComponent(current)}/screen`);
-    if (el.textContent !== r.text) {
-      el.textContent = r.text || "(nothing yet)";
-      if (atBottom || el.dataset.first !== "no") { el.scrollTop = el.scrollHeight; el.dataset.first = "no"; }
+    const r = await api(`api/agents/${encodeURIComponent(pane)}/screen`);
+    if (pane !== current) return;
+    setNote("");
+    screen.classList.remove("loading");
+    const a = agentNow();
+    if (a && r.status && a.status !== r.status) { a.status = r.status; renderAgentHeader(); }
+    const text = r.text || "";
+    if (screen.textContent !== text) {
+      screen.textContent = text;
+      if (stick) screen.scrollTop = screen.scrollHeight;
     }
   } catch (err) {
-    el.textContent = err.message;
+    if (pane !== current) return;
+    if (err.status === 404) { gone = true; renderAgentHeader(); setNote(""); }
+    else setNote(err.offline ? err.message + " · retrying" : err.message);
+  } finally {
+    screenBusy = false;
   }
+}
+
+function pollScreen(ms = 0) {
+  clearTimeout(screenTimer);
+  if (!current) return;
+  screenTimer = setTimeout(async () => {
+    if (document.visibilityState === "visible" && !screenBusy && !gone) await loadScreen();
+    pollScreen(2500);
+  }, ms);
 }
 
 function route() {
-  clearInterval(screenTimer);
+  const was = current;
   const m = location.hash.match(/^#a\/(.+)$/);
   current = m ? decodeURIComponent(m[1]) : null;
+  if (current && !was) homeScroll = scrollY;
   $("#home").hidden = !!current;
   $("#agentView").hidden = !current;
+  clearTimeout(screenTimer);
   if (current) {
-    $("#screen").textContent = "…";
-    $("#screen").dataset.first = "";
+    if (current !== was) {
+      gone = false;
+      stick = true;
+      screen.textContent = "";
+      screen.classList.add("loading");
+      $("#latest").classList.remove("show");
+      setNote("");
+      msg.value = store.get(draftKey()) || "";
+      autosize();
+    }
     renderAgentHeader();
-    loadScreen();
-    screenTimer = setInterval(() => { if (document.visibilityState === "visible") loadScreen(); }, 2500);
+    fitViewport();
+    pollScreen();
   } else {
+    fromHome = false;
     renderHome();
+    requestAnimationFrame(() => scrollTo(0, homeScroll));
   }
 }
+
+// Opening an agent from the list means Back can go back in history.
+$("#home").addEventListener("click", e => { if (e.target.closest("a[href^='#a/']")) fromHome = true; });
+
+// iOS lays the keyboard over the page; keep the reply box above it.
+const vv = window.visualViewport;
+function fitViewport() {
+  if (!vv || !current) return;
+  const root = document.documentElement.style;
+  root.setProperty("--vv-h", vv.height + "px");
+  root.setProperty("--vv-top", vv.offsetTop + "px");
+  root.setProperty("--vv-bottom", Math.max(0, innerHeight - vv.height - vv.offsetTop) + "px");
+  $("#agentView").classList.toggle("kb", innerHeight - vv.height > 120);
+  if (stick) screen.scrollTop = screen.scrollHeight;
+}
+vv?.addEventListener("resize", fitViewport);
+vv?.addEventListener("scroll", fitViewport);
+
 window.addEventListener("hashchange", route);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadState(); schedule(); loadScreen(); } });
+window.addEventListener("online", refresh);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") { refresh(); pollScreen(); }
+});
 
 route();
-loadState().then(schedule);
+renderHome();
+refresh();
 </script>
 </body>
 </html>
