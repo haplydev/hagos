@@ -14,22 +14,25 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <title>agentctl</title>
+<script>
+// Set before the page paints, so a forced theme does not flash.
+try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
 <style>
 :root {
-  --bg: #f6f7f9; --card: #ffffff; --line: #e3e6ea; --line-strong: #d0d7de; --text: #1f2328; --dim: #656d76; --faint: #8c959f;
-  --accent: #8250df; --accent2: #bf3989; --screen: #0d1117; --screen-text: #e6edf3;
-  --working: #9a6700; --blocked: #0969da; --done: #1a7f37; --idle: #8c959f; --bad: #cf222e;
-  --shadow: 0 1px 2px rgba(31, 35, 40, .04), 0 2px 6px rgba(31, 35, 40, .04);
+  color-scheme: light dark;
+  --bg: light-dark(#f6f7f9, #0d1117); --card: light-dark(#ffffff, #161b22);
+  --line: light-dark(#e3e6ea, #262c34); --line-strong: light-dark(#d0d7de, #30363d);
+  --text: light-dark(#1f2328, #e6edf3); --dim: light-dark(#656d76, #8b949e); --faint: light-dark(#8c959f, #6e7681);
+  --accent: light-dark(#8250df, #a78bfa); --accent2: light-dark(#bf3989, #db61a2);
+  --screen: light-dark(#0d1117, #010409); --screen-text: #e6edf3;
+  --working: light-dark(#9a6700, #d29922); --blocked: light-dark(#0969da, #58a6ff); --done: light-dark(#1a7f37, #3fb950);
+  --idle: light-dark(#8c959f, #6e7681); --bad: light-dark(#cf222e, #f85149);
+  --shadow: 0 1px 2px light-dark(rgba(31, 35, 40, .04), transparent), 0 2px 6px light-dark(rgba(31, 35, 40, .04), transparent);
   --radius: 14px;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #0d1117; --card: #161b22; --line: #262c34; --line-strong: #30363d; --text: #e6edf3; --dim: #8b949e; --faint: #6e7681;
-    --accent: #a78bfa; --accent2: #db61a2; --screen: #010409;
-    --working: #d29922; --blocked: #58a6ff; --done: #3fb950; --idle: #6e7681; --bad: #f85149;
-    --shadow: none;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; background: var(--bg); color: var(--text); }
 body {
@@ -57,6 +60,7 @@ header h1 .ctl { background: linear-gradient(90deg, #f0883e, var(--accent2), var
 .conn { display: none; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--bad); padding: 3px 9px; border-radius: 99px; background: color-mix(in srgb, var(--bad) 12%, transparent); white-space: nowrap; }
 .conn.show { display: inline-flex; }
 .conn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.icon-btn.theme { width: 32px; padding: 0; color: var(--dim); font-size: 16px; }
 
 main { padding: 4px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); max-width: 720px; margin: 0 auto; }
 h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
@@ -208,6 +212,7 @@ select#kind { flex: 0 0 100px; }
   <header>
     <h1 class="mono">agent<span class="ctl">ctl</span></h1>
     <span class="conn" id="conn" role="status"></span>
+    <button class="icon-btn theme" id="theme" type="button"></button>
   </header>
   <main>
     <h2>New work</h2>
@@ -463,6 +468,26 @@ $("#new").addEventListener("submit", async e => {
     syncStart();
   }
 });
+
+// Theme: auto follows the system; the button cycles auto → light → dark.
+const THEMES = { "": ["◐", "Theme: auto"], light: ["☀", "Theme: light"], dark: ["☾", "Theme: dark"] };
+const BAR = { light: "#f6f7f9", dark: "#0d1117" };
+function renderTheme() {
+  const theme = document.documentElement.dataset.theme;
+  for (const m of document.querySelectorAll('meta[name="theme-color"]')) m.content = BAR[theme ?? (/dark/.test(m.media) ? "dark" : "light")];
+  const [icon, label] = THEMES[theme ?? ""];
+  $("#theme").textContent = icon;
+  $("#theme").title = label;
+  $("#theme").setAttribute("aria-label", label);
+}
+$("#theme").addEventListener("click", () => {
+  const next = { "": "light", light: "dark", dark: "" }[document.documentElement.dataset.theme ?? ""];
+  if (next) document.documentElement.dataset.theme = next;
+  else delete document.documentElement.dataset.theme;
+  store.set("theme", next);
+  renderTheme();
+});
+renderTheme();
 
 $("#home").addEventListener("click", e => {
   const d = e.target.closest("[data-dismiss]");
