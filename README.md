@@ -54,6 +54,9 @@ agentctl review eng-123 --fix     # second agent reviews, author fixes the findi
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
 agentctl watch --install          # notifications + local names, runs at login
+
+agentctl machine add dev@vm-1     # set up another machine (a Linux VM)
+agentctl --on vm-1 ENG-123        # start work there; list, go, ship ... work as usual
 ```
 
 **Inside a worktree, leave out the name.** `agentctl ship`, `agentctl dev`, `agentctl destroy` and the others work on the worktree you are in (see [Picking a worktree](#picking-a-worktree)).
@@ -180,6 +183,45 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on the tailnet, never the public internet. Only your own Tailscale user gets in (tailscale serve tells the app who calls), and it can only do these things, never run a shell. `agentctl phone off` takes it off the tailnet. The Mac must be awake.
 
 **Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one), then "Show Result".
+
+## Machines
+
+Run agents on other machines too, like Linux VMs that never sleep, and keep using agentctl from your Mac as before. Every machine runs its own agentctl, Herdr server and watch service, and keeps its own worktrees, ports, reviews and destroys; it keeps working when your Mac sleeps. Your Mac (the hub) only talks to them with `ssh <machine> agentctl ...`, over one shared connection each. The machines are Herdr's saved machines, so they also show in your Herdr sidebar. More in [docs/fleet-plan.md](docs/fleet-plan.md).
+
+**Set one up.** Create an Ubuntu VM with [examples/cloud-init.yaml](examples/cloud-init.yaml) (it joins your tailnet), store the tokens its agents use once per account, then add it:
+
+```sh
+agentctl machine tokens personal                                  # once: Claude, GitHub, ... tokens, in your keychain
+agentctl machine add dev@vm-1 --group hetzner --account personal
+```
+
+`machine add` runs `herdr machine add` (which installs Herdr there), copies agentctl over (`make install` builds it for Linux), gives the machine your config and the tokens of its account, installs the skill and the watch service (a systemd user service), offers to install Claude Code and to clone the repos you have here, and runs `doctor` there. It asks before it installs anything, and running it again only does what is missing. It also writes `[machines.<label>]` with its ssh `target` to your config: a machine is part of the fleet when it has that section, so machines you saved for herdr alone are left alone. On a second Mac, copy the section over (or run `machine add` there too). The machine also gets your git name and email (agents commit) and your `~/.claude/CLAUDE.md` when it has none. Nobody logs in on the machine: Claude uses `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) and git push and gh use `GH_TOKEN`, loaded from `~/.config/agentctl/secrets.env` by the shell agents run in. Linear and Sentry tools that log in through a browser do not work there; give their API keys instead.
+
+**Where work goes.** `--on` takes a machine, a group, `any` (the least busy) or `local`. Without it, work goes to `default_machine` (this machine when not set), and when that is full (`max_agents`) or offline, to the least busy machine that has the repo. The choice is printed (`→ vm-2 (3/8 agents, load 1.2)`). Machines with `sleeps = true` come last. A repo with `account = "work"` only goes to machines with that account, so work code stays on work machines:
+
+```toml
+default_machine = "hetzner"
+
+[machines.vm-1]          # the label in herdr machine list
+group = "hetzner"
+account = "personal"
+max_agents = 8
+
+[machines.hanse-mbp]     # this Mac, by its short host name (or [machines.local])
+account = "work"
+
+[repos.camino]
+account = "work"
+default_machine = "local"
+```
+
+Work started on a machine gets this checkout's `copy` files (`.env` and the like) and your branch prefix.
+
+**The rest works as before.** `list` shows every machine's agents with a `MACHINE` column (a machine that does not answer shows what it had, marked offline). Names find their machine: `agentctl ship eng-123` works when eng-123 is on vm-1, and `eng-123@vm-1` says it outright. `next` goes through all machines. Any command takes `--on vm-1` to run there (`agentctl gc --on vm-1`, `agentctl doctor --all`). The watch service follows the other machines: notifications for their agents (click one to go there), and their apps on local names, `https://eng-123.myapp.local`, carried over ssh. Two Macs can both be hubs: the one nobody has used for 10 minutes keeps quiet. With `push_url = "https://ntfy.sh/<topic>"` notifications also go to [ntfy](https://ntfy.sh): from a Mac only when nobody has used it for 10 minutes, from a Linux hub always. `push_url` only counts in a machine's own config, not in the config a hub sends it. An agent on another machine that waits right after it started (a trust or login prompt) gets a notification too. When a machine does not answer, `list`, `next` and names skip it at once if the watch service already knows it is down. `go` asks the machine's Herdr to focus the agent; pick the machine in Herdr's sidebar if it does not show.
+
+**Keep them current.** `make install` builds agentctl for Linux too; `make sync` (or `agentctl machine sync`) copies it, the config and the tokens to every machine. The new agentctl only replaces the old one once it arrived whole and runs there, and sync never goes back to an older build than a machine has (another Mac synced a newer one) unless you pass `--force`. A machine gets your config without the `[repos.<name>]` sections it does not take (a work repo's setup stays off a personal VM), stamped with where it came from; when two Macs sync, the last one wins, and sync says so. A machine with an older agentctl says so instead of doing the wrong thing. `agentctl machine list` shows them all. `agentctl machine remove vm-1` refuses while it has work that exists nowhere else (uncommitted, or commits not pushed); delete the VM after that.
+
+Not on Linux machines: `board` (Whiteboard is a Mac app), and the phone app only shows the agents of the machine it runs on.
 
 ## Ports
 

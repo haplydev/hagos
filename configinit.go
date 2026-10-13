@@ -539,17 +539,22 @@ func inString(ranges [][2]int, i int) bool {
 // sectionBounds finds [repos.<name>] and its sub-tables in config text,
 // including the comment lines right above it.
 func sectionBounds(text, name string) (start, end int, ok bool) {
-	prefix := "repos." + name
+	return tableBounds(text, "repos."+name)
+}
+
+// tableBounds finds the [prefix] table and its subtables in text.
+func tableBounds(text, prefix string) (start, end int, ok bool) {
+	prefix = strings.ReplaceAll(prefix, `"`, "") // [machines."10.0.0.1"] is machines.10.0.0.1
 	locs := headerLocs(text)
 	for i, loc := range locs {
-		key := strings.Trim(text[loc[2]:loc[3]], `"`)
+		key := strings.ReplaceAll(text[loc[2]:loc[3]], `"`, "")
 		if key != prefix {
 			continue
 		}
 		// The match can take blank lines above the header along; start at its line.
 		start, end = strings.LastIndex(text[:loc[0]+strings.Index(text[loc[0]:], "[")], "\n")+1, len(text)
 		for _, next := range locs[i+1:] {
-			k := text[next[2]:next[3]]
+			k := strings.ReplaceAll(text[next[2]:next[3]], `"`, "")
 			if k != prefix && !strings.HasPrefix(k, prefix+".") {
 				end = next[0]
 				break
@@ -585,8 +590,13 @@ func repoSection(text, name string) string {
 }
 
 func replaceSection(text, name, section string) string {
+	return replaceTable(text, "repos."+name, section)
+}
+
+// replaceTable puts section in place of the [prefix] table, or at the end.
+func replaceTable(text, prefix, section string) string {
 	section = strings.TrimRight(section, "\n")
-	if s, e, ok := sectionBounds(text, name); ok {
+	if s, e, ok := tableBounds(text, prefix); ok {
 		return text[:s] + section + text[e:]
 	}
 	if strings.TrimSpace(text) == "" {
@@ -596,7 +606,12 @@ func replaceSection(text, name, section string) string {
 }
 
 func removeSection(text, name string) string {
-	s, e, ok := sectionBounds(text, name)
+	return removeTable(text, "repos."+name)
+}
+
+// removeTable takes the [prefix] table and its subtables out of text.
+func removeTable(text, prefix string) string {
+	s, e, ok := tableBounds(text, prefix)
 	if !ok {
 		return text
 	}

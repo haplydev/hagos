@@ -162,6 +162,11 @@ func ensurePorts(t *target) (map[string]string, error) {
 	if len(missing) == 0 {
 		return fileEnv, nil
 	}
+	unlock, err := startLock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	env := map[string]string{}
 	n, err := strconv.Atoi(fileEnv[slotVar])
 	if err != nil || n < 1 {

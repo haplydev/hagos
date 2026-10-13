@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -39,14 +40,22 @@ func (a *app) watch() error {
 	fmt.Println("agentctl watch: notifying when agents need you or finish (Ctrl-C to stop)")
 
 	rt := newRouter()
-	rt.serve(a.cfg.ProxyPort)
-	if ca, err := loadOrCreateCA(); err != nil {
-		fmt.Fprintf(os.Stderr, "no https: %v\n", err)
-	} else {
-		rt.serveTLS(a.cfg.HTTPSPort, ca)
-		_ = writeCABundle() // follows macOS root certificate updates
+	// Local names are for the Mac you sit at. A Linux server has no browser
+	// and cannot listen on port 80 as you.
+	if runtime.GOOS == "darwin" {
+		rt.serve(a.cfg.ProxyPort)
+		if ca, err := loadOrCreateCA(); err != nil {
+			fmt.Fprintf(os.Stderr, "no https: %v\n", err)
+		} else {
+			rt.serveTLS(a.cfg.HTTPSPort, ca)
+			_ = writeCABundle() // follows macOS root certificate updates
+		}
 	}
 	newRemote(a).serve()
+	setPushURL(a.cfg.PushURL)
+	fw := newFleetWatch()
+	fw.start(a.cfg)
+	rn := &remoteNotifier{}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -67,8 +76,13 @@ func (a *app) watch() error {
 		if tick > 0 {
 			time.Sleep(watchInterval)
 		}
+		states := fw.snapshot()
+		rn.tick(states)
 		agents, err := a.h.Agents()
 		if err != nil {
+			if tick%30 == 0 {
+				a.ensureHerdrServer()
+			}
 			continue // herdr may be restarting; try again
 		}
 		wss, err := a.h.Workspaces()
@@ -79,7 +93,11 @@ func (a *app) watch() error {
 		for _, w := range wss {
 			labels[w.WorkspaceID] = w.Label
 		}
-		rt.update(cache.routes(wss, agents))
+		routes := fw.routes(a.cfg.HTTPSPort)
+		for host, r := range cache.routes(wss, agents) {
+			routes[host] = r // this machine's own names win
+		}
+		rt.update(routes)
 		a.destroyRequested(wss)
 		reviewTabs := a.reviewTabIDs(wss, agents)
 		byWS := map[string]Workspace{}
@@ -175,6 +193,14 @@ func describeAgent(ag Agent) string {
 // notify shows a macOS notification. With terminal-notifier, clicking it
 // focuses the agent in herdr and brings the terminal forward.
 func notify(title, body, sound, agent string) {
+	// A Mac you sit at shows it; push is for when you are away from it.
+	if runtime.GOOS != "darwin" || userAway() {
+		pushNotify(title, body)
+	}
+	if runtime.GOOS != "darwin" {
+		fmt.Printf("%s  %s: %s\n", time.Now().Format("15:04:05"), title, body)
+		return
+	}
 	if tn, err := exec.LookPath("terminal-notifier"); err == nil {
 		args := []string{"-title", "agentctl", "-subtitle", title, "-message", body,
 			"-sound", sound, "-group", "agentctl-" + agent}
@@ -222,6 +248,84 @@ func watchLock() (func(), error) {
 	return func() { f.Close() }, nil
 }
 
+// ensureHerdrServer starts herdr's server when it is not running, on a
+// machine nobody sits at: after a reboot nothing else would start it, and
+// agents need it.
+func (a *app) ensureHerdrServer() {
+	if runtime.GOOS == "darwin" {
+		return // the herdr app or a terminal starts it
+	}
+	if _, err := exec.LookPath("herdr"); err != nil {
+		fmt.Printf("%s  herdr is not on PATH (%s), so its server cannot be started\n", time.Now().Format("15:04:05"), os.Getenv("PATH"))
+		return
+	}
+	if herdrServerRunning(a.h) {
+		return
+	}
+	log, err := os.OpenFile(filepath.Join(logDir(), "herdr-server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer log.Close()
+	cmd := exec.Command("herdr", "server") // runs in the foreground, so detach it
+	cmd.Env = os.Environ()
+	if a.h.Session != "" {
+		cmd.Env = append(cmd.Env, "HERDR_SESSION="+a.h.Session) // herdr server reads the session from here
+	}
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.Dir, _ = os.UserHomeDir()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Start() == nil {
+		fmt.Printf("%s  started the herdr server\n", time.Now().Format("15:04:05"))
+		go func() { _ = cmd.Wait() }() // reap it if it stops
+	}
+}
+
+// herdrServerRunning asks herdr status whether its server runs.
+func herdrServerRunning(h Herdr) bool {
+	args := []string{"status"}
+	if h.Session != "" {
+		args = append([]string{"--session", h.Session}, args...)
+	}
+	out, _ := exec.Command("herdr", args...).CombinedOutput()
+	return herdrStatusField(string(out), "server", "status") == "running"
+}
+
+// herdrStatusField reads "key: value" in a section of herdr status.
+func herdrStatusField(status, section, key string) string {
+	i := strings.Index(status, section+":")
+	if i < 0 {
+		return ""
+	}
+	for _, line := range strings.Split(status[i:], "\n")[1:] {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasSuffix(line, ":") {
+			break
+		}
+		if k, v, ok := strings.Cut(line, ":"); ok && k == key {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// startLock is held while a start picks its port slot, so starts from the
+// CLI, the phone app and hubs at the same time never get the same one.
+func startLock() (func(), error) {
+	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(stateDir(), "start.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
 func plistPath() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Library", "LaunchAgents", watchLabel+".plist")
@@ -230,6 +334,9 @@ func plistPath() string {
 // installWatch registers a LaunchAgent that runs `agentctl watch` at login
 // and restarts it if it stops.
 func installWatch() error {
+	if runtime.GOOS == "linux" {
+		return installSystemd()
+	}
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -237,8 +344,7 @@ func installWatch() error {
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
 	}
-	home, _ := os.UserHomeDir()
-	logPath := filepath.Join(home, "Library", "Logs", "agentctl-watch.log")
+	logPath := filepath.Join(logDir(), "agentctl-watch.log")
 	env := map[string]string{"PATH": os.Getenv("PATH")}
 	if app := firstNonEmpty(os.Getenv("AGENTCTL_TERMINAL_APP"), os.Getenv("__CFBundleIdentifier")); app != "" {
 		env["AGENTCTL_TERMINAL_APP"] = app
@@ -292,6 +398,9 @@ func installWatch() error {
 }
 
 func uninstallWatch() error {
+	if runtime.GOOS == "linux" {
+		return uninstallSystemd()
+	}
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	_ = exec.Command("launchctl", "bootout", domain+"/"+watchLabel).Run()
 	if err := os.Remove(plistPath()); err != nil && !os.IsNotExist(err) {
@@ -299,6 +408,113 @@ func uninstallWatch() error {
 	}
 	fmt.Println("Stopped agentctl watch and removed it from login.")
 	return nil
+}
+
+const systemdUnit = "agentctl-watch.service"
+
+func systemdUnitPath() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "systemd", "user", systemdUnit)
+}
+
+// installSystemd is installWatch on Linux: a systemd user service. KillMode
+// process: a restart (every sync) must not take the herdr server it may have
+// started, and with it every agent, along.
+func installSystemd() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// Without linger the service stops when the ssh session ends, and
+	// systemctl --user may not even reach your user manager. cloud-init
+	// gives sudo without a password, so try it.
+	if !lingerOn() {
+		_ = exec.Command("sudo", "-n", "loginctl", "enable-linger", os.Getenv("USER")).Run()
+		bus := fmt.Sprintf("/run/user/%d/bus", os.Getuid())
+		for i := 0; i < 20 && !lingerOn(); i++ {
+			time.Sleep(500 * time.Millisecond)
+		}
+		for i := 0; i < 20; i++ {
+			if _, err := os.Stat(bus); err == nil {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		if !lingerOn() {
+			return fmt.Errorf("your user services do not run without a login here. Run on %s: sudo loginctl enable-linger %s", localName(), os.Getenv("USER"))
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	env := fmt.Sprintf("Environment=%s\n", systemdQuote("PATH="+os.Getenv("PATH")))
+	if s := os.Getenv("AGENTCTL_HERDR_SESSION"); s != "" {
+		env += fmt.Sprintf("Environment=%s\n", systemdQuote("AGENTCTL_HERDR_SESSION="+s))
+	}
+	unit := fmt.Sprintf(`[Unit]
+Description=agentctl watch: auto review, destroy requests, events for the hub
+After=network-online.target
+
+[Service]
+ExecStart=%s watch
+Restart=always
+RestartSec=5
+KillMode=process
+%s
+[Install]
+WantedBy=default.target
+`, systemdQuote(self), env)
+	if err := os.MkdirAll(filepath.Dir(systemdUnitPath()), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(systemdUnitPath(), []byte(unit), 0o644); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"daemon-reload"}, {"enable", systemdUnit}, {"restart", systemdUnit}} {
+		if out, err := systemctl(args...).CombinedOutput(); err != nil {
+			return fmt.Errorf("systemctl --user %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		}
+	}
+	fmt.Printf("Installed %s. It runs now and at every boot.\nLog: journalctl --user -u %s\n", tilde(systemdUnitPath()), systemdUnit)
+	return nil
+}
+
+func uninstallSystemd() error {
+	_ = systemctl("disable", "--now", systemdUnit).Run()
+	if err := os.Remove(systemdUnitPath()); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	_ = systemctl("daemon-reload").Run()
+	fmt.Println("Stopped agentctl watch and removed the service.")
+	return nil
+}
+
+// systemctl runs systemctl --user. Some ssh logins do not set
+// XDG_RUNTIME_DIR, and without it systemctl cannot find your user manager.
+func systemctl(args ...string) *exec.Cmd {
+	cmd := exec.Command("systemctl", append([]string{"--user"}, args...)...)
+	cmd.Env = os.Environ()
+	if os.Getenv("XDG_RUNTIME_DIR") == "" {
+		dir := fmt.Sprintf("/run/user/%d", os.Getuid())
+		if _, err := os.Stat(dir); err == nil {
+			cmd.Env = append(cmd.Env, "XDG_RUNTIME_DIR="+dir)
+		}
+	}
+	return cmd
+}
+
+// lingerOn tells whether your user services run without a login.
+func lingerOn() bool {
+	out, err := exec.Command("loginctl", "show-user", os.Getenv("USER"), "--property=Linger").Output()
+	return err == nil && strings.TrimSpace(string(out)) == "Linger=yes"
+}
+
+func systemdQuote(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "%", "%%").Replace(s) + `"`
 }
 
 func xmlEscape(s string) string {

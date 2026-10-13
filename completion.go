@@ -32,6 +32,21 @@ func (a *app) complete(args []string) error {
 		for _, kr := range knownRepos(a.cfg) {
 			fmt.Printf("%s:%s\n", kr.Name, tilde(kr.Path))
 		}
+	case "machines":
+		groups := map[string]bool{}
+		for _, m := range machines(a.cfg) {
+			desc := m.Target
+			if m.Local {
+				desc = "this machine"
+			}
+			fmt.Printf("%s:%s\n", m.Name, strings.ReplaceAll(desc, ":", `\:`))
+			if g := m.Cfg.Group; g != "" && !groups[g] {
+				groups[g] = true
+				fmt.Printf("%s:group\n", g)
+			}
+		}
+		fmt.Println("any:the least busy machine")
+		fmt.Println("local:this machine")
 	}
 	return nil
 }
@@ -88,6 +103,18 @@ func (a *app) completeNames() []string {
 		}
 		lines = append(lines, name+":"+strings.ReplaceAll(desc, ":", `\:`))
 	}
+	// What other machines had when last asked: no waiting for them here.
+	if !isNode() {
+		for _, m := range remoteMachines(a.cfg) {
+			for _, r := range cachedRows(m.Name) {
+				desc := r.Repo + " · " + r.Status + " on " + m.Name
+				if r.Description != "" && r.Description != "-" {
+					desc += " · " + truncate(r.Description, 60)
+				}
+				lines = append(lines, r.Name+"@"+m.Name+":"+strings.ReplaceAll(desc, ":", `\:`))
+			}
+		}
+	}
 	sort.Strings(lines)
 	return lines
 }
@@ -99,6 +126,12 @@ _agentctl_names() {
   local -a names
   names=(${(f)"$(agentctl __complete names 2>/dev/null)"})
   _describe -t worktrees 'worktree' names
+}
+
+_agentctl_machines() {
+  local -a machines
+  machines=(${(f)"$(agentctl __complete machines 2>/dev/null)"})
+  _describe -t machines 'machine' machines
 }
 
 _agentctl_repos() {
@@ -127,6 +160,7 @@ _agentctl() {
     'board:explain the change on Whiteboard'
     'destroy:stop the agent and remove the worktree'
     'config:show, edit or set up the config'
+    'machine:your other machines'
     'watch:notifications and local names'
     'doctor:check the setup'
     'completion:print the shell completion script'
@@ -139,6 +173,7 @@ _agentctl() {
     '(-f --focus)'{-f,--focus}'[focus the tab in Herdr]'
     '(-n --dry-run)'{-n,--dry-run}'[show what would happen]'
     '--session[herdr session]:session:'
+    '--on[run on another machine]:machine:_agentctl_machines'
     '(-h --help)'{-h,--help}'[show help]'
   )
 
@@ -180,7 +215,11 @@ _agentctl() {
             '--keep-branch[keep the git branch]' \
             '1:worktree:_agentctl_names' ;;
         list|ls)
-          _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns"))' ;;
+          _arguments $common '--all[worktrees of all repos]' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns" json\:"for scripts"))' ;;
+        machine|machines)
+          _arguments '1:action:((list\:"the machines" add\:"set a machine up" sync\:"push agentctl, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account"))' '*:machine:_agentctl_machines' ;;
+        doctor)
+          _arguments $common '--all[every machine]' ;;
         config)
           _arguments $common \
             '--local[write <repo>/.agentctl.toml]' \

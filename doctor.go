@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -79,19 +80,46 @@ func (a *app) doctor() error {
 			d.warn("gh is not logged in (ship and gc need it)", "gh auth login")
 		}
 	}
-	d.tool("fzf", []string{"--version"}, false, "brew install fzf", "for the worktree and repo pickers")
-	d.tool("terminal-notifier", []string{"-version"}, false, "brew install terminal-notifier", "so clicking a notification jumps to the agent")
-	d.tool("hunk", []string{"--version"}, false, "brew install hunk", "for the diff tab in new worktrees")
-	if d.tool("whiteboard", []string{"version"}, false, "https://dev.fast/install", "for agentctl board") {
-		if !hasWhiteboardPlugin("claude") {
-			d.warn("claude is not connected to Whiteboard (agentctl board needs it)", "whiteboard connect claude")
+	mac := runtime.GOOS == "darwin"
+	if mac {
+		d.tool("fzf", []string{"--version"}, false, "brew install fzf", "for the worktree and repo pickers")
+		d.tool("terminal-notifier", []string{"-version"}, false, "brew install terminal-notifier", "so clicking a notification jumps to the agent")
+		d.tool("hunk", []string{"--version"}, false, "brew install hunk", "for the diff tab in new worktrees")
+		if d.tool("whiteboard", []string{"version"}, false, "https://dev.fast/install", "for agentctl board") {
+			if !hasWhiteboardPlugin("claude") {
+				d.warn("claude is not connected to Whiteboard (agentctl board needs it)", "whiteboard connect claude")
+			}
+		}
+	} else {
+		d.ok("not on Linux: board (Whiteboard is a Mac app), local names and notifications (the hub has them)")
+	}
+	if secrets := readSecrets(); len(secrets) > 0 {
+		d.section("Tokens from the hub (" + tilde(secretsPath()) + ")")
+		for _, k := range sortedKeys(secrets) {
+			d.ok(k)
+		}
+		if secrets["CLAUDE_CODE_OAUTH_TOKEN"] == "" {
+			d.warn("no CLAUDE_CODE_OAUTH_TOKEN: Claude asks to log in", "on the hub: agentctl machine tokens <account>, then agentctl machine sync")
+		}
+		home, _ := os.UserHomeDir()
+		for _, rc := range []string{".bashrc", ".zshrc"} {
+			if data, err := os.ReadFile(filepath.Join(home, rc)); err == nil && strings.Contains(string(data), secretsRCLine()) {
+				d.ok("~/" + rc + " loads them for agents")
+			}
 		}
 	}
 
 	d.section("Config")
 	home := filepath.Join(configHome(), "config.toml")
 	homeText, err := os.ReadFile(home)
+	hubText, hubErr := os.ReadFile(filepath.Join(configHome(), hubConfigFile))
+	if hubErr == nil {
+		first, _, _ := strings.Cut(string(hubText), "\n")
+		d.ok(tilde(filepath.Join(configHome(), hubConfigFile)) + ": " + firstNonEmpty(strings.TrimPrefix(first, "# agentctl "), "the hub's config"))
+		homeText = append(append(homeText, '\n'), hubText...)
+	}
 	switch {
+	case os.IsNotExist(err) && hubErr == nil:
 	case os.IsNotExist(err):
 		d.warn("no "+tilde(home)+" (defaults only)", "agentctl config init, in a repo you use")
 	default:
@@ -126,7 +154,9 @@ func (a *app) doctor() error {
 
 	d.section("Watch service (notifications, local names)")
 	plist := plistPath()
-	if _, err := os.Stat(plist); err != nil {
+	if !mac {
+		d.checkSystemd()
+	} else if _, err := os.Stat(plist); err != nil {
 		d.warn("not set up to start at login", "agentctl watch --install")
 	} else if out, err := exec.Command("plutil", "-extract", "ProgramArguments.0", "raw", plist).Output(); err == nil {
 		if bin := strings.TrimSpace(string(out)); !samePath(bin, self) {
@@ -137,8 +167,12 @@ func (a *app) doctor() error {
 	}
 	if watchServiceRunning() {
 		d.ok("running")
-		d.checkProxy(a.cfg.ProxyPort)
-		d.checkHTTPS(a.cfg.HTTPSPort)
+		if mac {
+			d.checkProxy(a.cfg.ProxyPort)
+			d.checkHTTPS(a.cfg.HTTPSPort)
+		}
+	} else if !mac {
+		d.fail("not running: no auto reviews, and the hub sees no changes from here", "agentctl watch --install (log: journalctl --user -u "+systemdUnit+")")
 	} else {
 		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "agentctl watch --install (or check ~/Library/Logs/agentctl-watch.log)")
 	}
@@ -168,14 +202,20 @@ func (a *app) doctor() error {
 		}
 	}
 
-	d.section("Shell completion")
-	comp := filepath.Join(os.Getenv("HOME"), ".local", "share", "zsh", "site-functions", "_agentctl")
-	if data, err := os.ReadFile(comp); err != nil {
-		d.warn("zsh completion is not installed", "make install, or agentctl completion zsh > <dir in $fpath>/_agentctl")
-	} else if string(data) != zshCompletion {
-		d.warn("zsh completion is out of date", "make install")
-	} else {
-		d.ok("zsh completion is current")
+	if !isNode() {
+		d.checkFleet(a.cfg)
+	}
+
+	if mac {
+		d.section("Shell completion")
+		comp := filepath.Join(os.Getenv("HOME"), ".local", "share", "zsh", "site-functions", "_agentctl")
+		if data, err := os.ReadFile(comp); err != nil {
+			d.warn("zsh completion is not installed", "make install, or agentctl completion zsh > <dir in $fpath>/_agentctl")
+		} else if string(data) != zshCompletion {
+			d.warn("zsh completion is out of date", "make install")
+		} else {
+			d.ok("zsh completion is current")
+		}
 	}
 
 	if a.r != nil {
@@ -238,6 +278,68 @@ func (d *doctorReport) tool(name string, versionArgs []string, required bool, fi
 	return true
 }
 
+// checkSystemd checks the watch service on Linux.
+func (d *doctorReport) checkSystemd() {
+	if _, err := os.Stat(systemdUnitPath()); err != nil {
+		d.warn("not set up to start at boot", "agentctl watch --install")
+		return
+	}
+	if out, _ := systemctl("is-enabled", systemdUnit).Output(); strings.TrimSpace(string(out)) != "enabled" {
+		d.warn(systemdUnit+" is not enabled", "agentctl watch --install")
+	} else {
+		d.ok("starts at boot (" + systemdUnit + ")")
+	}
+	if !lingerOn() {
+		d.fail("it stops when you log out, and does not start at boot", "sudo loginctl enable-linger "+os.Getenv("USER"))
+	}
+}
+
+// checkFleet lists the other machines and whether they answer.
+func (d *doctorReport) checkFleet(cfg Config) {
+	others := remoteMachines(cfg)
+	if len(others) == 0 {
+		return
+	}
+	d.section("Other machines (agentctl machine list)")
+	for _, res := range eachMachine(others, 10*time.Second, fetchInfo) {
+		switch {
+		case res.err != nil:
+			d.warn(res.err.Error(), "agentctl doctor --on "+res.m.Name)
+		case !res.val.Watch:
+			d.warn(res.m.Name+": its watch service is not running", "agentctl machine sync "+res.m.Name)
+		default:
+			d.ok(fmt.Sprintf("%s: agentctl %s, %d agents", res.m.Name, res.val.Version, res.val.Agents))
+		}
+	}
+	for name := range cfg.Machines {
+		if name == "local" || name == localName() {
+			continue
+		}
+		found := false
+		for _, m := range others {
+			found = found || m.Name == name
+		}
+		if !found {
+			d.warn(fmt.Sprintf("[machines.%s] matches no machine in herdr (renamed?)", name), "herdr machine list; rename the section to match")
+		}
+	}
+}
+
+// doctorAll runs doctor here and on every other machine.
+func (a *app) doctorAll() error {
+	failed := 0
+	for _, m := range machines(a.cfg) {
+		fmt.Printf("\n━━ %s ━━\n", m.Name)
+		if err := m.run("doctor"); err != nil {
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d machine(s) have problems", failed)
+	}
+	return nil
+}
+
 func (d *doctorReport) checkHerdr(h Herdr) {
 	if _, err := exec.LookPath("herdr"); err != nil {
 		d.fail("herdr not found", "https://herdr.dev")
@@ -249,22 +351,7 @@ func (d *doctorReport) checkHerdr(h Herdr) {
 	}
 	out, _ := exec.Command("herdr", args...).CombinedOutput()
 	status := string(out)
-	field := func(section, key string) string {
-		i := strings.Index(status, section+":")
-		if i < 0 {
-			return ""
-		}
-		for _, line := range strings.Split(status[i:], "\n")[1:] {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasSuffix(line, ":") {
-				break
-			}
-			if k, v, ok := strings.Cut(line, ":"); ok && k == key {
-				return strings.TrimSpace(v)
-			}
-		}
-		return ""
-	}
+	field := func(section, key string) string { return herdrStatusField(status, section, key) }
 	client, server := field("client", "version"), field("server", "version")
 	switch {
 	case field("server", "status") != "running":

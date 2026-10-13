@@ -77,22 +77,149 @@ func (a *app) resolve(name string) (*target, error) {
 	return t, nil
 }
 
+// listRow is one line of agentctl list. -o json prints these; a hub reads
+// them from its other machines.
+type listRow struct {
+	Machine     string  `json:"machine,omitempty"`
+	Name        string  `json:"name"`
+	Status      string  `json:"status"`
+	Review      string  `json:"review"`
+	Cost        string  `json:"cost"`
+	CostUSD     float64 `json:"cost_usd,omitempty"`
+	Ports       string  `json:"ports"`
+	Repo        string  `json:"repo"`
+	Branch      string  `json:"branch"`
+	Description string  `json:"description"`
+	Agent       string  `json:"agent"`
+	Kind        string  `json:"kind,omitempty"`
+	Slot        string  `json:"slot"`
+	Assigned    string  `json:"assigned"`
+	Workspace   string  `json:"workspace"`
+	Path        string  `json:"path"`
+	Pane        string  `json:"pane,omitempty"`
+	Focused     bool    `json:"focused,omitempty"`
+	Offline     bool    `json:"offline,omitempty"` // a hub's last known row of a machine that did not answer
+}
+
 func (a *app) list() error {
-	var wide bool
+	var wide, asJSON bool
 	switch a.o.output {
 	case "":
 	case "wide":
 		wide = true
+	case "json":
+		asJSON = true
 	default:
-		return fmt.Errorf("unknown output format %q (supported: wide)", a.o.output)
+		return fmt.Errorf("unknown output format %q (supported: wide, json)", a.o.output)
 	}
-	wss, err := a.h.Workspaces()
+	// Ask the other machines while this one looks at its own.
+	var remote []machineResult[[]listRow]
+	done := make(chan struct{})
+	others := []Machine{}
+	if !asJSON {
+		others = remoteMachines(a.cfg)
+	}
+	up, down := reachable(others)
+	go func() {
+		remote = eachMachine(up, 6*time.Second, fetchRows)
+		for _, m := range others {
+			if why, ok := down[m.Name]; ok {
+				remote = append(remote, machineResult[[]listRow]{m: m, err: errors.New(why + " (the watch service cannot reach it)")})
+			}
+		}
+		close(done)
+	}()
+	rows, err := a.listRows(a.o.all)
 	if err != nil {
 		return err
+	}
+	if asJSON {
+		if rows == nil {
+			rows = []listRow{}
+		}
+		return json.NewEncoder(os.Stdout).Encode(rows)
+	}
+	<-done
+	var notes []string
+	if len(others) > 0 {
+		for i := range rows {
+			rows[i].Machine = localName()
+		}
+	}
+	for _, res := range remote {
+		if res.err != nil {
+			cached := cachedRows(res.m.Name)
+			note := fmt.Sprintf("%s did not answer: %v", res.m.Name, res.err)
+			if info, err := os.Stat(rowsCachePath(res.m.Name)); err == nil && len(cached) > 0 {
+				note += fmt.Sprintf(" (its rows are from %s)", info.ModTime().Format("Jan 2 15:04"))
+			}
+			notes = append(notes, note)
+			for _, r := range cached {
+				r.Machine, r.Offline, r.Status = res.m.Name, true, "offline"
+				rows = append(rows, r)
+			}
+			continue
+		}
+		rows = append(rows, res.val...)
+	}
+
+	fleet := len(others) > 0
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	// NAME is what go/dev/destroy take. AGENT is herdr's name for the agent,
+	// which herdr drops when the agent in the pane exits or is replaced.
+	header := "NAME\tSTATUS\tREVIEW\tCOST\tPORTS\tREPO\tBRANCH\tDESCRIPTION"
+	if wide {
+		header += "\tAGENT\tSLOT\tASSIGNED\tWORKSPACE\tPATH"
+	}
+	if fleet {
+		header = "MACHINE\t" + header
+	}
+	fmt.Fprintln(tw, header)
+	total, counted := 0.0, 0
+	for _, r := range rows {
+		line := ""
+		if fleet {
+			line = r.Machine + "\t"
+		}
+		desc := r.Description
+		if !wide {
+			desc = truncate(desc, 50)
+		}
+		line += strings.Join([]string{r.Name, r.Status, r.Review, r.Cost, r.Ports, r.Repo, r.Branch, desc}, "\t")
+		if wide {
+			line += "\t" + strings.Join([]string{r.Agent, r.Slot, r.Assigned, orDash(r.Workspace), tilde(r.Path)}, "\t")
+		}
+		fmt.Fprintln(tw, line)
+		if r.CostUSD > 0 {
+			total += r.CostUSD
+			counted++
+		}
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if counted > 0 {
+		fmt.Printf("\nCost at API prices, all Claude sessions in each worktree: %s total\n", formatUSD(total, true))
+	}
+	if len(notes) > 0 {
+		fmt.Println()
+		for _, n := range notes {
+			fmt.Println("! " + n)
+		}
+	}
+	return nil
+}
+
+// listRows are this machine's agents, and the worktrees without one: of the
+// repo you are in, or with all of every known repo.
+func (a *app) listRows(all bool) ([]listRow, error) {
+	wss, err := a.h.Workspaces()
+	if err != nil {
+		return nil, err
 	}
 	agents, err := a.h.Agents()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	byID := map[string]Workspace{}
 	for _, w := range wss {
@@ -118,14 +245,6 @@ func (a *app) list() error {
 		}
 	}
 
-	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	// NAME is what go/dev/destroy take. AGENT is herdr's name for the agent,
-	// which herdr drops when the agent in the pane exits or is replaced.
-	if wide {
-		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tCOST\tPORTS\tREPO\tBRANCH\tDESCRIPTION\tAGENT\tSLOT\tASSIGNED\tWORKSPACE\tPATH")
-	} else {
-		fmt.Fprintln(tw, "NAME\tSTATUS\tREVIEW\tCOST\tPORTS\tREPO\tBRANCH\tDESCRIPTION")
-	}
 	// Finding ports takes a few hundred ms (lsof); do it while the rest runs.
 	listeningCh := make(chan map[string][]int, 1)
 	go func() { listeningCh <- listeningByDir() }()
@@ -133,16 +252,18 @@ func (a *app) list() error {
 	gotListening := false
 	costs := loadCostCache()
 	defer costs.save()
-	total, counted := 0.0, map[string]bool{}
+	counted := map[string]bool{}
 	seen := map[string]bool{}
-	row := func(agent, kind, title, status, path, ws string) {
-		desc := orDash(describeWork(kind, title, path))
-		repo, branch, slot, review, cost, ports, assigned := "-", "-", "-", "-", "-", "-", "-"
-		if r, err := findRepo(path); err == nil {
-			cfg := a.cfgFor(r)
-			repo, branch = r.Name, orDash(r.Branch)
-			env := readEnv(filepath.Join(r.Checkout, cfg.EnvFile))
-			slot = orDash(env[slotVar])
+	var rows []listRow
+	row := func(ag Agent, status, path, ws string) {
+		r := listRow{Name: filepath.Base(path), Status: status, Review: "-", Cost: "-", Ports: "-", Repo: "-", Branch: "-",
+			Description: orDash(describeWork(ag.Kind, ag.Title, path)), Agent: orDash(ag.Name), Kind: ag.Kind, Slot: "-",
+			Assigned: "-", Workspace: ws, Path: path, Pane: ag.PaneID, Focused: ag.Focused}
+		if gr, err := findRepo(path); err == nil {
+			cfg := a.cfgFor(gr)
+			r.Repo, r.Branch = gr.Name, orDash(gr.Branch)
+			env := readEnv(filepath.Join(gr.Checkout, cfg.EnvFile))
+			r.Slot = orDash(env[slotVar])
 			var set []string
 			for _, k := range sortedKeys(cfg.Ports) {
 				if v, ok := env[k]; ok {
@@ -150,7 +271,7 @@ func (a *app) list() error {
 				}
 			}
 			if len(set) > 0 {
-				assigned = strings.Join(set, " ")
+				r.Assigned = strings.Join(set, " ")
 			}
 			if !gotListening {
 				listening, gotListening = <-listeningCh, true
@@ -159,36 +280,31 @@ func (a *app) list() error {
 			// count processes running in the checkout itself, not below it.
 			web, _ := strconv.Atoi(env[cfg.WebPort])
 			var inUse []int
-			if r.Checkout == r.Primary {
-				inUse = portsIn(map[string][]int{r.Checkout: listening[r.Checkout]}, r.Checkout, web)
+			if gr.Checkout == gr.Primary {
+				inUse = portsIn(map[string][]int{gr.Checkout: listening[gr.Checkout]}, gr.Checkout, web)
 			} else {
-				inUse = portsIn(listening, r.Checkout, web)
+				inUse = portsIn(listening, gr.Checkout, web)
 			}
 			if len(inUse) > 0 {
 				var ps []string
 				for _, p := range inUse {
 					ps = append(ps, strconv.Itoa(p))
 				}
-				ports = strings.Join(ps, " ")
+				r.Ports = strings.Join(ps, " ")
 			}
-			review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ws])
+			r.Review = reviewState(&target{repo: gr, cfg: cfg, path: gr.Checkout, branch: gr.Branch}, reviewing[ws])
 			// The primary checkout's logs are all your own sessions there,
 			// not one agent's work.
-			if r.Checkout != r.Primary {
-				usd, ok := costs.worktreeCost(r.Checkout)
-				cost = formatUSD(usd, ok)
-				if ok && !counted[r.Checkout] {
-					counted[r.Checkout] = true
-					total += usd
+			if gr.Checkout != gr.Primary {
+				usd, ok := costs.worktreeCost(gr.Checkout)
+				r.Cost = formatUSD(usd, ok)
+				if ok && !counted[gr.Checkout] {
+					counted[gr.Checkout] = true
+					r.CostUSD = usd
 				}
 			}
 		}
-		if wide {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-				filepath.Base(path), status, review, cost, ports, repo, branch, desc, agent, slot, assigned, orDash(ws), tilde(path))
-			return
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", filepath.Base(path), status, review, cost, ports, repo, branch, truncate(desc, 50))
+		rows = append(rows, r)
 	}
 	for _, ag := range agents {
 		if reviewTabs[ag.TabID] {
@@ -199,33 +315,38 @@ func (a *app) list() error {
 			path = w.Worktree.CheckoutPath
 		}
 		seen[path] = true
-		row(orDash(ag.Name), ag.Kind, ag.Title, ag.AgentStatus, path, ag.WorkspaceID)
+		row(ag, ag.AgentStatus, path, ag.WorkspaceID)
 	}
 
-	// Worktrees in this repo that have no agent right now.
-	if a.r != nil {
-		wts, _ := a.r.Worktrees()
+	// Worktrees that have no agent right now.
+	var repos []*Repo
+	if all {
+		for _, kr := range knownRepos(a.cfg) {
+			if r, err := findRepo(kr.Path); err == nil {
+				repos = append(repos, r)
+			}
+		}
+	} else if a.r != nil {
+		repos = []*Repo{a.r}
+	}
+	for _, r := range repos {
+		wts, _ := r.Worktrees()
 		for _, wt := range wts {
 			// Tools like review bots keep throwaway worktrees inside .git; skip them.
-			if seen[wt.Path] || wt.Path == a.r.Primary || strings.Contains(wt.Path, "/.git/") {
+			if seen[wt.Path] || samePath(wt.Path, r.Primary) || strings.Contains(wt.Path, "/.git/") {
 				continue
 			}
+			seen[wt.Path] = true
 			ws, status := "", "stopped"
 			for _, w := range wss {
 				if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, wt.Path) {
 					ws, status = w.WorkspaceID, "no agent"
 				}
 			}
-			row("-", "", "", status, wt.Path, ws)
+			row(Agent{}, status, wt.Path, ws)
 		}
 	}
-	if err := tw.Flush(); err != nil {
-		return err
-	}
-	if len(counted) > 0 {
-		fmt.Printf("\nCost at API prices, all Claude sessions in each worktree: %s total\n", formatUSD(total, true))
-	}
-	return nil
+	return rows, nil
 }
 
 func (a *app) cfgFor(r *Repo) Config {
@@ -271,7 +392,10 @@ func (a *app) goTo(args []string) error {
 	if err := a.h.Focus(t.ws, tab); err != nil {
 		return err
 	}
-	if os.Getenv("HERDR_ENV") != "1" {
+	switch {
+	case isNode():
+		fmt.Printf("Focused %s on %s.\n", filepath.Base(t.path), localName())
+	case os.Getenv("HERDR_ENV") != "1":
 		fmt.Printf("Focused herdr workspace %s. Run `herdr` to attach.\n", t.ws)
 	}
 	return nil
@@ -340,8 +464,8 @@ func (a *app) destroy(args []string) error {
 }
 
 func destroyLogPath() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Library", "Logs", "agentctl-destroy.log")
+	_ = os.MkdirAll(logDir(), 0o755)
+	return filepath.Join(logDir(), "agentctl-destroy.log")
 }
 
 const destroyRequestFile = ".agentctl/destroy"
@@ -546,20 +670,28 @@ func dirExists(p string) bool {
 // stopProcessesIn sends SIGTERM (then SIGKILL) to processes whose working
 // directory is dir or below it.
 func stopProcessesIn(dir string) int {
-	out, err := exec.Command("lsof", "-d", "cwd", "-Fpn").Output()
-	if err != nil && len(out) == 0 {
-		return 0
-	}
 	var pids []int
-	pid := 0
-	for _, line := range strings.Split(string(out), "\n") {
-		switch {
-		case strings.HasPrefix(line, "p"):
-			pid, _ = strconv.Atoi(line[1:])
-		case strings.HasPrefix(line, "n"):
-			p := line[1:]
-			if pid > 0 && pid != os.Getpid() && (p == dir || strings.HasPrefix(p, dir+"/")) {
-				pids = append(pids, pid)
+	inside := func(pid int, p string) {
+		if pid > 0 && pid != os.Getpid() && (p == dir || strings.HasPrefix(p, dir+"/")) {
+			pids = append(pids, pid)
+		}
+	}
+	if onLinux() {
+		for pid, cwd := range procCwds() {
+			inside(pid, cwd)
+		}
+	} else {
+		out, err := exec.Command("lsof", "-d", "cwd", "-Fpn").Output()
+		if err != nil && len(out) == 0 {
+			return 0
+		}
+		pid := 0
+		for _, line := range strings.Split(string(out), "\n") {
+			switch {
+			case strings.HasPrefix(line, "p"):
+				pid, _ = strconv.Atoi(line[1:])
+			case strings.HasPrefix(line, "n"):
+				inside(pid, line[1:])
 			}
 		}
 	}
@@ -741,7 +873,7 @@ func (a *app) resolvePath(name string, wss []Workspace, agents []Agent, checkout
 	}
 	switch len(found) {
 	case 0:
-		return "", fmt.Errorf("no agent or worktree matches %q (see agentctl list)", name)
+		return "", noMatchError(fmt.Sprintf("no agent or worktree matches %q (see agentctl list)", name))
 	case 1:
 		return found[0], nil
 	}
@@ -760,7 +892,7 @@ func (a *app) resolvePath(name string, wss []Workspace, agents []Agent, checkout
 	for _, p := range found {
 		options = append(options, repoOf(p)+"/"+filepath.Base(p))
 	}
-	if fzf, err := exec.LookPath("fzf"); err == nil && interactive() {
+	if fzf, err := exec.LookPath("fzf"); err == nil && interactive() && !a.noPick {
 		cmd := exec.Command(fzf, "--height=40%", "--reverse", "--prompt=which> ",
 			"--header="+name+" is in more than one repo")
 		cmd.Stdin, cmd.Stderr = strings.NewReader(strings.Join(options, "\n")+"\n"), os.Stderr

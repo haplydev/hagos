@@ -1,0 +1,55 @@
+#cloud-config
+# An Ubuntu VM (Hetzner or any other) ready for `agentctl machine add`.
+# Paste it as "Cloud config" when you create the server, after changing the
+# three CHANGE values. Then, from your Mac:
+#
+#   agentctl machine add dev@<server name> --group hetzner --account personal
+#
+# Security, before you create it:
+# - Give the server a Hetzner Cloud Firewall with no inbound rules. Tailscale
+#   needs none, and dev servers that listen on 0.0.0.0 (Next.js, Docker
+#   ports) are then not on the internet.
+# - Use a single-use (not reusable) Tailscale auth key: agents on the VM can
+#   read this file back from Hetzner's metadata service.
+# - Agents run as dev with sudo and no password: they can do anything on the
+#   VM. Keep secrets you care about off it; the tokens it gets are its own.
+#
+# In your Tailscale ACL: let yourself in without a browser check (or the
+# hub's background ssh calls stop working now and then), and do not let the
+# VMs open connections to your Macs:
+#
+#   "tagOwners": {"tag:agent-vm": ["autogroup:admin"]},
+#   "acls": [{"action": "accept", "src": ["autogroup:member"], "dst": ["*:*"]},
+#            {"action": "accept", "src": ["tag:agent-vm"], "dst": ["tag:agent-vm:*"]}],
+#   "ssh": [{"action": "accept", "src": ["autogroup:member"],
+#            "dst": ["tag:agent-vm"], "users": ["autogroup:nonroot"]}]
+#
+# Tools agents use (mise, nvm, pnpm ...) belong in ~/.bashrc as usual:
+# agentctl runs commands there in an interactive shell.
+
+users:
+  - name: dev                       # CHANGE if you like; agents run as this user
+    shell: /bin/bash
+    groups: [sudo]
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAA... you@mac  # CHANGE: your public key (cat ~/.ssh/id_ed25519.pub)
+
+package_update: true
+packages:
+  - git
+  - gh            # ship, gc, and git push with GH_TOKEN
+  - curl
+  - jq
+  - ripgrep
+  - build-essential
+  - unzip
+
+runcmd:
+  # On the tailnet, with Tailscale ssh. CHANGE: a tagged auth key from
+  # https://login.tailscale.com/admin/settings/keys
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  - tailscale up --auth-key=tskey-auth-CHANGE --ssh --advertise-tags=tag:agent-vm
+  # The user's services (agentctl watch, and through it the herdr server)
+  # run without a login and start at boot.
+  - loginctl enable-linger dev

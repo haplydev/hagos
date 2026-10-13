@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -83,6 +85,11 @@ func (h Herdr) call(out any, args ...string) error {
 		args = append([]string{"--session", h.Session}, args...)
 	}
 	cmd := exec.Command("herdr", args...)
+	if h.Session != "" {
+		// Inside a herdr pane, HERDR_SOCKET_PATH points at that pane's
+		// server and wins over --session.
+		cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "HERDR_SOCKET_PATH=") })
+	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr := cmd.Run()
@@ -196,6 +203,7 @@ func (h Herdr) AgentStart(name, kind, paneID string, agentArgs []string) (blocke
 	if len(agentArgs) > 0 {
 		args = append(append(args, "--"), agentArgs...)
 	}
+	h.waitShellPrompt(paneID)
 	// A fresh tab needs a moment before its shell reaches the prompt.
 	deadline := time.Now().Add(20 * time.Second)
 	for {
@@ -215,6 +223,34 @@ func (h Herdr) AgentStart(name, kind, paneID string, agentArgs []string) (blocke
 		}
 		return false, err
 	}
+}
+
+// readyProbe is typed into a new shell before the agent. It prints
+// "agentctl-ready", which its typed form (agentctl""-ready, echoed by the
+// terminal as you type) does not contain: seeing it means the shell has run
+// it. The leading space keeps it out of the shell history.
+const readyProbe = ` clear; echo agentctl""-ready`
+
+// waitShellPrompt waits until the shell in pane has finished starting and
+// reads its own input. herdr types `agent start` as soon as the shell runs,
+// while it may still be loading its rc files, and those can eat typed text:
+// oh-my-zsh's update check switches the terminal mode and reads one key
+// ("claude" became "laude", or the closing quote went missing). The probe
+// may get mangled the same way, so a failed one is cleared and typed again.
+// It reports whether the shell answered; agent start goes ahead either way.
+func (h Herdr) waitShellPrompt(pane string) bool {
+	for try := 0; try < 4; try++ {
+		if try > 0 {
+			_ = h.call(nil, "pane", "send-keys", pane, "ctrl+c") // drop what is left of the last one
+		}
+		if h.PaneRun(pane, readyProbe) != nil {
+			return false
+		}
+		if h.call(nil, "pane", "wait-output", pane, "--regex", `(?m)^agentctl-ready\s*$`, "--timeout", "5000") == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // awaitAgent waits for herdr to see an agent in the pane. It returns

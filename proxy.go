@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -11,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,34 +44,60 @@ type route struct {
 	localhost        bool   // send Host: localhost:<port> (proxy_localhost)
 	https            bool   // the repo has https = true: send http to https
 	httpsPort        int
+	machine          Machine // the app runs on another machine (Name != "")
 }
 
 type router struct {
 	mu     sync.RWMutex
 	routes map[string]route
-	mdns   map[string][]*exec.Cmd
+	mdns   map[string][]*publisher
+}
+
+// publisher is one dns-sd process announcing a name.
+type publisher struct {
+	cmd  *exec.Cmd
+	done chan struct{} // closed when it exits
+}
+
+func (p *publisher) exited() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
 }
 
 func newRouter() *router {
 	// dns-sd processes left over from a watcher that was killed hard.
 	_ = exec.Command("pkill", "-f", "dns-sd -lo -P "+mdnsServicePrefix).Run()
-	return &router{routes: map[string]route{}, mdns: map[string][]*exec.Cmd{}}
+	return &router{routes: map[string]route{}, mdns: map[string][]*publisher{}}
 }
 
 // publish announces host on this machine only. Both an IPv4 and an IPv6
 // record are needed: with only one, lookups wait 5s for the other to time out.
-func publish(host string) []*exec.Cmd {
-	var cmds []*exec.Cmd
+func publish(host string) []*publisher {
+	var ps []*publisher
 	for _, ip := range []string{"127.0.0.1", "::1"} {
 		cmd := exec.Command("dns-sd", "-lo", "-P", mdnsServicePrefix+host, "_http._tcp", "local", "80", host, ip)
 		if err := cmd.Start(); err != nil {
 			fmt.Fprintf(os.Stderr, "publish %s: %v\n", host, err)
 			continue
 		}
-		go func() { _ = cmd.Wait() }()
-		cmds = append(cmds, cmd)
+		p := &publisher{cmd: cmd, done: make(chan struct{})}
+		go func() {
+			_ = cmd.Wait()
+			close(p.done)
+		}()
+		ps = append(ps, p)
 	}
-	return cmds
+	return ps
+}
+
+func unpublish(ps []*publisher) {
+	for _, p := range ps {
+		_ = p.cmd.Process.Kill()
+	}
 }
 
 // update replaces the route table and starts/stops name publishing to match.
@@ -76,16 +105,15 @@ func (r *router) update(routes map[string]route) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.routes = routes
-	for host, cmds := range r.mdns {
-		if _, ok := routes[host]; !ok {
-			for _, cmd := range cmds {
-				_ = cmd.Process.Kill()
-			}
+	for host, ps := range r.mdns {
+		// Gone, or a dns-sd that died (killed from outside): publish again.
+		if _, ok := routes[host]; !ok || slices.ContainsFunc(ps, (*publisher).exited) {
+			unpublish(ps)
 			delete(r.mdns, host)
 		}
 	}
 	for host := range routes {
-		if _, ok := r.mdns[host]; !ok {
+		if _, ok := r.mdns[host]; !ok && runtime.GOOS == "darwin" {
 			r.mdns[host] = publish(host)
 		}
 	}
@@ -94,12 +122,10 @@ func (r *router) update(routes map[string]route) {
 func (r *router) stop() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for _, cmds := range r.mdns {
-		for _, cmd := range cmds {
-			_ = cmd.Process.Kill()
-		}
+	for _, ps := range r.mdns {
+		unpublish(ps)
 	}
-	r.mdns = map[string][]*exec.Cmd{}
+	r.mdns = map[string][]*publisher{}
 }
 
 func (r *router) lookup(host string) (route, bool) {
@@ -149,7 +175,14 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	// localhost, not 127.0.0.1: Node dev servers (Vite) often listen on ::1 only.
 	target := &url.URL{Scheme: "http", Host: "localhost:" + strconv.Itoa(rt.port)}
+	where := ""
+	var transport http.RoundTripper
+	if rt.machine.Name != "" {
+		where = "@" + rt.machine.Name
+		transport = remoteTransport(rt.machine)
+	}
 	proxy := &httputil.ReverseProxy{
+		Transport: transport,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = pr.In.Host // the app sees its own name (CSRF, links)
@@ -160,7 +193,7 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			pr.SetXForwarded()
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			start := fmt.Sprintf("<pre>agentctl dev %s</pre>", html.EscapeString(rt.name))
+			start := fmt.Sprintf("<pre>agentctl dev %s</pre>", html.EscapeString(rt.name+where))
 			if rt.name == "main" {
 				start = "<p>its dev server in the main checkout (" + html.EscapeString(tilde(rt.path)) + "), the way you usually do.</p>"
 			}
@@ -186,11 +219,15 @@ func (r *router) table(repo, scheme string) string {
 			continue
 		}
 		branch := "-"
-		if gr, err := findRepo(rt.path); err == nil && gr.Branch != "" {
+		if rt.machine.Name != "" {
+			branch = ""
+		} else if gr, err := findRepo(rt.path); err == nil && gr.Branch != "" {
 			branch = gr.Branch
 		}
 		app := `<span class="off">stopped</span> <code>agentctl dev ` + html.EscapeString(rt.name) + `</code>`
-		if c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", rt.port), 200*time.Millisecond); err == nil {
+		if rt.machine.Name != "" {
+			app = `on ` + html.EscapeString(rt.machine.Name)
+		} else if c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", rt.port), 200*time.Millisecond); err == nil {
 			c.Close()
 			app = `<span class="on">running</span>`
 		}
@@ -352,6 +389,32 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 		routes[index] = route{host: index, repo: repo, index: true, https: cfg.HTTPS, httpsPort: cfg.HTTPSPort}
 	}
 	return routes
+}
+
+// remoteTransports reuse connections per machine: one ssh -W stream can
+// carry many requests.
+var (
+	remoteTransportsMu sync.Mutex
+	remoteTransports   = map[string]*http.Transport{}
+)
+
+func remoteTransport(m Machine) *http.Transport {
+	remoteTransportsMu.Lock()
+	defer remoteTransportsMu.Unlock()
+	if t, ok := remoteTransports[m.Name]; ok {
+		return t
+	}
+	t := &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			_, p, _ := net.SplitHostPort(addr)
+			port, _ := strconv.Atoi(p)
+			return dialSSH(ctx, m, port)
+		},
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+	}
+	remoteTransports[m.Name] = t
+	return t
 }
 
 // watchServiceRunning tells whether some `agentctl watch` holds the lock.

@@ -28,6 +28,16 @@
 # port_stride = 10                # slot N gets base + N * stride
 # linear_teams = ["ENG"]          # IDs with these prefixes are Linear issues of this repo
 # sentry_projects = ["MYAPP"]     # IDs with these prefixes are Sentry issues of this repo
+# default_machine = "hetzner"     # where new work goes: a machine, a group, "any" or "local" (default)
+# account = "work"                # only machines with this account take this repo's work
+# push_url = "https://ntfy.sh/x"  # also send notifications here (ntfy)
+#
+# [machines.vm-1]                 # another machine, by its label in `herdr machine list`
+# group = "hetzner"               # --on hetzner picks the least busy of the group
+# account = "personal"            # the Claude account it uses; machine sync gives it that account's tokens
+# max_agents = 8                  # it takes no more; work goes elsewhere
+# sleeps = true                   # a laptop: picked last
+# repos = ["myapp"]               # the repos it takes (default: all it has)
 #
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000

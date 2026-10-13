@@ -1,8 +1,13 @@
-install:
+# Commit time first, so machine sync can tell which build is newer.
+VERSION := $(shell git log -1 --format=%cd --date=format:%Y%m%d.%H%M 2>/dev/null)-$(shell git describe --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -X main.version=$(VERSION)
+DIST := $(HOME)/.local/share/agentctl/dist
+
+install: dist
 	@# Build next to the target and move it into place: overwriting a binary in
 	@# place makes macOS kill the new one (OS_REASON_CODESIGNING).
 	@mkdir -p $(HOME)/.local/bin
-	go build -o $(HOME)/.local/bin/.agentctl.new .
+	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl.new .
 	@# Unload the watcher first: macOS kills a running process whose binary is
 	@# swapped out, and a crashed or stopped service restarts only after 30s.
 	@launchctl bootout gui/$$(id -u)/dev.agentctl.watch 2>/dev/null || true
@@ -16,6 +21,18 @@ install:
 	@if [ -d $(HOME)/.gemini ]; then mkdir -p $(HOME)/.gemini/config/skills/agentctl && cp skill/SKILL.md $(HOME)/.gemini/config/skills/agentctl/SKILL.md; fi
 	@# Load the watcher again (starts at once) if it is installed.
 	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist 2>/dev/null || true; fi
+	@if [ -n "$$(herdr machine list --json 2>/dev/null | grep '"id"')" ]; then echo "Other machines still run the old agentctl: make sync (or agentctl machine sync)"; fi
+
+# agentctl for other machines, which agentctl machine add/sync copies there.
+dist:
+	@mkdir -p $(DIST)
+	@for p in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64; do \
+		GOOS=$${p%/*} GOARCH=$${p#*/} CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(DIST)/agentctl-$${p%/*}-$${p#*/} . || exit 1; \
+	done
+
+# Push this agentctl, the config and the tokens to every other machine.
+sync:
+	$(HOME)/.local/bin/agentctl machine sync --all
 
 test:
 	go test ./...
@@ -24,4 +41,4 @@ test:
 fmt:
 	gofmt -l -w .
 
-.PHONY: install test fmt
+.PHONY: install dist sync test fmt

@@ -42,6 +42,9 @@ Usage:
                                    an existing home or local config the other way
   agentctl doctor                  check the setup and say how to fix problems
   agentctl completion zsh          print the zsh completion script
+  agentctl machine [list|add|sync|remove|tokens]
+                                   your other machines: start work there with
+                                   --on, and see it all here (docs/fleet-plan.md)
   agentctl watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
                                    at login (--uninstall); --trust trusts its
@@ -74,13 +77,16 @@ Options:
   --force             (destroy) also when there are uncommitted or unpushed changes
   --keep-branch       (destroy) keep the git branch
   --session NAME      herdr session to use (or AGENTCTL_HERDR_SESSION)
+  --on MACHINE        run on another machine: a machine, a group, any or local
+                      (default: default_machine, else this one). Names also
+                      take a machine: agentctl go eng-123@vm-1
 
 Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help bool
-	branch, base, agent, session, forceKind, repo, output                                                                                      string
+	branch, base, agent, session, forceKind, repo, output, on                                                                                  string
 	args                                                                                                                                       []string
 }
 
@@ -99,6 +105,11 @@ func parseArgs(argv []string) (options, error) {
 			return argv[i], nil
 		}
 		var err error
+		// agentctl machine has its own options.
+		if len(o.args) == 0 && (a == "machine" || a == "machines") {
+			o.args = append(o.args, argv[i:]...)
+			return o, nil
+		}
 		switch name, _, _ := strings.Cut(a, "="); name {
 		case "--":
 			o.args = append(o.args, argv[i+1:]...)
@@ -159,6 +170,8 @@ func parseArgs(argv []string) (options, error) {
 			o.session, err = value()
 		case "-o", "--output":
 			o.output, err = value()
+		case "--on":
+			o.on, err = value()
 		default:
 			// kubectl style: -owide
 			if strings.HasPrefix(a, "-o") && len(a) > 2 && !strings.HasPrefix(a, "--") {
@@ -179,7 +192,9 @@ func parseArgs(argv []string) (options, error) {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "agentctl:", err)
+		if err != errAlreadyShown {
+			fmt.Fprintln(os.Stderr, "agentctl:", err)
+		}
 		os.Exit(1)
 	}
 }
@@ -205,6 +220,10 @@ func run(argv []string) error {
 	if err != nil {
 		return err
 	}
+	loadSecrets()
+	if err := checkProtocol(); err != nil {
+		return err
+	}
 	if len(o.args) > 0 && o.args[0] == "completion" {
 		return completion(o.args[1:])
 	}
@@ -216,7 +235,16 @@ func run(argv []string) error {
 	// doctor must run even when herdr is missing or the config is broken.
 	if len(o.args) > 0 && o.args[0] == "doctor" {
 		a, _ := looseApp(o)
+		if routed, err := a.route(argv); routed {
+			return err
+		}
 		return a.doctor()
+	}
+	// A hub sets machines up with node commands before herdr is on their
+	// PATH, or while their config is not there yet.
+	if len(o.args) > 0 && o.args[0] == "node" {
+		a, _ := looseApp(o)
+		return a.node(o.args[1:])
 	}
 	// So must config edit and init: they are how a broken config gets fixed.
 	if len(o.args) > 1 && o.args[0] == "config" && (o.args[1] == "edit" || o.args[1] == "init") {
@@ -245,9 +273,16 @@ func run(argv []string) error {
 	}
 	a := &app{o: o, r: r, cfg: cfg, h: Herdr{Session: o.session}}
 
+	// A command for another machine goes there.
+	if routed, err := a.route(argv); routed {
+		return err
+	}
+
 	// These work from anywhere, not only inside a repo.
 	if len(o.args) > 0 {
 		switch o.args[0] {
+		case "machine", "machines":
+			return a.machineCmd(o.args[1:])
 		case "list", "ls":
 			return a.list()
 		case "go", "open":
@@ -287,6 +322,10 @@ func run(argv []string) error {
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
 	if repoErr != nil || o.repo != "" {
 		if r, err = pickRepo(cfg, o.repo, parseTask(o.args, o.forceKind, cfg)); err != nil {
+			// The repo may only be on another machine.
+			if o.repo != "" && !isNode() {
+				return a.startElsewhere(argv, o.repo)
+			}
 			return err
 		}
 		if cfg, err = loadConfig(r); err != nil {
@@ -298,6 +337,19 @@ func run(argv []string) error {
 		a.r, a.cfg = r, cfg
 	}
 	task := parseTask(o.args, o.forceKind, cfg)
+	// --here is this checkout, so this machine.
+	if !isNode() && (!o.here || o.on != "") {
+		m, err := a.place(o.on, a.r.Name, a.cfg)
+		if err != nil {
+			return err
+		}
+		if !m.Local {
+			if o.here {
+				return errors.New("--here works on this machine only")
+			}
+			return a.startOn(m, argv)
+		}
+	}
 	if o.here {
 		if o.branch != "" {
 			return errors.New("--here works on the current branch; drop --branch")
@@ -308,10 +360,11 @@ func run(argv []string) error {
 }
 
 type app struct {
-	o   options
-	r   *Repo
-	cfg Config
-	h   Herdr
+	o      options
+	r      *Repo
+	cfg    Config
+	h      Herdr
+	noPick bool // resolvePath never asks which one
 }
 
 // launch creates (or reuses) a worktree for the task and starts the agent in it.
@@ -394,8 +447,15 @@ func (a *app) launch(task Task) error {
 
 	env, portEnv := map[string]string{}, map[string]string{}
 	if len(bases) > 0 || len(a.cfg.Env) > 0 {
+		// One start at a time picks a slot: a slot counts as taken once its
+		// env file is written, so the lock is held until then.
+		unlock, err := startLock()
+		if err != nil {
+			return err
+		}
 		n, ports, err := allocatePorts(a.r, a.cfg, bases, path)
 		if err != nil {
+			unlock()
 			return err
 		}
 		vars["n"] = strconv.Itoa(n)
@@ -408,7 +468,9 @@ func (a *app) launch(task Task) error {
 		for k, v := range a.cfg.Env {
 			env[k] = expand(v, vars)
 		}
-		if err := writeEnv(path, a.cfg.EnvFile, env); err != nil {
+		err = writeEnv(path, a.cfg.EnvFile, env)
+		unlock()
+		if err != nil {
 			return err
 		}
 		// The env file is agentctl's; keep agents from committing it.
@@ -429,7 +491,7 @@ func (a *app) launch(task Task) error {
 				cmd.Env = append(cmd.Env, k+"="+env[k])
 			}
 			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("prepare failed: %w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), branch)
+				return fmt.Errorf("prepare failed: %w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
 			}
 		}
 	}
@@ -496,7 +558,7 @@ func (a *app) launch(task Task) error {
 	}
 	fmt.Printf("  herdr      workspace %s %q: %s\n", ws, label, tabs)
 	if !a.o.focus {
-		fmt.Printf("\nJump in with: agentctl go %s\n", slug)
+		fmt.Printf("\nJump in with: agentctl go %s\n", hubName(slug))
 	}
 	return nil
 }
@@ -520,7 +582,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 			if a.o.focus {
 				return a.h.Focus(ws, ag.TabID)
 			}
-			fmt.Printf("Jump in with: agentctl go %s\n", filepath.Base(path))
+			fmt.Printf("Jump in with: agentctl go %s\n", hubName(filepath.Base(path)))
 			return nil
 		}
 	}

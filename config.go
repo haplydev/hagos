@@ -48,6 +48,12 @@ type Config struct {
 	DefaultRepo    string            `toml:"default_repo,omitempty"`
 	Path           string            `toml:"path,omitempty"` // in [repos.<name>]: where the repo lives
 
+	// Fleet (see fleet.go). default_machine and account also work per repo.
+	DefaultMachine string                   `toml:"default_machine,omitempty"`
+	Account        string                   `toml:"account,omitempty"` // only machines logged in to this account
+	Machines       map[string]MachineConfig `toml:"machines,omitempty"`
+	PushURL        string                   `toml:"push_url,omitempty"` // ntfy topic URL for push notifications
+
 	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	Sources   []string `toml:"-"` // the files (and sections) this config was read from
 
@@ -69,12 +75,16 @@ func defaultConfig() Config {
 		Ports:        map[string]int{},
 		Env:          map[string]string{},
 		Prompts:      map[string]string{},
+		Machines:     map[string]MachineConfig{},
 		ReposDirs:    []string{"~/dev", "~/src", "~/code", "~/projects"},
 	}
 }
 
 // userPrefix is "<login name>/", the default start of every branch name.
 func userPrefix() string {
+	if p, ok := os.LookupEnv("AGENTCTL_BRANCH_PREFIX"); ok {
+		return p // a hub's: see Machine.agentctlCommand
+	}
 	name := os.Getenv("USER")
 	if u, err := user.Current(); err == nil && u.Username != "" {
 		name = u.Username
@@ -93,42 +103,23 @@ func configHome() string {
 	return filepath.Join(home, ".config", "agentctl")
 }
 
+// hubConfigFile is the config a hub pushed to this machine (agentctl
+// machine sync). It is read before config.toml, so the machine's own config
+// wins.
+const hubConfigFile = "hub.toml"
+
 func loadConfig(r *Repo) (Config, error) {
 	cfg := defaultConfig()
 
-	global := filepath.Join(configHome(), "config.toml")
-	if data, err := os.ReadFile(global); err == nil {
-		var raw map[string]toml.Primitive
-		md, err := toml.Decode(string(data), &raw)
-		if err != nil {
-			return cfg, fmt.Errorf("%s: %w", global, err)
-		}
-		if err := cfg.apply(md, raw); err != nil {
-			return cfg, fmt.Errorf("%s: %w", global, err)
-		}
-		cfg.Sources = append(cfg.Sources, global)
-		if p, ok := raw["repos"]; ok {
-			var repos map[string]map[string]toml.Primitive
-			if err := md.PrimitiveDecode(p, &repos); err != nil {
-				return cfg, fmt.Errorf("%s: repos: %w", global, err)
-			}
-			for _, name := range sortedKeys(repos) {
-				if p, ok := repos[name]["path"]; ok {
-					var path string
-					if err := md.PrimitiveDecode(p, &path); err == nil {
-						cfg.RepoPaths = append(cfg.RepoPaths, path)
-					}
-				}
-			}
-			if rc, ok := repos[r.Name]; ok && r.Name != "" {
-				if err := cfg.apply(md, rc); err != nil {
-					return cfg, fmt.Errorf("%s: repos.%s: %w", global, r.Name, err)
-				}
-				cfg.Sources = append(cfg.Sources, global+" [repos."+r.Name+"]")
-			}
-		}
+	if err := cfg.applyHome(filepath.Join(configHome(), hubConfigFile), r); err != nil {
+		return cfg, err
 	}
-
+	// Push notifications come from the hub that follows this machine, not
+	// from every machine its config went to.
+	cfg.PushURL = ""
+	if err := cfg.applyHome(filepath.Join(configHome(), "config.toml"), r); err != nil {
+		return cfg, err
+	}
 	if r.Primary == "" {
 		return cfg, nil // outside a repo: only the home config applies
 	}
@@ -145,6 +136,47 @@ func loadConfig(r *Repo) (Config, error) {
 		cfg.Sources = append(cfg.Sources, local)
 	}
 	return cfg, nil
+}
+
+// applyHome applies a home config file (missing is fine): its top level,
+// then the [repos.<name>] section for r.
+func (cfg *Config) applyHome(global string, r *Repo) error {
+	data, err := os.ReadFile(global)
+	if err != nil {
+		return nil
+	}
+	var raw map[string]toml.Primitive
+	md, err := toml.Decode(string(data), &raw)
+	if err != nil {
+		return fmt.Errorf("%s: %w", global, err)
+	}
+	if err := cfg.apply(md, raw); err != nil {
+		return fmt.Errorf("%s: %w", global, err)
+	}
+	cfg.Sources = append(cfg.Sources, global)
+	p, ok := raw["repos"]
+	if !ok {
+		return nil
+	}
+	var repos map[string]map[string]toml.Primitive
+	if err := md.PrimitiveDecode(p, &repos); err != nil {
+		return fmt.Errorf("%s: repos: %w", global, err)
+	}
+	for _, name := range sortedKeys(repos) {
+		if p, ok := repos[name]["path"]; ok {
+			var path string
+			if err := md.PrimitiveDecode(p, &path); err == nil {
+				cfg.RepoPaths = append(cfg.RepoPaths, path)
+			}
+		}
+	}
+	if rc, ok := repos[r.Name]; ok && r.Name != "" {
+		if err := cfg.apply(md, rc); err != nil {
+			return fmt.Errorf("%s: repos.%s: %w", global, r.Name, err)
+		}
+		cfg.Sources = append(cfg.Sources, global+" [repos."+r.Name+"]")
+	}
+	return nil
 }
 
 // apply overwrites only the keys a layer defines. Tables ([ports], [env],

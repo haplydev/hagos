@@ -212,6 +212,9 @@ type listener struct {
 // folders. netstat finds the listeners quickly; lsof then only looks up the
 // working folders of those processes.
 func listeners() []listener {
+	if onLinux() {
+		return procListeners()
+	}
 	out, err := exec.Command("netstat", "-anv", "-p", "tcp").Output()
 	if err != nil {
 		return nil
