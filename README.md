@@ -52,6 +52,7 @@ agentctl destroy eng-123          # stop agent, teardown, remove worktree + bran
 
 agentctl dev eng-123              # start the dev server, open https://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
+agentctl feedback eng-123         # the agent acts on comments people left on the PR
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
 agentctl watch --install          # notifications + local names, runs at login
@@ -144,6 +145,12 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 - Re-reviews keep the earlier ones: before a new review starts, the old one moves to `.agentctl/reviews/<date>-<commit>.md`, `--show` lists them, and the new reviewer is told to check which earlier findings are fixed instead of repeating them.
 
 **Auto review.** With `auto_review = true` for a repo, the watch service reviews every new commit on a branch: once the author has been idle for 30 seconds a reviewer starts, and its findings go straight to the author, who fixes and commits, which starts the next round. At most `auto_review_rounds` (default 2) rounds per branch, so they cannot loop forever; a manual `agentctl review` starts the count again. The agent is told to commit when a piece of work is done. Each review costs tokens.
+
+## PR comments
+
+`agentctl feedback eng-123` hands what other people wrote on the branch's pull request to the agent that wrote the code: unresolved review threads (with file and line), review summaries and PR comments, the ones it has not had yet. Your own comments and bots are left out. They go into `.agentctl/pr-feedback.md`, and the agent fixes what is right, says why for what it skips, and commits. It pushes nothing and posts nothing; it writes one reply per thread or comment into `.agentctl/pr-replies.json`. `agentctl ship` then pushes and posts those replies (in the review threads, and one PR comment for the rest), so reviewers only read "fixed" once the fix is on GitHub. `ship -n` shows them first. `--show` only prints the comments, `--all` sends every unresolved one again.
+
+With `pr_feedback = true` for a repo, the watch service does this by itself: every 5 minutes it checks the open PRs of that repo's worktrees and hands new comments to the agent once it has been idle for 30 seconds (after a running review round). With no agent in the worktree it notifies you once.
 
 ## Whiteboard
 

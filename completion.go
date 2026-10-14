@@ -157,6 +157,7 @@ _agentctl() {
     'phone:the phone app on your tailnet'
     'dev:start the dev server and open the app'
     'review:review the branch with a second agent'
+    'feedback:hand new PR comments to the agent'
     'board:explain the change on Whiteboard'
     'destroy:stop the agent and remove the worktree'
     'config:show, edit or set up the config'
@@ -204,6 +205,8 @@ _agentctl() {
             '--send[send an existing review to the author]' \
             '--show[print the review]' \
             '1:worktree:_agentctl_names' ;;
+        feedback)
+          _arguments $common '--show[only print the comments]' '--all[also the ones it had]' '1:worktree:_agentctl_names' ;;
         board|share|unshare)
           _arguments $common '1:worktree:_agentctl_names' ;;
         ship)

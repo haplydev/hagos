@@ -19,7 +19,11 @@ Usage:
   agentctl list [-o wide]          running agents, and this repo's worktrees
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl next                    focus the next agent that needs you
-  agentctl ship [name]             push and open a PR (--draft: as a draft)
+  agentctl ship [name]             push and open a PR (--draft: as a draft), and
+                                   post the agent's replies to PR comments
+  agentctl feedback [name]         hand new PR comments from others to the agent
+                                   (--show: only print them, --all: also the
+                                   ones it had); pr_feedback = true: automatic
   agentctl gc [--all]              remove worktrees whose PR merged or closed
   agentctl destroy [name]          stop the agent, run teardown, remove the
                                    worktree and its branch
@@ -306,6 +310,8 @@ func run(argv []string) error {
 			return a.board(o.args[1:])
 		case "ship":
 			return a.ship(o.args[1:])
+		case "feedback":
+			return a.feedback(o.args[1:])
 		case "share":
 			return a.share(o.args[1:], true)
 		case "unshare":

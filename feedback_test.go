@@ -1,0 +1,95 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const pullJSON = `{
+  "author": {"login": "you"},
+  "reviewThreads": {"nodes": [
+    {"isResolved": false, "path": "api/views.py", "line": 42, "comments": {"nodes": [
+      {"databaseId": 11, "author": {"login": "alice", "__typename": "User"}, "body": "This can be None.", "url": "u11"},
+      {"databaseId": 12, "author": {"login": "you", "__typename": "User"}, "body": "Good catch", "url": "u12"}]}},
+    {"isResolved": true, "path": "a.py", "line": 1, "comments": {"nodes": [
+      {"databaseId": 21, "author": {"login": "alice", "__typename": "User"}, "body": "done already", "url": "u21"}]}},
+    {"isResolved": false, "path": "b.py", "line": 0, "originalLine": 7, "comments": {"nodes": [
+      {"databaseId": 31, "author": {"login": "copilot", "__typename": "Bot"}, "body": "bot says", "url": "u31"}]}}
+  ]},
+  "reviews": {"nodes": [
+    {"databaseId": 41, "author": {"login": "bob", "__typename": "User"}, "state": "CHANGES_REQUESTED", "body": "Needs a test.", "url": "u41"},
+    {"databaseId": 42, "author": {"login": "bob", "__typename": "User"}, "state": "APPROVED", "body": "", "url": "u42"}
+  ]},
+  "comments": {"nodes": [
+    {"databaseId": 51, "author": {"login": "carol", "__typename": "User"}, "body": "Also update the docs?", "url": "u51"},
+    {"databaseId": 52, "author": {"login": "github-actions[bot]", "__typename": "Bot"}, "body": "CI ok", "url": "u52"},
+    {"databaseId": 53, "author": {"login": "you", "__typename": "User"}, "body": "my own note", "url": "u53"}
+  ]}
+}`
+
+func TestFeedbackItems(t *testing.T) {
+	var pull ghPullFeedback
+	if err := json.Unmarshal([]byte(pullJSON), &pull); err != nil {
+		t.Fatal(err)
+	}
+	items := feedbackItems(&pull, nil)
+	var got []string
+	for _, it := range items {
+		got = append(got, it.Kind+" "+it.Author+" "+it.Where)
+	}
+	want := []string{"thread alice api/views.py:42", "review bob ", "comment carol "}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("items = %q, want %q", got, want)
+	}
+	if len(items[0].Lines) != 2 || items[0].ID != 11 || len(items[0].IDs) != 1 {
+		t.Errorf("thread = %+v", items[0])
+	}
+	md := renderFeedback("https://github.com/o/r/pull/7", items)
+	for _, s := range []string{"## 1. api/views.py:42 (reply to 11)", "@you: Good catch", "## 2. Review by @bob, changes requested (reply to 41)", "## 3. Comment by @carol (reply to 51)"} {
+		if !strings.Contains(md, s) {
+			t.Errorf("feedback file lacks %q:\n%s", s, md)
+		}
+	}
+	// What the agent had is not sent again; a new comment in a thread is.
+	if again := feedbackItems(&pull, []int64{11, 41, 51}); len(again) != 0 {
+		t.Errorf("sent again: %+v", again)
+	}
+	pull.ReviewThreads.Nodes[0].Comments.Nodes = append(pull.ReviewThreads.Nodes[0].Comments.Nodes,
+		ghNote{ID: 13, Author: &ghAuthor{Login: "alice", Typename: "User"}, Body: "Still None here"})
+	if again := feedbackItems(&pull, []int64{11, 41, 51}); len(again) != 1 || again[0].ID != 11 || len(again[0].Lines) != 3 {
+		t.Errorf("a new reply in a thread: %+v", again)
+	}
+}
+
+func TestPostReplies(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "gh.log")
+	gh := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + log + "\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(gh), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	wt := filepath.Join(dir, "wt")
+	_ = os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	saveFeedback(wt, feedbackState{Sent: []int64{11, 41, 51}, Items: map[string]sentTo{
+		"11": {Kind: "thread", Author: "alice"}, "41": {Kind: "review", Author: "bob"}, "51": {Kind: "comment", Author: "carol"}}})
+	replies := `[{"reply_to": 11, "body": "Checked for None now."}, {"reply_to": 41, "body": "Added a test."}, {"reply_to": 51, "body": "Docs updated."}]`
+	if err := os.WriteFile(filepath.Join(wt, repliesFile), []byte(replies), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	(&app{}).postReplies(&target{path: wt}, "https://github.com/o/r/pull/7")
+	data, _ := os.ReadFile(log)
+	calls := string(data)
+	if !strings.Contains(calls, "api -X POST repos/o/r/pulls/7/comments/11/replies -f body=Checked for None now.") {
+		t.Errorf("thread reply missing:\n%s", calls)
+	}
+	if !strings.Contains(calls, "pr comment 7 --body @bob Added a test.") || !strings.Contains(calls, "@carol Docs updated.") {
+		t.Errorf("one PR comment for the rest:\n%s", calls)
+	}
+	if _, err := os.Stat(filepath.Join(wt, repliesFile)); err == nil {
+		t.Error("posted replies must move aside, so they never go twice")
+	}
+}

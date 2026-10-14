@@ -19,7 +19,7 @@ import (
 // nameCommands take a worktree or agent name as their first argument, which
 // may be on another machine (eng-123@vm-1, or found by asking).
 var nameCommands = map[string]bool{"go": true, "open": true, "destroy": true, "rm": true, "remove": true, "ship": true,
-	"dev": true, "review": true, "board": true, "share": true, "unshare": true}
+	"dev": true, "review": true, "board": true, "share": true, "unshare": true, "feedback": true}
 
 // hubOnly commands are about this machine and its view of the others.
 var hubOnly = map[string]bool{"machine": true, "machines": true, "node": true, "watch": true, "next": true, "phone": true,

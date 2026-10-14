@@ -30,6 +30,7 @@ type Config struct {
 	ReviewAgent    string            `toml:"review_agent,omitempty"`
 	AutoReview     bool              `toml:"auto_review,omitempty"`
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
+	PRFeedback     bool              `toml:"pr_feedback,omitempty"` // the watch service hands PR comments to the agent
 	ReviewArgs     []string          `toml:"review_args,omitempty"`
 	Dev            string            `toml:"dev,omitempty"`
 	WebPort        string            `toml:"web_port,omitempty"`

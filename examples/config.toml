@@ -14,6 +14,7 @@
 # review_args = []                # extra args for the review agent
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
 # auto_review_rounds = 2          # max automatic rounds per branch
+# pr_feedback = true              # the watch service hands new PR comments from others to the agent
 # dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`

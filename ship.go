@@ -63,6 +63,9 @@ func (a *app) ship(args []string) error {
 	if a.o.dryRun {
 		if pr != nil && pr.State == "OPEN" {
 			fmt.Printf("would push %s to its PR %s\n", t.branch, pr.URL)
+			for _, r := range pendingReplies(t.path) {
+				fmt.Printf("and reply to %d: %s\n", r.ReplyTo, r.Body)
+			}
 			return nil
 		}
 		fmt.Printf("would push %s and open %s PR against %s:\n\n%s\n\n%s\n", t.branch, prKind(a.o.draft), defaultBranch(t), title, body)
@@ -76,6 +79,7 @@ func (a *app) ship(args []string) error {
 	}
 	if pr != nil && pr.State == "OPEN" {
 		fmt.Printf("Pushed. The PR is already open: %s\n", pr.URL)
+		a.postReplies(t, pr.URL) // the fixes are on GitHub now
 		return nil
 	}
 

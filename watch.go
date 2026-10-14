@@ -151,6 +151,9 @@ func (a *app) watch() error {
 			a.markUnpushed(wss, agents, reviewTabs)
 			a.updateDiffBases(wss)
 		}
+		if !first && tick%feedbackTick == 0 {
+			a.prFeedback(wss, agents, reviewTabs, since)
+		}
 		first = false
 	}
 }

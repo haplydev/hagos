@@ -1,6 +1,6 @@
 ---
 name: agentctl
-description: Manage the agentctl worktree you are running in — destroy it ("destroy yourself", "remove this worktree", "clean up, we're done"), ship it as a pull request, start a code review or read its findings ("did the review find anything?", "fix the review"), start the dev server, list agents. Use only inside an agentctl worktree (the environment has AGENTCTL_WORKTREE set, or the path contains /.worktrees/), and only when the user asks.
+description: Manage the agentctl worktree you are running in — destroy it ("destroy yourself", "remove this worktree", "clean up, we're done"), ship it as a pull request, start a code review or read its findings ("did the review find anything?", "fix the review"), act on comments people left on the PR ("check the PR comments"), start the dev server, list agents. Use only inside an agentctl worktree (the environment has AGENTCTL_WORKTREE set, or the path contains /.worktrees/), and only when the user asks.
 ---
 
 # agentctl
@@ -27,9 +27,16 @@ A second agent can review this branch (started by the user, or automatically aft
 - When asked to act on it: fix the findings you agree with, say briefly why for any you skip, run the relevant tests. Never commit `.agentctl/review.md`.
 - The review may also arrive as a message from agentctl ("A reviewer looked at your changes…"); handle it the same way.
 
+## Comments on the pull request
+
+Comments other people leave on this branch's PR can come to you as a message from agentctl ("People left comments on your pull request…"), with the comments in `.agentctl/pr-feedback.md`. When the user asks you to look at the PR comments, run `agentctl feedback` (it sends you the new ones the same way; `--show` only prints them).
+
+- Fix what is right, say why for what you skip, run the tests, and commit. Do not push and do not post on GitHub.
+- Write your replies into `.agentctl/pr-replies.json` as asked; `agentctl ship` posts them after it pushes. Never commit `.agentctl/` files.
+
 ## Other commands
 
-- `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft). Commit your work first. `agentctl ship -n` shows the PR title and text without pushing.
+- `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft), or pushes to the open one and posts your replies to PR comments. Commit your work first. `agentctl ship -n` shows what it would do without pushing.
 - `agentctl review` starts a second agent that reviews this branch in another tab.
 - `agentctl dev --no-open` starts the dev server in a "dev" tab and prints the URL.
 - `agentctl share` makes the app reachable from the user's other devices on their tailnet and prints the address; `agentctl unshare` stops it.
