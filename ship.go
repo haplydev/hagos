@@ -109,18 +109,24 @@ func (a *app) prText(t *target, base string) (string, string) {
 	issue := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg)
 	if issue.ID == "" || issue.Kind == "prompt" {
 		// The workspace may be gone; the task file still knows.
+		// Only where Summary puts the ID ("Linear ENG-1 ...", "GitHub #30
+		// ...", "ENG-1 ..."): a number in free text must not close issue 30.
 		if data, err := os.ReadFile(filepath.Join(t.path, taskFile)); err == nil {
-			for _, f := range strings.Fields(string(data)) {
-				if tk := parseTask([]string{f}, "", t.cfg); tk.ID != "" && tk.Kind != "prompt" {
+			f := strings.Fields(string(data))
+			if len(f) > 1 && (f[0] == "Linear" || f[0] == "Sentry" || f[0] == "GitHub") {
+				f = f[1:]
+			}
+			if len(f) > 0 && !digitsOnly.MatchString(f[0]) {
+				if tk := parseTask(f[:1], "", t.cfg); tk.ID != "" && tk.Kind != "prompt" {
 					issue = tk
-					break
 				}
 			}
 		}
 	}
 	var body strings.Builder
 	if issue.ID != "" && issue.Kind != "prompt" && !strings.HasPrefix(issue.ID, "http") {
-		if !strings.Contains(strings.ToUpper(title), issue.ID) {
+		// GitHub links "Fixes #30" by itself; other trackers want the ID in the title.
+		if issue.Kind != "github" && !strings.Contains(strings.ToUpper(title), issue.ID) {
 			title = issue.ID + ": " + title
 		}
 		fmt.Fprintf(&body, "Fixes %s\n\n", issue.ID)

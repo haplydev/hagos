@@ -37,7 +37,8 @@ agentctl                          # prints help
 agentctl -b my-idea               # new worktree + agent without a task
 agentctl ENG-123                  # Linear or Sentry issue
 agentctl MYAPP-JS-19E             # Sentry short ID
-agentctl https://linear.app/...   # issue URL (Linear or Sentry)
+agentctl github 30                # GitHub issue (also #30, gh-30, issue-30, owner/repo#30)
+agentctl https://linear.app/...   # issue URL (Linear, Sentry or GitHub)
 agentctl "fix the flaky test"     # free text
 agentctl --here ENG-123           # current checkout and branch, no worktree
 agentctl -a codex ENG-123         # another agent: claude (default), codex, pi, agy
@@ -84,6 +85,8 @@ Running `agentctl ENG-123` again reuses the worktree and points you to the runni
 ## Issue IDs
 
 `TEAM-123` fits both Linear and Sentry. If you don't say, the agent looks it up in Linear first, then Sentry (it uses its own MCP tools). Letters in the suffix or several dashes (`MYAPP-JS-19E`, `MYAPP-API-EM`) mean Sentry. To skip the guessing, use `--linear` / `--sentry`, or set `linear_teams` / `sentry_projects` in the config. Text after the ID is passed on: `agentctl ENG-123 "backend only"`.
+
+**GitHub issues** of the repo you are in: `agentctl github 30`, `gh 30`, `issue 30`, `gh-30`, `issue-30`, `#30` (quote it in bash: `'#30'`), or just `30` alone. Another repo's: `owner/repo#30` or the issue URL, which also picks the repo when you are outside one. `--github` makes a bare number an issue even with text after it. The branch gets the issue title (`you/gh-30-login-fails-on-safari`), the agent reads the issue with `gh issue view 30 --comments`, and `ship` writes `Fixes #30` in the PR, so GitHub closes the issue when it merges. `issue-30` and `gh-30` stay Linear or Sentry IDs when `ISSUE` or `GH` is in `linear_teams` or `sentry_projects`.
 
 ## From anywhere
 

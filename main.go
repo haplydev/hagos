@@ -57,6 +57,8 @@ Examples:
   agentctl -b my-idea              new worktree, agent without a task
   agentctl ENG-123                 Linear or Sentry issue (the agent looks it up)
   agentctl MYAPP-JS-19E            Sentry issue
+  agentctl github 30               GitHub issue of this repo (also #30, gh-30,
+                                   issue-30, owner/repo#30, an issue URL)
   agentctl https://linear.app/...  issue by URL
   agentctl "fix the flaky test"    free text prompt
   agentctl --here ENG-123          work in the current checkout, no worktree
@@ -67,7 +69,8 @@ Options:
                       or pick from a list)
   -b, --branch NAME   branch for the new worktree (default: from the task)
   --base REF          base for a new branch (default: origin's default branch)
-  --linear, --sentry  treat the issue ID as Linear / Sentry
+  --linear, --sentry, --github
+                      treat the issue ID as Linear / Sentry / GitHub
   -a, --agent KIND    agent to run (default: claude, or agent in the config):
                       claude, codex, pi, agy (Antigravity). Other herdr agent
                       kinds start too, but without the agentctl skill
@@ -158,6 +161,8 @@ func parseArgs(argv []string) (options, error) {
 			o.forceKind = "linear"
 		case "--sentry":
 			o.forceKind = "sentry"
+		case "--github":
+			o.forceKind = "github"
 		case "-b", "--branch":
 			o.branch, err = value()
 		case "--base":
@@ -369,6 +374,7 @@ type app struct {
 
 // launch creates (or reuses) a worktree for the task and starts the agent in it.
 func (a *app) launch(task Task) error {
+	task.lookupTitle(a.r.Primary)
 	branch := a.o.branch
 	switch {
 	case branch == "":
@@ -761,6 +767,8 @@ func describe(t Task, branch string) string {
 		return fmt.Sprintf("Sentry %s (branch %s)", t.ID, branch)
 	case "issue":
 		return fmt.Sprintf("%s (branch %s)", t.ID, branch)
+	case "github":
+		return fmt.Sprintf("GitHub issue %s (branch %s)", t.ID, branch)
 	}
 	return "branch " + branch
 }

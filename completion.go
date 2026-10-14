@@ -183,6 +183,7 @@ _agentctl() {
     '--base[base for a new branch]:ref:' \
     '--linear[the issue ID is Linear]' \
     '--sentry[the issue ID is Sentry]' \
+    '--github[the issue is a GitHub issue]' \
     '--no-setup[skip setup commands]' \
     '1: :->command' \
     '*:: :->args' && return

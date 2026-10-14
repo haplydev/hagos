@@ -1372,3 +1372,72 @@ func TestDiffBase(t *testing.T) {
 		t.Errorf("after rebase base = %q, want %q", ref(), base)
 	}
 }
+
+func TestParseGitHub(t *testing.T) {
+	cfg := defaultConfig()
+	for _, tt := range []struct {
+		args              []string
+		kind, id, repo    string
+		notes, branchPart string
+	}{
+		{args: []string{"github", "30"}, kind: "github", id: "#30", branchPart: "gh-30"},
+		{args: []string{"gh", "30", "only", "the", "API"}, kind: "github", id: "#30", notes: "only the API"},
+		{args: []string{"github 30 keep it small"}, kind: "github", id: "#30", notes: "keep it small"}, // the phone app
+		{args: []string{"issue", "30"}, kind: "github", id: "#30"},
+		{args: []string{"issue-30"}, kind: "github", id: "#30"},
+		{args: []string{"gh-30"}, kind: "github", id: "#30"},
+		{args: []string{"GH30"}, kind: "github", id: "#30"},
+		{args: []string{"#30", "and", "the", "docs"}, kind: "github", id: "#30", notes: "and the docs"},
+		{args: []string{"30"}, kind: "github", id: "#30"},
+		{args: []string{"kolonialno/navegante#1437"}, kind: "github", id: "kolonialno/navegante#1437", repo: "kolonialno/navegante"},
+		{args: []string{"https://github.com/hanse/agentctl/issues/12"}, kind: "github", id: "hanse/agentctl#12", repo: "hanse/agentctl"},
+		{args: []string{"https://github.com/hanse/agentctl/pull/12"}, kind: "prompt"}, // a PR is not an issue
+		{args: []string{"30", "tests", "are", "flaky"}, kind: "prompt"},               // a number in a sentence
+		{args: []string{"ENG-30"}, kind: "issue", id: "ENG-30"},                       // still Linear or Sentry
+	} {
+		got := parseTask(tt.args, "", cfg)
+		if got.Kind != tt.kind || (tt.id != "" && got.ID != tt.id) || got.Repo != tt.repo || got.Notes != tt.notes && tt.notes != "" {
+			t.Errorf("parseTask(%q) = %+v", tt.args, got)
+		}
+		if tt.branchPart != "" && got.Branch(time.Now()) != tt.branchPart {
+			t.Errorf("branch for %q = %q", tt.args, got.Branch(time.Now()))
+		}
+	}
+	// --github takes a bare number; ISSUE as a Linear team stays Linear.
+	if got := parseTask([]string{"30", "fix", "it"}, "github", cfg); got.Kind != "github" || got.ID != "#30" || got.Notes != "fix it" {
+		t.Errorf("--github 30: %+v", got)
+	}
+	cfg.LinearTeams = []string{"ISSUE"}
+	if got := parseTask([]string{"issue-30"}, "", cfg); got.Kind != "linear" || got.ID != "ISSUE-30" {
+		t.Errorf("issue-30 with team ISSUE: %+v", got)
+	}
+
+	gh := Task{Kind: "github", ID: "o/r#30", Repo: "o/r", Title: "Login fails on Safari"}
+	if b := gh.Branch(time.Now()); b != "gh-30-login-fails-on-safari" {
+		t.Errorf("branch = %q", b)
+	}
+	if p := gh.Prompt(defaultConfig(), nil, nil); !strings.Contains(p, "gh issue view 30 --comments -R o/r") {
+		t.Errorf("prompt:\n%s", p)
+	}
+	if s := gh.Summary(); s != "GitHub o/r#30 Login fails on Safari" {
+		t.Errorf("summary = %q", s)
+	}
+}
+
+func TestGitHubOwners(t *testing.T) {
+	dir := t.TempDir()
+	repos := []knownRepo{}
+	for name, origin := range map[string]string{"navegante": "git@github.com:kolonialno/navegante.git", "other": "https://github.com/someone/navegante"} {
+		p := filepath.Join(dir, name)
+		_ = os.MkdirAll(p, 0o755)
+		for _, args := range [][]string{{"init", "-q"}, {"remote", "add", "origin", origin}} {
+			if out, err := exec.Command("git", append([]string{"-C", p}, args...)...).CombinedOutput(); err != nil {
+				t.Fatalf("%v %s", err, out)
+			}
+		}
+		repos = append(repos, knownRepo{Name: name, Path: p})
+	}
+	if got := githubOwners(repos, "KolonialNO/navegante"); len(got) != 1 || got[0].Name != "navegante" {
+		t.Errorf("githubOwners = %+v", got)
+	}
+}

@@ -84,7 +84,12 @@ func pickRepo(cfg Config, flag string, task Task) (*Repo, error) {
 	}
 
 	candidates := repos
-	if task.ID != "" && !strings.HasPrefix(task.ID, "http") {
+	if task.Kind == "github" {
+		if owners := githubOwners(repos, task.Repo); len(owners) == 1 {
+			fmt.Fprintf(os.Stderr, "%s belongs to %s\n", task.ID, owners[0].Name)
+			return findRepo(owners[0].Path)
+		}
+	} else if task.ID != "" && !strings.HasPrefix(task.ID, "http") {
 		if owners := issueOwners(repos, task.ID); len(owners) == 1 {
 			fmt.Fprintf(os.Stderr, "%s belongs to %s\n", task.ID, owners[0].Name)
 			return findRepo(owners[0].Path)
@@ -113,6 +118,26 @@ func pickRepo(cfg Config, flag string, task Task) (*Repo, error) {
 		return nil, err
 	}
 	return findRepo(kr.Path)
+}
+
+// githubOwners lists the repos whose origin is the GitHub repo owner/repo.
+func githubOwners(repos []knownRepo, ownerRepo string) []knownRepo {
+	if ownerRepo == "" {
+		return nil
+	}
+	var owners []knownRepo
+	for _, kr := range repos {
+		origin, err := git(kr.Path, "remote", "get-url", "origin")
+		if err != nil {
+			continue
+		}
+		origin = strings.ToLower(strings.TrimSuffix(strings.TrimSuffix(origin, "/"), ".git"))
+		want := strings.ToLower(ownerRepo)
+		if strings.HasSuffix(origin, "/"+want) || strings.HasSuffix(origin, ":"+want) {
+			owners = append(owners, kr)
+		}
+	}
+	return owners
 }
 
 // issueOwners lists the repos an issue ID belongs to: its prefix is one of

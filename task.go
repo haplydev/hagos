@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -13,13 +15,17 @@ import (
 
 // Task is what the agent should work on, parsed from the positional args.
 type Task struct {
-	Kind  string // "", "linear", "sentry", "issue" (either one), "prompt"
-	ID    string // issue identifier, or the URL we got
-	Title string // slug hint from a URL, used in the branch name
+	Kind  string // "", "linear", "sentry", "issue" (either one), "github", "prompt"
+	ID    string // issue identifier (#30 or owner/repo#30 for GitHub), or the URL we got
+	Title string // slug hint from a URL (or GitHub's title), used in the branch name
 	Notes string // free text after the issue, passed on to the agent
+	Repo  string // GitHub owner/repo, when the issue is not in this repo's GitHub repo
 }
 
 var (
+	// GitHub issues: #30, gh-30, gh30, github-30, issue-30, owner/repo#30.
+	githubLike = regexp.MustCompile(`^(?i)(?:(gh|github|issue)[-#]?|#|([\w.-]+/[\w.-]+)#)([0-9]+)$`)
+	digitsOnly = regexp.MustCompile(`^#?[0-9]+$`)
 	linearLike = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,9}-[0-9]+$`)
 	sentryLike = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(-[A-Za-z0-9_]+)*-[0-9A-Za-z]+$`)
 )
@@ -30,15 +36,26 @@ func parseTask(args []string, force string, cfg Config) Task {
 	if len(args) == 0 {
 		return Task{}
 	}
+	// "github 30" as two words, or as one (from the phone app).
+	if f := strings.Fields(strings.Join(args, " ")); len(f) >= 2 && isGitHubWord(f[0]) && digitsOnly.MatchString(f[1]) {
+		return Task{Kind: "github", ID: "#" + strings.TrimPrefix(f[1], "#"), Notes: strings.Join(f[2:], " ")}
+	}
 	first, rest := args[0], strings.Join(args[1:], " ")
 
 	if t, ok := parseURL(first); ok {
 		t.Notes = rest
 		return t
 	}
+	if t, ok := parseGitHub(first, force, cfg); ok {
+		t.Notes = rest
+		return t
+	}
 	// An issue ID ends in a part with a digit (ENG-123, MYAPP-1A3), or is
 	// written in capitals: Sentry suffixes can be letters only (NAVEGANTE-API-EM).
 	// That keeps words like refactor-auth from being taken as an ID.
+	if len(args) == 1 && digitsOnly.MatchString(first) {
+		return Task{Kind: "github", ID: "#" + strings.TrimPrefix(first, "#")}
+	}
 	last := first[strings.LastIndex(first, "-")+1:]
 	isID := sentryLike.MatchString(first) && (strings.ContainsAny(last, "0123456789") || first == strings.ToUpper(first))
 	if strings.ContainsAny(first, " \t\n") || !isID {
@@ -69,6 +86,66 @@ func parseTask(args []string, force string, cfg Config) Task {
 	return t
 }
 
+func isGitHubWord(s string) bool {
+	return strings.EqualFold(s, "github") || strings.EqualFold(s, "gh") || strings.EqualFold(s, "issue")
+}
+
+// parseGitHub reads the GitHub issue forms. issue-30 and gh-30 stay Linear or
+// Sentry IDs when the config says ISSUE or GH is a Linear team or Sentry
+// project. A number alone is an issue only when it is all you typed, or
+// with --github.
+func parseGitHub(s, force string, cfg Config) (Task, bool) {
+	if force == "github" && digitsOnly.MatchString(s) {
+		return Task{Kind: "github", ID: "#" + strings.TrimPrefix(s, "#")}, true
+	}
+	m := githubLike.FindStringSubmatch(s)
+	if m == nil || (force != "" && force != "github") {
+		return Task{}, false
+	}
+	if prefix := m[1]; prefix != "" && (containsFold(cfg.LinearTeams, prefix) || containsFold(cfg.SentryProjects, prefix)) {
+		return Task{}, false
+	}
+	t := Task{Kind: "github", ID: "#" + m[3], Repo: m[2]}
+	if t.Repo != "" {
+		t.ID = t.Repo + t.ID
+	}
+	return t, true
+}
+
+// Number is a GitHub issue's number.
+func (t Task) Number() string { return t.ID[strings.LastIndex(t.ID, "#")+1:] }
+
+// githubView is the gh command that shows the issue.
+func (t Task) githubView() string {
+	cmd := "gh issue view " + t.Number() + " --comments"
+	if t.Repo != "" {
+		cmd += " -R " + t.Repo
+	}
+	return cmd
+}
+
+// lookupTitle fills in a GitHub issue's title, for the branch name. It is
+// fine when gh is missing or slow: the branch is then gh-30.
+func (t *Task) lookupTitle(dir string) {
+	if t.Kind != "github" || t.Title != "" {
+		return
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		return
+	}
+	args := []string{"issue", "view", t.Number(), "--json", "title", "-q", ".title"}
+	if t.Repo != "" {
+		args = append(args, "-R", t.Repo)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
+	if out, err := cmd.Output(); err == nil {
+		t.Title = strings.TrimSpace(string(out))
+	}
+}
+
 func parseURL(s string) (Task, bool) {
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
@@ -96,6 +173,10 @@ func parseURL(s string) (Task, bool) {
 			}
 		}
 		return Task{Kind: "sentry", ID: s}, true
+	case u.Host == "github.com" && len(parts) >= 4 && parts[2] == "issues" && digitsOnly.MatchString(parts[3]):
+		// https://github.com/<owner>/<repo>/issues/<n>
+		repo := parts[0] + "/" + parts[1]
+		return Task{Kind: "github", ID: repo + "#" + parts[3], Repo: repo}, true
 	}
 	return Task{Kind: "prompt", Notes: s}, true
 }
@@ -130,6 +211,8 @@ func (t Task) Branch(now time.Time) string {
 			return "sentry-" + slugify(t.Title, 40)
 		}
 		return "sentry-" + slugify(t.ID, 40)
+	case "github":
+		return slugify("gh-"+t.Number()+" "+t.Title, 50)
 	case "prompt":
 		words := strings.Fields(t.Notes)
 		if len(words) > 6 {
@@ -144,7 +227,7 @@ func (t Task) Branch(now time.Time) string {
 
 // Label is the short name shown for the workspace in herdr.
 func (t Task) Label(branch string) string {
-	if (t.Kind == "linear" || t.Kind == "issue" || t.Kind == "sentry") && !strings.HasPrefix(t.ID, "http") {
+	if (t.Kind == "linear" || t.Kind == "issue" || t.Kind == "sentry" || t.Kind == "github") && !strings.HasPrefix(t.ID, "http") {
 		return t.ID
 	}
 	return branch
@@ -163,6 +246,10 @@ Fetch the issue and its latest events (stack trace, breadcrumbs, tags) with your
 
 It is either a Linear issue or a Sentry short ID. Look it up with your Linear tools first, and with your Sentry tools if Linear does not have it. For a Linear issue: implement what it asks. For a Sentry issue: find the root cause and fix it, with a regression test where it makes sense. Run the relevant tests and linters. When you are done, give a short summary of what you changed and what I should check.`,
 
+	"github": `Work on GitHub issue {id}.
+
+Read it with ` + "`{issue_command}`" + ` (description, comments and linked issues). Understand what is asked and look at the relevant code, then implement it. Run the relevant tests and linters. When you are done, give a short summary of what you changed and what I should check.`,
+
 	"prompt": `{notes}`,
 }
 
@@ -176,6 +263,9 @@ func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]stri
 		tmpl = defaultPrompts[t.Kind]
 	}
 	v := map[string]string{"id": t.ID, "notes": t.Notes}
+	if t.Kind == "github" {
+		v["issue_command"] = t.githubView()
+	}
 	for k, val := range vars {
 		v[k] = val
 	}
@@ -211,6 +301,8 @@ func (t Task) Summary() string {
 		return strings.TrimSpace("Sentry " + t.ID + " " + t.Notes)
 	case "issue":
 		return strings.TrimSpace(t.ID + " " + t.Notes)
+	case "github":
+		return strings.TrimSpace("GitHub " + t.ID + " " + firstNonEmpty(t.Title, t.Notes))
 	}
 	return strings.Join(strings.Fields(t.Notes), " ")
 }
