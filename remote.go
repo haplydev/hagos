@@ -45,6 +45,14 @@ type remote struct {
 	ownerAt time.Time
 	repos   []string
 	reposAt time.Time
+	prs     map[string]prCache // by worktree path
+}
+
+// prCache is a worktree's open PR as gh last saw it.
+type prCache struct {
+	url     string
+	checked time.Time
+	busy    bool
 }
 
 // job is one start of new work from the phone.
@@ -161,6 +169,7 @@ type phoneAgent struct {
 	Description string `json:"description"`
 	Review      string `json:"review"`
 	URL         string `json:"url,omitempty"` // when shared on the tailnet
+	PR          string `json:"pr,omitempty"`  // the open pull request
 }
 
 func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
@@ -236,11 +245,37 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 				if st, ok := loadShare(r.Checkout); ok {
 					p.URL = st.URL
 				}
+				p.PR = rm.openPR(r.Checkout, r.Branch)
 			}
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// openPR is the URL of the branch's open PR, or "". gh is slow, so it
+// answers from a cache and asks gh again in the background.
+func (rm *remote) openPR(path, branch string) string {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if rm.prs == nil {
+		rm.prs = map[string]prCache{}
+	}
+	c := rm.prs[path]
+	if !c.busy && time.Since(c.checked) > time.Minute {
+		c.busy = true
+		go func() {
+			url := ""
+			if pr := findPR(path, branch); pr != nil && pr.State == "OPEN" {
+				url = pr.URL
+			}
+			rm.mu.Lock()
+			rm.prs[path] = prCache{url: url, checked: time.Now()}
+			rm.mu.Unlock()
+		}()
+		rm.prs[path] = c
+	}
+	return c.url
 }
 
 // repoNames are the repos you can start work in, default_repo first.
