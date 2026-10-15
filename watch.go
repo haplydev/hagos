@@ -392,6 +392,11 @@ func installWatch() error {
 	}
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
 	_ = exec.Command("launchctl", "bootout", domain+"/"+watchLabel).Run()
+	// bootout returns before the old watch is gone, and bootstrap fails
+	// (error 5) while it is still there.
+	for i := 0; i < 50 && exec.Command("launchctl", "print", domain+"/"+watchLabel).Run() == nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
 	if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath()).CombinedOutput(); err != nil {
 		return fmt.Errorf("launchctl bootstrap: %v: %s", err, strings.TrimSpace(string(out)))
 	}
