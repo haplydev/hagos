@@ -730,6 +730,11 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 	if prompt != "" {
 		// herdr refuses agent arguments with newlines, so send one line.
 		line := strings.Join(strings.Fields(prompt), " ")
+		if len(line) > maxTypedPrompt {
+			if short, err := a.promptFile(pane, name, prompt); err == nil {
+				line = short
+			}
+		}
 		if kind == "agy" {
 			args = append(args, "-i", line) // Antigravity takes a first prompt with -i
 		} else {
@@ -737,6 +742,30 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 		}
 	}
 	return name, args
+}
+
+// maxTypedPrompt is the longest prompt typed into the shell as it is. herdr
+// types the agent command into the pane, and a shell that is not reading its
+// input yet (still drawing its prompt: mise, git status) leaves it to the
+// terminal, which keeps 1024 bytes of a line and drops the rest, closing
+// quote and all. A longer prompt goes in a file.
+const maxTypedPrompt = 600
+
+// promptFile writes a long prompt to .agentctl/prompt-<agent>.md in the
+// pane's folder (line breaks kept) and returns the short prompt to type.
+func (a *app) promptFile(pane, agent, prompt string) (string, error) {
+	dir, err := a.h.PaneCwd(pane)
+	if err != nil {
+		return "", err
+	}
+	rel := ".agentctl/prompt-" + agent + ".md"
+	if err := writeIn(dir, rel, []byte(strings.TrimSpace(prompt)+"\n"), 0o644); err != nil {
+		return "", err
+	}
+	if r, err := findRepo(dir); err == nil {
+		_ = r.ExcludePath(dir, ".agentctl/")
+	}
+	return "Your task is in " + rel + ". Read it and do what it says.", nil
 }
 
 // resolveBase picks what a new branch starts from. Existing branches need no

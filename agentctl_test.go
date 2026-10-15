@@ -1441,3 +1441,31 @@ func TestGitHubOwners(t *testing.T) {
 		t.Errorf("githubOwners = %+v", got)
 	}
 }
+
+// A long prompt typed into a shell that is not reading yet loses all past
+// 1024 bytes, so it goes in a file and the agent gets a short line.
+func TestLongPromptGoesInAFile(t *testing.T) {
+	dir := t.TempDir()
+	wt := filepath.Join(dir, "wt")
+	_ = os.MkdirAll(wt, 0o755)
+	herdr := "#!/bin/sh\ncase \"$*\" in\n  *\"pane get\"*) echo '{\"result\":{\"pane\":{\"cwd\":\"" + wt + "\"}}}' ;;\n  *) echo '{\"result\":{\"agents\":[]}}' ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte(herdr), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	a := &app{}
+
+	_, args := a.agentStart("claude", nil, "w1:p1", "eng-1", "Fix the bug.")
+	if len(args) != 1 || args[0] != "Fix the bug." {
+		t.Errorf("a short prompt is typed as it is: %q", args)
+	}
+	long := "Work on ENG-1.\n\n" + strings.Repeat("Some context about ports and the review. ", 40)
+	name, args := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, "w1:p1", "eng-1", long)
+	if len(args) != 3 || len(args[2]) > 100 || !strings.Contains(args[2], ".agentctl/prompt-"+name+".md") {
+		t.Fatalf("args = %q", args)
+	}
+	data, err := os.ReadFile(filepath.Join(wt, ".agentctl", "prompt-"+name+".md"))
+	if err != nil || strings.TrimSpace(string(data)) != strings.TrimSpace(long) {
+		t.Errorf("prompt file (line breaks kept): %q, %v", data, err)
+	}
+}
