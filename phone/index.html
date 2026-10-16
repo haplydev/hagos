@@ -119,6 +119,8 @@ select#kind { flex: 0 0 100px; }
   transition: transform .1s, background-color .15s, border-color .15s;
 }
 .agent:active { transform: scale(.985); }
+/* The card is the only tap target, so a tap lands even when its content updates. */
+.agent > * { pointer-events: none; }
 .agent.blocked { border-color: color-mix(in srgb, var(--blocked) 45%, var(--line)); background: color-mix(in srgb, var(--blocked) 5%, var(--card)); }
 @media (hover: hover) { .agent:hover { border-color: var(--line-strong); } .agent.blocked:hover { border-color: var(--blocked); } }
 .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--idle); }
@@ -185,6 +187,8 @@ select#kind { flex: 0 0 100px; }
   padding: 0 12px; font-size: 14px; font-weight: 600; transition: background-color .1s, transform .1s, opacity .15s;
 }
 .keys button:active:not(:disabled) { transform: scale(.94); background: var(--line); }
+.keys button.prompt { color: var(--accent); }
+.keys [data-key] + .prompt { margin-left: 6px; }
 .keys button:disabled, .reply textarea:disabled { opacity: .45; }
 .reply { display: flex; gap: 8px; padding: 8px 12px 10px; align-items: flex-end; }
 .reply textarea {
@@ -212,6 +216,7 @@ select#kind { flex: 0 0 100px; }
   <header>
     <h1 class="mono">agent<span class="ctl">ctl</span></h1>
     <span class="conn" id="conn" role="status"></span>
+    <button class="icon-btn theme" id="reload" type="button" title="Reload the app" aria-label="Reload the app">↻</button>
     <button class="icon-btn theme" id="theme" type="button"></button>
   </header>
   <main>
@@ -328,6 +333,7 @@ function dismiss(id) {
 function renderHome() {
   setConn();
   if (!state) {
+    cards.clear();
     setHTML($("#agents"), stateErr
       ? `<div class="card empty"><b>Can't load your agents</b>${esc(stateErr.message)}<br><button class="btn plain" type="button" data-retry>Try again</button></div>`
       : `<div class="card skel"></div><div class="card skel"></div><div class="card skel"></div>`);
@@ -351,17 +357,42 @@ function renderHome() {
   const count = $("#agentCount");
   count.textContent = waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : agents.length || "";
   count.classList.toggle("hot", waiting > 0);
-  setHTML($("#agents"), agents.length ? agents.map(a => `
-    <a class="card agent ${esc(a.status)}" href="#a/${encodeURIComponent(a.pane)}">
+  renderAgents(agents);
+  document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
+}
+
+// Each agent keeps its card between polls. Rebuilding the list under your
+// finger loses the tap.
+const cards = new Map();
+function renderAgents(agents) {
+  const box = $("#agents");
+  if (!agents.length) {
+    cards.clear();
+    setHTML(box, `<div class="card empty"><b>No agents running</b>Start one above, or with agentctl on your Mac.</div>`);
+    return;
+  }
+  if (box._html) { box.textContent = ""; box._html = null; }
+  const seen = new Set();
+  agents.forEach((a, i) => {
+    let el = cards.get(a.pane);
+    if (!el) {
+      el = document.createElement("a");
+      el.href = `#a/${encodeURIComponent(a.pane)}`;
+      cards.set(a.pane, el);
+    }
+    el.className = `card agent ${a.status}`;
+    setHTML(el, `
       <span class="dot ${esc(a.status)}"></span>
       <div class="body">
         <div class="name"><span>${esc(a.name)}</span>${reviewTag(a.review)}<span class="tag">${esc(a.kind)}</span></div>
         <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span> · ${esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
         ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ""}
       </div>
-      <span class="chev" aria-hidden="true">›</span>
-    </a>`).join("") : `<div class="card empty"><b>No agents running</b>Start one above, or with agentctl on your Mac.</div>`);
-  document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
+      <span class="chev" aria-hidden="true">›</span>`);
+    if (box.children[i] !== el) box.insertBefore(el, box.children[i] ?? null);
+    seen.add(a.pane);
+  });
+  for (const [pane, el] of cards) if (!seen.has(pane)) { el.remove(); cards.delete(pane); }
 }
 
 function renderJob(j) {
@@ -489,6 +520,9 @@ $("#theme").addEventListener("click", () => {
 });
 renderTheme();
 
+// A home screen app has no reload button of its own.
+$("#reload").addEventListener("click", () => location.reload());
+
 $("#home").addEventListener("click", e => {
   const d = e.target.closest("[data-dismiss]");
   if (d) dismiss(d.dataset.dismiss);
@@ -497,15 +531,23 @@ $("#home").addEventListener("click", e => {
 
 // Agent view
 const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", "3"], ["↑", "up"], ["↓", "down"], ["Tab", "tab"], ["y", "y"], ["n", "n"]];
-$("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("");
+// Prompts send a whole message to the agent, like typing it in the reply box.
+const PROMPTS = [["Ship it", "ship it"], ["Rebase on main", "rebase on main"]];
+$("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("")
+  + PROMPTS.map(([label, text]) => `<button type="button" class="prompt" data-prompt="${esc(text)}">${label}</button>`).join("");
 let keyBusy = false;
 $("#keys").addEventListener("click", async e => {
-  const key = e.target.closest("button")?.dataset.key;
-  if (!key || !current || gone || keyBusy) return;
+  const b = e.target.closest("button");
+  const key = b?.dataset.key, text = b?.dataset.prompt;
+  if (!(key || text) || !current || gone || keyBusy) return;
   // Esc stops a working agent; a stray tap should not do that.
   if (key === "esc" && agentNow()?.status === "working" && !confirm("Esc interrupts the agent. Send it?")) return;
+  if (text && !confirm(`Send "${text}" to the agent?`)) return;
   keyBusy = true;
-  try { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys: [key] }); pollScreen(350); }
+  try {
+    if (key) { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys: [key] }); pollScreen(350); }
+    else { await api(`api/agents/${encodeURIComponent(current)}/prompt`, { text }, 15000); stick = true; pollScreen(500); toast("Sent"); }
+  }
   catch (err) { toast(err.message, true); }
   finally { keyBusy = false; }
 });
