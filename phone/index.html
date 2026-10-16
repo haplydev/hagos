@@ -539,7 +539,7 @@ $("#home").addEventListener("click", e => {
 // Agent view
 const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", "3"], ["↑", "up"], ["↓", "down"], ["Tab", "tab"], ["y", "y"], ["n", "n"]];
 // Prompts send a whole message to the agent, like typing it in the reply box.
-const PROMPTS = [["Ship it", "ship it"], ["Rebase on main", "rebase on main"]];
+const PROMPTS = [["Ship it", "ship it"], ["Rebase on main", "rebase on main"], ["Merge to main", "merge to main"]];
 $("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("")
   + PROMPTS.map(([label, text]) => `<button type="button" class="prompt" data-prompt="${esc(text)}">${label}</button>`).join("");
 let keyBusy = false;
