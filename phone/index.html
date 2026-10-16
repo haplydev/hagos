@@ -194,6 +194,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 }
 .keys button:active:not(:disabled) { transform: scale(.94); background: var(--line); }
 .keys button.prompt { color: var(--accent); }
+.keys button.prompt.warn { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line-strong)); }
 .keys [data-key] + .prompt { margin-left: 6px; }
 .keys button:disabled, .reply textarea:disabled { opacity: .45; }
 .reply { display: flex; gap: 8px; padding: 8px 12px 10px; align-items: flex-end; }
@@ -539,9 +540,11 @@ $("#home").addEventListener("click", e => {
 // Agent view
 const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", "3"], ["↑", "up"], ["↓", "down"], ["Tab", "tab"], ["y", "y"], ["n", "n"]];
 // Prompts send a whole message to the agent, like typing it in the reply box.
-const PROMPTS = [["Ship it", "ship it"], ["Rebase on main", "rebase on main"], ["Merge to main", "merge to main"]];
+// One with a warning changes more than the branch, so it asks with that.
+const PROMPTS = [["Ship it", "ship it"], ["Rebase on main", "rebase on main"],
+  ["Merge to main", "merge to main", "This merges the branch into main on your Mac, without a pull request or review."]];
 $("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("")
-  + PROMPTS.map(([label, text]) => `<button type="button" class="prompt" data-prompt="${esc(text)}">${label}</button>`).join("");
+  + PROMPTS.map(([label, text, warn]) => `<button type="button" class="prompt${warn ? " warn" : ""}" data-prompt="${esc(text)}"${warn ? ` data-warn="${esc(warn)}"` : ""}>${label}</button>`).join("");
 let keyBusy = false;
 $("#keys").addEventListener("click", async e => {
   const b = e.target.closest("button");
@@ -549,7 +552,7 @@ $("#keys").addEventListener("click", async e => {
   if (!(key || text) || !current || gone || keyBusy) return;
   // Esc stops a working agent; a stray tap should not do that.
   if (key === "esc" && agentNow()?.status === "working" && !confirm("Esc interrupts the agent. Send it?")) return;
-  if (text && !confirm(`Send "${text}" to the agent?`)) return;
+  if (text && !confirm(b.dataset.warn ? `⚠ ${b.dataset.warn}\n\nSend "${text}" to the agent?` : `Send "${text}" to the agent?`)) return;
   keyBusy = true;
   try {
     if (key) { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys: [key] }); pollScreen(350); }
