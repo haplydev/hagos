@@ -80,7 +80,7 @@ h2 .count.hot { color: var(--blocked); font-weight: 600; }
 .new .row { display: flex; gap: 8px; margin-top: 8px; }
 select {
   flex: 1; min-width: 0; height: 42px; appearance: none; -webkit-appearance: none; background-color: var(--bg); color: var(--text);
-  border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 28px 0 10px; font-size: 15px; text-overflow: ellipsis;
+  border: 1px solid var(--line-strong); border-radius: 10px; padding: 0 28px 0 10px; font-size: 16px; text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
   background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
 }
@@ -152,12 +152,18 @@ select#kind { flex: 0 0 100px; }
 @keyframes fade { from { opacity: 1; } to { opacity: .5; } }
 
 /* agent view */
+/* It sits on the page, not fixed: iOS draws the caret where the page is, so
+   a fixed view that follows the keyboard leaves the caret behind. JS keeps it
+   on the visible part of the page. */
 .view {
-  position: fixed; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-h, 100dvh); z-index: 10;
+  position: absolute; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-h, 100dvh); z-index: 10;
   display: flex; flex-direction: column; background: var(--bg); padding-bottom: env(safe-area-inset-bottom);
 }
 .view.kb { padding-bottom: 0; }
+html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .view header { position: static; gap: 6px; padding-left: max(8px, env(safe-area-inset-left)); }
+/* A drag on the bars would scroll the page under the view. */
+.view header, .view .sub, .note { touch-action: none; }
 .back { display: inline-flex; align-items: center; gap: 2px; height: 36px; background: none; border: 0; color: var(--accent); font-size: 17px; padding: 0 8px 0 4px; border-radius: 8px; flex: none; }
 .back b { font-size: 26px; font-weight: 400; line-height: 1; margin-top: -3px; }
 .back:active { opacity: .6; }
@@ -180,7 +186,7 @@ select#kind { flex: 0 0 100px; }
 }
 .latest.show { opacity: 1; transform: none; pointer-events: auto; }
 .note { padding: 7px 16px; font-size: 13px; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--bg)); border-top: 1px solid var(--line); }
-.keys { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; }
+.keys { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
 .keys::-webkit-scrollbar { display: none; }
 .keys button {
   flex: none; min-width: 44px; height: 36px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text); border-radius: 9px;
@@ -198,14 +204,14 @@ select#kind { flex: 0 0 100px; }
 .reply textarea:focus { border-color: var(--accent); }
 
 .toast {
-  position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translate(-50%, 8px);
+  position: fixed; left: 50%; bottom: max(calc(24px + env(safe-area-inset-bottom)), calc(var(--vv-bottom, 0px) + 16px)); transform: translate(-50%, 8px);
   background: var(--text); color: var(--bg); padding: 10px 14px; border-radius: 12px; font-size: 14px; font-weight: 500;
   max-width: calc(100% - 32px); width: max-content; z-index: 30; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none;
   box-shadow: 0 6px 20px rgba(0, 0, 0, .2);
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.bad { background: var(--bad); color: #fff; }
-.view:not([hidden]) ~ .toast { bottom: calc(var(--vv-bottom, 0px) + 120px); }
+.view:not([hidden]) ~ .toast { bottom: calc(max(var(--vv-bottom, 0px), env(safe-area-inset-bottom)) + 116px); }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -222,7 +228,7 @@ select#kind { flex: 0 0 100px; }
   <main>
     <h2>New work</h2>
     <form class="card new" id="new">
-      <textarea id="task" rows="3" placeholder="ENG-123, a Linear or Sentry link, or what to do…" autocapitalize="sentences" enterkeyhint="go" aria-label="Task"></textarea>
+      <textarea id="task" rows="3" placeholder="ENG-123, a Linear or Sentry link, or what to do…" autocapitalize="sentences" aria-label="Task"></textarea>
       <div class="row">
         <select id="repo" aria-label="Repo"><option value="">Auto</option></select>
         <select id="kind" aria-label="Agent"><option value="">…</option></select>
@@ -323,7 +329,7 @@ function ago(iso) {
   return Math.round(s / 86400) + "d ago";
 }
 
-const dismissed = new Set(JSON.parse(store.get("dismissed") || "[]"));
+const dismissed = new Set((() => { try { return JSON.parse(store.get("dismissed") || "[]"); } catch { return []; } })());
 function dismiss(id) {
   dismissed.add(id);
   store.set("dismissed", JSON.stringify([...dismissed].slice(-50)));
@@ -467,6 +473,7 @@ const task = $("#task");
 const fitTask = () => { task.style.height = "auto"; task.style.height = task.scrollHeight + "px"; };
 const syncStart = () => { $("#start").disabled = !task.value.trim() || $("#start").dataset.busy === "1"; };
 task.value = store.get("task") || "";
+fitTask();
 task.addEventListener("input", () => { store.set("task", task.value); fitTask(); syncStart(); });
 task.addEventListener("keydown", e => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#new").requestSubmit(); }
@@ -555,10 +562,14 @@ $("#keys").addEventListener("click", async e => {
 // Each agent has its own unsent reply, so text never goes to the wrong one.
 const msg = $("#msg");
 const draftKey = () => "draft:" + current;
-const autosize = () => { msg.style.height = "auto"; msg.style.height = Math.min(msg.scrollHeight, 140) + "px"; };
+// The height includes the border, or the text scrolls a little inside the box.
+const autosize = () => { msg.style.height = "auto"; msg.style.height = Math.min(msg.scrollHeight + msg.offsetHeight - msg.clientHeight, 140) + "px"; };
 let sending = false;
 const syncSend = () => { $("#send").disabled = sending || gone || !msg.value.trim(); };
 msg.addEventListener("input", () => { if (current) store.set(draftKey(), msg.value); autosize(); syncSend(); });
+// A tap on Send or a key keeps the focus in the reply box, so the keyboard
+// does not close and open again.
+for (const el of [$("#send"), $("#keys")]) el.addEventListener("mousedown", e => { if (document.activeElement === msg) e.preventDefault(); });
 // The agent gets the reply as one line anyway, so Enter sends.
 msg.addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#reply").requestSubmit(); }
@@ -658,7 +669,10 @@ function pollScreen(ms = 0) {
   clearTimeout(screenTimer);
   if (!current) return;
   screenTimer = setTimeout(async () => {
-    if (document.visibilityState === "visible" && !screenBusy && !gone) await loadScreen();
+    // A read still on its way (from another agent, or the last poll) is
+    // waited for, so a key press shows soon.
+    if (screenBusy) { pollScreen(200); return; }
+    if (document.visibilityState === "visible" && !gone) await loadScreen();
     pollScreen(2500);
   }, ms);
 }
@@ -668,6 +682,7 @@ function route() {
   const m = location.hash.match(/^#a\/(.+)$/);
   current = m ? decodeURIComponent(m[1]) : null;
   if (current && !was) homeScroll = scrollY;
+  if (!current && document.activeElement === msg) msg.blur();
   $("#home").hidden = !!current;
   $("#agentView").hidden = !current;
   clearTimeout(screenTimer);
@@ -683,6 +698,7 @@ function route() {
       autosize();
     }
     renderAgentHeader();
+    if (!was) scrollTo(0, 0);
     fitViewport();
     pollScreen();
   } else {
@@ -695,15 +711,21 @@ function route() {
 // Opening an agent from the list means Back can go back in history.
 $("#home").addEventListener("click", e => { if (e.target.closest("a[href^='#a/']")) fromHome = true; });
 
-// iOS lays the keyboard over the page; keep the reply box above it.
+// iOS lays the keyboard over the page and scrolls the page to show the reply
+// box. The agent view covers just the part you see, so the reply box sits on
+// the keyboard and the caret stays in it.
 const vv = window.visualViewport;
 function fitViewport() {
-  if (!vv || !current) return;
+  if (!vv) return;
   const root = document.documentElement.style;
-  root.setProperty("--vv-h", vv.height + "px");
-  root.setProperty("--vv-top", vv.offsetTop + "px");
+  const kb = innerHeight - vv.height > 120;
   root.setProperty("--vv-bottom", Math.max(0, innerHeight - vv.height - vv.offsetTop) + "px");
-  $("#agentView").classList.toggle("kb", innerHeight - vv.height > 120);
+  if (!current) return;
+  // iOS sometimes leaves the page scrolled when the keyboard closes.
+  if (!kb && scrollY > 0) scrollTo(0, 0);
+  root.setProperty("--vv-h", vv.height + "px");
+  root.setProperty("--vv-top", (vv.pageTop ?? scrollY + vv.offsetTop) + "px");
+  $("#agentView").classList.toggle("kb", kb);
   if (stick) screen.scrollTop = screen.scrollHeight;
 }
 vv?.addEventListener("resize", fitViewport);
