@@ -316,6 +316,11 @@ func (rm *remote) handleScreen(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "recent", "--lines", "200").Output()
 	if err != nil {
+		// herdr only reads history while the agent is idle; while it works,
+		// the visible screen is what we can get.
+		out, err = exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "visible").Output()
+	}
+	if err != nil {
 		http.Error(w, "could not read the agent's screen", http.StatusBadGateway)
 		return
 	}
