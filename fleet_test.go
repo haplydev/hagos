@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -644,10 +645,16 @@ func TestPushBinary(t *testing.T) {
 	root := fakeFleet(t, "vm-1")
 	vm1 := Machine{Name: "vm-1", Target: "vm-1"}
 	target := filepath.Join(root, "vm-1", ".local", "bin", "agentctl")
-	// What a hub would push: its dist build for the machine (this Mac's
-	// binary under a Linux name, since the fake machine is this Mac).
+	// What a hub would push: its dist build for the machine (this host's
+	// binary under another name, since the fake machine is this host). Not
+	// the host's own OS/arch: for that pushBinary sends the running binary,
+	// here the test binary.
+	goarch := "amd64"
+	if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+		goarch = "arm64"
+	}
 	t.Setenv("HOME", filepath.Join(root, "hub"))
-	dist := filepath.Join(distDir(), "agentctl-linux-amd64")
+	dist := filepath.Join(distDir(), "agentctl-linux-"+goarch)
 	_ = os.MkdirAll(filepath.Dir(dist), 0o755)
 	writeExe := func(path string, data []byte) {
 		if err := os.WriteFile(path, data, 0o755); err != nil {
@@ -661,7 +668,7 @@ func TestPushBinary(t *testing.T) {
 	// A build that does not run there never replaces the one that does.
 	writeExe(dist, []byte("#!/bin/sh\nexit 1\n"))
 	version = "20261013.1500-new"
-	if _, err := pushBinary(vm1, "linux", "amd64", false); err == nil || !strings.Contains(err.Error(), "does not run") {
+	if _, err := pushBinary(vm1, "linux", goarch, false); err == nil || !strings.Contains(err.Error(), "does not run") {
 		t.Errorf("a broken build: %v", err)
 	}
 	if data, _ := os.ReadFile(target); !bytes.Equal(data, good) {
@@ -674,7 +681,7 @@ func TestPushBinary(t *testing.T) {
 	// A good one goes in.
 	writeExe(dist, append([]byte(nil), good...))
 	writeExe(target, []byte("#!/bin/sh\necho 20261013.1400-old\n"))
-	if msg, err := pushBinary(vm1, "linux", "amd64", false); err != nil || !strings.Contains(msg, "→") {
+	if msg, err := pushBinary(vm1, "linux", goarch, false); err != nil || !strings.Contains(msg, "→") {
 		t.Fatalf("push: %q %v", msg, err)
 	}
 	if data, _ := os.ReadFile(target); !bytes.Equal(data, good) {
@@ -683,16 +690,16 @@ func TestPushBinary(t *testing.T) {
 
 	// Never back to an older build than the machine has, unless forced.
 	writeExe(target, []byte("#!/bin/sh\necho 20991231.0000-future\n"))
-	if _, err := pushBinary(vm1, "linux", "amd64", false); err == nil || !strings.Contains(err.Error(), "newer") {
+	if _, err := pushBinary(vm1, "linux", goarch, false); err == nil || !strings.Contains(err.Error(), "newer") {
 		t.Errorf("an older build over a newer one: %v", err)
 	}
-	if _, err := pushBinary(vm1, "linux", "amd64", true); err != nil {
+	if _, err := pushBinary(vm1, "linux", goarch, true); err != nil {
 		t.Errorf("--force: %v", err)
 	}
 
 	// The same build is not sent again.
 	writeExe(target, []byte("#!/bin/sh\necho 20261013.1500-new\n"))
-	if msg, err := pushBinary(vm1, "linux", "amd64", false); err != nil || !strings.Contains(msg, "already") {
+	if msg, err := pushBinary(vm1, "linux", goarch, false); err != nil || !strings.Contains(msg, "already") {
 		t.Errorf("same build: %q %v", msg, err)
 	}
 }
