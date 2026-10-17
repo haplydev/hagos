@@ -542,6 +542,7 @@ const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", 
 // Prompts send a whole message to the agent, like typing it in the reply box.
 // One with a warning changes more than the branch, so it asks with that.
 const PROMPTS = [["Ship it", "ship it"], ["Rebase on main", "rebase on main"],
+  ["Share", "start the dev server and share it"],
   ["Merge to main", "merge to main", "This merges the branch into main on your Mac, without a pull request or review."]];
 $("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("")
   + PROMPTS.map(([label, text, warn]) => `<button type="button" class="prompt${warn ? " warn" : ""}" data-prompt="${esc(text)}"${warn ? ` data-warn="${esc(warn)}"` : ""}>${label}</button>`).join("");
