@@ -1104,9 +1104,26 @@ func TestStartArgs(t *testing.T) {
 
 func TestForPhone(t *testing.T) {
 	full := strings.Repeat("word ", 20) // 100 wide: the terminal
-	text := full + "\n  goes on here.\n\n  - a list item\n" + strings.Repeat("─", 100) + "\n❯ prompt"
-	got := forPhone(text)
-	want := strings.TrimSpace(full) + " goes on here.\n\n  - a list item\n" + strings.Repeat("─", 30) + "\n❯ prompt"
+	text := full + "\n  goes on here.\n\n  - a list item\n" + full + "\n" + strings.Repeat(" ", 80) + "notice\n" + strings.Repeat("─", 100) + "\n❯ prompt"
+	var got []string
+	for _, l := range forPhone(text) {
+		got = append(got, l.String())
+	}
+	want := strings.TrimSpace(full) + " goes on here.\n\n  - a list item\n" + strings.TrimSpace(full) + "\nnotice\n" + strings.Repeat("─", 30) + "\n❯ prompt"
+	if strings.Join(got, "\n") != want {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), want)
+	}
+}
+
+func TestScreenHTML(t *testing.T) {
+	text := "\x1b[0m\x1b[1m\x1b[38;2;255;0;0mred\x1b[0m <b> https://x.dev/pr/1.\r\n" +
+		"  \x1b[48;2;61;1;0m - gone          \x1b[0m\r\n" +
+		"\x1b[32mok\x1b[0m\x1b]0;title\x07\r\n\r\n"
+	got := screenHTML(forPhone(text))
+	want := `<div><span style="color:#ff0000;font-weight:600">red</span> &lt;b&gt; ` +
+		`<a href="https://x.dev/pr/1" target="_blank" rel="noopener">https://x.dev/pr/1</a>.</div>` +
+		`<div class="bar" style="background:#3d0100;--h:5ch">   - gone</div>` +
+		`<div><span style="color:#3fb950">ok</span></div>`
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}

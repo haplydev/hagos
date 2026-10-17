@@ -314,51 +314,59 @@ func (rm *remote) handleScreen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that agent is gone", http.StatusNotFound)
 		return
 	}
-	out, err := exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "recent", "--lines", "200").Output()
+	out, err := exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "recent", "--lines", "200", "--format", "ansi").Output()
 	if err != nil {
 		// herdr only reads history while the agent is idle; while it works,
 		// the visible screen is what we can get.
-		out, err = exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "visible").Output()
+		out, err = exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "visible", "--format", "ansi").Output()
 	}
 	if err != nil {
 		http.Error(w, "could not read the agent's screen", http.StatusBadGateway)
 		return
 	}
-	writeJSON(w, map[string]any{"status": ag.AgentStatus, "text": forPhone(string(out))})
+	writeJSON(w, map[string]any{"status": ag.AgentStatus, "html": screenHTML(forPhone(string(out)))})
 }
 
 var listStart = regexp.MustCompile(`^\s*([-*•●⏺❯>›]|\d+[.)])\s`)
 
-// forPhone makes terminal text readable on a narrow screen. Agents break
+// forPhone makes terminal output readable on a narrow screen. Agents break
 // lines at the width of the Mac's terminal; a line that was only broken
 // because it was full is joined to the next, so the phone can wrap it at its
 // own width. Rules as wide as the terminal get short.
-func forPhone(text string) string {
-	lines := strings.Split(text, "\n")
+func forPhone(text string) []termLine {
+	lines := parseANSI(text)
 	width := 0
-	for i, line := range lines {
-		line = strings.TrimRight(line, " \t")
-		if trimmed := strings.TrimLeft(line, " "); len(line)-len(trimmed) > 40 {
-			line = trimmed // right-aligned text, like an update notice
+	for i := range lines {
+		l := &lines[i]
+		l.trimRight()
+		s := l.String()
+		if trimmed := strings.TrimLeft(s, " "); len(s)-len(trimmed) > 40 {
+			l.trimLeft(-1) // right-aligned text, like an update notice
+			l.alone = true
+			s = trimmed
 		}
-		if strings.TrimSpace(line) != "" && ruleLine.MatchString(line) && len([]rune(line)) > 30 {
-			line = strings.Repeat("─", 30)
+		if strings.TrimSpace(s) != "" && ruleLine.MatchString(s) && len([]rune(s)) > 30 {
+			l.runs = []piece{{strings.Repeat("─", 30), l.runs[len(l.runs)-1].st}}
+			s = l.String()
 		}
-		lines[i] = line
-		width = max(width, len([]rune(line)))
+		width = max(width, len([]rune(s)))
 	}
-	var out []string
+	var out []termLine
 	full := false // the line before filled the terminal
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if full && trimmed != "" && !listStart.MatchString(line) && len(out) > 0 {
-			out[len(out)-1] += " " + trimmed
+	for _, l := range lines {
+		s := l.String()
+		if n := len(out); full && strings.TrimSpace(s) != "" && !listStart.MatchString(s) && n > 0 && l.bar == "" && !l.alone && out[n-1].bar == "" {
+			l.trimLeft(-1)
+			out[n-1].runs = append(append(out[n-1].runs, piece{" ", sgr{}}), l.runs...)
 		} else {
-			out = append(out, line)
+			out = append(out, l)
 		}
-		full = width > 60 && len([]rune(line)) >= width-20 && !ruleLine.MatchString(line)
+		full = width > 60 && len([]rune(s)) >= width-20 && !ruleLine.MatchString(s)
 	}
-	return strings.TrimRight(strings.Join(out, "\n"), "\n")
+	for len(out) > 0 && len(out[len(out)-1].runs) == 0 && out[len(out)-1].bar == "" {
+		out = out[:len(out)-1]
+	}
+	return out
 }
 
 func (rm *remote) handlePrompt(w http.ResponseWriter, r *http.Request) {

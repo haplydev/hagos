@@ -177,6 +177,9 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
   flex: 1; overflow: auto; margin: 0; padding: 12px 14px 16px; color: var(--screen-text); overscroll-behavior: contain;
   font-size: 11.5px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; -webkit-overflow-scrolling: touch;
 }
+.screen > div { min-height: 1.4em; padding-left: var(--h, 0px); text-indent: calc(-1 * var(--h, 0px)); }
+.screen > .bar { margin: 0 -14px; padding: 1px 14px 1px calc(14px + var(--h, 0px)); }
+.screen a { color: inherit; text-decoration: underline; text-decoration-color: rgba(230, 237, 243, .4); text-underline-offset: 2px; }
 .screen:empty::before { content: "Nothing on screen yet."; color: #8b949e; }
 .screen.loading:empty::before { content: "Loading…"; }
 .latest {
@@ -639,7 +642,7 @@ function setNote(text) {
 
 // The screen sticks to the bottom unless you scrolled up to read.
 const screen = $("#screen");
-let stick = true, screenTimer = null, screenBusy = false;
+let stick = true, screenTimer = null, screenBusy = false, screenHTML = "";
 const atBottom = () => screen.scrollHeight - screen.scrollTop - screen.clientHeight < 40;
 screen.addEventListener("scroll", () => { stick = atBottom(); $("#latest").classList.toggle("show", !stick); }, { passive: true });
 $("#latest").addEventListener("click", () => { screen.scrollTo({ top: screen.scrollHeight, behavior: "smooth" }); });
@@ -655,9 +658,11 @@ async function loadScreen() {
     screen.classList.remove("loading");
     const a = agentNow();
     if (a && r.status && a.status !== r.status) { a.status = r.status; renderAgentHeader(); }
-    const text = r.text || "";
-    if (screen.textContent !== text) {
-      screen.textContent = text;
+    // The server builds this HTML from the terminal's colors and escapes
+    // the text in it.
+    const html = r.html || "";
+    if (screenHTML !== html) {
+      screen.innerHTML = screenHTML = html;
       if (stick) screen.scrollTop = screen.scrollHeight;
     }
   } catch (err) {
@@ -694,7 +699,7 @@ function route() {
     if (current !== was) {
       gone = false;
       stick = true;
-      screen.textContent = "";
+      screen.textContent = screenHTML = "";
       screen.classList.add("loading");
       $("#latest").classList.remove("show");
       setNote("");
