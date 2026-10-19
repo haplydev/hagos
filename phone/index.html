@@ -135,6 +135,8 @@ select#kind { flex: 0 0 100px; }
 .agent .desc { font-size: 14px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .agent .chev { flex: none; align-self: center; color: var(--faint); font-size: 22px; line-height: 1; margin-left: -2px; }
 .st { font-weight: 600; }
+.group { font-size: 12px; font-weight: 600; color: var(--faint); margin: 10px 6px -3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group:first-child { margin-top: 0; }
 .st.working { color: var(--working); } .st.blocked { color: var(--blocked); } .st.done { color: var(--done); }
 .tag { font-size: 11px; font-weight: 600; color: var(--dim); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 5px; line-height: 17px; flex: none; }
 .tag.findings { color: var(--working); border-color: color-mix(in srgb, currentColor 50%, transparent); }
@@ -343,7 +345,7 @@ function dismiss(id) {
 function renderHome() {
   setConn();
   if (!state) {
-    cards.clear();
+    cards.clear(); groups.clear();
     setHTML($("#agents"), stateErr
       ? `<div class="card empty"><b>Can't load your agents</b>${esc(stateErr.message)}<br><button class="btn plain" type="button" data-retry>Try again</button></div>`
       : `<div class="card skel"></div><div class="card skel"></div><div class="card skel"></div>`);
@@ -362,7 +364,12 @@ function renderHome() {
   $("#jobsTitle").textContent = busy ? "Starting" : "Recent starts";
   setHTML($("#jobs"), jobs.map(renderJob).join(""));
 
-  const agents = [...state.agents].sort((a, b) => (ORDER[a.status] ?? 4) - (ORDER[b.status] ?? 4) || a.name.localeCompare(b.name));
+  // Group by repo. The group with the most urgent agent comes first.
+  const rank = a => ORDER[a.status] ?? 4;
+  const top = {};
+  for (const a of state.agents) top[a.repo] = Math.min(top[a.repo] ?? 4, rank(a));
+  const agents = [...state.agents].sort((a, b) => top[a.repo] - top[b.repo] || (a.repo || "").localeCompare(b.repo || "")
+    || rank(a) - rank(b) || a.name.localeCompare(b.name));
   const waiting = agents.filter(a => a.status === "blocked").length;
   const count = $("#agentCount");
   count.textContent = waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : agents.length || "";
@@ -373,17 +380,31 @@ function renderHome() {
 
 // Each agent keeps its card between polls. Rebuilding the list under your
 // finger loses the tap.
-const cards = new Map();
+const cards = new Map(), groups = new Map();
 function renderAgents(agents) {
   const box = $("#agents");
   if (!agents.length) {
-    cards.clear();
+    cards.clear(); groups.clear();
     setHTML(box, `<div class="card empty"><b>No agents running</b>Start one above, or with agentctl on your Mac.</div>`);
     return;
   }
   if (box._html) { box.textContent = ""; box._html = null; }
-  const seen = new Set();
-  agents.forEach((a, i) => {
+  const seen = new Set(), seenGroups = new Set();
+  const grouped = new Set(agents.map(a => a.repo)).size > 1;
+  let i = 0;
+  agents.forEach(a => {
+    if (grouped && !seenGroups.has(a.repo)) {
+      let g = groups.get(a.repo);
+      if (!g) {
+        g = document.createElement("div");
+        g.className = "group mono";
+        g.textContent = a.repo || "?";
+        groups.set(a.repo, g);
+      }
+      if (box.children[i] !== g) box.insertBefore(g, box.children[i] ?? null);
+      seenGroups.add(a.repo);
+      i++;
+    }
     let el = cards.get(a.pane);
     if (!el) {
       el = document.createElement("a");
@@ -395,14 +416,16 @@ function renderAgents(agents) {
       <span class="dot ${esc(a.status)}"></span>
       <div class="body">
         <div class="name"><span>${esc(a.name)}</span>${reviewTag(a.review)}<span class="tag">${esc(a.kind)}</span></div>
-        <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span> · ${esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
+        <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>${grouped ? "" : " · " + esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
         ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ""}
       </div>
       <span class="chev" aria-hidden="true">›</span>`);
     if (box.children[i] !== el) box.insertBefore(el, box.children[i] ?? null);
     seen.add(a.pane);
+    i++;
   });
   for (const [pane, el] of cards) if (!seen.has(pane)) { el.remove(); cards.delete(pane); }
+  for (const [repo, g] of groups) if (!seenGroups.has(repo)) { g.remove(); groups.delete(repo); }
 }
 
 function renderJob(j) {
