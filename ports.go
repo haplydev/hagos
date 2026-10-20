@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"fmt"
 	"net"
 	"os"
@@ -32,14 +31,12 @@ var envLine = regexp.MustCompile(`^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s
 // readEnv parses a dotenv file (KEY=VALUE, optional "export", # comments).
 func readEnv(path string) map[string]string {
 	env := map[string]string{}
-	f, err := os.Open(path)
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return env
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		m := envLine.FindStringSubmatch(sc.Text())
+	for line := range strings.SplitSeq(string(data), "\n") {
+		m := envLine.FindStringSubmatch(line)
 		if m == nil {
 			continue
 		}
@@ -220,7 +217,7 @@ func listeners() []listener {
 		return nil
 	}
 	portsByPID := map[string]map[int]bool{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		m := listenLine.FindStringSubmatch(line)
 		if m == nil {
 			continue
@@ -246,7 +243,7 @@ func listeners() []listener {
 	out, _ = exec.Command("lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
 	var list []listener
 	pid := ""
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		switch {
 		case strings.HasPrefix(line, "p"):
 			pid = line[1:]

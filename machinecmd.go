@@ -443,7 +443,7 @@ func (a *app) syncMachine(m Machine) error {
 	}
 	idJSON, _ := json.Marshal(identityFor(m))
 	out, err := m.output(ctx, strings.NewReader(string(idJSON)), "node", "setup")
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if strings.HasPrefix(line, "!") {
 			fmt.Println(line)
 		}
@@ -451,7 +451,7 @@ func (a *app) syncMachine(m Machine) error {
 	if err != nil {
 		return err
 	}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if strings.HasPrefix(line, "set ") || strings.HasPrefix(line, "copied ") {
 			step("%s", line)
 		}

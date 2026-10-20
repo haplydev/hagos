@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -94,9 +95,8 @@ func (a *app) watch() error {
 			labels[w.WorkspaceID] = w.Label
 		}
 		routes := fw.routes(a.cfg.HTTPSPort)
-		for host, r := range cache.routes(wss, agents) {
-			routes[host] = r // this machine's own names win
-		}
+		// this machine's own names win
+		maps.Copy(routes, cache.routes(wss, agents))
 		rt.update(routes)
 		a.destroyRequested(wss)
 		reviewTabs := a.reviewTabIDs(wss, agents)
@@ -446,7 +446,7 @@ func installSystemd() error {
 		for i := 0; i < 20 && !lingerOn(); i++ {
 			time.Sleep(500 * time.Millisecond)
 		}
-		for i := 0; i < 20; i++ {
+		for range 20 {
 			if _, err := os.Stat(bus); err == nil {
 				break
 			}

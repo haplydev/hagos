@@ -135,8 +135,7 @@ func fetchPullFeedback(dir, prURL string) (*ghPullFeedback, error) {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return nil, fmt.Errorf("gh api graphql: %s", strings.TrimSpace(string(ee.Stderr)))
 		}
 		return nil, err
@@ -174,8 +173,7 @@ func feedbackItems(pr *ghPullFeedback, sent []int64) []feedbackItem {
 			continue
 		}
 		first := th.Comments.Nodes[0]
-		it := feedbackItem{Kind: "thread", ID: first.ID, Author: login(first.Author), URL: first.URL}
-		it.Where = th.Path
+		it := feedbackItem{Kind: "thread", ID: first.ID, Author: login(first.Author), URL: first.URL, Where: th.Path}
 		if line := firstPositive(th.Line, th.OriginalLine); line > 0 {
 			it.Where += ":" + strconv.Itoa(line)
 		}

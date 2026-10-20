@@ -76,7 +76,7 @@ func (a *app) preview(args []string) error {
 
 func stripBlankLines(s string) string {
 	var keep []string
-	for _, line := range strings.Split(s, "\n") {
+	for line := range strings.SplitSeq(s, "\n") {
 		if strings.TrimSpace(line) != "" {
 			keep = append(keep, line)
 		}

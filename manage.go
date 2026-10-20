@@ -686,7 +686,7 @@ func stopProcessesIn(dir string) int {
 			return 0
 		}
 		pid := 0
-		for _, line := range strings.Split(string(out), "\n") {
+		for line := range strings.SplitSeq(string(out), "\n") {
 			switch {
 			case strings.HasPrefix(line, "p"):
 				pid, _ = strconv.Atoi(line[1:])

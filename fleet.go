@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -493,12 +494,7 @@ func (n *nodeInfo) hasRepo(name string) bool {
 }
 
 func (n *nodeInfo) has(tool string) bool {
-	for _, t := range n.Tools {
-		if t == tool {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(n.Tools, tool)
 }
 
 func fetchInfo(ctx context.Context, m Machine) (*nodeInfo, error) {
@@ -529,14 +525,12 @@ func eachMachine[T any](ms []Machine, timeout time.Duration, f func(context.Cont
 	out := make([]machineResult[T], len(ms))
 	var wg sync.WaitGroup
 	for i, m := range ms {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), timeout)
 			defer cancel()
 			v, err := f(ctx, m)
 			out[i] = machineResult[T]{m: m, val: v, err: err}
-		}()
+		})
 	}
 	wg.Wait()
 	return out

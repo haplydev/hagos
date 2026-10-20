@@ -93,7 +93,7 @@ func (a *app) completeNames() []string {
 	}
 	var lines []string
 	for key, e := range found {
-		name := strings.SplitN(key, "\x00", 2)[0]
+		name, _, _ := strings.Cut(key, "\x00")
 		if count[name] > 1 {
 			name = e.repo + "/" + name
 		}

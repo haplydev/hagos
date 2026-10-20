@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -266,9 +267,7 @@ func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]stri
 	if t.Kind == "github" {
 		v["issue_command"] = t.githubView()
 	}
-	for k, val := range vars {
-		v[k] = val
-	}
+	maps.Copy(v, vars)
 	p := expand(tmpl, v)
 	if t.Kind != "prompt" && t.Notes != "" && !strings.Contains(tmpl, "{notes}") {
 		p += "\n\nExtra instructions: " + t.Notes

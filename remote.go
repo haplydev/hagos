@@ -514,7 +514,7 @@ var worktreeLine = regexp.MustCompile(`(?m)^\s*worktree\s+(\S+)`)
 func (rm *remote) run(j *job, args []string) {
 	rm.startMu.Lock()
 	defer rm.startMu.Unlock()
-	rm.update(j, func() { j.Status = "running" })
+	rm.update(func() { j.Status = "running" })
 
 	self, err := os.Executable()
 	if err != nil {
@@ -531,14 +531,14 @@ func (rm *remote) run(j *job, args []string) {
 	cmd.Stderr = cmd.Stdout
 	err = cmd.Run()
 
-	rm.update(j, func() {
+	rm.update(func() {
 		if m := worktreeLine.FindStringSubmatch(j.Log); m != nil {
 			j.Name = filepath.Base(m[1])
 		}
 		// prepare commands mark trouble that does not stop the start with
 		// "!!" (a database that could not be copied); in a terminal you see
 		// it, on the phone it must not drown in the log.
-		for _, line := range strings.Split(j.Log, "\n") {
+		for line := range strings.SplitSeq(j.Log, "\n") {
 			if strings.HasPrefix(strings.TrimSpace(line), "!!") || strings.HasPrefix(strings.TrimSpace(line), "! ") {
 				j.Warn = append(j.Warn, strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "!")))
 			}
@@ -552,7 +552,7 @@ func (rm *remote) run(j *job, args []string) {
 	})
 }
 
-func (rm *remote) update(j *job, f func()) {
+func (rm *remote) update(f func()) {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	f()
@@ -566,7 +566,7 @@ type jobWriter struct {
 func (w jobWriter) Write(p []byte) (int, error) {
 	// zsh says this when it runs interactive without a terminal; harmless.
 	text := zleNoise.ReplaceAllString(string(p), "")
-	w.rm.update(w.j, func() { w.j.Log = tail(w.j.Log+text, 64000) })
+	w.rm.update(func() { w.j.Log = tail(w.j.Log+text, 64000) })
 	return len(p), nil
 }
 
