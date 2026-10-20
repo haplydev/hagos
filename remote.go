@@ -82,6 +82,7 @@ func (rm *remote) serve() {
 	mux.HandleFunc("GET /api/agents/{pane}/screen", rm.handleScreen)
 	mux.HandleFunc("POST /api/agents/{pane}/prompt", rm.handlePrompt)
 	mux.HandleFunc("POST /api/agents/{pane}/keys", rm.handleKeys)
+	mux.HandleFunc("POST /api/agents/{pane}/destroy", rm.handleDestroy)
 	mux.HandleFunc("POST /api/start", rm.handleStart)
 	mux.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
 
@@ -168,8 +169,9 @@ type phoneAgent struct {
 	Status      string `json:"status"`
 	Description string `json:"description"`
 	Review      string `json:"review"`
-	URL         string `json:"url,omitempty"` // when shared on the tailnet
-	PR          string `json:"pr,omitempty"`  // the open pull request
+	URL         string `json:"url,omitempty"`  // when shared on the tailnet
+	PR          string `json:"pr,omitempty"`   // the open pull request
+	Main        bool   `json:"main,omitempty"` // runs in the repo's main checkout, so no destroy
 }
 
 func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
@@ -238,7 +240,7 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 		if r, err := findRepo(path); err == nil {
 			p.Repo, p.Branch = r.Name, r.Branch
 			if r.Checkout == r.Primary {
-				p.Name = "main"
+				p.Name, p.Main = "main", true
 			} else {
 				cfg := a.cfgFor(r)
 				p.Review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ag.WorkspaceID])
@@ -421,6 +423,69 @@ func (rm *remote) handleKeys(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"ok": "sent"})
+}
+
+// handleDestroy runs agentctl destroy for an agent's worktree. Work that
+// would be lost comes back as 409 with the list, so the phone can ask first;
+// {"force": true} destroys anyway.
+func (rm *remote) handleDestroy(w http.ResponseWriter, r *http.Request) {
+	ag, ok := rm.agentFor(r.PathValue("pane"))
+	if !ok {
+		http.Error(w, "that agent is gone", http.StatusNotFound)
+		return
+	}
+	var body struct {
+		Force bool `json:"force"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		http.Error(w, "send {} or {\"force\": true}", http.StatusBadRequest)
+		return
+	}
+	path := ag.Cwd
+	wss, _ := rm.a.h.Workspaces()
+	for _, ws := range wss {
+		if ws.WorkspaceID == ag.WorkspaceID && ws.Worktree != nil {
+			path = ws.Worktree.CheckoutPath
+		}
+	}
+	repo, err := findRepo(path)
+	if err != nil {
+		http.Error(w, "this agent is not in a worktree agentctl knows", http.StatusBadRequest)
+		return
+	}
+	if repo.Checkout == repo.Primary {
+		http.Error(w, "this agent runs in the repo's main checkout, which is never destroyed", http.StatusBadRequest)
+		return
+	}
+	name := filepath.Base(repo.Checkout)
+	if !body.Force {
+		t := &target{repo: repo, cfg: rm.a.cfgFor(repo), path: repo.Checkout, branch: repo.Branch}
+		if lost := lostWork(t, false); len(lost) > 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{"lost": lost})
+			return
+		}
+	}
+	self, err := os.Executable()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	// Like a destroy asked from inside a worktree: detached, so it finishes
+	// on its own, and the Mac says when it is done.
+	args := []string{"destroy", repo.Checkout}
+	if body.Force {
+		args = append(args, "--force")
+	}
+	if rm.a.o.session != "" {
+		args = append(args, "--session", rm.a.o.session)
+	}
+	if err := startDestroy(self, repo.Primary, args, "0s"); err != nil {
+		http.Error(w, "could not start the destroy: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]string{"message": "Destroying " + name + "."})
 }
 
 func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {

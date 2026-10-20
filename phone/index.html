@@ -209,7 +209,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .keys button:active:not(:disabled) { transform: scale(.94); background: var(--line); }
 .keys button.prompt { color: var(--accent); }
 .keys button.prompt.warn { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line-strong)); }
-.keys [data-key] + .prompt { margin-left: 6px; }
+.keys [data-key] + .prompt, .keys .prompt + [data-destroy] { margin-left: 6px; }
 .keys button:disabled, .reply textarea:disabled { opacity: .45; }
 /* Like the message bar in iMessage: a round field with the send arrow in it,
    close to the keyboard. */
@@ -261,7 +261,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 @keyframes up { from { transform: translateY(100%); } }
 @keyframes show { from { opacity: 0; } }
 .sheet .box { background: var(--card); border-radius: 14px; overflow: hidden; }
-.sheet p { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--dim); text-align: center; border-bottom: 1px solid var(--line); }
+.sheet p { margin: 0; white-space: pre-line; padding: 14px 16px; font-size: 13px; color: var(--dim); text-align: center; border-bottom: 1px solid var(--line); }
 .sheet p b { display: block; color: var(--text); font-size: 14px; margin-bottom: 2px; }
 .sheet p:empty { display: none; }
 .sheet button { display: block; width: 100%; height: 56px; border: 0; background: var(--card); color: var(--accent); font-size: 18px; }
@@ -354,7 +354,12 @@ async function api(path, body, timeout = 10000) {
     clearTimeout(timer);
   }
   const t = await r.text();
-  if (!r.ok) { const e = new Error(t.trim() || r.statusText); e.status = r.status; throw e; }
+  if (!r.ok) {
+    const e = new Error(t.trim() || r.statusText);
+    e.status = r.status;
+    try { e.data = JSON.parse(t); } catch {}
+    throw e;
+  }
   return t ? JSON.parse(t) : null;
 }
 
@@ -658,10 +663,12 @@ const PROMPTS = [["Ship it", "ship it"], ["Rebase on main", "rebase on main"],
   ["Share", "start the dev server and share it"],
   ["Merge to main", "merge to main", "This merges the branch into main on your Mac, without a pull request or review."]];
 $("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("")
-  + PROMPTS.map(([label, text, warn]) => `<button type="button" class="prompt${warn ? " warn" : ""}" data-prompt="${esc(text)}"${warn ? ` data-warn="${esc(warn)}"` : ""}>${label}</button>`).join("");
+  + PROMPTS.map(([label, text, warn]) => `<button type="button" class="prompt${warn ? " warn" : ""}" data-prompt="${esc(text)}"${warn ? ` data-warn="${esc(warn)}"` : ""}>${label}</button>`).join("")
+  + `<button type="button" class="prompt warn" data-destroy>Destroy</button>`;
 let keyBusy = false;
 $("#keys").addEventListener("click", async e => {
   const b = e.target.closest("button");
+  if (b?.hasAttribute("data-destroy")) { destroyAgent(); return; }
   const key = b?.dataset.key, text = b?.dataset.prompt;
   if (!(key || text) || !current || gone || keyBusy) return;
   // Esc stops a working agent; a stray tap should not do that.
@@ -677,6 +684,36 @@ $("#keys").addEventListener("click", async e => {
   catch (err) { toast(err.message, true); }
   finally { keyBusy = false; }
 });
+
+// destroyAgent runs agentctl destroy on the Mac: the agent stops, teardown
+// runs, and the worktree and its branch are removed. When work would be lost,
+// it says what and asks again.
+async function destroyAgent() {
+  const a = agentNow(), pane = current;
+  if (!a || gone || keyBusy) return;
+  if (!await ask(`Destroy ${a.name}?`, "This stops the agent, runs teardown, and removes the worktree and its branch.", "Destroy", true)) return;
+  if (keyBusy) return;
+  keyBusy = true;
+  try {
+    const url = `api/agents/${encodeURIComponent(pane)}/destroy`;
+    let r;
+    try {
+      r = await api(url, {}, 30000);
+    } catch (err) {
+      if (err.status !== 409 || !err.data?.lost) throw err;
+      if (!await ask("Work would be lost", err.data.lost.join("\n"), "Destroy anyway", true)) return;
+      r = await api(url, { force: true }, 30000);
+    }
+    haptic();
+    toast(r.message);
+    if (current === pane) back();
+    setTimeout(refresh, 1500);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    keyBusy = false;
+  }
+}
 
 // Each agent has its own unsent reply, so text never goes to the wrong one.
 const msg = $("#msg");
@@ -742,6 +779,7 @@ function renderAgentHeader() {
        <span>${esc(a.kind)} · ${esc(a.repo)}${a.branch ? " · " + esc(a.branch) : ""}</span>${reviewTag(a.review)}`
     : gone ? `This agent has stopped.` : `Loading…`);
   for (const b of $("#keys").children) b.disabled = gone;
+  $("#keys [data-destroy]").hidden = !!a?.main;
   msg.disabled = gone;
   msg.placeholder = gone ? "This agent has stopped" : a && a.status === "blocked" ? "Answer…" : "Reply…";
   syncSend();
