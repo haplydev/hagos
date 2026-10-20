@@ -39,7 +39,12 @@ body {
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
   padding-bottom: env(safe-area-inset-bottom);
   min-height: 100dvh; -webkit-font-smoothing: antialiased; -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
+/* Feel like an app: controls do not select text, show link callouts on a long
+   press or zoom on a double tap. */
+button, a, select, label, header, h2, .agent, .group, .keys, .sheet { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+button, a, select, label { touch-action: manipulation; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 a { color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -118,10 +123,10 @@ select#kind { flex: 0 0 100px; }
   display: flex; gap: 12px; padding: 12px 10px 12px 12px; align-items: flex-start; color: inherit; text-decoration: none;
   transition: transform .1s, background-color .15s, border-color .15s;
 }
-.agent:active { transform: scale(.985); }
 /* The card is the only tap target, so a tap lands even when its content updates. */
 .agent > * { pointer-events: none; }
 .agent.blocked { border-color: color-mix(in srgb, var(--blocked) 45%, var(--line)); background: color-mix(in srgb, var(--blocked) 5%, var(--card)); }
+.agent:active, .agent.blocked:active { transform: scale(.985); background: color-mix(in srgb, var(--text) 6%, var(--card)); transition-duration: 0s; }
 @media (hover: hover) { .agent:hover { border-color: var(--line-strong); } .agent.blocked:hover { border-color: var(--blocked); } }
 .dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 6px; flex: none; background: var(--idle); }
 .dot.working { background: var(--working); animation: pulse 1.6s ease-in-out infinite; }
@@ -160,7 +165,11 @@ select#kind { flex: 0 0 100px; }
 .view {
   position: absolute; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-h, 100dvh); z-index: 10;
   display: flex; flex-direction: column; background: var(--bg); padding-bottom: env(safe-area-inset-bottom);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, .14);
 }
+/* The list under the agent view while it slides in or out. */
+#home.behind { pointer-events: none; }
+.shade { position: fixed; inset: 0; z-index: 9; background: #000; opacity: 0; pointer-events: none; }
 .view.kb { padding-bottom: 0; }
 html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .view header { position: static; gap: 6px; padding-left: max(8px, env(safe-area-inset-left)); }
@@ -202,12 +211,22 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .keys button.prompt.warn { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line-strong)); }
 .keys [data-key] + .prompt { margin-left: 6px; }
 .keys button:disabled, .reply textarea:disabled { opacity: .45; }
-.reply { display: flex; gap: 8px; padding: 8px 12px 10px; align-items: flex-end; }
+/* Like the message bar in iMessage: a round field with the send arrow in it,
+   close to the keyboard. */
+.reply { position: relative; display: flex; padding: 8px 12px 10px; }
+.view.kb .reply { padding-bottom: 6px; }
 .reply textarea {
-  flex: 1; min-height: 42px; max-height: 140px; resize: none; border: 1px solid var(--line-strong); border-radius: 12px;
-  background: var(--card); color: var(--text); padding: 10px 12px; outline: 0; font-size: 16px; line-height: 1.3; transition: border-color .15s;
+  flex: 1; min-height: 38px; max-height: 140px; resize: none; border: 1px solid var(--line-strong); border-radius: 19px;
+  background: var(--card); color: var(--text); padding: 8px 44px 8px 14px; outline: 0; font-size: 16px; line-height: 20px; transition: border-color .15s;
 }
-.reply textarea:focus { border-color: var(--accent); }
+.reply textarea:focus { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); }
+.reply .send {
+  position: absolute; right: 16px; bottom: 14px; width: 30px; height: 30px; padding: 0; border-radius: 50%;
+  transition: opacity .15s, transform .1s, background-color .15s;
+}
+.view.kb .reply .send { bottom: 10px; }
+.reply .send:disabled { opacity: 1; background: var(--line-strong); }
+.reply .send svg { width: 16px; height: 16px; }
 
 .toast {
   position: fixed; left: 50%; bottom: max(calc(24px + env(safe-area-inset-bottom)), calc(var(--vv-bottom, 0px) + 16px)); transform: translate(-50%, 8px);
@@ -218,6 +237,37 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 .toast.bad { background: var(--bad); color: #fff; }
 .view:not([hidden]) ~ .toast { bottom: calc(max(var(--vv-bottom, 0px), env(safe-area-inset-bottom)) + 116px); }
+
+/* pull to refresh */
+.ptr {
+  position: fixed; left: 50%; top: calc(56px + env(safe-area-inset-top)); z-index: 4; width: 36px; height: 36px; margin-left: -18px;
+  display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--card); color: var(--dim);
+  border: 1px solid var(--line); box-shadow: 0 2px 10px rgba(0, 0, 0, .12); opacity: 0; transform: scale(.6); pointer-events: none;
+  transition: opacity .2s, transform .25s;
+}
+.ptr .spin { width: 16px; height: 16px; animation: none; }
+.ptr.pull { transition: none; }
+.ptr.go { opacity: 1; transform: translateY(16px); }
+.ptr.go .spin { animation: spin .7s linear infinite; }
+
+/* action sheet */
+.sheet {
+  border: 0; padding: 0 8px calc(8px + env(safe-area-inset-bottom)); margin: auto auto 0; width: 100%; max-width: 480px; max-height: none;
+  background: none; color: var(--text); overflow: visible;
+}
+.sheet::backdrop { background: rgba(0, 0, 0, .35); }
+.sheet[open] { animation: up .32s cubic-bezier(.32, .72, 0, 1); }
+.sheet[open]::backdrop { animation: show .25s; }
+@keyframes up { from { transform: translateY(100%); } }
+@keyframes show { from { opacity: 0; } }
+.sheet .box { background: var(--card); border-radius: 14px; overflow: hidden; }
+.sheet p { margin: 0; padding: 14px 16px; font-size: 13px; color: var(--dim); text-align: center; border-bottom: 1px solid var(--line); }
+.sheet p b { display: block; color: var(--text); font-size: 14px; margin-bottom: 2px; }
+.sheet p:empty { display: none; }
+.sheet button { display: block; width: 100%; height: 56px; border: 0; background: var(--card); color: var(--accent); font-size: 18px; }
+.sheet button:active { background: var(--line); }
+.sheet .ok.bad { color: var(--bad); }
+.sheet .no { margin-top: 8px; border-radius: 14px; font-weight: 600; }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -262,10 +312,16 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
   <div class="keys" id="keys"></div>
   <form class="reply" id="reply">
     <textarea id="msg" rows="1" placeholder="Reply…" autocapitalize="sentences" enterkeyhint="send" aria-label="Reply"></textarea>
-    <button class="btn" id="send" type="submit" disabled>Send</button>
+    <button class="btn send" id="send" type="submit" disabled aria-label="Send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
   </form>
 </div>
 
+<div class="shade" id="shade" hidden></div>
+<div class="ptr" id="ptr" aria-hidden="true"><span class="spin"></span></div>
+<dialog class="sheet" id="sheet">
+  <div class="box"><p id="sheetMsg"></p><button class="ok" id="sheetOk" type="button"></button></div>
+  <button class="no" id="sheetNo" type="button">Cancel</button>
+</dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -309,6 +365,36 @@ function toast(msg, bad) {
   el.classList.add("show");
   clearTimeout(toast.t);
   toast.t = setTimeout(() => el.classList.remove("show"), bad ? 4500 : 2600);
+}
+
+// haptic gives a light tick. iOS has no vibrate, but it ticks when a switch
+// control is toggled, even a hidden one.
+const haptic = (() => {
+  if (navigator.vibrate) return () => navigator.vibrate(8);
+  const label = document.createElement("label");
+  label.hidden = true;
+  label.innerHTML = `<input type="checkbox" switch tabindex="-1">`;
+  document.body.append(label);
+  return () => label.click();
+})();
+
+// ask shows an action sheet like iOS does, in place of confirm(), which
+// shows the page address and looks out of place. It resolves to true when
+// the action is picked.
+function ask(title, text, action, danger) {
+  const d = $("#sheet");
+  if (!d.showModal) return Promise.resolve(confirm(title + (text ? "\n\n" + text : "")));
+  $("#sheetMsg").innerHTML = `<b>${esc(title)}</b>${esc(text)}`;
+  $("#sheetOk").textContent = action;
+  $("#sheetOk").classList.toggle("bad", !!danger);
+  d.showModal();
+  return new Promise(res => {
+    const done = v => { d.close(); res(v); };
+    $("#sheetOk").onclick = () => done(true);
+    $("#sheetNo").onclick = () => done(false);
+    d.onclick = e => { if (e.target === d) done(false); };
+    d.oncancel = e => { e.preventDefault(); done(false); };
+  });
 }
 
 // setHTML only touches the DOM when something changed, so a card does not
@@ -523,6 +609,7 @@ $("#new").addEventListener("submit", async e => {
     store.set("task", "");
     fitTask();
     task.blur();
+    haptic();
     toast(r.message);
     refresh();
   } catch (err) {
@@ -578,9 +665,11 @@ $("#keys").addEventListener("click", async e => {
   const key = b?.dataset.key, text = b?.dataset.prompt;
   if (!(key || text) || !current || gone || keyBusy) return;
   // Esc stops a working agent; a stray tap should not do that.
-  if (key === "esc" && agentNow()?.status === "working" && !confirm("Esc interrupts the agent. Send it?")) return;
-  if (text && !confirm(b.dataset.warn ? `⚠ ${b.dataset.warn}\n\nSend "${text}" to the agent?` : `Send "${text}" to the agent?`)) return;
+  if (key === "esc" && agentNow()?.status === "working" && !await ask("Interrupt the agent?", "Esc stops what it is doing.", "Send Esc", true)) return;
+  if (text && !await ask(`Send "${text}" to the agent?`, b.dataset.warn || "", b.dataset.warn ? b.textContent : "Send", !!b.dataset.warn)) return;
+  if (!current || gone || keyBusy) return;
   keyBusy = true;
+  haptic();
   try {
     if (key) { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys: [key] }); pollScreen(350); }
     else { await api(`api/agents/${encodeURIComponent(current)}/prompt`, { text }, 15000); stick = true; pollScreen(500); toast("Sent"); }
@@ -616,7 +705,7 @@ $("#reply").addEventListener("submit", async e => {
     await api(`api/agents/${encodeURIComponent(pane)}/prompt`, { text }, 15000);
     store.set("draft:" + pane, "");
     if (pane === current) { msg.value = ""; autosize(); stick = true; pollScreen(500); }
-    toast("Sent");
+    haptic();
   } catch (err) {
     toast(err.message, true);
   } finally {
@@ -633,9 +722,9 @@ function goHome() {
   history.replaceState(null, "", location.pathname + location.search);
   route();
 }
-$("#back").addEventListener("click", goHome);
+$("#back").addEventListener("click", () => back());
 document.addEventListener("keydown", e => {
-  if (e.key !== "Escape" || !current) return;
+  if (e.key !== "Escape" || !current || $("#sheet").open) return;
   if (e.target === msg) msg.blur(); else goHome();
 });
 
@@ -666,6 +755,8 @@ function setNote(text) {
 // The screen sticks to the bottom unless you scrolled up to read.
 const screen = $("#screen");
 let stick = true, screenTimer = null, screenBusy = false, screenHTML = "";
+// The last screen of each agent, so opening it again shows it at once.
+const screens = new Map();
 const atBottom = () => screen.scrollHeight - screen.scrollTop - screen.clientHeight < 40;
 screen.addEventListener("scroll", () => { stick = atBottom(); $("#latest").classList.toggle("show", !stick); }, { passive: true });
 $("#latest").addEventListener("click", () => { screen.scrollTo({ top: screen.scrollHeight, behavior: "smooth" }); });
@@ -684,6 +775,7 @@ async function loadScreen() {
     // The server builds this HTML from the terminal's colors and escapes
     // the text in it.
     const html = r.html || "";
+    screens.set(pane, html);
     if (screenHTML !== html) {
       screen.innerHTML = screenHTML = html;
       if (stick) screen.scrollTop = screen.scrollHeight;
@@ -710,7 +802,8 @@ function pollScreen(ms = 0) {
 }
 
 function route() {
-  const was = current;
+  const was = current, animate = slideIn;
+  slideIn = false;
   const m = location.hash.match(/^#a\/(.+)$/);
   current = m ? decodeURIComponent(m[1]) : null;
   if (current && !was) homeScroll = scrollY;
@@ -722,8 +815,8 @@ function route() {
     if (current !== was) {
       gone = false;
       stick = true;
-      screen.textContent = screenHTML = "";
-      screen.classList.add("loading");
+      screen.innerHTML = screenHTML = screens.get(current) ?? "";
+      screen.classList.toggle("loading", !screens.has(current));
       $("#latest").classList.remove("show");
       setNote("");
       msg.value = store.get(draftKey()) || "";
@@ -732,16 +825,136 @@ function route() {
     renderAgentHeader();
     if (!was) scrollTo(0, 0);
     fitViewport();
+    if (stick) screen.scrollTop = screen.scrollHeight;
     pollScreen();
+    if (!was && animate && !calm()) {
+      sliding = true;
+      behind(true);
+      slide(1, 0).then(() => { sliding = false; if (current) { behind(false); unslide(); } });
+    }
   } else {
     fromHome = false;
     renderHome();
-    requestAnimationFrame(() => scrollTo(0, homeScroll));
+    requestAnimationFrame(() => { behind(false); unslide(); scrollTo(0, homeScroll); });
   }
 }
 
+// Moves between the list and an agent look like an iOS app: the agent slides
+// in from the right over the list, and out again on Back. A home screen app
+// has no swipe back of its own, so there a swipe from the left edge does it.
+const view = $("#agentView"), home = $("#home"), shade = $("#shade");
+const EASE = "cubic-bezier(.32, .72, 0, 1)";
+const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+let sliding = false, slideIn = false;
+
+// behind shows the list under the agent view, scrolled where it was.
+function behind(on) {
+  home.hidden = !on && !!current;
+  home.classList.toggle("behind", on);
+  $("#home main").style.transform = on ? `translateY(${-homeScroll}px)` : "";
+  shade.hidden = !on;
+}
+
+// slide moves the agent view from one place to another: 0 covers the
+// screen, 1 is off to the right. It stays there until unslide.
+function slide(from, to, ms = 380) {
+  const o = { duration: ms, easing: EASE, fill: "forwards" };
+  return Promise.all([
+    view.animate([{ transform: `translateX(${from * 100}%)` }, { transform: `translateX(${to * 100}%)` }], o),
+    home.animate([{ transform: `translateX(${(from - 1) * 30}%)` }, { transform: `translateX(${(to - 1) * 30}%)` }], o),
+    shade.animate([{ opacity: (1 - from) * .15 }, { opacity: (1 - to) * .15 }], o),
+  ].map(a => a.finished.catch(() => {})));
+}
+function unslide() {
+  for (const el of [view, home, shade]) for (const a of el.getAnimations()) a.cancel();
+}
+
+async function back() {
+  if (sliding) return;
+  if (!calm()) { sliding = true; behind(true); await slide(0, 1); sliding = false; }
+  goHome();
+}
+
+if (standalone) {
+  let g = null;
+  view.addEventListener("touchstart", e => {
+    const t = e.touches[0];
+    g = !sliding && e.touches.length === 1 && t.clientX < 28 && !view.classList.contains("kb")
+      ? { x: t.clientX, y: t.clientY, t: e.timeStamp, dx: 0, v: 0, on: false } : null;
+  }, { passive: true });
+  view.addEventListener("touchmove", e => {
+    if (!g) return;
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!g.on) {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dy) > dx) { g = null; return; }
+      g.on = true;
+      behind(true);
+    }
+    e.preventDefault();
+    g.v = (dx - g.dx) / Math.max(1, e.timeStamp - g.t);
+    g.t = e.timeStamp;
+    g.dx = dx;
+    const p = Math.max(0, dx) / innerWidth;
+    view.style.transform = `translateX(${Math.max(0, dx)}px)`;
+    home.style.transform = `translateX(${(p - 1) * 30}%)`;
+    shade.style.opacity = (1 - p) * .15;
+  }, { passive: false });
+  const end = async () => {
+    if (!g?.on) { g = null; return; }
+    const p = Math.max(0, g.dx) / innerWidth, go = g.v > .35 || (p > .4 && g.v > -.2);
+    g = null;
+    sliding = true;
+    view.style.transform = home.style.transform = shade.style.opacity = "";
+    await slide(p, go ? 1 : 0, go ? 280 : 320);
+    sliding = false;
+    if (go) goHome();
+    else { behind(false); unslide(); }
+  };
+  view.addEventListener("touchend", end);
+  view.addEventListener("touchcancel", end);
+
+  // Pull down on the list to refresh, as Safari does but a home screen app
+  // does not.
+  const ptr = $("#ptr"), spin = ptr.firstElementChild;
+  let y0 = null, armed = false;
+  home.addEventListener("touchstart", e => {
+    y0 = scrollY <= 0 && e.touches.length === 1 && !e.target.closest("textarea, select") && !ptr.classList.contains("go") ? e.touches[0].clientY : null;
+    armed = false;
+  }, { passive: true });
+  home.addEventListener("touchmove", e => {
+    if (y0 == null) return;
+    const p = Math.min(Math.max(0, e.touches[0].clientY - y0) / 90, 1);
+    ptr.classList.add("pull");
+    ptr.style.opacity = p;
+    ptr.style.transform = `translateY(${p * 16}px) scale(${.6 + .4 * p})`;
+    spin.style.transform = `rotate(${p * 300}deg)`;
+    if (p === 1 && !armed) haptic();
+    armed = p === 1;
+  }, { passive: true });
+  const release = async e => {
+    if (y0 == null) return;
+    y0 = null;
+    ptr.classList.remove("pull");
+    ptr.style.opacity = ptr.style.transform = spin.style.transform = "";
+    if (!armed || e.type === "touchcancel") return;
+    armed = false;
+    ptr.classList.add("go");
+    const t0 = Date.now();
+    await loadState();
+    schedule();
+    setTimeout(() => ptr.classList.remove("go"), Math.max(0, 500 - (Date.now() - t0)));
+  };
+  home.addEventListener("touchend", release);
+  home.addEventListener("touchcancel", release);
+}
+
+// iOS shows :active, the pressed look, only when the page listens to touches.
+document.addEventListener("touchstart", () => {}, { passive: true });
+
 // Opening an agent from the list means Back can go back in history.
-$("#home").addEventListener("click", e => { if (e.target.closest("a[href^='#a/']")) fromHome = true; });
+$("#home").addEventListener("click", e => { if (e.target.closest("a[href^='#a/']")) fromHome = slideIn = true; });
 
 // iOS lays the keyboard over the page and scrolls the page to show the reply
 // box. The agent view covers just the part you see, so the reply box sits on
