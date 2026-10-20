@@ -363,7 +363,8 @@ func claudeResult(dir string, out []byte, runErr error) (string, error) {
 	}
 	b.WriteString(":\n\n")
 	if s := strings.TrimSpace(res.Result); s != "" {
-		b.WriteString(indent(s) + "\n")
+		b.WriteString(indent(s))
+		b.WriteString("\n")
 	} else {
 		b.WriteString("  (no message)\n")
 	}
@@ -378,7 +379,7 @@ func claudeResult(dir string, out []byte, runErr error) (string, error) {
 		details = append(details, fmt.Sprintf("API status: %d", res.APIStatus))
 	}
 	if len(details) > 0 {
-		b.WriteString("\n  " + strings.Join(details, ", ") + "\n")
+		fmt.Fprintf(&b, "\n  %s\n", strings.Join(details, ", "))
 	}
 	if len(res.Denials) > 0 {
 		seen := map[string]bool{}

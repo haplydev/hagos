@@ -383,12 +383,12 @@ func (d *doctorReport) checkProxy(port int) {
 	}
 	d.ok(fmt.Sprintf("proxy answers on port %d", port))
 	// Names only exist for open worktrees with a web_port; check one if any.
-	for _, line := range bytes.Split(body, []byte("\n")) {
-		i := bytes.Index(line, []byte(`href="http://`))
-		if i < 0 {
+	for line := range bytes.SplitSeq(body, []byte("\n")) {
+		_, after, ok := bytes.Cut(line, []byte(`href="http://`))
+		if !ok {
 			continue
 		}
-		host := string(line[i+len(`href="http://`):])
+		host := string(after)
 		host = host[:strings.IndexAny(host, `"/`)]
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		start := time.Now()

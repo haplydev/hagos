@@ -169,6 +169,7 @@ func (fw *fleetWatch) followOnce(parent context.Context, m Machine) bool {
 		return false
 	}
 	lines := make(chan []byte)
+	var scanErr error
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
@@ -180,6 +181,7 @@ func (fw *fleetWatch) followOnce(parent context.Context, m Machine) bool {
 				return
 			}
 		}
+		scanErr = sc.Err()
 	}()
 	got := false
 	for {
@@ -187,7 +189,7 @@ func (fw *fleetWatch) followOnce(parent context.Context, m Machine) bool {
 		case line, ok := <-lines:
 			if !ok {
 				err := cmd.Wait()
-				fw.setOffline(m.Name, m.sshError(firstErr(err, io.EOF), stderr.String()).Error())
+				fw.setOffline(m.Name, m.sshError(firstErr(scanErr, err, io.EOF), stderr.String()).Error())
 				return got
 			}
 			var ev nodeEvent
@@ -359,7 +361,7 @@ var userAway = func() bool {
 	if err != nil {
 		return false
 	}
-	for _, line := range strings.Split(string(out), "\n") {
+	for line := range strings.SplitSeq(string(out), "\n") {
 		if !strings.Contains(line, `"HIDIdleTime"`) {
 			continue
 		}

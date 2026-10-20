@@ -220,7 +220,7 @@ func TestSaveMachineConfig(t *testing.T) {
 	if err := saveMachineConfig("vm-2", map[string]string{"group": "hetzner"}); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 2; i++ { // a dotted label, twice: one table
+	for range 2 { // a dotted label, twice: one table
 		if err := saveMachineConfig("10.0.0.1", map[string]string{"group": "hetzner", "target": "dev@10.0.0.1"}); err != nil {
 			t.Fatal(err)
 		}
@@ -728,7 +728,7 @@ esac
 	}
 	data, _ := os.ReadFile(log)
 	var steps []string
-	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
 		f := strings.Fields(line)
 		steps = append(steps, f[0]+" "+f[1])
 	}

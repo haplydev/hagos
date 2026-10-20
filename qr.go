@@ -23,7 +23,7 @@ func terminalQR(text string) string {
 	var b strings.Builder
 	for y := 0; y < size; y += 2 {
 		b.WriteString("  ")
-		for x := 0; x < size; x++ {
+		for x := range size {
 			top, bottom := dark(x, y), dark(x, y+1)
 			switch {
 			case top && bottom:

@@ -286,7 +286,7 @@ func countFindingsIn(path string) (int, error) {
 	// numbered list; count that only when there are no such headings, so a
 	// numbered list inside a finding is not counted.
 	headings, items := 0, 0
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		if findingHeading.MatchString(line) {
 			headings++
 		} else if findingLine.MatchString(line) {

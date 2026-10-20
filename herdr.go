@@ -122,13 +122,6 @@ func (h Herdr) call(out any, args ...string) error {
 	return nil
 }
 
-func focusFlag(focus bool) string {
-	if focus {
-		return "--focus"
-	}
-	return "--no-focus"
-}
-
 func (h Herdr) WorktreeOpen(repo, path, label string) (*Opened, error) {
 	var o Opened
 	return &o, h.call(&o, "worktree", "open", "--cwd", repo, "--path", path, "--label", label, "--no-focus")
@@ -239,7 +232,7 @@ const readyProbe = ` clear; echo agentctl""-ready`
 // may get mangled the same way, so a failed one is cleared and typed again.
 // It reports whether the shell answered; agent start goes ahead either way.
 func (h Herdr) waitShellPrompt(pane string) bool {
-	for try := 0; try < 4; try++ {
+	for try := range 4 {
 		if try > 0 {
 			_ = h.call(nil, "pane", "send-keys", pane, "ctrl+c") // drop what is left of the last one
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os/exec"
 	"path/filepath"
@@ -185,12 +186,8 @@ func ensurePorts(t *target) (map[string]string, error) {
 	}
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["n"] = strconv.Itoa(n)
-	for k, v := range fileEnv {
-		vars[k] = v
-	}
-	for k, v := range env {
-		vars[k] = v
-	}
+	maps.Copy(vars, fileEnv)
+	maps.Copy(vars, env)
 	for k, v := range t.cfg.Env {
 		if _, ok := fileEnv[k]; !ok {
 			env[k] = expand(v, vars)

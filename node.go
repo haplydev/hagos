@@ -390,8 +390,8 @@ func (a *app) nodeClone(args []string) error {
 // githubHTTPS turns git@github.com:o/r.git into https://github.com/o/r.git.
 func githubHTTPS(u string) string {
 	for _, p := range []string{"git@github.com:", "ssh://git@github.com/"} {
-		if strings.HasPrefix(u, p) {
-			return "https://github.com/" + strings.TrimPrefix(u, p)
+		if after, ok := strings.CutPrefix(u, p); ok {
+			return "https://github.com/" + after
 		}
 	}
 	return u

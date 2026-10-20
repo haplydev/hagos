@@ -56,7 +56,7 @@ func (r *Repo) Worktrees() ([]GitWorktree, error) {
 	}
 	var list []GitWorktree
 	var cur *GitWorktree
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		switch {
 		case strings.HasPrefix(line, "worktree "):
 			list = append(list, GitWorktree{Path: strings.TrimPrefix(line, "worktree ")})
