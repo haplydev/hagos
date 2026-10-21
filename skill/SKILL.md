@@ -36,7 +36,7 @@ Comments other people leave on this branch's PR can come to you as a message fro
 
 ## Other commands
 
-- `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft), or pushes to the open one and posts your replies to PR comments. Commit your work first. `agentctl ship -n` shows what it would do without pushing.
+- `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft), or pushes to the open one and posts your replies to PR comments. Commit your work first. For a new PR it may first ask you to write the PR text into `.agentctl/pr.md`; do what it says, then run `agentctl ship` again. `agentctl ship -n` shows what it would do without pushing.
 - `agentctl review` starts a second agent that reviews this branch in another tab.
 - `agentctl dev --no-open` starts the dev server in a "dev" tab and prints the URL.
 - `agentctl share` makes the app reachable from the user's other devices on their tailnet and prints the address; `agentctl unshare` stops it.

@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 var defaultBoardPrompt = `Explain your work on branch {branch} in Whiteboard, for the person who will review it. Use the Whiteboard tools (call session_get_instructions first).
@@ -76,19 +75,8 @@ func (a *app) board(args []string) error {
 		return err
 	}
 	fmt.Printf("Asked %s in %s to explain its work on Whiteboard. Waiting (Ctrl-C stops waiting, the agent keeps going)...\n", author.Kind, name)
-	_, _ = a.h.AgentWait(author.PaneID, time.Minute, "working", "blocked")
-	for {
-		ag, err := a.h.AgentWait(author.PaneID, time.Hour)
-		if err != nil {
-			return err
-		}
-		if ag.AgentStatus != "blocked" {
-			break
-		}
-		fmt.Println("The agent is waiting for your input in its tab...")
-		if _, err := a.h.AgentWait(author.PaneID, time.Hour, "working"); err != nil {
-			return err
-		}
+	if err := a.waitForAgent(author.PaneID); err != nil {
+		return err
 	}
 
 	reviews := whiteboardReviews(t.path)

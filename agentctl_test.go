@@ -699,6 +699,25 @@ func TestPRText(t *testing.T) {
 	if got := defaultBranch(tg); got != "main" {
 		t.Errorf("defaultBranch = %q", got)
 	}
+
+	// The agent's text replaces the commit list; the issue link stays.
+	os.WriteFile(filepath.Join(wt, prFile), []byte("# Keep the zoom level on reload\n\n## Summary\n\nzoom is saved\n"), 0o644)
+	title, body = a.prText(tg, reviewBase(tg))
+	if title != "ENG-42: Keep the zoom level on reload" || !strings.HasPrefix(body, "Fixes ENG-42\n\n## Summary") || strings.Contains(body, "## Changes") {
+		t.Errorf("agent text: %q\n%s", title, body)
+	}
+	// Off for this repo: the commits again.
+	tg.cfg.PRDescription = "commits"
+	if title, _ = a.prText(tg, reviewBase(tg)); title != "ENG-42: Fix the zoom level" {
+		t.Errorf("commits: title = %q", title)
+	}
+	// Written before the last commit: out of date.
+	tg.cfg.PRDescription = "agent"
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(wt, prFile), old, old)
+	if _, _, ok := readPRFile(tg); ok {
+		t.Error("an old PR text counts")
+	}
 }
 
 func TestSessionCost(t *testing.T) {

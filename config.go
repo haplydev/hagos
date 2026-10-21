@@ -30,7 +30,8 @@ type Config struct {
 	ReviewAgent    string            `toml:"review_agent,omitempty"`
 	AutoReview     bool              `toml:"auto_review,omitempty"`
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
-	PRFeedback     bool              `toml:"pr_feedback,omitempty"` // the watch service hands PR comments to the agent
+	PRFeedback     bool              `toml:"pr_feedback,omitempty"`    // the watch service hands PR comments to the agent
+	PRDescription  string            `toml:"pr_description,omitempty"` // who writes the PR text: "agent" or "commits"
 	ReviewArgs     []string          `toml:"review_args,omitempty"`
 	Dev            string            `toml:"dev,omitempty"`
 	WebPort        string            `toml:"web_port,omitempty"`
@@ -63,21 +64,22 @@ type Config struct {
 
 func defaultConfig() Config {
 	return Config{
-		Agent:        "claude",
-		BranchPrefix: userPrefix(),
-		WorktreeDir:  ".worktrees",
-		EnvFile:      ".env",
-		Copy:         []string{".env", ".env.local"},
-		PortStride:   10,
-		ProxyPort:    80,
-		HTTPSPort:    443,
-		AutoRounds:   2,
-		Files:        map[string]string{},
-		Ports:        map[string]int{},
-		Env:          map[string]string{},
-		Prompts:      map[string]string{},
-		Machines:     map[string]MachineConfig{},
-		ReposDirs:    []string{"~/dev", "~/src", "~/code", "~/projects"},
+		Agent:         "claude",
+		BranchPrefix:  userPrefix(),
+		WorktreeDir:   ".worktrees",
+		EnvFile:       ".env",
+		Copy:          []string{".env", ".env.local"},
+		PortStride:    10,
+		ProxyPort:     80,
+		HTTPSPort:     443,
+		AutoRounds:    2,
+		PRDescription: "agent",
+		Files:         map[string]string{},
+		Ports:         map[string]int{},
+		Env:           map[string]string{},
+		Prompts:       map[string]string{},
+		Machines:      map[string]MachineConfig{},
+		ReposDirs:     []string{"~/dev", "~/src", "~/code", "~/projects"},
 	}
 }
 

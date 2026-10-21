@@ -15,6 +15,7 @@
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
 # auto_review_rounds = 2          # max automatic rounds per branch
 # pr_feedback = true              # the watch service hands new PR comments from others to the agent
+# pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
 # dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
@@ -43,7 +44,7 @@
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000
 #
-# [prompts]                       # override prompts: linear, sentry, issue, prompt, review ({base}, {issue}), fix, board
+# [prompts]                       # override prompts: linear, sentry, issue, prompt, review ({base}, {issue}), fix, board, pr ({base}, {issue}, {pr_file})
 # sentry = "Fix Sentry issue {id}. ..."
 
 # Example: a web app with an API, a Vite frontend and a Postgres database.

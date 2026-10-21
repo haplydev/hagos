@@ -7,12 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // ship pushes a worktree's branch and opens a PR for it (a draft with --draft) (or pushes to
-// the PR it already has). The PR text comes from the commits, the issue and
-// the review; no agent is asked, so it costs nothing.
+// the PR it already has). The agent that wrote the code writes the PR text
+// (pr_description = "agent"); with "commits", or no agent, it is made from
+// the commits, the issue and the review.
 func (a *app) ship(args []string) error {
 	var t *target
 	var err error
@@ -59,14 +62,23 @@ func (a *app) ship(args []string) error {
 	case state == "needed" || state == "outdated":
 		fmt.Printf("Note: %s has no up-to-date review (agentctl review %s).\n", name, name)
 	}
+	newPR := pr == nil || pr.State != "OPEN"
+	if newPR && !a.o.dryRun && t.cfg.PRDescription != "commits" {
+		if err := a.writePRText(t, base); err != nil {
+			return err
+		}
+	}
 	title, body := a.prText(t, base)
 	if a.o.dryRun {
-		if pr != nil && pr.State == "OPEN" {
+		if !newPR {
 			fmt.Printf("would push %s to its PR %s\n", t.branch, pr.URL)
 			for _, r := range pendingReplies(t.path) {
 				fmt.Printf("and reply to %d: %s\n", r.ReplyTo, r.Body)
 			}
 			return nil
+		}
+		if _, _, ok := readPRFile(t); !ok && t.cfg.PRDescription != "commits" {
+			fmt.Println("The agent writes the PR text first. Without it, the text is:")
 		}
 		fmt.Printf("would push %s and open %s PR against %s:\n\n%s\n\n%s\n", t.branch, prKind(a.o.draft), defaultBranch(t), title, body)
 		return nil
@@ -77,7 +89,7 @@ func (a *app) ship(args []string) error {
 	if err := push.Run(); err != nil {
 		return fmt.Errorf("git push failed: %w", err)
 	}
-	if pr != nil && pr.State == "OPEN" {
+	if !newPR {
 		fmt.Printf("Pushed. The PR is already open: %s\n", pr.URL)
 		a.postReplies(t, pr.URL) // the fixes are on GitHub now
 		return nil
@@ -104,11 +116,18 @@ func prKind(draft bool) string {
 	return "a"
 }
 
-// prText builds the PR title and body from the issue, the commits and the review.
+// prText builds the PR title and body: the agent's text (see writePRText)
+// or the commit subjects, plus the issue and the review.
 func (a *app) prText(t *target, base string) (string, string) {
 	subjects, _ := git(t.path, "log", "--reverse", "--format=%s", base+"..HEAD")
 	lines := strings.Split(subjects, "\n")
 	title := lines[0]
+	agentTitle, agentBody, wrote := readPRFile(t)
+	if wrote && t.cfg.PRDescription != "commits" {
+		title = agentTitle
+	} else {
+		wrote = false
+	}
 
 	issue := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg)
 	if issue.ID == "" || issue.Kind == "prompt" {
@@ -135,10 +154,14 @@ func (a *app) prText(t *target, base string) (string, string) {
 		}
 		fmt.Fprintf(&body, "Fixes %s\n\n", issue.ID)
 	}
-	body.WriteString("## Changes\n\n")
-	for _, s := range lines {
-		if s != "" {
-			fmt.Fprintf(&body, "- %s\n", s)
+	if wrote {
+		body.WriteString(agentBody + "\n")
+	} else {
+		body.WriteString("## Changes\n\n")
+		for _, s := range lines {
+			if s != "" {
+				fmt.Fprintf(&body, "- %s\n", s)
+			}
 		}
 	}
 	if reviewState(t, false) == "clean" {
@@ -175,4 +198,132 @@ func defaultBranch(t *target) string {
 		return strings.TrimPrefix(head, "origin/")
 	}
 	return "main"
+}
+
+const prFile = ".agentctl/pr.md"
+
+var defaultPRPrompt = `Write the pull request text for branch {branch}, for the person who will review it. It covers the commits since {base} (git diff {base}...HEAD).{issue}
+
+Write it to {pr_file}. The first line is "# " and a short title that says what the change does. Then the body, in this layout:
+
+## Summary
+
+<picture>
+
+## Evidence
+
+- **Before:** <failing test, output or error>
+  **After:** <passing test or output>
+
+## Merge Danger
+
+**Door:** <one-way or two-way>
+
+<optional: why>
+
+**Blast Radius:** <one word>
+
+<optional: what could break>
+
+Summary: pick the smallest picture that makes the change clear, next to one or two short sentences. Pseudocode for logic, a call tree for control flow, a component tree for UI, a shallow file tree for a refactor, a Mermaid diagram for how parts talk to each other, or a ` + "```diff" + ` of one of these when the point is what changed. Keep only the calls, files and states that matter. Often one picture is enough; never all kinds.
+
+Evidence: show that the change works. Name the exact test that failed before and passes now (pseudocode is fine), or real command output. Run it to get it if you have to. Never make up evidence; if there is none, say so.
+
+Merge Danger: a two-way door is cheap to roll back; data migrations, deletes and other changes that are hard to undo are one-way doors. The blast radius is what could break: other callers, users, layout, mobile and so on.
+
+Skip preambles and keep the text short. Use the words from this repo's GLOSSARY.md if it has one. Do not write "Fixes" lines; agentctl adds the issue link. Do not change code, do not commit {pr_file}, do not push and do not open the PR: agentctl ship does that.`
+
+// writePRText asks the agent that wrote the code to write the PR text into
+// prFile, and waits for it. The author is the one to ask: it knows why the
+// change was made and how it was tested. With no agent, the text comes from
+// the commits.
+func (a *app) writePRText(t *target, base string) error {
+	if _, _, ok := readPRFile(t); ok {
+		return nil // written for this commit already
+	}
+	name := filepath.Base(t.path)
+	if err := mkdirIn(t.path, ".agentctl"); err != nil {
+		return err
+	}
+	_ = t.repo.ExcludePath(t.path, ".agentctl/")
+	_ = os.Remove(filepath.Join(t.path, prFile)) // an old one, for earlier commits
+
+	vars := templateVars(t.repo, t.cfg, t.path, t.branch, name)
+	vars["base"] = shortRef(t.path, base)
+	vars["pr_file"] = prFile
+	vars["issue"] = ""
+	if task := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg); task.Kind == "github" {
+		vars["issue"] = fmt.Sprintf(" It is for GitHub issue %s: read it with `%s` so the text says how the change solves it.", task.ID, task.githubView())
+	} else if task.ID != "" && task.Kind != "prompt" {
+		vars["issue"] = fmt.Sprintf(" It is for issue %s (Linear or Sentry): say how the change solves it.", task.ID)
+	}
+	prompt := expand(firstNonEmpty(t.cfg.Prompts["pr"], defaultPRPrompt), vars)
+
+	author := a.authorAgent(t, "")
+	switch {
+	case author == nil:
+		fmt.Printf("No agent runs in %s to write the PR text; it comes from the commits.\n", name)
+		return nil
+	case author.AgentStatus == "blocked":
+		return fmt.Errorf("the agent in %s is waiting for your input; answer it first, or set pr_description = \"commits\"", name)
+	case author.AgentStatus == "working":
+		// Most often the agent runs ship itself ("ship it"), so this
+		// tells it what to do.
+		return fmt.Errorf("the PR text is not written yet, and the agent in %s is busy.\n\nIf you are that agent, do this, then run agentctl ship again:\n\n%s\n\nIf not: run agentctl ship when the agent is done, or set pr_description = \"commits\"", name, prompt)
+	}
+	if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
+		return err
+	}
+	fmt.Printf("Asked %s in %s to write the PR text. Waiting (Ctrl-C stops waiting, the agent keeps going)...\n", author.Kind, name)
+	if err := a.waitForAgent(author.PaneID); err != nil {
+		return err
+	}
+	if _, _, ok := readPRFile(t); !ok {
+		return fmt.Errorf("the agent in %s wrote no PR text to %s. Check its tab", name, prFile)
+	}
+	return nil
+}
+
+// waitForAgent waits until an agent we prompted is done with that turn.
+func (a *app) waitForAgent(pane string) error {
+	// Wait for the turn to start first, so an idle state before it does not count.
+	_, _ = a.h.AgentWait(pane, time.Minute, "working", "blocked")
+	for {
+		ag, err := a.h.AgentWait(pane, time.Hour)
+		if err != nil {
+			return err
+		}
+		if ag.AgentStatus != "blocked" {
+			return nil
+		}
+		fmt.Println("The agent is waiting for your input in its tab...")
+		if _, err := a.h.AgentWait(pane, time.Hour, "working"); err != nil {
+			return err
+		}
+	}
+}
+
+// readPRFile reads the PR text the agent wrote: "# Title", then the body.
+// Text written before the last commit is out of date and does not count.
+func readPRFile(t *target) (title, body string, ok bool) {
+	path := filepath.Join(t.path, prFile)
+	fi, err := os.Stat(path)
+	if err != nil {
+		return "", "", false
+	}
+	ct, err := git(t.path, "log", "-1", "--format=%ct")
+	if sec, perr := strconv.ParseInt(ct, 10, 64); err != nil || perr != nil || fi.ModTime().Unix() < sec {
+		return "", "", false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", false
+	}
+	first, rest, _ := strings.Cut(strings.TrimSpace(string(data)), "\n")
+	title = strings.TrimSpace(strings.TrimPrefix(first, "# "))
+	body = strings.TrimSpace(rest)
+	if !strings.HasPrefix(first, "# ") || title == "" || body == "" {
+		return "", "", false
+	}
+	return title, body, true
 }
