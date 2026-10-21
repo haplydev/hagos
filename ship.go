@@ -155,7 +155,8 @@ func (a *app) prText(t *target, base string) (string, string) {
 		fmt.Fprintf(&body, "Fixes %s\n\n", issue.ID)
 	}
 	if wrote {
-		body.WriteString(agentBody + "\n")
+		body.WriteString(agentBody)
+		body.WriteString("\n")
 	} else {
 		body.WriteString("## Changes\n\n")
 		for _, s := range lines {
