@@ -296,6 +296,10 @@ func TestHostName(t *testing.T) {
 	if got := hostName("myapp", "/x/.worktrees/sentry-myapp-2tb"); got != "sentry-myapp-2tb.myapp.local" {
 		t.Errorf("hostName = %q", got)
 	}
+	r := &Repo{Name: "myapp", Primary: "/x/myapp"}
+	if v := templateVars(r, defaultConfig(), "/x/myapp", "main", "myapp"); v["host"] != "main.myapp.local" || v["url"] != "http://main.myapp.local" {
+		t.Errorf("main checkout host = %q, url = %q", v["host"], v["url"])
+	}
 }
 
 func TestRepoDiscoveryAndOwners(t *testing.T) {

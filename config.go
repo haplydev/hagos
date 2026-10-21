@@ -267,6 +267,9 @@ func expand(s string, vars map[string]string) string {
 func templateVars(r *Repo, cfg Config, worktree, branch, slug string) map[string]string {
 	vars := map[string]string{"repo": r.Name, "primary": r.Primary, "worktree": worktree, "branch": branch, "slug": slug,
 		"host": hostName(r.Name, worktree)}
+	if samePath(worktree, r.Primary) {
+		vars["host"] = mainHostName(r.Name)
+	}
 	vars["url"] = cfg.webURL(vars["host"])
 	if st, shared := loadShare(worktree); shared {
 		vars["url"] = st.URL // shared on the tailnet: the app uses that address
@@ -283,6 +286,11 @@ func templateVars(r *Repo, cfg Config, worktree, branch, slug string) map[string
 // eng-123.myapp.local. See proxy.go.
 func hostName(repo, worktree string) string {
 	return slugify(filepath.Base(worktree), 50) + "." + slugify(repo, 30) + ".local"
+}
+
+// mainHostName is the local name of the main checkout's app.
+func mainHostName(repo string) string {
+	return "main." + slugify(repo, 30) + ".local"
 }
 
 // webURL is where the app of a worktree can be opened through the proxy:

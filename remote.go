@@ -239,14 +239,14 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 			Description: describeWork(ag.Kind, ag.Title, path), Review: "-"}
 		if r, err := findRepo(path); err == nil {
 			p.Repo, p.Branch = r.Name, r.Branch
+			if st, ok := loadShare(r.Checkout); ok {
+				p.URL = st.URL
+			}
 			if r.Checkout == r.Primary {
 				p.Name, p.Main = "main", true
 			} else {
 				cfg := a.cfgFor(r)
 				p.Review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ag.WorkspaceID])
-				if st, ok := loadShare(r.Checkout); ok {
-					p.URL = st.URL
-				}
 				p.PR = rm.openPR(r.Checkout, r.Branch)
 			}
 		}

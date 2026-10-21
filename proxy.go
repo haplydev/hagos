@@ -357,7 +357,7 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 			}
 		}
 		repo := filepath.Base(kr.Path)
-		host := "main." + slugify(repo, 30) + ".local"
+		host := mainHostName(repo)
 		routes[host] = route{host: host, name: "main", repo: repo, path: kr.Path, port: port, localhost: cfg.ProxyLocalhost,
 			https: cfg.HTTPS, httpsPort: cfg.HTTPSPort}
 		index := slugify(repo, 30) + ".local"

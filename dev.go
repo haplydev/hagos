@@ -12,7 +12,8 @@ import (
 )
 
 // dev starts the repo's dev command in a "dev" tab of the worktree's herdr
-// workspace and opens the app in the browser.
+// workspace and opens the app in the browser. In the main checkout it runs
+// with main's own env file as it is: no worktree ports, no [files].
 func (a *app) dev(args []string) error {
 	var t *target
 	switch {
@@ -21,7 +22,7 @@ func (a *app) dev(args []string) error {
 		if t, err = a.resolve(args[0]); err != nil {
 			return err
 		}
-	case len(args) == 0 && a.r != nil && a.r.Checkout != a.r.Primary:
+	case len(args) == 0 && a.r != nil:
 		var err error
 		if t, err = a.resolve(a.r.Checkout); err != nil {
 			return err
@@ -35,11 +36,7 @@ func (a *app) dev(args []string) error {
 			return err
 		}
 	}
-	// The main checkout has its own setup (ports, URLs); agentctl only
-	// manages worktrees and must not write worktree files into it.
-	if t.path == t.repo.Primary {
-		return fmt.Errorf("%s is the main checkout of %s; agentctl dev works on worktrees. Start its dev server the usual way", filepath.Base(t.path), t.repo.Name)
-	}
+	isMain := t.path == t.repo.Primary
 	if t.cfg.Dev == "" {
 		return fmt.Errorf("no dev command for %s: set dev = \"...\" in the config", t.repo.Name)
 	}
@@ -71,14 +68,25 @@ func (a *app) dev(args []string) error {
 		return err
 	}
 
-	if t.ws == "" {
+	switch {
+	case t.ws != "":
+	case isMain:
+		opened, err := a.h.WorkspaceCreate(t.path, t.repo.Name)
+		if err != nil {
+			return err
+		}
+		t.ws = opened.Workspace.WorkspaceID
+	default:
 		opened, err := a.h.WorktreeOpen(t.repo.Primary, t.path, name)
 		if err != nil {
 			return err
 		}
 		t.ws = opened.Workspace.WorkspaceID
 	}
-	port, _ := strconv.Atoi(fileEnv[t.cfg.WebPort])
+	port, err := strconv.Atoi(fileEnv[t.cfg.WebPort])
+	if err != nil && isMain {
+		port = t.cfg.Ports[t.cfg.WebPort] // main runs on the base port
+	}
 	tabID := ""
 	tabs, _ := a.h.Tabs(t.ws)
 	for _, tab := range tabs {
@@ -116,7 +124,7 @@ func (a *app) dev(args []string) error {
 	}
 	url := local
 	if port > 0 && watchServiceRunning() {
-		url = t.cfg.webURL(hostName(t.repo.Name, t.path))
+		url = t.cfg.webURL(vars["host"])
 	}
 	if st, shared := loadShare(t.path); shared {
 		url = st.URL
@@ -128,7 +136,7 @@ func (a *app) dev(args []string) error {
 	case url != local:
 		fmt.Printf("\n  %s   (also %s)\n\n", url, local)
 	default:
-		fmt.Printf("\n  %s\n\n  For http://%s run: agentctl watch --install\n\n", url, hostName(t.repo.Name, t.path))
+		fmt.Printf("\n  %s\n\n  For http://%s run: agentctl watch --install\n\n", url, vars["host"])
 	}
 	if a.o.noOpen {
 		return nil

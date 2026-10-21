@@ -19,6 +19,10 @@ import (
 // Tailscale. The app's {url} becomes that address and its dev server restarts,
 // so logins, CSRF and scripts work there. agentctl unshare (and destroy)
 // turns it off and puts the local name back.
+//
+// The main checkout (on any branch) can be shared too, but it keeps its own
+// setup: agentctl only serves its port, and never rewrites its env or files
+// or restarts its dev server.
 
 const shareFile = ".agentctl/share.json"
 
@@ -98,7 +102,7 @@ func (a *app) share(args []string, on bool) error {
 	switch {
 	case len(args) == 1:
 		t, err = a.resolve(args[0])
-	case len(args) == 0 && a.r != nil && a.r.Checkout != a.r.Primary:
+	case len(args) == 0 && a.r != nil:
 		t, err = a.resolve(a.r.Checkout)
 	default:
 		name, perr := a.pickWorktree(action)
@@ -111,9 +115,7 @@ func (a *app) share(args []string, on bool) error {
 		return err
 	}
 	name := filepath.Base(t.path)
-	if t.path == t.repo.Primary {
-		return fmt.Errorf("%s works on worktrees, not the main checkout", action)
-	}
+	isMain := t.path == t.repo.Primary
 
 	if !on {
 		st, shared := loadShare(t.path)
@@ -123,6 +125,10 @@ func (a *app) share(args []string, on bool) error {
 		}
 		unserve(st.Port)
 		_ = removeIn(t.path, shareFile)
+		if isMain {
+			fmt.Printf("%s is no longer shared.\n", name)
+			return nil
+		}
 		local := t.cfg.webURL(hostName(t.repo.Name, t.path))
 		if err := applyURL(t, local); err != nil {
 			return err
@@ -143,7 +149,11 @@ func (a *app) share(args []string, on bool) error {
 		return err
 	}
 	webPort, err := strconv.Atoi(fileEnv[t.cfg.WebPort])
-	if err != nil {
+	if err != nil && isMain {
+		// Main runs on the configured base port when its env file has none.
+		webPort, err = t.cfg.Ports[t.cfg.WebPort], nil
+	}
+	if err != nil || webPort == 0 {
 		return fmt.Errorf("%s has no %s yet", name, t.cfg.WebPort)
 	}
 	host, err := tailnetName()
@@ -172,6 +182,11 @@ func (a *app) share(args []string, on bool) error {
 	if err := writeIn(t.path, shareFile, data, 0o644); err != nil {
 		unserve(port)
 		return err
+	}
+	_ = t.repo.ExcludePath(t.path, ".agentctl/")
+	if isMain {
+		fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. This is the main checkout, so agentctl leaves its settings alone: if the app checks the host name (allowed hosts, CSRF, login callbacks), allow %s there. Stop with: agentctl unshare %s\n", name, url, terminalQR(url), host, name)
+		return nil
 	}
 	if err := applyURL(t, url); err != nil {
 		return err
