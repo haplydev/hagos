@@ -292,6 +292,36 @@ func TestProxy(t *testing.T) {
 	}
 }
 
+func TestProxyShared(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "host=%s proto=%s", r.Host, r.Header.Get("X-Forwarded-Proto"))
+	}))
+	defer app.Close()
+	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
+
+	wt, other := t.TempDir(), t.TempDir()
+	for _, dir := range []string{wt, other} {
+		os.MkdirAll(filepath.Join(dir, ".agentctl"), 0o755)
+		os.WriteFile(filepath.Join(dir, shareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
+	}
+	shares := sharedRoutes(map[string]route{
+		"sb-1.lib.local": {host: "sb-1.lib.local", name: "sb-1", path: wt, port: port, localhost: true, https: true},
+		// Without proxy_localhost, share goes straight to the app, not here.
+		"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", path: other, port: port},
+	})
+	r := &router{routes: map[string]route{}, shares: shares}
+	if len(r.shares) != 1 {
+		t.Fatalf("shares = %v", r.shares)
+	}
+	req := httptest.NewRequest("GET", "http://mac.tail1.ts.net:8443/x", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if want := fmt.Sprintf("host=localhost:%d proto=https", port); rec.Code != 200 || rec.Body.String() != want {
+		t.Errorf("shared: %d %q, want %q", rec.Code, rec.Body.String(), want)
+	}
+}
+
 func TestHostName(t *testing.T) {
 	if got := hostName("myapp", "/x/.worktrees/sentry-myapp-2tb"); got != "sentry-myapp-2tb.myapp.local" {
 		t.Errorf("hostName = %q", got)

@@ -160,6 +160,15 @@ func (a *app) share(args []string, on bool) error {
 	if err != nil {
 		return err
 	}
+	// tailscale serve sends Host: <tailnet name>, so an app that only accepts
+	// localhost goes through the watch proxy, which changes it.
+	upstream := fmt.Sprintf("http://127.0.0.1:%d", webPort)
+	if t.cfg.ProxyLocalhost {
+		if !watchServiceRunning() {
+			return errors.New("proxy_localhost is on, so share needs the watch service to change the Host header; start it with: agentctl watch --install")
+		}
+		upstream = fmt.Sprintf("http://127.0.0.1:%d", t.cfg.ProxyPort)
+	}
 	used := servedPorts()
 	port := 0
 	for p := 8443; p < 8543; p++ {
@@ -172,7 +181,7 @@ func (a *app) share(args []string, on bool) error {
 		return errors.New("no free port for tailscale serve in 8443-8542")
 	}
 	out, err := exec.Command("tailscale", "serve", "--bg", "--yes", fmt.Sprintf("--https=%d", port),
-		fmt.Sprintf("http://127.0.0.1:%d", webPort)).CombinedOutput()
+		upstream).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -184,6 +193,10 @@ func (a *app) share(args []string, on bool) error {
 		return err
 	}
 	_ = t.repo.ExcludePath(t.path, ".agentctl/")
+	if isMain && t.cfg.ProxyLocalhost {
+		fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. The app sees Host: localhost (proxy_localhost). Stop with: agentctl unshare %s\n", name, url, terminalQR(url), name)
+		return nil
+	}
 	if isMain {
 		fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. This is the main checkout, so agentctl leaves its settings alone: if the app checks the host name (allowed hosts, CSRF, login callbacks), allow %s there. Stop with: agentctl unshare %s\n", name, url, terminalQR(url), host, name)
 		return nil

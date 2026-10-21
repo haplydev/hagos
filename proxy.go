@@ -45,11 +45,13 @@ type route struct {
 	https            bool   // the repo has https = true: send http to https
 	httpsPort        int
 	machine          Machine // the app runs on another machine (Name != "")
+	shared           bool    // reached through tailscale serve (agentctl share)
 }
 
 type router struct {
 	mu     sync.RWMutex
 	routes map[string]route
+	shares map[string]route // by tailnet host:port, see sharedRoutes
 	mdns   map[string][]*publisher
 }
 
@@ -100,11 +102,37 @@ func unpublish(ps []*publisher) {
 	}
 }
 
+// sharedRoutes are the shared apps that only accept localhost. tailscale
+// serve keeps the tailnet name in Host and cannot change it, so agentctl
+// share sends these apps through this proxy, which can. They are kept apart
+// from the routes: their names are not published or listed.
+func sharedRoutes(routes map[string]route) map[string]route {
+	shares := map[string]route{}
+	for _, rt := range routes {
+		if !rt.localhost || rt.index || rt.machine.Name != "" {
+			continue
+		}
+		st, ok := loadShare(rt.path)
+		if !ok {
+			continue
+		}
+		u, err := url.Parse(st.URL)
+		if err != nil || u.Host == "" {
+			continue
+		}
+		rt.host, rt.https, rt.shared = u.Host, false, true
+		shares[strings.ToLower(u.Host)] = rt
+	}
+	return shares
+}
+
 // update replaces the route table and starts/stops name publishing to match.
 func (r *router) update(routes map[string]route) {
+	shares := sharedRoutes(routes)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.routes = routes
+	r.shares = shares
 	for host, ps := range r.mdns {
 		// Gone, or a dns-sd that died (killed from outside): publish again.
 		if _, ok := routes[host]; !ok || slices.ContainsFunc(ps, (*publisher).exited) {
@@ -152,10 +180,15 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	host := strings.ToLower(req.Host)
+	r.mu.RLock()
+	rt, ok := r.shares[host] // the tailnet name keeps its port
+	r.mu.RUnlock()
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
-	rt, ok := r.lookup(host)
+	if !ok {
+		rt, ok = r.lookup(host)
+	}
 	if ok && rt.https && req.TLS == nil {
 		// 307: browsers do not remember it, so turning https off works at once.
 		target := "https://" + host
@@ -191,6 +224,9 @@ func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				pr.Out.Host = "localhost:" + strconv.Itoa(rt.port)
 			}
 			pr.SetXForwarded()
+			if rt.shared {
+				pr.Out.Header.Set("X-Forwarded-Proto", "https") // tailscale serve ends the TLS
+			}
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			start := fmt.Sprintf("<pre>agentctl dev %s</pre>", html.EscapeString(rt.name+where))
