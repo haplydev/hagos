@@ -238,7 +238,7 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 		p := phoneAgent{Pane: ag.PaneID, Name: filepath.Base(path), Kind: ag.Kind, Status: ag.AgentStatus,
 			Description: describeWork(ag.Kind, ag.Title, path), Review: "-"}
 		if r, err := findRepo(path); err == nil {
-			p.Repo, p.Branch = r.Name, r.Branch
+			p.Repo, p.Branch = ownerName(r.Primary), r.Branch
 			if st, ok := loadShare(r.Checkout); ok {
 				p.URL = st.URL
 			}
@@ -280,8 +280,8 @@ func (rm *remote) openPR(path, branch string) string {
 	return c.url
 }
 
-// repoNames are the repos you can start work in as owner/name (the folder
-// they sit in), default_repo first. --repo takes them as they are.
+// repoNames are the repos you can start work in as owner/name, default_repo
+// first. --repo takes them as they are.
 func (rm *remote) repoNames() []string {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
@@ -291,11 +291,16 @@ func (rm *remote) repoNames() []string {
 		sort.SliceStable(repos, func(i, j int) bool { return repos[i].Name == def && repos[j].Name != def })
 		rm.repos = nil
 		for _, kr := range repos {
-			rm.repos = append(rm.repos, filepath.Base(filepath.Dir(kr.Path))+"/"+kr.Name)
+			rm.repos = append(rm.repos, ownerName(kr.Path))
 		}
 		rm.reposAt = time.Now()
 	}
 	return rm.repos
+}
+
+// ownerName is a repo as owner/name, the owner being the folder it sits in.
+func ownerName(primary string) string {
+	return filepath.Base(filepath.Dir(primary)) + "/" + filepath.Base(primary)
 }
 
 // agentFor checks that pane runs an agent, so the API only ever talks to
