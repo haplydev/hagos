@@ -280,17 +280,19 @@ func (rm *remote) openPR(path, branch string) string {
 	return c.url
 }
 
-// repoNames are the repos you can start work in, default_repo first.
+// repoNames are the repos you can start work in as owner/name (the folder
+// they sit in), default_repo first. --repo takes them as they are.
 func (rm *remote) repoNames() []string {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	if rm.repos == nil || time.Since(rm.reposAt) > time.Minute {
-		rm.repos = nil
-		for _, kr := range knownRepos(rm.a.cfg) {
-			rm.repos = append(rm.repos, kr.Name)
-		}
+		repos := knownRepos(rm.a.cfg)
 		def := rm.a.cfg.DefaultRepo
-		sort.SliceStable(rm.repos, func(i, j int) bool { return rm.repos[i] == def && rm.repos[j] != def })
+		sort.SliceStable(repos, func(i, j int) bool { return repos[i].Name == def && repos[j].Name != def })
+		rm.repos = nil
+		for _, kr := range repos {
+			rm.repos = append(rm.repos, filepath.Base(filepath.Dir(kr.Path))+"/"+kr.Name)
+		}
 		rm.reposAt = time.Now()
 	}
 	return rm.repos
