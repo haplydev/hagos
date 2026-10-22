@@ -49,8 +49,12 @@ func (a *app) dev(args []string) error {
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, name)
 	setNumber(vars, "n", fileEnv[slotVar])
 	env := map[string]string{}
-	for k := range t.cfg.Ports {
-		if v, ok := fileEnv[k]; ok {
+	for k, base := range t.cfg.Ports {
+		v, ok := fileEnv[k]
+		if !ok && isMain {
+			v, ok = strconv.Itoa(base), true // main runs on the base ports
+		}
+		if ok {
 			env[k] = v
 			setNumber(vars, k, v)
 		}
