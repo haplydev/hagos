@@ -635,13 +635,19 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	return nil
 }
 
+// herdrWorkspaceHere is the herdr workspace agentctl runs in, or "" outside
+// herdr or when --session points at another session.
+func (a *app) herdrWorkspaceHere() string {
+	if os.Getenv("HERDR_ENV") == "1" && a.o.session == "" {
+		return os.Getenv("HERDR_WORKSPACE_ID")
+	}
+	return ""
+}
+
 // launchHere starts the agent in the current checkout, in a new tab of the
 // herdr workspace that already shows this checkout (or a new workspace).
 func (a *app) launchHere(task Task) error {
-	ws := ""
-	if os.Getenv("HERDR_ENV") == "1" && a.o.session == "" {
-		ws = os.Getenv("HERDR_WORKSPACE_ID")
-	}
+	ws := a.herdrWorkspaceHere()
 	if ws == "" {
 		wss, err := a.h.Workspaces()
 		if err != nil {

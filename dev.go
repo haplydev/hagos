@@ -72,6 +72,9 @@ func (a *app) dev(args []string) error {
 		return err
 	}
 
+	if t.ws == "" && isMain && a.r != nil && samePath(a.r.Checkout, t.path) {
+		t.ws = a.herdrWorkspaceHere() // a workspace on main may not show it as a worktree
+	}
 	switch {
 	case t.ws != "":
 	case isMain:
