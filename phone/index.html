@@ -332,7 +332,6 @@ const store = {
   set(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} },
 };
 const STATUS = { blocked: "needs you", done: "done", idle: "idle", working: "working", unknown: "?" };
-const ORDER = { blocked: 0, done: 1, idle: 2, working: 3 };
 let state = null, stateErr = null, current = null, gone = false, stateTimer = null, stateSeq = 0;
 
 // api calls the Mac. A request that hangs (the phone switched networks) is
@@ -455,12 +454,8 @@ function renderHome() {
   $("#jobsTitle").textContent = busy ? "Starting" : "Recent starts";
   setHTML($("#jobs"), jobs.map(renderJob).join(""));
 
-  // Group by repo. The group with the most urgent agent comes first.
-  const rank = a => ORDER[a.status] ?? 4;
-  const top = {};
-  for (const a of state.agents) top[a.repo] = Math.min(top[a.repo] ?? 4, rank(a));
-  const agents = [...state.agents].sort((a, b) => top[a.repo] - top[b.repo] || (a.repo || "").localeCompare(b.repo || "")
-    || rank(a) - rank(b) || a.name.localeCompare(b.name));
+  // Group by repo, both repos and agents in alphabetical order.
+  const agents = [...state.agents].sort((a, b) => (a.repo || "").localeCompare(b.repo || "") || a.name.localeCompare(b.name));
   const waiting = agents.filter(a => a.status === "blocked").length;
   const count = $("#agentCount");
   count.textContent = waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : agents.length || "";
