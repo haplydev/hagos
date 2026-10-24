@@ -183,10 +183,14 @@ select#kind { flex: 0 0 100px; }
 }
 /* The list under the agent view while it slides in or out. */
 #home.behind { pointer-events: none; }
-.shade { position: fixed; inset: 0; z-index: 9; background: #000; opacity: 0; pointer-events: none; }
+/* Not fixed: iOS paints the status bar with the colour of a fixed element at
+   the top, so a fixed shade turns it black. */
+.shade { position: absolute; left: 0; right: 0; top: var(--vv-top, 0px); height: var(--vv-h, 100dvh); z-index: 9; background: #000; opacity: 0; pointer-events: none; }
 .view.kb { padding-bottom: 0; }
 html:has(.view:not([hidden])) { overscroll-behavior: none; }
-.view header { position: static; gap: 6px; padding-left: max(8px, env(safe-area-inset-left)); }
+/* Sticky and solid so iOS paints the status bar with it. Without a sticky or
+   fixed element at the top, iOS blurs the content under the status bar. */
+.view header { gap: 6px; padding-left: max(8px, env(safe-area-inset-left)); background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
 /* A drag on the bars would scroll the page under the view. */
 .view header, .view .sub, .note { touch-action: none; }
 .back { display: inline-flex; align-items: center; gap: 2px; height: 36px; background: none; border: 0; color: var(--accent); font-size: 17px; padding: 0 8px 0 4px; border-radius: 8px; flex: none; }
