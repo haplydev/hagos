@@ -39,8 +39,9 @@ Usage:
                                    --show prints it
   agentctl loop [list]             prompts the watch service runs on a timer, each
                                    run in a new worktree; show <loop> prints the
-                                   last result (--all: every one), run <loop>
-                                   starts one now, pause / resume <loop>
+                                   unread reports, else the last result (--all:
+                                   every one), run <loop> starts one now,
+                                   pause / resume <loop>
   agentctl board [name]            the agent explains its change on Whiteboard
                                    (dev.fast), which then opens it
   agentctl config [edit]           show the config in use here (merged, with its

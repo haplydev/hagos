@@ -4,11 +4,16 @@ Goal: prompts that run by themselves on a timer, like "upgrade deps", "improve s
 
 ## Status (2026-10-24)
 
-Phases 1, 2 and 5 are built, for loops on the machine that runs them (README, "Loops"). Not done yet: reads of reports (phase 3: report runs stay until you destroy them or gc), groups and `default_machine` (phase 4).
+All five phases are built (README, "Loops").
 
 Where the build differs from the plan below:
 
-- **`machine` is one machine, not a group.** Without it, a loop runs on the machine whose own `config.toml` has it, not on `default_machine`: a hub's config reaches every machine (as `hub.toml`), and its loops run nowhere unless `machine` names one. `agentctl --on vm-1 loop list` works, since loop is a normal command.
+- **A group picks by name, not by load.** Every machine works out the same pick on its own (rendezvous hashing over the group's machines that take the repo), so nothing has to be stored or agreed on. Adding or removing a machine moves only the loops that land on it. A machine that is down is not skipped: its loops wait for it.
+- **Without `machine` and `default_machine`, a loop runs on the machine whose own `config.toml` has it.** A hub's config reaches every machine (as `hub.toml`), and must not run there too. `local` and `any` mean the same.
+- **A report is any run that wrote `Result: report` and has no PR**, also in a loop that ships. Such a run is free at `free_at = pr`, since no PR comes.
+- **Focus in Herdr reads a report** when the pane is focused and the terminal is in front (as for notifications), or when it was seen without focus first: herdr on a VM cannot tell if anyone looks.
+- **The watch service removes a read report a day after you read it**, not a day after the run, and only while its agent is not busy. Destroy still refuses when work would be lost.
+- **`loop show` prints the unread reports**, else the newest result.
 - **The first run comes one `every` after the watch service first sees the loop** (or at the next `at` time), not right away. `agentctl loop run` starts one now.
 - **A run whose agent is gone** (workspace closed, crashed) is free after 2 minutes, except with `free_at = gone`.
 - **Cost comes from the runs' worktree paths.** Claude and Pi keep their logs after the worktree is gone, so the history keeps each run's path, and all runs of the last 7 days (not only the last 20).

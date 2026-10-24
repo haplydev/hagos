@@ -411,6 +411,35 @@ func TestFakeFleet(t *testing.T) {
 		}
 	})
 
+	t.Run("loops", func(t *testing.T) {
+		// The hub's config, as machine sync leaves it: the loop names vm-1,
+		// so vm-1 runs it, and vm-2 only knows of it.
+		hub := "[machines.vm-1]\n[machines.vm-2]\n[repos.myapp.loops.sentry]\nevery = \"2h\"\nprompt = \"x\"\nmachine = \"vm-1\"\n"
+		for _, h := range []string{"vm-1", "vm-2"} {
+			dir := filepath.Join(root, h, ".config", "agentctl")
+			_ = os.MkdirAll(dir, 0o755)
+			if err := os.WriteFile(filepath.Join(dir, hubConfigFile), []byte(hub), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			defer os.Remove(filepath.Join(dir, hubConfigFile))
+		}
+		rows, err := fetchLoopRows(ctx, vm1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].Key != "myapp/sentry" || !rows[0].CanRun || !strings.HasPrefix(rows[0].Next, "in ") {
+			t.Errorf("vm-1 rows = %+v", rows)
+		}
+		vm2, _ := findMachine(cfg, "vm-2")
+		rows, err = fetchLoopRows(ctx, vm2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 1 || rows[0].CanRun || rows[0].Next != "on vm-1" {
+			t.Errorf("vm-2 rows = %+v", rows)
+		}
+	})
+
 	t.Run("secrets", func(t *testing.T) {
 		in := strings.NewReader("CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-abc\n")
 		if _, err := vm1.output(ctx, in, "node", "secrets"); err != nil {

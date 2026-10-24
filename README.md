@@ -223,7 +223,7 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 
 - **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`) and the agent, and Start. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
 - **Agents:** all running agents, by repo and name, with repo, branch, what they work on and the review state. **Clean up** runs `gc` for all repos: it shows what it would remove and what it keeps, and asks first.
-- **Loops:** each loop with its schedule, next run, cost and last result, and buttons to run it now or pause it.
+- **Loops:** this machine's loops with their schedule, next run, cost and last result, and buttons to run one now or pause it. Opening an unread report reads it.
 - **One agent:** what its terminal shows right now (lines joined so they fit the phone), a reply box, and keys for its questions and permission prompts (Enter, Esc, 1-3, arrows, y/n), and buttons that ask it to ship, rebase, share or merge. "Open app" when it is shared.
 
 The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on the tailnet, never the public internet. Only your own Tailscale user gets in (tailscale serve tells the app who calls), and it can only do these things, never run a shell. `agentctl phone off` takes it off the tailnet. The Mac must be awake.

@@ -545,6 +545,7 @@ function renderLoops(loops) {
   $("#loopCount").textContent = busy ? `${busy} running` : loops.length || "";
   setHTML($("#loops"), loops.map(l => {
     const meta = [l.schedule, l.next, l.busy ? `${l.busy} running` : "", l.prs ? `${l.prs} open PR${l.prs === 1 ? "" : "s"}` : "",
+      l.unread > 1 ? `${l.unread} unread reports` : "",
       l.week === "-" ? "" : l.today === "-" ? `${l.week} in 7 days` : `${l.today} today, ${l.week} in 7 days`].filter(Boolean).map(esc).join(" · ");
     const last = l.last ? `
       <div class="last">
@@ -557,7 +558,7 @@ function renderLoops(loops) {
     const pr = l.last?.pr ? `<a class="btn plain" href="${esc(l.last.pr)}" target="_blank" rel="noopener">PR ↗</a>` : "";
     return `
       <div class="card loop${openLoops.has(l.key) ? " open" : ""}" data-loop="${esc(l.key)}">
-        <div class="top"><span class="name mono">${esc(l.name)}</span><span class="tag">${esc(l.repo)}</span></div>
+        <div class="top"><span class="name mono">${esc(l.name)}</span><span class="tag">${esc(l.repo)}</span>${l.unread ? `<span class="pill report">unread</span>` : ""}</div>
         <div class="meta">${meta}</div>
         ${last}
         ${l.can_run ? `<div class="row">
@@ -580,6 +581,12 @@ $("#loops").addEventListener("click", async e => {
   if (!act) {
     openLoops.has(key) ? openLoops.delete(key) : openLoops.add(key);
     renderLoops(state?.loops || []);
+    // Opening a report reads it: the watch service removes it a day later.
+    const l = state?.loops.find(x => x.key === key);
+    if (openLoops.has(key) && l?.unread) {
+      const [repo, name] = key.split("/");
+      api(`api/loops/${encodeURIComponent(repo)}/${encodeURIComponent(name)}/read`, {}).then(refresh, () => {});
+    }
     return;
   }
   const l = state?.loops.find(x => x.key === key);

@@ -45,10 +45,10 @@
 # every = "2h"                    # or at = ["07:00", "14:00"]
 # prompt = "Fix the top Sentry issue."  # or prompt_file = "loops/sentry.md" (relative to ~/.config/agentctl)
 # agent = "claude"                # default: the repo's agent
-# machine = "vm-1"                # default: the machine whose own config.toml has the loop
+# machine = "vm-1"                # or a group; default: default_machine, else the machine whose own config.toml has the loop
 # free_at = "pr"                  # when a run stops blocking the next: idle, pr (default), gone
 # max_open = 1                    # busy runs
-# max_waiting = 3                 # open PRs from this loop
+# max_waiting = 3                 # open PRs and unread reports from this loop
 # ship = "draft"                  # draft, true, or false (a report, no PR)
 # backoff = true                  # run less often while runs find nothing
 # on = true                       # turns on a loop from <repo>/.agentctl.toml; false turns one off

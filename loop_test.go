@@ -43,7 +43,8 @@ every = "1h"
 prompt = "Nobody turned me on."
 `), 0o644)
 
-	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	r := &Repo{Primary: repo, Name: "myrepo"}
+	cfg, err := loadConfig(r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,8 +67,9 @@ prompt = "Nobody turned me on."
 			t.Errorf("%s: missing", c.name)
 			continue
 		}
-		if l.on() != c.on || l.runsHere(cfg) != c.here || l.ship() != c.ship || l.freeAt() != c.freeAt || l.Every != c.every || l.maxOpen() != c.maxOpen {
-			t.Errorf("%s: on=%v here=%v ship=%s free_at=%s every=%s max_open=%d", c.name, l.on(), l.runsHere(cfg), l.ship(), l.freeAt(), l.Every, l.maxOpen())
+		_, here, _ := loopDef{repo: r, cfg: cfg, name: c.name, l: l}.machine()
+		if l.on() != c.on || here != c.here || l.ship() != c.ship || l.freeAt() != c.freeAt || l.Every != c.every || l.maxOpen() != c.maxOpen {
+			t.Errorf("%s: on=%v here=%v ship=%s free_at=%s every=%s max_open=%d", c.name, l.on(), here, l.ship(), l.freeAt(), l.Every, l.maxOpen())
 		}
 	}
 	if p := cfg.Loops["team"].problem(); p != "" {
@@ -234,5 +236,108 @@ func TestLoopHistoryKeepsTheWeek(t *testing.T) {
 	h := loadLoopHistory("r/l")
 	if len(h) != 30 || h[0].Branch != "0" {
 		t.Errorf("kept %d, first %s", len(h), h[0].Branch)
+	}
+}
+
+func TestLoopMachine(t *testing.T) {
+	t.Setenv("AGENTCTL_MACHINE", "vm-2")
+	cfg := defaultConfig()
+	cfg.Machines = map[string]MachineConfig{
+		"vm-1": {Group: "hetzner"}, "vm-2": {Group: "hetzner"}, "vm-3": {Group: "hetzner", Repos: []string{"other"}},
+		"mac": {},
+	}
+	def := func(machine, defaultMachine string, own bool) loopDef {
+		c := cfg
+		c.DefaultMachine = defaultMachine
+		return loopDef{repo: &Repo{Name: "myrepo", Primary: "/x"}, cfg: c, name: "sentry", l: LoopConfig{Machine: machine, own: own, home: true}}
+	}
+	cases := []struct {
+		d     loopDef
+		name  string
+		here  bool
+		wrong bool
+	}{
+		{def("", "", true), "vm-2", true, false},      // its own config
+		{def("", "", false), "", false, false},        // a hub's config: the hub runs it
+		{def("", "local", false), "", false, false},   // the same
+		{def("vm-2", "", false), "vm-2", true, false}, // named
+		{def("mac", "", true), "mac", false, false},   // named, another one
+		{def("", "mac", true), "mac", false, false},   // the repo's default_machine
+		{def("vm-9", "", true), "", false, true},      // no such machine
+		{def("hub", "", false), "hub", false, false},  // from hub.toml: may be the hub
+		{def("", "nowhere", true), "", false, true},   // nor group
+	}
+	for i, c := range cases {
+		name, here, problem := c.d.machine()
+		if name != c.name || here != c.here || (problem != "") != c.wrong {
+			t.Errorf("%d: %q here=%v problem=%q", i, name, here, problem)
+		}
+	}
+
+	// A group: always the same machine for a loop, never one that does not
+	// take the repo, and the loops spread over the group.
+	picked := map[string]bool{}
+	for _, loop := range []string{"a", "b", "c", "d", "e", "f", "g", "h"} {
+		d := def("hetzner", "", false)
+		d.name = loop
+		name, here, problem := d.machine()
+		again, _, _ := d.machine()
+		if problem != "" || name != again || name == "vm-3" || here != (name == "vm-2") {
+			t.Errorf("%s: %q, then %q, here=%v, problem=%q", loop, name, again, here, problem)
+		}
+		picked[name] = true
+	}
+	if len(picked) != 2 {
+		t.Errorf("8 loops all went to %v", picked)
+	}
+	d := def("hetzner", "", false)
+	d.repo.Name = "work"
+	d.cfg.Machines = map[string]MachineConfig{"vm-3": {Group: "hetzner", Repos: []string{"other"}}}
+	if _, _, problem := d.machine(); problem == "" {
+		t.Error("no problem when no machine of the group takes the repo")
+	}
+
+	missing := def("", "", true)
+	missing.repo = &Repo{Name: "myrepo"}
+	missing.l.Prompt, missing.l.Every = "x", "1h"
+	if p := missing.problem(); !strings.Contains(p, "not in") {
+		t.Errorf("repo not here: %q", p)
+	}
+	if def("", "", false).problem() != "no prompt" {
+		t.Error("a loop without a prompt has no problem")
+	}
+}
+
+func TestLoopReports(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	l := LoopConfig{MaxWaiting: 2}
+	run := &loopRun{Branch: "you/loop-ux-1024-0900", Path: "/wt/ux", Free: true, Result: "**Result: report**\nThree things."}
+	e := &loopEntry{Runs: []*loopRun{run, {Branch: "b", Free: true, PR: "https://github.com/o/r/pull/1", PROpen: true}}}
+	if !run.unread() || !run.waiting() || e.hasRoom(l) {
+		t.Error("an unread report and an open PR leave room with max_waiting 2")
+	}
+	updateLoops(func(st *loopsState) { st.Loops["r/ux"] = e })
+
+	if n := markLoopRead(func(key string, _ *loopRun) bool { return key == "r/other" }); n != 0 {
+		t.Errorf("read %d of another loop", n)
+	}
+	markLoopReadAt("/wt/ux")
+	got := loadLoops().runAt("/wt/ux")
+	if got == nil || got.unread() || got.Read.IsZero() || !got.report() {
+		t.Fatalf("not read: %+v", got)
+	}
+	if !loadLoops().Loops["r/ux"].hasRoom(l) {
+		t.Error("a read report still counts")
+	}
+	if n := markLoopRead(func(string, *loopRun) bool { return true }); n != 0 {
+		t.Errorf("read again: %d", n)
+	}
+
+	withPR := &loopRun{PR: "https://github.com/o/r/pull/2", Result: "Result: report"}
+	if withPR.report() {
+		t.Error("a run with a PR is no report")
+	}
+	if loopOfBranch("you/loop-ux-fixes-1024-0900") != "ux-fixes" || loopOfBranch("loop-a-1024-0900") != "a" || loopOfBranch("you/eng-123") != "" {
+		t.Error("loopOfBranch")
 	}
 }

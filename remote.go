@@ -230,7 +230,8 @@ func (rm *remote) loopRows() []loopRow {
 	return rm.loops
 }
 
-// handleLoop runs a loop now, or pauses or resumes it.
+// handleLoop runs a loop now, pauses or resumes it, or marks its reports
+// read.
 func (rm *remote) handleLoop(w http.ResponseWriter, r *http.Request) {
 	rm.loopsMu.Lock()
 	defs, _ := rm.finder.defs(nil)
@@ -251,8 +252,10 @@ func (rm *remote) handleLoop(w http.ResponseWriter, r *http.Request) {
 	case "pause", "resume":
 		err = pauseLoop(d, r.PathValue("action") == "pause")
 		msg = d.name + " " + r.PathValue("action") + "d"
+	case "read": // you opened its newest result
+		markLoopRead(func(k string, _ *loopRun) bool { return k == key })
 	default:
-		http.Error(w, "run, pause or resume", http.StatusNotFound)
+		http.Error(w, "run, pause, resume or read", http.StatusNotFound)
 		return
 	}
 	if err != nil {

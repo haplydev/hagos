@@ -2,12 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,19 +26,22 @@ import (
 //
 //  1. A run is busy until it reaches free_at: its first turn ended (idle),
 //     its PR is out (pr), or its worktree is gone (gone).
-//  2. While max_open runs are busy, or max_waiting of the loop's PRs are
-//     open, the next run waits. There is never more than one waiting run, so
-//     a Mac that slept all night runs the loop once, not eight times.
+//  2. While max_open runs are busy, or max_waiting of the loop's PRs and
+//     unread reports are open, the next run waits. There is never more than
+//     one waiting run, so a Mac that slept all night runs the loop once, not
+//     eight times.
 //
 // Each run writes what it found to .agentctl/loop-result.md. The watch
 // service keeps the last results per loop, and the next runs get them in
-// their prompt. See docs/loops-plan.md.
+// their prompt. A report stays, worktree and all, until you have read it.
+// See docs/loops-plan.md.
 
 const (
 	loopResultFile = ".agentctl/loop-result.md"
 	loopHistoryMax = 20 // results kept per loop, and all of the last 7 days (for cost)
 	loopPromptRuns = 5  // results of earlier runs in a run's prompt
 	loopPRCheck    = 5 * time.Minute
+	loopReportKeep = 24 * time.Hour // a read report's worktree goes this long after you read it
 )
 
 // LoopConfig is one [repos.<name>.loops.<loop>] section.
@@ -45,10 +51,10 @@ type LoopConfig struct {
 	Prompt     string   `toml:"prompt,omitempty"`      // what each run does
 	PromptFile string   `toml:"prompt_file,omitempty"` // or the prompt from a file (relative to the config folder)
 	Agent      string   `toml:"agent,omitempty"`       // default: the repo's agent
-	Machine    string   `toml:"machine,omitempty"`     // the machine that runs it (default: the one whose config.toml has it)
+	Machine    string   `toml:"machine,omitempty"`     // the machine or group that runs it (default: default_machine)
 	FreeAt     string   `toml:"free_at,omitempty"`     // idle, pr or gone (default: pr, idle for reports)
 	MaxOpen    int      `toml:"max_open,omitempty"`    // busy runs (default 1)
-	MaxWaiting int      `toml:"max_waiting,omitempty"` // open PRs from this loop (default 3)
+	MaxWaiting int      `toml:"max_waiting,omitempty"` // open PRs and unread reports from this loop (default 3)
 	Ship       string   `toml:"ship,omitempty"`        // draft (default), true, or false: a report, no PR
 	Backoff    bool     `toml:"backoff,omitempty"`     // run less often while it finds nothing
 	On         *bool    `toml:"on,omitempty"`          // false turns it off; true turns on a loop of <repo>/.agentctl.toml
@@ -168,16 +174,6 @@ func (l LoopConfig) problem() string {
 
 func (l LoopConfig) on() bool { return l.home && (l.On == nil || *l.On) }
 
-// runsHere tells whether this machine runs the loop: the one it names, or
-// else the one whose own config has it (a hub's config reaches every
-// machine, and the loop must not run on all of them).
-func (l LoopConfig) runsHere(cfg Config) bool {
-	if l.Machine != "" {
-		return localMachine(cfg).is(l.Machine)
-	}
-	return l.own
-}
-
 func (l LoopConfig) ship() string { return firstNonEmpty(l.Ship, "draft") }
 
 func (l LoopConfig) freeAt() string {
@@ -249,7 +245,8 @@ type loopsState struct {
 type loopEntry struct {
 	Schedule string     `json:"schedule,omitempty"` // the schedule Next was worked out from
 	Next     time.Time  `json:"next"`
-	Due      bool       `json:"due,omitempty"` // a run waits for room
+	Due      bool       `json:"due,omitempty"`   // a run waits for room
+	Waits    string     `json:"waits,omitempty"` // why a due run waits when the loop has room
 	Paused   bool       `json:"paused,omitempty"`
 	Nothing  int        `json:"nothing,omitempty"` // runs in a row that found nothing (backoff)
 	Runs     []*loopRun `json:"runs,omitempty"`
@@ -265,11 +262,20 @@ type loopRun struct {
 	PR       string    `json:"pr,omitempty"`
 	PROpen   bool      `json:"pr_open,omitempty"`
 	Result   string    `json:"result,omitempty"` // the result file, as last copied
+	Read     time.Time `json:"read,omitzero"`    // when you read its report
 }
 
-// waiting tells whether the run has an open PR, which counts against
-// max_waiting.
-func (r *loopRun) waiting() bool { return r.PR != "" && r.PROpen }
+func (r *loopRun) openPR() bool { return r.PR != "" && r.PROpen }
+
+// report tells whether the run ended with a report, which stays until you
+// have read it.
+func (r *loopRun) report() bool { return r.PR == "" && resultKind(r.Result) == "report" }
+
+func (r *loopRun) unread() bool { return r.report() && r.Read.IsZero() }
+
+// waiting tells whether the run waits for you: an open PR or an unread
+// report. Those count against max_waiting.
+func (r *loopRun) waiting() bool { return r.openPR() || r.unread() }
 
 func loopsFile() string { return filepath.Join(stateDir(), "loops.json") }
 
@@ -408,15 +414,133 @@ func loopRunRemoved(worktree string) {
 	})
 }
 
+// markLoopRead marks the unread reports of the runs that match as read, and
+// says how many there were.
+func markLoopRead(match func(key string, run *loopRun) bool) int {
+	if _, err := os.Stat(loopsFile()); err != nil {
+		return 0
+	}
+	n := 0
+	_ = updateLoops(func(st *loopsState) {
+		for key, e := range st.Loops {
+			for _, run := range e.Runs {
+				if run.unread() && match(key, run) {
+					run.Read = time.Now()
+					n++
+				}
+			}
+		}
+	})
+	return n
+}
+
+// markLoopReadAt marks the report in worktree read: you went to it.
+func markLoopReadAt(worktree string) {
+	markLoopRead(func(_ string, run *loopRun) bool { return samePath(run.Path, worktree) })
+}
+
+// runAt finds the loop run in worktree, or nil.
+func (st *loopsState) runAt(worktree string) *loopRun {
+	for _, e := range st.Loops {
+		for _, run := range e.Runs {
+			if samePath(run.Path, worktree) {
+				return run
+			}
+		}
+	}
+	return nil
+}
+
+var loopBranch = regexp.MustCompile(`(?:^|/)loop-([a-z0-9-]+)-\d{4}-\d{4}$`)
+
+// loopOfBranch is the loop that made the branch, or "".
+func loopOfBranch(branch string) string {
+	if m := loopBranch.FindStringSubmatch(branch); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // loopDef is a loop with the repo it belongs to.
 type loopDef struct {
-	repo *Repo
+	repo *Repo // only Name is set when the repo is not on this machine
 	cfg  Config
 	name string
 	l    LoopConfig
 }
 
 func (d loopDef) key() string { return d.repo.Name + "/" + d.name }
+
+// machine says which machine runs the loop: machine, else the repo's
+// default_machine, else the one whose own config.toml has it (a hub's
+// config reaches every machine as hub.toml, and the loop must not run on
+// all of them). A group is one of its machines, the same one every time,
+// so the loop's history stays in one place. name is "" when that is
+// another machine's config.toml.
+func (d loopDef) machine() (name string, here bool, problem string) {
+	spec := firstNonEmpty(d.l.Machine, d.cfg.DefaultMachine)
+	lm := localMachine(d.cfg)
+	switch {
+	case spec == "" || spec == "local" || spec == "any":
+		if d.l.own {
+			return lm.Name, true, ""
+		}
+		return "", false, ""
+	case lm.is(spec):
+		return lm.Name, true, ""
+	}
+	if _, ok := d.cfg.Machines[spec]; ok {
+		return spec, false, ""
+	}
+	group, takes := false, []string{}
+	for _, n := range sortedKeys(d.cfg.Machines) {
+		mc := d.cfg.Machines[n]
+		if n == "local" || mc.Group != spec {
+			continue
+		}
+		group = true
+		if accepts(Machine{Name: n, Cfg: mc}, d.repo.Name, d.cfg) == "" {
+			takes = append(takes, n)
+		}
+	}
+	switch {
+	case !group && !d.l.own:
+		return spec, false, "" // the hub, maybe: a machine's hub.toml need not list it
+	case !group:
+		return "", false, fmt.Sprintf("machine %q is not a machine or group in [machines]", spec)
+	case len(takes) == 0:
+		return "", false, fmt.Sprintf("no machine in group %s takes %s", spec, d.repo.Name)
+	}
+	// Rendezvous hashing: adding or removing a machine moves only the loops
+	// that land on it.
+	var best uint64
+	for _, n := range takes {
+		h := fnv.New64a()
+		h.Write([]byte(d.key() + "@" + n))
+		if v := h.Sum64(); name == "" || v > best {
+			name, best = n, v
+		}
+	}
+	return name, lm.is(name), ""
+}
+
+// problem says why a loop that is on cannot run, or "".
+func (d loopDef) problem() string {
+	if p := d.l.problem(); p != "" {
+		return p
+	}
+	_, here, p := d.machine()
+	if p == "" && here && d.repo.Primary == "" {
+		p = d.repo.Name + " is not in " + strings.Join(d.cfg.ReposDirs, ", ")
+	}
+	return p
+}
+
+// canRun tells whether this machine runs the loop now and then.
+func (d loopDef) canRun() bool {
+	_, here, _ := d.machine()
+	return d.l.on() && here && d.problem() == ""
+}
 
 // loopFinder finds the repos with loops, and remembers where repos are,
 // since looking for them walks the repo folders.
@@ -471,7 +595,9 @@ func (lf *loopFinder) defs(extra *Repo) ([]loopDef, []error) {
 		}
 		path, ok := lf.paths[name]
 		if !ok {
-			errs = append(errs, fmt.Errorf("repo %s has loops, but it is not in %s", name, strings.Join(lf.cfg.ReposDirs, ", ")))
+			// Its loops may run on another machine; problem says when
+			// they should run here.
+			repos = append(repos, &Repo{Name: name})
 			continue
 		}
 		r, err := findRepo(path)
@@ -503,14 +629,16 @@ func (lf *loopFinder) defs(extra *Repo) ([]loopDef, []error) {
 // loopRunner is the watch service's part: it starts runs when they are due
 // and there is room, follows them, and keeps their results.
 type loopRunner struct {
-	a       *app
-	finder  loopFinder
-	prCheck time.Time
-	errs    map[string]bool // problems already logged
+	a        *app
+	finder   loopFinder
+	prCheck  time.Time
+	errs     map[string]bool // problems already logged
+	away     map[string]bool // report runs seen without focus, so focusing them is reading
+	removing map[string]bool // read reports a destroy was started for
 }
 
 func newLoopRunner(a *app) *loopRunner {
-	return &loopRunner{a: a, finder: loopFinder{cfg: a.cfg}, errs: map[string]bool{}}
+	return &loopRunner{a: a, finder: loopFinder{cfg: a.cfg}, errs: map[string]bool{}, away: map[string]bool{}, removing: map[string]bool{}}
 }
 
 func (lr *loopRunner) logOnce(msg string) {
@@ -533,13 +661,14 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 	}
 	var mine []loopDef
 	for _, d := range defs {
-		if d.l.on() && d.l.runsHere(d.cfg) {
-			if p := d.l.problem(); p != "" {
-				lr.logOnce(d.key() + ": " + p + ", so it does not run")
-				continue
-			}
-			mine = append(mine, d)
+		if _, here, p := d.machine(); !d.l.on() || (!here && p == "") {
+			continue // another machine's
 		}
+		if p := d.problem(); p != "" {
+			lr.logOnce(d.key() + ": " + p + ", so it does not run")
+			continue
+		}
+		mine = append(mine, d)
 	}
 	if len(mine) == 0 {
 		return
@@ -552,7 +681,10 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 			pathOf[w.WorkspaceID] = w.Worktree.CheckoutPath
 		}
 	}
-	type activity struct{ agents, busy, working int }
+	type activity struct {
+		agents, busy, working int
+		focused               bool
+	}
 	act := map[string]*activity{}
 	for _, ag := range agents {
 		p := pathOf[ag.WorkspaceID]
@@ -563,6 +695,7 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 			act[p] = &activity{}
 		}
 		act[p].agents++
+		act[p].focused = act[p].focused || ag.Focused
 		switch ag.AgentStatus {
 		case "working":
 			act[p].working++
@@ -595,9 +728,27 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 		}
 	}
 
+	// herdr marks the focused pane even when nobody looks at herdr, so a
+	// report is read when you focus it (it was not focused before), or it
+	// is focused with the terminal in front.
+	inFront, frontKnown := false, false
+	front := func() bool {
+		if !frontKnown {
+			inFront, frontKnown = terminalInFront(), true
+		}
+		return inFront
+	}
+	// A machine at max_agents starts nothing more.
+	room := -1
+	if n := localMachine(lr.a.cfg).Cfg.MaxAgents; n > 0 {
+		room = max(n-len(agents), 0)
+	}
+
 	var starts []loopStart
 	type note struct{ title, body, target string }
 	var notes []note
+	type removal struct{ repo, path string }
+	var removes []removal
 	now := time.Now()
 	_ = updateLoops(func(st *loopsState) {
 		for _, d := range mine {
@@ -649,13 +800,23 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 					case "idle":
 						run.Free = run.Result != "" || (run.Worked && a.agents > 0 && a.busy == 0)
 					case "pr":
-						run.Free = run.PR != "" || resultKind(run.Result) == "nothing"
+						run.Free = run.PR != "" || slices.Contains([]string{"nothing", "report"}, resultKind(run.Result))
 					}
 					// An agent that is gone (closed, crashed) does no more
 					// work; only gone waits for the worktree itself.
 					if l.freeAt() != "gone" && a.agents == 0 && now.Sub(run.Started) > 2*time.Minute {
 						run.Free = true
 					}
+				}
+				if run.unread() && a.focused && (lr.away[run.Path] || front()) {
+					run.Read = now
+				}
+				if !a.focused {
+					lr.away[run.Path] = true
+				}
+				if run.report() && !run.Read.IsZero() && now.Sub(run.Read) > loopReportKeep && a.busy == 0 && !lr.removing[run.Path] {
+					lr.removing[run.Path] = true
+					removes = append(removes, removal{d.repo.Primary, run.Path})
 				}
 				keep = append(keep, run)
 			}
@@ -665,7 +826,12 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 				e.Due = true
 				e.Next = l.next(now, e.Nothing)
 			}
+			e.Waits = ""
 			if !e.Due || !e.hasRoom(l) {
+				continue
+			}
+			if room == 0 {
+				e.Waits = "this machine is at max_agents"
 				continue
 			}
 			s, err := lr.prepare(d, e, now)
@@ -677,6 +843,9 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 			e.Due = false
 			e.Runs = append(e.Runs, s.run)
 			starts = append(starts, s)
+			if room > 0 {
+				room--
+			}
 		}
 	})
 	for _, n := range notes {
@@ -684,6 +853,22 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 	}
 	for _, s := range starts {
 		go lr.start(s)
+	}
+	if len(removes) > 0 {
+		self, err := os.Executable()
+		if err != nil {
+			return
+		}
+		for _, r := range removes {
+			args := []string{"destroy", r.path}
+			if lr.a.o.session != "" {
+				args = append(args, "--session", lr.a.o.session)
+			}
+			fmt.Printf("%s  loops: removing %s (you read its report a day ago)\n", time.Now().Format("15:04:05"), filepath.Base(r.path))
+			if err := startDestroy(self, r.repo, args, "0s"); err != nil {
+				lr.logOnce("could not remove " + filepath.Base(r.path) + ": " + err.Error())
+			}
+		}
 	}
 }
 
@@ -827,7 +1012,15 @@ func (a *app) loopCmd(args []string) error {
 		for _, err := range errs {
 			fmt.Fprintln(os.Stderr, "warning:", err)
 		}
-		return a.loopList(defs)
+		switch a.o.output {
+		case "":
+			return a.loopList(defs)
+		case "json": // for a hub's loop list
+			costs := loadCostCache()
+			defer costs.save()
+			return json.NewEncoder(os.Stdout).Encode(loopRows(defs, costs))
+		}
+		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
 	case "show", "run", "pause", "resume":
 	default:
 		return errors.New("usage: agentctl loop [list | show <loop> [--all] | run <loop> | pause <loop> | resume <loop>]")
@@ -838,6 +1031,19 @@ func (a *app) loopCmd(args []string) error {
 	d, err := a.findLoop(defs, args[0])
 	if err != nil {
 		return err
+	}
+	// From the hub, the command goes to the machine that runs the loop,
+	// which has its state and results.
+	if name, here, _ := d.machine(); !here && name != "" && !isNode() {
+		m, err := findMachine(a.cfg, name)
+		if err != nil {
+			return err
+		}
+		args := []string{"loop", sub, d.key()}
+		if a.o.all {
+			args = append(args, "--all")
+		}
+		return m.run(args...)
 	}
 	switch sub {
 	case "show":
@@ -863,11 +1069,11 @@ func runLoopNow(d loopDef) (string, error) {
 	if !d.l.on() {
 		return "", fmt.Errorf("%s is off; turn it on in %s with [repos.%s.loops.%s] on = true", d.key(), tilde(filepath.Join(configHome(), "config.toml")), d.repo.Name, d.name)
 	}
-	if p := d.l.problem(); p != "" {
-		return "", fmt.Errorf("%s has %s", d.key(), p)
+	if p := d.problem(); p != "" {
+		return "", fmt.Errorf("%s: %s", d.key(), p)
 	}
-	if !d.l.runsHere(d.cfg) {
-		return "", fmt.Errorf("%s runs on %s, not here: agentctl --on %s loop run %s", d.key(), firstNonEmpty(d.l.Machine, "the machine whose config.toml has it"), firstNonEmpty(d.l.Machine, "<machine>"), d.name)
+	if name, here, _ := d.machine(); !here {
+		return "", fmt.Errorf("%s runs on %s, not here: agentctl --on %s loop run %s", d.key(), firstNonEmpty(name, "the machine whose config.toml has it"), firstNonEmpty(name, "<machine>"), d.name)
 	}
 	var room bool
 	err := updateLoops(func(st *loopsState) {
@@ -917,15 +1123,67 @@ func (a *app) findLoop(defs []loopDef, arg string) (loopDef, error) {
 }
 
 func (a *app) loopList(defs []loopDef) error {
-	if len(defs) == 0 {
-		fmt.Println("No loops. Add one to your config: [repos.<name>.loops.<loop>] with a prompt and every or at (see docs/loops-plan.md).")
-		return nil
+	// Ask the other machines for the loops they run while this one looks
+	// at its own.
+	var remote []machineResult[[]loopRow]
+	done := make(chan struct{})
+	var others []Machine
+	if !isNode() {
+		others = remoteMachines(a.cfg)
 	}
+	up, down := reachable(others)
+	go func() {
+		remote = eachMachine(up, 8*time.Second, fetchLoopRows)
+		close(done)
+	}()
 	costs := loadCostCache()
 	rows := loopRows(defs, costs)
 	costs.save()
+	<-done
+
+	fleet := len(others) > 0
+	var notes []string
+	if fleet {
+		at := map[string]int{}
+		for i := range rows {
+			at[rows[i].Key] = i
+			if rows[i].CanRun {
+				rows[i].Machine = localName()
+			}
+		}
+		for _, res := range remote {
+			if res.err != nil {
+				notes = append(notes, fmt.Sprintf("%s did not answer: %v", res.m.Name, res.err))
+				continue
+			}
+			for _, r := range res.val {
+				if !r.CanRun {
+					continue // its view of a loop another machine runs
+				}
+				r.Machine = res.m.Name
+				if i, ok := at[r.Key]; ok {
+					rows[i] = r
+				} else {
+					at[r.Key] = len(rows)
+					rows = append(rows, r)
+				}
+			}
+		}
+		for _, name := range sortedKeys(down) {
+			notes = append(notes, fmt.Sprintf("%s did not answer: %s", name, down[name]))
+		}
+	}
+	if len(rows) == 0 {
+		fmt.Println("No loops. Add one to your config: [repos.<name>.loops.<loop>] with a prompt and every or at (see docs/loops-plan.md).")
+		return nil
+	}
+
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "LOOP\tREPO\tSCHEDULE\tNEXT\tRUNS\tTODAY\t7 DAYS\tLAST RESULT")
+	header := "LOOP\tREPO\tSCHEDULE\tNEXT\tRUNS\tTODAY\t7 DAYS\tLAST RESULT"
+	if fleet {
+		header = "MACHINE\t" + header
+	}
+	fmt.Fprintln(tw, header)
 	for _, r := range rows {
 		var runs []string
 		if r.Busy > 0 {
@@ -934,13 +1192,39 @@ func (a *app) loopList(defs []loopDef) error {
 		if r.PRs > 0 {
 			runs = append(runs, plural(r.PRs, "open PR"))
 		}
+		if r.Unread > 0 {
+			runs = append(runs, plural(r.Unread, "unread report"))
+		}
 		last := "-"
 		if r.Last != nil {
 			last = truncate(firstNonEmpty(r.LastKind, "?")+": "+resultSummary(r.Last.Text), 60)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Repo, r.Schedule, r.Next, orDash(strings.Join(runs, ", ")), r.Today, r.Week, last)
+		line := ""
+		if fleet {
+			line = orDash(r.Machine) + "\t"
+		}
+		fmt.Fprintf(tw, "%s%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", line, r.Name, r.Repo, r.Schedule, r.Next, orDash(strings.Join(runs, ", ")), r.Today, r.Week, last)
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	for _, n := range notes {
+		fmt.Fprintln(os.Stderr, "warning:", n)
+	}
+	return nil
+}
+
+// fetchLoopRows is `agentctl loop list` on m.
+func fetchLoopRows(ctx context.Context, m Machine) ([]loopRow, error) {
+	out, err := m.output(ctx, nil, "loop", "list", "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	var rows []loopRow
+	if err := json.Unmarshal(out, &rows); err != nil {
+		return nil, fmt.Errorf("%s: unexpected answer from agentctl loop list (run agentctl machine sync %s)", m.Name, m.Name)
+	}
+	return rows, nil
 }
 
 // loopRow is a loop as loop list and the phone app show it.
@@ -951,11 +1235,13 @@ type loopRow struct {
 	Schedule string      `json:"schedule"`
 	Next     string      `json:"next"` // in 1h12m, now, paused, off ...
 	Paused   bool        `json:"paused"`
-	CanRun   bool        `json:"can_run"` // on, and this machine runs it
-	Busy     int         `json:"busy"`    // runs that block the next one
-	PRs      int         `json:"prs"`     // open PRs
-	Today    string      `json:"today"`   // cost of the runs started today
-	Week     string      `json:"week"`    // and in the last 7 days
+	Machine  string      `json:"machine,omitempty"` // in a hub's list
+	CanRun   bool        `json:"can_run"`           // on, and this machine runs it
+	Busy     int         `json:"busy"`              // runs that block the next one
+	PRs      int         `json:"prs"`               // open PRs
+	Unread   int         `json:"unread"`            // reports you have not read
+	Today    string      `json:"today"`             // cost of the runs started today
+	Week     string      `json:"week"`              // and in the last 7 days
 	Last     *loopResult `json:"last,omitempty"`
 	LastKind string      `json:"last_kind,omitempty"`
 }
@@ -969,21 +1255,23 @@ func loopRows(defs []loopDef, costs *costCache) []loopRow {
 		if e == nil {
 			e = &loopEntry{}
 		}
-		r := loopRow{Key: d.key(), Name: d.name, Repo: d.repo.Name, Schedule: d.l.schedule(), Paused: e.Paused,
-			CanRun: d.l.on() && d.l.problem() == "" && d.l.runsHere(d.cfg)}
+		machine, here, _ := d.machine()
+		r := loopRow{Key: d.key(), Name: d.name, Repo: d.repo.Name, Schedule: d.l.schedule(), Paused: e.Paused, CanRun: d.canRun()}
 		switch {
 		case !d.l.on() && !d.l.home:
 			r.Next = "off (on = true in your config turns it on)"
 		case !d.l.on():
 			r.Next = "off"
-		case d.l.problem() != "":
-			r.Next = d.l.problem()
-		case !d.l.runsHere(d.cfg):
-			r.Next = "on " + firstNonEmpty(d.l.Machine, "the machine whose config has it")
+		case d.problem() != "":
+			r.Next = d.problem()
+		case !here:
+			r.Next = "on " + firstNonEmpty(machine, "the machine whose config has it")
 		case e.Paused && e.Due:
 			r.Next = "paused, one run waits"
 		case e.Paused:
 			r.Next = "paused"
+		case e.Due && e.hasRoom(d.l) && e.Waits != "":
+			r.Next = "waits: " + e.Waits
 		case e.Due && e.hasRoom(d.l):
 			r.Next = "now"
 		case e.Due:
@@ -999,8 +1287,11 @@ func loopRows(defs []loopDef, costs *costCache) []loopRow {
 			if !run.Free {
 				r.Busy++
 			}
-			if run.waiting() {
+			if run.openPR() {
 				r.PRs++
+			}
+			if run.unread() {
+				r.Unread++
 			}
 		}
 		h := loadLoopHistory(d.key())
@@ -1056,7 +1347,8 @@ func shortDuration(d time.Duration) string {
 	return fmt.Sprintf("%dm", max(int(d.Minutes()), 1))
 }
 
-// loopShow prints the newest result of a loop, or all with --all.
+// loopShow prints the reports of a loop you have not read, else its newest
+// result, or all with --all. What it shows is read.
 func loopShow(d loopDef, all bool) error {
 	h := loadLoopHistory(d.key())
 	if len(h) == 0 {
@@ -1064,8 +1356,25 @@ func loopShow(d loopDef, all bool) error {
 		return nil
 	}
 	if !all {
-		h = h[:1]
+		unread := map[string]bool{}
+		if e := loadLoops().Loops[d.key()]; e != nil {
+			for _, run := range e.Runs {
+				if run.unread() {
+					unread[run.Branch] = true
+				}
+			}
+		}
+		if fresh := slices.DeleteFunc(slices.Clone(h), func(r loopResult) bool { return !unread[r.Branch] }); len(fresh) > 0 {
+			h = fresh
+		} else {
+			h = h[:1]
+		}
 	}
+	shown := map[string]bool{}
+	for _, r := range h {
+		shown[r.Branch] = true
+	}
+	markLoopRead(func(key string, run *loopRun) bool { return key == d.key() && shown[run.Branch] })
 	var b strings.Builder
 	for i, r := range h {
 		if i > 0 {

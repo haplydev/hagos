@@ -262,6 +262,9 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 		if gr, err := findRepo(path); err == nil {
 			cfg := a.cfgFor(gr)
 			r.Repo, r.Branch = gr.Name, orDash(gr.Branch)
+			if loop := loopOfBranch(gr.Branch); loop != "" {
+				r.Description = strings.TrimSuffix("loop:"+loop+" "+r.Description, " -")
+			}
 			env := readEnv(filepath.Join(gr.Checkout, cfg.EnvFile))
 			r.Slot = orDash(env[slotVar])
 			var set []string
@@ -392,6 +395,7 @@ func (a *app) goTo(args []string) error {
 	if err := a.h.Focus(t.ws, tab); err != nil {
 		return err
 	}
+	markLoopReadAt(t.path)
 	switch {
 	case isNode():
 		fmt.Printf("Focused %s on %s.\n", filepath.Base(t.path), localName())
