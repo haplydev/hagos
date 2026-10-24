@@ -50,7 +50,7 @@ agentctl ship eng-123             # push and open a PR
 agentctl gc                       # remove worktrees whose PR merged or closed
 agentctl destroy eng-123          # stop agent, teardown, remove worktree + branch
 
-agentctl dev eng-123              # start the dev server, open https://eng-123.myapp.local
+agentctl dev eng-123              # start the dev server, open http://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
 agentctl feedback eng-123         # the agent acts on comments people left on the PR
 agentctl loop list                # prompts that run on a timer, each run in a new worktree
@@ -111,7 +111,7 @@ When two repos have a worktree with the same name, write `repo/name` (`myapp/bro
 
 ## List
 
-`agentctl list` shows one row per worktree:
+`agentctl list` shows one row per running agent (all repos), plus the worktrees of the repo you are in that have no agent (`--all`: of every repo):
 
 - **DESCRIPTION**: the agent's own terminal title (Claude and Codex set it to a short summary of the conversation), or else the task it was started with.
 - **REVIEW**: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
@@ -128,9 +128,14 @@ When two repos have a worktree with the same name, write `repo/name` (`myapp/bro
 
 ## Destroy
 
-`agentctl destroy eng-123` closes the Herdr workspace (which stops the agent), runs `teardown`, stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing), removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` skips the check, `--keep-branch` keeps the branch. It also stops a share. Run from inside a worktree (by its agent), the watch service does the removal and always checks for lost work again: `--force` only works from outside.
+`agentctl destroy eng-123` closes the Herdr workspace (which stops the agent), runs `teardown`, stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing), removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` skips the check, `--keep-branch` keeps the branch. It also stops a share.
 
-Run inside a worktree, it checks for lost work, answers right away, and the worktree is removed about 8 seconds later, so the agent that asked has time to answer. The watch service does the work when it runs (so it also works from Codex's sandbox), else a detached process (log: `~/Library/Logs/agentctl-destroy.log`). You get a notification when it is done.
+**From inside a worktree** (often by its own agent):
+
+1. It checks for lost work and answers right away.
+2. About 8 seconds later, so the agent has time to answer, the watch service removes the worktree. It checks for lost work again and never uses `--force`; run `agentctl destroy eng-123 --force` from outside for that. This also works from Codex's sandbox.
+3. Without the watch service, a detached process does the removal instead, and it does use `--force` (log: `~/Library/Logs/agentctl-destroy.log`).
+4. You get a notification when it is done.
 
 ## Ask the agent
 
@@ -192,7 +197,7 @@ A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for y
 
 ## Local names
 
-`agentctl dev <agent>` runs the repo's `dev` command in a `dev` tab (with the worktree's ports) and opens `http://<agent>.<repo>.local` (`--no-open` to skip). `http://<repo>.local` lists all worktrees of that repo with branch, agent status and whether the app runs. Set `dev` and `web_port` per repo. Use `[files]` to write per-worktree config files, e.g. a local settings file that points the app's base URL at the name.
+`agentctl dev <worktree>` runs the repo's `dev` command in a `dev` tab (with the worktree's ports) and opens `http://<worktree>.<repo>.local` (`--no-open` to skip). The name is the worktree's folder name and the repo name, e.g. `eng-123.myapp.local`. It is `http://` unless you set `https = true`, see **HTTPS** below. `http://<repo>.local` lists all worktrees of that repo with branch, agent status and whether the app runs. Set `dev` and `web_port` per repo. Use `[files]` to write per-worktree config files, e.g. a local settings file that points the app's base URL at the name.
 
 `http://main.<repo>.local` is the repo's main checkout, for every repo with a `web_port`, on the port the main checkout uses (its env file, else the base port from `[ports]`). Start its dev server as usual, or with `agentctl dev` in the main checkout: that runs `dev` with main's own env file as it is (no worktree ports, no `[files]`) and opens `main.<repo>.local`. Apps with relative URLs work there as they are. Apps that load their scripts from an absolute `http://localhost:<port>` (like a `JS_DEVSERVER_URL`) need that setting pointed at the name first, and then `localhost:<port>` stops loading them; agentctl never changes the main checkout for you.
 
@@ -266,7 +271,9 @@ Not on Linux machines: `board` (Whiteboard is a Mac app), and the phone app only
 
 ## Ports
 
-Without config, agentctl reads `PORT` and `*_PORT` from `.env`, `.env.local`, `.env.example` in the primary checkout and moves them by `N * port_stride` (default 10). Ports for shared services (Postgres, Redis, RabbitMQ, ...) are left alone. Set `[ports]` to control it exactly.
+Without config, agentctl reads `PORT` and `*_PORT` from the env files in the primary checkout (the `copy` files, `env_file`, `.env.example`, `.env.sample`, `.env.development`) and uses them as base ports. The main checkout keeps the base ports. Each worktree gets the lowest free slot N, starting at 1, and its ports are base + `N * port_stride` (default 10).
+
+Ports for shared services (one Postgres, one Redis, ...) are not moved. agentctl knows them by name only: a key that contains `PG`, `POSTGRES`, `DB`, `DATABASE`, `REDIS`, `MYSQL`, `MONGO`, `RABBIT`, `AMQP`, `KAFKA`, `SMTP`, `SFTP`, `SSH`, `ELASTIC` or `MEMCACHE` (any case, anywhere in the name) is left alone. Set `[ports]` to control it exactly.
 
 ## Config
 
