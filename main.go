@@ -17,6 +17,8 @@ const usage = `agentctl - start coding agents in Herdr, one git worktree per tas
 Usage:
   agentctl [options] [ISSUE | URL | PROMPT...]
   agentctl list [-o wide]          running agents, and this repo's worktrees
+  agentctl repos                   the repos agentctl finds: agents, worktrees
+                                   and config of each
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl next                    focus the next agent that needs you
   agentctl ship [name]             push and open a PR (--draft: as a draft), and
@@ -305,6 +307,8 @@ func run(argv []string) error {
 			return a.machineCmd(o.args[1:])
 		case "list", "ls":
 			return a.list()
+		case "repos":
+			return a.reposCmd()
 		case "go", "open":
 			return a.goTo(o.args[1:])
 		case "destroy", "rm", "remove":

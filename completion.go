@@ -148,6 +148,7 @@ _agentctl() {
   local -a commands
   commands=(
     'list:running agents and worktrees'
+    'repos:the repos agentctl finds'
     'go:focus a worktree in Herdr'
     'next:focus the next agent that needs you'
     'ship:push and open a PR'

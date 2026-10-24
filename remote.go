@@ -598,7 +598,7 @@ func (rm *remote) handleJob(w http.ResponseWriter, r *http.Request) {
 var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
-	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true}
+	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true}
 
 // startArgs turns what you typed on the phone into agentctl's arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole
