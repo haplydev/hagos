@@ -16,17 +16,5 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - name: Check formatting
-        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
-      - name: Build
-        run: go build ./...
-      - name: Vet
-        run: go vet ./...
-      - name: Modernize
-        run: go fix -diff ./...
-      - name: gopls
-        run: |
-          out=$(go run golang.org/x/tools/gopls@v0.23.0 check -severity=hint $(git ls-files '*.go'))
-          test -z "$out" || { echo "$out"; exit 1; }
-      - name: Test
-        run: go test ./...
+      - name: Check
+        run: make check

@@ -37,8 +37,17 @@ sync:
 test:
 	go test ./...
 
+# The checks CI runs. Run it before every push.
+check:
+	@test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
+	go build ./...
+	go vet ./...
+	go fix -diff ./...
+	@out=$$(go run golang.org/x/tools/gopls@v0.23.0 check -severity=hint $$(git ls-files '*.go')); test -z "$$out" || { echo "$$out"; exit 1; }
+	go test ./...
+
 # Format all Go files in place and list the ones that changed.
 fmt:
 	gofmt -l -w .
 
-.PHONY: install dist sync test fmt
+.PHONY: install dist sync test check fmt
