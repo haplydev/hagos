@@ -65,6 +65,7 @@ func (a *app) watch() error {
 		os.Exit(0)
 	}()
 	cache := &routeCache{global: a.cfg}
+	loops := newLoopRunner(a)
 
 	type state struct {
 		status string
@@ -150,6 +151,7 @@ func (a *app) watch() error {
 			a.autoReview(wss, agents, reviewTabs, since)
 			a.markUnpushed(wss, agents, reviewTabs)
 			a.updateDiffBases(wss)
+			loops.tick(wss, agents)
 		}
 		if !first && tick%feedbackTick == 0 {
 			a.prFeedback(wss, agents, reviewTabs, since)

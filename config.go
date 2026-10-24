@@ -56,10 +56,13 @@ type Config struct {
 	Machines       map[string]MachineConfig `toml:"machines,omitempty"`
 	PushURL        string                   `toml:"push_url,omitempty"` // ntfy topic URL for push notifications
 
+	Loops map[string]LoopConfig `toml:"loops,omitempty"` // in [repos.<name>]: prompts the watch service runs on a timer (loop.go)
+
 	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	Sources   []string `toml:"-"` // the files (and sections) this config was read from
 
-	portsSet bool // true when some layer defined [ports], which turns off auto-detection
+	portsSet bool   // true when some layer defined [ports], which turns off auto-detection
+	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) or "local" (.agentctl.toml)
 }
 
 func defaultConfig() Config {
@@ -79,6 +82,7 @@ func defaultConfig() Config {
 		Env:           map[string]string{},
 		Prompts:       map[string]string{},
 		Machines:      map[string]MachineConfig{},
+		Loops:         map[string]LoopConfig{},
 		ReposDirs:     []string{"~/dev", "~/src", "~/code", "~/projects"},
 	}
 }
@@ -114,18 +118,21 @@ const hubConfigFile = "hub.toml"
 func loadConfig(r *Repo) (Config, error) {
 	cfg := defaultConfig()
 
+	cfg.layer = "hub"
 	if err := cfg.applyHome(filepath.Join(configHome(), hubConfigFile), r); err != nil {
 		return cfg, err
 	}
 	// Push notifications come from the hub that follows this machine, not
 	// from every machine its config went to.
 	cfg.PushURL = ""
+	cfg.layer = "own"
 	if err := cfg.applyHome(filepath.Join(configHome(), "config.toml"), r); err != nil {
 		return cfg, err
 	}
 	if r.Primary == "" {
 		return cfg, nil // outside a repo: only the home config applies
 	}
+	cfg.layer = "local"
 	local := filepath.Join(r.Primary, ".agentctl.toml")
 	if data, err := os.ReadFile(local); err == nil {
 		var raw map[string]toml.Primitive
@@ -152,6 +159,9 @@ func (cfg *Config) applyHome(global string, r *Repo) error {
 	md, err := toml.Decode(string(data), &raw)
 	if err != nil {
 		return fmt.Errorf("%s: %w", global, err)
+	}
+	if _, ok := raw["loops"]; ok {
+		return fmt.Errorf("%s: loops belong to a repo: [repos.<name>.loops.<loop>]", global)
 	}
 	if err := cfg.apply(md, raw); err != nil {
 		return fmt.Errorf("%s: %w", global, err)
@@ -199,6 +209,12 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			continue
 		}
 		field := v.Field(i)
+		if key == "loops" {
+			if err := c.applyLoops(md, p); err != nil {
+				return fmt.Errorf("loops.%w", err)
+			}
+			continue
+		}
 		if field.Kind() == reflect.Map {
 			fresh := reflect.New(field.Type())
 			if err := md.PrimitiveDecode(p, fresh.Interface()); err != nil {

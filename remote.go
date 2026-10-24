@@ -544,7 +544,7 @@ func (rm *remote) handleJob(w http.ResponseWriter, r *http.Request) {
 var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
-	"machine": true, "machines": true, "node": true, "feedback": true}
+	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true}
 
 // startArgs turns what you typed on the phone into agentctl's arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole
@@ -588,20 +588,10 @@ func (rm *remote) run(j *job, args []string) {
 	defer rm.startMu.Unlock()
 	rm.update(func() { j.Status = "running" })
 
-	self, err := os.Executable()
-	if err != nil {
-		self = "agentctl"
-	}
-	shell := firstNonEmpty(os.Getenv("SHELL"), "/bin/zsh")
-	cmd := exec.Command(shell, append([]string{"-i", "-l", "-c", `exec "$0" "$@"`, self}, args...)...)
-	cmd.Dir, _ = os.UserHomeDir()
-	cmd.Env = os.Environ()
-	if os.Getenv("TERM") == "" {
-		cmd.Env = append(cmd.Env, "TERM=xterm-256color")
-	}
+	cmd := agentctlInShell(args)
 	cmd.Stdout = jobWriter{rm, j}
 	cmd.Stderr = cmd.Stdout
-	err = cmd.Run()
+	err := cmd.Run()
 
 	rm.update(func() {
 		if m := worktreeLine.FindStringSubmatch(j.Log); m != nil {
@@ -622,6 +612,23 @@ func (rm *remote) run(j *job, args []string) {
 			j.Status = "done"
 		}
 	})
+}
+
+// agentctlInShell is `agentctl <args>` through an interactive login shell,
+// as a terminal tab would run it (see remote.run).
+func agentctlInShell(args []string) *exec.Cmd {
+	self, err := os.Executable()
+	if err != nil {
+		self = "agentctl"
+	}
+	shell := firstNonEmpty(os.Getenv("SHELL"), "/bin/zsh")
+	cmd := exec.Command(shell, append([]string{"-i", "-l", "-c", `exec "$0" "$@"`, self}, args...)...)
+	cmd.Dir, _ = os.UserHomeDir()
+	cmd.Env = os.Environ()
+	if os.Getenv("TERM") == "" {
+		cmd.Env = append(cmd.Env, "TERM=xterm-256color")
+	}
+	return cmd
 }
 
 func (rm *remote) update(f func()) {

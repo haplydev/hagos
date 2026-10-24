@@ -53,6 +53,7 @@ agentctl destroy eng-123          # stop agent, teardown, remove worktree + bran
 agentctl dev eng-123              # start the dev server, open https://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
 agentctl feedback eng-123         # the agent acts on comments people left on the PR
+agentctl loop list                # prompts that run on a timer, each run in a new worktree
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
 agentctl watch --install          # notifications + local names, runs at login
@@ -151,6 +152,35 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 `agentctl feedback eng-123` hands what other people wrote on the branch's pull request to the agent that wrote the code: unresolved review threads (with file and line), review summaries and PR comments, the ones it has not had yet. Your own comments and bots are left out. They go into `.agentctl/pr-feedback.md`, and the agent fixes what is right, says why for what it skips, and commits. It pushes nothing and posts nothing; it writes one reply per thread or comment into `.agentctl/pr-replies.json`. `agentctl ship` then pushes and posts those replies (in the review threads, and one PR comment for the rest), so reviewers only read "fixed" once the fix is on GitHub. `ship -n` shows them first. `--show` only prints the comments, `--all` sends every unresolved one again.
 
 With `pr_feedback = true` for a repo, the watch service does this by itself: every 5 minutes it checks the open PRs of that repo's worktrees and hands new comments to the agent once it has been idle for 30 seconds (after a running review round). With no agent in the worktree it notifies you once.
+
+## Loops
+
+A loop is a prompt the watch service runs on a timer, like "upgrade the deps" or "fix the top Sentry issue". Each run is a new worktree, the same as `agentctl "<prompt>"`. Put loops in your home config, under the repo:
+
+```toml
+[repos.myapp.loops.sentry]
+every = "2h"                # or at = ["07:00", "14:00"]
+prompt = "Fix the most common unresolved Sentry issue in MYAPP."
+backoff = true              # each run in a row that finds nothing doubles the wait (up to 8x)
+
+[repos.myapp.loops.deps]
+at = ["07:00"]
+prompt_file = "loops/deps.md"   # relative to ~/.config/agentctl
+max_waiting = 1                 # never a second deps PR while one is open
+```
+
+**Runs never pile up.** A run is busy until it reaches `free_at`: `pr` (default) when its PR is out or it found nothing, `idle` when its first turn ended, `gone` when its worktree is removed. While `max_open` (default 1) runs are busy, or `max_waiting` (default 3) of the loop's PRs are open, the next run waits. There is never more than one waiting run, so a Mac that slept all night runs the loop once.
+
+**Each run knows what the runs before it found.** It writes its result to `.agentctl/loop-result.md` (`Result: pr`, `report` or `nothing`, then a few lines). The watch service keeps the last 20 per loop in `~/.local/state/agentctl/loops/`, and the next run gets the last 5, plus the loop's open PRs, so it does not do the same work again. With `ship = "draft"` (default) or `true` the agent opens the PR with `agentctl ship`; when there is nothing to do it destroys its worktree. `ship = false` makes a report instead: no code, no PR, and `free_at` is `idle`.
+
+```sh
+agentctl loop list           # schedule, next run, busy runs, open PRs, last result
+agentctl loop show sentry    # the last result (--all: every one)
+agentctl loop run sentry     # run now (when there is room)
+agentctl loop pause sentry   # and resume
+```
+
+A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. The other keys come from the repo file, and the ones you set win. A loop runs on the machine whose own `config.toml` has it, or on the one `machine` names: the config `machine sync` sends to other machines does not run there. Each run costs tokens, also when it finds nothing. Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
 
 ## Whiteboard
 

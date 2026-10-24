@@ -37,6 +37,10 @@ Usage:
                                    branch; --fix then sends the findings to the
                                    author, --send sends an existing review,
                                    --show prints it
+  agentctl loop [list]             prompts the watch service runs on a timer, each
+                                   run in a new worktree; show <loop> prints the
+                                   last result (--all: every one), run <loop>
+                                   starts one now, pause / resume <loop>
   agentctl board [name]            the agent explains its change on Whiteboard
                                    (dev.fast), which then opens it
   agentctl config [edit]           show the config in use here (merged, with its
@@ -319,6 +323,8 @@ func run(argv []string) error {
 			return a.ship(o.args[1:])
 		case "feedback":
 			return a.feedback(o.args[1:])
+		case "loop", "loops":
+			return a.loopCmd(o.args[1:])
 		case "share":
 			return a.share(o.args[1:], true)
 		case "unshare":

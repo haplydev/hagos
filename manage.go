@@ -577,6 +577,7 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 		unserve(st.Port)
 		fmt.Printf("Stopped sharing %s on the tailnet\n", st.URL)
 	}
+	loopRunRemoved(t.path)
 	if dirExists(t.path) {
 		if _, err := git(t.repo.Primary, "worktree", "remove", "--force", t.path); err != nil {
 			return err

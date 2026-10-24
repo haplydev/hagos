@@ -1,0 +1,134 @@
+# Plan: loops
+
+Goal: prompts that run by themselves on a timer, like "upgrade deps", "improve some part of the UX" or "check and fix Sentry issues". Runs never pile up: when the last run is still busy, the next one waits. Each run knows what the runs before it found.
+
+## Status (2026-10-24)
+
+Phases 1 and 2 are built, for loops on the machine that runs them (README, "Loops"). Not done yet: reads of reports (phase 3: report runs stay until you destroy them or gc), groups and `default_machine` (phase 4), the phone app and cost per loop (phase 5).
+
+Where the build differs from the plan below:
+
+- **`machine` is one machine, not a group.** Without it, a loop runs on the machine whose own `config.toml` has it, not on `default_machine`: a hub's config reaches every machine (as `hub.toml`), and its loops run nowhere unless `machine` names one. `agentctl --on vm-1 loop list` works, since loop is a normal command.
+- **The first run comes one `every` after the watch service first sees the loop** (or at the next `at` time), not right away. `agentctl loop run` starts one now.
+- **A run whose agent is gone** (workspace closed, crashed) is free after 2 minutes, except with `free_at = gone`.
+- **For loops, the home config wins over `.agentctl.toml`**, key by key, the other way around from other keys: the repo file only suggests a loop, and you decide how it runs for you.
+
+
+
+```toml
+[repos.myapp.loops.sentry]
+every = "2h"                # or at = ["09:00", "14:00"] for fixed times each day
+prompt = "Fix the most common unresolved Sentry issue in MYAPP."
+agent = "claude"            # default: the repo's agent
+machine = "vm-1"            # default: default_machine; see Fleet
+free_at = "pr"              # when the run stops blocking the next one: idle, pr, gone
+max_open = 1                # runs that have not reached free_at yet
+max_waiting = 3             # open PRs and unread reports from this loop; at the limit, no new runs
+ship = "draft"              # draft, true (ready PR) or false (report only)
+backoff = true              # run less often while it finds nothing
+
+[repos.myapp.loops.deps]
+at = ["07:00"]
+prompt = "Upgrade the dependencies. One PR, with what changed and why it is safe."
+max_waiting = 1             # never a second deps PR while one is open
+```
+
+`every` and `at` are enough. No cron syntax.
+
+Loops are per repo, since a run is a worktree of that repo. They live in the home config, `~/.config/agentctl/config.toml` (`agentctl config edit`), as `[repos.<name>.loops.<loop>]`. A long prompt can go in a file: `prompt_file = "~/.config/agentctl/loops/sentry.md"`.
+
+In `<repo>/.agentctl.toml` a loop is only a template: it is shared with the team, and if it ran for everyone, each person's machine would open the same PR. It runs for you only after you turn it on in the home config: `[repos.myapp.loops.sentry] on = true` (the other keys come from the repo file, and you can override them).
+
+## One run
+
+1. The timer fires. If the loop is full (see below), the run is marked *due*, and nothing more happens.
+2. Otherwise the watch service starts it like `agentctl "<prompt>"`: a fresh worktree from a fresh `origin/<default>`, branch `you/loop-sentry-1024-0900`. Ports, env, auto review, notifications and the phone app work as for any worktree.
+3. agentctl adds to the prompt:
+   - the results of the last 5 runs (see Results), so the agent builds on them;
+   - the open PRs from earlier runs, so it does not do the same work twice (the same Sentry issue, the same upgrade);
+   - "When you are done, write your result to `.agentctl/loop-result.md`";
+   - with `ship` on: "If you changed code, commit and ship it" (as a draft for `ship = "draft"`); "if there is nothing to do, write that and destroy yourself";
+   - with `ship = false`: "Write your report as the result. Change no code."
+4. The agent works, writes the result, and ships or stops.
+
+## Results
+
+Each run ends with `.agentctl/loop-result.md`. The first line says what came of it, the rest is a few lines in the agent's own words:
+
+```markdown
+Result: pr
+Fixed MYAPP-2TB (null user in checkout). Looked at MYAPP-2TC too: comes from
+an old app version, nothing to fix. MYAPP-2TD needs a product decision.
+```
+
+`Result:` is `pr`, `report` or `nothing`.
+
+The watch service copies the result into the loop's history, `~/.local/state/agentctl/loops/<repo>/<loop>.md` (newest first, the last 20 runs, with date, branch and PR). It copies it as soon as the file shows up, and again before a destroy or gc removes the worktree, since those run through the watch service anyway. A run that ends without a result is written as `Result: none (the run wrote no result)`, so the next run knows something went wrong.
+
+The next run gets the last 5. This is how "MYAPP-2TC: nothing to fix" carries over, and the Sentry loop does not look at it again every two hours.
+
+**Backoff.** With `backoff = true`, each `nothing` in a row doubles the time to the next run, up to 8 times `every`. Any other result goes back to `every`. `at` loops do not back off.
+
+## Reports
+
+A `ship = false` run makes a report, not a PR. Its worktree stays until you have read the report, since you may want to ask the agent more about it.
+
+You have read it when you:
+- focus its agent in Herdr (with the terminal in front, the same check notifications use) or with `agentctl go`,
+- open it in the phone app, or
+- run `agentctl loop show <loop>`, which prints the newest report (rendered with Glow when installed).
+
+The notification when the run is done has the report's first line in it.
+
+A read report run is free to remove: `gc` removes it (even with its agent idle), and so does the watch service when it is a day old. An unread report counts against `max_waiting`, so a daily report you never read stops at 3 instead of filling up the disk.
+
+## Full or free
+
+A run counts against `max_open` until it reaches `free_at`:
+
+| `free_at` | Run is free when | For |
+|---|---|---|
+| `idle` | its result file exists, or the agent's first turn ended | reports (`ship = false`) |
+| `pr` (default) | its branch has an open PR, it wrote `Result: nothing`, or the worktree is gone | most loops |
+| `gone` | the worktree is destroyed or gc'd | strict: one at a time, also after the PR |
+
+The loop is full when `max_open` runs are not free yet, or `max_waiting` of its PRs and unread reports are open. Then the next run is *due*, and it starts as soon as there is room. There is never more than one due run, so a Mac that slept all night runs the loop once, not eight times.
+
+An agent stuck at a permission prompt is not free, so it blocks new runs, and you get the normal "needs your input" notification.
+
+`max_waiting` is what stops PRs from piling up when `free_at = "pr"`. Without it, an hourly loop could open 24 PRs a day.
+
+## Where it runs
+
+In the watch service, next to `prFeedback`: the loop check runs every 10 s (start runs, copy results, mark free), and the PR check every 5 min (`gh`, the same as `pr_feedback`). The watch service knows when a PR is out by looking for it with `findPR`. It does not wait for `ship` to tell it, because ship may run in Codex's sandbox, which cannot write outside the worktree.
+
+State goes in `~/.local/state/agentctl/loops.json`: per loop the last start, the next start (after backoff), if a run is due, if it is paused, and its runs (branch, worktree, free or not, PR URL, read or not). It does not go in the worktree, because the worktree goes away. A loop's runs are found by branch, so a run is still counted after the watch service restarts.
+
+## Fleet
+
+`machine sync` sends the config to every machine, so each machine would run the loop. So a loop runs only on one machine: `machine`, else the repo's `default_machine`, else this machine. A group (`machine = "hetzner"`) is one machine of the group, picked once and then kept, so the history stays in one place. Every machine's watch service only runs the loops that point at it. A run counts against the machine's `max_agents`, and a full machine makes the run due.
+
+A loop on a Mac does not run while the Mac sleeps. Loops that should run at night belong on a VM.
+
+## Commands
+
+```sh
+agentctl loop list             # per loop: next run, open runs, PRs and reports, due, paused, cost
+agentctl loop show sentry      # the newest result (report), marks it read; --all for the history
+agentctl loop run sentry       # start now (still keeps max_open and max_waiting)
+agentctl loop pause sentry     # and resume
+```
+
+From the hub, these go to the loop's machine. `list` shows `loop:sentry` in DESCRIPTION for runs a loop started. The phone app lists the loops, with their last result, run now and pause.
+
+## Cost
+
+A run that finds nothing still costs money; backoff helps there. `loop list` adds up the cost of each loop's runs (the cost code from `list`, over its worktrees), today and in the last 7 days.
+
+## Phases
+
+1. Config, state, results and history, `free_at = gone` and `idle`, `loop list/show/run/pause`. Local machine only.
+2. `free_at = pr`, `max_waiting`, open PRs in the prompt, backoff.
+3. Reports: read tracking, cleanup of read reports.
+4. Fleet: `machine`, groups, `max_agents`, commands from the hub.
+5. Phone app, cost per loop.
