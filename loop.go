@@ -785,7 +785,8 @@ func loopPrompt(d loopDef, e *loopEntry, history []loopResult) (string, error) {
 		for _, r := range history[:min(len(history), loopPromptRuns)] {
 			fmt.Fprintf(&b, "\n### %s (%s", r.Started.Format("2006-01-02 15:04"), r.Branch)
 			if r.PR != "" {
-				b.WriteString(", " + r.PR)
+				b.WriteString(", ")
+				b.WriteString(r.PR)
 			}
 			fmt.Fprintf(&b, ")\n\n%s\n", strings.TrimSpace(r.Text))
 		}
@@ -1072,7 +1073,8 @@ func loopShow(d loopDef, all bool) error {
 		}
 		fmt.Fprintf(&b, "# %s · %s\n\n%s", d.key(), r.Started.Format("2006-01-02 15:04"), r.Branch)
 		if r.PR != "" {
-			b.WriteString(" · " + r.PR)
+			b.WriteString(" · ")
+			b.WriteString(r.PR)
 		}
 		fmt.Fprintf(&b, "\n\n%s\n", strings.TrimSpace(r.Text))
 	}

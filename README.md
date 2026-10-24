@@ -72,7 +72,7 @@ agentctl watch --install   # once: notifications and local names, at every login
 agentctl doctor            # checks the rest
 ```
 
-Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (ship, gc), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share), Whiteboard (board). `make test` runs the tests, `make fmt` formats the code.
+Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (ship, gc), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share), Whiteboard (board). `make test` runs the tests, `make fmt` formats the code. `make check` runs all the CI checks; run it before you push.
 
 ## What happens
 
