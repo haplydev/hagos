@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,6 +47,11 @@ type remote struct {
 	repos   []string
 	reposAt time.Time
 	prs     map[string]prCache // by worktree path
+
+	loopsMu sync.Mutex // loops are slow to work out (configs, logs), so kept a while
+	loops   []loopRow
+	loopsAt time.Time
+	finder  loopFinder
 }
 
 // prCache is a worktree's open PR as gh last saw it.
@@ -70,7 +76,7 @@ type job struct {
 
 func newRemote(a *app) *remote {
 	// Its own app value: handlers run next to the watch loop.
-	return &remote{a: &app{o: a.o, cfg: a.cfg, h: a.h}}
+	return &remote{a: &app{o: a.o, cfg: a.cfg, h: a.h}, finder: loopFinder{cfg: a.cfg}}
 }
 
 func (rm *remote) serve() {
@@ -85,6 +91,7 @@ func (rm *remote) serve() {
 	mux.HandleFunc("POST /api/agents/{pane}/destroy", rm.handleDestroy)
 	mux.HandleFunc("POST /api/start", rm.handleStart)
 	mux.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
+	mux.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("127.0.0.1:%d", remoteLocalPort),
@@ -201,7 +208,54 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		"kinds":       kinds,
 		"agent":       rm.a.cfg.Agent,
 		"jobs":        jobs,
+		"loops":       rm.loopRows(),
 	})
+}
+
+// loopRows is what loop list shows, worked out at most every 15 seconds.
+func (rm *remote) loopRows() []loopRow {
+	rm.loopsMu.Lock()
+	defer rm.loopsMu.Unlock()
+	if rm.loops != nil && time.Since(rm.loopsAt) < 15*time.Second {
+		return rm.loops
+	}
+	defs, _ := rm.finder.defs(nil)
+	costs := loadCostCache()
+	rm.loops, rm.loopsAt = loopRows(defs, costs), time.Now()
+	costs.save()
+	return rm.loops
+}
+
+// handleLoop runs a loop now, or pauses or resumes it.
+func (rm *remote) handleLoop(w http.ResponseWriter, r *http.Request) {
+	rm.loopsMu.Lock()
+	defs, _ := rm.finder.defs(nil)
+	rm.loopsAt = time.Time{} // show the change on the next poll
+	rm.loopsMu.Unlock()
+	key := r.PathValue("repo") + "/" + r.PathValue("name")
+	i := slices.IndexFunc(defs, func(d loopDef) bool { return d.key() == key })
+	if i < 0 {
+		http.Error(w, "no loop "+key, http.StatusNotFound)
+		return
+	}
+	d := defs[i]
+	msg := ""
+	var err error
+	switch r.PathValue("action") {
+	case "run":
+		msg, err = runLoopNow(d)
+	case "pause", "resume":
+		err = pauseLoop(d, r.PathValue("action") == "pause")
+		msg = d.name + " " + r.PathValue("action") + "d"
+	default:
+		http.Error(w, "run, pause or resume", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]string{"message": msg})
 }
 
 // agents is what agentctl list shows, without the slow columns.

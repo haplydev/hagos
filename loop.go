@@ -33,7 +33,7 @@ import (
 
 const (
 	loopResultFile = ".agentctl/loop-result.md"
-	loopHistoryMax = 20 // results kept per loop
+	loopHistoryMax = 20 // results kept per loop, and all of the last 7 days (for cost)
 	loopPromptRuns = 5  // results of earlier runs in a run's prompt
 	loopPRCheck    = 5 * time.Minute
 )
@@ -320,6 +320,7 @@ func (st *loopsState) entry(key string) *loopEntry {
 // loopResult is one run's result in a loop's history.
 type loopResult struct {
 	Branch  string    `json:"branch"`
+	Path    string    `json:"path,omitempty"` // the worktree; its agents' logs outlive it
 	Started time.Time `json:"started"`
 	PR      string    `json:"pr,omitempty"`
 	Text    string    `json:"text"`
@@ -341,10 +342,14 @@ func loadLoopHistory(key string) []loopResult {
 // earlier copy of the same run.
 func saveLoopResult(key string, run *loopRun, text string) {
 	h := slices.DeleteFunc(loadLoopHistory(key), func(r loopResult) bool { return r.Branch == run.Branch })
-	h = append([]loopResult{{Branch: run.Branch, Started: run.Started, PR: run.PR, Text: text}}, h...)
+	h = append([]loopResult{{Branch: run.Branch, Path: run.Path, Started: run.Started, PR: run.PR, Text: text}}, h...)
 	slices.SortStableFunc(h, func(a, b loopResult) int { return b.Started.Compare(a.Started) })
-	if len(h) > loopHistoryMax {
-		h = h[:loopHistoryMax]
+	week := time.Now().Add(-7 * 24 * time.Hour)
+	for i := loopHistoryMax; i < len(h); i++ {
+		if h[i].Started.Before(week) {
+			h = h[:i]
+			break
+		}
 	}
 	data, _ := json.MarshalIndent(h, "", "  ")
 	path := loopHistoryFile(key)
@@ -837,37 +842,49 @@ func (a *app) loopCmd(args []string) error {
 	case "show":
 		return loopShow(d, a.o.all)
 	case "run":
-		if !d.l.on() {
-			return fmt.Errorf("%s is off; turn it on in %s with [repos.%s.loops.%s] on = true", d.key(), tilde(filepath.Join(configHome(), "config.toml")), d.repo.Name, d.name)
-		}
-		if p := d.l.problem(); p != "" {
-			return fmt.Errorf("%s has %s", d.key(), p)
-		}
-		if !d.l.runsHere(d.cfg) {
-			return fmt.Errorf("%s runs on %s, not here: agentctl --on %s loop run %s", d.key(), firstNonEmpty(d.l.Machine, "the machine whose config.toml has it"), firstNonEmpty(d.l.Machine, "<machine>"), d.name)
-		}
-		var room bool
-		err := updateLoops(func(st *loopsState) {
-			e := st.entry(d.key())
-			e.Due = true
-			room = e.hasRoom(d.l)
-		})
+		msg, err := runLoopNow(d)
 		if err != nil {
 			return err
 		}
-		if room {
-			fmt.Printf("%s starts within a minute (the watch service starts it).\n", d.key())
-		} else {
-			fmt.Printf("%s is full, so it starts as soon as there is room (agentctl loop list).\n", d.key())
-		}
+		fmt.Println(msg)
 		return nil
 	}
-	pause := sub == "pause"
-	if err := updateLoops(func(st *loopsState) { st.entry(d.key()).Paused = pause }); err != nil {
+	if err := pauseLoop(d, sub == "pause"); err != nil {
 		return err
 	}
 	fmt.Printf("%s %sd\n", d.key(), sub)
 	return nil
+}
+
+// runLoopNow makes a run due; the watch service starts it when there is
+// room. It says what happens next.
+func runLoopNow(d loopDef) (string, error) {
+	if !d.l.on() {
+		return "", fmt.Errorf("%s is off; turn it on in %s with [repos.%s.loops.%s] on = true", d.key(), tilde(filepath.Join(configHome(), "config.toml")), d.repo.Name, d.name)
+	}
+	if p := d.l.problem(); p != "" {
+		return "", fmt.Errorf("%s has %s", d.key(), p)
+	}
+	if !d.l.runsHere(d.cfg) {
+		return "", fmt.Errorf("%s runs on %s, not here: agentctl --on %s loop run %s", d.key(), firstNonEmpty(d.l.Machine, "the machine whose config.toml has it"), firstNonEmpty(d.l.Machine, "<machine>"), d.name)
+	}
+	var room bool
+	err := updateLoops(func(st *loopsState) {
+		e := st.entry(d.key())
+		e.Due = true
+		room = e.hasRoom(d.l)
+	})
+	switch {
+	case err != nil:
+		return "", err
+	case room:
+		return d.key() + " starts within a minute.", nil
+	}
+	return d.key() + " is full, so it starts as soon as there is room.", nil
+}
+
+func pauseLoop(d loopDef, pause bool) error {
+	return updateLoops(func(st *loopsState) { st.entry(d.key()).Paused = pause })
 }
 
 // findLoop finds a loop by name, or repo/name. The repo you are in wins.
@@ -903,63 +920,127 @@ func (a *app) loopList(defs []loopDef) error {
 		fmt.Println("No loops. Add one to your config: [repos.<name>.loops.<loop>] with a prompt and every or at (see docs/loops-plan.md).")
 		return nil
 	}
-	st := loadLoops()
+	costs := loadCostCache()
+	rows := loopRows(defs, costs)
+	costs.save()
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "LOOP\tREPO\tSCHEDULE\tNEXT\tRUNS\tLAST RESULT")
+	fmt.Fprintln(tw, "LOOP\tREPO\tSCHEDULE\tNEXT\tRUNS\tTODAY\t7 DAYS\tLAST RESULT")
+	for _, r := range rows {
+		var runs []string
+		if r.Busy > 0 {
+			runs = append(runs, fmt.Sprintf("%d busy", r.Busy))
+		}
+		if r.PRs > 0 {
+			runs = append(runs, plural(r.PRs, "open PR"))
+		}
+		last := "-"
+		if r.Last != nil {
+			last = truncate(firstNonEmpty(r.LastKind, "?")+": "+resultSummary(r.Last.Text), 60)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", r.Name, r.Repo, r.Schedule, r.Next, orDash(strings.Join(runs, ", ")), r.Today, r.Week, last)
+	}
+	return tw.Flush()
+}
+
+// loopRow is a loop as loop list and the phone app show it.
+type loopRow struct {
+	Key      string      `json:"key"`
+	Name     string      `json:"name"`
+	Repo     string      `json:"repo"`
+	Schedule string      `json:"schedule"`
+	Next     string      `json:"next"` // in 1h12m, now, paused, off ...
+	Paused   bool        `json:"paused"`
+	CanRun   bool        `json:"can_run"` // on, and this machine runs it
+	Busy     int         `json:"busy"`    // runs that block the next one
+	PRs      int         `json:"prs"`     // open PRs
+	Today    string      `json:"today"`   // cost of the runs started today
+	Week     string      `json:"week"`    // and in the last 7 days
+	Last     *loopResult `json:"last,omitempty"`
+	LastKind string      `json:"last_kind,omitempty"`
+}
+
+func loopRows(defs []loopDef, costs *costCache) []loopRow {
+	st := loadLoops()
 	now := time.Now()
+	rows := []loopRow{}
 	for _, d := range defs {
 		e := st.Loops[d.key()]
 		if e == nil {
 			e = &loopEntry{}
 		}
-		next := ""
+		r := loopRow{Key: d.key(), Name: d.name, Repo: d.repo.Name, Schedule: d.l.schedule(), Paused: e.Paused,
+			CanRun: d.l.on() && d.l.problem() == "" && d.l.runsHere(d.cfg)}
 		switch {
 		case !d.l.on() && !d.l.home:
-			next = "off (on = true in your config turns it on)"
+			r.Next = "off (on = true in your config turns it on)"
 		case !d.l.on():
-			next = "off"
+			r.Next = "off"
 		case d.l.problem() != "":
-			next = d.l.problem()
+			r.Next = d.l.problem()
 		case !d.l.runsHere(d.cfg):
-			next = "on " + firstNonEmpty(d.l.Machine, "the machine whose config has it")
+			r.Next = "on " + firstNonEmpty(d.l.Machine, "the machine whose config has it")
 		case e.Paused && e.Due:
-			next = "paused, one run waits"
+			r.Next = "paused, one run waits"
 		case e.Paused:
-			next = "paused"
+			r.Next = "paused"
 		case e.Due && e.hasRoom(d.l):
-			next = "now"
+			r.Next = "now"
 		case e.Due:
-			next = "waits for room"
+			r.Next = "waits for room"
 		default:
 			at := e.Next
 			if at.IsZero() {
 				at = d.l.next(now, 0) // the watch service has not seen it yet
 			}
-			next = "in " + shortDuration(at.Sub(now))
+			r.Next = "in " + shortDuration(at.Sub(now))
 		}
-		var busy, prs int
 		for _, run := range e.Runs {
 			if !run.Free {
-				busy++
+				r.Busy++
 			}
 			if run.waiting() {
-				prs++
+				r.PRs++
 			}
 		}
-		var runs []string
-		if busy > 0 {
-			runs = append(runs, fmt.Sprintf("%d busy", busy))
+		h := loadLoopHistory(d.key())
+		if len(h) > 0 {
+			r.Last, r.LastKind = &h[0], resultKind(h[0].Text)
 		}
-		if prs > 0 {
-			runs = append(runs, plural(prs, "open PR"))
-		}
-		last := "-"
-		if h := loadLoopHistory(d.key()); len(h) > 0 {
-			last = truncate(firstNonEmpty(resultKind(h[0].Text), "?")+": "+resultSummary(h[0].Text), 60)
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", d.name, d.repo.Name, d.l.schedule(), next, orDash(strings.Join(runs, ", ")), last)
+		today, week, ok := loopCost(e, h, costs, now)
+		r.Today, r.Week = formatUSD(today, ok), formatUSD(week, ok)
+		rows = append(rows, r)
 	}
-	return tw.Flush()
+	return rows
+}
+
+// loopCost adds up what the loop's runs cost (Claude and Pi logs, as in
+// list): those started today, and in the last 7 days.
+func loopCost(e *loopEntry, history []loopResult, costs *costCache, now time.Time) (today, week float64, ok bool) {
+	started := map[string]time.Time{}
+	for _, r := range history {
+		if r.Path != "" {
+			started[r.Path] = r.Started
+		}
+	}
+	for _, run := range e.Runs {
+		started[run.Path] = run.Started
+	}
+	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	for path, t := range started {
+		if t.Before(now.Add(-7 * 24 * time.Hour)) {
+			continue
+		}
+		usd, has := costs.worktreeCost(path)
+		if !has {
+			continue
+		}
+		ok = true
+		week += usd
+		if !t.Before(midnight) {
+			today += usd
+		}
+	}
+	return today, week, ok
 }
 
 // shortDuration is 3d, 5h12m or 42m.

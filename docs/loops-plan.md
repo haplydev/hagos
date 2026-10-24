@@ -4,13 +4,15 @@ Goal: prompts that run by themselves on a timer, like "upgrade deps", "improve s
 
 ## Status (2026-10-24)
 
-Phases 1 and 2 are built, for loops on the machine that runs them (README, "Loops"). Not done yet: reads of reports (phase 3: report runs stay until you destroy them or gc), groups and `default_machine` (phase 4), the phone app and cost per loop (phase 5).
+Phases 1, 2 and 5 are built, for loops on the machine that runs them (README, "Loops"). Not done yet: reads of reports (phase 3: report runs stay until you destroy them or gc), groups and `default_machine` (phase 4).
 
 Where the build differs from the plan below:
 
 - **`machine` is one machine, not a group.** Without it, a loop runs on the machine whose own `config.toml` has it, not on `default_machine`: a hub's config reaches every machine (as `hub.toml`), and its loops run nowhere unless `machine` names one. `agentctl --on vm-1 loop list` works, since loop is a normal command.
 - **The first run comes one `every` after the watch service first sees the loop** (or at the next `at` time), not right away. `agentctl loop run` starts one now.
 - **A run whose agent is gone** (workspace closed, crashed) is free after 2 minutes, except with `free_at = gone`.
+- **Cost comes from the runs' worktree paths.** Claude and Pi keep their logs after the worktree is gone, so the history keeps each run's path, and all runs of the last 7 days (not only the last 20).
+- **The phone app shows only this machine's loops**, like its agents.
 - **For loops, the home config wins over `.agentctl.toml`**, key by key, the other way around from other keys: the repo file only suggests a loop, and you decide how it runs for you.
 
 

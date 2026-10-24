@@ -149,6 +149,21 @@ select#kind { flex: 0 0 100px; }
 .empty b { display: block; color: var(--text); margin-bottom: 4px; }
 .empty .btn { margin-top: 12px; }
 
+/* loops */
+.loop { padding: 12px; cursor: pointer; }
+.loop .top { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.loop .top .name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.loop .meta { font-size: 13px; color: var(--dim); margin-top: 2px; }
+.loop .last { font-size: 14px; margin-top: 6px; display: flex; gap: 6px; align-items: flex-start; }
+.loop .last .text { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.loop.open .last .text { display: block; white-space: pre-wrap; word-break: break-word; }
+.loop .last .when { font-size: 12px; color: var(--faint); margin-top: 4px; }
+.loop .row { display: flex; gap: 8px; margin-top: 10px; }
+.loop .row .btn { height: 34px; padding: 0 12px; font-size: 14px; }
+.loop .row a.btn { text-decoration: none; }
+.pill.pr, .pill.report { color: var(--done); }
+.pill.none { color: var(--bad); }
+
 /* loading placeholders */
 .skel { height: 74px; position: relative; overflow: hidden; }
 .skel::before, .skel::after { content: ""; position: absolute; left: 34px; height: 10px; border-radius: 5px; background: var(--line); }
@@ -293,6 +308,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <div id="jobsWrap" hidden><h2 id="jobsTitle">Starting</h2><div class="stack" id="jobs"></div></div>
     <h2>Agents <span class="count" id="agentCount"></span></h2>
     <div class="stack" id="agents"></div>
+    <div id="loopsWrap" hidden><h2>Loops <span class="count" id="loopCount"></span></h2><div class="stack" id="loops"></div></div>
   </main>
 </div>
 
@@ -460,6 +476,7 @@ function renderHome() {
   count.textContent = waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : agents.length || "";
   count.classList.toggle("hot", waiting > 0);
   renderAgents(agents);
+  renderLoops(state.loops || []);
   document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
 }
 
@@ -512,6 +529,69 @@ function renderAgents(agents) {
   for (const [pane, el] of cards) if (!seen.has(pane)) { el.remove(); cards.delete(pane); }
   for (const [repo, g] of groups) if (!seenGroups.has(repo)) { g.remove(); groups.delete(repo); }
 }
+
+// Loops: prompts the Mac runs on a timer. A tap on one shows its whole
+// last result.
+const openLoops = new Set();
+function renderLoops(loops) {
+  $("#loopsWrap").hidden = !loops.length;
+  const busy = loops.reduce((n, l) => n + l.busy, 0);
+  $("#loopCount").textContent = busy ? `${busy} running` : loops.length || "";
+  setHTML($("#loops"), loops.map(l => {
+    const meta = [l.schedule, l.next, l.busy ? `${l.busy} running` : "", l.prs ? `${l.prs} open PR${l.prs === 1 ? "" : "s"}` : "",
+      l.week === "-" ? "" : l.today === "-" ? `${l.week} in 7 days` : `${l.today} today, ${l.week} in 7 days`].filter(Boolean).map(esc).join(" · ");
+    const last = l.last ? `
+      <div class="last">
+        <span class="pill ${esc(l.last_kind)}">${esc(l.last_kind || "?")}</span>
+        <div style="flex:1;min-width:0">
+          <div class="text">${esc(openLoops.has(l.key) ? lastText(l.last.text) : lastText(l.last.text).replace(/\s+/g, " "))}</div>
+          <div class="when">${esc(ago(l.last.started))}</div>
+        </div>
+      </div>` : "";
+    const pr = l.last?.pr ? `<a class="btn plain" href="${esc(l.last.pr)}" target="_blank" rel="noopener">PR ↗</a>` : "";
+    return `
+      <div class="card loop${openLoops.has(l.key) ? " open" : ""}" data-loop="${esc(l.key)}">
+        <div class="top"><span class="name mono">${esc(l.name)}</span><span class="tag">${esc(l.repo)}</span></div>
+        <div class="meta">${meta}</div>
+        ${last}
+        ${l.can_run ? `<div class="row">
+          <button class="btn plain" type="button" data-loop-act="run">Run now</button>
+          <button class="btn plain" type="button" data-loop-act="${l.paused ? "resume" : "pause"}">${l.paused ? "Resume" : "Pause"}</button>
+          ${pr}
+        </div>` : pr ? `<div class="row">${pr}</div>` : ""}
+      </div>`;
+  }).join(""));
+}
+
+// lastText is a result without its "Result: ..." line, shown as the pill.
+const lastText = t => (t || "").trim().replace(/^[#*`\s]*result:.*\n?/i, "").trim() || "(no text)";
+
+$("#loops").addEventListener("click", async e => {
+  const card = e.target.closest("[data-loop]");
+  if (!card || e.target.closest("a")) return;
+  const act = e.target.closest("[data-loop-act]")?.dataset.loopAct;
+  const key = card.dataset.loop;
+  if (!act) {
+    openLoops.has(key) ? openLoops.delete(key) : openLoops.add(key);
+    renderLoops(state?.loops || []);
+    return;
+  }
+  const l = state?.loops.find(x => x.key === key);
+  if (act === "run" && !await ask(`Run ${l?.name ?? key} now?`, "It starts a new agent in a new worktree, and costs tokens.", "Run now")) return;
+  const btn = e.target.closest("button");
+  btn.disabled = true;
+  try {
+    const [repo, name] = key.split("/");
+    const r = await api(`api/loops/${encodeURIComponent(repo)}/${encodeURIComponent(name)}/${act}`, {});
+    haptic();
+    toast(r.message);
+    refresh();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
 
 function renderJob(j) {
   const warn = j.status === "done" && j.warnings;

@@ -174,13 +174,13 @@ max_waiting = 1                 # never a second deps PR while one is open
 **Each run knows what the runs before it found.** It writes its result to `.agentctl/loop-result.md` (`Result: pr`, `report` or `nothing`, then a few lines). The watch service keeps the last 20 per loop in `~/.local/state/agentctl/loops/`, and the next run gets the last 5, plus the loop's open PRs, so it does not do the same work again. With `ship = "draft"` (default) or `true` the agent opens the PR with `agentctl ship`; when there is nothing to do it destroys its worktree. `ship = false` makes a report instead: no code, no PR, and `free_at` is `idle`.
 
 ```sh
-agentctl loop list           # schedule, next run, busy runs, open PRs, last result
+agentctl loop list           # schedule, next run, busy runs, open PRs, cost today and in 7 days, last result
 agentctl loop show sentry    # the last result (--all: every one)
 agentctl loop run sentry     # run now (when there is room)
 agentctl loop pause sentry   # and resume
 ```
 
-A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. The other keys come from the repo file, and the ones you set win. A loop runs on the machine whose own `config.toml` has it, or on the one `machine` names: the config `machine sync` sends to other machines does not run there. Each run costs tokens, also when it finds nothing. Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
+A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. The other keys come from the repo file, and the ones you set win. A loop runs on the machine whose own `config.toml` has it, or on the one `machine` names: the config `machine sync` sends to other machines does not run there. Each run costs tokens, also when it finds nothing: `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops with their last result (tap one for all of it), Run now and Pause. Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
 
 ## Whiteboard
 
@@ -218,6 +218,7 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 
 - **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`) and the agent, and Start. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
 - **Agents:** all running agents, by repo and name, with repo, branch, what they work on and the review state.
+- **Loops:** each loop with its schedule, next run, cost and last result, and buttons to run it now or pause it.
 - **One agent:** what its terminal shows right now (lines joined so they fit the phone), a reply box, and keys for its questions and permission prompts (Enter, Esc, 1-3, arrows, y/n), and buttons that ask it to ship, rebase, share or merge. "Open app" when it is shared.
 
 The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on the tailnet, never the public internet. Only your own Tailscale user gets in (tailscale serve tells the app who calls), and it can only do these things, never run a shell. `agentctl phone off` takes it off the tailnet. The Mac must be awake.

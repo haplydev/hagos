@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -186,10 +187,52 @@ func TestLoopResults(t *testing.T) {
 		t.Errorf("run not dropped: %+v", runs)
 	}
 
+	old := time.Now().AddDate(0, -1, 0) // older than a week: only the last 20 stay
 	for i := range loopHistoryMax + 5 {
-		saveLoopResult("myrepo/deps", &loopRun{Branch: "b" + string(rune('a'+i)), Started: start.Add(time.Duration(i) * time.Hour)}, "Result: nothing")
+		saveLoopResult("myrepo/deps", &loopRun{Branch: "b" + string(rune('a'+i)), Started: old.Add(time.Duration(i) * time.Hour)}, "Result: nothing")
 	}
 	if h := loadLoopHistory("myrepo/deps"); len(h) != loopHistoryMax || h[0].Branch != "b"+string(rune('a'+loopHistoryMax+4)) {
 		t.Errorf("history not trimmed newest first: %d, %s", len(h), h[0].Branch)
+	}
+}
+
+func TestLoopCost(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	now := time.Date(2026, 10, 24, 12, 0, 0, 0, time.Local)
+	// One assistant message with a million output tokens on Sonnet 4: $15.
+	logLine := `{"type":"assistant","message":{"id":"m1","model":"claude-sonnet-4-5","usage":{"output_tokens":1000000}}}` + "\n"
+	for _, wt := range []string{"/wt/today", "/wt/monday", "/wt/old"} {
+		dir := claudeLogDir(wt)
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "s.jsonl"), []byte(logLine), 0o644)
+	}
+	e := &loopEntry{Runs: []*loopRun{{Path: "/wt/today", Started: now.Add(-time.Hour)}}}
+	hist := []loopResult{
+		{Path: "/wt/today", Started: now.Add(-time.Hour)}, // also still a run: counted once
+		{Path: "/wt/monday", Started: now.Add(-5 * 24 * time.Hour)},
+		{Path: "/wt/old", Started: now.Add(-8 * 24 * time.Hour)},
+		{Branch: "no-path", Started: now},
+	}
+	today, week, ok := loopCost(e, hist, loadCostCache(), now)
+	if !ok || today != 15 || week != 30 {
+		t.Errorf("cost = %v today, %v week, ok %v", today, week, ok)
+	}
+	if _, _, ok := loopCost(&loopEntry{}, nil, loadCostCache(), now); ok {
+		t.Error("no runs, but a cost")
+	}
+}
+
+func TestLoopHistoryKeepsTheWeek(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	now := time.Now()
+	for i := range 30 { // hourly: all within the week
+		saveLoopResult("r/l", &loopRun{Branch: strconv.Itoa(i), Started: now.Add(-time.Duration(i) * time.Hour)}, "Result: nothing")
+	}
+	saveLoopResult("r/l", &loopRun{Branch: "old", Started: now.Add(-9 * 24 * time.Hour)}, "Result: nothing")
+	h := loadLoopHistory("r/l")
+	if len(h) != 30 || h[0].Branch != "0" {
+		t.Errorf("kept %d, first %s", len(h), h[0].Branch)
 	}
 }
