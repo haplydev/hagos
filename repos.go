@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"text/tabwriter"
 )
 
 // knownRepo is a primary checkout agentctl can start agents in.
@@ -223,4 +225,109 @@ func choose(repos []knownRepo, task Task) (knownRepo, error) {
 		}
 	}
 	return repos[n-1], nil
+}
+
+// reposCmd lists the repos agentctl knows: how many agents run in each, its
+// worktrees, and which config files set it up.
+func (a *app) reposCmd() error {
+	repos := knownRepos(a.cfg)
+	if len(repos) == 0 {
+		fmt.Printf("No repos found in %s. Set repos_dirs, or path in [repos.<name>].\n", strings.Join(a.cfg.ReposDirs, ", "))
+		return nil
+	}
+	// A workspace with an agent counts once, also while a reviewer runs next to it.
+	busy := map[string]map[string]bool{}
+	wss, wsErr := a.h.Workspaces()
+	agents, agErr := a.h.Agents()
+	byID := map[string]Workspace{}
+	for _, w := range wss {
+		byID[w.WorkspaceID] = w
+	}
+	for _, ag := range agents {
+		w := byID[ag.WorkspaceID]
+		if w.Worktree == nil {
+			continue
+		}
+		root := w.Worktree.RepoRoot
+		if busy[root] == nil {
+			busy[root] = map[string]bool{}
+		}
+		busy[root][ag.WorkspaceID] = true
+	}
+	herdrOK := wsErr == nil && agErr == nil
+
+	// Each repo takes a few git calls; look them up side by side.
+	lines := make([]string, len(repos))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 8)
+	for i, kr := range repos {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			name := kr.Name
+			if name == a.cfg.DefaultRepo {
+				name += " (default)"
+			}
+			agentCount := "-"
+			if herdrOK {
+				n := 0
+				for root, ws := range busy {
+					if samePath(root, kr.Path) {
+						n += len(ws)
+					}
+				}
+				agentCount = strconv.Itoa(n)
+			}
+			worktrees, config := "-", "-"
+			if r, err := findRepo(kr.Path); err == nil {
+				if wts, err := r.Worktrees(); err == nil {
+					n := 0
+					for _, wt := range wts {
+						if !samePath(wt.Path, r.Primary) && !strings.Contains(wt.Path, "/.git/") {
+							n++
+						}
+					}
+					worktrees = strconv.Itoa(n)
+				}
+				config = configWhere(a.cfgFor(r).Sources)
+			}
+			lines[i] = strings.Join([]string{name, agentCount, worktrees, config, tilde(kr.Path)}, "\t")
+		})
+	}
+	wg.Wait()
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tAGENTS\tWORKTREES\tCONFIG\tPATH")
+	for _, line := range lines {
+		fmt.Fprintln(tw, line)
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if !herdrOK {
+		fmt.Println("\n! Herdr did not answer, so AGENTS is unknown.")
+	}
+	return nil
+}
+
+// configWhere says which config files set up a repo: its section in the home
+// config, its own .agentctl.toml, both, or none.
+func configWhere(sources []string) string {
+	var home, local bool
+	for _, s := range sources {
+		switch {
+		case strings.HasSuffix(s, "]"):
+			home = true
+		case filepath.Base(s) == ".agentctl.toml":
+			local = true
+		}
+	}
+	switch {
+	case home && local:
+		return "home+local"
+	case home:
+		return "home"
+	case local:
+		return "local"
+	}
+	return "-"
 }

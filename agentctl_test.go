@@ -1539,3 +1539,22 @@ func TestLongPromptGoesInAFile(t *testing.T) {
 		t.Errorf("prompt file (line breaks kept): %q, %v", data, err)
 	}
 }
+
+func TestConfigWhere(t *testing.T) {
+	home := "/h/.config/agentctl/config.toml"
+	local := "/r/myapp/.agentctl.toml"
+	for _, c := range []struct {
+		sources []string
+		want    string
+	}{
+		{nil, "-"},
+		{[]string{home}, "-"},
+		{[]string{home, home + " [repos.myapp]"}, "home"},
+		{[]string{home, local}, "local"},
+		{[]string{home, home + " [repos.myapp]", local}, "home+local"},
+	} {
+		if got := configWhere(c.sources); got != c.want {
+			t.Errorf("configWhere(%q) = %q, want %q", c.sources, got, c.want)
+		}
+	}
+}

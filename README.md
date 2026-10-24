@@ -44,6 +44,7 @@ agentctl --here ENG-123           # current checkout and branch, no worktree
 agentctl -a codex ENG-123         # another agent: claude (default), codex, pi, agy
 
 agentctl list                     # running agents (all repos) + this repo's worktrees, -o wide for more
+agentctl repos                    # the repos agentctl finds, with agents, worktrees and config of each
 agentctl go eng-123               # focus it in Herdr (agent name or branch)
 agentctl next                     # focus the next agent that needs you
 agentctl ship eng-123             # push and open a PR
@@ -99,7 +100,7 @@ You don't have to `cd` into a repo first. Outside a repo, agentctl picks one lik
 3. otherwise it asks, with fzf when installed (a numbered list if not). `default_repo` is listed first, so Enter picks it
 4. with no terminal to ask in (a script), it uses `default_repo`
 
-Repos are found under `repos_dirs` (default `~/dev`, `~/src`, `~/code`, `~/projects`, four levels deep), plus any `[repos.<name>] path`.
+Repos are found under `repos_dirs` (default `~/dev`, `~/src`, `~/code`, `~/projects`, four levels deep), plus any `[repos.<name>] path`. `agentctl repos` lists them: how many agents run in each, its worktrees, and where its config is (`home` for a `[repos.<name>]` section, `local` for `<repo>/.agentctl.toml`).
 
 ## Picking a worktree
 
