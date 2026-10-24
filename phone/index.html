@@ -70,6 +70,8 @@ main { padding: 4px max(16px, env(safe-area-inset-right)) 32px max(16px, env(saf
 h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
 h2 .count { font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--faint); font-weight: 500; }
 h2 .count.hot { color: var(--blocked); font-weight: 600; }
+h2 .icon-btn { margin-left: auto; height: 26px; padding: 0 9px; gap: 6px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--dim); }
+h2 .icon-btn .spin { width: 10px; height: 10px; border-width: 1.5px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .stack { display: flex; flex-direction: column; gap: 8px; }
 
@@ -306,7 +308,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
       </div>
     </form>
     <div id="jobsWrap" hidden><h2 id="jobsTitle">Starting</h2><div class="stack" id="jobs"></div></div>
-    <h2>Agents <span class="count" id="agentCount"></span></h2>
+    <h2>Agents <span class="count" id="agentCount"></span><button class="icon-btn" id="gc" type="button" title="Remove worktrees whose work is finished">Clean up</button></h2>
     <div class="stack" id="agents"></div>
     <div id="loopsWrap" hidden><h2>Loops <span class="count" id="loopCount"></span></h2><div class="stack" id="loops"></div></div>
   </main>
@@ -590,6 +592,34 @@ $("#loops").addEventListener("click", async e => {
     toast(err.message, true);
   } finally {
     btn.disabled = false;
+  }
+});
+
+// Clean up runs agentctl gc on the Mac: it shows what it would remove (PR
+// merged or closed, branch gone, nothing done) and asks first.
+$("#gc").addEventListener("click", async () => {
+  const btn = $("#gc");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  btn.innerHTML = `<span class="spin"></span>Checking`;
+  try {
+    // gc asks git and GitHub about each worktree, which takes a while.
+    const plan = await api("api/gc", null, 90000);
+    const line = i => `${i.name} (${i.repo}): ${i.why}`;
+    const kept = plan.keep.length ? `\n\nKept:\n${plan.keep.map(line).join("\n")}` : "";
+    if (!plan.remove.length) { toast(plan.keep.length ? `Nothing to clean up. ${plan.keep.length} kept, still in use.` : "Nothing to clean up."); return; }
+    const n = plan.remove.length;
+    if (!await ask(`Remove ${n} worktree${n === 1 ? "" : "s"}?`, plan.remove.map(line).join("\n") + kept
+      + "\n\nTheir agents stop, teardown runs, and branches go.", `Remove ${n}`, true)) return;
+    const r = await api("api/gc", { paths: plan.remove.map(i => i.path) }, 90000);
+    haptic();
+    toast(r.message);
+    setTimeout(refresh, 1500);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Clean up";
   }
 });
 

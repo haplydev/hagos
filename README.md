@@ -222,7 +222,7 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 `agentctl phone` puts a small web app on your tailnet at `https://<mac>.<tailnet>.ts.net:8400` and prints a QR code. Open it on your phone with Tailscale on, then Share → Add to Home Screen, and it works like an app:
 
 - **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`) and the agent, and Start. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
-- **Agents:** all running agents, by repo and name, with repo, branch, what they work on and the review state.
+- **Agents:** all running agents, by repo and name, with repo, branch, what they work on and the review state. **Clean up** runs `gc` for all repos: it shows what it would remove and what it keeps, and asks first.
 - **Loops:** each loop with its schedule, next run, cost and last result, and buttons to run it now or pause it.
 - **One agent:** what its terminal shows right now (lines joined so they fit the phone), a reply box, and keys for its questions and permission prompts (Enter, Esc, 1-3, arrows, y/n), and buttons that ask it to ship, rebase, share or merge. "Open app" when it is shared.
 

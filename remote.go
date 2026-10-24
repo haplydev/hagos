@@ -22,8 +22,8 @@ import (
 )
 
 // The phone app: a small web app and API in the watch service. It lists the
-// agents, shows what one is doing, sends it a reply or a key press, and
-// starts new work. It listens on 127.0.0.1 only; `agentctl phone` puts it on
+// agents, shows what one is doing, sends it a reply or a key press, starts
+// new work and cleans up finished worktrees. It listens on 127.0.0.1 only; `agentctl phone` puts it on
 // your tailnet with tailscale serve, which also tells us who is calling. Only
 // the tailnet user that owns this Mac gets in, and it can only do these
 // fixed things, never run a shell.
@@ -47,6 +47,8 @@ type remote struct {
 	repos   []string
 	reposAt time.Time
 	prs     map[string]prCache // by worktree path
+
+	gcMu sync.Mutex // one gc at a time, and none while it removes
 
 	loopsMu sync.Mutex // loops are slow to work out (configs, logs), so kept a while
 	loops   []loopRow
@@ -92,6 +94,8 @@ func (rm *remote) serve() {
 	mux.HandleFunc("POST /api/start", rm.handleStart)
 	mux.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
 	mux.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
+	mux.HandleFunc("GET /api/gc", rm.handleGCPlan)
+	mux.HandleFunc("POST /api/gc", rm.handleGC)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("127.0.0.1:%d", remoteLocalPort),
@@ -254,6 +258,76 @@ func (rm *remote) handleLoop(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	writeJSON(w, map[string]string{"message": msg})
+}
+
+type phoneGCItem struct {
+	Name string `json:"name"`
+	Repo string `json:"repo"`
+	Path string `json:"path"`
+	Why  string `json:"why"`
+}
+
+func phoneGCItems(items []gcItem) []phoneGCItem {
+	out := []phoneGCItem{}
+	for _, it := range items {
+		out = append(out, phoneGCItem{Name: filepath.Base(it.t.path), Repo: ownerName(it.t.repo.Primary), Path: it.t.path, Why: it.reason})
+	}
+	return out
+}
+
+// handleGCPlan is what agentctl gc --all -n shows: the worktrees it would
+// remove, and the ones it keeps.
+func (rm *remote) handleGCPlan(w http.ResponseWriter, r *http.Request) {
+	if !rm.gcMu.TryLock() {
+		http.Error(w, "already cleaning up", http.StatusConflict)
+		return
+	}
+	defer rm.gcMu.Unlock()
+	remove, keep := rm.a.gcPlan()
+	writeJSON(w, map[string]any{"remove": phoneGCItems(remove), "keep": phoneGCItems(keep)})
+}
+
+// handleGC removes the worktrees the phone showed, {"paths": [...]}. It
+// looks again first and only removes what gc still would, so nothing goes
+// that got busy or changed since. The removing goes on after the answer.
+func (rm *remote) handleGC(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Paths []string `json:"paths"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Paths) == 0 {
+		http.Error(w, "send {\"paths\": [...]} from GET /api/gc", http.StatusBadRequest)
+		return
+	}
+	if !rm.gcMu.TryLock() {
+		http.Error(w, "already cleaning up", http.StatusConflict)
+		return
+	}
+	remove, _ := rm.a.gcPlan()
+	var todo []gcItem
+	for _, it := range remove {
+		if slices.Contains(body.Paths, it.t.path) {
+			todo = append(todo, it)
+		}
+	}
+	if len(todo) == 0 {
+		rm.gcMu.Unlock()
+		http.Error(w, "nothing to remove any more", http.StatusConflict)
+		return
+	}
+	go func() {
+		defer rm.gcMu.Unlock()
+		for _, it := range todo {
+			fmt.Printf("phone gc: removing %s\n", it.t.path)
+			if err := rm.a.removeWorktree(it.t, false); err != nil {
+				fmt.Fprintf(os.Stderr, "phone gc: could not remove %s: %v\n", it.t.path, err)
+			}
+		}
+	}()
+	msg := fmt.Sprintf("Removing %d worktree(s).", len(todo))
+	if n := len(body.Paths) - len(todo); n > 0 {
+		msg += fmt.Sprintf(" %d changed since, so they stay.", n)
 	}
 	writeJSON(w, map[string]string{"message": msg})
 }
