@@ -10,82 +10,18 @@ import (
 	"text/tabwriter"
 )
 
+// gcItem is a worktree gc found, with why it can go (or why it stays).
+type gcItem struct {
+	t      *target
+	reason string
+}
+
 // gc removes worktrees whose work is finished: the PR was merged or closed,
 // or the branch is gone on origin. It also offers worktrees where nothing
 // was ever done. It never touches uncommitted changes or a busy agent, and
 // asks before removing anything.
 func (a *app) gc() error {
-	var repos []*Repo
-	if a.r != nil && !a.o.all {
-		repos = []*Repo{a.r}
-	} else {
-		for _, kr := range knownRepos(a.cfg) {
-			if r, err := findRepo(kr.Path); err == nil {
-				repos = append(repos, r)
-			}
-		}
-	}
-	hasGH := false
-	if _, err := exec.LookPath("gh"); err == nil {
-		hasGH = true
-	}
-	wss, _ := a.h.Workspaces()
-	agents, _ := a.h.Agents()
-	cwd, _ := os.Getwd()
-
-	type item struct {
-		t      *target
-		reason string
-	}
-	var remove, keep []item
-	for _, r := range repos {
-		cfg, err := loadConfig(r)
-		if err != nil {
-			continue
-		}
-		root := cfg.worktreeRoot(r)
-		wts, _ := r.Worktrees()
-		fetched := false
-		for _, wt := range wts {
-			// Only worktrees agentctl made.
-			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
-				continue
-			}
-			if !fetched {
-				// Learn which branches are gone on origin.
-				_ = exec.Command("git", "-C", r.Primary, "fetch", "--prune", "--quiet", "origin").Run()
-				fetched = true
-			}
-			t := &target{repo: r, cfg: cfg, path: wt.Path, branch: wt.Branch}
-			for _, w := range wss {
-				if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, wt.Path) {
-					t.ws = w.WorkspaceID
-				}
-			}
-			busy, hasAgent := false, false
-			for _, ag := range agents {
-				if ag.WorkspaceID == t.ws && t.ws != "" {
-					hasAgent = true
-					busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
-				}
-			}
-			reason := gcReason(t, hasGH, hasAgent)
-			if reason == "" {
-				continue
-			}
-			switch {
-			case samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
-				keep = append(keep, item{t, reason + ", but you are inside it"})
-			case busy:
-				keep = append(keep, item{t, reason + ", but its agent is busy"})
-			case len(changedFiles(t)) > 0:
-				keep = append(keep, item{t, reason + ", but it has uncommitted changes"})
-			default:
-				remove = append(remove, item{t, reason})
-			}
-		}
-	}
-
+	remove, keep := a.gcPlan()
 	if len(remove) == 0 && len(keep) == 0 {
 		fmt.Println("Nothing to clean up.")
 		return nil
@@ -127,6 +63,77 @@ func (a *app) gc() error {
 		}
 	}
 	return nil
+}
+
+// gcPlan finds the worktrees gc would remove, and the ones it keeps although
+// their work is finished.
+func (a *app) gcPlan() (remove, keep []gcItem) {
+	var repos []*Repo
+	if a.r != nil && !a.o.all {
+		repos = []*Repo{a.r}
+	} else {
+		for _, kr := range knownRepos(a.cfg) {
+			if r, err := findRepo(kr.Path); err == nil {
+				repos = append(repos, r)
+			}
+		}
+	}
+	hasGH := false
+	if _, err := exec.LookPath("gh"); err == nil {
+		hasGH = true
+	}
+	wss, _ := a.h.Workspaces()
+	agents, _ := a.h.Agents()
+	cwd, _ := os.Getwd()
+
+	for _, r := range repos {
+		cfg, err := loadConfig(r)
+		if err != nil {
+			continue
+		}
+		root := cfg.worktreeRoot(r)
+		wts, _ := r.Worktrees()
+		fetched := false
+		for _, wt := range wts {
+			// Only worktrees agentctl made.
+			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
+				continue
+			}
+			if !fetched {
+				// Learn which branches are gone on origin.
+				_ = exec.Command("git", "-C", r.Primary, "fetch", "--prune", "--quiet", "origin").Run()
+				fetched = true
+			}
+			t := &target{repo: r, cfg: cfg, path: wt.Path, branch: wt.Branch}
+			for _, w := range wss {
+				if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, wt.Path) {
+					t.ws = w.WorkspaceID
+				}
+			}
+			busy, hasAgent := false, false
+			for _, ag := range agents {
+				if ag.WorkspaceID == t.ws && t.ws != "" {
+					hasAgent = true
+					busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
+				}
+			}
+			reason := gcReason(t, hasGH, hasAgent)
+			if reason == "" {
+				continue
+			}
+			switch {
+			case samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
+				keep = append(keep, gcItem{t, reason + ", but you are inside it"})
+			case busy:
+				keep = append(keep, gcItem{t, reason + ", but its agent is busy"})
+			case len(changedFiles(t)) > 0:
+				keep = append(keep, gcItem{t, reason + ", but it has uncommitted changes"})
+			default:
+				remove = append(remove, gcItem{t, reason})
+			}
+		}
+	}
+	return remove, keep
 }
 
 // gcReason says why a worktree's work is finished, or "" when it is not.
