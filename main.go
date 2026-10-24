@@ -46,6 +46,7 @@ Usage:
                                    an existing home or local config the other way
   agentctl doctor                  check the setup and say how to fix problems
   agentctl completion zsh          print the zsh completion script
+  agentctl version                 print the agentctl version (also --version)
   agentctl machine [list|add|sync|remove|tokens]
                                    your other machines: start work there with
                                    --on, and see it all here (docs/fleet-plan.md)
@@ -92,9 +93,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help bool
-	branch, base, agent, session, forceKind, repo, output, on                                                                                  string
-	args                                                                                                                                       []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version bool
+	branch, base, agent, session, forceKind, repo, output, on                                                                                           string
+	args                                                                                                                                                []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -123,6 +124,8 @@ func parseArgs(argv []string) (options, error) {
 			return o, nil
 		case "-h", "--help":
 			o.help = true
+		case "--version":
+			o.version = true
 		case "--here":
 			o.here = true
 		case "-f", "--focus":
@@ -235,6 +238,10 @@ func run(argv []string) error {
 	}
 	if len(o.args) > 0 && o.args[0] == "completion" {
 		return completion(o.args[1:])
+	}
+	if o.version || (len(o.args) > 0 && o.args[0] == "version") {
+		fmt.Println(version)
+		return nil
 	}
 	// A bare `agentctl` is most likely a mistake, not a request for an agent.
 	if len(argv) == 0 || o.help || (len(o.args) > 0 && o.args[0] == "help") {

@@ -165,6 +165,7 @@ _agentctl() {
     'watch:notifications and local names'
     'doctor:check the setup'
     'completion:print the shell completion script'
+    'version:print the agentctl version'
     'help:show help'
   )
   local -a common
