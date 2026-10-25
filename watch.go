@@ -198,7 +198,8 @@ func describeAgent(ag Agent) string {
 // notify shows a macOS notification. With terminal-notifier, clicking it
 // focuses the agent in herdr and brings the terminal forward.
 func notify(title, body, sound, agent string) {
-	// A Mac you sit at shows it; push is for when you are away from it.
+	webPushNotify(title, body) // the phone app gets them all
+	// A Mac you sit at shows it; push_url is for when you are away from it.
 	if runtime.GOOS != "darwin" || userAway() {
 		pushNotify(title, body)
 	}

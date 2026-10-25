@@ -1,0 +1,20 @@
+// Shows the notifications the Mac sends with Web Push, also when the app is
+// closed. Every push must show one: browsers stop the pushes of a page that
+// gets them silently.
+self.addEventListener("push", e => {
+  let d = {};
+  try { d = e.data?.json() ?? {}; } catch {}
+  e.waitUntil(self.registration.showNotification(d.title || "agentctl", {
+    body: d.body || "", icon: "icon-180.png",
+  }));
+});
+
+// A tap opens the app, or brings it forward when it is open.
+self.addEventListener("notificationclick", e => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const open = await clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (open.length) return open[0].focus();
+    return clients.openWindow("./");
+  })());
+});

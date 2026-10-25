@@ -328,6 +328,7 @@ func (rn *remoteNotifier) tick(states []machineState) {
 			}
 			body := ra.Context + " · " + ra.Kind
 			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
+			webPushNotify(name+" "+title, body)
 			if !asked {
 				away, asked = userAway(), true
 			}

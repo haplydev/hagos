@@ -9,6 +9,7 @@ import (
 	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,6 +97,8 @@ func (rm *remote) serve() {
 	mux.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
 	mux.HandleFunc("GET /api/gc", rm.handleGCPlan)
 	mux.HandleFunc("POST /api/gc", rm.handleGC)
+	mux.HandleFunc("GET /api/push", rm.handlePushKey)
+	mux.HandleFunc("POST /api/push", rm.handlePushSubscribe)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("127.0.0.1:%d", remoteLocalPort),
@@ -785,6 +788,35 @@ func tail(s string, n int) string {
 		return s
 	}
 	return s[len(s)-n:]
+}
+
+// handlePushKey gives the key the phone subscribes to Web Push with.
+func (rm *remote) handlePushKey(w http.ResponseWriter, r *http.Request) {
+	k, err := vapidKey()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]string{"key": vapidPublic(k)})
+}
+
+// handlePushSubscribe keeps the phone's push subscription, so notifications
+// reach it too.
+func (rm *remote) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
+	var sub webSub
+	if err := json.NewDecoder(r.Body).Decode(&sub); err != nil || sub.Endpoint == "" || sub.Keys.P256dh == "" || sub.Keys.Auth == "" {
+		http.Error(w, "send a push subscription", http.StatusBadRequest)
+		return
+	}
+	if u, err := url.Parse(sub.Endpoint); err != nil || u.Scheme != "https" {
+		http.Error(w, "the endpoint must be https", http.StatusBadRequest)
+		return
+	}
+	if err := addWebSub(sub); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
