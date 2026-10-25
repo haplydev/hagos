@@ -146,6 +146,9 @@ func (a *app) prText(t *target, base string) (string, string) {
 			}
 		}
 	}
+	if loopOfBranch(t.branch) != "" {
+		issue = Task{} // a loop's branch name (loop-ux-1025-1415) is no issue ID
+	}
 	var body strings.Builder
 	if issue.ID != "" && issue.Kind != "prompt" && !strings.HasPrefix(issue.ID, "http") {
 		// GitHub links "Fixes #30" by itself; other trackers want the ID in the title.

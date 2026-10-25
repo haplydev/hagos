@@ -159,6 +159,7 @@ _agentctl() {
     'dev:start the dev server and open the app'
     'review:review the branch with a second agent'
     'feedback:hand new PR comments to the agent'
+    'upload:put screenshots on GitHub for a PR'
     'loop:prompts that run on a timer'
     'board:explain the change on Whiteboard'
     'destroy:stop the agent and remove the worktree'
@@ -210,6 +211,8 @@ _agentctl() {
             '1:worktree:_agentctl_names' ;;
         feedback)
           _arguments $common '--show[only print the comments]' '--all[also the ones it had]' '1:worktree:_agentctl_names' ;;
+        upload)
+          _arguments $common '*:file:_files' ;;
         loop|loops)
           _arguments $common '--all[every result]' '1:action:(list show run pause resume)' '2:loop:' ;;
         board|share|unshare)

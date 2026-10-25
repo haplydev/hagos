@@ -745,6 +745,13 @@ func TestPRText(t *testing.T) {
 	if title, _ = a.prText(tg, reviewBase(tg)); title != "ENG-42: Fix the zoom level" {
 		t.Errorf("commits: title = %q", title)
 	}
+	// A loop's run: its branch name is no issue ID.
+	os.WriteFile(filepath.Join(wt, taskFile), []byte("LOOP-UX-1025-1415 Find small UX wins\n"), 0o644)
+	tg.branch = "you/loop-ux-1025-1415"
+	if title, body = a.prText(tg, reviewBase(tg)); title != "Fix the zoom level" || strings.Contains(body, "Fixes") {
+		t.Errorf("loop run: %q\n%s", title, body)
+	}
+	tg.branch = r.Branch
 	// Written before the last commit: out of date.
 	tg.cfg.PRDescription = "agent"
 	old := time.Now().Add(-time.Hour)

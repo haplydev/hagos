@@ -54,6 +54,7 @@ agentctl destroy eng-123          # stop agent, teardown, remove worktree + bran
 agentctl dev eng-123              # start the dev server, open http://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
 agentctl feedback eng-123         # the agent acts on comments people left on the PR
+agentctl upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 agentctl loop list                # prompts that run on a timer, each run in a new worktree
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
@@ -156,6 +157,8 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 ## PR comments
 
 `agentctl feedback eng-123` hands what other people wrote on the branch's pull request to the agent that wrote the code: unresolved review threads (with file and line), review summaries and PR comments, the ones it has not had yet. Your own comments and bots are left out. They go into `.agentctl/pr-feedback.md`, and the agent fixes what is right, says why for what it skips, and commits. It pushes nothing and posts nothing; it writes one reply per thread or comment into `.agentctl/pr-replies.json`. `agentctl ship` then pushes and posts those replies (in the review threads, and one PR comment for the rest), so reviewers only read "fixed" once the fix is on GitHub. `ship -n` shows them first. `--show` only prints the comments, `--all` sends every unresolved one again.
+
+`agentctl upload <file>...` (inside a worktree) puts screenshots where a PR can show them: on the repo's `agentctl-assets` branch on GitHub, which shares no history with the code. It prints a Markdown image line per file, linked by commit, so the links keep working. GitHub shows them to everyone who can see the repo, also when it is private. The agents know the command, so "add before and after screenshots to the PR" works.
 
 With `pr_feedback = true` for a repo, the watch service does this by itself: every 5 minutes it checks the open PRs of that repo's worktrees and hands new comments to the agent once it has been idle for 30 seconds (after a running review round). With no agent in the worktree it notifies you once.
 
