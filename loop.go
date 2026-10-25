@@ -55,7 +55,7 @@ type LoopConfig struct {
 	FreeAt     string   `toml:"free_at,omitempty"`     // idle, pr or gone (default: pr, idle for reports)
 	MaxOpen    int      `toml:"max_open,omitempty"`    // busy runs (default 1)
 	MaxWaiting int      `toml:"max_waiting,omitempty"` // open PRs and unread reports from this loop (default 3)
-	Ship       string   `toml:"ship,omitempty"`        // draft (default), true, or false: a report, no PR
+	Ship       string   `toml:"ship,omitempty"`        // true (default): a ready PR, draft, or false: a report, no PR
 	Backoff    bool     `toml:"backoff,omitempty"`     // run less often while it finds nothing
 	On         *bool    `toml:"on,omitempty"`          // false turns it off; true turns on a loop of <repo>/.agentctl.toml
 
@@ -113,7 +113,7 @@ func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repo
 			}
 			l.mine[key] = true
 		}
-		if key == "ship" { // "draft", or true / false
+		if key == "ship" { // true / false, or "draft"
 			var s any
 			if err := md.PrimitiveDecode(p, &s); err != nil {
 				return fmt.Errorf("ship: %w", err)
@@ -174,7 +174,7 @@ func (l LoopConfig) problem() string {
 
 func (l LoopConfig) on() bool { return l.home && (l.On == nil || *l.On) }
 
-func (l LoopConfig) ship() string { return firstNonEmpty(l.Ship, "draft") }
+func (l LoopConfig) ship() string { return firstNonEmpty(l.Ship, "true") }
 
 func (l LoopConfig) freeAt() string {
 	if l.FreeAt != "" {

@@ -14,6 +14,7 @@ Where the build differs from the plan below:
 - **Focus in Herdr reads a report** when the pane is focused and the terminal is in front (as for notifications), or when it was seen without focus first: herdr on a VM cannot tell if anyone looks.
 - **The watch service removes a read report a day after you read it**, not a day after the run, and only while its agent is not busy. Destroy still refuses when work would be lost.
 - **`loop show` prints the unread reports**, else the newest result.
+- **PRs are ready by default** (`ship = true`), not drafts: a loop's PR is done work to review. `ship = "draft"` still makes drafts.
 - **The first run comes one `every` after the watch service first sees the loop** (or at the next `at` time), not right away. `agentctl loop run` starts one now.
 - **A run whose agent is gone** (workspace closed, crashed) is free after 2 minutes, except with `free_at = gone`.
 - **Cost comes from the runs' worktree paths.** Claude and Pi keep their logs after the worktree is gone, so the history keeps each run's path, and all runs of the last 7 days (not only the last 20).
@@ -31,7 +32,7 @@ machine = "vm-1"            # default: default_machine; see Fleet
 free_at = "pr"              # when the run stops blocking the next one: idle, pr, gone
 max_open = 1                # runs that have not reached free_at yet
 max_waiting = 3             # open PRs and unread reports from this loop; at the limit, no new runs
-ship = "draft"              # draft, true (ready PR) or false (report only)
+ship = true                 # true (ready PR, the default), draft, or false (report only)
 backoff = true              # run less often while it finds nothing
 
 [repos.myapp.loops.deps]

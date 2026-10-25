@@ -51,7 +51,7 @@
 # free_at = "pr"                  # when a run stops blocking the next: idle, pr (default), gone
 # max_open = 1                    # busy runs
 # max_waiting = 3                 # open PRs and unread reports from this loop
-# ship = "draft"                  # draft, true, or false (a report, no PR)
+# ship = "draft"                  # true (default: a ready PR), draft, or false (a report, no PR)
 # backoff = true                  # run less often while runs find nothing
 # on = true                       # turns on a loop from <repo>/.agentctl.toml; false turns one off
 #

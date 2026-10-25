@@ -56,10 +56,10 @@ prompt = "Nobody turned me on."
 		maxOpen      int
 	}{
 		{"sentry", true, true, "false", "idle", "2h", 1},
-		{"deps", true, false, "draft", "pr", "", 1}, // from a hub: not this machine's
-		{"vm", true, false, "draft", "pr", "1h", 1},
-		{"team", true, true, "draft", "pr", "24h", 2}, // your max_open wins over the repo's
-		{"template", false, false, "draft", "pr", "1h", 1},
+		{"deps", true, false, "true", "pr", "", 1}, // from a hub: not this machine's
+		{"vm", true, false, "true", "pr", "1h", 1},
+		{"team", true, true, "true", "pr", "24h", 2}, // your max_open wins over the repo's
+		{"template", false, false, "true", "pr", "1h", 1},
 	}
 	for _, c := range cases {
 		l, ok := cfg.Loops[c.name]
@@ -147,10 +147,14 @@ func TestLoopPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Fix the top Sentry issue.\n\n---", `loop "sentry"`, "every 2h", "MYAPP-2TC comes from an old app version",
-		"pull/7", loopResultFile, "agentctl ship --draft", "agentctl destroy"} {
+		"pull/7", loopResultFile, "`agentctl ship`", "agentctl destroy"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt has no %q:\n%s", want, p)
 		}
+	}
+	d.l.Ship = "draft"
+	if p, _ := loopPrompt(d, e, hist); !strings.Contains(p, "`agentctl ship --draft`") {
+		t.Errorf("draft prompt:\n%s", p)
 	}
 	d.l.Ship = "false"
 	if p, _ := loopPrompt(d, &loopEntry{}, nil); strings.Contains(p, "agentctl ship") || !strings.Contains(p, "Result: report") {

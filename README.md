@@ -180,7 +180,7 @@ max_waiting = 1                 # never a second deps PR while one is open
 
 **Runs never pile up.** A run is busy until it reaches `free_at`: `pr` (default) when its PR is out or it found nothing, `idle` when its first turn ended, `gone` when its worktree is removed. While `max_open` (default 1) runs are busy, or `max_waiting` (default 3) of the loop's PRs are open, the next run waits. There is never more than one waiting run, so a Mac that slept all night runs the loop once.
 
-**Each run knows what the runs before it found.** It writes its result to `.agentctl/loop-result.md` (`Result: pr`, `report` or `nothing`, then a few lines). The watch service keeps the last 20 per loop in `~/.local/state/agentctl/loops/`, and the next run gets the last 5, plus the loop's open PRs, so it does not do the same work again. With `ship = "draft"` (default) or `true` the agent opens the PR with `agentctl ship`; when there is nothing to do it destroys its worktree. `ship = false` makes a report instead: no code, no PR, and `free_at` is `idle`.
+**Each run knows what the runs before it found.** It writes its result to `.agentctl/loop-result.md` (`Result: pr`, `report` or `nothing`, then a few lines). The watch service keeps the last 20 per loop in `~/.local/state/agentctl/loops/`, and the next run gets the last 5, plus the loop's open PRs, so it does not do the same work again. By default (`ship = true`) the agent opens a ready PR with `agentctl ship` (`ship = "draft"`: a draft); when there is nothing to do it destroys its worktree. `ship = false` makes a report instead: no code, no PR, and `free_at` is `idle`.
 
 ```sh
 agentctl loop list           # schedule, next run, busy runs, open PRs, cost today and in 7 days, last result
