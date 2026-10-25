@@ -23,6 +23,25 @@ func TestGithubSlug(t *testing.T) {
 	}
 }
 
+func TestUploadSetting(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"remote", "add", "origin", "git@github.com:o/r.git"}} {
+		if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	shot := filepath.Join(dir, "a.png")
+	os.WriteFile(shot, []byte("png"), 0o644)
+	r, _ := findRepo(dir)
+	a := &app{r: r, cfg: Config{Upload: "dropbox"}}
+	if err := a.upload([]string{shot}); err == nil || !strings.Contains(err.Error(), `"branch" or "gist"`) {
+		t.Errorf("upload = dropbox: %v", err)
+	}
+	if escapePath("you-loop/1 før.png") != "you-loop/1%20f%C3%B8r.png" {
+		t.Error(escapePath("you-loop/1 før.png"))
+	}
+}
+
 func TestUploadAssets(t *testing.T) {
 	root := t.TempDir()
 	run := func(dir string, args ...string) string {

@@ -32,6 +32,7 @@ type Config struct {
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
 	PRFeedback     bool              `toml:"pr_feedback,omitempty"`    // the watch service hands PR comments to the agent
 	PRDescription  string            `toml:"pr_description,omitempty"` // who writes the PR text: "agent" or "commits"
+	Upload         string            `toml:"upload,omitempty"`         // where agentctl upload puts files: "branch" (default) or "gist"
 	ReviewArgs     []string          `toml:"review_args,omitempty"`
 	Dev            string            `toml:"dev,omitempty"`
 	WebPort        string            `toml:"web_port,omitempty"`
