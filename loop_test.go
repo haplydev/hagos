@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -485,5 +488,44 @@ func TestLoopAddTemplate(t *testing.T) {
 	}
 	if err := a.loopTurn("ux", true); err == nil || !strings.Contains(err.Error(), "templates in") || !strings.Contains(err.Error(), "deps") {
 		t.Errorf("unknown: %v", err)
+	}
+}
+
+func TestPhoneLoopTurn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
+	path := filepath.Join(home, "agentctl", "config.toml")
+	os.WriteFile(filepath.Join(home, "agentctl", "loops", "deps.md"), []byte("+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n"), 0o644)
+	orig := "[repos.myrepo.loops.test]\nevery = \"1h\"\nprompt = \"Test.\"\n"
+	os.WriteFile(path, []byte(orig), 0o644)
+	rm := newRemote(&app{})
+	call := func(method, url, body string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		rm.mux().ServeHTTP(rec, httptest.NewRequest(method, url, strings.NewReader(body)))
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s %s: %d %s", method, url, rec.Code, rec.Body)
+		}
+		return out
+	}
+
+	if got := fmt.Sprint(call("GET", "/api/loops/choices?repo=myrepo", "")["loops"]); got != "[map[name:deps schedule:every 24h template:true]]" {
+		t.Errorf("choices: %s", got)
+	}
+	if msg := fmt.Sprint(call("POST", "/api/loops", `{"repo":"myrepo","name":"deps","on":true}`)["message"]); !strings.HasPrefix(msg, "myrepo/deps is on: every 24h") {
+		t.Errorf("add: %s", msg)
+	}
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, append(b, "max_open = 2\n"...), 0o644)
+	if out := call("POST", "/api/loops", `{"repo":"myrepo","name":"deps"}`); !strings.Contains(fmt.Sprint(out["confirm"]), "max_open") {
+		t.Errorf("remove without force: %v", out)
+	}
+	if msg := call("POST", "/api/loops", `{"repo":"myrepo","name":"deps","force":true}`)["message"]; msg != "myrepo/deps is removed" {
+		t.Errorf("remove: %v", msg)
+	}
+	if b, _ := os.ReadFile(path); string(b) != orig {
+		t.Errorf("config after remove:\n%s", b)
 	}
 }

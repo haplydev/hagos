@@ -1201,9 +1201,35 @@ func (a *app) loopTurn(arg string, on bool) error {
 		}
 		return fmt.Errorf("run it in the repo, or say which: agentctl loop %s myapp/%s", verb, name)
 	}
-	cfg, err := loadConfig(r)
+	msg, err := turnLoop(r, name, on, a.o.yes)
+	if ke := (*loopKeysError)(nil); errors.As(err, &ke) {
+		if !interactive() {
+			return fmt.Errorf("%s; pass --yes to remove it", ke)
+		}
+		if !confirm(ke.Error() + ". Remove it all?") {
+			return errors.New("nothing changed")
+		}
+		msg, err = turnLoop(r, name, on, true)
+	}
 	if err != nil {
 		return err
+	}
+	fmt.Println(msg)
+	return nil
+}
+
+// loopKeysError says the loop's table has more than on in it, so remove
+// takes out settings of yours.
+type loopKeysError struct{ msg string }
+
+func (e *loopKeysError) Error() string { return e.msg }
+
+// turnLoop is loop add and loop remove for r, and says what it did. Remove
+// asks first (a *loopKeysError) when the table sets more, unless force.
+func turnLoop(r *Repo, name string, on, force bool) (string, error) {
+	cfg, err := loadConfig(r)
+	if err != nil {
+		return "", err
 	}
 	key := r.Name + "/" + name
 	l, ok := cfg.Loops[name]
@@ -1220,73 +1246,94 @@ func (a *app) loopTurn(arg string, on bool) error {
 			has = append(has, "the templates in "+tilde(filepath.Join(configHome(), "loops"))+" are "+strings.Join(names, ", "))
 		}
 		if len(has) == 0 {
-			return fmt.Errorf("%s has no loop called %s; make a template for it in %s (see the README)", r.Name, name, tilde(filepath.Join(configHome(), templateFile)))
+			return "", fmt.Errorf("%s has no loop called %s; make a template for it in %s (see the README)", r.Name, name, tilde(filepath.Join(configHome(), templateFile)))
 		}
-		return fmt.Errorf("%s has no loop called %s; %s", r.Name, name, strings.Join(has, "; "))
+		return "", fmt.Errorf("%s has no loop called %s; %s", r.Name, name, strings.Join(has, "; "))
 	}
 
 	path := filepath.Join(configHome(), "config.toml")
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
-		return err
+		return "", err
 	}
 	text, table, parent := string(data), "repos."+tomlKey(r.Name)+".loops."+tomlKey(name), "repos."+tomlKey(r.Name)
 	switch {
 	case on && !ok:
 		text = addTable(text, table, parent, "prompt_file = "+tomlString(filepath.ToSlash(templateFile)))
 	case on && l.on():
-		fmt.Printf("%s is already on (%s)\n", key, l.schedule())
-		return nil
+		return fmt.Sprintf("%s is already on (%s)", key, l.schedule()), nil
 	case on:
 		text = turnOnTable(text, table, parent)
 	default:
 		s, e, found := tableBounds(text, table)
 		if !found {
 			if l.on() {
-				return fmt.Errorf("%s is on in %s, which machine sync writes; take it out of the config.toml on the Mac that syncs", key, hubConfigFile)
+				return "", fmt.Errorf("%s is on in %s, which machine sync writes; take it out of the config.toml on the Mac that syncs", key, hubConfigFile)
 			}
-			fmt.Printf("%s is not on\n", key)
-			return nil
+			return key + " is not on", nil
 		}
-		if more := loopKeys(text[s:e], r.Name, name); len(more) > 0 && !a.o.yes {
-			q := fmt.Sprintf("[%s] in %s also sets %s. Remove it all?", table, tilde(path), strings.Join(more, ", "))
-			if !interactive() {
-				return fmt.Errorf("%s; pass --yes to remove it", strings.TrimSuffix(q, " Remove it all?"))
-			}
-			if !confirm(q) {
-				return errors.New("nothing changed")
-			}
+		if more := loopKeys(text[s:e], r.Name, name); len(more) > 0 && !force {
+			return "", &loopKeysError{fmt.Sprintf("[%s] in %s also sets %s", table, tilde(path), strings.Join(more, ", "))}
 		}
 		text = removeTable(text, table)
 	}
 	if err := writeTOML(path, text); err != nil {
-		return err
+		return "", err
 	}
 
 	if cfg, err = loadConfig(r); err != nil {
-		return err
+		return "", err
 	}
 	l, ok = cfg.Loops[name]
 	switch {
 	case on && !l.on():
-		return fmt.Errorf("wrote %s, but %s is still off: check it with agentctl config", tilde(path), key)
+		return "", fmt.Errorf("wrote %s, but %s is still off: check it with agentctl config", tilde(path), key)
 	case !on && l.on():
-		return fmt.Errorf("took %s out of %s, but it is still on (from %s?)", key, tilde(path), hubConfigFile)
+		return "", fmt.Errorf("took %s out of %s, but it is still on (from %s?)", key, tilde(path), hubConfigFile)
 	case !on && ok:
-		fmt.Printf("%s is off\n", key)
-		return nil
+		return key + " is off", nil
 	case !on:
-		fmt.Printf("%s is removed\n", key)
-		return nil
+		return key + " is removed", nil
 	}
-	fmt.Printf("%s is on: %s\n", key, l.schedule())
+	msg := fmt.Sprintf("%s is on: %s", key, l.schedule())
 	d := loopDef{repo: r, cfg: cfg, name: name, l: l}
 	if p := d.problem(); p != "" {
-		fmt.Printf("It cannot run yet: %s\n", p)
+		msg += "\nIt cannot run yet: " + p
 	} else if m, here, _ := d.machine(); !here && m != "" {
-		fmt.Printf("It runs on %s: agentctl machine sync sends it there\n", m)
+		msg += fmt.Sprintf("\nIt runs on %s: agentctl machine sync sends it there", m)
 	}
-	return nil
+	return msg, nil
+}
+
+// loopChoice is a loop loop add can turn on for a repo.
+type loopChoice struct {
+	Name     string `json:"name"`
+	Schedule string `json:"schedule"`
+	Template bool   `json:"template"` // from ~/.config/agentctl/loops, not the repo's .agentctl.toml
+}
+
+// loopChoices lists the loops of r that are off, and the templates it has
+// no loop for.
+func loopChoices(r *Repo) ([]loopChoice, error) {
+	cfg, err := loadConfig(r)
+	if err != nil {
+		return nil, err
+	}
+	out := []loopChoice{}
+	for _, name := range sortedKeys(cfg.Loops) {
+		if l := cfg.Loops[name]; !l.on() {
+			out = append(out, loopChoice{Name: name, Schedule: l.schedule()})
+		}
+	}
+	for _, name := range loopTemplateNames() {
+		if _, ok := cfg.Loops[name]; !ok {
+			l := LoopConfig{PromptFile: filepath.Join("loops", name+".md")}
+			l.applyTemplate()
+			out = append(out, loopChoice{Name: name, Schedule: l.schedule(), Template: true})
+		}
+	}
+	slices.SortFunc(out, func(a, b loopChoice) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
 }
 
 // turnOnTable sets on = true in the [table] table, or adds the table after
@@ -1499,6 +1546,7 @@ type loopRow struct {
 	Schedule string      `json:"schedule"`
 	Next     string      `json:"next"` // in 1h12m, now, paused, off ...
 	Paused   bool        `json:"paused"`
+	On       bool        `json:"on"`
 	Machine  string      `json:"machine,omitempty"` // in a hub's list
 	CanRun   bool        `json:"can_run"`           // on, and this machine runs it
 	Busy     int         `json:"busy"`              // runs that block the next one
@@ -1520,7 +1568,7 @@ func loopRows(defs []loopDef, costs *costCache) []loopRow {
 			e = &loopEntry{}
 		}
 		machine, here, _ := d.machine()
-		r := loopRow{Key: d.key(), Name: d.name, Repo: d.repo.Name, Schedule: d.l.schedule(), Paused: e.Paused, CanRun: d.canRun()}
+		r := loopRow{Key: d.key(), Name: d.name, Repo: d.repo.Name, Schedule: d.l.schedule(), Paused: e.Paused, On: d.l.on(), CanRun: d.canRun()}
 		switch {
 		case !d.l.on() && !d.l.home:
 			r.Next = "off (on = true in your config turns it on)"

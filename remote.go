@@ -83,6 +83,19 @@ func newRemote(a *app) *remote {
 }
 
 func (rm *remote) serve() {
+	srv := &http.Server{
+		Addr:              fmt.Sprintf("127.0.0.1:%d", remoteLocalPort),
+		Handler:           rm.guard(rm.mux()),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil {
+			fmt.Fprintf(os.Stderr, "phone app: %v\n", err)
+		}
+	}()
+}
+
+func (rm *remote) mux() *http.ServeMux {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	mux := http.NewServeMux()
 	static, _ := fs.Sub(phoneFS, "phone")
@@ -95,21 +108,13 @@ func (rm *remote) serve() {
 	mux.HandleFunc("POST /api/start", rm.handleStart)
 	mux.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
 	mux.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
+	mux.HandleFunc("GET /api/loops/choices", rm.handleLoopChoices)
+	mux.HandleFunc("POST /api/loops", rm.handleLoopTurn)
 	mux.HandleFunc("GET /api/gc", rm.handleGCPlan)
 	mux.HandleFunc("POST /api/gc", rm.handleGC)
 	mux.HandleFunc("GET /api/push", rm.handlePushKey)
 	mux.HandleFunc("POST /api/push", rm.handlePushSubscribe)
-
-	srv := &http.Server{
-		Addr:              fmt.Sprintf("127.0.0.1:%d", remoteLocalPort),
-		Handler:           rm.guard(mux),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	go func() {
-		if err := srv.ListenAndServe(); err != nil {
-			fmt.Fprintf(os.Stderr, "phone app: %v\n", err)
-		}
-	}()
+	return mux
 }
 
 // guard lets a request in only when it came through tailscale serve from the
@@ -265,6 +270,69 @@ func (rm *remote) handleLoop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	writeJSON(w, map[string]string{"message": msg})
+}
+
+// loopRepo finds the repo for the phone's loop calls: a loop's repo, or
+// one of repoNames.
+func (rm *remote) loopRepo(name string, defs []loopDef) (*Repo, error) {
+	for _, d := range defs {
+		if d.repo.Name == name {
+			return d.repo, nil
+		}
+	}
+	return pickRepo(rm.a.cfg, name, Task{})
+}
+
+// handleLoopChoices lists the loops ?repo= can turn on.
+func (rm *remote) handleLoopChoices(w http.ResponseWriter, r *http.Request) {
+	rm.loopsMu.Lock()
+	defs, _ := rm.finder.defs(nil)
+	rm.loopsMu.Unlock()
+	repo, err := rm.loopRepo(r.URL.Query().Get("repo"), defs)
+	if err == nil {
+		var choices []loopChoice
+		if choices, err = loopChoices(repo); err == nil {
+			writeJSON(w, map[string]any{"loops": choices})
+			return
+		}
+	}
+	http.Error(w, err.Error(), http.StatusBadRequest)
+}
+
+// handleLoopTurn is loop add or loop remove, {"repo", "name", "on",
+// "force"}. When remove would take out more of your settings, it answers
+// {"confirm": what}, and force removes it all.
+func (rm *remote) handleLoopTurn(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Repo  string `json:"repo"`
+		Name  string `json:"name"`
+		On    bool   `json:"on"`
+		Force bool   `json:"force"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || body.Name == "" {
+		http.Error(w, `send {"repo", "name", "on"}`, http.StatusBadRequest)
+		return
+	}
+	rm.loopsMu.Lock()
+	defs, _ := rm.finder.defs(nil)
+	rm.loopsAt = time.Time{} // show the change on the next poll
+	rm.loopsMu.Unlock()
+	repo, err := rm.loopRepo(body.Repo, defs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	msg, err := turnLoop(repo, body.Name, body.On, body.Force)
+	if ke := (*loopKeysError)(nil); errors.As(err, &ke) {
+		writeJSON(w, map[string]string{"confirm": ke.Error()})
+		return
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fmt.Printf("phone loop: %s\n", strings.ReplaceAll(msg, "\n", "; "))
 	writeJSON(w, map[string]string{"message": msg})
 }
 
