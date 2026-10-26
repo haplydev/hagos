@@ -552,6 +552,7 @@ function renderAgents(agents) {
 // last result.
 const openLoops = new Set();
 function renderLoops(loops) {
+  loops = [...loops].sort((a, b) => loopRepo(a).localeCompare(loopRepo(b)) || a.name.localeCompare(b.name));
   $("#loopsWrap").hidden = !loops.length && !state?.repos?.length;
   const busy = loops.reduce((n, l) => n + l.busy, 0);
   $("#loopCount").textContent = busy ? `${busy} running` : loops.length || "";
@@ -574,7 +575,7 @@ function renderLoops(loops) {
     const pr = l.last?.pr ? `<a class="btn plain" href="${esc(l.last.pr)}" target="_blank" rel="noopener">PR ↗</a>` : "";
     return `
       <div class="card loop${openLoops.has(l.key) ? " open" : ""}" data-loop="${esc(l.key)}">
-        <div class="top"><span class="name mono">${esc(l.name)}</span><span class="tag">${esc(l.repo)}</span>${l.unread ? `<span class="pill report">unread</span>` : ""}</div>
+        <div class="top"><span class="name mono">${esc(l.name)}</span><span class="tag">${esc(loopRepo(l))}</span>${l.unread ? `<span class="pill report">unread</span>` : ""}</div>
         <div class="meta">${meta}</div>
         ${last}
         <div class="row">
@@ -587,6 +588,8 @@ function renderLoops(loops) {
       </div>`;
   }).join(""));
 }
+
+const loopRepo = l => l.owner || l.repo;
 
 // lastText is a result without its "Result: ..." line, shown as the pill.
 const lastText = t => (t || "").trim().replace(/^[#*`\s]*result:.*\n?/i, "").trim() || "(no text)";

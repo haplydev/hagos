@@ -1543,6 +1543,7 @@ type loopRow struct {
 	Key      string      `json:"key"`
 	Name     string      `json:"name"`
 	Repo     string      `json:"repo"`
+	Owner    string      `json:"owner,omitempty"` // owner/repo, when the repo is on this machine
 	Schedule string      `json:"schedule"`
 	Next     string      `json:"next"` // in 1h12m, now, paused, off ...
 	Paused   bool        `json:"paused"`
@@ -1569,6 +1570,9 @@ func loopRows(defs []loopDef, costs *costCache) []loopRow {
 		}
 		machine, here, _ := d.machine()
 		r := loopRow{Key: d.key(), Name: d.name, Repo: d.repo.Name, Schedule: d.l.schedule(), Paused: e.Paused, On: d.l.on(), CanRun: d.canRun()}
+		if d.repo.Primary != "" {
+			r.Owner = ownerName(d.repo.Primary)
+		}
 		switch {
 		case !d.l.on() && !d.l.home:
 			r.Next = "off (on = true in your config turns it on)"

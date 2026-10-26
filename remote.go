@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -348,6 +347,12 @@ func phoneGCItems(items []gcItem) []phoneGCItem {
 	for _, it := range items {
 		out = append(out, phoneGCItem{Name: filepath.Base(it.t.path), Repo: ownerName(it.t.repo.Primary), Path: it.t.path, Why: it.reason})
 	}
+	slices.SortFunc(out, func(a, b phoneGCItem) int {
+		if c := strings.Compare(a.Repo, b.Repo); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
 	return out
 }
 
@@ -488,13 +493,12 @@ func (rm *remote) repoNames() []string {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	if rm.repos == nil || time.Since(rm.reposAt) > time.Minute {
-		repos := knownRepos(rm.a.cfg)
-		def := rm.a.cfg.DefaultRepo
-		sort.SliceStable(repos, func(i, j int) bool { return repos[i].Name == def && repos[j].Name != def })
 		rm.repos = nil
-		for _, kr := range repos {
+		for _, kr := range knownRepos(rm.a.cfg) {
 			rm.repos = append(rm.repos, ownerName(kr.Path))
 		}
+		slices.Sort(rm.repos) // by owner, then name
+		rm.repos = slices.Compact(rm.repos)
 		rm.reposAt = time.Now()
 	}
 	return rm.repos
