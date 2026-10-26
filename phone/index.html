@@ -42,7 +42,7 @@ body {
 }
 /* Feel like an app: controls do not select text, show link callouts on a long
    press or zoom on a double tap. */
-button, a, select, label, header, h2, .agent, .group, .keys, .sheet { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+button, a, select, label, header, h2, .agent, .group, .keyBar, .sheet { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 button, a, select, label { touch-action: manipulation; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 a { color: var(--accent); }
@@ -220,17 +220,17 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 }
 .latest.show { opacity: 1; transform: none; pointer-events: auto; }
 .note { padding: 7px 16px; font-size: 13px; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--bg)); border-top: 1px solid var(--line); }
-.keys { display: flex; gap: 6px; padding: 8px 12px 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+/* The keys scroll sideways; Actions stays at the end. */
+.keyBar { display: flex; gap: 6px; padding: 8px 12px 0; }
+.keys { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
 .keys::-webkit-scrollbar { display: none; }
-.keys button {
+.keys button, .keyBar .more {
   flex: none; min-width: 44px; height: 36px; border: 1px solid var(--line-strong); background: var(--card); color: var(--text); border-radius: 9px;
   padding: 0 12px; font-size: 14px; font-weight: 600; transition: background-color .1s, transform .1s, opacity .15s;
 }
-.keys button:active:not(:disabled) { transform: scale(.94); background: var(--line); }
-.keys button.prompt { color: var(--accent); }
-.keys button.prompt.warn { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 45%, var(--line-strong)); }
-.keys [data-key] + .prompt, .keys .prompt + [data-destroy] { margin-left: 6px; }
-.keys button:disabled, .reply textarea:disabled { opacity: .45; }
+.keys button:active:not(:disabled), .keyBar .more:active:not(:disabled) { transform: scale(.94); background: var(--line); }
+.keyBar .more { color: var(--accent); }
+.keys button:disabled, .keyBar .more:disabled, .reply textarea:disabled { opacity: .45; }
 /* Like the message bar in iMessage: a round field with the send arrow in it,
    close to the keyboard. */
 .reply { position: relative; display: flex; padding: 8px 12px 10px; }
@@ -286,6 +286,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .sheet p:empty { display: none; }
 .sheet button { display: block; width: 100%; height: 56px; border: 0; background: var(--card); color: var(--accent); font-size: 18px; }
 .sheet button:active { background: var(--line); }
+.sheet .box button + button { border-top: 1px solid var(--line); }
 .sheet .ok.bad { color: var(--bad); }
 .sheet .no { margin-top: 8px; border-radius: 14px; font-weight: 600; }
 [hidden] { display: none !important; }
@@ -331,7 +332,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <button class="latest" id="latest" type="button">↓ Latest</button>
   </div>
   <div class="note" id="note" role="status" hidden></div>
-  <div class="keys" id="keys"></div>
+  <div class="keyBar"><div class="keys" id="keys"></div><button class="more" id="more" type="button">Actions</button></div>
   <form class="reply" id="reply">
     <textarea id="msg" rows="1" placeholder="Reply…" autocapitalize="sentences" enterkeyhint="send" aria-label="Reply"></textarea>
     <button class="btn send" id="send" type="submit" disabled aria-label="Send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
@@ -341,7 +342,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 <div class="shade" id="shade" hidden></div>
 <div class="ptr" id="ptr" aria-hidden="true"><span class="spin"></span></div>
 <dialog class="sheet" id="sheet">
-  <div class="box"><p id="sheetMsg"></p><button class="ok" id="sheetOk" type="button"></button></div>
+  <div class="box" id="sheetBox"><p id="sheetMsg"></p></div>
   <button class="no" id="sheetNo" type="button">Cancel</button>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -404,23 +405,33 @@ const haptic = (() => {
   return () => label.click();
 })();
 
-// ask shows an action sheet like iOS does, in place of confirm(), which
-// shows the page address and looks out of place. It resolves to true when
-// the action is picked.
-function ask(title, text, action, danger) {
+// sheet shows an action sheet like iOS does, with a button for each of
+// actions ([label, danger]). It resolves to the index picked, or -1.
+function sheet(title, text, actions) {
   const d = $("#sheet");
-  if (!d.showModal) return Promise.resolve(confirm(title + (text ? "\n\n" + text : "")));
-  $("#sheetMsg").innerHTML = `<b>${esc(title)}</b>${esc(text)}`;
-  $("#sheetOk").textContent = action;
-  $("#sheetOk").classList.toggle("bad", !!danger);
-  d.showModal();
+  $("#sheetMsg").innerHTML = title ? `<b>${esc(title)}</b>${esc(text)}` : esc(text);
   return new Promise(res => {
-    const done = v => { d.close(); res(v); };
-    $("#sheetOk").onclick = () => done(true);
-    $("#sheetNo").onclick = () => done(false);
-    d.onclick = e => { if (e.target === d) done(false); };
-    d.oncancel = e => { e.preventDefault(); done(false); };
+    const done = i => { d.close(); res(i); };
+    $("#sheetBox").replaceChildren($("#sheetMsg"), ...actions.map(([label, danger], i) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = danger ? "ok bad" : "ok";
+      b.textContent = label;
+      b.onclick = () => done(i);
+      return b;
+    }));
+    $("#sheetNo").onclick = () => done(-1);
+    d.onclick = e => { if (e.target === d) done(-1); };
+    d.oncancel = e => { e.preventDefault(); done(-1); };
+    d.showModal();
   });
+}
+
+// ask is the sheet in place of confirm(), which shows the page address and
+// looks out of place. It resolves to true when the action is picked.
+function ask(title, text, action, danger) {
+  if (!$("#sheet").showModal) return Promise.resolve(confirm(title + (text ? "\n\n" + text : "")));
+  return sheet(title, text, [[action, danger]]).then(i => i === 0);
 }
 
 // setHTML only touches the DOM when something changed, so a card does not
@@ -808,28 +819,41 @@ const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", 
 const PROMPTS = [["Ship it", "ship it"], ["Rebase on main", "rebase on main"],
   ["Share", "start the dev server and share it"],
   ["Merge to main", "merge to main", "This merges the branch into main on your Mac, without a pull request or review."]];
-$("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("")
-  + PROMPTS.map(([label, text, warn]) => `<button type="button" class="prompt${warn ? " warn" : ""}" data-prompt="${esc(text)}"${warn ? ` data-warn="${esc(warn)}"` : ""}>${label}</button>`).join("")
-  + `<button type="button" class="prompt warn" data-destroy>Destroy</button>`;
+$("#keys").innerHTML = KEYS.map(([label, key]) => `<button type="button" data-key="${key}" aria-label="${key}">${label}</button>`).join("");
 let keyBusy = false;
 $("#keys").addEventListener("click", async e => {
-  const b = e.target.closest("button");
-  if (b?.hasAttribute("data-destroy")) { destroyAgent(); return; }
-  const key = b?.dataset.key, text = b?.dataset.prompt;
-  if (!(key || text) || !current || gone || keyBusy) return;
+  const key = e.target.closest("button")?.dataset.key;
+  if (!key || !current || gone || keyBusy) return;
   // Esc stops a working agent; a stray tap should not do that.
   if (key === "esc" && agentNow()?.status === "working" && !await ask("Interrupt the agent?", "Esc stops what it is doing.", "Send Esc", true)) return;
-  if (text && !await ask(`Send "${text}" to the agent?`, b.dataset.warn || "", b.dataset.warn ? b.textContent : "Send", !!b.dataset.warn)) return;
+  send({ keys: [key] });
+});
+// Actions opens a sheet with the prompts and Destroy. Picking one there is
+// the choice, so only the ones with a warning ask again.
+$("#more").addEventListener("click", async () => {
+  const a = agentNow();
+  if (!current || gone || keyBusy) return;
+  const acts = PROMPTS.map(([label, text, warn]) => ({ label, text, warn }));
+  if (!a?.main) acts.push({ label: "Destroy", destroy: true });
+  const i = await sheet(a?.name ?? "", "", acts.map(x => [x.label, x.warn || x.destroy]));
+  const act = acts[i];
+  if (!act) return;
+  if (act.destroy) { destroyAgent(); return; }
+  if (act.warn && !await ask(`Send "${act.text}" to the agent?`, act.warn, act.label, true)) return;
+  send({ text: act.text });
+});
+// send gives the agent keys or a whole message.
+async function send({ keys, text }) {
   if (!current || gone || keyBusy) return;
   keyBusy = true;
   haptic();
   try {
-    if (key) { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys: [key] }); pollScreen(350); }
+    if (keys) { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys }); pollScreen(350); }
     else { await api(`api/agents/${encodeURIComponent(current)}/prompt`, { text }, 15000); stick = true; pollScreen(500); toast("Sent"); }
   }
   catch (err) { toast(err.message, true); }
   finally { keyBusy = false; }
-});
+}
 
 // destroyAgent runs agentctl destroy on the Mac: the agent stops, teardown
 // runs, and the worktree and its branch are removed. When work would be lost,
@@ -871,7 +895,7 @@ const syncSend = () => { $("#send").disabled = sending || gone || !msg.value.tri
 msg.addEventListener("input", () => { if (current) store.set(draftKey(), msg.value); autosize(); syncSend(); });
 // A tap on Send or a key keeps the focus in the reply box, so the keyboard
 // does not close and open again.
-for (const el of [$("#send"), $("#keys")]) el.addEventListener("mousedown", e => { if (document.activeElement === msg) e.preventDefault(); });
+for (const el of [$("#send"), $("#keys"), $("#more")]) el.addEventListener("mousedown", e => { if (document.activeElement === msg) e.preventDefault(); });
 // The agent gets the reply as one line anyway, so Enter sends.
 msg.addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#reply").requestSubmit(); }
@@ -925,7 +949,7 @@ function renderAgentHeader() {
        <span>${esc(a.kind)} · ${esc(a.repo)}${a.branch ? " · " + esc(a.branch) : ""}</span>${reviewTag(a.review)}`
     : gone ? `This agent has stopped.` : `Loading…`);
   for (const b of $("#keys").children) b.disabled = gone;
-  $("#keys [data-destroy]").hidden = !!a?.main;
+  $("#more").disabled = gone;
   msg.disabled = gone;
   msg.placeholder = gone ? "This agent has stopped" : a && a.status === "blocked" ? "Answer…" : "Reply…";
   syncSend();
