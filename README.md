@@ -178,6 +178,19 @@ prompt_file = "loops/deps.md"   # relative to ~/.config/agentctl
 max_waiting = 1                 # never a second deps PR while one is open
 ```
 
+**Templates.** A prompt file can start with the loop's settings, as TOML between `+++` lines. Then one file is a loop for many repos, and the agent only gets the prompt:
+
+```markdown
++++
+every = "72h"
+max_waiting = 1
+backoff = true
++++
+Find and make small UX improvements in this product...
+```
+
+`agentctl loop add ux` in a repo (or `myapp/ux` from anywhere) adds `[repos.myapp.loops.ux]` with `prompt_file = "loops/ux.md"` to your config, from `~/.config/agentctl/loops/ux.md`. A key in the config, or in the repo's `.agentctl.toml`, wins over the template, so one repo can run it `every = "24h"`. `agentctl loop remove ux` takes it out again.
+
 **Runs never pile up.** A run is busy until it reaches `free_at`: `pr` (default) when its PR is out or it found nothing, `idle` when its first turn ended, `gone` when its worktree is removed. While `max_open` (default 1) runs are busy, or `max_waiting` (default 3) of the loop's PRs are open, the next run waits. There is never more than one waiting run, so a Mac that slept all night runs the loop once.
 
 **Each run knows what the runs before it found.** It writes its result to `.agentctl/loop-result.md` (`Result: pr`, `report` or `nothing`, then a few lines). The watch service keeps the last 20 per loop in `~/.local/state/agentctl/loops/`, and the next run gets the last 5, plus the loop's open PRs, so it does not do the same work again. By default (`ship = true`) the agent opens a ready PR with `agentctl ship` (`ship = "draft"`: a draft); when there is nothing to do it destroys its worktree. `ship = false` makes a report instead: no code, no PR, and `free_at` is `idle`.
@@ -189,7 +202,7 @@ agentctl loop run sentry     # run now (when there is room)
 agentctl loop pause sentry   # and resume
 ```
 
-A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. The other keys come from the repo file, and the ones you set win. A loop runs on the machine `machine` names, else on the repo's `default_machine`, else on the machine whose own `config.toml` has it (loops in the config `machine sync` sends, `hub.toml`, do not run by themselves). For a group it is one of its machines, the same one every time, so the loop's history stays in one place. Each run costs tokens, also when it finds nothing: `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops with their last result (tap one for all of it), Run now and Pause. Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
+A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. `agentctl loop add sentry` writes that for you, and `agentctl loop remove sentry` takes the table out again (it asks first when you set more keys there). The other keys come from the repo file, and the ones you set win. A loop runs on the machine `machine` names, else on the repo's `default_machine`, else on the machine whose own `config.toml` has it (loops in the config `machine sync` sends, `hub.toml`, do not run by themselves). For a group it is one of its machines, the same one every time, so the loop's history stays in one place. Each run costs tokens, also when it finds nothing: `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops with their last result (tap one for all of it), Run now and Pause. Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
 
 ## Whiteboard
 

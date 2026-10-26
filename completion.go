@@ -214,7 +214,7 @@ _agentctl() {
         upload)
           _arguments $common '*:file:_files' ;;
         loop|loops)
-          _arguments $common '--all[every result]' '1:action:(list show run pause resume)' '2:loop:' ;;
+          _arguments $common '--all[every result]' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
         board|share|unshare)
           _arguments $common '1:worktree:_agentctl_names' ;;
         ship)

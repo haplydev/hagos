@@ -345,3 +345,145 @@ func TestLoopReports(t *testing.T) {
 		t.Error("loopOfBranch")
 	}
 }
+
+func TestLoopAddRemove(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	path := filepath.Join(home, "agentctl", "config.toml")
+	orig := `agent = "claude"
+
+[repos.myrepo]
+agent = "codex"
+
+# other
+[repos.other]
+agent = "claude"
+`
+	os.WriteFile(path, []byte(orig), 0o644)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte(`
+[loops.ux]
+every = "24h"
+prompt = "Improve the UX."
+`), 0o644)
+	a := &app{r: &Repo{Primary: repo, Name: "myrepo"}}
+	read := func() string { b, _ := os.ReadFile(path); return string(b) }
+	isOn := func() bool {
+		cfg, err := loadConfig(a.r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.Loops["ux"].on()
+	}
+
+	if err := a.loopTurn("ux", true); err != nil {
+		t.Fatal(err)
+	}
+	if !isOn() || !strings.Contains(read(), "agent = \"codex\"\n\n[repos.myrepo.loops.ux]\non = true\n\n# other\n[repos.other]") {
+		t.Errorf("add:\n%s", read())
+	}
+	if err := a.loopTurn("ux", true); err != nil { // already on: no change
+		t.Fatal(err)
+	}
+	if err := a.loopTurn("myrepo/ux", false); err != nil {
+		t.Fatal(err)
+	}
+	if isOn() || read() != orig {
+		t.Errorf("remove:\n%s", read())
+	}
+
+	// Your own keys stay when you turn it on, and remove asks before it drops them.
+	os.WriteFile(path, []byte(orig+"\n[repos.myrepo.loops.ux]\non = false\nmax_open = 2\n"), 0o644)
+	if err := a.loopTurn("ux", true); err != nil {
+		t.Fatal(err)
+	}
+	if !isOn() || !strings.Contains(read(), "[repos.myrepo.loops.ux]\non = true\nmax_open = 2\n") {
+		t.Errorf("add over on = false:\n%s", read())
+	}
+	if err := a.loopTurn("ux", false); err == nil || !strings.Contains(err.Error(), "max_open") {
+		t.Errorf("remove without --yes: %v", err)
+	}
+	a.o.yes = true
+	if err := a.loopTurn("ux", false); err != nil || isOn() || strings.Contains(read(), "loops") {
+		t.Errorf("remove --yes: %v\n%s", err, read())
+	}
+
+	if err := a.loopTurn("deps", true); err == nil || !strings.Contains(err.Error(), "it has ux") {
+		t.Errorf("unknown loop: %v", err)
+	}
+}
+
+func TestLoopTemplate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	write("loops/ux.md", "+++\nevery = \"72h\"\nmax_waiting = 1\nbackoff = true\nship = \"draft\"\n+++\nImprove the UX.\n")
+	write("loops/bad.md", "+++\nprompt = \"no\"\n+++\nx\n")
+	write("config.toml", `
+[repos.myrepo.loops.ux]
+prompt_file = "loops/ux.md"
+backoff = false
+
+[repos.myrepo.loops.bad]
+prompt_file = "loops/bad.md"
+`)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.ux]\nevery = \"24h\"\nmax_waiting = 2\n"), 0o644)
+
+	r := &Repo{Primary: repo, Name: "myrepo"}
+	cfg, err := loadConfig(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The template is the default, the repo file wins over it, your config over both.
+	l := cfg.Loops["ux"]
+	if l.Every != "24h" || l.MaxWaiting != 2 || l.Backoff || l.Ship != "draft" || l.problem() != "" {
+		t.Errorf("ux = %+v, problem %q", l, l.problem())
+	}
+	p, err := loopPrompt(loopDef{repo: r, name: "ux", l: l}, &loopEntry{}, nil)
+	if err != nil || !strings.HasPrefix(p, "Improve the UX.\n") || strings.Contains(p, "+++") {
+		t.Errorf("prompt %v:\n%s", err, p)
+	}
+	if p := cfg.Loops["bad"].problem(); !strings.Contains(p, "prompt belongs in the config") {
+		t.Errorf("bad template: %q", p)
+	}
+
+	for in, want := range map[string][2]string{
+		"+++\na = 1\n+++\nhi\n": {"a = 1\n", "hi\n"},
+		"no front\n+++\n":       {"", "no front\n+++\n"},
+		"+++\nnever closed\n":   {"", "+++\nnever closed\n"},
+	} {
+		if f, b := splitFrontMatter(in); f != want[0] || b != want[1] {
+			t.Errorf("splitFrontMatter(%q) = %q, %q", in, f, b)
+		}
+	}
+}
+
+func TestLoopAddTemplate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
+	path := filepath.Join(home, "agentctl", "config.toml")
+	os.WriteFile(filepath.Join(home, "agentctl", "loops", "deps.md"), []byte("+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n"), 0o644)
+	orig := "[repos.myrepo]\nagent = \"codex\"\n"
+	os.WriteFile(path, []byte(orig), 0o644)
+	a := &app{r: &Repo{Primary: t.TempDir(), Name: "myrepo"}}
+	read := func() string { b, _ := os.ReadFile(path); return string(b) }
+
+	if err := a.loopTurn("deps", true); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := loadConfig(a.r)
+	if l := cfg.Loops["deps"]; !l.on() || l.Every != "24h" || read() != orig+"\n[repos.myrepo.loops.deps]\nprompt_file = \"loops/deps.md\"\n" {
+		t.Errorf("add: %+v\n%s", l, read())
+	}
+	// Only the template's own prompt_file: remove does not ask.
+	if err := a.loopTurn("deps", false); err != nil || read() != orig {
+		t.Errorf("remove: %v\n%s", err, read())
+	}
+	if err := a.loopTurn("ux", true); err == nil || !strings.Contains(err.Error(), "templates in") || !strings.Contains(err.Error(), "deps") {
+		t.Errorf("unknown: %v", err)
+	}
+}

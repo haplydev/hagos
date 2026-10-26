@@ -45,7 +45,10 @@ Usage:
                                    run in a new worktree; show <loop> prints the
                                    unread reports, else the last result (--all:
                                    every one), run <loop> starts one now,
-                                   pause / resume <loop>
+                                   pause / resume <loop>, add / remove <loop>
+                                   turns on or off a loop of the repo's
+                                   .agentctl.toml or a template in
+                                   ~/.config/agentctl/loops
   agentctl board [name]            the agent explains its change on Whiteboard
                                    (dev.fast), which then opens it
   agentctl config [edit]           show the config in use here (merged, with its

@@ -131,6 +131,7 @@ func loadConfig(r *Repo) (Config, error) {
 		return cfg, err
 	}
 	if r.Primary == "" {
+		cfg.loopTemplates()
 		return cfg, nil // outside a repo: only the home config applies
 	}
 	cfg.layer = "local"
@@ -146,7 +147,17 @@ func loadConfig(r *Repo) (Config, error) {
 		}
 		cfg.Sources = append(cfg.Sources, local)
 	}
+	cfg.loopTemplates()
 	return cfg, nil
+}
+
+// loopTemplates fills in each loop's defaults from its prompt file, once
+// every config file has had its say.
+func (cfg *Config) loopTemplates() {
+	for name, l := range cfg.Loops {
+		l.applyTemplate()
+		cfg.Loops[name] = l
+	}
 }
 
 // applyHome applies a home config file (missing is fine): its top level,

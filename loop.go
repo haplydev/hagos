@@ -49,7 +49,7 @@ type LoopConfig struct {
 	Every      string   `toml:"every,omitempty"`       // a duration: 30m, 2h, 24h
 	At         []string `toml:"at,omitempty"`          // times of day: ["09:00", "14:00"]
 	Prompt     string   `toml:"prompt,omitempty"`      // what each run does
-	PromptFile string   `toml:"prompt_file,omitempty"` // or the prompt from a file (relative to the config folder)
+	PromptFile string   `toml:"prompt_file,omitempty"` // or the prompt from a file (relative to the config folder), which may hold the defaults (see applyTemplate)
 	Agent      string   `toml:"agent,omitempty"`       // default: the repo's agent
 	Machine    string   `toml:"machine,omitempty"`     // the machine or group that runs it (default: default_machine)
 	FreeAt     string   `toml:"free_at,omitempty"`     // idle, pr or gone (default: pr, idle for reports)
@@ -59,9 +59,11 @@ type LoopConfig struct {
 	Backoff    bool     `toml:"backoff,omitempty"`     // run less often while it finds nothing
 	On         *bool    `toml:"on,omitempty"`          // false turns it off; true turns on a loop of <repo>/.agentctl.toml
 
-	home bool            // a home config (hub.toml or config.toml) has it, so it may run
-	own  bool            // this machine's own config.toml has it
-	mine map[string]bool // keys a home config set: the repo's .agentctl.toml does not change them
+	home    bool            // a home config (hub.toml or config.toml) has it, so it may run
+	own     bool            // this machine's own config.toml has it
+	mine    map[string]bool // keys a home config set: the repo's .agentctl.toml does not change them
+	set     map[string]bool // keys any config file set: the prompt file's defaults do not change them
+	tmplErr string          // the prompt file's defaults cannot be read
 }
 
 // applyLoops merges [loops.<loop>] key by key, so the home config can turn
@@ -104,6 +106,12 @@ func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repo
 		}
 		known[key] = true
 		p, ok := raw[key]
+		if ok {
+			if l.set == nil {
+				l.set = map[string]bool{}
+			}
+			l.set[key] = true
+		}
 		if !ok || (repoFile && l.mine[key]) {
 			continue
 		}
@@ -131,6 +139,83 @@ func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repo
 		}
 	}
 	return l.check()
+}
+
+// A prompt file can start with the loop's defaults, as TOML between +++
+// lines, so one file is a template for loops in many repos:
+//
+//	+++
+//	every = "72h"
+//	max_waiting = 1
+//	+++
+//	Find and make small UX improvements...
+//
+// Keys a config file sets win. The agent only gets the prompt.
+const frontMatter = "+++"
+
+// splitFrontMatter splits a prompt file into its defaults and its prompt.
+func splitFrontMatter(text string) (front, prompt string) {
+	first, rest, _ := strings.Cut(text, "\n")
+	if strings.TrimSpace(first) != frontMatter {
+		return "", text
+	}
+	for i := 0; i < len(rest); {
+		line, _, _ := strings.Cut(rest[i:], "\n")
+		if strings.TrimSpace(line) == frontMatter {
+			return rest[:i], strings.TrimPrefix(rest[i+len(line):], "\n")
+		}
+		i += len(line) + 1
+	}
+	return "", text // no closing line: all of it is the prompt
+}
+
+func (l LoopConfig) promptPath() string {
+	path := expandHome(l.PromptFile)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(configHome(), path)
+	}
+	return path
+}
+
+// applyTemplate fills in the keys no config file set from the prompt
+// file's defaults. A file that cannot be read is for the run to report.
+func (l *LoopConfig) applyTemplate() {
+	if l.PromptFile == "" {
+		return
+	}
+	data, err := os.ReadFile(l.promptPath())
+	if err != nil {
+		return
+	}
+	front, _ := splitFrontMatter(string(data))
+	if front == "" {
+		return
+	}
+	fail := func(err error) { l.tmplErr = fmt.Sprintf("%s: %v", tilde(l.promptPath()), err) }
+	var raw map[string]toml.Primitive
+	md, err := toml.Decode(front, &raw)
+	if err != nil {
+		fail(err)
+		return
+	}
+	for _, k := range []string{"prompt", "prompt_file", "on"} {
+		if _, ok := raw[k]; ok {
+			fail(fmt.Errorf("%s belongs in the config, not in the template", k))
+			return
+		}
+	}
+	var t LoopConfig
+	if err := t.apply(md, raw, false); err != nil {
+		fail(err)
+		return
+	}
+	v, tv := reflect.ValueOf(l).Elem(), reflect.ValueOf(&t).Elem()
+	for i := 0; i < v.NumField(); i++ {
+		key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("toml"), ",")
+		if t.set[key] && !l.set[key] {
+			v.Field(i).Set(tv.Field(i))
+		}
+	}
 }
 
 // check finds values that cannot work. What is missing (a prompt, when to
@@ -164,6 +249,8 @@ func (l LoopConfig) check() error {
 // problem says why a loop that is on cannot run, or "".
 func (l LoopConfig) problem() string {
 	switch {
+	case l.tmplErr != "":
+		return l.tmplErr
 	case l.Prompt == "" && l.PromptFile == "":
 		return "no prompt"
 	case l.Every == "" && len(l.At) == 0:
@@ -952,15 +1039,11 @@ func (lr *loopRunner) start(s loopStart) {
 func loopPrompt(d loopDef, e *loopEntry, history []loopResult) (string, error) {
 	prompt := d.l.Prompt
 	if d.l.PromptFile != "" {
-		path := expandHome(d.l.PromptFile)
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(configHome(), path)
-		}
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(d.l.promptPath())
 		if err != nil {
 			return "", fmt.Errorf("prompt_file: %w", err)
 		}
-		prompt = string(data)
+		_, prompt = splitFrontMatter(string(data))
 	}
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(prompt))
@@ -1021,9 +1104,14 @@ func (a *app) loopCmd(args []string) error {
 			return json.NewEncoder(os.Stdout).Encode(loopRows(defs, costs))
 		}
 		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
+	case "add", "remove", "rm":
+		if len(args) != 1 {
+			return fmt.Errorf("usage: agentctl loop %s <loop> (or <repo>/<loop>)", sub)
+		}
+		return a.loopTurn(args[0], sub == "add")
 	case "show", "run", "pause", "resume":
 	default:
-		return errors.New("usage: agentctl loop [list | show <loop> [--all] | run <loop> | pause <loop> | resume <loop>]")
+		return errors.New("usage: agentctl loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> | pause <loop> | resume <loop>]")
 	}
 	if len(args) != 1 {
 		return fmt.Errorf("usage: agentctl loop %s <loop>", sub)
@@ -1067,7 +1155,7 @@ func (a *app) loopCmd(args []string) error {
 // room. It says what happens next.
 func runLoopNow(d loopDef) (string, error) {
 	if !d.l.on() {
-		return "", fmt.Errorf("%s is off; turn it on in %s with [repos.%s.loops.%s] on = true", d.key(), tilde(filepath.Join(configHome(), "config.toml")), d.repo.Name, d.name)
+		return "", fmt.Errorf("%s is off; turn it on with agentctl loop add %s", d.key(), d.key())
 	}
 	if p := d.problem(); p != "" {
 		return "", fmt.Errorf("%s: %s", d.key(), p)
@@ -1088,6 +1176,182 @@ func runLoopNow(d loopDef) (string, error) {
 		return d.key() + " starts within a minute.", nil
 	}
 	return d.key() + " is full, so it starts as soon as there is room.", nil
+}
+
+// loopTurn turns a loop of <repo>/.agentctl.toml on (add) or off (remove)
+// in the home config.toml: add writes [repos.<repo>.loops.<loop>] on = true,
+// remove takes that table out again.
+func (a *app) loopTurn(arg string, on bool) error {
+	repo, name := "", arg
+	if i := strings.LastIndex(arg, "/"); i > 0 {
+		repo, name = arg[:i], arg[i+1:]
+	}
+	r := a.r
+	repo = firstNonEmpty(repo, a.o.repo)
+	if inRepo := r != nil && (r.Name == repo || strings.HasSuffix(r.Primary, "/"+repo)); repo != "" && !inRepo {
+		var err error
+		if r, err = pickRepo(a.cfg, repo, Task{}); err != nil {
+			return err
+		}
+	}
+	if r == nil {
+		verb := "remove"
+		if on {
+			verb = "add"
+		}
+		return fmt.Errorf("run it in the repo, or say which: agentctl loop %s myapp/%s", verb, name)
+	}
+	cfg, err := loadConfig(r)
+	if err != nil {
+		return err
+	}
+	key := r.Name + "/" + name
+	l, ok := cfg.Loops[name]
+	// Not a loop of the repo yet: a template in ~/.config/agentctl/loops
+	// makes one.
+	templateFile := filepath.Join("loops", name+".md")
+	_, noTemplate := os.Stat(filepath.Join(configHome(), templateFile))
+	if !ok && (!on || noTemplate != nil) {
+		var has []string
+		if names := sortedKeys(cfg.Loops); len(names) > 0 {
+			has = append(has, "it has "+strings.Join(names, ", "))
+		}
+		if names := loopTemplateNames(); len(names) > 0 && on {
+			has = append(has, "the templates in "+tilde(filepath.Join(configHome(), "loops"))+" are "+strings.Join(names, ", "))
+		}
+		if len(has) == 0 {
+			return fmt.Errorf("%s has no loop called %s; make a template for it in %s (see the README)", r.Name, name, tilde(filepath.Join(configHome(), templateFile)))
+		}
+		return fmt.Errorf("%s has no loop called %s; %s", r.Name, name, strings.Join(has, "; "))
+	}
+
+	path := filepath.Join(configHome(), "config.toml")
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	text, table, parent := string(data), "repos."+tomlKey(r.Name)+".loops."+tomlKey(name), "repos."+tomlKey(r.Name)
+	switch {
+	case on && !ok:
+		text = addTable(text, table, parent, "prompt_file = "+tomlString(filepath.ToSlash(templateFile)))
+	case on && l.on():
+		fmt.Printf("%s is already on (%s)\n", key, l.schedule())
+		return nil
+	case on:
+		text = turnOnTable(text, table, parent)
+	default:
+		s, e, found := tableBounds(text, table)
+		if !found {
+			if l.on() {
+				return fmt.Errorf("%s is on in %s, which machine sync writes; take it out of the config.toml on the Mac that syncs", key, hubConfigFile)
+			}
+			fmt.Printf("%s is not on\n", key)
+			return nil
+		}
+		if more := loopKeys(text[s:e], r.Name, name); len(more) > 0 && !a.o.yes {
+			q := fmt.Sprintf("[%s] in %s also sets %s. Remove it all?", table, tilde(path), strings.Join(more, ", "))
+			if !interactive() {
+				return fmt.Errorf("%s; pass --yes to remove it", strings.TrimSuffix(q, " Remove it all?"))
+			}
+			if !confirm(q) {
+				return errors.New("nothing changed")
+			}
+		}
+		text = removeTable(text, table)
+	}
+	if err := writeTOML(path, text); err != nil {
+		return err
+	}
+
+	if cfg, err = loadConfig(r); err != nil {
+		return err
+	}
+	l, ok = cfg.Loops[name]
+	switch {
+	case on && !l.on():
+		return fmt.Errorf("wrote %s, but %s is still off: check it with agentctl config", tilde(path), key)
+	case !on && l.on():
+		return fmt.Errorf("took %s out of %s, but it is still on (from %s?)", key, tilde(path), hubConfigFile)
+	case !on && ok:
+		fmt.Printf("%s is off\n", key)
+		return nil
+	case !on:
+		fmt.Printf("%s is removed\n", key)
+		return nil
+	}
+	fmt.Printf("%s is on: %s\n", key, l.schedule())
+	d := loopDef{repo: r, cfg: cfg, name: name, l: l}
+	if p := d.problem(); p != "" {
+		fmt.Printf("It cannot run yet: %s\n", p)
+	} else if m, here, _ := d.machine(); !here && m != "" {
+		fmt.Printf("It runs on %s: agentctl machine sync sends it there\n", m)
+	}
+	return nil
+}
+
+// turnOnTable sets on = true in the [table] table, or adds the table after
+// [parent] (or at the end).
+func turnOnTable(text, table, parent string) string {
+	s, e, ok := tableBounds(text, table)
+	if !ok {
+		return addTable(text, table, parent, "on = true")
+	}
+	sec := text[s:e]
+	strs := stringRanges(sec)
+	for _, loc := range loopOnKey.FindAllStringIndex(sec, -1) {
+		if !inString(strs, loc[0]) {
+			return text[:s] + sec[:loc[0]] + "on = true" + sec[loc[1]:] + text[e:]
+		}
+	}
+	h := headerLocs(sec)[0][1]
+	return text[:s] + sec[:h] + "\non = true" + sec[h:] + text[e:]
+}
+
+// addTable adds [table] with body after the [parent] table and its
+// subtables, or at the end.
+func addTable(text, table, parent, body string) string {
+	section := "[" + table + "]\n" + body
+	if _, e, ok := tableBounds(text, parent); ok {
+		if rest := text[e:]; strings.TrimSpace(rest) != "" {
+			return text[:e] + "\n\n" + section + rest
+		}
+		return text[:e] + "\n\n" + section + "\n"
+	}
+	return replaceTable(text, table, section)
+}
+
+// loopTemplateNames lists the templates in ~/.config/agentctl/loops.
+func loopTemplateNames() []string {
+	files, _ := filepath.Glob(filepath.Join(configHome(), "loops", "*.md"))
+	var names []string
+	for _, f := range files {
+		if name := strings.TrimSuffix(filepath.Base(f), ".md"); slugify(name, 30) == name {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+var loopOnKey = regexp.MustCompile(`(?m)^[ \t]*on[ \t]*=.*$`)
+
+// loopKeys lists the keys other than on in a loop's table.
+func loopKeys(section, repo, name string) []string {
+	var raw struct {
+		Repos map[string]struct {
+			Loops map[string]map[string]any `toml:"loops"`
+		} `toml:"repos"`
+	}
+	if _, err := toml.Decode(section, &raw); err != nil {
+		return []string{"keys agentctl cannot read"}
+	}
+	var keys []string
+	t := raw.Repos[repo].Loops[name]
+	for _, k := range sortedKeys(t) {
+		if k != "on" && (k != "prompt_file" || t[k] != "loops/"+name+".md") {
+			keys = append(keys, k)
+		}
+	}
+	return keys
 }
 
 func pauseLoop(d loopDef, pause bool) error {
