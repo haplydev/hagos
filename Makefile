@@ -3,7 +3,7 @@ VERSION := $(shell git log -1 --format=%cd --date=format:%Y%m%d.%H%M 2>/dev/null
 LDFLAGS := -X main.version=$(VERSION)
 DIST := $(HOME)/.local/share/agentctl/dist
 
-install: dist
+install: dist plugin
 	@# Build next to the target and move it into place: overwriting a binary in
 	@# place makes macOS kill the new one (OS_REASON_CODESIGNING).
 	@mkdir -p $(HOME)/.local/bin
@@ -22,6 +22,17 @@ install: dist
 	@# Load the watcher again (starts at once) if it is installed.
 	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist 2>/dev/null || true; fi
 	@if [ -n "$$(herdr machine list --json 2>/dev/null | grep '"id"')" ]; then echo "Other machines still run the old agentctl: make sync (or agentctl machine sync)"; fi
+
+# The agentctl-review Claude Code mod, for the user: every session draws reviews as a card.
+# The marketplace is a folder, so Claude reads the copy here; /reload-plugins picks up a change.
+PLUGIN := $(HOME)/.local/share/agentctl/claude-plugin
+plugin:
+	@if command -v claude >/dev/null; then \
+		mkdir -p $(PLUGIN) && rsync -a --delete --exclude .claude-plugin/types --exclude tests claude-plugin/ $(PLUGIN)/ && \
+		{ claude plugin marketplace list 2>/dev/null | grep -q '❯ agentctl$$' || claude plugin marketplace add $(PLUGIN) >/dev/null; } && \
+		{ claude plugin list 2>/dev/null | grep -q 'agentctl-review@agentctl' || claude plugin install agentctl-review@agentctl --scope user >/dev/null; } && \
+		echo "Claude Code mod agentctl-review installed (run /reload-plugins in open sessions)"; \
+	fi
 
 # agentctl for other machines, which agentctl machine add/sync copies there.
 dist:
@@ -50,4 +61,4 @@ check:
 fmt:
 	gofmt -l -w .
 
-.PHONY: install dist sync test check fmt
+.PHONY: install plugin dist sync test check fmt

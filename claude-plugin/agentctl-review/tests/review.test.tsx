@@ -1,0 +1,80 @@
+import { expect, test } from 'claude-code/testing'
+
+const REVIEW = `# Review of hanse/foo
+
+Mostly fine. One bug in the parser.
+
+## 1. Off by one in the loop
+
+**Severity:** high · **Where:** \`review.go:120-140\`
+
+The loop skips the last line.
+
+**Fix:** use \`<=\`.
+
+---
+
+## 2. Missing test
+
+**Severity:** low · **Where:** \`a.go:1\`, \`b.go:2-3\`
+
+No test for empty input.
+`
+
+const output = (filePath: string) => ({
+  type: 'text',
+  file: { filePath, content: REVIEW, numLines: 20, startLine: 1, totalLines: 20 },
+})
+
+const row = (file_path: string) =>
+  ({
+    plugin: 'agentctl-review',
+    component: 'ToolResult',
+    requestId: 'toolu_1',
+    props: { tool_use_id: 'toolu_1', tool: 'Read', output: output(file_path), isErrored: false, isExpanded: false },
+  }) as const
+
+test('a review read draws as a card with each finding', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...row('/w/.agentctl/review.md'), surface })
+    expect((await ui.find({ type: 'Text', text: /Review of hanse\/foo/ }))?.text).toContain('Review of hanse/foo')
+    expect((await ui.find({ type: 'Text', text: /2 findings/ }))?.text).toContain('2 findings')
+    expect((await ui.find({ type: 'Text', text: /HIGH/ }))?.text).toContain('HIGH')
+    expect((await ui.find({ type: 'Text', text: /review\.go:120-140/ }))?.text).toContain('review.go:120-140')
+    expect((await ui.find({ type: "Text", text: /a\.go:1, b\.go:2-3/ }))?.text).toContain("a.go:1, b.go:2-3")
+    expect(await ui.find({ type: 'Text', text: /engine/ })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('another Read is left to the engine', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  const ui = await $.ui.mount({ ...row('/w/main.go'), surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
+  await ui.unmount()
+})
+
+test('a folded group keeps its line and gets the card under it', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>Read 2 files</Text>
+  })
+  const call = (id: string, path: string) => ({
+    tool_use_id: id, tool: 'Read', input: { file_path: path },
+    isRunning: false, isErrored: false, isInterrupted: false, output: output(path),
+  })
+  const ui = await $.ui.mount({
+    plugin: 'agentctl-review', component: 'ToolGroup', requestId: 'g1', surface: 'terminal',
+    props: { calls: [call('a', '/w/main.go'), call('b', '/w/.agentctl/review.md')], isActive: false, isExpanded: false },
+  })
+  expect((await ui.find({ type: 'Text', text: /Read 2 files/ }))?.text).toBe('Read 2 files')
+  expect((await ui.find({ type: 'Text', text: /REVIEWER/ }))?.text).toContain('REVIEWER')
+  await ui.unmount()
+})

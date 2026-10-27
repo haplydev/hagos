@@ -1,0 +1,5 @@
+{
+  "name": "agentctl",
+  "owner": { "name": "Hans-Kristian Koren" },
+  "plugins": [{ "name": "agentctl-review", "source": "./agentctl-review" }]
+}
