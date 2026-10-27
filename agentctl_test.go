@@ -1265,7 +1265,8 @@ func TestSaveWork(t *testing.T) {
 	// Saved work older than savedWorkDays goes.
 	old := savedWorkRefs + "/old"
 	cmd := exec.Command("git", "-C", wt, "commit-tree", "HEAD^{tree}", "-m", "old")
-	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatal(err)
