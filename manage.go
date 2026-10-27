@@ -508,7 +508,10 @@ func saveWork(t *target) (string, error) {
 	defer os.Remove(index)
 	gitIndex := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", t.path}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
+		// agentctl makes the commit, and git may not know the user (a VM, CI).
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index,
+			"GIT_AUTHOR_NAME=agentctl", "GIT_AUTHOR_EMAIL=agentctl@localhost",
+			"GIT_COMMITTER_NAME=agentctl", "GIT_COMMITTER_EMAIL=agentctl@localhost")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
