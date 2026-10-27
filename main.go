@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -782,15 +784,20 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 // quote and all. A longer prompt goes in a file.
 const maxTypedPrompt = 600
 
-// promptFile writes a long prompt to .agentctl/prompt-<agent>.md in the
-// pane's folder (line breaks kept) and returns the short prompt to type.
+// promptFile writes a long prompt to .agentctl/prompt-<agent>-<hash>.md in
+// the pane's folder (line breaks kept) and returns the short prompt to type.
+// The hash keeps each prompt in its own file, so a later prompt never changes
+// what an earlier one pointed at (the agentctl-review mod shows the file
+// where the short prompt is).
 func (a *app) promptFile(pane, agent, prompt string) (string, error) {
 	dir, err := a.h.PaneCwd(pane)
 	if err != nil {
 		return "", err
 	}
-	rel := ".agentctl/prompt-" + agent + ".md"
-	if err := writeIn(dir, rel, []byte(strings.TrimSpace(prompt)+"\n"), 0o644); err != nil {
+	data := []byte(strings.TrimSpace(prompt) + "\n")
+	sum := sha256.Sum256(data)
+	rel := ".agentctl/prompt-" + agent + "-" + hex.EncodeToString(sum[:4]) + ".md"
+	if err := writeIn(dir, rel, data, 0o644); err != nil {
 		return "", err
 	}
 	if r, err := findRepo(dir); err == nil {

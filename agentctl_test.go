@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1538,10 +1539,11 @@ func TestLongPromptGoesInAFile(t *testing.T) {
 	}
 	long := "Work on ENG-1.\n\n" + strings.Repeat("Some context about ports and the review. ", 40)
 	name, args := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, "w1:p1", "eng-1", long)
-	if len(args) != 3 || len(args[2]) > 100 || !strings.Contains(args[2], ".agentctl/prompt-"+name+".md") {
+	m := regexp.MustCompile(`\.agentctl/prompt-` + name + `-[0-9a-f]{8}\.md`).FindString(args[len(args)-1])
+	if len(args) != 3 || len(args[2]) > 100 || m == "" {
 		t.Fatalf("args = %q", args)
 	}
-	data, err := os.ReadFile(filepath.Join(wt, ".agentctl", "prompt-"+name+".md"))
+	data, err := os.ReadFile(filepath.Join(wt, m))
 	if err != nil || strings.TrimSpace(string(data)) != strings.TrimSpace(long) {
 		t.Errorf("prompt file (line breaks kept): %q, %v", data, err)
 	}
@@ -1563,5 +1565,28 @@ func TestConfigWhere(t *testing.T) {
 		if got := configWhere(c.sources); got != c.want {
 			t.Errorf("configWhere(%q) = %q, want %q", c.sources, got, c.want)
 		}
+	}
+}
+
+func TestPromptFileKeepsEachPrompt(t *testing.T) {
+	dir := t.TempDir()
+	herdr := "#!/bin/sh\necho '{\"result\":{\"pane\":{\"cwd\":\"" + dir + "\"}}}'\n"
+	if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte(herdr), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	a := &app{}
+
+	first, err := a.promptFile("w1:p1", "claude", "First task.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _ := a.promptFile("w1:p1", "claude", "Second task.")
+	if first == second {
+		t.Fatalf("two prompts point at the same file: %q", first)
+	}
+	path := regexp.MustCompile(`\.agentctl/\S+\.md`).FindString(first)
+	if data, err := os.ReadFile(filepath.Join(dir, path)); err != nil || string(data) != "First task.\n" {
+		t.Errorf("the first prompt's file changed: %q, %v", data, err)
 	}
 }
