@@ -5,6 +5,12 @@ import { isReviewPath, parseReview, type Severity } from './parse'
 // The prompt agentctl sends the coder when a review is done (defaultFixPrompt in review.go).
 const handover = /^A reviewer looked at your changes\./
 
+// The short prompt agentctl types when the task is too long to type (promptFile in main.go).
+const taskPrompt = /^Your task is in (\.agentctl\/prompt-[\w.-]+\.md)\. Read it and do what it says\.$/
+
+// What each task prompt row showed first, by row: agentctl writes the file again for the next task.
+const tasks = new Map<string, string>()
+
 const color: Record<Severity, string> = {
   high: 'error',
   medium: 'warning',
@@ -118,6 +124,34 @@ export const register: Register = on => {
           {' REVIEW '}
         </Text>
         <Text>The reviewer is done. Fixing the findings.</Text>
+      </Box>
+    )
+  })
+
+  // agentctl's "Your task is in .agentctl/prompt-x.md" prompt: show the task itself.
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    const m = taskPrompt.exec(e.props.text.trim())
+    if (e.props.isExpanded || !m) return next(e)
+    const path = m[1] ?? ''
+    let task = tasks.get(e.requestId)
+    if (task === undefined) {
+      task = await $.fs.read(path).catch(() => '')
+      if (task) tasks.set(e.requestId, task)
+    }
+    if (!task) return next(e)
+    const width = Math.min(e.viewport?.columns ?? 100, 110) - 2
+    const { Box, Text, Markdown } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column" borderStyle="round" borderColor="claude" paddingX={1} width={width}>
+        <Box gap={1}>
+          <Text inverse bold color="claude">
+            {' TASK '}
+          </Text>
+          <Text dimColor>{path}</Text>
+        </Box>
+        <Box marginTop={1}>
+          <Markdown text={task.trim()} />
+        </Box>
       </Box>
     )
   })

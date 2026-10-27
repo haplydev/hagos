@@ -78,3 +78,39 @@ test('a folded group keeps its line and gets the card under it', async ($, on) =
   expect((await ui.find({ type: 'Text', text: /REVIEWER/ }))?.text).toContain('REVIEWER')
   await ui.unmount()
 })
+
+const taskRow = (text: string) =>
+  ({
+    plugin: 'agentctl-review',
+    component: 'UserMessage',
+    requestId: 'msg_1',
+    props: { text, origin: { kind: 'unclassified' }, isExpanded: false },
+  }) as const
+
+test('a task file prompt shows the task in a card', async ($, on) => {
+  on('fs.read', () => ({ value: '# Charging\n\nMake the buffers a share of the range.' }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({
+      ...taskRow('Your task is in .agentctl/prompt-charging.md. Read it and do what it says.'),
+      surface,
+    })
+    expect((await ui.find({ type: 'Text', text: /TASK/ }))?.text).toContain('TASK')
+    expect((await ui.find({ type: 'Markdown' }))?.text).toContain('share of the range')
+    expect(await ui.find({ type: 'Text', text: /engine/ })).toBeUndefined()
+    await ui.unmount()
+  }
+})
+
+test('any other prompt is left to the engine', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  const ui = await $.ui.mount({ ...taskRow('Fix the tests'), surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
+  await ui.unmount()
+})
