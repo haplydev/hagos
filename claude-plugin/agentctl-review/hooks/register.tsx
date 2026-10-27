@@ -28,14 +28,28 @@ const label: Record<Severity, string> = {
 }
 
 type ReadOutput = { type?: string; file?: { filePath?: string; content?: string } } | undefined
+type BashOutput = { stdout?: string; stderr?: string } | undefined
 
-// reviewOf returns the review text of a finished Read of a review file, else undefined.
-function reviewOf(output: unknown): { path: string; content: string } | undefined {
-  const out = output as ReadOutput
-  const path = out?.file?.filePath
-  const content = out?.file?.content
-  if (out?.type !== 'text' || !isReviewPath(path) || !content) return undefined
-  return { path: path!, content }
+// catReview matches a shell command that only prints a review: `cat .agentctl/review.md`.
+const catReview = /^\s*cat\s+['"]?(\S*\.agentctl\/(?:review\.md|reviews\/[^\s'"/]+\.md))['"]?\s*$/
+
+// reviewOf returns the review a finished call printed: a Read of a review file, or a
+// shell `cat` of one (command is undefined where the row does not carry the input).
+function reviewOf(tool: string, output: unknown, command?: unknown): { path: string; content: string } | undefined {
+  if (tool === 'Read') {
+    const out = output as ReadOutput
+    const path = out?.file?.filePath
+    const content = out?.file?.content
+    if (out?.type !== 'text' || !isReviewPath(path) || !content) return undefined
+    return { path: path!, content }
+  }
+  if (tool === 'Bash') {
+    const m = typeof command === 'string' ? catReview.exec(command) : null
+    const content = (output as BashOutput)?.stdout ?? ''
+    if ((command !== undefined && !m) || !/^# Review\b/.test(content)) return undefined
+    return { path: m?.[1] ?? '', content }
+  }
+  return undefined
 }
 
 // card draws one review in a box of the reviewer's own colour.
@@ -90,19 +104,19 @@ function card($: EngineInterface, e: ResolveInput & { viewport?: { columns?: num
 }
 
 export const register: Register = on => {
-  // A Read of the review on its own row: draw the card in place of "Read N lines".
+  // A Read or `cat` of the review on its own row: draw the card in place of its output.
   on('ui.render', { component: 'ToolResult' }, ($, e, next) => {
-    if (e.props.tool !== 'Read' || e.props.isExpanded || e.props.isErrored) return next(e)
-    const r = reviewOf(e.props.output)
+    if (e.props.isExpanded || e.props.isErrored) return next(e)
+    const r = reviewOf(e.props.tool, e.props.output)
     return r ? card($, e, r.path, r.content, 'review') : next(e)
   })
 
-  // Reads folded into "Read 3 files": keep the line and draw a card under it per review read.
+  // Calls folded into "Read 3 files": keep the line and draw a card under it per review read.
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
     if (e.props.isExpanded) return next(e)
     const reviews = e.props.calls
-      .filter(c => c.tool === 'Read' && !c.isRunning && !c.isErrored)
-      .map(c => ({ id: c.tool_use_id ?? '', r: reviewOf(c.output) }))
+      .filter(c => !c.isRunning && !c.isErrored)
+      .map(c => ({ id: c.tool_use_id ?? '', r: reviewOf(c.tool, c.output, (c.input as { command?: unknown }).command ?? '') }))
       .filter(x => x.r !== undefined)
     if (reviews.length === 0) return next(e)
     const { Box } = $.ui.resolve(e)

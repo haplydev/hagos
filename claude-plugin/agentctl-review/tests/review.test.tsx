@@ -114,3 +114,24 @@ test('any other prompt is left to the engine', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /engine/ }))?.text).toBe('engine')
   await ui.unmount()
 })
+
+test('a shell cat of the review, folded into a group, gets the card', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>Read 1 file</Text>
+  })
+  const bash = (id: string, command: string, stdout: string) => ({
+    tool_use_id: id, tool: 'Bash', input: { command },
+    isRunning: false, isErrored: false, isInterrupted: false, output: { stdout, stderr: '' },
+  })
+  const ui = await $.ui.mount({
+    plugin: 'agentctl-review', component: 'ToolGroup', requestId: 'g2', surface: 'terminal',
+    props: {
+      calls: [bash('a', 'cat .agentctl/review.md', REVIEW), bash('b', 'cat notes.md', REVIEW)],
+      isActive: false, isExpanded: false,
+    },
+  })
+  expect((await ui.find({ type: 'Text', text: /Read 1 file/ }))?.text).toBe('Read 1 file')
+  expect((await ui.find({ type: 'Text', text: /2 findings/ }))?.text).toContain('2 findings')
+  await ui.unmount()
+})
