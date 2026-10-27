@@ -1590,3 +1590,23 @@ func TestPromptFileKeepsEachPrompt(t *testing.T) {
 		t.Errorf("the first prompt's file changed: %q, %v", data, err)
 	}
 }
+
+func TestSnapshotReviewKeepsTheSentReview(t *testing.T) {
+	wt := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.WriteFile(filepath.Join(wt, reviewFile), []byte("# Review of b\n\n## 1. First\n"), 0o644)
+	first, err := snapshotReview(wt)
+	if err != nil || !regexp.MustCompile(`^\.agentctl/review-[0-9a-f]{8}\.md$`).MatchString(first) {
+		t.Fatalf("snapshot = %q, %v", first, err)
+	}
+	if p := defaultFixPrompt(first); !strings.Contains(p, "The findings are in "+first+".") {
+		t.Errorf("the fix prompt does not name the copy: %q", p)
+	}
+	os.WriteFile(filepath.Join(wt, reviewFile), []byte("# Review of b\n\nNo findings.\n"), 0o644)
+	if second, _ := snapshotReview(wt); second == first {
+		t.Errorf("a new review got the old copy's name %q", first)
+	}
+	if data, _ := os.ReadFile(filepath.Join(wt, first)); !strings.Contains(string(data), "## 1. First") {
+		t.Errorf("the first copy changed: %q", data)
+	}
+}

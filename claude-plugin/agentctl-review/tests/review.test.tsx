@@ -135,3 +135,26 @@ test('a shell cat of the review, folded into a group, gets the card', async ($, 
   expect((await ui.find({ type: 'Text', text: /2 findings/ }))?.text).toContain('2 findings')
   await ui.unmount()
 })
+
+test('the handover prompt shows the review it names', async ($, on) => {
+  const read: string[] = []
+  on('fs.read', (_, e) => {
+    read.push(String((e as { path?: unknown }).path))
+    return { value: REVIEW }
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  const ui = await $.ui.mount({
+    ...taskRow(
+      'A reviewer looked at your changes. The findings are in .agentctl/review-1a2b3c4d.md. Read them, fix the ones you agree with, and explain briefly why for any you skip. Run the relevant tests. Do not commit .agentctl/review-1a2b3c4d.md.',
+    ),
+    requestId: 'msg_2',
+    surface: 'terminal',
+  })
+  expect((await ui.find({ type: 'Text', text: /REVIEWER/ }))?.text).toContain('REVIEWER')
+  expect((await ui.find({ type: 'Text', text: /2 findings/ }))?.text).toContain('2 findings')
+  expect(read.length === 1 && read[0]!.endsWith('/.agentctl/review-1a2b3c4d.md')).toBe(true)
+  await ui.unmount()
+})

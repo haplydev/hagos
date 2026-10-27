@@ -2,14 +2,25 @@ import type { EngineInterface, Register, ResolveInput } from 'claude-code'
 
 import { isReviewPath, parseReview, type Severity } from './parse'
 
-// The prompt agentctl sends the coder when a review is done (defaultFixPrompt in review.go).
-const handover = /^A reviewer looked at your changes\./
+// The prompt agentctl sends the coder when a review is done (defaultFixPrompt in review.go):
+// it names a copy of the review (review-<hash>.md), or review.md from older agentctl.
+const handover = /^A reviewer looked at your changes\. The findings are in (\.agentctl\/review(?:-[0-9a-f]+)?\.md)\./
 
 // The short prompt agentctl types when the task is too long to type (promptFile in main.go).
 const taskPrompt = /^Your task is in (\.agentctl\/prompt-[\w.-]+\.md)\. Read it and do what it says\.$/
 
-// What each task prompt row showed first, by row: agentctl writes the file again for the next task.
-const tasks = new Map<string, string>()
+// What each prompt row showed first, by row, so a file written again later does not change it.
+const shown = new Map<string, string>()
+
+// readOnce reads the file a prompt row names, once per row.
+async function readOnce($: EngineInterface, requestId: string, path: string): Promise<string> {
+  let text = shown.get(requestId)
+  if (text === undefined) {
+    text = await $.fs.read(path).catch(() => '')
+    if (text) shown.set(requestId, text)
+  }
+  return text
+}
 
 const color: Record<Severity, string> = {
   high: 'error',
@@ -128,18 +139,13 @@ export const register: Register = on => {
     )
   })
 
-  // agentctl's handover prompt: a short labelled row instead of the raw instruction.
-  on('ui.render', { component: 'UserMessage' }, ($, e, next) => {
-    if (e.props.isExpanded || !handover.test(e.props.text)) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
-    return (
-      <Box gap={1}>
-        <Text inverse bold color="claude">
-          {' REVIEW '}
-        </Text>
-        <Text>The reviewer is done. Fixing the findings.</Text>
-      </Box>
-    )
+  // agentctl's handover prompt: the review itself, so it shows however the agent reads it.
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    const m = handover.exec(e.props.text.trim())
+    if (e.props.isExpanded || !m) return next(e)
+    const path = m[1] ?? ''
+    const review = await readOnce($, e.requestId, path)
+    return review ? card($, e, path, review, 'handover') : next(e)
   })
 
   // agentctl's "Your task is in .agentctl/prompt-x.md" prompt: show the task itself.
@@ -147,11 +153,7 @@ export const register: Register = on => {
     const m = taskPrompt.exec(e.props.text.trim())
     if (e.props.isExpanded || !m) return next(e)
     const path = m[1] ?? ''
-    let task = tasks.get(e.requestId)
-    if (task === undefined) {
-      task = await $.fs.read(path).catch(() => '')
-      if (task) tasks.set(e.requestId, task)
-    }
+    const task = await readOnce($, e.requestId, path)
     if (!task) return next(e)
     const width = Math.min(e.viewport?.columns ?? 100, 110) - 2
     const { Box, Text, Markdown } = $.ui.resolve(e)

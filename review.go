@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -43,7 +45,12 @@ What is wrong and why it matters. Code in fenced blocks with a language tag.
 
 Severity is high (a bug or security problem users will hit), medium (likely trouble, a missing test) or low (worth fixing, not urgent). If nothing important is wrong, write only the heading and "No findings." under it. Then reply with a two line summary.`
 
-var defaultFixPrompt = `A reviewer looked at your changes. The findings are in ` + reviewFile + `. Read them, fix the ones you agree with, and explain briefly why for any you skip. Run the relevant tests. Do not commit ` + reviewFile + `.`
+// defaultFixPrompt points the author at file, a copy of the review that
+// stays as it is when the next review replaces review.md (the agentctl-review
+// mod shows that file where this prompt is).
+func defaultFixPrompt(file string) string {
+	return `A reviewer looked at your changes. The findings are in ` + file + `. Read them, fix the ones you agree with, and explain briefly why for any you skip. Run the relevant tests. Do not commit ` + file + `.`
+}
 
 // review starts a second agent in a "review" tab that reviews the branch.
 // --fix waits for it and hands the findings to the agent that wrote the code;
@@ -265,11 +272,30 @@ func (a *app) authorAgent(t *target, reviewer string) *Agent {
 }
 
 func (a *app) sendFindings(t *target, author *Agent) error {
-	prompt := firstNonEmpty(t.cfg.Prompts["fix"], defaultFixPrompt)
+	prompt := t.cfg.Prompts["fix"]
+	if prompt == "" {
+		file, err := snapshotReview(t.path)
+		if err != nil {
+			return err
+		}
+		prompt = defaultFixPrompt(file)
+	}
 	if t.cfg.AutoReview {
 		prompt += " When you are done, commit the fixes; the commit gets reviewed again."
 	}
 	return a.h.AgentPrompt(author.PaneID, prompt)
+}
+
+// snapshotReview copies the review to .agentctl/review-<hash>.md, named by
+// its content, and returns that path relative to the worktree.
+func snapshotReview(worktree string) (string, error) {
+	data, err := readIn(worktree, reviewFile)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	rel := ".agentctl/review-" + hex.EncodeToString(sum[:4]) + ".md"
+	return rel, writeIn(worktree, rel, data, 0o644)
 }
 
 // countFindings counts the numbered findings in the review file.
