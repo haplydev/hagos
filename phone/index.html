@@ -69,7 +69,7 @@ header h1 .ctl { background: linear-gradient(90deg, #f0883e, var(--accent2), var
 main { padding: 4px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); max-width: 720px; margin: 0 auto; }
 h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
 h2 .count { font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--faint); font-weight: 500; }
-h2 .count.hot { color: var(--blocked); font-weight: 600; }
+h2 .count .hot { color: var(--blocked); font-weight: 600; }
 h2 .icon-btn { margin-left: auto; height: 26px; padding: 0 9px; gap: 6px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--dim); }
 h2 .icon-btn .spin { width: 10px; height: 10px; border-width: 1.5px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
@@ -141,7 +141,12 @@ select#kind { flex: 0 0 100px; }
 .agent .desc { font-size: 14px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .agent .chev { flex: none; align-self: center; color: var(--faint); font-size: 22px; line-height: 1; margin-left: -2px; }
 .st { font-weight: 600; }
-.group { font-size: 12px; font-weight: 600; color: var(--faint); margin: 10px 6px -3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group { display: flex; align-items: center; gap: 6px; width: calc(100% - 12px); border: 0; background: none; padding: 10px 0; font: inherit; font-size: 12px; font-weight: 600; color: var(--faint); margin: 0 6px -10px; text-align: left; cursor: pointer; }
+.group .repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group .arrow { flex: none; width: 12px; font-size: 16px; line-height: 1; text-align: center; transform: rotate(90deg); transition: transform .15s; }
+.group[aria-expanded="false"] .arrow { transform: none; }
+.group .n { flex: none; font-weight: 500; }
+.group .n.hot { color: var(--blocked); font-weight: 600; }
 .group:first-child { margin-top: 0; }
 .st.working { color: var(--working); } .st.blocked { color: var(--blocked); } .st.done { color: var(--done); }
 .tag { font-size: 11px; font-weight: 600; color: var(--dim); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 5px; line-height: 17px; flex: none; }
@@ -490,9 +495,9 @@ function renderHome() {
   // Group by repo, both repos and agents in alphabetical order.
   const agents = [...state.agents].sort((a, b) => (a.repo || "").localeCompare(b.repo || "") || a.name.localeCompare(b.name));
   const waiting = agents.filter(a => a.status === "blocked").length;
-  const count = $("#agentCount");
-  count.textContent = waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : agents.length || "";
-  count.classList.toggle("hot", waiting > 0);
+  // The count leaves out the agents in a main checkout: they are not work in a worktree.
+  const work = agents.filter(a => !a.main).length;
+  setHTML($("#agentCount"), [work || "", waiting ? `<span class="hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>` : ""].filter(Boolean).join(" · "));
   renderAgents(agents);
   renderLoops(state.loops || []);
   document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
@@ -500,8 +505,18 @@ function renderHome() {
 
 // Each agent keeps its card between polls. Rebuilding the list under your
 // finger loses the tap.
+// A tap on a repo's header collapses or expands it; the phone remembers it.
 const cards = new Map(), groups = new Map();
+const collapsed = new Set((() => { try { return JSON.parse(store.get("collapsed")) || []; } catch { return []; } })());
+let shownAgents = [];
+function toggleGroup(repo) {
+  collapsed.has(repo) ? collapsed.delete(repo) : collapsed.add(repo);
+  store.set("collapsed", collapsed.size ? JSON.stringify([...collapsed]) : null);
+  haptic();
+  renderAgents(shownAgents);
+}
 function renderAgents(agents) {
+  shownAgents = agents;
   const box = $("#agents");
   if (!agents.length) {
     cards.clear(); groups.clear();
@@ -516,11 +531,18 @@ function renderAgents(agents) {
     if (grouped && !seenGroups.has(a.repo)) {
       let g = groups.get(a.repo);
       if (!g) {
-        g = document.createElement("div");
+        g = document.createElement("button");
+        g.type = "button";
         g.className = "group mono";
-        g.textContent = a.repo || "?";
+        g.onclick = () => toggleGroup(a.repo);
         groups.set(a.repo, g);
       }
+      // Collapsed, it still says how many there are and who needs you.
+      const n = agents.filter(x => x.repo === a.repo && !x.main).length, waiting = agents.filter(x => x.repo === a.repo && x.status === "blocked").length;
+      const open = !collapsed.has(a.repo);
+      g.setAttribute("aria-expanded", open);
+      setHTML(g, `<span class="arrow" aria-hidden="true">›</span><span class="repo">${esc(a.repo || "?")}</span>` +
+        (open ? "" : waiting ? `<span class="n hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>` : n ? `<span class="n">${n}</span>` : ""));
       if (box.children[i] !== g) box.insertBefore(g, box.children[i] ?? null);
       seenGroups.add(a.repo);
       i++;
@@ -532,6 +554,7 @@ function renderAgents(agents) {
       cards.set(a.pane, el);
     }
     el.className = `card agent ${a.status}`;
+    el.hidden = grouped && collapsed.has(a.repo);
     setHTML(el, `
       <span class="dot ${esc(a.status)}"></span>
       <div class="body">
