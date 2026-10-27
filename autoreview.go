@@ -223,6 +223,9 @@ func (a *app) destroyRequested(wss []Workspace) {
 		if req.KeepBranch {
 			args = append(args, "--keep-branch")
 		}
+		if req.Force {
+			args = append(args, "--force")
+		}
 		if a.o.session != "" {
 			args = append(args, "--session", a.o.session)
 		}
@@ -238,7 +241,8 @@ func (a *app) destroyRequested(wss []Workspace) {
 //
 // Anything in the worktree can write the request, the branch too, so it is
 // not trusted: it must be new and not tracked by git, and destroy checks for
-// lost work again (never --force). Forcing is for you, outside the worktree.
+// lost work again. A forced one saves that work in a ref before it removes
+// anything, so a request can never lose work for good.
 func takeDestroyRequest(dir string) (destroyRequest, bool) {
 	var req destroyRequest
 	data, err := readIn(dir, destroyRequestFile)

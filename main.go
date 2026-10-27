@@ -96,7 +96,7 @@ Options:
   -f, --focus         focus the new tab in Herdr
   --no-setup          skip the configured setup commands
   -n, --dry-run       show what would happen
-  --force             (destroy) also when there are uncommitted or unpushed changes
+  --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first)
   --keep-branch       (destroy) keep the git branch
   --session NAME      herdr session to use (or AGENTCTL_HERDR_SESSION)
   --on MACHINE        run on another machine: a machine, a group, any or local

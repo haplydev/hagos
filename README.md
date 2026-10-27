@@ -130,13 +130,13 @@ When two repos have a worktree with the same name, write `repo/name` (`myapp/bro
 
 ## Destroy
 
-`agentctl destroy eng-123` closes the Herdr workspace (which stops the agent), runs `teardown`, stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing), removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` skips the check, `--keep-branch` keeps the branch. It also stops a share.
+`agentctl destroy eng-123` closes the Herdr workspace (which stops the agent), runs `teardown`, stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing), removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` destroys anyway, but first saves that work as a commit in `refs/agentctl/destroyed/<name>-<time>` in the repo, deleted after 30 days. destroy prints how to get it back (`git branch <branch> <ref>`). `--keep-branch` keeps the branch. It also stops a share.
 
 **From inside a worktree** (often by its own agent):
 
 1. It checks for lost work and answers right away.
-2. About 8 seconds later, so the agent has time to answer, the watch service removes the worktree. It checks for lost work again and never uses `--force`; run `agentctl destroy eng-123 --force` from outside for that. This also works from Codex's sandbox.
-3. Without the watch service, a detached process does the removal instead, and it does use `--force` (log: `~/Library/Logs/agentctl-destroy.log`).
+2. About 8 seconds later, so the agent has time to answer, the watch service removes the worktree. It checks for lost work again. With `--force` it saves that work first, so you can tell the agent to destroy anyway: anything in the worktree can ask, but nothing is lost for good. This also works from Codex's sandbox.
+3. Without the watch service, a detached process does the removal instead (log: `~/Library/Logs/agentctl-destroy.log`).
 4. You get a notification when it is done.
 
 ## Ask the agent

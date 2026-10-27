@@ -407,7 +407,7 @@ func (a *app) goTo(args []string) error {
 
 // destroy stops the agent (by closing its herdr workspace), runs teardown,
 // removes the worktree and deletes the branch. Without --force it refuses
-// when work would be lost.
+// when work would be lost; with it, it saves that work in a ref first.
 func (a *app) destroy(args []string) error {
 	// Run by destroyLater: give the agent that asked a moment to answer.
 	if d, err := time.ParseDuration(os.Getenv("AGENTCTL_DESTROY_DELAY")); err == nil {
@@ -436,16 +436,18 @@ func (a *app) destroy(args []string) error {
 	cwd, _ := os.Getwd()
 	inside := samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/")
 
-	if !a.o.force {
-		if problems := lostWork(t, a.o.keepBranch); len(problems) > 0 {
-			if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
-				notify(filepath.Base(t.path)+" was not destroyed", "It has work that would be lost: "+strings.Join(problems, "; "), "Ping", "")
-			}
-			return fmt.Errorf("%s has work that would be lost:\n  %s\nCommit and push it, or run again with --force",
-				tilde(t.path), strings.Join(problems, "\n  "))
+	problems := lostWork(t, a.o.keepBranch)
+	if len(problems) > 0 && !a.o.force {
+		if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
+			notify(filepath.Base(t.path)+" was not destroyed", "It has work that would be lost: "+strings.Join(problems, "; "), "Ping", "")
 		}
+		return fmt.Errorf("%s has work that would be lost:\n  %s\nCommit and push it, or run again with --force (it saves the work in a ref first)",
+			tilde(t.path), strings.Join(problems, "\n  "))
 	}
 	if a.o.dryRun {
+		if len(problems) > 0 {
+			fmt.Printf("would save the work that would be lost in %s/%s-<time>\n", savedWorkRefs, filepath.Base(t.path))
+		}
 		fmt.Printf("would close workspace %s, run teardown %q, remove %s and delete branch %s\n",
 			orDash(t.ws), t.cfg.Teardown, t.path, orDash(t.branch))
 		return nil
@@ -456,15 +458,97 @@ func (a *app) destroy(args []string) error {
 		// So hand it to the watch service, or else a detached process.
 		return a.destroyLater(t)
 	}
+	done := "Worktree, branch and workspace are gone."
+	if len(problems) > 0 {
+		// --force: nothing is lost for good, so a forced destroy can also be
+		// asked from inside the worktree, where anything may ask it.
+		ref, err := saveWork(t)
+		if err != nil {
+			err = fmt.Errorf("could not save the work that would be lost, so %s stays: %w", filepath.Base(t.path), err)
+			if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" {
+				notify(filepath.Base(t.path)+" was not destroyed", err.Error(), "Ping", "")
+			}
+			return err
+		}
+		done = fmt.Sprintf("Its work is saved; get it back with: git branch %s %s", orName(t.branch, filepath.Base(t.path)), ref)
+		fmt.Printf("Saved the work in %s (kept %d days). Get it back with:\n  git -C %s branch %s %s\n",
+			ref, savedWorkDays, tilde(t.repo.Primary), orName(t.branch, filepath.Base(t.path)), ref)
+	}
 	err = a.removeWorktree(t, a.o.keepBranch)
 	if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
 		if err != nil {
 			notify(filepath.Base(t.path)+" was not destroyed", err.Error(), "Ping", "")
 		} else {
-			notify(filepath.Base(t.path)+" destroyed", "Worktree, branch and workspace are gone.", "Glass", "")
+			notify(filepath.Base(t.path)+" destroyed", done, "Glass", "")
 		}
 	}
 	return err
+}
+
+func orName(branch, name string) string {
+	if branch != "" {
+		return branch
+	}
+	return name
+}
+
+// savedWorkRefs holds the work a forced destroy would have lost: one commit
+// per destroy, with the worktree's files (also uncommitted and untracked, not
+// ignored ones) on top of its HEAD, so unpushed commits are kept too.
+const savedWorkRefs = "refs/agentctl/destroyed"
+
+// savedWorkDays: saveWork deletes saved work older than this.
+const savedWorkDays = 30
+
+// saveWork commits everything in the worktree to a new ref under
+// savedWorkRefs in the repo, without touching the worktree, and returns the
+// ref.
+func saveWork(t *target) (string, error) {
+	index := filepath.Join(os.TempDir(), fmt.Sprintf("agentctl-save-%d.index", os.Getpid()))
+	defer os.Remove(index)
+	gitIndex := func(args ...string) (string, error) {
+		cmd := exec.Command("git", append([]string{"-C", t.path}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	if _, err := gitIndex("read-tree", "HEAD"); err != nil {
+		return "", err
+	}
+	if _, err := gitIndex("add", "-A", "--", ":/", ":!/.agentctl"); err != nil {
+		return "", err
+	}
+	tree, err := gitIndex("write-tree")
+	if err != nil {
+		return "", err
+	}
+	name := filepath.Base(t.path)
+	commit, err := gitIndex("commit-tree", tree, "-p", "HEAD", "-m",
+		fmt.Sprintf("agentctl: work in %s (%s) when it was destroyed", name, orDash(t.branch)))
+	if err != nil {
+		return "", err
+	}
+	ref := fmt.Sprintf("%s/%s-%s", savedWorkRefs, name, time.Now().Format("20060102-150405"))
+	if _, err := git(t.repo.Primary, "update-ref", ref, commit); err != nil {
+		return "", err
+	}
+	pruneSavedWork(t.repo.Primary)
+	return ref, nil
+}
+
+// pruneSavedWork deletes saved work older than savedWorkDays.
+func pruneSavedWork(primary string) {
+	out, _ := git(primary, "for-each-ref", "--format=%(refname) %(committerdate:unix)", savedWorkRefs)
+	old := time.Now().AddDate(0, 0, -savedWorkDays).Unix()
+	for line := range strings.Lines(out) {
+		ref, at, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if n, err := strconv.ParseInt(at, 10, 64); err == nil && n < old {
+			_, _ = git(primary, "update-ref", "-d", ref)
+		}
+	}
 }
 
 func destroyLogPath() string {
@@ -481,6 +565,7 @@ const destroyRequestTTL = 5 * 60
 type destroyRequest struct {
 	NotBefore  int64 `json:"not_before"` // unix seconds: time for the agent to answer
 	KeepBranch bool  `json:"keep_branch"`
+	Force      bool  `json:"force"` // safe: destroy saves the work first
 }
 
 func (a *app) destroyLater(t *target) error {
@@ -493,14 +578,11 @@ func (a *app) destroyLater(t *target) error {
 
 	// The watch service runs outside any sandbox; a request file inside the
 	// worktree is something even a sandboxed agent may write. The service
-	// never forces: it checks for lost work again and leaves it be if any.
+	// checks for lost work again, and a forced destroy saves it first.
 	if watchServiceRunning() {
-		req, _ := json.Marshal(destroyRequest{NotBefore: time.Now().Add(8 * time.Second).Unix(), KeepBranch: a.o.keepBranch})
+		req, _ := json.Marshal(destroyRequest{NotBefore: time.Now().Add(8 * time.Second).Unix(), KeepBranch: a.o.keepBranch, Force: a.o.force})
 		if err := writeIn(t.path, destroyRequestFile, req, 0o644); err == nil {
 			fmt.Print(done)
-			if a.o.force {
-				fmt.Printf("--force is not used from inside a worktree: if work would be lost, %s stays. Run agentctl destroy %s --force from outside it.\n", name, name)
-			}
 			return nil
 		}
 	}

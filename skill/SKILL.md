@@ -13,7 +13,7 @@ These commands work outside the worktree too: they use git's data in the main ch
 
 `agentctl destroy`
 
-- It first checks for uncommitted changes and for commits that exist only on this branch. If any would be lost, it refuses and lists them. Tell the user what would be lost and ask before you run `agentctl destroy --force`.
+- It first checks for uncommitted changes and for commits that exist only on this branch. If any would be lost, it refuses and lists them. Tell the user what would be lost and ask before you run `agentctl destroy --force`, unless they already told you to destroy anyway. `--force` saves that work in a git ref first and the user gets a notification with how to get it back.
 - When it succeeds, about 8 seconds later it closes this Herdr workspace, which ends your session, runs teardown (for example drops the worktree's database), and removes the worktree and its branch. So reply to the user in one short line right away and do not start other work.
 - `--keep-branch` keeps the git branch.
 

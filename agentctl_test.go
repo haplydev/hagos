@@ -1212,8 +1212,8 @@ func TestTakeDestroyRequest(t *testing.T) {
 	if _, ok := takeDestroyRequest(wt); ok {
 		t.Error("request taken before it was due")
 	}
-	write(fmt.Sprintf(`{"not_before": %d, "keep_branch": true}`, now))
-	if req, ok := takeDestroyRequest(wt); !ok || !req.KeepBranch {
+	write(fmt.Sprintf(`{"not_before": %d, "keep_branch": true, "force": true}`, now))
+	if req, ok := takeDestroyRequest(wt); !ok || !req.KeepBranch || !req.Force {
 		t.Errorf("due request: %v %v", req, ok)
 	}
 
@@ -1222,6 +1222,61 @@ func TestTakeDestroyRequest(t *testing.T) {
 	run(wt, "commit", "-qm", "destroy")
 	if _, ok := takeDestroyRequest(wt); ok {
 		t.Error("checked-in request was taken")
+	}
+}
+
+// A forced destroy saves uncommitted, untracked and unpushed work in a ref
+// first, and leaves the worktree as it was.
+func TestSaveWork(t *testing.T) {
+	primary, wt, run := gitRepoWithOrigin(t)
+	r, _ := findRepo(wt)
+	tg := &target{repo: r, cfg: defaultConfig(), path: wt, branch: "you/feat"}
+	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
+	run(wt, "add", "b.txt")
+	run(wt, "commit", "-qm", "unpushed")
+	os.WriteFile(filepath.Join(wt, "a.txt"), []byte("changed\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, "new.txt"), []byte("new\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, ".gitignore"), []byte("ignored.txt\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, "ignored.txt"), []byte("x\n"), 0o644)
+	writeIn(wt, destroyRequestFile, []byte("{}"), 0o644)
+	before := changedFiles(tg)
+
+	ref, err := saveWork(tg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{"a.txt": "changed", "b.txt": "b", "new.txt": "new"} {
+		if got, err := git(primary, "show", ref+":"+file); err != nil || got != want {
+			t.Errorf("%s in %s: %q %v", file, ref, got, err)
+		}
+	}
+	for _, file := range []string{"ignored.txt", destroyRequestFile} {
+		if _, err := git(primary, "show", ref+":"+file); err == nil {
+			t.Errorf("%s was saved", file)
+		}
+	}
+	if _, err := git(primary, "merge-base", "--is-ancestor", "you/feat", ref); err != nil {
+		t.Error("the unpushed commit is not in the saved work")
+	}
+	if after := changedFiles(tg); !slices.Equal(before, after) {
+		t.Errorf("the worktree changed: %v, was %v", after, before)
+	}
+
+	// Saved work older than savedWorkDays goes.
+	old := savedWorkRefs + "/old"
+	cmd := exec.Command("git", "-C", wt, "commit-tree", "HEAD^{tree}", "-m", "old")
+	cmd.Env = append(os.Environ(), "GIT_COMMITTER_DATE=2000-01-01T00:00:00Z")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(primary, "update-ref", old, strings.TrimSpace(string(out)))
+	pruneSavedWork(primary)
+	if _, err := git(primary, "rev-parse", "--verify", old); err == nil {
+		t.Error("old saved work was kept")
+	}
+	if _, err := git(primary, "rev-parse", "--verify", ref); err != nil {
+		t.Error("new saved work was deleted")
 	}
 }
 
