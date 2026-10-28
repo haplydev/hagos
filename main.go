@@ -298,6 +298,10 @@ func run(argv []string) error {
 	if err != nil {
 		return fmt.Errorf("%w\n(agentctl config edit and config init still work)", err)
 	}
+	// Internal commands (completion, previews) would show it in the wrong place.
+	if len(cfg.Sources) == 0 && !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
+		fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", tilde(configHome()))
+	}
 	if o.agent != "" {
 		cfg.Agent = o.agent
 	}
