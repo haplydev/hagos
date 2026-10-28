@@ -72,6 +72,7 @@ h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transfo
 h2 .count { font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--faint); font-weight: 500; }
 h2 .count .hot { color: var(--blocked); font-weight: 600; }
 h2 .icon-btn { margin-left: auto; height: 26px; padding: 0 9px; gap: 6px; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--dim); }
+h2 .icon-btn:not([hidden]) ~ .icon-btn { margin-left: 0; }
 h2 .icon-btn .spin { width: 10px; height: 10px; border-width: 1.5px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .stack { display: flex; flex-direction: column; gap: 8px; }
@@ -157,8 +158,10 @@ select#kind { flex: 0 0 100px; }
 .empty b { display: block; color: var(--text); margin-bottom: 4px; }
 .empty .btn { margin-top: 12px; }
 
-/* loops */
-.loop { padding: 12px; cursor: pointer; }
+/* loops, in their repo's group after its agents */
+.loop { display: flex; gap: 12px; padding: 12px; cursor: pointer; }
+.loop .ic { flex: none; width: 10px; text-align: center; color: var(--faint); font-size: 15px; line-height: 20px; }
+.loop .body { flex: 1; min-width: 0; }
 .loop .top { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .loop .top .name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .loop .meta { font-size: 13px; color: var(--dim); margin-top: 2px; }
@@ -320,9 +323,8 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
       </div>
     </form>
     <div id="jobsWrap" hidden><h2 id="jobsTitle">Starting</h2><div class="stack" id="jobs"></div></div>
-    <h2>Agents <span class="count" id="agentCount"></span><button class="icon-btn" id="gc" type="button" title="Remove worktrees whose work is finished">Clean up</button></h2>
+    <h2>Agents <span class="count" id="agentCount"></span><button class="icon-btn" id="addLoop" type="button" title="Turn on a loop for a repo" hidden>Add loop</button><button class="icon-btn" id="gc" type="button" title="Remove worktrees whose work is finished">Clean up</button></h2>
     <div class="stack" id="agents"></div>
-    <div id="loopsWrap" hidden><h2>Loops <span class="count" id="loopCount"></span><button class="icon-btn" id="addLoop" type="button" title="Turn on a loop for a repo">Add</button></h2><div class="stack" id="loops"></div></div>
   </main>
 </div>
 
@@ -474,7 +476,7 @@ function dismiss(id) {
 function renderHome() {
   setConn();
   if (!state) {
-    cards.clear(); groups.clear();
+    cards.clear(); loopCards.clear(); groups.clear();
     setHTML($("#agents"), stateErr
       ? `<div class="card empty"><b>Can't load your agents</b>${esc(stateErr.message)}<br><button class="btn plain" type="button" data-retry>Try again</button></div>`
       : `<div class="card skel"></div><div class="card skel"></div><div class="card skel"></div>`);
@@ -493,139 +495,154 @@ function renderHome() {
   $("#jobsTitle").textContent = busy ? "Starting" : "Recent starts";
   setHTML($("#jobs"), jobs.map(renderJob).join(""));
 
-  // Group by repo, both repos and agents in alphabetical order.
-  const agents = [...state.agents].sort((a, b) => (a.repo || "").localeCompare(b.repo || "") || a.name.localeCompare(b.name));
+  const agents = state.agents;
   const waiting = agents.filter(a => a.status === "blocked").length;
   // The count leaves out the agents in a main checkout: they are not work in a worktree.
   const work = agents.filter(a => !a.main).length;
   setHTML($("#agentCount"), [work || "", waiting ? `<span class="hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>` : ""].filter(Boolean).join(" · "));
-  renderAgents(agents);
-  renderLoops(state.loops || []);
+  $("#addLoop").hidden = !state.repos.length;
+  renderList(agents, state.loops || []);
   document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
 }
 
-// Each agent keeps its card between polls. Rebuilding the list under your
-// finger loses the tap.
+// The list has a group for each repo, in alphabetical order: its agents,
+// then its loops. Each agent and loop keeps its card between polls.
+// Rebuilding the list under your finger loses the tap.
 // A tap on a repo's header collapses or expands it; the phone remembers it.
-const cards = new Map(), groups = new Map();
+const cards = new Map(), loopCards = new Map(), groups = new Map();
 const collapsed = new Set((() => { try { return JSON.parse(store.get("collapsed")) || []; } catch { return []; } })());
-let shownAgents = [];
+let shown = [[], []];
 function toggleGroup(repo) {
   collapsed.has(repo) ? collapsed.delete(repo) : collapsed.add(repo);
   store.set("collapsed", collapsed.size ? JSON.stringify([...collapsed]) : null);
   haptic();
-  renderAgents(shownAgents);
+  renderList(...shown);
 }
-function renderAgents(agents) {
-  shownAgents = agents;
+function renderList(agents, loops) {
+  shown = [agents, loops];
   const box = $("#agents");
-  if (!agents.length) {
-    cards.clear(); groups.clear();
+  if (!agents.length && !loops.length) {
+    cards.clear(); loopCards.clear(); groups.clear();
     setHTML(box, `<div class="card empty"><b>No agents running</b>Start one above, or with agentctl on your Mac.</div>`);
     return;
   }
   if (box._html) { box.textContent = ""; box._html = null; }
+  const items = [...agents.map(a => ({ repo: a.repo || "", name: a.name, a })), ...loops.map(l => ({ repo: loopRepo(l), name: l.name, l }))]
+    .sort((x, y) => x.repo.localeCompare(y.repo) || !!x.l - !!y.l || x.name.localeCompare(y.name));
+  const grouped = new Set(items.map(it => it.repo)).size > 1;
   const seen = new Set(), seenGroups = new Set();
-  const grouped = new Set(agents.map(a => a.repo)).size > 1;
   let i = 0;
-  agents.forEach(a => {
-    if (grouped && !seenGroups.has(a.repo)) {
-      let g = groups.get(a.repo);
-      if (!g) {
-        g = document.createElement("button");
-        g.type = "button";
-        g.className = "group mono";
-        g.onclick = () => toggleGroup(a.repo);
-        groups.set(a.repo, g);
-      }
-      // Collapsed, it still says how many there are and who needs you.
-      const n = agents.filter(x => x.repo === a.repo && !x.main).length, waiting = agents.filter(x => x.repo === a.repo && x.status === "blocked").length;
-      const open = !collapsed.has(a.repo);
-      g.setAttribute("aria-expanded", open);
-      setHTML(g, `<span class="arrow" aria-hidden="true">›</span><span class="repo">${esc(a.repo || "?")}</span>` +
-        (open ? "" : waiting ? `<span class="n hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>` : n ? `<span class="n">${n}</span>` : ""));
-      if (box.children[i] !== g) box.insertBefore(g, box.children[i] ?? null);
-      seenGroups.add(a.repo);
-      i++;
-    }
-    let el = cards.get(a.pane);
-    if (!el) {
-      el = document.createElement("a");
-      el.href = `#a/${encodeURIComponent(a.pane)}`;
-      cards.set(a.pane, el);
-    }
-    el.className = `card agent ${a.status}`;
-    el.hidden = grouped && collapsed.has(a.repo);
-    setHTML(el, `
-      <span class="dot ${esc(a.status)}"></span>
-      <div class="body">
-        <div class="name"><span>${esc(a.name)}</span>${reviewTag(a.review)}<span class="tag">${esc(a.kind)}</span></div>
-        <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>${grouped ? "" : " · " + esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
-        ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ""}
-      </div>
-      <span class="chev" aria-hidden="true">›</span>`);
+  const place = el => {
     if (box.children[i] !== el) box.insertBefore(el, box.children[i] ?? null);
-    seen.add(a.pane);
     i++;
+  };
+  items.forEach(it => {
+    if (grouped && !seenGroups.has(it.repo)) {
+      place(groupHeader(it.repo, items.filter(x => x.repo === it.repo)));
+      seenGroups.add(it.repo);
+    }
+    const el = it.a ? agentCard(it.a, grouped) : loopCard(it.l, grouped);
+    el.hidden = grouped && collapsed.has(it.repo);
+    place(el);
+    seen.add(el);
   });
-  for (const [pane, el] of cards) if (!seen.has(pane)) { el.remove(); cards.delete(pane); }
+  for (const [pane, el] of cards) if (!seen.has(el)) { el.remove(); cards.delete(pane); }
+  for (const [key, el] of loopCards) if (!seen.has(el)) { el.remove(); loopCards.delete(key); }
   for (const [repo, g] of groups) if (!seenGroups.has(repo)) { g.remove(); groups.delete(repo); }
 }
 
-// Loops: prompts the Mac runs on a timer. A tap on one shows its whole
-// last result.
-const openLoops = new Set();
-function renderLoops(loops) {
-  loops = [...loops].sort((a, b) => loopRepo(a).localeCompare(loopRepo(b)) || a.name.localeCompare(b.name));
-  $("#loopsWrap").hidden = !loops.length && !state?.repos?.length;
-  const busy = loops.reduce((n, l) => n + l.busy, 0);
-  $("#loopCount").textContent = busy ? `${busy} running` : loops.length || "";
-  if (!loops.length) {
-    setHTML($("#loops"), `<div class="empty"><b>No loops yet</b>Add turns on a loop for a repo, from a template or its .agentctl.toml.</div>`);
-    return;
+// groupHeader is a repo's header. Collapsed, it still says how many agents
+// there are, who needs you and how many reports you have not read.
+function groupHeader(repo, items) {
+  let g = groups.get(repo);
+  if (!g) {
+    g = document.createElement("button");
+    g.type = "button";
+    g.className = "group mono";
+    g.onclick = () => toggleGroup(repo);
+    groups.set(repo, g);
   }
-  setHTML($("#loops"), loops.map(l => {
-    const meta = [l.schedule, l.next, l.busy ? `${l.busy} running` : "", l.prs ? `${l.prs} open PR${l.prs === 1 ? "" : "s"}` : "",
-      l.unread > 1 ? `${l.unread} unread reports` : "",
-      l.week === "-" ? "" : l.today === "-" ? `${l.week} in 7 days` : `${l.today} today, ${l.week} in 7 days`].filter(Boolean).map(esc).join(" · ");
-    const last = l.last ? `
-      <div class="last">
-        <span class="pill ${esc(l.last_kind)}">${esc(l.last_kind || "?")}</span>
-        <div style="flex:1;min-width:0">
-          <div class="text">${esc(openLoops.has(l.key) ? lastText(l.last.text) : lastText(l.last.text).replace(/\s+/g, " "))}</div>
-          <div class="when">${esc(ago(l.last.started))}</div>
-        </div>
-      </div>` : "";
-    const pr = l.last?.pr ? `<a class="btn plain" href="${esc(l.last.pr)}" target="_blank" rel="noopener">PR ↗</a>` : "";
-    return `
-      <div class="card loop${openLoops.has(l.key) ? " open" : ""}" data-loop="${esc(l.key)}">
-        <div class="top"><span class="name mono">${esc(l.name)}</span><span class="tag">${esc(loopRepo(l))}</span>${l.unread ? `<span class="pill report">unread</span>` : ""}</div>
-        <div class="meta">${meta}</div>
-        ${last}
-        <div class="row">
-          ${l.can_run ? `<button class="btn plain" type="button" data-loop-act="run">Run now</button>
-          <button class="btn plain" type="button" data-loop-act="${l.paused ? "resume" : "pause"}">${l.paused ? "Resume" : "Pause"}</button>` : ""}
-          ${pr}
-          ${l.on ? `<button class="btn plain" type="button" data-loop-act="remove">Remove</button>`
-            : `<button class="btn plain" type="button" data-loop-act="add">Turn on</button>`}
-        </div>
-      </div>`;
-  }).join(""));
+  const n = items.filter(x => x.a && !x.a.main).length, waiting = items.filter(x => x.a?.status === "blocked").length;
+  const unread = items.reduce((sum, x) => sum + (x.l?.unread || 0), 0);
+  const open = !collapsed.has(repo);
+  g.setAttribute("aria-expanded", open);
+  setHTML(g, `<span class="arrow" aria-hidden="true">›</span><span class="repo">${esc(repo || "?")}</span>` +
+    (open ? "" : waiting ? `<span class="n hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>`
+      : n || unread ? `<span class="n">${[n || "", unread ? `${unread} unread` : ""].filter(Boolean).join(" · ")}</span>` : ""));
+  return g;
 }
 
+function agentCard(a, grouped) {
+  let el = cards.get(a.pane);
+  if (!el) {
+    el = document.createElement("a");
+    el.href = `#a/${encodeURIComponent(a.pane)}`;
+    cards.set(a.pane, el);
+  }
+  el.className = `card agent ${a.status}`;
+  setHTML(el, `
+    <span class="dot ${esc(a.status)}"></span>
+    <div class="body">
+      <div class="name"><span>${esc(a.name)}</span>${reviewTag(a.review)}<span class="tag">${esc(a.kind)}</span></div>
+      <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>${grouped ? "" : " · " + esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
+      ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ""}
+    </div>
+    <span class="chev" aria-hidden="true">›</span>`);
+  return el;
+}
+
+// A loop is a prompt the Mac runs on a timer. A tap on one shows its whole
+// last result.
+const openLoops = new Set();
 const loopRepo = l => l.owner || l.repo;
+function loopCard(l, grouped) {
+  let el = loopCards.get(l.key);
+  if (!el) {
+    el = document.createElement("div");
+    el.dataset.loop = l.key;
+    loopCards.set(l.key, el);
+  }
+  el.className = `card loop${openLoops.has(l.key) ? " open" : ""}`;
+  const meta = [l.schedule, l.next, l.busy ? `${l.busy} running` : "", l.prs ? `${l.prs} open PR${l.prs === 1 ? "" : "s"}` : "",
+    l.unread > 1 ? `${l.unread} unread reports` : "",
+    l.week === "-" ? "" : l.today === "-" ? `${l.week} in 7 days` : `${l.today} today, ${l.week} in 7 days`].filter(Boolean).map(esc).join(" · ");
+  const last = l.last ? `
+    <div class="last">
+      <span class="pill ${esc(l.last_kind)}">${esc(l.last_kind || "?")}</span>
+      <div style="flex:1;min-width:0">
+        <div class="text">${esc(openLoops.has(l.key) ? lastText(l.last.text) : lastText(l.last.text).replace(/\s+/g, " "))}</div>
+        <div class="when">${esc(ago(l.last.started))}</div>
+      </div>
+    </div>` : "";
+  const pr = l.last?.pr ? `<a class="btn plain" href="${esc(l.last.pr)}" target="_blank" rel="noopener">PR ↗</a>` : "";
+  setHTML(el, `
+    <span class="ic" aria-hidden="true">↻</span>
+    <div class="body">
+      <div class="top"><span class="name mono">${esc(l.name)}</span><span class="tag">loop</span>${grouped ? "" : `<span class="tag">${esc(loopRepo(l))}</span>`}${l.unread ? `<span class="pill report">unread</span>` : ""}</div>
+      <div class="meta">${meta}</div>
+      ${last}
+      <div class="row">
+        ${l.can_run ? `<button class="btn plain" type="button" data-loop-act="run">Run now</button>
+        <button class="btn plain" type="button" data-loop-act="${l.paused ? "resume" : "pause"}">${l.paused ? "Resume" : "Pause"}</button>` : ""}
+        ${pr}
+        ${l.on ? `<button class="btn plain" type="button" data-loop-act="remove">Remove</button>`
+          : `<button class="btn plain" type="button" data-loop-act="add">Turn on</button>`}
+      </div>
+    </div>`);
+  return el;
+}
 
 // lastText is a result without its "Result: ..." line, shown as the pill.
 const lastText = t => (t || "").trim().replace(/^[#*`\s]*result:.*\n?/i, "").trim() || "(no text)";
 
-$("#loops").addEventListener("click", async e => {
+$("#agents").addEventListener("click", async e => {
   const card = e.target.closest("[data-loop]");
   if (!card || e.target.closest("a")) return;
   const act = e.target.closest("[data-loop-act]")?.dataset.loopAct;
   const key = card.dataset.loop;
   if (!act) {
     openLoops.has(key) ? openLoops.delete(key) : openLoops.add(key);
-    renderLoops(state?.loops || []);
+    renderList(...shown);
     // Opening a report reads it: the watch service removes it a day later.
     const l = state?.loops.find(x => x.key === key);
     if (openLoops.has(key) && l?.unread) {
