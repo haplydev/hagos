@@ -65,6 +65,7 @@ header h1 .ctl { background: linear-gradient(90deg, #f0883e, var(--accent2), var
 .conn.show { display: inline-flex; }
 .conn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .icon-btn.theme { width: 32px; padding: 0; color: var(--dim); font-size: 16px; }
+.icon-btn.theme.off { color: var(--blocked); }
 
 main { padding: 4px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); max-width: 720px; margin: 0 auto; }
 h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
@@ -857,16 +858,59 @@ $("#theme").addEventListener("click", () => {
 renderTheme();
 
 // Push: the Mac sends the notifications it shows to the phone too. iOS only
-// allows it in the app on the home screen, and only asks after a tap.
+// allows it in the app on the home screen, and only asks after a tap. Once
+// on, the bell pauses them for this phone.
 const bell = $("#bell");
+const BELL = `<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>`;
+const BELL_OFF = `<path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/>`;
+const FOREVER = "9999-01-01T00:00:00Z";
+let pushSub = null, pausedUntil = 0;
+const paused = () => pausedUntil > Date.now();
+function renderBell() {
+  if (!pushSub) return;
+  const off = paused();
+  bell.hidden = false;
+  bell.className = "icon-btn theme" + (off ? " off" : "");
+  setHTML(bell, `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${off ? BELL_OFF : BELL}</svg>`);
+  bell.title = bell.ariaLabel = off ? pausedText() : "Notifications are on";
+}
+function pausedText() {
+  const d = new Date(pausedUntil);
+  if (d.getFullYear() > 9000) return "Paused until you turn them on";
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? `Paused until ${time}` : `Paused until ${d.toLocaleDateString([], { weekday: "long" })} ${time}`;
+}
+function setPush(r) {
+  pausedUntil = r?.paused ? Date.parse(r.paused) : 0;
+  renderBell();
+}
 async function setupPush() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
   const reg = await navigator.serviceWorker.register("sw.js");
-  const sub = await reg.pushManager.getSubscription();
-  if (sub) api("api/push", sub.toJSON()).catch(() => {}); // in case the Mac lost it
-  bell.hidden = !!sub || Notification.permission === "denied";
+  pushSub = await reg.pushManager.getSubscription();
+  bell.hidden = !!pushSub || Notification.permission === "denied";
+  if (pushSub) api("api/push", pushSub.toJSON()).then(setPush, () => renderBell()); // in case the Mac lost it
+}
+async function pauseMenu() {
+  const morning = new Date();
+  if (morning.getHours() >= 8) morning.setDate(morning.getDate() + 1);
+  morning.setHours(8, 0, 0, 0);
+  const opts = paused() ? [["Turn on now", ""]] : [];
+  opts.push(["Pause for 1 hour", new Date(Date.now() + 3600e3).toISOString()],
+    [`Pause until ${morning.getDate() === new Date().getDate() ? "" : "tomorrow "}08:00`, morning.toISOString()],
+    ["Pause until I turn them on", FOREVER]);
+  const i = await sheet("Notifications", paused() ? pausedText() : "On for this phone", opts.map(([label]) => [label]));
+  if (i < 0) return;
+  try {
+    setPush(await api("api/push/pause", { endpoint: pushSub.endpoint, until: opts[i][1] }));
+    haptic();
+    toast(paused() ? pausedText() : "Notifications are on");
+  } catch (err) {
+    toast(err.message, true);
+  }
 }
 bell.addEventListener("click", async () => {
+  if (pushSub) return pauseMenu();
   try {
     if (await Notification.requestPermission() !== "granted") {
       bell.hidden = true;
@@ -877,13 +921,16 @@ bell.addEventListener("click", async () => {
     const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/"));
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)) });
-    await api("api/push", sub.toJSON());
-    bell.hidden = true;
+    setPush(await api("api/push", sub.toJSON()));
+    pushSub = sub;
+    renderBell();
     toast("You get a notification when an agent needs you");
   } catch (err) {
     toast(err.message, true);
   }
 });
+// A pause that ends while the app is open.
+setInterval(() => { if (pushSub && pausedUntil && !paused()) setPush(null); }, 30e3);
 setupPush().catch(() => {});
 
 // A home screen app has no reload button of its own.

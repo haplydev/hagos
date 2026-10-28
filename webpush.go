@@ -40,6 +40,15 @@ type webSub struct {
 		P256dh string `json:"p256dh"`
 		Auth   string `json:"auth"`
 	} `json:"keys"`
+	Paused time.Time `json:"paused,omitzero"` // no pushes to this phone until then
+}
+
+// pausedNow is when the pause ends, or zero when it is not paused.
+func (s webSub) pausedNow() time.Time {
+	if s.Paused.After(time.Now()) {
+		return s.Paused
+	}
+	return time.Time{}
 }
 
 func webSubsPath() string  { return filepath.Join(stateDir(), "web-push.json") }
@@ -68,12 +77,32 @@ func saveWebSubs(subs []webSub) error {
 	return os.Rename(tmp, webSubsPath())
 }
 
-// addWebSub keeps sub, replacing an older one with the same endpoint.
-func addWebSub(sub webSub) error {
+// addWebSub keeps sub, replacing an older one with the same endpoint. A
+// pause stays: the phone sends its subscription each time the app opens.
+func addWebSub(sub webSub) (webSub, error) {
 	webPushMu.Lock()
 	defer webPushMu.Unlock()
-	subs := slices.DeleteFunc(loadWebSubs(), func(s webSub) bool { return s.Endpoint == sub.Endpoint })
-	return saveWebSubs(append(subs, sub))
+	sub.Paused = time.Time{}
+	subs := slices.DeleteFunc(loadWebSubs(), func(s webSub) bool {
+		if s.Endpoint == sub.Endpoint {
+			sub.Paused = s.pausedNow()
+		}
+		return s.Endpoint == sub.Endpoint
+	})
+	return sub, saveWebSubs(append(subs, sub))
+}
+
+// pauseWebSub stops pushes to one phone until until; zero turns them on.
+func pauseWebSub(endpoint string, until time.Time) error {
+	webPushMu.Lock()
+	defer webPushMu.Unlock()
+	subs := loadWebSubs()
+	i := slices.IndexFunc(subs, func(s webSub) bool { return s.Endpoint == endpoint })
+	if i < 0 {
+		return errors.New("this phone does not get notifications; tap Notify me")
+	}
+	subs[i].Paused = until
+	return saveWebSubs(subs)
 }
 
 func removeWebSub(endpoint string) {
@@ -123,7 +152,7 @@ func vapidPublic(k *ecdsa.PrivateKey) string {
 // wait for the answers.
 func webPushNotify(title, body string) {
 	webPushMu.Lock()
-	subs := loadWebSubs()
+	subs := slices.DeleteFunc(loadWebSubs(), func(s webSub) bool { return !s.pausedNow().IsZero() })
 	webPushMu.Unlock()
 	if len(subs) == 0 {
 		return

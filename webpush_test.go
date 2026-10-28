@@ -134,11 +134,27 @@ func TestWebSubs(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var a, b webSub
 	a.Endpoint, b.Endpoint = "https://push.example/a", "https://push.example/b"
-	_ = addWebSub(a)
-	_ = addWebSub(b)
-	_ = addWebSub(a) // a phone subscribing again replaces its old one
+	_, _ = addWebSub(a)
+	_, _ = addWebSub(b)
+	_, _ = addWebSub(a) // a phone subscribing again replaces its old one
 	if subs := loadWebSubs(); len(subs) != 2 {
 		t.Fatalf("subs = %v", subs)
+	}
+
+	// A pause stays when the phone subscribes again, until it is over.
+	until := time.Now().Add(time.Hour).Truncate(time.Second)
+	if err := pauseWebSub(a.Endpoint, until); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := addWebSub(a); !s.Paused.Equal(until) {
+		t.Errorf("paused = %v after subscribing again", s.Paused)
+	}
+	_ = pauseWebSub(a.Endpoint, time.Now().Add(-time.Minute))
+	if s, _ := addWebSub(a); !s.Paused.IsZero() {
+		t.Errorf("paused = %v after the pause is over", s.Paused)
+	}
+	if pauseWebSub("https://push.example/c", until) == nil {
+		t.Error("paused a phone that is not subscribed")
 	}
 	removeWebSub(a.Endpoint)
 	if subs := loadWebSubs(); len(subs) != 1 || subs[0].Endpoint != b.Endpoint {

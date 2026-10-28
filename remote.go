@@ -113,6 +113,7 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/gc", rm.handleGC)
 	mux.HandleFunc("GET /api/push", rm.handlePushKey)
 	mux.HandleFunc("POST /api/push", rm.handlePushSubscribe)
+	mux.HandleFunc("POST /api/push/pause", rm.handlePushPause)
 	return mux
 }
 
@@ -884,11 +885,43 @@ func (rm *remote) handlePushSubscribe(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the endpoint must be https", http.StatusBadRequest)
 		return
 	}
-	if err := addWebSub(sub); err != nil {
+	sub, err := addWebSub(sub)
+	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]bool{"ok": true})
+	writeJSON(w, pushState{sub.Paused})
+}
+
+// handlePushPause pauses pushes to one phone, {"endpoint", "until"}, or
+// turns them on again when until is "".
+func (rm *remote) handlePushPause(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Endpoint string `json:"endpoint"`
+		Until    string `json:"until"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Endpoint == "" {
+		http.Error(w, `send {"endpoint", "until"}`, http.StatusBadRequest)
+		return
+	}
+	var until time.Time
+	if body.Until != "" {
+		var err error
+		if until, err = time.Parse(time.RFC3339, body.Until); err != nil {
+			http.Error(w, "until is not an RFC 3339 time", http.StatusBadRequest)
+			return
+		}
+	}
+	if err := pauseWebSub(body.Endpoint, until); err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSON(w, pushState{until})
+}
+
+// pushState is what the phone shows on its bell.
+type pushState struct {
+	Paused time.Time `json:"paused,omitzero"`
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
