@@ -155,10 +155,18 @@ func fetchPullFeedback(dir, prURL string) (*ghPullFeedback, error) {
 
 // feedbackItems picks what needs the agent: unresolved threads with a
 // comment from someone else, and reviews and comments from someone else
-// that say something. sent leaves out what the agent already had (nil: all).
-func feedbackItems(pr *ghPullFeedback, sent []int64) []feedbackItem {
+// that say something. Bots count only when named in bots. sent leaves out
+// what the agent already had (nil: all).
+func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackItem {
 	other := func(a *ghAuthor) bool {
-		return a != nil && a.Login != pr.Author.Login && a.Typename != "Bot" && !strings.HasSuffix(a.Login, "[bot]")
+		if a == nil || a.Login == pr.Author.Login {
+			return false
+		}
+		login := strings.TrimSuffix(a.Login, "[bot]")
+		if a.Typename != "Bot" && login == a.Login {
+			return true
+		}
+		return slices.ContainsFunc(bots, func(b string) bool { return strings.EqualFold(strings.TrimSuffix(b, "[bot]"), login) })
 	}
 	login := func(a *ghAuthor) string {
 		if a == nil {
@@ -289,7 +297,7 @@ func (a *app) feedback(args []string) error {
 	if a.o.all {
 		sent = nil
 	}
-	items := feedbackItems(pull, sent)
+	items := feedbackItems(pull, sent, t.cfg.PRFeedbackBots)
 	if len(items) == 0 {
 		fmt.Printf("No new comments on %s from others (--all sends every unresolved one again).\n", pr.URL)
 		return nil
@@ -366,7 +374,7 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 				continue
 			}
 			st := loadFeedback(t.path)
-			items := feedbackItems(pull, st.Sent)
+			items := feedbackItems(pull, st.Sent, t.cfg.PRFeedbackBots)
 			if len(items) == 0 {
 				continue
 			}
