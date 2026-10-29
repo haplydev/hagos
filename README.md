@@ -190,7 +190,7 @@ backoff = true
 Find and make small UX improvements in this product...
 ```
 
-`agentctl loop add ux` in a repo (or `myapp/ux` from anywhere) adds `[repos.myapp.loops.ux]` with `prompt_file = "loops/ux.md"` to your config, from `~/.config/agentctl/loops/ux.md`. A key in the config, or in the repo's `.agentctl.toml`, wins over the template, so one repo can run it `every = "24h"`. `agentctl loop remove ux` takes it out again.
+`agentctl loop add ux` in a repo (or `myapp/ux` from anywhere) adds `[repos.myapp.loops.ux]` with `prompt_file = "loops/ux.md"` to your config, from `~/.config/agentctl/loops/ux.md`. A key in the config, or in the repo's `.agentctl.toml`, wins over the template, so one repo can run it `every = "24h"`. `agentctl loop remove ux` takes it out again. When there is no loop or template called `ux` yet, `loop add` asks what it should do, and Claude writes the template from your answer; you see it before it is written.
 
 **Runs never pile up.** A run is busy until it reaches `free_at`: `pr` (default) when its PR is out or it found nothing, `idle` when its first turn ended, `gone` when its worktree is removed. While `max_open` (default 1) runs are busy, or `max_waiting` (default 3) of the loop's PRs are open, the next run waits. There is never more than one waiting run, so a Mac that slept all night runs the loop once.
 

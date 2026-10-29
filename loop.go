@@ -191,22 +191,9 @@ func (l *LoopConfig) applyTemplate() {
 	if front == "" {
 		return
 	}
-	fail := func(err error) { l.tmplErr = fmt.Sprintf("%s: %v", tilde(l.promptPath()), err) }
-	var raw map[string]toml.Primitive
-	md, err := toml.Decode(front, &raw)
+	t, err := parseTemplate(front)
 	if err != nil {
-		fail(err)
-		return
-	}
-	for _, k := range []string{"prompt", "prompt_file", "on"} {
-		if _, ok := raw[k]; ok {
-			fail(fmt.Errorf("%s belongs in the config, not in the template", k))
-			return
-		}
-	}
-	var t LoopConfig
-	if err := t.apply(md, raw, false); err != nil {
-		fail(err)
+		l.tmplErr = fmt.Sprintf("%s: %v", tilde(l.promptPath()), err)
 		return
 	}
 	v, tv := reflect.ValueOf(l).Elem(), reflect.ValueOf(&t).Elem()
@@ -216,6 +203,23 @@ func (l *LoopConfig) applyTemplate() {
 			v.Field(i).Set(tv.Field(i))
 		}
 	}
+}
+
+// parseTemplate reads a prompt file's defaults.
+func parseTemplate(front string) (LoopConfig, error) {
+	var t LoopConfig
+	var raw map[string]toml.Primitive
+	md, err := toml.Decode(front, &raw)
+	if err != nil {
+		return t, err
+	}
+	for _, k := range []string{"prompt", "prompt_file", "on"} {
+		if _, ok := raw[k]; ok {
+			return t, fmt.Errorf("%s belongs in the config, not in the template", k)
+		}
+	}
+	err = t.apply(md, raw, false)
+	return t, err
 }
 
 // check finds values that cannot work. What is missing (a prompt, when to
@@ -1200,6 +1204,11 @@ func (a *app) loopTurn(arg string, on bool) error {
 			verb = "add"
 		}
 		return fmt.Errorf("run it in the repo, or say which: agentctl loop %s myapp/%s", verb, name)
+	}
+	if on && interactive() {
+		if err := makeLoopTemplate(r, name); err != nil {
+			return err
+		}
 	}
 	msg, err := turnLoop(r, name, on, a.o.yes)
 	if ke := (*loopKeysError)(nil); errors.As(err, &ke) {

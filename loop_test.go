@@ -529,3 +529,20 @@ func TestPhoneLoopTurn(t *testing.T) {
 		t.Errorf("config after remove:\n%s", b)
 	}
 }
+
+func TestCheckTemplate(t *testing.T) {
+	for in, want := range map[string]string{
+		"+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n":    "",
+		"```markdown\n+++\nat = [\"07:00\"]\n+++\nHi.\n```": "",
+		"Upgrade the deps.\n":                               "+++ lines",
+		"+++\nevery = \"24h\"\n+++\n\n":                     "no prompt",
+		"+++\nbackoff = true\n+++\nHi.\n":                   "every or at",
+		"+++\nevery = \"24h\"\nprompt = \"x\"\n+++\nHi.\n":  "belongs in the config",
+		"+++\nevery = \"soon\"\n+++\nHi.\n":                 "not a duration",
+	} {
+		err := checkTemplate(extractTemplate(in))
+		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Errorf("checkTemplate(%q) = %v, want %q", in, err, want)
+		}
+	}
+}
