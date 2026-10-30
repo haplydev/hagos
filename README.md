@@ -69,7 +69,7 @@ agentctl --on vm-1 ENG-123        # start work there; list, go, ship ... work as
 ## Install
 
 ```sh
-make install   # builds ~/.local/bin/agentctl, installs zsh completion, the agent skill and the Claude Code review mod, restarts the watcher
+make install   # builds ~/.local/bin/agentctl, installs zsh completion, the agent skill, the Claude Code review mod and the Herdr PR status script, restarts the watcher
 agentctl watch --install   # once: notifications and local names, at every login
 agentctl doctor            # checks the rest
 ```
@@ -212,6 +212,10 @@ A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for y
 ## Watch
 
 `agentctl watch` sends a macOS notification when an agent needs your input or finishes a turn. With `terminal-notifier`, clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. It also serves the local names below, runs auto reviews and handles destroy requests. When a pushed branch gets commits that are not on origin yet, the agent's tab shows it (`claude ⇡2`), so you do not merge the PR without them. `--install` adds a LaunchAgent (`dev.agentctl.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/agentctl-watch.log`.
+
+## PR status in Herdr
+
+`make install` copies `herdr/agentctl-pr-status.sh` to `~/.config/herdr/`. Add [`herdr/config.toml`](herdr/config.toml) to your Herdr config and run `herdr server reload-config`. Then the tab bar shows the focused pane's PR (`✅ https://github.com/…/pull/42`), each workspace in the sidebar gets a `⏳ #42` row while its branch has one, and `prefix+shift+o` opens it in the browser. ✅ is approved, ⏳ waits for review, ❌ has changes requested, 🟣 is merged, 🚫 closed without merging. It asks GitHub with `gh` about once a minute per branch.
 
 ## Local names
 
