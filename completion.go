@@ -190,7 +190,10 @@ _agentctl() {
     '--sentry[the issue ID is Sentry]' \
     '--github[the issue is a GitHub issue]' \
     '--no-setup[skip setup commands]' \
-    '1: :->command' \
+    '(--no-ship)--ship[the agent ships when done]' \
+    '(--ship)--no-ship[turn off auto_ship]' \
+    '--draft[ship as a draft]' \
+    '1::->command' \
     '*:: :->args' && return
 
   case $state in

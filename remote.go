@@ -707,13 +707,14 @@ func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 		Text   string `json:"text"`
 		Repo   string `json:"repo"`
 		Agent  string `json:"agent"`
+		Ship   bool   `json:"ship"`    // the agent runs agentctl ship when done
 		DryRun bool   `json:"dry_run"` // only show what would happen
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "send {\"text\": \"ENG-123 or what to do\"}", http.StatusBadRequest)
 		return
 	}
-	args, err := startArgs(body.Text, body.Repo, body.Agent)
+	args, err := startArgs(body.Text, body.Repo, body.Agent, body.Ship)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -756,7 +757,7 @@ var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": 
 // startArgs turns what you typed on the phone into agentctl's arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole
 // text as one prompt.
-func startArgs(text, repo, agent string) ([]string, error) {
+func startArgs(text, repo, agent string, ship bool) ([]string, error) {
 	words := strings.Fields(text)
 	if len(words) == 0 {
 		return nil, errors.New("say what to work on: an issue ID, a URL, or what to do")
@@ -767,6 +768,9 @@ func startArgs(text, repo, agent string) ([]string, error) {
 	}
 	if agent != "" {
 		args = append(args, "--agent", agent)
+	}
+	if ship {
+		args = append(args, "--ship")
 	}
 	args = append(args, "--")
 	if t := parseTask(words[:1], "", Config{}); t.Kind != "prompt" || strings.HasPrefix(words[0], "http") {

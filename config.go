@@ -6,6 +6,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -30,6 +31,7 @@ type Config struct {
 	ReviewAgent    string            `toml:"review_agent,omitempty"`
 	AutoReview     bool              `toml:"auto_review,omitempty"`
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
+	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs agentctl ship when done: true, draft or false
 	PRFeedback     bool              `toml:"pr_feedback,omitempty"`      // the watch service hands PR comments to the agent
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // bots whose PR comments the agent gets too
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"
@@ -228,6 +230,16 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			}
 			continue
 		}
+		if key == "auto_ship" { // true / false, or "draft"
+			var s any
+			if err := md.PrimitiveDecode(p, &s); err != nil {
+				return fmt.Errorf("auto_ship: %w", err)
+			}
+			if c.AutoShip = fmt.Sprint(s); !slices.Contains([]string{"true", "false", "draft"}, c.AutoShip) {
+				return fmt.Errorf("auto_ship: %q is not true, false or draft", c.AutoShip)
+			}
+			continue
+		}
 		if field.Kind() == reflect.Map {
 			fresh := reflect.New(field.Type())
 			if err := md.PrimitiveDecode(p, fresh.Interface()); err != nil {
@@ -255,6 +267,17 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 		}
 	}
 	return nil
+}
+
+// shipCommand is what the agent runs when it is done (auto_ship), or "".
+func (c Config) shipCommand() string {
+	switch c.AutoShip {
+	case "true":
+		return "agentctl ship"
+	case "draft":
+		return "agentctl ship --draft"
+	}
+	return ""
 }
 
 func (c Config) worktreeRoot(r *Repo) string {
