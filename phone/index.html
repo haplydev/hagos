@@ -303,6 +303,10 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .sheet .box button + button { border-top: 1px solid var(--line); }
 .sheet .ok.bad { color: var(--bad); }
 .sheet .no { margin-top: 8px; border-radius: 14px; font-weight: 600; }
+/* A choice with a note under it, like a task from the history. */
+.sheet button.long { height: auto; min-height: 56px; padding: 10px 16px; text-align: left; font-size: 15px; color: var(--text); }
+.sheet button.long span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.sheet button.long small { display: block; margin-top: 2px; font-size: 12px; color: var(--faint); }
 /* The new work sheet has the form from the top of the list, not a row of choices. */
 .sheet p.err { color: var(--bad); border-bottom: 0; border-top: 1px solid var(--line); }
 .sheet .new:focus-within { box-shadow: none; }
@@ -322,7 +326,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <button class="icon-btn theme" id="theme" type="button"></button>
   </header>
   <main>
-    <h2>New work</h2>
+    <h2>New work<button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button></h2>
     <form class="card new" id="new">
       <textarea id="task" rows="3" placeholder="Describe the outcome or give an issue ID…" autocapitalize="sentences" aria-label="Task"></textarea>
       <label class="opt"><input type="checkbox" id="ship" switch> Open a PR when done</label>
@@ -438,17 +442,18 @@ const haptic = (() => {
 })();
 
 // sheet shows an action sheet like iOS does, with a button for each of
-// actions ([label, danger]). It resolves to the index picked, or -1.
+// actions ([label, danger, note]). It resolves to the index picked, or -1.
 function sheet(title, text, actions) {
   const d = $("#sheet");
   $("#sheetMsg").innerHTML = title ? `<b>${esc(title)}</b>${esc(text)}` : esc(text);
   return new Promise(res => {
     const done = i => { d.close(); res(i); };
-    $("#sheetBox").replaceChildren($("#sheetMsg"), ...actions.map(([label, danger], i) => {
+    $("#sheetBox").replaceChildren($("#sheetMsg"), ...actions.map(([label, danger, note], i) => {
       const b = document.createElement("button");
       b.type = "button";
-      b.className = danger ? "ok bad" : "ok";
-      b.textContent = label;
+      b.className = (danger ? "ok bad" : "ok") + (note ? " long" : "");
+      if (note) b.innerHTML = `<span>${esc(label)}</span><small>${esc(note)}</small>`;
+      else b.textContent = label;
       b.onclick = () => done(i);
       return b;
     }));
@@ -850,6 +855,47 @@ function schedule() {
 
 function refresh() { loadState().then(schedule); }
 
+// past is the tasks started from this phone, newest first, so you can
+// start one again. A task started again moves to the top.
+const past = {
+  list() { try { return JSON.parse(store.get("history")) || []; } catch { return []; } },
+  add(text, repo, agent, ship) {
+    const list = [{ text, repo, agent, ship, at: new Date().toISOString() }]
+      .concat(this.list().filter(h => h.text !== text)).slice(0, 30);
+    store.set("history", JSON.stringify(list));
+    syncReuse();
+  },
+};
+const syncReuse = () => { $("#reuse").hidden = !past.list().length; };
+syncReuse();
+$("#reuse").addEventListener("click", async () => {
+  const list = past.list();
+  const i = await sheet("Reuse", "Put a task you started before in the box.", list.map(h =>
+    [h.text, false, [h.repo || "Auto", h.agent, ago(h.at)].filter(Boolean).join(" · ")])
+    .concat([["Clear history", true]]));
+  if (i < 0) return;
+  if (i === list.length) {
+    if (await ask("Clear history?", "The tasks you started stay. Only this list is gone.", "Clear", true)) {
+      store.set("history", null);
+      syncReuse();
+    }
+    return;
+  }
+  const h = list[i];
+  task.value = h.text;
+  store.set("task", h.text);
+  // A repo or agent that is gone keeps what is picked now.
+  if ([...$("#repo").options].some(o => o.value === h.repo)) $("#repo").value = h.repo;
+  if ([...$("#kind").options].some(o => o.value === h.agent)) $("#kind").value = h.agent;
+  if (h.ship !== undefined) {
+    $("#ship").checked = h.ship;
+    store.set("ship", h.ship ? "1" : "");
+  }
+  fitTask();
+  syncStart();
+  task.focus();
+});
+
 // New work
 const task = $("#task");
 const fitTask = () => { task.style.height = "auto"; task.style.height = task.scrollHeight + "px"; };
@@ -876,6 +922,7 @@ $("#new").addEventListener("submit", async e => {
   syncStart();
   try {
     const r = await api("api/start", { text, repo, agent, ship: $("#ship").checked });
+    past.add(text, repo, agent, $("#ship").checked);
     task.value = "";
     store.set("task", "");
     fitTask();
@@ -930,6 +977,8 @@ $("#startForm").addEventListener("submit", async e => {
   $("#startErr").textContent = "";
   try {
     const r = await api("api/start", { text, repo, agent });
+    // This sheet has no PR switch: the repo's auto_ship decides.
+    past.add(text, repo, agent);
     store.set("task:" + repo, "");
     $("#startSheet").close();
     haptic();
