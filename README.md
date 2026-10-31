@@ -42,6 +42,7 @@ agentctl https://linear.app/...   # issue URL (Linear, Sentry or GitHub)
 agentctl "fix the flaky test"     # free text
 agentctl --here ENG-123           # current checkout and branch, no worktree
 agentctl -a codex ENG-123         # another agent: claude (default), codex, pi, agy
+agentctl -m opus -e high ENG-123  # pick the model and effort (claude, codex, pi)
 agentctl --ship ENG-123           # the agent opens a PR when it is done (auto_ship = true for always)
 
 agentctl list                     # running agents (all repos) + this repo's worktrees, -o wide for more
@@ -246,14 +247,14 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 
 `agentctl phone` puts a small web app on your tailnet at `https://<mac>.<tailnet>.ts.net:8400` and prints a QR code. Open it on your phone with Tailscale on, then Share → Add to Home Screen, and it works like an app:
 
-- **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`) and the agent, and Start. **Open a PR when done** starts it like `--ship`; off, the repo's `auto_ship` decides. **Reuse** lists the tasks you started from this phone (the last 30); pick one to put it back in the box, with its repo and agent. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
+- **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`), the agent, and if you like its model and effort (like `-m` and `-e`; codex's models come from its own list, `~/.codex/models_cache.json`), and Start. The phone keeps the last model and effort for each agent. **Open a PR when done** starts it like `--ship`; off, the repo's `auto_ship` decides. **Reuse** lists the tasks you started from this phone (the last 30); pick one to put it back in the box, with its repo, agent, model and effort. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
 - **Agents:** one list by repo: first its running agents by name, with branch, what they work on and the review state, then its loops, with their schedule, next run, cost and last result, and buttons to run one now, pause it or remove it. The heading counts the agents (not the ones in a main checkout) and how many need you. Next to each repo name its agents are counted by status, in the status colors (needs you, working, done, idle). Tap a repo to collapse it; the phone remembers it, and a collapsed repo also shows its unread reports. The **+** next to a repo opens a box to start new work in that repo. **Add loop** turns on a loop for a repo, from a template or the repo's `.agentctl.toml` (like `loop add`). Opening an unread report reads it. **Clean up** runs `gc` for all repos: it shows what it would remove and what it keeps, and asks first.
 - **One agent:** what its terminal shows right now (lines joined so they fit the phone), a reply box, and keys for its questions and permission prompts (Enter, Esc, 1-3, arrows, y/n), and an **Actions** button with a sheet that asks it to ship, rebase, share or merge, or destroys it. "Open app" when it is shared.
 - **Notifications:** tap **Notify me** (in the app on the home screen) and the phone gets the notifications watch sends: an agent needs you or is done. They come right away, also while you use the Mac. They go through Apple's (or the browser's) push service, encrypted for the phone. Then the button is a bell: tap it to pause them on this phone for an hour, until 08:00, or until you turn them on again. The Mac sends nothing to a paused phone.
 
 The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on the tailnet, never the public internet. Only your own Tailscale user gets in (tailscale serve tells the app who calls), and it can only do these things, never run a shell. `agentctl phone off` takes it off the tailnet. The Mac must be awake.
 
-**Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `ship` = true to open a PR when done), then "Show Result".
+**Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `agent`, `model`, `effort`, `ship` = true to open a PR when done), then "Show Result".
 
 ## Machines
 

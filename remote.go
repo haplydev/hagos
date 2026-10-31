@@ -198,9 +198,13 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var kinds []string
+	choices := map[string]agentChoices{}
 	for _, k := range agentKinds {
 		if _, err := exec.LookPath(k); err == nil || k == rm.a.cfg.Agent {
 			kinds = append(kinds, k)
+			if c, ok := choicesFor(k); ok {
+				choices[k] = c
+			}
 		}
 	}
 	rm.mu.Lock()
@@ -216,6 +220,7 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		"repos":       rm.repoNames(),
 		"defaultRepo": rm.a.cfg.DefaultRepo,
 		"kinds":       kinds,
+		"choices":     choices, // models and efforts of each kind
 		"agent":       rm.a.cfg.Agent,
 		"jobs":        jobs,
 		"loops":       rm.loopRows(),
@@ -705,6 +710,8 @@ func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 		Text   string `json:"text"`
 		Repo   string `json:"repo"`
 		Agent  string `json:"agent"`
+		Model  string `json:"model"`   // "" for the agent's default
+		Effort string `json:"effort"`  // "" for the agent's default
 		Ship   bool   `json:"ship"`    // the agent runs agentctl ship when done
 		DryRun bool   `json:"dry_run"` // only show what would happen
 	}
@@ -712,7 +719,11 @@ func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "send {\"text\": \"ENG-123 or what to do\"}", http.StatusBadRequest)
 		return
 	}
-	args, err := startArgs(body.Text, body.Repo, body.Agent, body.Ship)
+	if _, err := modelArgs(firstNonEmpty(body.Agent, rm.a.cfg.Agent), body.Model, body.Effort); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	args, err := startArgs(body.Text, body.Repo, body.Agent, body.Model, body.Effort, body.Ship)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -755,7 +766,7 @@ var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": 
 // startArgs turns what you typed on the phone into agentctl's arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole
 // text as one prompt.
-func startArgs(text, repo, agent string, ship bool) ([]string, error) {
+func startArgs(text, repo, agent, model, effort string, ship bool) ([]string, error) {
 	words := strings.Fields(text)
 	if len(words) == 0 {
 		return nil, errors.New("say what to work on: an issue ID, a URL, or what to do")
@@ -766,6 +777,12 @@ func startArgs(text, repo, agent string, ship bool) ([]string, error) {
 	}
 	if agent != "" {
 		args = append(args, "--agent", agent)
+	}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if effort != "" {
+		args = append(args, "--effort", effort)
 	}
 	if ship {
 		args = append(args, "--ship")

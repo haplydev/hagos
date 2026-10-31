@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,6 +95,10 @@ Options:
   -a, --agent KIND    agent to run (default: claude, or agent in the config):
                       claude, codex, pi, agy (Antigravity). Other herdr agent
                       kinds start too, but without the agentctl skill
+  -m, --model MODEL   model the agent uses (claude: fable, opus, sonnet, haiku
+                      or a full name; codex and pi: their model names)
+  -e, --effort LEVEL  how hard the agent thinks (claude: low, medium, high,
+                      xhigh, max; codex: low ... xhigh; pi: off ... xhigh)
   -f, --focus         focus the new tab in Herdr
   --ship              tell the agent to run agentctl ship when it is done
                       (with --draft: as a draft); --no-ship turns off auto_ship
@@ -111,7 +116,7 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version bool
-	branch, base, agent, session, forceKind, repo, output, on, ship                                                                                     string
+	branch, base, agent, model, effort, session, forceKind, repo, output, on, ship                                                                      string
 	args                                                                                                                                                []string
 }
 
@@ -199,6 +204,10 @@ func parseArgs(argv []string) (options, error) {
 			o.repo, err = value()
 		case "-a", "--agent":
 			o.agent, err = value()
+		case "-m", "--model":
+			o.model, err = value()
+		case "-e", "--effort":
+			o.effort, err = value()
 		case "--session":
 			o.session, err = value()
 		case "-o", "--output":
@@ -405,6 +414,9 @@ func run(argv []string) error {
 			return a.startOn(m, argv)
 		}
 	}
+	if _, err := modelArgs(a.cfg.Agent, o.model, o.effort); err != nil {
+		return err
+	}
 	if o.here {
 		if o.branch != "" {
 			return errors.New("--here works on the current branch; drop --branch")
@@ -460,8 +472,10 @@ func (a *app) launch(task Task) error {
 	}
 
 	if a.o.dryRun {
-		fmt.Printf("task      %s %s\nbranch    %s (base %s)\nworktree  %s\nports     %v\nprepare   %q\nsetup     %q\n",
-			orDash(task.Kind), task.ID, branch, orDash(base), path, bases, a.cfg.Prepare, a.cfg.Setup)
+		extra, _ := modelArgs(a.cfg.Agent, a.o.model, a.o.effort)
+		fmt.Printf("task      %s %s\nbranch    %s (base %s)\nworktree  %s\nports     %v\nagent     %s\nprepare   %q\nsetup     %q\n",
+			orDash(task.Kind), task.ID, branch, orDash(base), path, bases,
+			strings.Join(append([]string{a.cfg.Agent}, append(slices.Clip(a.cfg.AgentArgs), extra...)...), " "), a.cfg.Prepare, a.cfg.Setup)
 		return nil
 	}
 
@@ -750,7 +764,11 @@ var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 // startAgent starts the configured agent in the background (see
 // startInBackground), so agentctl returns before the agent is ready.
 func (a *app) startAgent(pane, base, prompt string) (name string, err error) {
-	name, args := a.agentStart(a.cfg.Agent, a.cfg.AgentArgs, pane, base, prompt)
+	extra, err := modelArgs(a.cfg.Agent, a.o.model, a.o.effort)
+	if err != nil {
+		return "", err
+	}
+	name, args := a.agentStart(a.cfg.Agent, append(slices.Clip(a.cfg.AgentArgs), extra...), pane, base, prompt)
 	return name, a.startInBackground(name, a.cfg.Agent, pane, args)
 }
 
