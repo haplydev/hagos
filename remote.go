@@ -48,8 +48,6 @@ type remote struct {
 	reposAt time.Time
 	prs     map[string]prCache // by worktree path
 
-	gcMu sync.Mutex // one gc at a time, and none while it removes
-
 	loopsMu sync.Mutex // loops are slow to work out (configs, logs), so kept a while
 	loops   []loopRow
 	loopsAt time.Time
@@ -360,12 +358,12 @@ func phoneGCItems(items []gcItem) []phoneGCItem {
 // handleGCPlan is what agentctl gc --all -n shows: the worktrees it would
 // remove, and the ones it keeps.
 func (rm *remote) handleGCPlan(w http.ResponseWriter, r *http.Request) {
-	if !rm.gcMu.TryLock() {
+	if !gcRunning.TryLock() {
 		http.Error(w, "already cleaning up", http.StatusConflict)
 		return
 	}
-	defer rm.gcMu.Unlock()
-	remove, keep := rm.a.gcPlan()
+	defer gcRunning.Unlock()
+	remove, keep := rm.a.gcPlan(nil)
 	writeJSON(w, map[string]any{"remove": phoneGCItems(remove), "keep": phoneGCItems(keep)})
 }
 
@@ -380,11 +378,11 @@ func (rm *remote) handleGC(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "send {\"paths\": [...]} from GET /api/gc", http.StatusBadRequest)
 		return
 	}
-	if !rm.gcMu.TryLock() {
+	if !gcRunning.TryLock() {
 		http.Error(w, "already cleaning up", http.StatusConflict)
 		return
 	}
-	remove, _ := rm.a.gcPlan()
+	remove, _ := rm.a.gcPlan(nil)
 	var todo []gcItem
 	for _, it := range remove {
 		if slices.Contains(body.Paths, it.t.path) {
@@ -392,12 +390,12 @@ func (rm *remote) handleGC(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(todo) == 0 {
-		rm.gcMu.Unlock()
+		gcRunning.Unlock()
 		http.Error(w, "nothing to remove any more", http.StatusConflict)
 		return
 	}
 	go func() {
-		defer rm.gcMu.Unlock()
+		defer gcRunning.Unlock()
 		for _, it := range todo {
 			fmt.Printf("phone gc: removing %s\n", it.t.path)
 			if err := rm.a.removeWorktree(it.t, false); err != nil {

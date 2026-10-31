@@ -32,6 +32,7 @@ type Config struct {
 	AutoReview     bool              `toml:"auto_review,omitempty"`
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs agentctl ship when done: true, draft or false
+	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc every hour, without asking
 	PRFeedback     bool              `toml:"pr_feedback,omitempty"`      // the watch service hands PR comments to the agent
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // bots whose PR comments the agent gets too
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"

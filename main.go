@@ -31,6 +31,7 @@ Usage:
   agentctl upload <file>...        put screenshots on the repo's agentctl-assets
                                    branch on GitHub; prints Markdown for a PR
   agentctl gc [--all]              remove worktrees whose PR merged or closed
+                                   (auto_gc = true: every hour, by itself)
   agentctl destroy [name]          stop the agent, run teardown, remove the
                                    worktree and its branch
   agentctl share [name]            open the worktree's app to your tailnet

@@ -754,6 +754,31 @@ func TestGCReason(t *testing.T) {
 	}
 }
 
+func TestAutoGCKeeps(t *testing.T) {
+	_, wt, run := gitRepoWithOrigin(t)
+	r, _ := findRepo(wt)
+	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
+
+	if !autoGCKeeps(gcItem{tg, gcEmpty}) {
+		t.Error("removes an empty worktree that was just made")
+	}
+	old := time.Now().Add(-2 * autoGCEmptyAge)
+	os.Chtimes(filepath.Join(wt, ".git"), old, old)
+	if autoGCKeeps(gcItem{tg, gcEmpty}) {
+		t.Error("keeps an empty worktree that is two days old")
+	}
+	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
+	run(wt, "add", ".")
+	run(wt, "commit", "-qm", "Add b")
+	if !autoGCKeeps(gcItem{tg, "PR #1 closed"}) {
+		t.Error("removes commits that are not pushed")
+	}
+	run(wt, "push", "-q", "-u", "origin", "you/feat")
+	if autoGCKeeps(gcItem{tg, "PR #1 closed"}) {
+		t.Error("keeps a closed PR's worktree whose commits are pushed")
+	}
+}
+
 func TestPRText(t *testing.T) {
 	_, wt, run := gitRepoWithOrigin(t)
 	for _, msg := range []string{"Fix the zoom level", "Add a regression test"} {

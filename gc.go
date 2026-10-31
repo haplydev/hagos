@@ -7,7 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"text/tabwriter"
+	"time"
 )
 
 // gcItem is a worktree gc found, with why it can go (or why it stays).
@@ -22,7 +24,7 @@ type gcItem struct {
 // never touches uncommitted changes or a busy agent, and asks before
 // removing anything.
 func (a *app) gc() error {
-	remove, keep := a.gcPlan()
+	remove, keep := a.gcPlan(nil)
 	if len(remove) == 0 && len(keep) == 0 {
 		fmt.Println("Nothing to clean up.")
 		return nil
@@ -67,8 +69,8 @@ func (a *app) gc() error {
 }
 
 // gcPlan finds the worktrees gc would remove, and the ones it keeps although
-// their work is finished.
-func (a *app) gcPlan() (remove, keep []gcItem) {
+// their work is finished. With want, only in repos whose config it likes.
+func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 	var repos []*Repo
 	if a.r != nil && !a.o.all {
 		repos = []*Repo{a.r}
@@ -90,7 +92,7 @@ func (a *app) gcPlan() (remove, keep []gcItem) {
 
 	for _, r := range repos {
 		cfg, err := loadConfig(r)
-		if err != nil {
+		if err != nil || (want != nil && !want(cfg)) {
 			continue
 		}
 		root := cfg.worktreeRoot(r)
@@ -168,7 +170,63 @@ func gcReason(t *target, hasGH, hasAgent bool) string {
 	// abandoned one (no agent) counts.
 	ahead, _ := git(t.path, "rev-list", "--count", reviewBase(t)+"..HEAD")
 	if !hasAgent && (ahead == "0" || ahead == "") && len(changedFiles(t)) == 0 {
-		return "no agent, and nothing was done in it"
+		return gcEmpty
 	}
 	return ""
+}
+
+const gcEmpty = "no agent, and nothing was done in it"
+
+// --- in the watch service ---
+
+// gcRunning: one gc at a time in the watch service (auto_gc and the phone),
+// and none while one removes.
+var gcRunning sync.Mutex
+
+const (
+	autoGCTick     = 1800           // watch loops (of watchInterval) between auto gc runs: 1 hour
+	autoGCEmptyAge = 24 * time.Hour // how old an empty worktree must be before auto gc removes it
+)
+
+// autoGC runs gc for the repos with auto_gc, without asking. On top of what
+// gc keeps, it keeps what destroy would refuse (commits that exist nowhere
+// else), and an empty worktree until it is a day old, as it may just be
+// starting. It runs beside the watch loop: git fetch and gh take a while.
+func (a *app) autoGC() {
+	if !gcRunning.TryLock() {
+		return // the phone is cleaning up, or the last run still goes
+	}
+	go func() {
+		defer gcRunning.Unlock()
+		ga := &app{o: a.o, cfg: a.cfg, h: a.h} // all repos, not the one watch started in
+		remove, _ := ga.gcPlan(func(c Config) bool { return c.AutoGC })
+		var gone []string
+		for _, it := range remove {
+			if autoGCKeeps(it) {
+				continue
+			}
+			fmt.Printf("%s  auto gc: removing %s (%s)\n", time.Now().Format("15:04:05"), it.t.path, it.reason)
+			if err := ga.removeWorktree(it.t, false); err != nil {
+				fmt.Fprintf(os.Stderr, "auto gc: could not remove %s: %v\n", it.t.path, err)
+				continue
+			}
+			gone = append(gone, filepath.Base(it.t.path))
+		}
+		if len(gone) > 0 {
+			notify("Cleaned up "+plural(len(gone), "worktree"), strings.Join(gone, ", "), "Glass", "")
+		}
+	}()
+}
+
+// autoGCKeeps says if auto gc keeps a worktree that gc would remove.
+func autoGCKeeps(it gcItem) bool {
+	if len(lostWork(it.t, false)) > 0 {
+		return true
+	}
+	if it.reason == gcEmpty {
+		// The .git file of a linked worktree is written once, when it is made.
+		st, err := os.Stat(filepath.Join(it.t.path, ".git"))
+		return err != nil || time.Since(st.ModTime()) < autoGCEmptyAge
+	}
+	return false
 }
