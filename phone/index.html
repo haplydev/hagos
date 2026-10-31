@@ -144,13 +144,16 @@ select#kind { flex: 0 0 100px; }
 .agent .desc { font-size: 14px; margin-top: 4px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .agent .chev { flex: none; align-self: center; color: var(--faint); font-size: 22px; line-height: 1; margin-left: -2px; }
 .st { font-weight: 600; }
-.group { display: flex; align-items: center; gap: 6px; width: calc(100% - 12px); border: 0; background: none; padding: 10px 0; font: inherit; font-size: 12px; font-weight: 600; color: var(--faint); margin: 0 6px -10px; text-align: left; cursor: pointer; }
+.group { display: flex; align-items: center; margin: 0 6px -10px; font-size: 12px; font-weight: 600; color: var(--faint); }
+.group .toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: 0; background: none; padding: 10px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .group .repo { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group .arrow { flex: none; width: 12px; font-size: 16px; line-height: 1; text-align: center; transform: rotate(90deg); transition: transform .15s; }
-.group[aria-expanded="false"] .arrow { transform: none; }
+.group .toggle[aria-expanded="false"] .arrow { transform: none; }
 .group .n { flex: none; font-weight: 500; }
 .group .n.st { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: var(--bg); background: var(--idle); }
 .group .n.st.blocked { background: var(--blocked); } .group .n.st.working { background: var(--working); } .group .n.st.done { background: var(--done); }
+.group .add { flex: none; width: 36px; height: 30px; margin-right: -8px; border: 0; border-radius: 8px; background: none; color: var(--dim); font-size: 20px; font-weight: 400; line-height: 1; }
+.group .add:active { background: var(--line); }
 .group:first-child { margin-top: 0; }
 .st.working { color: var(--working); } .st.blocked { color: var(--blocked); } .st.done { color: var(--done); }
 .tag { font-size: 11px; font-weight: 600; color: var(--dim); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 5px; line-height: 17px; flex: none; }
@@ -300,6 +303,10 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .sheet .box button + button { border-top: 1px solid var(--line); }
 .sheet .ok.bad { color: var(--bad); }
 .sheet .no { margin-top: 8px; border-radius: 14px; font-weight: 600; }
+/* The new work sheet has the form from the top of the list, not a row of choices. */
+.sheet p.err { color: var(--bad); border-bottom: 0; border-top: 1px solid var(--line); }
+.sheet .new:focus-within { box-shadow: none; }
+.sheet .new .btn { display: inline-flex; width: auto; height: 42px; font-size: 16px; color: #fff; background: linear-gradient(135deg, var(--accent2), var(--accent)); }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
@@ -355,6 +362,20 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 <dialog class="sheet" id="sheet">
   <div class="box" id="sheetBox"><p id="sheetMsg"></p></div>
   <button class="no" id="sheetNo" type="button">Cancel</button>
+</dialog>
+<dialog class="sheet" id="startSheet">
+  <div class="box">
+    <p id="startTitle"></p>
+    <form class="new" id="startForm">
+      <textarea id="startTask" rows="3" placeholder="ENG-123, a Linear or Sentry link, or what to do…" autocapitalize="sentences" aria-label="Task" autofocus></textarea>
+      <div class="row">
+        <select id="startKind" aria-label="Agent"></select>
+        <button class="btn" id="startGo" type="submit" disabled>Start</button>
+      </div>
+    </form>
+    <p class="err" id="startErr" role="alert"></p>
+  </div>
+  <button class="no" id="startNo" type="button">Cancel</button>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -556,15 +577,16 @@ function renderList(agents, loops) {
 
 // groupHeader is a repo's header. Next to the name it counts the agents by
 // status, each in its own color. Collapsed, it also says how many reports
-// you have not read.
+// you have not read. Its + starts new work in the repo.
 const GROUP_ORDER = ["blocked", "working", "done", "idle", "unknown"];
 function groupHeader(repo, items) {
   let g = groups.get(repo);
   if (!g) {
-    g = document.createElement("button");
-    g.type = "button";
+    g = document.createElement("div");
     g.className = "group mono";
-    g.onclick = () => toggleGroup(repo);
+    g.innerHTML = `<button class="toggle" type="button"></button><button class="add" type="button" aria-label="New work in ${esc(repo)}" title="New work in ${esc(repo)}">+</button>`;
+    g.querySelector(".toggle").onclick = () => toggleGroup(repo);
+    g.querySelector(".add").onclick = () => startIn(repo);
     groups.set(repo, g);
   }
   // Like the heading, the counts leave out the main checkout, unless it needs you.
@@ -575,8 +597,11 @@ function groupHeader(repo, items) {
   }
   const unread = items.reduce((sum, x) => sum + (x.l?.unread || 0), 0);
   const open = !collapsed.has(repo);
-  g.setAttribute("aria-expanded", open);
-  setHTML(g, `<span class="arrow" aria-hidden="true">›</span><span class="repo">${esc(repo || "?")}</span>` +
+  const toggle = g.querySelector(".toggle");
+  toggle.setAttribute("aria-expanded", open);
+  // Agents outside a known repo have no repo to start in.
+  g.querySelector(".add").hidden = !state?.repos.includes(repo);
+  setHTML(toggle, `<span class="arrow" aria-hidden="true">›</span><span class="repo">${esc(repo || "?")}</span>` +
     GROUP_ORDER.filter(st => by[st]).map(st =>
       `<span class="n st ${st}" title="${by[st]} ${esc(STATUS[st])}">${by[st]}</span>`).join("") +
     (!open && unread ? `<span class="n">${unread} unread</span>` : ""));
@@ -864,6 +889,59 @@ $("#new").addEventListener("submit", async e => {
     btn.dataset.busy = "";
     btn.textContent = "Start";
     syncStart();
+  }
+});
+
+// startIn opens a sheet to start new work in repo, from its header in the
+// list. What you type is kept for each repo until it starts, so a stray tap
+// outside the sheet loses nothing.
+const startTask = $("#startTask");
+let startRepo = "";
+const fitStartTask = () => { startTask.style.height = "auto"; startTask.style.height = startTask.scrollHeight + "px"; };
+const syncStartGo = () => { $("#startGo").disabled = !startTask.value.trim() || $("#startGo").dataset.busy === "1"; };
+function startIn(repo) {
+  const d = $("#startSheet");
+  if (!state || d.open) return;
+  startRepo = repo;
+  $("#startTitle").innerHTML = `<b>New work</b>in ${esc(repo)}`;
+  fillSelect($("#startKind"), state.kinds.map(k => ({ value: k, label: k })), store.get("kind") ?? state.agent);
+  startTask.value = store.get("task:" + repo) || "";
+  $("#startErr").textContent = "";
+  syncStartGo();
+  d.showModal();
+  fitStartTask();
+  startTask.focus();
+}
+startTask.addEventListener("input", () => { store.set("task:" + startRepo, startTask.value); fitStartTask(); syncStartGo(); });
+startTask.addEventListener("keydown", e => {
+  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#startForm").requestSubmit(); }
+});
+$("#startNo").addEventListener("click", () => $("#startSheet").close());
+$("#startSheet").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$("#startForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const text = startTask.value.trim(), repo = startRepo, agent = $("#startKind").value;
+  if (!text) return;
+  store.set("kind", agent);
+  const btn = $("#startGo");
+  btn.dataset.busy = "1";
+  btn.innerHTML = `<span class="spin"></span>Start`;
+  syncStartGo();
+  $("#startErr").textContent = "";
+  try {
+    const r = await api("api/start", { text, repo, agent });
+    store.set("task:" + repo, "");
+    $("#startSheet").close();
+    haptic();
+    toast(r.message);
+    refresh();
+  } catch (err) {
+    // A toast would be hidden behind the sheet.
+    $("#startErr").textContent = err.message;
+  } finally {
+    btn.dataset.busy = "";
+    btn.textContent = "Start";
+    syncStartGo();
   }
 });
 
