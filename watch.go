@@ -156,6 +156,9 @@ func (a *app) watch() error {
 		if !first && tick%feedbackTick == 0 {
 			a.prFeedback(wss, agents, reviewTabs, since)
 		}
+		if !first && tick%autoGCTick == 0 {
+			a.autoGC()
+		}
 		first = false
 	}
 }
