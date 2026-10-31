@@ -149,7 +149,8 @@ select#kind { flex: 0 0 100px; }
 .group .arrow { flex: none; width: 12px; font-size: 16px; line-height: 1; text-align: center; transform: rotate(90deg); transition: transform .15s; }
 .group[aria-expanded="false"] .arrow { transform: none; }
 .group .n { flex: none; font-weight: 500; }
-.group .n.hot { color: var(--blocked); font-weight: 600; }
+.group .n.st { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 99px; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: var(--bg); background: var(--idle); }
+.group .n.st.blocked { background: var(--blocked); } .group .n.st.working { background: var(--working); } .group .n.st.done { background: var(--done); }
 .group:first-child { margin-top: 0; }
 .st.working { color: var(--working); } .st.blocked { color: var(--blocked); } .st.done { color: var(--done); }
 .tag { font-size: 11px; font-weight: 600; color: var(--dim); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 5px; line-height: 17px; flex: none; }
@@ -553,8 +554,10 @@ function renderList(agents, loops) {
   for (const [repo, g] of groups) if (!seenGroups.has(repo)) { g.remove(); groups.delete(repo); }
 }
 
-// groupHeader is a repo's header. Collapsed, it still says how many agents
-// there are, who needs you and how many reports you have not read.
+// groupHeader is a repo's header. Next to the name it counts the agents by
+// status, each in its own color. Collapsed, it also says how many reports
+// you have not read.
+const GROUP_ORDER = ["blocked", "working", "done", "idle", "unknown"];
 function groupHeader(repo, items) {
   let g = groups.get(repo);
   if (!g) {
@@ -564,13 +567,19 @@ function groupHeader(repo, items) {
     g.onclick = () => toggleGroup(repo);
     groups.set(repo, g);
   }
-  const n = items.filter(x => x.a && !x.a.main).length, waiting = items.filter(x => x.a?.status === "blocked").length;
+  // Like the heading, the counts leave out the main checkout, unless it needs you.
+  const by = {};
+  for (const x of items) if (x.a && (!x.a.main || x.a.status === "blocked")) {
+    const st = GROUP_ORDER.includes(x.a.status) ? x.a.status : "unknown";
+    by[st] = (by[st] || 0) + 1;
+  }
   const unread = items.reduce((sum, x) => sum + (x.l?.unread || 0), 0);
   const open = !collapsed.has(repo);
   g.setAttribute("aria-expanded", open);
   setHTML(g, `<span class="arrow" aria-hidden="true">›</span><span class="repo">${esc(repo || "?")}</span>` +
-    (open ? "" : waiting ? `<span class="n hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>`
-      : n || unread ? `<span class="n">${[n || "", unread ? `${unread} unread` : ""].filter(Boolean).join(" · ")}</span>` : ""));
+    GROUP_ORDER.filter(st => by[st]).map(st =>
+      `<span class="n st ${st}" title="${by[st]} ${esc(STATUS[st])}">${by[st]}</span>`).join("") +
+    (!open && unread ? `<span class="n">${unread} unread</span>` : ""));
   return g;
 }
 
