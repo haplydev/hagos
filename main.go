@@ -94,6 +94,8 @@ Options:
                       claude, codex, pi, agy (Antigravity). Other herdr agent
                       kinds start too, but without the agentctl skill
   -f, --focus         focus the new tab in Herdr
+  --ship              tell the agent to run agentctl ship when it is done
+                      (with --draft: as a draft); --no-ship turns off auto_ship
   --no-setup          skip the configured setup commands
   -n, --dry-run       show what would happen
   --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first)
@@ -108,7 +110,7 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version bool
-	branch, base, agent, session, forceKind, repo, output, on                                                                                           string
+	branch, base, agent, session, forceKind, repo, output, on, ship                                                                                     string
 	args                                                                                                                                                []string
 }
 
@@ -156,6 +158,10 @@ func parseArgs(argv []string) (options, error) {
 			o.draft = true
 		case "--ready": // the default now; kept so old commands still work
 			o.draft = false
+		case "--ship":
+			o.ship = "true"
+		case "--no-ship":
+			o.ship = "false"
 		case "--all":
 			o.all = true
 		case "--local":
@@ -304,6 +310,12 @@ func run(argv []string) error {
 	}
 	if o.agent != "" {
 		cfg.Agent = o.agent
+	}
+	if o.ship != "" {
+		cfg.AutoShip = o.ship
+	}
+	if o.draft && cfg.AutoShip == "true" {
+		cfg.AutoShip = "draft"
 	}
 	a := &app{o: o, r: r, cfg: cfg, h: Herdr{Session: o.session}}
 
@@ -716,7 +728,11 @@ func (a *app) launchHere(task Task) error {
 		pane, tab = opened.RootPane.PaneID, opened.Tab.TabID
 	}
 	vars := templateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)
-	agentName, err := a.startAgent(pane, name, task.Prompt(a.cfg, vars, nil))
+	cfg := a.cfg
+	if a.r.Checkout == a.r.Primary {
+		cfg.AutoShip = "" // ship only works on a worktree branch
+	}
+	agentName, err := a.startAgent(pane, name, task.Prompt(cfg, vars, nil))
 	if err != nil {
 		return err
 	}

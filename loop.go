@@ -998,7 +998,7 @@ func (lr *loopRunner) prepare(d loopDef, e *loopEntry, now time.Time) (loopStart
 // find your tools.
 func (lr *loopRunner) start(s loopStart) {
 	short := s.run.Branch[strings.LastIndex(s.run.Branch, "/")+1:]
-	args := []string{"--repo", s.def.repo.Primary, "--on", "local", "-b", short}
+	args := []string{"--repo", s.def.repo.Primary, "--on", "local", "-b", short, "--no-ship"} // the loop's prompt says how to end
 	if s.def.l.Agent != "" {
 		args = append(args, "--agent", s.def.l.Agent)
 	}

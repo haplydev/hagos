@@ -20,6 +20,10 @@ func formatConfig(cfg Config) string {
 		}
 		switch val := v.Field(i).Interface().(type) {
 		case string:
+			if key == "auto_ship" && val != "draft" {
+				fmt.Fprintf(&top, "%s = %s\n", key, val) // a bool
+				continue
+			}
 			fmt.Fprintf(&top, "%s = %s\n", key, tomlString(val))
 		case int, bool:
 			fmt.Fprintf(&top, "%s = %v\n", key, val)

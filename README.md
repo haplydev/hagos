@@ -42,6 +42,7 @@ agentctl https://linear.app/...   # issue URL (Linear, Sentry or GitHub)
 agentctl "fix the flaky test"     # free text
 agentctl --here ENG-123           # current checkout and branch, no worktree
 agentctl -a codex ENG-123         # another agent: claude (default), codex, pi, agy
+agentctl --ship ENG-123           # the agent opens a PR when it is done (auto_ship = true for always)
 
 agentctl list                     # running agents (all repos) + this repo's worktrees, -o wide for more
 agentctl repos                    # the repos agentctl finds, with agents, worktrees and config of each
@@ -126,6 +127,7 @@ When two repos have a worktree with the same name, write `repo/name` (`myapp/bro
 
 - `agentctl next` focuses the next agent that needs you: waiting for input first, then finished. Run it again for the one after, like an inbox.
 - `agentctl ship eng-123` pushes the branch and opens a PR (`--draft` for a draft) against origin's default branch. First the agent that wrote the code writes the title and body into `.agentctl/pr.md`: a Summary with the smallest picture that makes the change clear (pseudocode, a call or file tree, a diagram or a diff), Evidence (before and after, like the test that now passes) and Merge Danger (one-way or two-way door, blast radius), in the style of [Matt Pocock's pr skill](https://github.com/mattpocock/skills). ship waits for it; when the agent runs ship itself ("ship it"), ship tells it to write the text first. agentctl adds the issue (`Fixes ENG-123`, so Linear and Sentry link it). With `pr_description = "commits"` for a repo, or no agent in the worktree, the text is the list of commits instead, which costs nothing. Set `[prompts] pr` to change what the agent is asked. ship refuses with uncommitted changes, and warns when the last review had findings or is out of date. With a PR already open it just pushes. `-n` shows the PR text.
+- **Ship when done.** `agentctl --ship ENG-123` (`--ship --draft` for a draft) tells the agent to run `agentctl ship` itself when it is done, and again after later fixes (review findings, PR comments). `auto_ship = true` (or `"draft"`) does it for every task of a repo; `--no-ship` turns it off for one. It is a line in the agent's first prompt, so an agent started without a task (`-b`) does not get it. Loops have their own `ship` key.
 - `agentctl gc` removes worktrees whose PR was merged or closed, whose branch is gone on origin, or that have no agent and no work. It keeps anything with uncommitted changes or a busy agent, shows the list and asks first (`--yes` skips, `-n` only shows). Inside a repo it looks at that repo; outside, or with `--all`, at all repos.
 
 ## Destroy
@@ -243,14 +245,14 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 
 `agentctl phone` puts a small web app on your tailnet at `https://<mac>.<tailnet>.ts.net:8400` and prints a QR code. Open it on your phone with Tailscale on, then Share → Add to Home Screen, and it works like an app:
 
-- **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`) and the agent, and Start. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
+- **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`) and the agent, and Start. **Open a PR when done** starts it like `--ship`; off, the repo's `auto_ship` decides. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
 - **Agents:** one list by repo: first its running agents by name, with branch, what they work on and the review state, then its loops, with their schedule, next run, cost and last result, and buttons to run one now, pause it or remove it. The heading counts the agents (not the ones in a main checkout) and how many need you. Tap a repo to collapse it; the phone remembers it, and a collapsed repo still shows how many need you and its unread reports. **Add loop** turns on a loop for a repo, from a template or the repo's `.agentctl.toml` (like `loop add`). Opening an unread report reads it. **Clean up** runs `gc` for all repos: it shows what it would remove and what it keeps, and asks first.
 - **One agent:** what its terminal shows right now (lines joined so they fit the phone), a reply box, and keys for its questions and permission prompts (Enter, Esc, 1-3, arrows, y/n), and an **Actions** button with a sheet that asks it to ship, rebase, share or merge, or destroys it. "Open app" when it is shared.
 - **Notifications:** tap **Notify me** (in the app on the home screen) and the phone gets the notifications watch sends: an agent needs you or is done. They come right away, also while you use the Mac. They go through Apple's (or the browser's) push service, encrypted for the phone. Then the button is a bell: tap it to pause them on this phone for an hour, until 08:00, or until you turn them on again. The Mac sends nothing to a paused phone.
 
 The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on the tailnet, never the public internet. Only your own Tailscale user gets in (tailscale serve tells the app who calls), and it can only do these things, never run a shell. `agentctl phone off` takes it off the tailnet. The Mac must be awake.
 
-**Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one), then "Show Result".
+**Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `ship` = true to open a PR when done), then "Show Result".
 
 ## Machines
 

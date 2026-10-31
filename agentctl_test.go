@@ -83,6 +83,50 @@ func TestPromptNotesAndPorts(t *testing.T) {
 	}
 }
 
+func TestAutoShip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("auto_ship = true\n[repos.myrepo]\nauto_ship = \"draft\"\n"), 0o644)
+	repo := t.TempDir()
+	load := func(name string) Config {
+		t.Helper()
+		cfg, err := loadConfig(&Repo{Primary: repo, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if got := load("other").shipCommand(); got != "agentctl ship" {
+		t.Errorf("top level: %q", got)
+	}
+	cfg := load("myrepo")
+	if got := cfg.shipCommand(); got != "agentctl ship --draft" {
+		t.Errorf("repo: %q", got)
+	}
+	if out := formatConfig(cfg); !strings.Contains(out, "auto_ship = \"draft\"\n") {
+		t.Errorf("formatConfig:\n%s", out)
+	}
+	task := parseTask([]string{"ENG-1"}, "linear", cfg)
+	if p := task.Prompt(cfg, nil, nil); !strings.Contains(p, "run `agentctl ship --draft`") {
+		t.Errorf("prompt does not say to ship:\n%s", p)
+	}
+
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("auto_ship = false\n"), 0o644)
+	cfg = load("myrepo")
+	if p := task.Prompt(cfg, nil, nil); strings.Contains(p, "agentctl ship") {
+		t.Errorf("auto_ship = false still ships:\n%s", p)
+	}
+	if out := formatConfig(cfg); !strings.Contains(out, "auto_ship = false\n") {
+		t.Errorf("formatConfig:\n%s", out)
+	}
+
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("auto_ship = \"yes\"\n"), 0o644)
+	if _, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"}); err == nil {
+		t.Error("want an error for auto_ship = \"yes\"")
+	}
+}
+
 func TestWriteEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, ".env")
@@ -1138,15 +1182,17 @@ func TestCountFindings(t *testing.T) {
 func TestStartArgs(t *testing.T) {
 	cases := []struct {
 		text, repo string
+		ship       bool
 		want       string
 	}{
-		{"ENG-123", "", "-- ENG-123"},
-		{"  ENG-123 backend only ", "myapp", "--repo myapp -- ENG-123|backend only"},
-		{"https://linear.app/x/issue/ENG-1/foo please", "", "-- https://linear.app/x/issue/ENG-1/foo|please"},
-		{"review the login code\nand fix it", "", "-- review the login code and fix it"},
+		{"ENG-123", "", false, "-- ENG-123"},
+		{"  ENG-123 backend only ", "myapp", false, "--repo myapp -- ENG-123|backend only"},
+		{"https://linear.app/x/issue/ENG-1/foo please", "", false, "-- https://linear.app/x/issue/ENG-1/foo|please"},
+		{"review the login code\nand fix it", "", false, "-- review the login code and fix it"},
+		{"ENG-123", "", true, "--ship -- ENG-123"},
 	}
 	for _, c := range cases {
-		args, err := startArgs(c.text, c.repo, "")
+		args, err := startArgs(c.text, c.repo, "", c.ship)
 		if err != nil {
 			t.Fatalf("%q: %v", c.text, err)
 		}
@@ -1157,7 +1203,7 @@ func TestStartArgs(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "   ", "review"} {
-		if _, err := startArgs(bad, "", ""); err == nil {
+		if _, err := startArgs(bad, "", "", false); err == nil {
 			t.Errorf("%q: want an error", bad)
 		}
 	}

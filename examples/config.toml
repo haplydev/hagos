@@ -14,6 +14,7 @@
 # review_args = []                # extra args for the review agent
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
 # auto_review_rounds = 2          # max automatic rounds per branch
+# auto_ship = true                # tell the agent to run agentctl ship when done ("draft": a draft PR); --ship / --no-ship per task
 # pr_feedback = true              # the watch service hands new PR comments from others to the agent
 # pr_feedback_bots = ["coderabbitai"]  # bots whose PR comments the agent gets too (others are left out)
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
