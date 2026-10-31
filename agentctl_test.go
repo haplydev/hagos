@@ -1206,18 +1206,19 @@ func TestCountFindings(t *testing.T) {
 
 func TestStartArgs(t *testing.T) {
 	cases := []struct {
-		text, repo string
-		ship       bool
-		want       string
+		text, repo, model, effort string
+		ship                      bool
+		want                      string
 	}{
-		{"ENG-123", "", false, "-- ENG-123"},
-		{"  ENG-123 backend only ", "myapp", false, "--repo myapp -- ENG-123|backend only"},
-		{"https://linear.app/x/issue/ENG-1/foo please", "", false, "-- https://linear.app/x/issue/ENG-1/foo|please"},
-		{"review the login code\nand fix it", "", false, "-- review the login code and fix it"},
-		{"ENG-123", "", true, "--ship -- ENG-123"},
+		{"ENG-123", "", "", "", false, "-- ENG-123"},
+		{"  ENG-123 backend only ", "myapp", "", "", false, "--repo myapp -- ENG-123|backend only"},
+		{"https://linear.app/x/issue/ENG-1/foo please", "", "", "", false, "-- https://linear.app/x/issue/ENG-1/foo|please"},
+		{"review the login code\nand fix it", "", "", "", false, "-- review the login code and fix it"},
+		{"ENG-123", "", "", "", true, "--ship -- ENG-123"},
+		{"ENG-123", "", "opus", "high", false, "--model opus --effort high -- ENG-123"},
 	}
 	for _, c := range cases {
-		args, err := startArgs(c.text, c.repo, "", c.ship)
+		args, err := startArgs(c.text, c.repo, "", c.model, c.effort, c.ship)
 		if err != nil {
 			t.Fatalf("%q: %v", c.text, err)
 		}
@@ -1228,9 +1229,50 @@ func TestStartArgs(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "   ", "review"} {
-		if _, err := startArgs(bad, "", "", false); err == nil {
+		if _, err := startArgs(bad, "", "", "", "", false); err == nil {
 			t.Errorf("%q: want an error", bad)
 		}
+	}
+}
+
+func TestModelArgs(t *testing.T) {
+	cases := []struct {
+		kind, model, effort, want string
+	}{
+		{"claude", "", "", ""},
+		{"claude", "opus", "", "--model opus"},
+		{"claude", "", "max", "--effort max"},
+		{"pi", "sonnet", "high", "--model sonnet --thinking high"},
+		{"agy", "", "", ""},
+	}
+	for _, c := range cases {
+		args, err := modelArgs(c.kind, c.model, c.effort)
+		if err != nil {
+			t.Fatalf("%v: %v", c, err)
+		}
+		if got := strings.Join(args, " "); got != c.want {
+			t.Errorf("%v: got %q, want %q", c, got, c.want)
+		}
+	}
+	for _, bad := range [][3]string{{"claude", "", "ultra"}, {"agy", "x", ""}, {"opencode", "", "high"}} {
+		if _, err := modelArgs(bad[0], bad[1], bad[2]); err == nil {
+			t.Errorf("%v: want an error", bad)
+		}
+	}
+}
+
+func TestParseCodexModels(t *testing.T) {
+	data := `{"models": [
+		{"slug": "a", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}]},
+		{"slug": "hidden", "visibility": "hide", "supported_reasoning_levels": [{"effort": "secret"}]},
+		{"slug": "b", "visibility": "list", "supported_reasoning_levels": [{"effort": "high"}, {"effort": "max"}]}
+	]}`
+	c, ok := parseCodexModels([]byte(data))
+	if !ok || strings.Join(c.Models, ",") != "a,b" || strings.Join(c.Efforts, ",") != "low,high,max" {
+		t.Errorf("got %v %v", c, ok)
+	}
+	if _, ok := parseCodexModels([]byte(`{"models": []}`)); ok {
+		t.Error("an empty list should not count")
 	}
 }
 
