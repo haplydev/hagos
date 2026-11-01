@@ -161,6 +161,9 @@ select#kind { flex: 0 0 100px; }
 .tag { font-size: 11px; font-weight: 600; color: var(--dim); border: 1px solid var(--line-strong); border-radius: 6px; padding: 0 5px; line-height: 17px; flex: none; }
 .tag.findings { color: var(--working); border-color: color-mix(in srgb, currentColor 50%, transparent); }
 .tag.clean { color: var(--done); border-color: color-mix(in srgb, currentColor 40%, transparent); }
+.tag.pr { border-color: color-mix(in srgb, currentColor 40%, transparent); }
+.tag.pr.approved { color: var(--done); } .tag.pr.waiting { color: var(--working); } .tag.pr.changes { color: var(--bad); }
+.tag.pr.merged { color: var(--accent); } .tag.pr.closed { color: var(--faint); }
 .empty { color: var(--dim); text-align: center; padding: 28px 16px; }
 .empty b { display: block; color: var(--text); margin-bottom: 4px; }
 .empty .btn { margin-top: 12px; }
@@ -656,7 +659,7 @@ function agentCard(a, grouped) {
   setHTML(el, `
     <span class="dot ${esc(a.status)}"></span>
     <div class="body">
-      <div class="name"><span>${esc(a.name)}</span>${reviewTag(a.review)}<span class="tag">${esc(a.kind)}</span></div>
+      <div class="name"><span>${esc(a.name)}</span>${prTag(a)}${reviewTag(a.review)}<span class="tag">${esc(a.kind)}</span></div>
       <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>${grouped ? "" : " · " + esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
       ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ""}
     </div>
@@ -854,6 +857,15 @@ function jobLog(j) {
 function reviewTag(r) {
   if (!r || r === "-") return "";
   return `<span class="tag ${/finding/.test(r) ? "findings" : r === "clean" ? "clean" : ""}">${esc(r)}</span>`;
+}
+
+// The branch's PR, with its state as in Herdr's sidebar.
+const PR_ICON = { approved: "✅", waiting: "⏳", changes: "❌", merged: "🟣", closed: "🚫" };
+const PR_TITLE = { approved: "approved", waiting: "waiting for review", changes: "changes requested", open: "open", merged: "merged", closed: "closed" };
+function prTag(a) {
+  if (!a.prNumber) return "";
+  const icon = PR_ICON[a.prStatus];
+  return `<span class="tag pr ${esc(a.prStatus)}" title="PR ${esc(PR_TITLE[a.prStatus] ?? a.prStatus)}">${icon ? icon + " " : ""}#${a.prNumber}</span>`;
 }
 
 function setConn() {
@@ -1274,7 +1286,7 @@ function renderAgentHeader() {
     + (a.url ? `<a class="icon-btn" href="${esc(a.url)}" target="_blank" rel="noopener">Open app ↗</a>` : "") : "");
   setHTML($("#aSub"), a
     ? `<span class="dot ${esc(a.status)}"></span><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>
-       <span>${esc(a.kind)} · ${esc(a.repo)}${a.branch ? " · " + esc(a.branch) : ""}</span>${reviewTag(a.review)}`
+       <span>${esc(a.kind)} · ${esc(a.repo)}${a.branch ? " · " + esc(a.branch) : ""}</span>${prTag(a)}${reviewTag(a.review)}`
     : gone ? `This agent has stopped.` : `Loading…`);
   for (const b of $("#keys").children) b.disabled = gone;
   $("#more").disabled = gone;

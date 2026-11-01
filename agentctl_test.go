@@ -417,6 +417,22 @@ func TestRepoDiscoveryAndOwners(t *testing.T) {
 	}
 }
 
+func TestPRStatus(t *testing.T) {
+	for _, c := range []struct{ state, decision, want string }{
+		{"OPEN", "APPROVED", "approved"},
+		{"OPEN", "REVIEW_REQUIRED", "waiting"},
+		{"OPEN", "CHANGES_REQUESTED", "changes"},
+		{"OPEN", "", "open"},
+		{"MERGED", "APPROVED", "merged"},
+		{"CLOSED", "REVIEW_REQUIRED", "closed"},
+	} {
+		pr := &pullRequest{State: c.state, ReviewDecision: c.decision}
+		if got := pr.status(); got != c.want {
+			t.Errorf("%s/%s: got %q, want %q", c.state, c.decision, got, c.want)
+		}
+	}
+}
+
 func TestReviewState(t *testing.T) {
 	dir := t.TempDir()
 	run := func(d string, args ...string) {

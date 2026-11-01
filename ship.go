@@ -179,11 +179,31 @@ type pullRequest struct {
 	State   string `json:"state"` // OPEN, CLOSED, MERGED
 	URL     string `json:"url"`
 	HeadOid string `json:"headRefOid"` // the PR's last commit
+	// APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED or "" (no review rules)
+	ReviewDecision string `json:"reviewDecision"`
+}
+
+// status is the PR's state in one word, as Herdr's sidebar shows it:
+// approved, waiting (for review), changes (requested), open, merged or closed.
+func (pr *pullRequest) status() string {
+	switch {
+	case pr.State == "MERGED":
+		return "merged"
+	case pr.State == "CLOSED":
+		return "closed"
+	case pr.ReviewDecision == "APPROVED":
+		return "approved"
+	case pr.ReviewDecision == "REVIEW_REQUIRED":
+		return "waiting"
+	case pr.ReviewDecision == "CHANGES_REQUESTED":
+		return "changes"
+	}
+	return "open"
 }
 
 // findPR returns the newest PR for a branch, or nil.
 func findPR(dir, branch string) *pullRequest {
-	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid", "--limit", "1")
+	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision", "--limit", "1")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

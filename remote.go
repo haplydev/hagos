@@ -54,9 +54,9 @@ type remote struct {
 	finder  loopFinder
 }
 
-// prCache is a worktree's open PR as gh last saw it.
+// prCache is a worktree's PR as gh last saw it.
 type prCache struct {
-	url     string
+	pr      *pullRequest // nil: none
 	checked time.Time
 	busy    bool
 }
@@ -186,9 +186,11 @@ type phoneAgent struct {
 	Status      string `json:"status"`
 	Description string `json:"description"`
 	Review      string `json:"review"`
-	URL         string `json:"url,omitempty"`  // when shared on the tailnet
-	PR          string `json:"pr,omitempty"`   // the open pull request
-	Main        bool   `json:"main,omitempty"` // runs in the repo's main checkout, so no destroy
+	URL         string `json:"url,omitempty"` // when shared on the tailnet
+	PR          string `json:"pr,omitempty"`  // the branch's pull request
+	PRNumber    int    `json:"prNumber,omitempty"`
+	PRStatus    string `json:"prStatus,omitempty"` // see pullRequest.status
+	Main        bool   `json:"main,omitempty"`     // runs in the repo's main checkout, so no destroy
 }
 
 func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
@@ -458,7 +460,9 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 			} else {
 				cfg := a.cfgFor(r)
 				p.Review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ag.WorkspaceID])
-				p.PR = rm.openPR(r.Checkout, r.Branch)
+				if pr := rm.branchPR(r.Checkout, r.Branch); pr != nil {
+					p.PR, p.PRNumber, p.PRStatus = pr.URL, pr.Number, pr.status()
+				}
 			}
 		}
 		out = append(out, p)
@@ -466,9 +470,9 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 	return out, nil
 }
 
-// openPR is the URL of the branch's open PR, or "". gh is slow, so it
-// answers from a cache and asks gh again in the background.
-func (rm *remote) openPR(path, branch string) string {
+// branchPR is the branch's newest PR, or nil. gh is slow, so it answers
+// from a cache and asks gh again in the background.
+func (rm *remote) branchPR(path, branch string) *pullRequest {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	if rm.prs == nil {
@@ -478,17 +482,14 @@ func (rm *remote) openPR(path, branch string) string {
 	if !c.busy && time.Since(c.checked) > time.Minute {
 		c.busy = true
 		go func() {
-			url := ""
-			if pr := findPR(path, branch); pr != nil && pr.State == "OPEN" {
-				url = pr.URL
-			}
+			pr := findPR(path, branch)
 			rm.mu.Lock()
-			rm.prs[path] = prCache{url: url, checked: time.Now()}
+			rm.prs[path] = prCache{pr: pr, checked: time.Now()}
 			rm.mu.Unlock()
 		}()
 		rm.prs[path] = c
 	}
-	return c.url
+	return c.pr
 }
 
 // repoNames are the repos you can start work in as owner/name, default_repo
