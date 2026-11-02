@@ -1856,6 +1856,19 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch(long, wtRoot); got != "hans-kristian-eng-1234-fix-the-checkout-flow-when-the-2" {
 		t.Errorf("long name: %q", got)
 	}
+	// Running the task here again reopens its -N worktree.
+	first := a.freeBranch("you/browser-test", wtRoot)
+	run(shop, "worktree", "add", "-q", "-b", first, filepath.Join(wtRoot, slugify(first[4:], 60)))
+	if got := a.freeBranch("you/browser-test", wtRoot); got != first {
+		t.Errorf("second run: %q, want %q", got, first)
+	}
+	// A prefix without a slash is kept as it is.
+	run(lib, "worktree", "add", "-q", "-b", "HK_eng-1-fix", filepath.Join(lib, ".worktrees", "hk-eng-1-fix"))
+	a.cfg.BranchPrefix = "HK_"
+	if got := a.freeBranch("HK_eng-1-fix", wtRoot); got != "HK_eng-1-fix-2" {
+		t.Errorf("prefix: %q", got)
+	}
+	a.cfg.BranchPrefix = cfg.BranchPrefix
 	os.MkdirAll(filepath.Join(wtRoot, "leftover"), 0o755)
 	if got := a.freeBranch("you/leftover", wtRoot); got != "you/leftover-2" {
 		t.Errorf("folder in the way: %q", got)

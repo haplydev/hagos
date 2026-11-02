@@ -451,13 +451,6 @@ func (a *app) launch(task Task) error {
 	slug := slugify(short, 60)
 	label := task.Label(short)
 
-	if wt := a.r.FindWorktree(branch); wt != nil {
-		if wt.Path == a.r.Primary {
-			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
-		}
-		return a.reuse(task, branch, label, wt.Path)
-	}
-
 	root := a.cfg.worktreeRoot(a.r)
 	if a.o.branch == "" {
 		if free := a.freeBranch(branch, root); free != branch {
@@ -466,6 +459,13 @@ func (a *app) launch(task Task) error {
 			slug, label = slugify(short, 60), task.Label(short)
 		}
 	}
+	if wt := a.r.FindWorktree(branch); wt != nil {
+		if wt.Path == a.r.Primary {
+			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
+		}
+		return a.reuse(task, branch, label, wt.Path)
+	}
+
 	path := filepath.Join(root, slug)
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("%s already exists but is not a worktree for %s", path, branch)
@@ -813,16 +813,28 @@ func (a *app) freeBranch(branch, root string) string {
 	if free(branch) {
 		return branch
 	}
-	dir, short := branch[:strings.LastIndex(branch, "/")+1], branch[strings.LastIndex(branch, "/")+1:]
-	for i := 2; ; i++ {
-		// Shorten the name so the folder keeps the -N.
+	// Keep branch_prefix as it is (HK_ stays HK_), and only slugify the rest.
+	keep := branch[:strings.LastIndex(branch, "/")+1]
+	if p := a.cfg.BranchPrefix; strings.HasPrefix(branch, p) && len(p) > len(keep) {
+		keep = p
+	}
+	tail := keep[strings.LastIndex(keep, "/")+1:]
+	// The limit only matters for a prefix so long that no -N fits.
+	for i := 2; i < 100; i++ {
+		// Shorten the name so the folder keeps the -N. slugify never makes
+		// a name longer, so tail + rest + -N fits in 60.
 		suffix := fmt.Sprintf("-%d", i)
-		b := dir + slugify(short, 60-len(suffix)) + suffix
+		b := keep + slugify(branch[len(keep):], max(60-len(tail)-len(suffix), 8)) + suffix
+		// The task ran in this repo before and got this name: reopen it.
+		if a.r.FindWorktree(b) != nil {
+			return b
+		}
 		// An old branch with this name, here or on origin, has other work on it.
 		if !hasBranch(b) && free(b) {
 			return b
 		}
 	}
+	return branch
 }
 
 var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
