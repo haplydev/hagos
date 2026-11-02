@@ -1,0 +1,78 @@
+<!doctype html>
+<!-- The share image for site/ (og:image). Render it with:
+     make og-image -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@500&family=IBM+Plex+Mono:wght@500;600&display=block" rel="stylesheet">
+<style>
+:root {
+  --enamel: #d9e0dc; --ink: #1c2420; --ink-2: #44504a; --rule: #b3beb7;
+  --board: #26302b; --tile: #34403a; --track: #e4ebe7; --plate: #1a211d;
+  --red: #d2401f; --amber: #ffb000; --green: #39d167; --blue: #4aa8ff;
+  --cond: "Barlow Condensed", sans-serif; --sans: Barlow, sans-serif; --mono: "IBM Plex Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; background: var(--enamel); color: var(--ink); -webkit-font-smoothing: antialiased; }
+.top { height: 10px; background: var(--board); border-bottom: 4px solid var(--red); }
+.head { display: flex; justify-content: space-between; align-items: flex-start; padding: 40px 64px 0; }
+.plate { display: inline-flex; align-items: center; gap: 10px; background: var(--plate); color: var(--track); font: 600 17px var(--mono); letter-spacing: .12em; text-transform: uppercase; padding: 8px 18px; border-radius: 2px; }
+.plate::before, .plate::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: #56615a; box-shadow: inset 0 0 0 1px #0d110f; }
+.brand { display: flex; align-items: center; gap: 14px; font: 700 44px var(--cond); }
+.brand img { width: 52px; height: 52px; border-radius: 10px; }
+h1 { font: 700 104px/.92 var(--cond); letter-spacing: -.01em; margin: 24px 64px 0; }
+h1 em { font-style: normal; color: var(--red); }
+.lead { font: 500 29px/1.3 var(--sans); color: var(--ink-2); margin: 22px 64px 0; }
+.board { position: absolute; left: 0; right: 0; bottom: 0; height: 206px; background-color: var(--board); background-image: linear-gradient(var(--tile) 1px, transparent 1px), linear-gradient(90deg, var(--tile) 1px, transparent 1px); background-size: 24px 24px; background-position: -1px -1px; border-top: 4px solid #111713; }
+.board svg { display: block; }
+.t { fill: none; stroke: var(--track); stroke-width: 6; stroke-linecap: square; }
+.dim { stroke: #6d786f; stroke-dasharray: 2 8; stroke-width: 3.5; }
+.lbl { font: 600 15px var(--mono); fill: var(--track); letter-spacing: .06em; }
+.sm { font: 500 16px var(--mono); fill: #9aa49c; }
+.url { font: 600 19px var(--mono); fill: var(--amber); letter-spacing: .04em; }
+.pl { fill: var(--plate); stroke: #0d110f; }
+.g { filter: url(#glow); }
+</style>
+</head>
+<body>
+<div class="top"></div>
+<div class="head">
+  <span class="plate">control for coding agents</span>
+  <span class="brand"><img src="../site/icon.svg" alt="">agentctl</span>
+</div>
+<h1>Every agent on <em>its own track.</em></h1>
+<p class="lead">One git worktree per task, with its own ports, env and URL.<br>Start agents in the terminal. Answer them from your phone.</p>
+
+<div class="board">
+  <svg width="1200" height="202" viewBox="0 0 1200 202">
+    <defs>
+      <filter id="glow" x="-200%" y="-200%" width="500%" height="500%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+    </defs>
+
+    <!-- main -->
+    <path d="M0 62 L 1200 62" class="t"/>
+    <rect x="64" y="22" width="140" height="26" rx="2" class="pl"/>
+    <text x="78" y="40" class="lbl">ORIGIN/MAIN</text>
+    <text x="1136" y="42" class="url" text-anchor="end">agentctl.haply.no</text>
+
+    <!-- eng-123: working -->
+    <path d="M260 62 C 310 62, 320 112, 370 112 L 640 112" class="t"/>
+    <line x1="640" y1="98" x2="640" y2="126" stroke="#e4ebe7" stroke-width="6"/>
+    <rect x="520" y="106" width="36" height="12" rx="2" fill="#ffb000" class="g"/>
+    <rect x="662" y="99" width="94" height="26" rx="2" class="pl"/>
+    <text x="676" y="117" class="lbl">ENG-123</text>
+    <circle cx="776" cy="112" r="6" fill="#ffb000" class="g"/>
+    <text x="792" y="117" class="sm">working · :3010</text>
+
+    <!-- fix-auth: needs you -->
+    <path d="M140 62 C 200 62, 210 164, 270 164 L 900 164" class="t"/>
+    <line x1="900" y1="150" x2="900" y2="178" stroke="#e4ebe7" stroke-width="6"/>
+    <rect x="700" y="158" width="36" height="12" rx="2" fill="#4aa8ff" class="g"/>
+    <rect x="922" y="151" width="104" height="26" rx="2" class="pl"/>
+    <text x="936" y="169" class="lbl">FIX-AUTH</text>
+    <circle cx="1046" cy="164" r="6" fill="#4aa8ff" class="g"/>
+    <text x="1062" y="169" class="sm">needs you</text>
+  </svg>
+</div>
+</body>
+</html>
