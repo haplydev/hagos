@@ -65,4 +65,11 @@ check:
 fmt:
 	gofmt -l -w .
 
-.PHONY: install plugin dist sync test check fmt
+# The site's share image (og:image), drawn from assets/og-image.html with Chrome.
+CHROME := /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+og-image:
+	"$(CHROME)" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
+		--window-size=1200,630 --virtual-time-budget=5000 \
+		--screenshot="$(CURDIR)/site/og-image.png" "file://$(CURDIR)/assets/og-image.html" 2>/dev/null
+
+.PHONY: install plugin dist sync test check fmt og-image
