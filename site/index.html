@@ -353,7 +353,6 @@ h2 { font-size: clamp(40px, 5.4vw, 64px); line-height: .98; margin: 18px 0 14px;
 .final .code.prompt { white-space: pre-wrap; }
 .final .code .copy { position: absolute; top: 9px; right: 9px; }
 .needs { font-size: 15px; margin-top: 16px; color: var(--ink-2); }
-.final .cta { margin-top: 26px; }
 .hazard { height: 12px; background: repeating-linear-gradient(-45deg, var(--amber) 0 14px, var(--ink) 14px 28px); }
 footer { color: #b9c0b8; padding: 30px 0 44px; font-size: 15px; }
 footer .wrap { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
@@ -972,8 +971,7 @@ const sleep = ms => new Promise(r => setTimeout(r, calm ? 0 : ms));
 
 $$("[data-copy]").forEach(b => b.addEventListener("click", async () => {
   const el = $(b.dataset.copy);
-  const text = [...el.childNodes].filter(n => n !== b).map(n => n.textContent).join("")
-    .split("\n").map(l => l.replace(/^\$ /, "").replace(/\s+#.*$/, "")).join("\n").trim();
+  const text = [...el.childNodes].filter(n => n !== b).map(n => n.textContent).join("").trim();
   try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Select it"; }
   setTimeout(() => b.textContent = "Copy", 1600);
 }));
