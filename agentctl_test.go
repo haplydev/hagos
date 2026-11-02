@@ -1795,3 +1795,47 @@ func TestSnapshotReviewKeepsTheSentReview(t *testing.T) {
 		t.Errorf("the first copy changed: %q", data)
 	}
 }
+
+func TestFreeBranchAcrossRepos(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	root := t.TempDir()
+	run := func(d string, args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	for _, repo := range []string{"shop", "lib"} {
+		p := filepath.Join(root, repo)
+		os.MkdirAll(p, 0o755)
+		run(p, "init", "-q", "-b", "main")
+		run(p, "commit", "-q", "--allow-empty", "-m", "init")
+	}
+	lib, shop := filepath.Join(root, "lib"), filepath.Join(root, "shop")
+	run(lib, "worktree", "add", "-q", "-b", "you/browser-test", filepath.Join(lib, ".worktrees", "browser-test"))
+	run(shop, "branch", "you/browser-test-2")
+	run(shop, "branch", "you/old-work")
+
+	cfg := defaultConfig()
+	cfg.ReposDirs = []string{root}
+	a := &app{cfg: cfg}
+	a.r, _ = findRepo(shop)
+	wtRoot := cfg.worktreeRoot(a.r)
+
+	if got := a.freeBranch("you/fresh", wtRoot); got != "you/fresh" {
+		t.Errorf("free name: %q", got)
+	}
+	// Taken in lib, and shop has an old branch -2: skip both.
+	if got := a.freeBranch("you/browser-test", wtRoot); got != "you/browser-test-3" {
+		t.Errorf("taken in another repo: %q", got)
+	}
+	// A branch here without a worktree is reopened, not renamed.
+	if got := a.freeBranch("you/old-work", wtRoot); got != "you/old-work" {
+		t.Errorf("old branch: %q", got)
+	}
+	os.MkdirAll(filepath.Join(wtRoot, "leftover"), 0o755)
+	if got := a.freeBranch("you/leftover", wtRoot); got != "you/leftover-2" {
+		t.Errorf("folder in the way: %q", got)
+	}
+}
