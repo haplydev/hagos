@@ -66,10 +66,13 @@ fmt:
 	gofmt -l -w .
 
 # The site's share image (og:image), drawn from assets/og-image.html with Chrome.
-CHROME := /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+# It loads its fonts from Google Fonts: without network the PNG gets fallback
+# fonts, so look at it before you commit it.
+CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 og-image:
+	@test -x "$(CHROME)" || { echo "Chrome not found at $(CHROME); set CHROME to your Chrome binary"; exit 1; }
 	"$(CHROME)" --headless=new --disable-gpu --hide-scrollbars --force-device-scale-factor=1 \
 		--window-size=1200,630 --virtual-time-budget=5000 \
-		--screenshot="$(CURDIR)/site/og-image.png" "file://$(CURDIR)/assets/og-image.html" 2>/dev/null
+		--screenshot="$(CURDIR)/site/og-image.png" "file://$(CURDIR)/assets/og-image.html"
 
 .PHONY: install plugin dist sync test check fmt og-image
