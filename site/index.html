@@ -82,9 +82,6 @@ h1, h2, h3 { color: var(--ink); font-family: var(--cond); font-weight: 700; }
 .hero h1 em { font-style: normal; color: var(--red); }
 .lead { font-size: 20px; color: var(--ink-2); margin: 0; max-width: 520px; }
 .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 26px; align-items: center; }
-.install { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 5px 0 14px; border-radius: var(--radius); background: var(--paper); border: 1px solid var(--rule); font: 13.5px var(--mono); max-width: 100%; }
-.install .p { color: var(--ink-3); }
-.install span.c { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .copy { flex: none; height: 32px; padding: 0 12px; border-radius: 2px; border: 0; background: var(--board); color: var(--track); font: 600 13px var(--cond); letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
 .copy:hover { background: var(--ink); color: var(--amber); }
 
@@ -351,8 +348,9 @@ h2 { font-size: clamp(40px, 5.4vw, 64px); line-height: .98; margin: 18px 0 14px;
 .cmds span { color: #b9c0b8; }
 .cmds div:hover code { text-shadow: 0 0 8px rgba(255, 176, 0, .6); }
 
-/* install */
+/* build your own */
 .final .code { font-size: 14px; position: relative; margin-top: 30px; padding-right: 80px; max-width: 760px; background: var(--paper); }
+.final .code.prompt { white-space: pre-wrap; }
 .final .code .copy { position: absolute; top: 9px; right: 9px; }
 .needs { font-size: 15px; margin-top: 16px; color: var(--ink-2); }
 .final .cta { margin-top: 26px; }
@@ -407,7 +405,6 @@ body.on-route .train { opacity: 1; }
   .gallery, .dl { grid-template-columns: minmax(0, 1fr); }
   .cmds div { flex-direction: column; gap: 0; }
   .cmds code { flex-basis: auto; }
-  .install { width: 100%; }
   .cta .btn { flex: 1; }
   .qr-wrap { flex-direction: column; align-items: flex-start; }
   .readout { flex-direction: column; align-items: flex-start; gap: 8px; }
@@ -429,9 +426,8 @@ body.on-route .train { opacity: 1; }
       <a href="#features">Features</a>
       <a href="#phone">Phone</a>
       <a href="#loops">Loops</a>
-      <a href="#install">Install</a>
     </nav>
-    <a class="btn" href="https://github.com/hanse/agentctl"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>GitHub</a>
+    <a class="btn" href="#build">Build your own</a>
   </div>
 </header>
 
@@ -445,7 +441,7 @@ body.on-route .train { opacity: 1; }
       <div>
         <p class="lead">One git worktree per task, with its own ports, env and URL, so ten agents can run the same app side by side. Start them in the terminal. Answer them from your phone.</p>
         <div class="cta">
-          <div class="install"><span class="p">$</span><span class="c" id="installCmd">git clone https://github.com/hanse/agentctl && cd agentctl && make install</span><button class="copy" data-copy="#installCmd">Copy</button></div>
+          <a class="btn" href="#build">Build your own</a><a class="btn out" href="#how">How it works</a>
         </div>
       </div>
     </div>
@@ -945,18 +941,14 @@ vm-2     sentry-4x  done     clean       $1.75</pre>
   </div>
 </section>
 
-<section class="final" id="install">
+<section class="final" id="build">
   <div class="wrap">
     <i class="stop"></i>
-    <span class="plate">Install</span>
-    <h2>Lay the first track</h2>
-    <p class="sub">A few commands, and the next task gets its own worktree.</p>
-<pre class="code" id="installBlock"><button class="copy" data-copy="#installBlock">Copy</button><span class="p">$</span> git clone https://github.com/hanse/agentctl
-<span class="p">$</span> cd agentctl && make install
-<span class="p">$</span> agentctl watch --install   <span class="c"># notifications and local names, at login</span>
-<span class="p">$</span> agentctl doctor            <span class="c"># checks the rest</span></pre>
-    <p class="needs">Needs macOS, Go, git, <a href="https://herdr.dev">Herdr</a> and an agent CLI. Optional: gh, fzf, hunk, Codex, Tailscale.</p>
-    <div class="cta"><a class="btn" href="https://github.com/hanse/agentctl">Get it on GitHub</a><a class="btn out" href="https://github.com/hanse/agentctl#readme">Read the README</a></div>
+    <span class="plate">Build your own</span>
+    <h2>Lay your own track</h2>
+    <p class="sub">agentctl is not public. Use it as inspiration: give your agent this prompt, and let it build one that fits your repo and your tools.</p>
+<pre class="code prompt" id="buildPrompt"><button class="copy" data-copy="#buildPrompt">Copy</button>Build me a small CLI, like agentctl, that gives each coding agent its own git worktree. Each worktree gets its own branch, ports, .env and local URL, so many agents can run this app side by side. Start with new, list and destroy. Then ask me what to add next: notifications when an agent needs me, a database copy per worktree, or a way to answer agents from my phone.</pre>
+    <p class="needs">Ours runs on macOS with Go, git, <a href="https://herdr.dev">Herdr</a> and an agent CLI. Yours can use whatever you already have.</p>
   </div>
 </section>
 
@@ -968,7 +960,7 @@ vm-2     sentry-4x  done     clean       $1.75</pre>
   <div class="wrap">
     <a class="brand" href="#" style="font-size:20px"><img src="icon.svg" alt="" style="width:24px;height:24px">agentctl</a>
     <span>Every agent on its own track.</span>
-    <div class="r"><a href="https://github.com/hanse/agentctl">GitHub</a><a href="https://herdr.dev">Herdr</a><a href="#install">Install</a></div>
+    <div class="r"><a href="https://herdr.dev">Herdr</a><a href="#build">Build your own</a></div>
   </div>
 </footer>
 
