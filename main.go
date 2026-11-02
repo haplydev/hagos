@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -771,25 +772,39 @@ func (a *app) launchHere(task Task) error {
 // taken. Two worktrees with one name make "agentctl ship name" ask which.
 func (a *app) freeBranch(branch, root string) string {
 	hasBranch := func(b string) bool {
-		_, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+b)
-		return err == nil
+		for _, ref := range []string{"refs/heads/", "refs/remotes/origin/"} {
+			if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", ref+b); err == nil {
+				return true
+			}
+		}
+		return false
 	}
 	if hasBranch(branch) {
 		return branch // reopen the work on it
 	}
-	taken := map[string]bool{}
+	var (
+		mu    sync.Mutex
+		wg    sync.WaitGroup
+		taken = map[string]bool{}
+	)
 	for _, kr := range append(knownRepos(a.cfg), knownRepo{Path: a.r.Primary}) {
-		wts, _ := (&Repo{Primary: kr.Path}).Worktrees()
-		for _, wt := range wts {
-			if samePath(wt.Path, kr.Path) || strings.Contains(wt.Path, "/.git/") {
-				continue
+		wg.Go(func() {
+			wts, _ := (&Repo{Primary: kr.Path}).Worktrees()
+			mu.Lock()
+			defer mu.Unlock()
+			for _, wt := range wts {
+				// Skip the primary, and worktrees whose folder is gone.
+				if samePath(wt.Path, kr.Path) || strings.Contains(wt.Path, "/.git/") || !dirExists(wt.Path) {
+					continue
+				}
+				taken[filepath.Base(wt.Path)] = true
+				if wt.Branch != "" {
+					taken[slugify(wt.Branch[strings.LastIndex(wt.Branch, "/")+1:], 60)] = true
+				}
 			}
-			taken[filepath.Base(wt.Path)] = true
-			if wt.Branch != "" {
-				taken[slugify(wt.Branch[strings.LastIndex(wt.Branch, "/")+1:], 60)] = true
-			}
-		}
+		})
 	}
+	wg.Wait()
 	free := func(b string) bool {
 		slug := slugify(b[strings.LastIndex(b, "/")+1:], 60)
 		_, err := os.Stat(filepath.Join(root, slug))
@@ -798,9 +813,12 @@ func (a *app) freeBranch(branch, root string) string {
 	if free(branch) {
 		return branch
 	}
+	dir, short := branch[:strings.LastIndex(branch, "/")+1], branch[strings.LastIndex(branch, "/")+1:]
 	for i := 2; ; i++ {
-		b := fmt.Sprintf("%s-%d", branch, i)
-		// An old branch with this name has other work on it.
+		// Shorten the name so the folder keeps the -N.
+		suffix := fmt.Sprintf("-%d", i)
+		b := dir + slugify(short, 60-len(suffix)) + suffix
+		// An old branch with this name, here or on origin, has other work on it.
 		if !hasBranch(b) && free(b) {
 			return b
 		}

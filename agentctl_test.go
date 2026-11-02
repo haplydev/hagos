@@ -1814,8 +1814,21 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	}
 	lib, shop := filepath.Join(root, "lib"), filepath.Join(root, "shop")
 	run(lib, "worktree", "add", "-q", "-b", "you/browser-test", filepath.Join(lib, ".worktrees", "browser-test"))
-	run(shop, "branch", "you/browser-test-2")
 	run(shop, "branch", "you/old-work")
+	// On origin only: -2 from a destroyed worktree, and work to reopen.
+	origin := filepath.Join(root, "origin.git")
+	run(root, "init", "-q", "--bare", origin)
+	run(shop, "remote", "add", "origin", origin)
+	run(shop, "push", "-q", "origin", "main:you/browser-test-2", "main:you/remote-work")
+	run(shop, "fetch", "-q", "origin")
+	run(lib, "worktree", "add", "-q", "-b", "you/remote-work", filepath.Join(lib, ".worktrees", "remote-work"))
+	// A worktree whose folder is gone does not take the name.
+	gone := filepath.Join(lib, ".worktrees", "gone")
+	run(lib, "worktree", "add", "-q", "-b", "you/gone", gone)
+	os.RemoveAll(gone)
+	// A prefix without a slash: slugify cuts the folder name at 60.
+	long := "hans-kristian-eng-1234-fix-the-checkout-flow-when-the-cart-is-empty"
+	run(lib, "worktree", "add", "-q", "-b", long, filepath.Join(lib, ".worktrees", slugify(long, 60)))
 
 	cfg := defaultConfig()
 	cfg.ReposDirs = []string{root}
@@ -1826,13 +1839,22 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/fresh", wtRoot); got != "you/fresh" {
 		t.Errorf("free name: %q", got)
 	}
-	// Taken in lib, and shop has an old branch -2: skip both.
+	// Taken in lib, and origin has an old branch -2: skip both.
 	if got := a.freeBranch("you/browser-test", wtRoot); got != "you/browser-test-3" {
 		t.Errorf("taken in another repo: %q", got)
 	}
 	// A branch here without a worktree is reopened, not renamed.
 	if got := a.freeBranch("you/old-work", wtRoot); got != "you/old-work" {
 		t.Errorf("old branch: %q", got)
+	}
+	if got := a.freeBranch("you/remote-work", wtRoot); got != "you/remote-work" {
+		t.Errorf("branch on origin: %q", got)
+	}
+	if got := a.freeBranch("you/gone", wtRoot); got != "you/gone" {
+		t.Errorf("stale worktree: %q", got)
+	}
+	if got := a.freeBranch(long, wtRoot); got != "hans-kristian-eng-1234-fix-the-checkout-flow-when-the-2" {
+		t.Errorf("long name: %q", got)
 	}
 	os.MkdirAll(filepath.Join(wtRoot, "leftover"), 0o755)
 	if got := a.freeBranch("you/leftover", wtRoot); got != "you/leftover-2" {
