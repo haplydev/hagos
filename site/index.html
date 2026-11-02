@@ -560,9 +560,9 @@ body.on-route .train { opacity: 1; }
               <h5>Agents <span class="n" id="heroCount">3 · <b>1 needs you</b></span></h5>
               <div class="stack" id="heroList">
                 <div class="grp">› myapp</div>
-                <div class="pc ag blocked"><span class="d blocked"></span><div class="b"><div class="nm">fix-auth<span class="tg">claude</span></div><div class="mt"><span class="st blocked">needs you</span> · hanse/fix-auth</div></div><span class="ch">›</span></div>
-                <div class="pc ag"><span class="d done"></span><div class="b"><div class="nm">sentry-4x<span class="tg cl">clean</span><span class="tg">claude</span></div><div class="mt"><span class="st done">done</span> · hanse/sentry-myapp-4x</div></div><span class="ch">›</span></div>
-                <div class="pc ag"><span class="d working"></span><div class="b"><div class="nm">gh-30<span class="tg">codex</span></div><div class="mt"><span class="st working">working</span> · hanse/gh-30-login…</div></div><span class="ch">›</span></div>
+                <div class="pc ag blocked"><span class="d blocked"></span><div class="b"><div class="nm">fix-auth<span class="tg">claude</span></div><div class="mt"><span class="st blocked">needs you</span> · haplydev/fix-auth</div></div><span class="ch">›</span></div>
+                <div class="pc ag"><span class="d done"></span><div class="b"><div class="nm">sentry-4x<span class="tg cl">clean</span><span class="tg">claude</span></div><div class="mt"><span class="st done">done</span> · haplydev/sentry-myapp-4x</div></div><span class="ch">›</span></div>
+                <div class="pc ag"><span class="d working"></span><div class="b"><div class="nm">gh-30<span class="tg">codex</span></div><div class="mt"><span class="st working">working</span> · haplydev/gh-30-login…</div></div><span class="ch">›</span></div>
               </div>
             </main>
           </div>
@@ -627,9 +627,9 @@ body.on-route .train { opacity: 1; }
         <div class="cbar"><span>Worktrees</span><i class="lamp green"></i></div>
 <div class="demo"><div>myapp/
 ├─ .worktrees/
-│  ├─ eng-123     <span class="dim">hanse/eng-123</span>
-│  ├─ fix-auth    <span class="dim">hanse/fix-auth</span>
-│  └─ gh-30       <span class="dim">hanse/gh-30-login…</span>
+│  ├─ eng-123     <span class="dim">haplydev/eng-123</span>
+│  ├─ fix-auth    <span class="dim">haplydev/fix-auth</span>
+│  └─ gh-30       <span class="dim">haplydev/gh-30-login…</span>
 ├─ src/
 └─ .env         <span class="dim">never touched</span></div></div>
         <div class="cap"><b>One worktree per task</b><span>No stash, no waiting. Each agent has its own folder and branch. Your main checkout stays yours.</span></div>
@@ -767,7 +767,7 @@ CREATE DATABASE
 
 <span class="c-g">$</span> agentctl destroy eng-123
 <span class="c-g">$</span> <span class="c-d">dropdb --if-exists myapp_wt1</span>
-Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p">hanse/eng-123</span></div>
+Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p">haplydev/eng-123</span></div>
         </div>
       </div>
     </div>
@@ -794,7 +794,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
               <h5>Agents <span class="n">5 · <b>1 needs you</b></span><span class="ib">Add loop</span></h5>
               <div class="stack">
                 <div class="grp">› myapp</div>
-                <div class="pc ag blocked"><span class="d blocked"></span><div class="b"><div class="nm">fix-auth<span class="tg">claude</span></div><div class="mt"><span class="st blocked">needs you</span> · hanse/fix-auth</div><div class="ds">Refresh tokens before they expire</div></div><span class="ch">›</span></div>
+                <div class="pc ag blocked"><span class="d blocked"></span><div class="b"><div class="nm">fix-auth<span class="tg">claude</span></div><div class="mt"><span class="st blocked">needs you</span> · haplydev/fix-auth</div><div class="ds">Refresh tokens before they expire</div></div><span class="ch">›</span></div>
                 <div class="pc ag"><span class="d working"></span><div class="b"><div class="nm">eng-123<span class="tg fd">2 findings</span><span class="tg">claude</span></div><div class="mt"><span class="st working">working</span></div><div class="ds">Fix checkout totals with discounts</div></div><span class="ch">›</span></div>
                 <div class="pc lp"><span class="ic">↻</span><div class="b"><div class="nm">sentry<span class="tg">loop</span></div><div class="mt">every 2h · next 14:00 · $1.20 today</div><div class="ls"><span class="pill">pr</span><span>Fixed TypeError in the cart drawer, PR #415</span></div><div class="bt"><span>Run now</span><span>Pause</span><span>PR ↗</span></div></div></div>
                 <div class="grp">› api · 2</div>
@@ -811,7 +811,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
           <div class="status"><span>9:41</span><span class="ic"><i style="width:15px;height:9px"></i><i style="width:20px;height:10px;border-radius:3px"></i></span></div>
           <div class="pa av">
             <header><span class="back">‹ Agents</span><h4>fix-auth</h4><span class="ib">Open app</span></header>
-            <div class="sub"><span class="d blocked"></span><span class="st blocked">needs you</span> · hanse/fix-auth · claude</div>
+            <div class="sub"><span class="d blocked"></span><span class="st blocked">needs you</span> · haplydev/fix-auth · claude</div>
 <div class="screen"><div><span class="c-g">⏺</span> I'll refresh the token a minute before it
   expires, and retry once on a 401.
 
@@ -1052,7 +1052,7 @@ onView($("#screens .stage"), async () => {
   const term = $("#heroTerm");
   const lines = [
     ["$ agentctl ENG-123", 200],
-    [`Creating worktree <span class="c-d">~/dev/myapp/.worktrees/eng-123</span> on branch <span class="c-p">hanse/eng-123</span>`, 260],
+    [`Creating worktree <span class="c-d">~/dev/myapp/.worktrees/eng-123</span> on branch <span class="c-p">haplydev/eng-123</span>`, 260],
     [`<span class="c-g">$</span> <span class="c-d">pnpm install --frozen-lockfile</span>`, 500],
     [`<span class="c-f">  Done in 2.1s</span>`, 260],
     ["", 60],
@@ -1078,7 +1078,7 @@ onView($("#screens .stage"), async () => {
     await sleep(500);
     const card = document.createElement("div");
     card.className = "pc ag new";
-    card.innerHTML = `<span class="d working"></span><div class="b"><div class="nm">eng-123<span class="tg">claude</span></div><div class="mt"><span class="st working">working</span> · hanse/eng-123</div></div><span class="ch">›</span>`;
+    card.innerHTML = `<span class="d working"></span><div class="b"><div class="nm">eng-123<span class="tg">claude</span></div><div class="mt"><span class="st working">working</span> · haplydev/eng-123</div></div><span class="ch">›</span>`;
     list.children[0].after(card);
     $("#heroCount").innerHTML = `4 · <b>1 needs you</b>`;
     if (calm) return;
@@ -1088,10 +1088,10 @@ onView($("#screens .stage"), async () => {
 
 // how it works: pick a task, watch the steps.
 const TASKS = [
-  { id: "ENG-123", kind: "Linear", title: "Fix checkout totals with discounts", branch: "hanse/eng-123", slug: "eng-123", slot: 1 },
-  { id: "MYAPP-JS-19E", kind: "Sentry", title: "TypeError: cart.items is undefined", branch: "hanse/sentry-myapp-js-19e", slug: "sentry-myapp-js-19e", slot: 2 },
-  { id: "#30", kind: "GitHub", title: "Login fails on Safari", branch: "hanse/gh-30-login-fails-on-safari", slug: "gh-30-login-fails-on-safari", slot: 3 },
-  { id: '"fix the flaky test"', kind: "", title: "fix the flaky test", branch: "hanse/fix-the-flaky-test", slug: "fix-the-flaky-test", slot: 4 },
+  { id: "ENG-123", kind: "Linear", title: "Fix checkout totals with discounts", branch: "haplydev/eng-123", slug: "eng-123", slot: 1 },
+  { id: "MYAPP-JS-19E", kind: "Sentry", title: "TypeError: cart.items is undefined", branch: "haplydev/sentry-myapp-js-19e", slug: "sentry-myapp-js-19e", slot: 2 },
+  { id: "#30", kind: "GitHub", title: "Login fails on Safari", branch: "haplydev/gh-30-login-fails-on-safari", slug: "gh-30-login-fails-on-safari", slot: 3 },
+  { id: '"fix the flaky test"', kind: "", title: "fix the flaky test", branch: "haplydev/fix-the-flaky-test", slug: "fix-the-flaky-test", slot: 4 },
 ];
 let stepToken = { stop: true };
 async function runSteps(i) {
@@ -1159,7 +1159,7 @@ const SHOW = {
   review: {
     lines: [
       ["$ agentctl review eng-123 --fix", 200],
-      [`Reviewing <span class="c-p">hanse/eng-123</span> with <span class="bold">codex</span> in the review tab…`, 900],
+      [`Reviewing <span class="c-p">haplydev/eng-123</span> with <span class="bold">codex</span> in the review tab…`, 900],
       [`Review done: <span class="c-y">2 findings</span> <span class="c-f">(.agentctl/review.md)</span>`, 200],
       ["", 40],
       [`<span class="c-pk bold">## 1. Discount applied twice on refunds</span>  <span class="c-r">high</span>`, 60],
@@ -1196,7 +1196,7 @@ const SHOW = {
       ["$ agentctl ship", 200],
       [`Waiting for <span class="bold">claude</span> to write .agentctl/pr.md…`, 900],
       [`<span class="c-f">  Summary · Evidence · Merge Danger</span>`, 200],
-      [`Pushing <span class="c-p">hanse/eng-123</span>`, 500],
+      [`Pushing <span class="c-p">haplydev/eng-123</span>`, 500],
       [`Opened ready PR: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 200],
       [`<span class="c-d">  Fixes ENG-123</span>`, 60],
       [`<span class="c-d">  Posted 3 replies to review comments</span>`, 300],
