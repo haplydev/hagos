@@ -111,7 +111,7 @@ Inside a worktree (or any folder in it) you never need the name: `dev`, `review`
 
 Outside a worktree, leave out the name and these commands (and `go`) open an fzf picker with your worktrees (name, repo, status, description) and a live preview of the agent's screen.
 
-When two repos have a worktree with the same name, write `repo/name` (`myapp/browser-test`). Without it, agentctl takes the one in the repo you are in, and otherwise lets you pick.
+A new worktree gets `-2`, `-3` and so on when its name is taken in any repo, so this rarely happens. It still can with `-b`, which keeps the name you give. When two repos have a worktree with the same name, write `repo/name` (`myapp/browser-test`). Without it, agentctl takes the one in the repo you are in, and otherwise lets you pick.
 
 ## List
 

@@ -458,6 +458,13 @@ func (a *app) launch(task Task) error {
 	}
 
 	root := a.cfg.worktreeRoot(a.r)
+	if a.o.branch == "" {
+		if free := a.freeBranch(branch, root); free != branch {
+			branch = free
+			short = branch[strings.LastIndex(branch, "/")+1:]
+			slug, label = slugify(short, 60), task.Label(short)
+		}
+	}
 	path := filepath.Join(root, slug)
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("%s already exists but is not a worktree for %s", path, branch)
@@ -757,6 +764,47 @@ func (a *app) launchHere(task Task) error {
 	fmt.Printf("%s (agent %s) is starting on %s in %s, herdr workspace %s\n",
 		a.cfg.Agent, agentName, describe(task, orDash(a.r.Branch)), tilde(a.r.Checkout), ws)
 	return nil
+}
+
+// freeBranch gives branch, or branch-2, branch-3 and so on when a worktree
+// in any known repo already goes by that name, or its folder under root is
+// taken. Two worktrees with one name make "agentctl ship name" ask which.
+func (a *app) freeBranch(branch, root string) string {
+	hasBranch := func(b string) bool {
+		_, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+b)
+		return err == nil
+	}
+	if hasBranch(branch) {
+		return branch // reopen the work on it
+	}
+	taken := map[string]bool{}
+	for _, kr := range append(knownRepos(a.cfg), knownRepo{Path: a.r.Primary}) {
+		wts, _ := (&Repo{Primary: kr.Path}).Worktrees()
+		for _, wt := range wts {
+			if samePath(wt.Path, kr.Path) || strings.Contains(wt.Path, "/.git/") {
+				continue
+			}
+			taken[filepath.Base(wt.Path)] = true
+			if wt.Branch != "" {
+				taken[slugify(wt.Branch[strings.LastIndex(wt.Branch, "/")+1:], 60)] = true
+			}
+		}
+	}
+	free := func(b string) bool {
+		slug := slugify(b[strings.LastIndex(b, "/")+1:], 60)
+		_, err := os.Stat(filepath.Join(root, slug))
+		return !taken[slug] && err != nil
+	}
+	if free(branch) {
+		return branch
+	}
+	for i := 2; ; i++ {
+		b := fmt.Sprintf("%s-%d", branch, i)
+		// An old branch with this name has other work on it.
+		if !hasBranch(b) && free(b) {
+			return b
+		}
+	}
 }
 
 var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
