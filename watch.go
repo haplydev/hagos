@@ -52,7 +52,8 @@ func (a *app) watch() error {
 			_ = writeCABundle() // follows macOS root certificate updates
 		}
 	}
-	newRemote(a).serve()
+	rm := newRemote(a)
+	rm.serve()
 	setPushURL(a.cfg.PushURL)
 	fw := newFleetWatch()
 	fw.start(a.cfg)
@@ -87,6 +88,7 @@ func (a *app) watch() error {
 			}
 			continue // herdr may be restarting; try again
 		}
+		rm.screens.follow(agents)
 		wss, err := a.h.Workspaces()
 		if err != nil {
 			continue
