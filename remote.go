@@ -52,6 +52,8 @@ type remote struct {
 	loops   []loopRow
 	loopsAt time.Time
 	finder  loopFinder
+
+	screens *scrollback
 }
 
 // prCache is a worktree's PR as gh last saw it.
@@ -76,7 +78,7 @@ type job struct {
 
 func newRemote(a *app) *remote {
 	// Its own app value: handlers run next to the watch loop.
-	return &remote{a: &app{o: a.o, cfg: a.cfg, h: a.h}, finder: loopFinder{cfg: a.cfg}}
+	return &remote{a: &app{o: a.o, cfg: a.cfg, h: a.h}, finder: loopFinder{cfg: a.cfg}, screens: newScrollback()}
 }
 
 func (rm *remote) serve() {
@@ -534,17 +536,12 @@ func (rm *remote) handleScreen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "that agent is gone", http.StatusNotFound)
 		return
 	}
-	out, err := exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "recent", "--lines", "200", "--format", "ansi").Output()
-	if err != nil {
-		// herdr only reads history while the agent is idle; while it works,
-		// the visible screen is what we can get.
-		out, err = exec.Command("herdr", "agent", "read", ag.PaneID, "--source", "visible", "--format", "ansi").Output()
-	}
+	out, err := rm.screens.read(ag.PaneID, ag.AgentStatus == "working")
 	if err != nil {
 		http.Error(w, "could not read the agent's screen", http.StatusBadGateway)
 		return
 	}
-	writeJSON(w, map[string]any{"status": ag.AgentStatus, "html": screenHTML(forPhone(string(out)))})
+	writeJSON(w, map[string]any{"status": ag.AgentStatus, "html": screenHTML(forPhone(out))})
 }
 
 var listStart = regexp.MustCompile(`^\s*([-*•●⏺❯>›]|\d+[.)])\s`)
