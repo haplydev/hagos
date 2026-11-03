@@ -569,7 +569,7 @@ func (a *app) launch(task Task) error {
 				cmd.Env = append(cmd.Env, k+"="+env[k])
 			}
 			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("prepare failed: %w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
+				return fmt.Errorf("prepare failed: %s: %w\nThe worktree is left at %s; remove it with: agentctl destroy %s", c, err, tilde(path), hubName(slug))
 			}
 		}
 	}

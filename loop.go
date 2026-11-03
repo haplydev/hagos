@@ -1007,11 +1007,12 @@ func (lr *loopRunner) start(s loopStart) {
 	}
 	args = append(args, "--", s.prompt)
 	fmt.Printf("%s  loop %s: starting %s\n", time.Now().Format("15:04:05"), s.def.key(), short)
-	var out bytes.Buffer
+	var buf bytes.Buffer
 	cmd := agentctlInShell(args)
-	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Stdout, cmd.Stderr = &buf, &buf
 	err := cmd.Run()
-	log := strings.TrimSpace(zleNoise.ReplaceAllString(out.String(), ""))
+	log := strings.TrimSpace(zleNoise.ReplaceAllString(buf.String(), ""))
+	why, out := startError(log)
 
 	_ = updateLoops(func(st *loopsState) {
 		e := st.entry(s.def.key())
@@ -1021,9 +1022,15 @@ func (lr *loopRunner) start(s loopStart) {
 			}
 			run.Starting = false
 			if err != nil {
+				// The result says why, also while the worktree is left
+				// for you to look at, so loop list and the next run see it.
 				run.Free = true
+				run.Result = "Result: none\nCould not start: " + why
+				if out != "" {
+					run.Result += "\n\n" + out
+				}
+				saveLoopResult(s.def.key(), run, run.Result)
 				if !dirExists(run.Path) {
-					saveLoopResult(s.def.key(), run, "Result: none\nCould not start: "+lastLine(log))
 					e.Runs = slices.Delete(e.Runs, i, i+1)
 				}
 			}
@@ -1032,10 +1039,25 @@ func (lr *loopRunner) start(s loopStart) {
 	})
 	if err != nil {
 		fmt.Printf("%s  loop %s: could not start: %v\n%s\n", time.Now().Format("15:04:05"), s.def.key(), err, log)
-		lr.a.tell("Loop "+s.def.name+" could not start", lastLine(log), "Ping", "")
+		lr.a.tell("Loop "+s.def.name+" could not start", why, "Ping", "")
 		return
 	}
 	lr.a.tell("Loop "+s.def.name+" started", s.def.repo.Name+" · "+s.run.Branch, "", filepath.Base(s.run.Path))
+}
+
+// startError picks out why agentctl could not start a run: its error line
+// (the last "agentctl: " line), and the few lines of output before it,
+// where a failed prepare command says what went wrong. The last line alone
+// is "The worktree is left at ...".
+func startError(log string) (why, out string) {
+	lines := strings.Split(log, "\n")
+	for i, line := range slices.Backward(lines) {
+		if msg, ok := strings.CutPrefix(line, "agentctl: "); ok {
+			before := lines[max(i-8, 0):i]
+			return strings.TrimSpace(msg), strings.TrimSpace(strings.Join(before, "\n"))
+		}
+	}
+	return lastLine(log), ""
 }
 
 // loopPrompt is the loop's prompt plus what agentctl tells every run: what

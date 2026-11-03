@@ -546,3 +546,25 @@ func TestCheckTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopStartError(t *testing.T) {
+	log := `Creating worktree ~/x/.worktrees/loop-ux-1103-0543 on branch hanse/loop-ux-1103-0543
+$ pnpm install --frozen-lockfile
+Done in 3.2s using pnpm v12.16.1
+$ pnpm run manage migrate up
+$ bin/server manage migrate up
+role "faktura" does not exist
+[ELIFECYCLE] Command failed with exit code 1.
+agentctl: prepare failed: pnpm run manage migrate up: exit status 1
+The worktree is left at ~/x/.worktrees/loop-ux-1103-0543; remove it with: agentctl destroy loop-ux-1103-0543`
+	why, out := startError(log)
+	if why != "prepare failed: pnpm run manage migrate up: exit status 1" {
+		t.Errorf("why: %q", why)
+	}
+	if !strings.Contains(out, `role "faktura" does not exist`) || strings.Contains(out, "agentctl:") {
+		t.Errorf("out: %q", out)
+	}
+	if why, out := startError("zsh: command not found: agentctl"); why != "zsh: command not found: agentctl" || out != "" {
+		t.Errorf("no agentctl line: %q, %q", why, out)
+	}
+}
