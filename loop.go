@@ -339,7 +339,8 @@ type loopEntry struct {
 	Due      bool       `json:"due,omitempty"`   // a run waits for room
 	Waits    string     `json:"waits,omitempty"` // why a due run waits when the loop has room
 	Paused   bool       `json:"paused,omitempty"`
-	Nothing  int        `json:"nothing,omitempty"` // runs in a row that found nothing (backoff)
+	PausedAt time.Time  `json:"paused_at,omitzero"` // when you paused it
+	Nothing  int        `json:"nothing,omitempty"`  // runs in a row that found nothing (backoff)
 	Runs     []*loopRun `json:"runs,omitempty"`
 }
 
@@ -1007,11 +1008,12 @@ func (lr *loopRunner) start(s loopStart) {
 	}
 	args = append(args, "--", s.prompt)
 	fmt.Printf("%s  loop %s: starting %s\n", time.Now().Format("15:04:05"), s.def.key(), short)
-	var out bytes.Buffer
+	var buf bytes.Buffer
 	cmd := agentctlInShell(args)
-	cmd.Stdout, cmd.Stderr = &out, &out
+	cmd.Stdout, cmd.Stderr = &buf, &buf
 	err := cmd.Run()
-	log := strings.TrimSpace(zleNoise.ReplaceAllString(out.String(), ""))
+	log := strings.TrimSpace(zleNoise.ReplaceAllString(buf.String(), ""))
+	why, out := startError(log)
 
 	_ = updateLoops(func(st *loopsState) {
 		e := st.entry(s.def.key())
@@ -1021,9 +1023,15 @@ func (lr *loopRunner) start(s loopStart) {
 			}
 			run.Starting = false
 			if err != nil {
+				// The result says why, also while the worktree is left
+				// for you to look at, so loop list and the next run see it.
 				run.Free = true
+				run.Result = "Result: none\nCould not start: " + why
+				if out != "" {
+					run.Result += "\n\n" + out
+				}
+				saveLoopResult(s.def.key(), run, run.Result)
 				if !dirExists(run.Path) {
-					saveLoopResult(s.def.key(), run, "Result: none\nCould not start: "+lastLine(log))
 					e.Runs = slices.Delete(e.Runs, i, i+1)
 				}
 			}
@@ -1032,10 +1040,25 @@ func (lr *loopRunner) start(s loopStart) {
 	})
 	if err != nil {
 		fmt.Printf("%s  loop %s: could not start: %v\n%s\n", time.Now().Format("15:04:05"), s.def.key(), err, log)
-		lr.a.tell("Loop "+s.def.name+" could not start", lastLine(log), "Ping", "")
+		lr.a.tell("Loop "+s.def.name+" could not start", why, "Ping", "")
 		return
 	}
 	lr.a.tell("Loop "+s.def.name+" started", s.def.repo.Name+" · "+s.run.Branch, "", filepath.Base(s.run.Path))
+}
+
+// startError picks out why agentctl could not start a run: its error line
+// (the last "agentctl: " line), and the few lines of output before it,
+// where a failed prepare command says what went wrong. The last line alone
+// is "The worktree is left at ...".
+func startError(log string) (why, out string) {
+	lines := strings.Split(log, "\n")
+	for i, line := range slices.Backward(lines) {
+		if msg, ok := strings.CutPrefix(line, "agentctl: "); ok {
+			before := lines[max(i-8, 0):i]
+			return strings.TrimSpace(msg), strings.TrimSpace(strings.Join(before, "\n"))
+		}
+	}
+	return lastLine(log), ""
 }
 
 // loopPrompt is the loop's prompt plus what agentctl tells every run: what
@@ -1411,7 +1434,28 @@ func loopKeys(section, repo, name string) []string {
 }
 
 func pauseLoop(d loopDef, pause bool) error {
-	return updateLoops(func(st *loopsState) { st.entry(d.key()).Paused = pause })
+	return updateLoops(func(st *loopsState) {
+		e := st.entry(d.key())
+		if pause && !e.Paused {
+			e.PausedAt = time.Now()
+		} else if !pause {
+			e.PausedAt = time.Time{}
+		}
+		e.Paused = pause
+	})
+}
+
+// pausedSince says when a loop was paused: "paused since 14:05" today,
+// else "paused since Oct 31". Loops paused before agentctl kept the time
+// are just "paused".
+func (e *loopEntry) pausedSince(now time.Time) string {
+	switch {
+	case e.PausedAt.IsZero():
+		return "paused"
+	case e.PausedAt.YearDay() == now.YearDay() && e.PausedAt.Year() == now.Year():
+		return "paused since " + e.PausedAt.Format("15:04")
+	}
+	return "paused since " + e.PausedAt.Format("Jan 2")
 }
 
 // findLoop finds a loop by name, or repo/name. The repo you are in wins.
@@ -1592,9 +1636,9 @@ func loopRows(defs []loopDef, costs *costCache) []loopRow {
 		case !here:
 			r.Next = "on " + firstNonEmpty(machine, "the machine whose config has it")
 		case e.Paused && e.Due:
-			r.Next = "paused, one run waits"
+			r.Next = e.pausedSince(now) + ", one run waits"
 		case e.Paused:
-			r.Next = "paused"
+			r.Next = e.pausedSince(now)
 		case e.Due && e.hasRoom(d.l) && e.Waits != "":
 			r.Next = "waits: " + e.Waits
 		case e.Due && e.hasRoom(d.l):

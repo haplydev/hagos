@@ -546,3 +546,51 @@ func TestCheckTemplate(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopStartError(t *testing.T) {
+	log := `Creating worktree ~/x/.worktrees/loop-ux-1103-0543 on branch hanse/loop-ux-1103-0543
+$ pnpm install --frozen-lockfile
+Done in 3.2s using pnpm v12.16.1
+$ pnpm run manage migrate up
+$ bin/server manage migrate up
+role "faktura" does not exist
+[ELIFECYCLE] Command failed with exit code 1.
+agentctl: prepare failed: pnpm run manage migrate up: exit status 1
+The worktree is left at ~/x/.worktrees/loop-ux-1103-0543; remove it with: agentctl destroy loop-ux-1103-0543`
+	why, out := startError(log)
+	if why != "prepare failed: pnpm run manage migrate up: exit status 1" {
+		t.Errorf("why: %q", why)
+	}
+	if !strings.Contains(out, `role "faktura" does not exist`) || strings.Contains(out, "agentctl:") {
+		t.Errorf("out: %q", out)
+	}
+	if why, out := startError("zsh: command not found: agentctl"); why != "zsh: command not found: agentctl" || out != "" {
+		t.Errorf("no agentctl line: %q, %q", why, out)
+	}
+}
+
+func TestLoopPausedSince(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	d := loopDef{repo: &Repo{Name: "r"}, name: "ux"}
+	now := time.Now()
+	if got := (&loopEntry{Paused: true}).pausedSince(now); got != "paused" {
+		t.Errorf("paused before agentctl kept the time: %q", got)
+	}
+	pauseLoop(d, true)
+	e := loadLoops().Loops["r/ux"]
+	if !e.Paused || e.PausedAt.IsZero() || e.pausedSince(now) != "paused since "+e.PausedAt.Format("15:04") {
+		t.Fatalf("paused today: %+v, %q", e, e.pausedSince(now))
+	}
+	at := e.PausedAt
+	pauseLoop(d, true)
+	if !loadLoops().Loops["r/ux"].PausedAt.Equal(at) {
+		t.Error("pausing again moved the time")
+	}
+	if got := e.pausedSince(now.AddDate(0, 0, 3)); got != "paused since "+at.Format("Jan 2") {
+		t.Errorf("days later: %q", got)
+	}
+	pauseLoop(d, false)
+	if e := loadLoops().Loops["r/ux"]; e.Paused || !e.PausedAt.IsZero() {
+		t.Errorf("resumed: %+v", e)
+	}
+}
