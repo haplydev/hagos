@@ -568,3 +568,29 @@ The worktree is left at ~/x/.worktrees/loop-ux-1103-0543; remove it with: agentc
 		t.Errorf("no agentctl line: %q, %q", why, out)
 	}
 }
+
+func TestLoopPausedSince(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	d := loopDef{repo: &Repo{Name: "r"}, name: "ux"}
+	now := time.Now()
+	if got := (&loopEntry{Paused: true}).pausedSince(now); got != "paused" {
+		t.Errorf("paused before agentctl kept the time: %q", got)
+	}
+	pauseLoop(d, true)
+	e := loadLoops().Loops["r/ux"]
+	if !e.Paused || e.PausedAt.IsZero() || e.pausedSince(now) != "paused since "+e.PausedAt.Format("15:04") {
+		t.Fatalf("paused today: %+v, %q", e, e.pausedSince(now))
+	}
+	at := e.PausedAt
+	pauseLoop(d, true)
+	if !loadLoops().Loops["r/ux"].PausedAt.Equal(at) {
+		t.Error("pausing again moved the time")
+	}
+	if got := e.pausedSince(now.AddDate(0, 0, 3)); got != "paused since "+at.Format("Jan 2") {
+		t.Errorf("days later: %q", got)
+	}
+	pauseLoop(d, false)
+	if e := loadLoops().Loops["r/ux"]; e.Paused || !e.PausedAt.IsZero() {
+		t.Errorf("resumed: %+v", e)
+	}
+}
