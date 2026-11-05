@@ -521,7 +521,12 @@ func saveWork(t *target) (string, error) {
 	if _, err := gitIndex("read-tree", "HEAD"); err != nil {
 		return "", err
 	}
-	if _, err := gitIndex("add", "-A", "--", ":/", ":!/.agentctl"); err != nil {
+	// Not with ":!/.agentctl" in add: git refuses that when .agentctl is
+	// ignored (in a global gitignore, say), so it is taken out after.
+	if _, err := gitIndex("add", "-A", "--", ":/"); err != nil {
+		return "", err
+	}
+	if _, err := gitIndex("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ":/.agentctl"); err != nil {
 		return "", err
 	}
 	tree, err := gitIndex("write-tree")
