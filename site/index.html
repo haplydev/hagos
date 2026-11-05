@@ -747,7 +747,7 @@ Get them back with:
           <li><span class="lamp green"></span><span><b><code>prepare</code> runs before any shell opens</b>, so the copy is ready when the agent starts.</span></li>
           <li><span class="lamp green"></span><span><b><code>teardown</code> runs on <code>destroy</code> and <code>gc</code></b>, so old copies do not pile up.</span></li>
           <li><span class="lamp green"></span><span><b>Instant with Postgres 18</b> and <code>file_copy_method = clone</code> on APFS, btrfs or XFS, also for a big database.</span></li>
-          <li><span class="lamp red"></span><span><b>Postgres only copies a database nobody is connected to.</b> Stop the dev server on main first, or keep a separate template database just for copying.</span></li>
+          <li><span class="lamp red"></span><span><b>Postgres only copies a database nobody is connected to.</b> Stop the dev server on main first, or keep a separate template database just for copying. With TimescaleDB in <code>shared_preload_libraries</code> this never works: it connects to the template itself during the copy. Use <code>createdb myapp_wt{n} &amp;&amp; pg_dump myapp_dev | psql -q myapp_wt{n}</code> then.</span></li>
         </ul>
       </div>
       <div>
