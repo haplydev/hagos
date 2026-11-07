@@ -178,10 +178,13 @@ prompt = "Fix the most common unresolved Sentry issue in MYAPP."
 backoff = true              # each run in a row that finds nothing doubles the wait (up to 8x)
 
 [repos.myapp.loops.deps]
-at = ["07:00"]
+at = ["01:15"]
+days = ["sat"]                  # once a week; without days: every day
 prompt_file = "loops/deps.md"   # relative to ~/.config/agentctl
 max_waiting = 1                 # never a second deps PR while one is open
 ```
+
+**Work done by morning.** Use `at`, and `days` for a job once a week. The times are in the time zone of the machine that runs the loop. A Mac that sleeps runs a missed loop when it wakes, so put night loops on a machine that stays awake (`machine = "vm-1"`). A loop that is full at its time (see below) starts as soon as there is room, which can be during the day.
 
 **Templates.** A prompt file can start with the loop's settings, as TOML between `+++` lines. Then one file is a loop for many repos, and the agent only gets the prompt:
 
@@ -194,7 +197,7 @@ backoff = true
 Find and make small UX improvements in this product...
 ```
 
-`agentctl loop add ux` in a repo (or `myapp/ux` from anywhere) adds `[repos.myapp.loops.ux]` with `prompt_file = "loops/ux.md"` to your config, from `~/.config/agentctl/loops/ux.md`. A key in the config, or in the repo's `.agentctl.toml`, wins over the template, so one repo can run it `every = "24h"`. `agentctl loop remove ux` takes it out again. When there is no loop or template called `ux` yet, `loop add` asks what it should do, and Claude writes the template from your answer; you see it before it is written.
+`agentctl loop add ux` in a repo (or `myapp/ux` from anywhere) adds `[repos.myapp.loops.ux]` with `prompt_file = "loops/ux.md"` to your config, from `~/.config/agentctl/loops/ux.md`. A key in the config, or in the repo's `.agentctl.toml`, wins over the template, so one repo can run it `every = "24h"`, and `every` and `at` replace each other. `agentctl loop remove ux` takes it out again. When there is no loop or template called `ux` yet, `loop add` asks what it should do, and Claude writes the template from your answer; you see it before it is written.
 
 **Runs never pile up.** A run is busy until it reaches `free_at`: `pr` (default) when its PR is out or it found nothing, `idle` when its first turn ended, `gone` when its worktree is removed. While `max_open` (default 1) runs are busy, or `max_waiting` (default 3) of the loop's PRs are open, the next run waits. There is never more than one waiting run, so a Mac that slept all night runs the loop once.
 
