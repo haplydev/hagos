@@ -44,10 +44,14 @@ const (
 	loopReportKeep = 24 * time.Hour // a read report's worktree goes this long after you read it
 )
 
+// loopWeekdays are the names days takes, in the order of time.Weekday.
+var loopWeekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+
 // LoopConfig is one [repos.<name>.loops.<loop>] section.
 type LoopConfig struct {
 	Every      string   `toml:"every,omitempty"`       // a duration: 30m, 2h, 24h
 	At         []string `toml:"at,omitempty"`          // times of day: ["09:00", "14:00"]
+	Days       []string `toml:"days,omitempty"`        // with at: the days it runs: ["sat"] (default: every day)
 	Prompt     string   `toml:"prompt,omitempty"`      // what each run does
 	PromptFile string   `toml:"prompt_file,omitempty"` // or the prompt from a file (relative to the config folder), which may hold the defaults (see applyTemplate)
 	Agent      string   `toml:"agent,omitempty"`       // default: the repo's agent
@@ -200,7 +204,7 @@ func (l *LoopConfig) applyTemplate() {
 	for i := 0; i < v.NumField(); i++ {
 		key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("toml"), ",")
 		// every and at are one choice: setting one replaces the template's other.
-		if (key == "every" && l.set["at"]) || (key == "at" && l.set["every"]) {
+		if (key == "every" && l.set["at"]) || ((key == "at" || key == "days") && l.set["every"]) {
 			continue
 		}
 		if t.set[key] && !l.set[key] {
@@ -242,6 +246,11 @@ func (l LoopConfig) check() error {
 	if l.Every != "" && len(l.At) > 0 {
 		return errors.New("use every or at, not both")
 	}
+	for _, day := range l.Days {
+		if !slices.Contains(loopWeekdays, day) {
+			return fmt.Errorf("days: %q is not one of %s", day, strings.Join(loopWeekdays, ", "))
+		}
+	}
 	if !slices.Contains([]string{"", "idle", "pr", "gone"}, l.FreeAt) {
 		return fmt.Errorf("free_at: %q is not idle, pr or gone", l.FreeAt)
 	}
@@ -263,6 +272,8 @@ func (l LoopConfig) problem() string {
 		return "no prompt"
 	case l.Every == "" && len(l.At) == 0:
 		return "no every or at"
+	case len(l.Days) > 0 && len(l.At) == 0:
+		return "days needs at"
 	}
 	return ""
 }
@@ -299,6 +310,9 @@ func (l LoopConfig) schedule() string {
 	if l.Every != "" {
 		return "every " + l.Every
 	}
+	if len(l.At) > 0 && len(l.Days) > 0 {
+		return "at " + strings.Join(l.At, ", ") + " on " + strings.Join(l.Days, ", ")
+	}
 	if len(l.At) > 0 {
 		return "at " + strings.Join(l.At, ", ")
 	}
@@ -321,8 +335,11 @@ func (l LoopConfig) next(from time.Time, nothing int) time.Time {
 		if err != nil {
 			continue
 		}
-		for day := 0; day <= 1; day++ {
+		for day := 0; day <= 7; day++ { // 7: the same day next week, when today's time has passed
 			c := time.Date(from.Year(), from.Month(), from.Day()+day, t.Hour(), t.Minute(), 0, 0, from.Location())
+			if len(l.Days) > 0 && !slices.Contains(l.Days, loopWeekdays[c.Weekday()]) {
+				continue
+			}
 			if c.After(from) && (best.IsZero() || c.Before(best)) {
 				best = c
 			}

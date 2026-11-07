@@ -80,10 +80,11 @@ prompt = "Nobody turned me on."
 	}
 
 	for _, bad := range []string{
-		"[loops.x]\nevery = \"2h\"\n",                                // top level: belongs to a repo
-		"[repos.myrepo.loops.x]\nevery = \"soon\"\n",                 // not a duration
-		"[repos.myrepo.loops.x]\nat = [\"7am\"]\n",                   // not a time
-		"[repos.myrepo.loops.x]\nevery = \"1h\"\nat = [\"07:00\"]\n", // both
+		"[loops.x]\nevery = \"2h\"\n",                                       // top level: belongs to a repo
+		"[repos.myrepo.loops.x]\nevery = \"soon\"\n",                        // not a duration
+		"[repos.myrepo.loops.x]\nat = [\"7am\"]\n",                          // not a time
+		"[repos.myrepo.loops.x]\nat = [\"07:00\"]\ndays = [\"saturday\"]\n", // not a day
+		"[repos.myrepo.loops.x]\nevery = \"1h\"\nat = [\"07:00\"]\n",        // both
 		"[repos.myrepo.loops.x]\nfree_at = \"merged\"\n",
 		"[repos.myrepo.loops.x]\nship = \"yes\"\n",
 		"[repos.myrepo.loops.x]\nevry = \"1h\"\n",
@@ -113,6 +114,77 @@ func TestLoopNext(t *testing.T) {
 	}
 	if got := at.next(time.Date(2026, 10, 24, 14, 0, 0, 0, time.Local), 0); !got.Equal(time.Date(2026, 10, 25, 9, 0, 0, 0, time.Local)) {
 		t.Errorf("at, next day: %s", got)
+	}
+}
+
+func TestLoopDays(t *testing.T) {
+	day := func(d, hour, minute int) time.Time { // October 2026: the 24th is a Saturday
+		return time.Date(2026, 10, d, hour, minute, 0, 0, time.Local)
+	}
+	if got := day(24, 12, 0).Weekday(); got != time.Saturday {
+		t.Fatalf("the 24th is a %s", got)
+	}
+	weekly := LoopConfig{At: []string{"01:15"}, Days: []string{"sat"}}
+	twice := LoopConfig{At: []string{"01:15", "23:30"}, Days: []string{"mon", "thu"}}
+	for _, c := range []struct {
+		name string
+		l    LoopConfig
+		from time.Time
+		want time.Time
+	}{
+		{"earlier that day", weekly, day(24, 1, 0), day(24, 1, 15)},
+		{"on the time: next week", weekly, day(24, 1, 15), day(31, 1, 15)},
+		{"later that day: next week", weekly, day(24, 12, 0), day(31, 1, 15)},
+		{"another day", weekly, day(28, 12, 0), day(31, 1, 15)},
+		{"the next day it runs", twice, day(24, 12, 0), day(26, 1, 15)},
+		{"the next time that day", twice, day(26, 1, 15), day(26, 23, 30)},
+		{"then the other day", twice, day(26, 23, 30), day(29, 1, 15)},
+		{"back to the first day", twice, day(29, 23, 30), time.Date(2026, 11, 2, 1, 15, 0, 0, time.Local)},
+		{"without days: tomorrow", LoopConfig{At: []string{"01:15"}}, day(24, 12, 0), day(25, 1, 15)},
+	} {
+		if got := c.l.next(c.from, 0); !got.Equal(c.want) {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+
+	if got := weekly.schedule(); got != "at 01:15 on sat" {
+		t.Errorf("schedule: %s", got)
+	}
+	if got := (LoopConfig{Prompt: "x", Every: "1h", Days: []string{"sat"}}).problem(); got != "days needs at" {
+		t.Errorf("days with every: %q", got)
+	}
+
+	// A template's days, your time; and your every drops the template's at and days.
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	write("loops/deps.md", "+++\nat = [\"03:00\"]\ndays = [\"sat\"]\n+++\nHi.\n")
+	write("config.toml", `
+[repos.myrepo.loops.your-time]
+prompt_file = "loops/deps.md"
+at = ["01:15"]
+
+[repos.myrepo.loops.your-day]
+prompt_file = "loops/deps.md"
+days = ["sun"]
+
+[repos.myrepo.loops.your-every]
+prompt_file = "loops/deps.md"
+every = "2h"
+`)
+	cfg, err := loadConfig(&Repo{Primary: t.TempDir(), Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"your-time":  "at 01:15 on sat",
+		"your-day":   "at 03:00 on sun",
+		"your-every": "every 2h",
+	} {
+		if l := cfg.Loops[name]; l.schedule() != want || l.problem() != "" {
+			t.Errorf("%s: %s, problem %q, want %s", name, l.schedule(), l.problem(), want)
+		}
 	}
 }
 
@@ -582,13 +654,15 @@ func TestPhoneLoopTurn(t *testing.T) {
 
 func TestCheckTemplate(t *testing.T) {
 	for in, want := range map[string]string{
-		"+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n":    "",
-		"```markdown\n+++\nat = [\"07:00\"]\n+++\nHi.\n```": "",
-		"Upgrade the deps.\n":                               "+++ lines",
-		"+++\nevery = \"24h\"\n+++\n\n":                     "no prompt",
-		"+++\nbackoff = true\n+++\nHi.\n":                   "every or at",
-		"+++\nevery = \"24h\"\nprompt = \"x\"\n+++\nHi.\n":  "belongs in the config",
-		"+++\nevery = \"soon\"\n+++\nHi.\n":                 "not a duration",
+		"+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n":      "",
+		"```markdown\n+++\nat = [\"07:00\"]\n+++\nHi.\n```":   "",
+		"Upgrade the deps.\n":                                 "+++ lines",
+		"+++\nevery = \"24h\"\n+++\n\n":                       "no prompt",
+		"+++\nbackoff = true\n+++\nHi.\n":                     "every or at",
+		"+++\nevery = \"24h\"\nprompt = \"x\"\n+++\nHi.\n":    "belongs in the config",
+		"+++\nevery = \"soon\"\n+++\nHi.\n":                   "not a duration",
+		"+++\nat = [\"01:15\"]\ndays = [\"sat\"]\n+++\nHi.\n": "",
+		"+++\nevery = \"24h\"\ndays = [\"sat\"]\n+++\nHi.\n":  "days needs at",
 	} {
 		err := checkTemplate(extractTemplate(in))
 		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {
