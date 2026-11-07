@@ -188,6 +188,34 @@ every = "2h"
 	}
 }
 
+func TestLoopAtBackoff(t *testing.T) {
+	day := func(d, hour, minute int) time.Time { // October 2026: the 24th is a Saturday
+		return time.Date(2026, 10, d, hour, minute, 0, 0, time.Local)
+	}
+	nightly := LoopConfig{At: []string{"03:15"}, Backoff: true}
+	twice := LoopConfig{At: []string{"03:15", "15:15"}, Backoff: true}
+	weekly := LoopConfig{At: []string{"03:15"}, Days: []string{"sat"}, Backoff: true}
+	for _, c := range []struct {
+		name    string
+		l       LoopConfig
+		nothing int
+		want    time.Time
+	}{
+		{"found something", nightly, 0, day(5, 3, 15)},
+		{"nothing once: every 2nd night", nightly, 1, day(6, 3, 15)},
+		{"nothing twice: every 4th night", nightly, 2, day(8, 3, 15)},
+		{"nothing 3 times: every 8th night", nightly, 3, day(12, 3, 15)},
+		{"stops at 8x", nightly, 9, day(12, 3, 15)},
+		{"counts times, not days", twice, 1, day(5, 3, 15)},
+		{"on set days: every 2nd week", weekly, 1, day(17, 3, 15)},
+		{"without backoff", LoopConfig{At: []string{"03:15"}}, 3, day(5, 3, 15)},
+	} {
+		if got := c.l.next(day(4, 3, 15), c.nothing); !got.Equal(c.want) {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
 func TestLoopRoom(t *testing.T) {
 	l := LoopConfig{MaxWaiting: 2}
 	e := &loopEntry{}

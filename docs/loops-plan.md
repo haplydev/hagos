@@ -76,7 +76,7 @@ The watch service copies the result into the loop's history, `~/.local/state/age
 
 The next run gets the last 5. This is how "MYAPP-2TC: nothing to fix" carries over, and the Sentry loop does not look at it again every two hours.
 
-**Backoff.** With `backoff = true`, each `nothing` in a row doubles the time to the next run, up to 8 times `every`. Any other result goes back to `every`. `at` loops do not back off.
+**Backoff.** With `backoff = true`, each `nothing` in a row doubles the time to the next run, up to 8 times `every`. Any other result goes back to `every`. An `at` loop skips times instead, so it stays on its times: a nightly loop runs every 2nd, 4th, then 8th night.
 
 ## Reports
 
