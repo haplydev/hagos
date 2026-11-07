@@ -320,15 +320,25 @@ func (l LoopConfig) schedule() string {
 }
 
 // next is when the loop is due after from. With backoff, each run in a row
-// that found nothing doubles the wait, up to 8 times every.
+// that found nothing doubles the wait, up to 8 times. An at loop skips times,
+// so it stays on them.
 func (l LoopConfig) next(from time.Time, nothing int) time.Time {
+	steps := 1
+	if l.Backoff {
+		steps = 1 << min(nothing, 3)
+	}
 	if l.Every != "" {
 		d, _ := time.ParseDuration(l.Every)
-		if l.Backoff {
-			d *= time.Duration(1 << min(nothing, 3))
-		}
-		return from.Add(d)
+		return from.Add(d * time.Duration(steps))
 	}
+	for range steps {
+		from = l.nextAt(from)
+	}
+	return from
+}
+
+// nextAt is the first of the at times after from, on a day the loop runs.
+func (l LoopConfig) nextAt(from time.Time) time.Time {
 	var best time.Time
 	for _, at := range l.At {
 		t, err := time.Parse("15:04", at)

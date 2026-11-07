@@ -175,7 +175,7 @@ A loop is a prompt the watch service runs on a timer, like "upgrade the deps" or
 [repos.myapp.loops.sentry]
 every = "2h"                # or at = ["07:00", "14:00"]
 prompt = "Fix the most common unresolved Sentry issue in MYAPP."
-backoff = true              # each run in a row that finds nothing doubles the wait (up to 8x)
+backoff = true              # each run in a row that finds nothing doubles the wait (up to 8x); with at, it skips times
 
 [repos.myapp.loops.deps]
 at = ["01:15"]
