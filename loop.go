@@ -199,6 +199,10 @@ func (l *LoopConfig) applyTemplate() {
 	v, tv := reflect.ValueOf(l).Elem(), reflect.ValueOf(&t).Elem()
 	for i := 0; i < v.NumField(); i++ {
 		key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("toml"), ",")
+		// every and at are one choice: setting one replaces the template's other.
+		if (key == "every" && l.set["at"]) || (key == "at" && l.set["every"]) {
+			continue
+		}
 		if t.set[key] && !l.set[key] {
 			v.Field(i).Set(tv.Field(i))
 		}

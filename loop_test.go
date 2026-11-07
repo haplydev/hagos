@@ -464,6 +464,56 @@ prompt_file = "loops/bad.md"
 	}
 }
 
+// every and at are one choice, so setting one in a config replaces the
+// template's other.
+func TestLoopTemplateSchedule(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	write("loops/every.md", "+++\nevery = \"6h\"\n+++\nHi.\n")
+	write("loops/at.md", "+++\nat = [\"07:00\"]\n+++\nHi.\n")
+	write("config.toml", `
+[repos.myrepo.loops.config-at]
+prompt_file = "loops/every.md"
+at = ["01:15", "13:15"]
+
+[repos.myrepo.loops.config-every]
+prompt_file = "loops/at.md"
+every = "2h"
+
+[repos.myrepo.loops.template-only]
+prompt_file = "loops/every.md"
+`)
+	repo := t.TempDir()
+	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"config-at":     "at 01:15, 13:15",
+		"config-every":  "every 2h",
+		"template-only": "every 6h",
+	} {
+		l := cfg.Loops[name]
+		if got := l.schedule(); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+		if l.Every != "" && len(l.At) > 0 {
+			t.Errorf("%s has both every and at: %+v", name, l)
+		}
+	}
+
+	// In the repo's .agentctl.toml it is the same.
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.team]\nprompt_file = \"loops/every.md\"\nat = [\"09:00\"]\n"), 0o644)
+	if cfg, err = loadConfig(&Repo{Primary: repo, Name: "myrepo"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Loops["team"].schedule(); got != "at 09:00" {
+		t.Errorf("team: %s", got)
+	}
+}
+
 func TestLoopAddTemplate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
