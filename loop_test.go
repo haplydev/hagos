@@ -83,6 +83,7 @@ prompt = "Nobody turned me on."
 		"[loops.x]\nevery = \"2h\"\n",                                // top level: belongs to a repo
 		"[repos.myrepo.loops.x]\nevery = \"soon\"\n",                 // not a duration
 		"[repos.myrepo.loops.x]\nat = [\"7am\"]\n",                   // not a time
+		"[repos.myrepo.loops.x]\nstart = \"1am\"\n",                  // not a time
 		"[repos.myrepo.loops.x]\nevery = \"1h\"\nat = [\"07:00\"]\n", // both
 		"[repos.myrepo.loops.x]\nfree_at = \"merged\"\n",
 		"[repos.myrepo.loops.x]\nship = \"yes\"\n",
@@ -113,6 +114,97 @@ func TestLoopNext(t *testing.T) {
 	}
 	if got := at.next(time.Date(2026, 10, 24, 14, 0, 0, 0, time.Local), 0); !got.Equal(time.Date(2026, 10, 25, 9, 0, 0, 0, time.Local)) {
 		t.Errorf("at, next day: %s", got)
+	}
+}
+
+func TestLoopNextFromStart(t *testing.T) {
+	oslo, err := time.LoadLocation("Europe/Oslo")
+	if err != nil {
+		t.Skip(err)
+	}
+	at := func(month time.Month, day, hour, minute int) time.Time {
+		return time.Date(2026, month, day, hour, minute, 0, 0, oslo)
+	}
+	l := func(every, start string, backoff bool) LoopConfig {
+		return LoopConfig{Every: every, Start: start, Backoff: backoff}
+	}
+	for _, c := range []struct {
+		name    string
+		l       LoopConfig
+		from    time.Time
+		nothing int
+		want    time.Time
+	}{
+		{"before the first time", l("12h", "01:15", false), at(10, 20, 0, 0), 0, at(10, 20, 1, 15)},
+		{"between the times", l("12h", "01:15", false), at(10, 20, 10, 30), 0, at(10, 20, 13, 15)},
+		{"on a time is after it", l("12h", "01:15", false), at(10, 20, 13, 15), 0, at(10, 21, 1, 15)},
+		{"a tick after a time", l("12h", "01:15", false), at(10, 20, 13, 15).Add(7 * time.Second), 0, at(10, 21, 1, 15)},
+		{"after the last time", l("12h", "01:15", false), at(10, 20, 22, 0), 0, at(10, 21, 1, 15)},
+		{"once a day", l("24h", "01:15", false), at(10, 20, 1, 15), 0, at(10, 21, 1, 15)},
+		{"across the new year", l("12h", "01:15", false), time.Date(2026, 12, 31, 14, 0, 0, 0, oslo), 0, time.Date(2027, 1, 1, 1, 15, 0, 0, oslo)},
+		{"clocks go back", l("12h", "01:15", false), at(10, 24, 13, 15), 0, at(10, 25, 1, 15)},
+		{"after clocks go back", l("12h", "01:15", false), at(10, 25, 1, 15), 0, at(10, 25, 13, 15)},
+		{"clocks go forward", l("24h", "01:15", false), at(3, 28, 1, 15), 0, at(3, 29, 1, 15)},
+		{"after clocks go forward", l("24h", "01:15", false), at(3, 29, 1, 15), 0, at(3, 30, 1, 15)},
+		{"backoff, found something", l("12h", "01:15", true), at(10, 20, 13, 15), 0, at(10, 21, 1, 15)},
+		{"backoff, nothing once", l("12h", "01:15", true), at(10, 20, 13, 15), 1, at(10, 21, 13, 15)},
+		{"backoff, nothing twice", l("12h", "01:15", true), at(10, 20, 13, 15), 2, at(10, 22, 13, 15)},
+		{"backoff stops at 8x", l("12h", "01:15", true), at(10, 10, 13, 15), 9, at(10, 14, 13, 15)},
+		{"no backoff", l("12h", "01:15", false), at(10, 20, 13, 15), 3, at(10, 21, 1, 15)},
+	} {
+		if got := c.l.next(c.from, c.nothing); !got.Equal(c.want) {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+
+	// Longer than a day: the same time, three days apart, whenever it is asked.
+	long := l("72h", "01:15", false)
+	first := long.next(at(10, 1, 12, 0), 0)
+	if h, m, _ := first.Clock(); h != 1 || m != 15 || first.Sub(at(10, 1, 12, 0)) > 72*time.Hour {
+		t.Errorf("72h: %s", first)
+	}
+	if got := long.next(first.Add(5*time.Hour), 0); !got.Equal(first.AddDate(0, 0, 3)) {
+		t.Errorf("72h, later the same day: %s, want %s", got, first.AddDate(0, 0, 3))
+	}
+
+	// Each next is later than the last and on the times, when an hour is
+	// there twice (October) and when it is not there at all (March).
+	for _, from := range []time.Time{at(10, 24, 22, 0), at(3, 28, 22, 0)} {
+		half := l("30m", "00:15", false)
+		for t0, i := from, 0; i < 40; i++ {
+			got := half.next(t0, 0)
+			if !got.After(t0) || got.Sub(t0) > 2*time.Hour || (got.Minute() != 15 && got.Minute() != 45) {
+				t.Fatalf("from %s: %s", t0, got)
+			}
+			t0 = got
+		}
+	}
+}
+
+func TestLoopStart(t *testing.T) {
+	if got := (LoopConfig{Every: "12h", Start: "01:15"}).schedule(); got != "every 12h from 01:15" {
+		t.Errorf("schedule: %s", got)
+	}
+	if got := (LoopConfig{Prompt: "x", At: []string{"07:00"}, Start: "01:15"}).problem(); got != "start needs every" {
+		t.Errorf("start with at: %q", got)
+	}
+	if got := (LoopConfig{Prompt: "x", Every: "12h", Start: "01:15"}).problem(); got != "" {
+		t.Errorf("start with every: %q", got)
+	}
+
+	// The repo file's every, your start.
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[repos.myrepo.loops.team]\non = true\nstart = \"01:15\"\n"), 0o644)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.team]\nevery = \"12h\"\nprompt = \"x\"\n"), 0o644)
+	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := cfg.Loops["team"]; l.schedule() != "every 12h from 01:15" || l.problem() != "" {
+		t.Errorf("team: %s, %q", l.schedule(), l.problem())
 	}
 }
 
@@ -532,13 +624,15 @@ func TestPhoneLoopTurn(t *testing.T) {
 
 func TestCheckTemplate(t *testing.T) {
 	for in, want := range map[string]string{
-		"+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n":    "",
-		"```markdown\n+++\nat = [\"07:00\"]\n+++\nHi.\n```": "",
-		"Upgrade the deps.\n":                               "+++ lines",
-		"+++\nevery = \"24h\"\n+++\n\n":                     "no prompt",
-		"+++\nbackoff = true\n+++\nHi.\n":                   "every or at",
-		"+++\nevery = \"24h\"\nprompt = \"x\"\n+++\nHi.\n":  "belongs in the config",
-		"+++\nevery = \"soon\"\n+++\nHi.\n":                 "not a duration",
+		"+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n":       "",
+		"```markdown\n+++\nat = [\"07:00\"]\n+++\nHi.\n```":    "",
+		"Upgrade the deps.\n":                                  "+++ lines",
+		"+++\nevery = \"24h\"\n+++\n\n":                        "no prompt",
+		"+++\nbackoff = true\n+++\nHi.\n":                      "every or at",
+		"+++\nevery = \"24h\"\nprompt = \"x\"\n+++\nHi.\n":     "belongs in the config",
+		"+++\nevery = \"soon\"\n+++\nHi.\n":                    "not a duration",
+		"+++\nevery = \"12h\"\nstart = \"01:15\"\n+++\nHi.\n":  "",
+		"+++\nat = [\"07:00\"]\nstart = \"01:15\"\n+++\nHi.\n": "start needs every",
 	} {
 		err := checkTemplate(extractTemplate(in))
 		if (want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), want)) {

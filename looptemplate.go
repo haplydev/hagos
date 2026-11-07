@@ -99,6 +99,9 @@ func checkTemplate(text string) error {
 	if l.Every == "" && len(l.At) == 0 {
 		return errors.New("it needs every or at")
 	}
+	if l.Start != "" && l.Every == "" {
+		return errors.New("start needs every")
+	}
 	return nil
 }
 
@@ -130,6 +133,7 @@ Find and make small UX improvements in this product...
 
 Settings (leave out the ones where the default is right):
 - every = "2h" (a duration of 1m or more), or at = ["07:00", "14:00"] (times of day). One of them is needed. Pick what fits the task: not more often than there is new work to find.
+- start = "01:15" (only with every): the time of day it counts from, so every = "12h" runs at 01:15 and 13:15. Only set it when the user asks for a time.
 - backoff = true: each run in a row that finds nothing doubles the wait (up to 8x).
 - max_open (default 1): runs busy at the same time.
 - max_waiting (default 3): open PRs and unread reports from this loop; while there are this many, no new run starts.

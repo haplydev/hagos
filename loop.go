@@ -47,6 +47,7 @@ const (
 // LoopConfig is one [repos.<name>.loops.<loop>] section.
 type LoopConfig struct {
 	Every      string   `toml:"every,omitempty"`       // a duration: 30m, 2h, 24h
+	Start      string   `toml:"start,omitempty"`       // with every: the time of day it counts from: 01:15
 	At         []string `toml:"at,omitempty"`          // times of day: ["09:00", "14:00"]
 	Prompt     string   `toml:"prompt,omitempty"`      // what each run does
 	PromptFile string   `toml:"prompt_file,omitempty"` // or the prompt from a file (relative to the config folder), which may hold the defaults (see applyTemplate)
@@ -230,6 +231,11 @@ func (l LoopConfig) check() error {
 			return fmt.Errorf("every: %q is not a duration of a minute or more (like 30m, 2h, 24h)", l.Every)
 		}
 	}
+	if l.Start != "" {
+		if _, err := time.Parse("15:04", l.Start); err != nil {
+			return fmt.Errorf("start: %q is not a time of day like 01:15", l.Start)
+		}
+	}
 	for _, at := range l.At {
 		if _, err := time.Parse("15:04", at); err != nil {
 			return fmt.Errorf("at: %q is not a time of day like 09:00", at)
@@ -259,6 +265,8 @@ func (l LoopConfig) problem() string {
 		return "no prompt"
 	case l.Every == "" && len(l.At) == 0:
 		return "no every or at"
+	case l.Start != "" && l.Every == "":
+		return "start needs every"
 	}
 	return ""
 }
@@ -292,6 +300,9 @@ func (l LoopConfig) maxWaiting() int {
 }
 
 func (l LoopConfig) schedule() string {
+	if l.Every != "" && l.Start != "" {
+		return "every " + l.Every + " from " + l.Start
+	}
 	if l.Every != "" {
 		return "every " + l.Every
 	}
@@ -306,10 +317,14 @@ func (l LoopConfig) schedule() string {
 func (l LoopConfig) next(from time.Time, nothing int) time.Time {
 	if l.Every != "" {
 		d, _ := time.ParseDuration(l.Every)
+		steps := 1
 		if l.Backoff {
-			d *= time.Duration(1 << min(nothing, 3))
+			steps = 1 << min(nothing, 3)
 		}
-		return from.Add(d)
+		if l.Start != "" {
+			return nextFromStart(l.Start, d, steps, from)
+		}
+		return from.Add(d * time.Duration(steps))
 	}
 	var best time.Time
 	for _, at := range l.At {
@@ -325,6 +340,28 @@ func (l LoopConfig) next(from time.Time, nothing int) time.Time {
 		}
 	}
 	return best
+}
+
+// nextFromStart is the first of the times start, start+every, ... after
+// from, and steps-1 more. They count from a fixed day, so a restart or a
+// night asleep does not move them. They count on the clock, not in elapsed
+// time (so the sums are done in UTC, which has no daylight saving): 01:15
+// stays 01:15 when the clocks change.
+func nextFromStart(start string, every time.Duration, steps int, from time.Time) time.Time {
+	t, _ := time.Parse("15:04", start)
+	first := time.Date(2000, 1, 1, t.Hour(), t.Minute(), 0, 0, time.UTC)
+	year, month, day := from.Date()
+	hour, minute, second := from.Clock()
+	clock := time.Date(year, month, day, hour, minute, second, 0, time.UTC)
+	n := clock.Sub(first)/every + time.Duration(steps)
+	for {
+		at := first.Add(n * every)
+		c := time.Date(at.Year(), at.Month(), at.Day(), at.Hour(), at.Minute(), at.Second(), 0, from.Location())
+		if c.After(from) { // the hour the clocks go back has each time twice
+			return c
+		}
+		n++
+	}
 }
 
 // loopsState is what the watch service knows about the loops, in

@@ -16,6 +16,7 @@ Where the build differs from the plan below:
 - **`loop show` prints the unread reports**, else the newest result.
 - **PRs are ready by default** (`ship = true`), not drafts: a loop's PR is done work to review. `ship = "draft"` still makes drafts.
 - **The first run comes one `every` after the watch service first sees the loop** (or at the next `at` time), not right away. `agentctl loop run` starts one now.
+- **`start` fixes the times of an `every` loop.** `every = "12h"`, `start = "01:15"` runs at 01:15 and 13:15, and the first run is the next of those times. The times count on the clock from a fixed day, so nothing is stored, and restarts, sleep and daylight saving do not move them. Backoff skips times instead of moving them.
 - **A run whose agent is gone** (workspace closed, crashed) is free after 2 minutes, except with `free_at = gone`.
 - **Cost comes from the runs' worktree paths.** Claude and Pi keep their logs after the worktree is gone, so the history keeps each run's path, and all runs of the last 7 days (not only the last 20).
 - **The phone app shows only this machine's loops**, like its agents.
@@ -41,7 +42,7 @@ prompt = "Upgrade the dependencies. One PR, with what changed and why it is safe
 max_waiting = 1             # never a second deps PR while one is open
 ```
 
-`every` and `at` are enough. No cron syntax.
+`every` and `at` (plus `start` for `every`) are enough. No cron syntax.
 
 Loops are per repo, since a run is a worktree of that repo. They live in the home config, `~/.config/agentctl/config.toml` (`agentctl config edit`), as `[repos.<name>.loops.<loop>]`. A long prompt can go in a file: `prompt_file = "~/.config/agentctl/loops/sentry.md"`.
 

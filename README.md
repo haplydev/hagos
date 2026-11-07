@@ -181,7 +181,14 @@ backoff = true              # each run in a row that finds nothing doubles the w
 at = ["07:00"]
 prompt_file = "loops/deps.md"   # relative to ~/.config/agentctl
 max_waiting = 1                 # never a second deps PR while one is open
+
+[repos.myapp.loops.nightly]
+every = "12h"
+start = "01:15"             # runs at 01:15 and 13:15
+prompt = "Check the nightly build."
 ```
+
+**Start time.** Without `start`, `every` counts from when the watch service first sees the loop, and a late run moves the ones after it. With `start`, the times stay fixed, also after a restart, a night asleep or a change to daylight saving. An `every` that goes up in a day (1h, 6h, 12h, 24h) gives the same times each day. A longer one keeps the time, on days counted from a fixed date, so with `every = "72h"` the first run can be up to three days away. One that does not fit, like 5h, runs every 5 hours and is only back at `start` now and then.
 
 **Templates.** A prompt file can start with the loop's settings, as TOML between `+++` lines. Then one file is a loop for many repos, and the agent only gets the prompt:
 
