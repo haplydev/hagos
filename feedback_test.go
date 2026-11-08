@@ -35,7 +35,7 @@ func TestFeedbackItems(t *testing.T) {
 	if err := json.Unmarshal([]byte(pullJSON), &pull); err != nil {
 		t.Fatal(err)
 	}
-	items := feedbackItems(&pull, nil, nil)
+	items := feedbackItems(&pull, nil, []string{"coderabbitai"})
 	var got []string
 	for _, it := range items {
 		got = append(got, it.Kind+" "+it.Author+" "+it.Where)
@@ -54,12 +54,12 @@ func TestFeedbackItems(t *testing.T) {
 		}
 	}
 	// What the agent had is not sent again; a new comment in a thread is.
-	if again := feedbackItems(&pull, []int64{11, 41, 51}, nil); len(again) != 0 {
+	if again := feedbackItems(&pull, []int64{11, 41, 51}, []string{"coderabbitai"}); len(again) != 0 {
 		t.Errorf("sent again: %+v", again)
 	}
 	pull.ReviewThreads.Nodes[0].Comments.Nodes = append(pull.ReviewThreads.Nodes[0].Comments.Nodes,
 		ghNote{ID: 13, Author: &ghAuthor{Login: "alice", Typename: "User"}, Body: "Still None here"})
-	if again := feedbackItems(&pull, []int64{11, 41, 51}, nil); len(again) != 1 || again[0].ID != 11 || len(again[0].Lines) != 3 {
+	if again := feedbackItems(&pull, []int64{11, 41, 51}, []string{"coderabbitai"}); len(again) != 1 || again[0].ID != 11 || len(again[0].Lines) != 3 {
 		t.Errorf("a new reply in a thread: %+v", again)
 	}
 }
@@ -77,6 +77,11 @@ func TestFeedbackItemsBots(t *testing.T) {
 	items = feedbackItems(&pull, []int64{11, 31, 41, 51}, []string{"github-actions"})
 	if len(items) != 1 || items[0].ID != 52 {
 		t.Errorf("github-actions' comment: %+v", items)
+	}
+	// With no bots set, all of them get through.
+	items = feedbackItems(&pull, []int64{11, 41, 51}, nil)
+	if len(items) != 2 || items[0].ID != 31 || items[1].ID != 52 {
+		t.Errorf("all bots: %+v", items)
 	}
 }
 
