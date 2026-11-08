@@ -20,7 +20,8 @@ import (
 //
 //  1. agentctl feedback (or the watch service, for repos with pr_feedback)
 //     fetches the PR's unresolved review threads, reviews and comments from
-//     others (not you, not bots) that the agent has not had yet.
+//     others (not you; bots only when in pr_feedback_bots, or all bots when
+//     that list is empty) that the agent has not had yet.
 //  2. They go into .agentctl/pr-feedback.md, and the agent is asked to act
 //     on them: fix, commit, and write one reply per item into
 //     .agentctl/pr-replies.json. It pushes nothing and posts nothing.
@@ -155,8 +156,8 @@ func fetchPullFeedback(dir, prURL string) (*ghPullFeedback, error) {
 
 // feedbackItems picks what needs the agent: unresolved threads with a
 // comment from someone else, and reviews and comments from someone else
-// that say something. Bots count only when named in bots. sent leaves out
-// what the agent already had (nil: all).
+// that say something. With bots set, only those bots count; with none, all
+// do. sent leaves out what the agent already had (nil: all).
 func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackItem {
 	other := func(a *ghAuthor) bool {
 		if a == nil || a.Login == pr.Author.Login {
@@ -166,7 +167,7 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 		if a.Typename != "Bot" && login == a.Login {
 			return true
 		}
-		return slices.ContainsFunc(bots, func(b string) bool { return strings.EqualFold(strings.TrimSuffix(b, "[bot]"), login) })
+		return len(bots) == 0 || slices.ContainsFunc(bots, func(b string) bool { return strings.EqualFold(strings.TrimSuffix(b, "[bot]"), login) })
 	}
 	login := func(a *ghAuthor) string {
 		if a == nil {
