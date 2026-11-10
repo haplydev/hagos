@@ -19,9 +19,10 @@ import (
 // that wrote the code.
 //
 //  1. agentctl feedback (or the watch service, for repos with pr_feedback)
-//     fetches the PR's unresolved review threads, reviews and comments from
-//     others (not you; bots only when in pr_feedback_bots, or all bots when
-//     that list is empty) that the agent has not had yet.
+//     fetches the PR's unresolved review threads, reviews and comments that
+//     the agent has not had yet: yours too, but not the replies agentctl
+//     posted for the agent (bots only when in pr_feedback_bots, or all bots
+//     when that list is empty).
 //  2. They go into .agentctl/pr-feedback.md, and the agent is asked to act
 //     on them: fix, commit, and write one reply per item into
 //     .agentctl/pr-replies.json. It pushes nothing and posts nothing.
@@ -32,7 +33,12 @@ const (
 	feedbackFile      = ".agentctl/pr-feedback.md"
 	feedbackStateFile = ".agentctl/pr-feedback.json"
 	repliesFile       = ".agentctl/pr-replies.json"
-	feedbackTick      = 150 // watch loops (of watchInterval) between PR checks: 5 minutes
+	feedbackTick      = 5           // watch loops (of watchInterval) between looks at the agents: 10 seconds
+	feedbackEvery     = time.Minute // between fetches of one worktree's PR from GitHub
+
+	// replyMark ends every reply agentctl posts. The agent's replies are
+	// posted as you, so this is what tells them from your own comments.
+	replyMark = "<!-- agentctl:reply -->"
 )
 
 var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}. They are in ` + feedbackFile + `. For each one: fix it when it is right; when you disagree, or it needs me to decide, say so instead of changing code. A comment that asks for nothing (thanks, a note) needs no change and no reply. Run the relevant tests and commit the fixes. Do not push, and do not post on GitHub. Then write one short reply per item into ` + repliesFile + `, as a JSON list of {"reply_to": <the number after "reply to" in the item's heading>, "body": "<what you changed, or why not>"}; agentctl ship posts them after it pushes. Do not commit .agentctl files.`
@@ -42,7 +48,7 @@ var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}.
 type feedbackItem struct {
 	Kind   string   // thread, review, comment
 	ID     int64    // what a reply goes to: a thread's first comment, or the review or comment
-	IDs    []int64  // the comments from others in it, to remember as sent
+	IDs    []int64  // the comments in it that count, to remember as sent
 	Author string   // who to answer
 	Where  string   // file:line for a thread
 	State  string   // a review's state (changes requested, ...)
@@ -155,12 +161,14 @@ func fetchPullFeedback(dir, prURL string) (*ghPullFeedback, error) {
 }
 
 // feedbackItems picks what needs the agent: unresolved threads with a
-// comment from someone else, and reviews and comments from someone else
-// that say something. With bots set, only those bots count; with none, all
-// do. sent leaves out what the agent already had (nil: all).
+// comment that counts, and reviews and comments that say something. Your
+// own count too; the replies agentctl posted (replyMark) do not. With bots
+// set, only those bots count; with none, all do. sent leaves out what the
+// agent already had (nil: all).
 func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackItem {
-	other := func(a *ghAuthor) bool {
-		if a == nil || a.Login == pr.Author.Login {
+	counts := func(n ghNote) bool {
+		a := n.Author
+		if a == nil || strings.Contains(n.Body, replyMark) {
 			return false
 		}
 		login := strings.TrimSuffix(a.Login, "[bot]")
@@ -188,8 +196,8 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 		}
 		fresh := false
 		for _, c := range th.Comments.Nodes {
-			it.Lines = append(it.Lines, "@"+login(c.Author)+": "+strings.TrimSpace(c.Body))
-			if other(c.Author) {
+			it.Lines = append(it.Lines, "@"+login(c.Author)+": "+strings.TrimSpace(strings.ReplaceAll(c.Body, replyMark, "")))
+			if counts(c) {
 				it.IDs = append(it.IDs, c.ID)
 				fresh = fresh || isNew(c.ID)
 			}
@@ -204,7 +212,7 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 			nodes = pr.Comments.Nodes
 		}
 		for _, n := range nodes {
-			if !other(n.Author) || strings.TrimSpace(n.Body) == "" || n.State == "PENDING" || !isNew(n.ID) {
+			if !counts(n) || strings.TrimSpace(n.Body) == "" || n.State == "PENDING" || !isNew(n.ID) {
 				continue
 			}
 			items = append(items, feedbackItem{Kind: kind, ID: n.ID, IDs: []int64{n.ID}, Author: login(n.Author),
@@ -212,6 +220,43 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 		}
 	}
 	return items
+}
+
+// postedBefore finds the replies agentctl posted before it marked them
+// (replyMark): your notes on the PR that hold a reply this worktree posted.
+// Without it every open PR's agent would get its own old replies once.
+func postedBefore(worktree string, pr *ghPullFeedback) []int64 {
+	files, _ := filepath.Glob(filepath.Join(worktree, ".agentctl", "pr-replies-posted-*.json"))
+	var bodies []string
+	for _, f := range files {
+		var replies []prReply
+		if data, err := readIn(worktree, filepath.Join(".agentctl", filepath.Base(f))); err == nil && json.Unmarshal(data, &replies) == nil {
+			for _, r := range replies {
+				if b := strings.TrimSpace(r.Body); b != "" {
+					bodies = append(bodies, b)
+				}
+			}
+		}
+	}
+	if len(bodies) == 0 {
+		return nil
+	}
+	var ids []int64
+	mine := func(n ghNote) {
+		if n.Author != nil && n.Author.Login == pr.Author.Login &&
+			slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(n.Body, b) }) {
+			ids = append(ids, n.ID)
+		}
+	}
+	for _, th := range pr.ReviewThreads.Nodes {
+		for _, c := range th.Comments.Nodes {
+			mine(c)
+		}
+	}
+	for _, c := range pr.Comments.Nodes {
+		mine(c)
+	}
+	return ids
 }
 
 func firstPositive(ns ...int) int {
@@ -310,9 +355,9 @@ func (a *app) feedback(args []string) error {
 	if a.o.all {
 		sent = nil
 	}
-	items := feedbackItems(pull, sent, t.cfg.PRFeedbackBots)
+	items := feedbackItems(pull, slices.Concat(sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots)
 	if len(items) == 0 {
-		fmt.Printf("No new comments on %s from others (--all sends every unresolved one again).\n", pr.URL)
+		fmt.Printf("No new comments on %s (--all sends every unresolved one again).\n", pr.URL)
 		return nil
 	}
 	if a.o.show || a.o.dryRun {
@@ -342,9 +387,22 @@ func (a *app) feedback(args []string) error {
 
 var feedbackRunning sync.Mutex
 
+// prCheck is what GitHub last said about a worktree's PR.
+type prCheck struct {
+	at   time.Time
+	url  string
+	pull *ghPullFeedback // nil: no open PR
+}
+
+// feedbackChecks is by worktree path. Only prFeedback's goroutine uses it,
+// under feedbackRunning.
+var feedbackChecks = map[string]*prCheck{}
+
 // prFeedback checks the open PRs of worktrees whose repo has pr_feedback,
-// and hands new comments to the author once it is idle. It runs beside the
-// watch loop: gh calls take a while.
+// and hands new comments to the author once it is idle. The watch loop
+// calls it every few seconds, so an agent gets them right after it goes
+// idle; GitHub is only asked once per feedbackEvery for each worktree. It
+// runs beside the watch loop: gh calls take a while.
 func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]bool, since map[string]time.Time) {
 	if !feedbackRunning.TryLock() {
 		return // the last check is still going
@@ -380,17 +438,25 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 			if _, err := os.Stat(filepath.Join(t.path, destroyRequestFile)); err == nil {
 				continue
 			}
-			pr := findPR(t.path, t.branch)
-			if pr == nil || pr.State != "OPEN" {
+			c := feedbackChecks[t.path]
+			if c == nil || time.Since(c.at) >= feedbackEvery {
+				c = &prCheck{at: time.Now()}
+				feedbackChecks[t.path] = c
+				if found := findPR(t.path, t.branch); found != nil && found.State == "OPEN" {
+					pull, err := fetchPullFeedback(t.path, found.URL)
+					if err != nil {
+						fmt.Printf("%s  %s: PR comments: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
+						continue
+					}
+					c.url, c.pull = found.URL, pull
+				}
+			}
+			if c.pull == nil {
 				continue
 			}
-			pull, err := fetchPullFeedback(t.path, pr.URL)
-			if err != nil {
-				fmt.Printf("%s  %s: PR comments: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
-				continue
-			}
+			// What the agent got since the fetch (it may have looked itself) is in Sent.
 			st := loadFeedback(t.path)
-			items := feedbackItems(pull, st.Sent, t.cfg.PRFeedbackBots)
+			items := feedbackItems(c.pull, slices.Concat(st.Sent, postedBefore(t.path, c.pull)), t.cfg.PRFeedbackBots)
 			if len(items) == 0 {
 				continue
 			}
@@ -399,7 +465,7 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 			settled := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
 				time.Since(since[author.PaneID+"|"+author.Kind]) >= authorSettle
 			if settled {
-				if err := a.handOver(t, author, pr.URL, items); err == nil {
+				if err := a.handOver(t, author, c.url, items); err == nil {
 					a.tell(label+": "+plural(len(items), "PR comment")+" sent to the agent", "It fixes and commits. Then: agentctl ship "+name, "Glass", name)
 				}
 				continue
@@ -460,7 +526,7 @@ func (a *app) postReplies(t *target, prURL string) {
 		to, ok := st.Items[strconv.FormatInt(r.ReplyTo, 10)]
 		if ok && to.Kind == "thread" {
 			cmd := exec.Command("gh", "api", "-X", "POST",
-				fmt.Sprintf("repos/%s/%s/pulls/%s/comments/%d/replies", m[1], m[2], m[3], r.ReplyTo), "-f", "body="+body)
+				fmt.Sprintf("repos/%s/%s/pulls/%s/comments/%d/replies", m[1], m[2], m[3], r.ReplyTo), "-f", "body="+body+"\n\n"+replyMark)
 			cmd.Dir = t.path
 			if out, err := cmd.CombinedOutput(); err != nil {
 				fmt.Printf("! reply to comment %d not posted: %s\n", r.ReplyTo, strings.TrimSpace(string(out)))
@@ -476,7 +542,7 @@ func (a *app) postReplies(t *target, prURL string) {
 		general = append(general, body)
 	}
 	if len(general) > 0 {
-		cmd := exec.Command("gh", "pr", "comment", m[3], "--body", strings.Join(general, "\n\n"))
+		cmd := exec.Command("gh", "pr", "comment", m[3], "--body", strings.Join(general, "\n\n")+"\n\n"+replyMark)
 		cmd.Dir = t.path
 		if out, err := cmd.CombinedOutput(); err != nil {
 			fmt.Printf("! PR comment not posted: %s\n", strings.TrimSpace(string(out)))
@@ -504,9 +570,9 @@ func newCommentsNote(t *target, prURL string) {
 	if err != nil {
 		return
 	}
-	if n := len(feedbackItems(pull, loadFeedback(t.path).Sent, t.cfg.PRFeedbackBots)); n > 0 {
+	if n := len(feedbackItems(pull, slices.Concat(loadFeedback(t.path).Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots)); n > 0 {
 		name := filepath.Base(t.path)
-		fmt.Printf("The PR has %s from others. If you are the agent in %s: run agentctl feedback and address them. If not: agentctl feedback %s sends them to it.\n",
+		fmt.Printf("The PR has %s. If you are the agent in %s: run agentctl feedback and address them. If not: agentctl feedback %s sends them to it.\n",
 			plural(n, "new comment"), name, name)
 	}
 }

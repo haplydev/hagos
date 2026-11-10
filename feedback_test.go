@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ const pullJSON = `{
   "reviewThreads": {"nodes": [
     {"isResolved": false, "path": "api/views.py", "line": 42, "comments": {"nodes": [
       {"databaseId": 11, "author": {"login": "alice", "__typename": "User"}, "body": "This can be None.", "url": "u11"},
-      {"databaseId": 12, "author": {"login": "you", "__typename": "User"}, "body": "Good catch", "url": "u12"}]}},
+      {"databaseId": 12, "author": {"login": "you", "__typename": "User"}, "body": "Good catch\n\n<!-- agentctl:reply -->", "url": "u12"}]}},
     {"isResolved": true, "path": "a.py", "line": 1, "comments": {"nodes": [
       {"databaseId": 21, "author": {"login": "alice", "__typename": "User"}, "body": "done already", "url": "u21"}]}},
     {"isResolved": false, "path": "b.py", "line": 0, "originalLine": 7, "comments": {"nodes": [
@@ -27,7 +28,7 @@ const pullJSON = `{
   "comments": {"nodes": [
     {"databaseId": 51, "author": {"login": "carol", "__typename": "User"}, "body": "Also update the docs?", "url": "u51"},
     {"databaseId": 52, "author": {"login": "github-actions[bot]", "__typename": "Bot"}, "body": "CI ok", "url": "u52"},
-    {"databaseId": 53, "author": {"login": "you", "__typename": "User"}, "body": "my own note", "url": "u53"}
+    {"databaseId": 53, "author": {"login": "you", "__typename": "User"}, "body": "Fixed.\n\n<!-- agentctl:reply -->", "url": "u53"}
   ]}
 }`
 
@@ -62,6 +63,39 @@ func TestFeedbackItems(t *testing.T) {
 		ghNote{ID: 13, Author: &ghAuthor{Login: "alice", Typename: "User"}, Body: "Still None here"})
 	if again := feedbackItems(&pull, []int64{11, 41, 51}, []string{"coderabbitai"}); len(again) != 1 || again[0].ID != 11 || len(again[0].Lines) != 3 {
 		t.Errorf("a new reply in a thread: %+v", again)
+	}
+}
+
+// Your own comments on the PR go to the agent; the replies agentctl posted
+// for the agent (as you) do not.
+func TestFeedbackItemsOwn(t *testing.T) {
+	var pull ghPullFeedback
+	if err := json.Unmarshal([]byte(pullJSON), &pull); err != nil {
+		t.Fatal(err)
+	}
+	you := &ghAuthor{Login: "you", Typename: "User"}
+	pull.ReviewThreads.Nodes[0].Comments.Nodes = append(pull.ReviewThreads.Nodes[0].Comments.Nodes,
+		ghNote{ID: 14, Author: you, Body: "Use a guard clause here."})
+	pull.Reviews.Nodes = append(pull.Reviews.Nodes, ghNote{ID: 43, Author: you, State: "COMMENTED", Body: "Rename the flag."})
+	pull.Comments.Nodes = append(pull.Comments.Nodes, ghNote{ID: 54, Author: you, Body: "Also add it to the README."})
+	items := feedbackItems(&pull, []int64{11, 41, 51}, []string{"coderabbitai"})
+	var got []string
+	for _, it := range items {
+		got = append(got, fmt.Sprint(it.Kind, " ", it.ID, " ", it.IDs))
+	}
+	want := []string{"thread 11 [11 14]", "review 43 [43]", "comment 54 [54]"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("items = %q, want %q", got, want)
+	}
+	// A reply posted before agentctl marked them is known from the worktree.
+	wt := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	_ = os.WriteFile(filepath.Join(wt, ".agentctl", "pr-replies-posted-20261110-183135.json"), []byte(`[{"reply_to": 51, "body": "Also add it"}]`), 0o644)
+	if ids := postedBefore(wt, &pull); len(ids) != 1 || ids[0] != 54 {
+		t.Errorf("postedBefore = %v, want [54]", ids)
+	}
+	if md := renderFeedback("u", items); strings.Contains(md, replyMark) || !strings.Contains(md, "@you: Good catch\n") {
+		t.Errorf("the mark must not show in the file:\n%s", md)
 	}
 }
 
@@ -105,8 +139,8 @@ func TestPostReplies(t *testing.T) {
 	(&app{}).postReplies(&target{path: wt}, "https://github.com/o/r/pull/7")
 	data, _ := os.ReadFile(log)
 	calls := string(data)
-	if !strings.Contains(calls, "api -X POST repos/o/r/pulls/7/comments/11/replies -f body=Checked for None now.") {
-		t.Errorf("thread reply missing:\n%s", calls)
+	if !strings.Contains(calls, "api -X POST repos/o/r/pulls/7/comments/11/replies -f body=Checked for None now.") || strings.Count(calls, replyMark) != 2 {
+		t.Errorf("thread reply missing, or a post without the mark:\n%s", calls)
 	}
 	if !strings.Contains(calls, "pr comment 7 --body @bob Added a test.") || !strings.Contains(calls, "@carol Docs updated.") {
 		t.Errorf("one PR comment for the rest:\n%s", calls)
