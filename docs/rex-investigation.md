@@ -99,7 +99,19 @@ Not tested again: Claude Code (now 2.1.319), and build 1853 as a server. Restart
 | `done` becomes `idle` when seen | yes | unknown, needs the app. Codex itself sends `idle` when the next prompt is typed | **no** |
 | Machines | `machine add/list/remove` | agentctl keeps the list, install script on Linux | **no** |
 | Start server from watch | `herdr server` | `rex server start`, systemd on Linux | **no** |
-| PR state in sidebar | `tab_bar_right`, tokens | none found; a session label maybe | **no** |
+| PR state in sidebar | `tab_bar_right`, tokens | a status record from a small program, or a label (see below) | data yes, the look in the app **no** |
+
+PR state has no direct match, but two ways work on the data side:
+
+- **A status record.** A small program in its own tab reports the PR as a program status. Rex shows these as dots, progress pies and attention marks on tabs, in the Activity popup and on the Dock icon. Tested with a script:
+  ```
+  working  app=agentctl  progress=40  title="PR #32"  msg="checks 2/5"
+  error    app=agentctl               title="PR #32"  msg="checks failed: make check"
+  done     app=agentctl               title="PR #32"  msg="checks passed, ready to merge"
+  ```
+- **A label.** `rex window rename` and `rex session rename` took `claude · PR #32 ✓`.
+
+How either looks in the app is not seen yet. The server also has `--block-dir` for "executable block plugins", so a custom PR block may be possible. The public docs do not describe plugins, and this server lists only the terminal and onboarding block types.
 
 Side note: you run Herdr inside a Rex terminal today. Rex reported no status on the block that runs Herdr while this agent worked in it, so Rex's indicators do not see agents inside Herdr.
 
