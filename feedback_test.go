@@ -90,9 +90,16 @@ func TestFeedbackItemsOwn(t *testing.T) {
 	// A reply posted before agentctl marked them is known from the worktree.
 	wt := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
-	_ = os.WriteFile(filepath.Join(wt, ".agentctl", "pr-replies-posted-20261110-183135.json"), []byte(`[{"reply_to": 51, "body": "Also add it"}]`), 0o644)
-	if ids := postedBefore(wt, &pull); len(ids) != 1 || ids[0] != 54 {
-		t.Errorf("postedBefore = %v, want [54]", ids)
+	_ = os.WriteFile(filepath.Join(wt, ".agentctl", "pr-replies-posted-20261110-183135.json"), []byte(`[{"reply_to": 11, "body": "Fixed."}, {"reply_to": 51, "body": "Docs updated."}, {"reply_to": 41, "body": "Added a test.\n\nAnd one more."}]`), 0o644)
+	pull.ReviewThreads.Nodes[0].Comments.Nodes = append(pull.ReviewThreads.Nodes[0].Comments.Nodes,
+		ghNote{ID: 15, Author: you, Body: "Fixed."}, ghNote{ID: 16, Author: you, Body: "Fixed. But why not a guard clause?"})
+	pull.Comments.Nodes = append(pull.Comments.Nodes,
+		ghNote{ID: 55, Author: you, Body: "@carol Docs updated.\n\n@bob Added a test.\n\nAnd one more."},
+		ghNote{ID: 56, Author: you, Body: "Docs updated. Is the example right?"},
+		ghNote{ID: 57, Author: &ghAuthor{Login: "carol", Typename: "User"}, Body: "Fixed."})
+	// Only your notes that are such a reply; not one with the same words in it.
+	if ids := postedBefore(wt, &pull); fmt.Sprint(ids) != "[15 53 55]" {
+		t.Errorf("postedBefore = %v, want [15 53 55] (53 is a marked reply with the same body)", ids)
 	}
 	if md := renderFeedback("u", items); strings.Contains(md, replyMark) || !strings.Contains(md, "@you: Good catch\n") {
 		t.Errorf("the mark must not show in the file:\n%s", md)

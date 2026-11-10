@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -223,17 +224,19 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 }
 
 // postedBefore finds the replies agentctl posted before it marked them
-// (replyMark): your notes on the PR that hold a reply this worktree posted.
-// Without it every open PR's agent would get its own old replies once.
+// (replyMark): your notes on the PR that are a reply this worktree posted.
+// A thread reply was posted as the body alone, the others as "@who body"
+// paragraphs of one comment; a note that only has the same words in it is
+// yours. Without this every open PR's agent would get its old replies once.
 func postedBefore(worktree string, pr *ghPullFeedback) []int64 {
 	files, _ := filepath.Glob(filepath.Join(worktree, ".agentctl", "pr-replies-posted-*.json"))
-	var bodies []string
+	var bodies []*regexp.Regexp
 	for _, f := range files {
 		var replies []prReply
 		if data, err := readIn(worktree, filepath.Join(".agentctl", filepath.Base(f))); err == nil && json.Unmarshal(data, &replies) == nil {
 			for _, r := range replies {
 				if b := strings.TrimSpace(r.Body); b != "" {
-					bodies = append(bodies, b)
+					bodies = append(bodies, regexp.MustCompile(`(^|\n\n)(@\S+ )?`+regexp.QuoteMeta(b)+`($|\n\n)`))
 				}
 			}
 		}
@@ -244,7 +247,7 @@ func postedBefore(worktree string, pr *ghPullFeedback) []int64 {
 	var ids []int64
 	mine := func(n ghNote) {
 		if n.Author != nil && n.Author.Login == pr.Author.Login &&
-			slices.ContainsFunc(bodies, func(b string) bool { return strings.Contains(n.Body, b) }) {
+			slices.ContainsFunc(bodies, func(b *regexp.Regexp) bool { return b.MatchString(strings.TrimSpace(n.Body)) }) {
 			ids = append(ids, n.ID)
 		}
 	}
@@ -412,6 +415,8 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 		if _, err := exec.LookPath("gh"); err != nil {
 			return
 		}
+		live := map[string]bool{}
+		defer maps.DeleteFunc(feedbackChecks, func(path string, _ *prCheck) bool { return !live[path] }) // worktrees that are gone
 		for _, w := range wss {
 			if w.Worktree == nil || !w.Worktree.IsLinked {
 				continue
@@ -420,6 +425,7 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 			if err != nil || !t.cfg.PRFeedback || t.branch == "" {
 				continue
 			}
+			live[t.path] = true
 			var author *Agent
 			busy := false
 			for i, ag := range agents {
