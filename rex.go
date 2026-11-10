@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -230,6 +231,25 @@ func saveRexFolders(m map[string]rexFolder) {
 	}
 }
 
+// rexLock holds rex-windows.json for one read, change and save, so two
+// agentctl runs at the same time (the CLI and the phone app, say) do not
+// drop each other's windows or make two sessions for one project. Call the
+// result to let go.
+func rexLock() (func(), error) {
+	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(stateDir(), "rex-windows.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { lock.Close() }, nil
+}
+
 func (f rexFolder) worktree() *WorkspaceWorktree {
 	return &WorkspaceWorktree{CheckoutPath: f.Path, RepoRoot: f.Repo, IsLinked: !f.primary()}
 }
@@ -275,6 +295,11 @@ func (m rexMade) opened(label string, f rexFolder) *Opened {
 // open gives the window that shows path, or makes one in the session of its
 // project. A new session starts with a main window in the project's folder.
 func (x Rex) open(repo, path, label string) (*Opened, error) {
+	unlock, err := rexLock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	wins, err := x.windows()
 	if err != nil {
 		return nil, err
@@ -346,13 +371,18 @@ func (x Rex) WorkspaceCreate(cwd, label string) (*Opened, error) {
 }
 
 func (x Rex) WorkspaceClose(workspaceID string) error {
-	_, err := x.run("", "window", "close", workspaceID)
-	if err == nil {
-		folders := rexFolders()
-		delete(folders, workspaceID)
-		saveRexFolders(folders)
+	if _, err := x.run("", "window", "close", workspaceID); err != nil {
+		return err
 	}
-	return err
+	unlock, err := rexLock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	folders := rexFolders()
+	delete(folders, workspaceID)
+	saveRexFolders(folders)
+	return nil
 }
 
 // TabCreate opens a terminal with a login shell next to the others in the
@@ -372,6 +402,10 @@ func (x Rex) TabCreate(workspaceID, cwd, label string, env map[string]string) (*
 	if i < 0 || len(wins[i].Terms) == 0 {
 		return nil, &HerdrError{Code: "workspace_not_found", Message: "no Rex window " + workspaceID}
 	}
+	// The last terminal is taken to be the newest. The snapshot lists them
+	// in the order Rex gives them in the window's layers, which was the order
+	// they were made in when tried by hand. If Rex orders them another way
+	// (after a terminal is dragged, say), the new one may land in an odd place.
 	terms := wins[i].Terms
 	args := []string{"split", "-b", terms[len(terms)-1].ID, "--label", label, "-c", cwd, "--focus=false", "--json"}
 	switch len(terms) {
@@ -696,8 +730,9 @@ func (x Rex) waitShellPrompt(pane string) bool {
 // Codex report within a second or two when they reach their prompt.
 const rexDialogWait = 15 * time.Second
 
-// AgentStart types the agent into the shell of the pane and notes its name. The agent reports its own status; blocked means it runs but
-// has not reported, so it most likely shows a trust or login dialog.
+// AgentStart types the agent into the shell of the pane and notes its name.
+// The agent reports its own status; blocked means it runs but has not
+// reported, so it most likely shows a trust or login dialog.
 func (x Rex) AgentStart(name, kind, paneID string, agentArgs []string) (blocked bool, err error) {
 	x.waitShellPrompt(paneID)
 	words := []string{"", kind} // the leading space keeps it out of the shell history
