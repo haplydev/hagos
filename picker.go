@@ -61,7 +61,7 @@ func (a *app) preview(args []string) error {
 	fmt.Println(strings.Repeat("─", 60))
 	if t.ws != "" {
 		if author := a.authorAgent(t, ""); author != nil {
-			out, err := exec.Command("herdr", "pane", "read", author.PaneID, "--source", "visible").Output()
+			out, err := a.h.ReadScreen(author.PaneID, false, false)
 			if err == nil {
 				fmt.Print(strings.TrimRight(stripBlankLines(string(out)), "\n") + "\n")
 				return nil

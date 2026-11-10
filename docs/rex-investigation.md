@@ -38,11 +38,48 @@ next prompt typed            idle, then working
 kill -9                      done stays
 ```
 
-Not tested again: Claude Code (now 2.1.319), and build 1853 as a server. Restarting the Rex server would end the Herdr session that runs inside it. From the `rex` binary of build 1853, only the help text was read:
+Build 1853 was then run as a second server on its own socket and state folder, next to the running one:
 
-- `rex new` and `rex run` have `--interactive`, which reads `~/.zshrc`. The `zsh -lic` wrapper may not be needed.
-- `rex hosts` and `rex -S HOST ...` run commands on other machines. This could replace part of `herdr machine`.
+- `rex new` and `rex run` have `--interactive`, which reads `~/.zshrc`. It worked.
+- After a server stop and start, sessions, windows, labels and folders came back as new shells. The programs in them were gone, and so was the scrollback. So agents do not survive a Rex restart. agentctl would have to start them again, for example with `claude --continue`.
+- `rex hosts` and `rex -S HOST ...` run commands on other machines. This could replace part of `herdr machine`. Not tested, it needs a second machine.
 - Still no env option, no attach command and no way to set a status from outside.
+
+## Proof of concept
+
+agentctl can now run on Rex: set `backend = "rex"` in the config, or `AGENTCTL_BACKEND=rex`. Herdr is still the default and works as before. The code is `mux.go` (the interface both backends fill) and `rex.go`.
+
+Tested on the running Rex server with a real Claude Code agent in a throwaway repo:
+
+```
+agentctl "prompt"    session with claude, shell and diff tabs, env set, agent started
+trust dialog         list shows unknown; the start job reports it after 15 s with no record
+agentctl list        working, then done
+prompt to the agent  two lines pasted as one prompt, then enter
+wait for the agent   working, then done
+read the screen      plain and with colors (what the phone app shows)
+rename a tab         works
+agentctl go          the tab becomes active; the app says "Turn on Remote Control"
+agentctl destroy     session closed, worktree removed
+```
+
+How it works:
+
+- One Lua script reads all sessions, windows and terminals in about 50 ms. An agent is a terminal whose foreground program is `claude`, `codex`, `pi` or `agy`.
+- Rex does not know worktrees, so the folder of each session is kept in `rex-sessions.json` in the state folder.
+- Tabs with env are started as `/usr/bin/env K=V $SHELL -l`.
+- The agent is typed into the shell like with Herdr, so the same prompt limits apply. Starting it directly is the next step.
+
+Not done yet:
+
+- **Focused agent:** unknown, so a notification also comes for the agent you look at. The app attaches to every session, so the client list does not tell which one is shown.
+- **`done` to `idle` when seen:** not done. `done` stays until the next prompt.
+- **Startup dialogs in `list`:** show as `unknown`, not `blocked`.
+- **Pi and Antigravity:** if they report no status, they are reported as blocked after 15 s.
+- **PR state:** not shown in Rex yet.
+- **Machines, `doctor`, the watch service starting the server:** still Herdr only.
+- **Codex through agentctl:** not tested, the installed Codex is 0.162.1.
+- **Text:** agentctl still says "herdr workspace" in its output.
 
 ## What is better in Rex
 

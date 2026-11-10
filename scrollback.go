@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -26,12 +25,13 @@ type screenLine struct {
 }
 
 type scrollback struct {
+	h     Mux
 	mu    sync.Mutex
 	panes map[string][]screenLine
 }
 
-func newScrollback() *scrollback {
-	return &scrollback{panes: map[string][]screenLine{}}
+func newScrollback(h Mux) *scrollback {
+	return &scrollback{h: h, panes: map[string][]screenLine{}}
 }
 
 // read reads pane's screen, adds it to what we have, and returns all of it.
@@ -39,12 +39,12 @@ func (s *scrollback) read(pane string, working bool) (string, error) {
 	var out []byte
 	var err error
 	if !working {
-		out, err = exec.Command("herdr", "agent", "read", pane, "--source", "recent", "--lines", "200", "--format", "ansi").Output()
+		out, err = s.h.ReadScreen(pane, true, true)
 	}
 	if working || err != nil {
 		// herdr only reads history while the agent is idle; while it works,
 		// the visible screen is what we can get.
-		out, err = exec.Command("herdr", "agent", "read", pane, "--source", "visible", "--format", "ansi").Output()
+		out, err = s.h.ReadScreen(pane, false, true)
 	}
 	if err != nil {
 		return "", err

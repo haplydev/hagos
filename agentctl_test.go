@@ -1716,7 +1716,7 @@ func TestLongPromptGoesInAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	a := &app{}
+	a := &app{h: Herdr{}}
 
 	_, args := a.agentStart("claude", nil, "w1:p1", "eng-1", "Fix the bug.")
 	if len(args) != 1 || args[0] != "Fix the bug." {
@@ -1760,7 +1760,7 @@ func TestPromptFileKeepsEachPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	a := &app{}
+	a := &app{h: Herdr{}}
 
 	first, err := a.promptFile("w1:p1", "claude", "First task.")
 	if err != nil {

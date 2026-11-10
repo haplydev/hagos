@@ -270,7 +270,8 @@ func (a *app) ensureHerdrServer() {
 		fmt.Printf("%s  herdr is not on PATH (%s), so its server cannot be started\n", time.Now().Format("15:04:05"), os.Getenv("PATH"))
 		return
 	}
-	if herdrServerRunning(a.h) {
+	h, ok := a.h.(Herdr)
+	if !ok || herdrServerRunning(h) {
 		return
 	}
 	log, err := os.OpenFile(filepath.Join(logDir(), "herdr-server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
@@ -280,8 +281,8 @@ func (a *app) ensureHerdrServer() {
 	defer log.Close()
 	cmd := exec.Command("herdr", "server") // runs in the foreground, so detach it
 	cmd.Env = os.Environ()
-	if a.h.Session != "" {
-		cmd.Env = append(cmd.Env, "HERDR_SESSION="+a.h.Session) // herdr server reads the session from here
+	if h.Session != "" {
+		cmd.Env = append(cmd.Env, "HERDR_SESSION="+h.Session) // herdr server reads the session from here
 	}
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.Dir, _ = os.UserHomeDir()

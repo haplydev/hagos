@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -78,6 +79,17 @@ type Opened struct {
 	Tab       Tab       `json:"tab"`
 	RootPane  Pane      `json:"root_pane"`
 	Worktree  Worktree  `json:"worktree"`
+}
+
+func (Herdr) Name() string { return "herdr" }
+
+// Here is the herdr workspace agentctl runs in, or "" outside herdr or when
+// --session points at another session.
+func (h Herdr) Here() string {
+	if os.Getenv("HERDR_ENV") == "1" && h.Session == "" {
+		return os.Getenv("HERDR_WORKSPACE_ID")
+	}
+	return ""
 }
 
 func (h Herdr) call(out any, args ...string) error {
@@ -275,6 +287,26 @@ func (h Herdr) AgentWait(target string, timeout time.Duration, until ...string) 
 
 func (h Herdr) AgentPrompt(target, text string) error {
 	return h.call(nil, "agent", "prompt", target, text)
+}
+
+// ReadScreen reads an agent's pane. herdr only reads history while the agent
+// is idle.
+func (h Herdr) ReadScreen(pane string, history, ansi bool) ([]byte, error) {
+	switch {
+	case !ansi:
+		return exec.Command("herdr", "pane", "read", pane, "--source", "visible").Output()
+	case history:
+		return exec.Command("herdr", "agent", "read", pane, "--source", "recent", "--lines", "200", "--format", "ansi").Output()
+	}
+	return exec.Command("herdr", "agent", "read", pane, "--source", "visible", "--format", "ansi").Output()
+}
+
+func (h Herdr) SendKeys(pane string, keys ...string) error {
+	out, err := exec.Command("herdr", append([]string{"agent", "send-keys", pane}, keys...)...).CombinedOutput()
+	if err != nil {
+		return errors.New(strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // PaneCwd is the folder a pane's shell runs in.

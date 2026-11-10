@@ -399,7 +399,7 @@ func (a *app) goTo(args []string) error {
 	switch {
 	case isNode():
 		fmt.Printf("Focused %s on %s.\n", filepath.Base(t.path), localName())
-	case os.Getenv("HERDR_ENV") != "1":
+	case a.h.Name() == "herdr" && os.Getenv("HERDR_ENV") != "1":
 		fmt.Printf("Focused herdr workspace %s. Run `herdr` to attach.\n", t.ws)
 	}
 	return nil
