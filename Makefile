@@ -12,6 +12,8 @@ install: dist plugin
 	@# swapped out, and a crashed or stopped service restarts only after 30s.
 	@launchctl bootout gui/$$(id -u)/dev.agentctl.watch 2>/dev/null || true
 	@mv -f $(HOME)/.local/bin/.agentctl.new $(HOME)/.local/bin/agentctl
+	@# agentctl-rex: the same agentctl with Rex as the backend (proof of concept).
+	@printf '#!/bin/sh\nAGENTCTL_BACKEND=rex exec "$$(dirname "$$0")/agentctl" "$$@"\n' > $(HOME)/.local/bin/agentctl-rex && chmod 755 $(HOME)/.local/bin/agentctl-rex
 	@mkdir -p $(HOME)/.local/share/zsh/site-functions
 	@$(HOME)/.local/bin/agentctl completion zsh > $(HOME)/.local/share/zsh/site-functions/_agentctl
 	@# The agentctl skill, for Claude Code and (when set up) Codex, Pi and Antigravity.
