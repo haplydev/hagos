@@ -323,6 +323,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .md li + li { margin-top: 3px; }
 .md .contains-task-list { list-style: none; padding-left: 4px; }
 .md img, .md video { max-width: 100%; height: auto; border-radius: 6px; vertical-align: middle; }
+.md img { cursor: zoom-in; }
 .md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 85%; padding: .1em .35em; border-radius: 5px; background: color-mix(in srgb, var(--text) 8%, transparent); }
 .md pre { padding: 10px 12px; overflow: auto; font-size: 12.5px; line-height: 1.45; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
 .md pre code { padding: 0; background: none; font-size: inherit; }
@@ -336,6 +337,13 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .md .pl-md { color: var(--bad); } .md .pl-mi1 { color: var(--done); }
 .md .pl-c { color: var(--faint); } .md .pl-k { color: var(--bad); } .md .pl-s, .md .pl-pds { color: var(--blocked); }
 .md .pl-en, .md .pl-c1 { color: var(--accent); }
+
+/* an image of the PR on the full screen */
+.zoom { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; overflow: hidden;
+  background: rgba(0, 0, 0, var(--a, 1)); touch-action: none; }
+.zoom img { max-width: 100%; max-height: 100%; object-fit: contain; -webkit-user-drag: none; -webkit-touch-callout: default; }
+.zoom button { position: absolute; top: calc(10px + env(safe-area-inset-top)); right: calc(10px + env(safe-area-inset-right));
+  width: 40px; height: 40px; border: 0; border-radius: 50%; background: rgba(60, 60, 60, .7); color: #fff; font-size: 24px; line-height: 1; cursor: pointer; }
 
 /* action sheet */
 .sheet {
@@ -430,6 +438,11 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <div class="side" id="prLink"></div>
   </header>
   <div class="prBody" id="prBody"><p class="prMsg" id="prMsg"></p><article class="md" id="prText"></article></div>
+</div>
+
+<div class="zoom" id="zoom" role="dialog" aria-modal="true" aria-label="Image" hidden>
+  <img id="zoomImg" alt="">
+  <button id="zoomClose" type="button" aria-label="Close">×</button>
 </div>
 
 <div class="shade" id="shade" hidden></div>
@@ -1343,6 +1356,7 @@ function goHome() {
 $("#back").addEventListener("click", () => back());
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || !current || $("#sheet").open) return;
+  if (!zoom.hidden) { closeZoom(); return; }
   if (!prView.hidden) { closePR(); return; }
   if (e.target === msg) msg.blur(); else goHome();
 });
@@ -1425,6 +1439,7 @@ function pollScreen(ms = 0) {
 }
 
 function route() {
+  closeZoom();
   const was = current, animate = slideIn;
   slideIn = false;
   const m = location.hash.match(/^#a\/([^/]+)(\/pr)?$/);
@@ -1547,12 +1562,104 @@ function cleanHTML(html) {
 
 // Links inside the text (footnotes) would change the page's route.
 $("#prText").addEventListener("click", e => {
+  const img = e.target.closest("img");
+  if (img) { e.preventDefault(); openZoom(img); return; }
   const a = e.target.closest("a[href^='#']");
   if (!a) return;
   e.preventDefault();
   const id = decodeURIComponent(a.getAttribute("href").slice(1));
   (document.getElementById(id) || document.getElementById("user-content-" + id))?.scrollIntoView({ behavior: calm() ? "auto" : "smooth" });
 });
+
+// A tap on an image in the PR shows it on the full screen. There you can
+// pinch or double tap to zoom, drag to move, and swipe up or down to close.
+const zoom = $("#zoom"), zoomImg = $("#zoomImg");
+let z = { s: 1, x: 0, y: 0 }, zg = null, zTap = 0;
+
+function drawZoom(smooth) {
+  zoomImg.style.transition = smooth ? "transform .25s " + EASE : "";
+  zoomImg.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.s})`;
+}
+
+// clampZoom keeps the image from leaving the screen.
+function clampZoom() {
+  const mx = Math.max(0, (zoomImg.offsetWidth * z.s - innerWidth) / 2), my = Math.max(0, (zoomImg.offsetHeight * z.s - innerHeight) / 2);
+  z.x = Math.min(mx, Math.max(-mx, z.x));
+  z.y = Math.min(my, Math.max(-my, z.y));
+}
+
+// zoomTo sets the scale and keeps the point (cx, cy), counted from the
+// middle of the screen, where it is. from is the place it starts from.
+function zoomTo(s, cx, cy, from = z) {
+  const px = (cx - from.x) / from.s, py = (cy - from.y) / from.s;
+  z = { s, x: cx - s * px, y: cy - s * py };
+  clampZoom();
+}
+
+function openZoom(img) {
+  zoomImg.src = img.currentSrc || img.src;
+  zoomImg.alt = img.alt;
+  z = { s: 1, x: 0, y: 0 };
+  zg = null;
+  drawZoom();
+  zoom.style.removeProperty("--a");
+  zoom.hidden = false;
+  if (!calm()) zoom.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 });
+  $("#zoomClose").focus();
+}
+
+function closeZoom() {
+  if (zoom.hidden) return;
+  zoom.hidden = true;
+  zoomImg.removeAttribute("src");
+}
+
+zoom.addEventListener("click", e => {
+  if (e.target !== zoomImg) { closeZoom(); return; }
+  const now = Date.now();
+  if (now - zTap > 300) { zTap = now; return; }
+  zTap = 0;
+  zoomTo(z.s > 1 ? 1 : 2.5, e.clientX - innerWidth / 2, e.clientY - innerHeight / 2);
+  drawZoom(true);
+});
+
+{
+  const mid = t => ({ x: (t[0].clientX + t[1].clientX) / 2 - innerWidth / 2, y: (t[0].clientY + t[1].clientY) / 2 - innerHeight / 2 });
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  const start = t => {
+    zg = t.length > 1 ? { pinch: true, d: dist(t), m: mid(t), from: z }
+      : t.length ? { x: t[0].clientX, y: t[0].clientY, from: z } : null;
+  };
+  zoom.addEventListener("touchstart", e => start(e.touches), { passive: true });
+  zoom.addEventListener("touchmove", e => {
+    if (!zg) return;
+    e.preventDefault();
+    const t = e.touches;
+    if (zg.pinch) {
+      if (t.length < 2) return;
+      const m = mid(t);
+      zoomTo(Math.min(6, Math.max(1, zg.from.s * dist(t) / zg.d)), zg.m.x, zg.m.y, zg.from);
+      z.x += m.x - zg.m.x;
+      z.y += m.y - zg.m.y;
+      clampZoom();
+    } else {
+      const dx = t[0].clientX - zg.x, dy = t[0].clientY - zg.y;
+      if (z.s > 1) { z = { s: z.s, x: zg.from.x + dx, y: zg.from.y + dy }; clampZoom(); }
+      else { z = { s: 1, x: 0, y: dy }; zoom.style.setProperty("--a", Math.max(.3, 1 - Math.abs(dy) / 300)); }
+    }
+    drawZoom();
+  }, { passive: false });
+  const end = e => {
+    start(e.touches);
+    if (zg || z.s > 1) return;
+    if (Math.abs(z.y) > 90) { closeZoom(); return; }
+    z = { s: 1, x: 0, y: 0 };
+    zoom.style.removeProperty("--a");
+    drawZoom(true);
+  };
+  zoom.addEventListener("touchend", end);
+  zoom.addEventListener("touchcancel", end);
+}
 
 // Moves between the list and an agent look like an iOS app: the agent slides
 // in from the right over the list, and out again on Back. A home screen app

@@ -1100,6 +1100,10 @@ func TestArchiveReview(t *testing.T) {
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
 	saveAuto(wt, autoState{ReviewedHead: "abcdef1234567890"})
 	os.WriteFile(filepath.Join(wt, reviewFile), []byte("1. first round\n2. another\n"), 0o644)
+	// Both rounds in the same minute, so the second gets the "-2" name
+	// also when the test runs across a minute change.
+	first := time.Now().Truncate(time.Minute)
+	os.Chtimes(filepath.Join(wt, reviewFile), first, first)
 	if n := archiveReview(tg); n != 1 {
 		t.Errorf("after one: %d", n)
 	}
@@ -1107,7 +1111,7 @@ func TestArchiveReview(t *testing.T) {
 		t.Error("the current review should have moved")
 	}
 	os.WriteFile(filepath.Join(wt, reviewFile), []byte("No findings.\n"), 0o644)
-	later := time.Now().Add(time.Second) // a second round, written later
+	later := first.Add(time.Second) // a second round, written later
 	os.Chtimes(filepath.Join(wt, reviewFile), later, later)
 	if n := archiveReview(tg); n != 2 {
 		t.Errorf("after two: %d", n)
