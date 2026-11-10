@@ -559,12 +559,11 @@ const rexDialogWait = 15 * time.Second
 // has not reported, so it most likely shows a trust or login dialog.
 func (x Rex) AgentStart(name, kind, paneID string, agentArgs []string) (blocked bool, err error) {
 	x.waitShellPrompt(paneID)
-	var line strings.Builder
-	line.WriteString(" " + kind) // the space keeps it out of the shell history
+	words := []string{"", kind} // the leading space keeps it out of the shell history
 	for _, a := range agentArgs {
-		line.WriteString(" " + shellQuote(a))
+		words = append(words, shellQuote(a))
 	}
-	if err := x.PaneRun(paneID, line.String()); err != nil {
+	if err := x.PaneRun(paneID, strings.Join(words, " ")); err != nil {
 		return false, err
 	}
 	_, _ = x.run("", "block", "rename", paneID, name)
