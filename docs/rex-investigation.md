@@ -4,14 +4,45 @@ Can agentctl run on [Rex](https://www.superlogical.com/rex/docs/installation) (S
 
 Tested 2026-11-06 on macOS with Rex server 0.0.1793645657 (app 0.1.0 build 1758), Herdr 0.9.4, Claude Code 2.1.318 and Codex 0.162.1, in a throwaway Rex session. No agentctl code was changed.
 
+Looked at again 2026-11-10 with Codex 0.167.0 on the same Rex server. See [What changed since the first look](#what-changed-since-the-first-look).
+
 ## Answer
 
-**Possible, but do not switch yet.** Rex fits agentctl's model well, and for Claude Code it is better than Herdr in some ways. Two things stop a full switch today:
+**Possible, but do not switch yet.** Rex fits agentctl's model well, and for Claude Code and Codex it is better than Herdr in some ways. One thing stops a full switch today:
 
-1. **Codex reports no status in Rex.** The watcher, auto review, loops, `next`, the phone app and notifications all depend on agent status. Herdr gives this for all agents. In Rex we would have to build it for each agent that does not report it.
-2. **Rex is an invite-only beta.** It states no license, and the docs promise no stable API. The README and site tell people to install what agentctl runs on, and they cannot just install Rex.
+- **Rex is an invite-only beta.** It states no license, and the docs promise no stable API. The stable channel has no release yet. The README and site tell people to install what agentctl runs on, and they cannot just install Rex.
 
-**Suggestion:** keep Herdr. Look again when Rex has a stable public release and Codex reports status. If you want Rex earlier for your own use, add it as a second backend for Claude Code only (see [If we build it](#if-we-build-it)).
+The first look had a second blocker: Codex reported no status. That is gone. Codex 0.163.0 and newer report status to Rex themselves.
+
+**Suggestion:** keep Herdr as the default. Look again when Rex has a stable public release. If you want Rex earlier for your own use, a second backend now covers both Claude Code and Codex (see [If we build it](#if-we-build-it)). It needs Codex 0.163.0 or newer; this machine has 0.162.1.
+
+## What changed since the first look
+
+| | 2026-11-06 | 2026-11-10 |
+|---|---|---|
+| Codex status in Rex | none | works from Codex 0.163.0 ([#52725](https://github.com/openai/codex/pull/52725)), tested with 0.167.0 |
+| Rex release | invite-only beta, no license, no API promise | the same |
+| Rex build | 1758, API revision 10 | 1853 is downloaded (API revision 11), the server still runs 1758 |
+| Herdr | 0.9.4 | 0.9.5 is out: Codex status comes from the screen again, turn hooks are removed |
+
+Codex 0.167.0 in a throwaway Rex session:
+
+```
+start, trust dialog          no record
+after trust                  idle
+prompt sent                  working
+approval prompt              blocked  kind=permission  (no msg)
+approved                     working
+turn ended                   done
+next prompt typed            idle, then working
+kill -9                      done stays
+```
+
+Not tested again: Claude Code (now 2.1.319), and build 1853 as a server. Restarting the Rex server would end the Herdr session that runs inside it. From the `rex` binary of build 1853, only the help text was read:
+
+- `rex new` and `rex run` have `--interactive`, which reads `~/.zshrc`. The `zsh -lic` wrapper may not be needed.
+- `rex hosts` and `rex -S HOST ...` run commands on other machines. This could replace part of `herdr machine`.
+- Still no env option, no attach command and no way to set a status from outside.
 
 ## What is better in Rex
 
@@ -37,10 +68,7 @@ Tested 2026-11-06 on macOS with Rex server 0.0.1793645657 (app 0.1.0 build 1758)
 
 ## What is worse or missing
 
-- **Codex: no status.** Records stayed empty through a whole turn and an approval prompt. Herdr's Codex hook only handles session start, so Herdr seems to read this from the screen. Ways around it:
-  - Hooks fire (`UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `Stop`), and their input has `cwd`. They could write a state file for agentctl. Codex asks the user to trust new hooks once.
-  - Hooks **cannot** send OSC 7501. They run in Codex's shared daemon with no terminal (`/dev/tty: Device not configured`). Rex has no API to set a status from outside.
-  - The title shows a spinner while it works (`⠹ spike`). That gives working, not blocked.
+- **Codex: status only from 0.163.0, and less detail.** Codex 0.162.1 reported nothing. Codex 0.167.0 reports `idle`, `working`, `blocked` and `done`, but `blocked` has no `msg`, so we cannot show what it asks for. Claude Code gives the text.
 - **Pi and Antigravity: unknown.** Neither is installed here. Herdr has integrations for many more agents.
 - **Nothing knows what an agent is.** Herdr gives name, kind, title, status, pane, tab and workspace in `agent list`. In Rex, agentctl must build this from blocks, status records and the foreground process.
 - **Nothing knows what a worktree is.** Herdr's `worktree open` and `workspace.worktree` have no match. agentctl must link session to worktree by itself, for example by session label or `pwd`.
@@ -61,14 +89,14 @@ Tested 2026-11-06 on macOS with Rex server 0.0.1793645657 (app 0.1.0 build 1758)
 | Tabs | `tab create/list/rename/close` | window: `rex window new/ls/rename/close` | `new` only |
 | Env per tab | `--env` | `env` wrapper | yes |
 | Start agent | `agent start` | direct command (above) | Claude |
-| Status | `agent list` | `program_status`, `rex events` | Claude yes, Codex has none |
+| Status | `agent list` | `program_status`, `rex events` | Claude yes, Codex yes from 0.163.0 |
 | Wait for a state | `agent wait` | events, or poll | events seen |
 | Prompt | `agent prompt` | `rex send` or paste, then `send-key enter` | yes |
 | Read screen | `agent read`, `pane read` | `rex capture --format vt` | yes |
 | Keys from the phone | `agent send-keys` | `rex send-key` | yes |
 | Focus (`agentctl go`) | `workspace focus`, `tab focus` | `rex -C CLIENT do session.select` | **no**, it would move your view; needs Remote Control on |
 | Focused pane (mute notifications) | `focused` | `focused_block_id`; the session a client shows is unknown | **no** |
-| `done` becomes `idle` when seen | yes | unknown, needs the app | **no** |
+| `done` becomes `idle` when seen | yes | unknown, needs the app. Codex itself sends `idle` when the next prompt is typed | **no** |
 | Machines | `machine add/list/remove` | agentctl keeps the list, install script on Linux | **no** |
 | Start server from watch | `herdr server` | `rex server start`, systemd on Linux | **no** |
 | PR state in sidebar | `tab_bar_right`, tokens | none found; a session label maybe | **no** |
@@ -80,17 +108,15 @@ Side note: you run Herdr inside a Rex terminal today. Rex reported no status on 
 The Herdr wrapper is small, but it is used widely: 15 methods in `herdr.go`, about 80 call sites, 10 direct `exec.Command("herdr", ...)` calls and a few `HERDR_` env reads. Status strings are the same in both (`working`, `blocked`, `done`, `idle`), so the watcher logic can stay. Rex's `error` state is new.
 
 1. Put a small interface in front of the wrapper, with no change in behavior.
-2. Rex backend for one Mac and Claude Code: sessions, windows, direct start, status from one Lua read, `go`.
+2. Rex backend for one Mac, with Claude Code and Codex: sessions, windows, direct start, status from one Lua read, `go`.
 3. Test what the table marks **no** with your app. Focus and `done` to `idle` are the riskiest for `go`, `next` and notifications.
-4. Codex status through a hook state file.
-5. Machines, Linux, PR state in the sidebar, then README and site.
+4. Machines, Linux, PR state in the sidebar, then README and site.
 
-Steps 1 to 3 give a useful result for Claude only. Steps 4 and 5 are the larger part.
+Steps 1 to 3 give a useful result for Claude Code and Codex. Step 4 is the larger part. Pi and Antigravity are still unknown.
 
 Switch fully when all of these hold:
 
 - Rex has a stable public release with a license.
-- Codex reports OSC 7501, or you stop using Codex.
 - The CLI JSON or API has a stability promise.
 
 ## Sources
@@ -98,3 +124,4 @@ Switch fully when all of these hold:
 - [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status), [CLI](https://www.superlogical.com/rex/docs/automate/cli), [Lua scripts](https://www.superlogical.com/rex/docs/automate/lua-scripts.md), [Events](https://www.superlogical.com/rex/docs/reference/events.md)
 - [Linux install](https://www.superlogical.com/rex/docs/linux/installation.md), [Upgrading](https://www.superlogical.com/rex/docs/linux/upgrading.md), [Public testing announcement](https://www.superlogical.com/updates/public-testing-beginning)
 - `rex skill show`, `rex api describe`, `herdr --skill` on this machine
+- [Codex 0.163.0 release notes](https://github.com/openai/codex/releases/tag/rust-v0.163.0), [Herdr 0.9.5 release notes](https://github.com/herdrdev/herdr/releases/tag/v0.9.5)
