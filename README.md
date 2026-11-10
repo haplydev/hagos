@@ -184,6 +184,8 @@ prompt_file = "loops/deps.md"   # relative to ~/.config/agentctl
 max_waiting = 1                 # never a second deps PR while one is open
 ```
 
+**A better model for a hard job.** `model` and `effort` are the run's `--model` and `--effort`, and `agent` its `--agent`: `model = "claude-fable-5-2"` for a security audit, `model = "haiku"` for a cheap check. Without them the run uses the repo's agent and its default model.
+
 **Work done by morning.** Use `at`, and `days` for a job once a week. The times are in the time zone of the machine that runs the loop. A Mac that sleeps runs a missed loop when it wakes, so put night loops on a machine that stays awake (`machine = "vm-1"`). A loop that is full at its time (see below) starts as soon as there is room, which can be during the day.
 
 **Templates.** A prompt file can start with the loop's settings, as TOML between `+++` lines. Then one file is a loop for many repos, and the agent only gets the prompt:

@@ -522,12 +522,13 @@ func TestLoopTemplate(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
 	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
-	write("loops/ux.md", "+++\nevery = \"72h\"\nmax_waiting = 1\nbackoff = true\nship = \"draft\"\n+++\nImprove the UX.\n")
+	write("loops/ux.md", "+++\nevery = \"72h\"\nmax_waiting = 1\nbackoff = true\nship = \"draft\"\nmodel = \"opus\"\neffort = \"high\"\n+++\nImprove the UX.\n")
 	write("loops/bad.md", "+++\nprompt = \"no\"\n+++\nx\n")
 	write("config.toml", `
 [repos.myrepo.loops.ux]
 prompt_file = "loops/ux.md"
 backoff = false
+model = "claude-fable-5-2"
 
 [repos.myrepo.loops.bad]
 prompt_file = "loops/bad.md"
@@ -544,6 +545,10 @@ prompt_file = "loops/bad.md"
 	l := cfg.Loops["ux"]
 	if l.Every != "24h" || l.MaxWaiting != 2 || l.Backoff || l.Ship != "draft" || l.problem() != "" {
 		t.Errorf("ux = %+v, problem %q", l, l.problem())
+	}
+	// The run gets the loop's model and effort, like --model and --effort.
+	if got := strings.Join(l.agentArgs(), " "); got != "--model claude-fable-5-2 --effort high" {
+		t.Errorf("agentArgs = %q", got)
 	}
 	p, err := loopPrompt(loopDef{repo: r, name: "ux", l: l}, &loopEntry{}, nil)
 	if err != nil || !strings.HasPrefix(p, "Improve the UX.\n") || strings.Contains(p, "+++") {
