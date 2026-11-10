@@ -93,7 +93,7 @@ select {
   background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
   background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
 }
-/* The cog opens the agent, model and effort pickers. It names what is picked
+/* The cog opens the agent, model and effort pickers and the PR switch. It names what is picked
    when that is not the default. */
 .new .cog {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 0 1 auto; width: auto; min-width: 42px; max-width: 50%; height: 42px; padding: 0 10px;
@@ -106,6 +106,7 @@ select {
 .new .cog[aria-expanded="true"] svg { transform: rotate(60deg); }
 .new .tune { flex-wrap: wrap; }
 .new .tune select { flex: 1 1 120px; }
+.new .tune .opt { flex: 1 0 100%; margin: 0; }
 .new .row .btn { margin-left: auto; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -401,7 +402,6 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <h2>New work<button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button></h2>
     <form class="card new" id="new">
       <textarea id="task" rows="3" placeholder="Describe the outcome or give an issue ID…" autocapitalize="sentences" aria-label="Task"></textarea>
-      <label class="opt"><input type="checkbox" id="ship" switch> Open a PR when done</label>
       <div class="row">
         <select id="repo" aria-label="Repo"><option value="">Auto</option></select>
         <button class="cog" id="tuneBtn" type="button" title="Agent and model" aria-label="Agent and model" aria-expanded="false" aria-controls="tune"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span></span></button>
@@ -411,6 +411,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
         <select id="kind" aria-label="Agent"><option value="">…</option></select>
         <select id="model" aria-label="Model" hidden></select>
         <select id="effort" aria-label="Effort" hidden></select>
+        <label class="opt"><input type="checkbox" id="ship" switch> Open a PR when done</label>
       </div>
     </form>
     <div id="jobsWrap" hidden><h2 id="jobsTitle">Starting</h2><div class="stack" id="jobs"></div></div>
@@ -591,12 +592,12 @@ function fillSelect(sel, items, chosen) {
 // The model and effort pickers offer what the picked agent has, each with
 // the agent's own default first. The last pick is kept for each agent.
 // They sit behind the cog, which names every pick that is not the default.
-const newTune = { kind: "#kind", model: "#model", effort: "#effort", btn: "#tuneBtn", box: "#tune" };
+const newTune = { kind: "#kind", model: "#model", effort: "#effort", btn: "#tuneBtn", box: "#tune", ship: "#ship" };
 const startTune = { kind: "#startKind", model: "#startModel", effort: "#startEffort", btn: "#startTuneBtn", box: "#startTune" };
 function syncTune(t) {
   const kind = $(t.kind).value;
   $(t.btn).querySelector("span").textContent =
-    [state && kind !== state.agent ? kind : "", $(t.model).value, $(t.effort).value].filter(Boolean).join(" · ");
+    [state && kind !== state.agent ? kind : "", $(t.model).value, $(t.effort).value, t.ship && $(t.ship).checked ? "PR" : ""].filter(Boolean).join(" · ");
 }
 function openTune(t, open) {
   $(t.box).hidden = !open;
@@ -1048,11 +1049,11 @@ $("#reuse").addEventListener("click", async () => {
   for (const [sel, v] of [[$("#model"), h.model ?? ""], [$("#effort"), h.effort ?? ""]]) {
     if ([...sel.options].some(o => o.value === v)) sel.value = v;
   }
-  syncTune(newTune);
   if (h.ship !== undefined) {
     $("#ship").checked = h.ship;
     store.set("ship", h.ship ? "1" : "");
   }
+  syncTune(newTune);
   fitTask();
   syncStart();
   task.focus();
@@ -1070,7 +1071,7 @@ task.addEventListener("keydown", e => {
 });
 syncStart();
 $("#ship").checked = store.get("ship") === "1";
-$("#ship").addEventListener("change", () => store.set("ship", $("#ship").checked ? "1" : ""));
+$("#ship").addEventListener("change", () => { store.set("ship", $("#ship").checked ? "1" : ""); syncTune(newTune); });
 
 $("#new").addEventListener("submit", async e => {
   e.preventDefault();
