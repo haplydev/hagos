@@ -42,10 +42,16 @@ func TestRexAgent(t *testing.T) {
 		{"plain shell", rexBlock{Label: "shell", Fg: "zsh"}, false, "", "", ""},
 	}
 	for _, tt := range tests {
-		ag, ok := tt.b.agent("session:1", "window:1")
+		ag, ok := tt.b.agent("window:1", "")
 		if ok != tt.ok || ag.Kind != tt.kind || ag.Name != tt.agent || ag.AgentStatus != tt.status {
 			t.Errorf("%s: got ok=%v kind=%q name=%q status=%q", tt.name, ok, ag.Kind, ag.Name, ag.AgentStatus)
 		}
+	}
+	// The name the agent was started with wins over the terminal's label, and
+	// the terminal is both the tab and the pane of its window.
+	ag, _ := rexBlock{ID: "block:1", Label: "claude", Fg: "claude"}.agent("window:1", "fix-login")
+	if ag.Name != "fix-login" || ag.WorkspaceID != "window:1" || ag.TabID != "block:1" || ag.PaneID != "block:1" {
+		t.Errorf("named agent: got %+v", ag)
 	}
 }
 

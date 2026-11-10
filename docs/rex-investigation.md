@@ -60,14 +60,16 @@ wait for the agent   working, then done
 read the screen      plain and with colors (what the phone app shows)
 rename a tab         works
 agentctl go          the tab becomes active; the app says "Turn on Remote Control"
-agentctl destroy     session closed, worktree removed
+agentctl destroy     window closed, worktree removed
 ```
 
 How it works:
 
 - One Lua script reads all sessions, windows and terminals in about 50 ms. An agent is a terminal whose foreground program is `claude`, `codex`, `pi` or `agy`.
-- Rex does not know worktrees, so the folder of each session is kept in `rex-sessions.json` in the state folder.
-- Tabs with env are started as `/usr/bin/env K=V $SHELL -l`.
+- The layout follows Herdr's sidebar: a project is a Rex session, a worktree is a window in it (the app calls it a tab), and claude, shell and diff are terminals side by side in that window. The agent gets the left 60%. Rex has no tabs inside a window, so there is no tab row.
+- A new session starts with a `main` window in the project's own folder.
+- Rex does not know worktrees, so the folder of each window is kept in `rex-windows.json` in the state folder. The agent's name is kept in `rex-agents/`, because the terminal's label is the tab label (`claude`, `review`).
+- Terminals are started as `/usr/bin/env K=V $SHELL -l`, also with `AGENTCTL_BACKEND=rex`, so plain `agentctl` inside them talks to Rex.
 - The agent is typed into the shell like with Herdr, so the same prompt limits apply. Starting it directly is the next step.
 
 Not done yet:
