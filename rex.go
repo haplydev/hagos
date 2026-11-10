@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"os/exec"
@@ -246,21 +247,37 @@ func (x Rex) open(repo, path, label string) (*Opened, error) {
 			BlockIDs []string `json:"block_ids"`
 		} `json:"initial_windows"`
 	}
-	// The session to sit under: the last one of the same project.
+	// The session to sit under: the last one of the same project. The project
+	// session comes first, and is made (and put above the others) when it is
+	// missing.
 	linked, under := !samePath(path, repo), ""
 	if linked {
+		project, first := "", ""
 		for _, s := range sessions {
-			if f, ok := folders[s.ID]; ok && samePath(f.Repo, repo) {
-				under = s.ID
+			f, ok := folders[s.ID]
+			if !ok || !samePath(f.Repo, repo) {
+				continue
 			}
+			if samePath(f.Path, repo) {
+				project = s.ID
+			}
+			if first == "" {
+				first = s.ID
+			}
+			under = s.ID
 		}
-		if under == "" {
+		if project == "" {
 			p, err := x.open(repo, repo, filepath.Base(repo))
 			if err != nil {
 				return nil, err
 			}
-			under = p.Workspace.WorkspaceID
-			folders, live[under] = rexFolders(), true
+			project = p.Workspace.WorkspaceID
+			folders, live[project] = rexFolders(), true
+			if first != "" {
+				_, _ = x.run("", "session", "move", project, "--before", first)
+			} else {
+				under = project
+			}
 		}
 	}
 	shown := label
@@ -310,20 +327,24 @@ func (x Rex) WorkspaceClose(workspaceID string) error {
 }
 
 // TabCreate opens a window with a login shell. Rex has no env option, so the
-// env goes in through /usr/bin/env.
+// env goes in through /usr/bin/env. The backend goes in too, so a plain
+// agentctl run in the window (by the agent, say) also talks to Rex.
 func (x Rex) TabCreate(workspaceID, cwd, label string, env map[string]string) (*Opened, error) {
 	args := []string{"window", "new", "-s", workspaceID, label, "-c", cwd, "--focus=false", "--json"}
-	if len(env) > 0 {
-		args = append(args, "--shell=none", "--", "/usr/bin/env")
-		for _, k := range sortedKeys(env) {
-			args = append(args, k+"="+env[k])
-		}
-		shell := os.Getenv("SHELL")
-		if shell == "" {
-			shell = "/bin/zsh"
-		}
-		args = append(args, shell, "-l")
+	env = maps.Clone(env)
+	if env == nil {
+		env = map[string]string{}
 	}
+	env[backendEnv] = x.Name()
+	args = append(args, "--shell=none", "--", "/usr/bin/env")
+	for _, k := range sortedKeys(env) {
+		args = append(args, k+"="+env[k])
+	}
+	shell := os.Getenv("SHELL")
+	if shell == "" {
+		shell = "/bin/zsh"
+	}
+	args = append(args, shell, "-l")
 	var r struct {
 		WindowID string   `json:"window_id"`
 		BlockIDs []string `json:"block_ids"`

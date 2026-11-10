@@ -46,6 +46,11 @@ func newMux(backend, session string) Mux {
 	if b := os.Getenv(backendEnv); b != "" {
 		backend = b
 	}
+	return backendMux(backend, session)
+}
+
+// backendMux gives the backend with that name. Anything but "rex" is Herdr.
+func backendMux(backend, session string) Mux {
 	if backend == "rex" {
 		return Rex{}
 	}

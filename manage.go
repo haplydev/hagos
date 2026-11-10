@@ -587,9 +587,10 @@ func (a *app) destroyLater(t *target) error {
 	// The watch service runs outside any sandbox; a request file inside the
 	// worktree is something even a sandboxed agent may write. The service
 	// checks for lost work again, and a forced destroy saves it first.
-	// The service has the backend of the config. With another one set in the
-	// environment it would not see this workspace, so it is not asked then.
-	if os.Getenv(backendEnv) == "" && watchServiceRunning() {
+	// The service has the backend of the config. When this workspace is in
+	// another one (AGENTCTL_BACKEND), the service would not see it, so it is
+	// not asked then.
+	if a.h.Name() == backendMux(a.cfg.Backend, "").Name() && watchServiceRunning() {
 		req, _ := json.Marshal(destroyRequest{NotBefore: time.Now().Add(8 * time.Second).Unix(), KeepBranch: a.o.keepBranch, Force: a.o.force})
 		if err := writeIn(t.path, destroyRequestFile, req, 0o644); err == nil {
 			fmt.Print(done)
