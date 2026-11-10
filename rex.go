@@ -201,7 +201,7 @@ func (x Rex) Workspaces() ([]Workspace, error) {
 	folders := rexFolders()
 	var wss []Workspace
 	for _, s := range sessions {
-		w := Workspace{WorkspaceID: s.ID, Label: s.Label}
+		w := Workspace{WorkspaceID: s.ID, Label: strings.TrimPrefix(s.Label, rexChild)}
 		if f, ok := folders[s.ID]; ok {
 			w.Worktree = f.worktree()
 		}
@@ -210,7 +210,13 @@ func (x Rex) Workspaces() ([]Workspace, error) {
 	return wss, nil
 }
 
-// open gives the session that shows path, or makes one.
+// rexChild starts the label of a worktree session. Rex has a flat list of
+// sessions, so a worktree is put right under the session of its project and
+// marked with this, to look like the tree in Herdr.
+const rexChild = "└ "
+
+// open gives the session that shows path, or makes one. A worktree also gets
+// a session for its project, when there is none.
 func (x Rex) open(repo, path, label string) (*Opened, error) {
 	sessions, err := x.snapshot()
 	if err != nil {
@@ -223,7 +229,7 @@ func (x Rex) open(repo, path, label string) (*Opened, error) {
 	}
 	for _, s := range sessions {
 		if f, ok := folders[s.ID]; ok && samePath(f.Path, path) {
-			o := &Opened{Workspace: Workspace{WorkspaceID: s.ID, Label: s.Label, Worktree: f.worktree()}}
+			o := &Opened{Workspace: Workspace{WorkspaceID: s.ID, Label: strings.TrimPrefix(s.Label, rexChild), Worktree: f.worktree()}}
 			if ws := rexList[rexWindow](s.Windows); len(ws) > 0 {
 				o.Tab = Tab{TabID: ws[0].ID, WorkspaceID: s.ID, Label: ws[0].Label}
 				if bs := rexList[rexBlock](ws[0].Blocks); len(bs) > 0 {
@@ -240,8 +246,32 @@ func (x Rex) open(repo, path, label string) (*Opened, error) {
 			BlockIDs []string `json:"block_ids"`
 		} `json:"initial_windows"`
 	}
-	if err := x.runJSON(&r, "new", label, "-c", path, "--json"); err != nil {
+	// The session to sit under: the last one of the same project.
+	linked, under := !samePath(path, repo), ""
+	if linked {
+		for _, s := range sessions {
+			if f, ok := folders[s.ID]; ok && samePath(f.Repo, repo) {
+				under = s.ID
+			}
+		}
+		if under == "" {
+			p, err := x.open(repo, repo, filepath.Base(repo))
+			if err != nil {
+				return nil, err
+			}
+			under = p.Workspace.WorkspaceID
+			folders, live[under] = rexFolders(), true
+		}
+	}
+	shown := label
+	if linked {
+		shown = rexChild + label
+	}
+	if err := x.runJSON(&r, "new", shown, "-c", path, "--json"); err != nil {
 		return nil, err
+	}
+	if under != "" {
+		_, _ = x.run("", "session", "move", r.SessionID, "--after", under)
 	}
 	for id := range folders { // forget sessions that are gone
 		if !live[id] {
