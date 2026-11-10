@@ -55,6 +55,8 @@ type LoopConfig struct {
 	Prompt     string   `toml:"prompt,omitempty"`      // what each run does
 	PromptFile string   `toml:"prompt_file,omitempty"` // or the prompt from a file (relative to the config folder), which may hold the defaults (see applyTemplate)
 	Agent      string   `toml:"agent,omitempty"`       // default: the repo's agent
+	Model      string   `toml:"model,omitempty"`       // the agent's model, like --model (default: the agent's own)
+	Effort     string   `toml:"effort,omitempty"`      // how hard it thinks, like --effort
 	Machine    string   `toml:"machine,omitempty"`     // the machine or group that runs it (default: default_machine)
 	FreeAt     string   `toml:"free_at,omitempty"`     // idle, pr or gone (default: pr, idle for reports)
 	MaxOpen    int      `toml:"max_open,omitempty"`    // busy runs (default 1)
@@ -261,6 +263,21 @@ func (l LoopConfig) check() error {
 		return errors.New("max_open and max_waiting cannot be negative")
 	}
 	return nil
+}
+
+// agentArgs are the agentctl arguments for the loop's agent, model and effort.
+func (l LoopConfig) agentArgs() []string {
+	var args []string
+	if l.Agent != "" {
+		args = append(args, "--agent", l.Agent)
+	}
+	if l.Model != "" {
+		args = append(args, "--model", l.Model)
+	}
+	if l.Effort != "" {
+		args = append(args, "--effort", l.Effort)
+	}
+	return args
 }
 
 // problem says why a loop that is on cannot run, or "".
@@ -1031,9 +1048,7 @@ func (lr *loopRunner) prepare(d loopDef, e *loopEntry, now time.Time) (loopStart
 func (lr *loopRunner) start(s loopStart) {
 	short := s.run.Branch[strings.LastIndex(s.run.Branch, "/")+1:]
 	args := []string{"--repo", s.def.repo.Primary, "--on", "local", "-b", short, "--no-ship"} // the loop's prompt says how to end
-	if s.def.l.Agent != "" {
-		args = append(args, "--agent", s.def.l.Agent)
-	}
+	args = append(args, s.def.l.agentArgs()...)
 	if lr.a.o.session != "" {
 		args = append(args, "--session", lr.a.o.session)
 	}

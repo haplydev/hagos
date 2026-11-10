@@ -29,6 +29,8 @@ Where the build differs from the plan below:
 every = "2h"                # or at = ["09:00", "14:00"] for fixed times each day
 prompt = "Fix the most common unresolved Sentry issue in MYAPP."
 agent = "claude"            # default: the repo's agent
+model = "opus"              # like --model (default: the agent's own)
+effort = "high"             # like --effort
 machine = "vm-1"            # default: default_machine; see Fleet
 free_at = "pr"              # when the run stops blocking the next one: idle, pr, gone
 max_open = 1                # runs that have not reached free_at yet
