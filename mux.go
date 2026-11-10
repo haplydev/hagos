@@ -14,6 +14,9 @@ type Mux interface {
 	Name() string
 	// Here is the workspace agentctl itself runs in, or "" outside the mux.
 	Here() string
+	// PaneHere is the pane agentctl itself runs in, as Agent.PaneID names
+	// it, or "" outside the mux.
+	PaneHere() string
 
 	WorktreeOpen(repo, path, label string) (*Opened, error)
 	WorkspaceCreate(cwd, label string) (*Opened, error)

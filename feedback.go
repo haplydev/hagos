@@ -245,9 +245,12 @@ func renderFeedback(prURL string, items []feedbackItem) string {
 }
 
 // isCaller says whether this command was run by the agent itself, in its pane.
-func isCaller(ag *Agent) bool {
-	pane := os.Getenv("HERDR_PANE_ID")
-	return ag != nil && pane != "" && ag.PaneID == pane
+func (a *app) isCaller(ag *Agent) bool {
+	if ag == nil || a.h == nil {
+		return false
+	}
+	pane := a.h.PaneHere()
+	return pane != "" && ag.PaneID == pane
 }
 
 // handOver writes the items for the agent and asks it to act on them.
@@ -257,7 +260,7 @@ func (a *app) handOver(t *target, author *Agent, prURL string, items []feedbackI
 	}
 	_ = t.repo.ExcludePath(t.path, ".agentctl/")
 	prompt := expand(firstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL})
-	if isCaller(author) {
+	if a.isCaller(author) {
 		// The agent looked by itself: answer it here, not by typing into its own pane.
 		fmt.Printf("%s\n\n%s", prompt, renderFeedback(prURL, items))
 	} else if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
@@ -321,13 +324,13 @@ func (a *app) feedback(args []string) error {
 	case author == nil:
 		fmt.Print(renderFeedback(pr.URL, items))
 		return fmt.Errorf("no agent runs in %s to send them to; start one with: agentctl %s", name, t.branch)
-	case author.AgentStatus == "blocked" && !isCaller(author):
+	case author.AgentStatus == "blocked" && !a.isCaller(author):
 		return fmt.Errorf("the agent in %s is waiting for input; answer it first, then run agentctl feedback %s", name, name)
 	}
 	if err := a.handOver(t, author, pr.URL, items); err != nil {
 		return err
 	}
-	if isCaller(author) {
+	if a.isCaller(author) {
 		return nil
 	}
 	fmt.Printf("Sent %s from %s to %s. It fixes and commits; agentctl ship %s then pushes and posts its replies.\n",

@@ -36,6 +36,9 @@ type Rex struct{}
 
 func (Rex) Name() string { return "rex" }
 
+// PaneHere is the Rex terminal agentctl runs in.
+func (Rex) PaneHere() string { return os.Getenv("REX_BLOCK") }
+
 // Here is the Rex window agentctl runs in.
 func (x Rex) Here() string {
 	b := os.Getenv("REX_BLOCK")

@@ -125,15 +125,24 @@ func TestHandOverToCaller(t *testing.T) {
 	}
 	items := feedbackItems(&pull, nil, []string{"coderabbitai"})
 	wt := t.TempDir()
+	t.Setenv("HERDR_ENV", "1")
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	t.Setenv("REX_BLOCK", "b7")
 	me := &Agent{PaneID: "w1:p1"}
-	if !isCaller(me) || isCaller(&Agent{PaneID: "w1:p2"}) || isCaller(nil) {
+	t.Setenv("PATH", wt) // no herdr to find: a prompt typed into a pane would fail
+	a := &app{h: Herdr{}}
+	if !a.isCaller(me) || a.isCaller(&Agent{PaneID: "w1:p2"}) || a.isCaller(nil) {
 		t.Fatal("isCaller is wrong")
+	}
+	if (&app{h: Herdr{Session: "other"}}).isCaller(me) {
+		t.Error("a pane ID from another herdr session must not match")
+	}
+	if rex := (&app{h: Rex{}}); !rex.isCaller(&Agent{PaneID: "b7"}) || rex.isCaller(me) {
+		t.Error("in Rex the pane is REX_BLOCK")
 	}
 	tg := &target{path: wt, repo: &Repo{Primary: wt}}
 	out := captureStdout(t, func() {
-		// No mux is set: a prompt typed into a pane would crash here.
-		if err := (&app{}).handOver(tg, me, "https://github.com/o/r/pull/7", items); err != nil {
+		if err := a.handOver(tg, me, "https://github.com/o/r/pull/7", items); err != nil {
 			t.Fatal(err)
 		}
 	})
