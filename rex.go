@@ -14,28 +14,44 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 // Rex runs agents in Rex (superlogical.com/rex) instead of Herdr. It is a
 // proof of concept for one Mac with Claude Code and Codex.
 //
-// How Herdr's words map to Rex:
+// How Herdr's words map to Rex, so the Rex sidebar shows the same tree as
+// Herdr's (project, and its worktrees under it):
 //
-//	workspace  session
-//	tab        window
-//	pane       block (a terminal)
+//	project    session
+//	workspace  window (the app calls it a tab), one per worktree
+//	tab, pane  block (a terminal), side by side in the window
 //	agent      a block whose foreground program is an agent; its status is
 //	           what the agent itself reports (OSC 7501 program status)
 //
-// Rex does not know what a worktree is, so the folder of each session we
-// make is kept in rex-sessions.json in the state folder.
+// Rex does not know what a worktree is, so the folder of each window we make
+// is kept in rex-windows.json in the state folder.
 type Rex struct{}
 
 func (Rex) Name() string { return "rex" }
 
-// Here is the Rex session agentctl runs in.
-func (Rex) Here() string { return os.Getenv("REX_SESSION") }
+// Here is the Rex window agentctl runs in.
+func (x Rex) Here() string {
+	b := os.Getenv("REX_BLOCK")
+	if b == "" {
+		return ""
+	}
+	var r struct {
+		Block struct {
+			WindowID string `json:"window_id"`
+		} `json:"block"`
+	}
+	if x.runJSON(&r, "block", "inspect", b, "--json") != nil {
+		return ""
+	}
+	return r.Block.WindowID
+}
 
 // rexBin finds the rex CLI. It is on PATH only inside Rex terminals.
 func rexBin() string {
@@ -163,13 +179,38 @@ func (x Rex) snapshot() ([]rexSession, error) {
 	return rexList[rexSession](r.Sessions), nil
 }
 
-// rexFolder is where a session we made lives.
+// rexWin is one window with where it sits.
+type rexWin struct {
+	rexWindow
+	SessionID    string
+	SessionLabel string
+	Terms        []rexBlock
+}
+
+// windows lists every window of every session, in sidebar order.
+func (x Rex) windows() ([]rexWin, error) {
+	sessions, err := x.snapshot()
+	if err != nil {
+		return nil, err
+	}
+	var wins []rexWin
+	for _, s := range sessions {
+		for _, w := range rexList[rexWindow](s.Windows) {
+			wins = append(wins, rexWin{rexWindow: w, SessionID: s.ID, SessionLabel: s.Label, Terms: rexList[rexBlock](w.Blocks)})
+		}
+	}
+	return wins, nil
+}
+
+// rexFolder is where a window we made lives.
 type rexFolder struct {
 	Path string `json:"path"`
 	Repo string `json:"repo"`
 }
 
-func rexFoldersFile() string { return filepath.Join(stateDir(), "rex-sessions.json") }
+func (f rexFolder) primary() bool { return samePath(f.Path, f.Repo) }
+
+func rexFoldersFile() string { return filepath.Join(stateDir(), "rex-windows.json") }
 
 func rexFolders() map[string]rexFolder {
 	m := map[string]rexFolder{}
@@ -190,122 +231,135 @@ func saveRexFolders(m map[string]rexFolder) {
 	}
 }
 
-func (f rexFolder) worktree() *WorkspaceWorktree {
-	return &WorkspaceWorktree{CheckoutPath: f.Path, RepoRoot: f.Repo, IsLinked: !samePath(f.Path, f.Repo)}
+// rexLock holds rex-windows.json for one read, change and save, so two
+// agentctl runs at the same time (the CLI and the phone app, say) do not
+// drop each other's windows or make two sessions for one project. Call the
+// result to let go.
+func rexLock() (func(), error) {
+	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(stateDir(), "rex-windows.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return func() { lock.Close() }, nil
 }
 
+func (f rexFolder) worktree() *WorkspaceWorktree {
+	return &WorkspaceWorktree{CheckoutPath: f.Path, RepoRoot: f.Repo, IsLinked: !f.primary()}
+}
+
+// rexMain is the label of the window that shows a project's own checkout.
+const rexMain = "main"
+
 func (x Rex) Workspaces() ([]Workspace, error) {
-	sessions, err := x.snapshot()
+	wins, err := x.windows()
 	if err != nil {
 		return nil, err
 	}
 	folders := rexFolders()
 	var wss []Workspace
-	for _, s := range sessions {
-		w := Workspace{WorkspaceID: s.ID, Label: strings.TrimPrefix(s.Label, rexChild)}
-		if f, ok := folders[s.ID]; ok {
-			w.Worktree = f.worktree()
+	for _, w := range wins {
+		ws := Workspace{WorkspaceID: w.ID, Label: w.Label}
+		if f, ok := folders[w.ID]; ok {
+			ws.Worktree = f.worktree()
+			if f.primary() {
+				ws.Label = w.SessionLabel // the window is called main
+			}
 		}
-		wss = append(wss, w)
+		wss = append(wss, ws)
 	}
 	return wss, nil
 }
 
-// rexChild starts the label of a worktree session. Rex has a flat list of
-// sessions, so a worktree is put right under the session of its project and
-// marked with this, to look like the tree in Herdr.
-const rexChild = "└ "
+// rexMade is what rex prints for a new window.
+type rexMade struct {
+	WindowID string   `json:"window_id"`
+	BlockIDs []string `json:"block_ids"`
+}
 
-// open gives the session that shows path, or makes one. A worktree also gets
-// a session for its project, when there is none.
+func (m rexMade) opened(label string, f rexFolder) *Opened {
+	o := &Opened{Workspace: Workspace{WorkspaceID: m.WindowID, Label: label, Worktree: f.worktree()}}
+	if len(m.BlockIDs) > 0 {
+		o.Tab = Tab{TabID: m.BlockIDs[0], WorkspaceID: m.WindowID}
+		o.RootPane = Pane{PaneID: m.BlockIDs[0], TabID: m.BlockIDs[0], WorkspaceID: m.WindowID}
+	}
+	return o
+}
+
+// open gives the window that shows path, or makes one in the session of its
+// project. A new session starts with a main window in the project's folder.
 func (x Rex) open(repo, path, label string) (*Opened, error) {
-	sessions, err := x.snapshot()
+	unlock, err := rexLock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	wins, err := x.windows()
 	if err != nil {
 		return nil, err
 	}
 	folders := rexFolders()
-	live := map[string]bool{}
-	for _, s := range sessions {
-		live[s.ID] = true
-	}
-	for _, s := range sessions {
-		if f, ok := folders[s.ID]; ok && samePath(f.Path, path) {
-			o := &Opened{Workspace: Workspace{WorkspaceID: s.ID, Label: strings.TrimPrefix(s.Label, rexChild), Worktree: f.worktree()}}
-			if ws := rexList[rexWindow](s.Windows); len(ws) > 0 {
-				o.Tab = Tab{TabID: ws[0].ID, WorkspaceID: s.ID, Label: ws[0].Label}
-				if bs := rexList[rexBlock](ws[0].Blocks); len(bs) > 0 {
-					o.RootPane = Pane{PaneID: bs[0].ID, TabID: ws[0].ID, WorkspaceID: s.ID}
-				}
+	session := ""
+	for _, w := range wins {
+		f, ok := folders[w.ID]
+		if !ok {
+			continue
+		}
+		if samePath(f.Path, path) {
+			m := rexMade{WindowID: w.ID}
+			if len(w.Terms) > 0 {
+				m.BlockIDs = []string{w.Terms[0].ID}
 			}
-			return o, nil
+			if f.primary() {
+				return m.opened(w.SessionLabel, f), nil
+			}
+			return m.opened(w.Label, f), nil
+		}
+		if samePath(f.Repo, repo) {
+			session = w.SessionID
 		}
 	}
-	var r struct {
-		SessionID string `json:"session_id"`
-		Windows   []struct {
-			WindowID string   `json:"window_id"`
-			BlockIDs []string `json:"block_ids"`
-		} `json:"initial_windows"`
-	}
-	// The session to sit under: the last one of the same project. The project
-	// session comes first, and is made (and put above the others) when it is
-	// missing.
-	linked, under := !samePath(path, repo), ""
-	if linked {
-		project, first := "", ""
-		for _, s := range sessions {
-			f, ok := folders[s.ID]
-			if !ok || !samePath(f.Repo, repo) {
-				continue
-			}
-			if samePath(f.Path, repo) {
-				project = s.ID
-			}
-			if first == "" {
-				first = s.ID
-			}
-			under = s.ID
-		}
-		if project == "" {
-			p, err := x.open(repo, repo, filepath.Base(repo))
-			if err != nil {
-				return nil, err
-			}
-			project = p.Workspace.WorkspaceID
-			folders, live[project] = rexFolders(), true
-			if first != "" {
-				_, _ = x.run("", "session", "move", project, "--before", first)
-			} else {
-				under = project
-			}
-		}
-	}
-	shown := label
-	if linked {
-		shown = rexChild + label
-	}
-	if err := x.runJSON(&r, "new", shown, "-c", path, "--json"); err != nil {
-		return nil, err
-	}
-	if under != "" {
-		_, _ = x.run("", "session", "move", r.SessionID, "--after", under)
-	}
-	for id := range folders { // forget sessions that are gone
-		if !live[id] {
+	for id := range folders { // forget windows that are gone
+		if !slices.ContainsFunc(wins, func(w rexWin) bool { return w.ID == id }) {
 			delete(folders, id)
 		}
 	}
-	f := rexFolder{Path: path, Repo: repo}
-	folders[r.SessionID] = f
-	saveRexFolders(folders)
-	o := &Opened{Workspace: Workspace{WorkspaceID: r.SessionID, Label: label, Worktree: f.worktree()}}
-	if len(r.Windows) > 0 {
-		o.Tab = Tab{TabID: r.Windows[0].WindowID, WorkspaceID: r.SessionID}
-		if len(r.Windows[0].BlockIDs) > 0 {
-			o.RootPane = Pane{PaneID: r.Windows[0].BlockIDs[0], TabID: o.Tab.TabID, WorkspaceID: r.SessionID}
+	defer func() { saveRexFolders(folders) }()
+
+	primary := rexFolder{Path: repo, Repo: repo}
+	if session == "" {
+		var r struct {
+			SessionID string    `json:"session_id"`
+			Windows   []rexMade `json:"initial_windows"`
+		}
+		if err := x.runJSON(&r, "new", filepath.Base(repo), "-c", repo, "--window", rexMain, "--json"); err != nil {
+			return nil, err
+		}
+		if len(r.Windows) == 0 {
+			return nil, errors.New("rex: the new session has no window")
+		}
+		session = r.SessionID
+		folders[r.Windows[0].WindowID] = primary
+		if samePath(path, repo) {
+			return r.Windows[0].opened(label, primary), nil
 		}
 	}
-	return o, nil
+	f, name := rexFolder{Path: path, Repo: repo}, label
+	if f.primary() {
+		name = rexMain
+	}
+	var m rexMade
+	if err := x.runJSON(&m, "window", "new", "-s", session, name, "-c", path, "--focus=false", "--json"); err != nil {
+		return nil, err
+	}
+	folders[m.WindowID] = f
+	return m.opened(label, f), nil
 }
 
 func (x Rex) WorktreeOpen(repo, path, label string) (*Opened, error) {
@@ -317,20 +371,51 @@ func (x Rex) WorkspaceCreate(cwd, label string) (*Opened, error) {
 }
 
 func (x Rex) WorkspaceClose(workspaceID string) error {
-	_, err := x.run("", "kill", workspaceID)
-	if err == nil {
-		folders := rexFolders()
-		delete(folders, workspaceID)
-		saveRexFolders(folders)
+	if _, err := x.run("", "window", "close", workspaceID); err != nil {
+		return err
 	}
-	return err
+	unlock, err := rexLock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	folders := rexFolders()
+	delete(folders, workspaceID)
+	saveRexFolders(folders)
+	return nil
 }
 
-// TabCreate opens a window with a login shell. Rex has no env option, so the
-// env goes in through /usr/bin/env. The backend goes in too, so a plain
-// agentctl run in the window (by the agent, say) also talks to Rex.
+// TabCreate opens a terminal with a login shell next to the others in the
+// window: the second one to the right, the rest stacked under it. With the
+// first one closed (launch does that) the agent gets the left 60% and the
+// shell and diff share the right side.
+//
+// Rex has no env option, so the env goes in through /usr/bin/env. The backend
+// goes in too, so a plain agentctl run in the terminal (by the agent, say)
+// also talks to Rex.
 func (x Rex) TabCreate(workspaceID, cwd, label string, env map[string]string) (*Opened, error) {
-	args := []string{"window", "new", "-s", workspaceID, label, "-c", cwd, "--focus=false", "--json"}
+	wins, err := x.windows()
+	if err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(wins, func(w rexWin) bool { return w.ID == workspaceID })
+	if i < 0 || len(wins[i].Terms) == 0 {
+		return nil, &HerdrError{Code: "workspace_not_found", Message: "no Rex window " + workspaceID}
+	}
+	// The last terminal is taken to be the newest. The snapshot lists them
+	// in the order Rex gives them in the window's layers, which was the order
+	// they were made in when tried by hand. If Rex orders them another way
+	// (after a terminal is dragged, say), the new one may land in an odd place.
+	terms := wins[i].Terms
+	args := []string{"split", "-b", terms[len(terms)-1].ID, "--label", label, "-c", cwd, "--focus=false", "--json"}
+	switch len(terms) {
+	case 1:
+		args = append(args, "--split=right")
+	case 2:
+		args = append(args, "--split=right", "--ratio", "40")
+	default:
+		args = append(args, "--split=below")
+	}
 	env = maps.Clone(env)
 	if env == nil {
 		env = map[string]string{}
@@ -346,54 +431,64 @@ func (x Rex) TabCreate(workspaceID, cwd, label string, env map[string]string) (*
 	}
 	args = append(args, shell, "-l")
 	var r struct {
-		WindowID string   `json:"window_id"`
 		BlockIDs []string `json:"block_ids"`
 	}
 	if err := x.runJSON(&r, args...); err != nil {
 		return nil, err
 	}
 	if len(r.BlockIDs) == 0 {
-		return nil, errors.New("rex: the new window has no terminal")
+		return nil, errors.New("rex: the split made no terminal")
 	}
+	id := r.BlockIDs[0]
 	return &Opened{
 		Workspace: Workspace{WorkspaceID: workspaceID},
-		Tab:       Tab{TabID: r.WindowID, WorkspaceID: workspaceID, Label: label},
-		RootPane:  Pane{PaneID: r.BlockIDs[0], TabID: r.WindowID, WorkspaceID: workspaceID, Cwd: cwd},
+		Tab:       Tab{TabID: id, WorkspaceID: workspaceID, Label: label},
+		RootPane:  Pane{PaneID: id, TabID: id, WorkspaceID: workspaceID, Cwd: cwd},
 	}, nil
 }
 
 func (x Rex) Tabs(workspaceID string) ([]Tab, error) {
-	sessions, err := x.snapshot()
+	wins, err := x.windows()
 	if err != nil {
 		return nil, err
 	}
 	var tabs []Tab
-	for _, s := range sessions {
-		if s.ID != workspaceID {
+	for _, w := range wins {
+		if w.ID != workspaceID {
 			continue
 		}
-		for _, w := range rexList[rexWindow](s.Windows) {
-			tabs = append(tabs, Tab{TabID: w.ID, WorkspaceID: s.ID, Label: w.Label})
+		for _, b := range w.Terms {
+			tabs = append(tabs, Tab{TabID: b.ID, WorkspaceID: w.ID, Label: b.Label})
 		}
 	}
 	return tabs, nil
 }
 
 func (x Rex) TabRename(tabID, label string) error {
-	_, err := x.run("", "window", "rename", tabID, label)
+	_, err := x.run("", "block", "rename", tabID, label)
 	return err
 }
 
 func (x Rex) TabClose(tabID string) error {
-	_, err := x.run("", "window", "close", tabID)
+	_, err := x.run("", "block", "close", tabID)
 	return err
 }
 
-// Focus makes the tab the session's active window, then asks the Rex app to
-// show the session. The app only obeys with Remote Control turned on.
+// Focus makes the window the active one of its session, with the terminal
+// focused, then asks the Rex app to show it. The app only obeys with Remote
+// Control turned on.
 func (x Rex) Focus(workspaceID, tabID string) error {
+	var w struct {
+		SessionID string `json:"session_id"`
+	}
+	if err := x.runJSON(&w, "window", "inspect", workspaceID, "--json"); err != nil {
+		return err
+	}
+	if _, err := x.run("", "window", "focus", workspaceID); err != nil {
+		return err
+	}
 	if tabID != "" {
-		if _, err := x.run("", "focus", "-s", workspaceID, tabID); err != nil {
+		if _, err := x.run("", "block", "focus", tabID); err != nil {
 			return err
 		}
 	}
@@ -410,11 +505,11 @@ func (x Rex) Focus(workspaceID, tabID string) error {
 	}
 	for _, c := range r.Clients {
 		if c.Info.Kind == "app" {
-			_, err := x.run("", "-C", c.ClientID, "do", "session.select", "session_id="+workspaceID)
+			_, err := x.run("", "-C", c.ClientID, "do", "session.select", "session_id="+w.SessionID, "window_id="+workspaceID)
 			return err
 		}
 	}
-	return errors.New("rex: no Rex app is connected to show the session")
+	return errors.New("rex: no Rex app is connected to show the window")
 }
 
 func (x Rex) PaneRun(paneID, command string) error {
@@ -490,8 +585,29 @@ func (x Rex) SendKeys(pane string, keys ...string) error {
 // rexApps maps what an agent calls itself in its status records to our kind.
 var rexApps = map[string]string{"claude-code": "claude", "codex": "codex"}
 
+// rexAgentNames holds the name of the agent in each terminal, one small file
+// per terminal. The terminal's own label is the tab label (claude, review),
+// which the rest of agentctl looks for.
+func rexAgentNames() string { return filepath.Join(stateDir(), "rex-agents") }
+
+func rexAgentFile(block string) string {
+	return filepath.Join(rexAgentNames(), strings.TrimPrefix(block, "block:"))
+}
+
+func rexAgentName(block string) string {
+	raw, _ := os.ReadFile(rexAgentFile(block))
+	return strings.TrimSpace(string(raw))
+}
+
+func setRexAgentName(block, name string) {
+	if os.MkdirAll(rexAgentNames(), 0o755) == nil {
+		_ = os.WriteFile(rexAgentFile(block), []byte(name+"\n"), 0o644)
+	}
+}
+
 // agent gives the agent in a terminal, if its foreground program is one.
-func (b rexBlock) agent(sessionID, windowID string) (Agent, bool) {
+// name is the name it was started with, when we know it.
+func (b rexBlock) agent(windowID, name string) (Agent, bool) {
 	kind := ""
 	if slices.Contains(agentKinds, b.Fg) {
 		kind = b.Fg
@@ -502,12 +618,14 @@ func (b rexBlock) agent(sessionID, windowID string) (Agent, bool) {
 	if kind == "" {
 		return Agent{}, false
 	}
-	name := b.Label
+	if name == "" {
+		name = b.Label
+	}
 	if name == "" || name == "shell" {
 		name = kind
 	}
 	return Agent{Name: name, Kind: kind, AgentStatus: rexStatus(b.State), Title: b.Title,
-		PaneID: b.ID, TabID: windowID, WorkspaceID: sessionID, Cwd: rexPath(b.Pwd)}, true
+		PaneID: b.ID, TabID: b.ID, WorkspaceID: windowID, Cwd: rexPath(b.Pwd)}, true
 }
 
 // rexStatus maps a program status state to herdr's agent status. An agent
@@ -523,17 +641,24 @@ func rexStatus(state string) string {
 }
 
 func (x Rex) Agents() ([]Agent, error) {
-	sessions, err := x.snapshot()
+	wins, err := x.windows()
 	if err != nil {
 		return nil, err
 	}
 	var agents []Agent
-	for _, s := range sessions {
-		for _, w := range rexList[rexWindow](s.Windows) {
-			for _, b := range rexList[rexBlock](w.Blocks) {
-				if ag, ok := b.agent(s.ID, w.ID); ok {
-					agents = append(agents, ag)
-				}
+	live := map[string]bool{}
+	for _, w := range wins {
+		for _, b := range w.Terms {
+			live[rexAgentFile(b.ID)] = true
+			if ag, ok := b.agent(w.ID, rexAgentName(b.ID)); ok {
+				agents = append(agents, ag)
+			}
+		}
+	}
+	if names, err := filepath.Glob(filepath.Join(rexAgentNames(), "*")); err == nil {
+		for _, f := range names { // forget terminals that are gone
+			if !live[f] {
+				_ = os.Remove(f)
 			}
 		}
 	}
@@ -605,9 +730,9 @@ func (x Rex) waitShellPrompt(pane string) bool {
 // Codex report within a second or two when they reach their prompt.
 const rexDialogWait = 15 * time.Second
 
-// AgentStart types the agent into the shell of the pane and names the pane
-// after it. The agent reports its own status; blocked means it runs but
-// has not reported, so it most likely shows a trust or login dialog.
+// AgentStart types the agent into the shell of the pane and notes its name.
+// The agent reports its own status; blocked means it runs but has not
+// reported, so it most likely shows a trust or login dialog.
 func (x Rex) AgentStart(name, kind, paneID string, agentArgs []string) (blocked bool, err error) {
 	x.waitShellPrompt(paneID)
 	words := []string{"", kind} // the leading space keeps it out of the shell history
@@ -617,7 +742,7 @@ func (x Rex) AgentStart(name, kind, paneID string, agentArgs []string) (blocked 
 	if err := x.PaneRun(paneID, strings.Join(words, " ")); err != nil {
 		return false, err
 	}
-	_, _ = x.run("", "block", "rename", paneID, name)
+	setRexAgentName(paneID, name)
 
 	start := time.Now()
 	for time.Since(start) < 60*time.Second {
