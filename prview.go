@@ -17,9 +17,10 @@ import (
 )
 
 // The phone app shows an agent's PR: its title, state and text as GitHub
-// draws it. Images on a private repo (agentctl upload puts them on the
-// agentctl-assets branch) only load in a browser logged in to GitHub, so
-// they come through the Mac instead, which fetches them with gh.
+// draws it. Images that are files in a private repo (agentctl upload once
+// put them on an agentctl-assets branch) only load in a browser logged in
+// to GitHub, so they come through the Mac instead, which fetches them with
+// gh. Attachments need no help: GitHub signs their links in the text.
 
 type phonePR struct {
 	Number       int    `json:"number"`
@@ -144,7 +145,7 @@ func ghError(err error) string {
 // repoFileLink is a src or href with a link to a file in a repo on GitHub:
 // github.com/o/r/blob/<ref>/<path>?raw=true, .../raw/<ref>/<path>, or
 // raw.githubusercontent.com/o/r/<ref>/<path>. The ref is one path segment,
-// as in agentctl upload's links, which name a commit.
+// as in agentctl upload's old links, which name a commit.
 var repoFileLink = regexp.MustCompile(`\b(src|href)="https://(?:github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)|raw\.githubusercontent\.com/([\w.-]+/[\w.-]+))/([^/"?#]+)/([^"?#]+)(?:\?raw=true)?"`)
 
 // proxyRepoFiles points the links to images in repo slug at base, which

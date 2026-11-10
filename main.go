@@ -30,8 +30,8 @@ Usage:
   agentctl feedback [name]         hand new PR comments from others to the agent
                                    (--show: only print them, --all: also the
                                    ones it had); pr_feedback = true: automatic
-  agentctl upload <file>...        put screenshots on the repo's agentctl-assets
-                                   branch on GitHub; prints Markdown for a PR
+  agentctl upload <file>...        put screenshots or videos on GitHub as
+                                   attachments; prints Markdown for a PR
   agentctl gc [--all]              remove worktrees whose PR merged or closed
                                    (auto_gc = true: every hour, by itself)
   agentctl destroy [name]          stop the agent, run teardown, remove the

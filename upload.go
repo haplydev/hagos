@@ -10,18 +10,20 @@ import (
 	"strings"
 )
 
-// Upload puts files (screenshots) where a PR's text can show them. Two
-// ways, by the upload setting:
-//
-//   - branch (default): on the repo's agentctl-assets branch, which shares no
-//     history with the code. Each upload adds a commit to it, and the links
-//     name that commit, so they keep working. GitHub shows the images to
-//     everyone who can see the repo, also when it is private, but only in a
-//     browser: the GitHub app cannot load them from a private repo.
-//   - gist: in a new secret gist. The images show everywhere, the GitHub app
-//     too, but anyone who has a link can open them.
+// Upload puts files (screenshots, videos) where a PR's text can show them:
+// in GitHub's own store for attachments, the one a file dropped in a comment
+// box goes to, and the one gh's --attach uses. Each file gets a link of its
+// own (github.com/user-attachments/assets/<id>) that belongs to the repo: it
+// shows to those who can see the repo, in a browser and in the GitHub app.
+// Nothing is added to the repo itself, and a file that is up cannot be
+// taken down again.
 
-const assetsBranch = "agentctl-assets"
+// uploadTypes are the files GitHub takes, as gh's --attach has them.
+var uploadTypes = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+	".webp": "image/webp", ".svg": "image/svg+xml",
+	".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+}
 
 func (a *app) upload(args []string) error {
 	if len(args) == 0 {
@@ -34,6 +36,9 @@ func (a *app) upload(args []string) error {
 		if info, err := os.Stat(f); err != nil || !info.Mode().IsRegular() {
 			return fmt.Errorf("%s is not a file", f)
 		}
+		if uploadTypes[strings.ToLower(filepath.Ext(f))] == "" {
+			return fmt.Errorf("%s: GitHub only takes images and videos (png, jpg, gif, webp, svg, mp4, mov, webm)", f)
+		}
 	}
 	origin, err := git(a.r.Checkout, "remote", "get-url", "origin")
 	if err != nil {
@@ -43,169 +48,51 @@ func (a *app) upload(args []string) error {
 	if slug == "" {
 		return fmt.Errorf("origin is not on GitHub: %s", origin)
 	}
-	folder := slugify(firstNonEmpty(a.r.Branch, "detached"), 80)
-	var links []string
-	switch a.cfg.Upload {
-	case "", "branch":
-		commit, paths, err := uploadAssets(a.r.Checkout, folder, args)
-		if err != nil {
-			return err
-		}
-		for _, p := range paths {
-			links = append(links, fmt.Sprintf("https://github.com/%s/blob/%s/%s?raw=true", slug, commit, escapePath(p)))
-		}
-	case "gist":
-		owner, id, commit, err := uploadGist(fmt.Sprintf("Files for %s, branch %s (agentctl upload)", slug, firstNonEmpty(a.r.Branch, "detached")), args)
-		if err != nil {
-			return err
-		}
-		for _, f := range args {
-			links = append(links, fmt.Sprintf("https://gist.githubusercontent.com/%s/%s/raw/%s/%s", owner, id, commit, escapePath(filepath.Base(f))))
-		}
-	default:
-		return fmt.Errorf("upload = %q: use \"branch\" or \"gist\"", a.cfg.Upload)
+	out, err := exec.Command("gh", "api", "repos/"+slug, "-q", ".id").Output()
+	if err != nil {
+		return fmt.Errorf("could not ask GitHub about %s: %s", slug, ghError(err))
 	}
-	for i, link := range links {
-		name := filepath.Base(args[i])
-		if isImage(name) {
-			fmt.Printf("![%s](%s)\n", strings.TrimSuffix(name, filepath.Ext(name)), link)
-		} else {
-			fmt.Printf("[%s](%s)\n", name, link)
+	repoID := strings.TrimSpace(string(out))
+	for _, f := range args {
+		link, err := uploadAttachment(repoID, f)
+		if err != nil {
+			return err
 		}
+		fmt.Println(attachmentMarkdown(f, link))
 	}
 	return nil
 }
 
+// uploadAttachment sends one file to GitHub as an attachment of the repo
+// with that ID, and returns its link. gh sends it, so it is gh's login.
+func uploadAttachment(repoID, file string) (string, error) {
+	q := url.Values{"name": {filepath.Base(file)}, "repository_id": {repoID},
+		"content_type": {uploadTypes[strings.ToLower(filepath.Ext(file))]}}
+	out, err := exec.Command("gh", "api", "--method", "POST", "https://uploads.github.com/user-attachments/assets?"+q.Encode(),
+		"-H", "Content-Type: application/octet-stream", "--input", file, "-q", ".url").Output()
+	if err != nil {
+		// GitHub says 404 to a login that may not write to the repo.
+		return "", fmt.Errorf("could not upload %s: %s (it takes write access to the repo)", file, ghError(err))
+	}
+	link := strings.TrimSpace(string(out))
+	if !strings.HasPrefix(link, "https://") {
+		return "", fmt.Errorf("could not upload %s: GitHub sent no link", file)
+	}
+	return link, nil
+}
+
+// attachmentMarkdown is the line that shows an uploaded file in a PR: an
+// image, or for a video the bare link, which GitHub draws as a player when
+// it stands alone on a line.
+func attachmentMarkdown(file, link string) string {
+	name := filepath.Base(file)
+	if !isImage(name) {
+		return link
+	}
+	return fmt.Sprintf("![%s](%s)", strings.TrimSuffix(name, filepath.Ext(name)), link)
+}
+
 func escapePath(p string) string { return (&url.URL{Path: p}).EscapedPath() }
-
-// uploadGist puts files in a new secret gist and returns its owner, ID and
-// commit. The gist API only takes text, so the files go in with git.
-func uploadGist(desc string, files []string) (owner, id, commit string, err error) {
-	tmp, err := os.MkdirTemp("", "agentctl-gist-")
-	if err != nil {
-		return "", "", "", err
-	}
-	defer os.RemoveAll(tmp)
-	readme := filepath.Join(tmp, "README.md")
-	if err := os.WriteFile(readme, []byte(desc+"\n"), 0o644); err != nil {
-		return "", "", "", err
-	}
-	out, err := exec.Command("gh", "gist", "create", "--desc", desc, readme).CombinedOutput()
-	if err != nil {
-		return "", "", "", fmt.Errorf("gh gist create: %s", strings.TrimSpace(string(out)))
-	}
-	fields := strings.Fields(string(out))
-	if len(fields) == 0 {
-		return "", "", "", errors.New("gh gist create printed no URL")
-	}
-	gistURL := fields[len(fields)-1]
-	id = gistURL[strings.LastIndex(gistURL, "/")+1:]
-	if out, err = exec.Command("gh", "api", "gists/"+id, "-q", ".owner.login").Output(); err != nil {
-		return "", "", "", fmt.Errorf("gh api gists/%s: %w", id, err)
-	}
-	owner = strings.TrimSpace(string(out))
-
-	clone := filepath.Join(tmp, "gist")
-	// gh's login, whatever git is set up with.
-	auth := []string{"-c", "credential.https://gist.github.com.helper=", "-c", "credential.https://gist.github.com.helper=!gh auth git-credential"}
-	run := func(dir string, args ...string) (string, error) {
-		cmd := exec.Command("git", append(append(auth, "-C", dir), args...)...)
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=agentctl", "GIT_AUTHOR_EMAIL=agentctl@localhost",
-			"GIT_COMMITTER_NAME=agentctl", "GIT_COMMITTER_EMAIL=agentctl@localhost")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(out)))
-		}
-		return strings.TrimSpace(string(out)), nil
-	}
-	if _, err := run(tmp, "clone", "--quiet", "https://gist.github.com/"+id+".git", clone); err != nil {
-		return "", "", "", err
-	}
-	for _, f := range files {
-		data, err := os.ReadFile(f)
-		if err != nil {
-			return "", "", "", err
-		}
-		if err := os.WriteFile(filepath.Join(clone, filepath.Base(f)), data, 0o644); err != nil {
-			return "", "", "", err
-		}
-	}
-	if _, err := run(clone, "add", "--all"); err != nil {
-		return "", "", "", err
-	}
-	if _, err := run(clone, "commit", "--quiet", "-m", "Add files"); err != nil {
-		return "", "", "", err
-	}
-	if _, err := run(clone, "push", "--quiet", "origin", "HEAD"); err != nil {
-		return "", "", "", err
-	}
-	commit, err = run(clone, "rev-parse", "HEAD")
-	return owner, id, commit, err
-}
-
-// uploadAssets adds files to folder/ on origin's assets branch, without
-// touching the checkout or its index, and returns the commit and the paths.
-// When someone else pushed in between, it tries again on top of theirs.
-func uploadAssets(dir, folder string, files []string) (string, []string, error) {
-	tmp, err := os.MkdirTemp("", "agentctl-upload-")
-	if err != nil {
-		return "", nil, err
-	}
-	defer os.RemoveAll(tmp)
-	run := func(args ...string) (string, error) {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(tmp, "index"))
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return "", fmt.Errorf("git %s: %s", args[0], strings.TrimSpace(string(out)))
-		}
-		return strings.TrimSpace(string(out)), nil
-	}
-	const local = "refs/agentctl/assets"
-	for attempt := 1; ; attempt++ {
-		// A missing branch is fine: the first upload makes it.
-		_, _ = run("fetch", "--quiet", "origin", "+refs/heads/"+assetsBranch+":"+local)
-		parent, _ := run("rev-parse", "-q", "--verify", local+"^{commit}")
-		_ = os.Remove(filepath.Join(tmp, "index"))
-		if parent != "" {
-			if _, err := run("read-tree", parent); err != nil {
-				return "", nil, err
-			}
-		}
-		var paths []string
-		for _, f := range files {
-			hash, err := run("hash-object", "-w", "--", f)
-			if err != nil {
-				return "", nil, err
-			}
-			p := folder + "/" + filepath.Base(f)
-			if _, err := run("update-index", "--add", "--cacheinfo", "100644,"+hash+","+p); err != nil {
-				return "", nil, err
-			}
-			paths = append(paths, p)
-		}
-		tree, err := run("write-tree")
-		if err != nil {
-			return "", nil, err
-		}
-		args := []string{"commit-tree", tree, "-m", fmt.Sprintf("Add %s for %s", plural(len(files), "file"), folder)}
-		if parent != "" {
-			args = append(args, "-p", parent)
-		}
-		commit, err := run(args...)
-		if err != nil {
-			return "", nil, err
-		}
-		_, err = run("push", "--quiet", "origin", commit+":refs/heads/"+assetsBranch)
-		if err == nil {
-			_, _ = run("update-ref", local, commit)
-			return commit, paths, nil
-		}
-		if attempt == 3 {
-			return "", nil, err
-		}
-	}
-}
 
 // githubSlug is owner/repo of a GitHub remote URL, or "".
 func githubSlug(remote string) string {

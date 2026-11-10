@@ -36,7 +36,7 @@ type Config struct {
 	PRFeedback     bool              `toml:"pr_feedback,omitempty"`      // the watch service hands PR comments to the agent
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"
-	Upload         string            `toml:"upload,omitempty"`           // where agentctl upload puts files: "branch" (default) or "gist"
+	Upload         string            `toml:"upload,omitempty"`           // not used any more; old configs still have it
 	ReviewArgs     []string          `toml:"review_args,omitempty"`
 	Dev            string            `toml:"dev,omitempty"`
 	WebPort        string            `toml:"web_port,omitempty"`
