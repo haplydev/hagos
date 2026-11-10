@@ -39,6 +39,6 @@ Comments other people leave on this branch's PR can come to you as a message fro
 - `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft), or pushes to the open one and posts your replies to PR comments. Commit your work first. For a new PR it may first ask you to write the PR text into `.agentctl/pr.md`; do what it says, then run `agentctl ship` again. `agentctl ship -n` shows what it would do without pushing.
 - `agentctl review` starts a second agent that reviews this branch in another tab.
 - `agentctl dev --no-open` starts the dev server in a "dev" tab and prints the URL.
-- `agentctl upload <file>...` puts screenshots on the repo's `agentctl-assets` branch on GitHub and prints a Markdown image line for each. Paste those lines into the PR text (`.agentctl/pr.md`) so the images show in the PR. A file path in a PR shows nothing.
+- `agentctl upload <file>...` puts screenshots or videos (png, jpg, gif, webp, svg, mp4, mov, webm) on GitHub as attachments and prints a Markdown line for each. Paste those lines into the PR text (`.agentctl/pr.md`) so they show in the PR; a video's line must stand alone. A file path in a PR shows nothing.
 - `agentctl share` makes the app reachable from the user's other devices on their tailnet and prints the address; `agentctl unshare` stops it.
 - `agentctl list` shows all agents and worktrees, with status, review state, ports and cost.

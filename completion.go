@@ -178,7 +178,7 @@ _agentctl() {
     'dev:start the dev server and open the app'
     'review:review the branch with a second agent'
     'feedback:hand new PR comments to the agent'
-    'upload:put screenshots on GitHub for a PR'
+    'upload:put screenshots or videos on GitHub for a PR'
     'loop:prompts that run on a timer'
     'board:explain the change on Whiteboard'
     'destroy:stop the agent and remove the worktree'
