@@ -381,7 +381,7 @@ func shortRef(dir, sha string) string {
 	return sha
 }
 
-func workspaceLabel(h Herdr, ws string) string {
+func workspaceLabel(h Mux, ws string) string {
 	if ws == "" {
 		return ""
 	}

@@ -19,6 +19,7 @@ import (
 //  3. <primary checkout>/.agentctl.toml
 type Config struct {
 	Agent          string            `toml:"agent,omitempty"`
+	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default) or "rex" (a proof of concept)
 	AgentArgs      []string          `toml:"agent_args,omitempty"`
 	BranchPrefix   string            `toml:"branch_prefix,omitempty"`
 	WorktreeDir    string            `toml:"worktree_dir,omitempty"`

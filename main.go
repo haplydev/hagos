@@ -255,7 +255,7 @@ func looseApp(o options) (*app, error) {
 	if err != nil {
 		cfg = defaultConfig()
 	}
-	return &app{o: o, r: r, cfg: cfg, h: Herdr{Session: o.session}}, err
+	return &app{o: o, r: r, cfg: cfg, h: newMux(cfg.Backend, o.session)}, err
 }
 
 func run(argv []string) error {
@@ -328,7 +328,7 @@ func run(argv []string) error {
 	if o.draft && cfg.AutoShip == "true" {
 		cfg.AutoShip = "draft"
 	}
-	a := &app{o: o, r: r, cfg: cfg, h: Herdr{Session: o.session}}
+	a := &app{o: o, r: r, cfg: cfg, h: newMux(cfg.Backend, o.session)}
 
 	// A command for another machine goes there.
 	if routed, err := a.route(argv); routed {
@@ -431,7 +431,7 @@ type app struct {
 	o      options
 	r      *Repo
 	cfg    Config
-	h      Herdr
+	h      Mux
 	noPick bool // resolvePath never asks which one
 }
 
@@ -704,10 +704,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 // herdrWorkspaceHere is the herdr workspace agentctl runs in, or "" outside
 // herdr or when --session points at another session.
 func (a *app) herdrWorkspaceHere() string {
-	if os.Getenv("HERDR_ENV") == "1" && a.o.session == "" {
-		return os.Getenv("HERDR_WORKSPACE_ID")
-	}
-	return ""
+	return a.h.Here()
 }
 
 // launchHere starts the agent in the current checkout, in a new tab of the

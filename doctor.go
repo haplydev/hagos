@@ -58,7 +58,7 @@ func (a *app) doctor() error {
 	} else {
 		d.ok("agentctl " + tilde(self))
 	}
-	d.checkHerdr(a.h)
+	d.checkHerdr(Herdr{Session: a.o.session})
 	d.tool("git", []string{"--version"}, true, "brew install git", "")
 	for _, kind := range uniq([]string{a.cfg.Agent, firstNonEmpty(a.cfg.ReviewAgent, "claude")}) {
 		d.agent(kind)

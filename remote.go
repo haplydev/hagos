@@ -78,7 +78,7 @@ type job struct {
 
 func newRemote(a *app) *remote {
 	// Its own app value: handlers run next to the watch loop.
-	return &remote{a: &app{o: a.o, cfg: a.cfg, h: a.h}, finder: loopFinder{cfg: a.cfg}, screens: newScrollback()}
+	return &remote{a: &app{o: a.o, cfg: a.cfg, h: a.h}, finder: loopFinder{cfg: a.cfg}, screens: newScrollback(a.h)}
 }
 
 func (rm *remote) serve() {
@@ -634,9 +634,8 @@ func (rm *remote) handleKeys(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	args := append([]string{"agent", "send-keys", ag.PaneID}, body.Keys...)
-	if out, err := exec.Command("herdr", args...).CombinedOutput(); err != nil {
-		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadGateway)
+	if err := rm.a.h.SendKeys(ag.PaneID, body.Keys...); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	writeJSON(w, map[string]string{"ok": "sent"})

@@ -22,6 +22,7 @@ type startJob struct {
 	Pane    string   `json:"pane"`
 	Args    []string `json:"args"`
 	Session string   `json:"session"`
+	Backend string   `json:"backend"`
 }
 
 func (a *app) startInBackground(name, kind, pane string, args []string) error {
@@ -29,7 +30,7 @@ func (a *app) startInBackground(name, kind, pane string, args []string) error {
 	if err != nil {
 		return err
 	}
-	job, err := json.Marshal(startJob{Name: name, Kind: kind, Pane: pane, Args: args, Session: a.o.session})
+	job, err := json.Marshal(startJob{Name: name, Kind: kind, Pane: pane, Args: args, Session: a.o.session, Backend: a.h.Name()})
 	if err != nil {
 		return err
 	}
@@ -50,7 +51,7 @@ func (a *app) startAgentJob() error {
 	if err := json.Unmarshal([]byte(os.Getenv(startJobEnv)), &job); err != nil || job.Name == "" {
 		return errors.New("__start-agent is run by agentctl itself")
 	}
-	h := Herdr{Session: job.Session}
+	h := newMux(job.Backend, job.Session)
 	blocked, err := h.AgentStart(job.Name, job.Kind, job.Pane, job.Args)
 	switch {
 	case err != nil:
