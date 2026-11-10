@@ -15,7 +15,7 @@
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
 # auto_review_rounds = 2          # max automatic rounds per branch
 # auto_ship = true                # tell the agent to run agentctl ship when done ("draft": a draft PR); --ship / --no-ship per task
-# pr_feedback = true              # the watch service hands new PR comments from others to the agent
+# pr_feedback = true              # the watch service hands new PR comments to the agent
 # pr_feedback_bots = ["coderabbitai"]  # only these bots' PR comments go to the agent (not set: all bots)
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
 # upload = "gist"                 # agentctl upload puts screenshots in secret gists, so they show in the GitHub app;

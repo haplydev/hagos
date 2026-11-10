@@ -156,7 +156,7 @@ func (a *app) watch() error {
 			loops.tick(wss, agents)
 		}
 		if !first && tick%feedbackTick == 0 {
-			a.prFeedback(wss, agents, reviewTabs, since)
+			a.prFeedback(wss, agents, reviewTabs, maps.Clone(since)) // it reads on its own goroutine
 		}
 		if !first && tick%autoGCTick == 0 {
 			a.autoGC()

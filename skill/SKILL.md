@@ -1,11 +1,11 @@
 ---
 name: agentctl
-description: Manage the agentctl worktree you are running in — destroy it ("destroy yourself", "remove this worktree", "clean up, we're done"), ship it as a pull request, start a code review or read its findings ("did the review find anything?", "fix the review"), act on comments people left on the PR ("check the PR comments"), start the dev server, list agents. Use only inside an agentctl worktree (the environment has AGENTCTL_WORKTREE set, or the path contains /.worktrees/), and only when the user asks.
+description: Manage the agentctl worktree you are running in — destroy it ("destroy yourself", "remove this worktree", "clean up, we're done"), ship it as a pull request, start a code review or read its findings ("did the review find anything?", "fix the review"), act on comments people left on the PR ("check the PR comments"), start the dev server, list agents. Use only inside an agentctl worktree (the environment has AGENTCTL_WORKTREE set, or the path contains /.worktrees/), and only when the user asks. One exception: once the branch has a pull request, run `agentctl feedback` by yourself each time you come back to the work, and address the PR comments it gives you.
 ---
 
 # agentctl
 
-You are running in a git worktree that agentctl made for one task. It has its own branch, ports and Herdr workspace. The user can ask you to manage it. Run these from the worktree; they need no name. Only run them when the user asks.
+You are running in a git worktree that agentctl made for one task. It has its own branch, ports and Herdr workspace. The user can ask you to manage it. Run these from the worktree; they need no name. Only run them when the user asks, except `agentctl feedback` (see "Comments on the pull request").
 
 These commands work outside the worktree too: they use git's data in the main checkout and talk to Herdr. If a sandbox blocks them, ask to run the command outside the sandbox.
 
@@ -29,7 +29,9 @@ A second agent can review this branch (started by the user, or automatically aft
 
 ## Comments on the pull request
 
-Comments other people leave on this branch's PR can come to you as a message from agentctl ("People left comments on your pull request…"), with the comments in `.agentctl/pr-feedback.md`. When the user asks you to look at the PR comments, run `agentctl feedback` (it sends you the new ones the same way; `--show` only prints them).
+Always look for comments on this branch's PR, without being asked. Once the branch has a PR, run `agentctl feedback` each time you come back to the work: when the user sends you a new message, and before you run `agentctl ship` again. It prints the comments you have not had yet (from reviewers, bots and the user), and what to do with them (they are also in `.agentctl/pr-feedback.md`). "No new comments" or "no open pull request" means there is nothing to do; go on with what you were asked. `agentctl ship` also tells you when the PR has new comments.
+
+The comments can also come as a message from agentctl ("People left comments on your pull request…"). Handle them the same way. `agentctl feedback --show` only prints them, and `--all` gives you every unresolved one again.
 
 - Fix what is right, say why for what you skip, run the tests, and commit. Do not push and do not post on GitHub.
 - Write your replies into `.agentctl/pr-replies.json` as asked; `agentctl ship` posts them after it pushes. Never commit `.agentctl/` files.

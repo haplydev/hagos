@@ -92,6 +92,15 @@ func (h Herdr) Here() string {
 	return ""
 }
 
+// PaneHere is the herdr pane agentctl runs in. Pane IDs are only unique in
+// one session, so with --session it is "", like Here.
+func (h Herdr) PaneHere() string {
+	if os.Getenv("HERDR_ENV") == "1" && h.Session == "" {
+		return os.Getenv("HERDR_PANE_ID")
+	}
+	return ""
+}
+
 func (h Herdr) call(out any, args ...string) error {
 	if h.Session != "" {
 		args = append([]string{"--session", h.Session}, args...)

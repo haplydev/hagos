@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +15,7 @@ const pullJSON = `{
   "reviewThreads": {"nodes": [
     {"isResolved": false, "path": "api/views.py", "line": 42, "comments": {"nodes": [
       {"databaseId": 11, "author": {"login": "alice", "__typename": "User"}, "body": "This can be None.", "url": "u11"},
-      {"databaseId": 12, "author": {"login": "you", "__typename": "User"}, "body": "Good catch", "url": "u12"}]}},
+      {"databaseId": 12, "author": {"login": "you", "__typename": "User"}, "body": "Good catch\n\n<!-- agentctl:reply -->", "url": "u12"}]}},
     {"isResolved": true, "path": "a.py", "line": 1, "comments": {"nodes": [
       {"databaseId": 21, "author": {"login": "alice", "__typename": "User"}, "body": "done already", "url": "u21"}]}},
     {"isResolved": false, "path": "b.py", "line": 0, "originalLine": 7, "comments": {"nodes": [
@@ -26,7 +28,7 @@ const pullJSON = `{
   "comments": {"nodes": [
     {"databaseId": 51, "author": {"login": "carol", "__typename": "User"}, "body": "Also update the docs?", "url": "u51"},
     {"databaseId": 52, "author": {"login": "github-actions[bot]", "__typename": "Bot"}, "body": "CI ok", "url": "u52"},
-    {"databaseId": 53, "author": {"login": "you", "__typename": "User"}, "body": "my own note", "url": "u53"}
+    {"databaseId": 53, "author": {"login": "you", "__typename": "User"}, "body": "Fixed.\n\n<!-- agentctl:reply -->", "url": "u53"}
   ]}
 }`
 
@@ -61,6 +63,46 @@ func TestFeedbackItems(t *testing.T) {
 		ghNote{ID: 13, Author: &ghAuthor{Login: "alice", Typename: "User"}, Body: "Still None here"})
 	if again := feedbackItems(&pull, []int64{11, 41, 51}, []string{"coderabbitai"}); len(again) != 1 || again[0].ID != 11 || len(again[0].Lines) != 3 {
 		t.Errorf("a new reply in a thread: %+v", again)
+	}
+}
+
+// Your own comments on the PR go to the agent; the replies agentctl posted
+// for the agent (as you) do not.
+func TestFeedbackItemsOwn(t *testing.T) {
+	var pull ghPullFeedback
+	if err := json.Unmarshal([]byte(pullJSON), &pull); err != nil {
+		t.Fatal(err)
+	}
+	you := &ghAuthor{Login: "you", Typename: "User"}
+	pull.ReviewThreads.Nodes[0].Comments.Nodes = append(pull.ReviewThreads.Nodes[0].Comments.Nodes,
+		ghNote{ID: 14, Author: you, Body: "Use a guard clause here."})
+	pull.Reviews.Nodes = append(pull.Reviews.Nodes, ghNote{ID: 43, Author: you, State: "COMMENTED", Body: "Rename the flag."})
+	pull.Comments.Nodes = append(pull.Comments.Nodes, ghNote{ID: 54, Author: you, Body: "Also add it to the README."})
+	items := feedbackItems(&pull, []int64{11, 41, 51}, []string{"coderabbitai"})
+	var got []string
+	for _, it := range items {
+		got = append(got, fmt.Sprint(it.Kind, " ", it.ID, " ", it.IDs))
+	}
+	want := []string{"thread 11 [11 14]", "review 43 [43]", "comment 54 [54]"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("items = %q, want %q", got, want)
+	}
+	// A reply posted before agentctl marked them is known from the worktree.
+	wt := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	_ = os.WriteFile(filepath.Join(wt, ".agentctl", "pr-replies-posted-20261110-183135.json"), []byte(`[{"reply_to": 11, "body": "Fixed."}, {"reply_to": 51, "body": "Docs updated."}, {"reply_to": 41, "body": "Added a test.\n\nAnd one more."}]`), 0o644)
+	pull.ReviewThreads.Nodes[0].Comments.Nodes = append(pull.ReviewThreads.Nodes[0].Comments.Nodes,
+		ghNote{ID: 15, Author: you, Body: "Fixed."}, ghNote{ID: 16, Author: you, Body: "Fixed. But why not a guard clause?"})
+	pull.Comments.Nodes = append(pull.Comments.Nodes,
+		ghNote{ID: 55, Author: you, Body: "@carol Docs updated.\n\n@bob Added a test.\n\nAnd one more."},
+		ghNote{ID: 56, Author: you, Body: "Docs updated. Is the example right?"},
+		ghNote{ID: 57, Author: &ghAuthor{Login: "carol", Typename: "User"}, Body: "Fixed."})
+	// Only your notes that are such a reply; not one with the same words in it.
+	if ids := postedBefore(wt, &pull); fmt.Sprint(ids) != "[15 53 55]" {
+		t.Errorf("postedBefore = %v, want [15 53 55] (53 is a marked reply with the same body)", ids)
+	}
+	if md := renderFeedback("u", items); strings.Contains(md, replyMark) || !strings.Contains(md, "@you: Good catch\n") {
+		t.Errorf("the mark must not show in the file:\n%s", md)
 	}
 }
 
@@ -104,8 +146,8 @@ func TestPostReplies(t *testing.T) {
 	(&app{}).postReplies(&target{path: wt}, "https://github.com/o/r/pull/7")
 	data, _ := os.ReadFile(log)
 	calls := string(data)
-	if !strings.Contains(calls, "api -X POST repos/o/r/pulls/7/comments/11/replies -f body=Checked for None now.") {
-		t.Errorf("thread reply missing:\n%s", calls)
+	if !strings.Contains(calls, "api -X POST repos/o/r/pulls/7/comments/11/replies -f body=Checked for None now.") || strings.Count(calls, replyMark) != 2 {
+		t.Errorf("thread reply missing, or a post without the mark:\n%s", calls)
 	}
 	if !strings.Contains(calls, "pr comment 7 --body @bob Added a test.") || !strings.Contains(calls, "@carol Docs updated.") {
 		t.Errorf("one PR comment for the rest:\n%s", calls)
@@ -113,4 +155,59 @@ func TestPostReplies(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, repliesFile)); err == nil {
 		t.Error("posted replies must move aside, so they never go twice")
 	}
+}
+
+// An agent that runs agentctl feedback itself gets the comments printed,
+// not typed into its own pane.
+func TestHandOverToCaller(t *testing.T) {
+	var pull ghPullFeedback
+	if err := json.Unmarshal([]byte(pullJSON), &pull); err != nil {
+		t.Fatal(err)
+	}
+	items := feedbackItems(&pull, nil, []string{"coderabbitai"})
+	wt := t.TempDir()
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	t.Setenv("REX_BLOCK", "b7")
+	me := &Agent{PaneID: "w1:p1"}
+	t.Setenv("PATH", wt) // no herdr to find: a prompt typed into a pane would fail
+	a := &app{h: Herdr{}}
+	if !a.isCaller(me) || a.isCaller(&Agent{PaneID: "w1:p2"}) || a.isCaller(nil) {
+		t.Fatal("isCaller is wrong")
+	}
+	if (&app{h: Herdr{Session: "other"}}).isCaller(me) {
+		t.Error("a pane ID from another herdr session must not match")
+	}
+	if rex := (&app{h: Rex{}}); !rex.isCaller(&Agent{PaneID: "b7"}) || rex.isCaller(me) {
+		t.Error("in Rex the pane is REX_BLOCK")
+	}
+	tg := &target{path: wt, repo: &Repo{Primary: wt}}
+	out := captureStdout(t, func() {
+		if err := a.handOver(tg, me, "https://github.com/o/r/pull/7", items); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, s := range []string{"People left comments on your pull request https://github.com/o/r/pull/7", repliesFile, "## 1. api/views.py:42 (reply to 11)"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("output lacks %q:\n%s", s, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(wt, feedbackFile)); err != nil {
+		t.Errorf("the feedback file is not written: %v", err)
+	}
+	if left := feedbackItems(&pull, loadFeedback(wt).Sent, []string{"coderabbitai"}); len(left) != 0 {
+		t.Errorf("not remembered as sent: %+v", left)
+	}
+}
+
+func captureStdout(t *testing.T, f func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+	f()
+	w.Close()
+	out, _ := io.ReadAll(r)
+	return string(out)
 }

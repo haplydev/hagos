@@ -108,8 +108,8 @@ func TestAutoShip(t *testing.T) {
 		t.Errorf("formatConfig:\n%s", out)
 	}
 	task := parseTask([]string{"ENG-1"}, "linear", cfg)
-	if p := task.Prompt(cfg, nil, nil); !strings.Contains(p, "run `agentctl ship --draft`") {
-		t.Errorf("prompt does not say to ship:\n%s", p)
+	if p := task.Prompt(cfg, nil, nil); !strings.Contains(p, "run `agentctl ship --draft`") || !strings.Contains(p, "first run `agentctl feedback`") {
+		t.Errorf("prompt does not say to ship and to look for PR comments:\n%s", p)
 	}
 
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("auto_ship = false\n"), 0o644)
