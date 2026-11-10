@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,4 +114,50 @@ func TestPostReplies(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, repliesFile)); err == nil {
 		t.Error("posted replies must move aside, so they never go twice")
 	}
+}
+
+// An agent that runs agentctl feedback itself gets the comments printed,
+// not typed into its own pane.
+func TestHandOverToCaller(t *testing.T) {
+	var pull ghPullFeedback
+	if err := json.Unmarshal([]byte(pullJSON), &pull); err != nil {
+		t.Fatal(err)
+	}
+	items := feedbackItems(&pull, nil, []string{"coderabbitai"})
+	wt := t.TempDir()
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	me := &Agent{PaneID: "w1:p1"}
+	if !isCaller(me) || isCaller(&Agent{PaneID: "w1:p2"}) || isCaller(nil) {
+		t.Fatal("isCaller is wrong")
+	}
+	tg := &target{path: wt, repo: &Repo{Primary: wt}}
+	out := captureStdout(t, func() {
+		// No mux is set: a prompt typed into a pane would crash here.
+		if err := (&app{}).handOver(tg, me, "https://github.com/o/r/pull/7", items); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, s := range []string{"People left comments on your pull request https://github.com/o/r/pull/7", repliesFile, "## 1. api/views.py:42 (reply to 11)"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("output lacks %q:\n%s", s, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(wt, feedbackFile)); err != nil {
+		t.Errorf("the feedback file is not written: %v", err)
+	}
+	if left := feedbackItems(&pull, loadFeedback(wt).Sent, []string{"coderabbitai"}); len(left) != 0 {
+		t.Errorf("not remembered as sent: %+v", left)
+	}
+}
+
+func captureStdout(t *testing.T, f func()) string {
+	t.Helper()
+	old := os.Stdout
+	r, w, _ := os.Pipe()
+	os.Stdout = w
+	defer func() { os.Stdout = old }()
+	f()
+	w.Close()
+	out, _ := io.ReadAll(r)
+	return string(out)
 }

@@ -92,6 +92,7 @@ func (a *app) ship(args []string) error {
 	if !newPR {
 		fmt.Printf("Pushed. The PR is already open: %s\n", pr.URL)
 		a.postReplies(t, pr.URL) // the fixes are on GitHub now
+		newCommentsNote(t, pr.URL)
 		return nil
 	}
 

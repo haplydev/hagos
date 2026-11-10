@@ -244,6 +244,12 @@ func renderFeedback(prURL string, items []feedbackItem) string {
 	return b.String()
 }
 
+// isCaller says whether this command was run by the agent itself, in its pane.
+func isCaller(ag *Agent) bool {
+	pane := os.Getenv("HERDR_PANE_ID")
+	return ag != nil && pane != "" && ag.PaneID == pane
+}
+
 // handOver writes the items for the agent and asks it to act on them.
 func (a *app) handOver(t *target, author *Agent, prURL string, items []feedbackItem) error {
 	if err := writeIn(t.path, feedbackFile, []byte(renderFeedback(prURL, items)), 0o644); err != nil {
@@ -251,7 +257,10 @@ func (a *app) handOver(t *target, author *Agent, prURL string, items []feedbackI
 	}
 	_ = t.repo.ExcludePath(t.path, ".agentctl/")
 	prompt := expand(firstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL})
-	if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
+	if isCaller(author) {
+		// The agent looked by itself: answer it here, not by typing into its own pane.
+		fmt.Printf("%s\n\n%s", prompt, renderFeedback(prURL, items))
+	} else if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
 		return err
 	}
 	st := loadFeedback(t.path)
@@ -312,11 +321,14 @@ func (a *app) feedback(args []string) error {
 	case author == nil:
 		fmt.Print(renderFeedback(pr.URL, items))
 		return fmt.Errorf("no agent runs in %s to send them to; start one with: agentctl %s", name, t.branch)
-	case author.AgentStatus == "blocked":
+	case author.AgentStatus == "blocked" && !isCaller(author):
 		return fmt.Errorf("the agent in %s is waiting for input; answer it first, then run agentctl feedback %s", name, name)
 	}
 	if err := a.handOver(t, author, pr.URL, items); err != nil {
 		return err
+	}
+	if isCaller(author) {
+		return nil
 	}
 	fmt.Printf("Sent %s from %s to %s. It fixes and commits; agentctl ship %s then pushes and posts its replies.\n",
 		plural(len(items), "comment"), pr.URL, firstNonEmpty(author.Name, author.PaneID), name)
@@ -479,6 +491,20 @@ func (a *app) postReplies(t *target, prURL string) {
 		fmt.Printf("Posted 1 reply on %s\n", prURL)
 	case posted > 1:
 		fmt.Printf("Posted %d replies on %s\n", posted, prURL)
+	}
+}
+
+// newCommentsNote says, after ship pushed to an open PR, that the PR has
+// comments the agent has not had, so nobody has to remember to look.
+func newCommentsNote(t *target, prURL string) {
+	pull, err := fetchPullFeedback(t.path, prURL)
+	if err != nil {
+		return
+	}
+	if n := len(feedbackItems(pull, loadFeedback(t.path).Sent, t.cfg.PRFeedbackBots)); n > 0 {
+		name := filepath.Base(t.path)
+		fmt.Printf("The PR has %s from others. If you are the agent in %s: run agentctl feedback and address them. If not: agentctl feedback %s sends them to it.\n",
+			plural(n, "new comment"), name, name)
 	}
 }
 

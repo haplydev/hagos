@@ -165,6 +165,8 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 
 `agentctl upload <file>...` (inside a worktree) puts screenshots and videos where a PR can show them: in GitHub's own store for attachments, the same one a file dropped in a comment box goes to (and `gh pr create --attach`). It prints a Markdown line per file, with a link like `github.com/user-attachments/assets/<id>`. The files belong to the repo: those who can see the repo see them, in a browser and in the GitHub app, also when the repo is private. Nothing is added to the repo. It takes png, jpg, gif, webp, svg, mp4, mov and webm, and write access to the repo; a file that is up cannot be taken down again. The agents know the command, so "add before and after screenshots to the PR" works.
 
+**The agents look by themselves.** The agentctl skill tells an agent to run `agentctl feedback` each time it comes back to work on a branch with a PR, and the first prompt says the same when the agent ships by itself. Run by the agent, `feedback` prints the comments and what to do with them. `ship` to an open PR also says when the PR has comments the agent has not had. An agent that sits idle sees nothing, so:
+
 With `pr_feedback = true` for a repo, the watch service does this by itself: every 5 minutes it checks the open PRs of that repo's worktrees and hands new comments to the agent once it has been idle for 30 seconds (after a running review round). With no agent in the worktree it notifies you once.
 
 ## Loops

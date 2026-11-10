@@ -276,7 +276,7 @@ func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]stri
 		p += "\n\nWhen you finish a piece of work, commit it with a clear message. Each commit gets an automatic code review, and the findings come back to you."
 	}
 	if ship := cfg.shipCommand(); ship != "" {
-		p += fmt.Sprintf("\n\nWhen you are done, commit your work and run `%s` to push it and open a PR. If you change more after that (review findings, PR comments), commit it and run `agentctl ship` again to push it.", ship)
+		p += fmt.Sprintf("\n\nWhen you are done, commit your work and run `%s` to push it and open a PR. Each time you come back to this work after that, first run `agentctl feedback`: it gives you the new comments people left on the PR. Address them. If you change more after the PR is open (review findings, PR comments), commit it and run `agentctl ship` again to push it.", ship)
 	}
 	if len(portEnv) > 0 {
 		var kv []string
