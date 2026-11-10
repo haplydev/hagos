@@ -582,12 +582,15 @@ func (a *app) destroyLater(t *target) error {
 	if a.o.keepBranch || t.branch == "" {
 		branch = "(the branch stays)"
 	}
-	done := fmt.Sprintf("%s will be destroyed in about 8 seconds: its herdr workspace closes (this session too), teardown runs, and the worktree is removed %s.\n", name, branch)
+	done := fmt.Sprintf("%s will be destroyed in about 8 seconds: its workspace closes (this session too), teardown runs, and the worktree is removed %s.\n", name, branch)
 
 	// The watch service runs outside any sandbox; a request file inside the
 	// worktree is something even a sandboxed agent may write. The service
 	// checks for lost work again, and a forced destroy saves it first.
-	if watchServiceRunning() {
+	// The service has the backend of the config. When this workspace is in
+	// another one (AGENTCTL_BACKEND), the service would not see it, so it is
+	// not asked then.
+	if a.h.Name() == backendMux(a.cfg.Backend, "").Name() && watchServiceRunning() {
 		req, _ := json.Marshal(destroyRequest{NotBefore: time.Now().Add(8 * time.Second).Unix(), KeepBranch: a.o.keepBranch, Force: a.o.force})
 		if err := writeIn(t.path, destroyRequestFile, req, 0o644); err == nil {
 			fmt.Print(done)
