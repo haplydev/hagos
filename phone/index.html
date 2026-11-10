@@ -303,6 +303,37 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .ptr.go { opacity: 1; transform: translateY(16px); }
 .ptr.go .spin { animation: spin .7s linear infinite; }
 
+/* PR view, over the agent view */
+.view.prv { z-index: 11; }
+.prBody { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  padding: 14px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); }
+.prMsg { margin: 0 0 12px; font-size: 14px; color: var(--dim); }
+.prMsg.bad { color: var(--bad); }
+.md { max-width: 720px; margin: 0 auto; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.md, .md * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+.md > :first-child { margin-top: 0; }
+.md p, .md ul, .md ol, .md pre, .md blockquote, .md details, .md markdown-accessiblity-table, .md > table { margin: 0 0 12px; }
+.md h1, .md h2, .md h3, .md h4 { display: block; margin: 22px 0 8px; color: var(--text); font-weight: 700; text-transform: none; letter-spacing: 0; line-height: 1.25; }
+.md h1 { font-size: 20px; } .md h2 { font-size: 18px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.md h3 { font-size: 16px; } .md h4 { font-size: 15px; }
+.md ul, .md ol { padding-left: 22px; }
+.md li + li { margin-top: 3px; }
+.md .contains-task-list { list-style: none; padding-left: 4px; }
+.md img, .md video { max-width: 100%; height: auto; border-radius: 6px; vertical-align: middle; }
+.md code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 85%; padding: .1em .35em; border-radius: 5px; background: color-mix(in srgb, var(--text) 8%, transparent); }
+.md pre { padding: 10px 12px; overflow: auto; font-size: 12.5px; line-height: 1.45; border-radius: 8px; background: var(--card); border: 1px solid var(--line); }
+.md pre code { padding: 0; background: none; font-size: inherit; }
+.md blockquote { padding: 0 12px; color: var(--dim); border-left: 3px solid var(--line-strong); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
+.md markdown-accessiblity-table { display: block; overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: 14px; }
+.md th, .md td { padding: 6px 10px; border: 1px solid var(--line-strong); vertical-align: top; }
+.md th { background: var(--card); text-align: left; }
+.md summary { cursor: pointer; font-weight: 600; }
+.md .pl-md { color: var(--bad); } .md .pl-mi1 { color: var(--done); }
+.md .pl-c { color: var(--faint); } .md .pl-k { color: var(--bad); } .md .pl-s, .md .pl-pds { color: var(--blocked); }
+.md .pl-en, .md .pl-c1 { color: var(--accent); }
+
 /* action sheet */
 .sheet {
   border: 0; padding: 0 8px calc(8px + env(safe-area-inset-bottom)); margin: auto auto 0; width: 100%; max-width: 480px; max-height: none;
@@ -384,6 +415,18 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <textarea id="msg" rows="1" placeholder="Reply…" autocapitalize="sentences" enterkeyhint="send" aria-label="Reply"></textarea>
     <button class="btn send" id="send" type="submit" disabled aria-label="Send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
   </form>
+</div>
+
+<div id="prView" class="view prv" hidden>
+  <header>
+    <button class="back" id="prBack" type="button" aria-label="Back to the agent"><b>‹</b></button>
+    <div class="title">
+      <h1 id="prTitle"></h1>
+      <div class="sub" id="prSub"></div>
+    </div>
+    <div class="side" id="prLink"></div>
+  </header>
+  <div class="prBody" id="prBody"><p class="prMsg" id="prMsg"></p><article class="md" id="prText"></article></div>
 </div>
 
 <div class="shade" id="shade" hidden></div>
@@ -1288,6 +1331,7 @@ function goHome() {
 $("#back").addEventListener("click", () => back());
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || !current || $("#sheet").open) return;
+  if (!prView.hidden) { closePR(); return; }
   if (e.target === msg) msg.blur(); else goHome();
 });
 
@@ -1298,7 +1342,7 @@ function renderAgentHeader() {
   if (a) gone = false;
   else if (state && !stateErr) gone = true;
   $("#aName").textContent = a ? a.name : "";
-  setHTML($("#aLink"), a ? (a.pr ? `<a class="icon-btn" href="${esc(a.pr)}" target="_blank" rel="noopener">PR ↗</a>` : "")
+  setHTML($("#aLink"), a ? (a.pr ? `<a class="icon-btn" href="#a/${encodeURIComponent(a.pane)}/pr" aria-label="Show the PR">PR</a>` : "")
     + (a.url ? `<a class="icon-btn" href="${esc(a.url)}" target="_blank" rel="noopener" aria-label="Open app">App ↗</a>` : "") : "");
   setHTML($("#aSub"), a
     ? `<span class="dot ${esc(a.status)}"></span><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>
@@ -1371,8 +1415,9 @@ function pollScreen(ms = 0) {
 function route() {
   const was = current, animate = slideIn;
   slideIn = false;
-  const m = location.hash.match(/^#a\/(.+)$/);
+  const m = location.hash.match(/^#a\/([^/]+)(\/pr)?$/);
   current = m ? decodeURIComponent(m[1]) : null;
+  showPR(m?.[2] ? current : null);
   if (current && !was) homeScroll = scrollY;
   if (!current && document.activeElement === msg) msg.blur();
   $("#home").hidden = !!current;
@@ -1405,6 +1450,97 @@ function route() {
     requestAnimationFrame(() => { behind(false); unslide(); scrollTo(0, homeScroll); });
   }
 }
+
+// The PR view shows the agent's PR as GitHub draws it, with its images.
+// The Mac sends images on the repo itself, so they show also when the repo
+// is private. It sits over the agent view at #a/<pane>/pr.
+const prView = $("#prView");
+let prPane = null, prSeq = 0, fromAgent = false;
+const prs = new Map(); // the last PR of each agent, shown at once next time
+$("#aLink").addEventListener("click", e => { if (e.target.closest("a[href$='/pr']")) fromAgent = true; });
+$("#prBack").addEventListener("click", () => closePR());
+
+function showPR(pane) {
+  const was = prPane;
+  prPane = pane;
+  if (pane === was && !prView.hidden) return;
+  for (const a of prView.getAnimations()) a.cancel();
+  if (!pane) { prView.hidden = true; fromAgent = false; return; }
+  prView.hidden = false;
+  $("#prBody").scrollTop = 0;
+  if (!calm()) prView.animate([{ transform: "translateX(100%)" }, { transform: "none" }], { duration: 380, easing: EASE });
+  renderPR(prs.get(pane), prs.has(pane) ? "" : "Loading…");
+  loadPR();
+}
+
+// closePR slides the view out, from p (0 covers the screen, 1 is off to the
+// right), and goes back to the agent.
+async function closePR(p = 0) {
+  if (prView.hidden || closePR.busy) return;
+  closePR.busy = true;
+  if (!calm()) await prView.animate([{ transform: `translateX(${p * 100}%)` }, { transform: "translateX(100%)" }], { duration: 300, easing: EASE, fill: "forwards" }).finished.catch(() => {});
+  closePR.busy = false;
+  if (fromAgent) history.back();
+  else { history.replaceState(null, "", "#a/" + encodeURIComponent(prPane)); route(); }
+}
+
+async function loadPR() {
+  const pane = prPane, seq = ++prSeq;
+  try {
+    const pr = await api(`api/agents/${encodeURIComponent(pane)}/pr`, null, 25000);
+    if (seq !== prSeq) return;
+    prs.set(pane, pr);
+    renderPR(pr, "");
+  } catch (err) {
+    if (seq !== prSeq) return;
+    renderPR(prs.get(pane), err.message, true);
+  }
+}
+
+function renderPR(pr, msg, bad) {
+  $("#prTitle").textContent = pr ? pr.title : "Pull request";
+  setHTML($("#prSub"), pr ? prTag({ prNumber: pr.number, prStatus: pr.status }) + (pr.draft ? `<span class="tag">draft</span>` : "")
+    + `<span class="meta">+${pr.additions} −${pr.deletions} · ${pr.changedFiles} file${pr.changedFiles === 1 ? "" : "s"}</span>` : "");
+  setHTML($("#prLink"), pr ? `<a class="icon-btn" href="${esc(pr.url)}" target="_blank" rel="noopener">GitHub ↗</a>` : "");
+  $("#prMsg").textContent = msg;
+  $("#prMsg").hidden = !msg;
+  $("#prMsg").classList.toggle("bad", !!bad);
+  const text = $("#prText"), html = pr ? pr.html || `<p><em>No description.</em></p>` : "";
+  if (text._html !== html) { text.replaceChildren(...cleanHTML(html)); text._html = html; }
+}
+
+// cleanHTML turns GitHub's HTML into nodes for the page. GitHub has made it
+// safe already; this takes out anything that could still run code here,
+// since a page on this address can talk to your agents.
+const UNSAFE = "script, style, iframe, frame, frameset, object, embed, applet, form, button, textarea, select, option, link, meta, base, svg, math, template, noscript, portal";
+function cleanHTML(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  for (const el of doc.body.querySelectorAll(UNSAFE)) el.remove();
+  for (const el of doc.body.querySelectorAll("input")) {
+    if (el.type === "checkbox") el.disabled = true; else el.remove();
+  }
+  for (const el of doc.body.querySelectorAll("*")) {
+    for (const { name, value } of [...el.attributes]) {
+      const v = value.replace(/[\s\u0000-\u001f]/g, "").toLowerCase();
+      if (name.startsWith("on") || name === "style" || name === "srcdoc" || name === "formaction"
+        || (/^(href|src|xlink:href|action|poster|srcset|background)$/.test(name) && /^(javascript|vbscript|data):/.test(v) && !(name === "src" && v.startsWith("data:image/") && !v.startsWith("data:image/svg")))) {
+        el.removeAttribute(name);
+      }
+    }
+    if (el.tagName === "A" && el.hasAttribute("href") && !el.getAttribute("href").startsWith("#")) { el.target = "_blank"; el.rel = "noopener noreferrer"; }
+    if (el.tagName === "IMG") el.loading = "lazy";
+  }
+  return [...doc.body.childNodes].map(n => document.adoptNode(n));
+}
+
+// Links inside the text (footnotes) would change the page's route.
+$("#prText").addEventListener("click", e => {
+  const a = e.target.closest("a[href^='#']");
+  if (!a) return;
+  e.preventDefault();
+  const id = decodeURIComponent(a.getAttribute("href").slice(1));
+  (document.getElementById(id) || document.getElementById("user-content-" + id))?.scrollIntoView({ behavior: calm() ? "auto" : "smooth" });
+});
 
 // Moves between the list and an agent look like an iOS app: the agent slides
 // in from the right over the list, and out again on Back. A home screen app
@@ -1515,6 +1651,38 @@ if (standalone) {
   };
   home.addEventListener("touchend", release);
   home.addEventListener("touchcancel", release);
+}
+
+// A home screen app has no swipe back, so a swipe from the left edge of the
+// PR view goes back to the agent.
+if (standalone) {
+  let g = null;
+  prView.addEventListener("touchstart", e => {
+    const t = e.touches[0];
+    g = e.touches.length === 1 && t.clientX < 28 ? { x: t.clientX, y: t.clientY, dx: 0, on: false } : null;
+  }, { passive: true });
+  prView.addEventListener("touchmove", e => {
+    if (!g) return;
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!g.on) {
+      if (Math.hypot(dx, dy) < 8) return;
+      if (Math.abs(dy) > dx) { g = null; return; }
+      g.on = true;
+    }
+    e.preventDefault();
+    g.dx = Math.max(0, dx);
+    prView.style.transform = `translateX(${g.dx}px)`;
+  }, { passive: false });
+  const end = () => {
+    if (!g?.on) { g = null; return; }
+    const p = g.dx / innerWidth;
+    g = null;
+    prView.style.transform = "";
+    if (p > .3) closePR(p);
+    else prView.animate([{ transform: `translateX(${p * 100}%)` }, { transform: "none" }], { duration: 250, easing: EASE });
+  };
+  prView.addEventListener("touchend", end);
+  prView.addEventListener("touchcancel", end);
 }
 
 // iOS shows :active, the pressed look, only when the page listens to touches.

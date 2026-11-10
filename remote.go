@@ -101,6 +101,8 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.Handle("GET /", http.FileServerFS(static))
 	mux.HandleFunc("GET /api/state", rm.handleState)
 	mux.HandleFunc("GET /api/agents/{pane}/screen", rm.handleScreen)
+	mux.HandleFunc("GET /api/agents/{pane}/pr", rm.handlePR)
+	mux.HandleFunc("GET /api/agents/{pane}/pr/file", rm.handlePRFile)
 	mux.HandleFunc("POST /api/agents/{pane}/prompt", rm.handlePrompt)
 	mux.HandleFunc("POST /api/agents/{pane}/keys", rm.handleKeys)
 	mux.HandleFunc("POST /api/agents/{pane}/destroy", rm.handleDestroy)
