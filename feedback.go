@@ -26,7 +26,8 @@ import (
 //     when that list is empty).
 //  2. They go into .agentctl/pr-feedback.md, and the agent is asked to act
 //     on them: fix, commit, and write one reply per item into
-//     .agentctl/pr-replies.json. It pushes nothing and posts nothing.
+//     .agentctl/pr-replies.json. It posts nothing on GitHub itself; it
+//     runs agentctl ship when it is done.
 //  3. agentctl ship pushes, then posts those replies, so reviewers only read
 //     "fixed" once the fix is on GitHub.
 
@@ -42,7 +43,7 @@ const (
 	replyMark = "<!-- agentctl:reply -->"
 )
 
-var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}. They are in ` + feedbackFile + `. For each one: fix it when it is right; when you disagree, or it needs me to decide, say so instead of changing code. A comment that asks for nothing (thanks, a note) needs no change and no reply. Run the relevant tests and commit the fixes. Do not push, and do not post on GitHub. Then write one short reply per item into ` + repliesFile + `, as a JSON list of {"reply_to": <the number after "reply to" in the item's heading>, "body": "<what you changed, or why not>"}; agentctl ship posts them after it pushes. Do not commit .agentctl files.`
+var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}. They are in ` + feedbackFile + `. For each one: fix it when it is right; when you disagree, or it needs me to decide, say so instead of changing code. A comment that asks for nothing (thanks, a note) needs no change and no reply. Run the relevant tests and commit the fixes. Then write one short reply per item into ` + repliesFile + `, as a JSON list of {"reply_to": <the number after "reply to" in the item's heading>, "body": "<what you changed, or why not>"}. Do not commit .agentctl files, and do not post on GitHub yourself. Then run agentctl ship: it pushes and posts your replies.`
 
 // feedbackItem is one thing to act on: a review thread, a review's summary
 // or a PR comment.
@@ -381,8 +382,8 @@ func (a *app) feedback(args []string) error {
 	if a.isCaller(author) {
 		return nil
 	}
-	fmt.Printf("Sent %s from %s to %s. It fixes and commits; agentctl ship %s then pushes and posts its replies.\n",
-		plural(len(items), "comment"), pr.URL, firstNonEmpty(author.Name, author.PaneID), name)
+	fmt.Printf("Sent %s from %s to %s. It fixes, commits and runs agentctl ship, which pushes and posts its replies.\n",
+		plural(len(items), "comment"), pr.URL, firstNonEmpty(author.Name, author.PaneID))
 	return nil
 }
 
@@ -472,7 +473,7 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 				time.Since(since[author.PaneID+"|"+author.Kind]) >= authorSettle
 			if settled {
 				if err := a.handOver(t, author, c.url, items); err == nil {
-					a.tell(label+": "+plural(len(items), "PR comment")+" sent to the agent", "It fixes and commits. Then: agentctl ship "+name, "Glass", name)
+					a.tell(label+": "+plural(len(items), "PR comment")+" sent to the agent", "It fixes, commits and runs agentctl ship.", "Glass", name)
 				}
 				continue
 			}
