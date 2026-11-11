@@ -18,5 +18,8 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          # Our own Mac has the Go caches on disk. Saving them would pack and
+          # upload the whole build cache of the Mac after each job
+          cache: ${{ runner.environment == 'github-hosted' }}
       - name: Check
         run: make check
