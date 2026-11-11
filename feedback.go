@@ -30,6 +30,9 @@ import (
 //     runs agentctl ship when it is done.
 //  3. agentctl ship pushes, then posts those replies, so reviewers only read
 //     "fixed" once the fix is on GitHub.
+//
+// A PR that has merge conflicts with its base goes the same way: the agent
+// is asked to merge the base in and ship, once for each pushed commit.
 
 const (
 	feedbackFile      = ".agentctl/pr-feedback.md"
@@ -44,6 +47,8 @@ const (
 )
 
 var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}. They are in ` + feedbackFile + `. For each one: fix it when it is right; when you disagree, or it needs me to decide, say so instead of changing code. A comment that asks for nothing (thanks, a note) needs no change and no reply. Run the relevant tests and commit the fixes. Then write one short reply per item into ` + repliesFile + `, as a JSON list of {"reply_to": <the number after "reply to" in the item's heading>, "body": "<what you changed, or why not>"}. Do not commit .agentctl files, and do not post on GitHub yourself. Then run agentctl ship: it pushes and posts your replies.`
+
+var defaultConflictPrompt = `Your pull request {pr_url} has merge conflicts with {base}. Fix them now: run git fetch origin, then git merge origin/{base} (do not rebase, the branch is pushed). Resolve the conflicts so that both sides still work, run the relevant tests and commit the merge. Then run agentctl ship to push it. If you cannot tell which side is right, ask me instead of guessing.`
 
 // feedbackItem is one thing to act on: a review thread, a review's summary
 // or a PR comment.
@@ -61,9 +66,13 @@ type feedbackItem struct {
 // feedbackState remembers, per worktree, what the agent already got and what
 // a reply goes to.
 type feedbackState struct {
-	Sent     []int64           `json:"sent"`
-	Notified []int64           `json:"notified,omitempty"` // told you about, with no agent to send them to
-	Items    map[string]sentTo `json:"items,omitempty"`    // by reply_to
+	Sent     []int64 `json:"sent"`
+	Notified []int64 `json:"notified,omitempty"` // told you about, with no agent to send them to
+	// The PR's last commit when its merge conflicts went to the agent, and
+	// when you were told about them with no agent there. Once per commit.
+	Conflict         string            `json:"conflict,omitempty"`
+	ConflictNotified string            `json:"conflict_notified,omitempty"`
+	Items            map[string]sentTo `json:"items,omitempty"` // by reply_to
 }
 
 type sentTo struct {
@@ -93,6 +102,7 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $n) {
       author { login }
+      mergeable baseRefName headRefOid
       reviewThreads(first: 100) { nodes { isResolved path line originalLine
         comments(first: 50) { nodes { databaseId author { login __typename } body url } } } }
       reviews(first: 100) { nodes { databaseId author { login __typename } state body url } }
@@ -116,6 +126,9 @@ type ghNote struct {
 
 type ghPullFeedback struct {
 	Author        ghAuthor `json:"author"`
+	Mergeable     string   `json:"mergeable"` // MERGEABLE, CONFLICTING or UNKNOWN (GitHub has not looked yet)
+	BaseRefName   string   `json:"baseRefName"`
+	HeadRefOid    string   `json:"headRefOid"` // the PR's last commit
 	ReviewThreads struct {
 		Nodes []struct {
 			IsResolved   bool   `json:"isResolved"`
@@ -263,6 +276,29 @@ func postedBefore(worktree string, pr *ghPullFeedback) []int64 {
 	return ids
 }
 
+// conflictBase is the branch the PR has merge conflicts with, or "" when it
+// has none or the agent was already told (told: the PR commit it was told
+// for). A fix only counts once it is pushed, so the agent is not asked
+// again between its merge commit and ship.
+func conflictBase(pr *ghPullFeedback, told string) string {
+	if pr.Mergeable != "CONFLICTING" || (told != "" && told == pr.HeadRefOid) {
+		return ""
+	}
+	return firstNonEmpty(pr.BaseRefName, "main")
+}
+
+// feedbackWhat says what goes to the agent: "2 comments and merge conflicts".
+func feedbackWhat(items int, noun, conflict string) string {
+	var parts []string
+	if items > 0 {
+		parts = append(parts, plural(items, noun))
+	}
+	if conflict != "" {
+		parts = append(parts, "merge conflicts with "+conflict)
+	}
+	return strings.Join(parts, " and ")
+}
+
 func firstPositive(ns ...int) int {
 	for _, n := range ns {
 		if n > 0 {
@@ -302,20 +338,37 @@ func (a *app) isCaller(ag *Agent) bool {
 	return pane != "" && ag.PaneID == pane
 }
 
-// handOver writes the items for the agent and asks it to act on them.
-func (a *app) handOver(t *target, author *Agent, prURL string, items []feedbackItem) error {
-	if err := writeIn(t.path, feedbackFile, []byte(renderFeedback(prURL, items)), 0o644); err != nil {
-		return err
+// handOver writes the items for the agent and asks it to act on them, and
+// on the PR's merge conflicts with the branch conflict ("": none). The
+// conflicts come first: the merge can change what a comment is about.
+func (a *app) handOver(t *target, author *Agent, pull *ghPullFeedback, prURL string, items []feedbackItem, conflict string) error {
+	var prompts []string
+	if conflict != "" {
+		prompts = append(prompts, expand(firstNonEmpty(t.cfg.Prompts["conflict"], defaultConflictPrompt), map[string]string{"pr_url": prURL, "base": conflict}))
 	}
-	_ = t.repo.ExcludePath(t.path, ".agentctl/")
-	prompt := expand(firstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL})
+	shown := ""
+	if len(items) > 0 {
+		shown = renderFeedback(prURL, items)
+		if err := writeIn(t.path, feedbackFile, []byte(shown), 0o644); err != nil {
+			return err
+		}
+		_ = t.repo.ExcludePath(t.path, ".agentctl/")
+		prompts = append(prompts, expand(firstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL}))
+	}
+	prompt := strings.Join(prompts, "\n\n")
 	if a.isCaller(author) {
 		// The agent looked by itself: answer it here, not by typing into its own pane.
-		fmt.Printf("%s\n\n%s", prompt, renderFeedback(prURL, items))
+		fmt.Println(prompt)
+		if shown != "" {
+			fmt.Printf("\n%s", shown)
+		}
 	} else if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
 		return err
 	}
 	st := loadFeedback(t.path)
+	if conflict != "" {
+		st.Conflict = pull.HeadRefOid
+	}
 	for _, it := range items {
 		st.Sent = append(st.Sent, it.IDs...)
 		st.Items[strconv.FormatInt(it.ID, 10)] = sentTo{Kind: it.Kind, Author: it.Author}
@@ -355,35 +408,44 @@ func (a *app) feedback(args []string) error {
 	if err != nil {
 		return err
 	}
-	sent := loadFeedback(t.path).Sent
+	st := loadFeedback(t.path)
 	if a.o.all {
-		sent = nil
+		st.Sent, st.Conflict = nil, ""
 	}
-	items := feedbackItems(pull, slices.Concat(sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots)
-	if len(items) == 0 {
+	items := feedbackItems(pull, slices.Concat(st.Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots)
+	conflict := conflictBase(pull, st.Conflict)
+	if len(items) == 0 && conflict == "" {
 		fmt.Printf("No new comments on %s (--all sends every unresolved one again).\n", pr.URL)
 		return nil
 	}
+	show := func() {
+		if conflict != "" {
+			fmt.Printf("%s has merge conflicts with %s.\n", pr.URL, conflict)
+		}
+		if len(items) > 0 {
+			fmt.Print(renderFeedback(pr.URL, items))
+		}
+	}
 	if a.o.show || a.o.dryRun {
-		fmt.Print(renderFeedback(pr.URL, items))
+		show()
 		return nil
 	}
 	author := a.authorAgent(t, "")
 	switch {
 	case author == nil:
-		fmt.Print(renderFeedback(pr.URL, items))
+		show()
 		return fmt.Errorf("no agent runs in %s to send them to; start one with: agentctl %s", name, t.branch)
 	case author.AgentStatus == "blocked" && !a.isCaller(author):
 		return fmt.Errorf("the agent in %s is waiting for input; answer it first, then run agentctl feedback %s", name, name)
 	}
-	if err := a.handOver(t, author, pr.URL, items); err != nil {
+	if err := a.handOver(t, author, pull, pr.URL, items, conflict); err != nil {
 		return err
 	}
 	if a.isCaller(author) {
 		return nil
 	}
 	fmt.Printf("Sent %s from %s to %s. It fixes, commits and runs agentctl ship, which pushes and posts its replies.\n",
-		plural(len(items), "comment"), pr.URL, firstNonEmpty(author.Name, author.PaneID))
+		feedbackWhat(len(items), "comment", conflict), pr.URL, firstNonEmpty(author.Name, author.PaneID))
 	return nil
 }
 
@@ -403,7 +465,7 @@ type prCheck struct {
 var feedbackChecks = map[string]*prCheck{}
 
 // prFeedback checks the open PRs of worktrees whose repo has pr_feedback,
-// and hands new comments to the author once it is idle. The watch loop
+// and hands new comments and merge conflicts to the author once it is idle. The watch loop
 // calls it every few seconds, so an agent gets them right after it goes
 // idle; GitHub is only asked once per feedbackEvery for each worktree. It
 // runs beside the watch loop: gh calls take a while.
@@ -464,7 +526,8 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 			// What the agent got since the fetch (it may have looked itself) is in Sent.
 			st := loadFeedback(t.path)
 			items := feedbackItems(c.pull, slices.Concat(st.Sent, postedBefore(t.path, c.pull)), t.cfg.PRFeedbackBots)
-			if len(items) == 0 {
+			conflict := conflictBase(c.pull, st.Conflict)
+			if len(items) == 0 && conflict == "" {
 				continue
 			}
 			label := firstNonEmpty(w.Label, filepath.Base(t.path))
@@ -472,8 +535,8 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 			settled := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
 				time.Since(since[author.PaneID+"|"+author.Kind]) >= authorSettle
 			if settled {
-				if err := a.handOver(t, author, c.url, items); err == nil {
-					a.tell(label+": "+plural(len(items), "PR comment")+" sent to the agent", "It fixes, commits and runs agentctl ship.", "Glass", name)
+				if err := a.handOver(t, author, c.pull, c.url, items, conflict); err == nil {
+					a.tell(label+": "+feedbackWhat(len(items), "PR comment", conflict)+" sent to the agent", "It fixes, commits and runs agentctl ship.", "Glass", name)
 				}
 				continue
 			}
@@ -487,10 +550,20 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 						}
 					}
 				}
-				if len(fresh) > 0 {
+				if conflict != "" && st.ConflictNotified == c.pull.HeadRefOid {
+					conflict = ""
+				}
+				if len(fresh) > 0 || conflict != "" {
 					st.Notified = append(st.Notified, fresh...)
+					if conflict != "" {
+						st.ConflictNotified = c.pull.HeadRefOid
+					}
 					saveFeedback(t.path, st)
-					a.tell(label+": new PR comments", "No agent runs there. agentctl feedback "+name+" sends them to one.", "Ping", name)
+					what := "new PR comments"
+					if len(fresh) == 0 {
+						what = "merge conflicts with " + conflict
+					}
+					a.tell(label+": "+what, "No agent runs there. agentctl feedback "+name+" sends them to one.", "Ping", name)
 				}
 			}
 			// A busy agent gets them on a later check.
@@ -571,16 +644,20 @@ func (a *app) postReplies(t *target, prURL string) {
 }
 
 // newCommentsNote says, after ship pushed to an open PR, that the PR has
-// comments the agent has not had, so nobody has to remember to look.
+// comments the agent has not had or merge conflicts, so nobody has to
+// remember to look. GitHub often has not looked for conflicts yet right
+// after a push; the next agentctl feedback finds them then.
 func newCommentsNote(t *target, prURL string) {
 	pull, err := fetchPullFeedback(t.path, prURL)
 	if err != nil {
 		return
 	}
-	if n := len(feedbackItems(pull, slices.Concat(loadFeedback(t.path).Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots)); n > 0 {
+	st := loadFeedback(t.path)
+	n := len(feedbackItems(pull, slices.Concat(st.Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots))
+	if what := feedbackWhat(n, "new comment", conflictBase(pull, st.Conflict)); what != "" {
 		name := filepath.Base(t.path)
 		fmt.Printf("The PR has %s. If you are the agent in %s: run agentctl feedback and address them. If not: agentctl feedback %s sends them to it.\n",
-			plural(n, "new comment"), name, name)
+			what, name, name)
 	}
 }
 

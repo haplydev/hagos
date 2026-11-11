@@ -27,7 +27,8 @@ Usage:
   agentctl next                    focus the next agent that needs you
   agentctl ship [name]             push and open a PR (--draft: as a draft), and
                                    post the agent's replies to PR comments
-  agentctl feedback [name]         hand new PR comments to the agent
+  agentctl feedback [name]         hand new PR comments and merge conflicts to
+                                   the agent
                                    (--show: only print them, --all: also the
                                    ones it had); pr_feedback = true: automatic
   agentctl upload <file>...        put screenshots or videos on GitHub as

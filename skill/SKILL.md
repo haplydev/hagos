@@ -29,13 +29,14 @@ A second agent can review this branch (started by the user, or automatically aft
 
 ## Comments on the pull request
 
-Always look for comments on this branch's PR, without being asked. Once the branch has a PR, run `agentctl feedback` each time you come back to the work: when the user sends you a new message, and before you run `agentctl ship` again. It prints the comments you have not had yet (from reviewers, bots and the user), and what to do with them (they are also in `.agentctl/pr-feedback.md`). "No new comments" or "no open pull request" means there is nothing to do; go on with what you were asked. `agentctl ship` also tells you when the PR has new comments.
+Always look for comments on this branch's PR, without being asked. Once the branch has a PR, run `agentctl feedback` each time you come back to the work: when the user sends you a new message, and before you run `agentctl ship` again. It prints the comments you have not had yet (from reviewers, bots and the user), and what to do with them (they are also in `.agentctl/pr-feedback.md`). It also says when the PR has merge conflicts. "No new comments" or "no open pull request" means there is nothing to do; go on with what you were asked. `agentctl ship` also tells you when the PR has new comments or merge conflicts.
 
 The comments can also come as a message from agentctl ("People left comments on your pull request…"). Handle them the same way. `agentctl feedback --show` only prints them, and `--all` gives you every unresolved one again.
 
 - Fix what is right, say why for what you skip, run the tests, and commit. Do not post on GitHub yourself.
 - Write your replies into `.agentctl/pr-replies.json` as asked. Never commit `.agentctl/` files.
 - Then run `agentctl ship`, without being asked: it pushes and posts your replies.
+- Merge conflicts: fix them right away, before the comments. Run `git fetch origin` and `git merge origin/<base>` (do not rebase, the branch is pushed), resolve the conflicts so both sides still work, run the tests, commit the merge and run `agentctl ship`. Ask the user when you cannot tell which side is right.
 
 ## Other commands
 

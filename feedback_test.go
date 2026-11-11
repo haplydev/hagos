@@ -183,7 +183,7 @@ func TestHandOverToCaller(t *testing.T) {
 	}
 	tg := &target{path: wt, repo: &Repo{Primary: wt}}
 	out := captureStdout(t, func() {
-		if err := a.handOver(tg, me, "https://github.com/o/r/pull/7", items); err != nil {
+		if err := a.handOver(tg, me, &pull, "https://github.com/o/r/pull/7", items, ""); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -197,6 +197,50 @@ func TestHandOverToCaller(t *testing.T) {
 	}
 	if left := feedbackItems(&pull, loadFeedback(wt).Sent, []string{"coderabbitai"}); len(left) != 0 {
 		t.Errorf("not remembered as sent: %+v", left)
+	}
+}
+
+// A PR with merge conflicts goes to the agent once for each pushed commit.
+func TestHandOverConflict(t *testing.T) {
+	pull := ghPullFeedback{Mergeable: "CONFLICTING", BaseRefName: "main", HeadRefOid: "abc"}
+	if base := conflictBase(&pull, ""); base != "main" {
+		t.Fatalf("conflictBase = %q, want main", base)
+	}
+	if conflictBase(&ghPullFeedback{Mergeable: "UNKNOWN", HeadRefOid: "abc"}, "") != "" || conflictBase(&ghPullFeedback{Mergeable: "MERGEABLE"}, "") != "" {
+		t.Error("only CONFLICTING is a conflict")
+	}
+	wt := t.TempDir()
+	t.Setenv("HERDR_ENV", "1")
+	t.Setenv("HERDR_PANE_ID", "w1:p1")
+	t.Setenv("PATH", wt)
+	a := &app{h: Herdr{}}
+	tg := &target{path: wt, repo: &Repo{Primary: wt}}
+	out := captureStdout(t, func() {
+		if err := a.handOver(tg, &Agent{PaneID: "w1:p1"}, &pull, "https://github.com/o/r/pull/7", nil, "main"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	for _, s := range []string{"https://github.com/o/r/pull/7 has merge conflicts with main", "git merge origin/main", "agentctl ship"} {
+		if !strings.Contains(out, s) {
+			t.Errorf("output lacks %q:\n%s", s, out)
+		}
+	}
+	if strings.Contains(out, "People left comments") {
+		t.Errorf("no comments, so no comment prompt:\n%s", out)
+	}
+	if _, err := os.Stat(filepath.Join(wt, feedbackFile)); err == nil {
+		t.Error("no comments, so no feedback file")
+	}
+	st := loadFeedback(wt)
+	if conflictBase(&pull, st.Conflict) != "" {
+		t.Error("the agent must not be asked again before it pushed")
+	}
+	pull.HeadRefOid = "def" // it pushed, and the PR still has conflicts
+	if conflictBase(&pull, st.Conflict) != "main" {
+		t.Error("a new pushed commit with conflicts goes to the agent again")
+	}
+	if got := feedbackWhat(2, "comment", "main"); got != "2 comments and merge conflicts with main" {
+		t.Errorf("feedbackWhat = %q", got)
 	}
 }
 
