@@ -5,7 +5,7 @@ description: Manage the agentctl worktree you are running in — destroy it ("de
 
 # agentctl
 
-You are running in a git worktree that agentctl made for one task. It has its own branch, ports and Herdr workspace. The user can ask you to manage it. Run these from the worktree; they need no name. Only run them when the user asks, except `agentctl feedback` (see "Comments on the pull request").
+You are running in a git worktree that agentctl made for one task. It has its own branch, ports and Herdr workspace. The user can ask you to manage it. Run these from the worktree; they need no name. Only run them when the user asks, except `agentctl feedback` and the `agentctl ship` after it (see "Comments on the pull request").
 
 These commands work outside the worktree too: they use git's data in the main checkout and talk to Herdr. If a sandbox blocks them, ask to run the command outside the sandbox.
 
@@ -33,8 +33,9 @@ Always look for comments on this branch's PR, without being asked. Once the bran
 
 The comments can also come as a message from agentctl ("People left comments on your pull request…"). Handle them the same way. `agentctl feedback --show` only prints them, and `--all` gives you every unresolved one again.
 
-- Fix what is right, say why for what you skip, run the tests, and commit. Do not push and do not post on GitHub.
-- Write your replies into `.agentctl/pr-replies.json` as asked; `agentctl ship` posts them after it pushes. Never commit `.agentctl/` files.
+- Fix what is right, say why for what you skip, run the tests, and commit. Do not post on GitHub yourself.
+- Write your replies into `.agentctl/pr-replies.json` as asked. Never commit `.agentctl/` files.
+- Then run `agentctl ship`, without being asked: it pushes and posts your replies.
 
 ## Other commands
 
