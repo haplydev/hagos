@@ -10,7 +10,9 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    # The macOS job runs on our own Mac when the variable RUNNER_MACOS is set
+    # in the repo, and on GitHub's runner without it
+    runs-on: ${{ matrix.os == 'macos-latest' && vars.RUNNER_MACOS || matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
