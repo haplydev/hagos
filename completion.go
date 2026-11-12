@@ -180,6 +180,7 @@ _agentctl() {
     'feedback:hand new PR comments to the agent'
     'upload:put screenshots or videos on GitHub for a PR'
     'loop:prompts that run on a timer'
+    'queue:work that waits for room'
     'board:explain the change on Whiteboard'
     'destroy:stop the agent and remove the worktree'
     'config:show, edit or set up the config'
@@ -214,6 +215,7 @@ _agentctl() {
     '(--no-ship)--ship[the agent ships when done]' \
     '(--ship)--no-ship[turn off auto_ship]' \
     '--draft[ship as a draft]' \
+    '--now[start even when full, not in the queue]' \
     '1::->command' \
     '*:: :->args' && return
 
@@ -239,6 +241,8 @@ _agentctl() {
           _arguments $common '*:file:_files' ;;
         loop|loops)
           _arguments $common '--all[every result]' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
+        queue)
+          _arguments $common '--all[(rm) the whole queue]' '1:action:(list start rm)' '*:number:' ;;
         board|share|unshare)
           _arguments $common '1:worktree:_agentctl_names' ;;
         ship)

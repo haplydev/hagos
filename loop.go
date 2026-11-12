@@ -878,10 +878,17 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 		}
 		return inFront
 	}
-	// A machine at max_agents starts nothing more.
+	// A machine at max_agents, or with max_working agents at work, starts
+	// nothing more.
 	room := -1
-	if n := localMachine(lr.a.cfg).Cfg.MaxAgents; n > 0 {
-		room = max(n-len(agents), 0)
+	mc := localMachine(lr.a.cfg).Cfg
+	if mc.MaxAgents > 0 {
+		room = max(mc.MaxAgents-len(agents), 0)
+	}
+	if mc.MaxWorking > 0 {
+		if r := max(mc.MaxWorking-countWorking(agents), 0); room < 0 || r < room {
+			room = r
+		}
 	}
 
 	var starts []loopStart
@@ -971,7 +978,7 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 				continue
 			}
 			if room == 0 {
-				e.Waits = "this machine is at max_agents"
+				e.Waits = "this machine is full (max_agents, max_working)"
 				continue
 			}
 			s, err := lr.prepare(d, e, now)

@@ -35,13 +35,16 @@ const protocolVersion = 1
 var version = "dev"
 
 type MachineConfig struct {
-	Group     string   `toml:"group,omitempty"`      // --on <group> picks among these
-	Account   string   `toml:"account,omitempty"`    // the Claude account it is logged in to
-	MaxAgents int      `toml:"max_agents,omitempty"` // placement stops here (0: no limit)
-	Sleeps    bool     `toml:"sleeps,omitempty"`     // a laptop: picked last
-	Repos     []string `toml:"repos,omitempty"`      // repos it takes (default: all it has)
-	Target    string   `toml:"target,omitempty"`     // ssh target (machine add writes it; else herdr's)
-	Session   string   `toml:"session,omitempty"`    // herdr session there (default: default)
+	Group     string `toml:"group,omitempty"`      // --on <group> picks among these
+	Account   string `toml:"account,omitempty"`    // the Claude account it is logged in to
+	MaxAgents int    `toml:"max_agents,omitempty"` // placement stops here (0: no limit)
+	// MaxWorking stops placement while this many agents work (0: no limit).
+	// Idle and done agents leave room.
+	MaxWorking int      `toml:"max_working,omitempty"`
+	Sleeps     bool     `toml:"sleeps,omitempty"`  // a laptop: picked last
+	Repos      []string `toml:"repos,omitempty"`   // repos it takes (default: all it has)
+	Target     string   `toml:"target,omitempty"`  // ssh target (machine add writes it; else herdr's)
+	Session    string   `toml:"session,omitempty"` // herdr session there (default: default)
 }
 
 type Machine struct {
@@ -476,6 +479,7 @@ type nodeInfo struct {
 	Arch     string     `json:"arch"`
 	Hostname string     `json:"hostname"`
 	Agents   int        `json:"agents"`
+	Working  int        `json:"working,omitempty"` // agents working right now
 	Load     float64    `json:"load"`
 	CPUs     int        `json:"cpus"`
 	Repos    []nodeRepo `json:"repos"`
@@ -648,8 +652,31 @@ type candidate struct {
 }
 
 func (c candidate) full() bool {
-	return c.m.Cfg.MaxAgents > 0 && c.info != nil && c.info.Agents >= c.m.Cfg.MaxAgents
+	if c.info == nil {
+		return false
+	}
+	mc := c.m.Cfg
+	return (mc.MaxAgents > 0 && c.info.Agents >= mc.MaxAgents) || (mc.MaxWorking > 0 && c.info.Working >= mc.MaxWorking)
 }
+
+func countWorking(agents []Agent) int {
+	n := 0
+	for _, ag := range agents {
+		if ag.AgentStatus == "working" {
+			n++
+		}
+	}
+	return n
+}
+
+// limited tells whether the machine has max_agents or max_working.
+func (mc MachineConfig) limited() bool { return mc.MaxAgents > 0 || mc.MaxWorking > 0 }
+
+// noRoomError says no machine can take new work because the ones that may
+// are full (max_agents). Such work goes in the queue.
+type noRoomError struct{ msg string }
+
+func (e *noRoomError) Error() string { return e.msg }
 
 func (c candidate) describe() string {
 	if c.info == nil {
@@ -659,7 +686,11 @@ func (c candidate) describe() string {
 	if c.m.Cfg.MaxAgents > 0 {
 		agents += "/" + strconv.Itoa(c.m.Cfg.MaxAgents)
 	}
-	return fmt.Sprintf("%s (%s agents, load %.1f)", c.m.Name, agents, c.info.Load)
+	agents += " agents"
+	if c.m.Cfg.MaxWorking > 0 {
+		agents += fmt.Sprintf(", %d/%d working", c.info.Working, c.m.Cfg.MaxWorking)
+	}
+	return fmt.Sprintf("%s (%s, load %.1f)", c.m.Name, agents, c.info.Load)
 }
 
 // busy orders machines that may take work: awake before sleeping, then
@@ -690,6 +721,7 @@ func localInfo(a *app) *nodeInfo {
 	info := &nodeInfo{Protocol: protocolVersion, Version: version, Hostname: localName(), Load: loadAverage()}
 	agents, _ := a.h.Agents()
 	info.Agents = len(agents)
+	info.Working = countWorking(agents)
 	info.CPUs = numCPU()
 	for _, kr := range knownRepos(a.cfg) {
 		info.Repos = append(info.Repos, nodeRepo{Name: kr.Name, Path: kr.Path})
@@ -706,7 +738,7 @@ func (a *app) place(spec, repo string, repoCfg Config) (Machine, error) {
 	if !pinned && (spec == "local" || spec == localName()) {
 		// The usual case asks no other machine anything.
 		lm := localMachine(a.cfg)
-		if accepts(lm, repo, repoCfg) == "" && (lm.Cfg.MaxAgents == 0 || !(candidate{m: lm, info: localInfo(a)}).full()) {
+		if accepts(lm, repo, repoCfg) == "" && (!lm.Cfg.limited() || a.o.now || !(candidate{m: lm, info: localInfo(a)}).full()) {
 			return lm, nil
 		}
 	}
@@ -721,6 +753,7 @@ func (a *app) place(spec, repo string, repoCfg Config) (Machine, error) {
 		}
 		return ms[0], nil
 	}
+	anyFull := false
 	pick := func(ms []Machine) (best *candidate, skipped []string) {
 		var ok []candidate
 		var allowed []Machine
@@ -743,7 +776,8 @@ func (a *app) place(spec, repo string, repoCfg Config) (Machine, error) {
 				skipped = append(skipped, res.err.Error())
 			case repo != "" && !c.info.hasRepo(repo):
 				skipped = append(skipped, fmt.Sprintf("%s does not have %s", c.m.Name, repo))
-			case c.full():
+			case c.full() && !a.o.now: // --now: start anyway
+				anyFull = true
 				skipped = append(skipped, c.describe()+" is full")
 			default:
 				ok = append(ok, c)
@@ -764,7 +798,11 @@ func (a *app) place(spec, repo string, repoCfg Config) (Machine, error) {
 		skipped = append(skipped, more...)
 	}
 	if best == nil {
-		return Machine{}, fmt.Errorf("no machine can take this work:\n  %s", strings.Join(uniq(skipped), "\n  "))
+		msg := fmt.Sprintf("no machine can take this work:\n  %s", strings.Join(uniq(skipped), "\n  "))
+		if anyFull {
+			return Machine{}, &noRoomError{msg}
+		}
+		return Machine{}, errors.New(msg)
 	}
 	for _, s := range uniq(skipped) {
 		fmt.Fprintf(os.Stderr, "  skip: %s\n", s)
@@ -786,6 +824,8 @@ func forwardArgs(argv []string, name string) []string {
 			return append(out, argv[i:]...)
 		case a == "--on" || a == "--session":
 			i++
+			continue
+		case a == "--now": // placement is the hub's
 			continue
 		case strings.HasPrefix(a, "--on=") || strings.HasPrefix(a, "--session="):
 			continue

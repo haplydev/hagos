@@ -22,7 +22,7 @@ var nameCommands = map[string]bool{"go": true, "open": true, "destroy": true, "r
 	"dev": true, "review": true, "board": true, "share": true, "unshare": true, "feedback": true}
 
 // hubOnly commands are about this machine and its view of the others.
-var hubOnly = map[string]bool{"machine": true, "machines": true, "node": true, "watch": true, "next": true, "phone": true,
+var hubOnly = map[string]bool{"queue": true, "machine": true, "machines": true, "node": true, "watch": true, "next": true, "phone": true,
 	"completion": true, "__complete": true, "__preview": true, "__start-agent": true}
 
 // route sends a command to the machine it is for and tells whether it did.
@@ -228,6 +228,9 @@ func (a *app) startElsewhere(argv []string, repo string) error {
 		cfg.Agent = a.o.agent
 	}
 	m, err := a.place(a.o.on, repo, cfg)
+	if nr := (*noRoomError)(nil); errors.As(err, &nr) && !a.o.dryRun {
+		return a.enqueue(argv, repo, "", nr)
+	}
 	if err != nil {
 		return err
 	}

@@ -76,6 +76,9 @@ func (a *app) machineList() error {
 			if m.Cfg.MaxAgents > 0 {
 				agents += fmt.Sprintf("/%d", m.Cfg.MaxAgents)
 			}
+			if m.Cfg.MaxWorking > 0 {
+				agents += fmt.Sprintf(" (%d/%d working)", info.Working, m.Cfg.MaxWorking)
+			}
 			load = fmt.Sprintf("%.1f/%d", info.Load, info.CPUs)
 			ver = info.Version
 			var names []string
