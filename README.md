@@ -60,6 +60,7 @@ agentctl feedback eng-123         # the agent acts on PR comments and merge conf
 agentctl upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 agentctl loop list                # prompts that run on a timer, each run in a new worktree
 agentctl queue                    # work that waits until the machine has room (max_working)
+agentctl digest                   # the morning summary of what changed in your repos ([digest])
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
 agentctl watch --install          # notifications + local names, runs at login
@@ -250,6 +251,26 @@ agentctl loop pause sentry   # and resume
 ```
 
 A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. `agentctl loop add sentry` writes that for you, and `agentctl loop remove sentry` takes the table out again (it asks first when you set more keys there). The other keys come from the repo file, and the ones you set win. A loop runs on the machine `machine` names, else on the repo's `default_machine`, else on the machine whose own `config.toml` has it (loops in the config `machine sync` sends, `hub.toml`, do not run by themselves). For a group it is one of its machines, the same one every time, so the loop's history stays in one place. Each run costs tokens, also when it finds nothing: `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops under their repo, next to its agents, with their last result (tap one for all of it), Run now, Pause and Remove, and Add loop turns one on for a repo. Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
+
+## Digest
+
+Each morning the watch service sends you a summary of what changed in your repos since the last one. Turn it on in your home config:
+
+```toml
+[digest]
+at = ["07:00"]               # the default; days = ["mon", "tue", "wed", "thu", "fri"] for weekdays only
+# repos = ["myapp", "api"]   # default: every repo agentctl finds that has commits by you
+# model = "sonnet"           # the Claude model that writes it
+```
+
+At that time it fetches each repo and reads the new commits on origin's default branch, since the commit the last digest went up to. A merged PR counts as one change. Claude writes a short summary from them (no tools, so it only sees the commit messages), and it goes out like any notification: on the Mac, to the phone app, and to `push_url`. Without `claude` you get the list of commits. Repos you only cloned to read are left out, unless you list them in `repos`. When nothing changed, it sends nothing. A Mac that was asleep at that time sends it when it wakes.
+
+```sh
+agentctl digest                  # the last one, and when the next comes
+agentctl digest send             # make and send one now (--dry-run: only print it)
+```
+
+The last 30 are in `~/.local/state/agentctl/digests/`. `[digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to.
 
 ## Whiteboard
 
