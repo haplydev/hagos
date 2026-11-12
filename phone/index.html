@@ -130,7 +130,7 @@ select {
 .job .warn { margin-top: 6px; font-size: 14px; color: var(--working); display: flex; gap: 6px; }
 .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; white-space: nowrap; color: var(--dim); background: color-mix(in srgb, currentColor 13%, transparent); }
 .pill .spin { width: 10px; height: 10px; border-width: 1.5px; }
-.pill.running, .pill.waiting, .pill.warn { color: var(--working); }
+.pill.running, .pill.waiting, .pill.queued, .pill.warn { color: var(--working); }
 .pill.done { color: var(--done); }
 .pill.failed { color: var(--bad); }
 .x { flex: none; width: 28px; height: 28px; margin: -4px -6px -4px 0; border: 0; border-radius: 8px; background: none; color: var(--faint); font-size: 18px; line-height: 1; }
@@ -657,7 +657,7 @@ function renderHome() {
 
   // Finished starts stay for 15 minutes; ones with trouble until dismissed.
   const jobs = state.jobs.filter(j => !dismissed.has(j.id) &&
-    (j.status !== "done" || j.warnings || Date.now() - Date.parse(j.started) < 15 * 60e3));
+    (!["done", "queued"].includes(j.status) || j.warnings || Date.now() - Date.parse(j.started) < 15 * 60e3));
   const busy = jobs.some(j => j.status === "running" || j.status === "waiting");
   $("#jobsWrap").hidden = jobs.length === 0;
   $("#jobsTitle").textContent = busy ? "Starting" : "Recent starts";
@@ -938,12 +938,12 @@ $("#gc").addEventListener("click", async () => {
 
 function renderJob(j) {
   const warn = j.status === "done" && j.warnings;
-  const pill = { waiting: "queued", running: "starting", done: "started", failed: "failed" }[j.status] ?? j.status;
+  const pill = { waiting: "waiting", running: "starting", done: "started", queued: "in queue", failed: "failed" }[j.status] ?? j.status;
   const agent = j.name && state.agents.find(a => a.name === j.name);
   const name = !j.name ? "" : agent
     ? `<a href="#a/${encodeURIComponent(agent.pane)}">${esc(j.name)} ›</a>`
     : `<span class="mono">${esc(j.name)}</span>`;
-  const canDismiss = j.status === "done" || j.status === "failed";
+  const canDismiss = ["done", "queued", "failed"].includes(j.status);
   return `
     <div class="card job">
       <div class="top">

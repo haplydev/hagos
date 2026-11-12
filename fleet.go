@@ -678,6 +678,12 @@ type noRoomError struct{ msg string }
 
 func (e *noRoomError) Error() string { return e.msg }
 
+// downError says no machine can take new work because the ones that may did
+// not answer (asleep, offline). The queue tries such work again later.
+type downError struct{ msg string }
+
+func (e *downError) Error() string { return e.msg }
+
 func (c candidate) describe() string {
 	if c.info == nil {
 		return c.m.Name
@@ -753,7 +759,7 @@ func (a *app) place(spec, repo string, repoCfg Config) (Machine, error) {
 		}
 		return ms[0], nil
 	}
-	anyFull := false
+	anyFull, anyDown := false, false
 	pick := func(ms []Machine) (best *candidate, skipped []string) {
 		var ok []candidate
 		var allowed []Machine
@@ -773,6 +779,7 @@ func (a *app) place(spec, repo string, repoCfg Config) (Machine, error) {
 			c := candidate{m: res.m, info: res.val, err: res.err}
 			switch {
 			case c.err != nil:
+				anyDown = true
 				skipped = append(skipped, res.err.Error())
 			case repo != "" && !c.info.hasRepo(repo):
 				skipped = append(skipped, fmt.Sprintf("%s does not have %s", c.m.Name, repo))
@@ -799,8 +806,11 @@ func (a *app) place(spec, repo string, repoCfg Config) (Machine, error) {
 	}
 	if best == nil {
 		msg := fmt.Sprintf("no machine can take this work:\n  %s", strings.Join(uniq(skipped), "\n  "))
-		if anyFull {
+		switch {
+		case anyFull:
 			return Machine{}, &noRoomError{msg}
+		case anyDown:
+			return Machine{}, &downError{msg}
 		}
 		return Machine{}, errors.New(msg)
 	}

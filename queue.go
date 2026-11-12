@@ -37,6 +37,7 @@ type queueItem struct {
 	Task     string    `json:"task"`
 	Starting time.Time `json:"starting,omitzero"`
 	Failed   string    `json:"failed,omitempty"` // why it could not start; the watch service leaves it then
+	Waits    string    `json:"waits,omitempty"`  // why it waits, when not for room (machines down, a broken config)
 }
 
 type queueState struct {
@@ -249,6 +250,8 @@ func (a *app) queueList() error {
 		fmt.Fprintf(tw, "%d\t%s\t%s ago\t%s\t%s\t%s\n", it.ID, it.status(), shortDuration(now.Sub(it.Added)), it.Repo, orDash(it.On), truncate(it.Task, 60))
 		if it.Failed != "" {
 			failed = append(failed, fmt.Sprintf("#%d could not start: %s", it.ID, it.Failed))
+		} else if it.Waits != "" {
+			fmt.Fprintf(tw, "\t\t\t\t\twaits: %s\n", truncate(it.Waits, 100))
 		}
 	}
 	if err := tw.Flush(); err != nil {
@@ -278,7 +281,8 @@ func (a *app) queueList() error {
 func (a *app) queueStartNow(id int) error {
 	var it *queueItem
 	if err := updateQueue(func(st *queueState) {
-		if found := st.find(id); found != nil && found.status() != "starting" {
+		// A stuck start (Ctrl-C during queue start) may be started again.
+		if found := st.find(id); found != nil && (found.status() != "starting" || found.stuck(time.Now())) {
 			found.Starting, found.Failed = time.Now(), ""
 			it = found
 		}
@@ -376,26 +380,47 @@ func (qr *queueRunner) startNext() {
 			}
 		}
 		cfg, err := loadConfig(r)
-		if err == nil {
-			var m Machine
-			m, err = a.place(it.On, it.Repo, cfg)
-			if nr := (*noRoomError)(nil); errors.As(err, &nr) {
-				noRoom[it.Repo+"|"+it.On] = true
-				continue // the next may fit elsewhere
-			}
-			if err == nil {
-				qr.start(it, m)
-				return
-			}
+		if err != nil {
+			// Maybe half edited; try again next time.
+			qr.wait(it, "the config does not load: "+err.Error())
+			continue
 		}
-		qr.fail(it, err.Error())
+		m, err := a.place(it.On, it.Repo, cfg)
+		var nr *noRoomError
+		var de *downError
+		switch {
+		case errors.As(err, &nr):
+			qr.wait(it, "")
+			noRoom[it.Repo+"|"+it.On] = true // the next may fit elsewhere
+		case errors.As(err, &de):
+			qr.wait(it, de.msg) // asleep or offline machines come back
+			noRoom[it.Repo+"|"+it.On] = true
+		case err != nil:
+			qr.fail(it, err.Error())
+		default:
+			qr.start(it, m)
+			return
+		}
 	}
+}
+
+// wait notes why it waits, when that changes.
+func (qr *queueRunner) wait(it *queueItem, why string) {
+	why = strings.NewReplacer(":\n  ", ": ", "\n  ", "; ").Replace(why) // one line
+	if it.Waits == why {
+		return
+	}
+	_ = updateQueue(func(st *queueState) {
+		if found := st.find(it.ID); found != nil {
+			found.Waits = why
+		}
+	})
 }
 
 func (qr *queueRunner) fail(it *queueItem, why string) {
 	_ = updateQueue(func(st *queueState) {
 		if found := st.find(it.ID); found != nil {
-			found.Starting, found.Failed = time.Time{}, why
+			found.Starting, found.Failed, found.Waits = time.Time{}, why, ""
 		}
 	})
 	qr.a.tell(fmt.Sprintf("Queued #%d could not start", it.ID), why, "Ping", "")

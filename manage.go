@@ -201,8 +201,19 @@ func (a *app) list() error {
 	if counted > 0 {
 		fmt.Printf("\nCost at API prices, all Claude sessions in each worktree: %s total\n", formatUSD(total, true))
 	}
-	if n := len(loadQueue().Items); n > 0 {
-		notes = append(notes, fmt.Sprintf("%d queued, waiting for room (agentctl queue)", n))
+	waiting, failed := 0, 0
+	for _, it := range loadQueue().Items {
+		if it.Failed != "" {
+			failed++
+		} else {
+			waiting++
+		}
+	}
+	if waiting > 0 {
+		notes = append(notes, fmt.Sprintf("%d queued, waiting for room (agentctl queue)", waiting))
+	}
+	if failed > 0 {
+		notes = append(notes, fmt.Sprintf("%d queued could not start (agentctl queue)", failed))
 	}
 	if len(notes) > 0 {
 		fmt.Println()

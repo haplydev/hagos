@@ -69,7 +69,7 @@ type job struct {
 	Text    string    `json:"text"`
 	Repo    string    `json:"repo"`
 	Agent   string    `json:"agent"`
-	Status  string    `json:"status"` // waiting, running, done, failed
+	Status  string    `json:"status"` // waiting, running, done, queued (no room: agentctl queue), failed
 	Log     string    `json:"log"`
 	Name    string    `json:"name,omitempty"`     // the worktree, once known
 	Warn    []string  `json:"warnings,omitempty"` // "!!" lines from prepare and the like
@@ -804,6 +804,8 @@ var zleNoise = regexp.MustCompile(`(?m)^.*can't change option: zle\n`)
 
 var worktreeLine = regexp.MustCompile(`(?m)^\s*worktree\s+(\S+)`)
 
+var queuedLine = regexp.MustCompile(`(?m)^Queued as #[0-9]+`)
+
 // run starts the work like `agentctl ...` in a terminal tab would: through
 // an interactive login shell, so prepare commands get what your shell setup
 // gives a terminal (mise activate and the like usually live in .zshrc, which
@@ -833,6 +835,8 @@ func (rm *remote) run(j *job, args []string) {
 		if err != nil {
 			j.Status = "failed"
 			j.Log += "\n" + err.Error()
+		} else if queuedLine.MatchString(j.Log) {
+			j.Status = "queued" // waits for room; not started yet
 		} else {
 			j.Status = "done"
 		}

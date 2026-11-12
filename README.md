@@ -158,7 +158,8 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 - `agentctl queue` lists it: number, status, how long it has waited, repo and task. `agentctl list` says how many wait.
 - `agentctl queue start 4` starts #4 now, in your terminal, also when the machine is full. `--now` does the same when you start work: `agentctl --now "add dark mode"`.
 - `agentctl queue rm 4` drops it (`rm --all`: all of them).
-- Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again.
+- Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `agentctl queue` says why.
+- On the phone, work that went in the queue shows `in queue`, not `started`.
 
 `--on vm-1` names the machine, so it starts there right away, like before. Loops follow the same limits: a due run waits while the machine is full. The queue lives in `~/.local/state/agentctl/queue.json` on the machine you started the work from, and needs its watch service.
 
