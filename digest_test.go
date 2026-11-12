@@ -159,23 +159,30 @@ func TestTrimBody(t *testing.T) {
 }
 
 func TestFitPrompt(t *testing.T) {
-	big := strings.Repeat("why it changed ", 40)
 	var commits []digestCommit
 	for range maxDigestCommits {
-		commits = append(commits, digestCommit{Hash: "abc1234", Author: "Kari", Subject: "A change", Body: big})
+		commits = append(commits, digestCommit{Hash: "abc1234", Author: "Kari", Subject: "A change", Body: strings.Repeat("why it changed ", 40)})
 	}
-	d := digest{Since: time.Now()}
-	for range 5 {
-		d.Changes = append(d.Changes, repoChanges{Name: "myapp", Ref: "origin/main", Commits: commits})
+	// One repo is about 38 KB with bodies and 1.6 KB without.
+	prompt := func(repos int) string {
+		d := digest{Since: time.Now()}
+		for range repos {
+			d.Changes = append(d.Changes, repoChanges{Name: "myapp", Ref: "origin/main", Commits: commits})
+		}
+		return fitPrompt(d, "Kari")
 	}
-	if p := fitPrompt(d, "Kari"); !strings.Contains(p, "why it changed") {
-		t.Error("a prompt that fits lost its bodies")
-	}
-	for len(d.Changes) < 5000 {
-		d.Changes = append(d.Changes, d.Changes...)
-	}
-	p := fitPrompt(d, "Kari")
-	if len(p) > maxPromptBytes+100 || strings.Contains(p, "why it changed") || !strings.HasSuffix(p, "too many commits)\n") {
-		t.Errorf("too long: %d bytes, ends %q", len(p), p[len(p)-60:])
+	const cut = "too many commits)\n"
+	for _, tc := range []struct {
+		repos        int
+		bodies, cuts bool
+	}{
+		{2, true, false},   // fits as it is
+		{10, false, false}, // fits without bodies
+		{160, false, true}, // too long even without
+	} {
+		p := prompt(tc.repos)
+		if len(p) > maxPromptBytes+100 || strings.Contains(p, "why it changed") != tc.bodies || strings.HasSuffix(p, cut) != tc.cuts {
+			t.Errorf("%d repos: %d bytes, bodies %v, ends %q", tc.repos, len(p), strings.Contains(p, "why it changed"), p[len(p)-40:])
+		}
 	}
 }
