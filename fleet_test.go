@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -408,6 +409,31 @@ func TestFakeFleet(t *testing.T) {
 		}
 		if _, err := a.place("vm-2", "myapp", Config{Account: "work"}); err == nil || !strings.Contains(err.Error(), "account") {
 			t.Errorf("account: %v", err)
+		}
+	})
+
+	t.Run("placement when machines are down", func(t *testing.T) {
+		// vm-3 and vm-4 have no home in the fake fleet, so ssh fails.
+		c := cfg
+		c.Machines = map[string]MachineConfig{
+			"vm-1": {Group: "mixed"},
+			"vm-3": {Group: "mixed", Target: "vm-3"},
+			"vm-4": {Group: "down", Target: "vm-4"},
+			"vm-5": {Group: "down", Target: "vm-5"},
+		}
+		a := &app{cfg: c, h: Herdr{}}
+		var de *downError
+		var nr *noRoomError
+		// None answers and none is full: the queue keeps such work waiting.
+		if _, err := a.place("down", "myapp", Config{}); !errors.As(err, &de) {
+			t.Errorf("all down: %T %v, want a downError", err, err)
+		}
+		// One is full: that wins, so the work goes in the queue.
+		c.Machines["vm-1"] = MachineConfig{Group: "mixed", MaxAgents: 1}
+		_ = os.WriteFile(filepath.Join(root, "vm-1", "agents.json"), []byte(`{"result":{"agents":[{"name":"x","agent_status":"working"}]}}`), 0o644)
+		defer os.Remove(filepath.Join(root, "vm-1", "agents.json"))
+		if _, err := a.place("mixed", "myapp", Config{}); !errors.As(err, &nr) {
+			t.Errorf("one full, one down: %T %v, want a noRoomError", err, err)
 		}
 	})
 
