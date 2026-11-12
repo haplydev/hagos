@@ -354,7 +354,9 @@ func claudeDigest(model string, d digest) (string, error) {
 	cmd := exec.CommandContext(ctx, "claude", "-p",
 		"--model", model, "--output-format", "json", "--tools", "", "--no-session-persistence")
 	cmd.Stdin = strings.NewReader(fitPrompt(d, me))
-	// Not in a repo, so no project instructions come along.
+	// Not in a repo, so no project instructions come along. The user's own
+	// ~/.claude/CLAUDE.md still does, and can change the language: that is
+	// why the prompt asks for English.
 	cmd.Dir = stateDir()
 	out, err := cmd.Output()
 	return claudeResult(cmd.Dir, out, err)
