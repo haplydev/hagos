@@ -18,8 +18,6 @@
 # pr_feedback = true              # the watch service hands new PR comments to the agent
 # pr_feedback_bots = ["coderabbitai"]  # only these bots' PR comments go to the agent (not set: all bots)
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
-# upload = "gist"                 # agentctl upload puts screenshots in secret gists, so they show in the GitHub app;
-#                                 # anyone with a link can open them (default "branch": the repo's agentctl-assets branch)
 # dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
