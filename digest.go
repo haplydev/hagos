@@ -291,7 +291,7 @@ func plainDigest(d digest) string {
 }
 
 // digestPrompt gives Claude the commits and asks for a short summary.
-func digestPrompt(d digest, me string) string {
+func digestPrompt(d digest, me string, bodies bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, `Write my morning summary of what changed in my git repos since %s. Below are the commits that landed on each repo's main branch.
 
@@ -299,7 +299,7 @@ func digestPrompt(d digest, me string) string {
 - Then, for each repo with changes, its name on its own line and 1 to 5 short bullets ("- ") about what changed and why it matters. Group commits by topic, do not list them one by one.
 - Say who did it when it was not me (I am %s).
 - Plain text for a phone notification: no Markdown headers, bold or links. At most about 20 lines.
-- Short, simple words. Answer with only the summary.
+- Write in English, with short, simple words. Answer with only the summary.
 
 `, d.Since.Format("Mon 2 Jan 15:04"), firstNonEmpty(me, "the repo owner"))
 	for _, rc := range d.Changes {
@@ -313,8 +313,9 @@ func digestPrompt(d digest, me string) string {
 		b.WriteString(")\n")
 		for _, c := range rc.Commits {
 			fmt.Fprintf(&b, "* %s %s (%s)\n", c.Hash, c.Subject, c.Author)
-			if body := trimBody(c.Body, 600); body != "" {
-				b.WriteString(indent(body) + "\n")
+			if body := trimBody(c.Body, 600); bodies && body != "" {
+				b.WriteString(indent(body))
+				b.WriteString("\n")
 			}
 		}
 		if len(rc.Commits) == maxDigestCommits {
@@ -349,12 +350,32 @@ func claudeDigest(model string, d digest) (string, error) {
 	me, _ := git(".", "config", "--global", "user.name")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "claude", "-p", digestPrompt(d, me),
+	// On stdin: a week of commits can be more than one argument may hold.
+	cmd := exec.CommandContext(ctx, "claude", "-p",
 		"--model", model, "--output-format", "json", "--tools", "", "--no-session-persistence")
+	cmd.Stdin = strings.NewReader(fitPrompt(d, me))
 	// Not in a repo, so no project instructions come along.
 	cmd.Dir = stateDir()
 	out, err := cmd.Output()
 	return claudeResult(cmd.Dir, out, err)
+}
+
+// maxPromptBytes keeps the prompt well inside the model's context.
+const maxPromptBytes = 200_000
+
+// fitPrompt is the prompt, without commit bodies when it is too long, and
+// cut at a line end when even that is too long.
+func fitPrompt(d digest, me string) string {
+	p := digestPrompt(d, me, true)
+	if len(p) <= maxPromptBytes {
+		return p
+	}
+	p = digestPrompt(d, me, false)
+	if len(p) <= maxPromptBytes {
+		return p
+	}
+	cut := strings.LastIndex(p[:maxPromptBytes], "\n")
+	return p[:cut+1] + "(the rest is cut: too many commits)\n"
 }
 
 // pushLimit keeps the text inside what a web push may carry (about 4 KB).

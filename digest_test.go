@@ -131,7 +131,7 @@ func TestDigestText(t *testing.T) {
 	if full := d.fullText(time.Now()); !strings.Contains(full, "already:\n- broken: no network\n") {
 		t.Errorf("full = %q", full)
 	}
-	prompt := digestPrompt(d, "Kari")
+	prompt := digestPrompt(d, "Kari", true)
 	if !strings.Contains(prompt, "I am Kari") || !strings.Contains(prompt, "## myapp") || strings.Contains(prompt, "## broken") {
 		t.Errorf("prompt = %s", prompt)
 	}
@@ -155,5 +155,27 @@ func TestTrimBody(t *testing.T) {
 	}
 	if got := trimBody(strings.Repeat("x", 50), 10); got != "xxxxxxxxxx …" {
 		t.Errorf("long = %q", got)
+	}
+}
+
+func TestFitPrompt(t *testing.T) {
+	big := strings.Repeat("why it changed ", 40)
+	var commits []digestCommit
+	for range maxDigestCommits {
+		commits = append(commits, digestCommit{Hash: "abc1234", Author: "Kari", Subject: "A change", Body: big})
+	}
+	d := digest{Since: time.Now()}
+	for range 5 {
+		d.Changes = append(d.Changes, repoChanges{Name: "myapp", Ref: "origin/main", Commits: commits})
+	}
+	if p := fitPrompt(d, "Kari"); !strings.Contains(p, "why it changed") {
+		t.Error("a prompt that fits lost its bodies")
+	}
+	for len(d.Changes) < 5000 {
+		d.Changes = append(d.Changes, d.Changes...)
+	}
+	p := fitPrompt(d, "Kari")
+	if len(p) > maxPromptBytes+100 || strings.Contains(p, "why it changed") || !strings.HasSuffix(p, "too many commits)\n") {
+		t.Errorf("too long: %d bytes, ends %q", len(p), p[len(p)-60:])
 	}
 }
