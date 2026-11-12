@@ -67,6 +67,7 @@ func (a *app) watch() error {
 	}()
 	cache := &routeCache{global: a.cfg}
 	loops := newLoopRunner(a)
+	queue := &queueRunner{a: a}
 
 	type state struct {
 		status string
@@ -154,6 +155,7 @@ func (a *app) watch() error {
 			a.markUnpushed(wss, agents, reviewTabs)
 			a.updateDiffBases(wss)
 			loops.tick(wss, agents)
+			queue.tick() // starts on its own goroutine
 		}
 		if !first && tick%feedbackTick == 0 {
 			a.prFeedback(wss, agents, reviewTabs, maps.Clone(since)) // it reads on its own goroutine

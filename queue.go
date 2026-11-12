@@ -1,0 +1,545 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"text/tabwriter"
+	"time"
+)
+
+// The queue holds new work that found no room: every machine that may take
+// it is full (max_agents, or max_working agents at work). The watch service
+// starts it, oldest first, once a machine has room again.
+//
+// Due loop runs wait in the same queue, so they take turns with other work.
+// The loop runner puts them in; when one's turn comes and this machine has
+// room, the queue sets Go, and the loop runner starts it on its next tick
+// (it writes the run's prompt then, from the newest results). It lives on the machine you started the work from
+// (the hub), which places it like `agentctl <task>` would.
+
+const (
+	queueStartTimeout = 30 * time.Minute // a start that takes longer was cut off
+	queueFleetCheck   = 30 * time.Second // how often the queue asks other machines for room
+	queueSettle       = time.Minute      // after a start: a new agent is not working yet, so it does not count for max_working
+)
+
+type queueItem struct {
+	ID       int       `json:"id"`
+	Added    time.Time `json:"added"`
+	Repo     string    `json:"repo"`
+	Primary  string    `json:"primary,omitempty"` // the repo here; "" when only another machine has it
+	On       string    `json:"on,omitempty"`      // --on as given
+	Args     []string  `json:"args"`              // agentctl's arguments, without --on, --repo and --session
+	Task     string    `json:"task"`
+	Starting time.Time `json:"starting,omitzero"`
+	Failed   string    `json:"failed,omitempty"` // why it could not start; the watch service leaves it then
+	Waits    string    `json:"waits,omitempty"`  // why it waits, when not for room (machines down, a broken config)
+	Loop     string    `json:"loop,omitempty"`   // a due run of this loop (repo/loop); the loop runner starts it
+	Go       bool      `json:"go,omitempty"`     // the loop run's turn came: the loop runner starts it
+}
+
+type queueState struct {
+	Last  int          `json:"last"` // the last ID handed out
+	Items []*queueItem `json:"items"`
+}
+
+func queueFile() string { return filepath.Join(stateDir(), "queue.json") }
+
+func loadQueue() *queueState {
+	st := &queueState{}
+	if data, err := os.ReadFile(queueFile()); err == nil {
+		_ = json.Unmarshal(data, st)
+	}
+	return st
+}
+
+func updateQueue(f func(st *queueState)) error {
+	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(stateDir(), "queue.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	st := loadQueue()
+	f(st)
+	if len(st.Items) == 0 {
+		st.Last = 0 // keeps the numbers short
+	}
+	data, _ := json.MarshalIndent(st, "", "  ")
+	tmp := queueFile() + ".tmp"
+	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, queueFile())
+}
+
+func (st *queueState) find(id int) *queueItem {
+	for _, it := range st.Items {
+		if it.ID == id {
+			return it
+		}
+	}
+	return nil
+}
+
+func (st *queueState) remove(id int) {
+	st.Items = slices.DeleteFunc(st.Items, func(it *queueItem) bool { return it.ID == id })
+}
+
+// waiting tells whether the watch service may start it.
+func (it *queueItem) waiting() bool {
+	return it.Failed == "" && it.Starting.IsZero() && !it.Go
+}
+
+// stuck tells whether its start was cut off, like when the watch service
+// stopped meanwhile. It may have started anyway, so it is not tried again.
+func (it *queueItem) stuck(now time.Time) bool {
+	return it.Failed == "" && !it.Starting.IsZero() && now.Sub(it.Starting) > queueStartTimeout
+}
+
+func (it *queueItem) status() string {
+	switch {
+	case it.Failed != "":
+		return "failed"
+	case !it.Starting.IsZero() || it.Go:
+		return "starting"
+	}
+	return "waiting"
+}
+
+// repoArg is --repo for starting it: the path here, else the name.
+func (it *queueItem) repoArg(local bool) string {
+	if local && it.Primary != "" {
+		return it.Primary
+	}
+	return it.Repo
+}
+
+// queueArgs is argv without what the queue sets itself when it starts the
+// work: where (--on, --repo), the herdr session, and --now.
+func queueArgs(argv []string) []string {
+	var out []string
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		name, _, hasValue := strings.Cut(a, "=")
+		switch {
+		case a == "--":
+			return append(out, argv[i:]...)
+		case a == "--now":
+			continue
+		case slices.Contains([]string{"--on", "--session", "--repo", "-r"}, a):
+			i++
+			continue
+		case hasValue && slices.Contains([]string{"--on", "--session", "--repo"}, name):
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// enqueue puts new work that found no room in the queue.
+func (a *app) enqueue(argv []string, repo, primary string, why *noRoomError) error {
+	task := strings.Join(a.o.args, " ")
+	if task == "" && a.o.branch != "" {
+		task = "-b " + a.o.branch
+	}
+	it := &queueItem{Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, Args: queueArgs(argv), Task: firstNonEmpty(task, "(no task)")}
+	ahead := 0
+	if err := updateQueue(func(st *queueState) {
+		st.Last++
+		it.ID = st.Last
+		for _, o := range st.Items {
+			if o.Failed == "" {
+				ahead++
+			}
+		}
+		st.Items = append(st.Items, it)
+	}); err != nil {
+		return err
+	}
+	_, reasons, _ := strings.Cut(why.msg, "\n")
+	fmt.Fprintf(os.Stderr, "No room for new work:\n%s\n", reasons)
+	where := "first in line"
+	if ahead > 0 {
+		where = fmt.Sprintf("%d ahead of it", ahead)
+	}
+	fmt.Printf("Queued as #%d (%s). The watch service starts it when there is room.\n", it.ID, where)
+	fmt.Printf("agentctl queue lists the queue; agentctl queue start %d starts it now.\n", it.ID)
+	if !watchServiceRunning() {
+		fmt.Fprintln(os.Stderr, "warning: the watch service is not running, so nothing starts it (agentctl watch --install)")
+	}
+	return nil
+}
+
+func (a *app) queueCmd(args []string) error {
+	sub := "list"
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	switch sub {
+	case "list", "ls":
+		return a.queueList()
+	case "rm", "remove", "drop":
+		var ids []int
+		if !a.o.all {
+			var err error
+			if ids, err = queueIDs(args); err != nil {
+				return err
+			}
+		}
+		var missing, loops []string
+		err := updateQueue(func(st *queueState) {
+			if a.o.all {
+				for _, it := range st.Items {
+					ids = append(ids, it.ID)
+				}
+			}
+			for _, id := range ids {
+				it := st.find(id)
+				if it == nil {
+					missing = append(missing, "#"+strconv.Itoa(id))
+					continue
+				}
+				if it.Loop != "" {
+					loops = append(loops, it.Loop)
+				}
+				st.remove(id)
+			}
+		})
+		if err != nil {
+			return err
+		}
+		// A loop run taken out of the queue is skipped; else the loop
+		// runner puts it back.
+		if len(loops) > 0 {
+			err = updateLoops(func(st *loopsState) {
+				for _, key := range loops {
+					st.entry(key).Due = false
+				}
+			})
+			for _, key := range loops {
+				fmt.Printf("Skipped this run of loop %s; the next comes at its time.\n", key)
+			}
+		}
+		if err == nil && len(missing) > 0 {
+			err = fmt.Errorf("not in the queue: %s", strings.Join(missing, ", "))
+		}
+		return err
+	case "start", "run":
+		ids, err := queueIDs(args)
+		if err != nil {
+			return err
+		}
+		if len(ids) != 1 {
+			return errors.New("usage: agentctl queue start <n>")
+		}
+		return a.queueStartNow(ids[0])
+	}
+	return fmt.Errorf("unknown queue command %q (list, start <n>, rm <n>... or rm --all)", sub)
+}
+
+func queueIDs(args []string) ([]int, error) {
+	if len(args) == 0 {
+		return nil, errors.New("which one? Give its number from agentctl queue")
+	}
+	var ids []int
+	for _, s := range args {
+		id, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
+		if err != nil {
+			return nil, fmt.Errorf("%q is not a queue number (see agentctl queue)", s)
+		}
+		ids = append(ids, id)
+	}
+	return ids, nil
+}
+
+func (a *app) queueList() error {
+	st := loadQueue()
+	if len(st.Items) == 0 {
+		fmt.Println("The queue is empty. New work goes here when every machine is full (max_agents, max_working).")
+		return nil
+	}
+	now := time.Now()
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "#\tSTATUS\tQUEUED\tREPO\tON\tTASK")
+	var failed []string
+	for _, it := range st.Items {
+		fmt.Fprintf(tw, "%d\t%s\t%s ago\t%s\t%s\t%s\n", it.ID, it.status(), shortDuration(now.Sub(it.Added)), it.Repo, orDash(it.On), truncate(it.Task, 60))
+		if it.Failed != "" {
+			failed = append(failed, fmt.Sprintf("#%d could not start: %s", it.ID, it.Failed))
+		} else if it.Waits != "" {
+			fmt.Fprintf(tw, "\t\t\t\t\twaits: %s\n", truncate(it.Waits, 100))
+		}
+	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	fmt.Println()
+	for _, f := range failed {
+		fmt.Println("! " + f)
+	}
+	if len(failed) > 0 {
+		fmt.Println("  agentctl queue start <n> tries again, rm <n> drops it.")
+	}
+	lm := localMachine(a.cfg)
+	if lm.Cfg.limited() {
+		fmt.Printf("This machine: %s.\n", (candidate{m: lm, info: localInfo(a)}).describe())
+	} else if len(remoteMachines(a.cfg)) == 0 {
+		fmt.Println("This machine has no max_agents or max_working, so the watch service starts these right away.")
+	}
+	if !watchServiceRunning() {
+		fmt.Println("! The watch service is not running, so nothing starts them (agentctl watch --install).")
+	}
+	return nil
+}
+
+// queueStartNow starts queued work in this terminal, also when there is no
+// room.
+func (a *app) queueStartNow(id int) error {
+	var it *queueItem
+	if err := updateQueue(func(st *queueState) {
+		// A stuck start (Ctrl-C during queue start) may be started again.
+		if found := st.find(id); found != nil && (found.status() != "starting" || found.stuck(time.Now())) {
+			found.Starting, found.Failed = time.Now(), ""
+			it = found
+		}
+	}); err != nil {
+		return err
+	}
+	if it == nil {
+		return fmt.Errorf("#%d is not in the queue, or is starting already (see agentctl queue)", id)
+	}
+	if it.Loop != "" {
+		// The loop runner starts it, with the run's prompt.
+		if err := updateQueue(func(st *queueState) {
+			if found := st.find(id); found != nil {
+				found.Starting, found.Go = time.Time{}, true
+			}
+		}); err != nil {
+			return err
+		}
+		fmt.Printf("The watch service starts this run of loop %s within a few seconds.\n", it.Loop)
+		if !watchServiceRunning() {
+			fmt.Println("! The watch service is not running, so nothing starts it (agentctl watch --install).")
+		}
+		return nil
+	}
+	args := []string{"--now", "--repo", it.repoArg(true)}
+	if it.On != "" {
+		args = append(args, "--on", it.On)
+	}
+	if a.o.session != "" {
+		args = append(args, "--session", a.o.session)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		self = "agentctl"
+	}
+	cmd := exec.Command(self, append(args, it.Args...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	runErr := cmd.Run()
+	_ = updateQueue(func(st *queueState) {
+		if runErr == nil {
+			st.remove(id)
+		} else if found := st.find(id); found != nil {
+			found.Starting, found.Failed = time.Time{}, "agentctl queue start failed; see its output"
+		}
+	})
+	if runErr != nil {
+		return errAlreadyShown
+	}
+	return nil
+}
+
+// queueRunner is the watch service's part: it starts queued work when a
+// machine has room, one at a time.
+type queueRunner struct {
+	a         *app
+	busy      atomic.Bool
+	lastFleet time.Time
+	lastStart time.Time
+}
+
+func (qr *queueRunner) tick() {
+	if len(loadQueue().Items) == 0 || !qr.busy.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer qr.busy.Store(false)
+		qr.startNext()
+	}()
+}
+
+// startNext starts the oldest queued work that has room. Work that cannot
+// go anywhere for another reason than room is marked failed, and stays for
+// you to look at.
+func (qr *queueRunner) startNext() {
+	a := qr.a
+	lm := localMachine(a.cfg)
+	if !lm.Cfg.limited() {
+		// No limit here: loop runs go at once, all of them, as before
+		// the queue. The waits below are for limits.
+		for _, it := range loadQueue().Items {
+			if it.Loop != "" && it.waiting() {
+				qr.letGo(it, false)
+			}
+		}
+	}
+	if time.Since(qr.lastStart) < queueSettle {
+		return
+	}
+	// This machine first: a quick look.
+	agents, err := a.h.Agents()
+	if err != nil {
+		return
+	}
+	localFull := (candidate{m: lm, info: &nodeInfo{Agents: len(agents), Working: countWorking(agents)}}).full()
+	if len(remoteMachines(a.cfg)) > 0 {
+		// Asking every machine is slow; room does not come that often.
+		if time.Since(qr.lastFleet) < queueFleetCheck {
+			return
+		}
+		qr.lastFleet = time.Now()
+	} else if localFull {
+		return
+	}
+	now := time.Now()
+	noRoom := map[string]bool{} // repo and --on that found no room in this pass
+	for _, it := range loadQueue().Items {
+		if it.stuck(now) {
+			qr.fail(it, "its start was cut off; look for it in agentctl list before you start it again")
+			continue
+		}
+		if !it.waiting() || noRoom[it.Repo+"|"+it.On] {
+			continue
+		}
+		if it.Loop != "" {
+			// A loop runs on this machine.
+			if !localFull && qr.letGo(it, true) {
+				return
+			}
+			continue
+		}
+		r := &Repo{Name: it.Repo}
+		if it.Primary != "" {
+			if found, err := findRepo(it.Primary); err == nil {
+				r = found
+			}
+		}
+		cfg, err := loadConfig(r)
+		if err != nil {
+			// Maybe half edited; try again next time.
+			qr.wait(it, "the config does not load: "+err.Error())
+			continue
+		}
+		m, err := a.place(it.On, it.Repo, cfg)
+		var nr *noRoomError
+		var de *downError
+		switch {
+		case errors.As(err, &nr):
+			qr.wait(it, "")
+			noRoom[it.Repo+"|"+it.On] = true // the next may fit elsewhere
+		case errors.As(err, &de):
+			qr.wait(it, de.msg) // asleep or offline machines come back
+			noRoom[it.Repo+"|"+it.On] = true
+		case err != nil:
+			qr.fail(it, err.Error())
+		default:
+			qr.start(it, m)
+			return
+		}
+	}
+}
+
+// letGo gives a loop run its turn: the loop runner starts it. settle holds
+// back the next start a minute, for max_working.
+func (qr *queueRunner) letGo(it *queueItem, settle bool) bool {
+	ok := false
+	_ = updateQueue(func(st *queueState) {
+		if found := st.find(it.ID); found != nil && found.waiting() {
+			found.Go, ok = true, true
+		}
+	})
+	if ok && settle {
+		qr.lastStart = time.Now()
+	}
+	if ok {
+		fmt.Printf("%s  queue: #%d, loop %s, may start\n", time.Now().Format("15:04:05"), it.ID, it.Loop)
+	}
+	return ok
+}
+
+// wait notes why it waits, when that changes.
+func (qr *queueRunner) wait(it *queueItem, why string) {
+	why = strings.NewReplacer(":\n  ", ": ", "\n  ", "; ").Replace(why) // one line
+	if it.Waits == why {
+		return
+	}
+	_ = updateQueue(func(st *queueState) {
+		if found := st.find(it.ID); found != nil {
+			found.Waits = why
+		}
+	})
+}
+
+func (qr *queueRunner) fail(it *queueItem, why string) {
+	_ = updateQueue(func(st *queueState) {
+		if found := st.find(it.ID); found != nil {
+			found.Starting, found.Failed, found.Waits = time.Time{}, why, ""
+		}
+	})
+	qr.a.tell(fmt.Sprintf("Queued #%d could not start", it.ID), why, "Ping", "")
+}
+
+// start runs it on m like `agentctl <task>` in a terminal, through your
+// login shell, so prepare commands find your tools. --on names the machine,
+// so it does not wait for room again.
+func (qr *queueRunner) start(it *queueItem, m Machine) {
+	claimed := false
+	_ = updateQueue(func(st *queueState) {
+		// It may have been dropped or started by hand meanwhile.
+		if found := st.find(it.ID); found != nil && found.waiting() {
+			found.Starting, claimed = time.Now(), true
+		}
+	})
+	if !claimed {
+		return
+	}
+	on := m.Name
+	if m.Local {
+		on = "local"
+	}
+	args := []string{"--on", on, "--repo", it.repoArg(m.Local)}
+	if qr.a.o.session != "" {
+		args = append(args, "--session", qr.a.o.session)
+	}
+	args = append(args, it.Args...)
+	qr.lastStart = time.Now()
+	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, it.Task)
+	out, err := agentctlInShell(args).CombinedOutput()
+	qr.lastStart = time.Now() // the agent starts working after agentctl returns
+	if err != nil {
+		log := strings.TrimSpace(zleNoise.ReplaceAllString(string(out), ""))
+		why, _ := startError(log)
+		fmt.Printf("%s  queue: #%d could not start: %v\n%s\n", time.Now().Format("15:04:05"), it.ID, err, log)
+		qr.fail(it, why)
+		return
+	}
+	_ = updateQueue(func(st *queueState) { st.remove(it.ID) })
+	qr.a.tell("Started from the queue", it.Repo+" · "+truncate(it.Task, 80), "", "")
+}

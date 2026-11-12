@@ -384,8 +384,7 @@ type loopsState struct {
 type loopEntry struct {
 	Schedule string     `json:"schedule,omitempty"` // the schedule Next was worked out from
 	Next     time.Time  `json:"next"`
-	Due      bool       `json:"due,omitempty"`   // a run waits for room
-	Waits    string     `json:"waits,omitempty"` // why a due run waits when the loop has room
+	Due      bool       `json:"due,omitempty"` // a run waits for room
 	Paused   bool       `json:"paused,omitempty"`
 	PausedAt time.Time  `json:"paused_at,omitzero"` // when you paused it
 	Nothing  int        `json:"nothing,omitempty"`  // runs in a row that found nothing (backoff)
@@ -811,8 +810,18 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 		mine = append(mine, d)
 	}
 	if len(mine) == 0 {
+		syncLoopQueue(nil, nil)
 		return
 	}
+	// Due runs wait in the queue (queue.go) for their turn.
+	mayStart := map[string]bool{}
+	for _, it := range loadQueue().Items {
+		if it.Loop != "" && it.Go {
+			mayStart[it.Loop] = true
+		}
+	}
+	wants := map[string]loopDef{} // due runs that wait for their turn
+	var started []string
 
 	// What the agents in each worktree do.
 	pathOf := map[string]string{}
@@ -878,12 +887,6 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 		}
 		return inFront
 	}
-	// A machine at max_agents starts nothing more.
-	room := -1
-	if n := localMachine(lr.a.cfg).Cfg.MaxAgents; n > 0 {
-		room = max(n-len(agents), 0)
-	}
-
 	var starts []loopStart
 	type note struct{ title, body, target string }
 	var notes []note
@@ -966,14 +969,14 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 				e.Due = true
 				e.Next = l.next(now, e.Nothing)
 			}
-			e.Waits = ""
 			if !e.Due || !e.hasRoom(l) {
 				continue
 			}
-			if room == 0 {
-				e.Waits = "this machine is at max_agents"
+			if !mayStart[key] {
+				wants[key] = d // not its turn yet
 				continue
 			}
+			started = append(started, key) // out of the queue, also when it fails
 			s, err := lr.prepare(d, e, now)
 			if err != nil {
 				e.Due = false
@@ -983,11 +986,9 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 			e.Due = false
 			e.Runs = append(e.Runs, s.run)
 			starts = append(starts, s)
-			if room > 0 {
-				room--
-			}
 		}
 	})
+	syncLoopQueue(wants, started)
 	for _, n := range notes {
 		lr.a.tell(n.title, n.body, "Glass", n.target)
 	}
@@ -1010,6 +1011,52 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 			}
 		}
 	}
+}
+
+// syncLoopQueue makes the queue hold one item for each loop run in wants,
+// and none for the other loops (started, skipped, paused, removed).
+func syncLoopQueue(wants map[string]loopDef, started []string) {
+	needs := func(st *queueState) bool {
+		have := map[string]bool{}
+		for _, it := range st.Items {
+			if it.Loop == "" {
+				continue
+			}
+			if _, ok := wants[it.Loop]; !ok || slices.Contains(started, it.Loop) {
+				return true
+			}
+			have[it.Loop] = true
+		}
+		for key := range wants {
+			if !have[key] && !slices.Contains(started, key) {
+				return true
+			}
+		}
+		return false
+	}
+	if !needs(loadQueue()) {
+		return // most ticks: no write
+	}
+	_ = updateQueue(func(st *queueState) {
+		have := map[string]bool{}
+		st.Items = slices.DeleteFunc(st.Items, func(it *queueItem) bool {
+			if it.Loop == "" {
+				return false
+			}
+			_, ok := wants[it.Loop]
+			gone := !ok || slices.Contains(started, it.Loop)
+			have[it.Loop] = !gone
+			return gone
+		})
+		for _, key := range sortedKeys(wants) {
+			if have[key] || slices.Contains(started, key) {
+				continue
+			}
+			d := wants[key]
+			st.Last++
+			st.Items = append(st.Items, &queueItem{ID: st.Last, Added: time.Now(), Repo: d.repo.Name, Primary: d.repo.Primary, Loop: key, Task: "loop " + d.name})
+		}
+	})
 }
 
 // hasRoom tells whether a new run may start: fewer than max_open busy runs
@@ -1224,8 +1271,7 @@ func (a *app) loopCmd(args []string) error {
 	return nil
 }
 
-// runLoopNow makes a run due; the watch service starts it when there is
-// room. It says what happens next.
+// runLoopNow makes a run due; it waits in the queue for room. It says what happens next.
 func runLoopNow(d loopDef) (string, error) {
 	if !d.l.on() {
 		return "", fmt.Errorf("%s is off; turn it on with agentctl loop add %s", d.key(), d.key())
@@ -1246,7 +1292,7 @@ func runLoopNow(d loopDef) (string, error) {
 	case err != nil:
 		return "", err
 	case room:
-		return d.key() + " starts within a minute.", nil
+		return d.key() + " goes in the queue and starts when this machine has room (agentctl queue).", nil
 	}
 	return d.key() + " is full, so it starts as soon as there is room.", nil
 }
@@ -1685,10 +1731,8 @@ func loopRows(defs []loopDef, costs *costCache) []loopRow {
 			r.Next = e.pausedSince(now) + ", one run waits"
 		case e.Paused:
 			r.Next = e.pausedSince(now)
-		case e.Due && e.hasRoom(d.l) && e.Waits != "":
-			r.Next = "waits: " + e.Waits
 		case e.Due && e.hasRoom(d.l):
-			r.Next = "now"
+			r.Next = "in the queue" // agentctl queue
 		case e.Due:
 			r.Next = "waits for room"
 		default:

@@ -12,6 +12,7 @@
 <p align="center">
   <a href="#install">Install</a> ·
   <a href="#what-happens">How it works</a> ·
+  <a href="#queue">Queue</a> ·
   <a href="#review">Review</a> ·
   <a href="#local-names">Local names</a> ·
   <a href="#config">Config</a>
@@ -58,6 +59,7 @@ agentctl review eng-123 --fix     # second agent reviews, author fixes the findi
 agentctl feedback eng-123         # the agent acts on PR comments and merge conflicts
 agentctl upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 agentctl loop list                # prompts that run on a timer, each run in a new worktree
+agentctl queue                    # work that waits until the machine has room (max_working)
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
 agentctl watch --install          # notifications + local names, runs at login
@@ -131,6 +133,37 @@ A new worktree gets `-2`, `-3` and so on when its name is taken in any repo, so 
 - **Ship when done.** `agentctl --ship ENG-123` (`--ship --draft` for a draft) tells the agent to run `agentctl ship` itself when it is done, and again after later fixes (review findings). `auto_ship = true` (or `"draft"`) does it for every task of a repo; `--no-ship` turns it off for one. After PR comments and merge conflicts the agent always ships, also without this: a PR is open then (`[prompts] feedback` and `conflict` overrides change that). It is a line in the agent's first prompt, so an agent started without a task (`-b`) does not get it. Loops have their own `ship` key.
 - `agentctl gc` removes worktrees whose PR was merged or closed, whose branch is gone on origin, or that have no agent and no work. It keeps anything with uncommitted changes or a busy agent, shows the list and asks first (`--yes` skips, `-n` only shows). Inside a repo it looks at that repo; outside, or with `--all`, at all repos.
 - **Auto gc.** With `auto_gc = true` (top level for all repos, or for one repo), the watch service runs gc every hour without asking, and notifies you what it removed. It keeps more than `gc` does: anything `destroy` would refuse (commits that exist nowhere else), and a worktree with no work until it is a day old, as it may just be starting.
+
+## Queue
+
+Start as many ideas as you like; the machine only runs a few at a time. Give it a limit:
+
+```toml
+[machines.local]     # this machine (or [machines.<its short host name>])
+max_working = 3      # agents working at the same time; idle and done agents leave room
+max_agents = 10      # agents in all, also idle ones
+```
+
+When the machine is full, new work goes in a queue instead of starting:
+
+```sh
+$ agentctl "add dark mode"
+No room for new work:
+  my-mac (7 agents, 3/3 working, load 2.1) is full
+Queued as #4 (3 ahead of it). The watch service starts it when there is room.
+```
+
+The watch service starts the oldest queued work as soon as an agent is done (or gone, for `max_agents`), one at a time, at most one a minute (a new agent needs a moment before it counts as working). You get a notification when it starts. The same goes for work from the phone app, and with other machines: work only waits when every machine that may take it is full, and then it goes to the first one with room.
+
+- `agentctl queue` lists it: number, status, how long it has waited, repo and task. `agentctl list` says how many wait.
+- `agentctl queue start 4` starts #4 now, in your terminal, also when the machine is full. `--now` does the same when you start work: `agentctl --now "add dark mode"`.
+- `agentctl queue rm 4` drops it (`rm --all`: all of them).
+- Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `agentctl queue` says why.
+- On the phone, work that went in the queue shows `in queue`, not `started`.
+
+**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and takes its turn with the other work, so a full machine starts nothing more, whatever started it. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.
+
+`--on vm-1` names the machine, so it starts there right away, like before. The queue lives in `~/.local/state/agentctl/queue.json` on the machine you started the work from, and needs its watch service.
 
 ## Destroy
 
@@ -278,7 +311,7 @@ agentctl machine add dev@vm-1 --group hetzner --account personal
 
 `machine add` runs `herdr machine add` (which installs Herdr there), copies agentctl over (`make install` builds it for Linux), gives the machine your config and the tokens of its account, installs the skill and the watch service (a systemd user service), offers to install Claude Code and to clone the repos you have here, and runs `doctor` there. It asks before it installs anything, and running it again only does what is missing. It also writes `[machines.<label>]` with its ssh `target` to your config: a machine is part of the fleet when it has that section, so machines you saved for herdr alone are left alone. On a second Mac, copy the section over (or run `machine add` there too). The machine also gets your git name and email (agents commit) and your `~/.claude/CLAUDE.md` when it has none. Nobody logs in on the machine: Claude uses `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) and git push and gh use `GH_TOKEN`, loaded from `~/.config/agentctl/secrets.env` by the shell agents run in. Linear and Sentry tools that log in through a browser do not work there; give their API keys instead.
 
-**Where work goes.** `--on` takes a machine, a group, `any` (the least busy) or `local`. Without it, work goes to `default_machine` (a machine or a group; this machine when not set), and when that is full (`max_agents`) or offline, to the least busy machine that has the repo cloned (under its `repos_dirs`). Cloned a repo here after `machine add`? Run `machine add` again: it offers to clone it. The choice is printed (`→ vm-2 (3/8 agents, load 1.2)`). Machines with `sleeps = true` come last. `repos = ["myapp"]` in a machine's section limits it to those repos. A repo with `account = "work"` only goes to machines with that account, so work code stays on work machines:
+**Where work goes.** `--on` takes a machine, a group, `any` (the least busy) or `local`. Without it, work goes to `default_machine` (a machine or a group; this machine when not set), and when that is full (`max_agents`, `max_working`) or offline, to the least busy machine that has the repo cloned (under its `repos_dirs`). Cloned a repo here after `machine add`? Run `machine add` again: it offers to clone it. The choice is printed (`→ vm-2 (3/8 agents, load 1.2)`). When every machine is full, the work waits in the [queue](#queue). Machines with `sleeps = true` come last. `repos = ["myapp"]` in a machine's section limits it to those repos. A repo with `account = "work"` only goes to machines with that account, so work code stays on work machines:
 
 ```toml
 default_machine = "hetzner"

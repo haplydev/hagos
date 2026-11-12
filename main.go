@@ -55,6 +55,10 @@ Usage:
                                    turns on or off a loop of the repo's
                                    .agentctl.toml or a template in
                                    ~/.config/agentctl/loops
+  agentctl queue [list]            new work that waits for room (max_agents,
+                                   max_working); the watch service starts it,
+                                   oldest first; start <n> starts one now,
+                                   rm <n> drops it (rm --all: all of them)
   agentctl board [name]            the agent explains its change on Whiteboard
                                    (dev.fast), which then opens it
   agentctl config [edit]           show the config in use here (merged, with its
@@ -109,6 +113,8 @@ Options:
   --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first)
   --keep-branch       (destroy) keep the git branch
   --session NAME      herdr session to use (or AGENTCTL_HERDR_SESSION)
+  --now               start even when the machine is full (max_agents,
+                      max_working), instead of putting the work in the queue
   --on MACHINE        run on another machine: a machine, a group, any or local
                       (default: default_machine, else this one). Names also
                       take a machine: agentctl go eng-123@vm-1
@@ -117,9 +123,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version bool
-	branch, base, agent, model, effort, session, forceKind, repo, output, on, ship                                                                      string
-	args                                                                                                                                                []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now bool
+	branch, base, agent, model, effort, session, forceKind, repo, output, on, ship                                                                           string
+	args                                                                                                                                                     []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -152,6 +158,8 @@ func parseArgs(argv []string) (options, error) {
 			o.version = true
 		case "--here":
 			o.here = true
+		case "--now":
+			o.now = true
 		case "-f", "--focus":
 			o.focus = true
 		case "-n", "--dry-run":
@@ -365,6 +373,8 @@ func run(argv []string) error {
 			return a.feedback(o.args[1:])
 		case "loop", "loops":
 			return a.loopCmd(o.args[1:])
+		case "queue":
+			return a.queueCmd(o.args[1:])
 		case "upload":
 			return a.upload(o.args[1:])
 		case "share":
@@ -406,6 +416,9 @@ func run(argv []string) error {
 	// --here is this checkout, so this machine.
 	if !isNode() && (!o.here || o.on != "") {
 		m, err := a.place(o.on, a.r.Name, a.cfg)
+		if nr := (*noRoomError)(nil); errors.As(err, &nr) && !o.dryRun {
+			return a.enqueue(argv, a.r.Name, a.r.Primary, nr)
+		}
 		if err != nil {
 			return err
 		}
