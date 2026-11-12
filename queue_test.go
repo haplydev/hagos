@@ -119,7 +119,7 @@ func TestLoopRunsInQueue(t *testing.T) {
 
 	// Its turn: the loop runner may start it, and nothing else starts meanwhile.
 	qr := &queueRunner{}
-	if !qr.letGo(st.Items[1]) || qr.lastStart.IsZero() {
+	if !qr.letGo(st.Items[1], true) || qr.lastStart.IsZero() {
 		t.Fatal("letGo")
 	}
 	if it := loadQueue().find(st.Items[1].ID); !it.Go || it.waiting() || it.status() != "starting" {
@@ -149,5 +149,43 @@ func TestLoopRunsInQueue(t *testing.T) {
 	syncLoopQueue(nil, nil)
 	if st := loadQueue(); len(st.Items) != 1 {
 		t.Errorf("after the loop went: %+v", st.Items)
+	}
+}
+
+func TestLoopRunsWithoutLimit(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	wants := map[string]loopDef{
+		"myapp/a": {repo: &Repo{Name: "myapp"}, name: "a"},
+		"myapp/b": {repo: &Repo{Name: "myapp"}, name: "b"},
+	}
+	syncLoopQueue(wants, nil)
+
+	// No max_agents or max_working: every due run goes at once, and other
+	// work is not held back for a minute.
+	qr := &queueRunner{a: &app{h: agentsMux{}}}
+	qr.startNext()
+	for _, it := range loadQueue().Items {
+		if !it.Go {
+			t.Errorf("%s waits without a limit", it.Loop)
+		}
+	}
+	if !qr.lastStart.IsZero() {
+		t.Error("letting loop runs go without a limit holds back the next start")
+	}
+
+	// With a limit, one at a time.
+	_ = updateQueue(func(st *queueState) { st.Items = nil })
+	syncLoopQueue(wants, nil)
+	qr = &queueRunner{a: &app{cfg: Config{Machines: map[string]MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
+	qr.startNext()
+	gone := 0
+	for _, it := range loadQueue().Items {
+		if it.Go {
+			gone++
+		}
+	}
+	if gone != 1 {
+		t.Errorf("%d loop runs went at once with max_working, want 1", gone)
 	}
 }

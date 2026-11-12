@@ -390,6 +390,16 @@ func (qr *queueRunner) tick() {
 // you to look at.
 func (qr *queueRunner) startNext() {
 	a := qr.a
+	lm := localMachine(a.cfg)
+	if !lm.Cfg.limited() {
+		// No limit here: loop runs go at once, all of them, as before
+		// the queue. The waits below are for limits.
+		for _, it := range loadQueue().Items {
+			if it.Loop != "" && it.waiting() {
+				qr.letGo(it, false)
+			}
+		}
+	}
 	if time.Since(qr.lastStart) < queueSettle {
 		return
 	}
@@ -398,7 +408,7 @@ func (qr *queueRunner) startNext() {
 	if err != nil {
 		return
 	}
-	localFull := (candidate{m: localMachine(a.cfg), info: &nodeInfo{Agents: len(agents), Working: countWorking(agents)}}).full()
+	localFull := (candidate{m: lm, info: &nodeInfo{Agents: len(agents), Working: countWorking(agents)}}).full()
 	if len(remoteMachines(a.cfg)) > 0 {
 		// Asking every machine is slow; room does not come that often.
 		if time.Since(qr.lastFleet) < queueFleetCheck {
@@ -420,7 +430,7 @@ func (qr *queueRunner) startNext() {
 		}
 		if it.Loop != "" {
 			// A loop runs on this machine.
-			if !localFull && qr.letGo(it) {
+			if !localFull && qr.letGo(it, true) {
 				return
 			}
 			continue
@@ -456,16 +466,19 @@ func (qr *queueRunner) startNext() {
 	}
 }
 
-// letGo gives a loop run its turn: the loop runner starts it.
-func (qr *queueRunner) letGo(it *queueItem) bool {
+// letGo gives a loop run its turn: the loop runner starts it. settle holds
+// back the next start a minute, for max_working.
+func (qr *queueRunner) letGo(it *queueItem, settle bool) bool {
 	ok := false
 	_ = updateQueue(func(st *queueState) {
 		if found := st.find(it.ID); found != nil && found.waiting() {
 			found.Go, ok = true, true
 		}
 	})
-	if ok {
+	if ok && settle {
 		qr.lastStart = time.Now()
+	}
+	if ok {
 		fmt.Printf("%s  queue: #%d, loop %s, may start\n", time.Now().Format("15:04:05"), it.ID, it.Loop)
 	}
 	return ok
