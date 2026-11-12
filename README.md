@@ -161,7 +161,9 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `agentctl queue` says why.
 - On the phone, work that went in the queue shows `in queue`, not `started`.
 
-`--on vm-1` names the machine, so it starts there right away, like before. Loops follow the same limits: a due run waits while the machine is full. The queue lives in `~/.local/state/agentctl/queue.json` on the machine you started the work from, and needs its watch service.
+**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and takes its turn with the other work, so a full machine starts nothing more, whatever started it. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`.
+
+`--on vm-1` names the machine, so it starts there right away, like before. The queue lives in `~/.local/state/agentctl/queue.json` on the machine you started the work from, and needs its watch service.
 
 ## Destroy
 

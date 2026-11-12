@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -96,5 +97,57 @@ func TestQueueItemStatus(t *testing.T) {
 		if s, w, st := c.it.status(), c.it.waiting(), c.it.stuck(now); s != c.status || w != c.waiting || st != c.stuck {
 			t.Errorf("%+v: status %s, waiting %v, stuck %v; want %s, %v, %v", c.it, s, w, st, c.status, c.waiting, c.stuck)
 		}
+	}
+}
+
+func TestLoopRunsInQueue(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ux := loopDef{repo: &Repo{Name: "myapp", Primary: "/dev/myapp"}, name: "ux"}
+	wants := map[string]loopDef{"myapp/ux": ux}
+
+	// Other work came first; the due run waits behind it.
+	_ = updateQueue(func(st *queueState) {
+		st.Last++
+		st.Items = append(st.Items, &queueItem{ID: st.Last, Repo: "myapp", Task: "an idea"})
+	})
+	syncLoopQueue(wants, nil)
+	syncLoopQueue(wants, nil) // still one
+	st := loadQueue()
+	if len(st.Items) != 2 || st.Items[1].Loop != "myapp/ux" || st.Items[1].Task != "loop ux" || !st.Items[1].waiting() {
+		t.Fatalf("queue = %+v", st.Items)
+	}
+
+	// Its turn: the loop runner may start it, and nothing else starts meanwhile.
+	qr := &queueRunner{}
+	if !qr.letGo(st.Items[1]) || qr.lastStart.IsZero() {
+		t.Fatal("letGo")
+	}
+	if it := loadQueue().find(st.Items[1].ID); !it.Go || it.waiting() || it.status() != "starting" {
+		t.Errorf("after letGo: %+v", it)
+	}
+
+	// Started: out of the queue; the other work stays.
+	syncLoopQueue(wants, []string{"myapp/ux"})
+	if st := loadQueue(); len(st.Items) != 1 || st.Items[0].Loop != "" {
+		t.Fatalf("after the start: %+v", st.Items)
+	}
+
+	// Taken out by hand: the run is skipped, so it does not come back.
+	syncLoopQueue(wants, nil)
+	_ = updateLoops(func(st *loopsState) { st.entry("myapp/ux").Due = true })
+	id := loadQueue().Items[1].ID
+	a := &app{}
+	if err := a.queueCmd([]string{"rm", strconv.Itoa(id)}); err != nil {
+		t.Fatal(err)
+	}
+	if loadLoops().Loops["myapp/ux"].Due {
+		t.Error("queue rm left the loop run due")
+	}
+
+	// A loop that is not due (paused, removed) leaves the queue.
+	syncLoopQueue(wants, nil)
+	syncLoopQueue(nil, nil)
+	if st := loadQueue(); len(st.Items) != 1 {
+		t.Errorf("after the loop went: %+v", st.Items)
 	}
 }
