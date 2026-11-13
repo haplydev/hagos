@@ -181,6 +181,7 @@ _agentctl() {
     'upload:put screenshots or videos on GitHub for a PR'
     'loop:prompts that run on a timer'
     'queue:work that waits for room'
+    'digest:the morning summary of what changed'
     'board:explain the change on Whiteboard'
     'destroy:stop the agent and remove the worktree'
     'config:show, edit or set up the config'
@@ -241,6 +242,8 @@ _agentctl() {
           _arguments $common '*:file:_files' ;;
         loop|loops)
           _arguments $common '--all[every result]' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
+        digest)
+          _arguments $common '--dry-run[only print it]' '1:action:(show send open)' ;;
         queue)
           _arguments $common '--all[(rm) the whole queue]' '1:action:(list start rm)' '*:number:' ;;
         board|share|unshare)

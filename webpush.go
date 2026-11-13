@@ -33,6 +33,10 @@ import (
 
 var webPushMu sync.Mutex
 
+// pushes are the notifications on their way to phones and push_url. A
+// command that exits after sending one waits for them (waitForPushes).
+var pushes sync.WaitGroup
+
 // webSub is a browser's push subscription, as PushSubscription.toJSON gives it.
 type webSub struct {
 	Endpoint string `json:"endpoint"`
@@ -150,15 +154,23 @@ func vapidPublic(k *ecdsa.PrivateKey) string {
 
 // webPushNotify sends title and body to every subscribed phone. It does not
 // wait for the answers.
-func webPushNotify(title, body string) {
+func webPushNotify(title, body string) { webPushNotifyURL(title, body, "") }
+
+// webPushNotifyURL is webPushNotify where a tap opens path in the app
+// (relative to it), not the app's start page.
+func webPushNotifyURL(title, body, path string) {
 	webPushMu.Lock()
 	subs := slices.DeleteFunc(loadWebSubs(), func(s webSub) bool { return !s.pausedNow().IsZero() })
 	webPushMu.Unlock()
 	if len(subs) == 0 {
 		return
 	}
-	payload, _ := json.Marshal(map[string]string{"title": title, "body": body})
-	go func() {
+	msg := map[string]string{"title": title, "body": body}
+	if path != "" {
+		msg["url"] = path
+	}
+	payload, _ := json.Marshal(msg)
+	pushes.Go(func() {
 		k, err := vapidKey()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "web push: %v\n", err)
@@ -172,7 +184,7 @@ func webPushNotify(title, body string) {
 				fmt.Fprintf(os.Stderr, "web push: %v\n", err)
 			}
 		}
-	}()
+	})
 }
 
 // sendWebPush posts one encrypted message. gone is true when the push
@@ -309,4 +321,15 @@ func unb64(s string) ([]byte, error) {
 		}
 	}
 	return b, nil
+}
+
+// waitForPushes waits until the notifications sent so far are out, or the
+// time is up.
+func waitForPushes(limit time.Duration) {
+	done := make(chan struct{})
+	go func() { pushes.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(limit):
+	}
 }

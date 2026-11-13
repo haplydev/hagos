@@ -394,6 +394,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
   <header>
     <h1 class="mono">agent<span class="ctl">ctl</span></h1>
     <span class="conn" id="conn" role="status"></span>
+    <a class="icon-btn" id="digest" href="api/digest/" title="The last morning summary" hidden>Summary</a>
     <button class="icon-btn" id="bell" type="button" hidden>Notify me</button>
     <button class="icon-btn theme" id="reload" type="button" title="Reload the app" aria-label="Reload the app">↻</button>
     <button class="icon-btn theme" id="theme" type="button"></button>
@@ -669,6 +670,7 @@ function renderHome() {
   const work = agents.filter(a => !a.main).length;
   setHTML($("#agentCount"), [work || "", waiting ? `<span class="hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>` : ""].filter(Boolean).join(" · "));
   $("#addLoop").hidden = !state.repos.length;
+  $("#digest").hidden = !state.digest;
   renderList(agents, state.loops || []);
   document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
 }

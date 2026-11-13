@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -63,6 +64,8 @@ type Config struct {
 	PushURL        string                   `toml:"push_url,omitempty"` // ntfy topic URL for push notifications
 
 	Loops map[string]LoopConfig `toml:"loops,omitempty"` // in [repos.<name>]: prompts the watch service runs on a timer (loop.go)
+
+	Digest *DigestConfig `toml:"digest,omitempty"` // top level of the home config: a summary each morning of what changed (digest.go)
 
 	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	Sources   []string `toml:"-"` // the files (and sections) this config was read from
@@ -131,6 +134,7 @@ func loadConfig(r *Repo) (Config, error) {
 	// Push notifications come from the hub that follows this machine, not
 	// from every machine its config went to.
 	cfg.PushURL = ""
+	cfg.Digest = nil // and the digest from the machine whose own config has it
 	cfg.layer = "own"
 	if err := cfg.applyHome(filepath.Join(configHome(), "config.toml"), r); err != nil {
 		return cfg, err
@@ -200,6 +204,11 @@ func (cfg *Config) applyHome(global string, r *Repo) error {
 			}
 		}
 	}
+	for _, name := range sortedKeys(repos) {
+		if _, ok := repos[name]["digest"]; ok {
+			return fmt.Errorf("%s: repos.%s: digest is for all repos: put [digest] at the top level", global, name)
+		}
+	}
 	if rc, ok := repos[r.Name]; ok && r.Name != "" {
 		if err := cfg.apply(md, rc); err != nil {
 			return fmt.Errorf("%s: repos.%s: %w", global, r.Name, err)
@@ -230,6 +239,20 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			if err := c.applyLoops(md, p); err != nil {
 				return fmt.Errorf("loops.%w", err)
 			}
+			continue
+		}
+		if key == "digest" {
+			if c.layer == "local" {
+				return errors.New("digest belongs in the home config, not in .agentctl.toml")
+			}
+			var d DigestConfig
+			if err := md.PrimitiveDecode(p, &d); err != nil {
+				return fmt.Errorf("digest: %w", err)
+			}
+			if err := d.check(); err != nil {
+				return fmt.Errorf("digest.%w", err)
+			}
+			c.Digest = &d
 			continue
 		}
 		if key == "auto_ship" { // true / false, or "draft"

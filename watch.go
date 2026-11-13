@@ -68,6 +68,7 @@ func (a *app) watch() error {
 	cache := &routeCache{global: a.cfg}
 	loops := newLoopRunner(a)
 	queue := &queueRunner{a: a}
+	digests := &digestRunner{}
 
 	type state struct {
 		status string
@@ -156,6 +157,7 @@ func (a *app) watch() error {
 			a.updateDiffBases(wss)
 			loops.tick(wss, agents)
 			queue.tick() // starts on its own goroutine
+			digests.tick()
 		}
 		if !first && tick%feedbackTick == 0 {
 			a.prFeedback(wss, agents, reviewTabs, maps.Clone(since)) // it reads on its own goroutine
@@ -206,6 +208,26 @@ func describeAgent(ag Agent) string {
 // focuses the agent in herdr and brings the terminal forward.
 func notify(title, body, sound, agent string) {
 	webPushNotify(title, body) // the phone app gets them all
+	var click []string
+	if self, err := os.Executable(); err == nil && agent != "" {
+		click = []string{"-execute", shellQuote(self) + " go " + shellQuote(agent)}
+	}
+	if app := os.Getenv("AGENTCTL_TERMINAL_APP"); app != "" {
+		click = append(click, "-activate", app)
+	}
+	notifyRest(title, body, sound, "agentctl-"+agent, click)
+}
+
+// notifyLink is notify for something to read: a tap on the Mac opens macURL
+// (with terminal-notifier), and on the phone appPath in the phone app.
+func notifyLink(title, body, sound, macURL, appPath string) {
+	webPushNotifyURL(title, body, appPath)
+	notifyRest(title, body, sound, "agentctl-link", []string{"-open", macURL})
+}
+
+// notifyRest sends a notification to push_url and shows it on this Mac.
+// click is what terminal-notifier does on a click.
+func notifyRest(title, body, sound, group string, click []string) {
 	// A Mac you sit at shows it; push_url is for when you are away from it.
 	if runtime.GOOS != "darwin" || userAway() {
 		pushNotify(title, body)
@@ -215,14 +237,8 @@ func notify(title, body, sound, agent string) {
 		return
 	}
 	if tn, err := exec.LookPath("terminal-notifier"); err == nil {
-		args := []string{"-title", "agentctl", "-subtitle", title, "-message", body,
-			"-sound", sound, "-group", "agentctl-" + agent}
-		if self, err := os.Executable(); err == nil && agent != "" {
-			args = append(args, "-execute", shellQuote(self)+" go "+shellQuote(agent))
-		}
-		if app := os.Getenv("AGENTCTL_TERMINAL_APP"); app != "" {
-			args = append(args, "-activate", app)
-		}
+		args := append([]string{"-title", "agentctl", "-subtitle", title, "-message", body,
+			"-sound", sound, "-group", group}, click...)
 		if exec.Command(tn, args...).Run() == nil {
 			return
 		}

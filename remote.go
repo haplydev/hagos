@@ -113,6 +113,8 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/loops", rm.handleLoopTurn)
 	mux.HandleFunc("GET /api/gc", rm.handleGCPlan)
 	mux.HandleFunc("POST /api/gc", rm.handleGC)
+	mux.HandleFunc("GET /api/digest/", handleDigestLatest)
+	mux.HandleFunc("GET /api/digests/{stamp}/{file...}", handleDigestFile)
 	mux.HandleFunc("GET /api/push", rm.handlePushKey)
 	mux.HandleFunc("POST /api/push", rm.handlePushSubscribe)
 	mux.HandleFunc("POST /api/push/pause", rm.handlePushPause)
@@ -230,6 +232,7 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		"agent":       rm.a.cfg.Agent,
 		"jobs":        jobs,
 		"loops":       rm.loopRows(),
+		"digest":      latestDigestPage() != "", // the phone shows a link to it
 	})
 }
 
@@ -760,7 +763,7 @@ func (rm *remote) handleJob(w http.ResponseWriter, r *http.Request) {
 var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
-	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true}
+	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true}
 
 // startArgs turns what you typed on the phone into agentctl's arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole

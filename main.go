@@ -59,6 +59,11 @@ Usage:
                                    max_working); the watch service starts it,
                                    oldest first; start <n> starts one now,
                                    rm <n> drops it (rm --all: all of them)
+  agentctl digest [send|open]      the last morning summary of what changed in
+                                   your repos ([digest] in the home config);
+                                   send makes and sends one now (--dry-run: only
+                                   print it), open shows its page with the
+                                   pictures from the PRs
   agentctl board [name]            the agent explains its change on Whiteboard
                                    (dev.fast), which then opens it
   agentctl config [edit]           show the config in use here (merged, with its
@@ -375,6 +380,8 @@ func run(argv []string) error {
 			return a.loopCmd(o.args[1:])
 		case "queue":
 			return a.queueCmd(o.args[1:])
+		case "digest":
+			return a.digestCmd(o.args[1:])
 		case "upload":
 			return a.upload(o.args[1:])
 		case "share":
