@@ -521,6 +521,7 @@ func sendDigest(cfg Config) (string, error) {
 	d := makeDigest(cfg, st, true, digestFolder(now))
 	st.Last, st.Heads = now, d.Heads
 	if err := saveDigestState(st); err != nil {
+		_ = os.RemoveAll(digestFolder(now)) // the attachments, which no .md would ever clean up
 		return "", err
 	}
 	if d.commits() == 0 {
