@@ -243,7 +243,7 @@ _agentctl() {
         loop|loops)
           _arguments $common '--all[every result]' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
         digest)
-          _arguments $common '--dry-run[only print it]' '1:action:(show send)' ;;
+          _arguments $common '--dry-run[only print it]' '1:action:(show send open)' ;;
         queue)
           _arguments $common '--all[(rm) the whole queue]' '1:action:(list start rm)' '*:number:' ;;
         board|share|unshare)

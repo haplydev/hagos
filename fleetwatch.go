@@ -385,7 +385,7 @@ func pushNotify(title, body string) {
 	if u == "" {
 		return
 	}
-	go postPush(u, title, body)
+	pushes.Go(func() { postPush(u, title, body) })
 }
 
 func postPush(u, title, body string) {

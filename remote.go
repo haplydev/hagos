@@ -113,6 +113,8 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/loops", rm.handleLoopTurn)
 	mux.HandleFunc("GET /api/gc", rm.handleGCPlan)
 	mux.HandleFunc("POST /api/gc", rm.handleGC)
+	mux.HandleFunc("GET /api/digest/", handleDigestLatest)
+	mux.HandleFunc("GET /api/digests/{stamp}/{file...}", handleDigestFile)
 	mux.HandleFunc("GET /api/push", rm.handlePushKey)
 	mux.HandleFunc("POST /api/push", rm.handlePushSubscribe)
 	mux.HandleFunc("POST /api/push/pause", rm.handlePushPause)
@@ -230,6 +232,7 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		"agent":       rm.a.cfg.Agent,
 		"jobs":        jobs,
 		"loops":       rm.loopRows(),
+		"digest":      latestDigestPage() != "", // the phone shows a link to it
 	})
 }
 

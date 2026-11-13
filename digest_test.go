@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,5 +186,146 @@ func TestFitPrompt(t *testing.T) {
 		if len(p) > maxPromptBytes+100 || strings.Contains(p, "why it changed") != tc.bodies || strings.HasSuffix(p, cut) != tc.cuts {
 			t.Errorf("%d repos: %d bytes, bodies %v, ends %q", tc.repos, len(p), strings.Contains(p, "why it changed"), p[len(p)-40:])
 		}
+	}
+}
+
+func TestPRNumber(t *testing.T) {
+	for subject, want := range map[string]int{
+		"Queue new work when the machines are full (#41)": 41,
+		"Merge pull request #12 from hanse/feat":          12,
+		"Fix #12 in the parser":                           0,
+		"Bump deps (see owner/repo#3)":                    0,
+		"Revert \"Fix login (#40)\" (#44)":                44,
+		"Plain commit":                                    0,
+	} {
+		if got := prNumber(subject); got != want {
+			t.Errorf("prNumber(%q) = %d, want %d", subject, got, want)
+		}
+	}
+}
+
+func TestAttachmentLinks(t *testing.T) {
+	body := `<p><a href="x"><img src="https://private-user-images.githubusercontent.com/1/2-a.png?jwt=abc&amp;x=1" alt="shot" style="max-width: 100%;"></a></p>
+<img alt="badge" src="https://camo.githubusercontent.com/abc/def">
+<video src="https://private-user-images.githubusercontent.com/1/3-b.mp4?jwt=def" controls></video>
+<img src="https://github.com/user-attachments/assets/1a4249bc">
+<img src="https://private-user-images.githubusercontent.com/1/2-a.png?jwt=abc&amp;x=1">
+<img src="http://user-images.githubusercontent.com/insecure.png">`
+	got := attachmentLinks(body)
+	want := []string{
+		"https://private-user-images.githubusercontent.com/1/2-a.png?jwt=abc&x=1",
+		"https://private-user-images.githubusercontent.com/1/3-b.mp4?jwt=def",
+		"https://github.com/user-attachments/assets/1a4249bc",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("links = %q", got)
+	}
+}
+
+func TestDownloadFile(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/shot":
+			w.Header().Set("Content-Type", "image/png")
+			w.Write([]byte("png"))
+		case "/page":
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte("<html>"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	if file, err := downloadFile(srv.URL+"/shot", dir, "app-41-1"); err != nil || file != "app-41-1.png" {
+		t.Errorf("shot = %q, %v", file, err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "app-41-1.png")); string(data) != "png" {
+		t.Errorf("saved %q", data)
+	}
+	if _, err := downloadFile(srv.URL+"/page", dir, "app-41-2"); err == nil {
+		t.Error("a web page was saved as a picture")
+	}
+	if _, err := downloadFile(srv.URL+"/gone", dir, "app-41-3"); err == nil {
+		t.Error("a 404 was saved")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("%d files in the folder, want 1", len(entries))
+	}
+}
+
+func TestDigestPageAndFiles(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	now := time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local)
+	d := digest{Since: now.Add(-24 * time.Hour), Text: "agentctl\n- <Queue> work",
+		Changes: []repoChanges{{Name: "agentctl", Commits: []digestCommit{{Subject: "Queue (#41)"}}}},
+		PRs: []digestPR{
+			{Repo: "agentctl", Number: 41, Title: "Queue & wait", URL: "https://github.com/o/r/pull/41"},
+			{Repo: "agentctl", Number: 40, Title: "No pictures"},
+		}}
+	page, err := saveDigest(now, &d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Pretend the downloads worked.
+	dir := filepath.Dir(page)
+	os.WriteFile(filepath.Join(dir, "agentctl-41-1.png"), []byte("png"), 0o644)
+	d.PRs[0].Files = []string{"agentctl-41-1.png", "agentctl-41-2.mp4"}
+	html := digestPage(d.head(now), d.body(), d.PRs)
+	for _, want := range []string{"&lt;Queue&gt; work", "#41 Queue &amp; wait", `<img src="agentctl-41-1.png"`, `<video src="agentctl-41-2.mp4"`,
+		`href="../../../" hidden`} {
+		if !strings.Contains(html, want) {
+			t.Errorf("page has no %q", want)
+		}
+	}
+	if got := d.attachments("agentctl digest open"); got != "\n2 attachments from 1 PR: agentctl digest open\n" {
+		t.Errorf("attachments = %q", got)
+	}
+	if strings.Contains(html, "No pictures") || strings.Contains(html, "digest open") {
+		t.Error("a PR without pictures is on the page")
+	}
+	if latestDigestPage() != page {
+		t.Errorf("latest = %q", latestDigestPage())
+	}
+	if text, _ := os.ReadFile(strings.TrimSuffix(dir, "/") + ".md"); !strings.HasPrefix(string(text), "Fri 13 Nov 07:00, 1 change in 1 repo") {
+		t.Errorf("text = %q", text)
+	}
+
+	// The phone app serves the page and its files, and nothing else.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/digest/", handleDigestLatest)
+	mux.HandleFunc("GET /api/digests/{stamp}/{file...}", handleDigestFile)
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		return w
+	}
+	if w := get("/api/digest/"); w.Code != http.StatusFound || w.Header().Get("Location") != "../digests/2026-11-13-0700/" {
+		t.Errorf("latest: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	if w := get("/api/digests/2026-11-13-0700/"); w.Code != 200 || !strings.Contains(w.Body.String(), "&lt;Queue&gt;") {
+		t.Errorf("page: %d", w.Code)
+	}
+	if w := get("/api/digests/2026-11-13-0700/agentctl-41-1.png"); w.Code != 200 || w.Body.String() != "png" {
+		t.Errorf("picture: %d %q", w.Code, w.Body.String())
+	}
+	for _, bad := range []string{"/api/digests/2026-11-13-0700/missing.png", "/api/digests/x/index.html",
+		"/api/digests/2026-11-13-0700/..%2f..%2fdigest.json", "/api/digests/2026-11-13-0700/a/b.png"} {
+		if w := get(bad); w.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", bad, w.Code)
+		}
+	}
+
+	// Old digests go, folder and all.
+	for i := range keepDigests + 2 {
+		if _, err := saveDigest(now.Add(time.Duration(i+1)*time.Hour), &digest{Since: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error("the oldest digest's folder is still there")
+	}
+	if n := len(digestFiles()); n != keepDigests {
+		t.Errorf("%d digests kept", n)
 	}
 }

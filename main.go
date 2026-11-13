@@ -59,10 +59,11 @@ Usage:
                                    max_working); the watch service starts it,
                                    oldest first; start <n> starts one now,
                                    rm <n> drops it (rm --all: all of them)
-  agentctl digest [send]           the last morning summary of what changed in
+  agentctl digest [send|open]      the last morning summary of what changed in
                                    your repos ([digest] in the home config);
                                    send makes and sends one now (--dry-run: only
-                                   print it)
+                                   print it), open shows its page with the
+                                   pictures from the PRs
   agentctl board [name]            the agent explains its change on Whiteboard
                                    (dev.fast), which then opens it
   agentctl config [edit]           show the config in use here (merged, with its

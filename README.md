@@ -265,12 +265,15 @@ at = ["07:00"]               # the default; days = ["mon", "tue", "wed", "thu", 
 
 At that time it fetches each repo and reads the new commits on origin's default branch, since the commit the last digest went up to. A merged PR counts as one change. Claude writes a short summary from them (no tools, so it only sees the commit messages), and it goes out like any notification: on the Mac, to the phone app, and to `push_url`. Without `claude` you get the list of commits. Repos you only cloned to read are left out, unless you list them in `repos`. When nothing changed, it sends nothing. A Mac that was asleep at that time sends it when it wakes.
 
+**Pictures from the PRs.** The digest finds the merged PRs from the commits (`Fix login (#41)`, `Merge pull request #41`) and asks GitHub, with `gh`, for their descriptions. The screenshots and videos people attached there are downloaded right away, since GitHub's links to them only work for a few minutes. They go on a page next to the summary. Tapping the notification opens that page: on the Mac in the browser (with `terminal-notifier`), on the phone in the phone app, which also has a **Summary** button for the last one.
+
 ```sh
 agentctl digest                  # the last one, and when the next comes
 agentctl digest send             # make and send one now (--dry-run: only print it)
+agentctl digest open             # the last one's page, with the pictures from the PRs
 ```
 
-The last 30 are in `~/.local/state/agentctl/digests/`. `[digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to.
+The last 30 are in `~/.local/state/agentctl/digests/`, each with its page and pictures. `[digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to.
 
 ## Whiteboard
 

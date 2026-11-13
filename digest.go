@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -79,6 +81,7 @@ func saveDigestState(st digestState) error {
 type repoChanges struct {
 	Name    string
 	Path    string
+	Slug    string // owner/name on GitHub, or ""
 	Ref     string // origin/main, or HEAD for a repo without origin
 	Head    string // the commit Ref is at now
 	Commits []digestCommit
@@ -122,7 +125,8 @@ const maxDigestCommits = 60
 // after head (the last digest's), or after since when there is no head.
 func repoChangesSince(r knownRepo, head string, since time.Time, fetch bool) repoChanges {
 	rc := repoChanges{Name: r.Name, Path: r.Path, Ref: "HEAD"}
-	if _, err := git(r.Path, "remote", "get-url", "origin"); err == nil {
+	if origin, err := git(r.Path, "remote", "get-url", "origin"); err == nil {
+		rc.Slug = githubSlug(origin)
 		if fetch {
 			if out, err := gitCtx(r.Path, "fetch", "--quiet", "origin"); err != nil {
 				rc.Err = firstLine(firstNonEmpty(out, err.Error())) // still report what we have
@@ -202,7 +206,8 @@ type digest struct {
 	Since   time.Time
 	Changes []repoChanges // only repos with commits or errors
 	Heads   map[string]string
-	Text    string // the summary (Claude's, or the plain commit list)
+	Text    string     // the summary (Claude's, or the plain commit list)
+	PRs     []digestPR // the merged PRs, with the attachments in their descriptions
 }
 
 func (d digest) commits() int {
@@ -265,6 +270,7 @@ func makeDigest(cfg Config, st digestState, fetch bool) digest {
 	if d.commits() == 0 {
 		return d
 	}
+	d.PRs = digestPRs(d.Changes)
 	d.Text = plainDigest(d)
 	if text, err := claudeDigest(cfg.Digest.model(), d); err == nil && strings.TrimSpace(text) != "" {
 		d.Text = strings.TrimSpace(text)
@@ -358,6 +364,9 @@ func claudeDigest(model string, d digest) (string, error) {
 	// ~/.claude/CLAUDE.md still does, and can change the language: that is
 	// why the prompt asks for English.
 	cmd.Dir = stateDir()
+	if err := os.MkdirAll(cmd.Dir, 0o755); err != nil {
+		return "", err
+	}
 	out, err := cmd.Output()
 	return claudeResult(cmd.Dir, out, err)
 }
@@ -397,8 +406,33 @@ func shorten(text string, n int) string {
 
 // fullText is the saved digest: the summary, then any repo that could not be read.
 func (d digest) fullText(now time.Time) string {
+	return d.head(now) + "\n\n" + d.body() + d.attachments("agentctl digest open")
+}
+
+// attachments says how many pictures and videos from the PRs the page has,
+// and how to see them, or "".
+func (d digest) attachments(how string) string {
+	files, prs := 0, 0
+	for _, pr := range d.PRs {
+		if len(pr.Files) > 0 {
+			files += len(pr.Files)
+			prs++
+		}
+	}
+	if files == 0 {
+		return ""
+	}
+	return fmt.Sprintf("\n%s from %s: %s\n", plural(files, "attachment"), plural(prs, "PR"), how)
+}
+
+// head is the digest's first line: when, how much, and since when.
+func (d digest) head(now time.Time) string {
+	return fmt.Sprintf("%s, %s (since %s)", now.Format("Mon 2 Jan 15:04"), d.title(), d.Since.Format("Mon 2 Jan 15:04"))
+}
+
+// body is the summary, then the repos that could not be fetched.
+func (d digest) body() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s, %s (since %s)\n\n", now.Format("Mon 2 Jan 15:04"), d.title(), d.Since.Format("Mon 2 Jan 15:04"))
 	b.WriteString(d.Text)
 	b.WriteString("\n")
 	head := "\nCould not fetch these, so they show what was there already:\n"
@@ -414,18 +448,46 @@ func (d digest) fullText(now time.Time) string {
 // keepDigests is how many old digests stay in the digests folder.
 const keepDigests = 30
 
-func saveDigestText(now time.Time, text string) error {
-	if err := os.MkdirAll(digestDir(), 0o755); err != nil {
-		return err
+// digestStamp names one digest: <stamp>.md is its text, and the folder
+// <stamp>/ its page with the PRs' attachments.
+func digestStamp(now time.Time) string { return now.Format("2006-01-02-1504") }
+
+var digestStampRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-\d{4}$`)
+
+// saveDigest writes the digest's text and its page, with the PRs'
+// attachments, and removes the oldest digests. It returns the page's path.
+func saveDigest(now time.Time, d *digest) (string, error) {
+	dir := filepath.Join(digestDir(), digestStamp(now))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(digestDir(), now.Format("2006-01-02-1504")+".md"), []byte(text), 0o644); err != nil {
-		return err
+	downloadMedia(d.PRs, dir)
+	if err := os.WriteFile(dir+".md", []byte(d.fullText(now)), 0o644); err != nil {
+		return "", err
+	}
+	page := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(page, []byte(digestPage(d.head(now), d.body(), d.PRs)), 0o644); err != nil {
+		return "", err
 	}
 	files := digestFiles()
 	for _, f := range files[:max(0, len(files)-keepDigests)] {
 		_ = os.Remove(f)
+		_ = os.RemoveAll(strings.TrimSuffix(f, ".md"))
 	}
-	return nil
+	return page, nil
+}
+
+// latestDigestPage is the newest digest's page, or "".
+func latestDigestPage() string {
+	files := digestFiles()
+	if len(files) == 0 {
+		return ""
+	}
+	page := filepath.Join(strings.TrimSuffix(files[len(files)-1], ".md"), "index.html")
+	if _, err := os.Stat(page); err != nil {
+		return ""
+	}
+	return page
 }
 
 // digestFiles are the saved digests, oldest first.
@@ -448,12 +510,13 @@ func sendDigest(cfg Config) (string, error) {
 	if d.commits() == 0 {
 		return "", nil
 	}
-	full := d.fullText(now)
-	if err := saveDigestText(now, full); err != nil {
+	page, err := saveDigest(now, &d)
+	if err != nil {
 		return "", err
 	}
-	notify(d.title(), shorten(d.Text, pushLimit), "Glass", "")
-	return full, nil
+	// A tap opens the page: on the Mac the file, on the phone through the app.
+	notifyLink(d.title(), shorten(d.body(), pushLimit)+d.attachments("tap to see them"), "Glass", "file://"+page, "api/digest/")
+	return d.fullText(now), nil
 }
 
 // digestRunner sends the digest from the watch service when it is due.
@@ -530,10 +593,14 @@ func (a *app) digestCmd(args []string) error {
 				return nil
 			}
 			fmt.Print(d.fullText(time.Now()))
+			if n := d.mediaCount(); n > 0 {
+				fmt.Printf("\nThe page would get %s from the PRs.\n", plural(n, "attachment"))
+			}
 			return nil
 		}
 		fmt.Println("Reading the repos and writing the summary...")
 		full, err := sendDigest(a.cfg)
+		waitForPushes(15 * time.Second) // they go in the background, and we exit
 		if err != nil {
 			return err
 		}
@@ -543,8 +610,18 @@ func (a *app) digestCmd(args []string) error {
 		}
 		fmt.Print(full)
 		return nil
+	case "open":
+		page := latestDigestPage()
+		if page == "" {
+			return errors.New("no digest page yet (agentctl digest send makes one)")
+		}
+		if runtime.GOOS != "darwin" {
+			fmt.Println(page)
+			return nil
+		}
+		return exec.Command("open", page).Run()
 	}
-	return fmt.Errorf("unknown digest action %q (show, send)", action)
+	return fmt.Errorf("unknown digest action %q (show, send, open)", action)
 }
 
 // nextDigest says when the next digest is due.
