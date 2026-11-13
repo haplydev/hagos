@@ -24,7 +24,7 @@ func enableAutoMerge(dir, url string) (string, error) {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("could not read the PR: %w", err)
+		return "", fmt.Errorf("could not read the PR: %s", ghError(err))
 	}
 	var res struct {
 		Data struct {
@@ -46,20 +46,20 @@ func enableAutoMerge(dir, url string) (string, error) {
 	if !pr.Repo.AutoMerge {
 		return "", errors.New(`auto-merge is off for this repo. Turn on "Allow auto-merge" in its settings on GitHub`)
 	}
-	method := autoMergeMethod(pr.Repo.Squash, pr.Repo.Merge, pr.Repo.Rebase)
+	method := autoMergeMethod(pr.Repo.Squash, pr.Repo.Rebase)
+	if method == "" {
+		return "", errors.New("the repo allows only merge commits, and auto_merge never makes one. Allow squash or rebase merging in its settings")
+	}
 
 	const mutation = `mutation($id: ID!, $method: PullRequestMergeMethod!) {
   enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: $method}) { clientMutationId }
 }`
 	cmd = exec.Command("gh", "api", "graphql", "-f", "query="+mutation, "-f", "id="+pr.ID, "-f", "method="+method)
 	cmd.Dir = dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		msg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "gh:"))
+	if _, err := cmd.Output(); err != nil {
+		msg := strings.TrimSpace(strings.TrimPrefix(ghError(err), "gh:"))
 		if strings.Contains(msg, "clean status") || strings.Contains(msg, "unstable status") {
 			return "", errors.New("GitHub has no required checks to wait for, so it would merge the PR now. Add required status checks to the base branch (branch protection or a ruleset)")
-		}
-		if msg == "" {
-			msg = err.Error()
 		}
 		return "", errors.New(msg)
 	}
@@ -67,13 +67,13 @@ func enableAutoMerge(dir, url string) (string, error) {
 }
 
 // autoMergeMethod picks how GitHub merges: squash when the repo allows it,
-// else a merge commit, else rebase.
-func autoMergeMethod(squash, merge, rebase bool) string {
+// else rebase. Never a merge commit: "" when neither is allowed.
+func autoMergeMethod(squash, rebase bool) string {
 	switch {
-	case !squash && merge:
-		return "MERGE"
-	case !squash && rebase:
+	case squash:
+		return "SQUASH"
+	case rebase:
 		return "REBASE"
 	}
-	return "SQUASH" // GitHub always allows at least one
+	return ""
 }

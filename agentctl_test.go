@@ -146,16 +146,16 @@ func TestAutoMerge(t *testing.T) {
 	}
 
 	for _, c := range []struct {
-		squash, merge, rebase bool
-		want                  string
+		squash, rebase bool
+		want           string
 	}{
-		{true, true, true, "SQUASH"},
-		{false, true, true, "MERGE"},
-		{false, false, true, "REBASE"},
-		{true, false, false, "SQUASH"},
+		{true, true, "SQUASH"},
+		{true, false, "SQUASH"},
+		{false, true, "REBASE"},
+		{false, false, ""}, // only merge commits: never
 	} {
-		if got := autoMergeMethod(c.squash, c.merge, c.rebase); got != c.want {
-			t.Errorf("autoMergeMethod(%v, %v, %v) = %s, want %s", c.squash, c.merge, c.rebase, got, c.want)
+		if got := autoMergeMethod(c.squash, c.rebase); got != c.want {
+			t.Errorf("autoMergeMethod(%v, %v) = %q, want %q", c.squash, c.rebase, got, c.want)
 		}
 	}
 }
