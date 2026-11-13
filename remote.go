@@ -111,6 +111,7 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
 	mux.HandleFunc("GET /api/loops/choices", rm.handleLoopChoices)
 	mux.HandleFunc("POST /api/loops", rm.handleLoopTurn)
+	mux.HandleFunc("POST /api/loops/once", rm.handleLoopOnce)
 	mux.HandleFunc("GET /api/gc", rm.handleGCPlan)
 	mux.HandleFunc("POST /api/gc", rm.handleGC)
 	mux.HandleFunc("GET /api/digest/", handleDigestLatest)
@@ -346,6 +347,39 @@ func (rm *remote) handleLoopTurn(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Printf("phone loop: %s\n", strings.ReplaceAll(msg, "\n", "; "))
 	writeJSON(w, map[string]string{"message": msg})
+}
+
+// handleLoopOnce starts one run of a loop that is not on, or of a
+// template, in a repo: {"repo", "name"}. The config stays as it is.
+func (rm *remote) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Repo string `json:"repo"`
+		Name string `json:"name"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || body.Name == "" {
+		http.Error(w, `send {"repo", "name"}`, http.StatusBadRequest)
+		return
+	}
+	rm.loopsMu.Lock()
+	defs, _ := rm.finder.defs(nil)
+	rm.loopsMu.Unlock()
+	repo, err := rm.loopRepo(body.Repo, defs)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	d, err := onceLoop(repo, body.Name)
+	var args []string
+	if err == nil {
+		args, err = onceArgs(d, time.Now())
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	j := rm.startJob("loop "+d.name, repo.Name, d.l.Agent, args)
+	fmt.Printf("phone loop: one run of %s\n", d.key())
+	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting one run of %s in %s.", d.name, repo.Name)})
 }
 
 type phoneGCItem struct {
@@ -733,16 +767,7 @@ func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 	if body.DryRun {
 		args = append([]string{"-n"}, args...)
 	}
-	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: strings.TrimSpace(body.Text),
-		Repo: body.Repo, Agent: body.Agent, Status: "waiting", Started: time.Now()}
-	rm.mu.Lock()
-	rm.jobs = append(rm.jobs, j)
-	if len(rm.jobs) > 20 {
-		rm.jobs = rm.jobs[len(rm.jobs)-20:]
-	}
-	rm.mu.Unlock()
-	go rm.run(j, args)
-
+	j := rm.startJob(strings.TrimSpace(body.Text), body.Repo, body.Agent, args)
 	where := firstNonEmpty(body.Repo, "the repo it belongs to")
 	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting %s in %s.", truncate(j.Text, 60), where)})
 }
@@ -768,6 +793,20 @@ var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": 
 // startArgs turns what you typed on the phone into agentctl's arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole
 // text as one prompt.
+// startJob runs agentctl with args, as a job the phone can follow.
+func (rm *remote) startJob(text, repo, agent string, args []string) *job {
+	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: text,
+		Repo: repo, Agent: agent, Status: "waiting", Started: time.Now()}
+	rm.mu.Lock()
+	rm.jobs = append(rm.jobs, j)
+	if len(rm.jobs) > 20 {
+		rm.jobs = rm.jobs[len(rm.jobs)-20:]
+	}
+	rm.mu.Unlock()
+	go rm.run(j, args)
+	return j
+}
+
 func startArgs(text, repo, agent, model, effort string, ship bool) ([]string, error) {
 	words := strings.Fields(text)
 	if len(words) == 0 {

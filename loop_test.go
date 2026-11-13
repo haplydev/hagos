@@ -751,3 +751,47 @@ func TestLoopPausedSince(t *testing.T) {
 		t.Errorf("resumed: %+v", e)
 	}
 }
+
+func TestLoopOnce(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
+	path := filepath.Join(home, "agentctl", "config.toml")
+	os.WriteFile(filepath.Join(home, "agentctl", "loops", "audit.md"), []byte("+++\nevery = \"24h\"\nship = false\nmodel = \"opus\"\n+++\nAudit the deps.\n"), 0o644)
+	orig := "[repos.myrepo.loops.test]\nevery = \"1h\"\nprompt = \"Test.\"\non = false\n"
+	os.WriteFile(path, []byte(orig), 0o644)
+	r := &Repo{Primary: t.TempDir(), Name: "myrepo"}
+	now := time.Date(2026, 11, 13, 9, 5, 0, 0, time.Local)
+
+	d, err := onceLoop(r, "audit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, err := onceArgs(d, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := args[len(args)-1]
+	if got := strings.Join(args[:len(args)-1], " "); got != "--repo "+r.Primary+" -b loop-audit-1113-0905 --no-ship --model opus --" {
+		t.Errorf("args: %s", got)
+	}
+	if !strings.HasPrefix(prompt, "Audit the deps.\n\n---\n") || !strings.Contains(prompt, "change no code") || strings.Contains(prompt, loopResultFile) {
+		t.Errorf("prompt: %s", prompt)
+	}
+
+	// A loop of the repo that is off runs once with its own prompt.
+	d, err = onceLoop(r, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := onceArgs(d, now); !strings.HasPrefix(args[len(args)-1], "Test.") || !strings.Contains(args[len(args)-1], "`agentctl ship`") {
+		t.Errorf("off loop: %q", args)
+	}
+
+	if _, err := onceLoop(r, "nope"); err == nil || !strings.Contains(err.Error(), "the templates are audit") {
+		t.Errorf("unknown: %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != orig {
+		t.Errorf("config changed:\n%s", b)
+	}
+}

@@ -416,7 +416,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
       </div>
     </form>
     <div id="jobsWrap" hidden><h2 id="jobsTitle">Starting</h2><div class="stack" id="jobs"></div></div>
-    <h2>Agents <span class="count" id="agentCount"></span><button class="icon-btn" id="addLoop" type="button" title="Turn on a loop for a repo" hidden>Add loop</button><button class="icon-btn" id="gc" type="button" title="Remove worktrees whose work is finished">Clean up</button></h2>
+    <h2>Agents <span class="count" id="agentCount"></span><button class="icon-btn" id="addLoop" type="button" title="Turn on a loop for a repo, or run one once" hidden>Add loop</button><button class="icon-btn" id="gc" type="button" title="Remove worktrees whose work is finished">Clean up</button></h2>
     <div class="stack" id="agents"></div>
   </main>
 </div>
@@ -817,7 +817,8 @@ function loopCard(l, grouped) {
         <button class="btn plain" type="button" data-loop-act="${l.paused ? "resume" : "pause"}">${l.paused ? "Resume" : "Pause"}</button>` : ""}
         ${pr}
         ${l.on ? `<button class="btn plain" type="button" data-loop-act="remove">Remove</button>`
-          : `<button class="btn plain" type="button" data-loop-act="add">Turn on</button>`}
+          : `<button class="btn plain" type="button" data-loop-act="add">Turn on</button>
+        <button class="btn plain" type="button" data-loop-act="once">Run once</button>`}
       </div>
     </div>`);
   return el;
@@ -846,6 +847,10 @@ $("#agents").addEventListener("click", async e => {
   if (act === "add" || act === "remove") {
     if (act === "remove" && !await ask(`Remove ${l?.name ?? key}?`, `It stops running for ${l?.repo}. Its open PRs and reports stay.`, "Remove", true)) return;
     turnLoop(l.repo, l.name, act === "add", e.target.closest("button"));
+    return;
+  }
+  if (act === "once") {
+    if (await ask(`Run ${l?.name ?? key} once?`, "It starts a new agent in a new worktree, and costs tokens. The loop stays off.", "Run once")) runOnce(l.repo, l.name, e.target.closest("button"));
     return;
   }
   if (act === "run" && !await ask(`Run ${l?.name ?? key} now?`, "It starts a new agent in a new worktree, and costs tokens.", "Run now")) return;
@@ -906,9 +911,32 @@ $("#addLoop").addEventListener("click", async () => {
     toast(`${repo} has no loops to add. A template in ~/.config/agentctl/loops makes one.`, true);
     return;
   }
-  const j = await sheet(`Add a loop to ${repo}`, "", loops.map(l => [`${l.name} · ${l.schedule}`]));
-  if (j >= 0) turnLoop(repo, loops[j].name, true, btn);
+  const j = await sheet(`Loops for ${repo}`, "", loops.map(l => [`${l.name} · ${l.schedule}`]));
+  if (j < 0) return;
+  const l = loops[j];
+  const k = await sheet(l.name, `in ${repo}`, [
+    ["Turn on", false, l.schedule],
+    ["Run once", false, "One run now. The loop stays off."],
+  ]);
+  if (k === 0) turnLoop(repo, l.name, true, btn);
+  if (k === 1) runOnce(repo, l.name, btn);
 });
+
+// runOnce starts one run of a loop that is off, or of a template, without
+// turning it on.
+async function runOnce(repo, name, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api("api/loops/once", { repo, name });
+    haptic();
+    toast(r.message);
+    refresh();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
 
 // Clean up runs agentctl gc on the Mac: it shows what it would remove (PR
 // merged or closed, branch gone, nothing done) and asks first.

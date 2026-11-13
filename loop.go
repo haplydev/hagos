@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -1237,6 +1238,20 @@ func (a *app) loopCmd(args []string) error {
 		return fmt.Errorf("usage: agentctl loop %s <loop>", sub)
 	}
 	d, err := a.findLoop(defs, args[0])
+	if sub == "run" && (err != nil || !d.l.on()) {
+		// Not on for the repo: one run of it, or of the template.
+		if err == nil {
+			d, err = onceLoop(d.repo, d.name)
+		} else if r, name, terr := a.loopTarget(args[0], sub); terr == nil {
+			d, err = onceLoop(r, name)
+		} else {
+			err = terr
+		}
+		if err != nil {
+			return err
+		}
+		return a.runLoopOnce(d)
+	}
 	if err != nil {
 		return err
 	}
@@ -1297,28 +1312,111 @@ func runLoopNow(d loopDef) (string, error) {
 	return d.key() + " is full, so it starts as soon as there is room.", nil
 }
 
+// onceLoop is the loop name of r for one run that is not part of the
+// loop: a loop of r, also when it is off, or else the template
+// ~/.config/agentctl/loops/<name>.md. Nothing is added to the config.
+func onceLoop(r *Repo, name string) (loopDef, error) {
+	cfg, err := loadConfig(r)
+	if err != nil {
+		return loopDef{}, err
+	}
+	l, ok := cfg.Loops[name]
+	if !ok {
+		templateFile := filepath.Join("loops", name+".md")
+		if _, err := os.Stat(filepath.Join(configHome(), templateFile)); err != nil {
+			msg := fmt.Sprintf("%s has no loop called %s, and there is no template %s", r.Name, name, tilde(filepath.Join(configHome(), templateFile)))
+			if names := loopTemplateNames(); len(names) > 0 {
+				msg += "; the templates are " + strings.Join(names, ", ")
+			}
+			return loopDef{}, errors.New(msg)
+		}
+		l = LoopConfig{PromptFile: templateFile}
+		l.applyTemplate()
+	}
+	if l.tmplErr != "" {
+		return loopDef{}, errors.New(l.tmplErr)
+	}
+	if l.Prompt == "" && l.PromptFile == "" {
+		return loopDef{}, fmt.Errorf("%s/%s has no prompt", r.Name, name)
+	}
+	return loopDef{repo: r, cfg: cfg, name: name, l: l}, nil
+}
+
+// onceArgs are the agentctl arguments for one run of d that the loop does
+// not keep track of: a new worktree with the loop's prompt, agent, model
+// and effort, on the loop's machine, else where new work goes. It has no
+// results of earlier runs, and writes none.
+func onceArgs(d loopDef, now time.Time) ([]string, error) {
+	prompt, err := oncePrompt(d)
+	if err != nil {
+		return nil, err
+	}
+	short := "loop-" + d.name + "-" + now.Format("0102-1504")
+	args := []string{"--repo", firstNonEmpty(d.repo.Primary, d.repo.Name), "-b", short, "--no-ship"} // the prompt says how to end
+	if d.l.Machine != "" {
+		args = append(args, "--on", d.l.Machine)
+	}
+	args = append(args, d.l.agentArgs()...)
+	return append(args, "--", prompt), nil
+}
+
+// oncePrompt is the loop's prompt plus how a run once ends.
+func oncePrompt(d loopDef) (string, error) {
+	prompt := d.l.Prompt
+	if d.l.PromptFile != "" {
+		data, err := os.ReadFile(d.l.promptPath())
+		if err != nil {
+			return "", fmt.Errorf("prompt_file: %w", err)
+		}
+		_, prompt = splitFrontMatter(string(data))
+	}
+	var b strings.Builder
+	b.WriteString(strings.TrimSpace(prompt))
+	fmt.Fprintf(&b, "\n\n---\n\nThis is one run of the loop %q, started by hand. agentctl does not run it again.", d.name)
+	switch d.l.ship() {
+	case "false":
+		b.WriteString("\n\nThis run is a report: change no code and open no PR. Write the report as your answer, and stop.")
+	default:
+		ship := "agentctl ship"
+		if d.l.ship() == "draft" {
+			ship += " --draft"
+		}
+		fmt.Fprintf(&b, "\n\nIf you changed code: commit it, then open the PR with `%s`. If there is nothing to do: say so, and stop.", ship)
+	}
+	return b.String(), nil
+}
+
+// runLoopOnce is loop run for a loop that is not on: one run, now, and the
+// loop stays as it is.
+func (a *app) runLoopOnce(d loopDef) error {
+	args, err := onceArgs(d, time.Now())
+	if err != nil {
+		return err
+	}
+	if a.o.session != "" {
+		args = append([]string{"--session", a.o.session}, args...)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		self = "agentctl"
+	}
+	fmt.Printf("%s is not on for %s, so this is one run of it; the loop stays off.\n", d.name, d.repo.Name)
+	cmd := exec.Command(self, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
 // loopTurn turns a loop of <repo>/.agentctl.toml on (add) or off (remove)
 // in the home config.toml: add writes [repos.<repo>.loops.<loop>] on = true,
 // remove takes that table out again.
 func (a *app) loopTurn(arg string, on bool) error {
-	repo, name := "", arg
-	if i := strings.LastIndex(arg, "/"); i > 0 {
-		repo, name = arg[:i], arg[i+1:]
+	verb := "remove"
+	if on {
+		verb = "add"
 	}
-	r := a.r
-	repo = firstNonEmpty(repo, a.o.repo)
-	if inRepo := r != nil && (r.Name == repo || strings.HasSuffix(r.Primary, "/"+repo)); repo != "" && !inRepo {
-		var err error
-		if r, err = pickRepo(a.cfg, repo, Task{}); err != nil {
-			return err
-		}
-	}
-	if r == nil {
-		verb := "remove"
-		if on {
-			verb = "add"
-		}
-		return fmt.Errorf("run it in the repo, or say which: agentctl loop %s myapp/%s", verb, name)
+	r, name, err := a.loopTarget(arg, verb)
+	if err != nil {
+		return err
 	}
 	if on && interactive() {
 		if err := makeLoopTemplate(r, name); err != nil {
@@ -1340,6 +1438,27 @@ func (a *app) loopTurn(arg string, on bool) error {
 	}
 	fmt.Println(msg)
 	return nil
+}
+
+// loopTarget is the repo and loop name of <loop> or <repo>/<loop>: the repo
+// it names, else --repo, else the repo you are in.
+func (a *app) loopTarget(arg, verb string) (*Repo, string, error) {
+	repo, name := "", arg
+	if i := strings.LastIndex(arg, "/"); i > 0 {
+		repo, name = arg[:i], arg[i+1:]
+	}
+	r := a.r
+	repo = firstNonEmpty(repo, a.o.repo)
+	if inRepo := r != nil && (r.Name == repo || strings.HasSuffix(r.Primary, "/"+repo)); repo != "" && !inRepo {
+		var err error
+		if r, err = pickRepo(a.cfg, repo, Task{}); err != nil {
+			return nil, "", err
+		}
+	}
+	if r == nil {
+		return nil, "", fmt.Errorf("run it in the repo, or say which: agentctl loop %s myapp/%s", verb, name)
+	}
+	return r, name, nil
 }
 
 // loopKeysError says the loop's table has more than on in it, so remove
