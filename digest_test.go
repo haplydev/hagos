@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -231,6 +232,9 @@ func TestDownloadFile(t *testing.T) {
 		case "/page":
 			w.Header().Set("Content-Type", "text/html")
 			w.Write([]byte("<html>"))
+		case "/svg":
+			w.Header().Set("Content-Type", "image/svg+xml")
+			w.Write([]byte("<svg><script>alert(1)</script></svg>"))
 		default:
 			http.NotFound(w, r)
 		}
@@ -248,6 +252,20 @@ func TestDownloadFile(t *testing.T) {
 	}
 	if _, err := downloadFile(srv.URL+"/gone", dir, "app-41-3"); err == nil {
 		t.Error("a 404 was saved")
+	}
+	if _, err := downloadFile(srv.URL+"/svg", dir, "app-41-4"); err == nil {
+		t.Error("an SVG was saved: it could run scripts in the phone app")
+	}
+
+	// All of a digest's downloads, a few at a time, in the PRs' order.
+	prs := []digestPR{
+		{Repo: "My App", Number: 41, Media: []string{srv.URL + "/shot", srv.URL + "/gone", srv.URL + "/shot"}},
+		{Repo: "api", Number: 7, Media: []string{srv.URL + "/shot"}},
+	}
+	more := t.TempDir()
+	downloadMedia(prs, more)
+	if got := fmt.Sprint(prs[0].Files, prs[1].Files); got != "[my-app-41-1.png my-app-41-3.png] [api-7-1.png]" {
+		t.Errorf("files = %s", got)
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("%d files in the folder, want 1", len(entries))
@@ -306,8 +324,9 @@ func TestDigestPageAndFiles(t *testing.T) {
 	if w := get("/api/digests/2026-11-13-0700/"); w.Code != 200 || !strings.Contains(w.Body.String(), "&lt;Queue&gt;") {
 		t.Errorf("page: %d", w.Code)
 	}
-	if w := get("/api/digests/2026-11-13-0700/agentctl-41-1.png"); w.Code != 200 || w.Body.String() != "png" {
-		t.Errorf("picture: %d %q", w.Code, w.Body.String())
+	if w := get("/api/digests/2026-11-13-0700/agentctl-41-1.png"); w.Code != 200 || w.Body.String() != "png" ||
+		!strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") || w.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("picture: %d %q %v", w.Code, w.Body.String(), w.Header())
 	}
 	for _, bad := range []string{"/api/digests/2026-11-13-0700/missing.png", "/api/digests/x/index.html",
 		"/api/digests/2026-11-13-0700/..%2f..%2fdigest.json", "/api/digests/2026-11-13-0700/a/b.png"} {

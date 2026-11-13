@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -162,24 +163,41 @@ func (d digest) mediaCount() int {
 	return n
 }
 
-// downloadMedia saves each PR's attachments in dir, as <repo>-<pr>-<n>.<ext>.
-// One that fails is left out.
+// downloadMedia saves each PR's attachments in dir, as <repo>-<pr>-<n>.<ext>,
+// a few at a time, before their links run out. One that fails is left out.
 func downloadMedia(prs []digestPR, dir string) {
-	total := 0
-	for i := range prs {
-		pr := &prs[i]
+	type job struct {
+		pr   int
+		name string
+		link string
+		file string
+	}
+	var jobs []*job
+	for i, pr := range prs {
 		for j, link := range pr.Media {
-			if total >= maxDigestMedia {
-				return
+			if len(jobs) < maxDigestMedia {
+				jobs = append(jobs, &job{pr: i, name: fmt.Sprintf("%s-%d-%d", slugify(pr.Repo, 40), pr.Number, j+1), link: link})
 			}
-			name := fmt.Sprintf("%s-%d-%d", slugify(pr.Repo, 40), pr.Number, j+1)
-			file, err := downloadFile(link, dir, name)
+		}
+	}
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for _, jb := range jobs {
+		wg.Go(func() {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			file, err := downloadFile(jb.link, dir, jb.name)
 			if err != nil {
+				pr := prs[jb.pr]
 				fmt.Fprintf(os.Stderr, "digest: %s #%d: %v\n", pr.Repo, pr.Number, err)
-				continue
 			}
-			pr.Files = append(pr.Files, file)
-			total++
+			jb.file = file
+		})
+	}
+	wg.Wait()
+	for _, jb := range jobs {
+		if jb.file != "" {
+			prs[jb.pr].Files = append(prs[jb.pr].Files, jb.file)
 		}
 	}
 }
@@ -196,13 +214,11 @@ func downloadFile(link, dir, name string) (string, error) {
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("%s", resp.Status)
 	}
+	// Only types we know: an SVG (or HTML) could run scripts where it is served.
 	typ, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if !strings.HasPrefix(typ, "image/") && !strings.HasPrefix(typ, "video/") {
-		return "", fmt.Errorf("not a picture or video (%s)", firstNonEmpty(typ, "no type"))
-	}
 	ext := mediaExt(typ)
 	if ext == "" {
-		ext = strings.ToLower(filepath.Ext(resp.Request.URL.Path))
+		return "", fmt.Errorf("not a picture or video we keep (%s)", firstNonEmpty(typ, "no type"))
 	}
 	file := name + ext
 	f, err := os.Create(filepath.Join(dir, file))
@@ -233,8 +249,6 @@ func mediaExt(typ string) string {
 		return ".gif"
 	case "image/webp":
 		return ".webp"
-	case "image/svg+xml":
-		return ".svg"
 	case "video/mp4":
 		return ".mp4"
 	case "video/quicktime":
@@ -340,5 +354,10 @@ func handleDigestFile(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(data)
 		return
 	}
+	// The files are other people's. Even one that is not what it says must
+	// not run scripts as the app.
+	// img-src and media-src 'self' let a picture or video opened on its own show.
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeFile(w, r, path)
 }

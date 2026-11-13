@@ -234,8 +234,9 @@ func (d digest) title() string {
 }
 
 // makeDigest reads what changed in every repo since the last digest and
-// writes the summary. It saves nothing.
-func makeDigest(cfg Config, st digestState, fetch bool) digest {
+// writes the summary. With mediaDir, it downloads the attachments of the
+// PRs there while Claude writes; otherwise it saves nothing.
+func makeDigest(cfg Config, st digestState, fetch bool, mediaDir string) digest {
 	d := digest{Since: st.Last, Heads: map[string]string{}}
 	if d.Since.IsZero() {
 		d.Since = time.Now().Add(-24 * time.Hour)
@@ -271,12 +272,23 @@ func makeDigest(cfg Config, st digestState, fetch bool) digest {
 		return d
 	}
 	d.PRs = digestPRs(d.Changes)
-	d.Text = plainDigest(d)
-	if text, err := claudeDigest(cfg.Digest.model(), d); err == nil && strings.TrimSpace(text) != "" {
-		d.Text = strings.TrimSpace(text)
+	// The links GitHub signed last minutes, and Claude can take that long.
+	var downloads sync.WaitGroup
+	if mediaDir != "" && d.mediaCount() > 0 {
+		if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "digest: %v\n", err)
+		} else {
+			downloads.Go(func() { downloadMedia(d.PRs, mediaDir) })
+		}
+	}
+	text := plainDigest(d)
+	if out, err := claudeDigest(cfg.Digest.model(), d); err == nil && strings.TrimSpace(out) != "" {
+		text = strings.TrimSpace(out)
 	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "digest: %v\n", err)
 	}
+	downloads.Wait()
+	d.Text = text
 	return d
 }
 
@@ -454,14 +466,18 @@ func digestStamp(now time.Time) string { return now.Format("2006-01-02-1504") }
 
 var digestStampRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-\d{4}$`)
 
-// saveDigest writes the digest's text and its page, with the PRs'
-// attachments, and removes the oldest digests. It returns the page's path.
+// digestFolder is where the digest made at now keeps its page and the PRs'
+// attachments.
+func digestFolder(now time.Time) string { return filepath.Join(digestDir(), digestStamp(now)) }
+
+// saveDigest writes the digest's text and its page, next to the PRs'
+// attachments (makeDigest downloaded them), and removes the oldest digests.
+// It returns the page's path.
 func saveDigest(now time.Time, d *digest) (string, error) {
-	dir := filepath.Join(digestDir(), digestStamp(now))
+	dir := digestFolder(now)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	downloadMedia(d.PRs, dir)
 	if err := os.WriteFile(dir+".md", []byte(d.fullText(now)), 0o644); err != nil {
 		return "", err
 	}
@@ -502,7 +518,7 @@ func digestFiles() []string {
 func sendDigest(cfg Config) (string, error) {
 	st := loadDigestState()
 	now := time.Now()
-	d := makeDigest(cfg, st, true)
+	d := makeDigest(cfg, st, true, digestFolder(now))
 	st.Last, st.Heads = now, d.Heads
 	if err := saveDigestState(st); err != nil {
 		return "", err
@@ -587,7 +603,7 @@ func (a *app) digestCmd(args []string) error {
 			a.cfg.Digest = &DigestConfig{}
 		}
 		if a.o.dryRun {
-			d := makeDigest(a.cfg, loadDigestState(), true)
+			d := makeDigest(a.cfg, loadDigestState(), true, "")
 			if d.commits() == 0 {
 				fmt.Printf("Nothing new since %s.\n", d.Since.Format("Mon 2 Jan 15:04"))
 				return nil
