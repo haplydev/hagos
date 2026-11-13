@@ -81,6 +81,9 @@ func (a *app) ship(args []string) error {
 			fmt.Println("The agent writes the PR text first. Without it, the text is:")
 		}
 		fmt.Printf("would push %s and open %s PR against %s:\n\n%s\n\n%s\n", t.branch, prKind(a.o.draft), defaultBranch(t), title, body)
+		if t.cfg.AutoMerge && !a.o.draft {
+			fmt.Println("\nand turn on auto-merge (auto_merge = true)")
+		}
 		return nil
 	}
 
@@ -106,7 +109,19 @@ func (a *app) ship(args []string) error {
 	if err != nil {
 		return fmt.Errorf("gh pr create failed: %w", err)
 	}
-	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.draft), strings.TrimSpace(string(out)))
+	url := strings.TrimSpace(string(out))
+	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.draft), url)
+	if t.cfg.AutoMerge {
+		// The PR is open, so a failure here is a note, not an error: ship
+		// again would only push.
+		if a.o.draft {
+			fmt.Println("auto_merge is on, but GitHub does not merge a draft. Mark it ready, then run: gh pr merge --auto " + url)
+		} else if method, err := enableAutoMerge(t.path, url); err != nil {
+			fmt.Printf("Could not turn on auto-merge: %v\n", err)
+		} else {
+			fmt.Printf("Auto-merge is on: GitHub merges it (%s) when the checks pass.\n", method)
+		}
+	}
 	return nil
 }
 
