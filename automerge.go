@@ -18,7 +18,7 @@ import (
 func enableAutoMerge(dir, url string) (string, error) {
 	const query = `query($url: URI!) { resource(url: $url) { ... on PullRequest {
   id
-  repository { autoMergeAllowed squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed }
+  repository { autoMergeAllowed squashMergeAllowed rebaseMergeAllowed }
 } } }`
 	cmd := exec.Command("gh", "api", "graphql", "-f", "query="+query, "-f", "url="+url)
 	cmd.Dir = dir
@@ -33,7 +33,6 @@ func enableAutoMerge(dir, url string) (string, error) {
 				Repo struct {
 					AutoMerge bool `json:"autoMergeAllowed"`
 					Squash    bool `json:"squashMergeAllowed"`
-					Merge     bool `json:"mergeCommitAllowed"`
 					Rebase    bool `json:"rebaseMergeAllowed"`
 				} `json:"repository"`
 			} `json:"resource"`
