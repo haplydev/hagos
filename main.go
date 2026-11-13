@@ -50,11 +50,12 @@ Usage:
   agentctl loop [list]             prompts the watch service runs on a timer, each
                                    run in a new worktree; show <loop> prints the
                                    unread reports, else the last result (--all:
-                                   every one), run <loop> starts one now,
-                                   pause / resume <loop>, add / remove <loop>
-                                   turns on or off a loop of the repo's
-                                   .agentctl.toml or a template in
-                                   ~/.config/agentctl/loops
+                                   every one), run <loop> starts one now (a
+                                   loop that is off, or a template, runs once
+                                   and stays off), pause / resume <loop>,
+                                   add / remove <loop> turns on or off a loop
+                                   of the repo's .agentctl.toml or a template
+                                   in ~/.config/agentctl/loops
   agentctl queue [list]            new work that waits for room (max_agents,
                                    max_working); the watch service starts it,
                                    oldest first; start <n> starts one now,
