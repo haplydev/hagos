@@ -127,6 +127,39 @@ func TestAutoShip(t *testing.T) {
 	}
 }
 
+func TestAutoMerge(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[repos.myrepo]\nauto_merge = true\n"), 0o644)
+	repo := t.TempDir()
+	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AutoMerge || !strings.Contains(formatConfig(cfg), "auto_merge = true\n") {
+		t.Errorf("auto_merge not read:\n%s", formatConfig(cfg))
+	}
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("auto_merge = false\n"), 0o644)
+	if cfg, _ := loadConfig(&Repo{Primary: repo, Name: "myrepo"}); cfg.AutoMerge {
+		t.Error(".agentctl.toml auto_merge = false did not win")
+	}
+
+	for _, c := range []struct {
+		squash, rebase bool
+		want           string
+	}{
+		{true, true, "SQUASH"},
+		{true, false, "SQUASH"},
+		{false, true, "REBASE"},
+		{false, false, ""}, // only merge commits: never
+	} {
+		if got := autoMergeMethod(c.squash, c.rebase); got != c.want {
+			t.Errorf("autoMergeMethod(%v, %v) = %q, want %q", c.squash, c.rebase, got, c.want)
+		}
+	}
+}
+
 func TestWriteEnv(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, ".env")

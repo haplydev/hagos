@@ -56,8 +56,10 @@ func (a *app) ship(args []string) error {
 	if pr != nil && pr.State == "MERGED" {
 		return fmt.Errorf("%s was already merged in PR #%d; clean it up with: agentctl gc", name, pr.Number)
 	}
+	findings := "" // "2 findings" when the last review found some and the code is the same
 	switch state := reviewState(t, false); {
 	case strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings"):
+		findings = state
 		fmt.Printf("Note: the last review of %s found %s and the code has not changed since (agentctl review %s --show).\n", name, state, name)
 	case state == "needed" || state == "outdated":
 		fmt.Printf("Note: %s has no up-to-date review (agentctl review %s).\n", name, name)
@@ -81,6 +83,13 @@ func (a *app) ship(args []string) error {
 			fmt.Println("The agent writes the PR text first. Without it, the text is:")
 		}
 		fmt.Printf("would push %s and open %s PR against %s:\n\n%s\n\n%s\n", t.branch, prKind(a.o.draft), defaultBranch(t), title, body)
+		if t.cfg.AutoMerge && !a.o.draft {
+			if findings != "" {
+				fmt.Printf("\nbut not turn on auto-merge: the last review found %s\n", findings)
+			} else {
+				fmt.Println("\nand turn on auto-merge (auto_merge = true)")
+			}
+		}
 		return nil
 	}
 
@@ -106,7 +115,25 @@ func (a *app) ship(args []string) error {
 	if err != nil {
 		return fmt.Errorf("gh pr create failed: %w", err)
 	}
-	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.draft), strings.TrimSpace(string(out)))
+	url := strings.TrimSpace(string(out))
+	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.draft), url)
+	if t.cfg.AutoMerge {
+		// The PR is open, so a failure here is a note, not an error: ship
+		// again would only push.
+		switch {
+		case a.o.draft:
+			fmt.Println("auto_merge is on, but GitHub does not auto-merge a draft. Mark it ready and turn on auto-merge on the PR page.")
+		case findings != "":
+			fmt.Printf("Auto-merge is off for this PR: the last review found %s. Fix them, or turn it on on the PR page.\n", findings)
+		default:
+			method, err := enableAutoMerge(t.path, url)
+			if err != nil {
+				fmt.Printf("Could not turn on auto-merge: %v\n", err)
+			} else {
+				fmt.Printf("Auto-merge is on: GitHub merges it (%s) when the checks pass.\n", method)
+			}
+		}
+	}
 	return nil
 }
 

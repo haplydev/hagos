@@ -40,7 +40,7 @@ The comments can also come as a message from agentctl ("People left comments on 
 
 ## Other commands
 
-- `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft), or pushes to the open one and posts your replies to PR comments. Commit your work first. For a new PR it may first ask you to write the PR text into `.agentctl/pr.md`; do what it says, then run `agentctl ship` again. `agentctl ship -n` shows what it would do without pushing.
+- `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft), or pushes to the open one and posts your replies to PR comments. Commit your work first. For a new PR it may first ask you to write the PR text into `.agentctl/pr.md`; do what it says, then run `agentctl ship` again. `agentctl ship -n` shows what it would do without pushing. With `auto_merge = true` for the repo, ship turns on GitHub auto-merge for a new PR, so it can merge by itself when the checks pass. Once it is merged, ship refuses to push to it; ask the user before you start new work on a new branch.
 - `agentctl review` starts a second agent that reviews this branch in another tab.
 - `agentctl dev --no-open` starts the dev server in a "dev" tab and prints the URL.
 - `agentctl upload <file>...` puts screenshots or videos (png, jpg, gif, webp, svg, mp4, mov, webm) on GitHub as attachments and prints a Markdown line for each. Paste those lines into the PR text (`.agentctl/pr.md`) so they show in the PR; a video's line must stand alone. A file path in a PR shows nothing.
