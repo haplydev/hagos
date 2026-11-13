@@ -194,6 +194,8 @@ h2 { font-size: clamp(40px, 5.4vw, 64px); line-height: .98; margin: 18px 0 14px;
 .pa .sel { flex: 1; height: 28px; border-radius: 7px; border: 1px solid #d0d7de; background: #f6f7f9; font-size: 11.5px; display: flex; align-items: center; padding: 0 8px; justify-content: space-between; }
 .pa .sel::after { content: "▾"; color: #8c959f; font-size: 10px; }
 .pa .sel.k { flex: 0 0 66px; }
+.pa .sel.cog { flex: 0 0 auto; justify-content: center; gap: 4px; }
+.pa .sel.cog::after { content: none; }
 .pa .go { height: 28px; padding: 0 12px; border-radius: 7px; color: #fff; font-weight: 700; font-size: 12px; display: flex; align-items: center; background: linear-gradient(135deg, #bf3989, #8250df); }
 .pa .stack { display: flex; flex-direction: column; gap: 6px; }
 .pa .grp { font-size: 10px; font-weight: 600; color: #8c959f; margin: 4px 4px -2px; }
@@ -352,6 +354,7 @@ h2 { font-size: clamp(40px, 5.4vw, 64px); line-height: .98; margin: 18px 0 14px;
 .duo .box { background: var(--paper); border: 1px solid var(--rule); border-radius: 5px; padding: 26px; display: flex; flex-direction: column; min-width: 0; }
 .duo .box h3 { font-size: 34px; line-height: 1; margin: 16px 0 8px; }
 .duo .box > p { color: var(--ink-2); margin: 0 0 20px; font-size: 16px; }
+.duo .box.wide { grid-column: 1 / -1; }
 .code { background: #f7faf8; border: 1px solid var(--rule); border-radius: 3px; padding: 12px 14px; font: 12.5px/1.6 var(--mono); white-space: pre; overflow-x: auto; margin: 0; }
 .code + .code { margin-top: 10px; }
 .code .k { color: #5b3fb3; font-weight: 600; } .code .s { color: #1d7a3e; } .code .n { color: var(--red); font-weight: 600; } .code .c { color: var(--ink-3); } .code .p { color: var(--ink-3); }
@@ -529,7 +532,7 @@ body.on-route .train { opacity: 1; }
     <div class="readouts">
       <div class="readout"><b>4</b><span>agent CLIs: claude, codex, pi, agy</span></div>
       <div class="readout"><b>3</b><span>issue trackers: Linear, Sentry, GitHub</span></div>
-      <div class="readout"><b>26</b><span>commands, one for each job</span></div>
+      <div class="readout"><b>28</b><span>commands, one for each job</span></div>
       <div class="readout"><b>0</b><span>ports to pick by hand</span></div>
     </div>
   </div>
@@ -568,7 +571,7 @@ body.on-route .train { opacity: 1; }
             <header><h4>agent<span>ctl</span></h4><span class="ib">🔔</span></header>
             <main>
               <h5>New work</h5>
-              <div class="pc new"><div class="ph">ENG-123, a Linear or Sentry link, or what to do…</div><div class="row"><span class="sel">Auto</span><span class="sel k">claude</span><span class="go">Start</span></div></div>
+              <div class="pc new"><div class="ph">ENG-123, a Linear or Sentry link, or what to do…</div><div class="row"><span class="sel">Auto</span><span class="sel cog" title="Agent and model">⚙︎</span><span class="go">Start</span></div></div>
               <h5>Agents <span class="n" id="heroCount">3 · <b>1 needs you</b></span></h5>
               <div class="stack" id="heroList">
                 <div class="grp">› myapp</div>
@@ -678,7 +681,7 @@ PORT=<span class="blue">3020</span>  VITE_PORT=<span class="blue">5193</span></d
       <div class="card">
         <div class="cbar"><span>PR comments</span><i class="lamp amber"></i></div>
         <div class="demo"><div class="cmt"><div><b>reviewer</b> <small>· totals.ts:48</small><br>Can this be a named constant?</div><div><b>claude</b> <small>· posted by ship</small><br>Yes, it is <code>REFUND_GRACE_DAYS</code> now. Fixed in a3f9c1e.</div></div></div>
-        <div class="cap"><b>PR comments, handled</b><span><code>feedback</code> gives reviewers' comments to the agent. <code>ship</code> posts the replies once the fix is pushed.</span></div>
+        <div class="cap"><b>PR comments, handled</b><span><code>feedback</code> gives the agent reviewers' comments and merge conflicts. Agents look by themselves. <code>ship</code> posts the replies once the fix is pushed.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Notifications</span><i class="lamp blue"></i></div>
@@ -802,11 +805,11 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
             <header><h4>agent<span>ctl</span></h4><span class="ib">🔔</span><span class="ib">↻</span></header>
             <main>
               <h5>New work</h5>
-              <div class="pc new"><div class="ph typed" id="phTask"></div><div class="row"><span class="sel">myapp</span><span class="sel k">claude</span><span class="go">Start</span></div></div>
+              <div class="pc new"><div class="ph typed" id="phTask"></div><div class="row"><span class="sel">myapp</span><span class="sel cog" title="Agent and model">⚙︎ opus</span><span class="go">Start</span></div></div>
               <h5>Agents <span class="n">5 · <b>1 needs you</b></span><span class="ib">Add loop</span></h5>
               <div class="stack">
                 <div class="grp">› myapp</div>
-                <div class="pc ag blocked"><span class="d blocked"></span><div class="b"><div class="nm">fix-auth<span class="tg">claude</span></div><div class="mt"><span class="st blocked">needs you</span> · haplydev/fix-auth</div><div class="ds">Refresh tokens before they expire</div></div><span class="ch">›</span></div>
+                <div class="pc ag blocked"><span class="d blocked"></span><div class="b"><div class="nm">fix-auth<span class="tg">claude</span></div><div class="mt"><span class="st blocked">needs you</span> · ⏳ PR #408</div><div class="ds">Refresh tokens before they expire</div></div><span class="ch">›</span></div>
                 <div class="pc ag"><span class="d working"></span><div class="b"><div class="nm">eng-123<span class="tg fd">2 findings</span><span class="tg">claude</span></div><div class="mt"><span class="st working">working</span></div><div class="ds">Fix checkout totals with discounts</div></div><span class="ch">›</span></div>
                 <div class="pc lp"><span class="ic">↻</span><div class="b"><div class="nm">sentry<span class="tg">loop</span></div><div class="mt">every 2h · next 14:00 · $1.20 today</div><div class="ls"><span class="pill">pr</span><span>Fixed TypeError in the cart drawer, PR #415</span></div><div class="bt"><span>Run now</span><span>Pause</span><span>PR ↗</span></div></div></div>
                 <div class="grp">› api · 2</div>
@@ -822,7 +825,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
           <div class="island"></div>
           <div class="status"><span>9:41</span><span class="ic"><i style="width:15px;height:9px"></i><i style="width:20px;height:10px;border-radius:3px"></i></span></div>
           <div class="pa av">
-            <header><span class="back">‹ Agents</span><h4>fix-auth</h4><span class="ib">Open app</span></header>
+            <header><span class="back">‹ Agents</span><h4>fix-auth</h4><span class="ib">PR</span></header>
             <div class="sub"><span class="d blocked"></span><span class="st blocked">needs you</span> · haplydev/fix-auth · claude</div>
 <div class="screen"><div><span class="c-g">⏺</span> I'll refresh the token a minute before it
   expires, and retry once on a 401.
@@ -876,6 +879,9 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
       <div><dt><span class="lamp amber"></span>Loops</dt><dd>Last result, cost and next run. Run now, pause, or add one.</dd></div>
       <div><dt><span class="lamp green"></span>Share sheet, Siri</dt><dd>A Shortcut starts work right from the Linear or Sentry app.</dd></div>
       <div><dt><span class="lamp red"></span>Clean up</dt><dd>Runs <code>gc</code> for all repos. Shows what it removes, and asks first.</dd></div>
+      <div><dt><span class="lamp amber"></span>Agent and model</dt><dd>Behind the cog: the agent, its model and effort, and a switch to open a PR when done.</dd></div>
+      <div><dt><span class="lamp green"></span>The PR</dt><dd>Its state and text as GitHub draws it. Tap an image to see it on the full screen, also for a private repo.</dd></div>
+      <div><dt><span class="lamp blue"></span>Morning summary</dt><dd>The digest of what changed in your repos, with the pictures from the PRs.</dd></div>
     </dl>
 
     <div class="alert"><span class="lamp green"></span><div><b>Only on your tailnet, only for you.</b> The app runs behind <code>tailscale serve</code>, never on the public internet. Only your own Tailscale user gets in, and it can only do the things above. Never a shell.</div></div>
@@ -891,12 +897,12 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
     <i class="stop"></i>
     <span class="plate">Loops and machines</span>
     <h2>Work that runs while you sleep</h2>
-    <p class="sub">Put prompts on a timetable. Move agents to machines that never sleep. Keep using the same commands.</p>
+    <p class="sub">Put prompts on a timetable. Move agents to machines that never sleep. Read what changed when you wake up.</p>
     <div class="duo">
       <div class="box">
         <span class="plate" style="align-self:flex-start">Loops</span>
         <h3>A prompt on a timetable</h3>
-        <p>Each run is a new worktree. It knows what earlier runs found, opens a PR or a report, and destroys itself when there is nothing to do.</p>
+        <p>Each run is a new worktree. It knows what earlier runs found, opens a PR or a report, and destroys itself when there is nothing to do. Pick the days, the model and the effort.</p>
 <pre class="code"><span class="c"># ~/.config/agentctl/config.toml</span>
 <span class="k">[repos.myapp.loops.sentry]</span>
 every   = <span class="s">"2h"</span>
@@ -904,18 +910,20 @@ prompt  = <span class="s">"Fix the most common Sentry issue."</span>
 backoff = <span class="n">true</span>   <span class="c"># finds nothing? wait longer</span>
 
 <span class="k">[repos.myapp.loops.deps]</span>
-at          = [<span class="s">"07:00"</span>]
+at          = [<span class="s">"01:15"</span>]
+days        = [<span class="s">"sat"</span>]   <span class="c"># once a week</span>
+model       = <span class="s">"sonnet"</span>
 prompt_file = <span class="s">"loops/deps.md"</span>
 max_waiting = <span class="n">1</span>   <span class="c"># never two deps PRs</span></pre>
 <pre class="code"><span class="p">$</span> agentctl loop list
-<span class="c">LOOP    SCHEDULE  NEXT   TODAY  LAST RESULT</span>
-sentry  every 2h  14:00  $1.20  <span class="s">pr</span>  TypeError in cart, #415
-deps    07:00     07:00  $0.35  <span class="n">nothing</span>  all up to date</pre>
+<span class="c">LOOP    SCHEDULE         NEXT   TODAY  LAST RESULT</span>
+sentry  every 2h         14:00  $1.20  <span class="s">pr</span>  TypeError, #415
+deps    at 01:15 on sat  Sat    -      <span class="n">nothing</span>  up to date</pre>
       </div>
       <div class="box">
-        <span class="plate" style="align-self:flex-start">Machines</span>
+        <span class="plate" style="align-self:flex-start">Machines and queue</span>
         <h3>More than one station</h3>
-        <p>Add a Linux VM and work goes where there is room. Every machine keeps its own worktrees. Your Mac only talks to them over ssh.</p>
+        <p>Add a Linux VM and work goes where there is room. Every machine keeps its own worktrees. Your Mac only talks to them over ssh. When all are full, new work waits in a queue and starts by itself.</p>
 <pre class="code"><span class="p">$</span> agentctl machine add dev@vm-1 --group hetzner
 <span class="p">$</span> agentctl --on hetzner ENG-123
 <span class="c">→ vm-2 (3/8 agents, load 1.2)</span></pre>
@@ -925,6 +933,26 @@ local    fix-auth   blocked  needed      $3.10
 vm-1     eng-123    working  2 findings  $0.42
 vm-2     eng-131    working  -           $0.18
 vm-2     sentry-4x  done     clean       $1.75</pre>
+<pre class="code"><span class="c"># [machines.local] max_working = 3</span>
+<span class="p">$</span> agentctl <span class="s">"add dark mode"</span>
+No room for new work:
+  my-mac (7 agents, 3/3 working, load 2.1) is full
+Queued as #4 (3 ahead of it). The watch service
+starts it when there is room.</pre>
+      </div>
+      <div class="box wide">
+        <span class="plate" style="align-self:flex-start">Digest</span>
+        <h3>What changed, by morning</h3>
+        <p>Each morning the watch service sends a short summary of what changed in your repos since the last one, written by Claude. Tap it to see the screenshots from the merged PRs. On the Mac, and on your phone.</p>
+<pre class="code"><span class="c"># ~/.config/agentctl/config.toml</span>
+<span class="k">[digest]</span>
+at   = [<span class="s">"07:00"</span>]
+days = [<span class="s">"mon"</span>, <span class="s">"tue"</span>, <span class="s">"wed"</span>, <span class="s">"thu"</span>, <span class="s">"fri"</span>]
+
+<span class="p">$</span> agentctl digest
+Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
+<span class="c">…</span>
+<span class="p">$</span> agentctl digest open   <span class="c"># the page, with the pictures from the PRs</span></pre>
       </div>
     </div>
   </div>
@@ -944,11 +972,13 @@ vm-2     sentry-4x  done     clean       $1.75</pre>
       <div><code>agentctl go eng-123</code><span>Focus it in Herdr</span></div>
       <div><code>agentctl dev</code><span>Start the dev server, open its URL</span></div>
       <div><code>agentctl review --fix</code><span>Second agent reviews, author fixes</span></div>
-      <div><code>agentctl feedback</code><span>Agent acts on PR comments</span></div>
+      <div><code>agentctl feedback</code><span>Agent acts on comments and conflicts</span></div>
       <div><code>agentctl ship</code><span>Push and open a PR the agent wrote</span></div>
       <div><code>agentctl upload shot.png</code><span>Screenshot into the PR</span></div>
       <div><code>agentctl share</code><span>Open the app on your tailnet, with a QR</span></div>
       <div><code>agentctl board</code><span>The agent explains its change on Whiteboard</span></div>
+      <div><code>agentctl queue</code><span>Work that waits until there is room</span></div>
+      <div><code>agentctl digest</code><span>The morning summary of what changed</span></div>
       <div><code>agentctl gc</code><span>Remove worktrees whose PR merged</span></div>
       <div><code>agentctl destroy</code><span>Stop, tear down, remove. Safely.</span></div>
       <div><code>agentctl config init</code><span>Claude studies your repo and writes the config</span></div>
@@ -1206,7 +1236,8 @@ const SHOW = {
       [`Pushing <span class="c-p">haplydev/eng-123</span>`, 500],
       [`Opened ready PR: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 200],
       [`<span class="c-d">  Fixes ENG-123</span>`, 60],
-      [`<span class="c-d">  Posted 3 replies to review comments</span>`, 300],
+      [`<span class="c-d">  Posted 3 replies to review comments</span>`, 60],
+      [`Auto-merge is on: GitHub merges it (squash) when the checks pass.`, 300],
       ["", 40],
       ["$ agentctl gc", 200],
       [`sentry-4x  <span class="c-g">PR #411 merged</span>     remove`, 60],
@@ -1215,7 +1246,7 @@ const SHOW = {
     ],
     h: "A PR worth reading",
     p: "The agent that wrote the code writes the PR: the smallest picture that makes the change clear, evidence, and how risky it is to merge.",
-    li: ["Links the issue, so Linear and Sentry see it", "Posts replies to reviewers once the fix is pushed", "Warns when the last review had findings"],
+    li: ["Links the issue, so Linear and Sentry see it", "Posts replies to reviewers once the fix is pushed", "Warns when the last review had findings", "<code>auto_merge</code>: GitHub merges it when the checks pass"],
   },
   share: {
     lines: [
