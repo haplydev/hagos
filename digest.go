@@ -479,6 +479,7 @@ func saveDigest(now time.Time, d *digest) (string, error) {
 		return "", err
 	}
 	if err := os.WriteFile(dir+".md", []byte(d.fullText(now)), 0o644); err != nil {
+		_ = os.RemoveAll(dir) // without the .md, pruning would never find it
 		return "", err
 	}
 	page := filepath.Join(dir, "index.html")
