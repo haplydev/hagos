@@ -190,6 +190,7 @@ h2 { font-size: clamp(40px, 5.4vw, 64px); line-height: .98; margin: 18px 0 14px;
 .pa .new { padding: 9px; }
 .pa .new .ph { color: #8c959f; font-size: 12.5px; min-height: 36px; }
 .pa .new .ph.typed { color: #1f2328; }
+.pa .new .ph.typed:empty::before { content: "Describe the outcome or give an issue ID…"; color: #8c959f; }
 .pa .row { display: flex; gap: 6px; margin-top: 6px; }
 .pa .sel { flex: 1; height: 28px; border-radius: 7px; border: 1px solid #d0d7de; background: #f6f7f9; font-size: 11.5px; display: flex; align-items: center; padding: 0 8px; justify-content: space-between; }
 .pa .sel::after { content: "▾"; color: #8c959f; font-size: 10px; }
@@ -588,7 +589,7 @@ body.on-route .train { opacity: 1; }
             <header><h4>agent<span>ctl</span></h4><span class="ib">Summary</span><span class="ib" aria-label="Notifications"><svg aria-hidden="true"><use href="#i-bell"/></svg></span></header>
             <main>
               <h5>New work</h5>
-              <div class="pc new"><div class="ph">ENG-123, a Linear or Sentry link, or what to do…</div><div class="row"><span class="sel">Auto</span><span class="sel cog" title="Agent and model"><svg aria-hidden="true"><use href="#i-cog"/></svg></span><span class="go">Start</span></div></div>
+              <div class="pc new"><div class="ph">Describe the outcome or give an issue ID…</div><div class="row"><span class="sel">Auto</span><span class="sel cog" title="Agent and model"><svg aria-hidden="true"><use href="#i-cog"/></svg></span><span class="go">Start</span></div></div>
               <h5>Agents <span class="n" id="heroCount">3 · <b>1 needs you</b></span></h5>
               <div class="stack" id="heroList">
                 <div class="grp">› myapp <span class="st blocked">1</span><span class="st working" id="heroWorking">1</span><span class="st done">1</span><span class="add">+</span></div>
