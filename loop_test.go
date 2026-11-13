@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -758,9 +759,16 @@ func TestLoopOnce(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
 	path := filepath.Join(home, "agentctl", "config.toml")
 	os.WriteFile(filepath.Join(home, "agentctl", "loops", "audit.md"), []byte("+++\nevery = \"24h\"\nship = false\nmodel = \"opus\"\n+++\nAudit the deps.\n"), 0o644)
-	orig := "[repos.myrepo.loops.test]\nevery = \"1h\"\nprompt = \"Test.\"\non = false\n"
+	dev := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", filepath.Join(dev, "myrepo")).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	orig := fmt.Sprintf("repos_dirs = [%q]\n\n[repos.myrepo.loops.test]\nevery = \"1h\"\nprompt = \"Test.\"\non = false\n", dev)
 	os.WriteFile(path, []byte(orig), 0o644)
-	r := &Repo{Primary: t.TempDir(), Name: "myrepo"}
+	r, rerr := findRepo(filepath.Join(dev, "myrepo"))
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
 	now := time.Date(2026, 11, 13, 9, 5, 0, 0, time.Local)
 
 	d, err := onceLoop(r, "audit")
@@ -772,7 +780,7 @@ func TestLoopOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := args[len(args)-1]
-	if got := strings.Join(args[:len(args)-1], " "); got != "--repo "+r.Primary+" -b loop-audit-1113-0905 --no-ship --model opus --" {
+	if got := strings.Join(args[:len(args)-1], " "); got != "--repo myrepo -b loop-audit-1113-0905 --no-ship --model opus --" {
 		t.Errorf("args: %s", got)
 	}
 	if !strings.HasPrefix(prompt, "Audit the deps.\n\n---\n") || !strings.Contains(prompt, "change no code") || strings.Contains(prompt, loopResultFile) {
@@ -788,6 +796,19 @@ func TestLoopOnce(t *testing.T) {
 		t.Errorf("off loop: %q", args)
 	}
 
+	// A repo outside repos_dirs is not found by name, so it gets its path.
+	other := &Repo{Primary: t.TempDir(), Name: "myrepo"}
+	if d, err = onceLoop(other, "audit"); err != nil {
+		t.Fatal(err)
+	}
+	if args, _ := onceArgs(d, now); args[1] != other.Primary {
+		t.Errorf("outside repos_dirs: %q", args[:2])
+	}
+
+	// The phone sends any name: it must not reach outside loops/.
+	if _, err := onceLoop(r, "../audit"); err == nil || !strings.Contains(err.Error(), "not a loop name") {
+		t.Errorf("../audit: %v", err)
+	}
 	if _, err := onceLoop(r, "nope"); err == nil || !strings.Contains(err.Error(), "the templates are audit") {
 		t.Errorf("unknown: %v", err)
 	}

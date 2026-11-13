@@ -1316,6 +1316,9 @@ func runLoopNow(d loopDef) (string, error) {
 // loop: a loop of r, also when it is off, or else the template
 // ~/.config/agentctl/loops/<name>.md. Nothing is added to the config.
 func onceLoop(r *Repo, name string) (loopDef, error) {
+	if slugify(name, 30) != name {
+		return loopDef{}, fmt.Errorf("%q is not a loop name: lowercase letters, digits and dashes", name)
+	}
 	cfg, err := loadConfig(r)
 	if err != nil {
 		return loopDef{}, err
@@ -1352,7 +1355,15 @@ func onceArgs(d loopDef, now time.Time) ([]string, error) {
 		return nil, err
 	}
 	short := "loop-" + d.name + "-" + now.Format("0102-1504")
-	args := []string{"--repo", firstNonEmpty(d.repo.Primary, d.repo.Name), "-b", short, "--no-ship"} // the prompt says how to end
+	// The repo's name, not its path: the run may go to another machine. A
+	// repo outside repos_dirs is not found by name, so it gets its path.
+	repo := d.repo.Name
+	if d.repo.Primary != "" {
+		if r, err := pickRepo(d.cfg, repo, Task{}); err != nil || !samePath(r.Primary, d.repo.Primary) {
+			repo = d.repo.Primary
+		}
+	}
+	args := []string{"--repo", repo, "-b", short, "--no-ship"} // the prompt says how to end
 	if d.l.Machine != "" {
 		args = append(args, "--on", d.l.Machine)
 	}

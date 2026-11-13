@@ -790,9 +790,6 @@ var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": 
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true}
 
-// startArgs turns what you typed on the phone into agentctl's arguments: an
-// issue ID or URL first, with anything after it as notes, or else the whole
-// text as one prompt.
 // startJob runs agentctl with args, as a job the phone can follow.
 func (rm *remote) startJob(text, repo, agent string, args []string) *job {
 	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: text,
@@ -807,6 +804,9 @@ func (rm *remote) startJob(text, repo, agent string, args []string) *job {
 	return j
 }
 
+// startArgs turns what you typed on the phone into agentctl's arguments: an
+// issue ID or URL first, with anything after it as notes, or else the whole
+// text as one prompt.
 func startArgs(text, repo, agent, model, effort string, ship bool) ([]string, error) {
 	words := strings.Fields(text)
 	if len(words) == 0 {
