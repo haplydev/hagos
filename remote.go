@@ -751,7 +751,9 @@ func (rm *remote) handleNewRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := filepath.Join(dir, name)
-	if _, err := os.Lstat(path); err == nil {
+	// A repo made here before whose GitHub step failed: try that again.
+	retry := body.GitHub && unpushedNewRepo(path)
+	if _, err := os.Lstat(path); err == nil && !retry {
 		http.Error(w, tilde(path)+" is there already", http.StatusConflict)
 		return
 	}
@@ -778,7 +780,7 @@ func (rm *remote) handleNewRepo(w http.ResponseWriter, r *http.Request) {
 		Repo: ownerName(path), Agent: body.Agent, Status: "running", Started: time.Now(), RepoOnly: args == nil}
 	rm.addJob(j)
 	go func() {
-		err := rm.makeRepo(j, dir, name, body.GitHub)
+		err := rm.makeRepo(j, dir, name, body.GitHub, retry)
 		if err != nil || args == nil {
 			rm.update(func() {
 				if j.Status = "done"; err != nil {
@@ -797,23 +799,28 @@ func (rm *remote) handleNewRepo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"id": j.ID, "message": msg})
 }
 
-// makeRepo is the job of handleNewRepo before the agent starts.
-func (rm *remote) makeRepo(j *job, dir, name string, github bool) error {
+// makeRepo is the job of handleNewRepo before the agent starts. With
+// made, the repo is there from an earlier try, and only GitHub is left.
+func (rm *remote) makeRepo(j *job, dir, name string, github, made bool) error {
 	out := jobWriter{rm, j}
-	path, err := createRepo(dir, name)
-	if err != nil {
-		return err
+	path := filepath.Join(dir, name)
+	if !made {
+		var err error
+		if path, err = createRepo(dir, name); err != nil {
+			return err
+		}
+		fmt.Printf("phone: made the repo %s\n", path)
+		fmt.Fprintf(out, "Made %s\n", tilde(path))
+		rm.update(func() { rm.reposAt = time.Time{} }) // the phone lists it now
 	}
-	fmt.Printf("phone: made the repo %s\n", path)
-	fmt.Fprintf(out, "Made %s\n", tilde(path))
-	rm.update(func() { rm.reposAt = time.Time{} }) // the phone lists it now
 	if !github {
 		return nil
 	}
 	ghName := githubName(dir, name)
 	fmt.Fprintf(out, "Making the private GitHub repo %s\n", ghName)
 	if err := pushToGitHub(path, ghName); err != nil {
-		return fmt.Errorf("%w\nThe repo is on the Mac, but not on GitHub", err)
+		return fmt.Errorf("%w\nThe repo is on the Mac, but not on GitHub. Make it again with GitHub on to try again, or run on the Mac: cd %s && gh repo create %s --private --source . --remote origin --push",
+			err, tilde(path), ghName)
 	}
 	fmt.Fprintf(out, "Pushed to GitHub\n")
 	return nil

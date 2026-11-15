@@ -91,6 +91,20 @@ func createRepo(dir, name string) (path string, err error) {
 	return path, nil
 }
 
+// unpushedNewRepo says if path is a repo as createRepo leaves it, with no
+// origin yet: one commit, "Initial commit". Only then may the phone try
+// the GitHub step again on a folder that is there.
+func unpushedNewRepo(path string) bool {
+	if top, err := git(path, "rev-parse", "--show-toplevel"); err != nil || !samePath(top, path) {
+		return false
+	}
+	if _, err := git(path, "remote", "get-url", "origin"); err == nil {
+		return false
+	}
+	log, err := git(path, "log", "--format=%s", "-n", "2")
+	return err == nil && log == "Initial commit"
+}
+
 // githubName is the GitHub repo a new repo in dir gets: owner/name when
 // dir is <somewhere>/github.com/<owner>, else name (your own account).
 func githubName(dir, name string) string {

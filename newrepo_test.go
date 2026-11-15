@@ -134,3 +134,54 @@ func TestHandleNewRepo(t *testing.T) {
 		t.Errorf("the new repo is not listed: %v", rm.repoNames())
 	}
 }
+
+func TestUnpushedNewRepo(t *testing.T) {
+	gitTestEnv(t)
+	dir := t.TempDir()
+	path, err := createRepo(dir, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !unpushedNewRepo(path) {
+		t.Error("a repo createRepo made, with no origin, can get its GitHub step again")
+	}
+	if unpushedNewRepo(filepath.Join(path, "sub")) || unpushedNewRepo(filepath.Join(dir, "missing")) {
+		t.Error("not a repo's top")
+	}
+	if _, err := git(path, "remote", "add", "origin", "git@github.com:me/app.git"); err != nil {
+		t.Fatal(err)
+	}
+	if unpushedNewRepo(path) {
+		t.Error("a repo with origin is done")
+	}
+	other, _ := createRepo(dir, "other")
+	_ = os.WriteFile(filepath.Join(other, "x"), []byte("x"), 0o644)
+	_, _ = git(other, "add", "x")
+	_, _ = git(other, "-c", "commit.gpgsign=false", "commit", "-qm", "more")
+	if unpushedNewRepo(other) {
+		t.Error("a repo with more work in it is not a fresh one")
+	}
+}
+
+// hereMux is a mux that runs agentctl in a pane of workspace w1.
+type hereMux struct{ Mux }
+
+func (hereMux) Here() string                     { return "w1" }
+func (hereMux) Workspaces() ([]Workspace, error) { return nil, nil }
+
+// With --repo, --here must not take the workspace agentctl runs in: it
+// shows another checkout.
+func TestLaunchHereWithRepo(t *testing.T) {
+	r := &Repo{Checkout: "/x/app", Primary: "/x/app", Name: "app", Branch: "main"}
+	for _, tc := range []struct{ repo, want string }{{"", "workspace w1"}, {"/x/app", "workspace -"}} {
+		a := &app{o: options{here: true, dryRun: true, repo: tc.repo}, r: r, h: hereMux{}}
+		out := captureStdout(t, func() {
+			if err := a.launchHere(Task{Kind: "prompt"}); err != nil {
+				t.Error(err)
+			}
+		})
+		if !strings.Contains(out, tc.want) {
+			t.Errorf("--repo %q: %q, want %q", tc.repo, out, tc.want)
+		}
+	}
+}

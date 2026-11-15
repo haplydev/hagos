@@ -1393,6 +1393,9 @@ $("#repoForm").addEventListener("submit", async e => {
   const name = repoSlug(), dir = $("#repoDir").value, github = $("#repoGH").checked, text = repoTask.value.trim();
   if (!name) return;
   const agent = store.get("kind") ?? state.agent;
+  // The model and effort last picked for the agent, while it still has them.
+  const c = state.choices?.[agent] || {}, kept = (key, list) => (list || []).includes(store.get(key + agent)) ? store.get(key + agent) : "";
+  const tune = text ? { agent, model: kept("model:", c.models), effort: kept("effort:", c.efforts) } : {};
   store.set("repoDir", dir); store.set("repoGH", github ? "1" : "");
   const btn = $("#repoGo");
   btn.dataset.busy = "1";
@@ -1400,7 +1403,7 @@ $("#repoForm").addEventListener("submit", async e => {
   syncRepoGo();
   $("#repoErr").textContent = "";
   try {
-    const r = await api("api/repos", { name, dir, github, text, agent: text ? agent : "" });
+    const r = await api("api/repos", { name, dir, github, text, ...tune });
     repoName.value = repoTask.value = "";
     store.set("repoTask", "");
     $("#repoSheet").close();
