@@ -30,7 +30,8 @@ Usage:
   agentctl feedback [name]         hand new PR comments and merge conflicts to
                                    the agent
                                    (--show: only print them, --all: also the
-                                   ones it had); pr_feedback = true: automatic
+                                   ones it had)
+                                   (auto_pr_feedback = true: automatic)
   agentctl upload <file>...        put screenshots or videos on GitHub as
                                    attachments; prints Markdown for a PR
   agentctl gc [--all]              remove worktrees whose PR merged or closed

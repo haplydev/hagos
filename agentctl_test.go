@@ -1911,3 +1911,22 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 		t.Errorf("folder in the way: %q", got)
 	}
 }
+
+func TestAutoPRFeedbackOldName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[repos.myrepo]\npr_feedback = true\n"), 0o644)
+	repo := t.TempDir()
+	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.AutoPRFeedback || !strings.Contains(formatConfig(cfg), "auto_pr_feedback = true\n") {
+		t.Errorf("pr_feedback (the old name) not read:\n%s", formatConfig(cfg))
+	}
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("pr_feedback = true\nauto_pr_feedback = false\n"), 0o644)
+	if cfg, _ := loadConfig(&Repo{Primary: repo, Name: "myrepo"}); cfg.AutoPRFeedback {
+		t.Error("auto_pr_feedback = false did not win over pr_feedback = true")
+	}
+}

@@ -19,7 +19,7 @@ import (
 // PR feedback: what other people write on a pull request goes to the agent
 // that wrote the code.
 //
-//  1. agentctl feedback (or the watch service, for repos with pr_feedback)
+//  1. agentctl feedback (or the watch service, for repos with auto_pr_feedback)
 //     fetches the PR's unresolved review threads, reviews and comments that
 //     the agent has not had yet: yours too, but not the replies agentctl
 //     posted for the agent (bots only when in pr_feedback_bots, or all bots
@@ -464,7 +464,7 @@ type prCheck struct {
 // under feedbackRunning.
 var feedbackChecks = map[string]*prCheck{}
 
-// prFeedback checks the open PRs of worktrees whose repo has pr_feedback,
+// prFeedback checks the open PRs of worktrees whose repo has auto_pr_feedback,
 // and hands new comments and merge conflicts to the author once it is idle. The watch loop
 // calls it every few seconds, so an agent gets them right after it goes
 // idle; GitHub is only asked once per feedbackEvery for each worktree. It
@@ -485,7 +485,7 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 				continue
 			}
 			t, err := targetFor(w)
-			if err != nil || !t.cfg.PRFeedback || t.branch == "" {
+			if err != nil || !t.cfg.AutoPRFeedback || t.branch == "" {
 				continue
 			}
 			live[t.path] = true

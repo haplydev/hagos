@@ -111,7 +111,7 @@ An agent stuck at a permission prompt is not free, so it blocks new runs, and yo
 
 ## Where it runs
 
-In the watch service, next to `prFeedback`: the loop check runs every 10 s (start runs, copy results, mark free), and the PR check every 5 min (`gh`, the same as `pr_feedback`). The watch service knows when a PR is out by looking for it with `findPR`. It does not wait for `ship` to tell it, because ship may run in Codex's sandbox, which cannot write outside the worktree.
+In the watch service, next to `prFeedback`: the loop check runs every 10 s (start runs, copy results, mark free), and the PR check every 5 min (`gh`, the same as `auto_pr_feedback`). The watch service knows when a PR is out by looking for it with `findPR`. It does not wait for `ship` to tell it, because ship may run in Codex's sandbox, which cannot write outside the worktree.
 
 State goes in `~/.local/state/agentctl/loops.json`: per loop the last start, the next start (after backoff), if a run is due, if it is paused, and its runs (branch, worktree, free or not, PR URL, read or not). It does not go in the worktree, because the worktree goes away. A loop's runs are found by branch, so a run is still counted after the watch service restarts.
 
