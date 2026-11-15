@@ -36,7 +36,7 @@ type Config struct {
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs agentctl ship when done: true, draft or false
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // ship turns on GitHub's auto-merge for a new PR
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc every hour, without asking
-	PRFeedback     bool              `toml:"pr_feedback,omitempty"`      // the watch service hands PR comments to the agent
+	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent (old name: pr_feedback)
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"
 	Upload         string            `toml:"upload,omitempty"`           // not used any more; old configs still have it
@@ -224,7 +224,12 @@ func (cfg *Config) applyHome(global string, r *Repo) error {
 func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 	v := reflect.ValueOf(c).Elem()
 	t := v.Type()
-	known := map[string]bool{"repos": true}
+	known := map[string]bool{"repos": true, "pr_feedback": true}
+	if p, ok := raw["pr_feedback"]; ok { // the old name of auto_pr_feedback; auto_pr_feedback wins
+		if err := md.PrimitiveDecode(p, &c.AutoPRFeedback); err != nil {
+			return fmt.Errorf("pr_feedback: %w", err)
+		}
+	}
 	for i := 0; i < t.NumField(); i++ {
 		key, _, _ := strings.Cut(t.Field(i).Tag.Get("toml"), ",")
 		if key == "" || key == "-" {
