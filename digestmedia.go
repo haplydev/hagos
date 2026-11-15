@@ -31,6 +31,7 @@ type digestPR struct {
 	Number int      `json:"number"`
 	Title  string   `json:"title"`
 	URL    string   `json:"url"`
+	Body   string   `json:"-"`     // the description, in Markdown, for the summary
 	Media  []string `json:"-"`     // signed links, valid for minutes
 	Files  []string `json:"files"` // the downloaded copies, in the digest's folder
 }
@@ -116,7 +117,7 @@ func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
 	var q strings.Builder
 	q.WriteString("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {")
 	for _, n := range numbers {
-		fmt.Fprintf(&q, " pr%d: pullRequest(number: %d) { number title url bodyHTML }", n, n)
+		fmt.Fprintf(&q, " pr%d: pullRequest(number: %d) { number title url body bodyHTML }", n, n)
 	}
 	q.WriteString(" } }")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -130,6 +131,7 @@ func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
 				Number   int    `json:"number"`
 				Title    string `json:"title"`
 				URL      string `json:"url"`
+				Body     string `json:"body"`
 				BodyHTML string `json:"bodyHTML"`
 			} `json:"repository"`
 		} `json:"data"`
@@ -146,7 +148,7 @@ func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
 		if p == nil {
 			continue
 		}
-		pr := digestPR{Number: p.Number, Title: p.Title, URL: p.URL, Media: attachmentLinks(p.BodyHTML)}
+		pr := digestPR{Number: p.Number, Title: p.Title, URL: p.URL, Body: p.Body, Media: attachmentLinks(p.BodyHTML)}
 		if len(pr.Media) > maxMediaPerPR {
 			pr.Media = pr.Media[:maxMediaPerPR]
 		}
@@ -267,7 +269,7 @@ func isVideo(file string) bool {
 	return false
 }
 
-// digestPage is the digest as a web page: the summary, then the PRs with
+// digestPage is the digest as a web page: the summary (Markdown), then the PRs with
 // their pictures and videos, which are files next to it.
 func digestPage(head, text string, prs []digestPR) string {
 	var b strings.Builder
@@ -276,15 +278,22 @@ func digestPage(head, text string, prs []digestPR) string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Morning summary</title>
 <style>
-:root { color-scheme: light dark; --bg: #fff; --fg: #1f2328; --faint: #656d76; --line: #d0d7de; --accent: #0969da; }
-@media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --faint: #8d96a0; --line: #30363d; --accent: #4493f8; } }
+:root { color-scheme: light dark; --bg: #fff; --fg: #1f2328; --faint: #656d76; --line: #d0d7de; --accent: #0969da; --code: #eff1f3; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --faint: #8d96a0; --line: #30363d; --accent: #4493f8; --code: #262c36; } }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 -apple-system, system-ui, sans-serif; }
 main { max-width: 760px; margin: 0 auto; padding: 16px 16px 48px; }
 a { color: var(--accent); }
 .back { display: inline-block; margin-bottom: 8px; text-decoration: none; }
 .head { color: var(--faint); font-size: 14px; }
-.text { white-space: pre-wrap; overflow-wrap: anywhere; }
-h2 { font-size: 18px; margin: 32px 0 8px; border-top: 1px solid var(--line); padding-top: 16px; }
+.text { overflow-wrap: anywhere; }
+.text > p:first-child { font-size: 18px; }
+.text h2 { font-size: 20px; margin: 28px 0 8px; }
+.text h3, .text h4 { font-size: 17px; margin: 20px 0 6px; }
+.text ul { margin: 8px 0; padding-left: 22px; }
+.text li { margin: 6px 0; }
+.text li > ul { margin: 4px 0; }
+code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--code); padding: 1px 5px; border-radius: 4px; }
+h2.media { font-size: 18px; margin: 32px 0 8px; border-top: 1px solid var(--line); padding-top: 16px; }
 h3 { font-size: 16px; margin: 20px 0 8px; }
 h3 .repo { color: var(--faint); font-weight: normal; }
 img, video { display: block; max-width: 100%%; height: auto; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 6px; }
@@ -294,14 +303,19 @@ img, video { display: block; max-width: 100%%; height: auto; margin: 0 0 12px; b
 	b.WriteString(`<a class="back" href="../../../" hidden>← agentctl</a>
 <script>if (location.protocol !== "file:") document.querySelector(".back").hidden = false;</script>
 `)
-	fmt.Fprintf(&b, "<p class=\"head\">%s</p>\n<div class=\"text\">%s</div>\n", html.EscapeString(head), html.EscapeString(text))
+	links := map[string]string{}
+	for _, pr := range prs {
+		links[pr.Repo+"#"+strconv.Itoa(pr.Number)] = pr.URL
+	}
+	link := func(repo string, n int) string { return links[repo+"#"+strconv.Itoa(n)] }
+	fmt.Fprintf(&b, "<p class=\"head\">%s</p>\n<div class=\"text\">\n%s</div>\n", html.EscapeString(head), summaryHTML(text, link))
 	shown := false
 	for _, pr := range prs {
 		if len(pr.Files) == 0 {
 			continue
 		}
 		if !shown {
-			b.WriteString("<h2>From the pull requests</h2>\n")
+			b.WriteString("<h2 class=\"media\">From the pull requests</h2>\n")
 			shown = true
 		}
 		fmt.Fprintf(&b, "<h3><span class=\"repo\">%s</span> <a href=\"%s\">#%d %s</a></h3>\n",

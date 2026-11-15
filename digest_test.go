@@ -93,6 +93,13 @@ func TestRepoChangesSince(t *testing.T) {
 	if rc.Commits[1].Body != "Because b matters." || !strings.Contains(rc.Stat, "3 files changed") {
 		t.Errorf("body %q, stat %q", rc.Commits[1].Body, rc.Stat)
 	}
+	// A merge's files are the ones its branch changed.
+	if got := fileList(rc.Commits[0].Files, 5); got != "c.txt +1, d.txt +1" {
+		t.Errorf("merge files = %q", got)
+	}
+	if got := fileList(rc.Commits[1].Files, 5); got != "b.txt +3" {
+		t.Errorf("files = %q", got)
+	}
 
 	// Nothing new since the last digest.
 	if again := repoChangesSince(r, rc.Head, time.Now(), false); len(again.Commits) != 0 || again.Head != rc.Head {
@@ -127,16 +134,81 @@ func TestDigestText(t *testing.T) {
 	if d.title() != "3 changes in 2 repos" {
 		t.Errorf("title = %q", d.title())
 	}
-	want := "myapp (2 commits)\n- Fix login (Kari)\n- Faster search (Ola)\n\napi (1 commit)\n- New endpoint (Kari)"
+	want := "## myapp (2 commits)\n\n- Fix login (Kari)\n- Faster search (Ola)\n\n## api (1 commit)\n\n- New endpoint (Kari)"
 	if d.Text != want {
 		t.Errorf("text = %q", d.Text)
 	}
-	if full := d.fullText(time.Now()); !strings.Contains(full, "already:\n- broken: no network\n") {
+	if full := d.fullText(time.Now()); !strings.Contains(full, "already:**\n\n- broken: no network\n") {
 		t.Errorf("full = %q", full)
 	}
 	prompt := digestPrompt(d, "Kari", true)
 	if !strings.Contains(prompt, "I am Kari") || !strings.Contains(prompt, "## myapp") || strings.Contains(prompt, "## broken") {
 		t.Errorf("prompt = %s", prompt)
+	}
+}
+
+func TestPromptDetails(t *testing.T) {
+	d := digest{Since: time.Now(), Changes: []repoChanges{{Name: "myapp", Ref: "origin/main", Commits: []digestCommit{
+		{Hash: "abc1234", Author: "Kari", Subject: "Queue new work (#41)", Body: "Why.",
+			Files: []fileChange{{Path: "queue.go", Added: 120, Deleted: 3}, {Path: "logo.png", Binary: true}, {Path: "old.go", Deleted: 9}}},
+	}}}, PRs: []digestPR{{Repo: "myapp", Number: 41,
+		Body: "Adds `agentctl queue`.\n\n<!-- template -->\n![shot](https://github.com/user-attachments/assets/x)\n\n\nIt waits for a free machine."}}}
+	p := digestPrompt(d, "Kari", true)
+	for _, want := range []string{"  Files: queue.go +120 -3, logo.png (binary), old.go -9\n", "  Why.\n",
+		"  PR description:\n  Adds `agentctl queue`.\n  \n  It waits for a free machine.\n"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt has no %q:\n%s", want, p)
+		}
+	}
+	if p := digestPrompt(d, "Kari", false); strings.Contains(p, "  Files:") || strings.Contains(p, "  PR description:") {
+		t.Errorf("without details: %s", p)
+	}
+	if got := fileList(make([]fileChange, 5), 3); !strings.HasSuffix(got, ", and 2 more") {
+		t.Errorf("fileList = %q", got)
+	}
+}
+
+func TestPlainText(t *testing.T) {
+	md := "**Two changes.**\n\n## myapp\n\n- **Queue**: `agentctl queue` waits, see [docs](https://x.y/z). (#41)"
+	want := "Two changes.\n\nmyapp\n\n- Queue: agentctl queue waits, see docs. (#41)"
+	if got := plainText(md); got != want {
+		t.Errorf("plainText = %q", got)
+	}
+}
+
+func TestSummaryHTML(t *testing.T) {
+	md := `**Two changes in two repos.**
+
+## myapp
+
+- **Queue**: ` + "`agentctl <queue>`" + ` waits for a machine. (#41, #9)
+  - nested & more
+    on two lines
+- **Login** fix by Ola (#40)
+
+## api (1 commit)
+- New <b>endpoint</b> (#41) [docs](https://example.com/a?b=1&c=2) [bad](javascript:alert(1))
+Plain line
+it&#39;s abc#41`
+	link := func(repo string, n int) string {
+		if repo == "myapp" && n == 41 || repo == "api" && n == 41 {
+			return "https://github.com/o/" + repo + "/pull/41"
+		}
+		return ""
+	}
+	got := summaryHTML(md, link)
+	for _, want := range []string{
+		"<p><strong>Two changes in two repos.</strong></p>",
+		"<h2>myapp</h2>",
+		"<ul>\n<li><strong>Queue</strong>: <code>agentctl &lt;queue&gt;</code> waits for a machine. (<a href=\"https://github.com/o/myapp/pull/41\">#41</a>, #9)<ul>\n<li>nested &amp; more on two lines</li></ul>\n</li>\n<li><strong>Login</strong> fix by Ola (#40)</li></ul>",
+		"<h2>api (1 commit)</h2>",
+		"New &lt;b&gt;endpoint&lt;/b&gt; (<a href=\"https://github.com/o/api/pull/41\">#41</a>)",
+		`<a href="https://example.com/a?b=1&amp;c=2">docs</a> [bad](javascript:alert(1))`,
+		"<p>Plain line<br>\nit&amp;#39;s abc#41</p>",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
 	}
 }
 

@@ -91,6 +91,46 @@ type repoChanges struct {
 
 type digestCommit struct {
 	Hash, Author, Subject, Body string
+	Files                       []fileChange // what it changed (a merge: against its first parent)
+}
+
+// fileChange is one file of a commit, from git log --numstat.
+type fileChange struct {
+	Path           string
+	Added, Deleted int
+	Binary         bool
+}
+
+func (f fileChange) String() string {
+	switch {
+	case f.Binary:
+		return f.Path + " (binary)"
+	case f.Deleted == 0:
+		return fmt.Sprintf("%s +%d", f.Path, f.Added)
+	case f.Added == 0:
+		return fmt.Sprintf("%s -%d", f.Path, f.Deleted)
+	}
+	return fmt.Sprintf("%s +%d -%d", f.Path, f.Added, f.Deleted)
+}
+
+// parseNumstat reads the lines git log --numstat writes for one commit.
+func parseNumstat(s string) []fileChange {
+	var files []fileChange
+	for line := range strings.SplitSeq(s, "\n") {
+		f := strings.SplitN(strings.TrimSpace(line), "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		fc := fileChange{Path: f[2]}
+		if f[0] == "-" {
+			fc.Binary = true
+		} else {
+			fc.Added, _ = strconv.Atoi(f[0])
+			fc.Deleted, _ = strconv.Atoi(f[1])
+		}
+		files = append(files, fc)
+	}
+	return files
 }
 
 // gitTimeout keeps a fetch that hangs (network, a prompt) from stopping the digest.
@@ -151,23 +191,21 @@ func repoChangesSince(r knownRepo, head string, since time.Time, fetch bool) rep
 			rangeArgs = []string{head + ".." + h}
 		}
 	}
-	// First parent: a merged PR is one change, not every commit in it.
-	out, err := git(r.Path, append([]string{"log", "--first-parent", "-n", strconv.Itoa(maxDigestCommits),
-		"--format=%h%x1f%an%x1f%s%x1f%b%x1e"}, rangeArgs...)...)
+	// First parent: a merged PR is one change, not every commit in it. That
+	// also makes --numstat show a merge's files against its first parent.
+	out, err := git(r.Path, append([]string{"log", "--first-parent", "--numstat", "-n", strconv.Itoa(maxDigestCommits),
+		"--format=%x1e%h%x1f%an%x1f%s%x1f%b%x1f"}, rangeArgs...)...)
 	if err != nil {
 		rc.Err = err.Error()
 		return rc
 	}
 	for rec := range strings.SplitSeq(out, "\x1e") {
-		f := strings.SplitN(strings.TrimSpace(rec), "\x1f", 4)
-		if len(f) < 3 {
+		f := strings.SplitN(strings.TrimSpace(rec), "\x1f", 5)
+		if len(f) < 5 {
 			continue
 		}
-		c := digestCommit{Hash: f[0], Author: f[1], Subject: f[2]}
-		if len(f) == 4 {
-			c.Body = strings.TrimSpace(f[3])
-		}
-		rc.Commits = append(rc.Commits, c)
+		rc.Commits = append(rc.Commits, digestCommit{Hash: f[0], Author: f[1], Subject: f[2],
+			Body: strings.TrimSpace(f[3]), Files: parseNumstat(f[4])})
 	}
 	if len(rc.Commits) > 0 {
 		oldest := rc.Commits[len(rc.Commits)-1].Hash
@@ -292,14 +330,15 @@ func makeDigest(cfg Config, st digestState, fetch bool, mediaDir string) digest 
 	return d
 }
 
-// plainDigest lists the commits, for when Claude cannot write the summary.
+// plainDigest lists the commits, in Markdown, for when Claude cannot write
+// the summary.
 func plainDigest(d digest) string {
 	var b strings.Builder
 	for _, rc := range d.Changes {
 		if len(rc.Commits) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "%s (%s)\n", rc.Name, plural(len(rc.Commits), "commit"))
+		fmt.Fprintf(&b, "## %s (%s)\n\n", rc.Name, plural(len(rc.Commits), "commit"))
 		for _, c := range rc.Commits {
 			fmt.Fprintf(&b, "- %s (%s)\n", c.Subject, c.Author)
 		}
@@ -308,18 +347,38 @@ func plainDigest(d digest) string {
 	return strings.TrimSpace(b.String())
 }
 
-// digestPrompt gives Claude the commits and asks for a short summary.
-func digestPrompt(d digest, me string, bodies bool) string {
+// digestPrompt gives Claude the commits and asks for a summary in
+// Markdown. With details, it also gets the commit messages, the files they
+// changed and the descriptions of the merged PRs.
+func digestPrompt(d digest, me string, details bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, `Write my morning summary of what changed in my git repos since %s. Below are the commits that landed on each repo's main branch.
+	fmt.Fprintf(&b, `Write my morning summary of what changed in my git repos since %s. Below is what landed on each repo's main branch: the commits, with their messages, the files they changed and, for merged PRs, the PR description.
 
-- Start with one line that sums it all up.
-- Then, for each repo with changes, its name on its own line and 1 to 5 short bullets ("- ") about what changed and why it matters. Group commits by topic, do not list them one by one.
+Write it in Markdown, like this:
+
+**One short line that sums it all up.**
+
+## <repo name, exactly as given below>
+
+- **<Topic>**: what exactly changed or was added, and why it matters. (#41)
+
+Rules:
+- Under each repo, 1 to 6 bullets. Group commits by topic, do not list them one by one.
+- Each bullet starts with its topic in bold, then 1 to 3 short sentences with the details: new commands, flags, settings, screens and files, what a fix fixes, what now works that did not before. Read the PR descriptions and the file lists for this, not only the titles.
+- Put names of commands, flags, settings and files in backticks.
+- End the bullet with the PR numbers it is about, like (#41), when there are some.
+- Leave out small chores (typos, dependency bumps) unless that is all there is.
 - Say who did it when it was not me (I am %s).
-- Plain text for a phone notification: no Markdown headers, bold or links. At most about 20 lines.
+- No links, tables, images, or headings other than the repo names. At most about 50 lines.
 - Write in English, with short, simple words. Answer with only the summary.
 
 `, d.Since.Format("Mon 2 Jan 15:04"), firstNonEmpty(me, "the repo owner"))
+	// By index, and only the fields nobody writes: makeDigest downloads the
+	// attachments at the same time, and that sets each PR's Files.
+	prBodies := map[string]string{}
+	for i := range d.PRs {
+		prBodies[d.PRs[i].Repo+"#"+strconv.Itoa(d.PRs[i].Number)] = d.PRs[i].Body
+	}
 	for _, rc := range d.Changes {
 		if len(rc.Commits) == 0 {
 			continue
@@ -331,9 +390,22 @@ func digestPrompt(d digest, me string, bodies bool) string {
 		b.WriteString(")\n")
 		for _, c := range rc.Commits {
 			fmt.Fprintf(&b, "* %s %s (%s)\n", c.Hash, c.Subject, c.Author)
-			if body := trimBody(c.Body, 600); bodies && body != "" {
+			if !details {
+				continue
+			}
+			if files := fileList(c.Files, maxPromptFiles); files != "" {
+				b.WriteString(indent("Files: " + files))
+				b.WriteString("\n")
+			}
+			if body := trimBody(c.Body, 600); body != "" {
 				b.WriteString(indent(body))
 				b.WriteString("\n")
+			}
+			if body, ok := prBodies[rc.Name+"#"+strconv.Itoa(prNumber(c.Subject))]; ok {
+				if body := trimBody(prText(body), 1500); body != "" {
+					b.WriteString(indent("PR description:\n" + body))
+					b.WriteString("\n")
+				}
 			}
 		}
 		if len(rc.Commits) == maxDigestCommits {
@@ -342,6 +414,40 @@ func digestPrompt(d digest, me string, bodies bool) string {
 		b.WriteString("\n")
 	}
 	return b.String()
+}
+
+// maxPromptFiles is how many files of one commit the prompt names.
+const maxPromptFiles = 20
+
+// fileList is "a.go +3 -1, b.go +10", with at most n files.
+func fileList(files []fileChange, n int) string {
+	var parts []string
+	for i, f := range files {
+		if i == n {
+			parts = append(parts, fmt.Sprintf("and %d more", len(files)-n))
+			break
+		}
+		parts = append(parts, f.String())
+	}
+	return strings.Join(parts, ", ")
+}
+
+// prNoise is what a PR description has that tells Claude nothing: HTML
+// comments, pictures, videos and links to attachments.
+var prNoise = regexp.MustCompile(`(?s)<!--.*?-->|!\[[^\]]*\]\([^)]*\)|<(?:img|video)\b[^>]*>(?:</video>)?|https://(?:github\.com/user-attachments|[\w-]+\.githubusercontent\.com)/\S+`)
+
+// prText is a PR description without the noise.
+func prText(body string) string {
+	body = prNoise.ReplaceAllString(body, "")
+	var keep []string
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		if line == "" && len(keep) > 0 && keep[len(keep)-1] == "" {
+			continue
+		}
+		keep = append(keep, line)
+	}
+	return strings.TrimSpace(strings.Join(keep, "\n"))
 }
 
 // trimBody keeps the start of a commit message body, without trailers.
@@ -386,7 +492,7 @@ func claudeDigest(model string, d digest) (string, error) {
 // maxPromptBytes keeps the prompt well inside the model's context.
 const maxPromptBytes = 200_000
 
-// fitPrompt is the prompt, without commit bodies when it is too long, and
+// fitPrompt is the prompt, without the details when it is too long, and
 // cut at a line end when even that is too long.
 func fitPrompt(d digest, me string) string {
 	p := digestPrompt(d, me, true)
@@ -447,7 +553,7 @@ func (d digest) body() string {
 	var b strings.Builder
 	b.WriteString(d.Text)
 	b.WriteString("\n")
-	head := "\nCould not fetch these, so they show what was there already:\n"
+	head := "\n**Could not fetch these, so they show what was there already:**\n\n"
 	for _, rc := range d.Changes {
 		if rc.Err != "" {
 			fmt.Fprintf(&b, "%s- %s: %s\n", head, rc.Name, rc.Err)
@@ -533,7 +639,7 @@ func sendDigest(cfg Config) (string, error) {
 		return "", err
 	}
 	// A tap opens the page: on the Mac the file, on the phone through the app.
-	notifyLink(d.title(), shorten(d.body(), pushLimit)+d.attachments("tap to see them"), "Glass", "file://"+page, "api/digest/")
+	notifyLink(d.title(), shorten(plainText(d.body()), pushLimit)+d.attachments("tap to see them"), "Glass", "file://"+page, "api/digest/")
 	return d.fullText(now), nil
 }
 
@@ -595,7 +701,7 @@ func (a *app) digestCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Print(string(data))
+		printMarkdown(files[len(files)-1], data)
 		if a.cfg.Digest != nil {
 			fmt.Printf("\nNext: %s\n", a.nextDigest())
 		}
@@ -610,7 +716,7 @@ func (a *app) digestCmd(args []string) error {
 				fmt.Printf("Nothing new since %s.\n", d.Since.Format("Mon 2 Jan 15:04"))
 				return nil
 			}
-			fmt.Print(d.fullText(time.Now()))
+			showMarkdown(d.fullText(time.Now()))
 			if n := d.mediaCount(); n > 0 {
 				fmt.Printf("\nThe page would get %s from the PRs.\n", plural(n, "attachment"))
 			}
@@ -626,7 +732,11 @@ func (a *app) digestCmd(args []string) error {
 			fmt.Println("Nothing new since the last digest, so nothing was sent.")
 			return nil
 		}
-		fmt.Print(full)
+		if files := digestFiles(); len(files) > 0 {
+			printMarkdown(files[len(files)-1], []byte(full))
+		} else {
+			fmt.Print(full)
+		}
 		return nil
 	case "open":
 		page := latestDigestPage()
@@ -657,4 +767,39 @@ func (a *app) nextDigest() string {
 		return "as soon as the watch service runs"
 	}
 	return next.Format("Mon 2 Jan 15:04")
+}
+
+// showMarkdown prints Markdown that is not in a file, rendered like printMarkdown.
+func showMarkdown(text string) {
+	tmp, err := os.CreateTemp("", "agentctl-digest-*.md")
+	if err != nil {
+		fmt.Print(text)
+		return
+	}
+	defer os.Remove(tmp.Name())
+	_, _ = tmp.WriteString(text)
+	tmp.Close()
+	printMarkdown(tmp.Name(), []byte(text))
+}
+
+var (
+	mdHeading = regexp.MustCompile(`^#{1,6}\s+`)
+	mdBold    = regexp.MustCompile(`\*\*(.+?)\*\*`)
+	mdCode    = regexp.MustCompile("`([^`]+)`")
+	mdLink    = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)
+)
+
+// plainText is the Markdown summary as plain text, for a notification,
+// which cannot show bold or headings.
+func plainText(md string) string {
+	var b strings.Builder
+	for line := range strings.SplitSeq(md, "\n") {
+		line = mdHeading.ReplaceAllString(line, "")
+		line = mdBold.ReplaceAllString(line, "$1")
+		line = mdCode.ReplaceAllString(line, "$1")
+		line = mdLink.ReplaceAllString(line, "$1")
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+	return strings.TrimSuffix(b.String(), "\n")
 }
