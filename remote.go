@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -227,9 +228,14 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rm.mu.Lock()
+	// The last 5 jobs, and drafts of new loops that are not saved, so a
+	// draft stays on the phone until it is saved or thrown away.
 	jobs := make([]job, 0, len(rm.jobs))
-	for i := len(rm.jobs) - 1; i >= 0 && len(jobs) < 5; i-- {
-		j := *rm.jobs[i]
+	for _, v := range slices.Backward(rm.jobs) {
+		j := *v
+		if len(jobs) >= 5 && (j.Loop == "" || j.Saved || j.Status == "failed") {
+			continue
+		}
 		j.Log = tail(j.Log, 4000)
 		jobs = append(jobs, j)
 	}
@@ -413,21 +419,21 @@ func (rm *remote) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = checkNewLoop(repo, body.Name)
 	}
-	if err == nil && rm.drafting(body.Name) {
-		err = fmt.Errorf("a template called %s is being written already", body.Name)
+	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New loop " + body.Name,
+		Repo: repo.Name, Agent: "claude", Status: "running", Started: time.Now(), Loop: body.Name}
+	if err == nil {
+		err = rm.addDraft(j)
 	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New loop " + body.Name,
-		Repo: repo.Name, Agent: "claude", Status: "running", Started: time.Now(), Loop: body.Name}
-	rm.addJob(j)
 	fmt.Printf("phone loop: writing a template for %s\n", body.Name)
 	go func() {
-		text, err := draftLoopTemplate(repo, body.Name, strings.TrimSpace(body.Want), func(s string) {
-			rm.update(func() { j.Log += s + "\n" })
-		})
+		// A hung claude must not keep the job running for good.
+		ctx, cancel := context.WithTimeout(context.Background(), loopDraftTimeout)
+		defer cancel()
+		text, err := draftLoopTemplate(ctx, repo, body.Name, strings.TrimSpace(body.Want), jobWriter{rm, j})
 		rm.update(func() {
 			if err != nil {
 				j.Status = "failed"
@@ -440,14 +446,26 @@ func (rm *remote) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Claude is writing %s. The draft shows up here.", body.Name)})
 }
 
-// drafting says if a job writes, or has an unsaved draft of, the template
-// name.
-func (rm *remote) drafting(name string) bool {
+// loopDraftTimeout is how long Claude gets to write a template from the
+// phone, a retry included.
+const loopDraftTimeout = 10 * time.Minute
+
+// addDraft adds the job of a new template, unless one with the same name
+// is still being written. It takes out older drafts of the name that are
+// not saved: a new try replaces them, also one the phone threw away or
+// can no longer see.
+func (rm *remote) addDraft(j *job) error {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	return slices.ContainsFunc(rm.jobs, func(j *job) bool {
-		return j.Loop == name && (j.Status == "running" || j.Status == "done" && !j.Saved)
-	})
+	if slices.ContainsFunc(rm.jobs, func(x *job) bool { return x.Loop == j.Loop && x.Status == "running" }) {
+		return fmt.Errorf("a template called %s is being written already", j.Loop)
+	}
+	rm.jobs = slices.DeleteFunc(rm.jobs, func(x *job) bool { return x.Loop == j.Loop && !x.Saved })
+	rm.jobs = append(rm.jobs, j)
+	if len(rm.jobs) > 20 {
+		rm.jobs = rm.jobs[len(rm.jobs)-20:]
+	}
+	return nil
 }
 
 // handleLoopSave writes the draft of a new loop job to

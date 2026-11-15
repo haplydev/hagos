@@ -867,7 +867,20 @@ func TestNewLoopTemplate(t *testing.T) {
 	if !rm.jobs[1].Saved || post("b") != 200 {
 		t.Error("b is not saved, or a second save failed")
 	}
-	if !rm.drafting("deps") || rm.drafting("deps2") || rm.drafting("ux") {
-		t.Error("drafting is wrong")
+
+	// A new try waits while one runs, and replaces a draft that is not saved.
+	if err := rm.addDraft(&job{ID: "d", Loop: "deps", Status: "running"}); err == nil {
+		t.Error("a second draft of deps while one runs")
+	}
+	rm.jobs[0].Status, rm.jobs[0].Draft = "done", text
+	if err := rm.addDraft(&job{ID: "e", Loop: "deps", Status: "running"}); err != nil {
+		t.Error(err)
+	}
+	var ids []string
+	for _, j := range rm.jobs {
+		ids = append(ids, j.ID)
+	}
+	if got := strings.Join(ids, " "); got != "b c e" {
+		t.Errorf("jobs = %s, want b c e", got)
 	}
 }

@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,7 +42,7 @@ func makeLoopTemplate(r *Repo, name string) error {
 		return errors.New("nothing changed")
 	}
 
-	text, err := draftLoopTemplate(r, name, want, func(s string) { fmt.Println(s) })
+	text, err := draftLoopTemplate(context.Background(), r, name, want, os.Stdout)
 	if err != nil {
 		return err
 	}
@@ -87,22 +89,22 @@ func checkNewLoop(r *Repo, name string) error {
 
 // draftLoopTemplate asks Claude, in r, for a template for a loop that
 // does what want says. When the draft is not valid, it asks once more
-// with the problem. say gets what goes on.
-func draftLoopTemplate(r *Repo, name, want string, say func(string)) (string, error) {
+// with the problem. out gets what goes on.
+func draftLoopTemplate(ctx context.Context, r *Repo, name, want string, out io.Writer) (string, error) {
 	prompt := loopTemplatePrompt(r, name, want)
-	say("Asking Claude to write the template...")
+	fmt.Fprintln(out, "Asking Claude to write the template...")
 	var text string
 	var lastErr error
 	for attempt := 1; attempt <= 2; attempt++ {
-		out, err := askClaude(r.Primary, prompt)
+		answer, err := askClaude(ctx, r.Primary, prompt, out)
 		if err != nil {
 			return "", err
 		}
-		text = extractTemplate(out)
+		text = extractTemplate(answer)
 		if lastErr = checkTemplate(text); lastErr == nil {
 			return text, nil
 		}
-		say(fmt.Sprintf("The draft had a problem (%v); asking for a fix...", lastErr))
+		fmt.Fprintf(out, "The draft had a problem (%v); asking for a fix...\n", lastErr)
 		prompt += "\n\nYour previous answer was:\n\n" + text + "\nIt has this problem: " + lastErr.Error() + "\nAnswer again with the corrected file only."
 	}
 	return "", fmt.Errorf("could not get a valid template: %w\n\n%s", lastErr, text)
