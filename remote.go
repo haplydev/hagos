@@ -419,9 +419,10 @@ func (rm *remote) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		err = checkNewLoop(repo, body.Name)
 	}
-	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New loop " + body.Name,
-		Repo: repo.Name, Agent: "claude", Status: "running", Started: time.Now(), Loop: body.Name}
+	var j *job
 	if err == nil {
+		j = &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New loop " + body.Name,
+			Repo: repo.Name, Agent: "claude", Status: "running", Started: time.Now(), Loop: body.Name}
 		err = rm.addDraft(j)
 	}
 	if err != nil {

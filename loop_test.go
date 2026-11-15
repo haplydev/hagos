@@ -846,7 +846,14 @@ func TestNewLoopTemplate(t *testing.T) {
 	}
 
 	// The phone saves a draft once it is done, and only once.
-	rm := &remote{}
+	// An unknown repo is an error, not a crash.
+	rm := &remote{a: &app{}}
+	w := httptest.NewRecorder()
+	rm.handleLoopNew(w, httptest.NewRequest("POST", "/api/loops/new", strings.NewReader(`{"repo": "nope", "name": "deps", "want": "x"}`)))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no repo called") {
+		t.Errorf("unknown repo: %d %s", w.Code, w.Body)
+	}
+
 	rm.jobs = []*job{
 		{ID: "a", Loop: "deps", Status: "running"},
 		{ID: "b", Loop: "deps2", Status: "done", Draft: text},
