@@ -96,6 +96,10 @@ func createRepo(dir, name string) (path string, err error) {
 // with no branches (gh made the GitHub repo, but the push failed). Only
 // then may the phone try the GitHub step again on a folder that is there.
 func unpushedNewRepo(path string) bool {
+	// A real folder: a symlink could point the push at any repo.
+	if info, err := os.Lstat(path); err != nil || !info.IsDir() {
+		return false
+	}
 	if top, err := git(path, "rev-parse", "--show-toplevel"); err != nil || !samePath(top, path) {
 		return false
 	}

@@ -145,6 +145,13 @@ func TestUnpushedNewRepo(t *testing.T) {
 	if !unpushedNewRepo(path) {
 		t.Error("a repo createRepo made, with no origin, can get its GitHub step again")
 	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if unpushedNewRepo(link) {
+		t.Error("a symlink to a fresh repo must not be pushed")
+	}
 	if unpushedNewRepo(filepath.Join(path, "sub")) || unpushedNewRepo(filepath.Join(dir, "missing")) {
 		t.Error("not a repo's top")
 	}
