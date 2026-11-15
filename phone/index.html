@@ -127,6 +127,9 @@ select {
 .job .meta { display: flex; gap: 6px; align-items: center; margin-top: 3px; font-size: 13px; color: var(--dim); min-width: 0; }
 .job .meta a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; text-decoration: none; }
 .job pre { margin: 8px 0 0; padding: 8px 10px; max-height: 220px; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--dim); background: var(--bg); border-radius: 8px; }
+.job pre.draft { max-height: 40vh; color: var(--text); }
+.job .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.job .row .btn { height: 36px; padding: 0 12px; font-size: 14px; }
 .job .warn { margin-top: 6px; font-size: 14px; color: var(--working); display: flex; gap: 6px; }
 .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 700; padding: 2px 9px; border-radius: 99px; white-space: nowrap; color: var(--dim); background: color-mix(in srgb, currentColor 13%, transparent); }
 .pill .spin { width: 10px; height: 10px; border-width: 1.5px; }
@@ -401,6 +404,11 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 /* The new work sheet has the form from the top of the list, not a row of choices. */
 .sheet p.err { color: var(--bad); border-bottom: 0; border-top: 1px solid var(--line); }
 .sheet .new:focus-within { box-shadow: none; }
+.sheet .new input {
+  display: block; width: 100%; height: 42px; margin-bottom: 8px; border: 1px solid var(--line-strong); border-radius: 10px; outline: 0;
+  padding: 0 10px; background: var(--bg); color: var(--text); font-size: 16px;
+}
+.sheet .new input::placeholder { color: var(--faint); }
 .sheet .new .btn { display: inline-flex; width: auto; height: 42px; border: 0; font-size: 16px; color: #fff; background: linear-gradient(135deg, var(--accent2), var(--accent)); }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
@@ -520,6 +528,18 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <p class="err" id="startErr" role="alert"></p>
   </div>
   <button class="no" id="startNo" type="button">Cancel</button>
+</dialog>
+<dialog class="sheet" id="loopSheet">
+  <div class="box">
+    <p id="loopTitle"></p>
+    <form class="new" id="loopForm">
+      <input id="loopName" placeholder="Name, like ux or deps" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30" aria-label="Name">
+      <textarea id="loopWant" rows="3" placeholder="What should it do on each run? Claude writes the template from this…" autocapitalize="sentences" aria-label="What it should do"></textarea>
+      <div class="row"><button class="btn" id="loopGo" type="submit" disabled>Write it</button></div>
+    </form>
+    <p class="err" id="loopErr" role="alert"></p>
+  </div>
+  <button class="no" id="loopNo" type="button">Cancel</button>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -694,8 +714,9 @@ function renderHome() {
   fillTune(newTune);
 
   // Finished starts stay for 15 minutes; ones with trouble until dismissed.
+  // A draft of a new loop stays until it is saved or dismissed.
   const jobs = state.jobs.filter(j => !dismissed.has(j.id) &&
-    (!["done", "queued"].includes(j.status) || j.warnings || Date.now() - Date.parse(j.started) < 15 * 60e3));
+    (!["done", "queued"].includes(j.status) || j.warnings || (j.draft && !j.saved) || Date.now() - Date.parse(j.started) < 15 * 60e3));
   const busy = jobs.some(j => j.status === "running" || j.status === "waiting");
   $("#jobsWrap").hidden = jobs.length === 0;
   $("#jobsTitle").textContent = busy ? "Starting" : "Recent starts";
@@ -944,12 +965,11 @@ $("#addLoop").addEventListener("click", async () => {
   } finally {
     btn.disabled = false;
   }
-  if (!loops.length) {
-    toast(`${repo} has no loops to add. A template in ~/.config/agentctl/loops makes one.`, true);
-    return;
-  }
-  const j = await sheet(`Loops for ${repo}`, "", loops.map(l => [`${l.name} · ${l.schedule}`]));
+  if (!loops.length) { newLoop(repo); return; }
+  const j = await sheet(`Loops for ${repo}`, "", loops.map(l => [`${l.name} · ${l.schedule}`])
+    .concat([["New loop…", false, "Say what it should do, and Claude writes the template."]]));
   if (j < 0) return;
+  if (j === loops.length) { newLoop(repo); return; }
   const l = loops[j];
   const k = await sheet(l.name, `in ${repo}`, [
     ["Turn on", false, l.schedule],
@@ -957,6 +977,77 @@ $("#addLoop").addEventListener("click", async () => {
   ]);
   if (k === 0) turnLoop(repo, l.name, true, btn);
   if (k === 1) runOnce(repo, l.name, btn);
+});
+
+// newLoop asks for a name and what a new loop should do. Claude writes
+// the template on the Mac, as a job; its card shows the draft.
+const loopName = $("#loopName"), loopWant = $("#loopWant");
+let newLoopRepo = "";
+const loopSlug = () => loopName.value.trim().toLowerCase().replace(/[\s_]+/g, "-");
+const fitLoopWant = () => { loopWant.style.height = "auto"; loopWant.style.height = loopWant.scrollHeight + "px"; };
+const syncLoopGo = () => { $("#loopGo").disabled = !loopSlug() || !loopWant.value.trim() || $("#loopGo").dataset.busy === "1"; };
+function newLoop(repo) {
+  const d = $("#loopSheet");
+  if (d.open) return;
+  newLoopRepo = repo;
+  $("#loopTitle").innerHTML = `<b>New loop</b>for ${esc(repo)}. You see the draft before it is saved.`;
+  loopWant.value = store.get("loopWant") || "";
+  $("#loopErr").textContent = "";
+  syncLoopGo();
+  d.showModal();
+  fitLoopWant();
+  loopName.focus();
+}
+loopName.addEventListener("input", syncLoopGo);
+loopWant.addEventListener("input", () => { store.set("loopWant", loopWant.value); fitLoopWant(); syncLoopGo(); });
+$("#loopNo").addEventListener("click", () => $("#loopSheet").close());
+$("#loopSheet").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$("#loopForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const name = loopSlug(), want = loopWant.value.trim();
+  if (!name || !want) return;
+  const btn = $("#loopGo");
+  btn.dataset.busy = "1";
+  btn.innerHTML = `<span class="spin"></span>Write it`;
+  syncLoopGo();
+  $("#loopErr").textContent = "";
+  try {
+    const r = await api("api/loops/new", { repo: newLoopRepo, name, want });
+    loopName.value = loopWant.value = "";
+    store.set("loopWant", "");
+    $("#loopSheet").close();
+    haptic();
+    toast(r.message);
+    refresh();
+  } catch (err) {
+    $("#loopErr").textContent = err.message;
+  } finally {
+    btn.dataset.busy = "";
+    btn.textContent = "Write it";
+    syncLoopGo();
+  }
+});
+
+// A new loop's draft card saves the template, and turns it on or runs it
+// once when asked.
+$("#jobs").addEventListener("click", async e => {
+  const b = e.target.closest("[data-draft]");
+  if (!b) return;
+  const j = state?.jobs.find(x => x.id === b.dataset.draft);
+  if (!j) return;
+  const act = b.dataset.act;
+  if (act === "once" && !await ask(`Run ${j.loop} once?`, "It starts a new agent in a new worktree, and costs tokens. The loop stays off.", "Run once")) return;
+  b.disabled = true;
+  try {
+    const r = await api(`api/loops/new/${encodeURIComponent(j.id)}`, {});
+    if (act === "on") await turnLoop(j.repo, j.loop, true);
+    else if (act === "once") await runOnce(j.repo, j.loop);
+    else { haptic(); toast(r.message); refresh(); }
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    b.disabled = false;
+  }
 });
 
 // runOnce starts one run of a loop that is off, or of a template, without
@@ -1004,6 +1095,7 @@ $("#gc").addEventListener("click", async () => {
 });
 
 function renderJob(j) {
+  if (j.loop) return renderDraft(j);
   const warn = j.status === "done" && j.warnings;
   const pill = { waiting: "waiting", running: "starting", done: "started", queued: "in queue", failed: "failed" }[j.status] ?? j.status;
   const agent = j.name && state.agents.find(a => a.name === j.name);
@@ -1021,6 +1113,25 @@ function renderJob(j) {
       <div class="meta">${name ? name + " · " : ""}${j.repo ? esc(j.repo) + " · " : ""}${esc(ago(j.started))}</div>
       ${(j.warnings || []).map(w => `<div class="warn"><span>⚠</span><span>${esc(w)}</span></div>`).join("")}
       ${j.status !== "done" && j.log ? `<pre class="mono">${esc(jobLog(j))}</pre>` : ""}
+    </div>`;
+}
+
+// renderDraft is the card of a new loop template that Claude writes.
+function renderDraft(j) {
+  const draft = j.status === "done" && !j.saved;
+  const pill = j.saved ? "saved" : { running: "writing", done: "draft", failed: "failed" }[j.status] ?? j.status;
+  const act = (a, label, plain = true) => `<button class="btn${plain ? " plain" : ""}" type="button" data-draft="${esc(j.id)}" data-act="${a}">${label}</button>`;
+  return `
+    <div class="card job">
+      <div class="top">
+        <span class="text">${esc(j.text)}</span>
+        <span class="pill ${j.saved ? "done" : j.status === "done" ? "warn" : esc(j.status)}">${j.status === "running" ? `<span class="spin"></span>` : ""}${esc(pill)}</span>
+        ${j.status !== "running" ? `<button class="x" type="button" data-dismiss="${esc(j.id)}" aria-label="${draft ? "Throw away" : "Dismiss"}">×</button>` : ""}
+      </div>
+      <div class="meta">${esc(j.repo)} · ${esc(ago(j.started))}</div>
+      ${draft ? `<pre class="mono draft">${esc(j.draft)}</pre>
+      <div class="row">${act("on", "Save and turn on", false)}${act("once", "Save and run once")}${act("save", "Save")}</div>`
+        : j.status !== "done" && j.log ? `<pre class="mono">${esc(jobLog(j))}</pre>` : ""}
     </div>`;
 }
 
