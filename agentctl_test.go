@@ -1926,7 +1926,11 @@ func TestAutoPRFeedbackOldName(t *testing.T) {
 		t.Errorf("pr_feedback (the old name) not read:\n%s", formatConfig(cfg))
 	}
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("pr_feedback = true\nauto_pr_feedback = false\n"), 0o644)
-	if cfg, _ := loadConfig(&Repo{Primary: repo, Name: "myrepo"}); cfg.AutoPRFeedback {
+	cfg, err = loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AutoPRFeedback {
 		t.Error("auto_pr_feedback = false did not win over pr_feedback = true")
 	}
 }

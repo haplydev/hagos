@@ -204,7 +204,7 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 
 **The agents look by themselves.** The agentctl skill tells an agent to run `agentctl feedback` each time it comes back to work on a branch with a PR, and the first prompt says the same when the agent ships by itself. Run by the agent, `feedback` prints the comments and merge conflicts, and what to do with them. `ship` to an open PR also says when the PR has comments the agent has not had, or merge conflicts. An agent that sits idle sees nothing, so:
 
-With `auto_pr_feedback = true` for a repo, the watch service does this by itself: every minute it checks the open PRs of that repo's worktrees and hands new comments and merge conflicts to the agent as soon as it has been idle for 30 seconds (after a running review round). With no agent in the worktree it notifies you once.
+With `auto_pr_feedback = true` for a repo, the watch service does this by itself: every minute it checks the open PRs of that repo's worktrees and hands new comments and merge conflicts to the agent as soon as it has been idle for 30 seconds (after a running review round). With no agent in the worktree it notifies you once. The old name, `pr_feedback`, still works. On a fleet, update agentctl on every machine before you write `auto_pr_feedback` in a synced config: an older build stops at the unknown key.
 
 ## Loops
 
