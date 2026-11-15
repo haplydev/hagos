@@ -148,7 +148,7 @@ func pushToGitHub(path, ghName string) error {
 			return fmt.Errorf("gh repo create %s: %v: %s", ghName, err, strings.TrimSpace(string(out)))
 		}
 	}
-	_, _ = git(path, "remote", "set-head", "origin", "--auto") // new branches start from origin/HEAD
+	_, _ = gitCtx(path, "remote", "set-head", "origin", "--auto") // new branches start from origin/HEAD
 	return nil
 }
 
