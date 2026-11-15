@@ -109,25 +109,13 @@ func unpushedNewRepo(path string) bool {
 	if !hasOrigin(path) {
 		return true
 	}
-	heads, err := remoteGit(path, "ls-remote", "--heads", "origin")
+	heads, err := gitCtx(path, "ls-remote", "--heads", "origin")
 	return err == nil && heads == ""
 }
 
 func hasOrigin(path string) bool {
 	_, err := git(path, "remote", "get-url", "origin")
 	return err == nil
-}
-
-// remoteGit is git for a call that talks to origin: it never stops to ask
-// for a password.
-func remoteGit(path string, args ...string) (string, error) {
-	cmd := exec.Command("git", append([]string{"-C", path}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return strings.TrimSpace(string(out)), nil
 }
 
 // githubName is the GitHub repo a new repo in dir gets: owner/name when
@@ -144,7 +132,7 @@ func githubName(dir, name string) string {
 // GitHub repo, but its push failed), it only pushes.
 func pushToGitHub(path, ghName string) error {
 	if hasOrigin(path) {
-		if _, err := remoteGit(path, "push", "-u", "origin", "HEAD"); err != nil {
+		if _, err := gitCtx(path, "push", "-u", "origin", "HEAD"); err != nil {
 			return err
 		}
 	} else {
