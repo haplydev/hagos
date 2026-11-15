@@ -72,7 +72,8 @@ func summaryHTML(md string, link prLinker) string {
 		}
 		if depth > 0 && line != trimmed {
 			// A bullet that goes on, on the next line.
-			b.WriteString(" " + inline(trimmed))
+			b.WriteString(" ")
+			b.WriteString(inline(trimmed))
 			continue
 		}
 		closeLists(0)

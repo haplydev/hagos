@@ -373,9 +373,11 @@ Rules:
 - Write in English, with short, simple words. Answer with only the summary.
 
 `, d.Since.Format("Mon 2 Jan 15:04"), firstNonEmpty(me, "the repo owner"))
-	prs := map[string]digestPR{}
-	for _, pr := range d.PRs {
-		prs[pr.Repo+"#"+strconv.Itoa(pr.Number)] = pr
+	// By index, and only the fields nobody writes: makeDigest downloads the
+	// attachments at the same time, and that sets each PR's Files.
+	prBodies := map[string]string{}
+	for i := range d.PRs {
+		prBodies[d.PRs[i].Repo+"#"+strconv.Itoa(d.PRs[i].Number)] = d.PRs[i].Body
 	}
 	for _, rc := range d.Changes {
 		if len(rc.Commits) == 0 {
@@ -399,8 +401,8 @@ Rules:
 				b.WriteString(indent(body))
 				b.WriteString("\n")
 			}
-			if pr, ok := prs[rc.Name+"#"+strconv.Itoa(prNumber(c.Subject))]; ok {
-				if body := trimBody(prText(pr.Body), 1500); body != "" {
+			if body, ok := prBodies[rc.Name+"#"+strconv.Itoa(prNumber(c.Subject))]; ok {
+				if body := trimBody(prText(body), 1500); body != "" {
 					b.WriteString(indent("PR description:\n" + body))
 					b.WriteString("\n")
 				}
