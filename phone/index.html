@@ -350,6 +350,24 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .md .pl-c { color: var(--faint); } .md .pl-k { color: var(--bad); } .md .pl-s, .md .pl-pds { color: var(--blocked); }
 .md .pl-en, .md .pl-c1 { color: var(--accent); }
 
+/* merged PRs: the newest on the list, all of them in their own view */
+.prs { overflow: hidden; }
+.mpr { display: flex; gap: 10px; align-items: center; padding: 10px 12px; color: inherit; text-decoration: none; transition: background-color .15s; }
+.mpr + .mpr { border-top: 1px solid var(--line); }
+.mpr:active { background: color-mix(in srgb, var(--text) 6%, var(--card)); transition-duration: 0s; }
+.mpr .body { flex: 1; min-width: 0; }
+.mpr .t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 15px; font-weight: 600; }
+.mpr .meta { display: flex; gap: 6px; align-items: center; margin-top: 3px; font-size: 13px; color: var(--dim); white-space: nowrap; min-width: 0; }
+.mpr .meta .repo { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mpr .meta .n { flex: none; color: var(--faint); }
+.mpr .chev { flex: none; color: var(--faint); font-size: 15px; }
+.mpr .add { color: var(--done); } .mpr .del { color: var(--bad); }
+/* Over the list. Fixed, as it has nothing to type in, so the list keeps its place. */
+.view.mv { position: fixed; top: 0; bottom: 0; height: auto; z-index: 11; }
+.mv .prBody h2:first-child { margin-top: 4px; }
+.mv .prBody { max-width: 720px; width: 100%; margin: 0 auto; }
+.moreBtn { display: flex; width: 100%; margin-top: 16px; }
+
 /* an image of the PR on the full screen */
 .zoom { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; overflow: hidden;
   background: rgba(0, 0, 0, var(--a, 1)); touch-action: none; }
@@ -418,6 +436,10 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <div id="jobsWrap" hidden><h2 id="jobsTitle">Starting</h2><div class="stack" id="jobs"></div></div>
     <h2>Agents <span class="count" id="agentCount"></span><button class="icon-btn" id="addLoop" type="button" title="Turn on a loop for a repo, or run one once" hidden>Add loop</button><button class="icon-btn" id="gc" type="button" title="Remove worktrees whose work is finished">Clean up</button></h2>
     <div class="stack" id="agents"></div>
+    <div id="mergedWrap" hidden>
+      <h2>Merged <span class="count" id="mergedCount"></span><a class="icon-btn" id="mergedAll" href="#merged" title="All your merged PRs">All</a></h2>
+      <div class="card prs" id="mergedRecent"></div>
+    </div>
   </main>
 </div>
 
@@ -452,6 +474,21 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <div class="side" id="prLink"></div>
   </header>
   <div class="prBody" id="prBody"><p class="prMsg" id="prMsg"></p><article class="md" id="prText"></article></div>
+</div>
+
+<div id="mergedView" class="view mv" hidden>
+  <header>
+    <button class="back" id="mergedBack" type="button" aria-label="Back to agents"><b>‹</b></button>
+    <div class="title">
+      <h1>Merged PRs</h1>
+      <div class="sub" id="mergedSub"></div>
+    </div>
+  </header>
+  <div class="prBody" id="mergedBody">
+    <p class="prMsg" id="mergedMsg" hidden></p>
+    <div id="mergedList"></div>
+    <button class="btn plain moreBtn" id="mergedMore" type="button" hidden>Show more</button>
+  </div>
 </div>
 
 <div class="zoom" id="zoom" role="dialog" aria-modal="true" aria-label="Image" hidden>
@@ -1040,7 +1077,7 @@ function schedule() {
   stateTimer = setTimeout(async () => { await loadState(); schedule(); }, busy ? 1500 : stateErr ? 5000 : 4000);
 }
 
-function refresh() { loadState().then(schedule); }
+function refresh() { loadState().then(schedule); loadMerged(); }
 
 // past is the tasks started from this phone, newest first, so you can
 // start one again. A task started again moves to the top.
@@ -1416,6 +1453,7 @@ function goHome() {
 }
 $("#back").addEventListener("click", () => back());
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !mergedView.hidden && !$("#sheet").open) { closeMerged(); return; }
   if (e.key !== "Escape" || !current || $("#sheet").open) return;
   if (!zoom.hidden) { closeZoom(); return; }
   if (!prView.hidden) { closePR(); return; }
@@ -1506,6 +1544,9 @@ function route() {
   const m = location.hash.match(/^#a\/([^/]+)(\/pr)?$/);
   current = m ? decodeURIComponent(m[1]) : null;
   showPR(m?.[2] ? current : null);
+  // Keep the list's place: route scrolls back to it when the archive opens and closes.
+  if (!current && location.hash === "#merged" && mergedView.hidden) homeScroll = scrollY;
+  showMerged(!current && location.hash === "#merged");
   if (current && !was) homeScroll = scrollY;
   if (!current && document.activeElement === msg) msg.blur();
   $("#home").hidden = !!current;
@@ -1722,6 +1763,122 @@ zoom.addEventListener("click", e => {
   zoom.addEventListener("touchcancel", end);
 }
 
+// Merged PRs: the newest under the agents, all of them at #merged. With
+// auto_merge, GitHub merges an agent's PR on its own and the agent goes
+// away; this is where you find the PR again.
+const mergedView = $("#mergedView");
+let merged = null, mergedNext = "", mergedPages = 0, mergedErr = null, mergedBusy = false, fromList = false;
+// GitHub sorts the pages by when a PR was last updated, not merged. A PR not
+// loaded yet was updated, so also merged, before mergedUntil (the last page's
+// oldest update). Only the PRs merged after it are sure to be in order.
+let mergedUntil = 0;
+const RECENT_MERGED = 5;
+
+// loadMerged gets the first page again, or with more the next one. The
+// first page goes into what is there, so the pages you loaded stay.
+async function loadMerged(more) {
+  if (mergedBusy || (more && !mergedNext)) return;
+  mergedBusy = true;
+  renderMerged();
+  try {
+    const page = await api("api/merged" + (more ? "?after=" + encodeURIComponent(mergedNext) : ""), null, 35000);
+    const byURL = new Map((merged || []).map(p => [p.url, p]));
+    for (const p of page.prs) byURL.set(p.url, p);
+    merged = [...byURL.values()].sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt));
+    if (more || mergedPages <= 1) {
+      mergedNext = page.next || "";
+      mergedUntil = mergedNext && page.until ? Date.parse(page.until) : 0;
+      mergedPages = more ? mergedPages + 1 : 1;
+    }
+    mergedErr = null;
+  } catch (err) {
+    mergedErr = err;
+  } finally {
+    mergedBusy = false;
+  }
+  renderMerged();
+}
+
+function mergedRow(p, when) {
+  const repo = p.repo.split("/").pop();
+  return `<a class="mpr" href="${esc(p.url)}" target="_blank" rel="noopener">
+    <span class="body"><span class="t">${esc(p.title)}</span>
+      <span class="meta"><span class="tag pr merged">#${p.number}</span><span class="repo" title="${esc(p.repo)}">${esc(repo)}</span>
+        <span class="n">· ${esc(when(p.mergedAt))}${p.additions || p.deletions ? ` · <span class="add">+${p.additions}</span> <span class="del">−${p.deletions}</span>` : ""}</span></span></span>
+    <span class="chev" aria-hidden="true">↗</span></a>`;
+}
+
+// dayName is "Today", "Yesterday" or "Mon 9 Nov" for when a PR was merged.
+function dayName(iso) {
+  const day = new Date(iso), today = new Date();
+  day.setHours(0, 0, 0, 0); today.setHours(0, 0, 0, 0);
+  const n = Math.round((today - day) / 864e5);
+  if (n === 0) return "Today";
+  if (n === 1) return "Yesterday";
+  return day.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", year: day.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
+const clock = iso => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+function renderMerged() {
+  // The rest shows once the page they belong with comes in.
+  const list = (merged || []).filter(p => !mergedUntil || Date.parse(p.mergedAt) >= mergedUntil);
+  // The list shows the newest, and nothing when there are none or GitHub cannot be reached.
+  $("#mergedWrap").hidden = !list.length;
+  const today = list.filter(p => dayName(p.mergedAt) === "Today").length;
+  setHTML($("#mergedCount"), today ? `${today} today` : "");
+  setHTML($("#mergedRecent"), list.slice(0, RECENT_MERGED).map(p => mergedRow(p, ago)).join(""));
+  if (mergedView.hidden) return;
+
+  setHTML($("#mergedSub"), list.length ? `Yours, in every repo · ${list.length}${mergedNext ? "+" : ""}` : "Yours, in every repo");
+  const msg = $("#mergedMsg");
+  msg.textContent = mergedErr ? mergedErr.message : !merged ? "Loading…" : !list.length && !mergedNext ? "No merged PRs yet." : "";
+  msg.hidden = !msg.textContent;
+  msg.classList.toggle("bad", !!mergedErr);
+  let html = "", day = null;
+  for (const p of list) {
+    const d = dayName(p.mergedAt);
+    if (d !== day) {
+      if (day !== null) html += `</div>`;
+      const n = list.filter(x => dayName(x.mergedAt) === d).length;
+      html += `<h2>${esc(d)} <span class="count">${n}</span></h2><div class="card prs">`;
+      day = d;
+    }
+    html += mergedRow(p, clock);
+  }
+  if (day !== null) html += `</div>`;
+  setHTML($("#mergedList"), html);
+  const more = $("#mergedMore");
+  more.hidden = !mergedNext;
+  more.disabled = mergedBusy;
+  setHTML(more, mergedBusy && merged ? `<span class="spin"></span>Loading…` : "Show more");
+}
+
+$("#mergedAll").addEventListener("click", () => { fromList = true; });
+$("#mergedBack").addEventListener("click", () => closeMerged());
+$("#mergedMore").addEventListener("click", () => loadMerged(true));
+
+function showMerged(on) {
+  if (on === !mergedView.hidden) return;
+  for (const a of mergedView.getAnimations()) a.cancel();
+  if (!on) { mergedView.hidden = true; fromList = false; return; }
+  mergedView.hidden = false;
+  $("#mergedBody").scrollTop = 0;
+  if (!calm()) mergedView.animate([{ transform: "translateX(100%)" }, { transform: "none" }], { duration: 380, easing: EASE });
+  renderMerged();
+  loadMerged();
+}
+
+// closeMerged slides the view out, from p (0 covers the screen, 1 is off
+// to the right), and goes back to the list.
+async function closeMerged(p = 0) {
+  if (mergedView.hidden || closeMerged.busy) return;
+  closeMerged.busy = true;
+  if (!calm()) await mergedView.animate([{ transform: `translateX(${p * 100}%)` }, { transform: "translateX(100%)" }], { duration: 300, easing: EASE, fill: "forwards" }).finished.catch(() => {});
+  closeMerged.busy = false;
+  if (fromList) history.back();
+  else { history.replaceState(null, "", location.pathname + location.search); route(); }
+}
+
 // Moves between the list and an agent look like an iOS app: the agent slides
 // in from the right over the list, and out again on Back. A home screen app
 // has no swipe back of its own, so there a swipe from the left edge does it.
@@ -1825,7 +1982,7 @@ if (standalone) {
     armed = false;
     ptr.classList.add("go");
     const t0 = Date.now();
-    await loadState();
+    await Promise.all([loadState(), loadMerged()]);
     schedule();
     setTimeout(() => ptr.classList.remove("go"), Math.max(0, 500 - (Date.now() - t0)));
   };
@@ -1834,14 +1991,14 @@ if (standalone) {
 }
 
 // A home screen app has no swipe back, so a swipe from the left edge of the
-// PR view goes back to the agent.
-if (standalone) {
+// PR view goes back to the agent, and of the merged view back to the list.
+function edgeSwipe(el, close) {
   let g = null;
-  prView.addEventListener("touchstart", e => {
+  el.addEventListener("touchstart", e => {
     const t = e.touches[0];
     g = e.touches.length === 1 && t.clientX < 28 ? { x: t.clientX, y: t.clientY, dx: 0, on: false } : null;
   }, { passive: true });
-  prView.addEventListener("touchmove", e => {
+  el.addEventListener("touchmove", e => {
     if (!g) return;
     const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
     if (!g.on) {
@@ -1851,18 +2008,22 @@ if (standalone) {
     }
     e.preventDefault();
     g.dx = Math.max(0, dx);
-    prView.style.transform = `translateX(${g.dx}px)`;
+    el.style.transform = `translateX(${g.dx}px)`;
   }, { passive: false });
   const end = () => {
     if (!g?.on) { g = null; return; }
     const p = g.dx / innerWidth;
     g = null;
-    prView.style.transform = "";
-    if (p > .3) closePR(p);
-    else prView.animate([{ transform: `translateX(${p * 100}%)` }, { transform: "none" }], { duration: 250, easing: EASE });
+    el.style.transform = "";
+    if (p > .3) close(p);
+    else el.animate([{ transform: `translateX(${p * 100}%)` }, { transform: "none" }], { duration: 250, easing: EASE });
   };
-  prView.addEventListener("touchend", end);
-  prView.addEventListener("touchcancel", end);
+  el.addEventListener("touchend", end);
+  el.addEventListener("touchcancel", end);
+}
+if (standalone) {
+  edgeSwipe(prView, closePR);
+  edgeSwipe(mergedView, closeMerged);
 }
 
 // iOS shows :active, the pressed look, only when the page listens to touches.
