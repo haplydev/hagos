@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,7 +36,11 @@ func knownRepos(cfg Config) []knownRepo {
 	for _, p := range cfg.RepoPaths {
 		add(expandHome(p))
 	}
-	for _, root := range cfg.ReposDirs {
+	roots := cfg.ReposDirs
+	if cfg.NewReposDir != "" { // where the phone makes repos, so they are found too
+		roots = append(slices.Clone(roots), cfg.NewReposDir)
+	}
+	for _, root := range roots {
 		root = expandHome(root)
 		base := strings.Count(root, string(os.PathSeparator))
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {

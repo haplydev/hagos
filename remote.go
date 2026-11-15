@@ -46,6 +46,7 @@ type remote struct {
 	owner   string // Tailscale login allowed in
 	ownerAt time.Time
 	repos   []string
+	newDirs []string // where a new repo can go (newRepoDirs)
 	reposAt time.Time
 	prs     map[string]prCache // by worktree path
 	merged  mergedCache        // the first page of your merged PRs
@@ -67,15 +68,16 @@ type prCache struct {
 
 // job is one start of new work from the phone.
 type job struct {
-	ID      string    `json:"id"`
-	Text    string    `json:"text"`
-	Repo    string    `json:"repo"`
-	Agent   string    `json:"agent"`
-	Status  string    `json:"status"` // waiting, running, done, queued (no room: agentctl queue), failed
-	Log     string    `json:"log"`
-	Name    string    `json:"name,omitempty"`     // the worktree, once known
-	Warn    []string  `json:"warnings,omitempty"` // "!!" lines from prepare and the like
-	Started time.Time `json:"started"`
+	ID       string    `json:"id"`
+	Text     string    `json:"text"`
+	Repo     string    `json:"repo"`
+	Agent    string    `json:"agent"`
+	Status   string    `json:"status"` // waiting, running, done, queued (no room: agentctl queue), failed
+	Log      string    `json:"log"`
+	Name     string    `json:"name,omitempty"`     // the worktree, once known
+	Warn     []string  `json:"warnings,omitempty"` // "!!" lines from prepare and the like
+	Started  time.Time `json:"started"`
+	RepoOnly bool      `json:"repoOnly,omitempty"` // a new repo with no agent to start
 
 	// A new loop template that Claude writes: its name, the draft once
 	// done, and whether it is saved.
@@ -115,6 +117,7 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/agents/{pane}/keys", rm.handleKeys)
 	mux.HandleFunc("POST /api/agents/{pane}/destroy", rm.handleDestroy)
 	mux.HandleFunc("POST /api/start", rm.handleStart)
+	mux.HandleFunc("POST /api/repos", rm.handleNewRepo)
 	mux.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
 	mux.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
 	mux.HandleFunc("GET /api/loops/choices", rm.handleLoopChoices)
@@ -243,6 +246,8 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"agents":      agents,
 		"repos":       rm.repoNames(),
+		"repoDirs":    tildes(rm.repoDirs()),
+		"gh":          ghInstalled(),
 		"defaultRepo": rm.a.cfg.DefaultRepo,
 		"kinds":       kinds,
 		"choices":     choices, // models and efforts of each kind
@@ -666,16 +671,152 @@ func (rm *remote) branchPR(path, branch string) *pullRequest {
 func (rm *remote) repoNames() []string {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
-	if rm.repos == nil || time.Since(rm.reposAt) > time.Minute {
-		rm.repos = nil
-		for _, kr := range knownRepos(rm.a.cfg) {
-			rm.repos = append(rm.repos, ownerName(kr.Path))
-		}
-		slices.Sort(rm.repos) // by owner, then name
-		rm.repos = slices.Compact(rm.repos)
-		rm.reposAt = time.Now()
-	}
+	rm.findRepos()
 	return rm.repos
+}
+
+// repoDirs are the folders a new repo can go in, new_repos_dir first.
+func (rm *remote) repoDirs() []string {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	rm.findRepos()
+	return rm.newDirs
+}
+
+// findRepos looks for repos at most once a minute. rm.mu is held.
+func (rm *remote) findRepos() {
+	if rm.repos != nil && time.Since(rm.reposAt) < time.Minute {
+		return
+	}
+	known := knownRepos(rm.a.cfg)
+	rm.repos = []string{}
+	for _, kr := range known {
+		rm.repos = append(rm.repos, ownerName(kr.Path))
+	}
+	slices.Sort(rm.repos) // by owner, then name
+	rm.repos = slices.Compact(rm.repos)
+	rm.newDirs = newRepoDirs(rm.a.cfg, known)
+	rm.reposAt = time.Now()
+}
+
+func tildes(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = tilde(p)
+	}
+	return out
+}
+
+func ghInstalled() bool {
+	_, err := exec.LookPath("gh")
+	return err == nil
+}
+
+// handleNewRepo makes a new repo, {"name", "dir", "github", "text",
+// "agent", "model", "effort"}: a folder in dir (one of repoDirs; "" for
+// the first) with git init, a README.md and a first commit. github also
+// makes a private GitHub repo and pushes to it. With text, an agent starts
+// on it: in a worktree when the repo is on GitHub, so it can open PRs,
+// else in the main checkout, as there is nowhere to push.
+func (rm *remote) handleNewRepo(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name   string `json:"name"`
+		Dir    string `json:"dir"`
+		GitHub bool   `json:"github"`
+		Text   string `json:"text"`
+		Agent  string `json:"agent"`
+		Model  string `json:"model"`
+		Effort string `json:"effort"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || strings.TrimSpace(body.Name) == "" {
+		http.Error(w, `send {"name", "dir", "github", "text"}`, http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if err := checkRepoName(name); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// Only the folders the phone is shown: it must not write just anywhere.
+	dirs := rm.repoDirs()
+	dir := ""
+	for _, d := range dirs {
+		if body.Dir == "" || samePath(expandHome(body.Dir), d) {
+			dir = d
+			break
+		}
+	}
+	if dir == "" {
+		http.Error(w, "pick one of the folders the phone shows", http.StatusBadRequest)
+		return
+	}
+	path := filepath.Join(dir, name)
+	if _, err := os.Lstat(path); err == nil {
+		http.Error(w, tilde(path)+" is there already", http.StatusConflict)
+		return
+	}
+	var args []string
+	if text := strings.TrimSpace(body.Text); text != "" {
+		if _, err := modelArgs(firstNonEmpty(body.Agent, rm.a.cfg.Agent), body.Model, body.Effort); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		var err error
+		if args, err = startArgs(text, path, body.Agent, body.Model, body.Effort, false); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !body.GitHub {
+			args = append([]string{"--here"}, args...)
+		}
+	}
+	if body.GitHub && !ghInstalled() {
+		http.Error(w, "gh is not installed on the Mac", http.StatusBadRequest)
+		return
+	}
+	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New repo " + name,
+		Repo: ownerName(path), Agent: body.Agent, Status: "running", Started: time.Now(), RepoOnly: args == nil}
+	rm.addJob(j)
+	go func() {
+		err := rm.makeRepo(j, dir, name, body.GitHub)
+		if err != nil || args == nil {
+			rm.update(func() {
+				if j.Status = "done"; err != nil {
+					j.Status = "failed"
+					j.Log += err.Error() + "\n"
+				}
+			})
+			return
+		}
+		rm.run(j, args)
+	}()
+	msg := "Making " + tilde(path) + "."
+	if args != nil {
+		msg = "Making " + tilde(path) + " and starting an agent in it."
+	}
+	writeJSON(w, map[string]string{"id": j.ID, "message": msg})
+}
+
+// makeRepo is the job of handleNewRepo before the agent starts.
+func (rm *remote) makeRepo(j *job, dir, name string, github bool) error {
+	out := jobWriter{rm, j}
+	path, err := createRepo(dir, name)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("phone: made the repo %s\n", path)
+	fmt.Fprintf(out, "Made %s\n", tilde(path))
+	rm.update(func() { rm.reposAt = time.Time{} }) // the phone lists it now
+	if !github {
+		return nil
+	}
+	ghName := githubName(dir, name)
+	fmt.Fprintf(out, "Making the private GitHub repo %s\n", ghName)
+	if err := pushToGitHub(path, ghName); err != nil {
+		return fmt.Errorf("%w\nThe repo is on the Mac, but not on GitHub", err)
+	}
+	fmt.Fprintf(out, "Pushed to GitHub\n")
+	return nil
 }
 
 // ownerName is a repo as owner/name, the owner being the folder it sits in.

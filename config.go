@@ -56,7 +56,8 @@ type Config struct {
 	Prompts        map[string]string `toml:"prompts,omitempty"`
 	ReposDirs      []string          `toml:"repos_dirs,omitempty"`
 	DefaultRepo    string            `toml:"default_repo,omitempty"`
-	Path           string            `toml:"path,omitempty"` // in [repos.<name>]: where the repo lives
+	NewReposDir    string            `toml:"new_repos_dir,omitempty"` // where the phone makes new repos (default: where most of your repos are)
+	Path           string            `toml:"path,omitempty"`          // in [repos.<name>]: where the repo lives
 
 	// Fleet (see fleet.go). default_machine and account also work per repo.
 	DefaultMachine string                   `toml:"default_machine,omitempty"`

@@ -409,6 +409,9 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
   padding: 0 10px; background: var(--bg); color: var(--text); font-size: 16px;
 }
 .sheet .new input::placeholder { color: var(--faint); }
+.sheet .new select { display: block; width: 100%; margin-bottom: 8px; }
+.sheet .new .opt { display: flex; margin: 8px 2px 0; }
+.sheet .new .opt input { display: inline-block; width: auto; height: auto; margin: 0; }
 .sheet .new .btn { display: inline-flex; width: auto; height: 42px; border: 0; font-size: 16px; color: #fff; background: linear-gradient(135deg, var(--accent2), var(--accent)); }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
@@ -426,7 +429,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <button class="icon-btn theme" id="theme" type="button"></button>
   </header>
   <main>
-    <h2>New work<button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button></h2>
+    <h2>New work<button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button><button class="icon-btn" id="newRepo" type="button" title="Make a new repo, and start an agent in it" hidden>New repo</button></h2>
     <form class="card new" id="new">
       <textarea id="task" rows="3" placeholder="Describe the outcome or give an issue ID…" autocapitalize="sentences" aria-label="Task"></textarea>
       <div class="row">
@@ -540,6 +543,20 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <p class="err" id="loopErr" role="alert"></p>
   </div>
   <button class="no" id="loopNo" type="button">Cancel</button>
+</dialog>
+<dialog class="sheet" id="repoSheet">
+  <div class="box">
+    <p><b>New repo</b>A folder with git init, a README.md and a first commit.</p>
+    <form class="new" id="repoForm">
+      <input id="repoName" placeholder="Name, like my-app" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="100" aria-label="Name">
+      <select id="repoDir" aria-label="Folder"></select>
+      <textarea id="repoTask" rows="3" placeholder="What should the agent make? Leave it empty to only make the repo…" autocapitalize="sentences" aria-label="Task"></textarea>
+      <label class="opt" id="repoGHWrap"><input type="checkbox" id="repoGH" switch> Private GitHub repo too, so the agent opens PRs</label>
+      <div class="row"><button class="btn" id="repoGo" type="submit" disabled>Make it</button></div>
+    </form>
+    <p class="err" id="repoErr" role="alert"></p>
+  </div>
+  <button class="no" id="repoNo" type="button">Cancel</button>
 </dialog>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
@@ -728,6 +745,7 @@ function renderHome() {
   const work = agents.filter(a => !a.main).length;
   setHTML($("#agentCount"), [work || "", waiting ? `<span class="hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>` : ""].filter(Boolean).join(" · "));
   $("#addLoop").hidden = !state.repos.length;
+  $("#newRepo").hidden = !state.repoDirs?.length;
   $("#digest").hidden = !state.digest;
   renderList(agents, state.loops || []);
   document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
@@ -1097,7 +1115,8 @@ $("#gc").addEventListener("click", async () => {
 function renderJob(j) {
   if (j.loop) return renderDraft(j);
   const warn = j.status === "done" && j.warnings;
-  const pill = { waiting: "waiting", running: "starting", done: "started", queued: "in queue", failed: "failed" }[j.status] ?? j.status;
+  const pill = j.status === "done" && j.repoOnly ? "made"
+    : { waiting: "waiting", running: "starting", done: "started", queued: "in queue", failed: "failed" }[j.status] ?? j.status;
   const agent = j.name && state.agents.find(a => a.name === j.name);
   const name = !j.name ? "" : agent
     ? `<a href="#a/${encodeURIComponent(agent.pane)}">${esc(j.name)} ›</a>`
@@ -1335,6 +1354,64 @@ $("#startForm").addEventListener("submit", async e => {
     btn.dataset.busy = "";
     btn.textContent = "Start";
     syncStartGo();
+  }
+});
+
+// New repo makes a repo on the Mac in one of the folders your repos are in
+// (new_repos_dir first), and starts an agent in it when you say what to do.
+// Without GitHub the agent works in the main checkout: it has nowhere to
+// push a branch to.
+const repoName = $("#repoName"), repoTask = $("#repoTask");
+const fitRepoTask = () => { repoTask.style.height = "auto"; repoTask.style.height = repoTask.scrollHeight + "px"; };
+const repoSlug = () => repoName.value.trim().replace(/\s+/g, "-");
+const syncRepoGo = () => {
+  const go = $("#repoGo");
+  go.disabled = !repoSlug() || go.dataset.busy === "1";
+  if (go.dataset.busy !== "1") go.textContent = repoTask.value.trim() ? "Make it and start" : "Make it";
+};
+$("#newRepo").addEventListener("click", () => {
+  const d = $("#repoSheet");
+  if (!state || d.open) return;
+  const dirs = state.repoDirs || [];
+  fillSelect($("#repoDir"), dirs.map(d => ({ value: d, label: d })), store.get("repoDir") ?? dirs[0]);
+  $("#repoDir").hidden = dirs.length < 2;
+  $("#repoGHWrap").hidden = !state.gh;
+  $("#repoGH").checked = state.gh && store.get("repoGH") === "1";
+  repoTask.value = store.get("repoTask") || "";
+  $("#repoErr").textContent = "";
+  syncRepoGo();
+  d.showModal();
+  fitRepoTask();
+  repoName.focus();
+});
+repoName.addEventListener("input", syncRepoGo);
+repoTask.addEventListener("input", () => { store.set("repoTask", repoTask.value); fitRepoTask(); syncRepoGo(); });
+$("#repoNo").addEventListener("click", () => $("#repoSheet").close());
+$("#repoSheet").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+$("#repoForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const name = repoSlug(), dir = $("#repoDir").value, github = $("#repoGH").checked, text = repoTask.value.trim();
+  if (!name) return;
+  const agent = store.get("kind") ?? state.agent;
+  store.set("repoDir", dir); store.set("repoGH", github ? "1" : "");
+  const btn = $("#repoGo");
+  btn.dataset.busy = "1";
+  btn.innerHTML = `<span class="spin"></span>Making it`;
+  syncRepoGo();
+  $("#repoErr").textContent = "";
+  try {
+    const r = await api("api/repos", { name, dir, github, text, agent: text ? agent : "" });
+    repoName.value = repoTask.value = "";
+    store.set("repoTask", "");
+    $("#repoSheet").close();
+    haptic();
+    toast(r.message);
+    refresh();
+  } catch (err) {
+    $("#repoErr").textContent = err.message;
+  } finally {
+    btn.dataset.busy = "";
+    syncRepoGo();
   }
 });
 
