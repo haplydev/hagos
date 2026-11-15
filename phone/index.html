@@ -1544,6 +1544,8 @@ function route() {
   const m = location.hash.match(/^#a\/([^/]+)(\/pr)?$/);
   current = m ? decodeURIComponent(m[1]) : null;
   showPR(m?.[2] ? current : null);
+  // Keep the list's place: route scrolls back to it when the archive opens and closes.
+  if (!current && location.hash === "#merged" && mergedView.hidden) homeScroll = scrollY;
   showMerged(!current && location.hash === "#merged");
   if (current && !was) homeScroll = scrollY;
   if (!current && document.activeElement === msg) msg.blur();
@@ -1766,6 +1768,10 @@ zoom.addEventListener("click", e => {
 // away; this is where you find the PR again.
 const mergedView = $("#mergedView");
 let merged = null, mergedNext = "", mergedPages = 0, mergedErr = null, mergedBusy = false, fromList = false;
+// GitHub sorts the pages by when a PR was last updated, not merged. A PR not
+// loaded yet was updated, so also merged, before mergedUntil (the last page's
+// oldest update). Only the PRs merged after it are sure to be in order.
+let mergedUntil = 0;
 const RECENT_MERGED = 5;
 
 // loadMerged gets the first page again, or with more the next one. The
@@ -1779,7 +1785,11 @@ async function loadMerged(more) {
     const byURL = new Map((merged || []).map(p => [p.url, p]));
     for (const p of page.prs) byURL.set(p.url, p);
     merged = [...byURL.values()].sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt));
-    if (more || mergedPages <= 1) { mergedNext = page.next || ""; mergedPages = more ? mergedPages + 1 : 1; }
+    if (more || mergedPages <= 1) {
+      mergedNext = page.next || "";
+      mergedUntil = mergedNext && page.until ? Date.parse(page.until) : 0;
+      mergedPages = more ? mergedPages + 1 : 1;
+    }
     mergedErr = null;
   } catch (err) {
     mergedErr = err;
@@ -1810,7 +1820,8 @@ function dayName(iso) {
 const clock = iso => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 function renderMerged() {
-  const list = merged || [];
+  // The rest shows once the page they belong with comes in.
+  const list = (merged || []).filter(p => !mergedUntil || Date.parse(p.mergedAt) >= mergedUntil);
   // The list shows the newest, and nothing when there are none or GitHub cannot be reached.
   $("#mergedWrap").hidden = !list.length;
   const today = list.filter(p => dayName(p.mergedAt) === "Today").length;
@@ -1820,7 +1831,7 @@ function renderMerged() {
 
   setHTML($("#mergedSub"), list.length ? `Yours, in every repo · ${list.length}${mergedNext ? "+" : ""}` : "Yours, in every repo");
   const msg = $("#mergedMsg");
-  msg.textContent = mergedErr ? mergedErr.message : !merged ? "Loading…" : !list.length ? "No merged PRs yet." : "";
+  msg.textContent = mergedErr ? mergedErr.message : !merged ? "Loading…" : !list.length && !mergedNext ? "No merged PRs yet." : "";
   msg.hidden = !msg.textContent;
   msg.classList.toggle("bad", !!mergedErr);
   let html = "", day = null;

@@ -28,11 +28,14 @@ type mergedPR struct {
 	Deletions int       `json:"deletions"`
 }
 
-// mergedPage is one page of merged PRs. Next is the cursor for the next
-// page, or "" when there are no more.
+// mergedPage is one page of merged PRs, newest merge first. Next is the
+// cursor for the next page, or "" when there are no more.
 type mergedPage struct {
 	PRs  []mergedPR `json:"prs"`
 	Next string     `json:"next,omitempty"`
+	// Until is the oldest update on the page, when there are more. Search
+	// sorts by update, so every PR on later pages was merged before it.
+	Until time.Time `json:"until,omitzero"`
 }
 
 // mergedPageSize is how many PRs one page has.
@@ -53,7 +56,7 @@ func fetchMerged(after string) (mergedPage, error) {
 	args := []string{"api", "graphql",
 		"-f", "query=query($q: String!, $n: Int!, $after: String) { search(query: $q, type: ISSUE, first: $n, after: $after) {" +
 			" pageInfo { hasNextPage endCursor }" +
-			" nodes { ... on PullRequest { number title url mergedAt additions deletions repository { nameWithOwner } } } } }",
+			" nodes { ... on PullRequest { number title url mergedAt updatedAt additions deletions repository { nameWithOwner } } } } }",
 		"-f", "q=" + mergedQuery, "-F", fmt.Sprintf("n=%d", mergedPageSize)}
 	if after != "" {
 		args = append(args, "-f", "after="+after)
@@ -79,6 +82,7 @@ func parseMerged(out []byte) (mergedPage, error) {
 					Title      string    `json:"title"`
 					URL        string    `json:"url"`
 					MergedAt   time.Time `json:"mergedAt"`
+					UpdatedAt  time.Time `json:"updatedAt"`
 					Additions  int       `json:"additions"`
 					Deletions  int       `json:"deletions"`
 					Repository struct {
@@ -92,7 +96,11 @@ func parseMerged(out []byte) (mergedPage, error) {
 		return mergedPage{}, err
 	}
 	page := mergedPage{PRs: []mergedPR{}}
+	var oldest time.Time
 	for _, n := range res.Data.Search.Nodes {
+		if !n.UpdatedAt.IsZero() && (oldest.IsZero() || n.UpdatedAt.Before(oldest)) {
+			oldest = n.UpdatedAt
+		}
 		if n.Number == 0 || n.MergedAt.IsZero() {
 			continue // not a PR, or not merged after all
 		}
@@ -102,6 +110,7 @@ func parseMerged(out []byte) (mergedPage, error) {
 	slices.SortStableFunc(page.PRs, func(a, b mergedPR) int { return b.MergedAt.Compare(a.MergedAt) })
 	if res.Data.Search.PageInfo.HasNextPage {
 		page.Next = res.Data.Search.PageInfo.EndCursor
+		page.Until = oldest
 	}
 	return page, nil
 }
