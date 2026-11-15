@@ -1,0 +1,14 @@
+# agentctl config for agentctl
+# The marketing site in site/ is static, so a plain file server is enough.
+dev = "python3 -m http.server $PORT --bind 0.0.0.0 --directory site"
+web_port = "PORT"
+auto_merge = true
+
+[ports]
+PORT = 8100
+
+# A test loop: a report every 6 hours, no code changes, no PR.
+[loops.test]
+every = "6h"
+ship = false
+prompt = "Look at the README and list three things that are unclear. Change nothing."
