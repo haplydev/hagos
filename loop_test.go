@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -814,5 +815,79 @@ func TestLoopOnce(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(path); string(b) != orig {
 		t.Errorf("config changed:\n%s", b)
+	}
+}
+
+func TestNewLoopTemplate(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.team]\nevery = \"24h\"\nprompt = \"x\"\n"), 0o644)
+	r := &Repo{Primary: repo, Name: "myrepo"}
+
+	for name, want := range map[string]string{"Bad Name": "cannot be the name", "": "cannot be the name", "team": "already has a loop"} {
+		if err := checkNewLoop(r, name); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("checkNewLoop(%q) = %v, want %q", name, err, want)
+		}
+	}
+
+	text := "+++\nevery = \"24h\"\n+++\nHi.\n"
+	if _, err := saveLoopTemplate("ux", text); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveLoopTemplate("ux", "other"); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Errorf("a second save = %v, want it to keep the first", err)
+	}
+	if data, _ := os.ReadFile(loopTemplatePath("ux")); string(data) != text {
+		t.Errorf("template = %q", data)
+	}
+	if err := checkNewLoop(r, "ux"); err == nil || !strings.Contains(err.Error(), "template called ux") {
+		t.Errorf("checkNewLoop(ux) = %v", err)
+	}
+
+	// The phone saves a draft once it is done, and only once.
+	// An unknown repo is an error, not a crash.
+	rm := &remote{a: &app{}}
+	w := httptest.NewRecorder()
+	rm.handleLoopNew(w, httptest.NewRequest("POST", "/api/loops/new", strings.NewReader(`{"repo": "nope", "name": "deps", "want": "x"}`)))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no repo called") {
+		t.Errorf("unknown repo: %d %s", w.Code, w.Body)
+	}
+
+	rm.jobs = []*job{
+		{ID: "a", Loop: "deps", Status: "running"},
+		{ID: "b", Loop: "deps2", Status: "done", Draft: text},
+		{ID: "c", Status: "done"},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/loops/new/{id}", rm.handleLoopSave)
+	post := func(id string) int {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/loops/new/"+id, strings.NewReader("{}")))
+		return w.Code
+	}
+	for id, want := range map[string]int{"a": http.StatusConflict, "c": http.StatusNotFound, "b": 200} {
+		if got := post(id); got != want {
+			t.Errorf("save %s: %d, want %d", id, got, want)
+		}
+	}
+	if !rm.jobs[1].Saved || post("b") != 200 {
+		t.Error("b is not saved, or a second save failed")
+	}
+
+	// A new try waits while one runs, and replaces a draft that is not saved.
+	if err := rm.addDraft(&job{ID: "d", Loop: "deps", Status: "running"}); err == nil {
+		t.Error("a second draft of deps while one runs")
+	}
+	rm.jobs[0].Status, rm.jobs[0].Draft = "done", text
+	if err := rm.addDraft(&job{ID: "e", Loop: "deps", Status: "running"}); err != nil {
+		t.Error(err)
+	}
+	var ids []string
+	for _, j := range rm.jobs {
+		ids = append(ids, j.ID)
+	}
+	if got := strings.Join(ids, " "); got != "b c e" {
+		t.Errorf("jobs = %s, want b c e", got)
 	}
 }

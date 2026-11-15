@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,7 +89,7 @@ func (a *app) configInit() error {
 	var section string
 	var lastErr error
 	for attempt := 1; attempt <= 2; attempt++ {
-		out, err := askClaude(r.Primary, prompt)
+		out, err := askClaude(context.Background(), r.Primary, prompt, os.Stdout)
 		if err != nil {
 			return err
 		}
@@ -303,9 +305,10 @@ Answer with only one TOML block for [repos.%[1]s] and its sub-tables ([repos.%[1
 		r.Name, r.Primary, exampleConfig, examples, start)
 }
 
-// askClaude runs Claude read-only in the repo and returns its answer.
-func askClaude(dir, prompt string) (string, error) {
-	cmd := exec.Command("claude", "-p", prompt,
+// askClaude runs Claude read-only in the repo and returns its answer. It
+// writes a dot to dots every 15 seconds, so you see it is still busy.
+func askClaude(ctx context.Context, dir, prompt string, dots io.Writer) (string, error) {
+	cmd := exec.CommandContext(ctx, "claude", "-p", prompt,
 		"--output-format", "json",
 		"--permission-mode", "default",
 		"--allowedTools", "Read", "Glob", "Grep", "Bash(ls:*)", "Bash(git ls-files:*)", "Bash(git log:*)",
@@ -319,13 +322,16 @@ func askClaude(dir, prompt string) (string, error) {
 			case <-done:
 				return
 			case <-time.After(15 * time.Second):
-				fmt.Print(".")
+				fmt.Fprint(dots, ".")
 			}
 		}
 	}()
 	out, err := cmd.Output()
 	close(done)
-	fmt.Println()
+	fmt.Fprintln(dots)
+	if ctx.Err() == context.DeadlineExceeded {
+		return "", errors.New("claude did not answer in time")
+	}
 	return claudeResult(dir, out, err)
 }
 

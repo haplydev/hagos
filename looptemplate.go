@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,18 +22,17 @@ func makeLoopTemplate(r *Repo, name string) error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(configHome(), "loops", name+".md")
 	if _, ok := cfg.Loops[name]; ok {
 		return nil
 	}
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Stat(loopTemplatePath(name)); err == nil {
 		return nil
 	}
 	if _, err := exec.LookPath("claude"); err != nil {
 		return nil
 	}
-	if slugify(name, 30) != name {
-		return fmt.Errorf("%q cannot be the name of a loop: use lowercase letters, digits and dashes", name)
+	if err := checkLoopName(name); err != nil {
+		return err
 	}
 
 	fmt.Printf("%s has no loop called %s, and there is no template for it.\nWhat should it do? ", r.Name, name)
@@ -41,34 +42,93 @@ func makeLoopTemplate(r *Repo, name string) error {
 		return errors.New("nothing changed")
 	}
 
-	prompt := loopTemplatePrompt(r, name, want)
-	fmt.Println("Asking Claude to write the template...")
-	var text string
-	var lastErr error
-	for attempt := 1; attempt <= 2; attempt++ {
-		out, err := askClaude(r.Primary, prompt)
-		if err != nil {
-			return err
-		}
-		text = extractTemplate(out)
-		if lastErr = checkTemplate(text); lastErr == nil {
-			break
-		}
-		fmt.Printf("The draft had a problem (%v); asking for a fix...\n", lastErr)
-		prompt += "\n\nYour previous answer was:\n\n" + text + "\nIt has this problem: " + lastErr.Error() + "\nAnswer again with the corrected file only."
+	text, err := draftLoopTemplate(context.Background(), r, name, want, os.Stdout)
+	if err != nil {
+		return err
 	}
-	if lastErr != nil {
-		return fmt.Errorf("could not get a valid template: %w\n\n%s", lastErr, text)
-	}
-
-	fmt.Printf("\nDraft for %s:\n\n%s\n\n", tilde(path), indent(text))
+	fmt.Printf("\nDraft for %s:\n\n%s\n\n", tilde(loopTemplatePath(name)), indent(text))
 	if !confirm("Write it and turn it on for " + r.Name + "?") {
 		return errors.New("nothing changed")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	_, err = saveLoopTemplate(name, text)
+	return err
+}
+
+func loopTemplatePath(name string) string {
+	return filepath.Join(configHome(), "loops", name+".md")
+}
+
+func checkLoopName(name string) error {
+	if name == "" || slugify(name, 30) != name {
+		return fmt.Errorf("%q cannot be the name of a loop: use lowercase letters, digits and dashes", name)
+	}
+	return nil
+}
+
+// checkNewLoop says why r cannot get a new template called name: a bad
+// name, a loop or template by that name, or no claude CLI to write it.
+func checkNewLoop(r *Repo, name string) error {
+	if err := checkLoopName(name); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(text), 0o644)
+	cfg, err := loadConfig(r)
+	if err != nil {
+		return err
+	}
+	if _, ok := cfg.Loops[name]; ok {
+		return fmt.Errorf("%s already has a loop called %s", r.Name, name)
+	}
+	if _, err := os.Stat(loopTemplatePath(name)); err == nil {
+		return fmt.Errorf("there is a template called %s already: %s", name, tilde(loopTemplatePath(name)))
+	}
+	if _, err := exec.LookPath("claude"); err != nil {
+		return errors.New("claude is not on PATH, and it writes the template")
+	}
+	return nil
+}
+
+// draftLoopTemplate asks Claude, in r, for a template for a loop that
+// does what want says. When the draft is not valid, it asks once more
+// with the problem. out gets what goes on.
+func draftLoopTemplate(ctx context.Context, r *Repo, name, want string, out io.Writer) (string, error) {
+	prompt := loopTemplatePrompt(r, name, want)
+	fmt.Fprintln(out, "Asking Claude to write the template...")
+	var text string
+	var lastErr error
+	for attempt := 1; attempt <= 2; attempt++ {
+		answer, err := askClaude(ctx, r.Primary, prompt, out)
+		if err != nil {
+			return "", err
+		}
+		text = extractTemplate(answer)
+		if lastErr = checkTemplate(text); lastErr == nil {
+			return text, nil
+		}
+		fmt.Fprintf(out, "The draft had a problem (%v); asking for a fix...\n", lastErr)
+		prompt += "\n\nYour previous answer was:\n\n" + text + "\nIt has this problem: " + lastErr.Error() + "\nAnswer again with the corrected file only."
+	}
+	return "", fmt.Errorf("could not get a valid template: %w\n\n%s", lastErr, text)
+}
+
+// saveLoopTemplate writes a new template, and never over one that is
+// there.
+func saveLoopTemplate(name, text string) (string, error) {
+	path := loopTemplatePath(name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if os.IsExist(err) {
+		return "", fmt.Errorf("there is a template called %s already: %s", name, tilde(path))
+	}
+	if err != nil {
+		return "", err
+	}
+	if _, err := f.WriteString(text); err != nil {
+		f.Close()
+		return "", err
+	}
+	return path, f.Close()
 }
 
 // extractTemplate takes the file out of Claude's answer, without a fence

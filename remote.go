@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -75,6 +76,12 @@ type job struct {
 	Name    string    `json:"name,omitempty"`     // the worktree, once known
 	Warn    []string  `json:"warnings,omitempty"` // "!!" lines from prepare and the like
 	Started time.Time `json:"started"`
+
+	// A new loop template that Claude writes: its name, the draft once
+	// done, and whether it is saved.
+	Loop  string `json:"loop,omitempty"`
+	Draft string `json:"draft,omitempty"`
+	Saved bool   `json:"saved,omitempty"`
 }
 
 func newRemote(a *app) *remote {
@@ -113,6 +120,8 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("GET /api/loops/choices", rm.handleLoopChoices)
 	mux.HandleFunc("POST /api/loops", rm.handleLoopTurn)
 	mux.HandleFunc("POST /api/loops/once", rm.handleLoopOnce)
+	mux.HandleFunc("POST /api/loops/new", rm.handleLoopNew)
+	mux.HandleFunc("POST /api/loops/new/{id}", rm.handleLoopSave)
 	mux.HandleFunc("GET /api/gc", rm.handleGCPlan)
 	mux.HandleFunc("POST /api/gc", rm.handleGC)
 	mux.HandleFunc("GET /api/digest/", handleDigestLatest)
@@ -219,9 +228,14 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rm.mu.Lock()
+	// The last 5 jobs, and drafts of new loops that are not saved, so a
+	// draft stays on the phone until it is saved or thrown away.
 	jobs := make([]job, 0, len(rm.jobs))
-	for i := len(rm.jobs) - 1; i >= 0 && len(jobs) < 5; i-- {
-		j := *rm.jobs[i]
+	for _, v := range slices.Backward(rm.jobs) {
+		j := *v
+		if len(jobs) >= 5 && (j.Loop == "" || j.Saved || j.Status == "failed") {
+			continue
+		}
 		j.Log = tail(j.Log, 4000)
 		jobs = append(jobs, j)
 	}
@@ -382,6 +396,118 @@ func (rm *remote) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
 	j := rm.startJob("loop "+d.name, repo.Name, d.l.Agent, args)
 	fmt.Printf("phone loop: one run of %s\n", d.key())
 	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting one run of %s in %s.", d.name, repo.Name)})
+}
+
+// handleLoopNew has Claude write a new loop template from what you want
+// it to do, {"repo", "name", "want"}, like loop add does for a loop that
+// is not there. It takes a while, so it is a job: the phone shows the
+// draft when it is done, and POST /api/loops/new/{id} saves it.
+func (rm *remote) handleLoopNew(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Repo string `json:"repo"`
+		Name string `json:"name"`
+		Want string `json:"want"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || strings.TrimSpace(body.Want) == "" {
+		http.Error(w, `send {"repo", "name", "want"}`, http.StatusBadRequest)
+		return
+	}
+	rm.loopsMu.Lock()
+	defs, _ := rm.finder.defs(nil)
+	rm.loopsMu.Unlock()
+	repo, err := rm.loopRepo(body.Repo, defs)
+	if err == nil {
+		err = checkNewLoop(repo, body.Name)
+	}
+	var j *job
+	if err == nil {
+		j = &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New loop " + body.Name,
+			Repo: repo.Name, Agent: "claude", Status: "running", Started: time.Now(), Loop: body.Name}
+		err = rm.addDraft(j)
+	}
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fmt.Printf("phone loop: writing a template for %s\n", body.Name)
+	go func() {
+		// A hung claude must not keep the job running for good.
+		ctx, cancel := context.WithTimeout(context.Background(), loopDraftTimeout)
+		defer cancel()
+		text, err := draftLoopTemplate(ctx, repo, body.Name, strings.TrimSpace(body.Want), jobWriter{rm, j})
+		rm.update(func() {
+			if err != nil {
+				j.Status = "failed"
+				j.Log += err.Error()
+				return
+			}
+			j.Status, j.Draft = "done", text
+		})
+	}()
+	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Claude is writing %s. The draft shows up here.", body.Name)})
+}
+
+// loopDraftTimeout is how long Claude gets to write a template from the
+// phone, a retry included.
+const loopDraftTimeout = 10 * time.Minute
+
+// addDraft adds the job of a new template, unless one with the same name
+// is still being written. It takes out older drafts of the name that are
+// not saved: a new try replaces them, also one the phone threw away or
+// can no longer see.
+func (rm *remote) addDraft(j *job) error {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	if slices.ContainsFunc(rm.jobs, func(x *job) bool { return x.Loop == j.Loop && x.Status == "running" }) {
+		return fmt.Errorf("a template called %s is being written already", j.Loop)
+	}
+	rm.jobs = slices.DeleteFunc(rm.jobs, func(x *job) bool { return x.Loop == j.Loop && !x.Saved })
+	rm.jobs = append(rm.jobs, j)
+	if len(rm.jobs) > 20 {
+		rm.jobs = rm.jobs[len(rm.jobs)-20:]
+	}
+	return nil
+}
+
+// handleLoopSave writes the draft of a new loop job to
+// ~/.config/agentctl/loops. Turning it on or running it once are the
+// usual loop calls after.
+func (rm *remote) handleLoopSave(w http.ResponseWriter, r *http.Request) {
+	var j *job
+	rm.mu.Lock()
+	for _, x := range rm.jobs {
+		if x.ID == r.PathValue("id") && x.Loop != "" {
+			j = x
+		}
+	}
+	var name, text string
+	saved := false
+	if j != nil {
+		name, text, saved = j.Loop, j.Draft, j.Saved
+	}
+	rm.mu.Unlock()
+	switch {
+	case j == nil:
+		http.Error(w, "no such draft", http.StatusNotFound)
+		return
+	case saved:
+		writeJSON(w, map[string]string{"message": name + " is saved"})
+		return
+	case text == "":
+		http.Error(w, "the draft is not done", http.StatusConflict)
+		return
+	}
+	path, err := saveLoopTemplate(name, text)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
+	rm.update(func() { j.Saved = true })
+	rm.loopsMu.Lock()
+	rm.loopsAt = time.Time{}
+	rm.loopsMu.Unlock()
+	fmt.Printf("phone loop: wrote %s\n", path)
+	writeJSON(w, map[string]string{"message": "Saved " + tilde(path)})
 }
 
 type phoneGCItem struct {
@@ -796,14 +922,19 @@ var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": 
 func (rm *remote) startJob(text, repo, agent string, args []string) *job {
 	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: text,
 		Repo: repo, Agent: agent, Status: "waiting", Started: time.Now()}
+	rm.addJob(j)
+	go rm.run(j, args)
+	return j
+}
+
+// addJob keeps j in the last 20 jobs, which the phone shows.
+func (rm *remote) addJob(j *job) {
 	rm.mu.Lock()
+	defer rm.mu.Unlock()
 	rm.jobs = append(rm.jobs, j)
 	if len(rm.jobs) > 20 {
 		rm.jobs = rm.jobs[len(rm.jobs)-20:]
 	}
-	rm.mu.Unlock()
-	go rm.run(j, args)
-	return j
 }
 
 // startArgs turns what you typed on the phone into agentctl's arguments: an
