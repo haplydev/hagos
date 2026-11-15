@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // New repos, made from the phone: a folder with git init, a README.md and
@@ -136,8 +138,12 @@ func pushToGitHub(path, ghName string) error {
 			return err
 		}
 	} else {
-		cmd := exec.Command("gh", "repo", "create", ghName, "--private", "--source", path, "--remote", "origin", "--push")
+		ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "gh", "repo", "create", ghName, "--private", "--source", path, "--remote", "origin", "--push")
 		cmd.Dir = path
+		cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+		cmd.WaitDelay = 5 * time.Second
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("gh repo create %s: %v: %s", ghName, err, strings.TrimSpace(string(out)))
 		}
