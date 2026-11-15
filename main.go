@@ -733,7 +733,10 @@ func (a *app) herdrWorkspaceHere() string {
 // launchHere starts the agent in the current checkout, in a new tab of the
 // herdr workspace that already shows this checkout (or a new workspace).
 func (a *app) launchHere(task Task) error {
-	ws := a.herdrWorkspaceHere()
+	ws := ""
+	if a.o.repo == "" { // with --repo, the pane we run in shows another checkout
+		ws = a.herdrWorkspaceHere()
+	}
 	if ws == "" {
 		wss, err := a.h.Workspaces()
 		if err != nil {
