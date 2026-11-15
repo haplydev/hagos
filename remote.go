@@ -47,6 +47,7 @@ type remote struct {
 	repos   []string
 	reposAt time.Time
 	prs     map[string]prCache // by worktree path
+	merged  mergedCache        // the first page of your merged PRs
 
 	loopsMu sync.Mutex // loops are slow to work out (configs, logs), so kept a while
 	loops   []loopRow
@@ -116,6 +117,7 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("POST /api/gc", rm.handleGC)
 	mux.HandleFunc("GET /api/digest/", handleDigestLatest)
 	mux.HandleFunc("GET /api/digests/{stamp}/{file...}", handleDigestFile)
+	mux.HandleFunc("GET /api/merged", rm.handleMerged)
 	mux.HandleFunc("GET /api/push", rm.handlePushKey)
 	mux.HandleFunc("POST /api/push", rm.handlePushSubscribe)
 	mux.HandleFunc("POST /api/push/pause", rm.handlePushPause)
