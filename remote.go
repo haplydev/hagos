@@ -819,8 +819,8 @@ func (rm *remote) makeRepo(j *job, dir, name string, github, made bool) error {
 	ghName := githubName(dir, name)
 	fmt.Fprintf(out, "Making the private GitHub repo %s\n", ghName)
 	if err := pushToGitHub(path, ghName); err != nil {
-		return fmt.Errorf("%w\nThe repo is on the Mac, but not on GitHub. Make it again with GitHub on to try again, or run on the Mac: cd %s && gh repo create %s --private --source . --remote origin --push",
-			err, tilde(path), ghName)
+		return fmt.Errorf("%w\nThe repo is on the Mac, but not on GitHub. Make it again with GitHub on to try again, or run on the Mac: %s",
+			err, pushByHand(path, ghName))
 	}
 	fmt.Fprintf(out, "Pushed to GitHub\n")
 	return nil

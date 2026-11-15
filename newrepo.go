@@ -91,18 +91,39 @@ func createRepo(dir, name string) (path string, err error) {
 	return path, nil
 }
 
-// unpushedNewRepo says if path is a repo as createRepo leaves it, with no
-// origin yet: one commit, "Initial commit". Only then may the phone try
-// the GitHub step again on a folder that is there.
+// unpushedNewRepo says if path is a repo as createRepo leaves it, not
+// pushed yet: one commit, "Initial commit", and no origin, or an origin
+// with no branches (gh made the GitHub repo, but the push failed). Only
+// then may the phone try the GitHub step again on a folder that is there.
 func unpushedNewRepo(path string) bool {
 	if top, err := git(path, "rev-parse", "--show-toplevel"); err != nil || !samePath(top, path) {
 		return false
 	}
-	if _, err := git(path, "remote", "get-url", "origin"); err == nil {
+	if log, err := git(path, "log", "--format=%s", "-n", "2"); err != nil || log != "Initial commit" {
 		return false
 	}
-	log, err := git(path, "log", "--format=%s", "-n", "2")
-	return err == nil && log == "Initial commit"
+	if !hasOrigin(path) {
+		return true
+	}
+	heads, err := remoteGit(path, "ls-remote", "--heads", "origin")
+	return err == nil && heads == ""
+}
+
+func hasOrigin(path string) bool {
+	_, err := git(path, "remote", "get-url", "origin")
+	return err == nil
+}
+
+// remoteGit is git for a call that talks to origin: it never stops to ask
+// for a password.
+func remoteGit(path string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", path}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // githubName is the GitHub repo a new repo in dir gets: owner/name when
@@ -115,13 +136,28 @@ func githubName(dir, name string) string {
 }
 
 // pushToGitHub makes a private GitHub repo for path with gh and pushes
-// to it, as origin.
+// to it, as origin. When origin is there already (an earlier try made the
+// GitHub repo, but its push failed), it only pushes.
 func pushToGitHub(path, ghName string) error {
-	cmd := exec.Command("gh", "repo", "create", ghName, "--private", "--source", path, "--remote", "origin", "--push")
-	cmd.Dir = path
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("gh repo create %s: %v: %s", ghName, err, strings.TrimSpace(string(out)))
+	if hasOrigin(path) {
+		if _, err := remoteGit(path, "push", "-u", "origin", "HEAD"); err != nil {
+			return err
+		}
+	} else {
+		cmd := exec.Command("gh", "repo", "create", ghName, "--private", "--source", path, "--remote", "origin", "--push")
+		cmd.Dir = path
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("gh repo create %s: %v: %s", ghName, err, strings.TrimSpace(string(out)))
+		}
 	}
 	_, _ = git(path, "remote", "set-head", "origin", "--auto") // new branches start from origin/HEAD
 	return nil
+}
+
+// pushByHand is what to run on the Mac to finish the GitHub step.
+func pushByHand(path, ghName string) string {
+	if hasOrigin(path) {
+		return fmt.Sprintf("cd %s && git push -u origin HEAD", tilde(path))
+	}
+	return fmt.Sprintf("cd %s && gh repo create %s --private --source . --remote origin --push", tilde(path), ghName)
 }

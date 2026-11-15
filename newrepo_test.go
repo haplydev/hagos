@@ -148,11 +148,29 @@ func TestUnpushedNewRepo(t *testing.T) {
 	if unpushedNewRepo(filepath.Join(path, "sub")) || unpushedNewRepo(filepath.Join(dir, "missing")) {
 		t.Error("not a repo's top")
 	}
-	if _, err := git(path, "remote", "add", "origin", "git@github.com:me/app.git"); err != nil {
+	// gh made the GitHub repo and origin, but the push failed: a bare repo
+	// stands in for GitHub.
+	bare := filepath.Join(dir, "bare.git")
+	if _, err := git(dir, "init", "-q", "--bare", bare); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := git(path, "remote", "add", "origin", bare); err != nil {
+		t.Fatal(err)
+	}
+	if !unpushedNewRepo(path) {
+		t.Error("an origin with no branches: the push is left")
+	}
+	if got := pushByHand(path, "me/app"); !strings.HasSuffix(got, "git push -u origin HEAD") {
+		t.Errorf("by hand: %q", got)
+	}
+	if err := pushToGitHub(path, "me/app"); err != nil { // origin is there: only git push
+		t.Fatal(err)
+	}
+	if heads, _ := git(bare, "branch", "--format=%(refname:short)"); heads == "" {
+		t.Error("nothing was pushed")
+	}
 	if unpushedNewRepo(path) {
-		t.Error("a repo with origin is done")
+		t.Error("a pushed repo is done")
 	}
 	other, _ := createRepo(dir, "other")
 	_ = os.WriteFile(filepath.Join(other, "x"), []byte("x"), 0o644)
