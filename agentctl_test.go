@@ -1934,3 +1934,48 @@ func TestAutoPRFeedbackOldName(t *testing.T) {
 		t.Error("auto_pr_feedback = false did not win over pr_feedback = true")
 	}
 }
+
+func TestAgentStarted(t *testing.T) {
+	made := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+	started := time.Date(2026, 11, 16, 7, 11, 0, 0, time.UTC)
+	touch := func(path string, at time.Time) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	wt := t.TempDir()
+	touch(filepath.Join(wt, ".git"), made)
+	if got, ok := agentStarted(wt); !ok || !got.Equal(made) {
+		t.Errorf("no task file: got %v %v, want when the worktree was made, %v", got, ok, made)
+	}
+	// An agent started again in an old worktree.
+	touch(filepath.Join(wt, taskFile), started)
+	if got, ok := agentStarted(wt); !ok || !got.Equal(started) {
+		t.Errorf("task file: got %v %v, want %v", got, ok, started)
+	}
+
+	// A link out of the worktree is not followed.
+	link := t.TempDir()
+	if err := os.Symlink(filepath.Join(wt, ".git"), filepath.Join(link, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := agentStarted(link); ok {
+		t.Error("a .git link should give no time")
+	}
+
+	main := t.TempDir()
+	if err := os.Mkdir(filepath.Join(main, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := agentStarted(main); ok {
+		t.Error("a main checkout has no start time")
+	}
+}
