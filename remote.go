@@ -212,7 +212,7 @@ type phoneAgent struct {
 	PRNumber    int    `json:"prNumber,omitempty"`
 	PRStatus    string `json:"prStatus,omitempty"` // see pullRequest.status
 	Main        bool   `json:"main,omitempty"`     // runs in the repo's main checkout, so no destroy
-	Started     string `json:"started,omitempty"`  // when the worktree was made, RFC 3339
+	Started     string `json:"started,omitempty"`  // when the agent started, RFC 3339
 }
 
 func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
@@ -633,7 +633,7 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 			if r.Checkout == r.Primary {
 				p.Name, p.Main = "main", true
 			} else {
-				if t, ok := worktreeStarted(r.Checkout); ok {
+				if t, ok := agentStarted(r.Checkout); ok {
 					p.Started = t.Format(time.RFC3339)
 				}
 				cfg := a.cfgFor(r)
@@ -648,15 +648,23 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 	return out, nil
 }
 
-// worktreeStarted is when git made the worktree in dir, which is when its
-// agent started. git worktree add writes the .git file once and does not
-// touch it again. A main checkout has a .git folder, so ok is false.
-func worktreeStarted(dir string) (time.Time, bool) {
-	info, err := os.Lstat(filepath.Join(dir, ".git"))
-	if err != nil || !info.Mode().IsRegular() {
-		return time.Time{}, false
-	}
-	return info.ModTime(), true
+// agentStarted is when the agent in the worktree dir started. agentctl
+// writes .agentctl/task each time it starts an agent, also in a worktree
+// it opens again. Without it (an empty task), it is when git made the
+// worktree: git worktree add writes the .git file once. ok is false when
+// it has neither, as in a main checkout, where .git is a folder.
+func agentStarted(dir string) (t time.Time, ok bool) {
+	// The worktree's files are the agent's, so do not follow links out of it.
+	_ = inRoot(dir, func(root *os.Root) error {
+		for _, name := range []string{taskFile, ".git"} {
+			if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() {
+				t, ok = info.ModTime(), true
+				return nil
+			}
+		}
+		return nil
+	})
+	return t, ok
 }
 
 // branchPR is the branch's newest PR, or nil. gh is slow, so it answers
