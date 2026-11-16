@@ -851,7 +851,7 @@ function agentCard(a, grouped) {
     <span class="dot ${esc(a.status)}"></span>
     <div class="body">
       <div class="name"><span>${esc(a.name)}</span>${prTag(a)}${reviewTag(a.review)}${kindIcon(a.kind)}</div>
-      <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>${grouped ? "" : " · " + esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
+      <div class="meta"><span class="st ${esc(a.status)}">${esc(STATUS[a.status] ?? a.status)}</span>${a.started ? " · started " + esc(ago(a.started)) : ""}${grouped ? "" : " · " + esc(a.repo || "?")}${a.branch && a.branch !== a.name ? " · " + esc(a.branch) : ""}</div>
       ${a.description ? `<div class="desc">${esc(a.description)}</div>` : ""}
     </div>
     <span class="chev" aria-hidden="true">›</span>`);

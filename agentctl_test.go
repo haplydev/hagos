@@ -1934,3 +1934,24 @@ func TestAutoPRFeedbackOldName(t *testing.T) {
 		t.Error("auto_pr_feedback = false did not win over pr_feedback = true")
 	}
 }
+
+func TestWorktreeStarted(t *testing.T) {
+	wt := t.TempDir()
+	when := time.Date(2026, 11, 16, 7, 11, 0, 0, time.UTC)
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(wt, ".git"), when, when); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := worktreeStarted(wt); !ok || !got.Equal(when) {
+		t.Errorf("worktree: got %v %v, want %v", got, ok, when)
+	}
+	main := t.TempDir()
+	if err := os.Mkdir(filepath.Join(main, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := worktreeStarted(main); ok {
+		t.Error("a main checkout has no start time")
+	}
+}

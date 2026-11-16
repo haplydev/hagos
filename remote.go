@@ -212,6 +212,7 @@ type phoneAgent struct {
 	PRNumber    int    `json:"prNumber,omitempty"`
 	PRStatus    string `json:"prStatus,omitempty"` // see pullRequest.status
 	Main        bool   `json:"main,omitempty"`     // runs in the repo's main checkout, so no destroy
+	Started     string `json:"started,omitempty"`  // when the worktree was made, RFC 3339
 }
 
 func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
@@ -632,6 +633,9 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 			if r.Checkout == r.Primary {
 				p.Name, p.Main = "main", true
 			} else {
+				if t, ok := worktreeStarted(r.Checkout); ok {
+					p.Started = t.Format(time.RFC3339)
+				}
 				cfg := a.cfgFor(r)
 				p.Review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ag.WorkspaceID])
 				if pr := rm.branchPR(r.Checkout, r.Branch); pr != nil {
@@ -642,6 +646,17 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// worktreeStarted is when git made the worktree in dir, which is when its
+// agent started. git worktree add writes the .git file once and does not
+// touch it again. A main checkout has a .git folder, so ok is false.
+func worktreeStarted(dir string) (time.Time, bool) {
+	info, err := os.Lstat(filepath.Join(dir, ".git"))
+	if err != nil || !info.Mode().IsRegular() {
+		return time.Time{}, false
+	}
+	return info.ModTime(), true
 }
 
 // branchPR is the branch's newest PR, or nil. gh is slow, so it answers
