@@ -123,7 +123,9 @@ func piModels() []string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "pi", "--list-models").Output()
+	cmd := exec.CommandContext(ctx, "pi", "--list-models")
+	cmd.WaitDelay = time.Second // a child that keeps stdout open must not hold up the phone
+	out, err := cmd.Output()
 	if err != nil {
 		out = nil
 	}
