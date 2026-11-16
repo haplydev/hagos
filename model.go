@@ -65,22 +65,25 @@ func harnessModel(kind, model string) (string, error) {
 	return name, nil
 }
 
+// effortsFor are the efforts of a harness, without asking pi for its models
+// as choicesFor does.
+func effortsFor(kind string) ([]string, bool) {
+	if kind == "pi" {
+		return piEfforts, true
+	}
+	c, ok := choicesFor(kind)
+	return c.Efforts, ok
+}
+
 // modelArgs are the harness arguments for a model and an effort ("" for the
 // harness's own default). kind is the herdr kind of the harness.
 func modelArgs(kind, model, effort string) ([]string, error) {
 	if model == "" && effort == "" {
 		return nil, nil
 	}
-	var efforts []string
-	switch kind {
-	case "pi":
-		efforts = piEfforts // not choicesFor: that asks pi for its models
-	default:
-		choices, ok := choicesFor(kind)
-		if !ok {
-			return nil, fmt.Errorf("agentctl does not know how %s picks a model or effort; put its flags in agent_args", harnessName(kind))
-		}
-		efforts = choices.Efforts
+	efforts, ok := effortsFor(kind)
+	if !ok {
+		return nil, fmt.Errorf("agentctl does not know how %s picks a model or effort; put its flags in agent_args", harnessName(kind))
 	}
 	if effort != "" && !slices.Contains(efforts, effort) {
 		return nil, fmt.Errorf("%s has no effort %q (it has %s)", harnessName(kind), effort, strings.Join(efforts, ", "))
