@@ -571,6 +571,44 @@ prompt_file = "loops/bad.md"
 	}
 }
 
+// agent is the old name of harness: a layer with one name and a layer with
+// the other follow the same rules as two layers with the same name.
+func TestLoopHarnessOldName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	write("loops/ux.md", "+++\nevery = \"72h\"\nharness = \"codex\"\n+++\nImprove the UX.\n")
+	write("config.toml", `
+[repos.myrepo.loops.ux]
+prompt_file = "loops/ux.md"
+agent = "claude"
+
+[repos.myrepo.loops.home]
+every = "1h"
+prompt = "x"
+agent = "pi"
+
+[repos.myrepo.loops.both]
+every = "1h"
+prompt = "x"
+agent = "pi"
+harness = "codex"
+`)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.home]\nharness = \"codex\"\n"), 0o644)
+	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The config wins over the template, home over the repo file, harness over agent.
+	for name, want := range map[string]string{"ux": "claude-code", "home": "pi-coding-agent", "both": "codex"} {
+		if got := cfg.Loops[name].harness(); got != want {
+			t.Errorf("%s: harness %q, want %q", name, got, want)
+		}
+	}
+}
+
 // every and at are one choice, so setting one in a config replaces the
 // template's other.
 func TestLoopTemplateSchedule(t *testing.T) {

@@ -520,7 +520,7 @@ func TestFakeFleet(t *testing.T) {
 	})
 
 	t.Run("protocol", func(t *testing.T) {
-		cmd := vm1.cmd(ctx, false, strings.Replace(vm1.agentctlCommand(false, []string{"node", "info"}), "AGENTCTL_PROTOCOL=1", "AGENTCTL_PROTOCOL=99", 1))
+		cmd := vm1.cmd(ctx, false, strings.Replace(vm1.agentctlCommand(false, []string{"node", "info"}), "AGENTCTL_PROTOCOL="+strconv.Itoa(protocolVersion), "AGENTCTL_PROTOCOL=99", 1))
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "machine sync") {
 			t.Errorf("a hub with another protocol: %v %s", err, out)

@@ -1375,7 +1375,7 @@ func TestHarnessOldNames(t *testing.T) {
 	if err != nil || o.harness != "claude-code" {
 		t.Errorf("--agent claude: %q %v", o.harness, err)
 	}
-	if got := strings.Join(LoopConfig{Agent: "pi", Model: "anthropic/opus"}.agentArgs(), " "); got != "--harness pi-coding-agent --model anthropic/opus" {
+	if got := strings.Join(LoopConfig{Harness: "pi", Model: "anthropic/opus"}.agentArgs(), " "); got != "--harness pi-coding-agent --model anthropic/opus" {
 		t.Errorf("loop args = %q", got)
 	}
 }
