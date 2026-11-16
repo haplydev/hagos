@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,8 +56,8 @@ type LoopConfig struct {
 	Days       []string `toml:"days,omitempty"`        // with at: the days it runs: ["sat"] (default: every day)
 	Prompt     string   `toml:"prompt,omitempty"`      // what each run does
 	PromptFile string   `toml:"prompt_file,omitempty"` // or the prompt from a file (relative to the config folder), which may hold the defaults (see applyTemplate)
-	Agent      string   `toml:"agent,omitempty"`       // default: the repo's agent
-	Model      string   `toml:"model,omitempty"`       // the agent's model, like --model (default: the agent's own)
+	Harness    string   `toml:"harness,omitempty"`     // default: the repo's harness (old name: agent)
+	Model      string   `toml:"model,omitempty"`       // provider/model, like --model (default: the harness's own)
 	Effort     string   `toml:"effort,omitempty"`      // how hard it thinks, like --effort
 	Machine    string   `toml:"machine,omitempty"`     // the machine or group that runs it (default: default_machine)
 	FreeAt     string   `toml:"free_at,omitempty"`     // idle, pr or gone (default: pr, idle for reports)
@@ -105,7 +106,15 @@ func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 
 func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repoFile bool) error {
 	v := reflect.ValueOf(l).Elem()
-	known := map[string]bool{}
+	known := map[string]bool{"agent": true}
+	// agent is the old name of harness. It is read as harness, so set and
+	// mine keep track of one key; harness wins.
+	if p, ok := raw["agent"]; ok {
+		if _, both := raw["harness"]; !both {
+			raw = maps.Clone(raw)
+			raw["harness"] = p
+		}
+	}
 	for i := 0; i < v.NumField(); i++ {
 		key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("toml"), ",")
 		if key == "" {
@@ -266,11 +275,14 @@ func (l LoopConfig) check() error {
 	return nil
 }
 
-// agentArgs are the agentctl arguments for the loop's agent, model and effort.
+// harness is the loop's harness, "" for the repo's.
+func (l LoopConfig) harness() string { return harnessName(l.Harness) }
+
+// agentArgs are the agentctl arguments for the loop's harness, model and effort.
 func (l LoopConfig) agentArgs() []string {
 	var args []string
-	if l.Agent != "" {
-		args = append(args, "--agent", l.Agent)
+	if h := l.harness(); h != "" {
+		args = append(args, "--harness", h)
 	}
 	if l.Model != "" {
 		args = append(args, "--model", l.Model)
@@ -1346,7 +1358,7 @@ func onceLoop(r *Repo, name string) (loopDef, error) {
 }
 
 // onceArgs are the agentctl arguments for one run of d that the loop does
-// not keep track of: a new worktree with the loop's prompt, agent, model
+// not keep track of: a new worktree with the loop's prompt, harness, model
 // and effort, on the loop's machine, else where new work goes. It has no
 // results of earlier runs, and writes none.
 func onceArgs(d loopDef, now time.Time) ([]string, error) {

@@ -42,9 +42,6 @@ func (d *doctorReport) fail(msg, fix string) {
 	}
 }
 
-// agentKinds are the agent CLIs agentctl knows how to start.
-var agentKinds = []string{"claude", "codex", "pi", "agy"}
-
 func (a *app) doctor() error {
 	d := &doctorReport{}
 	fmt.Println("agentctl doctor")
@@ -60,17 +57,17 @@ func (a *app) doctor() error {
 	}
 	d.checkHerdr(Herdr{Session: a.o.session})
 	d.tool("git", []string{"--version"}, true, "brew install git", "")
-	for _, kind := range uniq([]string{a.cfg.Agent, firstNonEmpty(a.cfg.ReviewAgent, "claude")}) {
+	for _, kind := range uniq([]string{a.cfg.kind(), firstNonEmpty(harnessKind(a.cfg.ReviewHarness), "claude")}) {
 		d.agent(kind)
 	}
-	if a.cfg.ReviewAgent == "" {
-		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_agent chooses")
+	if a.cfg.ReviewHarness == "" {
+		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_harness chooses")
 	}
-	if _, err := exec.LookPath("pi"); err == nil && a.cfg.Agent != "pi" && a.cfg.ReviewAgent != "pi" {
-		d.tool("pi", []string{"--version"}, false, "", "use it with --agent pi or agent = \"pi\"")
+	if _, err := exec.LookPath("pi"); err == nil && a.cfg.kind() != "pi" && harnessKind(a.cfg.ReviewHarness) != "pi" {
+		d.tool("pi", []string{"--version"}, false, "", "use it with --harness pi-coding-agent or harness = \"pi-coding-agent\"")
 	}
-	if _, err := exec.LookPath("agy"); err == nil && a.cfg.Agent != "agy" && a.cfg.ReviewAgent != "agy" {
-		d.tool("agy", []string{"--version"}, false, "", "Antigravity; use it with --agent agy")
+	if _, err := exec.LookPath("agy"); err == nil && a.cfg.kind() != "agy" && harnessKind(a.cfg.ReviewHarness) != "agy" {
+		d.tool("agy", []string{"--version"}, false, "", "Antigravity; use it with --harness antigravity")
 		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".gemini")); err != nil {
 			d.warn("Antigravity has not been set up yet, so it has no agentctl skill", "run agy once and log in")
 		}
@@ -236,15 +233,16 @@ func (a *app) doctor() error {
 	return nil
 }
 
-// agent checks an agent CLI. The repo's config may name any program, like
-// ./probe in the checkout, so only agents agentctl knows are run.
+// agent checks the CLI of a harness, by its herdr kind. The repo's config
+// may name any program, like ./probe in the checkout, so only harnesses
+// agentctl knows are run.
 func (d *doctorReport) agent(kind string) {
-	if !slices.Contains(agentKinds, kind) {
-		d.warn(fmt.Sprintf("agent %q is not one agentctl knows (%s), so doctor does not run it", kind, strings.Join(agentKinds, ", ")),
-			"set agent or review_agent to one of them")
+	if !slices.Contains(harnessKinds(), kind) {
+		d.warn(fmt.Sprintf("harness %q is not one agentctl knows (%s), so doctor does not run it", kind, strings.Join(harnessNames(), ", ")),
+			"set harness or review_harness to one of them")
 		return
 	}
-	d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the agent")
+	d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the "+harnessName(kind)+" harness")
 }
 
 // tool checks that a command runs and shows its version. Required tools

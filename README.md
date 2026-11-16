@@ -42,8 +42,9 @@ agentctl github 30                # GitHub issue (also #30, gh-30, issue-30, own
 agentctl https://linear.app/...   # issue URL (Linear, Sentry or GitHub)
 agentctl "fix the flaky test"     # free text
 agentctl --here ENG-123           # current checkout and branch, no worktree
-agentctl -a codex ENG-123         # another agent: claude (default), codex, pi, agy
-agentctl -m opus -e high ENG-123  # pick the model and effort (claude, codex, pi)
+agentctl -H codex ENG-123         # another harness: claude-code (default), codex, pi-coding-agent, antigravity
+agentctl -m anthropic/opus -e high ENG-123  # pick the model (provider/model) and effort
+agentctl -H pi-coding-agent -m anthropic/opus ENG-123  # pi with a Claude model
 agentctl --ship ENG-123           # the agent opens a PR when it is done (auto_ship = true for always)
 
 agentctl list                     # running agents (all repos) + this repo's worktrees, -o wide for more
@@ -90,6 +91,14 @@ Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code b
 5. Opens the worktree in Herdr with tabs that have the port env set: one named after the agent (`claude`, `codex`, ...) running it with the task prompt, `shell`, which runs the `setup` commands, and `diff`, which runs [hunk](https://github.com/modem-dev/hunk) (when installed) on everything the branch changed: commits, uncommitted edits and new files. It reloads as files change, and the watch service moves its base when the branch is rebased. agentctl returns before the agent is ready; you get a notification if it does not start or waits at a trust or login prompt.
 
 Running `agentctl ENG-123` again reuses the worktree and points you to the running agent. agentctl never writes files or ports into your main checkout.
+
+## Harness and model
+
+The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`opencode`, `cursor`) start too, but without the agentctl skill.
+
+The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models and `codex` runs `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
+
+The names from before still work: `agent` and `review_agent` in the config, `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names.
 
 ## Issue IDs
 
@@ -184,7 +193,7 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 
 ## Review
 
-`agentctl review eng-123` opens a `review` tab where a second agent reviews the branch: the commits since it left origin's default branch plus uncommitted changes, checked against the issue when there is one. It uses Codex when installed (a different model gives a real second opinion), else Claude; set `review_agent` to choose. It changes no code and writes its findings to `<worktree>/.agentctl/review.md` (a hidden folder, kept out of git).
+`agentctl review eng-123` opens a `review` tab where a second agent reviews the branch: the commits since it left origin's default branch plus uncommitted changes, checked against the issue when there is one. It uses Codex when installed (a different model gives a real second opinion), else Claude; set `review_harness` to choose. It changes no code and writes its findings to `<worktree>/.agentctl/review.md` (a hidden folder, kept out of git).
 
 - `--fix` waits for the review, then asks the agent that wrote the code to fix the findings.
 - `--send` hands an existing review to that agent.
@@ -223,7 +232,7 @@ prompt_file = "loops/deps.md"   # relative to ~/.config/agentctl
 max_waiting = 1                 # never a second deps PR while one is open
 ```
 
-**A better model for a hard job.** `model` and `effort` are the run's `--model` and `--effort`, and `agent` its `--agent`: `model = "fable"` for a security audit, `model = "haiku"` for a cheap check. Without them the run uses the repo's agent and its default model.
+**A better model for a hard job.** `model` and `effort` are the run's `--model` and `--effort`, and `harness` its `--harness`: `model = "anthropic/fable"` for a security audit, `model = "anthropic/haiku"` for a cheap check. Without them the run uses the repo's harness and its default model.
 
 **Work done by morning.** Use `at`, and `days` for a job once a week. The times are in the time zone of the machine that runs the loop. A Mac that sleeps runs a missed loop when it wakes, so put night loops on a machine that stays awake (`machine = "vm-1"`). A loop that is full at its time (see below) starts as soon as there is room, which can be during the day.
 
@@ -252,7 +261,7 @@ agentctl loop pause sentry   # and resume
 agentctl loop run myapp/ux   # one run of a template (or a loop that is off), without turning it on
 ```
 
-**Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `agentctl "<prompt>"` with the template's prompt, agent, model and `ship`. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none.
+**Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `agentctl "<prompt>"` with the template's prompt, harness, model and `ship`. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none.
 
 A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. `agentctl loop add sentry` writes that for you, and `agentctl loop remove sentry` takes the table out again (it asks first when you set more keys there). The other keys come from the repo file, and the ones you set win. A loop runs on the machine `machine` names, else on the repo's `default_machine`, else on the machine whose own `config.toml` has it (loops in the config `machine sync` sends, `hub.toml`, do not run by themselves). For a group it is one of its machines, the same one every time, so the loop's history stays in one place. Each run costs tokens, also when it finds nothing: `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops under their repo, next to its agents, with their last result (tap one for all of it), Run now, Pause and Remove, and Add loop turns one on for a repo, or runs it once (so does Run once on a loop that is off). Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
 
@@ -317,7 +326,7 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 
 `agentctl phone` puts a small web app on your tailnet at `https://<mac>.<tailnet>.ts.net:8400` and prints a QR code. Open it on your phone with Tailscale on, then Share → Add to Home Screen, and it works like an app:
 
-- **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`), the agent, and if you like its model and effort (like `-m` and `-e`; codex's models come from its own list, `~/.codex/models_cache.json`), and Start. The phone keeps the last model and effort for each agent. **Open a PR when done** starts it like `--ship`; off, the repo's `auto_ship` decides. **Reuse** lists the tasks you started from this phone (the last 30); pick one to put it back in the box, with its repo, agent, model and effort. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
+- **New work:** type or dictate an issue ID, a Linear or Sentry link, or what to do, pick the repo (Auto picks it from the issue ID, else `default_repo`), the harness, and if you like the model and effort (like `-m` and `-e`; codex's models come from its own list, `~/.codex/models_cache.json`, pi's from `pi --list-models`), and Start. The phone keeps the last model and effort for each harness. **Open a PR when done** starts it like `--ship`; off, the repo's `auto_ship` decides. **Reuse** lists the tasks you started from this phone (the last 30); pick one to put it back in the box, with its repo, harness, model and effort. The Mac runs it like `agentctl` in a terminal (through your login shell, so `prepare` finds your tools) and the app shows the progress.
 - **New repo:** give a name, pick the folder, and the Mac makes the repo there: `git init`, a `README.md` and a first commit. The folders are the ones your repos are in, the one with the most repos first; set `new_repos_dir = "~/dev/github.com/me"` in the home config to put that one first. Say what the agent should make, and it starts in the new repo. **Private GitHub repo too** also makes the repo on GitHub with `gh` and pushes to it (as `owner/name` when the folder is `.../github.com/<owner>`); then the agent works in a worktree and opens PRs as usual. If `gh` fails, the repo stays on the Mac; make it again with the same name and GitHub on, and only the GitHub step runs. Without it, the agent works in the main checkout, as there is nowhere to push.
 - **Agents:** one list by repo: first its running agents by name, with branch, what they work on, the branch's PR (`✅ #42`, with the same states as [in Herdr](#pr-status-in-herdr)) and the review state, then its loops, with their schedule, next run, cost and last result, and buttons to run one now, pause it or remove it. The heading counts the agents (not the ones in a main checkout) and how many need you. Next to each repo name its agents are counted by status, in the status colors (needs you, working, done, idle). Tap a repo to collapse it; the phone remembers it, and a collapsed repo also shows its unread reports. The **+** next to a repo opens a box to start new work in that repo. **Add loop** turns on a loop for a repo, from a template or the repo's `.agentctl.toml` (like `loop add`), or runs it once without turning it on (like `loop run`). Its **New loop…** asks for a name and what the loop should do, and Claude writes the template on the Mac, like `loop add` does for a loop that is not there. The draft shows up as a card; save it, and turn it on or run it once from there, or throw it away with ×. Opening an unread report reads it. **Clean up** runs `gc` for all repos: it shows what it would remove and what it keeps, and asks first.
 - **One agent:** its terminal (lines joined so they fit the phone), with what came before: Herdr only reads an agent's history while it is idle, so watch reads the screen of working agents every 2 seconds and keeps the last 1000 lines. A `⋯` line marks output that came and went between two reads. Also a reply box, and keys for its questions and permission prompts (Enter, Esc, 1-3, arrows, y/n), and an **Actions** button with a sheet that asks it to ship, rebase, share or merge, or destroys it. An **App** button when it is shared. A **PR** button when the branch has a PR: it shows the PR's title, state and text as GitHub draws it, with its images. Tap an image to see it on the full screen; pinch or double tap to zoom, swipe down to close. Images that are files in the repo come through the Mac, which fetches them with `gh`, so they show also when the repo is private. **GitHub ↗** opens it there.
@@ -326,7 +335,7 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 
 The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on the tailnet, never the public internet. Only your own Tailscale user gets in (tailscale serve tells the app who calls), and it can only do these things, never run a shell. `agentctl phone off` takes it off the tailnet. The Mac must be awake.
 
-**Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `agent`, `model`, `effort`, `ship` = true to open a PR when done), then "Show Result".
+**Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `harness`, `model`, `effort`, `ship` = true to open a PR when done), then "Show Result".
 
 ## Machines
 

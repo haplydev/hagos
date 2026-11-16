@@ -19,7 +19,7 @@ import (
 //  2. ~/.config/agentctl/config.toml [repos.<repo name>]
 //  3. <primary checkout>/.agentctl.toml
 type Config struct {
-	Agent          string            `toml:"agent,omitempty"`
+	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity (old name: agent)
 	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default) or "rex" (a proof of concept)
 	AgentArgs      []string          `toml:"agent_args,omitempty"`
 	BranchPrefix   string            `toml:"branch_prefix,omitempty"`
@@ -30,7 +30,7 @@ type Config struct {
 	PortStride     int               `toml:"port_stride,omitempty"`
 	Ports          map[string]int    `toml:"ports,omitempty"`
 	Env            map[string]string `toml:"env,omitempty"`
-	ReviewAgent    string            `toml:"review_agent,omitempty"`
+	ReviewHarness  string            `toml:"review_harness,omitempty"` // old name: review_agent
 	AutoReview     bool              `toml:"auto_review,omitempty"`
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs agentctl ship when done: true, draft or false
@@ -78,7 +78,7 @@ type Config struct {
 
 func defaultConfig() Config {
 	return Config{
-		Agent:         "claude",
+		Harness:       "claude-code",
 		BranchPrefix:  userPrefix(),
 		WorktreeDir:   ".worktrees",
 		EnvFile:       ".env",
@@ -225,7 +225,15 @@ func (cfg *Config) applyHome(global string, r *Repo) error {
 func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 	v := reflect.ValueOf(c).Elem()
 	t := v.Type()
-	known := map[string]bool{"repos": true, "pr_feedback": true}
+	known := map[string]bool{"repos": true, "pr_feedback": true, "agent": true, "review_agent": true}
+	// The old names of harness and review_harness; the new names win.
+	for old, to := range map[string]*string{"agent": &c.Harness, "review_agent": &c.ReviewHarness} {
+		if p, ok := raw[old]; ok {
+			if err := md.PrimitiveDecode(p, to); err != nil {
+				return fmt.Errorf("%s: %w", old, err)
+			}
+		}
+	}
 	if p, ok := raw["pr_feedback"]; ok { // the old name of auto_pr_feedback; auto_pr_feedback wins
 		if err := md.PrimitiveDecode(p, &c.AutoPRFeedback); err != nil {
 			return fmt.Errorf("pr_feedback: %w", err)
@@ -298,6 +306,8 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			return fmt.Errorf("unknown key %q", k)
 		}
 	}
+	// "claude", "pi" and "agy" were the names before.
+	c.Harness, c.ReviewHarness = harnessName(c.Harness), harnessName(c.ReviewHarness)
 	return nil
 }
 

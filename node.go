@@ -56,7 +56,7 @@ func (a *app) nodeInfo() nodeInfo {
 	for i, r := range info.Repos {
 		info.Repos[i].Origin, _ = git(r.Path, "remote", "get-url", "origin")
 	}
-	for _, t := range append(append([]string{}, agentKinds...), "herdr", "git", "gh", "tailscale", "hunk") {
+	for _, t := range append(harnessKinds(), "herdr", "git", "gh", "tailscale", "hunk") {
 		if _, err := exec.LookPath(t); err == nil {
 			info.Tools = append(info.Tools, t)
 		}

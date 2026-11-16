@@ -71,7 +71,7 @@ type job struct {
 	ID       string    `json:"id"`
 	Text     string    `json:"text"`
 	Repo     string    `json:"repo"`
-	Agent    string    `json:"agent"`
+	Harness  string    `json:"harness"`
 	Status   string    `json:"status"` // waiting, running, done, queued (no room: agentctl queue), failed
 	Log      string    `json:"log"`
 	Name     string    `json:"name,omitempty"`     // the worktree, once known
@@ -223,11 +223,11 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	var kinds []string
 	choices := map[string]agentChoices{}
-	for _, k := range agentKinds {
-		if _, err := exec.LookPath(k); err == nil || k == rm.a.cfg.Agent {
-			kinds = append(kinds, k)
-			if c, ok := choicesFor(k); ok {
-				choices[k] = c
+	for _, h := range harnesses {
+		if _, err := exec.LookPath(h.kind); err == nil || h.name == rm.a.cfg.Harness {
+			kinds = append(kinds, h.name)
+			if c, ok := choicesFor(h.kind); ok {
+				choices[h.name] = c
 			}
 		}
 	}
@@ -250,9 +250,9 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 		"repoDirs":    tildes(rm.repoDirs()),
 		"gh":          ghInstalled(),
 		"defaultRepo": rm.a.cfg.DefaultRepo,
-		"kinds":       kinds,
-		"choices":     choices, // models and efforts of each kind
-		"agent":       rm.a.cfg.Agent,
+		"kinds":       kinds,   // the harnesses that are installed
+		"choices":     choices, // models and efforts of each harness
+		"harness":     rm.a.cfg.Harness,
 		"jobs":        jobs,
 		"loops":       rm.loopRows(),
 		"digest":      latestDigestPage() != "", // the phone shows a link to it
@@ -399,7 +399,7 @@ func (rm *remote) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	j := rm.startJob("loop "+d.name, repo.Name, d.l.Agent, args)
+	j := rm.startJob("loop "+d.name, repo.Name, d.l.harness(), args)
 	fmt.Printf("phone loop: one run of %s\n", d.key())
 	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting one run of %s in %s.", d.name, repo.Name)})
 }
@@ -428,7 +428,7 @@ func (rm *remote) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	var j *job
 	if err == nil {
 		j = &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New loop " + body.Name,
-			Repo: repo.Name, Agent: "claude", Status: "running", Started: time.Now(), Loop: body.Name}
+			Repo: repo.Name, Harness: "claude-code", Status: "running", Started: time.Now(), Loop: body.Name}
 		err = rm.addDraft(j)
 	}
 	if err != nil {
@@ -736,7 +736,7 @@ func ghInstalled() bool {
 }
 
 // handleNewRepo makes a new repo, {"name", "dir", "github", "text",
-// "agent", "model", "effort"}: a folder in dir (one of repoDirs; "" for
+// "harness", "model", "effort"}: a folder in dir (one of repoDirs; "" for
 // the first) with git init, a README.md and a first commit. github also
 // makes a private GitHub repo and pushes to it. With text, an agent starts
 // on it: in a worktree when the repo is on GitHub, so it can open PRs,
@@ -747,7 +747,7 @@ func (rm *remote) handleNewRepo(w http.ResponseWriter, r *http.Request) {
 		Dir    string `json:"dir"`
 		GitHub bool   `json:"github"`
 		Text   string `json:"text"`
-		Agent  string `json:"agent"`
+		harnessBody
 		Model  string `json:"model"`
 		Effort string `json:"effort"`
 	}
@@ -782,12 +782,12 @@ func (rm *remote) handleNewRepo(w http.ResponseWriter, r *http.Request) {
 	}
 	var args []string
 	if text := strings.TrimSpace(body.Text); text != "" {
-		if _, err := modelArgs(firstNonEmpty(body.Agent, rm.a.cfg.Agent), body.Model, body.Effort); err != nil {
+		if _, err := modelArgs(harnessKind(firstNonEmpty(body.harness(), rm.a.cfg.Harness)), body.Model, body.Effort); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		var err error
-		if args, err = startArgs(text, path, body.Agent, body.Model, body.Effort, false); err != nil {
+		if args, err = startArgs(text, path, body.harness(), body.Model, body.Effort, false); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -800,7 +800,7 @@ func (rm *remote) handleNewRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New repo " + name,
-		Repo: ownerName(path), Agent: body.Agent, Status: "running", Started: time.Now(), RepoOnly: args == nil}
+		Repo: ownerName(path), Harness: body.harness(), Status: "running", Started: time.Now(), RepoOnly: args == nil}
 	rm.addJob(j)
 	go func() {
 		err := rm.makeRepo(j, dir, name, body.GitHub, retry)
@@ -1042,11 +1042,11 @@ func (rm *remote) handleDestroy(w http.ResponseWriter, r *http.Request) {
 
 func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Text   string `json:"text"`
-		Repo   string `json:"repo"`
-		Agent  string `json:"agent"`
-		Model  string `json:"model"`   // "" for the agent's default
-		Effort string `json:"effort"`  // "" for the agent's default
+		Text string `json:"text"`
+		Repo string `json:"repo"`
+		harnessBody
+		Model  string `json:"model"`   // provider/model; "" for the harness's default
+		Effort string `json:"effort"`  // "" for the harness's default
 		Ship   bool   `json:"ship"`    // the agent runs agentctl ship when done
 		DryRun bool   `json:"dry_run"` // only show what would happen
 	}
@@ -1054,11 +1054,11 @@ func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "send {\"text\": \"ENG-123 or what to do\"}", http.StatusBadRequest)
 		return
 	}
-	if _, err := modelArgs(firstNonEmpty(body.Agent, rm.a.cfg.Agent), body.Model, body.Effort); err != nil {
+	if _, err := modelArgs(harnessKind(firstNonEmpty(body.harness(), rm.a.cfg.Harness)), body.Model, body.Effort); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	args, err := startArgs(body.Text, body.Repo, body.Agent, body.Model, body.Effort, body.Ship)
+	args, err := startArgs(body.Text, body.Repo, body.harness(), body.Model, body.Effort, body.Ship)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -1066,7 +1066,7 @@ func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 	if body.DryRun {
 		args = append([]string{"-n"}, args...)
 	}
-	j := rm.startJob(strings.TrimSpace(body.Text), body.Repo, body.Agent, args)
+	j := rm.startJob(strings.TrimSpace(body.Text), body.Repo, body.harness(), args)
 	where := firstNonEmpty(body.Repo, "the repo it belongs to")
 	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting %s in %s.", truncate(j.Text, 60), where)})
 }
@@ -1089,10 +1089,19 @@ var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": 
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true}
 
+// harnessBody is the harness in what the phone sends. A phone page from
+// before the rename sends it as "agent".
+type harnessBody struct {
+	Harness string `json:"harness"`
+	Agent   string `json:"agent"`
+}
+
+func (b harnessBody) harness() string { return harnessName(firstNonEmpty(b.Harness, b.Agent)) }
+
 // startJob runs agentctl with args, as a job the phone can follow.
-func (rm *remote) startJob(text, repo, agent string, args []string) *job {
+func (rm *remote) startJob(text, repo, harness string, args []string) *job {
 	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: text,
-		Repo: repo, Agent: agent, Status: "waiting", Started: time.Now()}
+		Repo: repo, Harness: harness, Status: "waiting", Started: time.Now()}
 	rm.addJob(j)
 	go rm.run(j, args)
 	return j
@@ -1111,7 +1120,7 @@ func (rm *remote) addJob(j *job) {
 // startArgs turns what you typed on the phone into agentctl's arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole
 // text as one prompt.
-func startArgs(text, repo, agent, model, effort string, ship bool) ([]string, error) {
+func startArgs(text, repo, harness, model, effort string, ship bool) ([]string, error) {
 	words := strings.Fields(text)
 	if len(words) == 0 {
 		return nil, errors.New("say what to work on: an issue ID, a URL, or what to do")
@@ -1120,8 +1129,8 @@ func startArgs(text, repo, agent, model, effort string, ship bool) ([]string, er
 	if repo != "" {
 		args = append(args, "--repo", repo)
 	}
-	if agent != "" {
-		args = append(args, "--agent", agent)
+	if harness != "" {
+		args = append(args, "--harness", harness)
 	}
 	if model != "" {
 		args = append(args, "--model", model)

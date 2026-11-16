@@ -210,7 +210,7 @@ branch_prefix = "nope/"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.BranchPrefix != "you/" || cfg.PortStride != 1 || cfg.Setup[0] != "make setup" || cfg.Agent != "claude" {
+	if cfg.BranchPrefix != "you/" || cfg.PortStride != 1 || cfg.Setup[0] != "make setup" || cfg.Harness != "claude-code" {
 		t.Errorf("cfg = %+v", cfg)
 	}
 	if !cfg.portsSet || cfg.Ports["WEB_PORT"] != 8000 || cfg.Ports["GLOBAL_PORT"] != 1 || cfg.Env["X"] != "{n}" {
@@ -1295,7 +1295,11 @@ func TestModelArgs(t *testing.T) {
 		{"claude", "", "", ""},
 		{"claude", "opus", "", "--model opus"},
 		{"claude", "", "max", "--effort max"},
-		{"pi", "sonnet", "high", "--model sonnet --thinking high"},
+		{"claude", "anthropic/opus", "high", "--model opus --effort high"},
+		{"codex", "openai/gpt-x", "", "--model gpt-x"},
+		{"pi", "anthropic/opus", "high", "--model anthropic/opus --thinking high"},
+		{"pi", "openrouter/anthropic/opus", "", "--model openrouter/anthropic/opus"},
+		{"pi", "sonnet", "", "--model sonnet"},
 		{"agy", "", "", ""},
 	}
 	for _, c := range cases {
@@ -1307,7 +1311,7 @@ func TestModelArgs(t *testing.T) {
 			t.Errorf("%v: got %q, want %q", c, got, c.want)
 		}
 	}
-	for _, bad := range [][3]string{{"claude", "", "ultra"}, {"agy", "x", ""}, {"opencode", "", "high"}} {
+	for _, bad := range [][3]string{{"claude", "", "ultra"}, {"claude", "openai/gpt-x", ""}, {"codex", "anthropic/opus", ""}, {"agy", "x", ""}, {"opencode", "", "high"}} {
 		if _, err := modelArgs(bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("%v: want an error", bad)
 		}
@@ -1321,11 +1325,58 @@ func TestParseCodexModels(t *testing.T) {
 		{"slug": "b", "visibility": "list", "supported_reasoning_levels": [{"effort": "high"}, {"effort": "max"}]}
 	]}`
 	c, ok := parseCodexModels([]byte(data))
-	if !ok || strings.Join(c.Models, ",") != "a,b" || strings.Join(c.Efforts, ",") != "low,high,max" {
+	if !ok || strings.Join(c.Models, ",") != "openai/a,openai/b" || strings.Join(c.Efforts, ",") != "low,high,max" {
 		t.Errorf("got %v %v", c, ok)
 	}
 	if _, ok := parseCodexModels([]byte(`{"models": []}`)); ok {
 		t.Error("an empty list should not count")
+	}
+}
+
+func TestParsePiModels(t *testing.T) {
+	out := "provider      model         context  max-out  thinking  images\nopenai-codex  gpt-x         272K     128K     yes       yes\nanthropic     claude-opus   500K     128K     yes       yes\n"
+	if got := strings.Join(parsePiModels(out), ","); got != "openai-codex/gpt-x,anthropic/claude-opus" {
+		t.Errorf("got %q", got)
+	}
+	if got := parsePiModels(""); len(got) != 0 {
+		t.Errorf("no output: got %q", got)
+	}
+}
+
+// harness has the old names agent and review_agent, and the harnesses the
+// old names claude, pi and agy.
+func TestHarnessOldNames(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("HOME", home)
+	file := filepath.Join(home, "agentctl", "config.toml")
+	os.MkdirAll(filepath.Dir(file), 0o755)
+	for text, want := range map[string][2]string{
+		"": {"claude-code", ""},
+		"agent = \"pi\"\nreview_agent = \"claude\"\n":                       {"pi-coding-agent", "claude-code"},
+		"harness = \"codex\"\nagent = \"pi\"\n":                             {"codex", ""},
+		"harness = \"pi-coding-agent\"\nreview_harness = \"antigravity\"\n": {"pi-coding-agent", "antigravity"},
+		"agent = \"pi\"\n[repos.myrepo]\nharness = \"opencode\"\n":          {"opencode", ""},
+		"harness = \"codex\"\n[repos.myrepo]\nagent = \"agy\"\n":            {"antigravity", ""},
+	} {
+		os.WriteFile(file, []byte(text), 0o644)
+		cfg, err := loadConfig(&Repo{Primary: t.TempDir(), Name: "myrepo"})
+		if err != nil {
+			t.Fatalf("%q: %v", text, err)
+		}
+		if cfg.Harness != want[0] || cfg.ReviewHarness != want[1] {
+			t.Errorf("%q: harness %q, review %q, want %v", text, cfg.Harness, cfg.ReviewHarness, want)
+		}
+	}
+	if k := (Config{Harness: "pi-coding-agent"}).kind(); k != "pi" {
+		t.Errorf("kind = %q", k)
+	}
+	o, err := parseArgs([]string{"--agent", "claude", "x"})
+	if err != nil || o.harness != "claude-code" {
+		t.Errorf("--agent claude: %q %v", o.harness, err)
+	}
+	if got := strings.Join(LoopConfig{Harness: "pi", Model: "anthropic/opus"}.agentArgs(), " "); got != "--harness pi-coding-agent --model anthropic/opus" {
+		t.Errorf("loop args = %q", got)
 	}
 }
 
