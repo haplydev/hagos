@@ -6,12 +6,12 @@
 # repos_dirs = ["~/dev", "~/src", "~/code", "~/projects"]  # where to find repos from anywhere
 # default_repo = "myapp"          # listed first in the repo picker; used when there is no terminal
 # new_repos_dir = "~/dev/github.com/me"  # where the phone makes new repos (default: the folder with most of your repos)
-# agent = "claude"                # herdr agent kind: claude, codex, pi, agy (others start, without the skill)
+# harness = "claude-code"         # the agent CLI: claude-code, codex, pi-coding-agent, antigravity (other herdr kinds start, without the skill)
 # agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
 # branch_prefix = "you/"          # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
 # base = "origin/main"            # default: fresh fetch of origin's default branch
-# review_agent = "codex"          # agent for `agentctl review` (default: codex if installed, else claude)
+# review_harness = "codex"        # harness for `agentctl review` (default: codex if installed, else claude-code)
 # review_args = []                # extra args for the review agent
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
 # auto_review_rounds = 2          # max automatic rounds per branch
@@ -50,7 +50,8 @@
 # every = "2h"                    # or at = ["07:00", "14:00"]
 # days = ["sat"]                  # with at: the days it runs (mon, tue, wed, thu, fri, sat, sun; default: every day)
 # prompt = "Fix the top Sentry issue."  # or prompt_file = "loops/sentry.md" (relative to ~/.config/agentctl)
-# agent = "claude"                # default: the repo's agent
+# harness = "pi-coding-agent"     # default: the repo's harness
+# model = "anthropic/opus"        # provider/model (default: the harness's own)
 # machine = "vm-1"                # or a group; default: default_machine, else the machine whose own config.toml has the loop
 # free_at = "pr"                  # when a run stops blocking the next: idle, pr (default), gone
 # max_open = 1                    # busy runs

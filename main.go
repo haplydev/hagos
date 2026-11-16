@@ -105,13 +105,16 @@ Options:
   --base REF          base for a new branch (default: origin's default branch)
   --linear, --sentry, --github
                       treat the issue ID as Linear / Sentry / GitHub
-  -a, --agent KIND    agent to run (default: claude, or agent in the config):
-                      claude, codex, pi, agy (Antigravity). Other herdr agent
-                      kinds start too, but without the agentctl skill
-  -m, --model MODEL   model the agent uses (claude: fable, opus, sonnet, haiku
-                      or a full name; codex and pi: their model names)
-  -e, --effort LEVEL  how hard the agent thinks (claude: low, medium, high,
-                      xhigh, max; codex: low ... xhigh; pi: off ... xhigh)
+  -H, --harness NAME  agent CLI to run (default: claude-code, or harness in
+                      the config): claude-code, codex, pi-coding-agent,
+                      antigravity. Other herdr agent kinds start too, but
+                      without the agentctl skill (old name: -a, --agent)
+  -m, --model MODEL   model the harness runs, as provider/model:
+                      anthropic/opus, openai/gpt-5.2-codex. claude-code runs
+                      anthropic models, codex openai, pi-coding-agent any
+  -e, --effort LEVEL  how hard the model thinks (claude-code: low, medium,
+                      high, xhigh, max; codex: low ... xhigh;
+                      pi-coding-agent: off ... max)
   -f, --focus         focus the new tab in Herdr
   --ship              tell the agent to run agentctl ship when it is done
                       (with --draft: as a draft); --no-ship turns off auto_ship
@@ -131,7 +134,7 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now bool
-	branch, base, agent, model, effort, session, forceKind, repo, output, on, ship                                                                           string
+	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship                                                                         string
 	args                                                                                                                                                     []string
 }
 
@@ -219,8 +222,9 @@ func parseArgs(argv []string) (options, error) {
 			o.base, err = value()
 		case "-r", "--repo":
 			o.repo, err = value()
-		case "-a", "--agent":
-			o.agent, err = value()
+		case "-H", "--harness", "-a", "--agent": // --agent is the old name
+			o.harness, err = value()
+			o.harness = harnessName(o.harness)
 		case "-m", "--model":
 			o.model, err = value()
 		case "-e", "--effort":
@@ -335,8 +339,8 @@ func run(argv []string) error {
 	if len(cfg.Sources) == 0 && !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
 		fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", tilde(configHome()))
 	}
-	if o.agent != "" {
-		cfg.Agent = o.agent
+	if o.harness != "" {
+		cfg.Harness = o.harness
 	}
 	if o.ship != "" {
 		cfg.AutoShip = o.ship
@@ -416,8 +420,8 @@ func run(argv []string) error {
 		if cfg, err = loadConfig(r); err != nil {
 			return err
 		}
-		if o.agent != "" {
-			cfg.Agent = o.agent
+		if o.harness != "" {
+			cfg.Harness = o.harness
 		}
 		a.r, a.cfg = r, cfg
 	}
@@ -438,7 +442,7 @@ func run(argv []string) error {
 			return a.startOn(m, argv)
 		}
 	}
-	if _, err := modelArgs(a.cfg.Agent, o.model, o.effort); err != nil {
+	if _, err := modelArgs(a.cfg.kind(), o.model, o.effort); err != nil {
 		return err
 	}
 	if o.here {
@@ -503,10 +507,10 @@ func (a *app) launch(task Task) error {
 	}
 
 	if a.o.dryRun {
-		extra, _ := modelArgs(a.cfg.Agent, a.o.model, a.o.effort)
+		extra, _ := modelArgs(a.cfg.kind(), a.o.model, a.o.effort)
 		fmt.Printf("task      %s %s\nbranch    %s (base %s)\nworktree  %s\nports     %v\nagent     %s\nprepare   %q\nsetup     %q\n",
 			orDash(task.Kind), task.ID, branch, orDash(base), path, bases,
-			strings.Join(append([]string{a.cfg.Agent}, append(slices.Clip(a.cfg.AgentArgs), extra...)...), " "), a.cfg.Prepare, a.cfg.Setup)
+			strings.Join(append([]string{a.cfg.kind()}, append(slices.Clip(a.cfg.AgentArgs), extra...)...), " "), a.cfg.Prepare, a.cfg.Setup)
 		return nil
 	}
 
@@ -607,7 +611,7 @@ func (a *app) launch(task Task) error {
 	_, _ = ensureSkill()
 
 	// The root tab herdr made has no port env. Replace it with our own tabs.
-	agentTab, err := a.h.TabCreate(ws, path, a.cfg.Agent, env)
+	agentTab, err := a.h.TabCreate(ws, path, a.cfg.kind(), env)
 	if err != nil {
 		return err
 	}
@@ -645,12 +649,12 @@ func (a *app) launch(task Task) error {
 		_ = a.h.Focus(ws, agentTab.Tab.TabID)
 	}
 
-	fmt.Printf("\n%s is starting on %s\n", a.cfg.Agent, describe(task, branch))
+	fmt.Printf("\n%s is starting on %s\n", a.cfg.kind(), describe(task, branch))
 	fmt.Printf("  worktree   %s\n", tilde(path))
 	if len(portEnv) > 0 {
 		fmt.Printf("  ports      %s\n", formatEnv(portEnv))
 	}
-	tabs := fmt.Sprintf("%s (agent %s), shell", a.cfg.Agent, name)
+	tabs := fmt.Sprintf("%s (agent %s), shell", a.cfg.kind(), name)
 	if setupRunning {
 		tabs += " (running setup)"
 	}
@@ -708,7 +712,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	}
 	env["AGENTCTL_WORKTREE"] = filepath.Base(path)
 	_, _ = ensureSkill()
-	tab, err := a.h.TabCreate(ws, path, a.cfg.Agent, env)
+	tab, err := a.h.TabCreate(ws, path, a.cfg.kind(), env)
 	if err != nil {
 		return err
 	}
@@ -720,7 +724,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	if a.o.focus {
 		_ = a.h.Focus(ws, tab.Tab.TabID)
 	}
-	fmt.Printf("Starting %s (agent %s) in existing worktree %s, herdr workspace %s\n", a.cfg.Agent, name, tilde(path), ws)
+	fmt.Printf("Starting %s (agent %s) in existing worktree %s, herdr workspace %s\n", a.cfg.kind(), name, tilde(path), ws)
 	return nil
 }
 
@@ -765,9 +769,9 @@ func (a *app) launchHere(task Task) error {
 			return err
 		}
 		ws, pane, tab = opened.Workspace.WorkspaceID, opened.RootPane.PaneID, opened.Tab.TabID
-		_ = a.h.TabRename(tab, a.cfg.Agent)
+		_ = a.h.TabRename(tab, a.cfg.kind())
 	} else {
-		opened, err := a.h.TabCreate(ws, a.r.Checkout, a.cfg.Agent, nil)
+		opened, err := a.h.TabCreate(ws, a.r.Checkout, a.cfg.kind(), nil)
 		if err != nil {
 			return err
 		}
@@ -786,7 +790,7 @@ func (a *app) launchHere(task Task) error {
 		_ = a.h.Focus(ws, tab)
 	}
 	fmt.Printf("%s (agent %s) is starting on %s in %s, herdr workspace %s\n",
-		a.cfg.Agent, agentName, describe(task, orDash(a.r.Branch)), tilde(a.r.Checkout), ws)
+		a.cfg.kind(), agentName, describe(task, orDash(a.r.Branch)), tilde(a.r.Checkout), ws)
 	return nil
 }
 
@@ -865,12 +869,12 @@ var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 // startAgent starts the configured agent in the background (see
 // startInBackground), so agentctl returns before the agent is ready.
 func (a *app) startAgent(pane, base, prompt string) (name string, err error) {
-	extra, err := modelArgs(a.cfg.Agent, a.o.model, a.o.effort)
+	extra, err := modelArgs(a.cfg.kind(), a.o.model, a.o.effort)
 	if err != nil {
 		return "", err
 	}
-	name, args := a.agentStart(a.cfg.Agent, append(slices.Clip(a.cfg.AgentArgs), extra...), pane, base, prompt)
-	return name, a.startInBackground(name, a.cfg.Agent, pane, args)
+	name, args := a.agentStart(a.cfg.kind(), append(slices.Clip(a.cfg.AgentArgs), extra...), pane, base, prompt)
+	return name, a.startInBackground(name, a.cfg.kind(), pane, args)
 }
 
 func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt string) (blocked bool, name string, err error) {

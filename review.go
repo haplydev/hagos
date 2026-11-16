@@ -107,7 +107,7 @@ func (a *app) review(args []string) error {
 	}
 
 	fmt.Printf("Starting a review of %s (the reviewer takes a few seconds to start)...\n", filepath.Base(t.path))
-	rv, err := a.startReview(t, a.o.agent)
+	rv, err := a.startReview(t, a.o.harness)
 	if err != nil {
 		return err
 	}
@@ -138,8 +138,8 @@ type startedReview struct {
 }
 
 // startReview opens a "review" tab and starts the reviewer agent in it.
-// kindOverride is --agent; "" uses review_agent, then codex, then claude.
-func (a *app) startReview(t *target, kindOverride string) (*startedReview, error) {
+// harness is --harness; "" uses review_harness, then codex, then claude.
+func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 	base := reviewBase(t)
 	if commits, _ := git(t.path, "rev-list", "--count", base+"..HEAD"); commits == "0" && len(changedFiles(t)) == 0 {
 		return nil, fmt.Errorf("%s has no changes to review yet", filepath.Base(t.path))
@@ -168,7 +168,7 @@ func (a *app) startReview(t *target, kindOverride string) (*startedReview, error
 		return nil, err
 	}
 
-	kind := firstNonEmpty(kindOverride, t.cfg.ReviewAgent)
+	kind := harnessKind(firstNonEmpty(harness, t.cfg.ReviewHarness))
 	if kind == "" {
 		kind = "claude"
 		if _, err := exec.LookPath("codex"); err == nil {

@@ -199,8 +199,8 @@ Settings (leave out the ones where the default is right):
 - max_waiting (default 3): open PRs and unread reports from this loop; while there are this many, no new run starts.
 - ship: true (default) opens a ready PR, "draft" a draft PR, false makes a report: no code and no PR. Use false when the user wants to know something, not to change code.
 - free_at: when a run stops being busy: "pr" (default) when its PR is out, "idle" when its first turn ended, "gone" when its worktree is removed.
-- agent: claude, codex, pi, agy, opencode or cursor (default: the repo's agent). Only set it when the user asks.
-- model and effort: the agent's model (claude: fable, opus, sonnet, haiku or a full name) and how hard it thinks (claude: low, medium, high, xhigh, max). Default: the agent's own. Only set them when the user asks.
+- harness: the agent CLI: claude-code, codex, pi-coding-agent, antigravity, opencode or cursor (default: the repo's harness). Only set it when the user asks.
+- model and effort: the model as provider/model (anthropic/fable, anthropic/opus, anthropic/sonnet, anthropic/haiku, openai/<name>; claude-code runs anthropic models, codex openai, pi-coding-agent any) and how hard it thinks (claude-code: low, medium, high, xhigh, max). Default: the harness's own. Only set them when the user asks.
 
 The prompt tells the agent what to do in one run: what to look for, how to pick one thing, how big a change may be, and when there is nothing to do. One run does one piece of work. Write it short and plain.
 

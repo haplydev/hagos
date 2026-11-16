@@ -93,7 +93,7 @@ select {
   background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
   background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
 }
-/* The cog opens the agent, model and effort pickers and the PR switch. It names what is picked
+/* The cog opens the harness, model and effort pickers and the PR switch. It names what is picked
    when that is not the default. */
 .new .cog {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 0 1 auto; width: auto; min-width: 42px; max-width: 50%; height: 42px; padding: 0 10px;
@@ -434,11 +434,11 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
       <textarea id="task" rows="3" placeholder="Describe the outcome or give an issue ID…" autocapitalize="sentences" aria-label="Task"></textarea>
       <div class="row">
         <select id="repo" aria-label="Repo"><option value="">Auto</option></select>
-        <button class="cog" id="tuneBtn" type="button" title="Agent and model" aria-label="Agent and model" aria-expanded="false" aria-controls="tune"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span></span></button>
+        <button class="cog" id="tuneBtn" type="button" title="Harness and model" aria-label="Harness and model" aria-expanded="false" aria-controls="tune"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span></span></button>
         <button class="btn" id="start" type="submit" disabled>Start</button>
       </div>
       <div class="row tune" id="tune" hidden>
-        <select id="kind" aria-label="Agent"><option value="">…</option></select>
+        <select id="kind" aria-label="Harness"><option value="">…</option></select>
         <select id="model" aria-label="Model" hidden></select>
         <select id="effort" aria-label="Effort" hidden></select>
         <label class="opt"><input type="checkbox" id="ship" switch> Open a PR when done</label>
@@ -519,11 +519,11 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <form class="new" id="startForm">
       <textarea id="startTask" rows="3" placeholder="ENG-123, a Linear or Sentry link, or what to do…" autocapitalize="sentences" aria-label="Task" autofocus></textarea>
       <div class="row">
-        <button class="cog" id="startTuneBtn" type="button" title="Agent and model" aria-label="Agent and model" aria-expanded="false" aria-controls="startTune"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span></span></button>
+        <button class="cog" id="startTuneBtn" type="button" title="Harness and model" aria-label="Harness and model" aria-expanded="false" aria-controls="startTune"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span></span></button>
         <button class="btn" id="startGo" type="submit" disabled>Start</button>
       </div>
       <div class="row tune" id="startTune" hidden>
-        <select id="startKind" aria-label="Agent"></select>
+        <select id="startKind" aria-label="Harness"></select>
         <select id="startModel" aria-label="Model" hidden></select>
         <select id="startEffort" aria-label="Effort" hidden></select>
       </div>
@@ -664,15 +664,20 @@ function fillSelect(sel, items, chosen) {
   }
 }
 
-// The model and effort pickers offer what the picked agent has, each with
-// the agent's own default first. The last pick is kept for each agent.
+// The harness is the agent CLI (Claude Code, Codex, pi); a model is named
+// provider/model. Picks kept from before harnesses had these names still count.
+const oldKinds = { claude: "claude-code", pi: "pi-coding-agent", agy: "antigravity" };
+const kindName = k => oldKinds[k] || k;
+const pickedKind = () => kindName(store.get("kind") ?? state.harness);
+// The model and effort pickers offer what the picked harness has, each with
+// the harness's own default first. The last pick is kept for each harness.
 // They sit behind the cog, which names every pick that is not the default.
 const newTune = { kind: "#kind", model: "#model", effort: "#effort", btn: "#tuneBtn", box: "#tune", ship: "#ship" };
 const startTune = { kind: "#startKind", model: "#startModel", effort: "#startEffort", btn: "#startTuneBtn", box: "#startTune" };
 function syncTune(t) {
   const kind = $(t.kind).value;
   $(t.btn).querySelector("span").textContent =
-    [state && kind !== state.agent ? kind : "", $(t.model).value, $(t.effort).value, t.ship && $(t.ship).checked ? "PR" : ""].filter(Boolean).join(" · ");
+    [state && kind !== state.harness ? kind : "", $(t.model).value, $(t.effort).value, t.ship && $(t.ship).checked ? "PR" : ""].filter(Boolean).join(" · ");
 }
 function openTune(t, open) {
   $(t.box).hidden = !open;
@@ -727,7 +732,7 @@ function renderHome() {
   const repos = [{ value: "", label: state.defaultRepo ? `Auto (${state.defaultRepo})` : "Auto" }]
     .concat(state.repos.map(r => ({ value: r, label: r })));
   fillSelect($("#repo"), repos, store.get("repo") ?? "");
-  fillSelect($("#kind"), state.kinds.map(k => ({ value: k, label: k })), store.get("kind") ?? state.agent);
+  fillSelect($("#kind"), state.kinds.map(k => ({ value: k, label: k })), pickedKind());
   fillTune(newTune);
 
   // Finished starts stay for 15 minutes; ones with trouble until dismissed.
@@ -1225,7 +1230,7 @@ syncReuse();
 $("#reuse").addEventListener("click", async () => {
   const list = past.list();
   const i = await sheet("Reuse", "Put a task you started before in the box.", list.map(h =>
-    [h.text, false, [h.repo || "Auto", h.agent, h.model, h.effort, ago(h.at)].filter(Boolean).join(" · ")])
+    [h.text, false, [h.repo || "Auto", kindName(h.agent), h.model, h.effort, ago(h.at)].filter(Boolean).join(" · ")])
     .concat([["Clear history", true]]));
   if (i < 0) return;
   if (i === list.length) {
@@ -1240,7 +1245,7 @@ $("#reuse").addEventListener("click", async () => {
   store.set("task", h.text);
   // A repo or agent that is gone keeps what is picked now.
   if ([...$("#repo").options].some(o => o.value === h.repo)) $("#repo").value = h.repo;
-  if ([...$("#kind").options].some(o => o.value === h.agent)) $("#kind").value = h.agent;
+  if ([...$("#kind").options].some(o => o.value === kindName(h.agent))) $("#kind").value = kindName(h.agent);
   fillTune(newTune, true);
   // Older entries have no model or effort: the agent's default then.
   for (const [sel, v] of [[$("#model"), h.model ?? ""], [$("#effort"), h.effort ?? ""]]) {
@@ -1281,7 +1286,7 @@ $("#new").addEventListener("submit", async e => {
   btn.innerHTML = `<span class="spin"></span>Start`;
   syncStart();
   try {
-    const r = await api("api/start", { text, repo, agent, ...tune, ship: $("#ship").checked });
+    const r = await api("api/start", { text, repo, harness: agent, ...tune, ship: $("#ship").checked });
     past.add(text, repo, agent, tune, $("#ship").checked);
     task.value = "";
     store.set("task", "");
@@ -1311,7 +1316,7 @@ function startIn(repo) {
   if (!state || d.open) return;
   startRepo = repo;
   $("#startTitle").innerHTML = `<b>New work</b>in ${esc(repo)}`;
-  fillSelect($("#startKind"), state.kinds.map(k => ({ value: k, label: k })), store.get("kind") ?? state.agent);
+  fillSelect($("#startKind"), state.kinds.map(k => ({ value: k, label: k })), pickedKind());
   fillTune(startTune, true);
   openTune(startTune, false);
   startTask.value = store.get("task:" + repo) || "";
@@ -1339,7 +1344,7 @@ $("#startForm").addEventListener("submit", async e => {
   syncStartGo();
   $("#startErr").textContent = "";
   try {
-    const r = await api("api/start", { text, repo, agent, ...tune });
+    const r = await api("api/start", { text, repo, harness: agent, ...tune });
     // This sheet has no PR switch: the repo's auto_ship decides.
     past.add(text, repo, agent, tune);
     store.set("task:" + repo, "");
@@ -1392,10 +1397,10 @@ $("#repoForm").addEventListener("submit", async e => {
   e.preventDefault();
   const name = repoSlug(), dir = $("#repoDir").value, github = $("#repoGH").checked, text = repoTask.value.trim();
   if (!name) return;
-  const agent = store.get("kind") ?? state.agent;
-  // The model and effort last picked for the agent, while it still has them.
+  const agent = pickedKind();
+  // The model and effort last picked for the harness, while it still has them.
   const c = state.choices?.[agent] || {}, kept = (key, list) => (list || []).includes(store.get(key + agent)) ? store.get(key + agent) : "";
-  const tune = text ? { agent, model: kept("model:", c.models), effort: kept("effort:", c.efforts) } : {};
+  const tune = text ? { harness: agent, model: kept("model:", c.models), effort: kept("effort:", c.efforts) } : {};
   store.set("repoDir", dir); store.set("repoGH", github ? "1" : "");
   const btn = $("#repoGo");
   btn.dataset.busy = "1";

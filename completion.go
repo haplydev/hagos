@@ -48,8 +48,8 @@ func (a *app) complete(args []string) error {
 		fmt.Println("any:the least busy machine")
 		fmt.Println("local:this machine")
 	case "models", "efforts":
-		// For the agent of -a, or the configured one.
-		c, _ := choicesFor(a.cfg.Agent)
+		// For the harness of -H, or the configured one.
+		c, _ := choicesFor(a.cfg.kind())
 		list := c.Models
 		if args[0] == "efforts" {
 			list = c.Efforts
@@ -144,11 +144,11 @@ _agentctl_machines() {
   _describe -t machines 'machine' machines
 }
 
-# Models and efforts depend on the agent: -a if given, else the config's.
+# Models and efforts depend on the harness: -H if given, else the config's.
 _agentctl_choices() {
   local -a kind list
-  local k=${opt_args[-a]:-${opt_args[--agent]}}
-  [[ -n $k ]] && kind=(--agent $k)
+  local k=${opt_args[-H]:-${opt_args[--harness]}}
+  [[ -n $k ]] && kind=(--harness $k)
   list=(${(f)"$(agentctl $kind __complete $1 2>/dev/null)"})
   _describe -t $1 $1 list
 }
@@ -195,8 +195,8 @@ _agentctl() {
   local -a common
   common=(
     '(-r --repo)'{-r,--repo}'[repo to use]:repo:_agentctl_repos'
-    '(-a --agent)'{-a,--agent}'[agent kind]:kind:(claude codex pi agy opencode cursor)'
-    '(-m --model)'{-m,--model}'[model the agent uses]:model:{_agentctl_choices models}'
+    '(-H --harness)'{-H,--harness}'[agent CLI to run]:harness:(claude-code codex pi-coding-agent antigravity opencode cursor)'
+    '(-m --model)'{-m,--model}'[model the harness runs, as provider/model]:model:{_agentctl_choices models}'
     '(-e --effort)'{-e,--effort}'[how hard the agent thinks]:effort:{_agentctl_choices efforts}'
     '(-f --focus)'{-f,--focus}'[focus the tab in Herdr]'
     '(-n --dry-run)'{-n,--dry-run}'[show what would happen]'

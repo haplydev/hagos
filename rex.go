@@ -612,7 +612,7 @@ func setRexAgentName(block, name string) {
 // name is the name it was started with, when we know it.
 func (b rexBlock) agent(windowID, name string) (Agent, bool) {
 	kind := ""
-	if slices.Contains(agentKinds, b.Fg) {
+	if slices.Contains(harnessKinds(), b.Fg) {
 		kind = b.Fg
 	}
 	if k := rexApps[b.App]; k != "" && kind != "" {

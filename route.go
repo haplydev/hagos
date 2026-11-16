@@ -224,8 +224,8 @@ func (a *app) startElsewhere(argv []string, repo string) error {
 	if err != nil {
 		return err
 	}
-	if a.o.agent != "" {
-		cfg.Agent = a.o.agent
+	if a.o.harness != "" {
+		cfg.Harness = a.o.harness
 	}
 	m, err := a.place(a.o.on, repo, cfg)
 	if nr := (*noRoomError)(nil); errors.As(err, &nr) && !a.o.dryRun {

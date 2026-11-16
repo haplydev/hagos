@@ -28,8 +28,8 @@ Where the build differs from the plan below:
 [repos.myapp.loops.sentry]
 every = "2h"                # or at = ["09:00", "14:00"] for fixed times each day
 prompt = "Fix the most common unresolved Sentry issue in MYAPP."
-agent = "claude"            # default: the repo's agent
-model = "opus"              # like --model (default: the agent's own)
+harness = "claude-code"     # default: the repo's harness
+model = "anthropic/opus"    # like --model (default: the harness's own)
 effort = "high"             # like --effort
 machine = "vm-1"            # default: default_machine; see Fleet
 free_at = "pr"              # when the run stops blocking the next one: idle, pr, gone
