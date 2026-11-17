@@ -57,6 +57,10 @@ func (f *fakeSlack) serve(t *testing.T) *client {
 			}
 			resp = map[string]any{"channel": ch}
 		case "conversations.replies":
+			if r.Form.Get("channel") == "CGONE" {
+				json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "channel_not_found"})
+				return
+			}
 			switch r.Form.Get("ts") {
 			case "1700000000.000100":
 				resp = map[string]any{"messages": thread}
@@ -262,6 +266,13 @@ func TestEvent(t *testing.T) {
 		t.Errorf("answered in a thread it did not start from: %v", calls)
 	}
 
+	// A link Slack cannot look up (a channel you left, a made-up link) is
+	// not an error: it would hold back every event after it.
+	if err := handleEvent(c, cfg, ev("1c", "pr", "slack", "https://oda.slack.com/archives/CGONE/p1700000000000100")); err != nil {
+		t.Errorf("a link Slack does not know: %v", err)
+	}
+	sent()
+
 	// resolve reads the thread for work: now it may answer there.
 	if _, err := resolve(c, cfg, root); err != nil {
 		t.Fatal(err)
@@ -294,7 +305,7 @@ func TestEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls, forms = sent()
-	if strings.Join(calls, ",") != "conversations.replies,reactions.add" || forms[1].Get("timestamp") != "1700000000.000100" || forms[1].Get("name") != "white_check_mark" {
+	if strings.Join(calls, ",") != "reactions.add" || forms[0].Get("timestamp") != "1700000000.000100" || forms[0].Get("name") != "white_check_mark" {
 		t.Errorf("calls = %v %v", calls, forms)
 	}
 	// It is there already: fine.

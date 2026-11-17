@@ -71,10 +71,20 @@ func handleEvent(c *client, cfg config, r io.Reader) error {
 	if slices.Contains(done, ev.ID) || slices.Contains(done, doneKey) {
 		return nil
 	}
+	threads, err := load(threadsFile())
+	if err != nil {
+		return err
+	}
 	root := l.ThreadTS
-	if root == "" {
+	if root == "" && !slices.Contains(threads, l.Channel+"/"+l.TS) {
 		// A link to a reply may lack thread_ts: Slack wants the root.
 		msgs, err := c.thread(l.Channel, l.TS)
+		if _, ok := errors.AsType[*slackError](err); ok {
+			// Gone or not ours (a deleted message, a made-up link): trying
+			// again only holds back the events after this one.
+			fmt.Fprintf(os.Stderr, "not answering in %s: %v\n", ev.Task.ID, err)
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -83,10 +93,6 @@ func handleEvent(c *client, cfg config, r io.Reader) error {
 		}
 	}
 	root = firstNonEmpty(root, l.TS)
-	threads, err := load(threadsFile())
-	if err != nil {
-		return err
-	}
 	if !slices.Contains(threads, l.Channel+"/"+root) {
 		fmt.Fprintf(os.Stderr, "not answering in %s: no work started from that thread here\n", ev.Task.ID)
 		return nil
