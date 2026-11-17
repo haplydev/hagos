@@ -4,7 +4,7 @@ Goal: new places work comes from (Slack first) without putting them in core. Rea
 
 ## Status (2026-11-17)
 
-Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 3 and 4 of "What moves out of core next" are done: `agentctl prompt` and the Whiteboard plugin. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
+Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 2 to 4 of "What moves out of core next" are done: ntfy in `plugins/ntfy/`, `agentctl prompt`, and the Whiteboard plugin. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/ntfy/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
 
 Where the build differs from the plan below:
 
@@ -188,7 +188,7 @@ What core needs for this:
 Most of core is not like Slack, but some of it is. In this order:
 
 1. **Build `event` (phase 5).** Done.
-2. **ntfy (`push_url`)** becomes a plugin on the `notify` event (`pushNotify` in `fleetwatch.go`, called from `notifyRest` in `watch.go`). The code is small. What we win is that Pushover, Telegram or a Slack DM do not each go into core.
+2. **ntfy (`push_url`)** becomes a plugin on the `notify` event. Done: `plugins/ntfy/`, `[plugins.ntfy]` with `topic_url` and `only_when_away`. An old `push_url` still loads, and `agentctl doctor` says what to write instead. What we win is that Pushover, Telegram or a Slack DM do not each go into core.
 3. **`agentctl prompt [name] "<text>" --wait`** (done), a public command that sends a prompt to the author agent in a worktree and waits until it is done, then prints its last reply (from the session log; Claude Code and Pi). It refuses while the agent works or waits for input. Works on other machines like the other name commands.
 4. **`agentctl board` (Whiteboard)** (done) is now `agentctl plugin whiteboard board [name]`, in `plugins/whiteboard/` (`agentctl-whiteboard`). Its `doctor` has the Whiteboard check that was in `doctor.go`. It uses step 3 in place of `authorAgent`, `AgentPrompt` and `waitForAgent`, and the new `agentctl info -o json` for the rest (base, issue, agent kind, `[prompts] board` and its placeholders), so `[prompts] board` still works. `agentctl board` says where it went. The plugin only works for worktrees on the Mac, as before.
 5. **The digest, maybe** (`digest.go`, `digestmd.go`, `digestmedia.go`, about 1300 lines). It needs the repo list, `notify`, and a page in the phone app (`/api/digest/`), so plugins need a way to give the phone a page first. Or make it a loop (`loop.go`).

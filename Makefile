@@ -15,6 +15,8 @@ install: dist plugin
 	@# Plugins (docs/plugins-plan.md). They only run when the config names them.
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-slack.new ./plugins/slack
 	@mv -f $(HOME)/.local/bin/.agentctl-slack.new $(HOME)/.local/bin/agentctl-slack
+	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-ntfy.new ./plugins/ntfy
+	@mv -f $(HOME)/.local/bin/.agentctl-ntfy.new $(HOME)/.local/bin/agentctl-ntfy
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-whiteboard.new ./plugins/whiteboard
 	@mv -f $(HOME)/.local/bin/.agentctl-whiteboard.new $(HOME)/.local/bin/agentctl-whiteboard
 	@# agentctl-rex: the same agentctl with Rex as the backend (proof of concept).

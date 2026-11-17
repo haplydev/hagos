@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -194,15 +195,17 @@ func TestMachineConfigLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.PushURL != "https://ntfy.sh/mine" || cfg.DefaultMachine != "hetzner" || cfg.Account != "work" {
-		t.Errorf("config: push %q default %q account %q", cfg.PushURL, cfg.DefaultMachine, cfg.Account)
+	// push_url moved to [plugins.ntfy]: an old config still loads, and
+	// doctor says what to write instead.
+	if cfg.OldPushURL != "https://ntfy.sh/mine" || cfg.DefaultMachine != "hetzner" || cfg.Account != "work" {
+		t.Errorf("config: push %q default %q account %q", cfg.OldPushURL, cfg.DefaultMachine, cfg.Account)
 	}
 	if mc := cfg.Machines["vm-1"]; mc.Group != "hetzner" || mc.MaxAgents != 6 || mc.Account != "personal" {
 		t.Errorf("machines.vm-1 = %+v", mc)
 	}
 	write("config.toml", "")
-	if cfg, _ := loadConfig(&Repo{}); cfg.PushURL != "" {
-		t.Errorf("push_url from the hub's config: %q", cfg.PushURL)
+	if cfg, _ := loadConfig(&Repo{}); cfg.OldPushURL != "" {
+		t.Errorf("push_url from the hub's config: %q", cfg.OldPushURL)
 	}
 }
 
@@ -690,6 +693,42 @@ func TestRemoteNotifier(t *testing.T) {
 	want := []string{"wt-p2@vm-1 needs your input", "wt-p3@vm-1 is done"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("notifications = %q, want %q", got, want)
+	}
+}
+
+// TestNoPushURL: notifications no longer go to push_url from core; the
+// ntfy plugin sends them (plugins/ntfy).
+func TestNoPushURL(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
+	defer srv.Close()
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	if err := os.MkdirAll(filepath.Join(dir, "agentctl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agentctl", "config.toml"), []byte("push_url = \""+srv.URL+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(&Repo{}); err != nil {
+		t.Fatalf("a config with push_url: %v", err)
+	}
+
+	// Nobody at this Mac: this is where core used to send to push_url.
+	old, oldAway := remoteNotify, userAway
+	remoteNotify = func(title, body, sound, agent string) {}
+	userAway = func() bool { return true }
+	defer func() { remoteNotify, userAway = old, oldAway }()
+	vm := Machine{Name: "vm-1"}
+	state := func(status string) []machineState {
+		return []machineState{{m: vm, online: true, ev: nodeEvent{Agents: []remoteAgent{{Pane: "p1", Name: "wt", Kind: "claude", Status: status}}}}}
+	}
+	rn := &remoteNotifier{}
+	rn.tick(state("working"))
+	rn.tick(state("done"))
+	waitForPushes(5 * time.Second)
+	if n := hits.Load(); n != 0 {
+		t.Errorf("core sent %d notification(s) to push_url", n)
 	}
 }
 
