@@ -1,0 +1,271 @@
+package main
+
+// The watch hook: the watch service keeps each plugin's `watch` running and
+// starts the work it prints, one JSON line each. See docs/plugins-plan.md.
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// pluginStart is one line a plugin's watch prints: what to start, like the
+// phone's /api/start.
+type pluginStart struct {
+	Start   string `json:"start"`
+	Key     string `json:"key"` // how we know it was started; default: start
+	Repo    string `json:"repo"`
+	Harness string `json:"harness"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort"`
+	Ship    bool   `json:"ship"`
+}
+
+const (
+	pluginRestartMin = 10 * time.Second
+	pluginRestartMax = 5 * time.Minute
+	pluginKeysKept   = 1000
+)
+
+type pluginRunner struct {
+	a     *app
+	start func(p plugin, s pluginStart) // starts the work; tests replace it
+
+	mu      sync.Mutex
+	running map[string]*pluginProc // by plugin name
+	warned  map[string]bool        // config problems already in the log
+}
+
+type pluginProc struct {
+	conf   string // the program and config it runs with, to see changes
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+func newPluginRunner(a *app, rm *remote) *pluginRunner {
+	pr := &pluginRunner{a: a, running: map[string]*pluginProc{}, warned: map[string]bool{}}
+	pr.start = func(p plugin, s pluginStart) { pr.startWork(rm, p, s) }
+	return pr
+}
+
+// tick runs the plugins the config wants, and stops or restarts the ones
+// whose config changed.
+func (pr *pluginRunner) tick() {
+	cfg, err := loadConfig(&Repo{})
+	if err != nil {
+		return
+	}
+	pr.sync(cfg)
+}
+
+func (pr *pluginRunner) sync(cfg Config) {
+	plugins, errs := cfg.plugins()
+	for _, err := range errs {
+		pr.warnOnce(err.Error())
+	}
+	want := map[string]plugin{}
+	for _, p := range plugins {
+		info, err := p.describe()
+		if err != nil {
+			pr.warnOnce(err.Error())
+			continue
+		}
+		if info.has("watch") {
+			want[p.Name] = p
+		}
+	}
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	for name, proc := range pr.running {
+		if p, ok := want[name]; !ok || pluginKey(p) != proc.conf {
+			proc.cancel()
+			<-proc.done
+			delete(pr.running, name)
+			logf("plugin %s: stopped (config changed)", name)
+		}
+	}
+	for _, name := range sortedKeys(want) {
+		if _, ok := pr.running[name]; ok {
+			continue
+		}
+		p := want[name]
+		ctx, cancel := context.WithCancel(context.Background())
+		proc := &pluginProc{conf: pluginKey(p), cancel: cancel, done: make(chan struct{})}
+		pr.running[name] = proc
+		go func() {
+			defer close(proc.done)
+			pr.keepRunning(ctx, p)
+		}()
+	}
+}
+
+// stopAll stops every plugin, when the watch service stops.
+func (pr *pluginRunner) stopAll() {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	for name, proc := range pr.running {
+		proc.cancel()
+		<-proc.done
+		delete(pr.running, name)
+	}
+}
+
+func (pr *pluginRunner) warnOnce(msg string) {
+	pr.mu.Lock()
+	seen := pr.warned[msg]
+	pr.warned[msg] = true
+	pr.mu.Unlock()
+	if !seen {
+		logf("plugin: %s", msg)
+	}
+}
+
+func pluginKey(p plugin) string {
+	data, _ := json.Marshal(p)
+	return string(data)
+}
+
+// keepRunning runs the plugin's watch until ctx ends, and starts it again
+// when it stops: after 10 seconds, longer each time it stops quickly.
+func (pr *pluginRunner) keepRunning(ctx context.Context, p plugin) {
+	wait := pluginRestartMin
+	for {
+		began := time.Now()
+		logf("plugin %s: watching", p.Name)
+		err := pr.runOnce(ctx, p)
+		if ctx.Err() != nil {
+			return
+		}
+		if time.Since(began) > pluginRestartMax {
+			wait = pluginRestartMin // it ran well for a while
+		}
+		why := "it stopped"
+		if err != nil {
+			why = err.Error()
+		}
+		logf("plugin %s: %s; again in %s", p.Name, why, wait)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, pluginRestartMax)
+	}
+}
+
+func (pr *pluginRunner) runOnce(ctx context.Context, p plugin) error {
+	cmd := p.command(ctx, "watch")
+	cmd.Stderr = prefixWriter{prefix: "plugin " + p.Name + ": ", w: os.Stdout}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if err := pr.readStarts(p, out); err != nil {
+		// We stopped reading, so it would hang on its next line.
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
+	return cmd.Wait()
+}
+
+// readStarts starts the work in each line, once per key, until the plugin
+// stops.
+func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		var s pluginStart
+		if err := json.Unmarshal([]byte(line), &s); err != nil || strings.TrimSpace(s.Start) == "" {
+			logf("plugin %s: skipped a line that is not {\"start\": ...}: %s", p.Name, truncate(line, 200))
+			continue
+		}
+		key := firstNonEmpty(s.Key, s.Start)
+		if !markStarted(p.Name, key) {
+			continue
+		}
+		pr.start(p, s)
+	}
+	if err := sc.Err(); err != nil {
+		return fmt.Errorf("reading its output: %w", err)
+	}
+	return nil
+}
+
+// startWork starts s like the phone does, so the phone shows how it goes.
+func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
+	harness := harnessName(s.Harness)
+	args, err := startArgs(s.Start, s.Repo, harness, s.Model, s.Effort, s.Ship)
+	if err != nil {
+		pr.a.tell(p.Name+": could not start", err.Error(), "", "")
+		return
+	}
+	text := strings.TrimSpace(s.Start)
+	logf("plugin %s: starting %s", p.Name, truncate(text, 100))
+	rm.startJobThen(text, s.Repo, harness, args, func(j *job) {
+		if j.Status == "failed" {
+			pr.a.tell(p.Name+": could not start", truncate(text, 60)+" · "+lastLine(j.Log), "", "")
+		}
+	})
+}
+
+func startedFile(name string) string {
+	return filepath.Join(stateDir(), "plugin-started", name+".json")
+}
+
+// markStarted remembers key for the plugin, and says if it is new. Each
+// plugin's watch has one reader, so this needs no lock.
+func markStarted(name, key string) bool {
+	path := startedFile(name)
+	var keys []string
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &keys)
+	}
+	if slices.Contains(keys, key) {
+		return false
+	}
+	keys = append(keys, key)
+	if len(keys) > pluginKeysKept {
+		keys = keys[len(keys)-pluginKeysKept:]
+	}
+	data, _ := json.Marshal(keys)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
+		if err := writeFileAtomic(path, data, 0o600); err != nil {
+			logf("plugin %s: could not remember what it started: %v", name, err)
+		}
+	}
+	return true
+}
+
+func logf(format string, args ...any) {
+	fmt.Printf("%s  %s\n", time.Now().Format("15:04:05"), fmt.Sprintf(format, args...))
+}
+
+// prefixWriter puts prefix before each line, for a plugin's stderr in the
+// watch log.
+type prefixWriter struct {
+	prefix string
+	w      io.Writer
+}
+
+func (pw prefixWriter) Write(b []byte) (int, error) {
+	for line := range strings.SplitSeq(strings.TrimRight(string(b), "\n"), "\n") {
+		fmt.Fprintf(pw.w, "%s  %s%s\n", time.Now().Format("15:04:05"), pw.prefix, line)
+	}
+	return len(b), nil
+}

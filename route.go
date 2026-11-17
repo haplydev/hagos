@@ -211,6 +211,7 @@ func (a *app) startOn(m Machine, argv []string) error {
 		}
 		fmt.Fprint(os.Stderr, string(out))
 	}
+	a.sendResolved(m)
 	args := forwardArgs(argv, "")
 	if !slices.Contains(args, "-r") && !slices.Contains(args, "--repo") {
 		args = append([]string{"--repo", repo}, args...)
@@ -237,7 +238,12 @@ func (a *app) startElsewhere(argv []string, repo string) error {
 	if m.Local {
 		return fmt.Errorf("no repo called %q here (looked in %s)", repo, strings.Join(cfg.ReposDirs, ", "))
 	}
-	return m.run(forwardArgs(argv, "")...)
+	a.sendResolved(m)
+	args := forwardArgs(argv, "")
+	if !slices.Contains(args, "-r") && !slices.Contains(args, "--repo") {
+		args = append([]string{"--repo", repo}, args...) // it may come from the plugin
+	}
+	return m.run(args...)
 }
 
 // copyFilesOf reads the copy files of the primary checkout, for another

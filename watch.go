@@ -58,11 +58,13 @@ func (a *app) watch() error {
 	fw := newFleetWatch()
 	fw.start(a.cfg)
 	rn := &remoteNotifier{}
+	plugins := newPluginRunner(a, rm)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-stop
 		rt.stop()
+		plugins.stopAll()
 		os.Exit(0)
 	}()
 	cache := &routeCache{global: a.cfg}
@@ -158,6 +160,7 @@ func (a *app) watch() error {
 			loops.tick(wss, agents)
 			queue.tick() // starts on its own goroutine
 			digests.tick()
+			plugins.tick()
 		}
 		if !first && tick%feedbackTick == 0 {
 			a.prFeedback(wss, agents, reviewTabs, maps.Clone(since)) // it reads on its own goroutine

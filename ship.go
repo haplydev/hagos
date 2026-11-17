@@ -174,8 +174,10 @@ func (a *app) prText(t *target, base string) (string, string) {
 			}
 		}
 	}
-	if loopOfBranch(t.branch) != "" {
-		issue = Task{} // a loop's branch name (loop-ux-1025-1415) is no issue ID
+	if loopOfBranch(t.branch) != "" || taskless.MatchString(t.branch) {
+		// A loop's branch name (loop-ux-1025-1415), or one for work
+		// started without a task (agent-1117-0937), is no issue ID.
+		issue = Task{}
 	}
 	var body strings.Builder
 	if issue.ID != "" && issue.Kind != "prompt" && !strings.HasPrefix(issue.ID, "http") {

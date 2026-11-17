@@ -36,6 +36,8 @@ func (a *app) node(args []string) error {
 		return a.nodePutFiles(args[1:])
 	case "put-config":
 		return nodePutConfig()
+	case "put-resolved":
+		return nodePutResolved()
 	case "secrets":
 		return nodeSecrets()
 	case "setup":

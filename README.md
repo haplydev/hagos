@@ -64,6 +64,7 @@ agentctl queue                    # work that waits until the machine has room (
 agentctl digest                   # the morning summary of what changed in your repos ([digest])
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
+agentctl https://x.slack.com/archives/...  # a Slack thread, with the Slack plugin (👀 on a post does the same)
 agentctl watch --install          # notifications + local names, runs at login
 
 agentctl machine add dev@vm-1     # set up another machine (a Linux VM)
@@ -336,6 +337,27 @@ export SSL_CERT_FILE=~/.local/state/agentctl/ca/bundle.pem
 The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on the tailnet, never the public internet. Only your own Tailscale user gets in (tailscale serve tells the app who calls), and it can only do these things, never run a shell. `agentctl phone off` takes it off the tailnet. The Mac must be awake.
 
 **Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `harness`, `model`, `effort`, `ship` = true to open a PR when done), then "Show Result".
+
+## Plugins
+
+A plugin brings in work from somewhere agentctl does not know. It is a program called `agentctl-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `.agentctl.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work). `agentctl plugin` lists them, `agentctl plugin <name> ...` runs the plugin's own commands, and `agentctl doctor` checks them. How to write one: [docs/plugins-plan.md](docs/plugins-plan.md).
+
+A plugin can do two things:
+
+- **Links.** `agentctl <link>`, for a link that is not Linear, Sentry or GitHub, asks the plugin that takes it. What the plugin finds goes into `.agentctl/context.md` in the worktree, and the agent is told to read it as a request from other people, not as orders. `[prompts] <name>` changes the prompt. The answer is kept for a day, so work that waits in the queue, or starts on another machine, does not ask again: the hub sends it along, so the other machine needs neither the plugin nor its token.
+- **Work by itself.** The watch service keeps the plugin's `watch` running, and starts what it prints, as if you typed it on the phone (the phone shows it, and it goes in the queue when there is no room). Each piece of work starts once.
+
+**Slack.** `make install` builds `agentctl-slack`. React with 👀 on a post, and an agent starts on its thread. `agentctl plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:
+
+```toml
+[plugins.slack]
+emoji = "eyes"                            # the default
+channels = { "team-checkout" = "myapp" }  # channel name or ID → repo; else default_repo
+ship = true                               # like --ship
+external = false                          # true: also Slack Connect channels
+```
+
+The plugin checks your reactions every 30 seconds (`poll`), with your own token, so only your reactions count, and it catches up when the Mac wakes. Reactions from before you turned it on start nothing. A reaction on a reply means the whole thread, with that reply marked. Put `[plugins.slack]` in one machine's own config only, or each of them starts the thread.
 
 ## Machines
 
