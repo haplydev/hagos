@@ -449,6 +449,14 @@ func TestLoopReports(t *testing.T) {
 	if loopOfBranch("you/loop-ux-fixes-1024-0900") != "ux-fixes" || loopOfBranch("loop-a-1024-0900") != "a" || loopOfBranch("you/eng-123") != "" {
 		t.Error("loopOfBranch")
 	}
+	// Work without a task gets agent-<date>-<time>, which looks like an
+	// issue ID, but ship must not link it.
+	if b := (Task{}).Branch(time.Date(2026, 11, 17, 9, 37, 0, 0, time.UTC)); !taskless.MatchString("you/"+b) || !taskless.MatchString("you/"+b+"-2") {
+		t.Errorf("taskless does not match %q", b)
+	}
+	if taskless.MatchString("you/agent-123") || taskless.MatchString("you/eng-1117-0937") {
+		t.Error("taskless matches an issue branch")
+	}
 }
 
 func TestLoopAddRemove(t *testing.T) {
