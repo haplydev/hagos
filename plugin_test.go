@@ -251,3 +251,45 @@ func TestPluginWatch(t *testing.T) {
 		t.Errorf("still running: %v", pr.running)
 	}
 }
+
+// A link no plugin takes goes to the agent as it is: it used to give an
+// empty prompt, so the agent asked what to do.
+func TestLinkTask(t *testing.T) {
+	cfg := defaultConfig()
+	link := "https://oda.slack.com/archives/C1/p1700000000123456"
+	task := parseTask([]string{link}, "", cfg)
+	if task.Kind != "link" || task.ID != link || task.Notes != "" {
+		t.Fatalf("task = %+v", task)
+	}
+	if p := task.Prompt(cfg, nil, nil); !strings.HasPrefix(p, "Work on what this link is about: "+link) {
+		t.Errorf("prompt = %q", p)
+	}
+	if b := task.Branch(time.Now()); b != "slack-p1700000000123456" {
+		t.Errorf("branch = %q", b)
+	}
+	if s := task.Summary(); s != link {
+		t.Errorf("summary = %q", s)
+	}
+
+	task = parseTask([]string{link, "backend only"}, "", cfg)
+	if p := task.Prompt(cfg, nil, nil); !strings.Contains(p, link) || !strings.Contains(p, "Extra instructions: backend only") {
+		t.Errorf("prompt with notes = %q", p)
+	}
+	cfg.Prompts = map[string]string{"link": "Read {id}"}
+	if p := task.Prompt(cfg, nil, nil); !strings.HasPrefix(p, "Read "+link) {
+		t.Errorf("[prompts] link not used: %q", p)
+	}
+}
+
+// Work started without a task gets a branch like agent-1117-0937. Read
+// back as a workspace label, it is no issue for ship, review or board.
+func TestTasklessLabel(t *testing.T) {
+	for _, label := range []string{"agent-1117-0937", "agent-1117-0937-2"} {
+		if task := parseTask([]string{label}, "", defaultConfig()); task.Kind != "prompt" || task.ID != "" {
+			t.Errorf("%s: %+v", label, task)
+		}
+	}
+	if task := parseTask([]string{"ENG-1117"}, "", defaultConfig()); task.ID != "ENG-1117" {
+		t.Errorf("ENG-1117: %+v", task)
+	}
+}

@@ -246,7 +246,7 @@ func resolveLink(args []string, force string, cfg Config) (*resolved, error) {
 		return nil, nil
 	}
 	url := args[0]
-	if t, ok := parseURL(url); !ok || t.Kind != "prompt" {
+	if t, ok := parseURL(url); !ok || t.Kind != "link" {
 		return nil, nil
 	}
 	if r, ok := loadResolved(url); ok {

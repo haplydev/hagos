@@ -1742,9 +1742,9 @@ func TestParseGitHub(t *testing.T) {
 		{args: []string{"30"}, kind: "github", id: "#30"},
 		{args: []string{"kolonialno/navegante#1437"}, kind: "github", id: "kolonialno/navegante#1437", repo: "kolonialno/navegante"},
 		{args: []string{"https://github.com/hanse/agentctl/issues/12"}, kind: "github", id: "hanse/agentctl#12", repo: "hanse/agentctl"},
-		{args: []string{"https://github.com/hanse/agentctl/pull/12"}, kind: "prompt"}, // a PR is not an issue
-		{args: []string{"30", "tests", "are", "flaky"}, kind: "prompt"},               // a number in a sentence
-		{args: []string{"ENG-30"}, kind: "issue", id: "ENG-30"},                       // still Linear or Sentry
+		{args: []string{"https://github.com/hanse/agentctl/pull/12"}, kind: "link"}, // a PR is not an issue
+		{args: []string{"30", "tests", "are", "flaky"}, kind: "prompt"},             // a number in a sentence
+		{args: []string{"ENG-30"}, kind: "issue", id: "ENG-30"},                     // still Linear or Sentry
 	} {
 		got := parseTask(tt.args, "", cfg)
 		if got.Kind != tt.kind || (tt.id != "" && got.ID != tt.id) || got.Repo != tt.repo || got.Notes != tt.notes && tt.notes != "" {
