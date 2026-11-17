@@ -293,3 +293,55 @@ func TestTasklessLabel(t *testing.T) {
 		t.Errorf("ENG-1117: %+v", task)
 	}
 }
+
+// The branch of a link, plugin or prompt task can look like an issue ID
+// (slack-p17…, github-12). It comes back as the workspace label, and ship,
+// review and board must not take it for one: the task file knows better.
+func TestIssueOfRoundTrip(t *testing.T) {
+	cfg := defaultConfig()
+	now := time.Date(2026, 11, 17, 9, 37, 0, 0, time.UTC)
+	check := func(task Task, wantID string) {
+		t.Helper()
+		branch := task.Branch(now)
+		dir := t.TempDir()
+		if err := writeIn(dir, taskFile, []byte(task.Summary()+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got := issueOf(task.Label(branch), dir, "you/"+branch, cfg); got.ID != wantID {
+			t.Errorf("%s %s (branch %s): issue = %+v, want %q", task.Kind, firstNonEmpty(task.ID, task.Notes), branch, got, wantID)
+		}
+	}
+	for _, link := range []string{
+		"https://oda.slack.com/archives/C1/p1700000000123456",
+		"https://github.com/other/repo/pull/12",
+		"https://example.com/page-2",
+		"https://www.notion.so/team/Spec-abc123",
+	} {
+		check(parseTask([]string{link}, "", cfg), "")
+	}
+	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack"}.task(""), "")
+	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Title: "ios 17 crash"}.task(""), "")
+	check(parseTask([]string{"fix login on ios 17"}, "", cfg), "")
+	check(parseTask([]string{"30 tests are flaky"}, "", cfg), "")
+	check(parseTask([]string{"https://acme.sentry.io/issues/6123456/"}, "", cfg), "")
+
+	check(parseTask([]string{"ENG-42"}, "linear", cfg), "ENG-42")
+	check(parseTask([]string{"https://linear.app/acme/issue/ENG-42/fix-zoom"}, "", cfg), "ENG-42")
+	check(parseTask([]string{"MYAPP-JS-19E"}, "", cfg), "MYAPP-JS-19E")
+	check(parseTask([]string{"ENG-1", "backend only"}, "", cfg), "ENG-1")
+	gh := parseTask([]string{"github", "30"}, "", cfg)
+	gh.Title = "Login fails"
+	check(gh, "#30")
+
+	// Without a task file (an older worktree), the label still counts.
+	if got := issueOf("ENG-7", t.TempDir(), "you/eng-7-x", cfg); got.ID != "ENG-7" {
+		t.Errorf("label only: %+v", got)
+	}
+}
+
+func TestLinkBranchEmpty(t *testing.T) {
+	task := parseTask([]string{"https://例え.jp/"}, "", defaultConfig())
+	if b := task.Branch(time.Date(2026, 11, 17, 9, 37, 0, 0, time.UTC)); b != "agent-1117-0937" {
+		t.Errorf("branch = %q", b)
+	}
+}

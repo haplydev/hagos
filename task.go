@@ -225,7 +225,9 @@ func (t Task) Branch(now time.Time) string {
 	case "github":
 		return slugify("gh-"+t.Number()+" "+t.Title, 50)
 	case "link":
-		return linkBranch(t.ID)
+		if b := linkBranch(t.ID); b != "" {
+			return b
+		}
 	case "plugin":
 		if t.Title == "" {
 			return slugify(t.Plugin+" "+now.Format("0102-1504"), 50)
@@ -365,6 +367,48 @@ func (t Task) Summary() string {
 		return strings.TrimSpace(t.ID + " " + t.Notes)
 	}
 	return strings.Join(strings.Fields(t.Notes), " ")
+}
+
+// issueOf is the issue t's work is for, or an empty Task: only Linear,
+// Sentry and GitHub issues, never a link.
+func (a *app) issueOf(t *target) Task {
+	return issueOf(workspaceLabel(a.h, t.ws), t.path, t.branch, t.cfg)
+}
+
+// issueOf reads the task file the start wrote, which knows. The workspace
+// label is only a guess, for worktrees without one: it is the branch for
+// anything but an issue, and a branch can look like an issue ID
+// (slack-p1700000000123456, github-12, fix-login-on-ios-17).
+func issueOf(label, worktree, branch string, cfg Config) Task {
+	if loopOfBranch(branch) != "" || taskless.MatchString(branch) {
+		return Task{} // loop-ux-1025-1415 and agent-1117-0937 are no issue
+	}
+	t := parseTask([]string{label}, "", cfg)
+	if data, err := os.ReadFile(filepath.Join(worktree, taskFile)); err == nil {
+		// Only where Summary puts the ID ("Linear ENG-1 ...", "GitHub #30
+		// ...", "ENG-1 ..."): a number in free text must not close issue 30.
+		t = Task{}
+		f := strings.Fields(string(data))
+		force := ""
+		switch {
+		case len(f) > 1 && (f[0] == "Linear" || f[0] == "Sentry"):
+			force, f = strings.ToLower(f[0]), f[1:]
+		case len(f) > 1 && f[0] == "GitHub":
+			f = f[1:]
+		case len(f) > 0 && digitsOnly.MatchString(f[0]):
+			f = nil
+		}
+		if len(f) > 0 {
+			t = parseTask(f[:1], force, cfg)
+		}
+	}
+	switch t.Kind {
+	case "linear", "sentry", "issue", "github":
+		if t.ID != "" && !strings.HasPrefix(t.ID, "http") {
+			return t
+		}
+	}
+	return Task{}
 }
 
 // saveTask remembers what an agent was started with, in the worktree.

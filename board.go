@@ -67,7 +67,7 @@ func (a *app) board(args []string) error {
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, name)
 	vars["base"] = shortRef(t.path, reviewBase(t))
 	vars["issue"] = ""
-	if task := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg); task.ID != "" && task.Kind != "prompt" {
+	if task := a.issueOf(t); task.ID != "" {
 		vars["issue"] = fmt.Sprintf(" Show how the change solves issue %s.", task.ID)
 	}
 	prompt := expand(firstNonEmpty(t.cfg.Prompts["board"], defaultBoardPrompt), vars)

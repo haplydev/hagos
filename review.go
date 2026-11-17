@@ -183,9 +183,9 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 	if earlier > 0 {
 		vars["earlier"] = fmt.Sprintf(" This branch was reviewed before: the earlier reviews are in %s (oldest first). Check which of those findings are fixed now; do not repeat fixed ones, and say so when an earlier finding is still open.", filepath.Join(t.path, reviewsDir))
 	}
-	if task := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg); task.Kind == "github" {
+	if task := a.issueOf(t); task.Kind == "github" {
 		vars["issue"] = fmt.Sprintf(" The branch is for GitHub issue %s: read it with `%s` and check that the change does what was asked.", task.ID, task.githubView())
-	} else if task.ID != "" && task.Kind != "prompt" {
+	} else if task.ID != "" {
 		vars["issue"] = fmt.Sprintf(" The branch is for issue %s: look it up (Linear or Sentry) and check that the change does what was asked.", task.ID)
 	}
 	prompt := expand(firstNonEmpty(t.cfg.Prompts["review"], defaultReviewPrompt), vars)
