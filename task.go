@@ -384,12 +384,12 @@ func issueOf(label, worktree, branch string, cfg Config) Task {
 		return Task{} // loop-ux-1025-1415 and agent-1117-0937 are no issue
 	}
 	t := parseTask([]string{label}, "", cfg)
-	if data, err := os.ReadFile(filepath.Join(worktree, taskFile)); err == nil {
+	if data, err := readIn(worktree, taskFile); err == nil {
 		// Only where Summary puts the ID ("Linear ENG-1 ...", "GitHub #30
 		// ...", "ENG-1 ..."): a number in free text must not close issue 30.
 		t = Task{}
 		f := strings.Fields(string(data))
-		force := ""
+		force, bare := "", false
 		switch {
 		case len(f) > 1 && (f[0] == "Linear" || f[0] == "Sentry"):
 			force, f = strings.ToLower(f[0]), f[1:]
@@ -397,9 +397,17 @@ func issueOf(label, worktree, branch string, cfg Config) Task {
 			f = f[1:]
 		case len(f) > 0 && digitsOnly.MatchString(f[0]):
 			f = nil
+		default:
+			bare = true
 		}
 		if len(f) > 0 {
 			t = parseTask(f[:1], force, cfg)
+		}
+		// "ENG-1 notes" is an issue task, but a prompt typed as one
+		// argument ("ios-17 login crash") reads the same. An issue task's
+		// workspace is named after the issue; a prompt's after its branch.
+		if bare && label != "" && !strings.EqualFold(label, t.ID) {
+			t = Task{}
 		}
 	}
 	switch t.Kind {

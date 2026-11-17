@@ -323,6 +323,7 @@ func TestIssueOfRoundTrip(t *testing.T) {
 	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Title: "ios 17 crash"}.task(""), "")
 	check(parseTask([]string{"fix login on ios 17"}, "", cfg), "")
 	check(parseTask([]string{"30 tests are flaky"}, "", cfg), "")
+	check(parseTask([]string{"ios-17 login crash"}, "", cfg), "") // one quoted argument
 	check(parseTask([]string{"https://acme.sentry.io/issues/6123456/"}, "", cfg), "")
 
 	check(parseTask([]string{"ENG-42"}, "linear", cfg), "ENG-42")
@@ -333,6 +334,12 @@ func TestIssueOfRoundTrip(t *testing.T) {
 	gh.Title = "Login fails"
 	check(gh, "#30")
 
+	// A gone workspace has no label: the task file alone counts.
+	dir := t.TempDir()
+	writeIn(dir, taskFile, []byte("ENG-1 backend only\n"), 0o644)
+	if got := issueOf("", dir, "you/eng-1", cfg); got.ID != "ENG-1" {
+		t.Errorf("no label: %+v", got)
+	}
 	// Without a task file (an older worktree), the label still counts.
 	if got := issueOf("ENG-7", t.TempDir(), "you/eng-7-x", cfg); got.ID != "ENG-7" {
 		t.Errorf("label only: %+v", got)
