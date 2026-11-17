@@ -552,6 +552,17 @@ func TestDescribeWork(t *testing.T) {
 			t.Errorf("describeWork(%q) = %q, want %q", c.title, got, c.want)
 		}
 	}
+	// A prefix without a space after it is only cut when it is the whole title.
+	claude, _ := harnessFor("claude")
+	pi, _ := harnessFor("pi")
+	for title, want := range map[string]string{"Claude Code": "", "Claude Code plugin hooks": "Claude Code plugin hooks", "Claude Codex setup": "Claude Codex setup"} {
+		if got := claude.cleanTitle(title); got != want {
+			t.Errorf("cleanTitle(%q) = %q, want %q", title, got, want)
+		}
+	}
+	if got := pi.cleanTitle("π - fix login"); got != "fix login" {
+		t.Errorf("pi cleanTitle = %q", got)
+	}
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
 	os.WriteFile(filepath.Join(wt, taskFile), []byte("Linear ENG-1 backend only\n"), 0o644)
 	if got := describeWork("claude", "Claude Code", wt); got != "Linear ENG-1 backend only" {

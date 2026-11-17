@@ -176,10 +176,11 @@ func (h harness) skillPath(home string) string {
 }
 
 // cleanTitle takes away what the harness puts in its terminal title that is
-// not about the work.
+// not about the work. A prefix that does not end in a space is only taken
+// away when it is the whole title: "Claude Code plugin hooks" is a topic.
 func (h harness) cleanTitle(title string) string {
 	if h.titlePrefix != "" {
-		if rest, ok := strings.CutPrefix(title, h.titlePrefix); ok {
+		if rest, ok := strings.CutPrefix(title, h.titlePrefix); ok && (rest == "" || strings.HasSuffix(h.titlePrefix, " ")) {
 			return strings.TrimSpace(rest)
 		}
 	}

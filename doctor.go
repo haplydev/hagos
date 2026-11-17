@@ -65,7 +65,7 @@ func (a *app) doctor() error {
 	// The other harnesses that are installed, so you know you can use them.
 	userHome, _ := os.UserHomeDir()
 	for _, h := range harnesses {
-		if !h.installed() || h.kind == a.cfg.kind() || h.kind == harnessKind(a.cfg.ReviewHarness) || (h.kind == "codex" && a.cfg.ReviewHarness == "") {
+		if !h.installed() || h.kind == a.cfg.kind() || h.kind == firstNonEmpty(harnessKind(a.cfg.ReviewHarness), "claude") || (h.kind == "codex" && a.cfg.ReviewHarness == "") {
 			continue
 		}
 		d.tool(h.kind, []string{"--version"}, false, "", "use it with --harness "+h.name)
