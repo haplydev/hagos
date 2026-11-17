@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 // event is what agentctl's event hook sends on stdin (the fields we use).
@@ -41,6 +42,10 @@ func (c config) events() []string {
 
 // handleEvent answers in Slack for work that came from Slack: a reply in
 // the thread with the PR, and an emoji on the message when it is merged.
+//
+// The task comes from a file in the worktree, which the agent can write. So
+// it only answers in a thread that resolve read for work (threads.json),
+// never in any channel a link names.
 func handleEvent(c *client, cfg config, r io.Reader) error {
 	var ev event
 	if err := json.NewDecoder(r).Decode(&ev); err != nil {
@@ -49,72 +54,109 @@ func handleEvent(c *client, cfg config, r io.Reader) error {
 	if ev.Task == nil || ev.Task.Plugin != "slack" || ev.PR == nil {
 		return nil // not ours
 	}
+	if !(ev.Type == "pr" && cfg.Reply) && !(ev.Type == "merged" && cfg.MergedEmoji != "") {
+		return nil
+	}
 	l, err := parseLink(ev.Task.ID)
 	if err != nil {
 		return nil // not a Slack message
 	}
-	done, err := loadDoneEvents()
+	done, err := load(doneEventsFile())
 	if err != nil {
 		return err
 	}
-	if slices.Contains(done, ev.ID) {
-		return nil // agentctl sends again when unsure
+	// agentctl sends again when unsure, and a worktree it could not see for
+	// a while comes back with new events: one answer per PR and type.
+	doneKey := ev.Type + " " + ev.PR.URL
+	if slices.Contains(done, ev.ID) || slices.Contains(done, doneKey) {
+		return nil
 	}
-	switch {
-	case ev.Type == "pr" && cfg.Reply:
-		root := l.ThreadTS
-		if root == "" {
-			// A link to a reply may lack thread_ts: Slack wants the root.
-			if msgs, err := c.thread(l.Channel, l.TS); err == nil && len(msgs) > 0 {
-				root = msgs[0].ThreadTS
-			}
+	root := l.ThreadTS
+	if root == "" {
+		// A link to a reply may lack thread_ts: Slack wants the root.
+		msgs, err := c.thread(l.Channel, l.TS)
+		if err != nil {
+			return err
 		}
-		text := fmt.Sprintf("Opened a PR: <%s|#%d %s>", ev.PR.URL, ev.PR.Number, ev.PR.Title)
-		err = c.call("chat.postMessage", url.Values{"channel": {l.Channel}, "thread_ts": {firstNonEmpty(root, l.TS)},
+		if len(msgs) > 0 {
+			root = msgs[0].ThreadTS
+		}
+	}
+	root = firstNonEmpty(root, l.TS)
+	threads, err := load(threadsFile())
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(threads, l.Channel+"/"+root) {
+		fmt.Fprintf(os.Stderr, "not answering in %s: no work started from that thread here\n", ev.Task.ID)
+		return nil
+	}
+	switch ev.Type {
+	case "pr":
+		text := fmt.Sprintf("Opened a PR: <%s|#%d %s>", ev.PR.URL, ev.PR.Number, mrkdwnEscape(ev.PR.Title))
+		err = c.call("chat.postMessage", url.Values{"channel": {l.Channel}, "thread_ts": {root},
 			"text": {text}, "unfurl_links": {"false"}}, nil)
-	case ev.Type == "merged" && cfg.MergedEmoji != "":
+	case "merged":
 		err = c.call("reactions.add", url.Values{"channel": {l.Channel}, "timestamp": {l.TS}, "name": {cfg.MergedEmoji}}, nil)
 		var se *slackError
 		if errors.As(err, &se) && se.Code == "already_reacted" {
 			err = nil
 		}
-	default:
-		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return saveDoneEvents(append(done, ev.ID))
+	return remember(doneEventsFile(), doneEventsKept, ev.ID, doneKey)
 }
 
-const doneEventsKept = 1000
+// mrkdwnEscape makes text safe in Slack's mrkdwn: &, < and > are its own.
+func mrkdwnEscape(s string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(s)
+}
+
+const (
+	doneEventsKept = 2000
+	threadsKept    = 2000
+)
 
 func doneEventsFile() string { return filepath.Join(stateDir(), "events-done.json") }
+func threadsFile() string    { return filepath.Join(stateDir(), "threads.json") }
 
-func loadDoneEvents() ([]string, error) {
-	var ids []string
-	data, err := os.ReadFile(doneEventsFile())
+// load reads a list of keys, oldest first.
+func load(path string) ([]string, error) {
+	var keys []string
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	_ = json.Unmarshal(data, &ids)
-	return ids, nil
+	_ = json.Unmarshal(data, &keys)
+	return keys, nil
 }
 
-func saveDoneEvents(ids []string) error {
-	if len(ids) > doneEventsKept {
-		ids = ids[len(ids)-doneEventsKept:]
-	}
-	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
+// remember adds keys to the list in path, and keeps the newest kept.
+func remember(path string, kept int, keys ...string) error {
+	list, err := load(path)
+	if err != nil {
 		return err
 	}
-	data, _ := json.Marshal(ids)
-	tmp := doneEventsFile() + ".tmp"
+	for _, k := range keys {
+		if !slices.Contains(list, k) {
+			list = append(list, k)
+		}
+	}
+	if len(list) > kept {
+		list = list[len(list)-kept:]
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, _ := json.Marshal(list)
+	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, doneEventsFile())
+	return os.Rename(tmp, path)
 }

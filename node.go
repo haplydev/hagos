@@ -470,8 +470,9 @@ type nodeEvent struct {
 	Routes   []remoteRoute `json:"routes"`
 	// The worktrees agentctl made here, for plugin events. nil from an
 	// agentctl that does not send them.
-	Worktrees *[]remoteWorktree `json:"worktrees,omitempty"`
-	Error     string            `json:"error,omitempty"` // herdr does not answer; the rest is not news
+	Worktrees   *[]remoteWorktree `json:"worktrees,omitempty"`
+	UnreadRepos []string          `json:"unreadRepos,omitempty"` // repos whose worktrees are unknown now (not gone)
+	Error       string            `json:"error,omitempty"`       // herdr does not answer; the rest is not news
 }
 
 const eventsHeartbeat = 15 * time.Second
@@ -516,8 +517,8 @@ func (a *app) nodeEvents() error {
 					Agent: rt.agent, Localhost: rt.localhost, HTTPS: rt.https})
 			}
 		}
-		wts := localWorktrees(a.cfg)
-		ev.Worktrees = &wts
+		wts, unread := localWorktrees(a.cfg)
+		ev.Worktrees, ev.UnreadRepos = &wts, unread
 		data, _ := json.Marshal(ev)
 		if string(data) != last || time.Since(lastAt) >= eventsHeartbeat {
 			if _, err := w.Write(append(data, '\n')); err != nil {

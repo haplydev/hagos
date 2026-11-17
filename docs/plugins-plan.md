@@ -15,6 +15,9 @@ Where the build differs from the plan below:
 - **Events: the node sends its worktrees.** `node events` sends `worktrees` (name, path, repo, GitHub owner/name, branch, task) next to the agents, since an agent that exits is no destroyed worktree. An older agentctl does not send them, and the hub makes no events for that machine until `machine sync`. No protocol bump.
 - **Events: the hub asks GitHub itself.** One GraphQL call per repo with worktrees, at most once a minute, with the newest PR of each branch. It works the same for worktrees on the VMs, and only runs when a plugin wants `pr`, `merged` or `closed`. The PR checks we had (`auto_pr_feedback`, the phone's list) only cover some local worktrees.
 - **Events: `repo` is GitHub's owner/name** (the folder name without GitHub). A `failed` event also has `start`, what was typed. `notify` has no `url`.
+- **Events: a repo that cannot be read is not gone.** `node events` also sends `unreadRepos` (a config this agentctl cannot read, a git error): their worktrees keep their last state, with no `destroyed`. A worktree that shows up with a PR already open gets only `started`, not `pr`.
+- **Events: the task is known from the first look.** `launch` writes `.agentctl/task.json` right after `git worktree add`, before `prepare`.
+- **The Slack plugin answers only in threads `resolve` read** (`threads.json` in its state folder), since the task comes from a file the agent can write. It answers once per PR and type, whatever the event ID.
 - **Events: old state is no news.** `events.json` older than a day (events were off, or the Mac slept long) is not compared with: the watch only notes what it sees, as the first time.
 
 ## What a plugin is

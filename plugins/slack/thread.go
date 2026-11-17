@@ -76,6 +76,10 @@ func resolve(c *client, cfg config, s string) (resolved, error) {
 	if len(msgs) == 0 {
 		return resolved{}, fmt.Errorf("no message at %s", s)
 	}
+	// Events answer only in threads work started from (event.go).
+	if err := remember(threadsFile(), threadsKept, l.Channel+"/"+root); err != nil {
+		return resolved{}, err
+	}
 	return resolved{
 		Title:   title(c, msgs[0].Text),
 		Repo:    cfg.repoFor(ch),

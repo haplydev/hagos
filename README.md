@@ -362,7 +362,7 @@ reply = true                              # reply in the thread with the PR (pos
 merged_emoji = "white_check_mark"         # react on the message when the PR is merged
 ```
 
-The plugin checks your reactions every 30 seconds (`poll`), with your own token, so only your reactions count, and it catches up when the Mac wakes. Reactions from before you turned it on start nothing. A reaction on a reply means the whole thread, with that reply marked. Put `[plugins.slack]` in one machine's own config only, or each of them starts the thread. `reply` and `merged_emoji` are off until you set them. They need the `chat:write` and `reactions:write` scopes: an app made before they were in the manifest must get them and be installed again (`agentctl doctor` tells you).
+The plugin checks your reactions every 30 seconds (`poll`), with your own token, so only your reactions count, and it catches up when the Mac wakes. Reactions from before you turned it on start nothing. A reaction on a reply means the whole thread, with that reply marked. Put `[plugins.slack]` in one machine's own config only, or each of them starts the thread. `reply` and `merged_emoji` are off until you set them. It only answers in threads that work was started from. They need the `chat:write` and `reactions:write` scopes: an app made before they were in the manifest must get them and be installed again (`agentctl doctor` tells you).
 
 ## Machines
 

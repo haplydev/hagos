@@ -93,41 +93,49 @@ var (
 
 // remoteWorktree is a worktree agentctl made, as `node events` sends it.
 type remoteWorktree struct {
-	Name   string     `json:"name"`
-	Path   string     `json:"path"`
-	Repo   string     `json:"repo"`             // the repo's folder name
-	GitHub string     `json:"github,omitempty"` // owner/name on GitHub
-	Branch string     `json:"branch"`
-	Task   *eventTask `json:"task,omitempty"`
+	Name    string     `json:"name"`
+	Path    string     `json:"path"`
+	Primary string     `json:"primary"`          // the repo's main checkout
+	Repo    string     `json:"repo"`             // the repo's folder name
+	GitHub  string     `json:"github,omitempty"` // owner/name on GitHub
+	Branch  string     `json:"branch"`
+	Task    *eventTask `json:"task,omitempty"`
 }
 
 var worktreeCache struct {
 	sync.Mutex
-	at   time.Time
-	list []remoteWorktree
+	at     time.Time
+	list   []remoteWorktree
+	unread []string
 }
 
 // localWorktrees lists the worktrees agentctl made on this machine, in
-// every repo it knows. The list is kept for 15 seconds: node events asks
-// every 2.
-func localWorktrees(cfg Config) []remoteWorktree {
+// every repo it knows, and the repos (main checkouts) it could not read:
+// their worktrees are not gone, only unknown. The list is kept for 15
+// seconds: node events asks every 2.
+func localWorktrees(cfg Config) (list []remoteWorktree, unread []string) {
 	worktreeCache.Lock()
 	defer worktreeCache.Unlock()
 	if time.Since(worktreeCache.at) < 15*time.Second {
-		return slices.Clone(worktreeCache.list)
+		return slices.Clone(worktreeCache.list), slices.Clone(worktreeCache.unread)
 	}
-	list := []remoteWorktree{}
+	list = []remoteWorktree{}
 	for _, kr := range knownRepos(cfg) {
 		r, err := findRepo(kr.Path)
 		if err != nil {
+			unread = append(unread, kr.Path)
 			continue
 		}
+		// A config this agentctl cannot read (a newer key, a typo while
+		// you edit it) must not make the worktrees look gone.
 		rc, err := loadConfig(r)
 		if err != nil {
+			unread = append(unread, r.Primary)
 			continue
 		}
 		wts, err := r.Worktrees()
 		if err != nil {
+			unread = append(unread, r.Primary)
 			continue
 		}
 		root := rc.worktreeRoot(r)
@@ -140,12 +148,12 @@ func localWorktrees(cfg Config) []remoteWorktree {
 			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
 				continue
 			}
-			list = append(list, remoteWorktree{Name: filepath.Base(wt.Path), Path: wt.Path, Repo: r.Name,
-				GitHub: slug, Branch: wt.Branch, Task: readTaskJSON(wt.Path)})
+			list = append(list, remoteWorktree{Name: filepath.Base(wt.Path), Path: wt.Path, Primary: r.Primary,
+				Repo: r.Name, GitHub: slug, Branch: wt.Branch, Task: readTaskJSON(wt.Path)})
 		}
 	}
-	worktreeCache.at, worktreeCache.list = time.Now(), list
-	return slices.Clone(list)
+	worktreeCache.at, worktreeCache.list, worktreeCache.unread = time.Now(), list, unread
+	return slices.Clone(list), slices.Clone(unread)
 }
 
 // --- who wants which events, and their queues ---
@@ -425,14 +433,15 @@ func (ew *eventWatcher) tick(cfg Config, fleet []machineState) {
 	}
 	go func() {
 		defer ew.running.Unlock()
-		ew.check(fleet, localWorktrees(cfg))
+		local, unread := localWorktrees(cfg)
+		ew.check(fleet, local, unread)
 	}()
 }
 
 // check compares what the machines have now with the last state, sends
 // the difference as events and keeps the new state. The first time, it only
 // keeps the state: what was there before is no news.
-func (ew *eventWatcher) check(fleet []machineState, local []remoteWorktree) {
+func (ew *eventWatcher) check(fleet []machineState, local []remoteWorktree, localUnread []string) {
 	old, had := loadEventState()
 	cur := map[string]worktreeState{}
 	add := func(machine string, list []remoteWorktree) {
@@ -446,6 +455,10 @@ func (ew *eventWatcher) check(fleet []machineState, local []remoteWorktree) {
 	}
 	add(localName(), local)
 	seen := map[string]bool{localName(): true} // machines whose worktrees we know now
+	unread := map[string]bool{}                // machine|repo: its worktrees are unknown now
+	for _, p := range localUnread {
+		unread[localName()+"|"+p] = true
+	}
 	followed := map[string]bool{}
 	for _, st := range fleet {
 		followed[st.m.Name] = true
@@ -453,20 +466,24 @@ func (ew *eventWatcher) check(fleet []machineState, local []remoteWorktree) {
 		if st.online && !st.herdrDown && st.ev.Worktrees != nil {
 			seen[st.m.Name] = true
 			add(st.m.Name, *st.ev.Worktrees)
+			for _, p := range st.ev.UnreadRepos {
+				unread[st.m.Name+"|"+p] = true
+			}
 		}
 	}
-	// A machine we cannot reach now keeps what it had; one no longer
-	// followed is dropped without events.
+	// A machine we cannot reach now, or a repo it cannot read, keeps what
+	// it had; a machine no longer followed is dropped without events.
 	var gone []worktreeState
 	for _, key := range sortedKeys(old.Worktrees) {
 		o := old.Worktrees[key]
+		if _, ok := cur[key]; ok {
+			continue
+		}
 		switch {
-		case !seen[o.Machine] && followed[o.Machine]:
+		case !seen[o.Machine] && followed[o.Machine], unread[o.Machine+"|"+o.Primary]:
 			cur[key] = o
 		case seen[o.Machine]:
-			if _, ok := cur[key]; !ok {
-				gone = append(gone, o)
-			}
+			gone = append(gone, o)
 		}
 	}
 
@@ -493,10 +510,9 @@ func diffEvents(old, cur map[string]worktreeState, gone []worktreeState, prEvent
 		o, ok := old[key]
 		switch {
 		case !ok:
+			// Only started: a worktree that comes with a PR already open
+			// (one we could not see for a while) has had its pr event.
 			out = append(out, c.event("started"))
-			if prEvents && c.PR != 0 && c.PRState == "OPEN" {
-				out = append(out, c.event("pr"))
-			}
 		case prEvents:
 			out = append(out, prEventsBetween(o, c)...)
 		}

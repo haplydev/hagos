@@ -228,7 +228,7 @@ func TestEvent(t *testing.T) {
 	c := f.serve(t)
 	ev := func(id, typ, plugin, link string) *strings.Reader {
 		return strings.NewReader(`{"id":"` + id + `","type":"` + typ + `","task":{"kind":"plugin","plugin":"` + plugin + `","id":"` + link + `"},` +
-			`"pr":{"number":53,"url":"https://github.com/o/myapp/pull/53","title":"Fix checkout on Safari"}}`)
+			`"pr":{"number":53,"url":"https://github.com/o/myapp/pull/53","title":"Fix <Suspense> & checkout"}}`)
 	}
 	sent := func() (calls []string, forms []url.Values) {
 		f.mu.Lock()
@@ -253,6 +253,21 @@ func TestEvent(t *testing.T) {
 		t.Errorf("events = %v", got)
 	}
 
+	// A thread no work started from (the agent can write the task file):
+	// nothing is posted there.
+	if err := handleEvent(c, cfg, ev("1b", "pr", "slack", "https://oda.slack.com/archives/C9/p1700000000000100?thread_ts=1700000000.000100")); err != nil {
+		t.Fatal(err)
+	}
+	if calls, _ := sent(); len(calls) != 0 {
+		t.Errorf("answered in a thread it did not start from: %v", calls)
+	}
+
+	// resolve reads the thread for work: now it may answer there.
+	if _, err := resolve(c, cfg, root); err != nil {
+		t.Fatal(err)
+	}
+	sent()
+
 	// A PR: a reply in the thread. A link to a reply finds the root.
 	if err := handleEvent(c, cfg, ev("2", "pr", "slack", reply)); err != nil {
 		t.Fatal(err)
@@ -262,12 +277,14 @@ func TestEvent(t *testing.T) {
 		t.Fatalf("calls = %v", calls)
 	}
 	if p := forms[1]; p.Get("channel") != "C1" || p.Get("thread_ts") != "1700000000.000100" ||
-		p.Get("text") != "Opened a PR: <https://github.com/o/myapp/pull/53|#53 Fix checkout on Safari>" {
+		p.Get("text") != "Opened a PR: <https://github.com/o/myapp/pull/53|#53 Fix &lt;Suspense&gt; &amp; checkout>" {
 		t.Errorf("postMessage = %v", p)
 	}
 
-	// The same event again (agentctl was unsure it went): not posted twice.
+	// The same event again (agentctl was unsure it went), or a new pr event
+	// for the same PR: not posted twice.
 	_ = handleEvent(c, cfg, ev("2", "pr", "slack", reply))
+	_ = handleEvent(c, cfg, ev("2b", "pr", "slack", root))
 	if calls, _ := sent(); len(calls) != 0 {
 		t.Errorf("posted twice: %v", calls)
 	}
@@ -277,7 +294,7 @@ func TestEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls, forms = sent()
-	if strings.Join(calls, ",") != "reactions.add" || forms[0].Get("timestamp") != "1700000000.000100" || forms[0].Get("name") != "white_check_mark" {
+	if strings.Join(calls, ",") != "conversations.replies,reactions.add" || forms[1].Get("timestamp") != "1700000000.000100" || forms[1].Get("name") != "white_check_mark" {
 		t.Errorf("calls = %v %v", calls, forms)
 	}
 	// It is there already: fine.

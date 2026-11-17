@@ -39,7 +39,7 @@ func TestDiffEvents(t *testing.T) {
 	}{
 		{"nothing changed", states(wt("a", 1, "OPEN")), states(wt("a", 1, "OPEN")), nil, true, ""},
 		{"started", states(), states(wt("a", 0, "")), nil, true, "started:a"},
-		{"started with an open PR", states(), states(wt("a", 3, "OPEN")), nil, true, "started:a pr:a"},
+		{"started with an open PR (seen again after a while)", states(), states(wt("a", 3, "OPEN")), nil, true, "started:a"},
 		{"started on a merged PR", states(), states(wt("a", 3, "MERGED")), nil, true, "started:a"},
 		{"a PR", states(wt("a", 0, "")), states(wt("a", 3, "OPEN")), nil, true, "pr:a"},
 		{"a PR merged at once", states(wt("a", 0, "")), states(wt("a", 3, "MERGED")), nil, true, "pr:a merged:a"},
@@ -79,7 +79,7 @@ func TestEventWatcher(t *testing.T) {
 		_ = saveEventQueue("fake", nil)
 		return s
 	}
-	a := remoteWorktree{Name: "a", Path: "/w/a", Repo: "myapp", GitHub: "o/myapp", Branch: "you/a",
+	a := remoteWorktree{Name: "a", Path: "/w/a", Primary: "/r/myapp", Repo: "myapp", GitHub: "o/myapp", Branch: "you/a",
 		Task: &eventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1"}}
 	b := remoteWorktree{Name: "b", Path: "/w/b", Repo: "myapp", GitHub: "o/myapp", Branch: "you/b"}
 	vm := func(online bool, wts ...remoteWorktree) []machineState {
@@ -92,14 +92,14 @@ func TestEventWatcher(t *testing.T) {
 	ew := newEventWatcher()
 
 	// The first time is only the state: what was there is no news.
-	ew.check(vm(true, b), []remoteWorktree{a})
+	ew.check(vm(true, b), []remoteWorktree{a}, nil)
 	if got := queued(); got != "" {
 		t.Errorf("first look sent %q", got)
 	}
 
 	// A new worktree on the VM.
 	c := remoteWorktree{Name: "c", Path: "/w/c", Repo: "myapp", GitHub: "o/myapp", Branch: "you/c"}
-	ew.check(vm(true, b, c), []remoteWorktree{a})
+	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
 	if got := queued(); got != "started:c" {
 		t.Errorf("events = %q", got)
 	}
@@ -107,7 +107,7 @@ func TestEventWatcher(t *testing.T) {
 	// a gets a PR. GitHub is asked once a minute, unless a branch is new.
 	prs["you/a"] = ghPR{Number: 7, State: "OPEN", URL: "https://github.com/o/myapp/pull/7", Title: "Fix it"}
 	ew.prs = map[string]prLook{}
-	ew.check(vm(true, b, c), []remoteWorktree{a})
+	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
 	evs := loadEventQueue("fake")
 	if got := queued(); got != "pr:a" {
 		t.Fatalf("events = %q", got)
@@ -117,29 +117,37 @@ func TestEventWatcher(t *testing.T) {
 		t.Errorf("event = %+v", ev)
 	}
 	before := asked
-	ew.check(vm(true, b, c), []remoteWorktree{a})
+	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
 	if asked != before {
 		t.Error("GitHub asked again within a minute")
 	}
 
 	// The VM goes offline, or runs an old agentctl: its worktrees are kept,
 	// not destroyed.
-	ew.check(vm(false), []remoteWorktree{a})
-	ew.check(vm(true), []remoteWorktree{a})
+	ew.check(vm(false), []remoteWorktree{a}, nil)
+	ew.check(vm(true), []remoteWorktree{a}, nil)
 	if got := queued(); got != "" {
 		t.Errorf("events from a machine we cannot see: %q", got)
+	}
+
+	// The repo cannot be read for a while (a config key this agentctl does
+	// not know): a is unknown, not gone, and its PR is not news again later.
+	ew.check(vm(true, b, c), nil, []string{"/r/myapp"})
+	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	if got := queued(); got != "" {
+		t.Errorf("events from an unread repo: %q", got)
 	}
 
 	// a is merged and auto gc removes it before the next look: it is
 	// looked up at once, and merged comes before destroyed.
 	prs["you/a"] = ghPR{Number: 7, State: "MERGED", URL: "https://github.com/o/myapp/pull/7", Title: "Fix it"}
-	ew.check(vm(true, b, c), nil)
+	ew.check(vm(true, b, c), nil, nil)
 	if got := queued(); got != "merged:a destroyed:a" {
 		t.Errorf("events = %q", got)
 	}
 
 	// Machines no longer followed are dropped without events.
-	ew.check(nil, nil)
+	ew.check(nil, nil, nil)
 	if got := queued(); got != "" {
 		t.Errorf("events = %q", got)
 	}
@@ -153,7 +161,7 @@ func TestEventWatcherStaleState(t *testing.T) {
 
 	// State from two days ago is old news, as when events were turned off.
 	_ = saveEventState(eventState{At: time.Now().Add(-48 * time.Hour), Worktrees: map[string]worktreeState{}})
-	newEventWatcher().check(nil, []remoteWorktree{{Name: "a", Path: "/w/a", Branch: "you/a"}})
+	newEventWatcher().check(nil, []remoteWorktree{{Name: "a", Path: "/w/a", Branch: "you/a"}}, nil)
 	if q := loadEventQueue("fake"); len(q) != 0 {
 		t.Errorf("events = %q", eventTypes(q))
 	}
@@ -279,12 +287,19 @@ func TestTaskJSONAndLocalWorktrees(t *testing.T) {
 	cfg.RepoPaths = []string{primary}
 	cfg.ReposDirs = nil
 	worktreeCache.at = time.Time{}
-	wts := localWorktrees(cfg)
-	if len(wts) != 1 {
+	wts, unread := localWorktrees(cfg)
+	if len(wts) != 1 || len(unread) != 0 {
 		t.Fatalf("worktrees = %+v", wts)
 	}
-	if w := wts[0]; w.Name != "feat" || w.Repo != "repo" || w.GitHub != "o/myapp" || w.Branch != "you/feat" || w.Task == nil || w.Task.Plugin != "slack" {
+	if w := wts[0]; w.Name != "feat" || w.Repo != "repo" || w.GitHub != "o/myapp" || w.Primary != r.Primary || w.Branch != "you/feat" || w.Task == nil || w.Task.Plugin != "slack" {
 		t.Errorf("worktree = %+v", w)
+	}
+
+	// A config it cannot read: the repo is unread, its worktrees not gone.
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("no_such_key = 1\n"), 0o644)
+	worktreeCache.at = time.Time{}
+	if wts, unread := localWorktrees(cfg); len(wts) != 0 || len(unread) != 1 || unread[0] != r.Primary {
+		t.Errorf("bad config: worktrees %+v, unread %v", wts, unread)
 	}
 	worktreeCache.at = time.Time{}
 }

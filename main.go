@@ -550,6 +550,7 @@ func (a *app) launch(task Task) error {
 	if _, err := git(a.r.Primary, addArgs...); err != nil {
 		return err
 	}
+	saveTaskJSON(a.r, path, task)
 
 	vars := templateVars(a.r, a.cfg, path, branch, slug)
 	for _, f := range a.cfg.Copy {
