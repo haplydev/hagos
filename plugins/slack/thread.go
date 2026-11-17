@@ -110,7 +110,8 @@ func threadMarkdown(c *client, ch channel, href, marked string, msgs []message) 
 		}
 		fmt.Fprintf(&b, "## %s%s · %s\n\n", mark, author(c, m), tsTime(m.TS).Format("2006-01-02 15:04"))
 		if text := strings.TrimSpace(plainText(c, m.Text)); text != "" {
-			b.WriteString(text + "\n\n")
+			b.WriteString(text)
+			b.WriteString("\n\n")
 		}
 		if len(m.Files) > 0 {
 			var names []string

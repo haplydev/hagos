@@ -171,12 +171,18 @@ func (pr *pluginRunner) runOnce(ctx context.Context, p plugin) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	pr.readStarts(p, out)
+	if err := pr.readStarts(p, out); err != nil {
+		// We stopped reading, so it would hang on its next line.
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return err
+	}
 	return cmd.Wait()
 }
 
-// readStarts starts the work in each line, once per key.
-func (pr *pluginRunner) readStarts(p plugin, r io.Reader) {
+// readStarts starts the work in each line, once per key, until the plugin
+// stops.
+func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {
@@ -195,6 +201,10 @@ func (pr *pluginRunner) readStarts(p plugin, r io.Reader) {
 		}
 		pr.start(p, s)
 	}
+	if err := sc.Err(); err != nil {
+		return fmt.Errorf("reading its output: %w", err)
+	}
+	return nil
 }
 
 // startWork starts s like the phone does, so the phone shows how it goes.
