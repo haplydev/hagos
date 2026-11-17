@@ -111,8 +111,13 @@ func (p plugin) command(ctx context.Context, args ...string) *exec.Cmd {
 func (p plugin) env() []string {
 	conf, _ := json.Marshal(p.Conf)
 	_ = os.MkdirAll(p.stateDir(), 0o700)
-	return append(os.Environ(), "AGENTCTL_PLUGIN="+p.Name, "AGENTCTL_PLUGIN_CONFIG="+string(conf),
+	env := append(os.Environ(), "AGENTCTL_PLUGIN="+p.Name, "AGENTCTL_PLUGIN_CONFIG="+string(conf),
 		"AGENTCTL_PLUGIN_STATE="+p.stateDir())
+	// The agentctl to call back, which may not be the one on the PATH.
+	if self, err := os.Executable(); err == nil {
+		env = append(env, "AGENTCTL="+self)
+	}
+	return env
 }
 
 // call runs one hook that answers with a single JSON object.
@@ -341,6 +346,10 @@ func (a *app) pluginCmd(args []string) error {
 	p := plugin{Name: name, Path: path, Conf: conf}
 	cmd := exec.Command(p.Path, args[1:]...)
 	cmd.Env = p.env()
+	if a.o.session != "" {
+		// So the agentctl it calls back uses the same Herdr session.
+		cmd.Env = append(cmd.Env, "AGENTCTL_HERDR_SESSION="+a.o.session)
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {

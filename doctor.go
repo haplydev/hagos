@@ -83,13 +83,8 @@ func (a *app) doctor() error {
 		d.tool("fzf", []string{"--version"}, false, "brew install fzf", "for the worktree and repo pickers")
 		d.tool("terminal-notifier", []string{"-version"}, false, "brew install terminal-notifier", "so clicking a notification jumps to the agent")
 		d.tool("hunk", []string{"--version"}, false, "brew install hunk", "for the diff tab in new worktrees")
-		if d.tool("whiteboard", []string{"version"}, false, "https://dev.fast/install", "for agentctl board") {
-			if !hasWhiteboardPlugin("claude") {
-				d.warn("claude is not connected to Whiteboard (agentctl board needs it)", "whiteboard connect claude")
-			}
-		}
 	} else {
-		d.ok("not on Linux: board (Whiteboard is a Mac app), local names and notifications (the hub has them)")
+		d.ok("not on Linux: local names and notifications (the hub has them)")
 	}
 	if secrets := readSecrets(); len(secrets) > 0 {
 		d.section("Tokens from the hub (" + tilde(secretsPath()) + ")")

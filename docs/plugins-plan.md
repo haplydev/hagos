@@ -4,7 +4,7 @@ Goal: new places work comes from (Slack first) without putting them in core. Rea
 
 ## Status (2026-11-17)
 
-Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. ntfy moved out of core into `plugins/ntfy/` ("What moves out of core next", step 2). Code: `plugin.go`, `pluginwatch.go`, `events.go`, `plugins/slack/`, `plugins/ntfy/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
+Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 2 to 4 of "What moves out of core next" are done: ntfy in `plugins/ntfy/`, `agentctl prompt`, and the Whiteboard plugin. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/ntfy/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
 
 Where the build differs from the plan below:
 
@@ -43,6 +43,9 @@ Every call gets these in its environment:
 - `AGENTCTL_PLUGIN`: its name
 - `AGENTCTL_PLUGIN_CONFIG`: its table as JSON, without `on` and `command`
 - `AGENTCTL_PLUGIN_STATE`: a folder it can keep state in (`~/.local/state/agentctl/plugins/<name>/`)
+- `AGENTCTL`: the agentctl that runs it, to call back (it may not be the one on the PATH)
+
+A plugin that works on a worktree asks core with commands, not by importing it: `agentctl info [name] -o json` (path, branch, base, issue, the author agent, the repo's `[prompts]` and their placeholders), and `agentctl prompt [name] "<text>" --wait` to ask the agent.
 
 ## The hooks
 
@@ -186,8 +189,8 @@ Most of core is not like Slack, but some of it is. In this order:
 
 1. **Build `event` (phase 5).** Done.
 2. **ntfy (`push_url`)** becomes a plugin on the `notify` event. Done: `plugins/ntfy/`, `[plugins.ntfy]` with `topic_url` and `only_when_away`. An old `push_url` still loads, and `agentctl doctor` says what to write instead. What we win is that Pushover, Telegram or a Slack DM do not each go into core.
-3. **`agentctl prompt <worktree> "<text>" --wait`**, a public command that sends a prompt to the agent in a worktree and waits until it is done. Good on its own, and a plugin needs it to talk to an agent.
-4. **`agentctl board` (Whiteboard)** becomes `agentctl plugin whiteboard ...`, with its check in the plugin's `doctor` instead of `doctor.go`. It uses step 3 in place of `authorAgent`, `AgentPrompt` and `waitForAgent`.
+3. **`agentctl prompt [name] "<text>" --wait`** (done), a public command that sends a prompt to the author agent in a worktree and waits until it is done, then prints its last reply (from the session log; Claude Code and Pi). It refuses while the agent works or waits for input. Works on other machines like the other name commands.
+4. **`agentctl board` (Whiteboard)** (done) is now `agentctl plugin whiteboard board [name]`, in `plugins/whiteboard/` (`agentctl-whiteboard`). Its `doctor` has the Whiteboard check that was in `doctor.go`. It uses step 3 in place of `authorAgent`, `AgentPrompt` and `waitForAgent`, and the new `agentctl info -o json` for the rest (base, issue, agent kind, `[prompts] board` and its placeholders), so `[prompts] board` still works. `agentctl board` says where it went. The plugin only works for worktrees on the Mac, as before.
 5. **The digest, maybe** (`digest.go`, `digestmd.go`, `digestmedia.go`, about 1300 lines). It needs the repo list, `notify`, and a page in the phone app (`/api/digest/`), so plugins need a way to give the phone a page first. Or make it a loop (`loop.go`).
 
 These stay in core: Linear and Sentry (core only reads their IDs and links and writes prompts, and `ship`, `review` and branch names need the IDs), GitHub, harnesses, backends (Herdr, Rex), Tailscale share, the phone app's web push, ports and the proxy.

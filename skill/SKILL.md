@@ -46,3 +46,4 @@ The comments can also come as a message from agentctl ("People left comments on 
 - `agentctl upload <file>...` puts screenshots or videos (png, jpg, gif, webp, svg, mp4, mov, webm) on GitHub as attachments and prints a Markdown line for each. Paste those lines into the PR text (`.agentctl/pr.md`) so they show in the PR; a video's line must stand alone. A file path in a PR shows nothing.
 - `agentctl share` makes the app reachable from the user's other devices on their tailnet and prints the address; `agentctl unshare` stops it.
 - `agentctl list` shows all agents and worktrees, with status, review state, ports and cost.
+- `agentctl prompt <name> "<text>" --wait` sends a prompt to the agent in another worktree, waits until it is done and prints its reply. Only when the user asks you to talk to another agent. It refuses while that agent is busy.
