@@ -1301,6 +1301,8 @@ func TestModelArgs(t *testing.T) {
 		{"pi", "openrouter/anthropic/opus", "", "--model openrouter/anthropic/opus"},
 		{"pi", "sonnet", "", "--model sonnet"},
 		{"agy", "", "", ""},
+		{"omp", "anthropic/opus", "high", "--model anthropic/opus --thinking high"},
+		{"opencode", "anthropic/opus", "", "--model anthropic/opus"},
 	}
 	for _, c := range cases {
 		args, err := modelArgs(c.kind, c.model, c.effort)
@@ -1810,6 +1812,10 @@ func TestLongPromptGoesInAFile(t *testing.T) {
 	if len(args) != 1 || args[0] != "Fix the bug." {
 		t.Errorf("a short prompt is typed as it is: %q", args)
 	}
+	// opencode takes a folder as its argument, so the prompt needs --prompt.
+	if _, args := a.agentStart("opencode", nil, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "--prompt Fix the bug." {
+		t.Errorf("opencode: %q", args)
+	}
 	long := "Work on ENG-1.\n\n" + strings.Repeat("Some context about ports and the review. ", 40)
 	name, args := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, "w1:p1", "eng-1", long)
 	m := regexp.MustCompile(`\.agentctl/prompt-` + name + `-[0-9a-f]{8}\.md`).FindString(args[len(args)-1])
@@ -2028,5 +2034,49 @@ func TestAgentStarted(t *testing.T) {
 	}
 	if _, ok := agentStarted(main); ok {
 		t.Error("a main checkout has no start time")
+	}
+}
+
+// Every harness has a name and a kind no other has, and what it says it can
+// do it can: efforts come with the flag that sets them.
+func TestHarnessTable(t *testing.T) {
+	seen := map[string]bool{}
+	for _, h := range harnesses {
+		for _, s := range uniq([]string{h.name, h.kind}) {
+			if seen[s] {
+				t.Errorf("%q is used twice", s)
+			}
+			seen[s] = true
+		}
+		if (h.efforts == nil) != (h.effort == nil) {
+			t.Errorf("%s: efforts and effort go together", h.name)
+		}
+		if h.providers != nil && !h.model {
+			t.Errorf("%s: providers without --model", h.name)
+		}
+		if (h.sessions == nil) != (h.cost == nil) {
+			t.Errorf("%s: sessions and cost go together", h.name)
+		}
+		if got, ok := harnessFor(h.kind); !ok || got.name != h.name {
+			t.Errorf("harnessFor(%q) = %q, %v", h.kind, got.name, ok)
+		}
+	}
+	if h, ok := harnessFor("cursor"); ok || h.name != "cursor" || h.kind != "cursor" {
+		t.Errorf("an unknown harness keeps its name: %+v, %v", h, ok)
+	}
+}
+
+func TestSkillPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.MkdirAll(filepath.Join(home, ".omp", "agent"), 0o755)
+	got := strings.Join(skillPaths(), "\n")
+	for _, want := range []string{".claude/skills/agentctl/SKILL.md", ".omp/agent/skills/agentctl/SKILL.md"} {
+		if !strings.Contains(got, filepath.Join(home, want)) {
+			t.Errorf("no %s in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, ".codex") {
+		t.Errorf("codex is not set up, but got\n%s", got)
 	}
 }

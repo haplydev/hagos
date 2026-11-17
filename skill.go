@@ -13,20 +13,15 @@ import (
 //go:embed skill/SKILL.md
 var skillText string
 
-// skillPaths are where Claude Code, Codex, Pi and Antigravity look for user
-// skills (same SKILL.md format). The others only when they are set up.
+// skillPaths are where the harnesses look for user skills (all take the
+// same SKILL.md format), for those that are set up.
 func skillPaths() []string {
 	home, _ := os.UserHomeDir()
-	paths := []string{filepath.Join(home, ".claude", "skills", "agentctl", "SKILL.md")}
-	if info, err := os.Stat(filepath.Join(home, ".codex")); err == nil && info.IsDir() {
-		paths = append(paths, filepath.Join(home, ".codex", "skills", "agentctl", "SKILL.md"))
-	}
-	if info, err := os.Stat(filepath.Join(home, ".pi", "agent")); err == nil && info.IsDir() {
-		paths = append(paths, filepath.Join(home, ".pi", "agent", "skills", "agentctl", "SKILL.md"))
-	}
-	// Antigravity (agy) keeps its config in ~/.gemini (made on its first run).
-	if info, err := os.Stat(filepath.Join(home, ".gemini")); err == nil && info.IsDir() {
-		paths = append(paths, filepath.Join(home, ".gemini", "config", "skills", "agentctl", "SKILL.md"))
+	var paths []string
+	for _, h := range harnesses {
+		if p := h.skillPath(home); p != "" {
+			paths = append(paths, p)
+		}
 	}
 	return paths
 }

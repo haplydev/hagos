@@ -108,16 +108,11 @@ Options:
   --base REF          base for a new branch (default: origin's default branch)
   --linear, --sentry, --github
                       treat the issue ID as Linear / Sentry / GitHub
-  -H, --harness NAME  agent CLI to run (default: claude-code, or harness in
-                      the config): claude-code, codex, pi-coding-agent,
-                      antigravity. Other herdr agent kinds start too, but
-                      without the agentctl skill (old name: -a, --agent)
-  -m, --model MODEL   model the harness runs, as provider/model:
-                      anthropic/opus, openai/gpt-5.2-codex. claude-code runs
-                      anthropic models, codex openai, pi-coding-agent any
+  -H, --harness NAME  {harness}
+  -m, --model MODEL   {model}
   -e, --effort LEVEL  how hard the model thinks (claude-code: low, medium,
                       high, xhigh, max; codex: low ... xhigh;
-                      pi-coding-agent: off ... max)
+                      pi-coding-agent and oh-my-pi: off ... max)
   -f, --focus         focus the new tab in Herdr
   --ship              tell the agent to run agentctl ship when it is done
                       (with --draft: as a draft); --no-ship turns off auto_ship
@@ -299,7 +294,7 @@ func run(argv []string) error {
 	}
 	// A bare `agentctl` is most likely a mistake, not a request for an agent.
 	if len(argv) == 0 || o.help || (len(o.args) > 0 && o.args[0] == "help") {
-		fmt.Print(usage)
+		fmt.Print(usageText())
 		return nil
 	}
 	// doctor must run even when herdr is missing or the config is broken.
@@ -883,6 +878,39 @@ func (a *app) freeBranch(branch, root string) string {
 	return branch
 }
 
+// usageText is usage with the harnesses agentctl knows.
+func usageText() string {
+	return strings.NewReplacer(
+		"{harness}", wrapFlagHelp("agent CLI to run (default: claude-code, or harness in the config): "+
+			strings.Join(harnessNames(), ", ")+". Other herdr agent kinds start too, but without the agentctl skill (old name: -a, --agent)"),
+		"{model}", wrapFlagHelp("model the harness runs, as provider/model: anthropic/opus, openai/gpt-5.2-codex. claude-code runs anthropic models, codex openai, "+
+			strings.Join(anyProvider(), ", ")+" any"),
+	).Replace(usage)
+}
+
+// wrapFlagHelp wraps the help of a flag to 80 columns, with the next lines
+// under the first.
+func wrapFlagHelp(s string) string {
+	const indent, width = 22, 80 - 22
+	var b strings.Builder
+	line := 0
+	for w := range strings.FieldsSeq(s) {
+		switch {
+		case line == 0:
+		case line+1+len(w) > width:
+			b.WriteString("\n")
+			b.WriteString(strings.Repeat(" ", indent))
+			line = 0
+		default:
+			b.WriteString(" ")
+			line++
+		}
+		b.WriteString(w)
+		line += len([]rune(w))
+	}
+	return b.String()
+}
+
 var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 
 // startAgent starts the configured agent in the background (see
@@ -917,9 +945,10 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 	for i := 2; taken[name]; i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
-	if kind == "agy" {
+	h, _ := harnessFor(kind)
+	if h.trust != nil {
 		if p, err := a.h.PaneCwd(pane); err == nil && a.r != nil {
-			agyTrust(a.r.Primary, p, true)
+			h.trust(a.r.Primary, p, true)
 		}
 	}
 	args = append([]string{}, extra...)
@@ -931,11 +960,7 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 				line = short
 			}
 		}
-		if kind == "agy" {
-			args = append(args, "-i", line) // Antigravity takes a first prompt with -i
-		} else {
-			args = append(args, line)
-		}
+		args = append(args, h.promptArgs(line)...)
 	}
 	return name, args
 }

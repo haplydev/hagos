@@ -224,7 +224,7 @@ func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
 	var kinds []string
 	choices := map[string]agentChoices{}
 	for _, h := range harnesses {
-		if _, err := exec.LookPath(h.kind); err == nil || h.name == rm.a.cfg.Harness {
+		if h.installed() || h.name == rm.a.cfg.Harness {
 			kinds = append(kinds, h.name)
 			if c, ok := choicesFor(h.kind); ok {
 				choices[h.name] = c

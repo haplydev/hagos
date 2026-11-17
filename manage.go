@@ -683,7 +683,7 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 		}
 	}
 
-	agyTrust(t.repo.Primary, t.path, false)
+	trustOff(t.repo.Primary, t.path)
 	if st, shared := loadShare(t.path); shared {
 		unserve(st.Port)
 		fmt.Printf("Stopped sharing %s on the tailnet\n", st.URL)
