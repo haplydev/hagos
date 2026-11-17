@@ -504,6 +504,7 @@ func (qr *queueRunner) fail(it *queueItem, why string) {
 		}
 	})
 	qr.a.tell(fmt.Sprintf("Queued #%d could not start", it.ID), why, "Ping", "")
+	emitEvent(pluginEvent{Type: "failed", Repo: it.Repo, Start: it.Task, Task: startTask(it.Task, qr.a.cfg), Error: why})
 }
 
 // start runs it on m like `agentctl <task>` in a terminal, through your

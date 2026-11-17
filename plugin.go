@@ -137,8 +137,9 @@ func (p plugin) call(timeout time.Duration, out any, args ...string) error {
 
 // pluginInfo is what describe answers.
 type pluginInfo struct {
-	Hooks []string `json:"hooks"`
-	URLs  []string `json:"urls"` // regexps of the links resolve takes
+	Hooks  []string `json:"hooks"`
+	URLs   []string `json:"urls"`   // regexps of the links resolve takes
+	Events []string `json:"events"` // the event types its event hook wants
 
 	urls []*regexp.Regexp
 }

@@ -336,6 +336,7 @@ func (rn *remoteNotifier) tick(states []machineState) {
 				// Both laptops may follow the same machines; only the one
 				// in use shows it. A phone gets it through push_url.
 				pushNotify(name+" "+title, body)
+				emitEvent(pluginEvent{Type: "notify", Title: name + " " + title, Body: body})
 				continue
 			}
 			remoteNotify(name+" "+title, body, sound, name)

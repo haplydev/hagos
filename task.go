@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/url"
@@ -434,6 +435,10 @@ func saveTask(r *Repo, worktree string, t Task) {
 	}
 	if err := writeIn(worktree, taskFile, []byte(summary+"\n"), 0o644); err != nil {
 		return
+	}
+	// For plugin events: what the work came from, in full.
+	if data, err := json.Marshal(t.eventTask()); err == nil {
+		_ = writeIn(worktree, taskJSONFile, append(data, '\n'), 0o644)
 	}
 	_ = r.ExcludePath(worktree, ".agentctl/")
 }

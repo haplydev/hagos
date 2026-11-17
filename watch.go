@@ -71,6 +71,7 @@ func (a *app) watch() error {
 	loops := newLoopRunner(a)
 	queue := &queueRunner{a: a}
 	digests := &digestRunner{}
+	eventsWatch := newEventWatcher()
 
 	type state struct {
 		status string
@@ -161,6 +162,7 @@ func (a *app) watch() error {
 			queue.tick() // starts on its own goroutine
 			digests.tick()
 			plugins.tick()
+			eventsWatch.tick(a.cfg, states)
 		}
 		if !first && tick%feedbackTick == 0 {
 			a.prFeedback(wss, agents, reviewTabs, maps.Clone(since)) // it reads on its own goroutine
@@ -211,6 +213,7 @@ func describeAgent(ag Agent) string {
 // focuses the agent in herdr and brings the terminal forward.
 func notify(title, body, sound, agent string) {
 	webPushNotify(title, body) // the phone app gets them all
+	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
 	var click []string
 	if self, err := os.Executable(); err == nil && agent != "" {
 		click = []string{"-execute", shellQuote(self) + " go " + shellQuote(agent)}
@@ -225,6 +228,7 @@ func notify(title, body, sound, agent string) {
 // (with terminal-notifier), and on the phone appPath in the phone app.
 func notifyLink(title, body, sound, macURL, appPath string) {
 	webPushNotifyURL(title, body, appPath)
+	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
 	notifyRest(title, body, sound, "agentctl-link", []string{"-open", macURL})
 }
 

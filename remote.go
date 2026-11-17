@@ -1110,10 +1110,14 @@ func (rm *remote) startJobThen(text, repo, harness string, args []string, then f
 	rm.addJob(j)
 	go func() {
 		rm.run(j, args)
+		rm.mu.Lock()
+		done := *j
+		rm.mu.Unlock()
+		if done.Status == "failed" {
+			emitEvent(pluginEvent{Type: "failed", Machine: localName(), Repo: done.Repo, Start: done.Text,
+				Task: startTask(done.Text, rm.a.cfg), Error: lastLine(done.Log)})
+		}
 		if then != nil {
-			rm.mu.Lock()
-			done := *j
-			rm.mu.Unlock()
 			then(&done)
 		}
 	}()

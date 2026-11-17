@@ -18,6 +18,7 @@ const usage = `agentctl-slack: the agentctl plugin for Slack
   agentctl-slack doctor      check the token
   agentctl-slack resolve URL print a Slack thread as agentctl's context
   agentctl-slack watch       print work for each new reaction (the watch service runs it)
+  agentctl-slack event       answer in Slack for an agentctl event on stdin (the watch service runs it)
   agentctl-slack describe    what this plugin can do
 
 Turn it on in ~/.config/agentctl/config.toml:
@@ -25,6 +26,8 @@ Turn it on in ~/.config/agentctl/config.toml:
   [plugins.slack]
   emoji = "eyes"                          # the reaction that starts an agent
   channels = { "team-checkout" = "myapp" } # channel name or ID → repo
+  reply = true                            # reply in the thread with the PR (posts as you)
+  merged_emoji = "white_check_mark"       # react on the message when the PR is merged
 `
 
 // config is [plugins.slack], which agentctl gives as JSON.
@@ -34,6 +37,10 @@ type config struct {
 	External bool              `json:"external"` // also Slack Connect channels
 	Poll     int               `json:"poll"`     // seconds between checks; default 30
 	Ship     bool              `json:"ship"`     // the agent opens a PR when done
+
+	// Answers in Slack, as you. Off unless set.
+	Reply       bool   `json:"reply"`        // reply in the thread with the PR
+	MergedEmoji string `json:"merged_emoji"` // react on the message when the PR is merged
 }
 
 func loadConfig() (config, error) {
@@ -44,6 +51,7 @@ func loadConfig() (config, error) {
 		}
 	}
 	c.Emoji = strings.Trim(c.Emoji, ":")
+	c.MergedEmoji = strings.Trim(c.MergedEmoji, ":")
 	if c.Emoji == "" {
 		c.Emoji = "eyes"
 	}
@@ -91,10 +99,21 @@ func run(args []string) error {
 	}
 	switch args[0] {
 	case "describe":
-		return printJSON(map[string]any{
+		d := map[string]any{
 			"hooks": []string{"watch", "resolve", "doctor"},
 			"urls":  []string{`^https://[^/]+\.slack\.com/archives/`},
-		})
+		}
+		if evs := cfg.events(); len(evs) > 0 {
+			d["hooks"] = []string{"watch", "resolve", "doctor", "event"}
+			d["events"] = evs
+		}
+		return printJSON(d)
+	case "event":
+		c, err := newClient()
+		if err != nil {
+			return err
+		}
+		return handleEvent(c, cfg, os.Stdin)
 	case "resolve":
 		if len(args) != 2 {
 			return fmt.Errorf("usage: agentctl-slack resolve <Slack link>")
@@ -115,7 +134,7 @@ func run(args []string) error {
 		}
 		return watch(c, cfg, os.Stdout)
 	case "doctor":
-		return doctor(os.Stdout)
+		return doctor(os.Stdout, cfg)
 	case "setup":
 		return setup()
 	case "help", "-h", "--help":
