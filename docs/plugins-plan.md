@@ -4,7 +4,7 @@ Goal: new places work comes from (Slack first) without putting them in core. Rea
 
 ## Status (2026-11-17)
 
-Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `plugins/slack/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
+Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. ntfy moved out of core into `plugins/ntfy/` ("What moves out of core next", step 2). Code: `plugin.go`, `pluginwatch.go`, `events.go`, `plugins/slack/`, `plugins/ntfy/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
 
 Where the build differs from the plan below:
 
@@ -185,7 +185,7 @@ What core needs for this:
 Most of core is not like Slack, but some of it is. In this order:
 
 1. **Build `event` (phase 5).** Done.
-2. **ntfy (`push_url`)** becomes a plugin on the `notify` event (`pushNotify` in `fleetwatch.go`, called from `notifyRest` in `watch.go`). The code is small. What we win is that Pushover, Telegram or a Slack DM do not each go into core.
+2. **ntfy (`push_url`)** becomes a plugin on the `notify` event. Done: `plugins/ntfy/`, `[plugins.ntfy]` with `topic_url` and `only_when_away`. An old `push_url` still loads, and `agentctl doctor` says what to write instead. What we win is that Pushover, Telegram or a Slack DM do not each go into core.
 3. **`agentctl prompt <worktree> "<text>" --wait`**, a public command that sends a prompt to the agent in a worktree and waits until it is done. Good on its own, and a plugin needs it to talk to an agent.
 4. **`agentctl board` (Whiteboard)** becomes `agentctl plugin whiteboard ...`, with its check in the plugin's `doctor` instead of `doctor.go`. It uses step 3 in place of `authorAgent`, `AgentPrompt` and `waitForAgent`.
 5. **The digest, maybe** (`digest.go`, `digestmd.go`, `digestmedia.go`, about 1300 lines). It needs the repo list, `notify`, and a page in the phone app (`/api/digest/`), so plugins need a way to give the phone a page first. Or make it a loop (`loop.go`).

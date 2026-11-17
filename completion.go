@@ -194,7 +194,7 @@ _agentctl() {
     'loop:prompts that run on a timer'
     'queue:work that waits for room'
     'digest:the morning summary of what changed'
-    'plugin:plugins that bring in work (Slack)'
+    'plugin:plugins (Slack, ntfy)'
     'board:explain the change on Whiteboard'
     'destroy:stop the agent and remove the worktree'
     'config:show, edit or set up the config'
