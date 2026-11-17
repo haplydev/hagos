@@ -82,13 +82,21 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 
 // event is what agentctl's event hook sends on stdin (the fields we use).
 type event struct {
-	Type  string `json:"type"`
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	Type  string    `json:"type"`
+	At    time.Time `json:"at"`
+	Title string    `json:"title"`
+	Body  string    `json:"body"`
 }
 
+// maxAge is how old a notification may be and still go out. agentctl tries
+// a failed event again for a day; "eng-1 is done" from this morning is no
+// news.
+const maxAge = 15 * time.Minute
+
 // handleEvent posts a notify event to the topic, ntfy style: the body is
-// the message, the title a header. An error makes agentctl try again later.
+// the message, the title a header. An error makes agentctl try again later,
+// so it only returns one when trying again can help. What it skips, it
+// says on stderr, which goes to the watch log.
 func handleEvent(cfg config, r io.Reader) error {
 	var ev event
 	if err := json.NewDecoder(r).Decode(&ev); err != nil {
@@ -98,7 +106,12 @@ func handleEvent(cfg config, r io.Reader) error {
 		return nil
 	}
 	if cfg.TopicURL == "" {
-		return fmt.Errorf("no topic_url in [plugins.ntfy]")
+		fmt.Fprintln(os.Stderr, "no topic_url in [plugins.ntfy]: not sent")
+		return nil // trying again would not help; doctor says what to set
+	}
+	if !ev.At.IsZero() && time.Since(ev.At) > maxAge {
+		fmt.Fprintf(os.Stderr, "not sent: %q is from %s\n", ev.Title, ev.At.Local().Format("Jan 2 15:04"))
+		return nil
 	}
 	if cfg.onlyWhenAway() && !away() {
 		return nil // the Mac you sit at shows it already
@@ -114,11 +127,16 @@ func handleEvent(cfg config, r io.Reader) error {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
-		return fmt.Errorf("ntfy answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	if resp.StatusCode/100 == 2 {
+		return nil
 	}
-	return nil
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 200))
+	err = fmt.Errorf("ntfy answered %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	if resp.StatusCode/100 == 4 && resp.StatusCode != http.StatusTooManyRequests {
+		fmt.Fprintf(os.Stderr, "not sent: %v\n", err) // the same request fails again
+		return nil
+	}
+	return err
 }
 
 // away tells whether nobody has used this Mac for 10 minutes. Elsewhere

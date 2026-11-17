@@ -6,9 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeNtfy is an ntfy server. It answers status until it is changed.
@@ -35,7 +37,11 @@ func (f *fakeNtfy) serve(t *testing.T) string {
 }
 
 func notifyEvent(title, body string) *strings.Reader {
-	data, _ := json.Marshal(map[string]string{"id": "1", "type": "notify", "title": title, "body": body})
+	return notifyEventAt(title, body, time.Now())
+}
+
+func notifyEventAt(title, body string, at time.Time) *strings.Reader {
+	data, _ := json.Marshal(map[string]any{"id": "1", "type": "notify", "at": at, "title": title, "body": body})
 	return strings.NewReader(string(data))
 }
 
@@ -63,15 +69,29 @@ func TestEvent(t *testing.T) {
 		t.Errorf("a pr event: %v, sent %d", err, len(f.got))
 	}
 
-	// ntfy fails: an error, so agentctl tries again.
-	f.status = http.StatusInternalServerError
-	if err := handleEvent(cfg, notifyEvent("t", "b")); err == nil || !strings.Contains(err.Error(), "500") {
-		t.Errorf("a 500 gave %v", err)
+	// An old event (agentctl tried for hours) is no news: not sent.
+	if err := handleEvent(cfg, notifyEventAt("t", "b", time.Now().Add(-time.Hour))); err != nil || len(f.got) != 1 {
+		t.Errorf("an hour old: %v, sent %d", err, len(f.got))
 	}
 
-	// No topic: an error too, and doctor says so.
-	if err := handleEvent(config{}, notifyEvent("t", "b")); err == nil {
-		t.Error("no topic_url gave no error")
+	// ntfy fails: an error, so agentctl tries again. Also when it says
+	// slow down.
+	for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests} {
+		f.status = status
+		if err := handleEvent(cfg, notifyEvent("t", "b")); err == nil || !strings.Contains(err.Error(), strconv.Itoa(status)) {
+			t.Errorf("a %d gave %v", status, err)
+		}
+	}
+
+	// A request ntfy refuses fails again the next time: no error, so it
+	// does not hold back the events after it. Nor does a missing topic,
+	// which doctor reports.
+	f.status = http.StatusBadRequest
+	if err := handleEvent(cfg, notifyEvent("t", "b")); err != nil {
+		t.Errorf("a 400 gave %v", err)
+	}
+	if err := handleEvent(config{}, notifyEvent("t", "b")); err != nil {
+		t.Errorf("no topic_url gave %v", err)
 	}
 }
 

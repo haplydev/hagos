@@ -372,7 +372,7 @@ topic_url = "https://ntfy.sh/<topic>"   # anyone who knows the topic can read it
 only_when_away = true                   # the default: from a Mac only when nobody has used it for 10 minutes
 ```
 
-On Linux it always sends. It used to be `push_url` in core; `agentctl doctor` tells you what to write instead.
+On Linux it always sends. A notification it could not send for 15 minutes is no news, and is dropped. It used to be `push_url` in core; `agentctl doctor` tells you what to write instead.
 
 ## Machines
 
