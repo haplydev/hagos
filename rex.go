@@ -585,8 +585,15 @@ func (x Rex) SendKeys(pane string, keys ...string) error {
 	return err
 }
 
-// rexApps maps what an agent calls itself in its status records to our kind.
-var rexApps = map[string]string{"claude-code": "claude", "codex": "codex"}
+// rexKind is our kind for what an agent calls itself in its status records.
+func rexKind(app string) string {
+	for _, h := range harnesses {
+		if h.rexApp != "" && h.rexApp == app {
+			return h.kind
+		}
+	}
+	return ""
+}
 
 // rexAgentNames holds the name of the agent in each terminal, one small file
 // per terminal. The terminal's own label is the tab label (claude, review),
@@ -612,10 +619,10 @@ func setRexAgentName(block, name string) {
 // name is the name it was started with, when we know it.
 func (b rexBlock) agent(windowID, name string) (Agent, bool) {
 	kind := ""
-	if slices.Contains(harnessKinds(), b.Fg) {
+	if hasHarness(b.Fg) {
 		kind = b.Fg
 	}
-	if k := rexApps[b.App]; k != "" && kind != "" {
+	if k := rexKind(b.App); k != "" && kind != "" {
 		kind = k
 	}
 	if kind == "" {

@@ -24,6 +24,10 @@ func (a *app) complete(args []string) error {
 		return nil
 	}
 	switch args[0] {
+	case "harnesses":
+		for _, name := range harnessNames() {
+			fmt.Println(name)
+		}
 	case "names":
 		for _, line := range a.completeNames() {
 			fmt.Println(line)
@@ -155,6 +159,12 @@ _agentctl_choices() {
   _describe -t $1 $1 list
 }
 
+_agentctl_harnesses() {
+  local -a harnesses
+  harnesses=(${(f)"$(agentctl __complete harnesses 2>/dev/null)"})
+  _describe -t harnesses 'harness' harnesses
+}
+
 _agentctl_repos() {
   local -a repos
   repos=(${(f)"$(agentctl __complete repos 2>/dev/null)"})
@@ -198,7 +208,7 @@ _agentctl() {
   local -a common
   common=(
     '(-r --repo)'{-r,--repo}'[repo to use]:repo:_agentctl_repos'
-    '(-H --harness -a --agent)'{-H,--harness,-a,--agent}'[agent CLI to run]:harness:(claude-code codex pi-coding-agent antigravity opencode cursor)'
+    '(-H --harness -a --agent)'{-H,--harness,-a,--agent}'[agent CLI to run]:harness:_agentctl_harnesses'
     '(-m --model)'{-m,--model}'[model the harness runs, as provider/model]:model:{_agentctl_choices models}'
     '(-e --effort)'{-e,--effort}'[how hard the agent thinks]:effort:{_agentctl_choices efforts}'
     '(-f --focus)'{-f,--focus}'[focus the tab in Herdr]'

@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 )
@@ -63,13 +62,15 @@ func (a *app) doctor() error {
 	if a.cfg.ReviewHarness == "" {
 		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_harness chooses")
 	}
-	if _, err := exec.LookPath("pi"); err == nil && a.cfg.kind() != "pi" && harnessKind(a.cfg.ReviewHarness) != "pi" {
-		d.tool("pi", []string{"--version"}, false, "", "use it with --harness pi-coding-agent or harness = \"pi-coding-agent\"")
-	}
-	if _, err := exec.LookPath("agy"); err == nil && a.cfg.kind() != "agy" && harnessKind(a.cfg.ReviewHarness) != "agy" {
-		d.tool("agy", []string{"--version"}, false, "", "Antigravity; use it with --harness antigravity")
-		if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), ".gemini")); err != nil {
-			d.warn("Antigravity has not been set up yet, so it has no agentctl skill", "run agy once and log in")
+	// The other harnesses that are installed, so you know you can use them.
+	userHome, _ := os.UserHomeDir()
+	for _, h := range harnesses {
+		if !h.installed() || h.kind == a.cfg.kind() || h.kind == firstNonEmpty(harnessKind(a.cfg.ReviewHarness), "claude") || (h.kind == "codex" && a.cfg.ReviewHarness == "") {
+			continue
+		}
+		d.tool(h.kind, []string{"--version"}, false, "", "use it with --harness "+h.name)
+		if h.skillDir != "" && h.skillPath(userHome) == "" {
+			d.warn(h.name+" has not been set up yet, so it has no agentctl skill", "run "+h.kind+" once and log in")
 		}
 	}
 	if d.tool("gh", []string{"--version"}, false, "brew install gh", "needed for ship and gc") {
@@ -239,7 +240,7 @@ func (a *app) doctor() error {
 // may name any program, like ./probe in the checkout, so only harnesses
 // agentctl knows are run.
 func (d *doctorReport) agent(kind string) {
-	if !slices.Contains(harnessKinds(), kind) {
+	if !hasHarness(kind) {
 		d.warn(fmt.Sprintf("harness %q is not one agentctl knows (%s), so doctor does not run it", kind, strings.Join(harnessNames(), ", ")),
 			"set harness or review_harness to one of them")
 		return

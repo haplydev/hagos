@@ -123,14 +123,15 @@ func piLogDir(dir string) string {
 	return filepath.Join(home, ".pi", "agent", "sessions", safe)
 }
 
-// worktreeCost adds up all Claude and Pi sessions (author, reviewers,
-// subagents) that ran in the worktree. ok is false when there are no logs.
+// worktreeCost adds up all sessions (author, reviewers, subagents) that ran
+// in the worktree, of every harness whose logs agentctl can read. ok is
+// false when there are no logs.
 func (c *costCache) worktreeCost(dir string) (usd float64, ok bool) {
-	for _, src := range []struct {
-		root string
-		cost func(string) float64
-	}{{claudeLogDir(dir), sessionCost}, {piLogDir(dir), piSessionCost}} {
-		_ = filepath.WalkDir(src.root, func(path string, d fs.DirEntry, err error) error {
+	for _, h := range harnesses {
+		if h.sessions == nil {
+			continue
+		}
+		_ = filepath.WalkDir(h.sessions(dir), func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 				return nil
 			}
@@ -146,7 +147,7 @@ func (c *costCache) worktreeCost(dir string) (usd float64, ok bool) {
 				usd += cached.USD
 				return nil
 			}
-			fileUSD := src.cost(path)
+			fileUSD := h.cost(path)
 			c.mu.Lock()
 			c.Files[path] = fileCost{Size: info.Size(), ModTime: info.ModTime().Unix(), USD: fileUSD}
 			c.dirty = true

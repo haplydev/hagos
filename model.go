@@ -24,72 +24,54 @@ type agentChoices struct {
 	Efforts []string `json:"efforts"`
 }
 
-// choicesFor takes the herdr kind of a harness.
-func choicesFor(kind string) (agentChoices, bool) {
-	switch kind {
-	case "claude":
-		return agentChoices{
-			Models:  []string{"anthropic/fable", "anthropic/opus", "anthropic/sonnet", "anthropic/haiku"},
-			Efforts: []string{"low", "medium", "high", "xhigh", "max"},
-		}, true
-	case "codex":
-		return codexChoices(), true
-	case "pi":
-		return agentChoices{Models: piModels(), Efforts: piEfforts}, true
+// choicesFor takes the herdr kind of a harness. ok is false when agentctl
+// can pick neither its model nor its effort.
+func choicesFor(kind string) (c agentChoices, ok bool) {
+	h, _ := harnessFor(kind)
+	if h.models != nil {
+		c.Models = h.models()
 	}
-	return agentChoices{}, false
+	c.Efforts, _ = effortsFor(kind)
+	return c, h.model || h.efforts != nil
 }
 
 var piEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
-
-// harnessProviders are the providers whose models a harness runs. A harness
-// that is not here (pi) runs any provider's.
-var harnessProviders = map[string][]string{
-	"claude": {"anthropic"},
-	"codex":  {"openai", "openai-codex"},
-}
 
 // harnessModel is the model name a harness takes for provider/model. Claude
 // Code and Codex have one provider and take the name without it; pi takes
 // provider/model as it is. A name without a provider is the harness's own
 // name for a model, and goes to it as it is.
 func harnessModel(kind, model string) (string, error) {
+	h, _ := harnessFor(kind)
 	provider, name, qualified := strings.Cut(model, "/")
-	providers, one := harnessProviders[kind]
-	if !qualified || !one {
+	if !qualified || h.providers == nil {
 		return model, nil
 	}
-	if !slices.Contains(providers, provider) {
-		return "", fmt.Errorf("%s runs %s models only, not %s (pi-coding-agent runs any provider's)", harnessName(kind), providers[0], model)
+	if !slices.Contains(h.providers, provider) {
+		return "", fmt.Errorf("%s runs %s models only, not %s (%s run any provider's)", h.name, h.providers[0], model, strings.Join(anyProvider(), ", "))
 	}
 	return name, nil
 }
 
-// effortsFor are the efforts of a harness, without asking pi for its models
+// effortsFor are the efforts of a harness, without asking it for its models
 // as choicesFor does.
 func effortsFor(kind string) ([]string, bool) {
-	if kind == "pi" {
-		return piEfforts, true
+	h, _ := harnessFor(kind)
+	if h.efforts == nil {
+		return nil, false
 	}
-	c, ok := choicesFor(kind)
-	return c.Efforts, ok
+	return h.efforts(), true
 }
 
 // modelArgs are the harness arguments for a model and an effort ("" for the
 // harness's own default). kind is the herdr kind of the harness.
 func modelArgs(kind, model, effort string) ([]string, error) {
-	if model == "" && effort == "" {
-		return nil, nil
-	}
-	efforts, ok := effortsFor(kind)
-	if !ok {
-		return nil, fmt.Errorf("agentctl does not know how %s picks a model or effort; put its flags in agent_args", harnessName(kind))
-	}
-	if effort != "" && !slices.Contains(efforts, effort) {
-		return nil, fmt.Errorf("%s has no effort %q (it has %s)", harnessName(kind), effort, strings.Join(efforts, ", "))
-	}
+	h, _ := harnessFor(kind)
 	var args []string
 	if model != "" {
+		if !h.model {
+			return nil, fmt.Errorf("agentctl does not know how %s picks a model; put its flags in agent_args", h.name)
+		}
 		name, err := harnessModel(kind, model)
 		if err != nil {
 			return nil, err
@@ -97,14 +79,14 @@ func modelArgs(kind, model, effort string) ([]string, error) {
 		args = append(args, "--model", name)
 	}
 	if effort != "" {
-		switch kind {
-		case "claude":
-			args = append(args, "--effort", effort)
-		case "codex":
-			args = append(args, "-c", "model_reasoning_effort="+effort)
-		case "pi":
-			args = append(args, "--thinking", effort)
+		efforts, ok := effortsFor(kind)
+		if !ok {
+			return nil, fmt.Errorf("agentctl does not know how %s picks an effort; put its flags in agent_args", h.name)
 		}
+		if !slices.Contains(efforts, effort) {
+			return nil, fmt.Errorf("%s has no effort %q (it has %s)", h.name, effort, strings.Join(efforts, ", "))
+		}
+		args = append(args, h.effort(effort)...)
 	}
 	return args, nil
 }

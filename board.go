@@ -126,16 +126,11 @@ func whiteboardReviews(dir string) []whiteboardReview {
 // hasWhiteboardPlugin tells whether the agent kind has the Whiteboard tools.
 // Kinds we cannot check are assumed to be set up.
 func hasWhiteboardPlugin(kind string) bool {
-	var cmd *exec.Cmd
-	switch kind {
-	case "claude":
-		cmd = exec.Command("claude", "plugin", "list")
-	case "codex":
-		cmd = exec.Command("codex", "plugin", "list")
-	default:
+	h, _ := harnessFor(kind)
+	if len(h.plugins) == 0 {
 		return true
 	}
-	out, err := cmd.CombinedOutput()
+	out, err := exec.Command(h.plugins[0], h.plugins[1:]...).CombinedOutput()
 	if err != nil {
 		return true
 	}

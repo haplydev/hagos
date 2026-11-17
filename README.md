@@ -42,7 +42,7 @@ agentctl github 30                # GitHub issue (also #30, gh-30, issue-30, own
 agentctl https://linear.app/...   # issue URL (Linear, Sentry or GitHub)
 agentctl "fix the flaky test"     # free text
 agentctl --here ENG-123           # current checkout and branch, no worktree
-agentctl -H codex ENG-123         # another harness: claude-code (default), codex, pi-coding-agent, antigravity
+agentctl -H codex ENG-123         # another harness: claude-code (default), codex, pi-coding-agent, oh-my-pi, opencode, antigravity
 agentctl -m anthropic/opus -e high ENG-123  # pick the model (provider/model) and effort
 agentctl -H pi-coding-agent -m anthropic/opus ENG-123  # pi with a Claude model
 agentctl --ship ENG-123           # the agent opens a PR when it is done (auto_ship = true for always)
@@ -95,9 +95,9 @@ Running `agentctl ENG-123` again reuses the worktree and points you to the runni
 
 ## Harness and model
 
-The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`opencode`, `cursor`) start too, but without the agentctl skill.
+The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent`, `oh-my-pi` (`omp`), `opencode` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`cursor`, `amp`, ...) start too, but without the agentctl skill. To add a harness, add an entry to `harnesses` in `harness.go`.
 
-The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models and `codex` runs `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
+The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models and `codex` runs `openai` models; they get the name without the provider. `pi-coding-agent`, `oh-my-pi` and `opencode` run any provider they are logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
 
 The names from before still work: `agent` and `review_agent` in the config, `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names.
 

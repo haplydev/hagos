@@ -446,13 +446,12 @@ func describeWork(agentKind, title, worktree string) string {
 	if i := strings.LastIndex(title, " | "); i > 0 {
 		title = title[:i] // codex adds " | <folder>"
 	}
-	if rest, ok := strings.CutPrefix(title, "π - "); ok {
-		title = rest // pi's title is "π - <folder>" until it has a topic
-	}
+	h, _ := harnessFor(agentKind)
+	title = h.cleanTitle(title) // "Claude Code", or pi's "π - <folder>" until it has a topic
 	if title == filepath.Base(worktree) {
 		title = "" // just the folder name says nothing
 	}
-	generic := title == "" || strings.EqualFold(title, agentKind) || strings.EqualFold(title, "Claude Code") ||
+	generic := title == "" || strings.EqualFold(title, agentKind) ||
 		strings.HasPrefix(strings.ToLower(title), strings.ToLower(agentKind)+" ") || // the shell's "claude '...'"
 		strings.HasPrefix(title, "~") || strings.HasPrefix(title, "/")
 	if !generic {
