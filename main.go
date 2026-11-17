@@ -69,8 +69,12 @@ Usage:
   agentctl plugin [list]           the plugins in the config ([plugins.<name>]);
                                    plugin <name> ... runs the plugin's own
                                    commands (agentctl plugin slack setup)
-  agentctl board [name]            the agent explains its change on Whiteboard
-                                   (dev.fast), which then opens it
+  agentctl prompt [name] "<text>"  send a prompt to the agent in a worktree;
+                                   --wait waits until it is done and prints
+                                   its reply ("-": the text from stdin)
+  agentctl info [name]             a worktree's path, branch, base, issue and
+                                   agent (-o json: also its prompts and
+                                   placeholders, for plugins)
   agentctl config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
   agentctl config init             let Claude study the repo and draft its config
@@ -131,9 +135,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now bool
-	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship                                                                         string
-	args                                                                                                                                                     []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait bool
+	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship                                                                               string
+	args                                                                                                                                                           []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -198,6 +202,8 @@ func parseArgs(argv []string) (options, error) {
 			o.send = true
 		case "--show":
 			o.show = true
+		case "--wait":
+			o.wait = true
 		case "--no-open":
 			o.noOpen = true
 		case "--trust":
@@ -375,7 +381,11 @@ func run(argv []string) error {
 		case "config":
 			return a.configCmd(o.args[1:])
 		case "board":
-			return a.board(o.args[1:])
+			return errors.New("board moved to a plugin: agentctl plugin whiteboard board [name] (make install builds agentctl-whiteboard)")
+		case "prompt":
+			return a.promptCmd(o.args[1:])
+		case "info":
+			return a.info(o.args[1:])
 		case "ship":
 			return a.ship(o.args[1:])
 		case "feedback":

@@ -58,6 +58,7 @@ agentctl destroy eng-123          # stop agent, teardown, remove worktree + bran
 agentctl dev eng-123              # start the dev server, open http://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
 agentctl feedback eng-123         # the agent acts on PR comments and merge conflicts
+agentctl prompt eng-123 "..." --wait  # send the agent a prompt, wait, print its reply
 agentctl upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 agentctl loop list                # prompts that run on a timer, each run in a new worktree
 agentctl queue                    # work that waits until the machine has room (max_working)
@@ -65,6 +66,7 @@ agentctl digest                   # the morning summary of what changed in your 
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
 agentctl https://x.slack.com/archives/...  # a Slack thread, with the Slack plugin (👀 on a post does the same)
+agentctl plugin whiteboard board eng-123  # the agent explains its change on Whiteboard
 agentctl watch --install          # notifications + local names, runs at login
 
 agentctl machine add dev@vm-1     # set up another machine (a Linux VM)
@@ -81,7 +83,7 @@ agentctl watch --install   # once: notifications and local names, at every login
 agentctl doctor            # checks the rest
 ```
 
-Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (ship, gc), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share), Whiteboard (board). `make test` runs the tests, `make fmt` formats the code. `make check` runs all the CI checks; run it before you push.
+Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (ship, gc), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share), Whiteboard (the whiteboard plugin). `make test` runs the tests, `make fmt` formats the code. `make check` runs all the CI checks; run it before you push.
 
 ## What happens
 
@@ -120,7 +122,7 @@ Repos are found under `repos_dirs` (default `~/dev`, `~/src`, `~/code`, `~/proje
 
 ## Picking a worktree
 
-Inside a worktree (or any folder in it) you never need the name: `dev`, `review`, `board`, `ship`, `share`, `unshare` and `destroy` use that worktree.
+Inside a worktree (or any folder in it) you never need the name: `dev`, `review`, `prompt`, `info`, `ship`, `share`, `unshare` and `destroy` use that worktree.
 
 Outside a worktree, leave out the name and these commands (and `go`) open an fzf picker with your worktrees (name, repo, status, description) and a live preview of the agent's screen.
 
@@ -289,9 +291,11 @@ agentctl digest open             # the last one's page, with the pictures from t
 
 The last 30 are in `~/.local/state/agentctl/digests/`, each with its page and pictures. `[digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to.
 
-## Whiteboard
+## Prompt an agent
 
-`agentctl board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked.
+`agentctl prompt eng-123 "add a test for the empty cart"` sends a prompt to the agent in a worktree: the one that wrote the code, not a reviewer. It refuses while that agent works or waits for your input. With `--wait` it waits until the agent is done and prints its last reply (from the session log, for Claude Code and Pi; else it says the reply is in the agent's tab). Ctrl-C stops waiting; the agent keeps going. `-` as the text reads it from stdin. It works for worktrees on other machines like the other commands (`eng-123@vm-1`, `--on`).
+
+`agentctl info eng-123` shows a worktree's path, branch, base, issue and agent. `-o json` adds the repo's `[prompts]` and the placeholders they take (`{branch}`, `{url}`, ...), for plugins and scripts.
 
 ## Watch
 
@@ -364,6 +368,8 @@ merged_emoji = "white_check_mark"         # react on the message when the PR is 
 
 The plugin checks your reactions every 30 seconds (`poll`), with your own token, so only your reactions count, and it catches up when the Mac wakes. Reactions from before you turned it on start nothing. A reaction on a reply means the whole thread, with that reply marked. Put `[plugins.slack]` in one machine's own config only, or each of them starts the thread. `reply` and `merged_emoji` are off until you set them. It only answers in threads that work was started from. They need the `chat:write` and `reactions:write` scopes: an app made before they were in the manifest must get them and be installed again (`agentctl doctor` tells you).
 
+**Whiteboard.** `make install` builds `agentctl-whiteboard`. `agentctl plugin whiteboard board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked. It needs no config to run; add an empty `[plugins.whiteboard]` to your home config to have `agentctl doctor` check Whiteboard. It only works for worktrees on the Mac (Whiteboard is a Mac app). It was `agentctl board` before.
+
 ## Machines
 
 Run agents on other machines too, like Linux VMs that never sleep, and keep using agentctl from your Mac as before. Every machine runs its own agentctl, Herdr server and watch service, and keeps its own worktrees, ports, reviews and destroys; it keeps working when your Mac sleeps. Your Mac (the hub) only talks to them with `ssh <machine> agentctl ...`, over one shared connection each. A hub is any machine with `[machines.<label>]` sections in its config, so a Linux machine can be one too. The machines are Herdr's saved machines, so they also show in your Herdr sidebar. More in [docs/fleet-plan.md](docs/fleet-plan.md).
@@ -401,7 +407,7 @@ Work started on a machine gets this checkout's `copy` files (`.env` and the like
 
 **Keep them current.** `make install` builds agentctl for Linux too; `make sync` (or `agentctl machine sync`) copies it, the config and the tokens to every machine. The new agentctl only replaces the old one once it arrived whole and runs there, and sync never goes back to an older build than a machine has (another Mac synced a newer one) unless you pass `--force`. A machine gets your config without the `[repos.<name>]` sections it does not take (a work repo's setup stays off a personal VM), stamped with where it came from; when two Macs sync, the last one wins, and sync says so. It lands in `~/.config/agentctl/hub.toml` there. The machine's own `config.toml` is read after it and wins, and sync never touches it, so put settings for that machine only (`push_url`, its loops) there. A machine with an older agentctl says so instead of doing the wrong thing. `agentctl machine list` shows them all. `agentctl machine remove vm-1` refuses while it has work that exists nowhere else (uncommitted, or commits not pushed); delete the VM after that.
 
-Not on Linux machines: `board` (Whiteboard is a Mac app), and the phone app only shows the agents of the machine it runs on.
+Not on Linux machines: the whiteboard plugin (Whiteboard is a Mac app), and the phone app only shows the agents of the machine it runs on.
 
 ## Ports
 
@@ -425,4 +431,4 @@ zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_ag
 
 ## Doctor
 
-`agentctl doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier, Whiteboard), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale and the phone app, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.
+`agentctl doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale and the phone app, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.

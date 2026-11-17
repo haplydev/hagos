@@ -111,8 +111,13 @@ func (p plugin) command(ctx context.Context, args ...string) *exec.Cmd {
 func (p plugin) env() []string {
 	conf, _ := json.Marshal(p.Conf)
 	_ = os.MkdirAll(p.stateDir(), 0o700)
-	return append(os.Environ(), "AGENTCTL_PLUGIN="+p.Name, "AGENTCTL_PLUGIN_CONFIG="+string(conf),
+	env := append(os.Environ(), "AGENTCTL_PLUGIN="+p.Name, "AGENTCTL_PLUGIN_CONFIG="+string(conf),
 		"AGENTCTL_PLUGIN_STATE="+p.stateDir())
+	// The agentctl to call back, which may not be the one on the PATH.
+	if self, err := os.Executable(); err == nil {
+		env = append(env, "AGENTCTL="+self)
+	}
+	return env
 }
 
 // call runs one hook that answers with a single JSON object.

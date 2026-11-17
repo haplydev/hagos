@@ -329,7 +329,7 @@ func (a *app) waitForAgent(pane string) error {
 		if ag.AgentStatus != "blocked" {
 			return nil
 		}
-		fmt.Println("The agent is waiting for your input in its tab...")
+		fmt.Fprintln(os.Stderr, "The agent is waiting for your input in its tab...")
 		if _, err := a.h.AgentWait(pane, time.Hour, "working"); err != nil {
 			return err
 		}

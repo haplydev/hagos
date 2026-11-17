@@ -10,7 +10,7 @@ import (
 )
 
 // pickWorktree lets you choose a worktree with fzf, with a live preview of
-// what its agent shows. Used when go/dev/review/board/destroy get no name.
+// what its agent shows. Used when go/dev/review/prompt/destroy get no name.
 func (a *app) pickWorktree(action string) (string, error) {
 	fzf, err := exec.LookPath("fzf")
 	if err != nil || !interactive() {
@@ -39,7 +39,7 @@ func (a *app) pickWorktree(action string) (string, error) {
 		return "", errors.New("nothing picked")
 	}
 	name, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\t")
-	fmt.Printf("%s %s\n", action, name)
+	fmt.Fprintf(os.Stderr, "%s %s\n", action, name) // stdout may be JSON (info -o json)
 	return name, nil
 }
 

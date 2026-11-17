@@ -46,9 +46,8 @@ type harness struct {
 	// that ask about every new folder.
 	trust func(primary, worktree string, on bool)
 
-	plugins     []string // the command that lists its plugins, to look for Whiteboard
-	titlePrefix string   // what it puts in the terminal title before it has a topic
-	rexApp      string   // what it calls itself in Rex's status records
+	titlePrefix string // what it puts in the terminal title before it has a topic
+	rexApp      string // what it calls itself in Rex's status records
 }
 
 var harnesses = []harness{
@@ -60,7 +59,7 @@ var harnesses = []harness{
 		models:   list("anthropic/fable", "anthropic/opus", "anthropic/sonnet", "anthropic/haiku"),
 		skillDir: ".claude/skills",
 		sessions: claudeLogDir, cost: sessionCost,
-		plugins: []string{"claude", "plugin", "list"}, titlePrefix: "Claude Code", rexApp: "claude-code",
+		titlePrefix: "Claude Code", rexApp: "claude-code",
 	},
 	{
 		name: "codex", kind: "codex",
@@ -69,7 +68,7 @@ var harnesses = []harness{
 		effort:   func(e string) []string { return []string{"-c", "model_reasoning_effort=" + e} },
 		models:   func() []string { return codexChoices().Models },
 		skillDir: ".codex/skills", setupDir: ".codex",
-		plugins: []string{"codex", "plugin", "list"}, rexApp: "codex",
+		rexApp: "codex",
 	},
 	{
 		name: "pi-coding-agent", kind: "pi",

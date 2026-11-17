@@ -67,7 +67,7 @@ func (a *app) complete(args []string) error {
 	return nil
 }
 
-// completeNames lists worktrees that go/dev/review/board/destroy take, with
+// completeNames lists worktrees that go/dev/review/prompt/destroy take, with
 // repo, status and what goes on there as the description.
 func (a *app) completeNames() []string {
 	type entry struct{ repo, status, desc string }
@@ -195,7 +195,8 @@ _agentctl() {
     'queue:work that waits for room'
     'digest:the morning summary of what changed'
     'plugin:plugins that bring in work (Slack)'
-    'board:explain the change on Whiteboard'
+    'prompt:send a prompt to the agent in a worktree'
+    'info:a worktree and its agent'
     'destroy:stop the agent and remove the worktree'
     'config:show, edit or set up the config'
     'machine:your other machines'
@@ -261,8 +262,12 @@ _agentctl() {
           _arguments $common '1:plugin:' '*:argument:' ;;
         queue)
           _arguments $common '--all[(rm) the whole queue]' '1:action:(list start rm)' '*:number:' ;;
-        board|share|unshare)
+        share|unshare)
           _arguments $common '1:worktree:_agentctl_names' ;;
+        info)
+          _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:worktree:_agentctl_names' ;;
+        prompt)
+          _arguments $common '--wait[wait until the agent is done and print its reply]' '1:worktree:_agentctl_names' '*:text:' ;;
         ship)
           _arguments $common '--draft[open as a draft]' '1:worktree:_agentctl_names' ;;
         gc)
