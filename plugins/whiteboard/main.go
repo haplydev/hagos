@@ -164,7 +164,8 @@ func board(name string) error {
 
 	// It says on stderr that it waits; its reply on stdout is the title,
 	// which we find in Whiteboard anyway.
-	cmd := agentctl("prompt", wt.Path, prompt, "--wait")
+	// After --: [prompts] board may start with a dash.
+	cmd := agentctl("prompt", "--wait", "--", wt.Path, prompt)
 	cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {

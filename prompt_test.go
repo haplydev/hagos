@@ -108,6 +108,11 @@ func TestPromptWait(t *testing.T) {
 			`{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"It is open."}]}}`,
 		}, "\n") + "\n"
 		os.WriteFile(filepath.Join(logDir, "s1.jsonl"), []byte(log), 0o644)
+		// A reviewer started after the commit: same folder, newer log.
+		review := filepath.Join(logDir, "review.jsonl")
+		os.WriteFile(review, []byte(`{"type":"user","message":{"role":"user","content":"Review the branch"}}`+"\n"+
+			`{"type":"assistant","message":{"id":"r1","role":"assistant","content":[{"type":"text","text":"No findings."}]}}`+"\n"), 0o644)
+		os.Chtimes(review, time.Now().Add(time.Minute), time.Now().Add(time.Minute))
 		os.WriteFile(filepath.Join(logDir, "s1", "subagents", "a.jsonl"), []byte(`{"type":"assistant","message":{"role":"assistant","content":"sub"}}`+"\n"), 0o644)
 	}
 	out := captureStdout(t, func() {
@@ -143,12 +148,16 @@ func TestPromptWait(t *testing.T) {
 func TestLogReplyPi(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	os.WriteFile(path, []byte(strings.Join([]string{
+		`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"start"}]}}`,
 		`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"first"}]}}`,
-		`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"more"}]}}`,
+		`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"do more\nwith details"}]}}`,
 		`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 	}, "\n")), 0o644)
-	if got := logReply(path); got != "done" {
-		t.Errorf("logReply = %q, want done", got)
+	if got, ok := logReply(path, "do more\nwith details"); !ok || got != "done" {
+		t.Errorf("logReply = %q, %v; want done", got, ok)
+	}
+	if got, ok := logReply(path, "something else"); ok || got != "" {
+		t.Errorf("a log without the prompt gave %q", got)
 	}
 }
 

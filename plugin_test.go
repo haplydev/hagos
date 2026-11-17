@@ -352,3 +352,24 @@ func TestLinkBranchEmpty(t *testing.T) {
 		t.Errorf("branch = %q", b)
 	}
 }
+
+// agentctl --session work plugin x ...: the agentctl the plugin calls back
+// must use the same Herdr session, and know which agentctl it is.
+func TestPluginCmdSession(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_HERDR_SESSION", "")
+	path := filepath.Join(t.TempDir(), "agentctl-env")
+	os.WriteFile(path, []byte("#!/bin/sh\necho \"$AGENTCTL_HERDR_SESSION $AGENTCTL\"\n"), 0o755)
+	cfg := defaultConfig()
+	cfg.Plugins = map[string]map[string]any{"env": {"command": path}}
+	a := &app{cfg: cfg, o: options{session: "work"}}
+	out := captureStdout(t, func() {
+		if err := a.pluginCmd([]string{"env", "board"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	self, _ := os.Executable()
+	if out != "work "+self+"\n" {
+		t.Errorf("plugin got %q, want the session and %s", out, self)
+	}
+}

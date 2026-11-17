@@ -26,7 +26,7 @@ func fakeTools(t *testing.T, info string) (dir, wt string) {
 		"agentctl": `echo "agentctl $*" >> "$D/calls.log"
 case "$1" in
 info) cat "$D/info.json" ;;
-prompt) printf '%s' "$3" > "$D/prompt.txt"; touch "$D/prompted"; echo "Review: Checkout" ;;
+prompt) printf '%s' "$5" > "$D/prompt.txt"; touch "$D/prompted"; echo "Review: Checkout" ;;
 esac`,
 		"whiteboard": `echo "whiteboard $*" >> "$D/calls.log"
 case "$1" in
@@ -63,7 +63,7 @@ func TestBoard(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := calls(dir)
-	for _, want := range []string{"agentctl info -o json eng-1", "agentctl prompt " + wt + " ", " --wait", "whiteboard app launch --json", "whiteboard app pick --session r1 --focus"} {
+	for _, want := range []string{"agentctl info -o json eng-1", "agentctl prompt --wait -- " + wt + " Explain", "whiteboard app launch --json", "whiteboard app pick --session r1 --focus"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("no %q in:\n%s", want, log)
 		}
@@ -78,14 +78,14 @@ func TestBoard(t *testing.T) {
 
 // [prompts] board from the config wins, with its placeholders.
 func TestBoardOwnPrompt(t *testing.T) {
-	dir, _ := fakeTools(t, strings.Replace(infoJSON, `"prompts":{}`, `"prompts":{"board":"Draw {repo} on {branch} since {base}."}`, 1))
+	dir, _ := fakeTools(t, strings.Replace(infoJSON, `"prompts":{}`, `"prompts":{"board":"- Draw {repo} on {branch} since {base}."}`, 1))
 	if err := board(""); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(calls(dir), "agentctl info -o json\n") {
 		t.Errorf("with no name, info gets none:\n%s", calls(dir))
 	}
-	if prompt, _ := os.ReadFile(filepath.Join(dir, "prompt.txt")); string(prompt) != "Draw myapp on you/eng-1 since abc1234." {
+	if prompt, _ := os.ReadFile(filepath.Join(dir, "prompt.txt")); string(prompt) != "- Draw myapp on you/eng-1 since abc1234." {
 		t.Errorf("prompt = %q", prompt)
 	}
 }

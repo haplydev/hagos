@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -87,7 +88,7 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 	if err := a.waitForAgent(author.PaneID); err != nil {
 		return err
 	}
-	if reply := lastReply(author.Kind, t.path, sent); reply != "" {
+	if reply := lastReply(author.Kind, t.path, text, sent); reply != "" {
 		fmt.Println(reply)
 		return nil
 	}
@@ -95,44 +96,66 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 	return nil
 }
 
-// lastReply is the text of the agent's last answer, from the newest
-// session log of the worktree written since `since`. Only harnesses whose
-// logs agentctl reads (Claude Code, Pi) have one; else "".
-func lastReply(kind, worktree string, since time.Time) string {
+// lastReply is the text of the agent's answer to sent, from a session log
+// of the worktree written since `since`. A reviewer of the same harness
+// logs to the same folder, so only a log with our prompt in it counts.
+// Only harnesses whose logs agentctl reads (Claude Code, Pi) have one;
+// else "".
+func lastReply(kind, worktree, sent string, since time.Time) string {
 	h, _ := harnessFor(kind)
 	if h.sessions == nil {
 		return ""
 	}
 	// Subagents keep their logs in folders below; the agent's own are here.
 	logs, _ := filepath.Glob(filepath.Join(h.sessions(worktree), "*.jsonl"))
-	newest, at := "", since.Add(-time.Second)
+	type log struct {
+		path string
+		at   time.Time
+	}
+	var fresh []log
 	for _, path := range logs {
-		if info, err := os.Stat(path); err == nil && info.ModTime().After(at) {
-			newest, at = path, info.ModTime()
+		if info, err := os.Stat(path); err == nil && !info.ModTime().Before(since.Add(-time.Second)) {
+			fresh = append(fresh, log{path, info.ModTime()})
 		}
 	}
-	if newest == "" {
-		return ""
+	slices.SortFunc(fresh, func(a, b log) int { return b.at.Compare(a.at) })
+	for _, l := range fresh {
+		if reply, ok := logReply(l.path, sent); ok {
+			return reply
+		}
 	}
-	return logReply(newest)
+	return ""
 }
 
-// logReply reads the last assistant text in a session log. Claude Code
+// promptMark is what of a prompt we look for in a log: its first line,
+// which a harness keeps as it is.
+func promptMark(text string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	first = strings.TrimSpace(first)
+	if r := []rune(first); len(r) > 80 {
+		first = string(r[:80])
+	}
+	return first
+}
+
+// logReply reads what the agent answered after the last user message with
+// sent in it. ok is false when the log has no such message. Claude Code
 // writes {"type":"assistant","message":{...}}, one line per content block
 // with the same message id; Pi writes {"type":"message","message":{...}}.
 // Both have message.role and message.content.
-func logReply(path string) string {
+func logReply(path, sent string) (reply string, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer f.Close()
-	var reply []string
+	mark := promptMark(sent)
+	var parts []string
 	lastID := ""
 	r := bufio.NewReaderSize(f, 1<<20)
 	for {
 		line, err := r.ReadBytes('\n')
-		if strings.Contains(string(line), `"assistant"`) {
+		if strings.Contains(string(line), `"assistant"`) || strings.Contains(string(line), `"user"`) {
 			var e struct {
 				Sidechain bool `json:"isSidechain"`
 				Message   struct {
@@ -141,12 +164,16 @@ func logReply(path string) string {
 					Content json.RawMessage `json:"content"`
 				} `json:"message"`
 			}
-			if json.Unmarshal(line, &e) == nil && e.Message.Role == "assistant" && !e.Sidechain {
-				if text := contentText(e.Message.Content); text != "" {
+			if json.Unmarshal(line, &e) == nil && !e.Sidechain {
+				text := contentText(e.Message.Content)
+				switch {
+				case e.Message.Role == "user" && mark != "" && strings.Contains(text, mark):
+					ok, parts, lastID = true, nil, ""
+				case e.Message.Role == "assistant" && ok && text != "":
 					if e.Message.ID == "" || e.Message.ID != lastID {
-						reply = nil
+						parts = nil
 					}
-					reply = append(reply, text)
+					parts = append(parts, text)
 					lastID = e.Message.ID
 				}
 			}
@@ -155,7 +182,7 @@ func logReply(path string) string {
 			break
 		}
 	}
-	return strings.TrimSpace(strings.Join(reply, "\n\n"))
+	return strings.TrimSpace(strings.Join(parts, "\n\n")), ok
 }
 
 // contentText is the text in a message's content: a string, or blocks of
