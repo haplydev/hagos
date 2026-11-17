@@ -229,7 +229,8 @@ func TestDeliverEvents(t *testing.T) {
 
 	var got []pluginEvent
 	deadline := time.Now().Add(5 * time.Second)
-	for len(got) < 2 && time.Now().Before(deadline) {
+	// The log is written before the plugin exits; the queue after.
+	for (len(got) < 2 || len(loadEventQueue("fake")) > 0) && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 		got = nil
 		data, _ := os.ReadFile(filepath.Join(dir, "events.log"))

@@ -123,7 +123,9 @@ func localWorktrees(cfg Config) (list []remoteWorktree, unread []string) {
 	for _, kr := range knownRepos(cfg) {
 		r, err := findRepo(kr.Path)
 		if err != nil {
-			unread = append(unread, kr.Path)
+			// As git would name it, to match the Primary of its worktrees.
+			p, _ := filepath.EvalSymlinks(kr.Path)
+			unread = append(unread, firstNonEmpty(p, kr.Path))
 			continue
 		}
 		// A config this agentctl cannot read (a newer key, a typo while
