@@ -1,0 +1,317 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func eventTypes(evs []pluginEvent) string {
+	var s []string
+	for _, ev := range evs {
+		s = append(s, ev.Type+":"+ev.Worktree)
+	}
+	return strings.Join(s, " ")
+}
+
+func TestDiffEvents(t *testing.T) {
+	wt := func(name string, pr int, state string) worktreeState {
+		return worktreeState{Machine: "mac", Name: name, Path: "/w/" + name, Branch: "you/" + name,
+			PR: pr, PRState: state}
+	}
+	states := func(ws ...worktreeState) map[string]worktreeState {
+		m := map[string]worktreeState{}
+		for _, w := range ws {
+			m[w.key()] = w
+		}
+		return m
+	}
+	tests := []struct {
+		name     string
+		old, cur map[string]worktreeState
+		gone     []worktreeState
+		prs      bool
+		want     string
+	}{
+		{"nothing changed", states(wt("a", 1, "OPEN")), states(wt("a", 1, "OPEN")), nil, true, ""},
+		{"started", states(), states(wt("a", 0, "")), nil, true, "started:a"},
+		{"started with an open PR (seen again after a while)", states(), states(wt("a", 3, "OPEN")), nil, true, "started:a"},
+		{"started on a merged PR", states(), states(wt("a", 3, "MERGED")), nil, true, "started:a"},
+		{"a PR", states(wt("a", 0, "")), states(wt("a", 3, "OPEN")), nil, true, "pr:a"},
+		{"a PR merged at once", states(wt("a", 0, "")), states(wt("a", 3, "MERGED")), nil, true, "pr:a merged:a"},
+		{"merged", states(wt("a", 3, "OPEN")), states(wt("a", 3, "MERGED")), nil, true, "merged:a"},
+		{"closed", states(wt("a", 3, "OPEN")), states(wt("a", 3, "CLOSED")), nil, true, "closed:a"},
+		{"merged, no PR events", states(wt("a", 3, "OPEN")), states(wt("a", 3, "MERGED")), nil, false, ""},
+		{"destroyed", states(wt("a", 3, "MERGED")), states(), []worktreeState{wt("a", 3, "MERGED")}, true, "destroyed:a"},
+		{"merged, then destroyed", states(wt("a", 3, "OPEN")), states(), []worktreeState{wt("a", 3, "MERGED")}, true, "merged:a destroyed:a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := eventTypes(diffEvents(tt.old, tt.cur, tt.gone, tt.prs)); got != tt.want {
+				t.Errorf("events = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestEventWatcher(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	events.set(map[string][]string{"fake": {"started", "pr", "merged", "destroyed"}})
+	t.Cleanup(func() { events.set(map[string][]string{}) })
+	prs := map[string]ghPR{}
+	asked := 0
+	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
+	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+		asked++
+		out := map[string]ghPR{}
+		for _, b := range branches {
+			out[b] = prs[b]
+		}
+		return out, nil
+	}
+	queued := func() string {
+		s := eventTypes(loadEventQueue("fake"))
+		_ = saveEventQueue("fake", nil)
+		return s
+	}
+	a := remoteWorktree{Name: "a", Path: "/w/a", Primary: "/r/myapp", Repo: "myapp", GitHub: "o/myapp", Branch: "you/a",
+		Task: &eventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1"}}
+	b := remoteWorktree{Name: "b", Path: "/w/b", Repo: "myapp", GitHub: "o/myapp", Branch: "you/b"}
+	vm := func(online bool, wts ...remoteWorktree) []machineState {
+		st := machineState{m: Machine{Name: "vm-1"}, online: online}
+		if wts != nil {
+			st.ev.Worktrees = &wts
+		}
+		return []machineState{st}
+	}
+	ew := newEventWatcher()
+
+	// The first time is only the state: what was there is no news.
+	ew.check(vm(true, b), []remoteWorktree{a}, nil)
+	if got := queued(); got != "" {
+		t.Errorf("first look sent %q", got)
+	}
+
+	// A new worktree on the VM.
+	c := remoteWorktree{Name: "c", Path: "/w/c", Repo: "myapp", GitHub: "o/myapp", Branch: "you/c"}
+	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	if got := queued(); got != "started:c" {
+		t.Errorf("events = %q", got)
+	}
+
+	// a gets a PR. GitHub is asked once a minute, unless a branch is new.
+	prs["you/a"] = ghPR{Number: 7, State: "OPEN", URL: "https://github.com/o/myapp/pull/7", Title: "Fix it"}
+	ew.prs = map[string]prLook{}
+	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	evs := loadEventQueue("fake")
+	if got := queued(); got != "pr:a" {
+		t.Fatalf("events = %q", got)
+	}
+	if ev := evs[0]; ev.Machine != "mac" || ev.Repo != "o/myapp" || ev.Branch != "you/a" || ev.Task.Plugin != "slack" ||
+		ev.PR == nil || ev.PR.Number != 7 || ev.PR.URL != "https://github.com/o/myapp/pull/7" || ev.ID == "" || ev.At.IsZero() {
+		t.Errorf("event = %+v", ev)
+	}
+	before := asked
+	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	if asked != before {
+		t.Error("GitHub asked again within a minute")
+	}
+
+	// The VM goes offline, or runs an old agentctl: its worktrees are kept,
+	// not destroyed.
+	ew.check(vm(false), []remoteWorktree{a}, nil)
+	ew.check(vm(true), []remoteWorktree{a}, nil)
+	if got := queued(); got != "" {
+		t.Errorf("events from a machine we cannot see: %q", got)
+	}
+
+	// The repo cannot be read for a while (a config key this agentctl does
+	// not know): a is unknown, not gone, and its PR is not news again later.
+	ew.check(vm(true, b, c), nil, []string{"/r/myapp"})
+	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	if got := queued(); got != "" {
+		t.Errorf("events from an unread repo: %q", got)
+	}
+
+	// a is merged and auto gc removes it before the next look: it is
+	// looked up at once, and merged comes before destroyed.
+	prs["you/a"] = ghPR{Number: 7, State: "MERGED", URL: "https://github.com/o/myapp/pull/7", Title: "Fix it"}
+	ew.check(vm(true, b, c), nil, nil)
+	if got := queued(); got != "merged:a destroyed:a" {
+		t.Errorf("events = %q", got)
+	}
+
+	// Machines no longer followed are dropped without events.
+	ew.check(nil, nil, nil)
+	if got := queued(); got != "" {
+		t.Errorf("events = %q", got)
+	}
+}
+
+func TestEventWatcherStaleState(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	events.set(map[string][]string{"fake": {"started"}})
+	t.Cleanup(func() { events.set(map[string][]string{}) })
+
+	// State from two days ago is old news, as when events were turned off.
+	_ = saveEventState(eventState{At: time.Now().Add(-48 * time.Hour), Worktrees: map[string]worktreeState{}})
+	newEventWatcher().check(nil, []remoteWorktree{{Name: "a", Path: "/w/a", Branch: "you/a"}}, nil)
+	if q := loadEventQueue("fake"); len(q) != 0 {
+		t.Errorf("events = %q", eventTypes(q))
+	}
+}
+
+func TestEmitOnlyToPluginsThatAsked(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	events.set(map[string][]string{"one": {"pr"}, "two": {"notify", "failed"}})
+	t.Cleanup(func() { events.set(map[string][]string{}) })
+	emitEvent(pluginEvent{Type: "notify", Title: "hi"})
+	emitEvent(pluginEvent{Type: "failed", Error: "no"})
+	if q := loadEventQueue("one"); len(q) != 0 {
+		t.Errorf("one got %q", eventTypes(q))
+	}
+	if q := loadEventQueue("two"); len(q) != 2 || q[0].Type != "notify" || q[1].Type != "failed" || q[0].ID == q[1].ID {
+		t.Errorf("two got %+v", q)
+	}
+}
+
+// fakeEventPlugin keeps each event it gets in events.log. It fails while
+// the file fail is there.
+func fakeEventPlugin(t *testing.T) (path, dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	path = filepath.Join(dir, "agentctl-fake")
+	script := `#!/bin/sh
+case "$1" in
+describe) printf '%s\n' '{"hooks":["event"],"events":["pr","notify"]}' ;;
+event)
+	if [ -e "` + dir + `/fail" ]; then echo "Slack is down" >&2; exit 1; fi
+	cat >> "` + dir + `/events.log" ;;
+esac
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path, dir
+}
+
+func TestDeliverEvents(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path, dir := fakeEventPlugin(t)
+	defer func(d time.Duration) { eventRetryMin = d }(eventRetryMin)
+	eventRetryMin = 50 * time.Millisecond
+
+	cfg := defaultConfig()
+	cfg.Plugins = map[string]map[string]any{"fake": {"command": path}}
+	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
+	pr.sync(cfg)
+	t.Cleanup(func() { pr.stopAll(); events.set(map[string][]string{}) })
+	if len(pr.senders) != 1 || !events.wanted("pr") || events.wanted("merged") {
+		t.Fatalf("senders = %v", pr.senders)
+	}
+
+	// It fails first: the events wait, on disk, and go in order once it works.
+	os.WriteFile(filepath.Join(dir, "fail"), nil, 0o644)
+	emitEvent(pluginEvent{Type: "pr", Worktree: "a"})
+	emitEvent(pluginEvent{Type: "merged", Worktree: "a"}) // not asked for
+	emitEvent(pluginEvent{Type: "notify", Title: "a is done"})
+	time.Sleep(200 * time.Millisecond)
+	if q := loadEventQueue("fake"); len(q) != 2 {
+		t.Errorf("waiting = %q", eventTypes(q))
+	}
+	os.Remove(filepath.Join(dir, "fail"))
+
+	var got []pluginEvent
+	deadline := time.Now().Add(5 * time.Second)
+	// The log is written before the plugin exits; the queue after.
+	for (len(got) < 2 || len(loadEventQueue("fake")) > 0) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+		got = nil
+		data, _ := os.ReadFile(filepath.Join(dir, "events.log"))
+		for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+			var ev pluginEvent
+			if json.Unmarshal([]byte(line), &ev) == nil {
+				got = append(got, ev)
+			}
+		}
+	}
+	if eventTypes(got) != "pr:a notify:" || got[1].Title != "a is done" {
+		t.Errorf("sent = %+v", got)
+	}
+	if q := loadEventQueue("fake"); len(q) != 0 {
+		t.Errorf("still waiting: %q", eventTypes(q))
+	}
+}
+
+func TestDeliverDropsOldEvents(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path, dir := fakeEventPlugin(t)
+	events.set(map[string][]string{"fake": {"pr"}})
+	t.Cleanup(func() { events.set(map[string][]string{}) })
+	emitEvent(pluginEvent{Type: "pr", Worktree: "old", At: time.Now().Add(-25 * time.Hour)})
+	emitEvent(pluginEvent{Type: "pr", Worktree: "new"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { deliver(ctx, plugin{Name: "fake", Path: path}); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(loadEventQueue("fake")) > 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	data, _ := os.ReadFile(filepath.Join(dir, "events.log"))
+	if strings.Contains(string(data), `"old"`) || !strings.Contains(string(data), `"new"`) {
+		t.Errorf("sent:\n%s", data)
+	}
+}
+
+func TestTaskJSONAndLocalWorktrees(t *testing.T) {
+	primary, wt, run := gitRepoWithOrigin(t)
+	run(primary, "remote", "set-url", "origin", "git@github.com:o/myapp.git")
+	r, err := findRepo(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveTask(r, wt, Task{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1", Title: "Checkout fails"})
+	if got := readTaskJSON(wt); got == nil || *got != (eventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1", Title: "Checkout fails"}) {
+		t.Errorf("task.json = %+v", got)
+	}
+
+	cfg := defaultConfig()
+	cfg.RepoPaths = []string{primary}
+	cfg.ReposDirs = nil
+	worktreeCache.at = time.Time{}
+	wts, unread := localWorktrees(cfg)
+	if len(wts) != 1 || len(unread) != 0 {
+		t.Fatalf("worktrees = %+v", wts)
+	}
+	if w := wts[0]; w.Name != "feat" || w.Repo != "repo" || w.GitHub != "o/myapp" || w.Primary != r.Primary || w.Branch != "you/feat" || w.Task == nil || w.Task.Plugin != "slack" {
+		t.Errorf("worktree = %+v", w)
+	}
+
+	// A config it cannot read: the repo is unread, its worktrees not gone.
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("no_such_key = 1\n"), 0o644)
+	worktreeCache.at = time.Time{}
+	if wts, unread := localWorktrees(cfg); len(wts) != 0 || len(unread) != 1 || unread[0] != r.Primary {
+		t.Errorf("bad config: worktrees %+v, unread %v", wts, unread)
+	}
+	worktreeCache.at = time.Time{}
+}
+
+func TestStartTask(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := fakePluginConfig(fakePlugin(t, ""))
+	if got := startTask("https://chat.example.com/archives/C1/p1 backend only", cfg); got == nil || got.Kind != "plugin" || got.Plugin != "fake" || got.ID != "https://chat.example.com/archives/C1/p1" {
+		t.Errorf("plugin link = %+v", got)
+	}
+	if got := startTask("fix the flaky test", cfg); got == nil || got.Plugin != "" {
+		t.Errorf("prompt = %+v", got)
+	}
+}

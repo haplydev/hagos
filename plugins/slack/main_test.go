@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ type fakeSlack struct {
 	mu        sync.Mutex
 	reactions []reactedItem
 	calls     []string
+	forms     []url.Values // the parameters of each call
 }
 
 func (f *fakeSlack) serve(t *testing.T) *client {
@@ -34,6 +36,7 @@ func (f *fakeSlack) serve(t *testing.T) *client {
 		method := strings.TrimPrefix(r.URL.Path, "/")
 		f.mu.Lock()
 		f.calls = append(f.calls, method)
+		f.forms = append(f.forms, r.Form)
 		f.mu.Unlock()
 		if r.Header.Get("Authorization") != "Bearer xoxp-test" {
 			json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "invalid_auth"})
@@ -54,6 +57,10 @@ func (f *fakeSlack) serve(t *testing.T) *client {
 			}
 			resp = map[string]any{"channel": ch}
 		case "conversations.replies":
+			if r.Form.Get("channel") == "CGONE" {
+				json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "channel_not_found"})
+				return
+			}
 			switch r.Form.Get("ts") {
 			case "1700000000.000100":
 				resp = map[string]any{"messages": thread}
@@ -64,6 +71,14 @@ func (f *fakeSlack) serve(t *testing.T) *client {
 			}
 		case "chat.getPermalink":
 			resp = map[string]any{"permalink": "https://oda.slack.com/archives/" + r.Form.Get("channel") + "/p" + strings.ReplaceAll(r.Form.Get("message_ts"), ".", "")}
+		case "chat.postMessage":
+			resp = map[string]any{"ts": "1700000009.000900"}
+		case "reactions.add":
+			if r.Form.Get("name") == "already" {
+				resp = map[string]any{"ok": false, "error": "already_reacted"}
+			} else {
+				resp = map[string]any{}
+			}
 		case "reactions.list":
 			f.mu.Lock()
 			resp = map[string]any{"items": f.reactions}
@@ -182,7 +197,7 @@ func TestDoctor(t *testing.T) {
 	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
 	c := (&fakeSlack{}).serve(t)
 	var out bytes.Buffer
-	if err := doctorWith(c, json.NewEncoder(&out)); err != nil {
+	if err := doctorWith(c, json.NewEncoder(&out), config{}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), `"ok":true,"text":"Slack token works (Me in Oda)"`) {
@@ -190,7 +205,7 @@ func TestDoctor(t *testing.T) {
 	}
 	c.token = "xoxp-wrong"
 	out.Reset()
-	doctorWith(c, json.NewEncoder(&out))
+	doctorWith(c, json.NewEncoder(&out), config{})
 	if !strings.Contains(out.String(), `"ok":false`) || !strings.Contains(out.String(), "invalid_auth") {
 		t.Errorf("doctor with a bad token = %s", out.String())
 	}
@@ -208,5 +223,101 @@ func TestConfig(t *testing.T) {
 	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
 	if c, _ := loadConfig(); c.Emoji != "eyes" || c.Poll != 30 {
 		t.Errorf("defaults = %+v", c)
+	}
+}
+
+func TestEvent(t *testing.T) {
+	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	f := &fakeSlack{}
+	c := f.serve(t)
+	ev := func(id, typ, plugin, link string) *strings.Reader {
+		return strings.NewReader(`{"id":"` + id + `","type":"` + typ + `","task":{"kind":"plugin","plugin":"` + plugin + `","id":"` + link + `"},` +
+			`"pr":{"number":53,"url":"https://github.com/o/myapp/pull/53","title":"Fix <Suspense> & checkout"}}`)
+	}
+	sent := func() (calls []string, forms []url.Values) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		calls, forms = f.calls, f.forms
+		f.calls, f.forms = nil, nil
+		return calls, forms
+	}
+	root := "https://oda.slack.com/archives/C1/p1700000000000100"
+	reply := "https://oda.slack.com/archives/C1/p1700000001000200"
+
+	// Off by default: nothing is posted.
+	if err := handleEvent(c, config{}, ev("1", "pr", "slack", root)); err != nil {
+		t.Fatal(err)
+	}
+	if calls, _ := sent(); len(calls) != 0 {
+		t.Errorf("posted with reply off: %v", calls)
+	}
+
+	cfg := config{Reply: true, MergedEmoji: "white_check_mark"}
+	if got := cfg.events(); strings.Join(got, ",") != "pr,merged" {
+		t.Errorf("events = %v", got)
+	}
+
+	// A thread no work started from (the agent can write the task file):
+	// nothing is posted there.
+	if err := handleEvent(c, cfg, ev("1b", "pr", "slack", "https://oda.slack.com/archives/C9/p1700000000000100?thread_ts=1700000000.000100")); err != nil {
+		t.Fatal(err)
+	}
+	if calls, _ := sent(); len(calls) != 0 {
+		t.Errorf("answered in a thread it did not start from: %v", calls)
+	}
+
+	// A link Slack cannot look up (a channel you left, a made-up link) is
+	// not an error: it would hold back every event after it.
+	if err := handleEvent(c, cfg, ev("1c", "pr", "slack", "https://oda.slack.com/archives/CGONE/p1700000000000100")); err != nil {
+		t.Errorf("a link Slack does not know: %v", err)
+	}
+	sent()
+
+	// resolve reads the thread for work: now it may answer there.
+	if _, err := resolve(c, cfg, root); err != nil {
+		t.Fatal(err)
+	}
+	sent()
+
+	// A PR: a reply in the thread. A link to a reply finds the root.
+	if err := handleEvent(c, cfg, ev("2", "pr", "slack", reply)); err != nil {
+		t.Fatal(err)
+	}
+	calls, forms := sent()
+	if strings.Join(calls, ",") != "conversations.replies,chat.postMessage" {
+		t.Fatalf("calls = %v", calls)
+	}
+	if p := forms[1]; p.Get("channel") != "C1" || p.Get("thread_ts") != "1700000000.000100" ||
+		p.Get("text") != "Opened a PR: <https://github.com/o/myapp/pull/53|#53 Fix &lt;Suspense&gt; &amp; checkout>" {
+		t.Errorf("postMessage = %v", p)
+	}
+
+	// The same event again (agentctl was unsure it went), or a new pr event
+	// for the same PR: not posted twice.
+	_ = handleEvent(c, cfg, ev("2", "pr", "slack", reply))
+	_ = handleEvent(c, cfg, ev("2b", "pr", "slack", root))
+	if calls, _ := sent(); len(calls) != 0 {
+		t.Errorf("posted twice: %v", calls)
+	}
+
+	// Merged: the emoji on the message the work came from.
+	if err := handleEvent(c, cfg, ev("3", "merged", "slack", root)); err != nil {
+		t.Fatal(err)
+	}
+	calls, forms = sent()
+	if strings.Join(calls, ",") != "reactions.add" || forms[0].Get("timestamp") != "1700000000.000100" || forms[0].Get("name") != "white_check_mark" {
+		t.Errorf("calls = %v %v", calls, forms)
+	}
+	// It is there already: fine.
+	if err := handleEvent(c, config{MergedEmoji: "already"}, ev("4", "merged", "slack", root)); err != nil {
+		t.Errorf("already reacted: %v", err)
+	}
+	sent()
+
+	// Another plugin's work, or no task: nothing.
+	_ = handleEvent(c, cfg, ev("5", "pr", "linear", root))
+	_ = handleEvent(c, cfg, strings.NewReader(`{"id":"6","type":"pr"}`))
+	if calls, _ := sent(); len(calls) != 0 {
+		t.Errorf("answered for other work: %v", calls)
 	}
 }

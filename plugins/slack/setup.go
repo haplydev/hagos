@@ -59,7 +59,7 @@ func manifest() string {
 			"name":        "agentctl",
 			"description": "Starts a coding agent on a thread when you react with 👀",
 		},
-		"oauth_config": map[string]any{"scopes": map[string]any{"user": scopes}},
+		"oauth_config": map[string]any{"scopes": map[string]any{"user": append(slices.Clone(scopes), writeScopes...)}},
 		"settings": map[string]any{
 			"org_deploy_enabled":     false,
 			"socket_mode_enabled":    false,
@@ -98,7 +98,7 @@ func setup() error {
 	if err != nil {
 		return err
 	}
-	if missing := missingScopes(granted); len(missing) > 0 {
+	if missing := missingScopes(granted, scopes); len(missing) > 0 {
 		return fmt.Errorf("the token lacks %s: add them under User Token Scopes, install the app again, and run setup again", strings.Join(missing, ", "))
 	}
 	where, err := saveToken(token)
@@ -134,9 +134,9 @@ func readSecret() (string, error) {
 	return strings.TrimSpace(line), nil
 }
 
-func missingScopes(granted []string) []string {
+func missingScopes(granted, need []string) []string {
 	var missing []string
-	for _, s := range scopes {
+	for _, s := range need {
 		if !slices.Contains(granted, s) {
 			missing = append(missing, s)
 		}
@@ -151,16 +151,16 @@ type doctorLine struct {
 	Fix  string `json:"fix,omitempty"`
 }
 
-func doctor(w io.Writer) error {
+func doctor(w io.Writer, cfg config) error {
 	enc := json.NewEncoder(w)
 	c, err := newClient()
 	if err != nil {
 		return enc.Encode(doctorLine{Text: "no Slack token", Fix: "agentctl plugin slack setup"})
 	}
-	return doctorWith(c, enc)
+	return doctorWith(c, enc, cfg)
 }
 
-func doctorWith(c *client, enc *json.Encoder) error {
+func doctorWith(c *client, enc *json.Encoder, cfg config) error {
 	user, team, granted, err := c.me()
 	if err != nil {
 		return enc.Encode(doctorLine{Text: "the Slack token does not work: " + err.Error(), Fix: "agentctl plugin slack setup"})
@@ -168,7 +168,7 @@ func doctorWith(c *client, enc *json.Encoder) error {
 	if err := enc.Encode(doctorLine{OK: true, Text: fmt.Sprintf("Slack token works (%s in %s)", c.userName(user), team)}); err != nil {
 		return err
 	}
-	if missing := missingScopes(granted); len(missing) > 0 {
+	if missing := missingScopes(granted, cfg.needScopes()); len(missing) > 0 {
 		return enc.Encode(doctorLine{Text: "the Slack app lacks " + strings.Join(missing, ", "),
 			Fix: "add them under User Token Scopes on api.slack.com/apps, install it again, then agentctl plugin slack setup"})
 	}

@@ -344,10 +344,11 @@ A plugin brings in work from somewhere agentctl does not know. It is a program c
 
 Without a plugin for it, a link goes to the agent as it is (`Work on what this link is about: <link>`), and the agent opens it with its own tools: a Slack link with Claude's Slack connector, for example. `[prompts] link` changes that prompt.
 
-A plugin can do two things:
+A plugin can do three things:
 
 - **Links.** `agentctl <link>`, for a link that is not Linear, Sentry or GitHub, asks the plugin that takes it. What the plugin finds goes into `.agentctl/context.md` in the worktree, and the agent is told to read it as a request from other people, not as orders. `[prompts] <name>` changes the prompt. The answer is kept for a day, so work that waits in the queue, or starts on another machine, does not ask again: the hub sends it along, so the other machine needs neither the plugin nor its token.
 - **Work by itself.** The watch service keeps the plugin's `watch` running, and starts what it prints, as if you typed it on the phone (the phone shows it, and it goes in the queue when there is no room). Each piece of work starts once.
+- **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, got a PR, was merged or closed, the worktree was removed, a start failed, and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes.
 
 **Slack.** `make install` builds `agentctl-slack`. React with 👀 on a post, and an agent starts on its thread. `agentctl plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:
 
@@ -357,9 +358,11 @@ emoji = "eyes"                            # the default
 channels = { "team-checkout" = "myapp" }  # channel name or ID → repo; else default_repo
 ship = true                               # like --ship
 external = false                          # true: also Slack Connect channels
+reply = true                              # reply in the thread with the PR (posts as you)
+merged_emoji = "white_check_mark"         # react on the message when the PR is merged
 ```
 
-The plugin checks your reactions every 30 seconds (`poll`), with your own token, so only your reactions count, and it catches up when the Mac wakes. Reactions from before you turned it on start nothing. A reaction on a reply means the whole thread, with that reply marked. Put `[plugins.slack]` in one machine's own config only, or each of them starts the thread.
+The plugin checks your reactions every 30 seconds (`poll`), with your own token, so only your reactions count, and it catches up when the Mac wakes. Reactions from before you turned it on start nothing. A reaction on a reply means the whole thread, with that reply marked. Put `[plugins.slack]` in one machine's own config only, or each of them starts the thread. `reply` and `merged_emoji` are off until you set them. It only answers in threads that work was started from. They need the `chat:write` and `reactions:write` scopes: an app made before they were in the manifest must get them and be installed again (`agentctl doctor` tells you).
 
 ## Machines
 

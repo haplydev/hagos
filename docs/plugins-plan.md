@@ -4,7 +4,7 @@ Goal: new places work comes from (Slack first) without putting them in core. Rea
 
 ## Status (2026-11-17)
 
-Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is a plan. Code: `plugin.go`, `pluginwatch.go`, `plugins/slack/`. Tests use a fake plugin (`plugin_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
+Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `plugins/slack/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
 
 Where the build differs from the plan below:
 
@@ -12,6 +12,13 @@ Where the build differs from the plan below:
 - **`agentctl plugin <name> ...` works before the plugin is in the config**, since setup comes first.
 - **A failed start from a plugin's watch gives a notification.** One that works shows on the phone, like any start from there.
 - **The Slack plugin does not hand Linear, Sentry or GitHub links in a thread to core yet.** The repo comes from `channels`, else `default_repo`.
+- **Events: the node sends its worktrees.** `node events` sends `worktrees` (name, path, repo, GitHub owner/name, branch, task) next to the agents, since an agent that exits is no destroyed worktree. An older agentctl does not send them, and the hub makes no events for that machine until `machine sync`. No protocol bump.
+- **Events: the hub asks GitHub itself.** One GraphQL call per repo with worktrees, at most once a minute, with the newest PR of each branch. It works the same for worktrees on the VMs, and only runs when a plugin wants `pr`, `merged` or `closed`. The PR checks we had (`auto_pr_feedback`, the phone's list) only cover some local worktrees.
+- **Events: `repo` is GitHub's owner/name** (the folder name without GitHub). A `failed` event also has `start`, what was typed. `notify` has no `url`.
+- **Events: a repo that cannot be read is not gone.** `node events` also sends `unreadRepos` (a config this agentctl cannot read, a git error): their worktrees keep their last state, with no `destroyed`. A worktree that shows up with a PR already open gets only `started`, not `pr`.
+- **Events: the task is known from the first look.** `launch` writes `.agentctl/task.json` right after `git worktree add`, before `prepare`.
+- **The Slack plugin answers only in threads `resolve` read** (`threads.json` in its state folder), since the task comes from a file the agent can write. It answers once per PR and type, whatever the event ID.
+- **Events: old state is no news.** `events.json` older than a day (events were off, or the Mac slept long) is not compared with: the watch only notes what it sees, as the first time.
 
 ## What a plugin is
 
@@ -95,7 +102,7 @@ $ agentctl-slack doctor
 
 One line per check. `agentctl doctor` shows them under the plugin's name.
 
-### event: what happened to the work (not built yet)
+### event: what happened to the work
 
 Plugins only bring work in; they hear nothing after the start. With `event`, core tells them. That gives every plugin a way back:
 
@@ -161,7 +168,7 @@ What core needs for this:
 2. **watch**: the watch service runs and restarts `watch`, starts work from its lines, remembers keys.
 3. **The Slack plugin**, in `plugins/slack/` as its own `main` package. It does not import core.
 4. **`doctor`, `agentctl plugin <name> ...`, the README.**
-5. **event** (not built yet): `.agentctl/task.json` and the task in `node events`, the watch service finds the events and sends them, with retries kept on disk. Then the Slack plugin replies in the thread (`reply`) and adds an emoji when it is merged (`merged_emoji`). It needs `chat:write` and `reactions:write`, so setup asks you to add them and install the app again.
+5. **event** (built): `.agentctl/task.json` and the task in `node events`, the watch service finds the events and sends them, with retries kept on disk. Then the Slack plugin replies in the thread (`reply`) and adds an emoji when it is merged (`merged_emoji`). It needs `chat:write` and `reactions:write`, so setup asks you to add them and install the app again.
 
 ## The Slack plugin
 
@@ -172,6 +179,18 @@ What core needs for this:
 - **Slack Connect** (shared with other companies) channels are skipped unless `external = true`.
 - **Token.** A Slack app made from a manifest that `setup` prints, installed in the workspace, user token scopes `reactions:read`, `channels:history`, `groups:history`, `im:history`, `mpim:history`, `users:read`. The token goes in the keychain. A workspace admin may have to approve the app.
 - **Later, with the event hook (phase 5):** a reply in the thread with the PR link, and an emoji when it is merged.
+
+## What moves out of core next
+
+Most of core is not like Slack, but some of it is. In this order:
+
+1. **Build `event` (phase 5).** Done.
+2. **ntfy (`push_url`)** becomes a plugin on the `notify` event (`pushNotify` in `fleetwatch.go`, called from `notifyRest` in `watch.go`). The code is small. What we win is that Pushover, Telegram or a Slack DM do not each go into core.
+3. **`agentctl prompt <worktree> "<text>" --wait`**, a public command that sends a prompt to the agent in a worktree and waits until it is done. Good on its own, and a plugin needs it to talk to an agent.
+4. **`agentctl board` (Whiteboard)** becomes `agentctl plugin whiteboard ...`, with its check in the plugin's `doctor` instead of `doctor.go`. It uses step 3 in place of `authorAgent`, `AgentPrompt` and `waitForAgent`.
+5. **The digest, maybe** (`digest.go`, `digestmd.go`, `digestmedia.go`, about 1300 lines). It needs the repo list, `notify`, and a page in the phone app (`/api/digest/`), so plugins need a way to give the phone a page first. Or make it a loop (`loop.go`).
+
+These stay in core: Linear and Sentry (core only reads their IDs and links and writes prompts, and `ship`, `review` and branch names need the IDs), GitHub, harnesses, backends (Herdr, Rex), Tailscale share, the phone app's web push, ports and the proxy.
 
 ## Not in this plan
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"net/url"
@@ -433,6 +434,18 @@ func saveTask(r *Repo, worktree string, t Task) {
 		return
 	}
 	if err := writeIn(worktree, taskFile, []byte(summary+"\n"), 0o644); err != nil {
+		return
+	}
+	saveTaskJSON(r, worktree, t)
+	_ = r.ExcludePath(worktree, ".agentctl/")
+}
+
+// saveTaskJSON keeps what the work came from, in full, for plugin events.
+// launch calls it right after git makes the worktree, so the watch knows
+// the task from the first look, before prepare is done.
+func saveTaskJSON(r *Repo, worktree string, t Task) {
+	data, err := json.Marshal(t.eventTask())
+	if err != nil || writeIn(worktree, taskJSONFile, append(data, '\n'), 0o644) != nil {
 		return
 	}
 	_ = r.ExcludePath(worktree, ".agentctl/")

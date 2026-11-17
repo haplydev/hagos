@@ -40,7 +40,8 @@ type pluginRunner struct {
 	start func(p plugin, s pluginStart) // starts the work; tests replace it
 
 	mu      sync.Mutex
-	running map[string]*pluginProc // by plugin name
+	running map[string]*pluginProc // watch hooks, by plugin name
+	senders map[string]*pluginProc // event hooks, by plugin name
 	warned  map[string]bool        // config problems already in the log
 }
 
@@ -51,7 +52,7 @@ type pluginProc struct {
 }
 
 func newPluginRunner(a *app, rm *remote) *pluginRunner {
-	pr := &pluginRunner{a: a, running: map[string]*pluginProc{}, warned: map[string]bool{}}
+	pr := &pluginRunner{a: a, running: map[string]*pluginProc{}, senders: map[string]*pluginProc{}, warned: map[string]bool{}}
 	pr.start = func(p plugin, s pluginStart) { pr.startWork(rm, p, s) }
 	return pr
 }
@@ -71,7 +72,8 @@ func (pr *pluginRunner) sync(cfg Config) {
 	for _, err := range errs {
 		pr.warnOnce(err.Error())
 	}
-	want := map[string]plugin{}
+	watchers, senders := map[string]plugin{}, map[string]plugin{}
+	wants := map[string][]string{}
 	for _, p := range plugins {
 		info, err := p.describe()
 		if err != nil {
@@ -79,30 +81,45 @@ func (pr *pluginRunner) sync(cfg Config) {
 			continue
 		}
 		if info.has("watch") {
-			want[p.Name] = p
+			watchers[p.Name] = p
+		}
+		if info.has("event") && len(info.Events) > 0 {
+			senders[p.Name] = p
+			wants[p.Name] = info.Events
 		}
 	}
+	events.set(wants)
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
-	for name, proc := range pr.running {
+	if pr.senders == nil {
+		pr.senders = map[string]*pluginProc{}
+	}
+	reconcile(pr.running, watchers, "watch", pr.keepRunning)
+	reconcile(pr.senders, senders, "event", deliver)
+}
+
+// reconcile runs run for each plugin in want, and stops the ones no longer
+// wanted or whose config changed.
+func reconcile(running map[string]*pluginProc, want map[string]plugin, hook string, run func(context.Context, plugin)) {
+	for name, proc := range running {
 		if p, ok := want[name]; !ok || pluginKey(p) != proc.conf {
 			proc.cancel()
 			<-proc.done
-			delete(pr.running, name)
-			logf("plugin %s: stopped (config changed)", name)
+			delete(running, name)
+			logf("plugin %s: stopped its %s hook (config changed)", name, hook)
 		}
 	}
 	for _, name := range sortedKeys(want) {
-		if _, ok := pr.running[name]; ok {
+		if _, ok := running[name]; ok {
 			continue
 		}
 		p := want[name]
 		ctx, cancel := context.WithCancel(context.Background())
 		proc := &pluginProc{conf: pluginKey(p), cancel: cancel, done: make(chan struct{})}
-		pr.running[name] = proc
+		running[name] = proc
 		go func() {
 			defer close(proc.done)
-			pr.keepRunning(ctx, p)
+			run(ctx, p)
 		}()
 	}
 }
@@ -111,10 +128,12 @@ func (pr *pluginRunner) sync(cfg Config) {
 func (pr *pluginRunner) stopAll() {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
-	for name, proc := range pr.running {
-		proc.cancel()
-		<-proc.done
-		delete(pr.running, name)
+	for _, running := range []map[string]*pluginProc{pr.running, pr.senders} {
+		for name, proc := range running {
+			proc.cancel()
+			<-proc.done
+			delete(running, name)
+		}
 	}
 }
 
@@ -213,6 +232,7 @@ func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 	args, err := startArgs(s.Start, s.Repo, harness, s.Model, s.Effort, s.Ship)
 	if err != nil {
 		pr.a.tell(p.Name+": could not start", err.Error(), "", "")
+		emitEvent(pluginEvent{Type: "failed", Repo: s.Repo, Start: s.Start, Task: startTask(s.Start, pr.a.cfg), Error: err.Error()})
 		return
 	}
 	text := strings.TrimSpace(s.Start)

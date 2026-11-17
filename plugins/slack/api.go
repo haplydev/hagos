@@ -24,6 +24,25 @@ var scopes = []string{
 	"users:read", // people's names
 }
 
+// writeScopes are the scopes for answering in Slack: only needed when the
+// config turns it on, but in the manifest, so one install covers it.
+var writeScopes = []string{
+	"chat:write",      // reply: a reply in the thread
+	"reactions:write", // merged_emoji
+}
+
+// needScopes are the scopes this config needs.
+func (c config) needScopes() []string {
+	need := slices.Clone(scopes)
+	if c.Reply {
+		need = append(need, "chat:write")
+	}
+	if c.MergedEmoji != "" {
+		need = append(need, "reactions:write")
+	}
+	return need
+}
+
 // client calls Slack's Web API with your user token.
 type client struct {
 	token string
