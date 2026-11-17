@@ -1087,7 +1087,7 @@ func (rm *remote) handleJob(w http.ResponseWriter, r *http.Request) {
 var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
-	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true}
+	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true, "plugin": true, "plugins": true}
 
 // harnessBody is the harness in what the phone sends. A phone page from
 // before the rename sends it as "agent".
@@ -1100,10 +1100,23 @@ func (b harnessBody) harness() string { return harnessName(firstNonEmpty(b.Harne
 
 // startJob runs agentctl with args, as a job the phone can follow.
 func (rm *remote) startJob(text, repo, harness string, args []string) *job {
+	return rm.startJobThen(text, repo, harness, args, nil)
+}
+
+// startJobThen is startJob, and calls then with the job when it ended.
+func (rm *remote) startJobThen(text, repo, harness string, args []string, then func(*job)) *job {
 	j := &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: text,
 		Repo: repo, Harness: harness, Status: "waiting", Started: time.Now()}
 	rm.addJob(j)
-	go rm.run(j, args)
+	go func() {
+		rm.run(j, args)
+		if then != nil {
+			rm.mu.Lock()
+			done := *j
+			rm.mu.Unlock()
+			then(&done)
+		}
+	}()
 	return j
 }
 

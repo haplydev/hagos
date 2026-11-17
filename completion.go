@@ -184,6 +184,7 @@ _agentctl() {
     'loop:prompts that run on a timer'
     'queue:work that waits for room'
     'digest:the morning summary of what changed'
+    'plugin:plugins that bring in work (Slack)'
     'board:explain the change on Whiteboard'
     'destroy:stop the agent and remove the worktree'
     'config:show, edit or set up the config'
@@ -246,6 +247,8 @@ _agentctl() {
           _arguments $common '--all[every result]' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
         digest)
           _arguments $common '--dry-run[only print it]' '1:action:(show send open)' ;;
+        plugin|plugins)
+          _arguments $common '1:plugin:' '*:argument:' ;;
         queue)
           _arguments $common '--all[(rm) the whole queue]' '1:action:(list start rm)' '*:number:' ;;
         board|share|unshare)

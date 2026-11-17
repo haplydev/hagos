@@ -174,6 +174,8 @@ func (a *app) doctor() error {
 		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "agentctl watch --install (or check ~/Library/Logs/agentctl-watch.log)")
 	}
 
+	d.checkPlugins(a.cfg)
+
 	d.section("Agent skill (destroy, ship, review from inside a worktree)")
 	for _, path := range skillPaths() {
 		if data, err := os.ReadFile(path); err != nil {

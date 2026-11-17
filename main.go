@@ -66,6 +66,9 @@ Usage:
                                    send makes and sends one now (--dry-run: only
                                    print it), open shows its page with the
                                    pictures from the PRs
+  agentctl plugin [list]           the plugins in the config ([plugins.<name>]);
+                                   plugin <name> ... runs the plugin's own
+                                   commands (agentctl plugin slack setup)
   agentctl board [name]            the agent explains its change on Whiteboard
                                    (dev.fast), which then opens it
   agentctl config [edit]           show the config in use here (merged, with its
@@ -388,6 +391,8 @@ func run(argv []string) error {
 			return a.queueCmd(o.args[1:])
 		case "digest":
 			return a.digestCmd(o.args[1:])
+		case "plugin", "plugins":
+			return a.pluginCmd(o.args[1:])
 		case "upload":
 			return a.upload(o.args[1:])
 		case "share":
@@ -408,6 +413,15 @@ func run(argv []string) error {
 			return a.startAgentJob()
 		}
 	}
+	// A link agentctl does not know may be a plugin's (Slack, ...).
+	res, err := resolveLink(o.args, o.forceKind, cfg)
+	if err != nil {
+		return err
+	}
+	a.resolved = res
+	if res != nil && res.Repo != "" && o.repo == "" && repoErr != nil {
+		o.repo = res.Repo
+	}
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
 	if repoErr != nil || o.repo != "" {
 		if r, err = pickRepo(cfg, o.repo, parseTask(o.args, o.forceKind, cfg)); err != nil {
@@ -426,6 +440,9 @@ func run(argv []string) error {
 		a.r, a.cfg = r, cfg
 	}
 	task := parseTask(o.args, o.forceKind, cfg)
+	if res != nil {
+		task = res.task(strings.Join(o.args[1:], " "))
+	}
 	// --here is this checkout, so this machine.
 	if !isNode() && (!o.here || o.on != "") {
 		m, err := a.place(o.on, a.r.Name, a.cfg)
@@ -460,6 +477,8 @@ type app struct {
 	cfg    Config
 	h      Mux
 	noPick bool // resolvePath never asks which one
+
+	resolved *resolved // what a plugin made of the link we start, if anything
 }
 
 // launch creates (or reuses) a worktree for the task and starts the agent in it.

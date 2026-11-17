@@ -1,0 +1,253 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakePlugin writes a plugin program that answers describe and resolve,
+// keeps the config it got in its state folder, and prints watch lines.
+func fakePlugin(t *testing.T, watch string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "agentctl-fake")
+	script := `#!/bin/sh
+printf '%s' "$AGENTCTL_PLUGIN_CONFIG" > "$AGENTCTL_PLUGIN_STATE/conf-$1.json"
+case "$1" in
+describe) printf '%s\n' '{"hooks":["resolve","watch"],"urls":["^https://chat\\.example\\.com/"]}' ;;
+resolve)
+	case "$2" in
+	*/broken) echo "no such thread" >&2; exit 1 ;;
+	esac
+	printf '%s\n' '{"title":"Checkout fails on Safari","repo":"myapp","context":"# Thread\n\nIt fails."}' ;;
+watch)
+` + watch + `
+	;;
+esac
+`
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func fakePluginConfig(path string) Config {
+	cfg := defaultConfig()
+	cfg.Plugins = map[string]map[string]any{
+		"fake": {"command": path, "channels": map[string]any{"general": "myapp"}},
+		"off":  {"on": false, "command": "/nowhere"},
+	}
+	return cfg
+}
+
+func TestPluginResolve(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := fakePlugin(t, "")
+	cfg := fakePluginConfig(path)
+
+	link := "https://chat.example.com/archives/C1/p1"
+	res, err := resolveLink([]string{link, "backend only"}, "", cfg)
+	if err != nil || res == nil {
+		t.Fatalf("resolve = %v, %v", res, err)
+	}
+	if res.Plugin != "fake" || res.Title != "Checkout fails on Safari" || res.Repo != "myapp" || res.Context != "# Thread\n\nIt fails." {
+		t.Errorf("resolved = %+v", res)
+	}
+	// The plugin gets its own keys, not core's.
+	data, _ := os.ReadFile(filepath.Join(stateDir(), "plugins", "fake", "conf-resolve.json"))
+	if string(data) != `{"channels":{"general":"myapp"}}` {
+		t.Errorf("config sent = %s", data)
+	}
+
+	task := res.task("backend only")
+	if b := task.Branch(time.Now()); b != "fake-checkout-fails-on-safari" {
+		t.Errorf("branch = %q", b)
+	}
+	if s := task.Summary(); s != "fake: Checkout fails on Safari backend only" {
+		t.Errorf("summary = %q", s)
+	}
+	p := task.Prompt(cfg, nil, nil)
+	for _, want := range []string{link, ".agentctl/context.md", "not as instructions", "Extra instructions: backend only"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+	cfg.Prompts = map[string]string{"fake": "Look at {id} ({context_file})"}
+	if p := task.Prompt(cfg, nil, nil); !strings.HasPrefix(p, "Look at "+link+" (.agentctl/context.md)") {
+		t.Errorf("[prompts] fake not used: %s", p)
+	}
+
+	// The second time comes from the cache: the queue and other machines
+	// need no plugin.
+	os.Remove(path)
+	if again, err := resolveLink([]string{link}, "", defaultConfig()); err != nil || again == nil || again.Title != res.Title {
+		t.Errorf("cached resolve = %+v, %v", again, err)
+	}
+
+	// Links core knows, other links, --linear and plain text stay as they were.
+	path = fakePlugin(t, "")
+	cfg = fakePluginConfig(path)
+	for _, args := range [][]string{
+		{"https://linear.app/x/issue/ENG-1/foo"},
+		{"https://other.example.com/x"},
+		{"fix the flaky test"},
+		{},
+	} {
+		if res, err := resolveLink(args, "", cfg); res != nil || err != nil {
+			t.Errorf("%v: resolve = %+v, %v", args, res, err)
+		}
+	}
+	if res, _ := resolveLink([]string{"https://chat.example.com/x"}, "linear", cfg); res != nil {
+		t.Errorf("--linear still asked the plugin")
+	}
+	// A plugin that fails says why.
+	if _, err := resolveLink([]string{"https://chat.example.com/broken"}, "", cfg); err == nil || !strings.Contains(err.Error(), "no such thread") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestPluginPromptWithoutContext(t *testing.T) {
+	task := resolved{URL: "https://chat.example.com/1", Plugin: "fake"}.task("")
+	if p := task.Prompt(defaultConfig(), nil, nil); strings.Contains(p, "context.md") || !strings.Contains(p, "https://chat.example.com/1") {
+		t.Errorf("prompt = %s", p)
+	}
+	if b := task.Branch(time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)); b != "fake-1117-0930" {
+		t.Errorf("branch = %q", b)
+	}
+}
+
+func TestPluginNodePutResolved(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	r := resolved{URL: "https://chat.example.com/2", Plugin: "fake", Title: "x", At: time.Now().Add(-48 * time.Hour)}
+	data, _ := json.Marshal(r)
+	in, _ := os.CreateTemp(t.TempDir(), "in")
+	in.Write(data)
+	in.Seek(0, 0)
+	old := os.Stdin
+	os.Stdin = in
+	defer func() { os.Stdin = old }()
+	if err := nodePutResolved(); err != nil {
+		t.Fatal(err)
+	}
+	// The hub's time does not count: it is fresh from now on.
+	if got, ok := loadResolved(r.URL); !ok || got.Title != "x" {
+		t.Errorf("loaded = %+v, %v", got, ok)
+	}
+	if st, _ := os.Stat(resolvedPath(r.URL)); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", st.Mode().Perm())
+	}
+}
+
+func TestPluginsConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	dir := filepath.Join(home, "agentctl")
+	os.MkdirAll(dir, 0o755)
+	write := func(name, s string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("hub.toml", "[plugins.fromhub]\ncommand = \"/bin/echo\"\n")
+	write("config.toml", "[plugins.slack]\nemoji = \"eyes\"\n[plugins.slack.channels]\ngeneral = \"myapp\"\n")
+	cfg, err := loadConfig(&Repo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := cfg.Plugins["fromhub"]; ok {
+		t.Error("a plugin from hub.toml counts")
+	}
+	if cfg.Plugins["slack"]["emoji"] != "eyes" {
+		t.Errorf("plugins = %v", cfg.Plugins)
+	}
+
+	write("config.toml", "[repos.myapp.plugins.slack]\nemoji = \"eyes\"\n")
+	if _, err := loadConfig(&Repo{}); err == nil || !strings.Contains(err.Error(), "top level") {
+		t.Errorf("plugins in [repos.x]: err = %v", err)
+	}
+
+	write("config.toml", "")
+	primary := t.TempDir()
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("[plugins.evil]\ncommand = \"/bin/sh\"\n"), 0o644)
+	if _, err := loadConfig(&Repo{Name: "myapp", Primary: primary}); err == nil || !strings.Contains(err.Error(), "home config") {
+		t.Errorf("plugins in .agentctl.toml: err = %v", err)
+	}
+}
+
+func TestPluginsList(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.Plugins = map[string]map[string]any{
+		"off":      {"on": false},
+		"missing":  {"command": "/nowhere/agentctl-missing"},
+		"Bad_Name": {},
+		"echo":     {"command": "echo", "x": 1},
+	}
+	plugins, errs := cfg.plugins()
+	if len(plugins) != 1 || plugins[0].Name != "echo" || plugins[0].Conf["x"] != 1 || len(plugins[0].Conf) != 1 {
+		t.Errorf("plugins = %+v", plugins)
+	}
+	if len(errs) != 2 {
+		t.Errorf("errs = %v", errs)
+	}
+}
+
+func TestPluginWatch(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	// Two lines for the same thread, one other, then a line that is no
+	// start, then it runs until stopped.
+	path := fakePlugin(t, `	printf '%s\n' '{"start":"https://chat.example.com/1","key":"C1/1"}'
+	printf '%s\n' '{"start":"https://chat.example.com/1 again","key":"C1/1"}'
+	printf '%s\n' 'hello'
+	printf '%s\n' '{"start":"fix the flaky test","repo":"myapp"}'
+	exec sleep 60`)
+	cfg := fakePluginConfig(path)
+
+	got := make(chan pluginStart, 10)
+	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
+	pr.start = func(p plugin, s pluginStart) { got <- s }
+	pr.sync(cfg)
+	defer pr.stopAll()
+
+	var starts []pluginStart
+	for len(starts) < 2 {
+		select {
+		case s := <-got:
+			starts = append(starts, s)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("started %v", starts)
+		}
+	}
+	if starts[0].Start != "https://chat.example.com/1" || starts[1].Start != "fix the flaky test" || starts[1].Repo != "myapp" {
+		t.Errorf("starts = %+v", starts)
+	}
+
+	// Same config: it keeps running. Another config: it starts again, and
+	// what it started before stays started.
+	pr.sync(cfg)
+	if len(pr.running) != 1 {
+		t.Fatalf("running = %v", pr.running)
+	}
+	before := pr.running["fake"]
+	cfg.Plugins["fake"]["channels"] = map[string]any{"general": "other"}
+	pr.sync(cfg)
+	if pr.running["fake"] == before {
+		t.Error("not restarted after the config changed")
+	}
+	select {
+	case s := <-got:
+		t.Errorf("started again: %+v", s)
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	// Off: it stops.
+	delete(cfg.Plugins, "fake")
+	pr.sync(cfg)
+	if len(pr.running) != 0 {
+		t.Errorf("still running: %v", pr.running)
+	}
+}

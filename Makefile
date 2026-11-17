@@ -12,6 +12,9 @@ install: dist plugin
 	@# swapped out, and a crashed or stopped service restarts only after 30s.
 	@launchctl bootout gui/$$(id -u)/dev.agentctl.watch 2>/dev/null || true
 	@mv -f $(HOME)/.local/bin/.agentctl.new $(HOME)/.local/bin/agentctl
+	@# Plugins (docs/plugins-plan.md). They only run when the config names them.
+	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-slack.new ./plugins/slack
+	@mv -f $(HOME)/.local/bin/.agentctl-slack.new $(HOME)/.local/bin/agentctl-slack
 	@# agentctl-rex: the same agentctl with Rex as the backend (proof of concept).
 	@printf '#!/bin/sh\nAGENTCTL_BACKEND=rex exec "$$(dirname "$$0")/agentctl" "$$@"\n' > $(HOME)/.local/bin/agentctl-rex && chmod 755 $(HOME)/.local/bin/agentctl-rex
 	@mkdir -p $(HOME)/.local/share/zsh/site-functions

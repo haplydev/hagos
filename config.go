@@ -69,6 +69,8 @@ type Config struct {
 
 	Digest *DigestConfig `toml:"digest,omitempty"` // top level of the home config: a summary each morning of what changed (digest.go)
 
+	Plugins map[string]map[string]any `toml:"plugins,omitempty"` // top level of this machine's own config.toml: programs that bring in work (plugin.go)
+
 	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	Sources   []string `toml:"-"` // the files (and sections) this config was read from
 
@@ -136,7 +138,8 @@ func loadConfig(r *Repo) (Config, error) {
 	// Push notifications come from the hub that follows this machine, not
 	// from every machine its config went to.
 	cfg.PushURL = ""
-	cfg.Digest = nil // and the digest from the machine whose own config has it
+	cfg.Digest = nil  // and the digest from the machine whose own config has it
+	cfg.Plugins = nil // and plugins, or every machine would start the same work
 	cfg.layer = "own"
 	if err := cfg.applyHome(filepath.Join(configHome(), "config.toml"), r); err != nil {
 		return cfg, err
@@ -210,6 +213,9 @@ func (cfg *Config) applyHome(global string, r *Repo) error {
 		if _, ok := repos[name]["digest"]; ok {
 			return fmt.Errorf("%s: repos.%s: digest is for all repos: put [digest] at the top level", global, name)
 		}
+		if _, ok := repos[name]["plugins"]; ok {
+			return fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
+		}
 	}
 	if rc, ok := repos[r.Name]; ok && r.Name != "" {
 		if err := cfg.apply(md, rc); err != nil {
@@ -269,6 +275,9 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			}
 			c.Digest = &d
 			continue
+		}
+		if key == "plugins" && c.layer == "local" {
+			return errors.New("plugins belong in the home config, not in .agentctl.toml: a repo must not make you run programs")
 		}
 		if key == "auto_ship" { // true / false, or "draft"
 			var s any

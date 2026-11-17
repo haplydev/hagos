@@ -1,0 +1,424 @@
+package main
+
+// Plugins are programs called agentctl-<name> that bring in work from other
+// places (Slack, ...), so core does not have to know those places. Core
+// sends a plugin its config table as JSON on stdin and reads JSON from its
+// stdout. See docs/plugins-plan.md.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+var pluginNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// plugin is one [plugins.<name>] table that is on.
+type plugin struct {
+	Name string
+	Path string         // the program
+	Conf map[string]any // its table without core's keys (on, command)
+}
+
+// plugins lists the plugins this machine's config turns on, by name. A
+// plugin whose program is missing is left out, with an error.
+func (c Config) plugins() ([]plugin, []error) {
+	var out []plugin
+	var errs []error
+	for _, name := range sortedKeys(c.Plugins) {
+		table := c.Plugins[name]
+		if on, ok := table["on"].(bool); ok && !on {
+			continue
+		}
+		if !pluginNameRe.MatchString(name) {
+			errs = append(errs, fmt.Errorf("plugins.%s: a plugin name is lower case letters, digits and dashes", name))
+			continue
+		}
+		command, _ := table["command"].(string)
+		path, err := pluginProgram(name, command)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		conf := map[string]any{}
+		for k, v := range table {
+			if k != "on" && k != "command" {
+				conf[k] = v
+			}
+		}
+		out = append(out, plugin{Name: name, Path: path, Conf: conf})
+	}
+	return out, errs
+}
+
+// pluginProgram finds a plugin's program: command when set, else
+// agentctl-<name> on the PATH or in ~/.local/bin (the watch service's PATH
+// may not have it).
+func pluginProgram(name, command string) (string, error) {
+	if command != "" {
+		command = expandHome(command)
+		if !strings.Contains(command, "/") {
+			if p, err := exec.LookPath(command); err == nil {
+				return p, nil
+			}
+			return "", fmt.Errorf("plugins.%s: %s is not on the PATH", name, command)
+		}
+		if isExecutable(command) {
+			return command, nil
+		}
+		return "", fmt.Errorf("plugins.%s: %s is not a program", name, tilde(command))
+	}
+	prog := "agentctl-" + name
+	if p, err := exec.LookPath(prog); err == nil {
+		return p, nil
+	}
+	home, _ := os.UserHomeDir()
+	if p := filepath.Join(home, ".local", "bin", prog); isExecutable(p) {
+		return p, nil
+	}
+	return "", fmt.Errorf("plugins.%s: %s is not installed (or set command)", name, prog)
+}
+
+func isExecutable(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
+}
+
+// stateDir is the folder the plugin may keep its own state in.
+func (p plugin) stateDir() string { return filepath.Join(stateDir(), "plugins", p.Name) }
+
+// command is the plugin's program with args, with its name, config and
+// state folder in the environment. Stdin stays free, so the plugin's own
+// commands (setup) can ask you things.
+func (p plugin) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, p.Path, args...)
+	cmd.Env = p.env()
+	return cmd
+}
+
+func (p plugin) env() []string {
+	conf, _ := json.Marshal(p.Conf)
+	_ = os.MkdirAll(p.stateDir(), 0o700)
+	return append(os.Environ(), "AGENTCTL_PLUGIN="+p.Name, "AGENTCTL_PLUGIN_CONFIG="+string(conf),
+		"AGENTCTL_PLUGIN_STATE="+p.stateDir())
+}
+
+// call runs one hook that answers with a single JSON object.
+func (p plugin) call(timeout time.Duration, out any, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := p.command(ctx, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	data, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("%s plugin: %s", p.Name, msg)
+		}
+		return fmt.Errorf("%s plugin: %s %s: %w", p.Name, tilde(p.Path), args[0], err)
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("%s plugin: %s did not answer with JSON: %w", p.Name, args[0], err)
+	}
+	return nil
+}
+
+// pluginInfo is what describe answers.
+type pluginInfo struct {
+	Hooks []string `json:"hooks"`
+	URLs  []string `json:"urls"` // regexps of the links resolve takes
+
+	urls []*regexp.Regexp
+}
+
+func (i pluginInfo) has(hook string) bool { return slices.Contains(i.Hooks, hook) }
+
+func (i pluginInfo) matches(url string) bool {
+	return slices.ContainsFunc(i.urls, func(re *regexp.Regexp) bool { return re.MatchString(url) })
+}
+
+var describeCache sync.Map // program path + mod time → pluginInfo
+
+// describe asks the plugin what it can do. The answer is kept while the
+// program stays the same.
+func (p plugin) describe() (pluginInfo, error) {
+	key := p.Path
+	if st, err := os.Stat(p.Path); err == nil {
+		key += "@" + st.ModTime().String()
+	}
+	if v, ok := describeCache.Load(key); ok {
+		return v.(pluginInfo), nil
+	}
+	var info pluginInfo
+	if err := p.call(10*time.Second, &info, "describe"); err != nil {
+		return info, err
+	}
+	for _, s := range info.URLs {
+		re, err := regexp.Compile(s)
+		if err != nil {
+			return info, fmt.Errorf("%s plugin: bad url pattern %q: %w", p.Name, s, err)
+		}
+		info.urls = append(info.urls, re)
+	}
+	describeCache.Store(key, info)
+	return info, nil
+}
+
+// resolved is what a plugin's resolve made of a link. It is cached, so work
+// that waits in the queue or starts on another machine needs no second call.
+type resolved struct {
+	URL     string    `json:"url"`
+	Plugin  string    `json:"plugin"`
+	At      time.Time `json:"at"`
+	Title   string    `json:"title"`   // for the branch name and agentctl list
+	Repo    string    `json:"repo"`    // a hint, where agentctl would otherwise pick the repo
+	Context string    `json:"context"` // Markdown, written to .agentctl/context.md
+	Prompt  string    `json:"prompt"`  // optional; else core's own
+}
+
+// task is the task the agent gets for r, with notes from the command line.
+func (r resolved) task(notes string) Task {
+	return Task{Kind: "plugin", Plugin: r.Plugin, ID: r.URL, Title: r.Title, Notes: notes,
+		Context: r.Context, PluginPrompt: r.Prompt}
+}
+
+// resolvedFresh is how long a cached resolve stays good. Long enough for
+// the queue; after that a new start asks the plugin again.
+const resolvedFresh = 24 * time.Hour
+
+func resolvedPath(url string) string {
+	sum := sha256.Sum256([]byte(url))
+	return filepath.Join(stateDir(), "resolved", hex.EncodeToString(sum[:8])+".json")
+}
+
+func loadResolved(url string) (*resolved, bool) {
+	data, err := os.ReadFile(resolvedPath(url))
+	if err != nil {
+		return nil, false
+	}
+	var r resolved
+	if json.Unmarshal(data, &r) != nil || r.URL != url || time.Since(r.At) > resolvedFresh {
+		return nil, false
+	}
+	return &r, true
+}
+
+// saveResolved caches r. It may hold private messages, so only you can read
+// it, and old ones are removed.
+func saveResolved(r resolved) error {
+	if r.URL == "" || r.Plugin == "" {
+		return errors.New("a resolved link needs url and plugin")
+	}
+	path := resolvedPath(r.URL)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	if old, _ := filepath.Glob(filepath.Join(filepath.Dir(path), "*.json")); len(old) > 0 {
+		for _, f := range old {
+			if st, err := os.Stat(f); err == nil && time.Since(st.ModTime()) > 7*24*time.Hour {
+				_ = os.Remove(f)
+			}
+		}
+	}
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, data, 0o600)
+}
+
+// resolveLink asks the plugins about a link core does not know. It returns
+// nil when it is not a link, or no plugin takes it: then it stays a prompt.
+func resolveLink(args []string, force string, cfg Config) (*resolved, error) {
+	if len(args) == 0 || force != "" {
+		return nil, nil
+	}
+	url := args[0]
+	if t, ok := parseURL(url); !ok || t.Kind != "prompt" {
+		return nil, nil
+	}
+	if r, ok := loadResolved(url); ok {
+		return r, nil
+	}
+	plugins, errs := cfg.plugins()
+	for _, err := range errs {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+	}
+	for _, p := range plugins {
+		info, err := p.describe()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+			continue
+		}
+		if !info.has("resolve") || !info.matches(url) {
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "Asking the %s plugin about %s\n", p.Name, url)
+		r := resolved{}
+		if err := p.call(time.Minute, &r, "resolve", url); err != nil {
+			return nil, err
+		}
+		r.URL, r.Plugin, r.At = url, p.Name, time.Now()
+		if err := saveResolved(r); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not keep what the %s plugin said: %v\n", p.Name, err)
+		}
+		return &r, nil
+	}
+	return nil, nil
+}
+
+// sendResolved gives m what a plugin made of the link, so m starts the
+// work without the plugin. An older agentctl there does not know it, and
+// then starts the link as a plain prompt.
+func (a *app) sendResolved(m Machine) {
+	if a.resolved == nil || a.o.dryRun {
+		return
+	}
+	data, _ := json.Marshal(a.resolved)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := m.output(ctx, bytes.NewReader(data), "node", "put-resolved"); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not send what the %s plugin found to %s: %v\n", a.resolved.Plugin, m.Name, err)
+	}
+}
+
+// nodePutResolved keeps what a hub's plugin made of a link (stdin).
+func nodePutResolved() error {
+	var r resolved
+	if err := json.NewDecoder(os.Stdin).Decode(&r); err != nil {
+		return err
+	}
+	r.At = time.Now()
+	return saveResolved(r)
+}
+
+// writeFileAtomic writes path through a temp file, so a reader never sees
+// half of it.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// pluginCmd is `agentctl plugin`: list the plugins, or run one's own
+// command (`agentctl plugin slack setup`) with the terminal.
+func (a *app) pluginCmd(args []string) error {
+	if len(args) == 0 || args[0] == "list" || args[0] == "ls" {
+		return a.pluginList()
+	}
+	name := args[0]
+	if !pluginNameRe.MatchString(name) {
+		return fmt.Errorf("%q is not a plugin name", name)
+	}
+	// It may not be in the config yet: setup comes first.
+	table := a.cfg.Plugins[name]
+	command, _ := table["command"].(string)
+	path, err := pluginProgram(name, command)
+	if err != nil {
+		return err
+	}
+	conf := map[string]any{}
+	for k, v := range table {
+		if k != "on" && k != "command" {
+			conf[k] = v
+		}
+	}
+	p := plugin{Name: name, Path: path, Conf: conf}
+	cmd := exec.Command(p.Path, args[1:]...)
+	cmd.Env = p.env()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
+			return errAlreadyShown
+		}
+		return err
+	}
+	return nil
+}
+
+func (a *app) pluginList() error {
+	if len(a.cfg.Plugins) == 0 {
+		fmt.Println("No plugins. Add one to ~/.config/agentctl/config.toml: [plugins.<name>] (see docs/plugins-plan.md)")
+		return nil
+	}
+	plugins, errs := a.cfg.plugins()
+	for _, p := range plugins {
+		info, err := p.describe()
+		if err != nil {
+			fmt.Printf("%-12s %s: %v\n", p.Name, tilde(p.Path), err)
+			continue
+		}
+		fmt.Printf("%-12s %s (%s)\n", p.Name, tilde(p.Path), strings.Join(info.Hooks, ", "))
+	}
+	for _, name := range sortedKeys(a.cfg.Plugins) {
+		if on, ok := a.cfg.Plugins[name]["on"].(bool); ok && !on {
+			fmt.Printf("%-12s off\n", name)
+		}
+	}
+	for _, err := range errs {
+		fmt.Println(err)
+	}
+	return nil
+}
+
+// doctorLine is one check a plugin's doctor prints.
+type doctorLine struct {
+	OK   bool   `json:"ok"`
+	Text string `json:"text"`
+	Fix  string `json:"fix"`
+}
+
+// checkPlugins asks each plugin that has a doctor to check itself.
+func (d *doctorReport) checkPlugins(cfg Config) {
+	if len(cfg.Plugins) == 0 {
+		return
+	}
+	d.section("Plugins (agentctl plugin)")
+	plugins, errs := cfg.plugins()
+	for _, err := range errs {
+		d.fail(err.Error(), "install it, or set command in [plugins.<name>]")
+	}
+	for _, p := range plugins {
+		info, err := p.describe()
+		if err != nil {
+			d.fail(err.Error(), "")
+			continue
+		}
+		d.ok(fmt.Sprintf("%s: %s (%s)", p.Name, tilde(p.Path), strings.Join(info.Hooks, ", ")))
+		if !info.has("doctor") {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		out, err := p.command(ctx, "doctor").Output()
+		cancel()
+		if err != nil {
+			d.fail(fmt.Sprintf("%s: doctor failed: %v", p.Name, err), "")
+			continue
+		}
+		for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+			var l doctorLine
+			if json.Unmarshal([]byte(line), &l) != nil || l.Text == "" {
+				continue
+			}
+			if l.OK {
+				d.ok(p.Name + ": " + l.Text)
+			} else {
+				d.fail(p.Name+": "+l.Text, l.Fix)
+			}
+		}
+	}
+}
