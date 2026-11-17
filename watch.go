@@ -54,7 +54,6 @@ func (a *app) watch() error {
 	}
 	rm := newRemote(a)
 	rm.serve()
-	setPushURL(a.cfg.PushURL)
 	fw := newFleetWatch()
 	fw.start(a.cfg)
 	rn := &remoteNotifier{}
@@ -232,13 +231,9 @@ func notifyLink(title, body, sound, macURL, appPath string) {
 	notifyRest(title, body, sound, "agentctl-link", []string{"-open", macURL})
 }
 
-// notifyRest sends a notification to push_url and shows it on this Mac.
-// click is what terminal-notifier does on a click.
+// notifyRest shows a notification on this Mac. click is what
+// terminal-notifier does on a click.
 func notifyRest(title, body, sound, group string, click []string) {
-	// A Mac you sit at shows it; push_url is for when you are away from it.
-	if runtime.GOOS != "darwin" || userAway() {
-		pushNotify(title, body)
-	}
 	if runtime.GOOS != "darwin" {
 		fmt.Printf("%s  %s: %s\n", time.Now().Format("15:04:05"), title, body)
 		return

@@ -63,16 +63,16 @@ type Config struct {
 	DefaultMachine string                   `toml:"default_machine,omitempty"`
 	Account        string                   `toml:"account,omitempty"` // only machines logged in to this account
 	Machines       map[string]MachineConfig `toml:"machines,omitempty"`
-	PushURL        string                   `toml:"push_url,omitempty"` // ntfy topic URL for push notifications
 
 	Loops map[string]LoopConfig `toml:"loops,omitempty"` // in [repos.<name>]: prompts the watch service runs on a timer (loop.go)
 
 	Digest *DigestConfig `toml:"digest,omitempty"` // top level of the home config: a summary each morning of what changed (digest.go)
 
-	Plugins map[string]map[string]any `toml:"plugins,omitempty"` // top level of this machine's own config.toml: programs that bring in work (plugin.go)
+	Plugins map[string]map[string]any `toml:"plugins,omitempty"` // top level of this machine's own config.toml: programs that bring in work or hear what happened (plugin.go)
 
-	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
-	Sources   []string `toml:"-"` // the files (and sections) this config was read from
+	RepoPaths  []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
+	OldPushURL string   `toml:"-"` // push_url, which moved to [plugins.ntfy]: doctor says so
+	Sources    []string `toml:"-"` // the files (and sections) this config was read from
 
 	portsSet bool   // true when some layer defined [ports], which turns off auto-detection
 	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) or "local" (.agentctl.toml)
@@ -135,11 +135,11 @@ func loadConfig(r *Repo) (Config, error) {
 	if err := cfg.applyHome(filepath.Join(configHome(), hubConfigFile), r); err != nil {
 		return cfg, err
 	}
-	// Push notifications come from the hub that follows this machine, not
-	// from every machine its config went to.
-	cfg.PushURL = ""
-	cfg.Digest = nil  // and the digest from the machine whose own config has it
-	cfg.Plugins = nil // and plugins, or every machine would start the same work
+	// The digest comes from the machine whose own config has it, not from
+	// every machine the hub's config went to.
+	cfg.Digest = nil
+	cfg.Plugins = nil   // and plugins, or every machine would start the same work
+	cfg.OldPushURL = "" // it only counted in a machine's own config
 	cfg.layer = "own"
 	if err := cfg.applyHome(filepath.Join(configHome(), "config.toml"), r); err != nil {
 		return cfg, err
@@ -231,13 +231,18 @@ func (cfg *Config) applyHome(global string, r *Repo) error {
 func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 	v := reflect.ValueOf(c).Elem()
 	t := v.Type()
-	known := map[string]bool{"repos": true, "pr_feedback": true, "agent": true, "review_agent": true}
+	known := map[string]bool{"repos": true, "pr_feedback": true, "push_url": true, "agent": true, "review_agent": true}
 	// The old names of harness and review_harness; the new names win.
 	for old, to := range map[string]*string{"agent": &c.Harness, "review_agent": &c.ReviewHarness} {
 		if p, ok := raw[old]; ok {
 			if err := md.PrimitiveDecode(p, to); err != nil {
 				return fmt.Errorf("%s: %w", old, err)
 			}
+		}
+	}
+	if p, ok := raw["push_url"]; ok { // moved to [plugins.ntfy]; doctor says how
+		if err := md.PrimitiveDecode(p, &c.OldPushURL); err != nil {
+			return fmt.Errorf("push_url: %w", err)
 		}
 	}
 	if p, ok := raw["pr_feedback"]; ok { // the old name of auto_pr_feedback; auto_pr_feedback wins

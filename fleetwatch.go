@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -49,7 +47,6 @@ func (fw *fleetWatch) start(cfg Config) {
 		for {
 			if fresh, err := loadConfig(&Repo{}); err == nil {
 				cfg = fresh
-				setPushURL(cfg.PushURL)
 			}
 			// herdr failing for a moment must not drop the machines it fills in.
 			if _, err := herdrMachines(); err == nil {
@@ -334,8 +331,7 @@ func (rn *remoteNotifier) tick(states []machineState) {
 			}
 			if away {
 				// Both laptops may follow the same machines; only the one
-				// in use shows it. A phone gets it through push_url.
-				pushNotify(name+" "+title, body)
+				// in use shows it. Plugins (ntfy) get it as an event.
 				emitEvent(pluginEvent{Type: "notify", Title: name + " " + title, Body: body})
 				continue
 			}
@@ -372,36 +368,6 @@ var userAway = func() bool {
 		return err == nil && time.Duration(ns) > 10*time.Minute
 	}
 	return false
-}
-
-// pushURL is where notifications also go (ntfy), from push_url.
-var pushURL atomic.Value
-
-func setPushURL(u string) { pushURL.Store(u) }
-
-// pushNotify sends a notification to push_url, ntfy style: the body is the
-// message, the title a header. It does not wait for the answer.
-func pushNotify(title, body string) {
-	u, _ := pushURL.Load().(string)
-	if u == "" {
-		return
-	}
-	pushes.Go(func() { postPush(u, title, body) })
-}
-
-func postPush(u, title, body string) {
-	req, err := http.NewRequest("POST", u, strings.NewReader(body))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Title", title)
-	req.Header.Set("Tags", "robot")
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "push: %v\n", err)
-		return
-	}
-	resp.Body.Close()
 }
 
 // sshConn is a TCP connection to a port on another machine, carried by

@@ -33,7 +33,7 @@ import (
 
 var webPushMu sync.Mutex
 
-// pushes are the notifications on their way to phones and push_url. A
+// pushes are the notifications on their way to phones. A
 // command that exits after sending one waits for them (waitForPushes).
 var pushes sync.WaitGroup
 

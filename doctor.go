@@ -121,10 +121,14 @@ func (a *app) doctor() error {
 	case os.IsNotExist(err):
 		d.warn("no "+tilde(home)+" (defaults only)", "agentctl config init, in a repo you use")
 	default:
-		if _, err := loadConfig(&Repo{}); err != nil {
+		if cfg, err := loadConfig(&Repo{}); err != nil {
 			d.fail("config does not load: "+err.Error(), "agentctl config edit")
 		} else {
 			d.ok(tilde(home) + " loads")
+			if cfg.OldPushURL != "" {
+				d.warn("push_url moved to the ntfy plugin: notifications no longer go there",
+					"in "+tilde(home)+": remove push_url, and add these two lines at the end:\n      [plugins.ntfy]\n      "+fmt.Sprintf("topic_url = %q", cfg.OldPushURL))
+			}
 		}
 	}
 	known := map[string]bool{}
