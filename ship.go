@@ -157,30 +157,9 @@ func (a *app) prText(t *target, base string) (string, string) {
 		wrote = false
 	}
 
-	issue := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg)
-	if issue.ID == "" || issue.Kind == "prompt" {
-		// The workspace may be gone; the task file still knows.
-		// Only where Summary puts the ID ("Linear ENG-1 ...", "GitHub #30
-		// ...", "ENG-1 ..."): a number in free text must not close issue 30.
-		if data, err := os.ReadFile(filepath.Join(t.path, taskFile)); err == nil {
-			f := strings.Fields(string(data))
-			if len(f) > 1 && (f[0] == "Linear" || f[0] == "Sentry" || f[0] == "GitHub") {
-				f = f[1:]
-			}
-			if len(f) > 0 && !digitsOnly.MatchString(f[0]) {
-				if tk := parseTask(f[:1], "", t.cfg); tk.ID != "" && tk.Kind != "prompt" {
-					issue = tk
-				}
-			}
-		}
-	}
-	if loopOfBranch(t.branch) != "" || taskless.MatchString(t.branch) {
-		// A loop's branch name (loop-ux-1025-1415), or one for work
-		// started without a task (agent-1117-0937), is no issue ID.
-		issue = Task{}
-	}
+	issue := a.issueOf(t)
 	var body strings.Builder
-	if issue.ID != "" && issue.Kind != "prompt" && !strings.HasPrefix(issue.ID, "http") {
+	if issue.ID != "" {
 		// GitHub links "Fixes #30" by itself; other trackers want the ID in the title.
 		if issue.Kind != "github" && !strings.Contains(strings.ToUpper(title), issue.ID) {
 			title = issue.ID + ": " + title
@@ -306,9 +285,9 @@ func (a *app) writePRText(t *target, base string) error {
 	vars["base"] = shortRef(t.path, base)
 	vars["pr_file"] = prFile
 	vars["issue"] = ""
-	if task := parseTask([]string{workspaceLabel(a.h, t.ws)}, "", t.cfg); task.Kind == "github" {
+	if task := a.issueOf(t); task.Kind == "github" {
 		vars["issue"] = fmt.Sprintf(" It is for GitHub issue %s: read it with `%s` so the text says how the change solves it.", task.ID, task.githubView())
-	} else if task.ID != "" && task.Kind != "prompt" {
+	} else if task.ID != "" {
 		vars["issue"] = fmt.Sprintf(" It is for issue %s (Linear or Sentry): say how the change solves it.", task.ID)
 	}
 	prompt := expand(firstNonEmpty(t.cfg.Prompts["pr"], defaultPRPrompt), vars)

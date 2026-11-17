@@ -342,6 +342,8 @@ The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on
 
 A plugin brings in work from somewhere agentctl does not know. It is a program called `agentctl-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `.agentctl.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work). `agentctl plugin` lists them, `agentctl plugin <name> ...` runs the plugin's own commands, and `agentctl doctor` checks them. How to write one: [docs/plugins-plan.md](docs/plugins-plan.md).
 
+Without a plugin for it, a link goes to the agent as it is (`Work on what this link is about: <link>`), and the agent opens it with its own tools: a Slack link with Claude's Slack connector, for example. `[prompts] link` changes that prompt.
+
 A plugin can do two things:
 
 - **Links.** `agentctl <link>`, for a link that is not Linear, Sentry or GitHub, asks the plugin that takes it. What the plugin finds goes into `.agentctl/context.md` in the worktree, and the agent is told to read it as a request from other people, not as orders. `[prompts] <name>` changes the prompt. The answer is kept for a day, so work that waits in the queue, or starts on another machine, does not ask again: the hub sends it along, so the other machine needs neither the plugin nor its token.

@@ -4,7 +4,7 @@ Goal: new places work comes from (Slack first) without putting them in core. Rea
 
 ## Status (2026-11-17)
 
-All four phases are built (README, "Plugins"). Code: `plugin.go`, `pluginwatch.go`, `plugins/slack/`. Tests use a fake plugin (`plugin_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
+Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is a plan. Code: `plugin.go`, `pluginwatch.go`, `plugins/slack/`. Tests use a fake plugin (`plugin_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
 
 Where the build differs from the plan below:
 
@@ -15,7 +15,7 @@ Where the build differs from the plan below:
 
 ## What a plugin is
 
-A program on the PATH called `agentctl-<name>`, like `git` and `kubectl` plugins. Any language. It talks JSON: core gives the plugin its config table as JSON in `AGENTCTL_PLUGIN_CONFIG`, the plugin answers on stdout. Errors go to stderr and a non-zero exit. Stdin is not used, so the plugin's own commands (`setup`) can ask you things.
+A program on the PATH called `agentctl-<name>`, like `git` and `kubectl` plugins. Any language. It talks JSON: core gives the plugin its config table as JSON in `AGENTCTL_PLUGIN_CONFIG`, the plugin answers on stdout. Errors go to stderr and a non-zero exit. Stdin is not used, so the plugin's own commands (`setup`) can ask you things. Only `event` gets its event on stdin.
 
 Only plugins named in the config run. Core never runs every `agentctl-*` it finds (`agentctl-rex` is one, and it is not a plugin).
 
@@ -95,6 +95,62 @@ $ agentctl-slack doctor
 
 One line per check. `agentctl doctor` shows them under the plugin's name.
 
+### event: what happened to the work (not built yet)
+
+Plugins only bring work in; they hear nothing after the start. With `event`, core tells them. That gives every plugin a way back:
+
+- Slack: reply in the thread with the PR link, and add ✅ when it is merged.
+- Linear: move the issue to "In review" when the PR opens.
+- Notifications or the morning digest in a Slack DM, next to ntfy.
+
+`describe` says which events it wants:
+
+```json
+{"hooks":["watch","resolve","event"],"events":["started","pr","merged","closed","destroyed","failed"]}
+```
+
+Core runs `agentctl-slack event` once per event, with the event as JSON on stdin:
+
+```json
+{
+  "id": "01JD5…",
+  "type": "pr",
+  "at": "2026-11-17T09:12:00Z",
+  "machine": "vm-1",
+  "repo": "myapp",
+  "worktree": "slack-checkout-fails-on-safari",
+  "branch": "hanse/slack-checkout-fails-on-safari",
+  "task": {"kind": "plugin", "plugin": "slack", "id": "https://oda.slack.com/archives/C1/p1700000000123456", "title": "checkout fails on safari"},
+  "pr": {"number": 53, "url": "https://github.com/hanse/myapp/pull/53", "title": "Fix checkout on Safari"}
+}
+```
+
+The events:
+
+| type | when | extra fields |
+|---|---|---|
+| `started` | an agent started on new work | |
+| `failed` | a start failed (also one from a plugin's watch) | `error` |
+| `pr` | the branch got a PR (ship, or the agent opened one) | `pr` |
+| `merged`, `closed` | the PR was merged, or closed without it | `pr` |
+| `destroyed` | the worktree was removed | |
+| `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
+
+Every plugin that asks for an event type gets every event of that type, not only events for work it started. The Linear plugin wants PRs for every Linear task. A plugin keeps only its own by `task.plugin` and `task.id`: the Slack plugin replies only when `task.plugin` is `slack`, and finds the thread from the link in `task.id`.
+
+**Where events come from.** The watch service on the machine that runs the plugins, like the watch hook. It already follows every machine (`fleetWatch` reads `node events` from each one), so a plugin on the hub also hears about work on the VMs. It compares what it sees with the last state it kept (`~/.local/state/agentctl/events.json`) and sends the difference: a new worktree is `started`, a PR number that was not there before is `pr`, and so on. It does not take its news from the commands themselves (`ship`, `destroy`), since those may run on another machine, or from the agent.
+
+What core needs for this:
+
+- **Remember the task.** Today the worktree keeps only a line of text (`.agentctl/task`). Also keep `.agentctl/task.json` with kind, id, plugin and title, and send it in `node events`, so the hub knows that work on vm-1 came from Slack.
+- **The PR state of each worktree.** `auto_pr_feedback` and the Herdr PR status already ask GitHub about once a minute. Use the same answers, so it costs no more calls. A merged PR whose worktree `auto_gc` removed must still give `merged` before `destroyed`.
+
+**Delivery.** At least once. Each event has an `id`; the plugin skips one it has had. When `event` fails or times out (30 seconds), core tries again: after 1 minute, then longer, for a day. Waiting events are kept in `~/.local/state/agentctl/plugin-events/<name>.json`, so a Mac that sleeps sends them when it wakes. One event at a time per plugin, in order.
+
+**Not at the start.** The first time the watch service sees a plugin with events, it only notes the state it sees. Old PRs do not all come as `pr` events.
+
+**Posting is outward.** A reply in Slack is posted as you. In the Slack plugin it is off until you turn it on (`reply = true`, `merged_emoji = "white_check_mark"`).
+
 ### Its own commands
 
 `agentctl plugin slack setup` runs `agentctl-slack setup`, with the terminal. Anything after the name goes to the plugin. Not `agentctl slack setup`: an unknown word is a task today, and "slack is broken" must stay one.
@@ -105,6 +161,7 @@ One line per check. `agentctl doctor` shows them under the plugin's name.
 2. **watch**: the watch service runs and restarts `watch`, starts work from its lines, remembers keys.
 3. **The Slack plugin**, in `plugins/slack/` as its own `main` package. It does not import core.
 4. **`doctor`, `agentctl plugin <name> ...`, the README.**
+5. **event** (not built yet): `.agentctl/task.json` and the task in `node events`, the watch service finds the events and sends them, with retries kept on disk. Then the Slack plugin replies in the thread (`reply`) and adds an emoji when it is merged (`merged_emoji`). It needs `chat:write` and `reactions:write`, so setup asks you to add them and install the app again.
 
 ## The Slack plugin
 
@@ -114,7 +171,7 @@ One line per check. `agentctl doctor` shows them under the plugin's name.
 - **The repo.** A Linear, Sentry or GitHub link in the thread: leave `repo` empty, and core picks it from the issue (later: let resolve return a core task like `ENG-123` with the thread as context). Else `channels` maps a channel to a repo. Else nothing, and core uses `default_repo`.
 - **Slack Connect** (shared with other companies) channels are skipped unless `external = true`.
 - **Token.** A Slack app made from a manifest that `setup` prints, installed in the workspace, user token scopes `reactions:read`, `channels:history`, `groups:history`, `im:history`, `mpim:history`, `users:read`. The token goes in the keychain. A workspace admin may have to approve the app.
-- **Not now:** a reaction to say it started, a reply in the thread with the PR.
+- **Later, with the event hook (phase 5):** a reply in the thread with the PR link, and an emoji when it is merged.
 
 ## Not in this plan
 
