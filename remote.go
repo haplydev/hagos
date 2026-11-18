@@ -931,14 +931,35 @@ func (rm *remote) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Text string `json:"text"`
+		Text   string       `json:"text"`
+		Photos []phonePhoto `json:"photos"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil || strings.TrimSpace(body.Text) == "" {
+	r.Body = http.MaxBytesReader(w, r.Body, maxPhotoBody)
+	if json.NewDecoder(r.Body).Decode(&body) != nil || (strings.TrimSpace(body.Text) == "" && len(body.Photos) == 0) {
 		http.Error(w, "nothing to send", http.StatusBadRequest)
 		return
 	}
+	photos, err := decodePhotos(body.Photos, time.Now())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	// The photos go into the agent's worktree, where it can read them.
+	var rels []string
+	for _, p := range photos {
+		if ag.Cwd == "" {
+			http.Error(w, "cannot find the agent's folder to put the photos in", http.StatusBadGateway)
+			return
+		}
+		rel, err := writeUpload(ag.Cwd, p.name, p.data)
+		if err != nil {
+			http.Error(w, "could not save the photo: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		rels = append(rels, rel)
+	}
 	// herdr takes a prompt as one line.
-	text := strings.Join(strings.Fields(body.Text), " ")
+	text := photoPrompt(strings.Join(strings.Fields(body.Text), " "), rels)
 	if err := rm.a.h.AgentPrompt(ag.PaneID, text); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -1045,11 +1066,13 @@ func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 		Text string `json:"text"`
 		Repo string `json:"repo"`
 		harnessBody
-		Model  string `json:"model"`   // provider/model; "" for the harness's default
-		Effort string `json:"effort"`  // "" for the harness's default
-		Ship   bool   `json:"ship"`    // the agent runs agentctl ship when done
-		DryRun bool   `json:"dry_run"` // only show what would happen
+		Model  string       `json:"model"`   // provider/model; "" for the harness's default
+		Effort string       `json:"effort"`  // "" for the harness's default
+		Ship   bool         `json:"ship"`    // the agent runs agentctl ship when done
+		DryRun bool         `json:"dry_run"` // only show what would happen
+		Photos []phonePhoto `json:"photos"`
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxPhotoBody)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, "send {\"text\": \"ENG-123 or what to do\"}", http.StatusBadRequest)
 		return
@@ -1065,6 +1088,23 @@ func (rm *remote) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.DryRun {
 		args = append([]string{"-n"}, args...)
+	} else if len(body.Photos) > 0 {
+		photos, err := decodePhotos(body.Photos, time.Now())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		paths, err := keepPhotos(photos)
+		if err != nil {
+			http.Error(w, "could not save the photos: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		// Options come before the "--" that startArgs ends them with.
+		var attach []string
+		for _, p := range paths {
+			attach = append(attach, "--attach", p)
+		}
+		args = append(attach, args...)
 	}
 	j := rm.startJob(strings.TrimSpace(body.Text), body.Repo, body.harness(), args)
 	where := firstNonEmpty(body.Repo, "the repo it belongs to")

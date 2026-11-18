@@ -147,6 +147,19 @@ func queueArgs(argv []string) []string {
 		case hasValue && slices.Contains([]string{"--on", "--session", "--repo"}, name):
 			continue
 		}
+		// The queue starts the work from another folder.
+		if a == "--attach" && i+1 < len(argv) {
+			if abs, err := filepath.Abs(argv[i+1]); err == nil {
+				out = append(out, a, abs)
+				i++
+				continue
+			}
+		} else if name == "--attach" && hasValue {
+			if abs, err := filepath.Abs(a[len(name)+1:]); err == nil {
+				out = append(out, name+"="+abs)
+				continue
+			}
+		}
 		out = append(out, a)
 	}
 	return out
