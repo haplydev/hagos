@@ -93,6 +93,24 @@ select {
   background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
   background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px; background-repeat: no-repeat;
 }
+/* Photos that go with a task or a reply: small pictures over the buttons,
+   each with a × to take it away. */
+.photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.photos[hidden] { display: none; }
+.photos .ph { position: relative; width: 56px; height: 56px; }
+.photos img { width: 100%; height: 100%; object-fit: cover; border-radius: 8px; border: 1px solid var(--line-strong); display: block; }
+.photos .ph button {
+  position: absolute; top: -7px; right: -7px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
+  background: var(--text); color: var(--bg); font-size: 14px; line-height: 22px; text-align: center;
+}
+#msgPhotos { margin: 0; padding: 10px 14px 0; }
+.pick {
+  display: inline-flex; align-items: center; justify-content: center; flex: none; width: 42px; height: 42px; padding: 0;
+  border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); color: var(--dim);
+}
+.pick svg { width: 20px; height: 20px; }
+.pick.busy { opacity: .45; }
+.reply .pick { width: 38px; height: 38px; border-radius: 50%; margin-right: 6px; align-self: flex-end; background: var(--card); }
 /* The cog opens the harness, model and effort pickers and the PR switch. It names what is picked
    when that is not the default. */
 .new .cog {
@@ -432,9 +450,11 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <h2>New work<button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button><button class="icon-btn" id="newRepo" type="button" title="Make a new repo, and start an agent in it" hidden>New repo</button></h2>
     <form class="card new" id="new">
       <textarea id="task" rows="3" placeholder="Describe the outcome or give an issue ID…" autocapitalize="sentences" aria-label="Task"></textarea>
+      <div class="photos" id="taskPhotos" hidden></div>
       <div class="row">
         <select id="repo" aria-label="Repo"><option value="">Auto</option></select>
         <button class="cog" id="tuneBtn" type="button" title="Harness and model" aria-label="Harness and model" aria-expanded="false" aria-controls="tune"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span></span></button>
+        <button class="pick" id="taskPick" type="button" title="Add photos" aria-label="Add photos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L8 19"/></svg></button><input id="taskFile" type="file" accept="image/*" multiple hidden>
         <button class="btn" id="start" type="submit" disabled>Start</button>
       </div>
       <div class="row tune" id="tune" hidden>
@@ -469,7 +489,9 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
   </div>
   <div class="note" id="note" role="status" hidden></div>
   <div class="keyBar"><div class="keys" id="keys"></div><button class="more" id="shipIt" type="button">Ship it</button><button class="more" id="more" type="button">Actions</button></div>
+  <div class="photos" id="msgPhotos" hidden></div>
   <form class="reply" id="reply">
+    <button class="pick" id="msgPick" type="button" title="Add photos" aria-label="Add photos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L8 19"/></svg></button><input id="msgFile" type="file" accept="image/*" multiple hidden>
     <textarea id="msg" rows="1" placeholder="Reply…" autocapitalize="sentences" enterkeyhint="send" aria-label="Reply"></textarea>
     <button class="btn send" id="send" type="submit" disabled aria-label="Send"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg></button>
   </form>
@@ -518,8 +540,10 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <p id="startTitle"></p>
     <form class="new" id="startForm">
       <textarea id="startTask" rows="3" placeholder="ENG-123, a Linear or Sentry link, or what to do…" autocapitalize="sentences" aria-label="Task" autofocus></textarea>
+      <div class="photos" id="startPhotos" hidden></div>
       <div class="row">
         <button class="cog" id="startTuneBtn" type="button" title="Harness and model" aria-label="Harness and model" aria-expanded="false" aria-controls="startTune"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span></span></button>
+        <button class="pick" id="startPick" type="button" title="Add photos" aria-label="Add photos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L8 19"/></svg></button><input id="startFile" type="file" accept="image/*" multiple hidden>
         <button class="btn" id="startGo" type="submit" disabled>Start</button>
       </div>
       <div class="row tune" id="startTune" hidden>
@@ -1261,6 +1285,74 @@ $("#reuse").addEventListener("click", async () => {
   task.focus();
 });
 
+// shrink makes a photo small enough to send and for the agent to read: at
+// most 2000 px on the long side, as JPEG. It also turns the phone's own
+// formats (HEIC) into one the agents know.
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff"; // JPEG has no see-through
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const data = c.toDataURL("image/jpeg", .85);
+    if (!data.startsWith("data:image/jpeg;base64,")) throw new Error("no jpeg");
+    return data;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// photoBox is the photos picked for one text box: a button that opens the
+// phone's photo picker (library or camera), and the small pictures. Pasting
+// a picture in the text box adds it too. They live only as long as the page:
+// a reload drops them.
+const MAX_PHOTOS = 6;
+function photoBox(id, box, changed) {
+  const btn = $(`#${id}Pick`), input = $(`#${id}File`), strip = $(`#${id}Photos`);
+  let list = [];
+  const draw = () => {
+    strip.hidden = !list.length;
+    strip.innerHTML = list.map((d, i) => `<span class="ph"><img src="${d}" alt="Photo ${i + 1}"><button type="button" data-i="${i}" aria-label="Remove photo ${i + 1}">×</button></span>`).join("");
+    changed();
+  };
+  const add = async files => {
+    btn.classList.add("busy");
+    for (const f of files) {
+      if (list.length >= MAX_PHOTOS) { toast(`At most ${MAX_PHOTOS} photos at a time`, true); break; }
+      try { list.push(await shrink(f)); }
+      catch { toast("Could not read that photo", true); }
+    }
+    btn.classList.remove("busy");
+    draw();
+  };
+  btn.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => { const files = [...input.files]; input.value = ""; add(files); });
+  strip.addEventListener("click", e => {
+    const i = e.target.closest("button")?.dataset.i;
+    if (i !== undefined) { list.splice(+i, 1); draw(); }
+  });
+  box.addEventListener("paste", e => {
+    const files = [...(e.clipboardData?.files ?? [])].filter(f => f.type.startsWith("image/"));
+    if (files.length) { e.preventDefault(); add(files); }
+  });
+  return {
+    get count() { return list.length; },
+    // What the Mac gets: the base64 without the data: prefix.
+    body: () => list.length ? { photos: list.map(d => ({ data: d.slice(d.indexOf(",") + 1) })) } : {},
+    clear() { if (list.length) { list = []; draw(); } },
+  };
+}
+// Photos take longer to send than text.
+const sendTime = (photos, ms) => photos.count ? 90000 : ms;
+
 // New work
 const task = $("#task");
 const fitTask = () => { task.style.height = "auto"; task.style.height = task.scrollHeight + "px"; };
@@ -1272,6 +1364,7 @@ task.addEventListener("keydown", e => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#new").requestSubmit(); }
 });
 syncStart();
+const taskPhotos = photoBox("task", task, syncStart);
 $("#ship").checked = store.get("ship") === "1";
 $("#ship").addEventListener("change", () => { store.set("ship", $("#ship").checked ? "1" : ""); syncTune(newTune); });
 
@@ -1286,8 +1379,9 @@ $("#new").addEventListener("submit", async e => {
   btn.innerHTML = `<span class="spin"></span>Start`;
   syncStart();
   try {
-    const r = await api("api/start", { text, repo, harness: agent, ...tune, ship: $("#ship").checked });
+    const r = await api("api/start", { text, repo, harness: agent, ...tune, ship: $("#ship").checked, ...taskPhotos.body() }, sendTime(taskPhotos, 10000));
     past.add(text, repo, agent, tune, $("#ship").checked);
+    taskPhotos.clear();
     task.value = "";
     store.set("task", "");
     fitTask();
@@ -1311,9 +1405,11 @@ const startTask = $("#startTask");
 let startRepo = "";
 const fitStartTask = () => { startTask.style.height = "auto"; startTask.style.height = startTask.scrollHeight + "px"; };
 const syncStartGo = () => { $("#startGo").disabled = !startTask.value.trim() || $("#startGo").dataset.busy === "1"; };
+const startPhotos = photoBox("start", startTask, syncStartGo);
 function startIn(repo) {
   const d = $("#startSheet");
   if (!state || d.open) return;
+  if (repo !== startRepo) startPhotos.clear();
   startRepo = repo;
   $("#startTitle").innerHTML = `<b>New work</b>in ${esc(repo)}`;
   fillSelect($("#startKind"), state.kinds.map(k => ({ value: k, label: k })), pickedKind());
@@ -1344,9 +1440,10 @@ $("#startForm").addEventListener("submit", async e => {
   syncStartGo();
   $("#startErr").textContent = "";
   try {
-    const r = await api("api/start", { text, repo, harness: agent, ...tune });
+    const r = await api("api/start", { text, repo, harness: agent, ...tune, ...startPhotos.body() }, sendTime(startPhotos, 10000));
     // This sheet has no PR switch: the repo's auto_ship decides.
     past.add(text, repo, agent, tune);
+    startPhotos.clear();
     store.set("task:" + repo, "");
     $("#startSheet").close();
     haptic();
@@ -1609,11 +1706,13 @@ const draftKey = () => "draft:" + current;
 // The height includes the border, or the text scrolls a little inside the box.
 const autosize = () => { msg.style.height = "auto"; msg.style.height = Math.min(msg.scrollHeight + msg.offsetHeight - msg.clientHeight, 140) + "px"; };
 let sending = false;
-const syncSend = () => { $("#send").disabled = sending || gone || !msg.value.trim(); };
+const syncSend = () => { $("#send").disabled = sending || gone || !(msg.value.trim() || msgPhotos.count); };
+// Photos for the reply. They are dropped when you open another agent.
+const msgPhotos = photoBox("msg", msg, syncSend);
 msg.addEventListener("input", () => { if (current) store.set(draftKey(), msg.value); autosize(); syncSend(); });
 // A tap on Send or a key keeps the focus in the reply box, so the keyboard
 // does not close and open again.
-for (const el of [$("#send"), $("#keys"), $("#shipIt"), $("#more")]) el.addEventListener("mousedown", e => { if (document.activeElement === msg) e.preventDefault(); });
+for (const el of [$("#send"), $("#keys"), $("#shipIt"), $("#more"), $("#msgPhotos")]) el.addEventListener("mousedown", e => { if (document.activeElement === msg) e.preventDefault(); });
 // The agent gets the reply as one line anyway, so Enter sends.
 msg.addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#reply").requestSubmit(); }
@@ -1623,11 +1722,12 @@ $("#reply").addEventListener("submit", async e => {
   e.preventDefault();
   const text = msg.value.trim();
   const pane = current;
-  if (!text || !pane || sending || gone) return;
+  if (!(text || msgPhotos.count) || !pane || sending || gone) return;
   sending = true;
   syncSend();
   try {
-    await api(`api/agents/${encodeURIComponent(pane)}/prompt`, { text }, 15000);
+    await api(`api/agents/${encodeURIComponent(pane)}/prompt`, { text, ...msgPhotos.body() }, sendTime(msgPhotos, 15000));
+    msgPhotos.clear();
     store.set("draft:" + pane, "");
     if (pane === current) { msg.value = ""; autosize(); stick = true; pollScreen(500); }
     haptic();
@@ -1757,6 +1857,7 @@ function route() {
       $("#latest").classList.remove("show");
       setNote("");
       msg.value = store.get(draftKey()) || "";
+      msgPhotos.clear();
       autosize();
     }
     renderAgentHeader();

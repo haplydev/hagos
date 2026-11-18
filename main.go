@@ -118,6 +118,9 @@ Options:
                       high, xhigh, max; codex: low ... xhigh;
                       pi-coding-agent and oh-my-pi: off ... max)
   -f, --focus         focus the new tab in Herdr
+  --attach FILE       give the agent a file with the task, like a screenshot
+                      (copied to .agentctl/uploads in the worktree; repeat
+                      for more files)
   --ship              tell the agent to run agentctl ship when it is done
                       (with --draft: as a draft); --no-ship turns off auto_ship
   --no-setup          skip the configured setup commands
@@ -137,7 +140,7 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait bool
 	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship                                                                               string
-	args                                                                                                                                                           []string
+	args, attach                                                                                                                                                   []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -239,6 +242,15 @@ func parseArgs(argv []string) (options, error) {
 			o.output, err = value()
 		case "--on":
 			o.on, err = value()
+		case "--attach":
+			var f string
+			if f, err = value(); err == nil {
+				// Absolute, as the work may start later, from the queue.
+				if abs, aerr := filepath.Abs(f); aerr == nil {
+					f = abs
+				}
+				o.attach = append(o.attach, f)
+			}
 		default:
 			// kubectl style: -owide
 			if strings.HasPrefix(a, "-o") && len(a) > 2 && !strings.HasPrefix(a, "--") {
@@ -666,7 +678,7 @@ func (a *app) launch(task Task) error {
 	}
 
 	saveTask(a.r, path, task)
-	name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv))
+	name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
 	if err != nil {
 		return err
 	}
@@ -742,7 +754,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		return err
 	}
 	saveTask(a.r, path, task)
-	name, err := a.startAgent(tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv))
+	name, err := a.startAgent(tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
 	if err != nil {
 		return err
 	}
@@ -807,7 +819,7 @@ func (a *app) launchHere(task Task) error {
 	if a.r.Checkout == a.r.Primary {
 		cfg.AutoShip = "" // ship only works on a worktree branch
 	}
-	agentName, err := a.startAgent(pane, name, task.Prompt(cfg, vars, nil))
+	agentName, err := a.startAgent(pane, name, task.Prompt(cfg, vars, nil)+a.attachNote(a.r.Checkout))
 	if err != nil {
 		return err
 	}
