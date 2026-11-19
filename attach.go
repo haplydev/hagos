@@ -62,6 +62,40 @@ func writeUpload(dir, name string, data []byte) (string, error) {
 	return rel, nil
 }
 
+// readUpload reads the picture name from dir's uploads folder, and says what
+// kind it is. Only pictures: the kind comes from the bytes, as in
+// decodePhotos.
+func readUpload(dir, name string) (data []byte, typ string, err error) {
+	if dir == "" || name != filepath.Base(name) || !uploadRe.MatchString(filepath.Join(uploadsDir, name)) {
+		return nil, "", os.ErrNotExist
+	}
+	// readIn does not follow links out of the worktree.
+	data, err = readIn(dir, filepath.Join(uploadsDir, name))
+	if err != nil {
+		return nil, "", err
+	}
+	typ = http.DetectContentType(data)
+	if photoTypes[typ] == "" {
+		return nil, "", os.ErrNotExist
+	}
+	return data, typ, nil
+}
+
+// hasUpload says if name is a file in dir's uploads folder. The screen asks
+// this each time it is read, so it does not read the file.
+func hasUpload(dir, name string) bool {
+	if dir == "" {
+		return false
+	}
+	ok := false
+	_ = inRoot(dir, func(root *os.Root) error {
+		info, err := root.Lstat(filepath.Join(uploadsDir, name))
+		ok = err == nil && info.Mode().IsRegular()
+		return nil
+	})
+	return ok
+}
+
 // attachNote is what a new agent's prompt says about the --attach files.
 func (a *app) attachNote(dir string) string {
 	rels := attachFiles(dir, a.o.attach)

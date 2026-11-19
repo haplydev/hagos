@@ -113,6 +113,7 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("GET /api/agents/{pane}/screen", rm.handleScreen)
 	mux.HandleFunc("GET /api/agents/{pane}/pr", rm.handlePR)
 	mux.HandleFunc("GET /api/agents/{pane}/pr/file", rm.handlePRFile)
+	mux.HandleFunc("GET /api/agents/{pane}/upload/{name}", rm.handleUpload)
 	mux.HandleFunc("POST /api/agents/{pane}/prompt", rm.handlePrompt)
 	mux.HandleFunc("POST /api/agents/{pane}/keys", rm.handleKeys)
 	mux.HandleFunc("POST /api/agents/{pane}/destroy", rm.handleDestroy)
@@ -879,7 +880,32 @@ func (rm *remote) handleScreen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not read the agent's screen", http.StatusBadGateway)
 		return
 	}
-	writeJSON(w, map[string]any{"status": ag.AgentStatus, "html": screenHTML(forPhone(out))})
+	writeJSON(w, map[string]any{"status": ag.AgentStatus, "html": screenHTML(forPhone(out), func(name string) string {
+		if !hasUpload(ag.Cwd, name) {
+			return ""
+		}
+		return "api/agents/" + url.PathEscape(ag.PaneID) + "/upload/" + url.PathEscape(name)
+	})})
+}
+
+// handleUpload gives a picture of the agent's uploads folder, for the
+// screen to show.
+func (rm *remote) handleUpload(w http.ResponseWriter, r *http.Request) {
+	ag, ok := rm.agentFor(r.PathValue("pane"))
+	if !ok {
+		http.Error(w, "that agent is gone", http.StatusNotFound)
+		return
+	}
+	data, typ, err := readUpload(ag.Cwd, r.PathValue("name"))
+	if err != nil {
+		http.Error(w, "no such picture", http.StatusNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", typ)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// An upload keeps its name and is never written again.
+	w.Header().Set("Cache-Control", "private, max-age=604800, immutable")
+	_, _ = w.Write(data)
 }
 
 var listStart = regexp.MustCompile(`^\s*([-*•●⏺❯>›]|\d+[.)])\s`)
@@ -964,6 +990,8 @@ func (rm *remote) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	// At the desk the agent's screen only names the photos. A tab shows them.
+	go showPhotos(rm.a.h, ag, rels)
 	writeJSON(w, map[string]string{"ok": "sent"})
 }
 
@@ -1127,7 +1155,7 @@ func (rm *remote) handleJob(w http.ResponseWriter, r *http.Request) {
 var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
-	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true, "plugin": true, "plugins": true, "prompt": true, "info": true}
+	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true}
 
 // harnessBody is the harness in what the phone sends. A phone page from
 // before the rename sends it as "agent".

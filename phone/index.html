@@ -279,6 +279,8 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 }
 .screen > div { min-height: 1.4em; padding-left: var(--h, 0px); text-indent: calc(-1 * var(--h, 0px)); }
 .screen > .bar { margin: 0 -10px; padding: 1px 10px 1px calc(10px + var(--h, 0px)); }
+.screen > .shots { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; padding: 0; text-indent: 0; }
+.screen .shots img { height: 140px; max-width: 100%; object-fit: contain; border-radius: 6px; cursor: zoom-in; background: rgba(255, 255, 255, .06); }
 .screen a { color: inherit; text-decoration: underline; text-decoration-color: rgba(230, 237, 243, .4); text-underline-offset: 2px; }
 .screen:empty::before { content: "Nothing on screen yet."; color: #8b949e; }
 .screen.loading:empty::before { content: "Loading…"; }
@@ -1791,6 +1793,8 @@ let stick = true, screenTimer = null, screenBusy = false, screenHTML = "";
 const screens = new Map();
 const atBottom = () => screen.scrollHeight - screen.scrollTop - screen.clientHeight < 40;
 screen.addEventListener("scroll", () => { stick = atBottom(); $("#latest").classList.toggle("show", !stick); }, { passive: true });
+// A tap on a picture on the screen shows it on the full screen.
+screen.addEventListener("click", e => { const img = e.target.closest(".shots img"); if (img) openZoom(img); });
 $("#latest").addEventListener("click", () => { screen.scrollTo({ top: screen.scrollHeight, behavior: "smooth" }); });
 
 async function loadScreen() {
@@ -1809,7 +1813,10 @@ async function loadScreen() {
     const html = r.html || "";
     screens.set(pane, html);
     if (screenHTML !== html) {
+      // The pictures already on the screen are kept, so they do not blink.
+      const old = new Map([...screen.querySelectorAll(".shots img")].map(i => [i.getAttribute("src"), i]));
       screen.innerHTML = screenHTML = html;
+      for (const i of screen.querySelectorAll(".shots img")) { const o = old.get(i.getAttribute("src")); if (o) i.replaceWith(o); }
       if (stick) screen.scrollTop = screen.scrollHeight;
     }
   } catch (err) {

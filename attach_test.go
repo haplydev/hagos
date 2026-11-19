@@ -138,3 +138,37 @@ func TestAttachArgs(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestScreenShowsUploads(t *testing.T) {
+	dir := t.TempDir()
+	png := []byte("\x89PNG\r\n\x1a\n0000")
+	for name, data := range map[string][]byte{"a.png": png, "notes.png": []byte("just text")} {
+		if err := writeIn(dir, filepath.Join(uploadsDir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text := "> Photo from the phone, look at it: .agentctl/uploads/a.png\n" +
+		"Read(.agentctl/uploads/a.png)\n" +
+		"gone: .agentctl/uploads/b.jpg"
+	got := screenHTML(forPhone(text), func(name string) string {
+		if !hasUpload(dir, name) {
+			return ""
+		}
+		return "up/" + name
+	})
+	if n := strings.Count(got, "<img"); n != 1 {
+		t.Fatalf("want one picture, got %d: %s", n, got)
+	}
+	if !strings.Contains(got, `a.png</div><div class="shots"><img src="up/a.png"`) {
+		t.Errorf("the picture is not under its line: %s", got)
+	}
+
+	if _, typ, err := readUpload(dir, "a.png"); err != nil || typ != "image/png" {
+		t.Errorf("readUpload(a.png) = %q, %v", typ, err)
+	}
+	for _, name := range []string{"notes.png", "b.jpg", "../task", "../../attach.go", ""} {
+		if _, _, err := readUpload(dir, name); err == nil {
+			t.Errorf("readUpload(%q) gave a file", name)
+		}
+	}
+}

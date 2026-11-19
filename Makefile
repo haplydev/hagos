@@ -36,15 +36,19 @@ install: dist plugin
 	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist 2>/dev/null || true; fi
 	@if [ -n "$$(herdr machine list --json 2>/dev/null | grep '"id"')" ]; then echo "Other machines still run the old agentctl: make sync (or agentctl machine sync)"; fi
 
-# The agentctl-review Claude Code mod, for the user: every session draws reviews as a card.
+# The Claude Code mods, for the user: every session draws reviews as a card (agentctl-review)
+# and uploaded photos under the prompt that names them (agentctl-photos).
 # The marketplace is a folder, so Claude reads the copy here; /reload-plugins picks up a change.
 PLUGIN := $(HOME)/.local/share/agentctl/claude-plugin
 plugin:
 	@if command -v claude >/dev/null; then \
 		mkdir -p $(PLUGIN) && rsync -a --delete --exclude .claude-plugin/types --exclude tests claude-plugin/ $(PLUGIN)/ && \
 		{ claude plugin marketplace list 2>/dev/null | grep -q '❯ agentctl$$' || claude plugin marketplace add $(PLUGIN) >/dev/null; } && \
-		{ claude plugin list 2>/dev/null | grep -q 'agentctl-review@agentctl' || claude plugin install agentctl-review@agentctl --scope user >/dev/null; } && \
-		echo "Claude Code mod agentctl-review installed (run /reload-plugins in open sessions)"; \
+		{ claude plugin marketplace update agentctl >/dev/null 2>&1 || true; } && \
+		for m in agentctl-review agentctl-photos; do \
+			claude plugin list 2>/dev/null | grep -q "$$m@agentctl" || claude plugin install $$m@agentctl --scope user >/dev/null || exit 1; \
+		done && \
+		echo "Claude Code mods agentctl-review and agentctl-photos installed (run /reload-plugins in open sessions)"; \
 	fi
 
 # agentctl for other machines, which agentctl machine add/sync copies there.
