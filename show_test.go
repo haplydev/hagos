@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -89,7 +90,11 @@ func TestShowPhotos(t *testing.T) {
 		t.Fatalf("no photos, but did %v", m.did)
 	}
 	showPhotos(m, Agent{WorkspaceID: "w1", Cwd: "/wt"}, []string{".agentctl/uploads/a.jpg", ".agentctl/uploads/it's.png"})
-	want := []string{"close t2", "tab photos in w1 /wt", `p9: agentctl show '.agentctl/uploads/a.jpg' '.agentctl/uploads/it'\''s.png'`}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"close t2", "tab photos in w1 /wt", "p9: " + shellQuote(self) + ` show '.agentctl/uploads/a.jpg' '.agentctl/uploads/it'\''s.png'`}
 	if !slices.Equal(m.did, want) {
 		t.Errorf("got %q\nwant %q", m.did, want)
 	}

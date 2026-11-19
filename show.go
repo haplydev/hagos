@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // agentctl show draws pictures in the terminal. A terminal that knows the
@@ -24,6 +25,8 @@ import (
 // photosTab is the tab that shows the pictures an agent got.
 const photosTab = "photos"
 
+var photosMu sync.Mutex
+
 // showPhotos draws the agent's new pictures in a "photos" tab of its
 // workspace, so they can be seen at the desk too. The tab does not take the
 // focus. An older photos tab is closed first.
@@ -31,6 +34,9 @@ func showPhotos(h Mux, ag Agent, rels []string) {
 	if len(rels) == 0 || ag.WorkspaceID == "" {
 		return
 	}
+	// One at a time: two replies close together must not both make a tab.
+	photosMu.Lock()
+	defer photosMu.Unlock()
 	if tabs, err := h.Tabs(ag.WorkspaceID); err == nil {
 		for _, t := range tabs {
 			if t.Label == photosTab {
@@ -45,9 +51,16 @@ func showPhotos(h Mux, ag Agent, rels []string) {
 	_ = h.PaneRun(tab.RootPane.PaneID, showCommand(rels))
 }
 
+// showCommand runs this agentctl, as the shell of the tab may find another
+// one on its PATH, or none.
 func showCommand(files []string) string {
+	self, err := os.Executable()
+	if err != nil {
+		self = "agentctl"
+	}
 	var cmd strings.Builder
-	cmd.WriteString("agentctl show")
+	cmd.WriteString(shellQuote(self))
+	cmd.WriteString(" show")
 	for _, f := range files {
 		cmd.WriteString(" ")
 		cmd.WriteString(shellQuote(f))
