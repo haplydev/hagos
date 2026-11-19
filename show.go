@@ -49,7 +49,8 @@ func showCommand(files []string) string {
 	var cmd strings.Builder
 	cmd.WriteString("agentctl show")
 	for _, f := range files {
-		cmd.WriteString(" " + shellQuote(f))
+		cmd.WriteString(" ")
+		cmd.WriteString(shellQuote(f))
 	}
 	return cmd.String()
 }

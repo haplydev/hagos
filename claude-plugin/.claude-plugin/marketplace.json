@@ -1,5 +1,7 @@
 {
   "name": "agentctl",
   "owner": { "name": "Hans-Kristian Koren" },
-  "plugins": [{ "name": "agentctl-review", "source": "./agentctl-review" }]
+  "plugins": [{ "name": "agentctl-review", "source": "./agentctl-review" },
+    { "name": "agentctl-photos", "source": "./agentctl-photos" }
+  ]
 }
