@@ -66,3 +66,26 @@ test('an upload that is a link out of the worktree is not read', async ($, on) =
   expect(argvs.length).toBe(0)
   await ui.unmount()
 })
+
+test('an upload swapped for a link while sips reads it is dropped', async ($, on) => {
+  const argvs: string[] = []
+  let stats = 0
+  on('session.cwd', () => ({ value: '/w' }))
+  on('fs.stat', ($, e) => {
+    if (e.path === '/w') return stat('/w', 'dir')
+    stats += 1
+    return stat(stats === 1 ? e.path : '/etc/secret.png')
+  })
+  on('process.run', ($, e) => {
+    argvs.push(e.argv[0] ?? '')
+    return ran(e.argv[0] === 'sh' ? '/Users/me/.cache/agentctl/shown\n' : 'pixelWidth: 10\n  pixelHeight: 10\n')
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  const ui = await $.ui.mount({ ...row('look: .agentctl/uploads/swap.png'), surface: 'terminal' })
+  expect(await ui.find({ type: 'Image' })).toBeUndefined()
+  expect(argvs).toEqual(['sh', 'sips', 'rm'])
+  await ui.unmount()
+})

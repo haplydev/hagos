@@ -40,7 +40,10 @@ export const register: Register = on => {
 
     const make = async (name: string): Promise<Shot | null> => {
       // The worktree is the agent's. Only a real file in its uploads folder is
-      // read, never a link out of it, and the copy is written outside it.
+      // read, not a link out of it, and the copy is written outside it. The
+      // check is best effort: it runs before and after sips reads the file,
+      // but an agent that swaps the file in between at the right time gets
+      // through. All it wins is a picture of another picture in the terminal.
       const root = await $.fs.stat(cwd, { resolve: true }).catch(() => undefined)
       const src = await $.fs.stat(`${cwd}/.agentctl/uploads/${name}`, { resolve: true }).catch(() => undefined)
 
@@ -56,6 +59,14 @@ export const register: Register = on => {
 
       const file = `${cache.stdout.trim()}/${hash(root.realPath)}-${name}.png`
       const made = await $.process.run(['sips', '-Z', '1200', '-s', 'format', 'png', src.realPath, '--out', file])
+
+      const after = await $.fs.stat(`${cwd}/.agentctl/uploads/${name}`, { resolve: true }).catch(() => undefined)
+
+      if (after?.kind !== 'file' || after.realPath !== src.realPath) {
+        await $.process.run(['rm', '-f', file])
+
+        return null
+      }
 
       if (made.exitCode !== 0) {
         return null
