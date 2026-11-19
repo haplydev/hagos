@@ -181,6 +181,7 @@ _agentctl() {
     'list:running agents and worktrees'
     'repos:the repos agentctl finds'
     'go:focus a worktree in Herdr'
+    'show:draw pictures in the terminal'
     'next:focus the next agent that needs you'
     'ship:push and open a PR'
     'gc:remove finished worktrees'
@@ -243,6 +244,8 @@ _agentctl() {
       case $words[1] in
         go|open)
           _arguments $common '1:worktree:_agentctl_names' ;;
+        show)
+          _arguments $common '--blocks[draw with colored blocks]' '*:picture:_files' ;;
         dev)
           _arguments $common '--no-open[do not open the browser]' '1:worktree:_agentctl_names' ;;
         review)

@@ -42,6 +42,8 @@ Usage:
                                    (tailscale serve); unshare turns it off
   agentctl phone [off]             put the phone app on your tailnet: list agents,
                                    reply to them, start new work
+  agentctl show <picture>...       draw pictures in the terminal (--blocks: with
+                                   colored blocks, for a terminal without graphics)
   agentctl dev [agent|branch]      start the dev server in a "dev" tab and open
                                    http://<agent>.<repo>.local (--no-open)
   agentctl review [name]           a second agent (codex if installed) reviews the
@@ -138,9 +140,9 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait bool
-	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship                                                                               string
-	args, attach                                                                                                                                                   []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait bool
+	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship                                                                                       string
+	args, attach                                                                                                                                                           []string
 }
 
 func parseArgs(argv []string) (options, error) {
@@ -209,6 +211,8 @@ func parseArgs(argv []string) (options, error) {
 			o.wait = true
 		case "--no-open":
 			o.noOpen = true
+		case "--blocks":
+			o.blocks = true
 		case "--trust":
 			o.trust = true
 		case "--untrust":
@@ -314,6 +318,10 @@ func run(argv []string) error {
 	if len(argv) == 0 || o.help || (len(o.args) > 0 && o.args[0] == "help") {
 		fmt.Print(usageText())
 		return nil
+	}
+	// show only draws: it needs no herdr, repo or config.
+	if len(o.args) > 0 && o.args[0] == "show" {
+		return show(o.args[1:], o.blocks)
 	}
 	// doctor must run even when herdr is missing or the config is broken.
 	if len(o.args) > 0 && o.args[0] == "doctor" {

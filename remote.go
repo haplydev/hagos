@@ -990,6 +990,8 @@ func (rm *remote) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	// At the desk the agent's screen only names the photos. A tab shows them.
+	go showPhotos(rm.a.h, ag, rels)
 	writeJSON(w, map[string]string{"ok": "sent"})
 }
 
