@@ -1410,7 +1410,7 @@ func TestScreenHTML(t *testing.T) {
 	text := "\x1b[0m\x1b[1m\x1b[38;2;255;0;0mred\x1b[0m <b> https://x.dev/pr/1.\r\n" +
 		"  \x1b[48;2;61;1;0m - gone          \x1b[0m\r\n" +
 		"\x1b[32mok\x1b[0m\x1b]0;title\x07\r\n\r\n"
-	got := screenHTML(forPhone(text))
+	got := screenHTML(forPhone(text), nil)
 	want := `<div><span style="color:#ff0000;font-weight:600">red</span> &lt;b&gt; ` +
 		`<a href="https://x.dev/pr/1" target="_blank" rel="noopener">https://x.dev/pr/1</a>.</div>` +
 		`<div class="bar" style="background:#3d0100;--h:5ch">   - gone</div>` +

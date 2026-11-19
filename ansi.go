@@ -296,11 +296,30 @@ func linked(text string) string {
 // list number or a code line number.
 var hangRe = regexp.MustCompile(`^ *(?:[●⏺•*❯›>⎿└-] +|\d+[.)] +|\d+ [-+]? ?)?`)
 
+// uploadRe finds the pictures of .agentctl/uploads that a line talks about.
+var uploadRe = regexp.MustCompile(`\.agentctl/uploads/([\w.-]+\.(?:jpe?g|png|gif|webp))`)
+
 // screenHTML renders lines for the phone's screen. Each line is a block, and
-// a line that wraps goes on under where its text starts.
-func screenHTML(lines []termLine) string {
+// a line that wraps goes on under where its text starts. A line that names a
+// picture in the uploads folder gets the picture under it, the first time
+// the screen names it. photo gives the address of a picture, or "" when
+// there is none to show; nil shows no pictures.
+func screenHTML(lines []termLine, photo func(name string) string) string {
 	var b strings.Builder
+	shown := map[string]bool{}
 	for _, l := range lines {
+		var shots []string
+		if photo != nil {
+			for _, m := range uploadRe.FindAllStringSubmatch(l.String(), -1) {
+				if shown[m[1]] {
+					continue
+				}
+				shown[m[1]] = true
+				if src := photo(m[1]); src != "" {
+					shots = append(shots, fmt.Sprintf(`<img src="%s" alt="%s" loading="lazy">`, html.EscapeString(src), html.EscapeString(m[1])))
+				}
+			}
+		}
 		b.WriteString("<div")
 		if l.bar != "" {
 			fmt.Fprintf(&b, ` class="bar"`)
@@ -328,6 +347,13 @@ func screenHTML(lines []termLine) string {
 			}
 		}
 		b.WriteString("</div>")
+		if len(shots) > 0 {
+			b.WriteString(`<div class="shots">`)
+			for _, shot := range shots {
+				b.WriteString(shot)
+			}
+			b.WriteString(`</div>`)
+		}
 	}
 	return b.String()
 }
