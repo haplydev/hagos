@@ -1,9 +1,21 @@
 import type { Register } from 'claude-code'
 
 // A prompt that names a picture in .agentctl/uploads/ gets the picture under
-// it. The terminal reads only PNG, so sips makes a PNG copy first.
+// it. The terminal reads only PNG, so sips makes a PNG copy first, in
+// ~/.cache/agentctl/shown/.
 
 const uploadRe = /\.agentctl\/uploads\/([\w.-]+\.(?:jpe?g|png|gif|webp))/g
+
+// hash tells the worktrees apart in the names of the copies.
+const hash = (text: string) => {
+  let h = 5381
+
+  for (let i = 0; i < text.length; i++) {
+    h = (h * 33 + text.charCodeAt(i)) >>> 0
+  }
+
+  return h.toString(36)
+}
 
 type Shot = { file: string; columns: number; rows: number }
 
@@ -27,10 +39,23 @@ export const register: Register = on => {
     const cwd = await $.session.cwd()
 
     const make = async (name: string): Promise<Shot | null> => {
-      const dir = `${cwd}/.agentctl/uploads`
-      const file = `${dir}/.shown/${name}.png`
-      await $.process.run(['mkdir', '-p', `${dir}/.shown`])
-      const made = await $.process.run(['sips', '-Z', '1200', '-s', 'format', 'png', `${dir}/${name}`, '--out', file])
+      // The worktree is the agent's. Only a real file in its uploads folder is
+      // read, never a link out of it, and the copy is written outside it.
+      const root = await $.fs.stat(cwd, { resolve: true }).catch(() => undefined)
+      const src = await $.fs.stat(`${cwd}/.agentctl/uploads/${name}`, { resolve: true }).catch(() => undefined)
+
+      if (!root?.realPath || src?.kind !== 'file' || src.realPath !== `${root.realPath}/.agentctl/uploads/${name}`) {
+        return null
+      }
+
+      const cache = await $.process.run(['sh', '-c', 'd="$HOME/.cache/agentctl/shown" && mkdir -p "$d" && cd "$d" && pwd -P'])
+
+      if (cache.exitCode !== 0) {
+        return null
+      }
+
+      const file = `${cache.stdout.trim()}/${hash(root.realPath)}-${name}.png`
+      const made = await $.process.run(['sips', '-Z', '1200', '-s', 'format', 'png', src.realPath, '--out', file])
 
       if (made.exitCode !== 0) {
         return null
