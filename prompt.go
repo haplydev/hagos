@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -214,11 +215,74 @@ type worktreeInfo struct {
 	Repo    string            `json:"repo"`
 	Path    string            `json:"path"`
 	Branch  string            `json:"branch"`
-	Base    string            `json:"base"` // where the branch left origin's default branch
+	Base    string            `json:"base"`                 // where the branch left origin's default branch
+	GitHub  string            `json:"github,omitempty"`     // owner/name
+	Started *time.Time        `json:"started_at,omitempty"` // when the agent got its task
+	CostUSD float64           `json:"cost_usd,omitempty"`   // what the worktree's sessions cost, at API prices
+	Task    *eventTask        `json:"task,omitempty"`       // what it was started with
+	Work    workSummary       `json:"work"`                 // what the branch has that its base has not
 	Issue   *infoIssue        `json:"issue,omitempty"`
 	Agent   *infoAgent        `json:"agent,omitempty"` // the author agent, not a reviewer
 	Vars    map[string]string `json:"vars"`            // the {placeholders} prompts and commands take
 	Prompts map[string]string `json:"prompts"`         // [prompts] for this repo
+}
+
+// workSummary is the work on a branch, as git tells it.
+type workSummary struct {
+	BaseBranch  string       `json:"base_branch"`  // origin's default branch: main
+	Commits     []workCommit `json:"commits"`      // newest first, without merges; at most workCommitsMax
+	CommitCount int          `json:"commit_count"` // all of them
+	Files       int          `json:"files"`        // changed since the base, committed
+	Insertions  int          `json:"insertions"`
+	Deletions   int          `json:"deletions"`
+	Uncommitted int          `json:"uncommitted"` // files changed and not committed
+}
+
+type workCommit struct {
+	SHA     string    `json:"sha"`
+	At      time.Time `json:"at"`
+	Author  string    `json:"author"`
+	Subject string    `json:"subject"`
+	Body    string    `json:"body,omitempty"`
+}
+
+const workCommitsMax = 50
+
+// workOf reads what t's branch has since base, the commit it left origin's
+// default branch at.
+func workOf(t *target, base string) workSummary {
+	w := workSummary{Commits: []workCommit{}, Uncommitted: len(changedFiles(t))}
+	if ref, err := git(t.path, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+		w.BaseBranch = strings.TrimPrefix(ref, "origin/")
+	} else {
+		w.BaseBranch = t.repo.primaryBranch()
+	}
+	if base == "HEAD" {
+		return w // no base found: nothing to compare with
+	}
+	if n, err := git(t.path, "rev-list", "--count", "--no-merges", base+"..HEAD"); err == nil {
+		w.CommitCount, _ = strconv.Atoi(n)
+	}
+	// %x1f between the fields and %x1e after each commit: a message can
+	// hold anything else.
+	out, _ := git(t.path, "log", "--no-merges", fmt.Sprintf("--max-count=%d", workCommitsMax),
+		"--format=%H%x1f%cI%x1f%an%x1f%s%x1f%b%x1e", base+"..HEAD")
+	for rec := range strings.SplitSeq(out, "\x1e") {
+		f := strings.Split(strings.TrimSpace(rec), "\x1f")
+		if len(f) != 5 {
+			continue
+		}
+		at, _ := time.Parse(time.RFC3339, f[1])
+		w.Commits = append(w.Commits, workCommit{SHA: f[0], At: at, Author: f[2], Subject: f[3], Body: strings.TrimSpace(f[4])})
+	}
+	if out, err := git(t.path, "diff", "--numstat", base, "HEAD"); err == nil {
+		for _, fc := range parseNumstat(out) {
+			w.Files++
+			w.Insertions += fc.Added
+			w.Deletions += fc.Deleted
+		}
+	}
+	return w
 }
 
 type infoIssue struct {
@@ -247,7 +311,20 @@ func (a *app) info(args []string) error {
 	}
 	name := filepath.Base(t.path)
 	in := worktreeInfo{Name: name, Machine: localName(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
-		Base: reviewBase(t), Vars: templateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts}
+		Base: reviewBase(t), Vars: templateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
+		GitHub: repoSlug(t.repo.Primary), Task: readTaskJSON(t.path)}
+	in.Work = workOf(t, in.Base)
+	if at, ok := agentStarted(t.path); ok && t.path != t.repo.Primary {
+		in.Started = &at
+	}
+	if t.path != t.repo.Primary {
+		// As in list: the main checkout's logs are all your own sessions.
+		costs := loadCostCache()
+		if usd, ok := costs.worktreeCost(t.path); ok {
+			in.CostUSD = roundUSD(usd)
+		}
+		costs.save()
+	}
 	if in.Prompts == nil {
 		in.Prompts = map[string]string{}
 	}
@@ -263,6 +340,9 @@ func (a *app) info(args []string) error {
 		return enc.Encode(in)
 	}
 	fmt.Printf("name:    %s\nrepo:    %s\npath:    %s\nbranch:  %s\nbase:    %s\n", in.Name, in.Repo, tilde(in.Path), orDash(in.Branch), shortRef(t.path, in.Base))
+	if w := in.Work; w.CommitCount > 0 {
+		fmt.Printf("work:    %s, %s changed (+%d -%d)\n", plural(w.CommitCount, "commit"), plural(w.Files, "file"), w.Insertions, w.Deletions)
+	}
 	if in.Issue != nil {
 		fmt.Printf("issue:   %s\n", in.Issue.ID)
 	}

@@ -482,6 +482,45 @@ type loopResult struct {
 	Started time.Time `json:"started"`
 	PR      string    `json:"pr,omitempty"`
 	Text    string    `json:"text"`
+
+	// Worked out from the above for -o json, not kept in the history.
+	ID      string  `json:"id,omitempty"`       // the run: loop-ux-1025-1415
+	Result  string  `json:"result,omitempty"`   // pr, report, nothing or none: the Result: line of Text
+	Body    string  `json:"body,omitempty"`     // Text without that line
+	CostUSD float64 `json:"cost_usd,omitempty"` // what the run's sessions cost, at API prices
+}
+
+// loopRunID names one run of a loop: its branch without the prefix.
+func loopRunID(branch string) string { return branch[strings.LastIndex(branch, "/")+1:] }
+
+// forOutput fills in the fields -o json has.
+func (r loopResult) forOutput(costs *costCache) loopResult {
+	r.ID, r.Result, r.Body = loopRunID(r.Branch), firstNonEmpty(resultKind(r.Text), "none"), resultBody(r.Text)
+	if r.Path != "" {
+		if usd, ok := costs.worktreeCost(r.Path); ok {
+			r.CostUSD = roundUSD(usd)
+		}
+	}
+	return r
+}
+
+// loopRunEvent is the loop_run event of a run that ended with text.
+func loopRunEvent(d loopDef, run *loopRun, text string) pluginEvent {
+	ev := pluginEvent{Type: "loop_run", Machine: localName(), Repo: d.repo.Name, Worktree: filepath.Base(run.Path), Branch: run.Branch,
+		Loop: &eventLoop{Key: d.key(), Name: d.name, Run: loopRunID(run.Branch), Result: firstNonEmpty(resultKind(text), "none"), Text: resultBody(text)}}
+	if d.repo.Primary != "" {
+		ev.Repo = firstNonEmpty(repoSlug(d.repo.Primary), ev.Repo)
+	}
+	if run.PR != "" {
+		ev.PR = &eventPR{URL: run.PR}
+		ev.PR.Number, _ = strconv.Atoi(run.PR[strings.LastIndex(run.PR, "/")+1:])
+	}
+	costs := loadCostCache()
+	if usd, ok := costs.worktreeCost(run.Path); ok {
+		ev.Loop.CostUSD = roundUSD(usd)
+	}
+	costs.save()
+	return ev
 }
 
 func loopHistoryFile(key string) string {
@@ -525,6 +564,15 @@ func resultKind(text string) string {
 		return strings.Trim(strings.TrimSpace(rest), "`*.")
 	}
 	return ""
+}
+
+// resultBody is the result without its Result: line.
+func resultBody(text string) string {
+	text = strings.TrimSpace(text)
+	if resultKind(text) != "" {
+		_, text, _ = strings.Cut(text, "\n")
+	}
+	return strings.TrimSpace(text)
 }
 
 // resultSummary is the result without its Result: line, on one line.
@@ -905,6 +953,7 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 	var notes []note
 	type removal struct{ repo, path string }
 	var removes []removal
+	var ended []pluginEvent
 	now := time.Now()
 	_ = updateLoops(func(st *loopsState) {
 		for _, d := range mine {
@@ -945,6 +994,9 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 					}
 					if first && kind != "nothing" {
 						notes = append(notes, note{"Loop " + d.name + ": " + firstNonEmpty(kind, "done"), truncate(resultSummary(text), 120), filepath.Base(run.Path)})
+					}
+					if first {
+						ended = append(ended, loopRunEvent(d, run, text))
 					}
 				}
 				a := activityOf(run.Path)
@@ -1004,6 +1056,9 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 	syncLoopQueue(wants, started)
 	for _, n := range notes {
 		lr.a.tell(n.title, n.body, "Glass", n.target)
+	}
+	for _, ev := range ended {
+		emitEvent(ev)
 	}
 	for _, s := range starts {
 		go lr.start(s)
@@ -1121,6 +1176,7 @@ func (lr *loopRunner) start(s loopStart) {
 	log := strings.TrimSpace(zleNoise.ReplaceAllString(buf.String(), ""))
 	why, out := startError(log)
 
+	var failed *pluginEvent
 	_ = updateLoops(func(st *loopsState) {
 		e := st.entry(s.def.key())
 		for i, run := range e.Runs {
@@ -1137,6 +1193,8 @@ func (lr *loopRunner) start(s loopStart) {
 					run.Result += "\n\n" + out
 				}
 				saveLoopResult(s.def.key(), run, run.Result)
+				ev := loopRunEvent(s.def, run, run.Result)
+				failed = &ev
 				if !dirExists(run.Path) {
 					e.Runs = slices.Delete(e.Runs, i, i+1)
 				}
@@ -1144,6 +1202,9 @@ func (lr *loopRunner) start(s loopStart) {
 			return
 		}
 	})
+	if failed != nil {
+		emitEvent(*failed)
+	}
 	if err != nil {
 		fmt.Printf("%s  loop %s: could not start: %v\n%s\n", time.Now().Format("15:04:05"), s.def.key(), err, log)
 		lr.a.tell("Loop "+s.def.name+" could not start", why, "Ping", "")
@@ -1249,6 +1310,9 @@ func (a *app) loopCmd(args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("usage: agentctl loop %s <loop>", sub)
 	}
+	if a.o.output != "" && (a.o.output != "json" || sub != "show") {
+		return fmt.Errorf("unknown output format %q (supported: json, with list and show)", a.o.output)
+	}
 	d, err := a.findLoop(defs, args[0])
 	if sub == "run" && (err != nil || !d.l.on()) {
 		// Not on for the repo: one run of it, or of the template.
@@ -1278,10 +1342,16 @@ func (a *app) loopCmd(args []string) error {
 		if a.o.all {
 			args = append(args, "--all")
 		}
+		if a.o.output != "" {
+			args = append(args, "-o", a.o.output)
+		}
 		return m.run(args...)
 	}
 	switch sub {
 	case "show":
+		if a.o.output == "json" {
+			return loopShowJSON(d)
+		}
 		return loopShow(d, a.o.all)
 	case "run":
 		msg, err := runLoopNow(d)
@@ -1842,6 +1912,8 @@ type loopRow struct {
 	Unread   int         `json:"unread"`            // reports you have not read
 	Today    string      `json:"today"`             // cost of the runs started today
 	Week     string      `json:"week"`              // and in the last 7 days
+	TodayUSD float64     `json:"today_usd"`         // the same two, as numbers
+	WeekUSD  float64     `json:"week_usd"`
 	Last     *loopResult `json:"last,omitempty"`
 	LastKind string      `json:"last_kind,omitempty"`
 }
@@ -1897,10 +1969,12 @@ func loopRows(defs []loopDef, costs *costCache) []loopRow {
 		}
 		h := loadLoopHistory(d.key())
 		if len(h) > 0 {
-			r.Last, r.LastKind = &h[0], resultKind(h[0].Text)
+			last := h[0].forOutput(costs)
+			r.Last, r.LastKind = &last, resultKind(h[0].Text)
 		}
 		today, week, ok := loopCost(e, h, costs, now)
 		r.Today, r.Week = formatUSD(today, ok), formatUSD(week, ok)
+		r.TodayUSD, r.WeekUSD = roundUSD(today), roundUSD(week)
 		rows = append(rows, r)
 	}
 	return rows
@@ -1946,6 +2020,32 @@ func shortDuration(d time.Duration) string {
 		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
 	}
 	return fmt.Sprintf("%dm", max(int(d.Minutes()), 1))
+}
+
+// loopHistoryOutput is `agentctl loop show <loop> -o json`.
+type loopHistoryOutput struct {
+	Key    string       `json:"key"`
+	Name   string       `json:"name"`
+	Repo   string       `json:"repo"`
+	GitHub string       `json:"github,omitempty"` // owner/name
+	Runs   []loopResult `json:"runs"`             // the runs that ended, newest first
+}
+
+// loopShowJSON prints the loop's whole history. Unlike loopShow, it marks
+// nothing as read: a program asked, not you.
+func loopShowJSON(d loopDef) error {
+	out := loopHistoryOutput{Key: d.key(), Name: d.name, Repo: d.repo.Name, Runs: []loopResult{}}
+	if d.repo.Primary != "" {
+		out.GitHub = repoSlug(d.repo.Primary)
+	}
+	costs := loadCostCache()
+	for _, r := range loadLoopHistory(d.key()) {
+		out.Runs = append(out.Runs, r.forOutput(costs))
+	}
+	costs.save()
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
 }
 
 // loopShow prints the reports of a loop you have not read, else its newest

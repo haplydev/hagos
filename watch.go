@@ -137,9 +137,18 @@ func (a *app) watch() error {
 				}
 			}
 			title, sound, ok := notification(old.status, ag.AgentStatus)
+			if !ok {
+				continue
+			}
+			// Not for a reviewer: the event is about the agent that does the
+			// work. On its own goroutine: it reads the worktrees and the
+			// session log, and the notification should not wait for that.
+			if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && !reviewTabs[ag.TabID] {
+				go a.localAgentEvent(agentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind)
+			}
 			// herdr marks the focused pane even when nobody looks at herdr, so
 			// only skip when the terminal is also the app in front.
-			if !ok || (ag.Focused && terminalInFront()) {
+			if ag.Focused && terminalInFront() {
 				continue
 			}
 			name := firstNonEmpty(labels[ag.WorkspaceID], ag.Name)
@@ -171,6 +180,27 @@ func (a *app) watch() error {
 		}
 		first = false
 	}
+}
+
+// localAgentEvent sends the blocked or done event of an agent on this
+// machine, when it is in a worktree agentctl made.
+func (a *app) localAgentEvent(typ, path, kind string) {
+	if typ == "" {
+		return
+	}
+	list, _ := localWorktrees(a.cfg)
+	wt, ok := worktreeOf(list, path, "")
+	if !ok {
+		return
+	}
+	// The list is up to 15 seconds old, and the turn that just ended is
+	// what cost the most.
+	costs := loadCostCache()
+	if usd, ok := costs.worktreeCost(wt.Path); ok {
+		wt.CostUSD = roundUSD(usd)
+	}
+	costs.save()
+	agentEvent(typ, localName(), wt, kind)
 }
 
 // notification decides if a status change is worth telling you about.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestDiffEvents(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := eventTypes(diffEvents(tt.old, tt.cur, tt.gone, tt.prs)); got != tt.want {
+			if got := eventTypes(diffEvents(tt.old, tt.cur, tt.gone, tt.prs, true)); got != tt.want {
 				t.Errorf("events = %q, want %q", got, tt.want)
 			}
 		})
@@ -280,7 +281,8 @@ func TestTaskJSONAndLocalWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	saveTask(r, wt, Task{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1", Title: "Checkout fails"})
-	if got := readTaskJSON(wt); got == nil || *got != (eventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1", Title: "Checkout fails"}) {
+	want := eventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1", Title: "Checkout fails", Text: "slack: Checkout fails"}
+	if got := readTaskJSON(wt); got == nil || !reflect.DeepEqual(*got, want) {
 		t.Errorf("task.json = %+v", got)
 	}
 

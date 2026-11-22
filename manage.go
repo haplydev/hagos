@@ -99,7 +99,29 @@ type listRow struct {
 	Pane        string  `json:"pane,omitempty"`
 	Focused     bool    `json:"focused,omitempty"`
 	Offline     bool    `json:"offline,omitempty"` // a hub's last known row of a machine that did not answer
+
+	// The same as the columns above, as fields a program can use. Review,
+	// Cost and Description stay the text the table shows.
+	ReviewState    string     `json:"review_state,omitempty"`    // none, needed, reviewing, outdated, clean, findings
+	ReviewFindings int        `json:"review_findings,omitempty"` // how many, when the state is findings
+	IsWorktree     bool       `json:"is_worktree"`               // a worktree, not a repo's main checkout
+	GitHub         string     `json:"github,omitempty"`          // owner/name
+	StartedAt      *time.Time `json:"started_at,omitempty"`      // when the agent got its task
+	Title          string     `json:"title,omitempty"`           // Description, short
+	Task           *eventTask `json:"task,omitempty"`            // what it was started with: the whole prompt, the labels
+	PR             *listPR    `json:"pr,omitempty"`              // the branch's newest PR, as the watch service last saw it
 }
+
+// listPR is a worktree's pull request in list -o json.
+type listPR struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	State  string `json:"state"` // open, merged, closed
+	Title  string `json:"title,omitempty"`
+}
+
+// listTitleMax is how long the short title of a row may be.
+const listTitleMax = 80
 
 func (a *app) list() error {
 	var wide, asJSON bool
@@ -268,6 +290,10 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 	defer costs.save()
 	counted := map[string]bool{}
 	seen := map[string]bool{}
+	slugs := map[string]string{} // primary checkout → GitHub owner/name
+	// The watch service asks GitHub about the PRs; asking here would make
+	// list slow.
+	seenPRs, _ := loadEventState()
 	var rows []listRow
 	row := func(ag Agent, status, path, ws string) {
 		r := listRow{Name: filepath.Base(path), Status: status, Review: "-", Cost: "-", Ports: "-", Repo: "-", Branch: "-",
@@ -310,6 +336,21 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 				r.Ports = strings.Join(ps, " ")
 			}
 			r.Review = reviewState(&target{repo: gr, cfg: cfg, path: gr.Checkout, branch: gr.Branch}, reviewing[ws])
+			slug, ok := slugs[gr.Primary]
+			if !ok {
+				slug = repoSlug(gr.Primary)
+				slugs[gr.Primary] = slug
+			}
+			r.GitHub = slug
+			if r.IsWorktree = gr.Checkout != gr.Primary; r.IsWorktree {
+				if t, ok := agentStarted(gr.Checkout); ok {
+					r.StartedAt = &t
+				}
+				r.Task = readTaskJSON(gr.Checkout)
+				if w, ok := seenPRs.Worktrees[localName()+"|"+gr.Checkout]; ok && w.PR != 0 && w.Branch == gr.Branch {
+					r.PR = &listPR{Number: w.PR, URL: w.PRURL, State: strings.ToLower(w.PRState), Title: w.PRTitle}
+				}
+			}
 			// The primary checkout's logs are all your own sessions there,
 			// not one agent's work.
 			if gr.Checkout != gr.Primary {
@@ -320,6 +361,12 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 					r.CostUSD = usd
 				}
 			}
+		}
+		r.ReviewState, r.ReviewFindings = reviewStateOf(r.Review)
+		if r.Task != nil && r.Task.Title != "" {
+			r.Title = r.Task.Title
+		} else if r.Description != "-" {
+			r.Title = truncate(firstLine(r.Description), listTitleMax)
 		}
 		rows = append(rows, r)
 	}

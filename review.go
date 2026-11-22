@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,6 +79,15 @@ func (a *app) review(args []string) error {
 	}
 	if t.path == t.repo.Primary {
 		return errors.New("review works on worktrees, not the primary checkout")
+	}
+	if a.o.output != "" && (a.o.output != "json" || !a.o.show) {
+		return fmt.Errorf("unknown output format %q (supported: json, with --show)", a.o.output)
+	}
+	if a.o.show && a.o.output == "json" {
+		// Before the worktree is opened in Herdr: reading changes nothing.
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(a.shownReview(t))
 	}
 	if t.ws == "" {
 		opened, err := a.h.WorktreeOpen(t.repo.Primary, t.path, filepath.Base(t.path))
@@ -308,21 +319,163 @@ func countFindingsIn(path string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	// Findings are "## 1. Title" headings. Older reviews are a plain
-	// numbered list; count that only when there are no such headings, so a
-	// numbered list inside a finding is not counted.
-	headings, items := 0, 0
-	for line := range strings.SplitSeq(string(data), "\n") {
-		if findingHeading.MatchString(line) {
-			headings++
-		} else if findingLine.MatchString(line) {
-			items++
+	return len(parseReview(string(data)).Findings), nil
+}
+
+// reviewFinding is one finding of a review.
+type reviewFinding struct {
+	N        int    `json:"n"`
+	Title    string `json:"title"`
+	Severity string `json:"severity,omitempty"` // high, medium, low
+	Where    string `json:"where,omitempty"`    // path/to/file.py:120-140
+	Body     string `json:"body,omitempty"`     // the rest, as Markdown
+}
+
+// parsedReview is a review file, taken apart.
+type parsedReview struct {
+	Title    string
+	Verdict  string
+	Findings []reviewFinding
+}
+
+var (
+	findingSeverity = regexp.MustCompile(`(?i)\*\*Severity:?\*\*:?\s*(\w+)`)
+	findingWhere    = regexp.MustCompile(`(?i)\*\*Where:?\*\*:?\s*(.+)$`)
+)
+
+// parseReview reads the layout the review prompt asks for. Findings are
+// "## 1. Title" headings. Older reviews are a plain numbered list; those
+// lines count only when there are no such headings, so a numbered list
+// inside a finding is not a finding.
+func parseReview(text string) parsedReview {
+	var rv parsedReview
+	var head, items []string
+	var cur *reviewFinding
+	var body []string
+	flush := func() {
+		if cur != nil {
+			// Without the "---" line between two findings.
+			cur.Body = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(strings.Join(body, "\n")), "---"))
+			rv.Findings = append(rv.Findings, *cur)
+		}
+		cur, body = nil, nil
+	}
+	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		switch {
+		case findingHeading.MatchString(line):
+			flush()
+			cur = &reviewFinding{N: len(rv.Findings) + 1, Title: strings.TrimSpace(findingHeading.ReplaceAllString(line, ""))}
+		case cur != nil:
+			if m := findingSeverity.FindStringSubmatch(line); m != nil && cur.Severity == "" {
+				cur.Severity = severityName(m[1])
+				if w := findingWhere.FindStringSubmatch(line); w != nil {
+					cur.Where = strings.TrimSpace(strings.ReplaceAll(w[1], "`", ""))
+				}
+				continue
+			}
+			body = append(body, line)
+		case strings.HasPrefix(line, "# "):
+			rv.Title = strings.TrimSpace(line[2:])
+		default:
+			if findingLine.MatchString(line) {
+				items = append(items, strings.TrimSpace(findingLine.ReplaceAllString(line, "")))
+			}
+			head = append(head, line)
 		}
 	}
-	if headings > 0 {
-		return headings, nil
+	flush()
+	rv.Verdict = strings.TrimSpace(strings.Join(head, "\n"))
+	if len(rv.Findings) == 0 {
+		for i, item := range items {
+			rv.Findings = append(rv.Findings, reviewFinding{N: i + 1, Title: item})
+		}
 	}
-	return items, nil
+	return rv
+}
+
+// severityName is high, medium or low for what the reviewer wrote, else "".
+func severityName(s string) string {
+	switch s = strings.ToLower(s); {
+	case strings.HasPrefix(s, "h"), s == "critical":
+		return "high"
+	case strings.HasPrefix(s, "m"):
+		return "medium"
+	case strings.HasPrefix(s, "l"):
+		return "low"
+	}
+	return ""
+}
+
+// reviewOutput is `agentctl review --show -o json`.
+type reviewOutput struct {
+	Name     string          `json:"name"`
+	State    string          `json:"state"` // as review_state in list -o json
+	Path     string          `json:"path,omitempty"`
+	At       *time.Time      `json:"at,omitempty"` // when it was written
+	Title    string          `json:"title,omitempty"`
+	Verdict  string          `json:"verdict,omitempty"`
+	Findings []reviewFinding `json:"findings"`
+	Earlier  []earlierReview `json:"earlier"` // the reviews before it, oldest first
+}
+
+type earlierReview struct {
+	Path     string    `json:"path"`
+	At       time.Time `json:"at"`
+	Findings int       `json:"findings"`
+}
+
+// shownReview is the worktree's review for -o json. No review yet is no
+// error there: the state says so.
+func (a *app) shownReview(t *target) reviewOutput {
+	reviewing := false
+	if agents, err := a.h.Agents(); err == nil && t.ws != "" {
+		tabs, _ := a.h.Tabs(t.ws)
+		for _, ag := range agents {
+			for _, tab := range tabs {
+				if tab.Label == "review" && tab.TabID == ag.TabID && (ag.AgentStatus == "working" || ag.AgentStatus == "blocked") {
+					reviewing = true
+				}
+			}
+		}
+	}
+	state, _ := reviewStateOf(reviewState(t, reviewing))
+	out := reviewOutput{Name: filepath.Base(t.path), State: state, Findings: []reviewFinding{}, Earlier: []earlierReview{}}
+	path := filepath.Join(t.path, reviewFile)
+	if data, err := os.ReadFile(path); err == nil {
+		rv := parseReview(string(data))
+		out.Path, out.Title, out.Verdict = path, rv.Title, rv.Verdict
+		if rv.Findings != nil {
+			out.Findings = rv.Findings
+		}
+		if info, err := os.Stat(path); err == nil {
+			at := info.ModTime()
+			out.At = &at
+		}
+	}
+	for _, f := range earlierReviews(t.path) {
+		n, _ := countFindingsIn(f)
+		e := earlierReview{Path: f, Findings: n}
+		if info, err := os.Stat(f); err == nil {
+			e.At = info.ModTime()
+		}
+		out.Earlier = append(out.Earlier, e)
+	}
+	return out
+}
+
+// reviewStateOf splits what reviewState says into the state as one word
+// (none, needed, reviewing, outdated, clean, findings) and the number of
+// findings.
+func reviewStateOf(text string) (state string, findings int) {
+	switch text {
+	case "-", "":
+		return "none", 0
+	case "needed", "reviewing", "outdated", "clean":
+		return text, 0
+	}
+	n, _, _ := strings.Cut(text, " ")
+	findings, _ = strconv.Atoi(n)
+	return "findings", findings
 }
 
 // printMarkdown shows a Markdown file, rendered by Glow when it is installed

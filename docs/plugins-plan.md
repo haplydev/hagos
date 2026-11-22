@@ -140,11 +140,22 @@ The events:
 | type | when | extra fields |
 |---|---|---|
 | `started` | an agent started on new work | |
-| `failed` | a start failed (also one from a plugin's watch) | `error` |
+| `blocked` | the agent waits for you | `agent`, `cost_usd`, `pr` |
+| `done` | the agent is done with a turn | `agent`, `cost_usd`, `pr` |
+| `review` | a review of the branch was written | `review`: `state` (`clean`, `findings`), `count`, `findings` (`n`, `title`, `severity`, `where`) |
+| `failed` | a start failed (also one from a plugin's watch, the queue or `--detach`) | `error`, `start`, `output` |
 | `pr` | the branch got a PR (ship, or the agent opened one) | `pr` |
 | `merged`, `closed` | the PR was merged, or closed without it | `pr` |
 | `destroyed` | the worktree was removed | |
+| `loop_run` | a run of a loop ended (or could not start) | `loop`: `key`, `name`, `run`, `result`, `text`, `cost_usd`; `pr` |
+| `digest` | a digest was made | `digest`: `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, `text` |
 | `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
+
+`task` also has `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start) and `job` (the id `--detach` printed).
+
+`blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.agentctl/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop, and `digest` when the watch sees a new file in `digests/`, so `agentctl digest send` in a terminal gives one too.
+
+**The log.** Every event but `notify` is also written to `~/.local/state/agentctl/events.jsonl`, with or without plugins, and kept 30 days. `agentctl events --since <cursor> -o json` reads it; the cursor is the `id` of the last event you had. So the watch now looks for events all the time. Only the PR events still need a plugin that asks for them (`pr`, `merged` or `closed`), since they cost a GitHub call per repo each minute.
 
 Every plugin that asks for an event type gets every event of that type, not only events for work it started. The Linear plugin wants PRs for every Linear task. A plugin keeps only its own by `task.plugin` and `task.id`: the Slack plugin replies only when `task.plugin` is `slack`, and finds the thread from the link in `task.id`.
 

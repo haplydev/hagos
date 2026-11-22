@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"text/tabwriter"
 	"time"
 )
 
@@ -585,12 +586,20 @@ func saveDigest(now time.Time, d *digest) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(dir+".md", []byte(d.fullText(now)), 0o644); err != nil {
-		_ = os.RemoveAll(dir) // without the .md, pruning would never find it
-		return "", err
+	// The facts of the first line as fields, for digest list -o json.
+	// The .md comes last and whole: the watch service sends the digest
+	// event when it sees that file, and reads the rest then.
+	info := digestInfo{ID: digestStamp(now), At: now, Since: d.Since, Changes: d.commits(), Repos: d.repos(), Title: d.title()}
+	if data, err := json.Marshal(info); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, digestInfoFile), append(data, '\n'), 0o644)
 	}
 	page := filepath.Join(dir, "index.html")
 	if err := os.WriteFile(page, []byte(digestPage(d.head(now), d.body(), d.PRs)), 0o644); err != nil {
+		_ = os.RemoveAll(dir) // without the .md, pruning would never find it
+		return "", err
+	}
+	if err := writeFileAtomic(dir+".md", []byte(d.fullText(now)), 0o644); err != nil {
+		_ = os.RemoveAll(dir)
 		return "", err
 	}
 	files := digestFiles()
@@ -599,6 +608,106 @@ func saveDigest(now time.Time, d *digest) (string, error) {
 		_ = os.RemoveAll(strings.TrimSuffix(f, ".md"))
 	}
 	return page, nil
+}
+
+// digestInfo is one saved digest, as digest list and digest show -o json
+// print it and the digest event sends it.
+type digestInfo struct {
+	ID      string    `json:"id"` // what digest show takes: 2026-11-20-0700
+	At      time.Time `json:"at"`
+	Since   time.Time `json:"since,omitzero"` // the changes are from then on
+	Changes int       `json:"changes"`
+	Repos   int       `json:"repos"`
+	Title   string    `json:"title"`             // 26 changes in 9 repos
+	Summary string    `json:"summary,omitempty"` // the one line that sums it up
+	Text    string    `json:"text,omitempty"`    // the Markdown, without the first line (not in digest list)
+	Page    string    `json:"page,omitempty"`    // the page with the pictures from the PRs
+}
+
+const digestInfoFile = "digest.json"
+
+var (
+	digestHeadRe    = regexp.MustCompile(`, ((\d+) changes? in (\d+) repos?)`)
+	digestSummaryRe = regexp.MustCompile(`(?m)^\*\*(.+?)\*\*\s*$`)
+)
+
+// digestIDs are the saved digests' ids, oldest first.
+func digestIDs() []string {
+	var ids []string
+	for _, f := range digestFiles() {
+		if id := strings.TrimSuffix(filepath.Base(f), ".md"); digestStampRe.MatchString(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// readDigest is the saved digest with the id, with its text when asked.
+func readDigest(id string, text bool) (digestInfo, error) {
+	if !digestStampRe.MatchString(id) {
+		return digestInfo{}, fmt.Errorf("%q is not a digest (agentctl digest list)", id)
+	}
+	dir := filepath.Join(digestDir(), id)
+	md, err := os.ReadFile(dir + ".md")
+	if err != nil {
+		return digestInfo{}, fmt.Errorf("no digest %s (agentctl digest list)", id)
+	}
+	head, body, _ := strings.Cut(strings.TrimSpace(string(md)), "\n")
+	body = strings.TrimSpace(body)
+	var info digestInfo
+	if data, err := os.ReadFile(filepath.Join(dir, digestInfoFile)); err != nil || json.Unmarshal(data, &info) != nil {
+		// A digest from before digest.json: its name and first line say it.
+		info = digestInfo{}
+		info.At, _ = time.ParseInLocation("2006-01-02-1504", id, time.Local)
+		if m := digestHeadRe.FindStringSubmatch(head); m != nil {
+			info.Title = m[1]
+			info.Changes, _ = strconv.Atoi(m[2])
+			info.Repos, _ = strconv.Atoi(m[3])
+		}
+	}
+	info.ID = id
+	if m := digestSummaryRe.FindStringSubmatch(body); m != nil {
+		info.Summary = m[1]
+	}
+	if text {
+		info.Text = body
+	}
+	if page := filepath.Join(dir, "index.html"); fileExists(page) {
+		info.Page = page
+	}
+	return info, nil
+}
+
+func fileExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
+// digestList is `agentctl digest list [-o json]`: the saved digests, newest
+// first.
+func (a *app) digestList() error {
+	list := []digestInfo{}
+	ids := digestIDs()
+	for _, id := range slices.Backward(ids) {
+		if info, err := readDigest(id, false); err == nil {
+			list = append(list, info)
+		}
+	}
+	if a.o.output == "json" {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(list)
+	}
+	if len(list) == 0 {
+		fmt.Println("No digest yet.")
+		return nil
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "DIGEST\tCHANGES\tSUMMARY")
+	for _, d := range list {
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", d.ID, orDash(d.Title), truncate(orDash(d.Summary), 80))
+	}
+	return tw.Flush()
 }
 
 // latestDigestPage is the newest digest's page, or "".
@@ -687,9 +796,43 @@ func (a *app) digestCmd(args []string) error {
 	if len(args) > 0 {
 		action = args[0]
 	}
+	if a.o.output != "" && (a.o.output != "json" || (action != "show" && action != "list" && action != "ls")) {
+		return fmt.Errorf("unknown output format %q (supported: json, with list and show)", a.o.output)
+	}
 	switch action {
+	case "list", "ls":
+		return a.digestList()
 	case "show":
 		files := digestFiles()
+		if len(args) > 1 || a.o.output == "json" {
+			// One digest by its id; -o json without one is the newest.
+			ids := digestIDs()
+			id := ""
+			switch {
+			case len(args) > 1:
+				id = args[1]
+			case len(ids) > 0:
+				id = ids[len(ids)-1]
+			default:
+				return errors.New("no digest yet")
+			}
+			info, err := readDigest(id, true)
+			if err != nil {
+				return err
+			}
+			if a.o.output == "json" {
+				enc := json.NewEncoder(os.Stdout)
+				enc.SetIndent("", "  ")
+				return enc.Encode(info)
+			}
+			path := filepath.Join(digestDir(), id+".md")
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			printMarkdown(path, data)
+			return nil
+		}
 		if len(files) == 0 {
 			if a.cfg.Digest == nil {
 				fmt.Println("No digest yet. Add [digest] to the home config (agentctl config edit) to get one each morning.")
@@ -750,7 +893,7 @@ func (a *app) digestCmd(args []string) error {
 		}
 		return exec.Command("open", page).Run()
 	}
-	return fmt.Errorf("unknown digest action %q (show, send, open)", action)
+	return fmt.Errorf("unknown digest action %q (list, show, send, open)", action)
 }
 
 // nextDigest says when the next digest is due.
