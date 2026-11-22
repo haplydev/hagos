@@ -2,8 +2,11 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -187,5 +190,72 @@ func TestLoopRunsWithoutLimit(t *testing.T) {
 	}
 	if gone != 1 {
 		t.Errorf("%d loop runs went at once with max_working, want 1", gone)
+	}
+}
+
+// fakeStarts makes the queue's starts run a script that only writes down
+// its arguments, and keeps notifications away from this Mac.
+func fakeStarts(t *testing.T) (log string) {
+	t.Helper()
+	dir := t.TempDir()
+	log = filepath.Join(dir, "starts")
+	shell := filepath.Join(dir, "sh")
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho \"$@\" >> "+log+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
+	t.Setenv("PATH", dir) // no terminal-notifier, no osascript
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("AGENTCTL_MACHINES", "[]")
+	return log
+}
+
+func TestQueueStartsWithoutLimit(t *testing.T) {
+	queueTwo := func() {
+		_ = updateQueue(func(st *queueState) {
+			st.Items = nil
+			for _, task := range []string{"one", "two"} {
+				st.Last++
+				st.Items = append(st.Items, &queueItem{ID: st.Last, Repo: "myapp", Task: task, Job: "j" + task, Args: []string{"--", task}})
+			}
+		})
+	}
+	starts := func(log string) int {
+		data, _ := os.ReadFile(log)
+		return strings.Count(string(data), "\n")
+	}
+
+	// No limit: one pass starts them all, and nothing holds back the next.
+	log := fakeStarts(t)
+	queueTwo()
+	qr := &queueRunner{a: &app{h: agentsMux{}}}
+	qr.startNext()
+	if n, left := starts(log), len(loadQueue().Items); n != 2 || left != 0 {
+		t.Errorf("without a limit: %d starts, %d left in the queue; want 2 and 0", n, left)
+	}
+	if !qr.lastStart.IsZero() {
+		t.Error("a start without a limit holds back the next start")
+	}
+	if data, _ := os.ReadFile(log); !strings.Contains(string(data), "--job jone") {
+		t.Errorf("the start did not get its job id: %s", data)
+	}
+
+	// With a limit: one, and then a wait.
+	_ = os.Remove(log)
+	queueTwo()
+	qr = &queueRunner{a: &app{cfg: Config{Machines: map[string]MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
+	qr.startNext()
+	if n, left := starts(log), len(loadQueue().Items); n != 1 || left != 1 {
+		t.Errorf("with max_working: %d starts, %d left in the queue; want 1 and 1", n, left)
+	}
+	if qr.lastStart.IsZero() {
+		t.Error("a start with max_working does not hold back the next start")
+	}
+	qr.startNext()
+	if n := starts(log); n != 1 {
+		t.Errorf("with max_working: %d starts within the minute, want 1", n)
 	}
 }
