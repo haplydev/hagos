@@ -587,18 +587,19 @@ func saveDigest(now time.Time, d *digest) (string, error) {
 		return "", err
 	}
 	// The facts of the first line as fields, for digest list -o json.
-	// Before the .md: the watch service sends the digest event when it
-	// sees that file.
+	// The .md comes last and whole: the watch service sends the digest
+	// event when it sees that file, and reads the rest then.
 	info := digestInfo{ID: digestStamp(now), At: now, Since: d.Since, Changes: d.commits(), Repos: d.repos(), Title: d.title()}
 	if data, err := json.Marshal(info); err == nil {
 		_ = os.WriteFile(filepath.Join(dir, digestInfoFile), append(data, '\n'), 0o644)
 	}
-	if err := os.WriteFile(dir+".md", []byte(d.fullText(now)), 0o644); err != nil {
+	page := filepath.Join(dir, "index.html")
+	if err := os.WriteFile(page, []byte(digestPage(d.head(now), d.body(), d.PRs)), 0o644); err != nil {
 		_ = os.RemoveAll(dir) // without the .md, pruning would never find it
 		return "", err
 	}
-	page := filepath.Join(dir, "index.html")
-	if err := os.WriteFile(page, []byte(digestPage(d.head(now), d.body(), d.PRs)), 0o644); err != nil {
+	if err := writeFileAtomic(dir+".md", []byte(d.fullText(now)), 0o644); err != nil {
+		_ = os.RemoveAll(dir)
 		return "", err
 	}
 	files := digestFiles()

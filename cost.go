@@ -104,7 +104,16 @@ func (c *costCache) save() {
 	}
 	if data, err := json.Marshal(c); err == nil {
 		_ = os.MkdirAll(filepath.Dir(c.path), 0o755)
-		_ = os.WriteFile(c.path, data, 0o644)
+		// Several write it (list, the watch service); a reader must
+		// never get half a file. A temporary file of its own, so two
+		// writers do not share one.
+		if tmp, err := os.CreateTemp(filepath.Dir(c.path), ".cost-*.tmp"); err == nil {
+			_, werr := tmp.Write(data)
+			_ = tmp.Close()
+			if werr != nil || os.Rename(tmp.Name(), c.path) != nil {
+				_ = os.Remove(tmp.Name())
+			}
+		}
 	}
 }
 

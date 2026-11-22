@@ -154,7 +154,7 @@ A program that follows the agents (a feed, a dashboard) needs no state of its ow
 
 `info`, `review` and `loop show` take `name@machine` as always, so this also works for agents on other machines.
 
-**Start without waiting.** `agentctl -r myapp --detach -o json --label note=42 -- "fix the login"` prints `{"id": "j…", "queue": 1, "status": "queued", ...}` and returns. The work goes in the queue, and the watch service starts it within seconds when there is room (a minute after another start, when `max_working` is set). Then comes a `started` event with `task.job` set to that id, or a `failed` event with `error` and `output`, the last lines the start printed. `--label key=value` (repeat it) is a mark of your own: it comes back as `task.labels` in `list -o json`, `info -o json` and every event about the work.
+**Start without waiting.** `agentctl -r myapp --detach -o json --label note=42 -- "fix the login"` prints `{"id": "j…", "queue": 1, "status": "queued", ...}` and returns. The work goes in the queue, and the watch service starts it within about 10 seconds when there is room (on a machine with `max_agents` or `max_working`, at most one start a minute; with other machines, it looks for room every 30 seconds). Then comes a `started` event with `task.job` set to that id, or a `failed` event with `error` and `output`, the last lines the start printed. `--label key=value` (repeat it) is a mark of your own: it comes back as `task.labels` in `list -o json`, `info -o json` and every event about the work.
 
 ## Ship, next, gc
 

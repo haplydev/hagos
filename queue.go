@@ -218,7 +218,7 @@ type detachOutput struct {
 }
 
 // detach is a start with --detach: the work goes in the queue, and the
-// watch service starts it within seconds when there is room, like any
+// watch service starts it within about 10 seconds when there is room, like any
 // other queued work. The caller gets an id at once and does not wait for
 // the worktree's setup. How it went comes as an event: started, or failed
 // with the error.
@@ -248,7 +248,7 @@ func (a *app) detach(argv []string, repo, primary string) error {
 	if a.o.output == "json" {
 		return json.NewEncoder(os.Stdout).Encode(detachOutput{ID: it.Job, Queue: it.ID, Status: "queued", Repo: repo, Task: it.Task, Labels: it.Labels})
 	}
-	fmt.Printf("Queued as #%d (job %s). The watch service starts it within seconds when there is room.\n", it.ID, it.Job)
+	fmt.Printf("Queued as #%d (job %s). The watch service starts it within about 10 seconds when there is room.\n", it.ID, it.Job)
 	fmt.Println("agentctl queue lists what waits; agentctl events shows how the start went.")
 	return nil
 }
@@ -547,7 +547,9 @@ func (qr *queueRunner) startNext() {
 			qr.fail(it, err.Error(), "")
 		default:
 			qr.start(it, m)
-			return
+			if m.Cfg.limited() {
+				return
+			}
 		}
 	}
 }
@@ -632,10 +634,16 @@ func (qr *queueRunner) start(it *queueItem, m Machine) {
 		args = append(args, "--job", it.Job)
 	}
 	args = append(args, it.Args...)
-	qr.lastStart = time.Now()
+	// A new agent is not working yet, so it does not count for a limit:
+	// the next start waits. A machine without a limit needs no wait.
+	if m.Cfg.limited() {
+		qr.lastStart = time.Now()
+	}
 	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, it.Task)
 	out, err := agentctlInShell(args).CombinedOutput()
-	qr.lastStart = time.Now() // the agent starts working after agentctl returns
+	if m.Cfg.limited() {
+		qr.lastStart = time.Now() // the agent starts working after agentctl returns
+	}
 	if err != nil {
 		log := strings.TrimSpace(zleNoise.ReplaceAllString(string(out), ""))
 		why, before := startError(log)

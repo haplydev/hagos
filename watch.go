@@ -140,8 +140,11 @@ func (a *app) watch() error {
 			if !ok {
 				continue
 			}
-			if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
-				a.localAgentEvent(agentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind)
+			// Not for a reviewer: the event is about the agent that does the
+			// work. On its own goroutine: it reads the worktrees and the
+			// session log, and the notification should not wait for that.
+			if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && !reviewTabs[ag.TabID] {
+				go a.localAgentEvent(agentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind)
 			}
 			// herdr marks the focused pane even when nobody looks at herdr, so
 			// only skip when the terminal is also the app in front.
