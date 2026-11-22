@@ -445,7 +445,8 @@ func nodeUninstall() error {
 
 type remoteAgent struct {
 	Pane       string `json:"pane"`
-	Name       string `json:"name"`    // the worktree (what go takes)
+	Name       string `json:"name"` // the worktree (what go takes)
+	Path       string `json:"path,omitempty"`
 	Agent      string `json:"agent"`   // herdr's agent name
 	Kind       string `json:"kind"`    // claude, codex, ...
 	Status     string `json:"status"`  // working, blocked, done, idle
@@ -506,7 +507,7 @@ func (a *app) nodeEvents() error {
 						ra.Destroying = true
 					}
 				}
-				ra.Name = filepath.Base(path)
+				ra.Name, ra.Path = filepath.Base(path), path
 				ev.Agents = append(ev.Agents, ra)
 			}
 			for _, rt := range cache.routes(wss, agents) {

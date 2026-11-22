@@ -107,6 +107,15 @@ func githubSlug(remote string) string {
 	return rest
 }
 
+// repoSlug is owner/name of the repo's origin on GitHub, or "".
+func repoSlug(primary string) string {
+	origin, err := git(primary, "remote", "get-url", "origin")
+	if err != nil {
+		return ""
+	}
+	return githubSlug(origin)
+}
+
 func isImage(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":

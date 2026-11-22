@@ -45,6 +45,11 @@ type queueItem struct {
 	Waits    string    `json:"waits,omitempty"`  // why it waits, when not for room (machines down, a broken config)
 	Loop     string    `json:"loop,omitempty"`   // a due run of this loop (repo/loop); the loop runner starts it
 	Go       bool      `json:"go,omitempty"`     // the loop run's turn came: the loop runner starts it
+
+	// Work started with --detach: the id the caller got, which the started
+	// and failed events have as task.job, and its --label marks.
+	Job    string            `json:"job,omitempty"`
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 type queueState struct {
@@ -130,7 +135,8 @@ func (it *queueItem) repoArg(local bool) string {
 }
 
 // queueArgs is argv without what the queue sets itself when it starts the
-// work: where (--on, --repo), the herdr session, and --now.
+// work: where (--on, --repo), the herdr session, and --now. --detach and
+// the output format were for the call that put it in the queue.
 func queueArgs(argv []string) []string {
 	var out []string
 	for i := 0; i < len(argv); i++ {
@@ -139,12 +145,14 @@ func queueArgs(argv []string) []string {
 		switch {
 		case a == "--":
 			return append(out, argv[i:]...)
-		case a == "--now":
+		case a == "--now", a == "--detach":
 			continue
-		case slices.Contains([]string{"--on", "--session", "--repo", "-r"}, a):
+		case slices.Contains([]string{"--on", "--session", "--repo", "-r", "-o", "--output", "--job"}, a):
 			i++
 			continue
-		case hasValue && slices.Contains([]string{"--on", "--session", "--repo"}, name):
+		case hasValue && slices.Contains([]string{"--on", "--session", "--repo", "--output", "--job"}, name):
+			continue
+		case strings.HasPrefix(a, "-o") && !strings.HasPrefix(a, "--"): // -ojson
 			continue
 		}
 		// The queue starts the work from another folder.
@@ -199,6 +207,58 @@ func (a *app) enqueue(argv []string, repo, primary string, why *noRoomError) err
 	return nil
 }
 
+// detachOutput is what a start with --detach -o json prints.
+type detachOutput struct {
+	ID     string            `json:"id"`     // task.job in the started or failed event that follows
+	Queue  int               `json:"queue"`  // its number in agentctl queue
+	Status string            `json:"status"` // queued
+	Repo   string            `json:"repo"`
+	Task   string            `json:"task"`
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// detach is a start with --detach: the work goes in the queue, and the
+// watch service starts it within seconds when there is room, like any
+// other queued work. The caller gets an id at once and does not wait for
+// the worktree's setup. How it went comes as an event: started, or failed
+// with the error.
+func (a *app) detach(argv []string, repo, primary string) error {
+	if a.o.output != "" && a.o.output != "json" {
+		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
+	}
+	if a.o.dryRun {
+		return errors.New("--detach starts the work later, so there is nothing to show with --dry-run")
+	}
+	if !watchServiceRunning() {
+		return errors.New("--detach needs the watch service, which starts the work (agentctl watch --install)")
+	}
+	task := strings.Join(a.o.args, " ")
+	if task == "" && a.o.branch != "" {
+		task = "-b " + a.o.branch
+	}
+	it := &queueItem{Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, Args: queueArgs(argv),
+		Task: firstNonEmpty(task, "(no task)"), Job: "j" + strconv.FormatInt(time.Now().UnixNano(), 36), Labels: a.o.labels}
+	if err := updateQueue(func(st *queueState) {
+		st.Last++
+		it.ID = st.Last
+		st.Items = append(st.Items, it)
+	}); err != nil {
+		return err
+	}
+	if a.o.output == "json" {
+		return json.NewEncoder(os.Stdout).Encode(detachOutput{ID: it.Job, Queue: it.ID, Status: "queued", Repo: repo, Task: it.Task, Labels: it.Labels})
+	}
+	fmt.Printf("Queued as #%d (job %s). The watch service starts it within seconds when there is room.\n", it.ID, it.Job)
+	fmt.Println("agentctl queue lists what waits; agentctl events shows how the start went.")
+	return nil
+}
+
+// queueRow is one item of `agentctl queue list -o json`.
+type queueRow struct {
+	*queueItem
+	Status string `json:"status"` // waiting, starting, failed
+}
+
 func (a *app) queueCmd(args []string) error {
 	sub := "list"
 	if len(args) > 0 {
@@ -206,7 +266,17 @@ func (a *app) queueCmd(args []string) error {
 	}
 	switch sub {
 	case "list", "ls":
-		return a.queueList()
+		switch a.o.output {
+		case "":
+			return a.queueList()
+		case "json":
+			rows := []queueRow{}
+			for _, it := range loadQueue().Items {
+				rows = append(rows, queueRow{queueItem: it, Status: it.status()})
+			}
+			return json.NewEncoder(os.Stdout).Encode(rows)
+		}
+		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
 	case "rm", "remove", "drop":
 		var ids []int
 		if !a.o.all {
@@ -359,6 +429,9 @@ func (a *app) queueStartNow(id int) error {
 	if a.o.session != "" {
 		args = append(args, "--session", a.o.session)
 	}
+	if it.Job != "" {
+		args = append(args, "--job", it.Job)
+	}
 	self, err := os.Executable()
 	if err != nil {
 		self = "agentctl"
@@ -435,7 +508,7 @@ func (qr *queueRunner) startNext() {
 	noRoom := map[string]bool{} // repo and --on that found no room in this pass
 	for _, it := range loadQueue().Items {
 		if it.stuck(now) {
-			qr.fail(it, "its start was cut off; look for it in agentctl list before you start it again")
+			qr.fail(it, "its start was cut off; look for it in agentctl list before you start it again", "")
 			continue
 		}
 		if !it.waiting() || noRoom[it.Repo+"|"+it.On] {
@@ -471,7 +544,7 @@ func (qr *queueRunner) startNext() {
 			qr.wait(it, de.msg) // asleep or offline machines come back
 			noRoom[it.Repo+"|"+it.On] = true
 		case err != nil:
-			qr.fail(it, err.Error())
+			qr.fail(it, err.Error(), "")
 		default:
 			qr.start(it, m)
 			return
@@ -510,14 +583,27 @@ func (qr *queueRunner) wait(it *queueItem, why string) {
 	})
 }
 
-func (qr *queueRunner) fail(it *queueItem, why string) {
+// fail marks it failed and tells you and the plugins why. out is what the
+// start printed before its error, when it got that far.
+func (qr *queueRunner) fail(it *queueItem, why, out string) {
 	_ = updateQueue(func(st *queueState) {
 		if found := st.find(it.ID); found != nil {
 			found.Starting, found.Failed, found.Waits = time.Time{}, why, ""
 		}
 	})
 	qr.a.tell(fmt.Sprintf("Queued #%d could not start", it.ID), why, "Ping", "")
-	emitEvent(pluginEvent{Type: "failed", Repo: it.Repo, Start: it.Task, Task: startTask(it.Task, qr.a.cfg), Error: why})
+	task := startTask(it.Task, qr.a.cfg)
+	if it.Job != "" || len(it.Labels) > 0 {
+		if task == nil {
+			task = &eventTask{}
+		}
+		task.Job, task.Labels = it.Job, it.Labels
+	}
+	repo := it.Repo
+	if it.Primary != "" {
+		repo = firstNonEmpty(repoSlug(it.Primary), repo) // as the other events name it
+	}
+	emitEvent(pluginEvent{Type: "failed", Machine: localName(), Repo: repo, Start: it.Task, Task: task, Error: why, Output: out})
 }
 
 // start runs it on m like `agentctl <task>` in a terminal, through your
@@ -542,6 +628,9 @@ func (qr *queueRunner) start(it *queueItem, m Machine) {
 	if qr.a.o.session != "" {
 		args = append(args, "--session", qr.a.o.session)
 	}
+	if it.Job != "" {
+		args = append(args, "--job", it.Job)
+	}
 	args = append(args, it.Args...)
 	qr.lastStart = time.Now()
 	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, it.Task)
@@ -549,9 +638,9 @@ func (qr *queueRunner) start(it *queueItem, m Machine) {
 	qr.lastStart = time.Now() // the agent starts working after agentctl returns
 	if err != nil {
 		log := strings.TrimSpace(zleNoise.ReplaceAllString(string(out), ""))
-		why, _ := startError(log)
+		why, before := startError(log)
 		fmt.Printf("%s  queue: #%d could not start: %v\n%s\n", time.Now().Format("15:04:05"), it.ID, err, log)
-		qr.fail(it, why)
+		qr.fail(it, why, before)
 		return
 	}
 	_ = updateQueue(func(st *queueState) { st.remove(it.ID) })

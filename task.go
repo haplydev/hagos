@@ -27,6 +27,9 @@ type Task struct {
 	Plugin       string // the plugin's name
 	Context      string // what it found, for .agentctl/context.md
 	PluginPrompt string // its own prompt, or ""
+
+	Labels map[string]string // --label key=value: the starter's own marks, which list and the events give back
+	Job    string            // the id --detach answered with
 }
 
 var (

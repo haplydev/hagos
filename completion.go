@@ -195,6 +195,7 @@ _agentctl() {
     'loop:prompts that run on a timer'
     'queue:work that waits for room'
     'digest:the morning summary of what changed'
+    'events:what happened to the work'
     'plugin:plugins (Slack, ntfy, Whiteboard)'
     'prompt:send a prompt to the agent in a worktree'
     'info:a worktree and its agent'
@@ -233,6 +234,8 @@ _agentctl() {
     '(--ship)--no-ship[turn off auto_ship]' \
     '--draft[ship as a draft]' \
     '--now[start even when full, not in the queue]' \
+    '--detach[start it from the queue, without waiting]' \
+    '*--label[a mark of your own on the work]:key=value:' \
     '1::->command' \
     '*:: :->args' && return
 
@@ -253,19 +256,22 @@ _agentctl() {
             '--fix[wait, then send the findings to the author]' \
             '--send[send an existing review to the author]' \
             '--show[print the review]' \
+            '(-o --output)'{-o,--output}'[output format, with --show]:format:((json\:"for scripts"))' \
             '1:worktree:_agentctl_names' ;;
         feedback)
           _arguments $common '--show[only print the comments]' '--all[also the ones it had]' '1:worktree:_agentctl_names' ;;
         upload)
           _arguments $common '*:file:_files' ;;
         loop|loops)
-          _arguments $common '--all[every result]' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
+          _arguments $common '--all[every result]' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
         digest)
-          _arguments $common '--dry-run[only print it]' '1:action:(show send open)' ;;
+          _arguments $common '--dry-run[only print it]' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action:(show list send open)' '2:digest:' ;;
+        events)
+          _arguments $common '--since[only what came after]:cursor, time or how long ago:' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
         plugin|plugins)
           _arguments $common '1:plugin:' '*:argument:' ;;
         queue)
-          _arguments $common '--all[(rm) the whole queue]' '1:action:(list start rm)' '*:number:' ;;
+          _arguments $common '--all[(rm) the whole queue]' '(-o --output)'{-o,--output}'[output format, with list]:format:((json\:"for scripts"))' '1:action:(list start rm)' '*:number:' ;;
         share|unshare)
           _arguments $common '1:worktree:_agentctl_names' ;;
         info)

@@ -1155,7 +1155,7 @@ func (rm *remote) handleJob(w http.ResponseWriter, r *http.Request) {
 var subcommands = map[string]bool{"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
-	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true}
+	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true, "queue": true, "digest": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true}
 
 // harnessBody is the harness in what the phone sends. A phone page from
 // before the rename sends it as "agent".

@@ -322,6 +322,10 @@ func (rn *remoteNotifier) tick(states []machineState) {
 					continue
 				}
 				title = "review is done"
+			} else if st.ev.Worktrees != nil {
+				if wt, ok := worktreeOf(*st.ev.Worktrees, ra.Path, ra.Name); ok {
+					agentEvent(agentEventType(old, ra.Status), st.m.Name, wt, ra.Kind)
+				}
 			}
 			body := ra.Context + " · " + ra.Kind
 			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)

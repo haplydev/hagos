@@ -140,6 +140,22 @@ A new worktree gets `-2`, `-3` and so on when its name is taken in any repo, so 
 
 `-o wide` adds AGENT (Herdr's name for it), SLOT, ASSIGNED (the ports agentctl gave the worktree, in use or not), WORKSPACE and PATH.
 
+## For programs
+
+A program that follows the agents (a feed, a dashboard) needs no state of its own and reads no files in the worktrees. It asks for JSON:
+
+- **`agentctl events --since <cursor> -o json`**: what happened, oldest first: `{"events": [...], "cursor": "..."}`. Give the cursor back as `--since` next time. `--since` also takes a time (`2026-11-21T07:00:00Z`) or how long ago (`90m`, `24h`, `7d`). The watch service writes the events to `~/.local/state/agentctl/events.jsonl` as it finds them, for every machine it follows, and keeps them 30 days. The events are the ones a plugin's event hook gets (see Plugins), without `notify`. A plugin gets them at once; the log is for catching up. The PR events (`pr`, `merged`, `closed`) are found only while a plugin asks for one of them, since they cost GitHub calls.
+- **`agentctl list -o json --all`**: next to the text of the columns, each row has `review_state` (`none`, `needed`, `reviewing`, `outdated`, `clean`, `findings`) and `review_findings`, `cost_usd`, `is_worktree`, `github` (owner/name), `started_at`, `title` (short), `task` (kind, id, the whole prompt in `text`, `labels`, `job`) and `pr` (number, url, state, title; as the watch service last saw it, at most a minute old, and only while a plugin asks for PR events).
+- **`agentctl info <name> -o json`**: also `work`: `base_branch`, the commits since the base (newest first, without merges), `commit_count`, `files`, `insertions`, `deletions` and `uncommitted`. And `github`, `started_at`, `cost_usd` and `task`.
+- **`agentctl review <name> --show -o json`**: `state`, `title`, `verdict`, and `findings` with `n`, `title`, `severity`, `where` and `body`. No review yet is `findings: []`, not an error.
+- **`agentctl digest list -o json`** and **`digest show [id] -o json`**: `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, and with show the Markdown in `text`.
+- **`agentctl loop show <loop> -o json`**: every run that ended, newest first: `id`, `result` (`pr`, `report`, `nothing`, `none`), `body` (the text without its `Result:` line), `cost_usd`, `pr`, `started`. `loop list -o json` has the last run the same way, and `today_usd` and `week_usd`. `-o json` marks no report as read.
+- **`agentctl queue list -o json`**: what waits, with `status` and, for work that could not start, `failed`.
+
+`info`, `review` and `loop show` take `name@machine` as always, so this also works for agents on other machines.
+
+**Start without waiting.** `agentctl -r myapp --detach -o json --label note=42 -- "fix the login"` prints `{"id": "j…", "queue": 1, "status": "queued", ...}` and returns. The work goes in the queue, and the watch service starts it within seconds when there is room (a minute after another start, when `max_working` is set). Then comes a `started` event with `task.job` set to that id, or a `failed` event with `error` and `output`, the last lines the start printed. `--label key=value` (repeat it) is a mark of your own: it comes back as `task.labels` in `list -o json`, `info -o json` and every event about the work.
+
 ## Ship, next, gc
 
 - `agentctl next` focuses the next agent that needs you: waiting for input first, then finished. Run it again for the one after, like an inbox.
@@ -354,7 +370,7 @@ A plugin can do three things:
 
 - **Links.** `agentctl <link>`, for a link that is not Linear, Sentry or GitHub, asks the plugin that takes it. What the plugin finds goes into `.agentctl/context.md` in the worktree, and the agent is told to read it as a request from other people, not as orders. `[prompts] <name>` changes the prompt. The answer is kept for a day, so work that waits in the queue, or starts on another machine, does not ask again: the hub sends it along, so the other machine needs neither the plugin nor its token.
 - **Work by itself.** The watch service keeps the plugin's `watch` running, and starts what it prints, as if you typed it on the phone (the phone shows it, and it goes in the queue when there is no room). Each piece of work starts once.
-- **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, got a PR, was merged or closed, the worktree was removed, a start failed, and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes.
+- **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, waits for you, is done with a turn, got a review, got a PR, was merged or closed, the worktree was removed, a start failed, a loop run ended, a digest was made, and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes. `agentctl events` shows the same events as a log (see For programs).
 
 **Slack.** `make install` builds `agentctl-slack`. React with 👀 on a post, and an agent starts on its thread. `agentctl plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:
 

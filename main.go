@@ -21,6 +21,7 @@ const usage = `agentctl - start coding agents in Herdr, one git worktree per tas
 Usage:
   agentctl [options] [ISSUE | URL | PROMPT...]
   agentctl list [-o wide]          running agents, and this repo's worktrees
+                                   (-o json: for programs)
   agentctl repos                   the repos agentctl finds: agents, worktrees
                                    and config of each
   agentctl go <agent|branch>       focus an agent's Herdr workspace
@@ -49,11 +50,13 @@ Usage:
   agentctl review [name]           a second agent (codex if installed) reviews the
                                    branch; --fix then sends the findings to the
                                    author, --send sends an existing review,
-                                   --show prints it
+                                   --show prints it (-o json: the findings as
+                                   fields)
   agentctl loop [list]             prompts the watch service runs on a timer, each
                                    run in a new worktree; show <loop> prints the
                                    unread reports, else the last result (--all:
-                                   every one), run <loop> starts one now (a
+                                   every one, -o json: every run with its
+                                   result and cost), run <loop> starts one now (a
                                    loop that is off, or a template, runs once
                                    and stays off), pause / resume <loop>,
                                    add / remove <loop> turns on or off a loop
@@ -67,7 +70,13 @@ Usage:
                                    your repos ([digest] in the home config);
                                    send makes and sends one now (--dry-run: only
                                    print it), open shows its page with the
-                                   pictures from the PRs
+                                   pictures from the PRs, list the saved ones,
+                                   show <id> one of them (-o json)
+  agentctl events                  what happened to the work, as the watch
+                                   service wrote it down: started, blocked,
+                                   done, review, pr, merged, closed, destroyed,
+                                   failed, loop_run, digest (--since <cursor>:
+                                   only what came after; -o json)
   agentctl plugin [list]           the plugins in the config ([plugins.<name>]);
                                    plugin <name> ... runs the plugin's own
                                    commands (agentctl plugin slack setup)
@@ -75,8 +84,8 @@ Usage:
                                    --wait waits until it is done and prints
                                    its reply ("-": the text from stdin)
   agentctl info [name]             a worktree's path, branch, base, issue and
-                                   agent (-o json: also its prompts and
-                                   placeholders, for plugins)
+                                   agent (-o json: also its commits and diff
+                                   size, cost, prompts and placeholders)
   agentctl config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
   agentctl config init             let Claude study the repo and draft its config
@@ -125,6 +134,12 @@ Options:
                       for more files)
   --ship              tell the agent to run agentctl ship when it is done
                       (with --draft: as a draft); --no-ship turns off auto_ship
+  --detach            do not wait for the worktree's setup: the work goes in
+                      the queue and the watch service starts it within
+                      seconds. -o json prints its id; a started or failed
+                      event with that id (task.job) says how it went
+  --label KEY=VALUE   a mark of your own on the work, which list -o json and
+                      the events give back (repeat for more)
   --no-setup          skip the configured setup commands
   -n, --dry-run       show what would happen
   --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first)
@@ -140,10 +155,13 @@ Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait bool
-	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship                                                                                       string
-	args, attach                                                                                                                                                           []string
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach bool
+	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job                                                                                   string
+	args, attach                                                                                                                                                                   []string
+	labels                                                                                                                                                                         map[string]string
 }
+
+var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 func parseArgs(argv []string) (options, error) {
 	o := options{session: os.Getenv("AGENTCTL_HERDR_SESSION")}
@@ -209,6 +227,24 @@ func parseArgs(argv []string) (options, error) {
 			o.show = true
 		case "--wait":
 			o.wait = true
+		case "--detach":
+			o.detach = true
+		case "--since":
+			o.since, err = value()
+		case "--job": // set by the queue, for work started with --detach
+			o.job, err = value()
+		case "--label":
+			var kv string
+			if kv, err = value(); err == nil {
+				k, v, ok := strings.Cut(kv, "=")
+				if !ok || !labelKeyRe.MatchString(k) {
+					return o, fmt.Errorf("--label takes key=value, with a key of letters, digits, dots, dashes and underscores (got %q)", kv)
+				}
+				if o.labels == nil {
+					o.labels = map[string]string{}
+				}
+				o.labels[k] = v
+			}
 		case "--no-open":
 			o.noOpen = true
 		case "--blocks":
@@ -416,6 +452,8 @@ func run(argv []string) error {
 			return a.queueCmd(o.args[1:])
 		case "digest":
 			return a.digestCmd(o.args[1:])
+		case "events":
+			return a.eventsCmd(o.args[1:])
 		case "plugin", "plugins":
 			return a.pluginCmd(o.args[1:])
 		case "upload":
@@ -452,6 +490,9 @@ func run(argv []string) error {
 		if r, err = pickRepo(cfg, o.repo, parseTask(o.args, o.forceKind, cfg)); err != nil {
 			// The repo may only be on another machine.
 			if o.repo != "" && !isNode() {
+				if o.detach {
+					return a.detach(argv, o.repo, "")
+				}
 				return a.startElsewhere(argv, o.repo)
 			}
 			return err
@@ -467,6 +508,16 @@ func run(argv []string) error {
 	task := parseTask(o.args, o.forceKind, cfg)
 	if res != nil {
 		task = res.task(strings.Join(o.args[1:], " "))
+	}
+	task.Labels, task.Job = o.labels, o.job
+	if o.detach {
+		if o.here {
+			return errors.New("--detach starts new work in a worktree; drop --here")
+		}
+		if _, err := modelArgs(a.cfg.kind(), o.model, o.effort); err != nil {
+			return err
+		}
+		return a.detach(argv, a.r.Name, a.r.Primary)
 	}
 	// --here is this checkout, so this machine.
 	if !isNode() && (!o.here || o.on != "") {

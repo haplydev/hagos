@@ -26,16 +26,23 @@ import (
 // eventTask is what a worktree was started with, as .agentctl/task.json
 // keeps it.
 type eventTask struct {
-	Kind   string `json:"kind"`
-	ID     string `json:"id,omitempty"`
-	Plugin string `json:"plugin,omitempty"`
-	Title  string `json:"title,omitempty"`
+	Kind   string            `json:"kind"`
+	ID     string            `json:"id,omitempty"`
+	Plugin string            `json:"plugin,omitempty"`
+	Title  string            `json:"title,omitempty"`
+	Text   string            `json:"text,omitempty"`   // the task on one line: the prompt, or the issue and its notes
+	Labels map[string]string `json:"labels,omitempty"` // --label key=value, as given at the start
+	Job    string            `json:"job,omitempty"`    // the id --detach answered with
 }
 
 const taskJSONFile = ".agentctl/task.json"
 
+// taskTextMax is how much of a prompt task.json and the events keep.
+const taskTextMax = 2000
+
 func (t Task) eventTask() *eventTask {
-	return &eventTask{Kind: t.Kind, ID: t.ID, Plugin: t.Plugin, Title: t.Title}
+	return &eventTask{Kind: t.Kind, ID: t.ID, Plugin: t.Plugin, Title: t.Title,
+		Text: truncate(t.Summary(), taskTextMax), Labels: t.Labels, Job: t.Job}
 }
 
 // readTaskJSON is the task the worktree was started with, or nil.
@@ -57,31 +64,56 @@ type eventPR struct {
 	Title  string `json:"title,omitempty"`
 }
 
-// pluginEvent is what a plugin's event hook gets on stdin.
-type pluginEvent struct {
-	ID       string     `json:"id"`
-	Type     string     `json:"type"` // started, failed, pr, merged, closed, destroyed, notify
-	At       time.Time  `json:"at"`
-	Machine  string     `json:"machine,omitempty"`
-	Repo     string     `json:"repo,omitempty"` // GitHub owner/name, else the repo's folder name
-	Worktree string     `json:"worktree,omitempty"`
-	Branch   string     `json:"branch,omitempty"`
-	Task     *eventTask `json:"task,omitempty"`
-	PR       *eventPR   `json:"pr,omitempty"`
-	Start    string     `json:"start,omitempty"` // failed: what was to start
-	Error    string     `json:"error,omitempty"` // failed: why
-	Title    string     `json:"title,omitempty"` // notify
-	Body     string     `json:"body,omitempty"`  // notify
+// eventReview is a finished review: clean, or its findings.
+type eventReview struct {
+	State    string          `json:"state"` // clean, findings
+	Count    int             `json:"count"`
+	Findings []reviewFinding `json:"findings"` // without their text; at most eventFindingsMax
 }
 
-// The events found by comparing states, as opposed to failed and notify.
-var stateEvents = []string{"started", "pr", "merged", "closed", "destroyed"}
+// eventLoop is one run of a loop that ended.
+type eventLoop struct {
+	Key     string  `json:"key"`    // repo/loop
+	Name    string  `json:"name"`   // the loop
+	Run     string  `json:"run"`    // the run's id, as in loop show -o json
+	Result  string  `json:"result"` // pr, report, nothing, none (no result, or it could not start)
+	Text    string  `json:"text,omitempty"`
+	CostUSD float64 `json:"cost_usd,omitempty"`
+}
+
+// pluginEvent is what a plugin's event hook gets on stdin, and one line of
+// the event log (agentctl events).
+type pluginEvent struct {
+	ID       string       `json:"id"`
+	Type     string       `json:"type"` // started, blocked, done, review, failed, pr, merged, closed, destroyed, loop_run, digest, notify
+	At       time.Time    `json:"at"`
+	Machine  string       `json:"machine,omitempty"`
+	Repo     string       `json:"repo,omitempty"` // GitHub owner/name, else the repo's folder name
+	Worktree string       `json:"worktree,omitempty"`
+	Branch   string       `json:"branch,omitempty"`
+	Task     *eventTask   `json:"task,omitempty"`
+	PR       *eventPR     `json:"pr,omitempty"`
+	Agent    string       `json:"agent,omitempty"`    // blocked, done: the kind of agent (claude, codex, ...)
+	CostUSD  float64      `json:"cost_usd,omitempty"` // blocked, done: what the worktree's sessions cost so far
+	Review   *eventReview `json:"review,omitempty"`   // review
+	Loop     *eventLoop   `json:"loop,omitempty"`     // loop_run
+	Digest   *digestInfo  `json:"digest,omitempty"`   // digest
+	Start    string       `json:"start,omitempty"`    // failed: what was to start
+	Error    string       `json:"error,omitempty"`    // failed: why
+	Output   string       `json:"output,omitempty"`   // failed: the last lines the start printed before the error
+	Title    string       `json:"title,omitempty"`    // notify
+	Body     string       `json:"body,omitempty"`     // notify
+}
+
+const eventFindingsMax = 20
 
 const (
 	eventTimeout  = 30 * time.Second
 	eventMaxAge   = 24 * time.Hour // an event not sent by then is dropped
 	eventsSeenTTL = 24 * time.Hour // older state is not compared with: it would be old news
 	prLookEvery   = time.Minute
+	// A review file this young may still be written, so it is no news yet.
+	reviewSettle = 20 * time.Second
 )
 
 var (
@@ -100,6 +132,38 @@ type remoteWorktree struct {
 	GitHub  string     `json:"github,omitempty"` // owner/name on GitHub
 	Branch  string     `json:"branch"`
 	Task    *eventTask `json:"task,omitempty"`
+	// What an agentctl from before the review, blocked and done events
+	// does not send.
+	Started time.Time       `json:"started,omitzero"`   // when the agent got its task
+	CostUSD float64         `json:"cost_usd,omitempty"` // what its sessions cost so far
+	Review  *worktreeReview `json:"review,omitempty"`   // the review file, once it is written
+}
+
+// worktreeReview is a worktree's review file as the watch last saw it.
+type worktreeReview struct {
+	At       time.Time       `json:"at"` // when it was written
+	Count    int             `json:"count"`
+	Findings []reviewFinding `json:"findings,omitempty"`
+}
+
+// readWorktreeReview is the finished review in worktree, or nil: none, or
+// one written so short ago that the reviewer may not be done with it.
+func readWorktreeReview(worktree string) *worktreeReview {
+	info, err := os.Stat(filepath.Join(worktree, reviewFile))
+	if err != nil || time.Since(info.ModTime()) < reviewSettle {
+		return nil
+	}
+	data, err := readIn(worktree, reviewFile)
+	if err != nil {
+		return nil
+	}
+	findings := parseReview(string(data)).Findings
+	rv := &worktreeReview{At: info.ModTime().UTC().Truncate(time.Second), Count: len(findings)}
+	for _, f := range findings[:min(len(findings), eventFindingsMax)] {
+		f.Body = ""
+		rv.Findings = append(rv.Findings, f)
+	}
+	return rv
 }
 
 var worktreeCache struct {
@@ -120,6 +184,8 @@ func localWorktrees(cfg Config) (list []remoteWorktree, unread []string) {
 		return slices.Clone(worktreeCache.list), slices.Clone(worktreeCache.unread)
 	}
 	list = []remoteWorktree{}
+	costs := loadCostCache()
+	defer costs.save()
 	for _, kr := range knownRepos(cfg) {
 		r, err := findRepo(kr.Path)
 		if err != nil {
@@ -150,8 +216,15 @@ func localWorktrees(cfg Config) (list []remoteWorktree, unread []string) {
 			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
 				continue
 			}
-			list = append(list, remoteWorktree{Name: filepath.Base(wt.Path), Path: wt.Path, Primary: r.Primary,
-				Repo: r.Name, GitHub: slug, Branch: wt.Branch, Task: readTaskJSON(wt.Path)})
+			rw := remoteWorktree{Name: filepath.Base(wt.Path), Path: wt.Path, Primary: r.Primary,
+				Repo: r.Name, GitHub: slug, Branch: wt.Branch, Task: readTaskJSON(wt.Path), Review: readWorktreeReview(wt.Path)}
+			if t, ok := agentStarted(wt.Path); ok {
+				rw.Started = t.UTC().Truncate(time.Second)
+			}
+			if usd, ok := costs.worktreeCost(wt.Path); ok {
+				rw.CostUSD = roundUSD(usd)
+			}
+			list = append(list, rw)
 		}
 	}
 	worktreeCache.at, worktreeCache.list, worktreeCache.unread = time.Now(), list, unread
@@ -206,8 +279,9 @@ func (b *eventBus) wakeup(name string) chan struct{} {
 	return b.wake[name]
 }
 
-// emitEvent puts ev in the queue of each plugin that asked for its type.
-// Outside the watch service no plugin has asked, and it does nothing.
+// emitEvent writes ev to the event log, and puts it in the queue of each
+// plugin that asked for its type. Outside the watch service no plugin has
+// asked, and it only goes to the log.
 func emitEvent(ev pluginEvent) { events.emit(ev) }
 
 func (b *eventBus) emit(ev pluginEvent) {
@@ -219,6 +293,7 @@ func (b *eventBus) emit(ev pluginEvent) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	logEvent(ev)
 	for _, name := range sortedKeys(b.wants) {
 		if !slices.Contains(b.wants[name], ev.Type) {
 			continue
@@ -374,14 +449,80 @@ func (w worktreeState) event(typ string) pluginEvent {
 	if w.PR != 0 && typ != "started" {
 		ev.PR = &eventPR{Number: w.PR, URL: w.PRURL, Title: w.PRTitle}
 	}
+	switch typ {
+	case "started":
+		// When the agent got its task, not when the watch saw it. A
+		// worktree found again after a long while is not that old news.
+		if !w.Started.IsZero() && time.Since(w.Started) < time.Hour {
+			ev.At = w.Started
+		}
+	case "review":
+		if rv := w.Review; rv != nil {
+			ev.Review = &eventReview{State: "clean", Count: rv.Count, Findings: rv.Findings}
+			if rv.Count > 0 {
+				ev.Review.State = "findings"
+			}
+			if ev.Review.Findings == nil {
+				ev.Review.Findings = []reviewFinding{}
+			}
+		}
+	}
 	return ev
+}
+
+// agentEvent says that the agent in a worktree agentctl made now waits for
+// you (blocked), or is done with its turn (done). kind is the agent's.
+func agentEvent(typ, machine string, wt remoteWorktree, kind string) {
+	ev := worktreeState{Machine: machine, remoteWorktree: wt}.event(typ)
+	if o, ok := loadEventState(); ok {
+		// The PR the watch last saw, so the plugin knows what the work is.
+		if w, ok := o.Worktrees[machine+"|"+wt.Path]; ok && w.Branch == wt.Branch && w.PR != 0 {
+			ev.PR = &eventPR{Number: w.PR, URL: w.PRURL, Title: w.PRTitle}
+		}
+	}
+	ev.Agent, ev.CostUSD = kind, wt.CostUSD
+	emitEvent(ev)
+}
+
+// agentEventType is the event for an agent that went from old to cur: the
+// same changes the watch notifies about.
+func agentEventType(old, cur string) string {
+	switch {
+	case old == cur:
+	case cur == "blocked":
+		return "blocked"
+	case old == "working" && (cur == "done" || cur == "idle"):
+		return "done"
+	}
+	return ""
+}
+
+// worktreeOf picks the worktree an agent is in from list: by path, or by
+// name when the machine's agentctl sends no path and the name is of one.
+func worktreeOf(list []remoteWorktree, path, name string) (remoteWorktree, bool) {
+	var found []remoteWorktree
+	for _, wt := range list {
+		if path != "" && samePath(wt.Path, path) {
+			return wt, true
+		}
+		if path == "" && wt.Name == name {
+			found = append(found, wt)
+		}
+	}
+	if len(found) == 1 {
+		return found[0], true
+	}
+	return remoteWorktree{}, false
 }
 
 // eventState is what the watch saw last, kept in events.json so a restart
 // (or a Mac that slept) still finds what changed meanwhile.
 type eventState struct {
 	At        time.Time                `json:"at"`
-	PRs       bool                     `json:"prs"` // PR state was followed
+	PRs       bool                     `json:"prs"`               // PR state was followed
+	Reviews   bool                     `json:"reviews,omitempty"` // and the review files
+	Digests   bool                     `json:"digests,omitempty"` // and the digests
+	Digest    string                   `json:"digest,omitempty"`  // the newest digest then
 	Worktrees map[string]worktreeState `json:"worktrees"`
 }
 
@@ -429,8 +570,9 @@ func newEventWatcher() *eventWatcher {
 }
 
 // tick looks for events beside the watch loop: git and gh take a while.
+// It looks also when no plugin asks: the event log gets them all.
 func (ew *eventWatcher) tick(cfg Config, fleet []machineState) {
-	if !events.wanted(stateEvents...) || !ew.running.TryLock() {
+	if !ew.running.TryLock() {
 		return
 	}
 	go func() {
@@ -489,33 +631,53 @@ func (ew *eventWatcher) check(fleet []machineState, local []remoteWorktree, loca
 		}
 	}
 
+	// Asking GitHub costs calls, so only when a plugin wants to know.
 	wantPRs := events.wanted("pr", "merged", "closed")
 	if wantPRs {
 		ew.lookUpPRs(cur, gone)
 	}
+	digests := digestIDs()
+	newest := ""
+	if len(digests) > 0 {
+		newest = digests[len(digests)-1]
+	}
 	if had {
-		for _, ev := range diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs) {
+		for _, ev := range diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews) {
 			emitEvent(ev)
 		}
+		for _, id := range digests {
+			if old.Digests && id > old.Digest {
+				if info, err := readDigest(id, true); err == nil {
+					emitEvent(pluginEvent{Type: "digest", At: info.At, Machine: localName(), Digest: &info})
+				}
+			}
+		}
 	}
-	if err := saveEventState(eventState{At: time.Now(), PRs: wantPRs, Worktrees: cur}); err != nil {
+	st := eventState{At: time.Now(), PRs: wantPRs, Reviews: true, Digests: true, Digest: newest, Worktrees: cur}
+	if err := saveEventState(st); err != nil {
 		ew.warnOnce("events: could not keep the state: " + err.Error())
 	}
 }
 
 // diffEvents are the events between the old and the current worktrees.
 // gone are the old ones no longer there, with their PR looked up again.
-func diffEvents(old, cur map[string]worktreeState, gone []worktreeState, prEvents bool) []pluginEvent {
+// prEvents and reviews say if the old state followed the PRs and the
+// review files: without that, what is there now is no news.
+func diffEvents(old, cur map[string]worktreeState, gone []worktreeState, prEvents, reviews bool) []pluginEvent {
 	var out []pluginEvent
 	for _, key := range sortedKeys(cur) {
 		c := cur[key]
 		o, ok := old[key]
-		switch {
-		case !ok:
+		if !ok {
 			// Only started: a worktree that comes with a PR already open
 			// (one we could not see for a while) has had its pr event.
 			out = append(out, c.event("started"))
-		case prEvents:
+			continue
+		}
+		if reviews && c.Review != nil && (o.Review == nil || !o.Review.At.Equal(c.Review.At)) {
+			out = append(out, c.event("review"))
+		}
+		if prEvents {
 			out = append(out, prEventsBetween(o, c)...)
 		}
 	}
