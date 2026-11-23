@@ -1183,13 +1183,20 @@ func (rm *remote) startJobThen(text, repo, harness string, args []string, then f
 		rm.mu.Unlock()
 		if done.Status == "failed" {
 			emitEvent(pluginEvent{Type: "failed", Machine: localName(), Repo: done.Repo, Start: done.Text,
-				Task: startTask(done.Text, rm.a.cfg), Error: lastLine(done.Log)})
+				Task: startTask(done.Text, rm.a.cfg), Error: jobError(done.Log)})
 		}
 		if then != nil {
 			then(&done)
 		}
 	}()
 	return j
+}
+
+// jobError is why a start failed: agentctl's error line, not the
+// "exit status 1" run adds after it.
+func jobError(log string) string {
+	why, _ := startError(log)
+	return why
 }
 
 // addJob keeps j in the last 20 jobs, which the phone shows.

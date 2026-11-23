@@ -373,3 +373,14 @@ func TestPluginCmdSession(t *testing.T) {
 		t.Errorf("plugin got %q, want the session and %s", out, self)
 	}
 }
+
+func TestPluginStartError(t *testing.T) {
+	p := plugin{Name: "slack"}
+	log := "agentctl: not inside a git repository: pass --repo NAME or set default_repo\nexit status 1"
+	if got := pluginStartError(p, pluginStart{}, log); got != "no repo for it: set default_repo, or give it a repo in [plugins.slack]" {
+		t.Errorf("no repo: %q", got)
+	}
+	if got := pluginStartError(p, pluginStart{Repo: "camino"}, "agentctl: prepare failed\nexit status 1"); got != "prepare failed" {
+		t.Errorf("with repo: %q", got)
+	}
+}
