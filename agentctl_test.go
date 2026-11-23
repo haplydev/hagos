@@ -2091,3 +2091,34 @@ func TestSkillPaths(t *testing.T) {
 		t.Errorf("codex is not set up, but got\n%s", got)
 	}
 }
+
+// A worktree whose folder was deleted is still listed by git, and herdr
+// will not open it. PruneWorktree forgets it and keeps the branch; a
+// locked one git keeps, so it fails and says what to run.
+func TestPruneWorktree(t *testing.T) {
+	primary, wt, run := gitRepoWithOrigin(t)
+	r := &Repo{Primary: primary}
+	gone := r.FindWorktree("you/feat")
+	if gone == nil {
+		t.Fatal("no worktree for you/feat")
+	}
+	os.RemoveAll(wt)
+	if err := r.PruneWorktree(*gone); err != nil {
+		t.Fatal(err)
+	}
+	if r.FindWorktree("you/feat") != nil {
+		t.Error("git still lists the worktree")
+	}
+	if _, err := git(primary, "rev-parse", "--verify", "--quiet", "refs/heads/you/feat"); err != nil {
+		t.Error("the branch was deleted")
+	}
+
+	locked := filepath.Join(primary, ".worktrees", "locked")
+	run(primary, "worktree", "add", "-q", "-b", "you/locked", locked)
+	run(primary, "worktree", "lock", locked)
+	gone = r.FindWorktree("you/locked")
+	os.RemoveAll(locked)
+	if err := r.PruneWorktree(*gone); err == nil || !strings.Contains(err.Error(), "git worktree unlock") {
+		t.Errorf("locked worktree: %v", err)
+	}
+}

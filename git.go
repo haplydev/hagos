@@ -78,6 +78,24 @@ func (r *Repo) FindWorktree(branch string) *GitWorktree {
 	return nil
 }
 
+// PruneWorktree makes git forget wt, whose folder is gone. git worktree
+// prune skips a locked worktree, so it fails when git still lists wt after.
+func (r *Repo) PruneWorktree(wt GitWorktree) error {
+	if _, err := git(r.Primary, "worktree", "prune"); err != nil {
+		return err
+	}
+	wts, err := r.Worktrees()
+	if err != nil {
+		return err
+	}
+	for _, w := range wts {
+		if w.Path == wt.Path {
+			return fmt.Errorf("the worktree at %s is gone, but git keeps it (locked?); run: git worktree unlock %s && git worktree prune", tilde(wt.Path), wt.Path)
+		}
+	}
+	return nil
+}
+
 // ExcludePath adds a file path (relative to any checkout) to the shared
 // .git/info/exclude unless git already ignores it.
 func (r *Repo) ExcludePath(checkout, rel string) error {
