@@ -582,6 +582,17 @@ func (a *app) launch(task Task) error {
 		}
 	}
 	if wt := a.r.FindWorktree(branch); wt != nil {
+		if !dirExists(wt.Path) && !a.o.dryRun {
+			// The folder is gone but git still lists the worktree, and herdr
+			// will not open it ("worktree cannot be opened"). Forget it and
+			// make the worktree again below; the branch is kept.
+			fmt.Printf("The worktree for %s at %s is gone; git still listed it, so it is pruned\n", branch, tilde(wt.Path))
+			if _, err := git(a.r.Primary, "worktree", "prune"); err != nil {
+				return err
+			}
+		}
+	}
+	if wt := a.r.FindWorktree(branch); wt != nil {
 		if wt.Path == a.r.Primary {
 			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
 		}
