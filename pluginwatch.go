@@ -239,9 +239,20 @@ func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 	logf("plugin %s: starting %s", p.Name, truncate(text, 100))
 	rm.startJobThen(text, s.Repo, harness, args, func(j *job) {
 		if j.Status == "failed" {
-			pr.a.tell(p.Name+": could not start", truncate(text, 60)+" · "+lastLine(j.Log), "", "")
+			pr.a.tell(p.Name+": could not start", truncate(text, 60)+" · "+pluginStartError(p, s, j.Log), "", "")
 		}
 	})
+}
+
+// pluginStartError is why a plugin's start failed, from agentctl's output.
+// With no repo from the plugin and no default_repo, agentctl says to pass
+// --repo, which you cannot do here, so it says what to set instead.
+func pluginStartError(p plugin, s pluginStart, log string) string {
+	why := jobError(log)
+	if s.Repo == "" && strings.Contains(why, "not inside a git repository") {
+		return fmt.Sprintf("no repo for it: set default_repo, or give it a repo in [plugins.%s]", p.Name)
+	}
+	return why
 }
 
 func startedFile(name string) string {
