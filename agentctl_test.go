@@ -2118,7 +2118,18 @@ func TestPruneWorktree(t *testing.T) {
 	run(primary, "worktree", "lock", locked)
 	gone = r.FindWorktree("you/locked")
 	os.RemoveAll(locked)
-	if err := r.PruneWorktree(*gone); err == nil || !strings.Contains(err.Error(), "git worktree unlock") {
-		t.Errorf("locked worktree: %v", err)
+	err := r.PruneWorktree(*gone)
+	_, hint, ok := strings.Cut(fmt.Sprint(err), "run: ")
+	if !ok {
+		t.Fatalf("locked worktree: %v", err)
+	}
+	// The hint runs as given from any folder.
+	cmd := exec.Command("sh", "-c", hint)
+	cmd.Dir = t.TempDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v: %s", hint, err, out)
+	}
+	if r.FindWorktree("you/locked") != nil {
+		t.Errorf("git still lists the locked worktree after: %s", hint)
 	}
 }

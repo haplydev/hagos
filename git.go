@@ -90,7 +90,7 @@ func (r *Repo) PruneWorktree(wt GitWorktree) error {
 	}
 	for _, w := range wts {
 		if w.Path == wt.Path {
-			return fmt.Errorf("the worktree at %s is gone, but git keeps it (locked?); run: git worktree unlock %s && git worktree prune", tilde(wt.Path), wt.Path)
+			return fmt.Errorf("the worktree at %s is gone, but git keeps it (locked?); run: git -C %s worktree unlock %s && git -C %s worktree prune", tilde(wt.Path), shellQuote(r.Primary), shellQuote(wt.Path), shellQuote(r.Primary))
 		}
 	}
 	return nil
