@@ -2091,3 +2091,45 @@ func TestSkillPaths(t *testing.T) {
 		t.Errorf("codex is not set up, but got\n%s", got)
 	}
 }
+
+// A worktree whose folder was deleted is still listed by git, and herdr
+// will not open it. PruneWorktree forgets it and keeps the branch; a
+// locked one git keeps, so it fails and says what to run.
+func TestPruneWorktree(t *testing.T) {
+	primary, wt, run := gitRepoWithOrigin(t)
+	r := &Repo{Primary: primary}
+	gone := r.FindWorktree("you/feat")
+	if gone == nil {
+		t.Fatal("no worktree for you/feat")
+	}
+	os.RemoveAll(wt)
+	if err := r.PruneWorktree(*gone); err != nil {
+		t.Fatal(err)
+	}
+	if r.FindWorktree("you/feat") != nil {
+		t.Error("git still lists the worktree")
+	}
+	if _, err := git(primary, "rev-parse", "--verify", "--quiet", "refs/heads/you/feat"); err != nil {
+		t.Error("the branch was deleted")
+	}
+
+	locked := filepath.Join(primary, ".worktrees", "locked")
+	run(primary, "worktree", "add", "-q", "-b", "you/locked", locked)
+	run(primary, "worktree", "lock", locked)
+	gone = r.FindWorktree("you/locked")
+	os.RemoveAll(locked)
+	err := r.PruneWorktree(*gone)
+	_, hint, ok := strings.Cut(fmt.Sprint(err), "run: ")
+	if !ok {
+		t.Fatalf("locked worktree: %v", err)
+	}
+	// The hint runs as given from any folder.
+	cmd := exec.Command("sh", "-c", hint)
+	cmd.Dir = t.TempDir()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v: %s", hint, err, out)
+	}
+	if r.FindWorktree("you/locked") != nil {
+		t.Errorf("git still lists the locked worktree after: %s", hint)
+	}
+}

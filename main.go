@@ -581,18 +581,22 @@ func (a *app) launch(task Task) error {
 			slug, label = slugify(short, 60), task.Label(short)
 		}
 	}
-	if wt := a.r.FindWorktree(branch); wt != nil {
-		if !dirExists(wt.Path) && !a.o.dryRun {
-			// The folder is gone but git still lists the worktree, and herdr
-			// will not open it ("worktree cannot be opened"). Forget it and
-			// make the worktree again below; the branch is kept.
-			fmt.Printf("The worktree for %s at %s is gone; git still listed it, so it is pruned\n", branch, tilde(wt.Path))
-			if _, err := git(a.r.Primary, "worktree", "prune"); err != nil {
+	wt := a.r.FindWorktree(branch)
+	if wt != nil && !dirExists(wt.Path) {
+		// The folder is gone but git still lists the worktree, and herdr
+		// will not open it ("worktree cannot be opened"). Forget it and
+		// make the worktree again below; the branch is kept.
+		if a.o.dryRun {
+			fmt.Printf("worktree for %s at %s is gone; would prune it and make it again\n", branch, tilde(wt.Path))
+		} else {
+			if err := a.r.PruneWorktree(*wt); err != nil {
 				return err
 			}
+			fmt.Printf("The worktree for %s at %s was gone; git still listed it, so it is pruned\n", branch, tilde(wt.Path))
 		}
+		wt = nil
 	}
-	if wt := a.r.FindWorktree(branch); wt != nil {
+	if wt != nil {
 		if wt.Path == a.r.Primary {
 			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
 		}
