@@ -44,6 +44,21 @@ func findRepo(cwd string) (*Repo, error) {
 	return &Repo{Checkout: top, Primary: primary, Name: filepath.Base(primary), Branch: branch}, nil
 }
 
+// linked tells whether Checkout is a linked worktree, not the primary.
+func (r *Repo) linked() bool {
+	return r.Checkout != "" && r.Primary != "" && !samePath(r.Checkout, r.Primary)
+}
+
+// primary is the repo as seen from its primary checkout, without its branch.
+func (r *Repo) primary() *Repo {
+	return &Repo{Checkout: r.Primary, Primary: r.Primary, Name: r.Name}
+}
+
+// worktree is the repo as seen from its worktree wt.
+func (r *Repo) worktree(wt GitWorktree) *Repo {
+	return &Repo{Checkout: wt.Path, Primary: r.Primary, Name: r.Name, Branch: wt.Branch}
+}
+
 type GitWorktree struct {
 	Path   string
 	Branch string

@@ -14,10 +14,11 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Config is merged from three layers, later wins:
+// Config is merged from four layers, later wins:
 //  1. ~/.config/agentctl/config.toml (top level)
 //  2. ~/.config/agentctl/config.toml [repos.<repo name>]
 //  3. <primary checkout>/.agentctl.toml
+//  4. the options of the linked worktree (agentctl -c, see worktreeconfig.go)
 type Config struct {
 	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity (old name: agent)
 	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default) or "rex" (a proof of concept)
@@ -75,7 +76,7 @@ type Config struct {
 	Sources    []string `toml:"-"` // the files (and sections) this config was read from
 
 	portsSet bool   // true when some layer defined [ports], which turns off auto-detection
-	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) or "local" (.agentctl.toml)
+	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.agentctl.toml) or "worktree" (-c)
 }
 
 func defaultConfig() Config {
@@ -128,6 +129,8 @@ func configHome() string {
 // wins.
 const hubConfigFile = "hub.toml"
 
+// loadConfig gives the repo's config and a *worktreeConfigError when only the
+// worktree's own options do not load.
 func loadConfig(r *Repo) (Config, error) {
 	cfg := defaultConfig()
 
@@ -160,6 +163,15 @@ func loadConfig(r *Repo) (Config, error) {
 			return cfg, fmt.Errorf("%s: %w", local, err)
 		}
 		cfg.Sources = append(cfg.Sources, local)
+	}
+	if r.linked() {
+		if err := cfg.loadWorktreeLayer(r.Checkout); err != nil {
+			// Some of it may be applied already.
+			if base, baseErr := loadConfig(r.primary()); baseErr == nil {
+				cfg = base
+			}
+			return cfg, err
+		}
 	}
 	cfg.loopTemplates()
 	return cfg, nil
@@ -229,6 +241,11 @@ func (cfg *Config) applyHome(global string, r *Repo) error {
 // apply overwrites only the keys a layer defines. Tables ([ports], [env],
 // [prompts]) are merged key by key.
 func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
+	if c.layer == "worktree" {
+		if err := checkPerWorktree(raw); err != nil {
+			return err
+		}
+	}
 	v := reflect.ValueOf(c).Elem()
 	t := v.Type()
 	known := map[string]bool{"repos": true, "pr_feedback": true, "push_url": true, "agent": true, "review_agent": true}

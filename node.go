@@ -414,13 +414,12 @@ func (a *app) nodeLostWork() error {
 		if err != nil {
 			continue
 		}
-		cfg := a.cfgFor(r)
 		wts, _ := r.Worktrees()
 		for _, wt := range wts {
 			if samePath(wt.Path, r.Primary) || strings.Contains(wt.Path, "/.git/") {
 				continue
 			}
-			t := &target{repo: r, cfg: cfg, path: wt.Path, branch: wt.Branch}
+			t := &target{repo: r, cfg: a.cfgFor(r.worktree(wt)), path: wt.Path, branch: wt.Branch}
 			if p := lostWork(t, false); len(p) > 0 {
 				out = append(out, lostWorkEntry{Name: filepath.Base(wt.Path), Repo: kr.Name, Problems: p})
 			}

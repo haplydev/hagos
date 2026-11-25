@@ -1,7 +1,8 @@
 # ~/.config/agentctl/config.toml
 #
 # Top level keys apply to all repos. [repos.<dir name>] overrides them for one
-# repo, and <repo>/.agentctl.toml overrides both. Everything is optional.
+# repo, and <repo>/.agentctl.toml overrides both. agentctl -c key=value sets one
+# for a single worktree. Everything is optional.
 
 # repos_dirs = ["~/dev", "~/src", "~/code", "~/projects"]  # where to find repos from anywhere
 # default_repo = "myapp"          # listed first in the repo picker; used when there is no terminal

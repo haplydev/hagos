@@ -485,7 +485,11 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 				continue
 			}
 			t, err := targetFor(w)
-			if err != nil || !t.cfg.AutoPRFeedback || t.branch == "" {
+			if err != nil {
+				a.tellBroken(w.Worktree.CheckoutPath, err)
+				continue
+			}
+			if !t.cfg.AutoPRFeedback || t.branch == "" {
 				continue
 			}
 			live[t.path] = true

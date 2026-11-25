@@ -350,19 +350,17 @@ func listenAll(port int) ([]net.Listener, error) {
 // web_port configured and whose env file sets it.
 type routeCache struct {
 	global  Config            // home config, to find repos (repos_dirs)
-	configs map[string]Config // by repo root
+	configs map[string]Config // by checkout
 	repos   []knownRepo       // repos with a web_port, for main.<repo>.local
 	loaded  time.Time
 }
 
-func (c *routeCache) configFor(root string) Config {
-	cfg, ok := c.configs[root]
+// configFor is the config of a checkout of the repo at root.
+func (c *routeCache) configFor(root, checkout string) Config {
+	cfg, ok := c.configs[checkout]
 	if !ok {
-		var err error
-		if cfg, err = loadConfig(&Repo{Primary: root, Name: filepath.Base(root)}); err != nil {
-			cfg = defaultConfig()
-		}
-		c.configs[root] = cfg
+		cfg = (&app{}).cfgFor(&Repo{Primary: root, Checkout: checkout, Name: filepath.Base(root)})
+		c.configs[checkout] = cfg
 	}
 	return cfg
 }
@@ -375,7 +373,7 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 	if time.Since(c.loaded) > 30*time.Second {
 		c.configs, c.loaded, c.repos = map[string]Config{}, time.Now(), nil
 		for _, kr := range knownRepos(c.global) {
-			if c.configFor(kr.Path).WebPort != "" {
+			if c.configFor(kr.Path, kr.Path).WebPort != "" {
 				c.repos = append(c.repos, kr)
 			}
 		}
@@ -385,7 +383,7 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 	// main.<repo>.local: the main checkout, on the port it uses (its env
 	// file, else the configured base port, which is what main runs on).
 	for _, kr := range c.repos {
-		cfg := c.configFor(kr.Path)
+		cfg := c.configFor(kr.Path, kr.Path)
 		port, err := strconv.Atoi(readEnv(filepath.Join(kr.Path, cfg.EnvFile))[cfg.WebPort])
 		if err != nil {
 			if port = cfg.Ports[cfg.WebPort]; port == 0 {
@@ -405,11 +403,11 @@ func (c *routeCache) routes(wss []Workspace, agents []Agent) map[string]route {
 			continue
 		}
 		root := w.Worktree.RepoRoot
-		cfg := c.configFor(root)
+		path := w.Worktree.CheckoutPath
+		cfg := c.configFor(root, path)
 		if cfg.WebPort == "" {
 			continue
 		}
-		path := w.Worktree.CheckoutPath
 		port, err := strconv.Atoi(readEnv(filepath.Join(path, cfg.EnvFile))[cfg.WebPort])
 		if err != nil {
 			continue

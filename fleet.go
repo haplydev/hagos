@@ -29,7 +29,7 @@ import (
 
 // protocolVersion goes up when a hub and a node of different builds would
 // misread each other.
-const protocolVersion = 4 // 2: --harness, and the harness names (claude-code, pi-coding-agent); 3: prompt and info, which an older node would start as new work; 4: --job and --label, which an older node does not know
+const protocolVersion = 5 // 2: --harness, and the harness names (claude-code, pi-coding-agent); 3: prompt and info, which an older node would start as new work; 4: --job and --label, which an older node does not know; 5: -c, which an older node does not know
 
 // version is set by make install.
 var version = "dev"

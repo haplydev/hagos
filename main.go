@@ -138,6 +138,9 @@ Options:
                       the queue and the watch service starts it within
                       seconds. -o json prints its id; a started or failed
                       event with that id (task.job) says how it went
+  -c KEY=VALUE        a config option for this worktree only, as TOML:
+                      -c auto_pr_feedback=false -c 'copy=[".env"]' (repeat for
+                      more). Saved, so later commands there follow it too
   --label KEY=VALUE   a mark of your own on the work, which list -o json and
                       the events give back (repeat for more)
   --no-setup          skip the configured setup commands
@@ -151,7 +154,8 @@ Options:
                       (default: default_machine, else this one). Names also
                       take a machine: agentctl go eng-123@vm-1
 
-Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
+Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml, and -c for one
+worktree (see README).
 `
 
 type options struct {
@@ -159,6 +163,7 @@ type options struct {
 	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job                                                                                   string
 	args, attach                                                                                                                                                                   []string
 	labels                                                                                                                                                                         map[string]string
+	set                                                                                                                                                                            map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -245,6 +250,14 @@ func parseArgs(argv []string) (options, error) {
 				}
 				o.labels[k] = v
 			}
+		case "-c":
+			var kv string
+			if kv, err = value(); err == nil {
+				if o.set == nil {
+					o.set = map[string]any{}
+				}
+				err = parseSetting(kv, o.set)
+			}
 		case "--no-open":
 			o.noOpen = true
 		case "--blocks":
@@ -328,7 +341,7 @@ func looseApp(o options) (*app, error) {
 		cfgRepo = &Repo{}
 	}
 	cfg, err := loadConfig(cfgRepo)
-	if err != nil {
+	if err != nil && !isWorktreeConfigError(err) {
 		cfg = defaultConfig()
 	}
 	return &app{o: o, r: r, cfg: cfg, h: newMux(cfg.Backend, o.session)}, err
@@ -354,6 +367,14 @@ func run(argv []string) error {
 	if len(argv) == 0 || o.help || (len(o.args) > 0 && o.args[0] == "help") {
 		fmt.Print(usageText())
 		return nil
+	}
+	if len(o.set) > 0 {
+		if len(o.args) > 0 && (subcommands[o.args[0]] || strings.HasPrefix(o.args[0], "__")) {
+			return fmt.Errorf("-c sets options of new work, not of agentctl %s", o.args[0])
+		}
+		if o.here {
+			return errors.New("-c is saved in the new worktree, and --here makes none; drop one of them")
+		}
 	}
 	// show only draws: it needs no herdr, repo or config.
 	if len(o.args) > 0 && o.args[0] == "show" {
@@ -392,6 +413,13 @@ func run(argv []string) error {
 		cfgRepo = &Repo{}
 	}
 	cfg, err := loadConfig(cfgRepo)
+	if isWorktreeConfigError(err) {
+		// Commands for this worktree stop on it later. The rest need not.
+		if !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
+			fmt.Fprintf(os.Stderr, "warning: the options of this worktree do not load: %v\n", err)
+		}
+		err = nil
+	}
 	if err != nil {
 		return fmt.Errorf("%w\n(agentctl config edit and config init still work)", err)
 	}
@@ -399,14 +427,8 @@ func run(argv []string) error {
 	if len(cfg.Sources) == 0 && !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
 		fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", tilde(configHome()))
 	}
-	if o.harness != "" {
-		cfg.Harness = o.harness
-	}
-	if o.ship != "" {
-		cfg.AutoShip = o.ship
-	}
-	if o.draft && cfg.AutoShip == "true" {
-		cfg.AutoShip = "draft"
+	if err := o.applyTo(&cfg); err != nil {
+		return err
 	}
 	a := &app{o: o, r: r, cfg: cfg, h: newMux(cfg.Backend, o.session)}
 
@@ -497,14 +519,11 @@ func run(argv []string) error {
 			}
 			return err
 		}
-		if cfg, err = loadConfig(r); err != nil {
-			return err
-		}
-		if o.harness != "" {
-			cfg.Harness = o.harness
-		}
-		a.r, a.cfg = r, cfg
 	}
+	if cfg, err = o.startConfig(r); err != nil {
+		return err
+	}
+	a.r, a.cfg = r, cfg
 	task := parseTask(o.args, o.forceKind, cfg)
 	if res != nil {
 		task = res.task(strings.Join(o.args[1:], " "))
@@ -514,7 +533,7 @@ func run(argv []string) error {
 		if o.here {
 			return errors.New("--detach starts new work in a worktree; drop --here")
 		}
-		if _, err := modelArgs(a.cfg.kind(), o.model, o.effort); err != nil {
+		if err := a.checkDetach(); err != nil {
 			return err
 		}
 		return a.detach(argv, a.r.Name, a.r.Primary)
@@ -535,10 +554,10 @@ func run(argv []string) error {
 			return a.startOn(m, argv)
 		}
 	}
-	if _, err := modelArgs(a.cfg.kind(), o.model, o.effort); err != nil {
-		return err
-	}
 	if o.here {
+		if err := o.checkModel(a.cfg); err != nil {
+			return err
+		}
 		if o.branch != "" {
 			return errors.New("--here works on the current branch; drop --branch")
 		}
@@ -554,20 +573,25 @@ type app struct {
 	h      Mux
 	noPick bool // resolvePath never asks which one
 
+	anyOptions bool // resolve takes a worktree whose own options do not load
+
 	resolved *resolved // what a plugin made of the link we start, if anything
+}
+
+// branchName is the branch -b names, or "" without -b.
+func (a *app) branchName() string {
+	if a.o.branch == "" || strings.Contains(a.o.branch, "/") {
+		return a.o.branch // names with a slash (someone/fix-x) are used as given
+	}
+	return a.cfg.BranchPrefix + a.o.branch
 }
 
 // launch creates (or reuses) a worktree for the task and starts the agent in it.
 func (a *app) launch(task Task) error {
 	task.lookupTitle(a.r.Primary)
-	branch := a.o.branch
-	switch {
-	case branch == "":
+	branch := a.branchName()
+	if branch == "" {
 		branch = a.cfg.BranchPrefix + task.Branch(time.Now())
-	case !strings.Contains(branch, "/"):
-		// A plain -b name gets the prefix too. Names with a slash
-		// (someone/fix-x) are used as given.
-		branch = a.cfg.BranchPrefix + branch
 	}
 	short := branch[strings.LastIndex(branch, "/")+1:]
 	slug := slugify(short, 60)
@@ -603,6 +627,10 @@ func (a *app) launch(task Task) error {
 		return a.reuse(task, branch, label, wt.Path)
 	}
 
+	// Not before: a worktree that is there may have a harness of its own.
+	if err := a.o.checkModel(a.cfg); err != nil {
+		return err
+	}
 	path := filepath.Join(root, slug)
 	if _, err := os.Stat(path); err == nil {
 		return fmt.Errorf("%s already exists but is not a worktree for %s", path, branch)
@@ -621,6 +649,7 @@ func (a *app) launch(task Task) error {
 		fmt.Printf("task      %s %s\nbranch    %s (base %s)\nworktree  %s\nports     %v\nagent     %s\nprepare   %q\nsetup     %q\n",
 			orDash(task.Kind), task.ID, branch, orDash(base), path, bases,
 			strings.Join(append([]string{a.cfg.kind()}, append(slices.Clip(a.cfg.AgentArgs), extra...)...), " "), a.cfg.Prepare, a.cfg.Setup)
+		a.showSettings()
 		return nil
 	}
 
@@ -645,6 +674,13 @@ func (a *app) launch(task Task) error {
 	}
 	if _, err := git(a.r.Primary, addArgs...); err != nil {
 		return err
+	}
+	err = forgetSettings(path) // of an older worktree here
+	if err == nil {
+		err = a.saveSettings(path)
+	}
+	if err != nil {
+		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
 	}
 	saveTaskJSON(a.r, path, task)
 
@@ -782,9 +818,21 @@ func (a *app) launch(task Task) error {
 // reuse opens an existing worktree. If an agent already runs there we just
 // point at it, otherwise we start a new one.
 func (a *app) reuse(task Task, branch, label, path string) error {
+	cfg, err := a.reuseConfig(GitWorktree{Path: path, Branch: branch})
+	if err != nil {
+		return err
+	}
+	a.cfg = cfg
+	if err := a.o.checkModel(cfg); err != nil {
+		return err
+	}
 	if a.o.dryRun {
 		fmt.Printf("worktree for %s exists at %s; would reopen it\n", branch, path)
+		a.showSettings()
 		return nil
+	}
+	if err := a.saveSettings(path); err != nil {
+		return err
 	}
 	opened, err := a.h.WorktreeOpen(a.r.Primary, path, label)
 	if err != nil {
@@ -795,6 +843,9 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	for _, ag := range agents {
 		if ag.WorkspaceID == ws {
 			fmt.Printf("%s already has agent %s (%s) in herdr workspace %s\n", branch, ag.Name, ag.AgentStatus, ws)
+			if len(a.o.set) > 0 {
+				fmt.Println("Saved the -c options for it")
+			}
 			if a.o.focus {
 				return a.h.Focus(ws, ag.TabID)
 			}
