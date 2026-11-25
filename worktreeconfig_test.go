@@ -258,7 +258,9 @@ func TestBrokenWorktreeOptions(t *testing.T) {
 	var told int
 	for range 3 {
 		out := captureStdout(t, func() { a.tellBroken(wt, err) })
-		told += strings.Count(out, "do not load")
+		if strings.Contains(out, "do not load") {
+			told++ // on Linux one notification prints two lines
+		}
 	}
 	if told != 1 {
 		t.Errorf("told %d times, want once", told)
