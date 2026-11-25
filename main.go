@@ -138,6 +138,9 @@ Options:
                       the queue and the watch service starts it within
                       seconds. -o json prints its id; a started or failed
                       event with that id (task.job) says how it went
+  -c KEY=VALUE        a config option for this worktree only, as TOML:
+                      -c auto_pr_feedback=false -c 'copy=[".env"]' (repeat for
+                      more). Saved in .agentctl/config.toml in the worktree
   --label KEY=VALUE   a mark of your own on the work, which list -o json and
                       the events give back (repeat for more)
   --no-setup          skip the configured setup commands
@@ -151,7 +154,8 @@ Options:
                       (default: default_machine, else this one). Names also
                       take a machine: agentctl go eng-123@vm-1
 
-Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml (see README).
+Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml, and -c for one
+worktree (see README).
 `
 
 type options struct {
@@ -159,6 +163,7 @@ type options struct {
 	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job                                                                                   string
 	args, attach                                                                                                                                                                   []string
 	labels                                                                                                                                                                         map[string]string
+	set                                                                                                                                                                            map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -244,6 +249,14 @@ func parseArgs(argv []string) (options, error) {
 					o.labels = map[string]string{}
 				}
 				o.labels[k] = v
+			}
+		case "-c":
+			var kv string
+			if kv, err = value(); err == nil {
+				if o.set == nil {
+					o.set = map[string]any{}
+				}
+				err = parseSetting(kv, o.set)
 			}
 		case "--no-open":
 			o.noOpen = true
@@ -355,6 +368,14 @@ func run(argv []string) error {
 		fmt.Print(usageText())
 		return nil
 	}
+	if len(o.set) > 0 {
+		if len(o.args) > 0 && (subcommands[o.args[0]] || strings.HasPrefix(o.args[0], "__")) {
+			return fmt.Errorf("-c sets options of new work, not of agentctl %s", o.args[0])
+		}
+		if o.here {
+			return errors.New("-c is saved in the new worktree, and --here makes none; drop one of them")
+		}
+	}
 	// show only draws: it needs no herdr, repo or config.
 	if len(o.args) > 0 && o.args[0] == "show" {
 		return show(o.args[1:], o.blocks)
@@ -399,14 +420,8 @@ func run(argv []string) error {
 	if len(cfg.Sources) == 0 && !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
 		fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", tilde(configHome()))
 	}
-	if o.harness != "" {
-		cfg.Harness = o.harness
-	}
-	if o.ship != "" {
-		cfg.AutoShip = o.ship
-	}
-	if o.draft && cfg.AutoShip == "true" {
-		cfg.AutoShip = "draft"
+	if err := o.applyTo(&cfg); err != nil {
+		return err
 	}
 	a := &app{o: o, r: r, cfg: cfg, h: newMux(cfg.Backend, o.session)}
 
@@ -497,14 +512,11 @@ func run(argv []string) error {
 			}
 			return err
 		}
-		if cfg, err = loadConfig(r); err != nil {
-			return err
-		}
-		if o.harness != "" {
-			cfg.Harness = o.harness
-		}
-		a.r, a.cfg = r, cfg
 	}
+	if cfg, err = o.startConfig(r); err != nil {
+		return err
+	}
+	a.r, a.cfg = r, cfg
 	task := parseTask(o.args, o.forceKind, cfg)
 	if res != nil {
 		task = res.task(strings.Join(o.args[1:], " "))
@@ -621,6 +633,7 @@ func (a *app) launch(task Task) error {
 		fmt.Printf("task      %s %s\nbranch    %s (base %s)\nworktree  %s\nports     %v\nagent     %s\nprepare   %q\nsetup     %q\n",
 			orDash(task.Kind), task.ID, branch, orDash(base), path, bases,
 			strings.Join(append([]string{a.cfg.kind()}, append(slices.Clip(a.cfg.AgentArgs), extra...)...), " "), a.cfg.Prepare, a.cfg.Setup)
+		a.showSettings()
 		return nil
 	}
 
@@ -645,6 +658,9 @@ func (a *app) launch(task Task) error {
 	}
 	if _, err := git(a.r.Primary, addArgs...); err != nil {
 		return err
+	}
+	if err := a.saveSettings(path); err != nil {
+		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
 	}
 	saveTaskJSON(a.r, path, task)
 
@@ -784,7 +800,20 @@ func (a *app) launch(task Task) error {
 func (a *app) reuse(task Task, branch, label, path string) error {
 	if a.o.dryRun {
 		fmt.Printf("worktree for %s exists at %s; would reopen it\n", branch, path)
+		a.showSettings()
 		return nil
+	}
+	// The worktree may have options of its own already.
+	cfg, err := loadConfig(a.r.worktree(GitWorktree{Path: path, Branch: branch}))
+	if err != nil {
+		return err
+	}
+	if err := a.o.applyTo(&cfg); err != nil {
+		return err
+	}
+	a.cfg = cfg
+	if err := a.saveSettings(path); err != nil {
+		return err
 	}
 	opened, err := a.h.WorktreeOpen(a.r.Primary, path, label)
 	if err != nil {
@@ -795,6 +824,9 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	for _, ag := range agents {
 		if ag.WorkspaceID == ws {
 			fmt.Printf("%s already has agent %s (%s) in herdr workspace %s\n", branch, ag.Name, ag.AgentStatus, ws)
+			if len(a.o.set) > 0 {
+				fmt.Printf("Saved the -c options in its %s\n", worktreeConfigFile)
+			}
 			if a.o.focus {
 				return a.h.Focus(ws, ag.TabID)
 			}

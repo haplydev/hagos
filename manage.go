@@ -414,10 +414,14 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 }
 
 func (a *app) cfgFor(r *Repo) Config {
-	if a.r != nil && a.r.Primary == r.Primary {
+	if a.r != nil && a.r.Primary == r.Primary && a.r.Checkout == r.Checkout {
 		return a.cfg
 	}
 	if cfg, err := loadConfig(r); err == nil {
+		return cfg
+	}
+	// A worktree's own config that does not load: the repo's is next best.
+	if cfg, err := loadConfig(&Repo{Primary: r.Primary, Name: r.Name}); err == nil && r.linked() {
 		return cfg
 	}
 	return defaultConfig()

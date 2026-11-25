@@ -11,7 +11,8 @@ import (
 // configCmd prints the config agentctl uses here (defaults merged with every
 // file that applies), or opens the home config in an editor.
 //
-//	agentctl config            the current repo (or the home config outside one)
+//	agentctl config            the current repo (or the home config outside one),
+//	                           in a worktree with its own options (-c)
 //	agentctl config -r myapp   another repo
 //	agentctl config edit       open ~/.config/agentctl/config.toml
 func (a *app) configCmd(args []string) error {
@@ -47,6 +48,9 @@ func (a *app) configCmd(args []string) error {
 		for _, s := range cfg.Sources {
 			fmt.Printf("#   %s\n", tilde(s))
 		}
+	}
+	if cfg.Unused != "" {
+		fmt.Printf("# not read: %s is checked in on this branch\n", tilde(cfg.Unused))
 	}
 	if a.r != nil && a.o.repo == "" && !cfg.portsSet {
 		if ports := detectPorts(a.r, cfg); len(ports) > 0 {

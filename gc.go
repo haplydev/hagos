@@ -69,7 +69,7 @@ func (a *app) gc() error {
 }
 
 // gcPlan finds the worktrees gc would remove, and the ones it keeps although
-// their work is finished. With want, only in repos whose config it likes.
+// their work is finished. With want, only the ones whose config it likes.
 func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 	var repos []*Repo
 	if a.r != nil && !a.o.all {
@@ -91,8 +91,9 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 	loops := loadLoops()
 
 	for _, r := range repos {
+		r = r.main() // not with the options of the worktree we are in
 		cfg, err := loadConfig(r)
-		if err != nil || (want != nil && !want(cfg)) {
+		if err != nil {
 			continue
 		}
 		root := cfg.worktreeRoot(r)
@@ -101,6 +102,10 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 		for _, wt := range wts {
 			// Only worktrees agentctl made.
 			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
+				continue
+			}
+			cfg, err := loadConfig(r.worktree(wt))
+			if err != nil || (want != nil && !want(cfg)) {
 				continue
 			}
 			if !fetched {

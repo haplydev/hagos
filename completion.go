@@ -235,6 +235,7 @@ _agentctl() {
     '--draft[ship as a draft]' \
     '--now[start even when full, not in the queue]' \
     '--detach[start it from the queue, without waiting]' \
+    '*-c[a config option for this worktree]:key=value:' \
     '*--label[a mark of your own on the work]:key=value:' \
     '1::->command' \
     '*:: :->args' && return
