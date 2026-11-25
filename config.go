@@ -18,7 +18,7 @@ import (
 //  1. ~/.config/agentctl/config.toml (top level)
 //  2. ~/.config/agentctl/config.toml [repos.<repo name>]
 //  3. <primary checkout>/.agentctl.toml
-//  4. <linked worktree>/.agentctl/config.toml (agentctl -c, see worktreeconfig.go)
+//  4. the options of the linked worktree (agentctl -c, see worktreeconfig.go)
 type Config struct {
 	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity (old name: agent)
 	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default) or "rex" (a proof of concept)
@@ -74,10 +74,9 @@ type Config struct {
 	RepoPaths  []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	OldPushURL string   `toml:"-"` // push_url, which moved to [plugins.ntfy]: doctor says so
 	Sources    []string `toml:"-"` // the files (and sections) this config was read from
-	Unused     string   `toml:"-"` // a worktree's config that does not count, as the branch has it checked in
 
 	portsSet bool   // true when some layer defined [ports], which turns off auto-detection
-	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.agentctl.toml) or "worktree" (.agentctl/config.toml and -c)
+	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.agentctl.toml) or "worktree" (-c)
 }
 
 func defaultConfig() Config {
@@ -130,6 +129,8 @@ func configHome() string {
 // wins.
 const hubConfigFile = "hub.toml"
 
+// loadConfig gives the repo's config and a *worktreeConfigError when only the
+// worktree's own options do not load.
 func loadConfig(r *Repo) (Config, error) {
 	cfg := defaultConfig()
 
@@ -165,6 +166,10 @@ func loadConfig(r *Repo) (Config, error) {
 	}
 	if r.linked() {
 		if err := cfg.loadWorktreeLayer(r.Checkout); err != nil {
+			// Some of it may be applied already.
+			if base, baseErr := loadConfig(r.primary()); baseErr == nil {
+				cfg = base
+			}
 			return cfg, err
 		}
 	}

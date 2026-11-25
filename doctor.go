@@ -220,6 +220,9 @@ func (a *app) doctor() error {
 	if a.r != nil {
 		d.section("This repo: " + a.r.Name)
 		d.checkRepo(a.r, a.cfg)
+		if _, err := loadConfig(a.r); isWorktreeConfigError(err) {
+			d.fail("the options of this worktree do not load: "+err.Error(), "fix or delete that file")
+		}
 	}
 
 	fmt.Println()

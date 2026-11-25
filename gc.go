@@ -91,7 +91,9 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 	loops := loadLoops()
 
 	for _, r := range repos {
-		r = r.main() // not with the options of the worktree we are in
+		if r.linked() {
+			r = r.primary() // not with the options of the worktree we are in
+		}
 		cfg, err := loadConfig(r)
 		if err != nil {
 			continue
@@ -104,8 +106,9 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
 				continue
 			}
-			cfg, err := loadConfig(r.worktree(wt))
-			if err != nil || (want != nil && !want(cfg)) {
+			// With options that do not load: the repo's config, and it stays.
+			cfg, cfgErr := loadConfig(r.worktree(wt))
+			if (cfgErr != nil && !isWorktreeConfigError(cfgErr)) || (want != nil && !want(cfg)) {
 				continue
 			}
 			if !fetched {
@@ -142,6 +145,8 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 				keep = append(keep, gcItem{t, reason + ", but you are inside it"})
 			case busy:
 				keep = append(keep, gcItem{t, reason + ", but its agent is busy"})
+			case cfgErr != nil:
+				keep = append(keep, gcItem{t, reason + ", but its options do not load: " + cfgErr.Error()})
 			case len(changedFiles(t)) > 0:
 				keep = append(keep, gcItem{t, reason + ", but it has uncommitted changes"})
 			default:

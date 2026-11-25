@@ -65,6 +65,10 @@ func (a *app) resolve(name string) (*target, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	cfg, err := loadConfig(r)
+	if isWorktreeConfigError(err) && a.anyOptions {
+		fmt.Fprintf(os.Stderr, "warning: using the repo's config: %v\n", err)
+		err = nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -417,11 +421,7 @@ func (a *app) cfgFor(r *Repo) Config {
 	if a.r != nil && a.r.Primary == r.Primary && a.r.Checkout == r.Checkout {
 		return a.cfg
 	}
-	if cfg, err := loadConfig(r); err == nil {
-		return cfg
-	}
-	// A worktree's own config that does not load: the repo's is next best.
-	if cfg, err := loadConfig(&Repo{Primary: r.Primary, Name: r.Name}); err == nil && r.linked() {
+	if cfg, err := loadConfig(r); err == nil || isWorktreeConfigError(err) {
 		return cfg
 	}
 	return defaultConfig()
@@ -491,6 +491,7 @@ func (a *app) destroy(args []string) error {
 	if len(args) != 1 {
 		return errors.New("usage: agentctl destroy <agent|branch> [--force] [--keep-branch]")
 	}
+	a.anyOptions = true
 	t, err := a.resolve(args[0])
 	if err != nil {
 		return err
@@ -746,6 +747,9 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 		}
 	}
 	_, _ = git(t.repo.Primary, "worktree", "prune")
+	if err := forgetSettings(t.path); err != nil {
+		fmt.Fprintf(os.Stderr, "warning: its options are left: %v\n", err)
+	}
 	fmt.Printf("Removed %s\n", tilde(t.path))
 
 	if !keepBranch && t.branch != "" {

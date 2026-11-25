@@ -2,20 +2,41 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 )
 
-// worktreeConfigFile holds the config of one worktree: what its agent was
+// worktreeConfigFile holds the options of one worktree: what its agent was
 // started with (agentctl -c key=value). loadConfig reads it last, so the
 // watch service and every command for the worktree follow it.
-const worktreeConfigFile = ".agentctl/config.toml"
+//
+// It is not in the worktree, as some options are commands that agentctl runs
+// outside the agent's sandbox, and the agent and the branch can write there.
+func worktreeConfigFile(worktree string) string {
+	path := canonicalPath(worktree)
+	sum := sha256.Sum256([]byte(path))
+	return filepath.Join(stateDir(), "worktrees", slugify(filepath.Base(path), 40)+"-"+hex.EncodeToString(sum[:8])+".toml")
+}
+
+// canonicalPath is path without links, also when its folder is gone.
+func canonicalPath(path string) string {
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		return p
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		return filepath.Join(dir, filepath.Base(path))
+	}
+	return filepath.Clean(path)
+}
 
 // notPerWorktree are the keys that are about the machine, the fleet or the
 // whole repo. They are read where no worktree is known.
@@ -24,6 +45,8 @@ var notPerWorktree = map[string]bool{
 	"worktree_dir": true, "loops": true, "proxy_port": true, "https_port": true, "account": true, "default_machine": true,
 	// Not options of a repo, or (backend) one for all that agentctl watch looks at.
 	"repos": true, "path": true, "push_url": true, "backend": true,
+	// Other starts look for taken slots and ports in this file (allocatePorts).
+	"env_file": true,
 }
 
 func checkPerWorktree(raw map[string]toml.Primitive) error {
@@ -139,8 +162,8 @@ func (o options) applyTo(cfg *Config) error {
 // startConfig is the config for new work in r. The worktree you are in does
 // not count, only with --here: its options are for its own work.
 func (o options) startConfig(r *Repo) (Config, error) {
-	if !o.here {
-		r = r.main()
+	if !o.here && r.linked() {
+		r = r.primary()
 	}
 	cfg, err := loadConfig(r)
 	if err == nil {
@@ -149,73 +172,88 @@ func (o options) startConfig(r *Repo) (Config, error) {
 	return cfg, err
 }
 
-// readWorktreeConfig is the config of one worktree; ok is false when it has
-// none. A file the branch has checked in does not count: a branch must not
-// set options for you, as some of them are commands to run. Nor does one
-// behind a link, which git would list by another name.
-func readWorktreeConfig(worktree string) (text string, ok bool, err error) {
-	data, err := readIn(worktree, worktreeConfigFile)
-	if os.IsNotExist(err) {
-		return "", false, nil
+// reuseConfig is startConfig for new work in a worktree that is there
+// already, with its own options.
+func (a *app) reuseConfig(wt GitWorktree) (Config, error) {
+	cfg, err := loadConfig(a.r.worktree(wt))
+	if err == nil {
+		err = a.o.applyTo(&cfg)
 	}
-	// First, as a link that leads out of the worktree does not read.
-	if err := checkOwnConfig(worktree); err != nil {
-		return "", false, err
-	}
-	if err != nil {
-		return "", false, err
-	}
-	return string(data), true, nil
+	return cfg, err
 }
 
-// errCheckedIn says the branch brought its own worktree config.
-var errCheckedIn = errors.New("checked in on this branch, so agentctl does not use it")
-
-// checkOwnConfig gives errCheckedIn when the branch has .agentctl/config.toml,
-// or .agentctl as a link or submodule. In any case of letters: macOS finds
-// the file by those too.
-func checkOwnConfig(worktree string) error {
-	out, err := git(worktree, "ls-files", "-z", "--", ":(icase)"+filepath.Dir(worktreeConfigFile))
-	if err != nil {
-		return err
-	}
-	for name := range strings.SplitSeq(out, "\x00") {
-		if strings.EqualFold(name, worktreeConfigFile) || strings.EqualFold(name, filepath.Dir(worktreeConfigFile)) {
-			return errCheckedIn
-		}
-	}
-	return nil
+// checkModel checks --model and --effort for the harness in cfg.
+func (o options) checkModel(cfg Config) error {
+	_, err := modelArgs(cfg.kind(), o.model, o.effort)
+	return err
 }
 
-// loadWorktreeLayer applies the config of the worktree in path, when it has
-// one.
+// worktreeConfigError is a worktree's own options that do not load.
+// loadConfig gives the repo's config with it, for what must go on without.
+type worktreeConfigError struct {
+	file string
+	err  error
+}
+
+func (e *worktreeConfigError) Error() string {
+	return fmt.Sprintf("%s: %v (fix or delete that file)", tilde(e.file), e.err)
+}
+
+func (e *worktreeConfigError) Unwrap() error { return e.err }
+
+func isWorktreeConfigError(err error) bool {
+	_, ok := errors.AsType[*worktreeConfigError](err)
+	return ok
+}
+
+// loadWorktreeLayer applies the options of the worktree in path, when it has
+// any.
 func (c *Config) loadWorktreeLayer(path string) error {
-	text, ok, err := readWorktreeConfig(path)
-	file := filepath.Join(path, worktreeConfigFile)
-	if errors.Is(err, errCheckedIn) {
-		c.Unused = file
+	file := worktreeConfigFile(path)
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
 		return nil
 	}
-	if err == nil && ok {
-		if err = c.applyWorktree(text); err == nil {
-			c.Sources = append(c.Sources, file)
-		}
+	if err == nil {
+		err = c.applyWorktree(string(data))
 	}
 	if err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+		return &worktreeConfigError{file, err}
 	}
+	c.Sources = append(c.Sources, file)
 	return nil
+}
+
+// forgetSettings removes the options of the worktree in path.
+func forgetSettings(path string) error {
+	return os.RemoveAll(worktreeConfigFile(path))
+}
+
+// toldBroken is which worktree options the watch service told you about, and
+// what was wrong.
+var toldBroken sync.Map
+
+// tellBroken tells you once that a worktree's options do not load, as auto
+// review and PR comments stop for it then.
+func (a *app) tellBroken(path string, err error) {
+	if !isWorktreeConfigError(err) {
+		return
+	}
+	if old, _ := toldBroken.Swap(path, err.Error()); old != err.Error() {
+		name := filepath.Base(path)
+		a.tell(name+": its options do not load", "No auto review or PR comments there. "+err.Error(), "Ping", name)
+	}
 }
 
 // showSettings prints what saveSettings would write for -c (--dry-run).
 func (a *app) showSettings() {
 	if text, err := settingsTOML(a.o.set); err == nil && text != "" {
-		fmt.Printf("options   saved in %s:\n%s", worktreeConfigFile, text)
+		fmt.Printf("options   for this worktree:\n%s", text)
 	}
 }
 
 // saveSettings writes what this start sets (-c, --ship and --no-ship) to the
-// worktree's config, over what is there already.
+// worktree's options, over what is there already.
 func (a *app) saveSettings(worktree string) error {
 	vals := map[string]any{}
 	mergeSettings(vals, a.o.set)
@@ -227,37 +265,37 @@ func (a *app) saveSettings(worktree string) error {
 	if len(vals) == 0 {
 		return nil
 	}
+	file := worktreeConfigFile(worktree)
 	err := func() error {
-		// A dangling link reads as no file.
-		if err := checkOwnConfig(worktree); err != nil {
-			return err
-		}
-		text, ok, err := readWorktreeConfig(worktree)
-		if err != nil {
-			return err
-		}
 		all := map[string]any{}
-		if ok {
-			if _, err := toml.Decode(text, &all); err != nil {
-				return err
-			}
+		data, err := os.ReadFile(file)
+		if err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		if _, err := toml.Decode(string(data), &all); err != nil {
+			return err
 		}
 		mergeSettings(all, vals)
 		out, err := settingsTOML(all)
 		if err != nil {
 			return err
 		}
-		if err := writeIn(worktree, worktreeConfigFile, []byte(out), 0o644); err != nil {
+		// Only for you to read: env.TOKEN=... may be in it.
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 			return err
 		}
-		return a.r.ExcludePath(worktree, ".agentctl/")
+		tmp := file + ".tmp"
+		if err := os.WriteFile(tmp, []byte(out), 0o600); err != nil {
+			return err
+		}
+		return os.Rename(tmp, file)
 	}()
 	switch {
 	case err == nil:
 		return nil
 	case len(a.o.set) == 0: // --ship still counts for this start
-		fmt.Fprintf(os.Stderr, "warning: could not save auto_ship in %s: %v\n", worktreeConfigFile, err)
+		fmt.Fprintf(os.Stderr, "warning: could not save auto_ship in %s: %v\n", tilde(file), err)
 		return nil
 	}
-	return fmt.Errorf("could not save -c in %s: %w", filepath.Join(tilde(worktree), worktreeConfigFile), err)
+	return fmt.Errorf("could not save -c in %s: %w", tilde(file), err)
 }

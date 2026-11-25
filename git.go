@@ -49,13 +49,9 @@ func (r *Repo) linked() bool {
 	return r.Checkout != "" && r.Primary != "" && !samePath(r.Checkout, r.Primary)
 }
 
-// main is the repo as seen from its primary checkout.
-func (r *Repo) main() *Repo {
-	if !r.linked() {
-		return r
-	}
-	branch, _ := git(r.Primary, "symbolic-ref", "--quiet", "--short", "HEAD")
-	return &Repo{Checkout: r.Primary, Primary: r.Primary, Name: r.Name, Branch: branch}
+// primary is the repo as seen from its primary checkout, without its branch.
+func (r *Repo) primary() *Repo {
+	return &Repo{Checkout: r.Primary, Primary: r.Primary, Name: r.Name}
 }
 
 // worktree is the repo as seen from its worktree wt.

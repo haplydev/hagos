@@ -49,9 +49,6 @@ func (a *app) configCmd(args []string) error {
 			fmt.Printf("#   %s\n", tilde(s))
 		}
 	}
-	if cfg.Unused != "" {
-		fmt.Printf("# not read: %s is checked in on this branch\n", tilde(cfg.Unused))
-	}
 	if a.r != nil && a.o.repo == "" && !cfg.portsSet {
 		if ports := detectPorts(a.r, cfg); len(ports) > 0 {
 			fmt.Println("# [ports] is not set; found in the repo's env files:")

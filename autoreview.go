@@ -137,7 +137,11 @@ func (a *app) autoReview(wss []Workspace, agents []Agent, reviewTabs map[string]
 			continue
 		}
 		t, err := targetFor(w)
-		if err != nil || !t.cfg.AutoReview {
+		if err != nil {
+			a.tellBroken(w.Worktree.CheckoutPath, err)
+			continue
+		}
+		if !t.cfg.AutoReview {
 			continue
 		}
 		label := firstNonEmpty(w.Label, filepath.Base(t.path))
