@@ -325,6 +325,52 @@ func TestReuseChecksModel(t *testing.T) {
 	}
 }
 
+// --detach checks --model at once only when it is sure which harness the
+// work gets.
+func TestDetachChecksModel(t *testing.T) {
+	_, wt, _ := worktreeConfigEnv(t)
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("AGENTCTL_MACHINES", "[]")
+	r, _ := findRepo(wt)
+	check := func(vm, ok bool, argv ...string) {
+		t.Helper()
+		o := startOptions(t, argv...)
+		cfg, err := o.startConfig(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vm {
+			cfg.Machines = map[string]MachineConfig{"vm-1": {Target: "vm-1"}}
+		}
+		if err := (&app{o: o, r: r, cfg: cfg}).checkDetach(); (err == nil) != ok {
+			t.Errorf("%v (other machine: %v) = %v, want ok %v", argv, vm, err, ok)
+		}
+	}
+	const codex, claude = "openai/gpt-5.2-codex", "anthropic/opus"
+
+	// No worktree has another harness: a task is for the repo's.
+	check(false, true, "-m", claude, "fix it")
+	check(false, false, "-m", codex, "fix it")
+
+	writeSettings(t, wt, "harness = \"codex\"\n")
+	check(false, true, "-m", codex, "-c", "branch_prefix=you/", "-b", "feat")
+	check(false, true, "-m", codex, "-b", "you/feat")
+	check(false, false, "-m", claude, "-b", "you/feat")
+	check(false, false, "-m", codex, "-b", "you/new")
+	check(false, true, "-m", codex, "fix it") // may reopen you/feat
+	check(false, false, "-m", codex, "-H", "claude-code", "fix it")
+	check(false, false, "-m", codex, "-c", "harness=claude-code", "-b", "you/feat")
+
+	// It may go to another machine, whose worktrees we do not know.
+	check(true, true, "-m", claude, "-b", "you/feat", "--on", "vm-1")
+	check(true, true, "-m", claude, "-b", "you/feat")
+	check(true, false, "-m", claude, "-b", "you/feat", "--on", "local")
+	check(true, false, "-m", codex, "-H", "claude-code", "--on", "vm-1", "fix it")
+	writeSettings(t, wt, "nope = 1\n")
+	check(true, true, "-m", claude, "-b", "you/feat", "--on", "vm-1")
+	check(false, false, "-m", claude, "-b", "you/feat")
+}
+
 // gc reads the options of each worktree, and not those of the one it runs in.
 func TestGCWorktreeConfig(t *testing.T) {
 	primary, wt, run := worktreeConfigEnv(t)

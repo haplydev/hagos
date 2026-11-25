@@ -533,15 +533,7 @@ func run(argv []string) error {
 		if o.here {
 			return errors.New("--detach starts new work in a worktree; drop --here")
 		}
-		cfg := a.cfg
-		if o.branch != "" {
-			if wt := a.r.FindWorktree(a.branchName()); wt != nil && dirExists(wt.Path) && !samePath(wt.Path, a.r.Primary) {
-				if cfg, err = a.reuseConfig(*wt); err != nil {
-					return err
-				}
-			}
-		}
-		if err := o.checkModel(cfg); err != nil {
+		if err := a.checkDetach(); err != nil {
 			return err
 		}
 		return a.detach(argv, a.r.Name, a.r.Primary)

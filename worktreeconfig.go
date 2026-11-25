@@ -188,6 +188,45 @@ func (o options) checkModel(cfg Config) error {
 	return err
 }
 
+// checkDetach checks --model and --effort before --detach queues the work,
+// when it is sure which harness that gets. The start checks again and gives
+// a failed event, so in doubt it goes in the queue.
+func (a *app) checkDetach() error {
+	if _, set := a.o.set["harness"]; set || a.o.harness != "" {
+		return a.o.checkModel(a.cfg) // these win wherever it goes
+	}
+	if len(remoteMachines(a.cfg)) > 0 {
+		// A worktree on another machine may have a harness of its own. Only
+		// --on local is sure to stay here.
+		if m, err := findMachine(a.cfg, a.o.on); err != nil || !m.Local {
+			return nil
+		}
+	}
+	if a.o.branch != "" {
+		cfg := a.cfg
+		if wt := a.r.FindWorktree(a.branchName()); wt != nil && dirExists(wt.Path) && !samePath(wt.Path, a.r.Primary) {
+			var err error
+			if cfg, err = a.reuseConfig(*wt); err != nil {
+				return err
+			}
+		}
+		return a.o.checkModel(cfg)
+	}
+	// The task picks the branch when it starts (that asks GitHub for a
+	// title), and it may have a worktree already. So it is only sure when
+	// no worktree has another harness.
+	wts, err := a.r.Worktrees()
+	if err != nil {
+		return nil
+	}
+	for _, wt := range wts {
+		if cfg, err := a.reuseConfig(wt); err == nil && cfg.kind() != a.cfg.kind() {
+			return nil
+		}
+	}
+	return a.o.checkModel(a.cfg)
+}
+
 // worktreeConfigError is a worktree's own options that do not load.
 // loadConfig gives the repo's config with it, for what must go on without.
 type worktreeConfigError struct {
