@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -257,20 +258,45 @@ func TestFormatUsage(t *testing.T) {
 		{Name: "5h", Used: 40, ResetsAt: now.Add(-time.Minute)},
 		{Name: "7d", Used: 17, ResetsAt: now.Add(2 * time.Hour)},
 	}}}
-	out := formatUsage(rows, limits, now, true)
-	for _, want := range []string{
-		"Claude Code    not seen yet: agentctl usage --install",
-		"Codex (plus)    5h    0%  reset since        7d   17%  resets 14:00",
-		"Claude Code        1.5k    $3.00     1.5k    $3.00     1.5k    $3.00",
-		"gpt-x                  Codex              1        -     2.0M          -          -  no price",
-		"2026-11-20",
+	out := formatUsage(rows, limits, now, true, false)
+	t.Log("\n" + out)
+	lines := strings.Split(out, "\n")
+	find := func(prefix string) string {
+		for _, l := range lines {
+			if strings.HasPrefix(l, prefix) {
+				return strings.Join(strings.Fields(l), " ")
+			}
+		}
+		t.Errorf("no line %q", prefix)
+		return ""
+	}
+	for prefix, want := range map[string]string{
+		"Claude Code  ":   "Claude Code - - - not seen yet: agentctl usage --install",
+		"Codex (plus)":    "Codex (plus) ░░░░░░░░░░ 0% reset since ██░░░░░░░░ 17% 14:00 11:00",
+		"Total":           "Total 1.5k 2.0M 2.0M $3.00 $3.00 $3.00",
+		"gpt-x":           "gpt-x Codex 1 - 2.0M - - no price",
+		"claude-opus-5-5": "claude-opus-5-5 Claude Code 2 1.5k - - - $3.00",
+		"Fri Nov 20":      "Fri Nov 20 - 2.0M 2.0M - - -",
 	} {
-		if !strings.Contains(out, want) {
-			t.Errorf("no %q in:\n%s", want, out)
+		if got := find(prefix); got != want {
+			t.Errorf("%s:\n got %q\nwant %q", prefix, got, want)
 		}
 	}
-	if strings.Contains(out, "old ") {
-		t.Errorf("a model older than 30 days is listed:\n%s", out)
+	if strings.Contains(out, "old ") || strings.Contains(out, "\nPi ") {
+		t.Errorf("Pi has no usage in 30 days but is shown:\n%s", out)
+	}
+	// Numbers end in the same column as their header.
+	usage := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "USAGE") })
+	if end := strings.Index(lines[usage], "30 DAYS") + len("30 DAYS"); !strings.HasSuffix(lines[usage+1][:end], "1.5k") {
+		t.Errorf("30 DAYS is not over its numbers:\n%s\n%s", lines[usage], lines[usage+1])
+	}
+}
+
+func TestMoney(t *testing.T) {
+	for usd, want := range map[float64]string{0: "-", 0.001: "<$0.01", 8.917: "$8.92", 103: "$103.00", 1994.5: "$1,994.50", 1234567: "$1,234,567.00"} {
+		if got := money(usd); got != want {
+			t.Errorf("money(%v) = %q, want %q", usd, got, want)
+		}
 	}
 }
 
