@@ -91,6 +91,11 @@ Usage:
   agentctl config init             let Claude study the repo and draft its config
                                    (--local: <repo>/.agentctl.toml, --yes); copies
                                    an existing home or local config the other way
+  agentctl usage                   tokens, cost and plan limits of Claude Code,
+                                   Codex and Pi on this machine, agentctl or not
+                                   (-o wide: per day, -o json); --install sets it
+                                   up for the installed agents (make install
+                                   does), --uninstall turns the proxy off
   agentctl doctor                  check the setup and say how to fix problems
   agentctl completion zsh          print the zsh completion script
   agentctl version                 print the agentctl version (also --version)
@@ -490,10 +495,14 @@ func run(argv []string) error {
 			return a.next()
 		case "gc":
 			return a.gc()
+		case "usage":
+			return a.usageCmd(o.args[1:])
 		case "__complete":
 			return a.complete(o.args[1:])
 		case "__preview":
 			return a.preview(o.args[1:])
+		case "__install-usage": // make install: set up agentctl usage, unless turned off
+			return installUsage(true)
 		case "__start-agent":
 			return a.startAgentJob()
 		}

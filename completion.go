@@ -185,6 +185,7 @@ _agentctl() {
     'next:focus the next agent that needs you'
     'ship:push and open a PR'
     'gc:remove finished worktrees'
+    'usage:tokens, cost and plan limits of the agents'
     'share:open the app to your tailnet'
     'unshare:stop sharing on the tailnet'
     'phone:the phone app on your tailnet'
@@ -281,6 +282,8 @@ _agentctl() {
           _arguments $common '--wait[wait until the agent is done and print its reply]' '1:worktree:_agentctl_names' '*:text:' ;;
         ship)
           _arguments $common '--draft[open as a draft]' '1:worktree:_agentctl_names' ;;
+        usage)
+          _arguments $common '--install[set it up for the installed agents]' '--uninstall[stop the usage proxy, Claude Code goes direct]' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"per day" json\:"for scripts"))' ;;
         gc)
           _arguments $common '--all[all repos, not just this one]' '(-y --yes)'{-y,--yes}'[remove without asking]' ;;
         destroy|rm|remove)

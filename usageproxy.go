@@ -1,0 +1,422 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The usage proxy: Claude Code sends its API requests to 127.0.0.1:8401
+// (ANTHROPIC_BASE_URL in ~/.claude/settings.json), and the proxy passes
+// them on to api.anthropic.com unchanged, streams included. Every reply
+// carries the plan limits as headers (anthropic-ratelimit-unified-5h-
+// utilization and so on), which the proxy saves for `agentctl usage`.
+//
+// It sees the sign-in token on each request, as it must to pass it on, but
+// never stores or logs it, and listens on 127.0.0.1 only. When it is down,
+// Claude Code cannot reach the API, so launchd keeps it running and
+// `agentctl doctor` checks it.
+
+const (
+	usageProxyPort  = 8401
+	usageProxyLabel = "dev.agentctl.usage"
+	usageHealthPath = "/.agentctl/health"
+	anthropicAPI    = "https://api.anthropic.com"
+)
+
+func usageProxyURL() string { return "http://127.0.0.1:" + strconv.Itoa(usageProxyPort) }
+
+func claudeLimitsPath() string { return filepath.Join(stateDir(), "claude-limits.json") }
+
+func loadClaudeLimits() (planLimits, error) {
+	var l planLimits
+	data, err := os.ReadFile(claudeLimitsPath())
+	if err == nil {
+		err = json.Unmarshal(data, &l)
+	}
+	return l, err
+}
+
+// limitsFromHeaders reads the plan limits from an Anthropic reply. ok is
+// false when the reply has none (API keys get other rate limit headers).
+func limitsFromHeaders(h http.Header, now time.Time) (planLimits, bool) {
+	l := planLimits{Tool: toolClaude, Seen: now}
+	windows := map[string]*planWindow{}
+	window := func(name string) *planWindow {
+		if windows[name] == nil {
+			windows[name] = &planWindow{Name: name, Used: -1}
+		}
+		return windows[name]
+	}
+	for k, v := range h {
+		name, ok := strings.CutPrefix(strings.ToLower(k), "anthropic-ratelimit-unified-")
+		if !ok || len(v) == 0 {
+			continue
+		}
+		val := v[0]
+		if name == "status" {
+			l.Status = val
+			continue
+		}
+		if strings.HasPrefix(name, "grace-") {
+			continue
+		}
+		switch {
+		case strings.HasSuffix(name, "-utilization"):
+			if f, err := strconv.ParseFloat(val, 64); err == nil {
+				window(strings.TrimSuffix(name, "-utilization")).Used = f * 100
+			}
+		case strings.HasSuffix(name, "-reset"):
+			if n, err := strconv.ParseInt(val, 10, 64); err == nil {
+				window(strings.TrimSuffix(name, "-reset")).ResetsAt = time.Unix(n, 0)
+			}
+		case strings.HasSuffix(name, "-status"):
+			window(strings.TrimSuffix(name, "-status")).Status = val
+		}
+	}
+	for _, w := range windows {
+		if w.Used >= 0 { // a window has its utilization; overage-status alone is none
+			l.Windows = append(l.Windows, *w)
+		}
+	}
+	slices.SortFunc(l.Windows, func(a, b planWindow) int {
+		if d := windowMinutes(a.Name) - windowMinutes(b.Name); d != 0 {
+			return d
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return l, len(l.Windows) > 0
+}
+
+// newUsageProxy passes every request on to upstream and calls save with
+// the plan limits of each reply that has them.
+func newUsageProxy(upstream *url.URL, save func(planLimits)) http.Handler {
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(upstream) // also sets Host to the upstream's
+		},
+		FlushInterval: -1, // streamed replies (SSE) go on at once
+		ModifyResponse: func(resp *http.Response) error {
+			if l, ok := limitsFromHeaders(resp.Header, time.Now()); ok {
+				save(l)
+			}
+			return nil
+		},
+		ErrorLog: log.New(os.Stderr, "usage proxy: ", log.LstdFlags),
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc(usageHealthPath, func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, "agentctl usage proxy")
+	})
+	mux.Handle("/", rp)
+	return mux
+}
+
+func runUsageProxy() error {
+	upstream, _ := url.Parse(anthropicAPI)
+	var mu sync.Mutex
+	save := func(l planLimits) {
+		data, err := json.Marshal(l)
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err := writeFileSafely(claudeLimitsPath(), data); err != nil {
+			log.Printf("usage proxy: save limits: %v", err)
+		}
+	}
+	srv := &http.Server{
+		Addr:              "127.0.0.1:" + strconv.Itoa(usageProxyPort),
+		Handler:           newUsageProxy(upstream, save),
+		ReadHeaderTimeout: 30 * time.Second,
+	}
+	log.Printf("usage proxy: %s -> %s", usageProxyURL(), anthropicAPI)
+	return srv.ListenAndServe()
+}
+
+func usageProxyUp() bool {
+	c := http.Client{Timeout: 2 * time.Second}
+	resp, err := c.Get(usageProxyURL() + usageHealthPath)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// usageProxyWarning says what is wrong when Claude Code is set to use the
+// proxy but it does not answer.
+func usageProxyWarning() string {
+	if base, _ := claudeSettingsEnv("ANTHROPIC_BASE_URL"); base != usageProxyURL() || usageProxyUp() {
+		return ""
+	}
+	return "the usage proxy is not running, so Claude Code cannot reach the API: agentctl usage --install (or --uninstall to go direct)"
+}
+
+func usageProxyPlist() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, "Library", "LaunchAgents", usageProxyLabel+".plist")
+}
+
+// usageOffPath marks that usage --uninstall turned tracking off, so make
+// install does not turn it on again.
+func usageOffPath() string { return filepath.Join(stateDir(), "usage-off") }
+
+// installUsage sets up `agentctl usage` for every agent CLI on the PATH and
+// says how each is counted. Only Claude Code needs something: the proxy, for
+// its plan limits. auto is make install's run, which leaves tracking off
+// after usage --uninstall.
+func installUsage(auto bool) error {
+	if _, err := os.Stat(usageOffPath()); err == nil {
+		if auto {
+			return nil
+		}
+		_ = os.Remove(usageOffPath())
+	}
+	var firstErr error
+	fmt.Println("agentctl usage counts:")
+	for _, h := range harnesses {
+		if !h.installed() {
+			continue
+		}
+		title, how := h.name, "not counted: agentctl cannot read its usage yet"
+		switch h.kind {
+		case "claude":
+			title = toolTitles[toolClaude]
+			var err error
+			if how, err = installClaudeTracking(); err != nil {
+				how = "tokens and cost from its logs; no plan limits: " + err.Error()
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		case "codex":
+			title, how = toolTitles[toolCodex], "tokens, cost and plan limits from its logs"
+		case "pi":
+			title, how = toolTitles[toolPi], "tokens and cost from its logs"
+		}
+		fmt.Printf("  %-16s %s\n", title, how)
+	}
+	return firstErr
+}
+
+// installClaudeTracking starts the usage proxy and points Claude Code at it.
+func installClaudeTracking() (string, error) {
+	const how = "tokens and cost from its logs, plan limits through the usage proxy"
+	if runtime.GOOS != "darwin" {
+		return "tokens and cost from its logs (the usage proxy for plan limits is macOS only for now)", nil
+	}
+	base, err := claudeSettingsEnv("ANTHROPIC_BASE_URL")
+	if err != nil {
+		return "", err
+	}
+	if base != "" && base != usageProxyURL() {
+		return "tokens and cost from its logs; no plan limits, as " + tilde(claudeSettingsPath()) + " sends it to " + base + " (ANTHROPIC_BASE_URL)", nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
+	}
+	logPath := filepath.Join(logDir(), "agentctl-usage.log")
+	if err := installLaunchAgent(usageProxyPlist(), usageProxyLabel, []string{self, "usage", "proxy"},
+		map[string]string{"PATH": os.Getenv("PATH")}, logPath, 1, false); err != nil {
+		return "", err
+	}
+	// Point Claude Code at it only once it answers, or Claude stops working.
+	for i := 0; !usageProxyUp(); i++ {
+		if i == 50 {
+			return "", fmt.Errorf("the usage proxy did not start, so Claude Code is left as it was (log: %s)", tilde(logPath))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if base == usageProxyURL() {
+		return how, nil
+	}
+	url := usageProxyURL()
+	if err := setClaudeSettingsEnv("ANTHROPIC_BASE_URL", &url); err != nil {
+		return "", err
+	}
+	return how + " (new sessions; running ones go direct until they restart)", nil
+}
+
+func uninstallUsage() error {
+	// Claude Code goes direct first, so it never points at a proxy that is gone.
+	if base, _ := claudeSettingsEnv("ANTHROPIC_BASE_URL"); base == usageProxyURL() {
+		if err := setClaudeSettingsEnv("ANTHROPIC_BASE_URL", nil); err != nil {
+			return err
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		bootoutLaunchAgent(usageProxyLabel)
+		if err := os.Remove(usageProxyPlist()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	if err := writeFileSafely(usageOffPath(), nil); err != nil {
+		return err
+	}
+	fmt.Println("Stopped the usage proxy: new Claude Code sessions go direct to the API, and\n" +
+		"agentctl usage has no Claude plan limits. make install leaves it off;\n" +
+		"agentctl usage --install turns it on again.")
+	return nil
+}
+
+func claudeSettingsPath() string { return filepath.Join(claudeConfigDir(), "settings.json") }
+
+// claudeSettingsEnv is a variable in the env of Claude Code's user settings.
+func claudeSettingsEnv(key string) (string, error) {
+	data, err := os.ReadFile(claudeSettingsPath())
+	if os.IsNotExist(err) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	var s struct {
+		Env map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal(data, &s); err != nil {
+		return "", fmt.Errorf("%s: %w", tilde(claudeSettingsPath()), err)
+	}
+	return s.Env[key], nil
+}
+
+// setClaudeSettingsEnv sets (or with nil removes) a variable in the env of
+// Claude Code's user settings, and keeps the rest of the file as it was.
+func setClaudeSettingsEnv(key string, value *string) error {
+	path := claudeSettingsPath()
+	data, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	out, err := setJSONEnv(data, key, value)
+	if err != nil {
+		return fmt.Errorf("%s: %w", tilde(path), err)
+	}
+	return writeFileSafely(path, out)
+}
+
+type jsonField struct {
+	key   string
+	value json.RawMessage
+}
+
+// jsonFields reads a JSON object as its fields in their order.
+func jsonFields(data []byte) ([]jsonField, error) {
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, errors.New("not a JSON object")
+	}
+	var fields []jsonField
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return nil, err
+		}
+		fields = append(fields, jsonField{t.(string), v})
+	}
+	return fields, nil
+}
+
+func setJSONField(fields []jsonField, key string, value json.RawMessage) []jsonField {
+	i := slices.IndexFunc(fields, func(f jsonField) bool { return f.key == key })
+	switch {
+	case value == nil && i >= 0:
+		return slices.Delete(fields, i, i+1)
+	case value == nil:
+		return fields
+	case i >= 0:
+		fields[i].value = value
+		return fields
+	}
+	return append(fields, jsonField{key, value})
+}
+
+func marshalFields(fields []jsonField) []byte {
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, f := range fields {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		k, _ := json.Marshal(f.key)
+		b.Write(k)
+		b.WriteByte(':')
+		b.Write(f.value)
+	}
+	b.WriteByte('}')
+	return b.Bytes()
+}
+
+// setJSONEnv sets env[key] in a settings file, keeping the order of the
+// other fields. An env that ends up empty is removed.
+func setJSONEnv(data []byte, key string, value *string) ([]byte, error) {
+	fields, err := jsonFields(data)
+	if err != nil {
+		return nil, err
+	}
+	var env []jsonField
+	if i := slices.IndexFunc(fields, func(f jsonField) bool { return f.key == "env" }); i >= 0 {
+		if env, err = jsonFields(fields[i].value); err != nil {
+			return nil, fmt.Errorf("env: %w", err)
+		}
+	}
+	var raw json.RawMessage
+	if value != nil {
+		raw, _ = json.Marshal(*value)
+	}
+	env = setJSONField(env, key, raw)
+	var envRaw json.RawMessage
+	if len(env) > 0 {
+		envRaw = marshalFields(env)
+	}
+	fields = setJSONField(fields, "env", envRaw)
+	// Compact first: Indent keeps the old line breaks of the values.
+	var compact, out bytes.Buffer
+	if err := json.Compact(&compact, marshalFields(fields)); err != nil {
+		return nil, err
+	}
+	if err := json.Indent(&out, compact.Bytes(), "", "  "); err != nil {
+		return nil, err
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
+}
+
+// checkUsageProxy checks the usage proxy when Claude Code is set to use it:
+// without it Claude Code cannot reach the API.
+func (d *doctorReport) checkUsageProxy() {
+	if base, _ := claudeSettingsEnv("ANTHROPIC_BASE_URL"); base != usageProxyURL() {
+		return
+	}
+	d.section("Usage proxy (Claude plan limits, agentctl usage)")
+	if usageProxyUp() {
+		d.ok("Claude Code goes through it on " + usageProxyURL())
+	} else {
+		d.fail("not running, so Claude Code cannot reach the API",
+			"agentctl usage --install, or --uninstall to go direct (log: ~/Library/Logs/agentctl-usage.log)")
+	}
+}

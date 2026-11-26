@@ -411,11 +411,27 @@ func installWatch() error {
 	if app := firstNonEmpty(os.Getenv("AGENTCTL_TERMINAL_APP"), os.Getenv("__CFBundleIdentifier")); app != "" {
 		env["AGENTCTL_TERMINAL_APP"] = app
 	}
+	if err := installLaunchAgent(plistPath(), watchLabel, []string{self, "watch"}, env, logPath, 30, true); err != nil {
+		return err
+	}
+	notify("watch is on", "You get a notification when an agent needs you or is done.", "Glass", "")
+	fmt.Printf("Installed %s. It runs now and at every login.\nLog: %s\nStop it with: agentctl watch --uninstall\n", tilde(plistPath()), tilde(logPath))
+	return nil
+}
+
+// installLaunchAgent writes a LaunchAgent that runs args at login and again
+// when it stops (after throttle seconds), and (re)starts it now. Without
+// restart, one that runs with the same plist is left alone.
+func installLaunchAgent(plist, label string, args []string, env map[string]string, logPath string, throttle int, restart bool) error {
+	var argsXML strings.Builder
+	for _, a := range args {
+		fmt.Fprintf(&argsXML, "\t\t<string>%s</string>\n", xmlEscape(a))
+	}
 	var envXML strings.Builder
 	for _, k := range sortedKeys(env) {
 		fmt.Fprintf(&envXML, "\t\t<key>%s</key>\n\t\t<string>%s</string>\n", xmlEscape(k), xmlEscape(env[k]))
 	}
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+	data := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -423,9 +439,7 @@ func installWatch() error {
 	<string>%s</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>%s</string>
-		<string>watch</string>
-	</array>
+%s	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
 %s	</dict>
@@ -434,42 +448,49 @@ func installWatch() error {
 	<key>KeepAlive</key>
 	<true/>
 	<key>ThrottleInterval</key>
-	<integer>30</integer>
+	<integer>%d</integer>
 	<key>StandardOutPath</key>
 	<string>%s</string>
 	<key>StandardErrorPath</key>
 	<string>%s</string>
 </dict>
 </plist>
-`, watchLabel, xmlEscape(self), envXML.String(), xmlEscape(logPath), xmlEscape(logPath))
+`, xmlEscape(label), argsXML.String(), envXML.String(), throttle, xmlEscape(logPath), xmlEscape(logPath))
 
-	if err := os.MkdirAll(filepath.Dir(plistPath()), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(plistPath(), []byte(plist), 0o644); err != nil {
-		return err
-	}
 	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	_ = exec.Command("launchctl", "bootout", domain+"/"+watchLabel).Run()
-	// bootout returns before the old watch is gone, and bootstrap fails
-	// (error 5) while it is still there.
-	for i := 0; i < 50 && exec.Command("launchctl", "print", domain+"/"+watchLabel).Run() == nil; i++ {
-		time.Sleep(100 * time.Millisecond)
+	if old, err := os.ReadFile(plist); !restart && err == nil && string(old) == data &&
+		exec.Command("launchctl", "print", domain+"/"+label).Run() == nil {
+		return nil
 	}
-	if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath()).CombinedOutput(); err != nil {
+	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(plist, []byte(data), 0o644); err != nil {
+		return err
+	}
+	bootoutLaunchAgent(label)
+	if out, err := exec.Command("launchctl", "bootstrap", domain, plist).CombinedOutput(); err != nil {
 		return fmt.Errorf("launchctl bootstrap: %v: %s", err, strings.TrimSpace(string(out)))
 	}
-	notify("watch is on", "You get a notification when an agent needs you or is done.", "Glass", "")
-	fmt.Printf("Installed %s. It runs now and at every login.\nLog: %s\nStop it with: agentctl watch --uninstall\n", tilde(plistPath()), tilde(logPath))
 	return nil
+}
+
+// bootoutLaunchAgent stops a LaunchAgent and waits until it is gone:
+// bootout returns before that, and a bootstrap fails (error 5) while it is
+// still there.
+func bootoutLaunchAgent(label string) {
+	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
+	_ = exec.Command("launchctl", "bootout", target).Run()
+	for i := 0; i < 50 && exec.Command("launchctl", "print", target).Run() == nil; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func uninstallWatch() error {
 	if runtime.GOOS == "linux" {
 		return uninstallSystemd()
 	}
-	domain := fmt.Sprintf("gui/%d", os.Getuid())
-	_ = exec.Command("launchctl", "bootout", domain+"/"+watchLabel).Run()
+	bootoutLaunchAgent(watchLabel)
 	if err := os.Remove(plistPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}

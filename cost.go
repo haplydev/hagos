@@ -22,8 +22,11 @@ import (
 type price struct{ input, output, cacheRead float64 } // USD per million tokens
 
 // Longest matching prefix wins. Cache writes are 1.25x input (5 minutes) or
-// 2x input (1 hour); cache reads are listed per model.
+// 2x input (1 hour); cache reads are listed per model. The OpenAI models are
+// for Codex (agentctl usage); their cache writes are 1.25x input too.
 var prices = map[string]price{
+	"claude-fable-5-2":  {8, 40, 0.20},
+	"claude-mythos-5-2": {8, 40, 0.20},
 	"claude-fable-5-1":  {10, 50, 0.25},
 	"claude-mythos-5-1": {10, 50, 0.25},
 	"claude-fable-5":    {10, 50, 1.00},
@@ -31,9 +34,22 @@ var prices = map[string]price{
 	"claude-opus-5-5":   {4, 20, 0.20},
 	"claude-opus-5":     {5, 25, 0.50},
 	"claude-opus-4":     {5, 25, 0.50}, // 4.5 - 4.8
+	"claude-sonnet-5-5": {2, 10, 0.10},
 	"claude-sonnet-5":   {2, 10, 0.20},
 	"claude-sonnet-4":   {3, 15, 0.30},
+	"claude-haiku-5-5":  {0.10, 0.50, 0.01}, // cache read not listed: 10% of input, as for the others
 	"claude-haiku-4-5":  {1, 5, 0.10},
+
+	// Standard tier, prompts under 272k tokens (developers.openai.com/api/docs/pricing).
+	"gpt-6.2-astra":       {8, 40, 0.40},
+	"gpt-6.1-sol":         {2, 10, 0.10},
+	"gpt-5.6-sol":         {5, 30, 0.50},
+	"gpt-5.6-terra":       {2, 12, 0.20},
+	"gpt-5.6-luna":        {0.20, 1.20, 0.02},
+	"gpt-5.5":             {5, 30, 0.50},
+	"gpt-5.4-mini":        {0.75, 4.50, 0.075},
+	"gpt-5.4":             {2.50, 15, 0.25},
+	"gpt-5.3-codex-spark": {1.75, 14, 0.175},
 }
 
 func priceFor(model string) (price, bool) {
