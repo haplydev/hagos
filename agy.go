@@ -347,11 +347,11 @@ func askHelper(ctx context.Context, kind, dir, prompt string, dots io.Writer) (s
 	return askClaude(ctx, dir, prompt, dots)
 }
 
-// agyReadOnlySettings blocks shell commands, file writes, web fetches and MCP
-// tools for this session only (never saved), leaving agy's built-in file and
-// search readers so it can study a repo without changing anything or running
-// commands.
-const agyReadOnlySettings = `{"permissions":{"deny":["command(*)","write_file(*)","read_url(*)","mcp(*)"]}}`
+// agyReadOnlySettings blocks shell commands, file writes, web/browser actions,
+// downloads, MCP tools and unsandboxed execution for this session only (never
+// saved), leaving agy's built-in file and search readers so it can study a repo
+// without changing anything, exfiltrating data, or running commands.
+const agyReadOnlySettings = `{"permissions":{"deny":["command(*)","write_file(*)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)","unsandboxed(*)"]}}`
 
 // askAgy runs Antigravity read-only in dir (`agy -p`) and returns its answer.
 // It writes a dot to dots every 15 seconds, so you see it is still busy.

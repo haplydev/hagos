@@ -158,7 +158,7 @@ func TestAskAgyReadOnlyPermissions(t *testing.T) {
 	}
 	data, _ := os.ReadFile(argsFile)
 	args := string(data)
-	for _, want := range []string{"--disable-slash-commands", "--settings", `command(*)`, `write_file(*)`, `read_url(*)`, `mcp(*)`} {
+	for _, want := range []string{"--disable-slash-commands", "--settings", `command(*)`, `write_file(*)`, `read_url(*)`, `execute_url(*)`, `download_url(*)`, `mcp(*)`, `unsandboxed(*)`} {
 		if !strings.Contains(args, want) {
 			t.Errorf("askAgy args missing %q:\n%s", want, args)
 		}
