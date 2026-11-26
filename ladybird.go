@@ -69,9 +69,13 @@ func ladybirdCommand(bin, url, certificate string) []string {
 }
 
 // ladybirdOpen is what makes a running Ladybird open url: Ladybird reads
-// commands as an APC escape sequence on its input.
+// commands as an APC escape sequence on its input. Only http and https
+// pass: the URL may come from .agentctl/share.json, which the agent can
+// write, and a control character would end the command early, or a leading
+// dash make it a Ladybird option.
 func ladybirdOpen(url string) (string, error) {
-	if strings.ContainsFunc(url, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") ||
+		strings.ContainsFunc(url, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return "", fmt.Errorf("not a URL for Ladybird: %q", url)
 	}
 	return "\x1b_ladybird;open;" + url + "\x1b\\", nil

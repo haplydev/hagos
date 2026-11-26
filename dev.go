@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -39,6 +40,10 @@ func (a *app) dev(args []string) error {
 	isMain := t.path == t.repo.Primary
 	if t.cfg.Dev == "" {
 		return fmt.Errorf("no dev command for %s: set dev = \"...\" in the config", t.repo.Name)
+	}
+	browser, err := browserName(t.cfg.Browser)
+	if err != nil {
+		return err
 	}
 
 	fileEnv, err := ensurePorts(t)
@@ -153,7 +158,7 @@ func (a *app) dev(args []string) error {
 		if c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", port), time.Second); err == nil {
 			c.Close()
 			fmt.Println("up.")
-			return a.openApp(t, url, local)
+			return a.openApp(t, browser, url, local)
 		}
 	}
 	fmt.Println()
@@ -219,8 +224,8 @@ func ensurePorts(t *target) (map[string]string, error) {
 // openApp opens the app in the browser the config names. Ladybird opens in
 // a Rex pane: with the Rex backend next to the worktree's agent, with Herdr
 // running in a Rex terminal next to that terminal.
-func (a *app) openApp(t *target, url, local string) error {
-	switch t.cfg.Browser {
+func (a *app) openApp(t *target, browser, url, local string) error {
+	switch browser {
 	case "":
 		return exec.Command("open", url).Run()
 	case "ladybird":
@@ -241,5 +246,15 @@ func (a *app) openApp(t *target, url, local string) error {
 		fmt.Println("Opened it in the ladybird pane in Rex")
 		return nil
 	}
-	return fmt.Errorf("browser = %q: use \"ladybird\", or leave it out for the Mac's browser", t.cfg.Browser)
+	return fmt.Errorf("unknown browser %q", browser)
+}
+
+// browserName checks the browser setting, so a typo stops agentctl dev
+// before it starts anything. Case does not matter.
+func browserName(browser string) (string, error) {
+	switch b := strings.ToLower(browser); b {
+	case "", "ladybird":
+		return b, nil
+	}
+	return "", fmt.Errorf("browser = %q: use \"ladybird\", or leave it out for the Mac's browser", browser)
 }

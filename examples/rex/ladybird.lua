@@ -34,6 +34,9 @@ local function binary()
     local p = HOME .. "/" .. dir .. "/Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird"
     if exists(p) then return p end
   end
+  local r = rex.exec({ "/bin/sh", "-c", "command -v ladybird || command -v Ladybird" }, { timeout = 5 })
+  local found = r and r.ok and r.stdout:match("^%s*(.-)%s*$")
+  if found and found ~= "" then return found end
   error("found no Ladybird build: build it from source or set LADYBIRD_BINARY", 0)
 end
 
@@ -44,7 +47,15 @@ local function profile()
   return data .. "/ladybird-terminal-profile"
 end
 
+-- A control character would end Ladybird's open command early and send
+-- the rest to the page as keys, and a leading dash would be an option.
+local function check(url)
+  if url:find("[%c\127]") or url:find("^%-") then error("not a URL for Ladybird", 0) end
+  return url
+end
+
 local function pane(url)
+  check(url)
   return rex.layout.block{
     flavor = TERMINAL .. ".shell",
     label = LABEL,
@@ -86,7 +97,7 @@ local function show(ctx, url)
   if is_ladybird(ctx.block_id) then
     local ok, err = rex.block.call(TERMINAL, "write", {
       block_id = ctx.block_id,
-      data = "\27_ladybird;open;" .. url .. "\27\\",
+      data = "\27_ladybird;open;" .. check(url) .. "\27\\",
     })
     if not ok then error(err, 0) end
     return

@@ -56,6 +56,12 @@ func TestLadybirdOpen(t *testing.T) {
 	if _, err := ladybirdOpen("http://a/\x1b\\x"); err == nil {
 		t.Error("escape in the URL: want an error")
 	}
+	// The URL from share.json can be written by the agent: no options.
+	for _, bad := range []string{"--remote-debugging", "file:///etc/passwd", "javascript:alert(1)"} {
+		if _, err := ladybirdOpen(bad); err == nil {
+			t.Errorf("%q: want an error", bad)
+		}
+	}
 }
 
 func TestIsLadybird(t *testing.T) {
@@ -72,10 +78,13 @@ func TestLadybirdURL(t *testing.T) {
 	}
 }
 
-func TestOpenAppUnknownBrowser(t *testing.T) {
-	a := &app{h: Rex{}}
-	tg := &target{cfg: Config{Browser: "netscape"}}
-	if err := a.openApp(tg, "http://a", "http://localhost:1"); err == nil || !strings.Contains(err.Error(), "netscape") {
-		t.Errorf("got %v", err)
+func TestBrowserName(t *testing.T) {
+	for in, want := range map[string]string{"": "", "ladybird": "ladybird", "Ladybird": "ladybird"} {
+		if got, err := browserName(in); err != nil || got != want {
+			t.Errorf("%q: got %q, %v", in, got, err)
+		}
+	}
+	if _, err := browserName("netscape"); err == nil || !strings.Contains(err.Error(), "netscape") {
+		t.Errorf("netscape: got %v", err)
 	}
 }
