@@ -23,6 +23,7 @@
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
 # dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
+# browser = "ladybird"            # `agentctl dev` opens the app in a Ladybird pane in Rex (docs/ladybird.md)
 # proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
 # proxy_localhost = true          # send the app Host: localhost:<port>, for apps that only accept localhost (Storybook)
 # https = true                    # open the names over https ({url} becomes https://...); trust the CA with agentctl watch --trust

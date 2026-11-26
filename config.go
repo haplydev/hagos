@@ -44,6 +44,7 @@ type Config struct {
 	ReviewArgs     []string          `toml:"review_args,omitempty"`
 	Dev            string            `toml:"dev,omitempty"`
 	WebPort        string            `toml:"web_port,omitempty"`
+	Browser        string            `toml:"browser,omitempty"` // where agentctl dev opens the app: "" (the Mac's browser) or "ladybird" (a pane in Rex)
 	ProxyPort      int               `toml:"proxy_port,omitempty"`
 	ProxyLocalhost bool              `toml:"proxy_localhost,omitempty"`
 	HTTPS          bool              `toml:"https,omitempty"`

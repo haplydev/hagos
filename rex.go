@@ -409,7 +409,12 @@ func (x Rex) TabCreate(workspaceID, cwd, label string, env map[string]string) (*
 	// in the order Rex gives them in the window's layers, which was the order
 	// they were made in when tried by hand. If Rex orders them another way
 	// (after a terminal is dragged, say), the new one may land in an odd place.
-	terms := wins[i].Terms
+	// The Ladybird pane (ladybird.go) is not one of the tabs: new ones go
+	// next to the others, not next to the browser.
+	terms := slices.DeleteFunc(slices.Clone(wins[i].Terms), func(b rexBlock) bool { return b.Label == ladybirdLabel })
+	if len(terms) == 0 {
+		terms = wins[i].Terms
+	}
 	args := []string{"split", "-b", terms[len(terms)-1].ID, "--label", label, "-c", cwd, "--focus=false", "--json"}
 	switch len(terms) {
 	case 1:
