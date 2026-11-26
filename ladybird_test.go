@@ -13,6 +13,9 @@ func TestLadybirdBinary(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("LADYBIRD_BINARY", "")
+	old := ladybirdApps
+	t.Cleanup(func() { ladybirdApps = old })
+	ladybirdApps = []string{"~/Applications/Ladybird.app"}
 	if _, err := ladybirdBinary(); err == nil {
 		t.Error("no build: want an error")
 	}
@@ -25,6 +28,20 @@ func TestLadybirdBinary(t *testing.T) {
 	}
 	if got, err := ladybirdBinary(); err != nil || got != build {
 		t.Errorf("source build: got %q, %v", got, err)
+	}
+	app := filepath.Join(home, "Applications/Ladybird.app/Contents/MacOS/Ladybird")
+	if err := os.MkdirAll(filepath.Dir(app), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(app, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ladybirdBinary(); got != build {
+		t.Errorf("a source build wins over the app: got %q", got)
+	}
+	_ = os.Remove(build)
+	if got, _ := ladybirdBinary(); got != app {
+		t.Errorf("the app: got %q", got)
 	}
 	t.Setenv("LADYBIRD_BINARY", "/opt/lb")
 	if got, _ := ladybirdBinary(); got != "/opt/lb" {
@@ -65,7 +82,7 @@ func TestLadybirdOpen(t *testing.T) {
 }
 
 func TestIsLadybird(t *testing.T) {
-	for fg, want := range map[string]bool{"Ladybird": true, "/x/Ladybird.app/Contents/MacOS/Ladybird": true, "ladybird": true, "zsh": false, "": false} {
+	for fg, want := range map[string]bool{"Ladybird": true, "/x/Ladybird.app/Contents/MacOS/Ladybird": true, "ladybird": true, "Hub": true, "zsh": false, "": false} {
 		if got := isLadybird(fg); got != want {
 			t.Errorf("%q: got %v", fg, got)
 		}

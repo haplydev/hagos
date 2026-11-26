@@ -6,7 +6,7 @@
 --   require("ladybird")
 --
 -- Then run `rex config reload`. The actions are in the command palette under
--- "Ladybird". See docs/ladybird.md in agentctl for how to build Ladybird.
+-- "Ladybird". Get Ladybird from https://ladybird.org/download/ (see docs/ladybird.md).
 
 local HOME = os.getenv("HOME")
 
@@ -24,8 +24,8 @@ local function exists(path)
   return f ~= nil
 end
 
--- A source build in one of the usual folders; LADYBIRD_BINARY wins. The
--- same places agentctl looks.
+-- LADYBIRD_BINARY, a source build in one of the usual folders, the
+-- downloaded app, then PATH. The same places agentctl looks.
 local function binary()
   local env = os.getenv("LADYBIRD_BINARY")
   if env and env ~= "" then return env end
@@ -34,10 +34,14 @@ local function binary()
     local p = HOME .. "/" .. dir .. "/Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird"
     if exists(p) then return p end
   end
+  for _, app in ipairs({ "/Applications/Ladybird.app", HOME .. "/Applications/Ladybird.app" }) do
+    local p = app .. "/Contents/MacOS/Ladybird"
+    if exists(p) then return p end
+  end
   local r = rex.exec({ "/bin/sh", "-c", "command -v ladybird || command -v Ladybird" }, { timeout = 5 })
   local found = r and r.ok and r.stdout:match("^%s*(.-)%s*$")
   if found and found ~= "" then return found end
-  error("found no Ladybird build: build it from source or set LADYBIRD_BINARY", 0)
+  error("found no Ladybird: download it from https://ladybird.org/download/ or set LADYBIRD_BINARY", 0)
 end
 
 -- The profile keeps cookies and history. agentctl uses the same one.
@@ -83,13 +87,15 @@ local function to_url(text)
   return search_url(text)
 end
 
--- Whether a block runs Ladybird.
+-- Whether a block runs Ladybird. The app's Ladybird starts Hub, which is
+-- what then runs in the pane.
 local function is_ladybird(block_id)
   if not block_id then return false end
   local p = rex.block.call(TERMINAL, "process", { block_id = block_id })
   local fg = p and p.foreground
-  local name = fg and (fg.name or "") or ""
-  return name:gsub("^%-", ""):lower() == "ladybird"
+  if not fg then return false end
+  if (fg.path or ""):find("/Ladybird.app/", 1, true) then return true end
+  return (fg.name or ""):gsub("^%-", ""):lower() == "ladybird"
 end
 
 -- Loads url in the focused Ladybird, or opens Ladybird in a new tab.

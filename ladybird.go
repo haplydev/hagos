@@ -14,7 +14,7 @@ import (
 // draws those images, so with browser = "ladybird" agentctl dev opens the app
 // in a Ladybird pane in Rex instead of in the Mac's browser.
 //
-// Terminal mode is only in builds from source, not in a downloaded app.
+// Terminal mode is in the app from ladybird.org/download (2026.47.8 has it).
 // See docs/ladybird.md.
 
 // ladybirdLabel is the label of the Ladybird pane in Rex.
@@ -26,8 +26,11 @@ var ladybirdBuilds = []string{
 	"dev/github.com/LadybirdBrowser/ladybird",
 }
 
+// ladybirdApps are where the downloaded app usually is.
+var ladybirdApps = []string{"/Applications/Ladybird.app", "~/Applications/Ladybird.app"}
+
 // ladybirdBinary finds a Ladybird to run: LADYBIRD_BINARY, a source build in
-// one of the usual folders, then ladybird on PATH.
+// one of the usual folders, the downloaded app, then ladybird on PATH.
 func ladybirdBinary() (string, error) {
 	if p := os.Getenv("LADYBIRD_BINARY"); p != "" {
 		return p, nil
@@ -39,12 +42,18 @@ func ladybirdBinary() (string, error) {
 			return p, nil
 		}
 	}
+	for _, app := range ladybirdApps {
+		p := filepath.Join(strings.Replace(app, "~", home, 1), "Contents/MacOS/Ladybird")
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+	}
 	for _, name := range []string{"ladybird", "Ladybird"} {
 		if p, err := exec.LookPath(name); err == nil {
 			return p, nil
 		}
 	}
-	return "", errors.New("found no Ladybird build: build it from source (see docs/ladybird.md) or set LADYBIRD_BINARY")
+	return "", errors.New("found no Ladybird: download it from https://ladybird.org/download/ or set LADYBIRD_BINARY")
 }
 
 // ladybirdProfile is where Ladybird keeps cookies and history between runs.
@@ -81,9 +90,11 @@ func ladybirdOpen(url string) (string, error) {
 	return "\x1b_ladybird;open;" + url + "\x1b\\", nil
 }
 
-// isLadybird tells if a pane's foreground program is Ladybird.
+// isLadybird tells if a pane's foreground program is Ladybird. The app's
+// Ladybird starts Hub, the program that then runs in the pane.
 func isLadybird(fg string) bool {
-	return strings.EqualFold(strings.TrimPrefix(filepath.Base(fg), "-"), "ladybird")
+	name := strings.ToLower(strings.TrimPrefix(filepath.Base(fg), "-"))
+	return name == "ladybird" || name == "hub"
 }
 
 // ladybirdURL gives the URL and certificate file to open the app with. An

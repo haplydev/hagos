@@ -334,7 +334,7 @@ The last 30 are in `~/.local/state/agentctl/digests/`, each with its page and pi
 
 `http://main.<repo>.local` is the repo's main checkout, for every repo with a `web_port`, on the port the main checkout uses (its env file, else the base port from `[ports]`). Start its dev server as usual, or with `agentctl dev` in the main checkout: that runs `dev` with main's own env file as it is (no worktree ports, no `[files]`) and opens `main.<repo>.local`. Apps with relative URLs work there as they are. Apps that load their scripts from an absolute `http://localhost:<port>` (like a `JS_DEVSERVER_URL`) need that setting pointed at the name first, and then `localhost:<port>` stops loading them; agentctl never changes the main checkout for you.
 
-**In the terminal.** With `browser = "ladybird"`, `agentctl dev` opens the app in [Ladybird](https://ladybird.org) in a [Rex](https://www.superlogical.com/rex) pane, not in the Mac's browser. Ladybird must be built from source. See [docs/ladybird.md](docs/ladybird.md), which also has Rex palette actions for opening any page in Ladybird.
+**In the terminal.** With `browser = "ladybird"`, `agentctl dev` opens the app in [Ladybird](https://ladybird.org) in a [Rex](https://www.superlogical.com/rex) pane, not in the Mac's browser. Get Ladybird from [ladybird.org/download](https://ladybird.org/download/). See [docs/ladybird.md](docs/ladybird.md), which also has Rex palette actions for opening any page in Ladybird.
 
 The watch service makes this work:
 - It publishes each name with `dns-sd -lo`: mDNS on the local-only interface, so macOS resolves it to 127.0.0.1/::1 without `/etc/hosts` or sudo, and nothing is announced on the network.
