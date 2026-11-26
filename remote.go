@@ -427,9 +427,12 @@ func (rm *remote) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 		err = checkNewLoop(repo, body.Name)
 	}
 	var j *job
+	helper := ""
 	if err == nil {
+		cfg, _ := loadConfig(repo)
+		helper = helperHarness(cfg)
 		j = &job{ID: strconv.FormatInt(time.Now().UnixNano(), 36), Text: "New loop " + body.Name,
-			Repo: repo.Name, Harness: "claude-code", Status: "running", Started: time.Now(), Loop: body.Name}
+			Repo: repo.Name, Harness: harnessName(firstNonEmpty(helper, "claude")), Status: "running", Started: time.Now(), Loop: body.Name}
 		err = rm.addDraft(j)
 	}
 	if err != nil {
@@ -438,7 +441,7 @@ func (rm *remote) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Printf("phone loop: writing a template for %s\n", body.Name)
 	go func() {
-		// A hung claude must not keep the job running for good.
+		// A hung helper must not keep the job running for good.
 		ctx, cancel := context.WithTimeout(context.Background(), loopDraftTimeout)
 		defer cancel()
 		text, err := draftLoopTemplate(ctx, repo, body.Name, strings.TrimSpace(body.Want), jobWriter{rm, j})
@@ -451,7 +454,7 @@ func (rm *remote) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 			j.Status, j.Draft = "done", text
 		})
 	}()
-	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Claude is writing %s. The draft shows up here.", body.Name)})
+	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("%s is writing %s. The draft shows up here.", helperDisplayName(helper), body.Name)})
 }
 
 // loopDraftTimeout is how long Claude gets to write a template from the

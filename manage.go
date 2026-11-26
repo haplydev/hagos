@@ -225,7 +225,7 @@ func (a *app) list() error {
 		return err
 	}
 	if counted > 0 {
-		fmt.Printf("\nCost at API prices, all Claude sessions in each worktree: %s total\n", formatUSD(total, true))
+		fmt.Printf("\nCost at API prices, all sessions in each worktree: %s total\n", formatUSD(total, true))
 	}
 	waiting, failed := 0, 0
 	for _, it := range loadQueue().Items {

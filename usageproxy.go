@@ -208,6 +208,8 @@ func installUsage(auto bool) error {
 			title, how = toolTitles[toolCodex], "tokens, cost and plan limits from its logs"
 		case "pi":
 			title, how = toolTitles[toolPi], "tokens and cost from its logs"
+		case "agy":
+			title, how = toolTitles[toolAntigravity], "tokens and cost from its logs"
 		}
 		fmt.Printf("  %-16s %s\n", title, how)
 	}

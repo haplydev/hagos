@@ -100,15 +100,14 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 // lastReply is the text of the agent's answer to sent, from a session log
 // of the worktree written since `since`. A reviewer of the same harness
 // logs to the same folder, so only a log with our prompt in it counts.
-// Only harnesses whose logs agentctl reads (Claude Code, Pi) have one;
-// else "".
+// Only harnesses whose logs agentctl reads (Claude Code, Pi, Antigravity)
+// have one; else "".
 func lastReply(kind, worktree, sent string, since time.Time) string {
 	h, _ := harnessFor(kind)
-	if h.sessions == nil {
+	if h.logs == nil || h.reply == nil {
 		return ""
 	}
-	// Subagents keep their logs in folders below; the agent's own are here.
-	logs, _ := filepath.Glob(filepath.Join(h.sessions(worktree), "*.jsonl"))
+	logs := h.logs(worktree, false)
 	type log struct {
 		path string
 		at   time.Time
@@ -121,7 +120,7 @@ func lastReply(kind, worktree, sent string, since time.Time) string {
 	}
 	slices.SortFunc(fresh, func(a, b log) int { return b.at.Compare(a.at) })
 	for _, l := range fresh {
-		if reply, ok := logReply(l.path, sent); ok {
+		if reply, ok := h.reply(l.path, sent); ok {
 			return reply
 		}
 	}

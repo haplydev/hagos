@@ -223,6 +223,7 @@ func reviews(dir string) []review {
 var pluginLists = map[string][]string{
 	"claude": {"claude", "plugin", "list"},
 	"codex":  {"codex", "plugin", "list"},
+	"agy":    {"agy", "plugin", "list"},
 }
 
 // hasWhiteboardPlugin tells whether the agent kind has the Whiteboard tools.

@@ -36,6 +36,7 @@ func TestRexAgent(t *testing.T) {
 	}{
 		{"claude working", rexBlock{ID: "block:1", Label: "fix-login", Fg: "claude", App: "claude-code", State: "working"}, true, "claude", "fix-login", "working"},
 		{"codex without a label", rexBlock{Label: "shell", Fg: "codex", App: "codex", State: "blocked"}, true, "codex", "codex", "blocked"},
+		{"antigravity binary name", rexBlock{Label: "agy", Fg: "antigravity", App: "antigravity", State: "working"}, true, "agy", "agy", "working"},
 		{"startup dialog: no record yet", rexBlock{Label: "a", Fg: "claude"}, true, "claude", "a", "unknown"},
 		{"error needs a look", rexBlock{Label: "a", Fg: "claude", State: "error"}, true, "claude", "a", "blocked"},
 		{"a done record left after the agent ended", rexBlock{Label: "a", Fg: "zsh", App: "claude-code", State: "done"}, false, "", "", ""},

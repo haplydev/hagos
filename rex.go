@@ -624,8 +624,8 @@ func setRexAgentName(block, name string) {
 // name is the name it was started with, when we know it.
 func (b rexBlock) agent(windowID, name string) (Agent, bool) {
 	kind := ""
-	if hasHarness(b.Fg) {
-		kind = b.Fg
+	if h, ok := harnessFor(b.Fg); ok {
+		kind = h.kind
 	}
 	if k := rexKind(b.App); k != "" && kind != "" {
 		kind = k
@@ -769,7 +769,7 @@ func (x Rex) AgentStart(name, kind, paneID string, agentArgs []string) (blocked 
 		if status != "unknown" {
 			return status == "blocked", nil
 		}
-		if fg == kind && time.Since(start) > rexDialogWait {
+		if harnessKind(fg) == kind && time.Since(start) > rexDialogWait {
 			return true, nil
 		}
 	}

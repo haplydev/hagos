@@ -7,15 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 )
 
 // makeLoopTemplate is loop add for a loop that does not exist yet: when r
 // has no loop called name and there is no template for it, it asks what
-// the loop should do, and Claude writes the template in
-// ~/.config/agentctl/loops. Without the claude CLI it does nothing, and
+// the loop should do, and Claude or Antigravity writes the template in
+// ~/.config/agentctl/loops. Without either CLI it does nothing, and
 // turnLoop says how to write one by hand.
 func makeLoopTemplate(r *Repo, name string) error {
 	cfg, err := loadConfig(r)
@@ -28,7 +27,7 @@ func makeLoopTemplate(r *Repo, name string) error {
 	if _, err := os.Stat(loopTemplatePath(name)); err == nil {
 		return nil
 	}
-	if _, err := exec.LookPath("claude"); err != nil {
+	if helperHarness(cfg) == "" {
 		return nil
 	}
 	if err := checkLoopName(name); err != nil {
@@ -66,7 +65,7 @@ func checkLoopName(name string) error {
 }
 
 // checkNewLoop says why r cannot get a new template called name: a bad
-// name, a loop or template by that name, or no claude CLI to write it.
+// name, a loop or template by that name, or no CLI to write it.
 func checkNewLoop(r *Repo, name string) error {
 	if err := checkLoopName(name); err != nil {
 		return err
@@ -81,22 +80,27 @@ func checkNewLoop(r *Repo, name string) error {
 	if _, err := os.Stat(loopTemplatePath(name)); err == nil {
 		return fmt.Errorf("there is a template called %s already: %s", name, tilde(loopTemplatePath(name)))
 	}
-	if _, err := exec.LookPath("claude"); err != nil {
-		return errors.New("claude is not on PATH, and it writes the template")
+	if helperHarness(cfg) == "" {
+		return errors.New("claude or agy is not on PATH, and one of them writes the template")
 	}
 	return nil
 }
 
-// draftLoopTemplate asks Claude, in r, for a template for a loop that
-// does what want says. When the draft is not valid, it asks once more
-// with the problem. out gets what goes on.
+// draftLoopTemplate asks Claude or Antigravity, in r, for a template for a
+// loop that does what want says. When the draft is not valid, it asks once
+// more with the problem. out gets what goes on.
 func draftLoopTemplate(ctx context.Context, r *Repo, name, want string, out io.Writer) (string, error) {
+	cfg, _ := loadConfig(r)
+	helper := helperHarness(cfg)
+	if helper == "" {
+		helper = "claude"
+	}
 	prompt := loopTemplatePrompt(r, name, want)
-	fmt.Fprintln(out, "Asking Claude to write the template...")
+	fmt.Fprintf(out, "Asking %s to write the template...\n", helperDisplayName(helper))
 	var text string
 	var lastErr error
 	for attempt := 1; attempt <= 2; attempt++ {
-		answer, err := askClaude(ctx, r.Primary, prompt, out)
+		answer, err := askHelper(ctx, helper, r.Primary, prompt, out)
 		if err != nil {
 			return "", err
 		}
@@ -200,7 +204,7 @@ Settings (leave out the ones where the default is right):
 - ship: true (default) opens a ready PR, "draft" a draft PR, false makes a report: no code and no PR. Use false when the user wants to know something, not to change code.
 - free_at: when a run stops being busy: "pr" (default) when its PR is out, "idle" when its first turn ended, "gone" when its worktree is removed.
 - harness: the agent CLI: %[6]s (default: the repo's harness). Only set it when the user asks.
-- model and effort: the model as provider/model (anthropic/fable, anthropic/opus, anthropic/sonnet, anthropic/haiku, openai/<name>; claude-code runs anthropic models, codex openai, %[7]s any) and how hard it thinks (claude-code: low, medium, high, xhigh, max). Default: the harness's own. Only set them when the user asks.
+- model and effort: the model as provider/model (anthropic/fable, anthropic/opus, anthropic/sonnet, anthropic/haiku, google/gemini-4-neon, openai/<name>; claude-code runs anthropic models, codex openai, antigravity google/anthropic/openai, %[7]s any) and how hard it thinks (claude-code and antigravity: low, medium, high, xhigh, max). Default: the harness's own. Only set them when the user asks.
 
 The prompt tells the agent what to do in one run: what to look for, how to pick one thing, how big a change may be, and when there is nothing to do. One run does one piece of work. Write it short and plain.
 

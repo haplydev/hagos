@@ -209,7 +209,13 @@ func (a *app) machineAdd(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !info.has("claude") {
+	if a.cfg.kind() == "agy" {
+		if !info.has("agy") {
+			fmt.Printf("! Antigravity (agy) is not installed on %s. Install it there and run `agy` once to log in.\n", m.Name)
+		} else {
+			step("agy is installed")
+		}
+	} else if !info.has("claude") {
 		if confirm("Claude Code is not installed on " + m.Name + ". Install it (claude.ai/install.sh)?") {
 			if err := m.shTTY("curl -fsSL https://claude.ai/install.sh | bash"); err != nil {
 				return err
@@ -390,12 +396,14 @@ func (a *app) hubConfigFor(m Machine) (string, error) {
 }
 
 // hubIdentity is what a machine gets from the hub besides config: its name
-// in the fleet, your git identity, and your Claude instructions.
+// in the fleet, your git identity, and your global agent instructions.
 type hubIdentity struct {
 	Name     string `json:"name"`
 	GitName  string `json:"git_name,omitempty"`
 	GitEmail string `json:"git_email,omitempty"`
 	ClaudeMD string `json:"claude_md,omitempty"`
+	GeminiMD string `json:"gemini_md,omitempty"`
+	AgentsMD string `json:"agents_md,omitempty"`
 }
 
 func identityFor(m Machine) hubIdentity {
@@ -405,6 +413,12 @@ func identityFor(m Machine) hubIdentity {
 	home, _ := os.UserHomeDir()
 	if data, err := os.ReadFile(filepath.Join(home, ".claude", "CLAUDE.md")); err == nil {
 		id.ClaudeMD = string(data)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, ".gemini", "config", "GEMINI.md")); err == nil {
+		id.GeminiMD = string(data)
+	}
+	if data, err := os.ReadFile(filepath.Join(home, ".gemini", "config", "AGENTS.md")); err == nil {
+		id.AgentsMD = string(data)
 	}
 	return id
 }

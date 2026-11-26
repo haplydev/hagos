@@ -546,6 +546,10 @@ func TestDescribeWork(t *testing.T) {
 		{"claude", "~/dev/myapp/.worktrees/eng-1", ""},
 		{"claude", "", ""},
 		{"pi", "π - " + filepath.Base(wt), ""},
+		{"agy", "agy", ""},
+		{"agy", "agy -i", ""},
+		{"agy", "Antigravity", ""},
+		{"agy", "Antigravity hooks", "Antigravity hooks"},
 	}
 	for _, c := range cases {
 		if got := describeWork(c.kind, c.title, wt); got != c.want {
@@ -1312,6 +1316,10 @@ func TestModelArgs(t *testing.T) {
 		{"pi", "openrouter/anthropic/opus", "", "--model openrouter/anthropic/opus"},
 		{"pi", "sonnet", "", "--model sonnet"},
 		{"agy", "", "", ""},
+		{"agy", "google/gemini-4-neon", "high", "--model gemini-4-neon --effort high"},
+		{"agy", "anthropic/claude-opus-5-5", "medium", "--model claude-opus-5-5 --effort medium"},
+		{"agy", "openai/gpt-oss-120b", "", "--model gpt-oss-120b"},
+		{"agy", "gemini-4-neon-high", "", "--model gemini-4-neon-high"},
 		{"omp", "anthropic/opus", "high", "--model anthropic/opus --thinking high"},
 		{"opencode", "anthropic/opus", "", "--model anthropic/opus"},
 	}
@@ -1324,7 +1332,7 @@ func TestModelArgs(t *testing.T) {
 			t.Errorf("%v: got %q, want %q", c, got, c.want)
 		}
 	}
-	for _, bad := range [][3]string{{"claude", "", "ultra"}, {"claude", "openai/gpt-x", ""}, {"codex", "anthropic/opus", ""}, {"agy", "x", ""}, {"opencode", "", "high"}} {
+	for _, bad := range [][3]string{{"claude", "", "ultra"}, {"claude", "openai/gpt-x", ""}, {"codex", "anthropic/opus", ""}, {"agy", "xai/grok", ""}, {"agy", "", "ultra"}, {"opencode", "", "high"}} {
 		if _, err := modelArgs(bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("%v: want an error", bad)
 		}
@@ -2065,8 +2073,11 @@ func TestHarnessTable(t *testing.T) {
 		if h.providers != nil && !h.model {
 			t.Errorf("%s: providers without --model", h.name)
 		}
-		if (h.sessions == nil) != (h.cost == nil) {
-			t.Errorf("%s: sessions and cost go together", h.name)
+		if (h.logs == nil) != (h.cost == nil) {
+			t.Errorf("%s: logs and cost go together", h.name)
+		}
+		if (h.logs == nil) != (h.reply == nil) {
+			t.Errorf("%s: logs and reply go together", h.name)
 		}
 		if got, ok := harnessFor(h.kind); !ok || got.name != h.name {
 			t.Errorf("harnessFor(%q) = %q, %v", h.kind, got.name, ok)
