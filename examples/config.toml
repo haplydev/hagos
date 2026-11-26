@@ -64,8 +64,7 @@
 # [digest]                        # a summary each morning of what changed in your repos (README: Digest)
 # at = ["07:00"]                  # when it is sent (default 07:00); days = ["mon", ...] like loops
 # repos = ["myapp"]               # default: every repo agentctl finds that has commits by you
-# harness = "claude-code"         # claude-code or antigravity (default: your harness, else whichever is installed)
-# model = "sonnet"                # the model that writes it (default: sonnet for Claude, agy's default for Antigravity)
+# model = "sonnet"                # the Claude model that writes it
 #
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000

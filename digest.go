@@ -22,11 +22,10 @@ import (
 // DigestConfig is [digest]: each morning the watch service sends you a
 // summary of what changed in your repos since the last one.
 type DigestConfig struct {
-	At      []string `toml:"at,omitempty"`      // times of day (default ["07:00"])
-	Days    []string `toml:"days,omitempty"`    // the days it is sent (default: every day)
-	Repos   []string `toml:"repos,omitempty"`   // only these repos (default: every repo agentctl finds)
-	Harness string   `toml:"harness,omitempty"` // claude-code or antigravity (default: the configured harness, else whichever is installed)
-	Model   string   `toml:"model,omitempty"`   // the model that writes it (default sonnet for Claude, agy's default for Antigravity)
+	At    []string `toml:"at,omitempty"`    // times of day (default ["07:00"])
+	Days  []string `toml:"days,omitempty"`  // the days it is sent (default: every day)
+	Repos []string `toml:"repos,omitempty"` // only these repos (default: every repo agentctl finds)
+	Model string   `toml:"model,omitempty"` // the Claude model that writes it (default sonnet)
 }
 
 func (d DigestConfig) check() error {
@@ -323,7 +322,7 @@ func makeDigest(cfg Config, st digestState, fetch bool, mediaDir string) digest 
 		}
 	}
 	text := plainDigest(d)
-	if out, err := writeDigest(cfg, d); err == nil && strings.TrimSpace(out) != "" {
+	if out, err := claudeDigest(cfg.Digest.model(), d); err == nil && strings.TrimSpace(out) != "" {
 		text = strings.TrimSpace(out)
 	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "digest: %v\n", err)
@@ -469,44 +468,6 @@ func trimBody(body string, n int) string {
 	return body
 }
 
-// writeDigest asks Claude or Antigravity to write the summary.
-func writeDigest(cfg Config, d digest) (string, error) {
-	kind := ""
-	if cfg.Digest != nil && cfg.Digest.Harness != "" {
-		kind = harnessKind(cfg.Digest.Harness)
-	}
-	if kind == "" {
-		kind = helperHarness(cfg)
-	}
-	switch kind {
-	case "agy":
-		return agyDigest(cfg.Digest.Model, d)
-	case "claude":
-		return claudeDigest(cfg.Digest.model(), d)
-	case "":
-		return "", errors.New("claude or agy is not on PATH, so the digest lists the commits")
-	default:
-		return "", fmt.Errorf("digest.harness %q is not supported (use claude-code or antigravity)", cfg.Digest.Harness)
-	}
-}
-
-// agyDigest asks Antigravity to write the summary. agy takes -p as an
-// argument (not stdin), so the prompt is kept well below Linux's 128 KB
-// per-argument limit.
-func agyDigest(model string, d digest) (string, error) {
-	if _, err := exec.LookPath("agy"); err != nil {
-		return "", errors.New("agy is not on PATH, so the digest lists the commits")
-	}
-	me, _ := git(".", "config", "--global", "user.name")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	dir := stateDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	return askAgy(ctx, dir, fitPromptLimit(d, me, maxAgyPromptBytes), true, model, nil)
-}
-
 // claudeDigest asks Claude, without tools, to write the summary.
 func claudeDigest(model string, d digest) (string, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
@@ -531,27 +492,20 @@ func claudeDigest(model string, d digest) (string, error) {
 }
 
 // maxPromptBytes keeps the prompt well inside the model's context.
-const (
-	maxPromptBytes    = 200_000
-	maxAgyPromptBytes = 100_000
-)
+const maxPromptBytes = 200_000
 
 // fitPrompt is the prompt, without the details when it is too long, and
 // cut at a line end when even that is too long.
 func fitPrompt(d digest, me string) string {
-	return fitPromptLimit(d, me, maxPromptBytes)
-}
-
-func fitPromptLimit(d digest, me string, limit int) string {
 	p := digestPrompt(d, me, true)
-	if len(p) <= limit {
+	if len(p) <= maxPromptBytes {
 		return p
 	}
 	p = digestPrompt(d, me, false)
-	if len(p) <= limit {
+	if len(p) <= maxPromptBytes {
 		return p
 	}
-	cut := strings.LastIndex(p[:limit], "\n")
+	cut := strings.LastIndex(p[:maxPromptBytes], "\n")
 	return p[:cut+1] + "(the rest is cut: too many commits)\n"
 }
 

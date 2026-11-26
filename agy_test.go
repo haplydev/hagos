@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -130,6 +132,36 @@ func TestAgyCostTitleAndReply(t *testing.T) {
 	}
 	if got := lastReply("agy", wt, "something not sent", now.Add(-time.Minute)); got != "" {
 		t.Errorf("lastReply for unknown prompt = %q, want empty", got)
+	}
+
+	// Lookup through a symlink resolves to the same cached workspace entry.
+	link := filepath.Join(home, "wt-link")
+	if err := os.Symlink(wt, link); err != nil {
+		t.Fatal(err)
+	}
+	if got := agyTitle(link); got != "Fix checkout totals" {
+		t.Errorf("agyTitle via symlink = %q", got)
+	}
+}
+
+func TestAskAgyReadOnlyPermissions(t *testing.T) {
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args.txt")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + shellQuote(argsFile) + "\nprintf '{\"status\":\"SUCCESS\",\"response\":\"ok\"}\\n'\n"
+	if err := os.WriteFile(filepath.Join(dir, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	got, err := askAgy(context.Background(), dir, "study repo", io.Discard)
+	if err != nil || got != "ok" {
+		t.Fatalf("askAgy = %q, %v", got, err)
+	}
+	data, _ := os.ReadFile(argsFile)
+	args := string(data)
+	for _, want := range []string{"--disable-slash-commands", "--settings", `command(*)`, `write_file(*)`, `read_url(*)`, `mcp(*)`} {
+		if !strings.Contains(args, want) {
+			t.Errorf("askAgy args missing %q:\n%s", want, args)
+		}
 	}
 }
 

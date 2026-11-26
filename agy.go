@@ -31,23 +31,23 @@ func agyDataDir() string {
 }
 
 type agyConv struct {
-	id         string
-	title      string
-	updatedAt  time.Time
-	workspaces []string
+	id        string
+	title     string
+	updatedAt time.Time
 }
 
 var agyMetaCache struct {
 	sync.Mutex
-	path  string
-	mtime time.Time
-	size  int64
-	convs []agyConv
+	path        string
+	mtime       time.Time
+	size        int64
+	byWorkspace map[string][]agyConv
 }
 
-// agyConversations reads conversation_metadata.json, cached by path, size and
-// modification time so list does not decode it for every worktree.
-func agyConversations() []agyConv {
+// agyConversationsFor returns the conversations in conversation_metadata.json
+// for dir (resolved once). The file is decoded and its workspace paths
+// resolved once per change, so list does not run EvalSymlinks N*M times.
+func agyConversationsFor(dirReal string) []agyConv {
 	path := filepath.Join(agyDataDir(), "cache", "conversation_metadata.json")
 	st, err := os.Stat(path)
 	if err != nil {
@@ -56,18 +56,18 @@ func agyConversations() []agyConv {
 	agyMetaCache.Lock()
 	defer agyMetaCache.Unlock()
 	if agyMetaCache.path == path && agyMetaCache.size == st.Size() && agyMetaCache.mtime.Equal(st.ModTime()) {
-		return agyMetaCache.convs
+		return agyMetaCache.byWorkspace[dirReal]
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	convs := parseAgyMetadata(data)
-	agyMetaCache.path, agyMetaCache.size, agyMetaCache.mtime, agyMetaCache.convs = path, st.Size(), st.ModTime(), convs
-	return convs
+	byWS := parseAgyMetadata(data)
+	agyMetaCache.path, agyMetaCache.size, agyMetaCache.mtime, agyMetaCache.byWorkspace = path, st.Size(), st.ModTime(), byWS
+	return byWS[dirReal]
 }
 
-func parseAgyMetadata(data []byte) []agyConv {
+func parseAgyMetadata(data []byte) map[string][]agyConv {
 	var doc struct {
 		Conversations map[string]struct {
 			Summary struct {
@@ -82,22 +82,26 @@ func parseAgyMetadata(data []byte) []agyConv {
 	if json.Unmarshal(data, &doc) != nil {
 		return nil
 	}
-	convs := make([]agyConv, 0, len(doc.Conversations))
+	byWS := map[string][]agyConv{}
 	for key, entry := range doc.Conversations {
 		id := firstNonEmpty(entry.Summary.ID, key)
 		if id == "" {
 			continue
 		}
-		var ws []string
+		at, _ := time.Parse(time.RFC3339Nano, firstNonEmpty(entry.Summary.UpdatedAt, entry.LastModified))
+		conv := agyConv{id: id, title: strings.TrimSpace(entry.Summary.Title), updatedAt: at}
+		seen := map[string]bool{}
 		for _, uri := range entry.Summary.WorkspaceURIs {
 			if p := fileURIPath(uri); p != "" {
-				ws = append(ws, p)
+				resolved := realPath(p)
+				if !seen[resolved] {
+					seen[resolved] = true
+					byWS[resolved] = append(byWS[resolved], conv)
+				}
 			}
 		}
-		at, _ := time.Parse(time.RFC3339Nano, firstNonEmpty(entry.Summary.UpdatedAt, entry.LastModified))
-		convs = append(convs, agyConv{id: id, title: strings.TrimSpace(entry.Summary.Title), updatedAt: at, workspaces: ws})
 	}
-	return convs
+	return byWS
 }
 
 // fileURIPath turns file:///Users/me/my%20repo into /Users/me/my repo.
@@ -108,23 +112,43 @@ func fileURIPath(uri string) string {
 	return uri
 }
 
+var agyLastCache struct {
+	sync.Mutex
+	path  string
+	mtime time.Time
+	size  int64
+	byDir map[string]string
+}
+
 // agyLastConversation returns the conversation id in last_conversations.json
-// for dir, if any.
-func agyLastConversation(dir string) string {
-	data, err := os.ReadFile(filepath.Join(agyDataDir(), "cache", "last_conversations.json"))
+// for dirReal (already resolved), cached by file size and mtime.
+func agyLastConversation(dirReal string) string {
+	path := filepath.Join(agyDataDir(), "cache", "last_conversations.json")
+	st, err := os.Stat(path)
 	if err != nil {
 		return ""
 	}
-	var m map[string]string
-	if json.Unmarshal(data, &m) != nil {
+	agyLastCache.Lock()
+	defer agyLastCache.Unlock()
+	if agyLastCache.path == path && agyLastCache.size == st.Size() && agyLastCache.mtime.Equal(st.ModTime()) {
+		return agyLastCache.byDir[dirReal]
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return ""
 	}
-	for p, id := range m {
-		if id != "" && samePath(p, dir) {
-			return id
+	var raw map[string]string
+	if json.Unmarshal(data, &raw) != nil {
+		return ""
+	}
+	byDir := make(map[string]string, len(raw))
+	for p, id := range raw {
+		if id != "" {
+			byDir[realPath(p)] = id
 		}
 	}
-	return ""
+	agyLastCache.path, agyLastCache.size, agyLastCache.mtime, agyLastCache.byDir = path, st.Size(), st.ModTime(), byDir
+	return byDir[dirReal]
 }
 
 // agyLogFiles returns the transcript logs of all Antigravity conversations in
@@ -132,6 +156,7 @@ func agyLastConversation(dir string) string {
 // is preferred so long answers are not cut off; with subagents == true (for cost),
 // the smaller transcript.jsonl is used.
 func agyLogFiles(dir string, subagents bool) []string {
+	dirReal := realPath(dir)
 	seen := map[string]bool{}
 	var ids []string
 	add := func(id string) {
@@ -140,15 +165,10 @@ func agyLogFiles(dir string, subagents bool) []string {
 			ids = append(ids, id)
 		}
 	}
-	for _, c := range agyConversations() {
-		for _, ws := range c.workspaces {
-			if samePath(ws, dir) {
-				add(c.id)
-				break
-			}
-		}
+	for _, c := range agyConversationsFor(dirReal) {
+		add(c.id)
 	}
-	add(agyLastConversation(dir))
+	add(agyLastConversation(dirReal))
 
 	brain := filepath.Join(agyDataDir(), "brain")
 	var files []string
@@ -173,18 +193,11 @@ func agyLogFiles(dir string, subagents bool) []string {
 func agyTitle(dir string) string {
 	var best agyConv
 	found := false
-	for _, c := range agyConversations() {
+	for _, c := range agyConversationsFor(realPath(dir)) {
 		if c.title == "" {
 			continue
 		}
-		matched := false
-		for _, ws := range c.workspaces {
-			if samePath(ws, dir) {
-				matched = true
-				break
-			}
-		}
-		if matched && (!found || c.updatedAt.After(best.updatedAt)) {
+		if !found || c.updatedAt.After(best.updatedAt) {
 			best, found = c, true
 		}
 	}
@@ -301,10 +314,11 @@ func agyLogReply(path, sent string) (reply string, ok bool) {
 	return reply, ok
 }
 
-// helperHarness picks the CLI agentctl uses for non-interactive helper tasks
-// (config init, drafting loop templates, morning digests): the configured
-// harness when it is Claude Code or Antigravity and installed, else whichever
-// of the two is on PATH.
+// helperHarness picks the CLI agentctl uses for read-only repo helper tasks
+// (config init, drafting loop templates): the configured harness when it is
+// Claude Code or Antigravity and installed, else whichever of the two is on
+// PATH. Digests stay on Claude only, since agy has no flag that turns all
+// tools off for untrusted commit/PR text.
 func helperHarness(cfg Config) string {
 	order := []string{"claude", "agy"}
 	if cfg.kind() == "agy" {
@@ -328,49 +342,40 @@ func helperDisplayName(kind string) string {
 // askHelper runs a read-only prompt with either Claude Code or Antigravity.
 func askHelper(ctx context.Context, kind, dir, prompt string, dots io.Writer) (string, error) {
 	if kind == "agy" {
-		return askAgy(ctx, dir, prompt, true, "", dots)
+		return askAgy(ctx, dir, prompt, dots)
 	}
 	return askClaude(ctx, dir, prompt, dots)
 }
 
-// askAgy runs Antigravity non-interactively (`agy -p`) and returns its answer.
-// With readOnly, --mode plan keeps it from changing files.
-func askAgy(ctx context.Context, dir, prompt string, readOnly bool, model string, dots io.Writer) (string, error) {
-	args := []string{"-p", prompt, "--output-format", "json"}
-	if readOnly {
-		args = append(args, "--mode", "plan")
-	}
-	if model != "" {
-		m, err := harnessModel("agy", model)
-		if err != nil {
-			return "", err
-		}
-		args = append(args, "--model", m)
-	}
-	cmd := exec.CommandContext(ctx, "agy", args...)
+// agyReadOnlySettings blocks shell commands, file writes, web fetches and MCP
+// tools for this session only (never saved), leaving agy's built-in file and
+// search readers so it can study a repo without changing anything or running
+// commands.
+const agyReadOnlySettings = `{"permissions":{"deny":["command(*)","write_file(*)","read_url(*)","mcp(*)"]}}`
+
+// askAgy runs Antigravity read-only in dir (`agy -p`) and returns its answer.
+// It writes a dot to dots every 15 seconds, so you see it is still busy.
+func askAgy(ctx context.Context, dir, prompt string, dots io.Writer) (string, error) {
+	cmd := exec.CommandContext(ctx, "agy", "-p", prompt,
+		"--output-format", "json",
+		"--disable-slash-commands",
+		"--settings", agyReadOnlySettings)
 	cmd.Dir = dir
-	if dots != nil {
-		cmd.Stderr = os.Stderr
-	}
-	var done chan struct{}
-	if dots != nil {
-		done = make(chan struct{})
-		go func() {
-			for {
-				select {
-				case <-done:
-					return
-				case <-time.After(15 * time.Second):
-					fmt.Fprint(dots, ".")
-				}
+	cmd.Stderr = os.Stderr
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(15 * time.Second):
+				fmt.Fprint(dots, ".")
 			}
-		}()
-	}
+		}
+	}()
 	out, err := cmd.Output()
-	if done != nil {
-		close(done)
-		fmt.Fprintln(dots)
-	}
+	close(done)
+	fmt.Fprintln(dots)
 	if ctx.Err() == context.DeadlineExceeded {
 		return "", errors.New("agy did not answer in time")
 	}
