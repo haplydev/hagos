@@ -1,0 +1,334 @@
+package main
+
+import (
+	"bufio"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func writeLog(t *testing.T, dir, name string, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
+
+func TestClaudeUsage(t *testing.T) {
+	path := writeLog(t, t.TempDir(), "s.jsonl",
+		`{"type":"user","timestamp":"2026-11-20T10:00:00Z","message":{"role":"user","content":"hi"}}`,
+		// One message, logged once per content block.
+		`{"type":"assistant","timestamp":"2026-11-20T10:00:01Z","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":100,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200}}}`,
+		`{"type":"assistant","timestamp":"2026-11-20T10:00:02Z","message":{"id":"msg_1","model":"claude-opus-5-5","usage":{"input_tokens":10,"output_tokens":100,"cache_read_input_tokens":1000,"cache_creation_input_tokens":200}}}`,
+		`{"type":"assistant","timestamp":"2026-11-20T10:00:03Z","message":{"id":"msg_2","model":"<synthetic>","usage":{"input_tokens":0,"output_tokens":0}}}`,
+		`{"type":"assistant","timestamp":"2026-11-20T10:00:04Z","message":{"id":"msg_3","model":"claude-new-9","usage":{"input_tokens":5,"output_tokens":5}}}`,
+	)
+	fu := claudeUsage(path)
+	if len(fu.Replies) != 2 {
+		t.Fatalf("replies = %+v, want msg_1 and msg_3", fu.Replies)
+	}
+	r := fu.Replies[0]
+	want := tokenCount{Input: 10, Output: 100, CacheRead: 1000, CacheWrite: 200}
+	// Opus 5.5: $4 in, $20 out, $0.20 cache read, cache write 1.25x input.
+	wantUSD := (10*4 + 100*20 + 1000*0.20 + 200*4*1.25) / 1e6
+	if r.ID != "msg_1" || r.Tokens != want || !near(r.USD, wantUSD) || !r.Priced || r.Day != logDay("2026-11-20T10:00:01Z") {
+		t.Errorf("msg_1 = %+v, want tokens %+v and $%v", r, want, wantUSD)
+	}
+	if fu.Replies[1].Priced {
+		t.Errorf("an unknown model is not priced: %+v", fu.Replies[1])
+	}
+}
+
+func TestCodexUsage(t *testing.T) {
+	dir := t.TempDir()
+	// A new log: one record per reply (the second is a repeat), and limits.
+	path := writeLog(t, dir, "new.jsonl",
+		`{"timestamp":"2026-11-26T08:00:30Z","type":"turn_context","payload":{"model":"gpt-6.1-sol"}}`,
+		`{"timestamp":"2026-11-26T08:00:31Z","type":"token_usage_record","payload":{"response_id":"resp_1","usage":{"input_tokens":1000,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":50}}}`,
+		`{"timestamp":"2026-11-26T08:00:31Z","type":"token_usage_record","payload":{"response_id":"resp_1","usage":{"input_tokens":1000,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":50}}}`,
+		`{"timestamp":"2026-11-26T08:00:32Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50}},"rate_limits":{"primary":{"used_percent":6.0,"window_minutes":300,"resets_at":1795698039},"secondary":{"used_percent":17.0,"window_minutes":10080,"resets_at":1796213313},"plan_type":"plus"}}}`,
+	)
+	fu := codexUsage(path)
+	if len(fu.Replies) != 1 {
+		t.Fatalf("replies = %+v, want one", fu.Replies)
+	}
+	r := fu.Replies[0]
+	if want := (tokenCount{Input: 200, Output: 50, CacheRead: 800}); r.Tokens != want || r.Model != "gpt-6.1-sol" || r.ID != "resp_1" {
+		t.Errorf("reply = %+v, want %+v of gpt-6.1-sol", r, want)
+	}
+	if want := (200*2 + 50*10 + 800*0.10) / 1e6; !near(r.USD, want) {
+		t.Errorf("cost = %v, want %v", r.USD, want)
+	}
+	l := fu.Limits
+	if l == nil || l.Plan != "plus" || len(l.Windows) != 2 || l.Windows[0].Name != "5h" || l.Windows[0].Used != 6 || l.Windows[1].Name != "7d" || l.Windows[1].ResetsAt.Unix() != 1796213313 {
+		t.Errorf("limits = %+v", l)
+	}
+
+	// An old log: only running totals, which repeat.
+	old := writeLog(t, dir, "old.jsonl",
+		`{"timestamp":"2026-10-01T08:00:00Z","type":"turn_context","payload":{"model":"gpt-5.5"}}`,
+		`{"timestamp":"2026-10-01T08:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":10}}}}`,
+		`{"timestamp":"2026-10-01T08:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":0,"output_tokens":10}}}}`,
+		`{"timestamp":"2026-10-01T08:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":250,"cached_input_tokens":100,"output_tokens":30}}}}`,
+	)
+	var sum tokenCount
+	fu = codexUsage(old)
+	for _, r := range fu.Replies {
+		sum.add(r.Tokens)
+	}
+	if want := (tokenCount{Input: 150, Output: 30, CacheRead: 100}); len(fu.Replies) != 2 || sum != want {
+		t.Errorf("old log: %+v, sum %+v, want 2 replies and %+v", fu.Replies, sum, want)
+	}
+}
+
+func TestPiUsage(t *testing.T) {
+	path := writeLog(t, t.TempDir(), "p.jsonl",
+		`{"type":"message","timestamp":"2026-09-04T17:07:46.866Z","message":{"role":"user","content":"hi"}}`,
+		`{"type":"message","timestamp":"2026-09-04T17:07:47Z","message":{"role":"assistant","provider":"openai-codex","model":"gpt-5.5","responseId":"resp_9","usage":{"input":1624,"output":73,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.01031}}}}`,
+	)
+	fu := piUsage(path)
+	if len(fu.Replies) != 1 || fu.Replies[0].Tokens.total() != 1697 || fu.Replies[0].USD != 0.01031 || fu.Replies[0].ID != "resp_9" {
+		t.Errorf("replies = %+v", fu.Replies)
+	}
+}
+
+func TestCollectUsage(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir) // no Claude limits saved there
+	line := func(id string) string {
+		return `{"type":"assistant","timestamp":"2026-11-20T10:00:01Z","message":{"id":"` + id + `","model":"claude-opus-5-5","usage":{"input_tokens":1,"output_tokens":1}}}`
+	}
+	claude := filepath.Join(dir, "claude")
+	writeLog(t, claude, "a/one.jsonl", line("msg_1"), line("msg_2"))
+	// A resumed session copies msg_2 into its own log.
+	writeLog(t, claude, "a/two.jsonl", line("msg_2"), line("msg_3"))
+	cachePath := filepath.Join(dir, "cache.json")
+	parsed := 0
+	sources := []usageSource{{claude, func(p string) fileUsage { parsed++; return claudeUsage(p) }}}
+
+	for range 2 {
+		rows, _ := collectUsage(sources, cachePath)
+		if len(rows) != 1 || rows[0].Requests != 3 || rows[0].Tokens.total() != 6 {
+			t.Fatalf("rows = %+v, want 3 replies", rows)
+		}
+	}
+	if parsed != 2 {
+		t.Errorf("parsed %d files, want 2: the second run reads the cache", parsed)
+	}
+}
+
+func TestLimitsFromHeaders(t *testing.T) {
+	h := http.Header{}
+	for k, v := range map[string]string{
+		"Anthropic-Ratelimit-Unified-Status":                 "allowed_warning",
+		"Anthropic-Ratelimit-Unified-5h-Utilization":         "0.33",
+		"Anthropic-Ratelimit-Unified-5h-Reset":               "1795693200",
+		"Anthropic-Ratelimit-Unified-5h-Status":              "allowed",
+		"Anthropic-Ratelimit-Unified-7d-Utilization":         "0.86",
+		"Anthropic-Ratelimit-Unified-7d-Reset":               "1795690800",
+		"Anthropic-Ratelimit-Unified-Grace-5h-Utilization":   "0.1",
+		"Anthropic-Ratelimit-Unified-Overage-Status":         "rejected",
+		"Anthropic-Ratelimit-Unified-Reset":                  "1795690800",
+		"Anthropic-Ratelimit-Unified-Representative-Claim":   "seven_day",
+		"Anthropic-Ratelimit-Unified-7d-Surpassed-Threshold": "0.75",
+	} {
+		h.Set(k, v)
+	}
+	l, ok := limitsFromHeaders(h, time.Unix(1795690000, 0))
+	if !ok || l.Status != "allowed_warning" || len(l.Windows) != 2 {
+		t.Fatalf("limits = %+v, %v", l, ok)
+	}
+	w5, w7 := l.Windows[0], l.Windows[1]
+	if w5.Name != "5h" || !near(w5.Used, 33) || w5.ResetsAt.Unix() != 1795693200 || w5.Status != "allowed" || w7.Name != "7d" || !near(w7.Used, 86) {
+		t.Errorf("windows = %+v", l.Windows)
+	}
+	if _, ok := limitsFromHeaders(http.Header{"Anthropic-Ratelimit-Requests-Limit": {"50"}}, time.Now()); ok {
+		t.Error("API key rate limits are not plan limits")
+	}
+}
+
+func TestSetJSONEnv(t *testing.T) {
+	in := []byte(`{
+  "model": "opus",
+  "env": {"FOO": "1"},
+  "hooks": {"Stop": []}
+}`)
+	url := "http://127.0.0.1:8401"
+	out, err := setJSONEnv(in, "ANTHROPIC_BASE_URL", &url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "model": "opus",
+  "env": {
+    "FOO": "1",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:8401"
+  },
+  "hooks": {
+    "Stop": []
+  }
+}
+`
+	if string(out) != want {
+		t.Errorf("set:\n%s\nwant:\n%s", out, want)
+	}
+	out, err = setJSONEnv(out, "ANTHROPIC_BASE_URL", nil)
+	if err != nil || !strings.Contains(string(out), `"FOO": "1"`) || strings.Contains(string(out), "ANTHROPIC") {
+		t.Errorf("remove: %s, %v", out, err)
+	}
+	// No file yet; and the env goes again when it is empty.
+	out, _ = setJSONEnv(nil, "ANTHROPIC_BASE_URL", &url)
+	if out, _ = setJSONEnv(out, "ANTHROPIC_BASE_URL", nil); string(out) != "{}\n" {
+		t.Errorf("empty env stays: %s", out)
+	}
+	if _, err := setJSONEnv([]byte(`[1]`), "X", &url); err == nil {
+		t.Error("a settings file that is not an object is an error")
+	}
+}
+
+func TestUsageProxy(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" || r.URL.RawQuery != "beta=true" || r.Header.Get("Authorization") != "Bearer tok" {
+			http.Error(w, "bad request "+r.URL.String(), 400)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		w.Header().Set("Anthropic-Ratelimit-Unified-5h-Utilization", "0.5")
+		w.Header().Set("Content-Type", "text/event-stream")
+		// A stream: the first event must arrive before the last is sent.
+		w.Write([]byte("data: " + string(body) + "\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+	u, _ := url.Parse(upstream.URL)
+
+	var mu sync.Mutex
+	var saved []planLimits
+	proxy := httptest.NewServer(newUsageProxy(u, func(l planLimits) { mu.Lock(); saved = append(saved, l); mu.Unlock() }))
+	defer proxy.Close()
+
+	req, _ := http.NewRequest("POST", proxy.URL+"/v1/messages?beta=true", strings.NewReader("hello"))
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	first, err := bufio.NewReader(resp.Body).ReadString('\n')
+	if err != nil || first != "data: hello\n" || resp.StatusCode != 200 {
+		t.Fatalf("streamed %q, %v, %d", first, err, resp.StatusCode)
+	}
+	mu.Lock()
+	if len(saved) != 1 || saved[0].Windows[0].Used != 50 {
+		t.Errorf("saved = %+v", saved)
+	}
+	mu.Unlock()
+
+	resp2, err := http.Get(proxy.URL + usageHealthPath)
+	if err != nil || resp2.StatusCode != 200 {
+		t.Errorf("health: %v", err)
+	}
+}
+
+func TestFormatUsage(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
+	rows := []usageRow{
+		{Day: "2026-11-26", Tool: toolClaude, Model: "claude-opus-5-5", Requests: 2, Tokens: tokenCount{Input: 1500}, USD: 3, Priced: true},
+		{Day: "2026-11-20", Tool: toolCodex, Model: "gpt-x", Requests: 1, Tokens: tokenCount{Output: 2e6}},
+		{Day: "2026-09-01", Tool: toolPi, Model: "old", Requests: 1, Tokens: tokenCount{Output: 9}, USD: 1, Priced: true},
+	}
+	limits := []planLimits{{Tool: toolCodex, Plan: "plus", Seen: now.Add(-time.Hour), Windows: []planWindow{
+		{Name: "5h", Used: 40, ResetsAt: now.Add(-time.Minute)},
+		{Name: "7d", Used: 17, ResetsAt: now.Add(2 * time.Hour)},
+	}}}
+	out := formatUsage(rows, limits, now, true, false)
+	t.Log("\n" + out)
+	lines := strings.Split(out, "\n")
+	find := func(prefix string) string {
+		for _, l := range lines {
+			if strings.HasPrefix(l, prefix) {
+				return strings.Join(strings.Fields(l), " ")
+			}
+		}
+		t.Errorf("no line %q", prefix)
+		return ""
+	}
+	for prefix, want := range map[string]string{
+		"Claude Code  ":   "Claude Code - - - not seen yet: agentctl usage --install",
+		"Codex (plus)":    "Codex (plus) ░░░░░░░░░░ 0% reset since ██░░░░░░░░ 17% 14:00 11:00",
+		"Total":           "Total 1.5k 2.0M 2.0M $3.00 $3.00 $3.00",
+		"gpt-x":           "gpt-x Codex 1 - 2.0M - - no price",
+		"claude-opus-5-5": "claude-opus-5-5 Claude Code 2 1.5k - - - $3.00",
+		"Fri Nov 20":      "Fri Nov 20 - 2.0M 2.0M - - -",
+	} {
+		if got := find(prefix); got != want {
+			t.Errorf("%s:\n got %q\nwant %q", prefix, got, want)
+		}
+	}
+	if strings.Contains(out, "old ") || strings.Contains(out, "\nPi ") {
+		t.Errorf("Pi has no usage in 30 days but is shown:\n%s", out)
+	}
+	// Numbers end in the same column as their header.
+	usage := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "USAGE") })
+	if end := strings.Index(lines[usage], "30 DAYS") + len("30 DAYS"); !strings.HasSuffix(lines[usage+1][:end], "1.5k") {
+		t.Errorf("30 DAYS is not over its numbers:\n%s\n%s", lines[usage], lines[usage+1])
+	}
+}
+
+// One tool that is not Claude Code: its columns are narrower than the group
+// titles over them.
+func TestFormatUsageOneTool(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
+	for _, tool := range []string{toolCodex, toolPi} {
+		rows := []usageRow{{Day: "2026-11-26", Tool: tool, Model: "m", Requests: 1, Tokens: tokenCount{Output: 5}, USD: 0.5, Priced: true}}
+		out := formatUsage(rows, nil, now, true, false)
+		if !strings.Contains(out, "Thu Nov 26") {
+			t.Errorf("%s: no day row in:\n%s", tool, out)
+		}
+	}
+}
+
+func TestMoney(t *testing.T) {
+	for usd, want := range map[float64]string{0: "-", 0.001: "<$0.01", 8.917: "$8.92", 103: "$103.00", 1994.5: "$1,994.50", 1234567: "$1,234,567.00"} {
+		if got := money(usd); got != want {
+			t.Errorf("money(%v) = %q, want %q", usd, got, want)
+		}
+	}
+}
+
+func TestInstallUsageStaysOff(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir()) // no agents, so nothing is set up for real
+	if err := writeFileSafely(usageOffPath(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := installUsage(true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(usageOffPath()); err != nil {
+		t.Error("make install turned tracking on again after usage --uninstall")
+	}
+	if err := installUsage(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(usageOffPath()); err == nil {
+		t.Error("usage --install leaves tracking off")
+	}
+}

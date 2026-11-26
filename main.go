@@ -91,6 +91,11 @@ Usage:
   agentctl config init             let Claude study the repo and draft its config
                                    (--local: <repo>/.agentctl.toml, --yes); copies
                                    an existing home or local config the other way
+  agentctl usage                   tokens, cost and plan limits of Claude Code,
+                                   Codex and Pi on this machine, agentctl or not
+                                   (-o wide: per day, -o json); --install sets it
+                                   up for the installed agents (make install
+                                   does), --uninstall turns the proxy off
   agentctl doctor                  check the setup and say how to fix problems
   agentctl completion zsh          print the zsh completion script
   agentctl version                 print the agentctl version (also --version)
@@ -379,6 +384,15 @@ func run(argv []string) error {
 	// show only draws: it needs no herdr, repo or config.
 	if len(o.args) > 0 && o.args[0] == "show" {
 		return show(o.args[1:], o.blocks)
+	}
+	// usage needs none of them either. Its proxy must start even when the
+	// config is broken or herdr is missing: Claude Code reaches the API
+	// through it.
+	if len(o.args) > 0 && o.args[0] == "usage" {
+		return usageCmd(o, o.args[1:])
+	}
+	if len(o.args) > 0 && o.args[0] == "__install-usage" { // make install
+		return installUsage(true)
 	}
 	// doctor must run even when herdr is missing or the config is broken.
 	if len(o.args) > 0 && o.args[0] == "doctor" {

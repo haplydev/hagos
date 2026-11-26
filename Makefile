@@ -11,7 +11,14 @@ install: dist plugin
 	@# Unload the watcher first: macOS kills a running process whose binary is
 	@# swapped out, and a crashed or stopped service restarts only after 30s.
 	@launchctl bootout gui/$$(id -u)/dev.agentctl.watch 2>/dev/null || true
+	@# The usage proxy too, and start it again at once: Claude Code reaches
+	@# the API through it (agentctl usage --install). bootout returns before
+	@# the old one is gone, and bootstrap fails (error 5) while it is there,
+	@# so wait for it (5s at most).
+	@launchctl bootout gui/$$(id -u)/dev.agentctl.usage 2>/dev/null || true
+	@i=0; while [ $$i -lt 50 ] && launchctl print gui/$$(id -u)/dev.agentctl.usage >/dev/null 2>&1; do sleep 0.1; i=$$((i+1)); done
 	@mv -f $(HOME)/.local/bin/.agentctl.new $(HOME)/.local/bin/agentctl
+	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.usage.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.usage.plist || echo "the usage proxy did not start again: agentctl usage --install"; fi
 	@# Plugins (docs/plugins-plan.md). They only run when the config names them.
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-slack.new ./plugins/slack
 	@mv -f $(HOME)/.local/bin/.agentctl-slack.new $(HOME)/.local/bin/agentctl-slack
@@ -34,6 +41,9 @@ install: dist plugin
 	@grep -qs agentctl-pr-status.sh $(HOME)/.config/herdr/config.toml || echo "PR status in Herdr: add herdr/config.toml to ~/.config/herdr/config.toml"
 	@# Load the watcher again (starts at once) if it is installed.
 	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist 2>/dev/null || true; fi
+	@# agentctl usage for every agent CLI installed (the usage proxy for Claude
+	@# Code); after agentctl usage --uninstall it stays off.
+	@$(HOME)/.local/bin/agentctl __install-usage || true
 	@if [ -n "$$(herdr machine list --json 2>/dev/null | grep '"id"')" ]; then echo "Other machines still run the old agentctl: make sync (or agentctl machine sync)"; fi
 
 # The Claude Code mods, for the user: every session draws reviews as a card (agentctl-review)
@@ -71,7 +81,8 @@ check:
 	go build ./...
 	go vet ./...
 	go fix -diff ./...
-	@out=$$(go run golang.org/x/tools/gopls@v0.23.0 check -severity=hint $$(git ls-files '*.go')); test -z "$$out" || { echo "$$out"; exit 1; }
+	@# New files too (--others), so a file not added yet is checked before it is pushed.
+	@out=$$(go run golang.org/x/tools/gopls@v0.23.0 check -severity=hint $$(git ls-files --cached --others --exclude-standard '*.go')); test -z "$$out" || { echo "$$out"; exit 1; }
 	go test ./...
 
 # Format all Go files in place and list the ones that changed.

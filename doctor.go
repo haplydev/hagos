@@ -174,6 +174,9 @@ func (a *app) doctor() error {
 		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "agentctl watch --install (or check ~/Library/Logs/agentctl-watch.log)")
 	}
 
+	if mac {
+		d.checkUsageProxy()
+	}
 	d.checkPlugins(a.cfg)
 
 	d.section("Agent skill (destroy, ship, review from inside a worktree)")
