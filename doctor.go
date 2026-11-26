@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -56,16 +57,20 @@ func (a *app) doctor() error {
 	}
 	d.checkHerdr(Herdr{Session: a.o.session})
 	d.tool("git", []string{"--version"}, true, "brew install git", "")
-	for _, kind := range uniq([]string{a.cfg.kind(), firstNonEmpty(harnessKind(a.cfg.ReviewHarness), "claude")}) {
+	requiredKinds := uniq([]string{a.cfg.kind(), harnessKind(a.cfg.ReviewHarness)})
+	userHome, _ := os.UserHomeDir()
+	for _, kind := range requiredKinds {
 		d.agent(kind)
+		if h, ok := harnessFor(kind); ok && h.skillDir != "" && h.skillPath(userHome) == "" {
+			d.warn(h.name+" has not been set up yet, so it has no agentctl skill", "run "+h.kind+" once and log in")
+		}
 	}
-	if a.cfg.ReviewHarness == "" {
+	if a.cfg.ReviewHarness == "" && a.cfg.kind() != "codex" {
 		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_harness chooses")
 	}
 	// The other harnesses that are installed, so you know you can use them.
-	userHome, _ := os.UserHomeDir()
 	for _, h := range harnesses {
-		if !h.installed() || h.kind == a.cfg.kind() || h.kind == firstNonEmpty(harnessKind(a.cfg.ReviewHarness), "claude") || (h.kind == "codex" && a.cfg.ReviewHarness == "") {
+		if !h.installed() || slices.Contains(requiredKinds, h.kind) || (h.kind == "codex" && a.cfg.ReviewHarness == "") {
 			continue
 		}
 		d.tool(h.kind, []string{"--version"}, false, "", "use it with --harness "+h.name)

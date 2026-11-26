@@ -8,9 +8,10 @@ import (
 	"strings"
 )
 
-// A harness is the agent CLI that runs the model: Claude Code, Codex, pi.
-// The model is named apart from it, as provider/model, so one harness can
-// run another provider's model (pi with a Claude model).
+// A harness is the agent CLI that runs the model: Claude Code, Codex, pi,
+// Antigravity. The model is named apart from it, as provider/model, so one
+// harness can run another provider's model (pi or Antigravity with a Claude
+// model).
 //
 // Everything agentctl knows about a harness is in its entry in harnesses.
 // To add one, add an entry; the rest of agentctl (start, --model and
@@ -37,14 +38,21 @@ type harness struct {
 	// the harness makes it on its first run.
 	skillDir, setupDir string
 
-	// sessions is the folder of the session logs of a worktree, and cost
-	// what one log cost in USD. nil: agentctl cannot tell its cost.
-	sessions func(dir string) string
-	cost     func(path string) float64
+	// logs returns the session log files of a worktree (with subagents for
+	// cost, without them for reading the last reply), cost what one log cost
+	// in USD, and reply what the agent answered to a prompt. nil: agentctl
+	// cannot read its logs.
+	logs  func(dir string, subagents bool) []string
+	cost  func(path string) float64
+	reply func(path, sent string) (string, bool)
 
 	// trust marks a worktree as trusted (on) or not (off), for harnesses
 	// that ask about every new folder.
 	trust func(primary, worktree string, on bool)
+
+	// title reads a conversation title for a worktree when the harness does
+	// not put one in its terminal title.
+	title func(dir string) string
 
 	titlePrefix string // what it puts in the terminal title before it has a topic
 	rexApp      string // what it calls itself in Rex's status records
@@ -58,7 +66,7 @@ var harnesses = []harness{
 		effort:   flag("--effort"),
 		models:   list("anthropic/fable", "anthropic/opus", "anthropic/sonnet", "anthropic/haiku"),
 		skillDir: ".claude/skills",
-		sessions: claudeLogDir, cost: sessionCost,
+		logs:     jsonlLogs(claudeLogDir), cost: sessionCost, reply: logReply,
 		titlePrefix: "Claude Code", rexApp: "claude-code",
 	},
 	{
@@ -77,7 +85,7 @@ var harnesses = []harness{
 		effort:   flag("--thinking"),
 		models:   piModels,
 		skillDir: ".pi/agent/skills", setupDir: ".pi/agent",
-		sessions: piLogDir, cost: piSessionCost,
+		logs: jsonlLogs(piLogDir), cost: piSessionCost, reply: logReply,
 		titlePrefix: "π - ",
 	},
 	{
@@ -98,9 +106,16 @@ var harnesses = []harness{
 	},
 	{
 		name: "antigravity", kind: "agy",
+		providers: []string{"google", "anthropic", "openai"}, model: true,
+		efforts:    list("low", "medium", "high", "xhigh", "max"),
+		effort:     flag("--effort"),
+		models:     agyModels,
 		promptFlag: "-i",
 		skillDir:   ".gemini/config/skills", setupDir: ".gemini", // made on its first run
-		trust: agyTrust,
+		logs: agyLogFiles, cost: agySessionCost, reply: agyLogReply,
+		trust:       agyTrust,
+		title:       agyTitle,
+		titlePrefix: "Antigravity", rexApp: "antigravity",
 	},
 }
 

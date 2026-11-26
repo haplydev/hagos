@@ -34,6 +34,7 @@ version) echo "1.2.3" ;;
 info) if [ -f "$D/prompted" ]; then echo '{"event":"info","reviews":[{"reviewId":"old","title":"Old"},{"reviewId":"r1","title":"Checkout"}]}'; else echo '{"event":"info","reviews":[{"reviewId":"old","title":"Old"}]}'; fi ;;
 esac`,
 		"claude": `echo "whiteboard@dev-fast  enabled"`,
+		"agy":    `echo "whiteboard  enabled"`,
 		"git":    `echo abc1234`,
 	}
 	for name, body := range scripts {
@@ -141,5 +142,12 @@ func TestDescribeAndDoctor(t *testing.T) {
 	doctor(&buf)
 	if !strings.Contains(buf.String(), `"fix":"whiteboard connect claude"`) {
 		t.Errorf("no fix for claude without the plugin: %s", buf.String())
+	}
+	if !hasWhiteboardPlugin("agy") {
+		t.Error("expected agy whiteboard plugin to be detected")
+	}
+	os.WriteFile(filepath.Join(filepath.Dir(os.Getenv("AGENTCTL")), "agy"), []byte("#!/bin/sh\necho No plugins installed.\n"), 0o755)
+	if hasWhiteboardPlugin("agy") {
+		t.Error("expected missing agy whiteboard plugin to be reported")
 	}
 }

@@ -29,6 +29,8 @@ import (
 //     per reply (older logs: running totals on token_count events). The
 //     token_count events also carry the plan limits (5 hours, week).
 //   - Pi: ~/.pi/agent/sessions, usage and cost per message.
+//   - Antigravity: ~/.gemini/antigravity-cli/brain/*/transcript.jsonl, one
+//     PLANNER_RESPONSE step per reply with its model and token usage.
 //
 // Claude Code writes no plan limits to its logs. The Anthropic API sends
 // them as headers on every reply, so `agentctl usage proxy` sits between
@@ -38,7 +40,7 @@ import (
 // cost, not what you pay.
 
 // usageVersion goes up when the parsers change, so cached results are read again.
-const usageVersion = 2
+const usageVersion = 3
 
 type tokenCount struct {
 	Input      int64 `json:"input"` // not from the cache
@@ -84,12 +86,18 @@ type planLimits struct {
 }
 
 const (
-	toolClaude = "claude-code"
-	toolCodex  = "codex"
-	toolPi     = "pi"
+	toolClaude      = "claude-code"
+	toolCodex       = "codex"
+	toolPi          = "pi"
+	toolAntigravity = "antigravity"
 )
 
-var toolTitles = map[string]string{toolClaude: "Claude Code", toolCodex: "Codex", toolPi: "Pi"}
+var toolTitles = map[string]string{
+	toolClaude:      "Claude Code",
+	toolCodex:       "Codex",
+	toolPi:          "Pi",
+	toolAntigravity: "Antigravity",
+}
 
 // reply is one reply of a model, as read from a log. Short JSON names: the
 // cache holds every reply.
@@ -424,15 +432,17 @@ func codexHome() string {
 type usageSource struct {
 	dir   string
 	parse func(string) fileUsage
+	match func(string) bool // nil: any *.jsonl file
 }
 
 func usageSources() []usageSource {
 	home, _ := os.UserHomeDir()
 	return []usageSource{
-		{filepath.Join(claudeConfigDir(), "projects"), claudeUsage},
-		{filepath.Join(codexHome(), "sessions"), codexUsage},
-		{filepath.Join(codexHome(), "archived_sessions"), codexUsage},
-		{filepath.Join(home, ".pi", "agent", "sessions"), piUsage},
+		{dir: filepath.Join(claudeConfigDir(), "projects"), parse: claudeUsage},
+		{dir: filepath.Join(codexHome(), "sessions"), parse: codexUsage},
+		{dir: filepath.Join(codexHome(), "archived_sessions"), parse: codexUsage},
+		{dir: filepath.Join(home, ".pi", "agent", "sessions"), parse: piUsage},
+		{dir: filepath.Join(agyDataDir(), "brain"), parse: agyUsage, match: func(p string) bool { return filepath.Base(p) == "transcript.jsonl" }},
 	}
 }
 
@@ -461,7 +471,14 @@ func collectUsage(sources []usageSource, cachePath string) ([]usageRow, []planLi
 	result := map[string]fileUsage{}
 	for _, src := range sources {
 		_ = filepath.WalkDir(src.dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+			if err != nil || d.IsDir() {
+				return nil
+			}
+			if src.match != nil {
+				if !src.match(path) {
+					return nil
+				}
+			} else if !strings.HasSuffix(path, ".jsonl") {
 				return nil
 			}
 			info, err := d.Info()

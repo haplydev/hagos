@@ -108,6 +108,39 @@ func TestPiUsage(t *testing.T) {
 	}
 }
 
+func TestAgyUsage(t *testing.T) {
+	brain := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	compact := writeLog(t, brain, "conv-1/.system_generated/logs/transcript.jsonl",
+		`{"step_index":0,"type":"USER_INPUT","created_at":"2026-11-26T17:00:00Z","content":"hi"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-11-26T17:00:01Z","model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":5000,"output_tokens":200}`,
+		`{"step_index":2,"type":"PLANNER_RESPONSE","created_at":"2026-11-26T17:00:02Z","model":"gemini-future-9","input_tokens":10,"output_tokens":5}`,
+	)
+	// transcript_full.jsonl has the same steps and must not be double-counted.
+	writeLog(t, brain, "conv-1/.system_generated/logs/transcript_full.jsonl",
+		`{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-11-26T17:00:01Z","model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":5000,"output_tokens":200}`,
+	)
+	fu := agyUsage(compact)
+	if len(fu.Replies) != 2 {
+		t.Fatalf("replies = %+v, want 2", fu.Replies)
+	}
+	r := fu.Replies[0]
+	want := tokenCount{Input: 1000, Output: 200, CacheRead: 5000}
+	wantUSD := (1000*3 + 200*15 + 5000*0.15) / 1e6
+	if r.ID != "conv-1:1" || r.Tool != toolAntigravity || r.Tokens != want || !near(r.USD, wantUSD) || !r.Priced {
+		t.Errorf("reply[0] = %+v, want tokens %+v and $%v", r, want, wantUSD)
+	}
+	if fu.Replies[1].Priced {
+		t.Errorf("unknown model should not be priced: %+v", fu.Replies[1])
+	}
+
+	sources := []usageSource{{dir: brain, parse: agyUsage, match: func(p string) bool { return filepath.Base(p) == "transcript.jsonl" }}}
+	rows, _ := collectUsage(sources, filepath.Join(t.TempDir(), "cache.json"))
+	if len(rows) != 2 || rows[0].Requests != 1 || rows[1].Requests != 1 {
+		t.Errorf("collectUsage double-counted transcript_full.jsonl: %+v", rows)
+	}
+}
+
 func TestCollectUsage(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir) // no Claude limits saved there
@@ -120,7 +153,7 @@ func TestCollectUsage(t *testing.T) {
 	writeLog(t, claude, "a/two.jsonl", line("msg_2"), line("msg_3"))
 	cachePath := filepath.Join(dir, "cache.json")
 	parsed := 0
-	sources := []usageSource{{claude, func(p string) fileUsage { parsed++; return claudeUsage(p) }}}
+	sources := []usageSource{{dir: claude, parse: func(p string) fileUsage { parsed++; return claudeUsage(p) }}}
 
 	for range 2 {
 		rows, _ := collectUsage(sources, cachePath)
@@ -296,7 +329,7 @@ func TestFormatUsage(t *testing.T) {
 // titles over them.
 func TestFormatUsageOneTool(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
-	for _, tool := range []string{toolCodex, toolPi} {
+	for _, tool := range []string{toolCodex, toolPi, toolAntigravity} {
 		rows := []usageRow{{Day: "2026-11-26", Tool: tool, Model: "m", Requests: 1, Tokens: tokenCount{Output: 5}, USD: 0.5, Priced: true}}
 		out := formatUsage(rows, nil, now, true, false)
 		if !strings.Contains(out, "Thu Nov 26") {

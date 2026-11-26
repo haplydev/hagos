@@ -48,7 +48,13 @@ func harnessModel(kind, model string) (string, error) {
 		return model, nil
 	}
 	if !slices.Contains(h.providers, provider) {
-		return "", fmt.Errorf("%s runs %s models only, not %s (%s run any provider's)", h.name, h.providers[0], model, strings.Join(anyProvider(), ", "))
+		var shown []string
+		for _, p := range h.providers {
+			if len(shown) == 0 || !strings.HasPrefix(p, shown[0]+"-") {
+				shown = append(shown, p)
+			}
+		}
+		return "", fmt.Errorf("%s runs %s models only, not %s (%s run any provider's)", h.name, strings.Join(shown, ", "), model, strings.Join(anyProvider(), ", "))
 	}
 	return name, nil
 }
@@ -202,4 +208,69 @@ func parseCodexModels(data []byte) (agentChoices, bool) {
 		return agentChoices{}, false
 	}
 	return c, true
+}
+
+var agyCache struct {
+	sync.Mutex
+	at     time.Time
+	models []string
+}
+
+// agyModels asks agy for the models available on this machine, as
+// provider/model (without the effort suffixes, since --effort picks that).
+// Cached for ten minutes so phone polls do not start agy's server.
+func agyModels() []string {
+	agyCache.Lock()
+	defer agyCache.Unlock()
+	if !agyCache.at.IsZero() && time.Since(agyCache.at) < 10*time.Minute {
+		return agyCache.models
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "agy", "models")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		out = nil
+	}
+	agyCache.at, agyCache.models = time.Now(), parseAgyModels(string(out))
+	return agyCache.models
+}
+
+var agyEffortSuffixes = []string{"-xhigh", "-medium", "-high", "-low", "-max"}
+
+// parseAgyModels reads `agy models` (id<tab>display name), drops the per-effort
+// suffixes so each model appears once, and adds its provider prefix.
+func parseAgyModels(out string) []string {
+	var models []string
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 0 {
+			continue
+		}
+		base := f[0]
+		for _, suf := range agyEffortSuffixes {
+			if trimmed, ok := strings.CutSuffix(base, suf); ok {
+				base = trimmed
+				break
+			}
+		}
+		var name string
+		switch {
+		case strings.HasPrefix(base, "gemini-"):
+			name = "google/" + base
+		case strings.HasPrefix(base, "claude-"):
+			name = "anthropic/" + base
+		case strings.HasPrefix(base, "gpt-"), strings.HasPrefix(base, "o1-"), strings.HasPrefix(base, "o3-"), strings.HasPrefix(base, "o4-"):
+			name = "openai/" + base
+		default:
+			name = base
+		}
+		if !seen[name] {
+			seen[name] = true
+			models = append(models, name)
+		}
+	}
+	return models
 }

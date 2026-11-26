@@ -31,9 +31,11 @@ func (a *app) configInit() error {
 			return err
 		}
 	}
-	if _, err := exec.LookPath("claude"); err != nil {
-		return errors.New("config init needs the claude CLI")
+	helper := helperHarness(a.cfg)
+	if helper == "" {
+		return errors.New("config init needs the claude or agy CLI")
 	}
+	who := helperDisplayName(helper)
 	home := filepath.Join(configHome(), "config.toml")
 	homeText, _ := os.ReadFile(home)
 	dest := home
@@ -81,15 +83,15 @@ func (a *app) configInit() error {
 		fmt.Println()
 	}
 	if repoSection(promptHome, r.Name) != "" || promptLocal != "" {
-		fmt.Println("Claude starts from the config this repo already has.")
+		fmt.Printf("%s starts from the config this repo already has.\n", who)
 	}
 
 	prompt := initPrompt(r, promptHome, promptLocal)
-	fmt.Printf("Asking Claude to study %s. This takes a minute or two...\n", r.Name)
+	fmt.Printf("Asking %s to study %s. This takes a minute or two...\n", who, r.Name)
 	var section string
 	var lastErr error
 	for attempt := 1; attempt <= 2; attempt++ {
-		out, err := askClaude(context.Background(), r.Primary, prompt, os.Stdout)
+		out, err := askHelper(context.Background(), helper, r.Primary, prompt, os.Stdout)
 		if err != nil {
 			return err
 		}

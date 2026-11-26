@@ -181,10 +181,7 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 
 	kind := harnessKind(firstNonEmpty(harness, t.cfg.ReviewHarness))
 	if kind == "" {
-		kind = "claude"
-		if _, err := exec.LookPath("codex"); err == nil {
-			kind = "codex" // a different model gives a real second opinion
-		}
+		kind = defaultReviewKind(t.cfg.kind())
 	}
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["base"] = base
@@ -216,6 +213,21 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 	st.Pending = false
 	saveAuto(t.path, st)
 	return &startedReview{kind: kind, name: name, base: base, blocked: blocked, tab: tab}, nil
+}
+
+// defaultReviewKind picks the reviewer when review_harness is not set:
+// codex when installed (a different model gives a real second opinion),
+// else claude when installed, else the repo's own harness.
+func defaultReviewKind(authorKind string) string {
+	if authorKind != "codex" {
+		if _, err := exec.LookPath("codex"); err == nil {
+			return "codex"
+		}
+	}
+	if _, err := exec.LookPath("claude"); err == nil {
+		return "claude"
+	}
+	return firstNonEmpty(authorKind, "claude")
 }
 
 // waitAndSend waits for the reviewer to finish, then hands over the findings.

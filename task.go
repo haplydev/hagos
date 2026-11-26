@@ -476,6 +476,9 @@ func describeWork(agentKind, title, worktree string) string {
 	if data, err := os.ReadFile(filepath.Join(worktree, taskFile)); err == nil {
 		return strings.TrimSpace(string(data))
 	}
+	if h.title != nil {
+		return h.title(worktree)
+	}
 	return ""
 }
 

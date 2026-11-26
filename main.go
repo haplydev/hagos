@@ -1045,7 +1045,7 @@ func usageText() string {
 	return strings.NewReplacer(
 		"{harness}", wrapFlagHelp("agent CLI to run (default: claude-code, or harness in the config): "+
 			strings.Join(harnessNames(), ", ")+". Other herdr agent kinds start too, but without the agentctl skill (old name: -a, --agent)"),
-		"{model}", wrapFlagHelp("model the harness runs, as provider/model: anthropic/opus, openai/gpt-5.2-codex. claude-code runs anthropic models, codex openai, "+
+		"{model}", wrapFlagHelp("model the harness runs, as provider/model: anthropic/opus, openai/gpt-5.2-codex, google/gemini-4-neon. claude-code runs anthropic models, codex openai, antigravity google/anthropic/openai, "+
 			strings.Join(anyProvider(), ", ")+" any"),
 	).Replace(usage)
 }

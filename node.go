@@ -331,13 +331,22 @@ func (a *app) nodeSetup() error {
 			}
 		}
 	}
-	// Your instructions for Claude, unless this machine has its own.
-	if id.ClaudeMD != "" {
-		home, _ := os.UserHomeDir()
-		path := filepath.Join(home, ".claude", "CLAUDE.md")
+	// Your global agent instructions, unless this machine has its own.
+	home, _ := os.UserHomeDir()
+	for _, f := range []struct {
+		text, rel string
+	}{
+		{id.ClaudeMD, filepath.Join(".claude", "CLAUDE.md")},
+		{id.GeminiMD, filepath.Join(".gemini", "config", "GEMINI.md")},
+		{id.AgentsMD, filepath.Join(".gemini", "config", "AGENTS.md")},
+	} {
+		if f.text == "" {
+			continue
+		}
+		path := filepath.Join(home, f.rel)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
-			if os.MkdirAll(filepath.Dir(path), 0o755) == nil && os.WriteFile(path, []byte(id.ClaudeMD), 0o644) == nil {
-				fmt.Println("copied ~/.claude/CLAUDE.md")
+			if os.MkdirAll(filepath.Dir(path), 0o755) == nil && os.WriteFile(path, []byte(f.text), 0o644) == nil {
+				fmt.Println("copied ~/" + f.rel)
 			}
 		}
 	}
@@ -385,6 +394,11 @@ func (a *app) nodeClone(args []string) error {
 	}
 	if err := claudeTrust(dst); err != nil {
 		fmt.Printf("! could not trust %s for Claude: %v\n", tilde(dst), err)
+	}
+	if _, err := exec.LookPath("agy"); err == nil || dirExists(agyDataDir()) {
+		if err := agyTrustDir(dst); err != nil {
+			fmt.Printf("! could not trust %s for Antigravity: %v\n", tilde(dst), err)
+		}
 	}
 	return nil
 }

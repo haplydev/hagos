@@ -50,6 +50,13 @@ var prices = map[string]price{
 	"gpt-5.4-mini":        {0.75, 4.50, 0.075},
 	"gpt-5.4":             {2.50, 15, 0.25},
 	"gpt-5.3-codex-spark": {1.75, 14, 0.175},
+
+	// Google Gemini API standard tier, prompts under 200k tokens (ai.google.dev/gemini-api/docs/pricing).
+	"gemini-4-argon":    {4, 20, 0.40},
+	"gemini-4-carbon":   {4, 20, 0.40},
+	"gemini-4-neon":     {3, 15, 0.15},
+	"gemini-4-hydrogen": {1.50, 7.50, 0.075},
+	"gemini-3.8-flash":  {0.75, 3.75, 0.075},
 }
 
 func priceFor(model string) (price, bool) {
@@ -148,21 +155,39 @@ func piLogDir(dir string) string {
 	return filepath.Join(home, ".pi", "agent", "sessions", safe)
 }
 
+// jsonlLogs lists the .jsonl session logs under dirFunc(worktree): all of them
+// (including subagents in subfolders) when subagents is true, else only the
+// top-level logs.
+func jsonlLogs(dirFunc func(string) string) func(string, bool) []string {
+	return func(dir string, subagents bool) []string {
+		root := dirFunc(dir)
+		if !subagents {
+			files, _ := filepath.Glob(filepath.Join(root, "*.jsonl"))
+			return files
+		}
+		var files []string
+		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasSuffix(path, ".jsonl") {
+				files = append(files, path)
+			}
+			return nil
+		})
+		return files
+	}
+}
+
 // worktreeCost adds up all sessions (author, reviewers, subagents) that ran
 // in the worktree, of every harness whose logs agentctl can read. ok is
 // false when there are no logs.
 func (c *costCache) worktreeCost(dir string) (usd float64, ok bool) {
 	for _, h := range harnesses {
-		if h.sessions == nil {
+		if h.logs == nil {
 			continue
 		}
-		_ = filepath.WalkDir(h.sessions(dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
-				return nil
-			}
-			info, err := d.Info()
+		for _, path := range h.logs(dir, true) {
+			info, err := os.Stat(path)
 			if err != nil {
-				return nil
+				continue
 			}
 			ok = true
 			c.mu.Lock()
@@ -170,7 +195,7 @@ func (c *costCache) worktreeCost(dir string) (usd float64, ok bool) {
 			c.mu.Unlock()
 			if hit && cached.Size == info.Size() && cached.ModTime == info.ModTime().Unix() {
 				usd += cached.USD
-				return nil
+				continue
 			}
 			fileUSD := h.cost(path)
 			c.mu.Lock()
@@ -178,8 +203,7 @@ func (c *costCache) worktreeCost(dir string) (usd float64, ok bool) {
 			c.dirty = true
 			c.mu.Unlock()
 			usd += fileUSD
-			return nil
-		})
+		}
 	}
 	return usd, ok
 }
