@@ -365,3 +365,214 @@ func TestInstallUsageStaysOff(t *testing.T) {
 		t.Error("usage --install leaves tracking off")
 	}
 }
+
+func TestAgyLimitsFromStatusLine(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+	payload := []byte(`{
+		"model": {"id": "gemini-4-neon-high"},
+		"quota": {
+			"gemini-5h": {"remaining_fraction": 0.979, "reset_in_seconds": 17042},
+			"gemini-weekly": {"remaining_fraction": 0.986, "reset_time": "2026-12-03T07:50:32Z", "reset_in_seconds": 518821},
+			"3p-5h": {"remaining_fraction": 1, "disabled": true},
+			"3p-weekly": {"remaining_fraction": 0, "reset_in_seconds": 315738}
+		}
+	}`)
+	limits, ok := agyLimitsFromStatusLine(payload, now)
+	if !ok || len(limits) != 2 {
+		t.Fatalf("limits = %+v, %v; want 2 pools", limits, ok)
+	}
+	g, tp := limits[0], limits[1]
+	if g.Tool != toolAntigravity || g.Plan != "gemini" || len(g.Windows) != 2 {
+		t.Fatalf("gemini = %+v", g)
+	}
+	if w := g.Windows[0]; w.Name != "5h" || !near(w.Used, 2.1) || !w.ResetsAt.Equal(now.Add(17042*time.Second)) {
+		t.Errorf("gemini-5h = %+v", w)
+	}
+	wantWeekly, _ := time.Parse(time.RFC3339, "2026-12-03T07:50:32Z")
+	if w := g.Windows[1]; w.Name != "7d" || !near(w.Used, 1.4) || !w.ResetsAt.Equal(wantWeekly) {
+		t.Errorf("gemini-weekly = %+v", w)
+	}
+	if tp.Tool != toolAntigravity || tp.Plan != "3p" || len(tp.Windows) != 1 {
+		t.Fatalf("3p = %+v", tp)
+	}
+	if w := tp.Windows[0]; w.Name != "7d" || !near(w.Used, 100) || !w.ResetsAt.Equal(now.Add(315738*time.Second)) {
+		t.Errorf("3p-weekly = %+v", w)
+	}
+
+	// Disabled or empty quota produces nothing.
+	if _, ok := agyLimitsFromStatusLine([]byte(`{"quota":{"3p-5h":{"remaining_fraction":1,"disabled":true}}}`), now); ok {
+		t.Error("all-disabled quota should return ok=false")
+	}
+	if _, ok := agyLimitsFromStatusLine([]byte(`{"model":{"id":"x"}}`), now); ok {
+		t.Error("missing quota should return ok=false")
+	}
+	if _, ok := agyLimitsFromStatusLine([]byte(`not json`), now); ok {
+		t.Error("bad json should return ok=false")
+	}
+}
+
+func TestRunAgyStatusLineAndCollect(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", dir)
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
+
+	p1 := `{"quota":{"gemini-5h":{"remaining_fraction":0.8,"reset_in_seconds":3600}}}`
+	if err := runAgyStatusLine(strings.NewReader(p1), now); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadAgyLimits()
+	if err != nil || len(got) != 1 || !near(got[0].Windows[0].Used, 20) || !got[0].Seen.Equal(now) {
+		t.Fatalf("after first run: %+v, %v", got, err)
+	}
+
+	// 5 seconds later with the same fraction and countdown ticked down: no rewrite.
+	p2 := `{"quota":{"gemini-5h":{"remaining_fraction":0.8,"reset_in_seconds":3595}}}`
+	if err := runAgyStatusLine(strings.NewReader(p2), now.Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = loadAgyLimits()
+	if !got[0].Seen.Equal(now) {
+		t.Errorf("steady quota within 1m rewrote Seen to %v, want %v", got[0].Seen, now)
+	}
+
+	// Quota changed: updates at once.
+	p3 := `{"quota":{"gemini-5h":{"remaining_fraction":0.75,"reset_in_seconds":3590}}}`
+	if err := runAgyStatusLine(strings.NewReader(p3), now.Add(10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = loadAgyLimits()
+	if !near(got[0].Windows[0].Used, 25) || !got[0].Seen.Equal(now.Add(10*time.Second)) {
+		t.Errorf("changed quota = %+v", got)
+	}
+
+	// After 1 minute with unchanged quota: Seen refreshes.
+	p4 := `{"quota":{"gemini-5h":{"remaining_fraction":0.75,"reset_in_seconds":3520}}}`
+	if err := runAgyStatusLine(strings.NewReader(p4), now.Add(80*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = loadAgyLimits()
+	if !got[0].Seen.Equal(now.Add(80 * time.Second)) {
+		t.Errorf("after 1m: Seen = %v, want %v", got[0].Seen, now.Add(80*time.Second))
+	}
+
+	// Bad stdin never fails or clobbers saved limits.
+	if err := runAgyStatusLine(strings.NewReader("oops"), now.Add(2*time.Minute)); err != nil {
+		t.Errorf("bad stdin returned error: %v", err)
+	}
+	got, err = loadAgyLimits()
+	if err != nil || len(got) != 1 || !near(got[0].Windows[0].Used, 25) {
+		t.Errorf("bad stdin clobbered limits: %+v, %v", got, err)
+	}
+
+	// collectUsage includes Antigravity limits.
+	_, limits := collectUsage(nil, filepath.Join(dir, "cache.json"))
+	if len(limits) != 1 || limits[0].Tool != toolAntigravity || limits[0].Plan != "gemini" {
+		t.Errorf("collectUsage limits = %+v", limits)
+	}
+}
+
+func TestInstallAndUninstallAgyTracking(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	settings := agySettingsPath()
+	if err := os.MkdirAll(filepath.Dir(settings), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte("{\n  \"trustedWorkspaces\": [\"~/dev\"]\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	how, err := installAgyTracking()
+	if err != nil || !strings.Contains(how, "statusLine") || !strings.Contains(how, "new sessions") {
+		t.Fatalf("installAgyTracking = %q, %v", how, err)
+	}
+	info, err := readAgyStatusLine()
+	if err != nil || !info.ours || !info.enabled || !info.stackWithDefault || info.typ != "command" {
+		t.Fatalf("readAgyStatusLine = %+v, %v", info, err)
+	}
+	if bin := agyStatusLineBinary(info.command); bin == "" {
+		t.Errorf("agyStatusLineBinary(%q) = empty", info.command)
+	}
+	// Existing keys remain in place.
+	data, _ := os.ReadFile(settings)
+	if !strings.Contains(string(data), `"trustedWorkspaces"`) {
+		t.Errorf("settings lost trustedWorkspaces:\n%s", data)
+	}
+
+	// Second install is idempotent.
+	how, err = installAgyTracking()
+	if err != nil || strings.Contains(how, "new sessions") {
+		t.Errorf("second installAgyTracking = %q, %v", how, err)
+	}
+
+	// Uninstall removes statusLine and keeps trustedWorkspaces.
+	if err := uninstallAgyTracking(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(settings)
+	if strings.Contains(string(data), `"statusLine"`) || !strings.Contains(string(data), `"trustedWorkspaces"`) {
+		t.Errorf("after uninstall:\n%s", data)
+	}
+
+	// An existing user statusLine is left alone by both install and uninstall.
+	custom := "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"~/.gemini/antigravity-cli/my-statusline.sh\",\n    \"enabled\": false\n  }\n}\n"
+	if err := os.WriteFile(settings, []byte(custom), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	how, err = installAgyTracking()
+	if err != nil || !strings.Contains(how, "already sets statusLine") {
+		t.Errorf("with custom statusLine: install = %q, %v", how, err)
+	}
+	if err := uninstallAgyTracking(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(settings)
+	if string(data) != custom {
+		t.Errorf("custom statusLine was modified:\n%s", data)
+	}
+
+	// Creates settings.json with 0600 when absent.
+	home2 := t.TempDir()
+	t.Setenv("HOME", home2)
+	if _, err := installAgyTracking(); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(agySettingsPath())
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("new settings.json mode = %v, %v; want 0600", fi, err)
+	}
+}
+
+func TestFormatUsageAntigravityLimits(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
+	rows := []usageRow{
+		{Day: "2026-11-26", Tool: toolAntigravity, Model: "gemini-4-neon-high", Requests: 1, Tokens: tokenCount{Input: 1000}, USD: 0.01, Priced: true},
+	}
+
+	// With Antigravity usage but no limits yet, the top table hints how to enable them.
+	out := formatUsage(rows, nil, now, false, false)
+	if !strings.Contains(out, "Antigravity") || strings.Count(out, "not seen yet: agentctl usage --install") != 2 {
+		t.Errorf("expected Antigravity hint row:\n%s", out)
+	}
+
+	// With Antigravity limits present, each pool renders in the top table.
+	limits := []planLimits{
+		{Tool: toolAntigravity, Plan: "gemini", Seen: now.Add(-10 * time.Minute), Windows: []planWindow{
+			{Name: "5h", Used: 20, ResetsAt: now.Add(2 * time.Hour)},
+			{Name: "7d", Used: 5, ResetsAt: now.Add(48 * time.Hour)},
+		}},
+		{Tool: toolAntigravity, Plan: "3p", Seen: now.Add(-10 * time.Minute), Windows: []planWindow{
+			{Name: "7d", Used: 100, ResetsAt: now.Add(24 * time.Hour)},
+		}},
+	}
+	out = formatUsage(rows, limits, now, false, false)
+	t.Log("\n" + out)
+	for _, want := range []string{"Antigravity (gemini)", "Antigravity (3p)", "██░░░░░░░░  20%", "██████████ 100%"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, "not seen yet: agentctl usage --install") != 1 {
+		t.Errorf("only Claude Code should still be missing:\n%s", out)
+	}
+}

@@ -283,7 +283,7 @@ _agentctl() {
         ship)
           _arguments $common '--draft[open as a draft]' '1:worktree:_agentctl_names' ;;
         usage)
-          _arguments $common '--install[set it up for the installed agents]' '--uninstall[stop the usage proxy, Claude Code goes direct]' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"per day" json\:"for scripts"))' ;;
+          _arguments $common '--install[set it up for the installed agents]' '--uninstall[turn off plan-limit tracking]' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"per day" json\:"for scripts"))' ;;
         gc)
           _arguments $common '--all[all repos, not just this one]' '(-y --yes)'{-y,--yes}'[remove without asking]' ;;
         destroy|rm|remove)

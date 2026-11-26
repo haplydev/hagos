@@ -32,9 +32,11 @@ import (
 //   - Antigravity: ~/.gemini/antigravity-cli/brain/*/transcript.jsonl, one
 //     PLANNER_RESPONSE step per reply with its model and token usage.
 //
-// Claude Code writes no plan limits to its logs. The Anthropic API sends
-// them as headers on every reply, so `agentctl usage proxy` sits between
-// Claude Code and the API and saves them (usageproxy.go).
+// Claude Code and Antigravity write no plan limits to their logs. The
+// Anthropic API sends Claude's as headers on every reply, so `agentctl usage
+// proxy` sits between Claude Code and the API and saves them (usageproxy.go).
+// Antigravity pipes live quota JSON to its statusLine hook, so `agentctl usage
+// agy-statusline` saves them while keeping the default status line (agylimits.go).
 //
 // Costs are API list prices: on a subscription, what the work would have
 // cost, not what you pay.
@@ -549,6 +551,9 @@ func collectUsage(sources []usageSource, cachePath string) ([]usageRow, []planLi
 	if codex != nil {
 		limits = append(limits, *codex)
 	}
+	if agy, err := loadAgyLimits(); err == nil {
+		limits = append(limits, agy...)
+	}
 	return all.rows(), limits
 }
 
@@ -556,6 +561,10 @@ func collectUsage(sources []usageSource, cachePath string) ([]usageRow, []planLi
 // never gets half a file and two writers never share one. A file that is
 // there keeps its mode; a new one gets 0644.
 func writeFileSafely(path string, data []byte) error {
+	return writeFileSafelyMode(path, data, 0o644)
+}
+
+func writeFileSafelyMode(path string, data []byte, defaultMode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -563,7 +572,7 @@ func writeFileSafely(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	mode := os.FileMode(0o644)
+	mode := defaultMode
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
 	}
@@ -590,6 +599,8 @@ func usageCmd(o options, args []string) error {
 	switch {
 	case len(args) > 0 && args[0] == "proxy":
 		return runUsageProxy() // what the LaunchAgent runs
+	case len(args) > 0 && args[0] == agyStatusLineArg:
+		return runAgyStatusLine(os.Stdin, time.Now()) // what Antigravity's statusLine runs
 	case len(args) > 0:
 		return fmt.Errorf("unknown usage command %q (agentctl usage [--install|--uninstall])", args[0])
 	case o.install:
