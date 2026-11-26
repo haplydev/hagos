@@ -81,7 +81,8 @@ func (t *table) render(b *strings.Builder, color bool) {
 			widths[i] = max(widths[i], width(cl.text))
 		}
 	}
-	// A group title may be wider than its columns: the last one grows.
+	// A group title (with a space on each side) may be wider than its
+	// columns: the last one grows.
 	span := func(from, to int) int {
 		w := 0
 		for i := from; i <= to; i++ {
@@ -90,7 +91,7 @@ func (t *table) render(b *strings.Builder, color bool) {
 		return w + gap*(to-from)
 	}
 	for _, g := range t.groups {
-		if d := width(g.title) - span(g.from, g.to); d > 0 {
+		if d := width(g.title) + 2 - span(g.from, g.to); d > 0 {
 			widths[g.to] += d
 		}
 	}

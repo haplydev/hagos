@@ -12,10 +12,13 @@ install: dist plugin
 	@# swapped out, and a crashed or stopped service restarts only after 30s.
 	@launchctl bootout gui/$$(id -u)/dev.agentctl.watch 2>/dev/null || true
 	@# The usage proxy too, and start it again at once: Claude Code reaches
-	@# the API through it (agentctl usage proxy --install).
+	@# the API through it (agentctl usage --install). bootout returns before
+	@# the old one is gone, and bootstrap fails (error 5) while it is there,
+	@# so wait for it (5s at most).
 	@launchctl bootout gui/$$(id -u)/dev.agentctl.usage 2>/dev/null || true
+	@i=0; while [ $$i -lt 50 ] && launchctl print gui/$$(id -u)/dev.agentctl.usage >/dev/null 2>&1; do sleep 0.1; i=$$((i+1)); done
 	@mv -f $(HOME)/.local/bin/.agentctl.new $(HOME)/.local/bin/agentctl
-	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.usage.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.usage.plist 2>/dev/null || true; fi
+	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.usage.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.usage.plist || echo "the usage proxy did not start again: agentctl usage --install"; fi
 	@# Plugins (docs/plugins-plan.md). They only run when the config names them.
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-slack.new ./plugins/slack
 	@mv -f $(HOME)/.local/bin/.agentctl-slack.new $(HOME)/.local/bin/agentctl-slack

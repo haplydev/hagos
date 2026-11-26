@@ -536,7 +536,8 @@ func collectUsage(sources []usageSource, cachePath string) ([]usageRow, []planLi
 }
 
 // writeFileSafely writes through a temporary file of its own, so a reader
-// never gets half a file and two writers never share one.
+// never gets half a file and two writers never share one. A file that is
+// there keeps its mode; a new one gets 0644.
 func writeFileSafely(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -545,8 +546,15 @@ func writeFileSafely(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
 	_, werr := tmp.Write(data)
 	cerr := tmp.Close()
+	if werr == nil && cerr == nil {
+		cerr = os.Chmod(tmp.Name(), mode)
+	}
 	if err := ord.Or(werr, cerr); err != nil {
 		_ = os.Remove(tmp.Name())
 		return err
@@ -561,23 +569,23 @@ func writeFileSafely(path string, data []byte) error {
 // usageCmd is `agentctl usage`: plan limits, then tokens and cost per tool
 // and per model. --install sets it up for the installed agents, and `usage
 // proxy` is the proxy that sees Claude's limits.
-func (a *app) usageCmd(args []string) error {
+func usageCmd(o options, args []string) error {
 	switch {
 	case len(args) > 0 && args[0] == "proxy":
 		return runUsageProxy() // what the LaunchAgent runs
 	case len(args) > 0:
 		return fmt.Errorf("unknown usage command %q (agentctl usage [--install|--uninstall])", args[0])
-	case a.o.install:
+	case o.install:
 		return installUsage(false)
-	case a.o.uninstall:
+	case o.uninstall:
 		return uninstallUsage()
 	}
-	if a.o.output != "" && a.o.output != "json" && a.o.output != "wide" {
-		return fmt.Errorf("unknown output format %q (supported: wide, json)", a.o.output)
+	if o.output != "" && o.output != "json" && o.output != "wide" {
+		return fmt.Errorf("unknown output format %q (supported: wide, json)", o.output)
 	}
 	rows, limits := collectUsage(usageSources(), usageCachePath())
 	now := time.Now()
-	if a.o.output == "json" {
+	if o.output == "json" {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if limits == nil {
@@ -594,7 +602,7 @@ func (a *app) usageCmd(args []string) error {
 	if w := usageProxyWarning(); w != "" {
 		fmt.Fprintln(os.Stderr, "warning: "+w)
 	}
-	fmt.Print(formatUsage(rows, limits, now, a.o.output == "wide", colorOut()))
+	fmt.Print(formatUsage(rows, limits, now, o.output == "wide", colorOut()))
 	return nil
 }
 

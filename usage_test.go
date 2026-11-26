@@ -292,6 +292,19 @@ func TestFormatUsage(t *testing.T) {
 	}
 }
 
+// One tool that is not Claude Code: its columns are narrower than the group
+// titles over them.
+func TestFormatUsageOneTool(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
+	for _, tool := range []string{toolCodex, toolPi} {
+		rows := []usageRow{{Day: "2026-11-26", Tool: tool, Model: "m", Requests: 1, Tokens: tokenCount{Output: 5}, USD: 0.5, Priced: true}}
+		out := formatUsage(rows, nil, now, true, false)
+		if !strings.Contains(out, "Thu Nov 26") {
+			t.Errorf("%s: no day row in:\n%s", tool, out)
+		}
+	}
+}
+
 func TestMoney(t *testing.T) {
 	for usd, want := range map[float64]string{0: "-", 0.001: "<$0.01", 8.917: "$8.92", 103: "$103.00", 1994.5: "$1,994.50", 1234567: "$1,234,567.00"} {
 		if got := money(usd); got != want {

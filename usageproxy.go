@@ -258,7 +258,11 @@ func installClaudeTracking() (string, error) {
 
 func uninstallUsage() error {
 	// Claude Code goes direct first, so it never points at a proxy that is gone.
-	if base, _ := claudeSettingsEnv("ANTHROPIC_BASE_URL"); base == usageProxyURL() {
+	base, err := claudeSettingsEnv("ANTHROPIC_BASE_URL")
+	if err != nil {
+		return fmt.Errorf("%w (the usage proxy is left running, so Claude Code keeps working)", err)
+	}
+	if base == usageProxyURL() {
 		if err := setClaudeSettingsEnv("ANTHROPIC_BASE_URL", nil); err != nil {
 			return err
 		}
@@ -288,19 +292,29 @@ func claudeSettingsEnv(key string) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
+	// Other values in env need not be strings.
 	var s struct {
-		Env map[string]string `json:"env"`
+		Env map[string]json.RawMessage `json:"env"`
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
 		return "", fmt.Errorf("%s: %w", tilde(claudeSettingsPath()), err)
 	}
-	return s.Env[key], nil
+	var v string
+	if raw, ok := s.Env[key]; ok && json.Unmarshal(raw, &v) != nil {
+		return "", fmt.Errorf("%s: env.%s is not a string", tilde(claudeSettingsPath()), key)
+	}
+	return v, nil
 }
 
 // setClaudeSettingsEnv sets (or with nil removes) a variable in the env of
-// Claude Code's user settings, and keeps the rest of the file as it was.
+// Claude Code's user settings, and keeps the rest of the file as it was. A
+// settings.json that links into a dotfiles repo is written where it points,
+// so the link stays.
 func setClaudeSettingsEnv(key string, value *string) error {
 	path := claudeSettingsPath()
+	if p, err := filepath.EvalSymlinks(path); err == nil {
+		path = p
+	}
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
