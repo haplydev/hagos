@@ -7,23 +7,16 @@ You get two things here:
 - `browser = "ladybird"` in the agentctl config: `agentctl dev` opens the app in a Ladybird pane in Rex, not in the Mac's browser.
 - [`examples/rex/ladybird.lua`](../examples/rex/ladybird.lua): actions for the Rex command palette, like in the post.
 
-## 1. Build Ladybird
+## 1. Get Ladybird
 
-Terminal mode came in November 2026 and is only in builds from source, not in a downloaded app. The build needs Xcode 26 or newer and takes a long time the first time, as it builds its dependencies too. See [Ladybird's build guide](https://github.com/LadybirdBrowser/ladybird/blob/master/Documentation/BuildInstructionsLadybird.md).
+Download the app from [ladybird.org/download](https://ladybird.org/download/) and drag it to Applications. Terminal mode is in it from 2026.47.8 on.
 
-```sh
-brew install autoconf autoconf-archive automake ccache cmake libtool make nasm ninja pkg-config
-git clone https://github.com/LadybirdBrowser/ladybird ~/dev/github.com/LadybirdBrowser/ladybird
-cd ~/dev/github.com/LadybirdBrowser/ladybird
-./Meta/ladybird.py build
-```
-
-agentctl and the Rex actions look for `Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird` in `~/ladybird`, `~/src/ladybird`, `~/projects/ladybird`, `~/dev/ladybird` and `~/dev/github.com/LadybirdBrowser/ladybird`, then for `ladybird` on `PATH`. Set `LADYBIRD_BINARY` to use another one.
+agentctl and the Rex actions look for Ladybird in this order: `LADYBIRD_BINARY`, a source build (`Build/release/bin/Ladybird.app` in `~/ladybird`, `~/src/ladybird`, `~/projects/ladybird`, `~/dev/ladybird` or `~/dev/github.com/LadybirdBrowser/ladybird`), `/Applications/Ladybird.app`, `~/Applications/Ladybird.app`, then `ladybird` on `PATH`.
 
 Try it in a Rex terminal:
 
 ```sh
-~/dev/github.com/LadybirdBrowser/ladybird/Build/release/bin/Ladybird.app/Contents/MacOS/Ladybird --headless=terminal https://ladybird.org
+/Applications/Ladybird.app/Contents/MacOS/Ladybird --headless=terminal https://ladybird.org
 ```
 
 Keys: `ctrl-l` address, `ctrl-r` reload, `alt-←`/`alt-→` back and forward, `ctrl-q` quit.
@@ -70,4 +63,4 @@ For more, such as tab pickers, link pickers and a CLI that reads the page throug
 
 Ladybird reads commands on its input as an escape sequence: `ESC _ ladybird;open;<url> ESC \` loads a URL. agentctl and the Rex actions send it with `rex send` or the terminal's `write` method. Nothing types into the page.
 
-Not tested with a real Ladybird build yet, only with a stand-in program that records its arguments and input.
+In the app, `Ladybird` starts `Hub`, which is the program that runs in the pane, so that is the name Rex shows for it.
