@@ -324,11 +324,25 @@ func renderFeedback(prURL string, items []feedbackItem) string {
 			fmt.Fprintf(&b, "\n## %d. Comment by @%s (reply to %d)\n\n", i+1, it.Author, it.ID)
 		}
 		for _, l := range it.Lines {
-			fmt.Fprintf(&b, "%s\n\n", l)
+			fmt.Fprintf(&b, "%s\n\n", noHeadings(l))
 		}
 		fmt.Fprintf(&b, "%s\n", it.URL)
 	}
 	return b.String()
+}
+
+// noHeadings escapes the lines of a comment that would be Markdown headings,
+// so a comment cannot start an item of its own ("## 2. x (reply to 5)") in the
+// file: the agent and the PR COMMENTS card read the headings as the items.
+func noHeadings(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		rest := strings.TrimLeft(l, " ")
+		if strings.HasPrefix(rest, "#") && len(l)-len(rest) <= 3 {
+			lines[i] = l[:len(l)-len(rest)] + `\` + rest
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // feedbackCopy is where a copy of the feedback file goes:
