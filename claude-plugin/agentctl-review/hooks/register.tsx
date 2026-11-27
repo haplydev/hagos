@@ -1,5 +1,6 @@
 import type { EngineInterface, Register, ResolveInput } from 'claude-code'
 
+import { parseFeedback } from './feedback'
 import { isReviewPath, parseReview, type Severity } from './parse'
 
 // The prompt agentctl sends the coder when a review is done (defaultFixPrompt in review.go):
@@ -8,6 +9,10 @@ const handover = /^A reviewer looked at your changes\. The findings are in (\.ag
 
 // The short prompt agentctl types when the task is too long to type (promptFile in main.go).
 const taskPrompt = /^Your task is in (\.agentctl\/prompt-[\w.-]+\.md)\. Read it and do what it says\.$/
+
+// The prompt agentctl sends when people left comments on the PR (defaultFeedbackPrompt in
+// feedback.go). The merge conflict prompt can come before it, in its own paragraph.
+const feedbackPrompt = /(?:^|\n\n)People left comments on your pull request (\S+?)\. They are in (\.agentctl\/pr-feedback\.md)\./
 
 // What each prompt row showed first, by row, so a file written again later does not change it.
 const shown = new Map<string, string>()
@@ -30,6 +35,7 @@ const color: Record<Severity, string> = {
 }
 
 const reviewer = 'planMode'
+const commenter = 'permission'
 
 const label: Record<Severity, string> = {
   high: ' HIGH ',
@@ -167,6 +173,50 @@ export const register: Register = on => {
         </Box>
         <Box marginTop={1}>
           <Markdown text={task.trim()} />
+        </Box>
+      </Box>
+    )
+  })
+  // agentctl's "People left comments on your pull request" prompt: show the comments.
+  on('ui.render', { component: 'UserMessage' }, async ($, e, next) => {
+    const text = e.props.text.trim()
+    const m = feedbackPrompt.exec(text)
+    if (e.props.isExpanded || !m) return next(e)
+    const path = m[2] ?? ''
+    const fb = parseFeedback(await readOnce($, e.requestId, path))
+    if (fb.comments.length === 0) return next(e)
+    const before = text.slice(0, m.index).trim()
+    const pr = fb.pr || m[1] || ''
+    const count = fb.comments.length
+    const width = Math.min(e.viewport?.columns ?? 100, 110) - 2
+    const { Box, Text, Markdown } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="column">
+        {before ? (
+          <Box marginBottom={1}>
+            <Markdown text={before} />
+          </Box>
+        ) : null}
+        <Box flexDirection="column" borderStyle="round" borderColor={commenter} paddingX={1} width={width}>
+          <Box gap={1}>
+            <Text inverse bold color={commenter}>
+              {' PR COMMENTS '}
+            </Text>
+            <Text bold>{`${count} comment${count === 1 ? '' : 's'}`}</Text>
+            <Text dimColor>· {pr}</Text>
+          </Box>
+          {fb.comments.map(c => (
+            <Box key={`c${c.n}`} flexDirection="column" marginTop={1} paddingLeft={1} borderStyle="quote" borderColor={commenter}>
+              <Box gap={1}>
+                <Text bold>
+                  {c.n}. {c.title}
+                </Text>
+                <Text dimColor>reply to {c.replyTo}</Text>
+              </Box>
+              {c.body ? <Markdown text={c.body} /> : null}
+              {c.url ? <Text dimColor>{c.url}</Text> : null}
+            </Box>
+          ))}
         </Box>
       </Box>
     )
