@@ -177,9 +177,9 @@ func usageProxyPlist() string {
 func usageOffPath() string { return filepath.Join(stateDir(), "usage-off") }
 
 // installUsage sets up `agentctl usage` for every agent CLI on the PATH and
-// says how each is counted. Only Claude Code needs something: the proxy, for
-// its plan limits. auto is make install's run, which leaves tracking off
-// after usage --uninstall.
+// says how each is counted. Claude Code gets the usage proxy and Antigravity
+// gets its statusLine hook, for their plan limits. auto is make install's run,
+// which leaves tracking off after usage --uninstall.
 func installUsage(auto bool) error {
 	if _, err := os.Stat(usageOffPath()); err == nil {
 		if auto {
@@ -209,7 +209,14 @@ func installUsage(auto bool) error {
 		case "pi":
 			title, how = toolTitles[toolPi], "tokens and cost from its logs"
 		case "agy":
-			title, how = toolTitles[toolAntigravity], "tokens and cost from its logs"
+			title = toolTitles[toolAntigravity]
+			var err error
+			if how, err = installAgyTracking(); err != nil {
+				how = "tokens and cost from its logs; no plan limits: " + err.Error()
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
 		}
 		fmt.Printf("  %-16s %s\n", title, how)
 	}
@@ -275,12 +282,14 @@ func uninstallUsage() error {
 			return err
 		}
 	}
-	if err := writeFileSafely(usageOffPath(), nil); err != nil {
+	agyErr := uninstallAgyTracking()
+	offErr := writeFileSafely(usageOffPath(), nil)
+	if err := errors.Join(agyErr, offErr); err != nil {
 		return err
 	}
-	fmt.Println("Stopped the usage proxy: new Claude Code sessions go direct to the API, and\n" +
-		"agentctl usage has no Claude plan limits. make install leaves it off;\n" +
-		"agentctl usage --install turns it on again.")
+	fmt.Println("Stopped plan-limit tracking: new Claude Code sessions go direct to the API,\n" +
+		"Antigravity's statusLine hook is removed, and agentctl usage stops updating\n" +
+		"their limits. make install leaves it off; agentctl usage --install turns it on again.")
 	return nil
 }
 

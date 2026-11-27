@@ -182,6 +182,7 @@ func (a *app) doctor() error {
 	if mac {
 		d.checkUsageProxy()
 	}
+	d.checkAgyUsage()
 	d.checkPlugins(a.cfg)
 
 	d.section("Agent skill (destroy, ship, review from inside a worktree)")

@@ -166,7 +166,7 @@ var limitStatus = map[string]string{
 	"rejected":        "limit reached",
 }
 
-func limitsTable(limits []planLimits, now time.Time) *table {
+func limitsTable(limits []planLimits, wantAgy bool, now time.Time) *table {
 	var windows []string
 	for _, l := range limits {
 		for _, w := range l.Windows {
@@ -184,12 +184,15 @@ func limitsTable(limits []planLimits, now time.Time) *table {
 	t.head = append(t.head, "SEEN", "")
 	t.right = append(t.right, false, false)
 
-	if !slices.ContainsFunc(limits, func(l planLimits) bool { return l.Tool == toolClaude }) {
-		r := []cell{c(toolTitles[toolClaude])}
+	missingRow := func(tool string) []cell {
+		r := []cell{c(toolTitles[tool])}
 		for range windows {
 			r = append(r, num("-"), c(""))
 		}
-		t.rows = append(t.rows, append(r, num("-"), cell{"not seen yet: agentctl usage --install", sgrYellow}))
+		return append(r, num("-"), cell{"not seen yet: agentctl usage --install", sgrYellow})
+	}
+	if !slices.ContainsFunc(limits, func(l planLimits) bool { return l.Tool == toolClaude }) {
+		t.rows = append(t.rows, missingRow(toolClaude))
 	}
 	for _, l := range limits {
 		title := toolTitles[l.Tool]
@@ -204,9 +207,12 @@ func limitsTable(limits []planLimits, now time.Time) *table {
 				continue
 			}
 			w := l.Windows[i]
-			if !w.ResetsAt.IsZero() && w.ResetsAt.Before(now) {
+			switch {
+			case !w.ResetsAt.IsZero() && w.ResetsAt.Before(now):
 				r = append(r, bar(0), cell{"reset since", sgrDim})
-			} else {
+			case w.ResetsAt.IsZero() && w.Used == 0:
+				r = append(r, bar(w.Used), num("-"))
+			default:
 				r = append(r, bar(w.Used), c(formatWhen(w.ResetsAt, now)))
 			}
 		}
@@ -219,6 +225,9 @@ func limitsTable(limits []planLimits, now time.Time) *table {
 			style = sgrRed
 		}
 		t.rows = append(t.rows, append(r, c(formatWhen(l.Seen, now)), cell{status, style}))
+	}
+	if wantAgy && !slices.ContainsFunc(limits, func(l planLimits) bool { return l.Tool == toolAntigravity }) {
+		t.rows = append(t.rows, missingRow(toolAntigravity))
 	}
 	return t
 }
@@ -254,7 +263,6 @@ func (s *usageSum) add(r usageRow) {
 // each of the last days with usage (days of them), and the models.
 func formatUsage(rows []usageRow, limits []planLimits, now time.Time, days int, color bool) string {
 	var b strings.Builder
-	limitsTable(limits, now).render(&b, color)
 
 	today := now.Format(time.DateOnly)
 	since := func(days int) string { return now.AddDate(0, 0, 1-days).Format(time.DateOnly) }
@@ -268,6 +276,9 @@ func formatUsage(rows []usageRow, limits []planLimits, now time.Time, days int, 
 			tools = append(tools, t)
 		}
 	}
+
+	limitsTable(limits, slices.Contains(tools, toolAntigravity), now).render(&b, color)
+
 	if len(tools) == 0 {
 		b.WriteString("\nNo usage in the last 30 days.\n")
 		return b.String()
