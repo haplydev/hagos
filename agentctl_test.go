@@ -2031,8 +2031,13 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 
 	// Running the same prompt twice sequentially makes two distinct worktrees.
 	for _, want := range []string{"you/fix-the-flaky-test", "you/fix-the-flaky-test-2"} {
-		if _, err := launch(false, "fix the flaky test"); !errors.Is(err, stop) {
+		_, err := launch(false, "fix the flaky test")
+		if !errors.Is(err, stop) {
 			t.Fatalf("launch for %s: %v", want, err)
+		}
+		slug := strings.TrimPrefix(want, "you/")
+		if !strings.Contains(err.Error(), "agentctl destroy "+slug) {
+			t.Errorf("error after worktree creation missing destroy hint: %v", err)
 		}
 		if wt := r.FindWorktree(want); wt == nil || !dirExists(wt.Path) {
 			t.Fatalf("expected worktree for %s", want)

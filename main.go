@@ -719,12 +719,15 @@ func (a *app) launch(task Task) error {
 	if addErr != nil {
 		return addErr
 	}
+	leftBehind := func(err error) error {
+		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
+	}
 	err = forgetSettings(path) // of an older worktree here
 	if err == nil {
 		err = a.saveSettings(path)
 	}
 	if err != nil {
-		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
+		return leftBehind(err)
 	}
 	saveTaskJSON(a.r, path, task)
 
@@ -736,7 +739,7 @@ func (a *app) launch(task Task) error {
 		}
 		if _, err := os.Stat(src); err == nil {
 			if err := copyFile(src, path, f); err != nil {
-				return err
+				return leftBehind(err)
 			}
 		}
 	}
@@ -747,12 +750,12 @@ func (a *app) launch(task Task) error {
 		// env file is written, so the lock is held until then.
 		unlock, err := startLock()
 		if err != nil {
-			return err
+			return leftBehind(err)
 		}
 		n, ports, err := allocatePorts(a.r, a.cfg, bases, path)
 		if err != nil {
 			unlock()
-			return err
+			return leftBehind(err)
 		}
 		vars["n"] = strconv.Itoa(n)
 		for k, p := range ports {
@@ -767,13 +770,13 @@ func (a *app) launch(task Task) error {
 		err = writeEnv(path, a.cfg.EnvFile, env)
 		unlock()
 		if err != nil {
-			return err
+			return leftBehind(err)
 		}
 		// The env file is agentctl's; keep agents from committing it.
 		_ = a.r.ExcludePath(path, a.cfg.EnvFile)
 	}
 	if err := writeFiles(a.r, a.cfg, path, vars); err != nil {
-		return err
+		return leftBehind(err)
 	}
 
 	if !a.o.noSetup {
@@ -787,14 +790,14 @@ func (a *app) launch(task Task) error {
 				cmd.Env = append(cmd.Env, k+"="+env[k])
 			}
 			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("prepare failed: %s: %w\nThe worktree is left at %s; remove it with: agentctl destroy %s", c, err, tilde(path), hubName(slug))
+				return leftBehind(fmt.Errorf("prepare failed: %s: %w", c, err))
 			}
 		}
 	}
 
 	opened, err := a.h.WorktreeOpen(a.r.Primary, path, label)
 	if err != nil {
-		return err
+		return leftBehind(err)
 	}
 	ws := opened.Workspace.WorkspaceID
 
@@ -804,11 +807,11 @@ func (a *app) launch(task Task) error {
 	// The root tab herdr made has no port env. Replace it with our own tabs.
 	agentTab, err := a.h.TabCreate(ws, path, a.cfg.kind(), env)
 	if err != nil {
-		return err
+		return leftBehind(err)
 	}
 	shellTab, err := a.h.TabCreate(ws, path, "shell", env)
 	if err != nil {
-		return err
+		return leftBehind(err)
 	}
 	diffTab := false
 	if hasHunk() && setDiffBase(&target{repo: a.r, path: path, branch: branch}, true) == nil {
@@ -826,7 +829,7 @@ func (a *app) launch(task Task) error {
 		}
 		script := "set -e\n" + strings.Join(cmds, "\n")
 		if err := a.h.PaneRun(shellTab.RootPane.PaneID, "sh -c "+shellQuote(script)); err != nil {
-			return err
+			return leftBehind(err)
 		}
 		setupRunning = true
 	}
@@ -834,7 +837,7 @@ func (a *app) launch(task Task) error {
 	saveTask(a.r, path, task)
 	name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
 	if err != nil {
-		return err
+		return leftBehind(err)
 	}
 	if a.o.focus {
 		_ = a.h.Focus(ws, agentTab.Tab.TabID)
