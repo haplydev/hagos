@@ -250,7 +250,9 @@ func (s *usageSum) add(r usageRow) {
 	s.usd += r.USD
 }
 
-func formatUsage(rows []usageRow, limits []planLimits, now time.Time, wide, color bool) string {
+// formatUsage writes the plan limits, the usage of each period, a row for
+// each of the last days with usage (days of them), and the models.
+func formatUsage(rows []usageRow, limits []planLimits, now time.Time, days int, color bool) string {
 	var b strings.Builder
 	limitsTable(limits, now).render(&b, color)
 
@@ -321,6 +323,54 @@ func formatUsage(rows []usageRow, limits []planLimits, now time.Time, wide, colo
 	b.WriteString("\n")
 	ut.render(&b, color)
 
+	// A row per day with usage, the newest first.
+	dt := &table{head: []string{"DAY"}, right: []bool{false}}
+	cols := tools
+	if len(tools) > 1 {
+		cols = append(slices.Clone(tools), "")
+	}
+	for range 2 {
+		for _, t := range cols {
+			dt.head = append(dt.head, strings.ToUpper(ord.Or(toolTitles[t], "Total")))
+			dt.right = append(dt.right, true)
+		}
+	}
+	dt.groups = []group{{"tokens", 1, len(cols)}, {"cost", len(cols) + 1, 2 * len(cols)}}
+	for d := range days {
+		day := now.AddDate(0, 0, -d)
+		sums := map[string]*usageSum{}
+		for _, t := range cols {
+			sums[t] = &usageSum{}
+		}
+		for _, r := range rows {
+			if r.Day == day.Format(time.DateOnly) && sums[r.Tool] != nil {
+				sums[r.Tool].add(r)
+				if len(cols) > 1 {
+					sums[""].add(r)
+				}
+			}
+		}
+		if sums[cols[len(cols)-1]].tokens == 0 {
+			continue
+		}
+		label := c(day.Format("Mon Jan 2"))
+		if wd := day.Weekday(); wd == time.Saturday || wd == time.Sunday {
+			label.style = sgrDim
+		}
+		r := []cell{label}
+		for _, t := range cols {
+			r = append(r, num(formatTokens(sums[t].tokens)))
+		}
+		for _, t := range cols {
+			r = append(r, num(money(sums[t].usd)))
+		}
+		dt.rows = append(dt.rows, r)
+	}
+	if len(dt.rows) > 0 {
+		b.WriteString("\n")
+		dt.render(&b, color)
+	}
+
 	// Models of the 30 days, the costliest first.
 	type modelSum struct {
 		tool, model string
@@ -364,56 +414,6 @@ func formatUsage(rows []usageRow, limits []planLimits, now time.Time, wide, colo
 	}
 	b.WriteString("\n")
 	mt.render(&b, color)
-
-	if wide {
-		dt := &table{head: []string{"DAY"}, right: []bool{false}}
-		cols := tools
-		if len(tools) > 1 {
-			cols = append(slices.Clone(tools), "")
-		}
-		for range 2 {
-			for _, t := range cols {
-				dt.head = append(dt.head, strings.ToUpper(ord.Or(toolTitles[t], "Total")))
-				dt.right = append(dt.right, true)
-			}
-		}
-		dt.groups = []group{{"tokens", 1, len(cols)}, {"cost", len(cols) + 1, 2 * len(cols)}}
-		for d := range 30 {
-			day := now.AddDate(0, 0, -d)
-			sums := map[string]*usageSum{}
-			for _, t := range cols {
-				sums[t] = &usageSum{}
-			}
-			for _, r := range rows {
-				if r.Day == day.Format(time.DateOnly) && sums[r.Tool] != nil {
-					sums[r.Tool].add(r)
-					if len(cols) > 1 {
-						sums[""].add(r)
-					}
-				}
-			}
-			if sums[cols[len(cols)-1]].tokens == 0 && len(cols) > 1 {
-				continue
-			}
-			label := c(day.Format("Mon Jan 2"))
-			if wd := day.Weekday(); wd == time.Saturday || wd == time.Sunday {
-				label.style = sgrDim
-			}
-			r := []cell{label}
-			for _, t := range cols {
-				r = append(r, num(formatTokens(sums[t].tokens)))
-			}
-			for _, t := range cols {
-				r = append(r, num(money(sums[t].usd)))
-			}
-			if len(cols) == 1 && sums[cols[0]].tokens == 0 {
-				continue
-			}
-			dt.rows = append(dt.rows, r)
-		}
-		b.WriteString("\n")
-		dt.render(&b, color)
-	}
 
 	note := "\nTokens are what the API counted, cache reads included. Cost is the API list\nprice: on a subscription you pay the plan, not this.\n"
 	if color {
