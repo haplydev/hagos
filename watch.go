@@ -371,8 +371,9 @@ func herdrStatusField(status, section, key string) string {
 	return ""
 }
 
-// startLock is held while a start picks its port slot, so starts from the
-// CLI, the phone app and hubs at the same time never get the same one.
+// startLock is held while a start claims its worktree/branch and while it
+// picks its port slot, so starts from the CLI, the phone app and hubs at the
+// same time never collide on the same one.
 func startLock() (func(), error) {
 	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
 		return nil, err

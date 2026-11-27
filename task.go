@@ -268,6 +268,13 @@ func linkBranch(s string) string {
 	return slugify(site+" "+parts[len(parts)-1], 40)
 }
 
+// reopenBranch tells whether starting the same task again should reopen an
+// existing branch or worktree. Issues and links name one piece of work;
+// free-text prompts and taskless runs start a fresh branch each time.
+func (t Task) reopenBranch() bool {
+	return t.Kind != "" && t.Kind != "prompt"
+}
+
 // Label is the short name shown for the workspace in herdr.
 func (t Task) Label(branch string) string {
 	if (t.Kind == "linear" || t.Kind == "issue" || t.Kind == "sentry" || t.Kind == "github") && !strings.HasPrefix(t.ID, "http") {

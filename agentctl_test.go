@@ -1949,42 +1949,148 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	a.r, _ = findRepo(shop)
 	wtRoot := cfg.worktreeRoot(a.r)
 
-	if got := a.freeBranch("you/fresh", wtRoot); got != "you/fresh" {
+	if got := a.freeBranch("you/fresh", wtRoot, true); got != "you/fresh" {
 		t.Errorf("free name: %q", got)
 	}
 	// Taken in lib, and origin has an old branch -2: skip both.
-	if got := a.freeBranch("you/browser-test", wtRoot); got != "you/browser-test-3" {
+	if got := a.freeBranch("you/browser-test", wtRoot, true); got != "you/browser-test-3" {
 		t.Errorf("taken in another repo: %q", got)
 	}
-	// A branch here without a worktree is reopened, not renamed.
-	if got := a.freeBranch("you/old-work", wtRoot); got != "you/old-work" {
-		t.Errorf("old branch: %q", got)
+	// A branch here without a worktree is reopened for issues, renamed for prompts.
+	if got := a.freeBranch("you/old-work", wtRoot, true); got != "you/old-work" {
+		t.Errorf("old branch (reopen): %q", got)
 	}
-	if got := a.freeBranch("you/remote-work", wtRoot); got != "you/remote-work" {
-		t.Errorf("branch on origin: %q", got)
+	if got := a.freeBranch("you/old-work", wtRoot, false); got != "you/old-work-2" {
+		t.Errorf("old branch (fresh): %q", got)
 	}
-	if got := a.freeBranch("you/gone", wtRoot); got != "you/gone" {
+	if got := a.freeBranch("you/remote-work", wtRoot, true); got != "you/remote-work" {
+		t.Errorf("branch on origin (reopen): %q", got)
+	}
+	if got := a.freeBranch("you/remote-work", wtRoot, false); got != "you/remote-work-2" {
+		t.Errorf("branch on origin (fresh): %q", got)
+	}
+	if got := a.freeBranch("you/gone", wtRoot, true); got != "you/gone" {
 		t.Errorf("stale worktree: %q", got)
 	}
-	if got := a.freeBranch(long, wtRoot); got != "hans-kristian-eng-1234-fix-the-checkout-flow-when-the-2" {
+	if got := a.freeBranch(long, wtRoot, true); got != "hans-kristian-eng-1234-fix-the-checkout-flow-when-the-2" {
 		t.Errorf("long name: %q", got)
 	}
-	// Running the task here again reopens its -N worktree.
-	first := a.freeBranch("you/browser-test", wtRoot)
+	// Running an issue again reopens its -N worktree; a prompt gets the next free name.
+	first := a.freeBranch("you/browser-test", wtRoot, true)
 	run(shop, "worktree", "add", "-q", "-b", first, filepath.Join(wtRoot, slugify(first[4:], 60)))
-	if got := a.freeBranch("you/browser-test", wtRoot); got != first {
-		t.Errorf("second run: %q, want %q", got, first)
+	if got := a.freeBranch("you/browser-test", wtRoot, true); got != first {
+		t.Errorf("second run (reopen): %q, want %q", got, first)
+	}
+	if got := a.freeBranch("you/browser-test", wtRoot, false); got != "you/browser-test-4" {
+		t.Errorf("second run (fresh): %q, want you/browser-test-4", got)
 	}
 	// A prefix without a slash is kept as it is.
 	run(lib, "worktree", "add", "-q", "-b", "HK_eng-1-fix", filepath.Join(lib, ".worktrees", "hk-eng-1-fix"))
 	a.cfg.BranchPrefix = "HK_"
-	if got := a.freeBranch("HK_eng-1-fix", wtRoot); got != "HK_eng-1-fix-2" {
+	if got := a.freeBranch("HK_eng-1-fix", wtRoot, true); got != "HK_eng-1-fix-2" {
 		t.Errorf("prefix: %q", got)
 	}
 	a.cfg.BranchPrefix = cfg.BranchPrefix
 	os.MkdirAll(filepath.Join(wtRoot, "leftover"), 0o755)
-	if got := a.freeBranch("you/leftover", wtRoot); got != "you/leftover-2" {
+	if got := a.freeBranch("you/leftover", wtRoot, true); got != "you/leftover-2" {
 		t.Errorf("folder in the way: %q", got)
+	}
+}
+
+func TestEqualPromptsRenameWorktrees(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	repo := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	runGit("init", "-q", "-b", "main")
+	runGit("commit", "-q", "--allow-empty", "-m", "init")
+
+	r, err := findRepo(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := defaultConfig()
+	cfg.BranchPrefix = "you/"
+	cfg.ReposDirs = []string{t.TempDir()}
+
+	stop := errors.New("stop at herdr")
+	launch := func(dryRun bool, args ...string) (string, error) {
+		a := &app{o: options{dryRun: dryRun}, r: r, cfg: cfg, h: openMux{err: stop}}
+		task := parseTask(args, "", cfg)
+		var launchErr error
+		out := captureStdout(t, func() { launchErr = a.launch(task) })
+		return out, launchErr
+	}
+
+	// Running the same prompt twice sequentially makes two distinct worktrees.
+	for _, want := range []string{"you/fix-the-flaky-test", "you/fix-the-flaky-test-2"} {
+		_, err := launch(false, "fix the flaky test")
+		if !errors.Is(err, stop) {
+			t.Fatalf("launch for %s: %v", want, err)
+		}
+		slug := strings.TrimPrefix(want, "you/")
+		if !strings.Contains(err.Error(), "agentctl destroy "+slug) {
+			t.Errorf("error after worktree creation missing destroy hint: %v", err)
+		}
+		if wt := r.FindWorktree(want); wt == nil || !dirExists(wt.Path) {
+			t.Fatalf("expected worktree for %s", want)
+		}
+	}
+	// Dry run also shows the next free name instead of reopening.
+	if out, err := launch(true, "fix the flaky test"); err != nil || !strings.Contains(out, "you/fix-the-flaky-test-3") {
+		t.Errorf("dry run = %v, out:\n%s", err, out)
+	}
+
+	// An issue still reuses its existing worktree instead of renaming.
+	if _, err := launch(false, "ENG-42"); !errors.Is(err, stop) {
+		t.Fatalf("first issue launch: %v", err)
+	}
+	if out, err := launch(true, "ENG-42"); err != nil || !strings.Contains(out, "would reopen it") {
+		t.Errorf("second issue dry run = %v, out:\n%s", err, out)
+	}
+	if r.FindWorktree("you/eng-42-2") != nil {
+		t.Error("issue was renamed instead of reopened")
+	}
+
+	// Concurrent launches of the exact same prompt do not collide.
+	const n = 3
+	errs := make(chan error, n)
+	for range n {
+		go func() {
+			a := &app{r: r, cfg: cfg, h: openMux{err: stop}}
+			errs <- a.launch(parseTask([]string{"same concurrent prompt"}, "", cfg))
+		}()
+	}
+	for range n {
+		if err := <-errs; !errors.Is(err, stop) {
+			t.Errorf("concurrent launch failed: %v", err)
+		}
+	}
+	for _, want := range []string{"you/same-concurrent-prompt", "you/same-concurrent-prompt-2", "you/same-concurrent-prompt-3"} {
+		if wt := r.FindWorktree(want); wt == nil || !dirExists(wt.Path) {
+			t.Errorf("missing concurrent worktree for %s", want)
+		}
+	}
+}
+
+func TestAgentBaseNameSuffix(t *testing.T) {
+	first := agentBaseName("two-equal-prompts-started-from-the")
+	second := agentBaseName("two-equal-prompts-started-from-the-2")
+	third := agentBaseName("two-equal-prompts-started-from-the-3")
+	if first == second || second == third || !strings.HasSuffix(second, "-2") || !strings.HasSuffix(third, "-3") {
+		t.Errorf("agentBaseName = %q, %q, %q", first, second, third)
+	}
+	for _, name := range []string{first, second, third} {
+		if !agentNameRe.MatchString(name) {
+			t.Errorf("invalid agent name: %q", name)
+		}
 	}
 }
 

@@ -604,38 +604,30 @@ func (a *app) branchName() string {
 // launch creates (or reuses) a worktree for the task and starts the agent in it.
 func (a *app) launch(task Task) error {
 	task.lookupTitle(a.r.Primary)
-	branch := a.branchName()
-	if branch == "" {
-		branch = a.cfg.BranchPrefix + task.Branch(time.Now())
+	want := a.branchName()
+	if want == "" {
+		want = a.cfg.BranchPrefix + task.Branch(time.Now())
 	}
-	short := branch[strings.LastIndex(branch, "/")+1:]
-	slug := slugify(short, 60)
-	label := task.Label(short)
-
+	reopen := a.o.branch != "" || task.reopenBranch()
 	root := a.cfg.worktreeRoot(a.r)
-	if a.o.branch == "" {
-		if free := a.freeBranch(branch, root); free != branch {
-			branch = free
-			short = branch[strings.LastIndex(branch, "/")+1:]
-			slug, label = slugify(short, 60), task.Label(short)
+	pick := func() (branch, slug, label string) {
+		branch = want
+		if a.o.branch == "" {
+			branch = a.freeBranch(want, root, reopen)
 		}
+		short := branch[strings.LastIndex(branch, "/")+1:]
+		return branch, slugify(short, 60), task.Label(short)
 	}
+
+	branch, slug, label := pick()
 	wt := a.r.FindWorktree(branch)
 	if wt != nil && !dirExists(wt.Path) {
-		// The folder is gone but git still lists the worktree, and herdr
-		// will not open it ("worktree cannot be opened"). Forget it and
-		// make the worktree again below; the branch is kept.
 		if a.o.dryRun {
 			fmt.Printf("worktree for %s at %s is gone; would prune it and make it again\n", branch, tilde(wt.Path))
-		} else {
-			if err := a.r.PruneWorktree(*wt); err != nil {
-				return err
-			}
-			fmt.Printf("The worktree for %s at %s was gone; git still listed it, so it is pruned\n", branch, tilde(wt.Path))
+			wt = nil
 		}
-		wt = nil
 	}
-	if wt != nil {
+	if wt != nil && dirExists(wt.Path) {
 		if wt.Path == a.r.Primary {
 			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
 		}
@@ -647,8 +639,10 @@ func (a *app) launch(task Task) error {
 		return err
 	}
 	path := filepath.Join(root, slug)
-	if _, err := os.Stat(path); err == nil {
-		return fmt.Errorf("%s already exists but is not a worktree for %s", path, branch)
+	if a.o.dryRun || a.o.branch != "" {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("%s already exists but is not a worktree for %s", path, branch)
+		}
 	}
 	base, err := a.resolveBase(branch)
 	if err != nil {
@@ -668,7 +662,40 @@ func (a *app) launch(task Task) error {
 		return nil
 	}
 
+	// One start at a time picks the final branch name and creates the worktree,
+	// so two concurrent starts with the same prompt never collide on one
+	// branch or folder.
+	unlock, err := startLock()
+	if err != nil {
+		return err
+	}
+	branch, slug, label = pick()
+	wt = a.r.FindWorktree(branch)
+	if wt != nil && !dirExists(wt.Path) {
+		// The folder is gone but git still lists the worktree, and herdr
+		// will not open it ("worktree cannot be opened"). Forget it and
+		// make the worktree again below; the branch is kept.
+		if err := a.r.PruneWorktree(*wt); err != nil {
+			unlock()
+			return err
+		}
+		fmt.Printf("The worktree for %s at %s was gone; git still listed it, so it is pruned\n", branch, tilde(wt.Path))
+		wt = nil
+	}
+	if wt != nil {
+		unlock()
+		if wt.Path == a.r.Primary {
+			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
+		}
+		return a.reuse(task, branch, label, wt.Path)
+	}
+	path = filepath.Join(root, slug)
+	if _, err := os.Stat(path); err == nil {
+		unlock()
+		return fmt.Errorf("%s already exists but is not a worktree for %s", path, branch)
+	}
 	if err := a.r.ExcludeDir(root); err != nil {
+		unlock()
 		return fmt.Errorf("add %s to .git/info/exclude: %w", root, err)
 	}
 	fmt.Printf("Creating worktree %s on branch %s\n", tilde(path), branch)
@@ -687,15 +714,20 @@ func (a *app) launch(task Task) error {
 	default:
 		addArgs = append(addArgs, "-b", branch, path, base)
 	}
-	if _, err := git(a.r.Primary, addArgs...); err != nil {
-		return err
+	_, addErr := git(a.r.Primary, addArgs...)
+	unlock()
+	if addErr != nil {
+		return addErr
+	}
+	leftBehind := func(err error) error {
+		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
 	}
 	err = forgetSettings(path) // of an older worktree here
 	if err == nil {
 		err = a.saveSettings(path)
 	}
 	if err != nil {
-		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
+		return leftBehind(err)
 	}
 	saveTaskJSON(a.r, path, task)
 
@@ -707,7 +739,7 @@ func (a *app) launch(task Task) error {
 		}
 		if _, err := os.Stat(src); err == nil {
 			if err := copyFile(src, path, f); err != nil {
-				return err
+				return leftBehind(err)
 			}
 		}
 	}
@@ -718,12 +750,12 @@ func (a *app) launch(task Task) error {
 		// env file is written, so the lock is held until then.
 		unlock, err := startLock()
 		if err != nil {
-			return err
+			return leftBehind(err)
 		}
 		n, ports, err := allocatePorts(a.r, a.cfg, bases, path)
 		if err != nil {
 			unlock()
-			return err
+			return leftBehind(err)
 		}
 		vars["n"] = strconv.Itoa(n)
 		for k, p := range ports {
@@ -738,13 +770,13 @@ func (a *app) launch(task Task) error {
 		err = writeEnv(path, a.cfg.EnvFile, env)
 		unlock()
 		if err != nil {
-			return err
+			return leftBehind(err)
 		}
 		// The env file is agentctl's; keep agents from committing it.
 		_ = a.r.ExcludePath(path, a.cfg.EnvFile)
 	}
 	if err := writeFiles(a.r, a.cfg, path, vars); err != nil {
-		return err
+		return leftBehind(err)
 	}
 
 	if !a.o.noSetup {
@@ -758,14 +790,14 @@ func (a *app) launch(task Task) error {
 				cmd.Env = append(cmd.Env, k+"="+env[k])
 			}
 			if err := cmd.Run(); err != nil {
-				return fmt.Errorf("prepare failed: %s: %w\nThe worktree is left at %s; remove it with: agentctl destroy %s", c, err, tilde(path), hubName(slug))
+				return leftBehind(fmt.Errorf("prepare failed: %s: %w", c, err))
 			}
 		}
 	}
 
 	opened, err := a.h.WorktreeOpen(a.r.Primary, path, label)
 	if err != nil {
-		return err
+		return leftBehind(err)
 	}
 	ws := opened.Workspace.WorkspaceID
 
@@ -775,11 +807,11 @@ func (a *app) launch(task Task) error {
 	// The root tab herdr made has no port env. Replace it with our own tabs.
 	agentTab, err := a.h.TabCreate(ws, path, a.cfg.kind(), env)
 	if err != nil {
-		return err
+		return leftBehind(err)
 	}
 	shellTab, err := a.h.TabCreate(ws, path, "shell", env)
 	if err != nil {
-		return err
+		return leftBehind(err)
 	}
 	diffTab := false
 	if hasHunk() && setDiffBase(&target{repo: a.r, path: path, branch: branch}, true) == nil {
@@ -797,7 +829,7 @@ func (a *app) launch(task Task) error {
 		}
 		script := "set -e\n" + strings.Join(cmds, "\n")
 		if err := a.h.PaneRun(shellTab.RootPane.PaneID, "sh -c "+shellQuote(script)); err != nil {
-			return err
+			return leftBehind(err)
 		}
 		setupRunning = true
 	}
@@ -805,7 +837,7 @@ func (a *app) launch(task Task) error {
 	saveTask(a.r, path, task)
 	name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
 	if err != nil {
-		return err
+		return leftBehind(err)
 	}
 	if a.o.focus {
 		_ = a.h.Focus(ws, agentTab.Tab.TabID)
@@ -971,10 +1003,11 @@ func (a *app) launchHere(task Task) error {
 	return nil
 }
 
-// freeBranch gives branch, or branch-2, branch-3 and so on when a worktree
-// in any known repo already goes by that name, or its folder under root is
-// taken. Two worktrees with one name make "agentctl ship name" ask which.
-func (a *app) freeBranch(branch, root string) string {
+// freeBranch gives branch, or branch-2, branch-3 and so on when the name is
+// taken: by a worktree in any known repo, by a folder under root, or (when
+// reopen is false) by a local or origin branch in this repo. Two worktrees
+// with one name make "agentctl ship name" ask which.
+func (a *app) freeBranch(branch, root string, reopen bool) string {
 	hasBranch := func(b string) bool {
 		for _, ref := range []string{"refs/heads/", "refs/remotes/origin/"} {
 			if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", ref+b); err == nil {
@@ -983,7 +1016,8 @@ func (a *app) freeBranch(branch, root string) string {
 		}
 		return false
 	}
-	if hasBranch(branch) {
+	exists := hasBranch(branch)
+	if reopen && exists {
 		return branch // reopen the work on it
 	}
 	var (
@@ -1014,7 +1048,7 @@ func (a *app) freeBranch(branch, root string) string {
 		_, err := os.Stat(filepath.Join(root, slug))
 		return !taken[slug] && err != nil
 	}
-	if free(branch) {
+	if !exists && free(branch) {
 		return branch
 	}
 	// Keep branch_prefix as it is (HK_ stays HK_), and only slugify the rest.
@@ -1030,7 +1064,7 @@ func (a *app) freeBranch(branch, root string) string {
 		suffix := fmt.Sprintf("-%d", i)
 		b := keep + slugify(branch[len(keep):], max(60-len(tail)-len(suffix), 8)) + suffix
 		// The task ran in this repo before and got this name: reopen it.
-		if a.r.FindWorktree(b) != nil {
+		if reopen && a.r.FindWorktree(b) != nil {
 			return b
 		}
 		// An old branch with this name, here or on origin, has other work on it.
@@ -1074,7 +1108,30 @@ func wrapFlagHelp(s string) string {
 	return b.String()
 }
 
-var agentNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+var (
+	agentNameRe     = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+	numericSuffixRe = regexp.MustCompile(`-[0-9]{1,3}$`)
+)
+
+// agentBaseName trims base to a valid agent name prefix, keeping a trailing
+// -2 / -3 suffix from freeBranch so concurrent starts of the same long prompt
+// do not truncate to one agent name.
+func agentBaseName(base string) string {
+	s := slugify(base, max(len(base), 60))
+	if len(s) > 28 {
+		if suf := numericSuffixRe.FindString(s); suf != "" {
+			base = slugify(strings.TrimSuffix(s, suf), 28-len(suf)) + suf
+		} else {
+			base = slugify(s, 28)
+		}
+	} else {
+		base = s
+	}
+	if base == "" || !agentNameRe.MatchString(base) {
+		base = "a-" + base
+	}
+	return base
+}
 
 // startAgent starts the configured agent in the background (see
 // startInBackground), so agentctl returns before the agent is ready.
@@ -1095,10 +1152,7 @@ func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt str
 
 // agentStart picks a free agent name and builds the agent's arguments.
 func (a *app) agentStart(kind string, extra []string, pane, base, prompt string) (name string, args []string) {
-	base = slugify(base, 28)
-	if base == "" || !agentNameRe.MatchString(base) {
-		base = "a-" + base
-	}
+	base = agentBaseName(base)
 	taken := map[string]bool{}
 	agents, _ := a.h.Agents()
 	for _, ag := range agents {
