@@ -92,7 +92,8 @@ Usage:
                                    (--local: <repo>/.agentctl.toml, --yes); copies
                                    an existing home or local config the other way
   agentctl usage                   tokens, cost and plan limits of Claude Code,
-                                   Codex and Pi on this machine, agentctl or not,
+                                   Codex, Pi and Antigravity on this machine,
+                                   agentctl or not,
                                    per day for 7 days (-o wide: 30 days, -o json);
                                    --install sets it up for the installed agents
                                    (make install does), --uninstall turns the
