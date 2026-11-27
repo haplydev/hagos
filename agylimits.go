@@ -258,9 +258,6 @@ func readAgyStatusLine() (agyStatusLineInfo, error) {
 		return agyStatusLineInfo{other: true}, nil
 	}
 	cmd := strings.TrimSpace(sl.Command)
-	if cmd == "" {
-		return agyStatusLineInfo{}, nil
-	}
 	if !isAgyStatusLineCommand(cmd) {
 		return agyStatusLineInfo{other: true, command: cmd}, nil
 	}

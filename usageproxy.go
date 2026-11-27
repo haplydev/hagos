@@ -282,10 +282,9 @@ func uninstallUsage() error {
 			return err
 		}
 	}
-	if err := uninstallAgyTracking(); err != nil {
-		return err
-	}
-	if err := writeFileSafely(usageOffPath(), nil); err != nil {
+	agyErr := uninstallAgyTracking()
+	offErr := writeFileSafely(usageOffPath(), nil)
+	if err := errors.Join(agyErr, offErr); err != nil {
 		return err
 	}
 	fmt.Println("Stopped plan-limit tracking: new Claude Code sessions go direct to the API,\n" +

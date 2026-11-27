@@ -539,21 +539,25 @@ func TestInstallAndUninstallAgyTracking(t *testing.T) {
 		t.Errorf("after uninstall:\n%s", data)
 	}
 
-	// An existing user statusLine is left alone by both install and uninstall.
-	custom := "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"~/.gemini/antigravity-cli/my-statusline.sh\",\n    \"enabled\": false\n  }\n}\n"
-	if err := os.WriteFile(settings, []byte(custom), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	how, err = installAgyTracking()
-	if err != nil || !strings.Contains(how, "already sets statusLine") {
-		t.Errorf("with custom statusLine: install = %q, %v", how, err)
-	}
-	if err := uninstallAgyTracking(); err != nil {
-		t.Fatal(err)
-	}
-	data, _ = os.ReadFile(settings)
-	if string(data) != custom {
-		t.Errorf("custom statusLine was modified:\n%s", data)
+	// An existing user statusLine (with or without a command) is left alone by both install and uninstall.
+	for _, custom := range []string{
+		"{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"~/.gemini/antigravity-cli/my-statusline.sh\",\n    \"enabled\": false\n  }\n}\n",
+		"{\n  \"statusLine\": {\n    \"enabled\": false\n  }\n}\n",
+	} {
+		if err := os.WriteFile(settings, []byte(custom), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		how, err = installAgyTracking()
+		if err != nil || !strings.Contains(how, "already sets statusLine") {
+			t.Errorf("with custom statusLine: install = %q, %v", how, err)
+		}
+		if err := uninstallAgyTracking(); err != nil {
+			t.Fatal(err)
+		}
+		data, _ = os.ReadFile(settings)
+		if string(data) != custom {
+			t.Errorf("custom statusLine was modified:\n%s", data)
+		}
 	}
 
 	// Creates settings.json with 0600 when absent.
