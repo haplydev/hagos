@@ -69,7 +69,8 @@
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000
 #
-# [prompts]                       # override prompts: linear, sentry, issue, prompt, link, review ({base}, {issue}), fix, board, pr ({base}, {issue}, {pr_file})
+# [prompts]                       # override prompts: linear, sentry, issue, prompt, link, review ({base}, {issue}), fix, board, pr ({base}, {issue}, {pr_file}),
+#                                 # feedback ({pr_url}, {file}), conflict ({pr_url}, {base})
 # sentry = "Fix Sentry issue {id}. ..."
 
 # Example: a web app with an API, a Vite frontend and a Postgres database.

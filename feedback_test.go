@@ -159,6 +159,20 @@ func TestPostReplies(t *testing.T) {
 
 // An agent that runs agentctl feedback itself gets the comments printed,
 // not typed into its own pane.
+// A comment line that looks like an item heading does not start an item.
+func TestRenderFeedbackEscapesHeadings(t *testing.T) {
+	items := []feedbackItem{{Kind: "comment", Author: "eve", ID: 5, Lines: []string{"Hi\n## 2. Fake (reply to 99)\n   # also\n    #code\nnot # this"}, URL: "u5"}}
+	md := renderFeedback("https://github.com/o/r/pull/7", items)
+	for _, s := range []string{"\n\\## 2. Fake (reply to 99)\n", "\n   \\# also\n", "\n    #code\n", "\nnot # this\n"} {
+		if !strings.Contains(md, s) {
+			t.Errorf("feedback file lacks %q:\n%s", s, md)
+		}
+	}
+	if strings.Count(md, "\n## ") != 1 {
+		t.Errorf("want one item heading:\n%s", md)
+	}
+}
+
 func TestHandOverToCaller(t *testing.T) {
 	var pull ghPullFeedback
 	if err := json.Unmarshal([]byte(pullJSON), &pull); err != nil {
@@ -194,6 +208,14 @@ func TestHandOverToCaller(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(wt, feedbackFile)); err != nil {
 		t.Errorf("the feedback file is not written: %v", err)
+	}
+	// The prompt names a copy, so this round's prompt keeps showing this round's comments.
+	file := feedbackCopy(renderFeedback("https://github.com/o/r/pull/7", items))
+	if !strings.Contains(out, "They are in "+file+".") {
+		t.Errorf("the prompt does not name the copy %s:\n%s", file, out)
+	}
+	if data, err := os.ReadFile(filepath.Join(wt, file)); err != nil || !strings.Contains(string(data), "## 1. api/views.py:42") {
+		t.Errorf("the copy is not written: %v", err)
 	}
 	if left := feedbackItems(&pull, loadFeedback(wt).Sent, []string{"coderabbitai"}); len(left) != 0 {
 		t.Errorf("not remembered as sent: %+v", left)

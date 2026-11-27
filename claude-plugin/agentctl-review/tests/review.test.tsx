@@ -158,3 +158,64 @@ test('the handover prompt shows the review it names', async ($, on) => {
   expect(read.length === 1 && read[0]!.endsWith('/.agentctl/review-1a2b3c4d.md')).toBe(true)
   await ui.unmount()
 })
+
+const FEEDBACK = `# Comments on https://github.com/o/r/pull/7
+
+Write your replies into .agentctl/pr-replies.json (see the prompt). Each heading says what to reply to.
+
+## 1. api/views.py:42 (reply to 11)
+
+@alice: This can be None.
+
+@you: Good catch
+
+https://github.com/o/r/pull/7#discussion_r11
+
+## 2. Comment by @carol (reply to 51)
+
+Nice work.
+
+https://github.com/o/r/pull/7#issuecomment-51
+`
+
+const feedbackPrompt =
+  'People left comments on your pull request https://github.com/o/r/pull/7. They are in .agentctl/pr-feedback-1a2b3c4d.md. For each one: fix it when it is right. Then run agentctl ship: it pushes and posts your replies.'
+
+test('the PR comments prompt shows the comments in a card', async ($, on) => {
+  const read: string[] = []
+  on('fs.read', (_, e) => {
+    read.push(String((e as { path?: unknown }).path))
+    return { value: FEEDBACK }
+  })
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...taskRow(feedbackPrompt), requestId: `msg_fb_${surface}`, surface })
+    expect((await ui.find({ type: 'Text', text: /PR COMMENTS/ }))?.text).toContain('PR COMMENTS')
+    expect((await ui.find({ type: 'Text', text: /2 comments/ }))?.text).toContain('2 comments')
+    expect((await ui.find({ type: 'Text', text: /api\/views\.py:42/ }))?.text).toContain('api/views.py:42')
+    expect((await ui.find({ type: 'Text', text: /discussion_r11/ }))?.text).toContain('discussion_r11')
+    expect((await ui.find({ type: 'Markdown', text: /Nice work/ }))?.text).toContain('Nice work')
+    expect(await ui.find({ type: 'Text', text: /engine/ })).toBeUndefined()
+    await ui.unmount()
+  }
+  expect(read.length === 2 && read.every(p => p.endsWith('/.agentctl/pr-feedback-1a2b3c4d.md'))).toBe(true)
+})
+
+test('merge conflicts before the PR comments stay as text above the card', async ($, on) => {
+  on('fs.read', () => ({ value: FEEDBACK }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>engine</Text>
+  })
+  const ui = await $.ui.mount({
+    ...taskRow(`Your pull request https://github.com/o/r/pull/7 has merge conflicts with main. Fix them now.\n\n${feedbackPrompt}`),
+    requestId: 'msg_fb_conflict',
+    surface: 'terminal',
+  })
+  expect((await ui.find({ type: 'Markdown', text: /merge conflicts with main/ }))?.text).toContain('merge conflicts')
+  expect((await ui.find({ type: 'Text', text: /PR COMMENTS/ }))?.text).toContain('PR COMMENTS')
+  await ui.unmount()
+})
