@@ -592,8 +592,8 @@ func writeFileSafelyMode(path string, data []byte, defaultMode os.FileMode) erro
 	return nil
 }
 
-// usageCmd is `agentctl usage`: plan limits, then tokens and cost per tool
-// and per model. --install sets it up for the installed agents, and `usage
+// usageCmd is `agentctl usage`: plan limits, then tokens and cost per tool,
+// per day and per model. --install sets it up for the installed agents, and `usage
 // proxy` is the proxy that sees Claude's limits.
 func usageCmd(o options, args []string) error {
 	switch {
@@ -630,7 +630,11 @@ func usageCmd(o options, args []string) error {
 	if w := usageProxyWarning(); w != "" {
 		fmt.Fprintln(os.Stderr, "warning: "+w)
 	}
-	fmt.Print(formatUsage(rows, limits, now, o.output == "wide", colorOut()))
+	days := 7
+	if o.output == "wide" {
+		days = 30
+	}
+	fmt.Print(formatUsage(rows, limits, now, days, colorOut()))
 	return nil
 }
 

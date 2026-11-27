@@ -291,7 +291,7 @@ func TestFormatUsage(t *testing.T) {
 		{Name: "5h", Used: 40, ResetsAt: now.Add(-time.Minute)},
 		{Name: "7d", Used: 17, ResetsAt: now.Add(2 * time.Hour)},
 	}}}
-	out := formatUsage(rows, limits, now, true, false)
+	out := formatUsage(rows, limits, now, 7, false)
 	t.Log("\n" + out)
 	lines := strings.Split(out, "\n")
 	find := func(prefix string) string {
@@ -325,13 +325,38 @@ func TestFormatUsage(t *testing.T) {
 	}
 }
 
+// The day rows: 7 days by default, 30 with -o wide, days without usage left out.
+func TestFormatUsageDays(t *testing.T) {
+	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
+	rows := []usageRow{
+		{Day: "2026-11-26", Tool: toolClaude, Model: "m", Tokens: tokenCount{Input: 10}, USD: 1, Priced: true},
+		{Day: "2026-11-20", Tool: toolClaude, Model: "m", Tokens: tokenCount{Input: 20}, USD: 2, Priced: true},
+		{Day: "2026-11-10", Tool: toolClaude, Model: "m", Tokens: tokenCount{Input: 30}, USD: 3, Priced: true},
+	}
+	for days, want := range map[int][]string{
+		7:  {"Thu Nov 26", "Fri Nov 20"},
+		30: {"Thu Nov 26", "Fri Nov 20", "Tue Nov 10"},
+	} {
+		out := formatUsage(rows, nil, now, days, false)
+		var got []string
+		for l := range strings.Lines(out) {
+			if f := strings.Fields(l); len(f) > 3 && slices.Contains([]string{"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"}, f[0]) {
+				got = append(got, strings.Join(f[:3], " "))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%d days: day rows %q, want %q:\n%s", days, got, want, out)
+		}
+	}
+}
+
 // One tool that is not Claude Code: its columns are narrower than the group
 // titles over them.
 func TestFormatUsageOneTool(t *testing.T) {
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.Local)
 	for _, tool := range []string{toolCodex, toolPi, toolAntigravity} {
 		rows := []usageRow{{Day: "2026-11-26", Tool: tool, Model: "m", Requests: 1, Tokens: tokenCount{Output: 5}, USD: 0.5, Priced: true}}
-		out := formatUsage(rows, nil, now, true, false)
+		out := formatUsage(rows, nil, now, 7, false)
 		if !strings.Contains(out, "Thu Nov 26") {
 			t.Errorf("%s: no day row in:\n%s", tool, out)
 		}
@@ -550,7 +575,7 @@ func TestFormatUsageAntigravityLimits(t *testing.T) {
 	}
 
 	// With Antigravity usage but no limits yet, the top table hints how to enable them.
-	out := formatUsage(rows, nil, now, false, false)
+	out := formatUsage(rows, nil, now, 7, false)
 	if !strings.Contains(out, "Antigravity") || strings.Count(out, "not seen yet: agentctl usage --install") != 2 {
 		t.Errorf("expected Antigravity hint row:\n%s", out)
 	}
@@ -565,7 +590,7 @@ func TestFormatUsageAntigravityLimits(t *testing.T) {
 			{Name: "7d", Used: 100, ResetsAt: now.Add(24 * time.Hour)},
 		}},
 	}
-	out = formatUsage(rows, limits, now, false, false)
+	out = formatUsage(rows, limits, now, 7, false)
 	t.Log("\n" + out)
 	for _, want := range []string{"Antigravity (gemini)", "Antigravity (3p)", "██░░░░░░░░  20%", "██████████ 100%"} {
 		if !strings.Contains(out, want) {

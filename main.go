@@ -93,10 +93,10 @@ Usage:
                                    an existing home or local config the other way
   agentctl usage                   tokens, cost and plan limits of Claude Code,
                                    Codex, Pi and Antigravity on this machine,
-                                   agentctl or not (-o wide: per day, -o json);
-                                   --install sets it up for the installed agents
-                                   (make install does), --uninstall turns
-                                   plan-limit tracking off
+                                   agentctl or not, per day for 7 days (-o wide:
+                                   30 days, -o json); --install sets it up for
+                                   the installed agents (make install does),
+                                   --uninstall turns plan-limit tracking off
   agentctl doctor                  check the setup and say how to fix problems
   agentctl completion zsh          print the zsh completion script
   agentctl version                 print the agentctl version (also --version)
