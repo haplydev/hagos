@@ -179,7 +179,7 @@ https://github.com/o/r/pull/7#issuecomment-51
 `
 
 const feedbackPrompt =
-  'People left comments on your pull request https://github.com/o/r/pull/7. They are in .agentctl/pr-feedback.md. For each one: fix it when it is right. Then run agentctl ship: it pushes and posts your replies.'
+  'People left comments on your pull request https://github.com/o/r/pull/7. They are in .agentctl/pr-feedback-1a2b3c4d.md. For each one: fix it when it is right. Then run agentctl ship: it pushes and posts your replies.'
 
 test('the PR comments prompt shows the comments in a card', async ($, on) => {
   const read: string[] = []
@@ -201,7 +201,7 @@ test('the PR comments prompt shows the comments in a card', async ($, on) => {
     expect(await ui.find({ type: 'Text', text: /engine/ })).toBeUndefined()
     await ui.unmount()
   }
-  expect(read.length === 2 && read.every(p => p.endsWith('/.agentctl/pr-feedback.md'))).toBe(true)
+  expect(read.length === 2 && read.every(p => p.endsWith('/.agentctl/pr-feedback-1a2b3c4d.md'))).toBe(true)
 })
 
 test('merge conflicts before the PR comments stay as text above the card', async ($, on) => {

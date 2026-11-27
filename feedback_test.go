@@ -195,6 +195,14 @@ func TestHandOverToCaller(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wt, feedbackFile)); err != nil {
 		t.Errorf("the feedback file is not written: %v", err)
 	}
+	// The prompt names a copy, so this round's prompt keeps showing this round's comments.
+	file := feedbackCopy(renderFeedback("https://github.com/o/r/pull/7", items))
+	if !strings.Contains(out, "They are in "+file+".") {
+		t.Errorf("the prompt does not name the copy %s:\n%s", file, out)
+	}
+	if data, err := os.ReadFile(filepath.Join(wt, file)); err != nil || !strings.Contains(string(data), "## 1. api/views.py:42") {
+		t.Errorf("the copy is not written: %v", err)
+	}
 	if left := feedbackItems(&pull, loadFeedback(wt).Sent, []string{"coderabbitai"}); len(left) != 0 {
 		t.Errorf("not remembered as sent: %+v", left)
 	}

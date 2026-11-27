@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,7 +48,7 @@ const (
 	replyMark = "<!-- agentctl:reply -->"
 )
 
-var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}. They are in ` + feedbackFile + `. For each one: fix it when it is right; when you disagree, or it needs me to decide, say so instead of changing code. A comment that asks for nothing (thanks, a note) needs no change and no reply. Run the relevant tests and commit the fixes. Then write one short reply per item into ` + repliesFile + `, as a JSON list of {"reply_to": <the number after "reply to" in the item's heading>, "body": "<what you changed, or why not>"}. Do not commit .agentctl files, and do not post on GitHub yourself. Then run agentctl ship: it pushes and posts your replies.`
+var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}. They are in {file}. For each one: fix it when it is right; when you disagree, or it needs me to decide, say so instead of changing code. A comment that asks for nothing (thanks, a note) needs no change and no reply. Run the relevant tests and commit the fixes. Then write one short reply per item into ` + repliesFile + `, as a JSON list of {"reply_to": <the number after "reply to" in the item's heading>, "body": "<what you changed, or why not>"}. Do not commit .agentctl files, and do not post on GitHub yourself. Then run agentctl ship: it pushes and posts your replies.`
 
 var defaultConflictPrompt = `Your pull request {pr_url} has merge conflicts with {base}. Fix them now: run git fetch origin, then git merge origin/{base} (do not rebase, the branch is pushed). Resolve the conflicts so that both sides still work, run the relevant tests and commit the merge. Then run agentctl ship to push it. If you cannot tell which side is right, ask me instead of guessing.`
 
@@ -329,6 +331,13 @@ func renderFeedback(prURL string, items []feedbackItem) string {
 	return b.String()
 }
 
+// feedbackCopy is where a copy of the feedback file goes:
+// .agentctl/pr-feedback-<hash>.md, named by its content.
+func feedbackCopy(shown string) string {
+	sum := sha256.Sum256([]byte(shown))
+	return ".agentctl/pr-feedback-" + hex.EncodeToString(sum[:4]) + ".md"
+}
+
 // isCaller says whether this command was run by the agent itself, in its pane.
 func (a *app) isCaller(ag *Agent) bool {
 	if ag == nil || a.h == nil {
@@ -352,8 +361,14 @@ func (a *app) handOver(t *target, author *Agent, pull *ghPullFeedback, prURL str
 		if err := writeIn(t.path, feedbackFile, []byte(shown), 0o644); err != nil {
 			return err
 		}
+		// The prompt names a copy, so each round's prompt row keeps showing that
+		// round's comments. A [prompts] feedback override can still read feedbackFile.
+		file := feedbackCopy(shown)
+		if err := writeIn(t.path, file, []byte(shown), 0o644); err != nil {
+			return err
+		}
 		_ = t.repo.ExcludePath(t.path, ".agentctl/")
-		prompts = append(prompts, expand(firstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL}))
+		prompts = append(prompts, expand(firstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL, "file": file}))
 	}
 	prompt := strings.Join(prompts, "\n\n")
 	if a.isCaller(author) {

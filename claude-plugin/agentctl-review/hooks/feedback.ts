@@ -1,4 +1,4 @@
-// Parses the PR comments agentctl writes to .agentctl/pr-feedback.md (renderFeedback in feedback.go):
+// Parses the PR comments agentctl writes to .agentctl/pr-feedback-<hash>.md (renderFeedback in feedback.go):
 //
 //   # Comments on <pr url>
 //   Write your replies into ... (see the prompt). ...

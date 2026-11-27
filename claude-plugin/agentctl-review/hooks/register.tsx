@@ -11,8 +11,9 @@ const handover = /^A reviewer looked at your changes\. The findings are in (\.ag
 const taskPrompt = /^Your task is in (\.agentctl\/prompt-[\w.-]+\.md)\. Read it and do what it says\.$/
 
 // The prompt agentctl sends when people left comments on the PR (defaultFeedbackPrompt in
-// feedback.go). The merge conflict prompt can come before it, in its own paragraph.
-const feedbackPrompt = /(?:^|\n\n)People left comments on your pull request (\S+?)\. They are in (\.agentctl\/pr-feedback\.md)\./
+// feedback.go). It names a copy (pr-feedback-<hash>.md), or pr-feedback.md from older
+// agentctl. The merge conflict prompt can come before it, in its own paragraph.
+const feedbackPrompt = /(?:^|\n\n)People left comments on your pull request (\S+?)\. They are in (\.agentctl\/pr-feedback(?:-[0-9a-f]+)?\.md)\./
 
 // What each prompt row showed first, by row, so a file written again later does not change it.
 const shown = new Map<string, string>()
