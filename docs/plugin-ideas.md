@@ -14,7 +14,7 @@ From `~/.local/state/agentctl/events.jsonl`:
 
 So the work is not slow to start. What costs you time is what happens after the merge, the work between your own repos, and agents that make the same mistakes again.
 
-## 1. ripple: a library change reaches the apps that use it
+## 1. ripple: a library change reaches the apps that use it ([#82](https://github.com/hanse/agentctl/issues/82))
 
 The devmoods libraries (`ui`, `fetch`, `express-extras`, `forms`) are used by your apps (`delemarked`, `asset-management`, `control-plane`, ...). Today you carry each change over by hand, and find breakage later ("call to Function() blocked by CSP").
 
@@ -23,9 +23,9 @@ The devmoods libraries (`ui`, `fetch`, `express-extras`, `forms`) are used by yo
 - **Starts** one agent per app: "Upgrade `@devmoods/ui` to 2.4.0. Read the PR. Fix what breaks, use the new things where they help." `--label ripple=devmoods/ui#88`, so the chain shows in `list` and the feed.
 - The other way: an agent in an app that finds a bug in a library starts work in the library, not a local workaround. That is a line in the skill, not a plugin.
 
-Core: `agentctl repos -o json` (path and GitHub name per repo), so the plugin does not scan `~/dev` itself.
+Core: nothing required. `agentctl repos -o json` (from #81) gives the path per repo, so the plugin does not scan `~/dev` itself. It has no GitHub name yet: the plugin reads `origin` per path, or core adds a `github` field.
 
-## 2. smoke: check the app after the merge
+## 2. smoke: check the app after the merge ([#83](https://github.com/hanse/agentctl/issues/83))
 
 125 PRs merged in a week with nobody looking at the app. A broken page is found when you use it.
 
@@ -36,7 +36,7 @@ Core: `agentctl repos -o json` (path and GitHub name per repo), so the plugin do
 
 Core: nothing. Config per repo: `url`, `pages`.
 
-## 3. lessons: review findings become rules
+## 3. lessons: review findings become rules ([#84](https://github.com/hanse/agentctl/issues/84))
 
 You said it yourself: the review bots find too much that the agent should have got right. The checklist at the top of each prompt is the start. This makes it grow by itself, per repo.
 
@@ -46,7 +46,7 @@ You said it yourself: the review bots find too much that the agent should have g
 
 Core: nothing. The `review` event has the finding titles (at most 20); the full text is in the worktree's review file. Read it when the event comes: the next review replaces it, and gc removes the worktree after the merge. The file is text an agent wrote, so the weekly prompt treats it as data, not as orders. The bot comments on the PR come from `gh`, not from an event.
 
-## 4. inbox: issues start themselves
+## 4. inbox: issues start themselves ([#85](https://github.com/hanse/agentctl/issues/85))
 
 `pick-random-issue` runs on a timer, and runs dry. You also type "Github issue 134" by hand.
 
@@ -56,7 +56,7 @@ Core: nothing. The `review` event has the finding titles (at most 20); the full 
 
 Core: nothing. GitHub issue starts are core already.
 
-## 5. autopilot: answer the easy stops
+## 5. autopilot: answer the easy stops ([#86](https://github.com/hanse/agentctl/issues/86))
 
 An agent stops for things like "Should I go on?", "Want me to open a PR?" or "Tests pass, done". You read it and type "yes".
 
@@ -64,9 +64,9 @@ An agent stops for things like "Should I go on?", "Want me to open a PR?" or "Te
 - **Reads** the last reply (`agentctl prompt` has it from the session log) and asks a cheap model: is this a yes/no that the task already answers?
 - **Answers** with `agentctl prompt <name> "Yes, go on and ship it."`, at most 3 times per worktree. Everything else is a normal notification.
 
-Core: loops must mark their runs (for example `--label loop=<repo>/<name>`); today a loop run is a plain prompt, and an event can only tell it from your own by its branch name (`loop-<name>-MMDD-HHMM`), which a manual `-b loop-x` also matches. Plugin starts can add a label themselves. And `agentctl info -o json` could carry the last reply, so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
+Core: loops must mark their runs (for example `--label loop=<repo>/<name>`, [#89](https://github.com/hanse/agentctl/issues/89)); today a loop run is a plain prompt, and an event can only tell it from your own by its branch name (`loop-<name>-MMDD-HHMM`), which a manual `-b loop-x` also matches. Plugin starts can add a label themselves. And `agentctl info -o json` could carry the last reply ([#90](https://github.com/hanse/agentctl/issues/90)), so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
 
-## 6. budget: keep room for your own work
+## 6. budget: keep room for your own work ([#87](https://github.com/hanse/agentctl/issues/87))
 
 Loops and plugins use the same plan limits as you.
 
@@ -75,7 +75,7 @@ Loops and plugins use the same plan limits as you.
 
 Core: nothing. `agentctl usage -o json` already has the plan limits.
 
-## 7. sentry: new errors start work
+## 7. sentry: new errors start work ([#88](https://github.com/hanse/agentctl/issues/88))
 
 Sentry issue IDs work already, but only when you type them.
 
