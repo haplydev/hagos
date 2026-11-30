@@ -1,0 +1,142 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// selfReviewSetup is a worktree with one commit, for an author agent in
+// workspace w1.
+func selfReviewSetup(t *testing.T) (*target, func(dir string, args ...string)) {
+	t.Helper()
+	_, wt, run := gitRepoWithOrigin(t)
+	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
+	run(wt, "add", ".")
+	run(wt, "commit", "-qm", "Add b")
+	r, err := findRepo(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch, ws: "w1"}, run
+}
+
+// ship asks the author to review its own change and waits for the file.
+func TestSelfReviewAsksTheAuthor(t *testing.T) {
+	tg, _ := selfReviewSetup(t)
+	h := newPromptMux("idle")
+	h.waits = []string{"working", "idle"}
+	h.writeLog = func() {
+		os.WriteFile(filepath.Join(tg.path, selfReviewFile), []byte("- Callers: checked ship and loop runs\n"), 0o644)
+	}
+	a := &app{h: h}
+	captureStdout(t, func() {
+		if err := a.selfReview(tg, reviewBase(tg)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(h.prompts) != 1 || !strings.HasPrefix(h.prompts[0], "w1:p1: ") {
+		t.Fatalf("prompts = %v", h.prompts)
+	}
+	for _, want := range []string{"git diff ", "...HEAD", "- Failure paths:", "- Docs:", selfReviewFile} {
+		if !strings.Contains(h.prompts[0], want) {
+			t.Errorf("prompt misses %q:\n%s", want, h.prompts[0])
+		}
+	}
+
+	// Done for this commit: not asked again.
+	h.prompts = nil
+	if err := a.selfReview(tg, reviewBase(tg)); err != nil || len(h.prompts) > 0 {
+		t.Errorf("asked again for the same commit: err = %v, prompts = %v", err, h.prompts)
+	}
+	// Written before the last commit: about older code, so asked again.
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(tg.path, selfReviewFile), old, old)
+	h.waits = []string{"working", "idle"}
+	captureStdout(t, func() {
+		if err := a.selfReview(tg, reviewBase(tg)); err != nil || len(h.prompts) != 1 {
+			t.Errorf("an old self review counts: err = %v, prompts = %v", err, h.prompts)
+		}
+	})
+}
+
+// The agent that runs ship itself is busy: ship tells it what to do. A
+// blocked agent, one that writes nothing, or fixes it leaves uncommitted
+// stop ship too. With no agent there is no one to ask, and ship goes on.
+func TestSelfReviewRefuses(t *testing.T) {
+	tg, _ := selfReviewSetup(t)
+	for _, c := range []struct {
+		status string
+		write  string // what the agent leaves: "" nothing, "file", "dirty"
+		want   string
+	}{
+		{"working", "", "If you are that agent, do this, then run agentctl ship again"},
+		{"blocked", "", "self_review = false"},
+		{"idle", "", "wrote no self review to " + selfReviewFile},
+		{"idle", "dirty", "the self review left uncommitted changes"},
+	} {
+		os.Remove(filepath.Join(tg.path, selfReviewFile))
+		h := newPromptMux(c.status)
+		h.waits = []string{"working", "idle"}
+		h.writeLog = func() {
+			if c.write == "dirty" {
+				os.WriteFile(filepath.Join(tg.path, selfReviewFile), []byte("- Tests: added one\n"), 0o644)
+				os.WriteFile(filepath.Join(tg.path, "b.txt"), []byte("fixed\n"), 0o644)
+			}
+		}
+		var err error
+		captureStdout(t, func() { err = (&app{h: h}).selfReview(tg, reviewBase(tg)) })
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s/%s: err = %v, want %q", c.status, c.write, err, c.want)
+		}
+		if c.status == "working" && !strings.Contains(err.Error(), "- Edge values:") {
+			t.Errorf("the busy agent is not told the checklist:\n%v", err)
+		}
+		os.WriteFile(filepath.Join(tg.path, "b.txt"), []byte("b\n"), 0o644)
+	}
+	h := &promptMux{}
+	if err := (&app{h: h}).selfReview(tg, reviewBase(tg)); err != nil || len(h.prompts) > 0 {
+		t.Errorf("no agent: err = %v, prompts = %v", err, h.prompts)
+	}
+}
+
+// The task prompt and the reviewer get the same list; self_review = false
+// turns it off and shows in agentctl config.
+func TestSelfReviewConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	repo := t.TempDir()
+	load := func() Config {
+		t.Helper()
+		cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	cfg := load()
+	if !cfg.SelfReview {
+		t.Fatal("self review is off by default")
+	}
+	task := parseTask([]string{"ENG-1"}, "linear", cfg)
+	if p := task.Prompt(cfg, nil, nil); !strings.Contains(p, reviewChecklist) {
+		t.Errorf("task prompt has no checklist:\n%s", p)
+	}
+	if !strings.Contains(expand(defaultReviewPrompt, map[string]string{"checklist": reviewChecklist}), "- Twice and at once:") {
+		t.Error("the reviewer does not get the checklist")
+	}
+
+	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("self_review = false\n"), 0o644)
+	cfg = load()
+	if cfg.SelfReview {
+		t.Error("self_review = false is still on")
+	}
+	if p := task.Prompt(cfg, nil, nil); strings.Contains(p, "- Callers:") {
+		t.Errorf("self_review = false still has the checklist:\n%s", p)
+	}
+	if out := formatConfig(cfg); !strings.Contains(out, "self_review = false\n") {
+		t.Errorf("formatConfig:\n%s", out)
+	}
+}

@@ -15,7 +15,8 @@ func formatConfig(cfg Config) string {
 	v := reflect.ValueOf(cfg)
 	for i := 0; i < v.NumField(); i++ {
 		key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("toml"), ",")
-		if key == "" || key == "-" || v.Field(i).IsZero() {
+		// self_review is on unless set: false is the value to show.
+		if key == "" || key == "-" || v.Field(i).IsZero() && key != "self_review" {
 			continue
 		}
 		switch val := v.Field(i).Interface().(type) {

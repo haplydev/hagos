@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -15,7 +14,8 @@ import (
 // ship pushes a worktree's branch and opens a PR for it (a draft with --draft) (or pushes to
 // the PR it already has). The agent that wrote the code writes the PR text
 // (pr_description = "agent"); with "commits", or no agent, it is made from
-// the commits, the issue and the review.
+// the commits, the issue and the review. Before a new PR, that agent first
+// reviews its own change (self_review, see selfreview.go).
 func (a *app) ship(args []string) error {
 	var t *target
 	var err error
@@ -56,6 +56,14 @@ func (a *app) ship(args []string) error {
 	if pr != nil && pr.State == "MERGED" {
 		return fmt.Errorf("%s was already merged in PR #%d; clean it up with: agentctl gc", name, pr.Number)
 	}
+	newPR := pr == nil || pr.State != "OPEN"
+	if newPR && !a.o.dryRun && t.cfg.SelfReview {
+		// First: it may commit fixes, which the review state and the PR
+		// text below must see.
+		if err := a.selfReview(t, base); err != nil {
+			return err
+		}
+	}
 	findings := "" // "2 findings" when the last review found some and the code is the same
 	switch state := reviewState(t, false); {
 	case strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings"):
@@ -64,7 +72,6 @@ func (a *app) ship(args []string) error {
 	case state == "needed" || state == "outdated":
 		fmt.Printf("Note: %s has no up-to-date review (agentctl review %s).\n", name, name)
 	}
-	newPR := pr == nil || pr.State != "OPEN"
 	if newPR && !a.o.dryRun && t.cfg.PRDescription != "commits" {
 		if err := a.writePRText(t, base); err != nil {
 			return err
@@ -78,6 +85,9 @@ func (a *app) ship(args []string) error {
 				fmt.Printf("and reply to %d: %s\n", r.ReplyTo, r.Body)
 			}
 			return nil
+		}
+		if !fileSinceLastCommit(t, selfReviewFile) && t.cfg.SelfReview {
+			fmt.Println("The agent reviews its own change first.")
 		}
 		if _, _, ok := readPRFile(t); !ok && t.cfg.PRDescription != "commits" {
 			fmt.Println("The agent writes the PR text first. Without it, the text is:")
@@ -267,20 +277,12 @@ Merge Danger: a two-way door is cheap to roll back; data migrations, deletes and
 Skip preambles and keep the text short. Use the words from this repo's GLOSSARY.md if it has one. Do not write "Fixes" lines; agentctl adds the issue link. Do not change code, do not commit {pr_file}, do not push and do not open the PR: agentctl ship does that.`
 
 // writePRText asks the agent that wrote the code to write the PR text into
-// prFile, and waits for it. The author is the one to ask: it knows why the
-// change was made and how it was tested. With no agent, the text comes from
-// the commits.
+// prFile, and waits for it. With no agent, the text comes from the commits.
 func (a *app) writePRText(t *target, base string) error {
 	if _, _, ok := readPRFile(t); ok {
 		return nil // written for this commit already
 	}
 	name := filepath.Base(t.path)
-	if err := mkdirIn(t.path, ".agentctl"); err != nil {
-		return err
-	}
-	_ = t.repo.ExcludePath(t.path, ".agentctl/")
-	_ = os.Remove(filepath.Join(t.path, prFile)) // an old one, for earlier commits
-
 	vars := templateVars(t.repo, t.cfg, t.path, t.branch, name)
 	vars["base"] = shortRef(t.path, base)
 	vars["pr_file"] = prFile
@@ -291,30 +293,17 @@ func (a *app) writePRText(t *target, base string) error {
 		vars["issue"] = fmt.Sprintf(" It is for issue %s (Linear or Sentry): say how the change solves it.", task.ID)
 	}
 	prompt := expand(firstNonEmpty(t.cfg.Prompts["pr"], defaultPRPrompt), vars)
-
-	author := a.authorAgent(t, "")
-	switch {
-	case author == nil:
+	asked, err := a.askAuthor(t, authorStep{
+		what:   "PR text",
+		file:   prFile,
+		prompt: prompt,
+		off:    `pr_description = "commits"`,
+		done:   func() bool { _, _, ok := readPRFile(t); return ok },
+	})
+	if err == nil && !asked {
 		fmt.Printf("No agent runs in %s to write the PR text; it comes from the commits.\n", name)
-		return nil
-	case author.AgentStatus == "blocked":
-		return fmt.Errorf("the agent in %s is waiting for your input; answer it first, or set pr_description = \"commits\"", name)
-	case author.AgentStatus == "working":
-		// Most often the agent runs ship itself ("ship it"), so this
-		// tells it what to do.
-		return fmt.Errorf("the PR text is not written yet, and the agent in %s is busy.\n\nIf you are that agent, do this, then run agentctl ship again:\n\n%s\n\nIf not: run agentctl ship when the agent is done, or set pr_description = \"commits\"", name, prompt)
 	}
-	if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
-		return err
-	}
-	fmt.Printf("Asked %s in %s to write the PR text. Waiting (Ctrl-C stops waiting, the agent keeps going)...\n", author.Kind, name)
-	if err := a.waitForAgent(author.PaneID); err != nil {
-		return err
-	}
-	if _, _, ok := readPRFile(t); !ok {
-		return fmt.Errorf("the agent in %s wrote no PR text to %s. Check its tab", name, prFile)
-	}
-	return nil
+	return err
 }
 
 // waitForAgent waits until an agent we prompted is done with that turn.
@@ -339,16 +328,10 @@ func (a *app) waitForAgent(pane string) error {
 // readPRFile reads the PR text the agent wrote: "# Title", then the body.
 // Text written before the last commit is out of date and does not count.
 func readPRFile(t *target) (title, body string, ok bool) {
-	path := filepath.Join(t.path, prFile)
-	fi, err := os.Stat(path)
-	if err != nil {
+	if !fileSinceLastCommit(t, prFile) {
 		return "", "", false
 	}
-	ct, err := git(t.path, "log", "-1", "--format=%ct")
-	if sec, perr := strconv.ParseInt(ct, 10, 64); err != nil || perr != nil || fi.ModTime().Unix() < sec {
-		return "", "", false
-	}
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(t.path, prFile))
 	if err != nil {
 		return "", "", false
 	}
