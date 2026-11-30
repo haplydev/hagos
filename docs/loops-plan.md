@@ -127,6 +127,7 @@ A loop on a Mac does not run while the Mac sleeps. Loops that should run at nigh
 agentctl loop list             # per loop: next run, open runs, PRs and reports, due, paused, cost
 agentctl loop show sentry      # the newest result (report), marks it read; --all for the history
 agentctl loop run sentry       # start now (still keeps max_open and max_waiting)
+agentctl loop run sentry 3     # 3 runs now, also past max_open and max_waiting
 agentctl loop run myapp/ux     # a loop that is off, or a template: one run, the loop stays off
 agentctl loop pause sentry     # and resume
 ```

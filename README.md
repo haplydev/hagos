@@ -277,9 +277,12 @@ Find and make small UX improvements in this product...
 agentctl loop list           # schedule, next run, busy runs, open PRs, cost today and in 7 days, last result
 agentctl loop show sentry    # the last result (--all: every one)
 agentctl loop run sentry     # run now (when there is room)
+agentctl loop run sentry 3   # 3 runs at the same time, also when the loop is full
 agentctl loop pause sentry   # and resume
 agentctl loop run myapp/ux   # one run of a template (or a loop that is off), without turning it on
 ```
+
+**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue, without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. When runs can work at the same time (a count, `max_open` over 1, or one is still busy), each writes what it works on to `.agentctl/loop-working.md` and reads what the others wrote, so two runs do not take the same issue. The run with the earlier branch keeps it.
 
 **Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `agentctl "<prompt>"` with the template's prompt, harness, model and `ship`. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none.
 
