@@ -4,7 +4,7 @@ Goal: new places work comes from (Slack first) without putting them in core. Rea
 
 ## Status (2026-11-17)
 
-Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 2 to 4 of "What moves out of core next" are done: ntfy in `plugins/ntfy/`, `agentctl prompt`, and the Whiteboard plugin. The Renovate plugin (`plugins/renovate/`) took over the renovatefix repo: a watch that starts agents on the PRs' own branches (`branch` and `base` on a watch line), approves, and comments. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/ntfy/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
+Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 2 to 4 of "What moves out of core next" are done: ntfy in `plugins/ntfy/`, `agentctl prompt`, and the Whiteboard plugin. The Renovate plugin (`plugins/renovate/`) took over the renovatefix repo: a watch that starts agents on the PRs' own branches (`branch` and `base` on a watch line), approves, and comments. The autopilot plugin (`plugins/autopilot/`) answers the easy stops of loop and plugin work, on the `done` event. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/ntfy/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
 
 Where the build differs from the plan below:
 
@@ -151,7 +151,7 @@ The events:
 | `digest` | a digest was made | `digest`: `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, `text` |
 | `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
 
-`task` also has `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`) and `job` (the id `--detach` printed). `loop_run` has `task` while the run's worktree is still there.
+`task` also has `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`, and work a plugin's `watch` started has `plugin=<name>`) and `job` (the id `--detach` printed). `loop_run` has `task` while the run's worktree is still there.
 
 `blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.agentctl/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop, and `digest` when the watch sees a new file in `digests/`, so `agentctl digest send` in a terminal gives one too.
 

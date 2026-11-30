@@ -387,16 +387,16 @@ func TestPluginStartError(t *testing.T) {
 
 // A watch line can name the branch to work on, like -b and --base.
 func TestPluginStartArgs(t *testing.T) {
-	args, err := pluginStartArgs(pluginStart{Start: "Fix the CI on https://github.com/o/r/pull/7", Repo: "myapp", Branch: "renovate/react-19.x", Base: "origin/renovate/react-19.x"}, "")
+	args, err := pluginStartArgs("renovate", pluginStart{Start: "Fix the CI on https://github.com/o/r/pull/7", Repo: "myapp", Branch: "renovate/react-19.x", Base: "origin/renovate/react-19.x"}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := strings.Join(args, " ")
-	want := "-b renovate/react-19.x --base origin/renovate/react-19.x --repo myapp -- Fix the CI on https://github.com/o/r/pull/7"
+	want := "--label plugin=renovate -b renovate/react-19.x --base origin/renovate/react-19.x --repo myapp -- Fix the CI on https://github.com/o/r/pull/7"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
-	if args, _ := pluginStartArgs(pluginStart{Start: "ENG-1"}, ""); strings.Join(args, " ") != "-- ENG-1" {
+	if args, _ := pluginStartArgs("renovate", pluginStart{Start: "ENG-1"}, ""); strings.Join(args, " ") != "--label plugin=renovate -- ENG-1" {
 		t.Errorf("no branch: %q", args)
 	}
 	for _, bad := range []pluginStart{
@@ -404,7 +404,7 @@ func TestPluginStartArgs(t *testing.T) {
 		{Start: "x y", Branch: "a b"},
 		{Start: "x y", Branch: "ok", Base: "-q"},
 	} {
-		if _, err := pluginStartArgs(bad, ""); err == nil {
+		if _, err := pluginStartArgs("renovate", bad, ""); err == nil {
 			t.Errorf("%+v: want an error", bad)
 		}
 	}
@@ -466,13 +466,17 @@ func TestBranchNameOnOrigin(t *testing.T) {
 			t.Errorf("-b %s --base %q: %s, want %s", c.branch, c.base, got, c.want)
 		}
 	}
-	args, _ := pluginStartArgs(pluginStart{Start: "Review PR u", Branch: "fix-login", Base: "origin/fix-login"}, "")
+	args, _ := pluginStartArgs("renovate", pluginStart{Start: "Review PR u", Branch: "fix-login", Base: "origin/fix-login"}, "")
 	o, err := parseArgs(args)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := (&app{cfg: cfg, o: o}).branchName(); got != "fix-login" {
 		t.Errorf("from a watch line: %s", got)
+	}
+	// The work is marked as the plugin's, so task.labels tells it from yours.
+	if o.labels["plugin"] != "renovate" {
+		t.Errorf("labels = %v, want plugin=renovate", o.labels)
 	}
 }
 

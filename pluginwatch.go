@@ -234,7 +234,7 @@ func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 // startWork starts s like the phone does, so the phone shows how it goes.
 func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 	harness := harnessName(s.Harness)
-	args, err := pluginStartArgs(s, harness)
+	args, err := pluginStartArgs(p.Name, s, harness)
 	if err != nil {
 		pr.a.tell(p.Name+": could not start", err.Error(), "", "")
 		emitEvent(pluginEvent{Type: "failed", Repo: s.Repo, Start: s.Start, Task: startTask(s.Start, pr.a.cfg), Error: err.Error()})
@@ -249,13 +249,15 @@ func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 	})
 }
 
-// pluginStartArgs is the agentctl command line for s.
-func pluginStartArgs(s pluginStart, harness string) ([]string, error) {
+// pluginStartArgs is the agentctl command line for s, which the plugin
+// called name printed. The work gets the label plugin=<name>, so
+// task.labels tells it from your own (the autopilot plugin needs that).
+func pluginStartArgs(name string, s pluginStart, harness string) ([]string, error) {
 	args, err := startArgs(s.Start, s.Repo, harness, s.Model, s.Effort, s.Ship)
 	if err != nil {
 		return nil, err
 	}
-	var pre []string
+	pre := []string{"--label", "plugin=" + name}
 	for _, f := range []struct{ flag, value, name string }{{"-b", s.Branch, "branch"}, {"--base", s.Base, "base"}} {
 		v := strings.TrimSpace(f.value)
 		if v == "" {
