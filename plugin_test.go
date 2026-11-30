@@ -384,3 +384,89 @@ func TestPluginStartError(t *testing.T) {
 		t.Errorf("with repo: %q", got)
 	}
 }
+
+// A watch line can name the branch to work on, like -b and --base.
+func TestPluginStartArgs(t *testing.T) {
+	args, err := pluginStartArgs(pluginStart{Start: "Fix the CI on https://github.com/o/r/pull/7", Repo: "myapp", Branch: "renovate/react-19.x", Base: "origin/renovate/react-19.x"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(args, " ")
+	want := "-b renovate/react-19.x --base origin/renovate/react-19.x --repo myapp -- Fix the CI on https://github.com/o/r/pull/7"
+	if got != want {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if args, _ := pluginStartArgs(pluginStart{Start: "ENG-1"}, ""); strings.Join(args, " ") != "-- ENG-1" {
+		t.Errorf("no branch: %q", args)
+	}
+	for _, bad := range []pluginStart{
+		{Start: "x y", Branch: "--detach"},
+		{Start: "x y", Branch: "a b"},
+		{Start: "x y", Branch: "ok", Base: "-q"},
+	} {
+		if _, err := pluginStartArgs(bad, ""); err == nil {
+			t.Errorf("%+v: want an error", bad)
+		}
+	}
+}
+
+// -b on a branch only origin has starts from origin's copy, also when it was
+// never fetched here.
+func TestResolveBaseFetchesBranch(t *testing.T) {
+	primary, _, run := gitRepoWithOrigin(t)
+	origin := filepath.Join(filepath.Dir(primary), "origin.git")
+	other := filepath.Join(filepath.Dir(primary), "other")
+	run(filepath.Dir(primary), "clone", "-q", origin, other)
+	run(other, "checkout", "-q", "-b", "renovate/react")
+	os.WriteFile(filepath.Join(other, "b.txt"), []byte("b\n"), 0o644)
+	run(other, "add", ".")
+	run(other, "commit", "-qm", "Update react")
+	run(other, "push", "-q", "origin", "renovate/react")
+
+	r, err := findRepo(primary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{r: r, cfg: defaultConfig(), o: options{branch: "renovate/react"}}
+	base, err := a.resolveBase("renovate/react")
+	if err != nil || base != "origin/renovate/react" {
+		t.Fatalf("base = %q, %v", base, err)
+	}
+
+	// The bot rewrites its branch: the next start sees the new commit.
+	run(other, "commit", "-q", "--amend", "-m", "Update react again")
+	run(other, "push", "-q", "-f", "origin", "renovate/react")
+	a.resolveBase("renovate/react")
+	want, _ := git(other, "rev-parse", "HEAD")
+	if got, _ := git(primary, "rev-parse", "origin/renovate/react"); got != want {
+		t.Errorf("origin/renovate/react = %s, want %s", got, want)
+	}
+
+	// A new branch origin does not have: from the default branch, as before.
+	a.o.branch = "new-thing"
+	base, err = a.resolveBase("new-thing")
+	if main, _ := git(primary, "rev-parse", "origin/main"); err != nil || base != main {
+		t.Errorf("new branch: base = %q, %v", base, err)
+	}
+}
+
+func TestReposJSON(t *testing.T) {
+	var b strings.Builder
+	if err := reposJSON(&b, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `"repos": []`) {
+		t.Errorf("no repos: %s", b.String())
+	}
+	b.Reset()
+	reposJSON(&b, []knownRepo{{Name: "a", Path: "/x/a"}, {Name: "b", Path: "/x/b"}}, "b")
+	var out struct {
+		Repos []repoJSON `json:"repos"`
+	}
+	if err := json.Unmarshal([]byte(b.String()), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Repos) != 2 || out.Repos[0] != (repoJSON{Name: "a", Path: "/x/a"}) || !out.Repos[1].Default {
+		t.Errorf("repos = %+v", out.Repos)
+	}
+}

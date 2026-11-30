@@ -23,6 +23,7 @@ Usage:
   agentctl list [-o wide]          running agents, and this repo's worktrees
                                    (-o json: for programs)
   agentctl repos                   the repos agentctl finds: agents, worktrees
+                                   (-o json: name and path, for programs)
                                    and config of each
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl next                    focus the next agent that needs you
@@ -127,7 +128,8 @@ Options:
   --here              use the current checkout and branch, no new worktree
   -r, --repo NAME     repo to use when not inside one (default: from the issue ID,
                       or pick from a list)
-  -b, --branch NAME   branch for the new worktree (default: from the task)
+  -b, --branch NAME   branch for the new worktree (default: from the task); one
+                      only origin has is fetched and started from there
   --base REF          base for a new branch (default: origin's default branch)
   --linear, --sentry, --github
                       treat the issue ID as Linear / Sentry / GitHub
@@ -1220,6 +1222,9 @@ func (a *app) resolveBase(branch string) (string, error) {
 	if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 		return "", nil
 	}
+	if a.o.branch != "" {
+		fetchBranch(a.r.Primary, branch)
+	}
 	if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); err == nil {
 		return "origin/" + branch, nil
 	}
@@ -1237,6 +1242,24 @@ func (a *app) resolveBase(branch string) (string, error) {
 		fmt.Fprintf(os.Stderr, "warning: could not fetch origin/%s, using the local copy\n", remoteBranch)
 	}
 	return git(a.r.Primary, "rev-parse", head)
+}
+
+// fetchBranch brings origin's copy of a branch -b names, so a branch someone
+// else pushed (a bot, a colleague, another machine) starts where origin has
+// it, not as a new branch from the default one. A branch origin does not
+// have is a new one, and says nothing.
+func fetchBranch(dir, branch string) {
+	if _, err := git(dir, "remote", "get-url", "origin"); err != nil {
+		return // no origin
+	}
+	// The whole refspec, so the branch is never read as an option, and +
+	// since bots rewrite their branches.
+	fetch := exec.Command("git", "-C", dir, "fetch", "--quiet", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
+	fetch.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	out, err := fetch.CombinedOutput()
+	if err != nil && !strings.Contains(string(out), "couldn't find remote ref") {
+		fmt.Fprintf(os.Stderr, "warning: could not fetch %s from origin: %s\n", branch, strings.TrimSpace(string(out)))
+	}
 }
 
 func describe(t Task, branch string) string {
