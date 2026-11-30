@@ -44,7 +44,7 @@ You said it yourself: the review bots find too much that the agent should have g
 - **Keeps** them per repo, grouped ("forgot to update the README", "no test for the failure path").
 - **Once a week** starts an agent per repo with the most common ones: "Add rules to CLAUDE.md so these do not happen again. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new rules.
 
-Core: nothing. The `review` event has the findings.
+Core: nothing. The `review` event has the finding titles (at most 20); the full text is in the worktree's review file. The bot comments on the PR come from `gh`, not from an event.
 
 ## 4. inbox: issues start themselves
 
@@ -64,7 +64,7 @@ An agent stops for things like "Should I go on?", "Want me to open a PR?" or "Te
 - **Reads** the last reply (`agentctl prompt` has it from the session log) and asks a cheap model: is this a yes/no that the task already answers?
 - **Answers** with `agentctl prompt <name> "Yes, go on and ship it."`, at most 3 times per worktree. Everything else is a normal notification.
 
-Core: `agentctl info -o json` could carry the last reply, so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
+Core: loops must mark their runs (for example `--label loop=<repo>/<name>`); today a loop run is a plain prompt, so an event cannot tell it from your own. Plugin starts can add a label themselves. And `agentctl info -o json` could carry the last reply, so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
 
 ## 6. budget: keep room for your own work
 
@@ -73,7 +73,7 @@ Loops and plugins use the same plan limits as you.
 - **Hears** `done` (it has `cost_usd`) and reads plan limits.
 - **Pauses** the loops (`agentctl loop pause`) when the 5 hour or the week limit is near 80%, and resumes them when it resets. A worktree over a set cost (say $30) gets a notification.
 
-Core: `agentctl usage -o json`, with the plan limits.
+Core: nothing. `agentctl usage -o json` already has the plan limits.
 
 ## 7. sentry: new errors start work
 
@@ -92,4 +92,4 @@ Core: nothing. If `control-plane` already gets the errors, it could start the wo
 
 ## Order
 
-1, 2 and 3 first: they catch what the auto-merge lets through, and make each agent better. 4 is small and removes the dry loop runs. 5 and 6 need small core changes (`info` with the last reply, `usage -o json`).
+1, 2 and 3 first: they catch what the auto-merge lets through, and make each agent better. 4 is small and removes the dry loop runs. 6 needs nothing from core. 5 needs loops to label their runs, and `info` with the last reply.
