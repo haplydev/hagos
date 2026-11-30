@@ -1167,7 +1167,9 @@ func syncLoopQueue(wants map[string]loopDef, started []string) {
 // and max_waiting open PRs.
 func (e *loopEntry) hasRoom(l LoopConfig) bool {
 	if e.Asked > 0 {
-		return true // you asked for them by count
+		// You asked for them by count. One starts at a time, so when a
+		// start fails the rest are dropped before they make worktrees.
+		return !slices.ContainsFunc(e.Runs, func(r *loopRun) bool { return r.Starting })
 	}
 	busy, waiting := 0, 0
 	for _, run := range e.Runs {

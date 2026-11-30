@@ -245,6 +245,10 @@ func TestLoopRoom(t *testing.T) {
 	if !e.hasRoom(l) {
 		t.Error("runs asked for by count wait for max_open and max_waiting")
 	}
+	e.Runs = append(e.Runs, &loopRun{Branch: "e", Starting: true})
+	if e.hasRoom(l) {
+		t.Error("an asked run starts while another run still starts")
+	}
 }
 
 func TestLoopRunCount(t *testing.T) {
