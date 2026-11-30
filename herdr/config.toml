@@ -29,3 +29,14 @@ key = "prefix+shift+o"
 type = "shell"
 command = "PATH=/opt/homebrew/bin:$PATH gh pr view --web"
 description = "open PR in browser"
+
+# Destroy the focused pane's worktree (agentctl destroy). It shows what will
+# happen and asks first. Herdr's right-click menus can't get new items, so
+# this is a key; prefix+? lists it.
+[[keys.command]]
+key = "prefix+shift+k"
+type = "popup"
+command = "~/.config/herdr/agentctl-destroy.sh"
+description = "destroy this worktree (agentctl)"
+width = "80%"
+height = 20

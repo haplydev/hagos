@@ -326,7 +326,9 @@ The last 30 are in `~/.local/state/agentctl/digests/`, each with its page and pi
 
 ## PR status in Herdr
 
-`make install` copies `herdr/agentctl-pr-status.sh` to `~/.config/herdr/`. Add [`herdr/config.toml`](herdr/config.toml) to your Herdr config and run `herdr server reload-config`. Then the tab bar shows the focused pane's PR (`✅ https://github.com/…/pull/42`), each workspace in the sidebar gets a `⏳ #42` row while its branch has one, and `prefix+shift+o` opens it in the browser. ✅ is approved, ⏳ waits for review, ❌ has changes requested, 🟣 is merged, 🚫 closed without merging. It asks GitHub with `gh` about once a minute per branch.
+`make install` copies `herdr/agentctl-pr-status.sh` and `herdr/agentctl-destroy.sh` to `~/.config/herdr/`. Add [`herdr/config.toml`](herdr/config.toml) to your Herdr config and run `herdr server reload-config`. Then the tab bar shows the focused pane's PR (`✅ https://github.com/…/pull/42`), each workspace in the sidebar gets a `⏳ #42` row while its branch has one, and `prefix+shift+o` opens it in the browser. ✅ is approved, ⏳ waits for review, ❌ has changes requested, 🟣 is merged, 🚫 closed without merging. It asks GitHub with `gh` about once a minute per branch.
+
+`prefix+shift+k` destroys the focused pane's worktree: a popup shows what `agentctl destroy` will do (or why it refuses) and asks first. Herdr's right-click menus can't get new items, so it is a key; `prefix+?` lists it.
 
 ## Local names
 
