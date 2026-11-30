@@ -88,7 +88,7 @@ Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code b
 
 ## What happens
 
-1. Makes a branch from the task, starting with your login name (`you/eng-123`, `you/sentry-myapp-js-19e`, `you/fix-the-flaky-test`), based on a fresh `origin/<default branch>` (`--base` for another). `-b` picks the name.
+1. Makes a branch from the task, starting with your login name (`you/eng-123`, `you/sentry-myapp-js-19e`, `you/fix-the-flaky-test`), based on a fresh `origin/<default branch>` (`--base` for another). `-b` picks the name. A branch `-b` names that only origin has (a bot's, a colleague's) is fetched first, and the worktree starts on origin's copy of it. `-b fix-login --base origin/fix-login` works on origin's `fix-login` as it is named, without your prefix.
 2. `git worktree add` puts the worktree in `<repo>/.worktrees/<slug>` (added to `.git/info/exclude`). Being inside the repo means the agent's folder trust carries over.
 3. Copies files like `.env` from the primary checkout, picks a free port slot N and writes the ports to the worktree's `.env`, plus `AGENTCTL_SLOT=N`. A slot is free when none of its ports are listening and no other worktree's `.env` claims them.
 4. Runs the `prepare` commands in your terminal. Nothing in Herdr has opened a shell there yet, so shell hooks (mise, direnv) see a ready worktree.
@@ -150,6 +150,7 @@ A program that follows the agents (a feed, a dashboard) needs no state of its ow
 - **`agentctl review <name> --show -o json`**: `state`, `title`, `verdict`, and `findings` with `n`, `title`, `severity`, `where` and `body`. No review yet is `findings: []`, not an error.
 - **`agentctl digest list -o json`** and **`digest show [id] -o json`**: `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, and with show the Markdown in `text`.
 - **`agentctl loop show <loop> -o json`**: every run that ended, newest first: `id`, `result` (`pr`, `report`, `nothing`, `none`), `body` (the text without its `Result:` line), `cost_usd`, `pr`, `started`. `loop list -o json` has the last run the same way, and `today_usd` and `week_usd`. `-o json` marks no report as read.
+- **`agentctl repos -o json`**: `{"repos": [{"name", "path", "default"}]}`, the repos agentctl finds. It asks neither Herdr nor git, so it is cheap.
 - **`agentctl queue list -o json`**: what waits, with `status` and, for work that could not start, `failed`.
 
 `info`, `review` and `loop show` take `name@machine` as always, so this also works for agents on other machines.
@@ -412,6 +413,23 @@ only_when_away = true                   # the default: from a Mac only when nobo
 On Linux it always sends. A notification it could not send for 15 minutes is no news, and is dropped. It used to be `push_url` in core; `agentctl doctor` tells you what to write instead.
 
 **Whiteboard.** `make install` builds `agentctl-whiteboard`. `agentctl plugin whiteboard board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked. It needs no config to run; add an empty `[plugins.whiteboard]` to your home config to have `agentctl doctor` check Whiteboard. It only works for worktrees on the Mac (Whiteboard is a Mac app). It was `agentctl board` before.
+
+**Renovate.** `make install` builds `agentctl-renovate`. It looks at the open Renovate PRs in the repos you name, every 2 minutes (`poll`, in seconds), and only in those:
+
+```toml
+[plugins.renovate]
+repos = ["myapp", "api"]   # names as agentctl repos shows them
+approve = true             # approve green PRs that only Renovate wrote; never a major update
+release_notes = true       # comment on what a minor or major update means for the code
+review_requests = true     # a review agent for each PR that asks you for a review
+```
+
+- **A check failed:** an agent starts on the PR's own branch and fixes our code to fit the new version, with the `fix-renovate-pr` skill (the plugin installs it on its own machine, and keeps it up to date; an agent that `default_machine` sends elsewhere works without it). One agent per head commit, and 2 per PR in all (`tries`), so a fix that keeps failing does not loop; at most 3 per repo and round (`max_fixes`). None while the new version is younger than the minimum release age (Renovate updates the PR when it is old enough), and none when only Renovate's own `renovate/*` checks failed: no test or build broke, so you look at it.
+- **`approve`:** a PR that needs a review, where every check is green and every commit is Renovate's, is approved, with no comment, once per commit. A PR with an agent's or a person's commits waits for you, and so does a major update (label `major` or branch `renovate/major-*`).
+- **`release_notes`:** for each minor and major update, Claude (Opus, read-only tools, in a throwaway checkout of the PR) reads the release notes once, and comments on the PR only when something touches our code: something to adopt, or a deprecation or changed behaviour to know about. At most 2 per repo and round (`max_reads`). The release notes are other people's text, and could ask Claude to send our code somewhere, so it may read only the checkout, and fetch only from `fetch_domains` (default `["github.com", "raw.githubusercontent.com", "gitlab.com"]`). A domain you add sees the URLs Claude asks for: add only ones you trust, like a package's own docs site.
+- **`review_requests`:** a PR that asks you (not your team) for a review gets an agent on its branch, which sums up the change and runs the code-review skill. It posts and pushes nothing. One per head commit, at most 3 per repo and round (`max_reviews`). Not for forks.
+
+`approve`, `release_notes` and `review_requests` are off until you set them; approvals and comments are posted as you. `author = "my-renovate"` is for self-hosted Renovate (default `app/renovate`). `agentctl plugin renovate check` shows what the next round would do, and why it skips the rest, and does nothing. Put `[plugins.renovate]` in one machine's own config only, or each machine approves and comments. It needs `gh` logged in, and `claude` for `release_notes`. It takes over what the old `renovate-fix` script kept, so no PR gets a second agent or comment, and it does not run while that script's launchd job is installed (`agentctl doctor` says how to remove it).
 
 ## Machines
 

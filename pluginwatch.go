@@ -27,6 +27,11 @@ type pluginStart struct {
 	Model   string `json:"model"`
 	Effort  string `json:"effort"`
 	Ship    bool   `json:"ship"`
+	// Work on this branch (like -b), from base when it is new (like
+	// --base). agentctl fetches the branch from origin first, so a branch
+	// someone else pushed works.
+	Branch string `json:"branch"`
+	Base   string `json:"base"`
 }
 
 const (
@@ -229,7 +234,7 @@ func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 // startWork starts s like the phone does, so the phone shows how it goes.
 func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 	harness := harnessName(s.Harness)
-	args, err := startArgs(s.Start, s.Repo, harness, s.Model, s.Effort, s.Ship)
+	args, err := pluginStartArgs(s, harness)
 	if err != nil {
 		pr.a.tell(p.Name+": could not start", err.Error(), "", "")
 		emitEvent(pluginEvent{Type: "failed", Repo: s.Repo, Start: s.Start, Task: startTask(s.Start, pr.a.cfg), Error: err.Error()})
@@ -242,6 +247,27 @@ func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 			pr.a.tell(p.Name+": could not start", truncate(text, 60)+" · "+pluginStartError(p, s, j.Log), "", "")
 		}
 	})
+}
+
+// pluginStartArgs is the agentctl command line for s.
+func pluginStartArgs(s pluginStart, harness string) ([]string, error) {
+	args, err := startArgs(s.Start, s.Repo, harness, s.Model, s.Effort, s.Ship)
+	if err != nil {
+		return nil, err
+	}
+	var pre []string
+	for _, f := range []struct{ flag, value, name string }{{"-b", s.Branch, "branch"}, {"--base", s.Base, "base"}} {
+		v := strings.TrimSpace(f.value)
+		if v == "" {
+			continue
+		}
+		// git would read a leading dash as one of its options.
+		if strings.HasPrefix(v, "-") || strings.ContainsAny(v, " \t\n") {
+			return nil, fmt.Errorf("%s %q is no branch name", f.name, v)
+		}
+		pre = append(pre, f.flag, v)
+	}
+	return append(pre, args...), nil
 }
 
 // pluginStartError is why a plugin's start failed, from agentctl's output.

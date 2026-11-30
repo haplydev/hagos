@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -235,7 +237,13 @@ func choose(repos []knownRepo, task Task) (knownRepo, error) {
 // reposCmd lists the repos agentctl knows: how many agents run in each, its
 // worktrees, and which config files set it up.
 func (a *app) reposCmd() error {
+	if a.o.output != "" && a.o.output != "json" {
+		return fmt.Errorf("agentctl repos prints a table, or JSON with -o json; not -o %s", a.o.output)
+	}
 	repos := knownRepos(a.cfg)
+	if a.o.output == "json" {
+		return reposJSON(os.Stdout, repos, a.cfg.DefaultRepo)
+	}
 	if len(repos) == 0 {
 		fmt.Printf("No repos found in %s. Set repos_dirs, or path in [repos.<name>].\n", strings.Join(a.cfg.ReposDirs, ", "))
 		return nil
@@ -312,6 +320,28 @@ func (a *app) reposCmd() error {
 		fmt.Println("\n! Herdr did not answer, so AGENTS is unknown.")
 	}
 	return nil
+}
+
+// repoJSON is one repo in `agentctl repos -o json`, for programs (plugins)
+// that need a repo's checkout.
+type repoJSON struct {
+	Name    string `json:"name"`
+	Path    string `json:"path"`
+	Default bool   `json:"default,omitempty"`
+}
+
+// reposJSON prints {"repos": [...]}: no herdr or git calls, so it is cheap
+// to ask often.
+func reposJSON(w io.Writer, repos []knownRepo, defaultRepo string) error {
+	out := struct {
+		Repos []repoJSON `json:"repos"`
+	}{Repos: []repoJSON{}}
+	for _, kr := range repos {
+		out.Repos = append(out.Repos, repoJSON{Name: kr.Name, Path: kr.Path, Default: kr.Name == defaultRepo})
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
 }
 
 // configWhere says which config files set up a repo: its section in the home
