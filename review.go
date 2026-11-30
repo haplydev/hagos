@@ -218,9 +218,6 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 	return &startedReview{kind: kind, name: name, base: base, blocked: blocked, tab: tab}, nil
 }
 
-// defaultReviewKind picks the reviewer when review_harness is not set:
-// codex when installed (a different model gives a real second opinion),
-// else claude when installed, else the repo's own harness.
 // reviewMark is the start of the review prompt, up to its first
 // placeholder: what tells a reviewer's session log from the author's in the
 // same folder. "" when that is too short to tell.
@@ -232,6 +229,9 @@ func reviewMark(cfg Config) string {
 	return mark
 }
 
+// defaultReviewKind picks the reviewer when review_harness is not set:
+// codex when installed (a different model gives a real second opinion),
+// else claude when installed, else the repo's own harness.
 func defaultReviewKind(authorKind string) string {
 	if authorKind != "codex" {
 		if _, err := exec.LookPath("codex"); err == nil {

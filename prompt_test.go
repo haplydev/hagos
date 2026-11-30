@@ -293,3 +293,20 @@ func TestLatestReply(t *testing.T) {
 		t.Errorf("no answer yet: %+v, want nil", got)
 	}
 }
+
+// reviewMark is the review prompt up to its first placeholder, or "" when
+// that is too short to tell a reviewer by.
+func TestReviewMark(t *testing.T) {
+	cfg := defaultConfig()
+	if got := reviewMark(cfg); got != "Review the changes on branch" {
+		t.Errorf("default: %q", got)
+	}
+	cfg.Prompts = map[string]string{"review": "{branch}: review it"}
+	if got := reviewMark(cfg); got != "" {
+		t.Errorf("starts with a placeholder: %q, want empty", got)
+	}
+	cfg.Prompts = map[string]string{"review": "Check this branch carefully\nfor {branch}"}
+	if got := reviewMark(cfg); got != "Check this branch carefully" {
+		t.Errorf("custom: %q", got)
+	}
+}
