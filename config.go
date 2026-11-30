@@ -40,6 +40,7 @@ type Config struct {
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent (old name: pr_feedback)
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"
+	SelfReview     bool              `toml:"self_review"`                // ship has the agent review its own change before a new PR
 	Upload         string            `toml:"upload,omitempty"`           // not used any more; old configs still have it
 	ReviewArgs     []string          `toml:"review_args,omitempty"`
 	Dev            string            `toml:"dev,omitempty"`
@@ -92,6 +93,7 @@ func defaultConfig() Config {
 		HTTPSPort:     443,
 		AutoRounds:    2,
 		PRDescription: "agent",
+		SelfReview:    true,
 		Files:         map[string]string{},
 		Ports:         map[string]int{},
 		Env:           map[string]string{},
