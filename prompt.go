@@ -258,10 +258,11 @@ func logReply(path, sent string) (turn logTurn, ok bool) {
 }
 
 // isPrompt tells a prompt from the other user messages with text that
-// Claude Code logs: notes it adds itself (meta, summaries), and slash
-// commands and their output.
+// Claude Code logs: notes it adds itself (meta, summaries), slash commands
+// and their output, and shell commands run in its pane (!cmd) and their
+// output.
 func isPrompt(text string, meta bool) bool {
-	return !meta && !strings.HasPrefix(text, "<command-") && !strings.HasPrefix(text, "<local-command-")
+	return !meta && !strings.HasPrefix(text, "<command-") && !strings.HasPrefix(text, "<local-command-") && !strings.HasPrefix(text, "<bash-")
 }
 
 // contentText is the text in a message's content: a string, or blocks of

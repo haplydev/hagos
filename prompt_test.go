@@ -262,7 +262,9 @@ func TestLatestReply(t *testing.T) {
 		`{"type":"assistant","timestamp":"2026-11-30T10:01:00Z","message":{"id":"m3","role":"assistant","content":[{"type":"text","text":"Should I open the PR?"}]}}`,
 		`{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"}}`,
 		`{"type":"user","message":{"role":"user","content":"<command-name>/cost</command-name>"}}`,
-		`{"type":"user","message":{"role":"user","content":"<local-command-stdout>$1.20</local-command-stdout>"}}`)
+		`{"type":"user","message":{"role":"user","content":"<local-command-stdout>$1.20</local-command-stdout>"}}`,
+		`{"type":"user","message":{"role":"user","content":"<bash-input>git status</bash-input>"}}`,
+		`{"type":"user","message":{"role":"user","content":"<bash-stdout>clean</bash-stdout><bash-stderr></bash-stderr>"}}`)
 	// A reviewer of the same harness, started later: same folder, newer log.
 	write("review.jsonl", 0,
 		`{"type":"user","message":{"role":"user","content":"Review the changes on branch you/eng-1 like a careful senior engineer.\n\nMore"}}`,
@@ -280,7 +282,7 @@ func TestLatestReply(t *testing.T) {
 		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"`+long+`"}]}}`)
 	got = latestReply("claude", wt, review)
 	if got == nil || !got.Truncated || len([]rune(got.Text)) != replyMax || !strings.HasSuffix(got.Text, " Go on?") || got.At != nil {
-		t.Errorf("long reply: truncated %v, %d characters, want the last %d", got != nil && got.Truncated, len([]rune(got.Text)), replyMax)
+		t.Errorf("long reply: %+v, want the last %d characters, truncated", got, replyMax)
 	}
 
 	// A new prompt with no answer yet: no reply, not the one before it.
