@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 )
@@ -60,6 +61,14 @@ func loadConfig() (config, error) {
 			return c, fmt.Errorf("the [plugins.renovate] config: %w", err)
 		}
 	}
+	// A repo named twice would get two rounds, and two approvals.
+	var repos []string
+	for _, r := range c.Repos {
+		if r = strings.TrimSpace(r); r != "" && !slices.Contains(repos, r) {
+			repos = append(repos, r)
+		}
+	}
+	c.Repos = repos
 	c.Author = strings.TrimSpace(c.Author)
 	if c.Author == "" {
 		c.Author = "app/renovate"

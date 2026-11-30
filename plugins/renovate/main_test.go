@@ -502,6 +502,9 @@ func TestConfigDefaults(t *testing.T) {
 	if c.bot() != "my-renovate" || c.login() != "my-renovate" {
 		t.Errorf("self-hosted: %+v", c)
 	}
+	if c := testConfig(t, `{"repos":["app"," app","",  "api"]}`); strings.Join(c.Repos, ",") != "app,api" {
+		t.Errorf("repos = %q", c.Repos)
+	}
 	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"repos":"app"}`)
 	if _, err := loadConfig(); err == nil {
 		t.Error("repos as a string: no error")

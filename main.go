@@ -23,8 +23,8 @@ Usage:
   agentctl list [-o wide]          running agents, and this repo's worktrees
                                    (-o json: for programs)
   agentctl repos                   the repos agentctl finds: agents, worktrees
-                                   (-o json: name and path, for programs)
                                    and config of each
+                                   (-o json: name and path, for programs)
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl next                    focus the next agent that needs you
   agentctl ship [name]             push and open a PR (--draft: as a draft), and
