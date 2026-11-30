@@ -40,11 +40,11 @@ type harness struct {
 
 	// logs returns the session log files of a worktree (with subagents for
 	// cost, without them for reading the last reply), cost what one log cost
-	// in USD, and reply what the agent answered to a prompt. nil: agentctl
-	// cannot read its logs.
+	// in USD, and reply what the agent answered to a prompt ("": to the
+	// last prompt in the log). nil: agentctl cannot read its logs.
 	logs  func(dir string, subagents bool) []string
 	cost  func(path string) float64
-	reply func(path, sent string) (string, bool)
+	reply func(path, sent string) (logTurn, bool)
 
 	// trust marks a worktree as trusted (on) or not (off), for harnesses
 	// that ask about every new folder.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -103,28 +104,87 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 // Only harnesses whose logs agentctl reads (Claude Code, Pi, Antigravity)
 // have one; else "".
 func lastReply(kind, worktree, sent string, since time.Time) string {
+	if promptMark(sent) == "" {
+		return "" // "" would match any prompt
+	}
 	h, _ := harnessFor(kind)
 	if h.logs == nil || h.reply == nil {
 		return ""
 	}
-	logs := h.logs(worktree, false)
+	for _, path := range newestLogs(h.logs(worktree, false), since.Add(-time.Second)) {
+		if turn, ok := h.reply(path, sent); ok {
+			return turn.reply
+		}
+	}
+	return ""
+}
+
+// newestLogs are the logs changed since `since`, newest first.
+func newestLogs(logs []string, since time.Time) []string {
 	type log struct {
 		path string
 		at   time.Time
 	}
 	var fresh []log
 	for _, path := range logs {
-		if info, err := os.Stat(path); err == nil && !info.ModTime().Before(since.Add(-time.Second)) {
+		if info, err := os.Stat(path); err == nil && !info.ModTime().Before(since) {
 			fresh = append(fresh, log{path, info.ModTime()})
 		}
 	}
 	slices.SortFunc(fresh, func(a, b log) int { return b.at.Compare(a.at) })
-	for _, l := range fresh {
-		if reply, ok := h.reply(l.path, sent); ok {
-			return reply
-		}
+	paths := make([]string, len(fresh))
+	for i, l := range fresh {
+		paths[i] = l.path
 	}
-	return ""
+	return paths
+}
+
+// logTurn is what a session log says about a prompt and the answer to it.
+type logTurn struct {
+	first string    // the first prompt in the log: tells a reviewer's session from the author's
+	reply string    // what the agent answered; "" when it has not yet
+	at    time.Time // when it answered; zero when the log does not say
+}
+
+// replyMax is how many characters of a reply info -o json gives: the end,
+// where an agent asks what it wants to know.
+const replyMax = 4000
+
+// infoReply is the agent's last reply in `agentctl info -o json`.
+type infoReply struct {
+	Text      string     `json:"text"`
+	Truncated bool       `json:"truncated,omitempty"` // Text is only the last replyMax characters
+	At        *time.Time `json:"at,omitempty"`        // when it answered, if the log says
+}
+
+// latestReply is the agent's answer to the last prompt in the newest
+// session log of the worktree, skipping the logs of reviewers (their first
+// prompt has review in it). nil when the harness has no log agentctl reads,
+// or the agent has not answered the last prompt yet. While the agent works,
+// it is what it has said so far.
+func latestReply(kind, worktree, review string) *infoReply {
+	h, _ := harnessFor(kind)
+	if h.logs == nil || h.reply == nil {
+		return nil
+	}
+	for _, path := range newestLogs(h.logs(worktree, false), time.Time{}) {
+		turn, ok := h.reply(path, "")
+		if !ok || (review != "" && strings.Contains(turn.first, review)) {
+			continue
+		}
+		if turn.reply == "" {
+			return nil
+		}
+		r := &infoReply{Text: turn.reply}
+		if runes := []rune(turn.reply); len(runes) > replyMax {
+			r.Text, r.Truncated = strings.TrimSpace(string(runes[len(runes)-replyMax:])), true
+		}
+		if !turn.at.IsZero() {
+			r.At = &turn.at
+		}
+		return r
+	}
+	return nil
 }
 
 // promptMark is what of a prompt we look for in a log: its first line,
@@ -139,14 +199,15 @@ func promptMark(text string) string {
 }
 
 // logReply reads what the agent answered after the last user message with
-// sent in it. ok is false when the log has no such message. Claude Code
-// writes {"type":"assistant","message":{...}}, one line per content block
-// with the same message id; Pi writes {"type":"message","message":{...}}.
-// Both have message.role and message.content.
-func logReply(path, sent string) (reply string, ok bool) {
+// sent in it, or with sent "" after the last prompt. ok is false when the
+// log has no such message. Claude Code writes
+// {"type":"assistant","message":{...}}, one line per content block with
+// the same message id; Pi writes {"type":"message","message":{...}}. Both
+// have message.role and message.content, and a timestamp.
+func logReply(path, sent string) (turn logTurn, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return turn, false
 	}
 	defer f.Close()
 	mark := promptMark(sent)
@@ -155,9 +216,12 @@ func logReply(path, sent string) (reply string, ok bool) {
 	r := bufio.NewReaderSize(f, 1<<20)
 	for {
 		line, err := r.ReadBytes('\n')
-		if strings.Contains(string(line), `"assistant"`) || strings.Contains(string(line), `"user"`) {
+		if bytes.Contains(line, []byte(`"assistant"`)) || bytes.Contains(line, []byte(`"user"`)) {
 			var e struct {
-				Sidechain bool `json:"isSidechain"`
+				Sidechain bool   `json:"isSidechain"`
+				Meta      bool   `json:"isMeta"`
+				Summary   bool   `json:"isCompactSummary"`
+				Timestamp string `json:"timestamp"`
 				Message   struct {
 					ID      string          `json:"id"`
 					Role    string          `json:"role"`
@@ -167,14 +231,21 @@ func logReply(path, sent string) (reply string, ok bool) {
 			if json.Unmarshal(line, &e) == nil && !e.Sidechain {
 				text := contentText(e.Message.Content)
 				switch {
-				case e.Message.Role == "user" && mark != "" && strings.Contains(text, mark):
-					ok, parts, lastID = true, nil, ""
+				case e.Message.Role == "user" && text != "":
+					prompt := isPrompt(text, e.Meta || e.Summary)
+					if prompt && turn.first == "" {
+						turn.first = text
+					}
+					if (mark == "" && prompt) || (mark != "" && strings.Contains(text, mark)) {
+						ok, parts, lastID, turn.at = true, nil, "", time.Time{}
+					}
 				case e.Message.Role == "assistant" && ok && text != "":
 					if e.Message.ID == "" || e.Message.ID != lastID {
 						parts = nil
 					}
 					parts = append(parts, text)
 					lastID = e.Message.ID
+					turn.at, _ = time.Parse(time.RFC3339, e.Timestamp)
 				}
 			}
 		}
@@ -182,7 +253,16 @@ func logReply(path, sent string) (reply string, ok bool) {
 			break
 		}
 	}
-	return strings.TrimSpace(strings.Join(parts, "\n\n")), ok
+	turn.reply = strings.TrimSpace(strings.Join(parts, "\n\n"))
+	return turn, ok
+}
+
+// isPrompt tells a prompt from the other user messages with text that
+// Claude Code logs: notes it adds itself (meta, summaries), slash commands
+// and their output, and shell commands run in its pane (!cmd) and their
+// output.
+func isPrompt(text string, meta bool) bool {
+	return !meta && !strings.HasPrefix(text, "<command-") && !strings.HasPrefix(text, "<local-command-") && !strings.HasPrefix(text, "<bash-")
 }
 
 // contentText is the text in a message's content: a string, or blocks of
@@ -224,6 +304,11 @@ type worktreeInfo struct {
 	Agent   *infoAgent        `json:"agent,omitempty"` // the author agent, not a reviewer
 	Vars    map[string]string `json:"vars"`            // the {placeholders} prompts and commands take
 	Prompts map[string]string `json:"prompts"`         // [prompts] for this repo
+
+	// LastReply is what the author agent answered its last prompt, from its
+	// session log. Left out when it has not answered yet, or its harness
+	// has no log agentctl reads (Codex, opencode).
+	LastReply *infoReply `json:"last_reply,omitempty"`
 }
 
 // workSummary is the work on a branch, as git tells it.
@@ -330,10 +415,15 @@ func (a *app) info(args []string) error {
 	if task := a.issueOf(t); task.ID != "" {
 		in.Issue = &infoIssue{Kind: task.Kind, ID: task.ID}
 	}
+	kind := t.cfg.kind()
 	if ag := a.authorAgent(t, ""); ag != nil {
 		in.Agent = &infoAgent{Name: ag.Name, Kind: ag.Kind, Status: ag.AgentStatus, Pane: ag.PaneID}
+		kind = ag.Kind
 	}
 	if a.o.output == "json" {
+		if t.path != t.repo.Primary {
+			in.LastReply = latestReply(kind, t.path, reviewMark(t.cfg))
+		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(in)

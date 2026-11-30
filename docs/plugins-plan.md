@@ -45,7 +45,7 @@ Every call gets these in its environment:
 - `AGENTCTL_PLUGIN_STATE`: a folder it can keep state in (`~/.local/state/agentctl/plugins/<name>/`)
 - `AGENTCTL`: the agentctl that runs it, to call back (it may not be the one on the PATH)
 
-A plugin that works on a worktree asks core with commands, not by importing it: `agentctl info [name] -o json` (path, branch, base, issue, the author agent, the repo's `[prompts]` and their placeholders), and `agentctl prompt [name] "<text>" --wait` to ask the agent.
+A plugin that works on a worktree asks core with commands, not by importing it: `agentctl info [name] -o json` (path, branch, base, issue, the author agent and its last reply, the repo's `[prompts]` and their placeholders), and `agentctl prompt [name] "<text>" --wait` to ask the agent.
 
 ## The hooks
 

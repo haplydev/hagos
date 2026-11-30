@@ -285,11 +285,11 @@ func agyUsage(path string) fileUsage {
 }
 
 // agyLogReply reads what Antigravity answered after the last USER_INPUT with
-// sent in it.
-func agyLogReply(path, sent string) (reply string, ok bool) {
+// sent in it, or with sent "" after the last USER_INPUT.
+func agyLogReply(path, sent string) (turn logTurn, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return turn, false
 	}
 	defer f.Close()
 	mark := promptMark(sent)
@@ -300,10 +300,16 @@ func agyLogReply(path, sent string) (reply string, ok bool) {
 			var s agyStep
 			if json.Unmarshal(line, &s) == nil {
 				switch {
-				case s.Type == "USER_INPUT" && mark != "" && strings.Contains(s.Content, mark):
-					ok, reply = true, ""
+				case s.Type == "USER_INPUT":
+					if turn.first == "" {
+						turn.first = s.Content
+					}
+					if mark == "" || strings.Contains(s.Content, mark) {
+						ok, turn.reply, turn.at = true, "", time.Time{}
+					}
 				case s.Type == "PLANNER_RESPONSE" && ok && strings.TrimSpace(s.Content) != "":
-					reply = strings.TrimSpace(s.Content)
+					turn.reply = strings.TrimSpace(s.Content)
+					turn.at, _ = time.Parse(time.RFC3339, s.CreatedAt)
 				}
 			}
 		}
@@ -311,7 +317,7 @@ func agyLogReply(path, sent string) (reply string, ok bool) {
 			break
 		}
 	}
-	return reply, ok
+	return turn, ok
 }
 
 // helperHarness picks the CLI agentctl uses for read-only repo helper tasks
