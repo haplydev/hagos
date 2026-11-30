@@ -282,7 +282,7 @@ agentctl loop pause sentry   # and resume
 agentctl loop run myapp/ux   # one run of a template (or a loop that is off), without turning it on
 ```
 
-**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue, without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. When runs can work at the same time (a count, `max_open` over 1, or one is still busy), each writes what it works on to `.agentctl/loop-working.md` and reads what the others wrote, so two runs do not take the same issue. The run with the earlier branch keeps it.
+**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue, without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. When runs can work at the same time (a count, `max_open` over 1, or one is still busy), the prompt tells each run to claim its work first: `agentctl loop claim "Issue #12: fix the login"` saves it and prints what the other runs took before. The first claim wins, so two runs do not take the same issue. If one run cannot start, the rest of the count is dropped.
 
 **Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `agentctl "<prompt>"` with the template's prompt, harness, model and `ship`. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none.
 

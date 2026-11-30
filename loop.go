@@ -40,12 +40,10 @@ import (
 
 const (
 	loopResultFile = ".agentctl/loop-result.md"
-	// What a run works on, for the runs of the loop at the same time.
-	loopWorkingFile = ".agentctl/loop-working.md"
-	loopHistoryMax  = 20 // results kept per loop, and all of the last 7 days (for cost)
-	loopPromptRuns  = 5  // results of earlier runs in a run's prompt
-	loopPRCheck     = 5 * time.Minute
-	loopReportKeep  = 24 * time.Hour // a read report's worktree goes this long after you read it
+	loopHistoryMax = 20 // results kept per loop, and all of the last 7 days (for cost)
+	loopPromptRuns = 5  // results of earlier runs in a run's prompt
+	loopPRCheck    = 5 * time.Minute
+	loopReportKeep = 24 * time.Hour // a read report's worktree goes this long after you read it
 )
 
 // loopWeekdays are the names days takes, in the order of time.Weekday.
@@ -418,6 +416,8 @@ type loopRun struct {
 	PROpen   bool      `json:"pr_open,omitempty"`
 	Result   string    `json:"result,omitempty"` // the result file, as last copied
 	Read     time.Time `json:"read,omitzero"`    // when you read its report
+	Claim    string    `json:"claim,omitempty"`  // what it works on (agentctl loop claim), for the runs at the same time
+	Claimed  time.Time `json:"claimed,omitzero"`
 }
 
 func (r *loopRun) openPR() bool { return r.PR != "" && r.PROpen }
@@ -640,6 +640,37 @@ func markLoopRead(match func(key string, run *loopRun) bool) int {
 // markLoopReadAt marks the report in worktree read: you went to it.
 func markLoopReadAt(worktree string) {
 	markLoopRead(func(_ string, run *loopRun) bool { return samePath(run.Path, worktree) })
+}
+
+// claimLoopWork saves what the loop run in worktree works on. It returns
+// the loop and what the other runs of it took before, oldest first: runs
+// that still work, or wait with an open PR. The state lock makes the first
+// claim win; the later run sees it.
+func claimLoopWork(worktree, what string) (string, []loopRun, error) {
+	key, found := "", false
+	var others []loopRun
+	err := updateLoops(func(st *loopsState) {
+		for k, e := range st.Loops {
+			for _, run := range e.Runs {
+				if !samePath(run.Path, worktree) {
+					continue
+				}
+				key, found = k, true
+				for _, o := range e.Runs {
+					if o != run && o.Claim != "" && (!o.Free || o.waiting()) {
+						others = append(others, *o)
+					}
+				}
+				run.Claim, run.Claimed = what, time.Now()
+				return
+			}
+		}
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("%s is not a run of a loop", tilde(worktree))
+	}
+	slices.SortFunc(others, func(a, b loopRun) int { return a.Claimed.Compare(b.Claimed) })
+	return key, others, err
 }
 
 // runAt finds the loop run in worktree, or nil.
@@ -1225,6 +1256,11 @@ func (lr *loopRunner) start(s loopStart) {
 				saveLoopResult(s.def.key(), run, run.Result)
 				ev := loopRunEvent(s.def, run, run.Result)
 				failed = &ev
+				if e.Asked > 0 {
+					// The other asked runs would fail the same way, each
+					// with a worktree left behind.
+					e.Asked, e.Due = 0, false
+				}
 				if !dirExists(run.Path) {
 					e.Runs = slices.Delete(e.Runs, i, i+1)
 				}
@@ -1293,8 +1329,7 @@ func loopPrompt(d loopDef, e *loopEntry, history []loopResult) (string, error) {
 		fmt.Fprintf(&b, "\n\nThese PRs from earlier runs are still open. Do not do the same work again:\n%s", strings.Join(open, "\n"))
 	}
 	if together(d, e) {
-		claims := filepath.Join(d.cfg.worktreeRoot(d.repo), "loop-"+d.name+"-*", loopWorkingFile)
-		fmt.Fprintf(&b, "\n\nOther runs of this loop may work at the same time as you, each in its own worktree. As soon as you know what you will work on, write it in one line to %s (for example `Issue #12: fix the login`). Then read what the others wrote: `cat %s`. If a run with an earlier branch name than yours took the same thing, pick something else. Read them again before you open the PR.", loopWorkingFile, claims)
+		b.WriteString("\n\nOther runs of this loop may work at the same time as you, each in its own worktree. As soon as you know what you will work on, and before you change anything, claim it in one line: `agentctl loop claim \"Issue #12: fix the login\"`. It prints what the other runs took before you. If one of them took the same thing, pick something else and claim that.")
 	}
 	fmt.Fprintf(&b, "\n\nWhen you are done, write the result of this run to %s. The first line is `Result: pr` (you opened a PR), `Result: report` or `Result: nothing` (there was nothing to do). Then a few short lines: what you did, and what you looked at and left alone, and why. The next runs read it, so they do not look at the same things again.", loopResultFile)
 	switch d.l.ship() {
@@ -1346,9 +1381,34 @@ func (a *app) loopCmd(args []string) error {
 			return fmt.Errorf("usage: agentctl loop %s <loop> (or <repo>/<loop>)", sub)
 		}
 		return a.loopTurn(args[0], sub == "add")
+	case "claim": // from a run's agent, in its worktree
+		what := strings.Join(strings.Fields(strings.Join(args, " ")), " ")
+		if what == "" {
+			return errors.New(`usage: agentctl loop claim "<what this run works on>"`)
+		}
+		if a.r == nil {
+			return errors.New("agentctl loop claim runs in the worktree of a loop run")
+		}
+		key, others, err := claimLoopWork(a.r.Checkout, what)
+		if err != nil {
+			return err
+		}
+		if len(others) == 0 {
+			fmt.Printf("Claimed for %s. No other run of it took anything before you.\n", key)
+			return nil
+		}
+		fmt.Printf("Claimed for %s. The other runs of it took, before you:\n", key)
+		for _, o := range others {
+			state := "works on it"
+			if o.PR != "" {
+				state = o.PR
+			}
+			fmt.Printf("- %s (%s, %s)\n", o.Claim, loopRunID(o.Branch), state)
+		}
+		return nil
 	case "show", "run", "pause", "resume":
 	default:
-		return errors.New("usage: agentctl loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] | pause <loop> | resume <loop>]")
+		return errors.New("usage: agentctl loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] | pause <loop> | resume <loop> | claim <what>]")
 	}
 	count := 0 // loop run <loop> <n>
 	if sub == "run" && len(args) == 2 {
@@ -1405,7 +1465,11 @@ func (a *app) loopCmd(args []string) error {
 		if a.o.output != "" {
 			args = append(args, "-o", a.o.output)
 		}
-		return m.run(args...)
+		err = m.run(args...)
+		if err != nil && count > 0 {
+			err = fmt.Errorf("%w\n(an agentctl on %s older than loop run <loop> <n> says usage: update it there)", err, name)
+		}
+		return err
 	}
 	switch sub {
 	case "show":

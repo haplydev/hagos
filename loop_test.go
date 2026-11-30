@@ -262,6 +262,30 @@ func TestLoopRunCount(t *testing.T) {
 	}
 }
 
+func TestLoopClaim(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	run := func(n string) *loopRun { return &loopRun{Branch: "you/" + n, Path: filepath.Join(root, n)} }
+	a, b, c, done := run("loop-x-1130-0903"), run("loop-x-1130-0903-2"), run("loop-x-1130-0903-3"), run("loop-x-1129-0800")
+	done.Free, done.Claim, done.Result = true, "Issue #1", "Result: nothing"
+	if err := updateLoops(func(st *loopsState) { st.entry("r/x").Runs = []*loopRun{a, b, c, done} }); err != nil {
+		t.Fatal(err)
+	}
+	if key, others, err := claimLoopWork(b.Path, "Issue #7"); err != nil || key != "r/x" || len(others) != 0 {
+		t.Fatalf("first claim: %q %v %v", key, others, err)
+	}
+	if _, others, err := claimLoopWork(a.Path, "Issue #9"); err != nil || len(others) != 1 || others[0].Claim != "Issue #7" {
+		t.Fatalf("second claim: %v %v", others, err)
+	}
+	_, others, _ := claimLoopWork(c.Path, "Issue #7")
+	if len(others) != 2 || others[0].Claim != "Issue #7" || others[1].Claim != "Issue #9" {
+		t.Errorf("third claim sees %v, want #7 then #9 (and not the finished run)", others)
+	}
+	if _, _, err := claimLoopWork(filepath.Join(root, "other"), "Issue #2"); err == nil {
+		t.Error("a worktree that is no loop run can claim")
+	}
+}
+
 func TestLoopRunName(t *testing.T) {
 	root := t.TempDir()
 	base := "loop-issues-1130-0903"
@@ -298,11 +322,11 @@ func TestLoopPrompt(t *testing.T) {
 			t.Errorf("prompt has no %q:\n%s", want, p)
 		}
 	}
-	if strings.Contains(p, loopWorkingFile) {
+	if strings.Contains(p, "agentctl loop claim") {
 		t.Errorf("one run at a time is told about others:\n%s", p)
 	}
 	for _, other := range []*loopEntry{{Asked: 2}, {Runs: []*loopRun{{Branch: "you/loop-sentry-1024-0900"}}}} {
-		if p, _ := loopPrompt(d, other, nil); !strings.Contains(p, loopWorkingFile) || !strings.Contains(p, "loop-sentry-*") {
+		if p, _ := loopPrompt(d, other, nil); !strings.Contains(p, "agentctl loop claim") {
 			t.Errorf("runs at the same time are not told:\n%s", p)
 		}
 	}
