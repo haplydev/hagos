@@ -16,11 +16,13 @@ import (
 // fake is agentctl and claude. info is what agentctl info answers; model
 // what claude prints.
 type fake struct {
-	info      info
-	infoErr   error
-	model     string
-	modelErr  error
-	promptErr error
+	info       info
+	infoErr    error
+	model      string
+	modelErr   error
+	modelDelay time.Duration // a slow model: it ignores the deadline
+	modelHangs bool          // a model that answers only when stopped
+	promptErr  error
 
 	calls   []string // "agentctl info eng-1@mac", "claude", "agentctl prompt ..."
 	asked   []string // stdin claude got
@@ -29,7 +31,7 @@ type fake struct {
 }
 
 func (f *fake) world() *world {
-	return &world{run: func(_ context.Context, stdin, name string, args ...string) (string, error) {
+	return &world{run: func(ctx context.Context, stdin, name string, args ...string) (string, error) {
 		switch {
 		case name == "claude" && len(args) > 0 && args[0] == "--help":
 			return "  --safe-mode\n  --tools <tools...>\n", nil
@@ -37,6 +39,11 @@ func (f *fake) world() *world {
 			f.calls = append(f.calls, "claude")
 			f.asked = append(f.asked, stdin)
 			f.args = append(f.args, args)
+			time.Sleep(f.modelDelay)
+			if f.modelHangs {
+				<-ctx.Done()
+				return "", ctx.Err()
+			}
 			return f.model, f.modelErr
 		case args[0] == "info":
 			f.calls = append(f.calls, "agentctl info "+args[1])
@@ -162,9 +169,50 @@ func TestAtMostMax(t *testing.T) {
 	if len(f.prompts) != 2 {
 		t.Errorf("sent %d, want 2", len(f.prompts))
 	}
-	// The third does not even ask agentctl or the model.
-	if f.calls[len(f.calls)-1] != "agentctl prompt eng-1@mac" {
+	// The third does not ask the model.
+	if f.calls[len(f.calls)-1] != "agentctl info eng-1@mac" {
 		t.Errorf("calls = %q", f.calls)
+	}
+
+	// A new start on the same branch (Renovate does that) counts from 0.
+	f.info.Started = new(time.Now().UTC())
+	f.info.LastReply.At = new(time.Now().Add(time.Minute).UTC())
+	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.prompts) != 3 {
+		t.Errorf("a new start: sent %d, want 3", len(f.prompts))
+	}
+}
+
+// The watch kills the hook after 30 seconds. A slow model leaves no time to
+// send the answer: nothing is counted or marked, and the next try sends it.
+func TestSlowModel(t *testing.T) {
+	cfg := setup(t)
+	oldBudget, oldReserve := hookBudget, promptReserve
+	defer func() { hookBudget, promptReserve = oldBudget, oldReserve }()
+	hookBudget, promptReserve = 300*time.Millisecond, 200*time.Millisecond
+
+	f := &fake{info: stoppedAgent("Want me to open a PR?"), model: "YES", modelDelay: 150 * time.Millisecond}
+	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err == nil || len(f.prompts) != 0 {
+		t.Fatalf("no time left: %v, sent %d", err, len(f.prompts))
+	}
+	st, _ := loadState()
+	if wt := st.worktree("mac|o/myapp|eng-1|you/eng-1"); wt.Answers != 0 || len(wt.Seen) != 0 {
+		t.Errorf("no time left, but the state has %+v", wt)
+	}
+
+	// The model gets only the time before the reserve: one that hangs is
+	// stopped in time.
+	f.modelDelay, f.modelHangs = 0, true
+	start := time.Now()
+	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err == nil || time.Since(start) > 250*time.Millisecond {
+		t.Errorf("a hanging model: %v after %s", err, time.Since(start))
+	}
+
+	f.modelHangs = false
+	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil || len(f.prompts) != 1 || answers(t) != 1 {
+		t.Errorf("the next try: %v, sent %d, answers %d", err, len(f.prompts), answers(t))
 	}
 }
 

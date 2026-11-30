@@ -30,7 +30,7 @@ Run them as agentctl plugin autopilot <command>. Turn it on in
 ~/.config/agentctl/config.toml:
 
   [plugins.autopilot]
-  max = 3                              # answers per worktree; default 3
+  max = 3                              # answers per start of a worktree; default 3
   model = "haiku"                      # the model that decides; default haiku
   answer = "Yes, go on and ship it."   # what it sends; default this
   own = false                          # true: also work you started yourself
@@ -38,7 +38,7 @@ Run them as agentctl plugin autopilot <command>. Turn it on in
 
 // config is [plugins.autopilot], which agentctl gives as JSON.
 type config struct {
-	Max    int    `json:"max"`    // answers per worktree; default 3
+	Max    int    `json:"max"`    // answers per start of a worktree; default 3
 	Model  string `json:"model"`  // default haiku
 	Answer string `json:"answer"` // what it sends to the agent
 	Own    bool   `json:"own"`    // also work without a loop or plugin label
@@ -131,7 +131,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if cfg.Own {
 		whose = "all work, also your own"
 	}
-	lines := []doctorLine{{OK: true, Text: fmt.Sprintf("answers %s, at most %d times per worktree, with %s", whose, cfg.Max, cfg.Model)}}
+	lines := []doctorLine{{OK: true, Text: fmt.Sprintf("answers %s, at most %d times per start of a worktree, with %s", whose, cfg.Max, cfg.Model)}}
 	help, err := w.run(ctx, "", "claude", "--help")
 	switch {
 	case err != nil:

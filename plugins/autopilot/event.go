@@ -41,11 +41,25 @@ func (ev event) target() (string, error) {
 	return name, nil
 }
 
-// key is the worktree in the state: the same name on another branch, or
-// another machine, is other work.
-func (ev event) key() string {
-	return ev.Machine + "|" + ev.Repo + "|" + ev.Worktree + "|" + ev.Branch
+// key is the agent's work in the state: the same name on another branch,
+// or another machine, is other work, and so is a new start on the same
+// branch (Renovate starts a new agent on renovate/<pkg> each time). started
+// is info's started_at, when the worktree got its task.
+func (ev event) key(started *time.Time) string {
+	k := ev.Machine + "|" + ev.Repo + "|" + ev.Worktree + "|" + ev.Branch
+	if started != nil {
+		k += "|" + started.UTC().Format(time.RFC3339Nano)
+	}
+	return k
 }
+
+// The watch kills the event hook after 30 seconds. hookBudget is what we
+// take of that, and promptReserve what agentctl prompt (ssh to another
+// machine, maybe) needs of it at the end. Variables for tests.
+var (
+	hookBudget    = 25 * time.Second
+	promptReserve = 6 * time.Second
+)
 
 // handleEvent answers a done event's stop when it is an easy one. What it
 // skips, and why, goes to log (the watch log). An error makes agentctl try
@@ -53,6 +67,11 @@ func (ev event) key() string {
 // agentctl sends a plugin one event at a time, so two of these never run
 // at once.
 func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.Writer) error {
+	// One deadline for the whole hook: a kill by the watch between counting
+	// the answer and sending it would use up an answer and send nothing.
+	ctx, cancel := context.WithTimeout(ctx, hookBudget)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
 	var ev event
 	if err := json.NewDecoder(r).Decode(&ev); err != nil {
 		return fmt.Errorf("reading the event: %w", err)
@@ -79,14 +98,14 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	if err != nil {
 		return err
 	}
-	wt := st.worktree(ev.key())
-	if wt.Answers >= cfg.Max {
-		return skip("answered %d times already (max = %d)", wt.Answers, cfg.Max)
-	}
 
 	in, err := w.info(ctx, name)
 	if err != nil {
 		return err // the machine may be away for a moment
+	}
+	wt := st.worktree(ev.key(in.Started))
+	if wt.Answers >= cfg.Max {
+		return skip("answered %d times already (max = %d)", wt.Answers, cfg.Max)
 	}
 	switch {
 	case in.Branch != ev.Branch:
@@ -107,9 +126,16 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	}
 
 	q := question{Task: taskText(ev.Task, in.Task), PR: ev.PR, Reply: in.LastReply.Text}
-	yes, said, err := w.ask(ctx, cfg, q)
+	askCtx, cancelAsk := context.WithDeadline(ctx, deadline.Add(-promptReserve))
+	yes, said, err := w.ask(askCtx, cfg, q)
+	cancelAsk()
 	if err != nil {
 		return err
+	}
+	if yes && time.Until(deadline) < promptReserve {
+		// No time left to send it: count nothing and mark nothing, so
+		// agentctl's next try of this event asks again.
+		return fmt.Errorf("%s: the model took too long to leave time for agentctl prompt; trying again later", ev.Worktree)
 	}
 	wt.Seen, wt.At = append(wt.Seen, seen), time.Now()
 	if !yes {

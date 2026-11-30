@@ -88,10 +88,11 @@ type pr struct {
 
 // info is the part of `agentctl info -o json` we use.
 type info struct {
-	Name    string `json:"name"`
-	Machine string `json:"machine"`
-	Branch  string `json:"branch"`
-	Task    *task  `json:"task"`
+	Name    string     `json:"name"`
+	Machine string     `json:"machine"`
+	Branch  string     `json:"branch"`
+	Started *time.Time `json:"started_at"` // when the worktree got its task
+	Task    *task      `json:"task"`
 	Agent   *struct {
 		Kind   string `json:"kind"`
 		Status string `json:"status"`

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// state is what the plugin did per worktree, so it answers at most max
+// state is what the plugin did per start of a worktree, so it answers at most max
 // times, and judges each reply once.
 type state struct {
 	Worktrees map[string]*worktreeState `json:"worktrees"`

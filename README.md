@@ -435,7 +435,7 @@ review_requests = true     # a review agent for each PR that asks you for a revi
 
 ```toml
 [plugins.autopilot]
-max = 3                              # answers per worktree; the default
+max = 3                              # answers per start of a worktree; the default
 model = "haiku"                      # the model that decides; the default
 answer = "Yes, go on and ship it."   # what it sends; the default
 own = false                          # true: also work you started yourself
@@ -443,6 +443,7 @@ own = false                          # true: also work you started yourself
 
 - Only work a loop or a plugin started (the labels `loop=` and `plugin=`, or a link a plugin read), unless `own = true`.
 - The model says yes only to a go-ahead the task already gives: not when something failed, a choice is left ("Redis or Postgres?"), something is missing, the task says not to open a PR, or the agent asks for something risky. When in doubt, no.
+- `max` counts per start: work that starts again on the same branch (Renovate does that) counts from 0.
 - It judges each reply once: `done` also comes when you look at the agent. A stop older than 15 minutes is left alone, and so is an agent that works again or waits in a dialog (`blocked`: a prompt cannot answer that).
 - The reply is text an agent wrote, so it goes to the model as data, with no tools. The model only says yes or no; what goes to the agent is always `answer`.
 - `agentctl plugin autopilot check eng-123` shows what it would say about the agent's reply now, and sends nothing. What it did, and why it left a stop alone, goes to the watch log.
