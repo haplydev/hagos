@@ -14,17 +14,20 @@ close() {
 }
 
 cd "${HERDR_ACTIVE_PANE_CWD:-$PWD}" 2>/dev/null || { echo "No folder for the focused pane."; close 1; }
-if [ "$(git rev-parse --git-dir 2>/dev/null)" = "$(git rev-parse --git-common-dir 2>/dev/null)" ]; then
+if [ "$(git rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]; then
 	echo "The focused pane is not in an agentctl worktree: $PWD"
 	close 1
 fi
+# Named, so destroy never opens its picker, and both calls act on the same
+# worktree. We are still inside it, so destroy waits 8 seconds as usual.
+worktree=$(git rev-parse --show-toplevel) || close 1
 
 # --dry-run says what destroy would do, or why it refuses.
-agentctl destroy --dry-run || close 1
+agentctl destroy "$worktree" --dry-run || close 1
 printf '\nDestroy it? [y/N] '
 read -r answer
 case $answer in
-y | Y | yes) agentctl destroy || close 1 ;;
+y | Y | yes) agentctl destroy "$worktree" || close 1 ;;
 *) exit 0 ;;
 esac
 close 0

@@ -39,6 +39,7 @@ install: dist plugin
 	@# popup. The Herdr config is the user's, so we only say how to turn it on.
 	@mkdir -p $(HOME)/.config/herdr && install -m 755 herdr/agentctl-pr-status.sh $(HOME)/.config/herdr/agentctl-pr-status.sh && install -m 755 herdr/agentctl-destroy.sh $(HOME)/.config/herdr/agentctl-destroy.sh
 	@grep -qs agentctl-pr-status.sh $(HOME)/.config/herdr/config.toml || echo "PR status in Herdr: add herdr/config.toml to ~/.config/herdr/config.toml"
+	@grep -qs agentctl-destroy.sh $(HOME)/.config/herdr/config.toml || echo "Destroy key in Herdr: add the [[keys.command]] for agentctl-destroy.sh from herdr/config.toml"
 	@# Load the watcher again (starts at once) if it is installed.
 	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist 2>/dev/null || true; fi
 	@# agentctl usage for every agent CLI installed (the usage proxy for Claude
