@@ -151,7 +151,7 @@ The events:
 | `digest` | a digest was made | `digest`: `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, `text` |
 | `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
 
-`task` also has `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start) and `job` (the id `--detach` printed).
+`task` also has `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`) and `job` (the id `--detach` printed). `loop_run` has `task` while the run's worktree is still there.
 
 `blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.agentctl/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop, and `digest` when the watch sees a new file in `digests/`, so `agentctl digest send` in a terminal gives one too.
 

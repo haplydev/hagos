@@ -44,6 +44,10 @@ const (
 	loopPromptRuns = 5  // results of earlier runs in a run's prompt
 	loopPRCheck    = 5 * time.Minute
 	loopReportKeep = 24 * time.Hour // a read report's worktree goes this long after you read it
+	// loopLabelKey is the --label every run gets, loop=<repo>/<loop>, so
+	// list -o json and the events tell a run from work you started with
+	// -b loop-x yourself.
+	loopLabelKey = "loop"
 )
 
 // loopWeekdays are the names days takes, in the order of time.Weekday.
@@ -510,9 +514,13 @@ func (r loopResult) forOutput(costs *costCache) loopResult {
 // loopRunEvent is the loop_run event of a run that ended with text.
 func loopRunEvent(d loopDef, run *loopRun, text string) pluginEvent {
 	ev := pluginEvent{Type: "loop_run", Machine: localName(), Repo: d.repo.Name, Worktree: filepath.Base(run.Path), Branch: run.Branch,
-		Loop: &eventLoop{Key: d.key(), Name: d.name, Run: loopRunID(run.Branch), Result: firstNonEmpty(resultKind(text), "none"), Text: resultBody(text)}}
+		Loop: &eventLoop{Key: d.key(), Name: d.name, Run: loopRunID(run.Branch), Result: firstNonEmpty(resultKind(text), "none"), Text: resultBody(text)},
+	}
 	if d.repo.Primary != "" {
 		ev.Repo = firstNonEmpty(repoSlug(d.repo.Primary), ev.Repo)
+	}
+	if run.Path != "" {
+		ev.Task = readTaskJSON(run.Path) // its labels, when the worktree is still there
 	}
 	if run.PR != "" {
 		ev.PR = &eventPR{URL: run.PR}
@@ -1224,13 +1232,8 @@ func loopRunName(root, base string, runs []*loopRun) (string, string) {
 // "<prompt>"` in a terminal: through your login shell, so prepare commands
 // find your tools.
 func (lr *loopRunner) start(s loopStart) {
-	short := s.run.Branch[strings.LastIndex(s.run.Branch, "/")+1:]
-	args := []string{"--repo", s.def.repo.Primary, "--on", "local", "-b", short, "--no-ship"} // the loop's prompt says how to end
-	args = append(args, s.def.l.agentArgs()...)
-	if lr.a.o.session != "" {
-		args = append(args, "--session", lr.a.o.session)
-	}
-	args = append(args, "--", s.prompt)
+	short := loopRunID(s.run.Branch)
+	args := s.args(lr.a.o.session)
 	fmt.Printf("%s  loop %s: starting %s\n", time.Now().Format("15:04:05"), s.def.key(), short)
 	var buf bytes.Buffer
 	cmd := agentctlInShell(args)
@@ -1279,6 +1282,18 @@ func (lr *loopRunner) start(s loopStart) {
 		return
 	}
 	lr.a.tell("Loop "+s.def.name+" started", s.def.repo.Name+" · "+s.run.Branch, "", filepath.Base(s.run.Path))
+}
+
+// args are the agentctl arguments that start the run: here, on its branch,
+// with the loop's label, harness, model and effort.
+func (s loopStart) args(session string) []string {
+	args := []string{"--repo", s.def.repo.Primary, "--on", "local", "-b", loopRunID(s.run.Branch), "--no-ship"} // the loop's prompt says how to end
+	args = append(args, "--label", loopLabelKey+"="+s.def.key())
+	args = append(args, s.def.l.agentArgs()...)
+	if session != "" {
+		args = append(args, "--session", session)
+	}
+	return append(args, "--", s.prompt)
 }
 
 // startError picks out why agentctl could not start a run: its error line
@@ -1578,7 +1593,7 @@ func onceArgs(d loopDef, now time.Time) ([]string, error) {
 			repo = d.repo.Primary
 		}
 	}
-	args := []string{"--repo", repo, "-b", short, "--no-ship"} // the prompt says how to end
+	args := []string{"--repo", repo, "-b", short, "--no-ship", "--label", loopLabelKey + "=" + d.key()} // the prompt says how to end
 	if d.l.Machine != "" {
 		args = append(args, "--on", d.l.Machine)
 	}

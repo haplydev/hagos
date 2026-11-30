@@ -829,6 +829,20 @@ func TestCheckTemplate(t *testing.T) {
 	}
 }
 
+func TestLoopStartArgs(t *testing.T) {
+	s := loopStart{def: loopDef{name: "ux", repo: &Repo{Name: "myapp", Primary: "/dev/myapp"}, l: LoopConfig{Model: "opus"}},
+		run: &loopRun{Branch: "you/loop-ux-1025-1415-2"}, prompt: "Fix the UX."}
+	got := strings.Join(s.args("work"), " ")
+	if want := "--repo /dev/myapp --on local -b loop-ux-1025-1415-2 --no-ship --label loop=myapp/ux --model opus --session work -- Fix the UX."; got != want {
+		t.Errorf("args:\n got %s\nwant %s", got, want)
+	}
+	// The label is one parseArgs takes, and it is in the task.
+	o, err := parseArgs(s.args(""))
+	if err != nil || o.labels[loopLabelKey] != "myapp/ux" {
+		t.Errorf("parseArgs: %v, labels %v", err, o.labels)
+	}
+}
+
 func TestLoopStartError(t *testing.T) {
 	log := `Creating worktree ~/x/.worktrees/loop-ux-1103-0543 on branch hanse/loop-ux-1103-0543
 $ pnpm install --frozen-lockfile
@@ -904,7 +918,7 @@ func TestLoopOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := args[len(args)-1]
-	if got := strings.Join(args[:len(args)-1], " "); got != "--repo myrepo -b loop-audit-1113-0905 --no-ship --model opus --" {
+	if got := strings.Join(args[:len(args)-1], " "); got != "--repo myrepo -b loop-audit-1113-0905 --no-ship --label loop=myrepo/audit --model opus --" {
 		t.Errorf("args: %s", got)
 	}
 	if !strings.HasPrefix(prompt, "Audit the deps.\n\n---\n") || !strings.Contains(prompt, "change no code") || strings.Contains(prompt, loopResultFile) {
