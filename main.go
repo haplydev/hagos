@@ -88,7 +88,8 @@ Usage:
                                    its reply ("-": the text from stdin)
   agentctl info [name]             a worktree's path, branch, base, issue and
                                    agent (-o json: also its commits and diff
-                                   size, cost, prompts and placeholders)
+                                   size, cost, prompts and placeholders, and
+                                   the agent's last reply)
   agentctl config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
   agentctl config init             let Claude study the repo and draft its config

@@ -133,6 +133,9 @@ func TestAgyCostTitleAndReply(t *testing.T) {
 	if got := lastReply("agy", wt, "something not sent", now.Add(-time.Minute)); got != "" {
 		t.Errorf("lastReply for unknown prompt = %q, want empty", got)
 	}
+	if got := latestReply("agy", wt, ""); got == nil || got.Text != "Full answer from transcript_full." || got.At == nil {
+		t.Errorf("latestReply = %+v", got)
+	}
 
 	// Lookup through a symlink resolves to the same cached workspace entry.
 	link := filepath.Join(home, "wt-link")

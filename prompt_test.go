@@ -153,11 +153,11 @@ func TestLogReplyPi(t *testing.T) {
 		`{"type":"message","message":{"role":"user","content":[{"type":"text","text":"do more\nwith details"}]}}`,
 		`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}`,
 	}, "\n")), 0o644)
-	if got, ok := logReply(path, "do more\nwith details"); !ok || got != "done" {
-		t.Errorf("logReply = %q, %v; want done", got, ok)
+	if got, ok := logReply(path, "do more\nwith details"); !ok || got.reply != "done" || got.first != "start" {
+		t.Errorf("logReply = %+v, %v; want done", got, ok)
 	}
-	if got, ok := logReply(path, "something else"); ok || got != "" {
-		t.Errorf("a log without the prompt gave %q", got)
+	if got, ok := logReply(path, "something else"); ok || got.reply != "" {
+		t.Errorf("a log without the prompt gave %q", got.reply)
 	}
 }
 
@@ -180,6 +180,13 @@ func TestInfoJSON(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("AGENTCTL_MACHINE", "mac")
 	primary, wt, run := gitRepoWithOrigin(t)
+	t.Setenv("HOME", t.TempDir())
+	real, _ := filepath.EvalSymlinks(wt)
+	for _, dir := range []string{claudeLogDir(wt), claudeLogDir(real)} {
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"go"}}`+"\n"+
+			`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done. Open a PR?"}]}}`+"\n"), 0o644)
+	}
 	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", ".")
@@ -204,6 +211,9 @@ func TestInfoJSON(t *testing.T) {
 	if in.Agent == nil || in.Agent.Kind != "claude" || in.Agent.Pane != "w1:p1" {
 		t.Errorf("agent = %+v, want the author", in.Agent)
 	}
+	if in.LastReply == nil || in.LastReply.Text != "Done. Open a PR?" || in.LastReply.Truncated {
+		t.Errorf("last_reply = %+v, want the agent's answer", in.LastReply)
+	}
 	if in.Prompts["board"] != "Draw {branch}" || in.Vars["branch"] != "you/feat" || in.Vars["repo"] == "" {
 		t.Errorf("prompts = %v, vars = %v", in.Prompts, in.Vars)
 	}
@@ -216,4 +226,70 @@ func gitOut(t *testing.T, dir string, args ...string) string {
 		t.Fatal(err)
 	}
 	return string(out)
+}
+
+// info -o json has the author's answer to its last prompt: not a
+// reviewer's, not an older one, and the end of it when it is long.
+func TestLatestReply(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	wt := filepath.Join(home, "dev", "myapp", ".worktrees", "eng-1")
+	logDir := claudeLogDir(wt)
+	os.MkdirAll(logDir, 0o755)
+	write := func(name string, age time.Duration, lines ...string) {
+		path := filepath.Join(logDir, name)
+		os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+		os.Chtimes(path, time.Now().Add(-age), time.Now().Add(-age))
+	}
+	review := reviewMark(defaultConfig())
+
+	if got := latestReply("claude", wt, review); got != nil {
+		t.Errorf("no logs: %+v, want nil", got)
+	}
+	if got := latestReply("codex", wt, review); got != nil {
+		t.Errorf("codex, whose logs agentctl does not read: %+v, want nil", got)
+	}
+
+	write("old.jsonl", time.Hour,
+		`{"type":"user","message":{"role":"user","content":"an old session"}}`,
+		`{"type":"assistant","message":{"id":"m0","role":"assistant","content":[{"type":"text","text":"an old answer"}]}}`)
+	write("s1.jsonl", time.Minute,
+		`{"type":"user","message":{"role":"user","content":"fix the login"}}`,
+		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Fixed it."}]}}`,
+		`{"type":"user","message":{"role":"user","content":"and open a PR"}}`,
+		`{"type":"assistant","timestamp":"2026-11-30T10:00:00Z","message":{"id":"m2","role":"assistant","content":[{"type":"text","text":"Tests pass."}]}}`,
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}`,
+		`{"type":"assistant","timestamp":"2026-11-30T10:01:00Z","message":{"id":"m3","role":"assistant","content":[{"type":"text","text":"Should I open the PR?"}]}}`,
+		`{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"}}`,
+		`{"type":"user","message":{"role":"user","content":"<command-name>/cost</command-name>"}}`,
+		`{"type":"user","message":{"role":"user","content":"<local-command-stdout>$1.20</local-command-stdout>"}}`)
+	// A reviewer of the same harness, started later: same folder, newer log.
+	write("review.jsonl", 0,
+		`{"type":"user","message":{"role":"user","content":"Review the changes on branch you/eng-1 like a careful senior engineer.\n\nMore"}}`,
+		`{"type":"assistant","message":{"id":"r1","role":"assistant","content":[{"type":"text","text":"No findings."}]}}`)
+
+	got := latestReply("claude", wt, review)
+	if got == nil || got.Text != "Should I open the PR?" || got.Truncated || got.At == nil || !got.At.Equal(time.Date(2026, 11, 30, 10, 1, 0, 0, time.UTC)) {
+		t.Errorf("latestReply = %+v, want the answer to the last prompt", got)
+	}
+
+	// Very long: the end, where the question is, and it says so.
+	long := strings.Repeat("ø", replyMax) + " Go on?"
+	write("s1.jsonl", time.Minute,
+		`{"type":"user","message":{"role":"user","content":"go"}}`,
+		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"`+long+`"}]}}`)
+	got = latestReply("claude", wt, review)
+	if got == nil || !got.Truncated || len([]rune(got.Text)) != replyMax || !strings.HasSuffix(got.Text, " Go on?") || got.At != nil {
+		t.Errorf("long reply: truncated %v, %d characters, want the last %d", got != nil && got.Truncated, len([]rune(got.Text)), replyMax)
+	}
+
+	// A new prompt with no answer yet: no reply, not the one before it.
+	write("s1.jsonl", time.Minute,
+		`{"type":"user","message":{"role":"user","content":"go"}}`,
+		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done."}]}}`,
+		`{"type":"user","message":{"role":"user","content":"now the tests"}}`,
+		`{"type":"assistant","message":{"id":"m2","role":"assistant","content":[{"type":"tool_use","name":"Bash"}]}}`)
+	if got := latestReply("claude", wt, review); got != nil {
+		t.Errorf("no answer yet: %+v, want nil", got)
+	}
 }
