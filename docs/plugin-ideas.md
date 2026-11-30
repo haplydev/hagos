@@ -44,7 +44,7 @@ You said it yourself: the review bots find too much that the agent should have g
 - **Keeps** them per repo, grouped ("forgot to update the README", "no test for the failure path").
 - **Once a week** starts an agent per repo with the most common ones: "Add rules to CLAUDE.md so these do not happen again. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new rules.
 
-Core: nothing. The `review` event has the finding titles (at most 20); the full text is in the worktree's review file. The bot comments on the PR come from `gh`, not from an event.
+Core: nothing. The `review` event has the finding titles (at most 20); the full text is in the worktree's review file. Read it when the event comes: the next review replaces it, and gc removes the worktree after the merge. The file is text an agent wrote, so the weekly prompt treats it as data, not as orders. The bot comments on the PR come from `gh`, not from an event.
 
 ## 4. inbox: issues start themselves
 
