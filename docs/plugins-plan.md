@@ -206,6 +206,8 @@ Most of core is not like Slack, but some of it is. In this order:
 
 These stay in core: Linear and Sentry (core only reads their IDs and links and writes prompts, and `ship`, `review` and branch names need the IDs), GitHub, harnesses, backends (Herdr, Rex), Tailscale share, the phone app's web push, ports and the proxy.
 
+More plugin ideas: [plugin-ideas.md](plugin-ideas.md).
+
 ## Not in this plan
 
 - Moving Linear, Sentry or GitHub out of core. `ship` and `gc` need GitHub.

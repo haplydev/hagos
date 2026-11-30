@@ -1,0 +1,95 @@
+# Plugin ideas
+
+Plugins we could make, best first. Each one uses the hooks we have (`watch`, `resolve`, `event`, see [plugins-plan.md](plugins-plan.md)), and says what core must add, if anything.
+
+## What the numbers say (2026-11-23 to 2026-11-30)
+
+From `~/.local/state/agentctl/events.jsonl`:
+
+- 146 worktrees started, 127 PRs, 125 merged. With `auto_merge`, almost nothing is stopped by a person.
+- 124 of 146 starts were prompts, most of them loops (`pick-random-issue`, `ux`, `security`, `feature-hunt`). 4 loop runs found nothing to do: "No open issues".
+- About 5 agent turns per worktree, up to 19. 20 times an agent waited for you.
+- About $780 at list prices.
+- Several hand-typed tasks were the same kind: "Github issue 134", "Split up github issue 135", "I'm now using this library in delemarked, but I got an error", "Make the library require React 19.3".
+
+So the work is not slow to start. What costs you time is what happens after the merge, the work between your own repos, and agents that make the same mistakes again.
+
+## 1. ripple: a library change reaches the apps that use it
+
+The devmoods libraries (`ui`, `fetch`, `express-extras`, `forms`) are used by your apps (`delemarked`, `asset-management`, `control-plane`, ...). Today you carry each change over by hand, and find breakage later ("call to Function() blocked by CSP").
+
+- **Hears** `merged` in a library repo (and, better, a new npm version).
+- **Finds** the repos that depend on the package (their `package.json`).
+- **Starts** one agent per app: "Upgrade `@devmoods/ui` to 2.4.0. Read the PR. Fix what breaks, use the new things where they help." `--label ripple=devmoods/ui#88`, so the chain shows in `list` and the feed.
+- The other way: an agent in an app that finds a bug in a library starts work in the library, not a local workaround. That is a line in the skill, not a plugin.
+
+Core: `agentctl repos -o json` (path and GitHub name per repo), so the plugin does not scan `~/dev` itself.
+
+## 2. smoke: check the app after the merge
+
+125 PRs merged in a week with nobody looking at the app. A broken page is found when you use it.
+
+- **Hears** `merged`.
+- **Waits** for the deploy (a GitHub deployment status, or a URL per repo that shows the new commit).
+- **Checks** the pages in a short list per repo: answers 200, no console errors, the main flow works (Playwright, or Ladybird). Screenshots go to the feed.
+- **On failure** starts an agent with `--ship`: "The deploy of #88 broke /login: <what it saw>". Or reverts, when `revert = true`.
+
+Core: nothing. Config per repo: `url`, `pages`.
+
+## 3. lessons: review findings become rules
+
+You said it yourself: the review bots find too much that the agent should have got right. The checklist at the top of each prompt is the start. This makes it grow by itself, per repo.
+
+- **Hears** `review` (findings), and reads the PR comments the bots left before `merged`.
+- **Keeps** them per repo, grouped ("forgot to update the README", "no test for the failure path").
+- **Once a week** starts an agent per repo with the most common ones: "Add rules to CLAUDE.md so these do not happen again. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new rules.
+
+Core: nothing. The `review` event has the finding titles (at most 20); the full text is in the worktree's review file. Read it when the event comes: the next review replaces it, and gc removes the worktree after the merge. The file is text an agent wrote, so the weekly prompt treats it as data, not as orders. The bot comments on the PR come from `gh`, not from an event.
+
+## 4. inbox: issues start themselves
+
+`pick-random-issue` runs on a timer, and runs dry. You also type "Github issue 134" by hand.
+
+- **Watches** GitHub issues in all your repos (one GraphQL call a minute): a new issue with label `agent`, or one you open yourself, or one assigned to you.
+- **Starts** `owner/repo#N` with `ship = true`. A label `agent:split` starts "split this issue into smaller ones" instead.
+- Then the `pick-random-issue` loops can go, or run only for old issues.
+
+Core: nothing. GitHub issue starts are core already.
+
+## 5. autopilot: answer the easy stops
+
+An agent stops for things like "Should I go on?", "Want me to open a PR?" or "Tests pass, done". You read it and type "yes".
+
+- **Hears** `done` and `blocked` for work started by a loop or a plugin (not your own prompts, unless you turn that on).
+- **Reads** the last reply (`agentctl prompt` has it from the session log) and asks a cheap model: is this a yes/no that the task already answers?
+- **Answers** with `agentctl prompt <name> "Yes, go on and ship it."`, at most 3 times per worktree. Everything else is a normal notification.
+
+Core: loops must mark their runs (for example `--label loop=<repo>/<name>`); today a loop run is a plain prompt, and an event can only tell it from your own by its branch name (`loop-<name>-MMDD-HHMM`), which a manual `-b loop-x` also matches. Plugin starts can add a label themselves. And `agentctl info -o json` could carry the last reply, so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
+
+## 6. budget: keep room for your own work
+
+Loops and plugins use the same plan limits as you.
+
+- **Hears** `done` (it has `cost_usd`) and reads plan limits.
+- **Pauses** the loops (`agentctl loop pause`) when the 5 hour or the week limit is near 80%, and resumes them when it resets. A worktree over a set cost (say $30) gets a notification.
+
+Core: nothing. `agentctl usage -o json` already has the plan limits.
+
+## 7. sentry: new errors start work
+
+Sentry issue IDs work already, but only when you type them.
+
+- **Watches** new Sentry issues (first seen, or a regression) in the projects you name, above a set count of events.
+- **Starts** the issue ID with `ship = true`, at most N a day.
+
+Core: nothing. If `control-plane` already gets the errors, it could start the work there instead (`--detach`), and this plugin is not needed.
+
+## Not worth it now
+
+- More places for notifications (Telegram, Pushover). ntfy and the phone app cover it.
+- A Linear plugin to move issues. You use GitHub issues.
+- Calendar or focus plugins. Loops already run at night.
+
+## Order
+
+1, 2 and 3 first: they catch what the auto-merge lets through, and make each agent better. 4 is small and removes the dry loop runs. 6 needs nothing from core. 5 needs loops to label their runs, and `info` with the last reply.
