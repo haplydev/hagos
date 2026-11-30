@@ -21,6 +21,7 @@ type fake struct {
 	claude     string
 	claudeErr  error
 	commentErr error
+	approveErr error
 
 	calls     []string // "<dir>: <program> <args>"
 	claudeIn  string
@@ -60,6 +61,8 @@ func (f *fake) run(_ context.Context, dir, stdin, name string, args ...string) (
 	case name == "claude":
 		f.claudeIn, f.claudeDir = stdin, dir
 		return f.claude, f.claudeErr
+	case strings.HasPrefix(call, "gh pr review"):
+		return "", f.approveErr
 	case strings.HasPrefix(call, "gh pr comment"):
 		if f.commentErr != nil {
 			return "", f.commentErr
@@ -274,6 +277,46 @@ func TestRoundApprove(t *testing.T) {
 	runRound(t, f, testConfig(t, `{"repos":["app"],"approve":true}`))
 	if f.called("gh pr review 1 --approve") != 1 || f.called("gh pr review 2") != 0 {
 		t.Errorf("calls = %v", f.calls)
+	}
+}
+
+// A repo that wants two approvals still says REVIEW_REQUIRED after yours:
+// one approval per commit, not one each round. A failed one is tried again.
+func TestRoundApprovesOnce(t *testing.T) {
+	setup(t)
+	f := &fake{repos: map[string]string{"app": "/r/app"}, prs: map[string][]pr{"/r/app": {renovatePR(1, "a", green("test")...)}}}
+	cfg := testConfig(t, `{"repos":["app"],"approve":true}`)
+	runRound(t, f, cfg)
+	runRound(t, f, cfg)
+	if n := f.called("gh pr review 1 --approve"); n != 1 {
+		t.Errorf("approved %d times", n)
+	}
+	f.prs["/r/app"][0].HeadRefOid = "a2" // Renovate rebased: a new commit to approve
+	runRound(t, f, cfg)
+	if n := f.called("gh pr review 1 --approve"); n != 2 {
+		t.Errorf("new commit: approved %d times", n)
+	}
+
+	f.approveErr = errors.New("gh: HTTP 502")
+	f.prs["/r/app"][0].HeadRefOid = "a3"
+	runRound(t, f, cfg)
+	f.approveErr = nil
+	runRound(t, f, cfg)
+	if n := f.called("gh pr review 1 --approve"); n != 4 {
+		t.Errorf("after a failure: approved %d times", n)
+	}
+}
+
+// Claude reads only the checkout and fetches only from the domains given.
+func TestClaudeArgs(t *testing.T) {
+	args := strings.Join(claudeArgs([]string{"github.com", "docs.example.org"}), " ")
+	for _, want := range []string{"--allowedTools Read(./**) Grep(./**) Glob(./**) WebFetch(domain:github.com) WebFetch(domain:docs.example.org) --permission-mode dontAsk", "--tools Read Grep Glob WebFetch --allowedTools"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("no %q in %s", want, args)
+		}
+	}
+	if args := strings.Join(claudeArgs(nil), " "); strings.Contains(args, "WebFetch(") {
+		t.Errorf("may fetch with no domains: %s", args)
 	}
 }
 
@@ -504,6 +547,15 @@ func TestConfigDefaults(t *testing.T) {
 	}
 	if c := testConfig(t, `{"repos":["app"," app","",  "api"]}`); strings.Join(c.Repos, ",") != "app,api" {
 		t.Errorf("repos = %q", c.Repos)
+	}
+	if c := testConfig(t, `{}`); strings.Join(c.FetchDomains, ",") != "github.com,raw.githubusercontent.com,gitlab.com" {
+		t.Errorf("fetch_domains = %q", c.FetchDomains)
+	}
+	for _, bad := range []string{`"x) WebFetch"`, `"localhost"`, `""`} {
+		t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"fetch_domains":[`+bad+`]}`)
+		if _, err := loadConfig(); err == nil {
+			t.Errorf("fetch_domains %s: no error", bad)
+		}
 	}
 	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"repos":"app"}`)
 	if _, err := loadConfig(); err == nil {

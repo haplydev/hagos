@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -49,6 +50,9 @@ type config struct {
 	Approve      bool `json:"approve"`
 	ReleaseNotes bool `json:"release_notes"`
 	MaxReads     int  `json:"max_reads"` // release notes read per round; default 2
+	// Where Claude may fetch release notes from. Each one sees the URLs
+	// Claude asks for.
+	FetchDomains []string `json:"fetch_domains"`
 
 	ReviewRequests bool `json:"review_requests"`
 	MaxReviews     int  `json:"max_reviews"` // review agents per round; default 3
@@ -69,6 +73,14 @@ func loadConfig() (config, error) {
 		}
 	}
 	c.Repos = repos
+	if c.FetchDomains == nil {
+		c.FetchDomains = []string{"github.com", "raw.githubusercontent.com", "gitlab.com"}
+	}
+	for _, d := range c.FetchDomains {
+		if !domainRe.MatchString(d) {
+			return c, fmt.Errorf("fetch_domains: %q is no domain (like docs.djangoproject.com)", d)
+		}
+	}
 	c.Author = strings.TrimSpace(c.Author)
 	if c.Author == "" {
 		c.Author = "app/renovate"
@@ -91,6 +103,10 @@ func loadConfig() (config, error) {
 	}
 	return c, nil
 }
+
+// domainRe is a domain for a WebFetch rule, so a value cannot change the
+// rule around it.
+var domainRe = regexp.MustCompile(`^(\*\.)?[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$`)
 
 // bot is the login Renovate's commits have: gh names the app "app/renovate"
 // on PRs and "renovate[bot]" on commits.

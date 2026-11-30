@@ -237,6 +237,9 @@ func choose(repos []knownRepo, task Task) (knownRepo, error) {
 // reposCmd lists the repos agentctl knows: how many agents run in each, its
 // worktrees, and which config files set it up.
 func (a *app) reposCmd() error {
+	if a.o.output != "" && a.o.output != "json" {
+		return fmt.Errorf("agentctl repos prints a table, or JSON with -o json; not -o %s", a.o.output)
+	}
 	repos := knownRepos(a.cfg)
 	if a.o.output == "json" {
 		return reposJSON(os.Stdout, repos, a.cfg.DefaultRepo)

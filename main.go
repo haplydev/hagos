@@ -130,7 +130,9 @@ Options:
                       or pick from a list)
   -b, --branch NAME   branch for the new worktree (default: from the task); one
                       only origin has is fetched and started from there
-  --base REF          base for a new branch (default: origin's default branch)
+  --base REF          base for a new branch (default: origin's default branch);
+                      -b fix-x --base origin/fix-x works on origin's fix-x,
+                      with no branch_prefix
   --linear, --sentry, --github
                       treat the issue ID as Linear / Sentry / GitHub
   -H, --harness NAME  {harness}
@@ -601,6 +603,9 @@ type app struct {
 func (a *app) branchName() string {
 	if a.o.branch == "" || strings.Contains(a.o.branch, "/") {
 		return a.o.branch // names with a slash (someone/fix-x) are used as given
+	}
+	if a.o.base == "origin/"+a.o.branch {
+		return a.o.branch // someone else's branch, as a PR has it (fix-login)
 	}
 	return a.cfg.BranchPrefix + a.o.branch
 }

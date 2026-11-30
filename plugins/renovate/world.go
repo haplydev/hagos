@@ -223,7 +223,7 @@ const readTimeout = 20 * time.Minute
 // for the code, in a throwaway checkout of the PR's head, so it sees the
 // update with any fixes pushed to it. The release notes are other people's
 // text, so Claude gets read-only tools.
-func (w *world) readReleaseNotes(ctx context.Context, dir, repo string, p pr) (string, error) {
+func (w *world) readReleaseNotes(ctx context.Context, dir, repo string, p pr, domains []string) (string, error) {
 	body, err := w.run(ctx, dir, "", "gh", "pr", "view", strconv.Itoa(p.Number), "--json", "body", "--jq", ".body")
 	if err != nil {
 		return "", err
@@ -245,12 +245,19 @@ func (w *world) readReleaseNotes(ctx context.Context, dir, repo string, p pr) (s
 	defer w.removeCheckout(dir, checkout)
 	rctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
-	tools := []string{"Read", "Grep", "Glob", "WebFetch"}
-	args := append([]string{"-p", releaseNotesPrompt, "--model", "opus", "--tools"}, tools...)
-	args = append(args, "--allowedTools")
-	args = append(args, tools...)
-	args = append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence")
-	return w.run(rctx, checkout, body, "claude", args...)
+	return w.run(rctx, checkout, body, "claude", claudeArgs(domains)...)
+}
+
+// claudeArgs lets Claude read only the checkout, and fetch only from
+// domains: the release notes are other people's text, and could ask it to
+// send our code somewhere. In dontAsk mode, what is not allowed is denied.
+func claudeArgs(domains []string) []string {
+	args := []string{"-p", releaseNotesPrompt, "--model", "opus", "--tools", "Read", "Grep", "Glob", "WebFetch",
+		"--allowedTools", "Read(./**)", "Grep(./**)", "Glob(./**)"}
+	for _, d := range domains {
+		args = append(args, "WebFetch(domain:"+d+")")
+	}
+	return append(args, "--permission-mode", "dontAsk", "--strict-mcp-config", "--no-session-persistence")
 }
 
 // removeCheckout removes a throwaway checkout, also one git no longer knows.

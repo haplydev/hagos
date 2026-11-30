@@ -241,13 +241,20 @@ func (r *round) approvals(ctx context.Context, dir, gh string, prs []pr) {
 			}
 			continue
 		}
+		if has(r.st.Approved, key+" "+p.HeadRefOid) {
+			r.skipf("%s: approved %s already, waits for another review", key, short(p.HeadRefOid))
+			continue
+		}
 		r.logf("%s: approve (%s)", key, p.URL)
 		if r.dryRun {
 			continue
 		}
 		if err := r.w.approve(ctx, dir, p.Number); err != nil {
 			r.logf("%s: %v", key, err)
+			continue
 		}
+		r.st.Approved = append(r.st.Approved, key+" "+p.HeadRefOid)
+		r.save()
 	}
 }
 
@@ -273,7 +280,7 @@ func (r *round) releaseNotes(ctx context.Context, dir, gh string, prs []pr) {
 		if r.dryRun {
 			continue
 		}
-		ideas, err := r.w.readReleaseNotes(ctx, dir, gh, p)
+		ideas, err := r.w.readReleaseNotes(ctx, dir, gh, p, r.cfg.FetchDomains)
 		if err != nil {
 			r.logf("%s: %v", key, err)
 			continue

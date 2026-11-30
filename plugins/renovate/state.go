@@ -14,6 +14,9 @@ type state struct {
 	Fixes   []string `json:"fixes"`   // "owner/name#12 <sha>": one per fix agent
 	Reviews []string `json:"reviews"` // "owner/name#12 <sha>": one per review agent
 	Read    []string `json:"read"`    // "owner/name#12": release notes read
+	// "owner/name#12 <sha>": approved. A repo that wants two approvals, or a
+	// code owner team you are not in, still says REVIEW_REQUIRED after yours.
+	Approved []string `json:"approved"`
 }
 
 const stateKept = 2000
@@ -70,7 +73,7 @@ func readLines(path string) []string {
 
 func (st *state) save() error {
 	keep := func(l []string) []string { return l[max(0, len(l)-stateKept):] }
-	st.Fixes, st.Reviews, st.Read = keep(st.Fixes), keep(st.Reviews), keep(st.Read)
+	st.Fixes, st.Reviews, st.Read, st.Approved = keep(st.Fixes), keep(st.Reviews), keep(st.Read), keep(st.Approved)
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
 		return err
 	}

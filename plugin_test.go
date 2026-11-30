@@ -450,6 +450,38 @@ func TestResolveBaseFetchesBranch(t *testing.T) {
 	}
 }
 
+// A PR's branch with no slash (fix-login) is the PR's branch, not
+// you/fix-login: -b with --base origin/<it> gets no branch_prefix.
+func TestBranchNameOnOrigin(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.BranchPrefix = "you/"
+	for _, c := range []struct{ branch, base, want string }{
+		{"fix-login", "origin/fix-login", "fix-login"},
+		{"fix-login", "", "you/fix-login"},
+		{"fix-login", "origin/main", "you/fix-login"},
+		{"renovate/react", "origin/renovate/react", "renovate/react"},
+	} {
+		a := &app{cfg: cfg, o: options{branch: c.branch, base: c.base}}
+		if got := a.branchName(); got != c.want {
+			t.Errorf("-b %s --base %q: %s, want %s", c.branch, c.base, got, c.want)
+		}
+	}
+	args, _ := pluginStartArgs(pluginStart{Start: "Review PR u", Branch: "fix-login", Base: "origin/fix-login"}, "")
+	o, err := parseArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (&app{cfg: cfg, o: o}).branchName(); got != "fix-login" {
+		t.Errorf("from a watch line: %s", got)
+	}
+}
+
+func TestReposOutput(t *testing.T) {
+	if err := (&app{o: options{output: "wide"}}).reposCmd(); err == nil || !strings.Contains(err.Error(), "-o json") {
+		t.Errorf("-o wide: %v", err)
+	}
+}
+
 func TestReposJSON(t *testing.T) {
 	var b strings.Builder
 	if err := reposJSON(&b, nil, ""); err != nil {
