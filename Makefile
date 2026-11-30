@@ -35,10 +35,11 @@ install: dist plugin
 	@if [ -d $(HOME)/.codex ]; then mkdir -p $(HOME)/.codex/skills/agentctl && cp skill/SKILL.md $(HOME)/.codex/skills/agentctl/SKILL.md; fi
 	@if [ -d $(HOME)/.pi/agent ]; then mkdir -p $(HOME)/.pi/agent/skills/agentctl && cp skill/SKILL.md $(HOME)/.pi/agent/skills/agentctl/SKILL.md; fi
 	@if [ -d $(HOME)/.gemini ]; then mkdir -p $(HOME)/.gemini/config/skills/agentctl && cp skill/SKILL.md $(HOME)/.gemini/config/skills/agentctl/SKILL.md; fi
-	@# The PR status script for Herdr's tab bar and sidebar. The Herdr config
-	@# is the user's, so we only say how to turn it on.
-	@mkdir -p $(HOME)/.config/herdr && install -m 755 herdr/agentctl-pr-status.sh $(HOME)/.config/herdr/agentctl-pr-status.sh
+	@# The PR status script for Herdr's tab bar and sidebar, and the destroy
+	@# popup. The Herdr config is the user's, so we only say how to turn it on.
+	@mkdir -p $(HOME)/.config/herdr && install -m 755 herdr/agentctl-pr-status.sh $(HOME)/.config/herdr/agentctl-pr-status.sh && install -m 755 herdr/agentctl-destroy.sh $(HOME)/.config/herdr/agentctl-destroy.sh
 	@grep -qs agentctl-pr-status.sh $(HOME)/.config/herdr/config.toml || echo "PR status in Herdr: add herdr/config.toml to ~/.config/herdr/config.toml"
+	@grep -qs agentctl-destroy.sh $(HOME)/.config/herdr/config.toml || echo "Destroy key in Herdr: add the [[keys.command]] for agentctl-destroy.sh from herdr/config.toml"
 	@# Load the watcher again (starts at once) if it is installed.
 	@if [ -f $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist ]; then launchctl bootstrap gui/$$(id -u) $(HOME)/Library/LaunchAgents/dev.agentctl.watch.plist 2>/dev/null || true; fi
 	@# agentctl usage for every agent CLI installed (the usage proxy for Claude
