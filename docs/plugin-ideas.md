@@ -23,7 +23,7 @@ The devmoods libraries (`ui`, `fetch`, `express-extras`, `forms`) are used by yo
 - **Starts** one agent per app: "Upgrade `@devmoods/ui` to 2.4.0. Read the PR. Fix what breaks, use the new things where they help." `--label ripple=devmoods/ui#88`, so the chain shows in `list` and the feed.
 - The other way: an agent in an app that finds a bug in a library starts work in the library, not a local workaround. That is a line in the skill, not a plugin.
 
-Core: nothing left. `agentctl repos -o json` (path and GitHub name per repo, from #81) means the plugin does not scan `~/dev` itself.
+Core: nothing required. `agentctl repos -o json` (from #81) gives the path per repo, so the plugin does not scan `~/dev` itself. It has no GitHub name yet: the plugin reads `origin` per path, or core adds a `github` field.
 
 ## 2. smoke: check the app after the merge ([#83](https://github.com/hanse/agentctl/issues/83))
 
