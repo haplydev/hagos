@@ -237,6 +237,18 @@ func TestLoopResultForOutput(t *testing.T) {
 		ev.Loop.Key != "myapp/ux" || ev.Loop.Run != "loop-ux-1025-1415" || ev.Loop.Result != "pr" || ev.Loop.Text != "Done." {
 		t.Errorf("event = %+v, loop %+v", ev, ev.Loop)
 	}
+	if ev.Task != nil {
+		t.Errorf("no worktree, but task %+v", ev.Task)
+	}
+
+	// While the worktree is there, the event has its task and labels.
+	wt := t.TempDir()
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.WriteFile(filepath.Join(wt, taskJSONFile), []byte(`{"kind":"prompt","labels":{"loop":"myapp/ux"}}`), 0o644)
+	ev = loopRunEvent(d, &loopRun{Branch: "you/loop-ux-1025-1415", Path: wt}, "Result: nothing")
+	if ev.Task == nil || ev.Task.Labels[loopLabelKey] != "myapp/ux" {
+		t.Errorf("task = %+v", ev.Task)
+	}
 }
 
 func TestWorkOf(t *testing.T) {

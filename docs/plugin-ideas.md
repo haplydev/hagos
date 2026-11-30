@@ -64,7 +64,7 @@ An agent stops for things like "Should I go on?", "Want me to open a PR?" or "Te
 - **Reads** the last reply (`agentctl prompt` has it from the session log) and asks a cheap model: is this a yes/no that the task already answers?
 - **Answers** with `agentctl prompt <name> "Yes, go on and ship it."`, at most 3 times per worktree. Everything else is a normal notification.
 
-Core: loops must mark their runs (for example `--label loop=<repo>/<name>`, [#89](https://github.com/hanse/agentctl/issues/89)); today a loop run is a plain prompt, and an event can only tell it from your own by its branch name (`loop-<name>-MMDD-HHMM`), which a manual `-b loop-x` also matches. Plugin starts can add a label themselves. And `agentctl info -o json` carries the last reply in `last_reply` ([#90](https://github.com/hanse/agentctl/issues/90)), so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
+Core: every loop run has the label `loop=<repo>/<name>` in `task.labels` ([#89](https://github.com/hanse/agentctl/issues/89)), so an event tells it from your own work, also from a manual `-b loop-x`. Plugin starts can add a label themselves. And `agentctl info -o json` carries the last reply in `last_reply` ([#90](https://github.com/hanse/agentctl/issues/90)), so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
 
 ## 6. budget: keep room for your own work ([#87](https://github.com/hanse/agentctl/issues/87))
 
@@ -92,4 +92,4 @@ Core: nothing. If `control-plane` already gets the errors, it could start the wo
 
 ## Order
 
-1, 2 and 3 first: they catch what the auto-merge lets through, and make each agent better. 4 is small and removes the dry loop runs. 6 needs nothing from core. 5 needs loops to label their runs, and `info` with the last reply.
+1, 2 and 3 first: they catch what the auto-merge lets through, and make each agent better. 4 is small and removes the dry loop runs. 6 needs nothing from core. 5 needed loops to label their runs, and `info` with the last reply; both are in core now.
