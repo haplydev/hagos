@@ -96,7 +96,8 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	case in.Agent.Status == "working" || in.Agent.Status == "blocked":
 		return skip("the agent is %s again", in.Agent.Status) // someone answered it
 	case in.LastReply == nil || strings.TrimSpace(in.LastReply.Text) == "":
-		return skip("no reply in its session log (a %s agent?)", in.Agent.Kind)
+		// Also what an agentctl from before last_reply gives.
+		return skip("no reply from the %s agent (one agentctl cannot read the log of, or agentctl is older than this plugin: make install)", in.Agent.Kind)
 	}
 	// done also comes when you look at the agent: a reply we judged is no
 	// new stop.
