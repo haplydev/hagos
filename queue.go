@@ -312,7 +312,8 @@ func (a *app) queueCmd(args []string) error {
 		if len(loops) > 0 {
 			err = updateLoops(func(st *loopsState) {
 				for _, key := range loops {
-					st.entry(key).Due = false
+					e := st.entry(key)
+					e.Due, e.Asked = false, 0
 				}
 			})
 			for _, key := range loops {

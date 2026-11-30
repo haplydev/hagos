@@ -397,7 +397,8 @@ type loopsState struct {
 type loopEntry struct {
 	Schedule string     `json:"schedule,omitempty"` // the schedule Next was worked out from
 	Next     time.Time  `json:"next"`
-	Due      bool       `json:"due,omitempty"` // a run waits for room
+	Due      bool       `json:"due,omitempty"`   // a run waits for room
+	Asked    int        `json:"asked,omitempty"` // runs asked for with loop run <loop> <n>, not started yet; they do not wait for max_open and max_waiting
 	Paused   bool       `json:"paused,omitempty"`
 	PausedAt time.Time  `json:"paused_at,omitzero"` // when you paused it
 	Nothing  int        `json:"nothing,omitempty"`  // runs in a row that found nothing (backoff)
@@ -415,6 +416,8 @@ type loopRun struct {
 	PROpen   bool      `json:"pr_open,omitempty"`
 	Result   string    `json:"result,omitempty"` // the result file, as last copied
 	Read     time.Time `json:"read,omitzero"`    // when you read its report
+	Claim    string    `json:"claim,omitempty"`  // what it works on (agentctl loop claim), for the runs at the same time
+	Claimed  time.Time `json:"claimed,omitzero"`
 }
 
 func (r *loopRun) openPR() bool { return r.PR != "" && r.PROpen }
@@ -639,6 +642,37 @@ func markLoopReadAt(worktree string) {
 	markLoopRead(func(_ string, run *loopRun) bool { return samePath(run.Path, worktree) })
 }
 
+// claimLoopWork saves what the loop run in worktree works on. It returns
+// the loop and what the other runs of it took before, oldest first: runs
+// that still work, or wait with an open PR. The state lock makes the first
+// claim win; the later run sees it.
+func claimLoopWork(worktree, what string) (string, []loopRun, error) {
+	key, found := "", false
+	var others []loopRun
+	err := updateLoops(func(st *loopsState) {
+		for k, e := range st.Loops {
+			for _, run := range e.Runs {
+				if !samePath(run.Path, worktree) {
+					continue
+				}
+				key, found = k, true
+				for _, o := range e.Runs {
+					if o != run && o.Claim != "" && (!o.Free || o.waiting()) {
+						others = append(others, *o)
+					}
+				}
+				run.Claim, run.Claimed = what, time.Now()
+				return
+			}
+		}
+	})
+	if err == nil && !found {
+		err = fmt.Errorf("%s is not a run of a loop", tilde(worktree))
+	}
+	slices.SortFunc(others, func(a, b loopRun) int { return a.Claimed.Compare(b.Claimed) })
+	return key, others, err
+}
+
 // runAt finds the loop run in worktree, or nil.
 func (st *loopsState) runAt(worktree string) *loopRun {
 	for _, e := range st.Loops {
@@ -651,7 +685,8 @@ func (st *loopsState) runAt(worktree string) *loopRun {
 	return nil
 }
 
-var loopBranch = regexp.MustCompile(`(?:^|/)loop-([a-z0-9-]+)-\d{4}-\d{4}$`)
+// A run that starts in the same minute as another gets -2, -3, ...
+var loopBranch = regexp.MustCompile(`(?:^|/)loop-([a-z0-9-]+)-\d{4}-\d{4}(?:-\d{1,3})?$`)
 
 // loopOfBranch is the loop that made the branch, or "".
 func loopOfBranch(branch string) string {
@@ -1044,11 +1079,12 @@ func (lr *loopRunner) tick(wss []Workspace, agents []Agent) {
 			started = append(started, key) // out of the queue, also when it fails
 			s, err := lr.prepare(d, e, now)
 			if err != nil {
-				e.Due = false
+				e.Due, e.Asked = false, 0
 				notes = append(notes, note{"Loop " + d.name + " could not start", err.Error(), ""})
 				continue
 			}
-			e.Due = false
+			e.Asked = max(e.Asked-1, 0)
+			e.Due = e.Asked > 0 // the next asked run goes in the queue again
 			e.Runs = append(e.Runs, s.run)
 			starts = append(starts, s)
 		}
@@ -1130,6 +1166,11 @@ func syncLoopQueue(wants map[string]loopDef, started []string) {
 // hasRoom tells whether a new run may start: fewer than max_open busy runs
 // and max_waiting open PRs.
 func (e *loopEntry) hasRoom(l LoopConfig) bool {
+	if e.Asked > 0 {
+		// You asked for them by count. One starts at a time, so when a
+		// start fails the rest are dropped before they make worktrees.
+		return !slices.ContainsFunc(e.Runs, func(r *loopRun) bool { return r.Starting })
+	}
 	busy, waiting := 0, 0
 	for _, run := range e.Runs {
 		if !run.Free {
@@ -1144,9 +1185,9 @@ func (e *loopEntry) hasRoom(l LoopConfig) bool {
 
 // prepare picks the run's branch and worktree and writes its prompt.
 func (lr *loopRunner) prepare(d loopDef, e *loopEntry, now time.Time) (loopStart, error) {
-	short := "loop-" + d.name + "-" + now.Format("0102-1504")
-	path := filepath.Join(d.cfg.worktreeRoot(d.repo), slugify(short, 60))
-	if _, err := os.Stat(path); err == nil {
+	base := "loop-" + d.name + "-" + now.Format("0102-1504")
+	short, path := loopRunName(d.cfg.worktreeRoot(d.repo), base, e.Runs)
+	if short == "" {
 		return loopStart{}, fmt.Errorf("%s already exists", tilde(path))
 	}
 	prompt, err := loopPrompt(d, e, loadLoopHistory(d.key()))
@@ -1155,6 +1196,28 @@ func (lr *loopRunner) prepare(d loopDef, e *loopEntry, now time.Time) (loopStart
 	}
 	run := &loopRun{Branch: d.cfg.BranchPrefix + short, Path: path, Started: now, Starting: true}
 	return loopStart{def: d, run: run, prompt: prompt}, nil
+}
+
+// loopRunName is the branch name and worktree for a run: base, or base-2,
+// base-3, ... when a run that started in the same minute has it. It is ""
+// when they are all taken.
+func loopRunName(root, base string, runs []*loopRun) (string, string) {
+	path := ""
+	for i := 1; i <= 999; i++ {
+		short := base
+		if i > 1 {
+			short = fmt.Sprintf("%s-%d", base, i)
+		}
+		path = filepath.Join(root, slugify(short, 60))
+		taken := dirExists(path)
+		for _, run := range runs {
+			taken = taken || loopRunID(run.Branch) == short || samePath(run.Path, path)
+		}
+		if !taken {
+			return short, path
+		}
+	}
+	return "", path
 }
 
 // start makes the run's worktree and starts its agent, like `agentctl
@@ -1195,6 +1258,11 @@ func (lr *loopRunner) start(s loopStart) {
 				saveLoopResult(s.def.key(), run, run.Result)
 				ev := loopRunEvent(s.def, run, run.Result)
 				failed = &ev
+				if e.Asked > 0 {
+					// The other asked runs would fail the same way, each
+					// with a worktree left behind.
+					e.Asked, e.Due = 0, false
+				}
 				if !dirExists(run.Path) {
 					e.Runs = slices.Delete(e.Runs, i, i+1)
 				}
@@ -1262,6 +1330,9 @@ func loopPrompt(d loopDef, e *loopEntry, history []loopResult) (string, error) {
 	if len(open) > 0 {
 		fmt.Fprintf(&b, "\n\nThese PRs from earlier runs are still open. Do not do the same work again:\n%s", strings.Join(open, "\n"))
 	}
+	if together(d, e) {
+		b.WriteString("\n\nOther runs of this loop may work at the same time as you, each in its own worktree. As soon as you know what you will work on, and before you change anything, claim it in one line: `agentctl loop claim \"Issue #12: fix the login\"`. It prints what the other runs took before you. If one of them took the same thing, pick something else and claim that.")
+	}
 	fmt.Fprintf(&b, "\n\nWhen you are done, write the result of this run to %s. The first line is `Result: pr` (you opened a PR), `Result: report` or `Result: nothing` (there was nothing to do). Then a few short lines: what you did, and what you looked at and left alone, and why. The next runs read it, so they do not look at the same things again.", loopResultFile)
 	switch d.l.ship() {
 	case "false":
@@ -1274,6 +1345,15 @@ func loopPrompt(d loopDef, e *loopEntry, history []loopResult) (string, error) {
 		fmt.Fprintf(&b, "\n\nIf you changed code: commit it, write the result, then open the PR with `%s`. If there is nothing to do: write the result, then run `agentctl destroy` to remove this worktree.", ship)
 	}
 	return b.String(), nil
+}
+
+// together tells whether a new run may work at the same time as other runs
+// of the loop: one is busy, more are asked for, or max_open allows it.
+func together(d loopDef, e *loopEntry) bool {
+	if e.Asked > 1 || d.l.maxOpen() > 1 {
+		return true
+	}
+	return slices.ContainsFunc(e.Runs, func(r *loopRun) bool { return !r.Free })
 }
 
 // loopCmd is `agentctl loop [list | show | run | pause | resume] [loop]`.
@@ -1303,11 +1383,47 @@ func (a *app) loopCmd(args []string) error {
 			return fmt.Errorf("usage: agentctl loop %s <loop> (or <repo>/<loop>)", sub)
 		}
 		return a.loopTurn(args[0], sub == "add")
+	case "claim": // from a run's agent, in its worktree
+		what := strings.Join(strings.Fields(strings.Join(args, " ")), " ")
+		if what == "" {
+			return errors.New(`usage: agentctl loop claim "<what this run works on>"`)
+		}
+		if a.r == nil {
+			return errors.New("agentctl loop claim runs in the worktree of a loop run")
+		}
+		key, others, err := claimLoopWork(a.r.Checkout, what)
+		if err != nil {
+			return err
+		}
+		if len(others) == 0 {
+			fmt.Printf("Claimed for %s. No other run of it took anything before you.\n", key)
+			return nil
+		}
+		fmt.Printf("Claimed for %s. The other runs of it took, before you:\n", key)
+		for _, o := range others {
+			state := "works on it"
+			if o.PR != "" {
+				state = o.PR
+			}
+			fmt.Printf("- %s (%s, %s)\n", o.Claim, loopRunID(o.Branch), state)
+		}
+		return nil
 	case "show", "run", "pause", "resume":
 	default:
-		return errors.New("usage: agentctl loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> | pause <loop> | resume <loop>]")
+		return errors.New("usage: agentctl loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] | pause <loop> | resume <loop> | claim <what>]")
+	}
+	count := 0 // loop run <loop> <n>
+	if sub == "run" && len(args) == 2 {
+		n, err := strconv.Atoi(args[1])
+		if err != nil || n < 1 || n > 20 {
+			return fmt.Errorf("%q is not a number of runs from 1 to 20", args[1])
+		}
+		count, args = n, args[:1]
 	}
 	if len(args) != 1 {
+		if sub == "run" {
+			return errors.New("usage: agentctl loop run <loop> [n]")
+		}
 		return fmt.Errorf("usage: agentctl loop %s <loop>", sub)
 	}
 	if a.o.output != "" && (a.o.output != "json" || sub != "show") {
@@ -1326,6 +1442,9 @@ func (a *app) loopCmd(args []string) error {
 		if err != nil {
 			return err
 		}
+		if count > 1 {
+			return fmt.Errorf("%s is not on, so it runs once; turn it on with agentctl loop add %s to start %d runs", d.key(), d.key(), count)
+		}
 		return a.runLoopOnce(d)
 	}
 	if err != nil {
@@ -1339,13 +1458,20 @@ func (a *app) loopCmd(args []string) error {
 			return err
 		}
 		args := []string{"loop", sub, d.key()}
+		if count > 0 {
+			args = append(args, strconv.Itoa(count))
+		}
 		if a.o.all {
 			args = append(args, "--all")
 		}
 		if a.o.output != "" {
 			args = append(args, "-o", a.o.output)
 		}
-		return m.run(args...)
+		err = m.run(args...)
+		if err != nil && count > 0 {
+			err = fmt.Errorf("%w\n(an agentctl on %s older than loop run <loop> <n> says usage: update it there)", err, name)
+		}
+		return err
 	}
 	switch sub {
 	case "show":
@@ -1354,7 +1480,7 @@ func (a *app) loopCmd(args []string) error {
 		}
 		return loopShow(d, a.o.all)
 	case "run":
-		msg, err := runLoopNow(d)
+		msg, err := runLoopNow(d, count)
 		if err != nil {
 			return err
 		}
@@ -1368,8 +1494,10 @@ func (a *app) loopCmd(args []string) error {
 	return nil
 }
 
-// runLoopNow makes a run due; it waits in the queue for room. It says what happens next.
-func runLoopNow(d loopDef) (string, error) {
+// runLoopNow makes a run due; it waits in the queue for room. With a
+// count, that many runs start one after another, also when the loop is
+// full (max_open, max_waiting). It says what happens next.
+func runLoopNow(d loopDef, count int) (string, error) {
 	if !d.l.on() {
 		return "", fmt.Errorf("%s is off; turn it on with agentctl loop add %s", d.key(), d.key())
 	}
@@ -1383,11 +1511,16 @@ func runLoopNow(d loopDef) (string, error) {
 	err := updateLoops(func(st *loopsState) {
 		e := st.entry(d.key())
 		e.Due = true
+		e.Asked += count
 		room = e.hasRoom(d.l)
 	})
 	switch {
 	case err != nil:
 		return "", err
+	case count == 1:
+		return d.key() + " goes in the queue and starts when this machine has room, also when the loop is full (agentctl queue).", nil
+	case count > 1:
+		return fmt.Sprintf("%d runs of %s go in the queue, one after another, and start when this machine has room, also when the loop is full (agentctl queue).", count, d.key()), nil
 	case room:
 		return d.key() + " goes in the queue and starts when this machine has room (agentctl queue).", nil
 	}
@@ -1941,8 +2074,12 @@ func loopRows(defs []loopDef, costs *costCache) []loopRow {
 			r.Next = d.problem()
 		case !here:
 			r.Next = "on " + firstNonEmpty(machine, "the machine whose config has it")
+		case e.Paused && e.Asked > 1:
+			r.Next = fmt.Sprintf("%s, %d runs wait", e.pausedSince(now), e.Asked)
 		case e.Paused && e.Due:
 			r.Next = e.pausedSince(now) + ", one run waits"
+		case e.Asked > 1:
+			r.Next = fmt.Sprintf("%d runs in the queue", e.Asked)
 		case e.Paused:
 			r.Next = e.pausedSince(now)
 		case e.Due && e.hasRoom(d.l):

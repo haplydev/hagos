@@ -58,7 +58,9 @@ Usage:
                                    every one, -o json: every run with its
                                    result and cost), run <loop> starts one now (a
                                    loop that is off, or a template, runs once
-                                   and stays off), pause / resume <loop>,
+                                   and stays off), run <loop> <n> starts n now,
+                                   also when the loop is full, pause / resume <loop>,
+                                   claim <what> (from a run: what it works on),
                                    add / remove <loop> turns on or off a loop
                                    of the repo's .agentctl.toml or a template
                                    in ~/.config/agentctl/loops

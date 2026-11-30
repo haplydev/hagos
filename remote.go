@@ -292,7 +292,7 @@ func (rm *remote) handleLoop(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch r.PathValue("action") {
 	case "run":
-		msg, err = runLoopNow(d)
+		msg, err = runLoopNow(d, 0)
 	case "pause", "resume":
 		err = pauseLoop(d, r.PathValue("action") == "pause")
 		msg = d.name + " " + r.PathValue("action") + "d"

@@ -240,6 +240,75 @@ func TestLoopRoom(t *testing.T) {
 	if !e.hasRoom(l) {
 		t.Error("a merged PR still counts")
 	}
+	e.Runs = append(e.Runs, &loopRun{Branch: "c"}, &loopRun{Branch: "d", Free: true, PR: "https://github.com/o/r/pull/3", PROpen: true})
+	e.Asked = 2
+	if !e.hasRoom(l) {
+		t.Error("runs asked for by count wait for max_open and max_waiting")
+	}
+	e.Runs = append(e.Runs, &loopRun{Branch: "e", Starting: true})
+	if e.hasRoom(l) {
+		t.Error("an asked run starts while another run still starts")
+	}
+}
+
+func TestLoopRunCount(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	d := loopDef{repo: &Repo{Name: "myrepo", Primary: t.TempDir()}, name: "issues", l: LoopConfig{Every: "6h", Prompt: "Fix an issue.", home: true, own: true}}
+	if _, err := runLoopNow(d, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runLoopNow(d, 0); err != nil {
+		t.Fatal(err)
+	}
+	e := loadLoops().Loops[d.key()]
+	if e == nil || !e.Due || e.Asked != 3 {
+		t.Fatalf("entry = %+v", e)
+	}
+}
+
+func TestLoopClaim(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	root := t.TempDir()
+	run := func(n string) *loopRun { return &loopRun{Branch: "you/" + n, Path: filepath.Join(root, n)} }
+	a, b, c, done := run("loop-x-1130-0903"), run("loop-x-1130-0903-2"), run("loop-x-1130-0903-3"), run("loop-x-1129-0800")
+	done.Free, done.Claim, done.Result = true, "Issue #1", "Result: nothing"
+	if err := updateLoops(func(st *loopsState) { st.entry("r/x").Runs = []*loopRun{a, b, c, done} }); err != nil {
+		t.Fatal(err)
+	}
+	if key, others, err := claimLoopWork(b.Path, "Issue #7"); err != nil || key != "r/x" || len(others) != 0 {
+		t.Fatalf("first claim: %q %v %v", key, others, err)
+	}
+	if _, others, err := claimLoopWork(a.Path, "Issue #9"); err != nil || len(others) != 1 || others[0].Claim != "Issue #7" {
+		t.Fatalf("second claim: %v %v", others, err)
+	}
+	_, others, _ := claimLoopWork(c.Path, "Issue #7")
+	if len(others) != 2 || others[0].Claim != "Issue #7" || others[1].Claim != "Issue #9" {
+		t.Errorf("third claim sees %v, want #7 then #9 (and not the finished run)", others)
+	}
+	if _, _, err := claimLoopWork(filepath.Join(root, "other"), "Issue #2"); err == nil {
+		t.Error("a worktree that is no loop run can claim")
+	}
+}
+
+func TestLoopRunName(t *testing.T) {
+	root := t.TempDir()
+	base := "loop-issues-1130-0903"
+	if short, path := loopRunName(root, base, nil); short != base || path != filepath.Join(root, base) {
+		t.Errorf("first run: %q %q", short, path)
+	}
+	runs := []*loopRun{{Branch: "you/" + base, Path: filepath.Join(root, base), Starting: true}} // no folder yet
+	if short, _ := loopRunName(root, base, runs); short != base+"-2" {
+		t.Errorf("second run in the same minute: %q", short)
+	}
+	if err := os.Mkdir(filepath.Join(root, base+"-2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if short, _ := loopRunName(root, base, runs); short != base+"-3" {
+		t.Errorf("third run: %q", short)
+	}
+	if loopOfBranch("you/"+base+"-3") != "issues" || loopOfBranch("you/loop-x-1130-1130-0903") != "x-1130" {
+		t.Error("loopOfBranch with a suffix")
+	}
 }
 
 func TestLoopPrompt(t *testing.T) {
@@ -255,6 +324,14 @@ func TestLoopPrompt(t *testing.T) {
 		"pull/7", loopResultFile, "`agentctl ship`", "agentctl destroy"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt has no %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "agentctl loop claim") {
+		t.Errorf("one run at a time is told about others:\n%s", p)
+	}
+	for _, other := range []*loopEntry{{Asked: 2}, {Runs: []*loopRun{{Branch: "you/loop-sentry-1024-0900"}}}} {
+		if p, _ := loopPrompt(d, other, nil); !strings.Contains(p, "agentctl loop claim") {
+			t.Errorf("runs at the same time are not told:\n%s", p)
 		}
 	}
 	d.l.Ship = "draft"
