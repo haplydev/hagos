@@ -285,7 +285,7 @@ agentctl loop pause sentry   # and resume
 agentctl loop run myapp/ux   # one run of a template (or a loop that is off), without turning it on
 ```
 
-**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue (each when the one before has made its worktree), without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. Every run has the label `loop=<repo>/<name>` (`task.labels` in `list -o json` and the events), so a program can tell it from your own work, also from a manual `-b loop-x`. When runs can work at the same time (a count, `max_open` over 1, or one is still busy), the prompt tells each run to claim its work first: `agentctl loop claim "Issue #12: fix the login"` saves it and prints what the other runs took before. The first claim wins, so two runs do not take the same issue. If one run cannot start, the rest of the count is dropped.
+**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue (each when the one before has made its worktree), without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. Every run has the label `loop=<repo>/<name>` (`task.labels` in `list -o json` and the events), so a program can tell it from your own work, also from a manual `-b loop-x`. Work a plugin's `watch` starts has `plugin=<name>` the same way. When runs can work at the same time (a count, `max_open` over 1, or one is still busy), the prompt tells each run to claim its work first: `agentctl loop claim "Issue #12: fix the login"` saves it and prints what the other runs took before. The first claim wins, so two runs do not take the same issue. If one run cannot start, the rest of the count is dropped.
 
 **Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `agentctl "<prompt>"` with the template's prompt, harness, model and `ship`. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none.
 
@@ -430,6 +430,24 @@ review_requests = true     # a review agent for each PR that asks you for a revi
 - **`review_requests`:** a PR that asks you (not your team) for a review gets an agent on its branch, which sums up the change and runs the code-review skill. It posts and pushes nothing. One per head commit, at most 3 per repo and round (`max_reviews`). Not for forks.
 
 `approve`, `release_notes` and `review_requests` are off until you set them; approvals and comments are posted as you. `author = "my-renovate"` is for self-hosted Renovate (default `app/renovate`). `agentctl plugin renovate check` shows what the next round would do, and why it skips the rest, and does nothing. Put `[plugins.renovate]` in one machine's own config only, or each machine approves and comments. It needs `gh` logged in, and `claude` for `release_notes`. It takes over what the old `renovate-fix` script kept, so no PR gets a second agent or comment, and it does not run while that script's launchd job is installed (`agentctl doctor` says how to remove it).
+
+**Autopilot.** `make install` builds `agentctl-autopilot`. A loop's run stops with "Tests pass. Want me to open a PR?", and someone has to type "yes". Autopilot hears the agent is done, asks a cheap model (Claude Haiku) if a yes is what the task already says, and if so sends the answer with `agentctl prompt`. Everything else stays a normal notification.
+
+```toml
+[plugins.autopilot]
+max = 3                              # answers per worktree; the default
+model = "haiku"                      # the model that decides; the default
+answer = "Yes, go on and ship it."   # what it sends; the default
+own = false                          # true: also work you started yourself
+```
+
+- Only work a loop or a plugin started (the labels `loop=` and `plugin=`, or a link a plugin read), unless `own = true`.
+- The model says yes only to a go-ahead the task already gives: not when something failed, a choice is left ("Redis or Postgres?"), something is missing, the task says not to open a PR, or the agent asks for something risky. When in doubt, no.
+- It judges each reply once: `done` also comes when you look at the agent. A stop older than 15 minutes is left alone, and so is an agent that works again or waits in a dialog (`blocked`: a prompt cannot answer that).
+- The reply is text an agent wrote, so it goes to the model as data, with no tools. The model only says yes or no; what goes to the agent is always `answer`.
+- `agentctl plugin autopilot check eng-123` shows what it would say about the agent's reply now, and sends nothing. What it did, and why it left a stop alone, goes to the watch log.
+
+It needs `claude` (Claude Code, logged in) on the machine with the watch service. Put `[plugins.autopilot]` in one machine's own config only, or each machine answers.
 
 ## Machines
 
