@@ -252,9 +252,12 @@ func TestMissingLoop(t *testing.T) {
 	saved := f.loops
 	f.loops = nil
 	f.limits = claude(5, 10)
-	log := roundAt(t, f, cfg80(), now.Add(time.Hour))
-	if !strings.Contains(log, "app/sentry: not in agentctl loop list") {
-		t.Errorf("log = %q", log)
+	if log := roundAt(t, f, cfg80(), now.Add(time.Hour)); log != "" {
+		t.Errorf("log = %q, want nothing each round", log)
+	}
+	var out bytes.Buffer
+	if err := check(context.Background(), f.world(), cfg80(), &out, now.Add(time.Hour)); err != nil || !strings.Contains(out.String(), "app/sentry: not in agentctl loop list") {
+		t.Errorf("check = %q, %v", out.String(), err)
 	}
 	f.loops = saved
 	roundAt(t, f, cfg80(), now.Add(2*time.Hour))

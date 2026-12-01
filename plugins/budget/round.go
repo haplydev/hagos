@@ -169,7 +169,9 @@ func (r *round) release(ctx context.Context, st *state, loops []loop, now time.T
 			delete(st.Paused, key)
 			changed = true
 		case !ok:
-			r.logf("%s: not in agentctl loop list; it resumes it when it is back", key)
+			if r.dryRun { // not each round in the watch log
+				r.logf("%s: not in agentctl loop list; it resumes it when it is back", key)
+			}
 		case !l.Paused: // you resumed it
 			delete(st.Paused, key)
 			changed = true
