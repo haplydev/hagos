@@ -31,7 +31,9 @@ func scanRepos(repos []repo, cfg config) []use {
 			}
 			for _, deps := range []map[string]string{m.Dependencies, m.DevDependencies, m.OptionalDependencies} {
 				for pkg, spec := range deps {
-					if !cfg.follows(pkg) || !fromNpm(spec) {
+					// The name goes into the prompt, the label and npm's
+					// command line: @devmoods/* matches by prefix only.
+					if !npmNameRe.MatchString(pkg) || !cfg.follows(pkg) || !fromNpm(spec) {
 						continue
 					}
 					// Two workspaces with two versions: the oldest one says
@@ -62,9 +64,13 @@ type manifest struct {
 	Workspaces           json.RawMessage   `json:"workspaces"`
 }
 
-// maxManifests is how many package.json files one repo may have: a
-// pattern like ** must not read a whole disk.
-const maxManifests = 200
+// maxManifests is how many package.json files one repo may have, and
+// maxDepth how deep ** looks: a pattern like ** must not read a whole
+// disk each round.
+const (
+	maxManifests = 200
+	maxDepth     = 4
+)
 
 // manifests is the repo's package.json files that can be read, the root
 // one first.
@@ -177,8 +183,11 @@ func workspaceManifests(dir, pattern string) []string {
 			if err != nil || len(found) >= maxManifests {
 				return fs.SkipDir
 			}
-			if d.IsDir() && path != base && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")) {
-				return fs.SkipDir
+			if d.IsDir() && path != base {
+				rel, _ := filepath.Rel(base, path)
+				if d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") || strings.Count(rel, string(filepath.Separator)) >= maxDepth {
+					return fs.SkipDir
+				}
 			}
 			if !d.IsDir() && d.Name() == "package.json" && path != filepath.Join(dir, "package.json") {
 				found = append(found, path)

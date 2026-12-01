@@ -31,7 +31,7 @@ Run them as agentctl plugin ripple <command>. Turn it on in
 ~/.config/agentctl/config.toml:
 
   [plugins.ripple]
-  packages = ["@devmoods/*"]   # npm packages to follow; @scope/* is each one of the scope your repos use
+  packages = ["@devmoods/*"]   # npm packages to follow; @scope/* is each one of the scope your apps use
   repos = []                   # only these apps (names as agentctl repos shows them); default all
   poll = 600                   # seconds between looks at npm; default 600
   ship = false                 # like --ship
@@ -192,17 +192,13 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	}
 	if len(cfg.Packages) > 0 {
 		uses := scanRepos(repos, cfg)
-		pkgs := map[string]bool{}
 		apps := 0
 		for _, u := range uses {
 			if len(u.Deps) > 0 && cfg.app(u.Name) {
 				apps++
 			}
-			for p := range u.Deps {
-				pkgs[p] = true
-			}
 		}
-		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("follows %d packages, used by %d apps", len(pkgs), apps)})
+		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("follows %d packages, used by %d apps", len(watched(uses, cfg)), apps)})
 	}
 	return lines
 }

@@ -99,19 +99,7 @@ func (r *round) run(ctx context.Context) error {
 	}
 	uses := scanRepos(repos, r.cfg)
 
-	// The packages named in the config, and each one of a scope that a
-	// repo uses.
-	pkgs := map[string]bool{}
-	for _, p := range r.cfg.Packages {
-		if npmNameRe.MatchString(p) {
-			pkgs[p] = true
-		}
-	}
-	for _, u := range uses {
-		for p := range u.Deps {
-			pkgs[p] = true
-		}
-	}
+	pkgs := watched(uses, r.cfg)
 
 	found := map[string]news{}
 	noted := false
@@ -181,6 +169,25 @@ func (r *round) run(ctx context.Context) error {
 		r.st.Versions[pkg] = n.rel.Version
 	}
 	return r.st.save()
+}
+
+// watched is the packages to ask npm about: the ones the config names,
+// and each one of a scope that an app uses.
+func watched(uses []use, cfg config) map[string]bool {
+	pkgs := map[string]bool{}
+	for _, p := range cfg.Packages {
+		if npmNameRe.MatchString(p) {
+			pkgs[p] = true
+		}
+	}
+	for _, u := range uses {
+		if cfg.app(u.Name) {
+			for p := range u.Deps {
+				pkgs[p] = true
+			}
+		}
+	}
+	return pkgs
 }
 
 // labelMax is how long a label may be (agentctl takes 200 bytes).
