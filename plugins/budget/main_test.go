@@ -413,6 +413,38 @@ func TestPauseDidNotFinish(t *testing.T) {
 	}
 }
 
+// The watch is stopped while agentctl loop pause runs, after agentctl
+// paused the loop. It stays its own, so the next round can resume it.
+func TestStoppedMidPause(t *testing.T) {
+	setup(t)
+	f := &fake{limits: claude(90, 10), loops: someLoops()}
+	ctx, cancel := context.WithCancel(context.Background())
+	w := f.world()
+	inner := w.run
+	w.run = func(c context.Context, name string, args ...string) (string, error) {
+		out, err := inner(c, name, args...)
+		if args[0] == "loop" && args[1] == "pause" {
+			cancel() // SIGTERM: exec kills agentctl after it wrote the state
+			return out, errors.New("signal: killed")
+		}
+		return out, err
+	}
+	r := &round{w: w, cfg: cfg80(), log: &bytes.Buffer{}}
+	if err := r.run(ctx, now); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	st, _ := loadState()
+	if _, ok := st.Paused["app/sentry"]; !ok || !st.pending("app/sentry") {
+		t.Fatalf("state = %+v, want app/sentry kept and pending", st)
+	}
+	// The limit reset: it resumes it.
+	f.limits = claude(5, 10)
+	roundAt(t, f, cfg80(), now.Add(3*time.Hour))
+	if !slices.Equal(pausedKeys(f), []string{"app/issues"}) {
+		t.Errorf("paused = %v", pausedKeys(f))
+	}
+}
+
 // check names the loops budget holds, so "why are my loops paused?" has an
 // answer.
 func TestCheckNamesHeldLoops(t *testing.T) {

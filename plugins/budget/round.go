@@ -176,6 +176,11 @@ func (r *round) pauseLoop(ctx context.Context, st *state, key, reason string, no
 		return err
 	}
 	if err := r.w.pause(ctx, key, true); err != nil {
+		if ctx.Err() != nil {
+			// Stopped mid-pause: it may have gone through. Keep it
+			// pending; the next round sees in loop list what happened.
+			return ctx.Err()
+		}
 		r.logf("%s: could not pause it: %v", key, err)
 		st.forget(key)
 		return st.save()
