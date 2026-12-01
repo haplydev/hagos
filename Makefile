@@ -34,6 +34,8 @@ install: dist plugin
 	@mv -f $(HOME)/.local/bin/.agentctl-ripple.new $(HOME)/.local/bin/agentctl-ripple
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-lessons.new ./plugins/lessons
 	@mv -f $(HOME)/.local/bin/.agentctl-lessons.new $(HOME)/.local/bin/agentctl-lessons
+	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-budget.new ./plugins/budget
+	@mv -f $(HOME)/.local/bin/.agentctl-budget.new $(HOME)/.local/bin/agentctl-budget
 	@# agentctl-rex: the same agentctl with Rex as the backend (proof of concept).
 	@printf '#!/bin/sh\nAGENTCTL_BACKEND=rex exec "$$(dirname "$$0")/agentctl" "$$@"\n' > $(HOME)/.local/bin/agentctl-rex && chmod 755 $(HOME)/.local/bin/agentctl-rex
 	@mkdir -p $(HOME)/.local/share/zsh/site-functions
