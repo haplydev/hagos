@@ -489,6 +489,20 @@ bots = []        # PR comments from these accounts; default every bot that revie
 
 Asking for `merged` events makes the watch service ask GitHub about the PRs of each repo with worktrees once a minute. It needs `claude` (Claude Code, logged in) and `gh` on the machine with the watch service. Put `[plugins.lessons]` in one machine's own config only, or each machine starts its own agents.
 
+**Budget.** `make install` builds `agentctl-budget`. Loops use the same plan limits as you. When a plan limit (5 hours, a week) is near full, budget pauses the loops, so there is room left for your own work, and resumes them when the limit resets.
+
+```toml
+[plugins.budget]
+pause_at = 80              # percent of a plan limit; the default
+tools = ["claude-code"]    # whose plan limits count, as agentctl usage names them; the default
+poll = 120                 # seconds between looks; the default
+```
+
+- Every 2 minutes it reads `agentctl usage -o json`. When one limit of the tools in `tools` is at `pause_at` or more (add `"codex"` if your loops run Codex), it pauses each loop this machine runs that is on and not paused (`agentctl loop pause`). A run that has started goes on. A limit whose reset time has passed counts as empty.
+- When all limits are under `pause_at` again, it resumes the loops it paused, and only those: a loop you paused yourself stays paused. A loop it paused that you resume while the limit is full is left alone until the limit is under `pause_at` again.
+- Only loops this machine runs, and only the limits this machine sees (`agentctl usage`). Put `[plugins.budget]` on each machine whose loops should wait.
+- `agentctl plugin budget check` shows the limits, the loops it holds paused, and what it would do now, and changes nothing. `agentctl plugin budget resume` resumes the loops it paused (and forgets ones gone from the config): run it after you turn it off, or they stay paused. What it did goes to the watch log.
+
 ## Machines
 
 Run agents on other machines too, like Linux VMs that never sleep, and keep using agentctl from your Mac as before. Every machine runs its own agentctl, Herdr server and watch service, and keeps its own worktrees, ports, reviews and destroys; it keeps working when your Mac sleeps. Your Mac (the hub) only talks to them with `ssh <machine> agentctl ...`, over one shared connection each. A hub is any machine with `[machines.<label>]` sections in its config, so a Linux machine can be one too. The machines are Herdr's saved machines, so they also show in your Herdr sidebar. More in [docs/fleet-plan.md](docs/fleet-plan.md).
