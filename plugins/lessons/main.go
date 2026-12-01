@@ -36,7 +36,7 @@ Run them as agentctl plugin lessons <command>. Turn it on in
   [plugins.lessons]
   day = "monday"     # the day the agents start; default monday
   hour = 9           # the hour (local time); default 9
-  min = 2            # findings of one kind before it becomes a rule; default 2
+  min = 2            # branches a kind of finding must come up on to become a rule; default 2
   model = "haiku"    # the model that groups the findings; default haiku
   ship = true        # the agent opens a PR; default true
   repos = []         # only these repos (owner/name); default all
@@ -229,7 +229,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if len(cfg.Repos) > 0 {
 		which = strings.Join(cfg.Repos, ", ")
 	}
-	lines := []doctorLine{{OK: true, Text: fmt.Sprintf("keeps findings of %s; starts agents %s at %02d:00 for kinds found %d times or more", which, cfg.weekday, cfg.hour, cfg.Min)}}
+	lines := []doctorLine{{OK: true, Text: fmt.Sprintf("keeps findings of %s; starts agents %s at %02d:00 for kinds found on %d branches or more", which, cfg.weekday, cfg.hour, cfg.Min)}}
 	help, err := w.run(ctx, "", "", "claude", "--help")
 	switch {
 	case err != nil:

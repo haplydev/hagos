@@ -416,7 +416,7 @@ func TestWeeklyRunWithNoCommonKind(t *testing.T) {
 			t.Errorf("%s: last run %v, unused %d", repo, rs.LastRun, len(rs.unused()))
 		}
 	}
-	if !strings.Contains(log.String(), "no kind of finding came up 2 times") {
+	if !strings.Contains(log.String(), "no kind of finding came up on 2 branches") {
 		t.Errorf("log = %s", log.String())
 	}
 }
@@ -447,6 +447,19 @@ func TestWeeklyRunWhenTheModelFails(t *testing.T) {
 		if len(f.asked) != 2 {
 			t.Errorf("asked %d times after the hour", len(f.asked))
 		}
+	}
+}
+
+// One mistake found twice on one branch (the review and a bot, or a
+// re-review in other words) is no habit.
+func TestAKindNeedsTwoBranches(t *testing.T) {
+	one := group{Name: "x", Findings: []finding{{ID: "1", Branch: "a"}, {ID: "2", Branch: "a"}, {ID: "3", Branch: "a"}}}
+	two := group{Name: "y", Findings: []finding{{ID: "4", Branch: "a"}, {ID: "5", Branch: "b"}}}
+	if got := choose([]group{one, two}, 2); len(got) != 1 || got[0].Name != "y" {
+		t.Errorf("chose %+v", got)
+	}
+	if one.spread() != 1 || two.spread() != 2 {
+		t.Errorf("spread = %d, %d", one.spread(), two.spread())
 	}
 }
 

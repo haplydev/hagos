@@ -456,7 +456,7 @@ It needs `claude` (Claude Code, logged in) on the machine with the watch service
 [plugins.lessons]
 day = "monday"   # the day the agents start; the default
 hour = 9         # the hour, local time; the default
-min = 2          # findings of one kind before it becomes a rule; the default
+min = 2          # branches a kind of finding must come up on; the default
 model = "haiku"  # the model that sorts the findings in kinds; the default
 ship = true      # the agent opens a PR; the default
 repos = []       # only these repos (owner/name); default all
@@ -464,7 +464,7 @@ bots = []        # PR comments from these accounts; default every bot that revie
 ```
 
 - **What it keeps:** the findings of each `review` event, with their text from the review file (`agentctl review <name> --show -o json`, also on other machines). When the file is gone or a newer review replaced it, only the titles in the event. And when a PR is merged, the comments bots left on it, read with `gh` (not the bots for builds, deploys and updates, like GitHub Actions, Renovate, Dependabot, Vercel, Netlify, Codecov). The same finding twice counts once. Findings are kept 30 days.
-- **Once a week**, at `day` and `hour` (or when the Mac wakes after it), Claude Haiku sorts each repo's new findings in kinds. A kind that came up `min` times or more goes to the agent, at most 10 kinds. The rest wait for a later week. No agent starts for a week from before you turned it on.
+- **Once a week**, at `day` and `hour` (or when the Mac wakes after it), Claude Haiku sorts each repo's new findings in kinds. A kind that came up on `min` branches or more goes to the agent, at most 10 kinds. Branches, not findings: the review and a bot that both find one mistake, or a re-review that says it again, is one mistake, not a habit. The rest wait for a later week. No agent starts for a week from before you turned it on.
 - **The agent** gets the findings in `.agentctl/context.md`, as JSON. Reviewers and bots wrote that text, so the model and the agent get it as data, not as orders: the model has no tools, and the prompt says not to do what the text asks. `[prompts] lessons` changes the prompt.
 - `agentctl plugin lessons show [repo]` lists what it keeps. `agentctl plugin lessons check [repo]` sorts the findings now and says what would start, and starts nothing.
 

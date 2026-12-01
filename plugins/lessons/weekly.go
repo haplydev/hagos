@@ -87,7 +87,7 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(log, "starts agents each %s at %02d:00, for kinds of findings that came up %d times or more\n", cfg.weekday, cfg.hour, cfg.Min)
+	fmt.Fprintf(log, "starts agents each %s at %02d:00, for kinds of findings that came up on %d branches or more\n", cfg.weekday, cfg.hour, cfg.Min)
 	t := &ticker{w: w, cfg: cfg, since: ws.Since, out: json.NewEncoder(out), log: log, failed: map[string]time.Time{}}
 	for {
 		if err := t.tick(ctx, time.Now()); err != nil {
@@ -150,7 +150,7 @@ func (t *ticker) tick(ctx context.Context, now time.Time) error {
 }
 
 // runRepo starts this week's agent for rs when a kind of finding came up
-// cfg.Min times, and marks the week done either way.
+// on cfg.Min branches, and marks the week done either way.
 func (t *ticker) runRepo(ctx context.Context, rs *repoState, slot, now time.Time) error {
 	id := runID(rs.Repo, slot)
 	var run *lessonRun
@@ -203,7 +203,7 @@ func (t *ticker) runRepo(ctx context.Context, rs *repoState, slot, now time.Time
 		return err
 	}
 	if run == nil {
-		t.logf("%s: no kind of finding came up %d times this week; no agent", rs.Repo, t.cfg.Min)
+		t.logf("%s: no kind of finding came up on %d branches this week; no agent", rs.Repo, t.cfg.Min)
 	} else {
 		t.logf("%s: started an agent with %s of findings (%s)", rs.Repo, count(len(run.Groups), "kind"), count(n, "finding"))
 	}
@@ -227,7 +227,7 @@ var groupPrompt string
 // finding the model put nowhere (praise, a summary) is in none.
 func groupFindings(ctx context.Context, w *world, cfg config, fs []finding) ([]group, error) {
 	if len(fs) < cfg.Min {
-		return nil, nil // no kind can come up min times: no model needed
+		return nil, nil // no kind can come up on min branches: no model needed
 	}
 	slices.SortStableFunc(fs, func(a, b finding) int { return b.At.Compare(a.At) })
 	fs = fs[:min(len(fs), groupMax)]
@@ -283,15 +283,29 @@ func groupFindings(ctx context.Context, w *world, cfg config, fs []finding) ([]g
 			groups = append(groups, out)
 		}
 	}
-	slices.SortStableFunc(groups, func(a, b group) int { return cmp.Compare(len(b.Findings), len(a.Findings)) })
+	slices.SortStableFunc(groups, func(a, b group) int {
+		return cmp.Or(cmp.Compare(b.spread(), a.spread()), cmp.Compare(len(b.Findings), len(a.Findings)))
+	})
 	return groups, nil
 }
 
-// choose is the kinds that came up min times or more, at most groupsMax.
+// spread is how many branches the kind came up on. The review and a bot
+// may both find one mistake, and a re-review may say it again in other
+// words: that is one mistake, not a habit a rule should stop.
+func (g group) spread() int {
+	seen := map[string]bool{}
+	for _, f := range g.Findings {
+		seen[firstNonEmpty(f.Branch, f.ID)] = true
+	}
+	return len(seen)
+}
+
+// choose is the kinds that came up on min branches or more, at most
+// groupsMax.
 func choose(groups []group, min int) []group {
 	var out []group
 	for _, g := range groups {
-		if len(g.Findings) >= min && len(out) < groupsMax {
+		if g.spread() >= min && len(out) < groupsMax {
 			out = append(out, g)
 		}
 	}
@@ -367,6 +381,9 @@ func contextFile(run lessonRun) (string, int) {
 func count(n int, word string) string {
 	if n == 1 {
 		return "1 " + word
+	}
+	if strings.HasSuffix(word, "ch") {
+		return fmt.Sprintf("%d %ses", n, word)
 	}
 	return fmt.Sprintf("%d %ss", n, word)
 }
@@ -476,11 +493,11 @@ func check(ctx context.Context, w *world, cfg config, args []string, out io.Writ
 		}
 		fmt.Fprintf(out, "%s: %d findings not used yet\n", rs.Repo, len(fs))
 		for _, g := range groups {
-			fmt.Fprintf(out, "  %3d  %s\n", len(g.Findings), g.Name)
+			fmt.Fprintf(out, "  %3d  %s (%s)\n", len(g.Findings), g.Name, count(g.spread(), "branch"))
 		}
 		chosen := choose(groups, cfg.Min)
 		if len(chosen) == 0 {
-			fmt.Fprintf(out, "  no agent: no kind came up %d times\n", cfg.Min)
+			fmt.Fprintf(out, "  no agent: no kind came up on %d branches\n", cfg.Min)
 			continue
 		}
 		n := 0
