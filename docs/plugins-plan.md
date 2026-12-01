@@ -4,7 +4,7 @@ Goal: new places work comes from (Slack first) without putting them in core. Rea
 
 ## Status (2026-11-17)
 
-Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 2 to 4 of "What moves out of core next" are done: ntfy in `plugins/ntfy/`, `agentctl prompt`, and the Whiteboard plugin. The Renovate plugin (`plugins/renovate/`) took over the renovatefix repo: a watch that starts agents on the PRs' own branches (`branch` and `base` on a watch line), approves, and comments. The autopilot plugin (`plugins/autopilot/`) answers the easy stops of loop and plugin work, on the `done` event. The lessons plugin (`plugins/lessons/`) keeps review findings and the bots' PR comments per repo, and once a week starts an agent that adds rules to CLAUDE.md. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/ntfy/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
+Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 2 to 4 of "What moves out of core next" are done: ntfy in `plugins/ntfy/`, `agentctl prompt`, and the Whiteboard plugin. The Renovate plugin (`plugins/renovate/`) took over the renovatefix repo: a watch that starts agents on the PRs' own branches (`branch` and `base` on a watch line), approves, and comments. The autopilot plugin (`plugins/autopilot/`) answers the easy stops of loop and plugin work, on the `done` event. The ripple plugin (`plugins/ripple/`) starts an agent in each app that uses a library with a new npm version (`labels` on a watch line). The lessons plugin (`plugins/lessons/`) keeps review findings and the bots' PR comments per repo, and once a week starts an agent that adds rules to CLAUDE.md. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/ntfy/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
 
 Where the build differs from the plan below:
 
@@ -87,7 +87,7 @@ The watch service runs `agentctl-slack watch` and keeps it running: if it stops,
 {"start":"https://oda.slack.com/archives/C1/p1700000000123456","key":"C1/1700000000.123456"}
 ```
 
-`start` is what you would type on the phone: a link, an issue ID or text. Optional: `repo`, `harness`, `model`, `effort`, `ship`, as in the phone's `/api/start`, and `branch` and `base`, like `-b` and `--base`: work on a branch that is already there, as the Renovate plugin does on a PR's branch. The start then works like one from the phone: queue, `default_machine`, `account`, and the phone shows its progress.
+`start` is what you would type on the phone: a link, an issue ID or text. Optional: `repo`, `harness`, `model`, `effort`, `ship`, as in the phone's `/api/start`, and `branch` and `base`, like `-b` and `--base`: work on a branch that is already there, as the Renovate plugin does on a PR's branch. `labels` (`{"ripple": "@devmoods/ui@2.25.0"}`) are like `--label`, next to the `plugin=<name>` core gives all of them; a value is one line of at most 200 bytes. The start then works like one from the phone: queue, `default_machine`, `account`, and the phone shows its progress.
 
 `key` is how core knows it already started this one. Core remembers the last 1000 keys per plugin (`~/.local/state/agentctl/plugin-started/<name>.json`, outside the plugin's own folder), so a plugin that starts again after a crash, or a reaction you take off and put back, starts nothing twice. Without a key, the `start` text is the key.
 
@@ -151,7 +151,7 @@ The events:
 | `digest` | a digest was made | `digest`: `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, `text` |
 | `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
 
-`task` also has `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`, and work a plugin's `watch` started has `plugin=<name>`) and `job` (the id `--detach` printed). `loop_run` has `task` while the run's worktree is still there.
+`task` also has `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`, and work a plugin's `watch` started has `plugin=<name>` and the plugin's own `labels`) and `job` (the id `--detach` printed). `loop_run` has `task` while the run's worktree is still there.
 
 `blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.agentctl/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop, and `digest` when the watch sees a new file in `digests/`, so `agentctl digest send` in a terminal gives one too.
 

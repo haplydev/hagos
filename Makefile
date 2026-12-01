@@ -30,6 +30,8 @@ install: dist plugin
 	@mv -f $(HOME)/.local/bin/.agentctl-renovate.new $(HOME)/.local/bin/agentctl-renovate
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-autopilot.new ./plugins/autopilot
 	@mv -f $(HOME)/.local/bin/.agentctl-autopilot.new $(HOME)/.local/bin/agentctl-autopilot
+	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-ripple.new ./plugins/ripple
+	@mv -f $(HOME)/.local/bin/.agentctl-ripple.new $(HOME)/.local/bin/agentctl-ripple
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-lessons.new ./plugins/lessons
 	@mv -f $(HOME)/.local/bin/.agentctl-lessons.new $(HOME)/.local/bin/agentctl-lessons
 	@# agentctl-rex: the same agentctl with Rex as the backend (proof of concept).

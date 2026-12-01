@@ -16,6 +16,8 @@ So the work is not slow to start. What costs you time is what happens after the 
 
 ## 1. ripple: a library change reaches the apps that use it ([#82](https://github.com/hanse/agentctl/issues/82))
 
+Built: `plugins/ripple/`, see the README. It hears a new npm version, not `merged`: the apps can only upgrade to a version that is published, and a merge in a library is often not a release. The label is `ripple=<package>@<version>`, as one version can hold many PRs; the prompt links the PR and the commits. Core: a watch line has `labels`. The line in the skill is there too.
+
 The devmoods libraries (`ui`, `fetch`, `express-extras`, `forms`) are used by your apps (`delemarked`, `asset-management`, `control-plane`, ...). Today you carry each change over by hand, and find breakage later ("call to Function() blocked by CSP").
 
 - **Hears** `merged` in a library repo (and, better, a new npm version).
@@ -96,4 +98,4 @@ Core: nothing. If `control-plane` already gets the errors, it could start the wo
 
 ## Order
 
-1 and 2 first: they catch what the auto-merge lets through. 4 is small and removes the dry loop runs. 6 needs nothing from core. 3 and 5 are built.
+1 and 2 first: they catch what the auto-merge lets through. 4 is small and removes the dry loop runs. 6 needs nothing from core. 1, 3 and 5 are built.
