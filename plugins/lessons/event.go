@@ -1,0 +1,190 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+)
+
+// event is what agentctl's event hook sends on stdin (the fields we use).
+type event struct {
+	ID       string    `json:"id"`
+	Type     string    `json:"type"`
+	At       time.Time `json:"at"`
+	Machine  string    `json:"machine"`
+	Repo     string    `json:"repo"`
+	Worktree string    `json:"worktree"`
+	Branch   string    `json:"branch"`
+	PR       *struct {
+		Number int    `json:"number"`
+		URL    string `json:"url"`
+	} `json:"pr"`
+	Review *struct {
+		State    string          `json:"state"`
+		Count    int             `json:"count"`
+		Findings []reviewFinding `json:"findings"`
+	} `json:"review"`
+}
+
+// target is how agentctl finds the worktree: name@machine, on any machine.
+func (ev event) target() (string, error) {
+	name := ev.Worktree
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\n@") {
+		return "", fmt.Errorf("no worktree name I can pass on: %q", name)
+	}
+	if ev.Machine != "" {
+		name += "@" + ev.Machine
+	}
+	return name, nil
+}
+
+func (ev event) prNumber() int {
+	if ev.PR == nil {
+		return 0
+	}
+	return ev.PR.Number
+}
+
+// hookBudget is what we take of the 30 seconds the watch gives the event
+// hook. A variable for tests.
+var hookBudget = 25 * time.Second
+
+// handleEvent keeps the findings of a review event, and the bots' comments
+// on a PR that was merged. What it does goes to log (the watch log). An
+// error makes agentctl try the event again later, so it only returns one
+// when that can help. Each finding has an ID from what it is, so an event
+// that comes twice, or a review that finds the same again, counts once.
+func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.Writer) error {
+	ctx, cancel := context.WithTimeout(ctx, hookBudget)
+	defer cancel()
+	var ev event
+	if err := json.NewDecoder(r).Decode(&ev); err != nil {
+		return fmt.Errorf("reading the event: %w", err)
+	}
+	if ev.Repo == "" || !cfg.wants(ev.Repo) {
+		return nil
+	}
+	var fs []finding
+	var from string
+	switch ev.Type {
+	case "review":
+		fs = reviewFindings(ctx, w, ev, log)
+		from = "the review of " + ev.Worktree
+	case "merged":
+		if ev.prNumber() == 0 || !ghRepo.MatchString(ev.Repo) {
+			return nil // not a GitHub PR
+		}
+		comments, err := w.prComments(ctx, ev.Repo, ev.prNumber())
+		if err != nil {
+			return err // GitHub keeps them; the next try reads them
+		}
+		fs = commentFindings(cfg, ev, comments)
+		from = fmt.Sprintf("the bots on #%d", ev.prNumber())
+	default:
+		return nil
+	}
+	if len(fs) == 0 {
+		return nil
+	}
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	rs, err := loadRepo(ev.Repo)
+	if err != nil {
+		return err
+	}
+	n := rs.add(fs)
+	if n == 0 {
+		return nil
+	}
+	if err := rs.save(time.Now()); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "%s: kept %s from %s\n", ev.Repo, count(n, "new finding"), from)
+	return nil
+}
+
+// reviewFindings are the findings of a review event, with their text from
+// the review file when it is still the one the event is about. The file may
+// be gone (the worktree was removed) or replaced: then only the titles in
+// the event are kept, which is most of what a rule needs.
+func reviewFindings(ctx context.Context, w *world, ev event, log io.Writer) []finding {
+	if ev.Review == nil || ev.Review.State != "findings" || len(ev.Review.Findings) == 0 {
+		return nil
+	}
+	got := ev.Review.Findings
+	if name, err := ev.target(); err != nil {
+		fmt.Fprintf(log, "%s: only the titles: %v\n", ev.Worktree, err)
+	} else if full, err := w.review(ctx, name); err != nil {
+		fmt.Fprintf(log, "%s: only the titles, the review file could not be read: %v\n", ev.Worktree, err)
+	} else if !sameReview(got, full) {
+		fmt.Fprintf(log, "%s: only the titles, the review file is a newer review\n", ev.Worktree)
+	} else {
+		got = full // also the findings past the event's 20
+	}
+	var fs []finding
+	for _, f := range got {
+		fs = append(fs, finding{
+			ID: hash("review", ev.Repo, ev.Branch, strings.ToLower(oneLine(f.Title)))[:16], At: time.Now(),
+			From: "review", Branch: ev.Branch, PR: ev.prNumber(),
+			Title: f.Title, Severity: f.Severity, Where: f.Where, Body: f.Body,
+		})
+	}
+	return fs
+}
+
+// sameReview tells if the file's findings are the ones the event has (the
+// event has at most 20).
+func sameReview(ev, file []reviewFinding) bool {
+	if len(file) < len(ev) {
+		return false
+	}
+	for i, f := range ev {
+		if oneLine(f.Title) != oneLine(file[i].Title) {
+			return false
+		}
+	}
+	return true
+}
+
+// commentFindings are the comments the reviewing bots left on the PR. A
+// bot's comment may also be praise or a summary; the weekly grouping drops
+// those.
+func commentFindings(cfg config, ev event, cs []comment) []finding {
+	var fs []finding
+	for _, c := range cs {
+		body := strings.TrimSpace(c.Body)
+		if body == "" || !cfg.reviewer(c.User.Login, c.User.Type) {
+			continue
+		}
+		where := c.Path
+		if where != "" && c.Line > 0 {
+			where += fmt.Sprintf(":%d", c.Line)
+		}
+		fs = append(fs, finding{
+			ID: hash("pr", ev.Repo, c.kind, fmt.Sprint(c.ID))[:16], At: time.Now(),
+			From: c.User.Login, Branch: ev.Branch, PR: ev.prNumber(), URL: c.URL,
+			Title: commentTitle(body), Where: where, Body: body,
+		})
+	}
+	return fs
+}
+
+// commentTitle is the first line of a comment that says something, without
+// Markdown marks.
+func commentTitle(body string) string {
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.NewReplacer("**", "", "__", "").Replace(line)
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#*>-_ \t"))
+		line = strings.TrimSpace(strings.TrimRight(line, "*_ "))
+		if line != "" && !strings.HasPrefix(line, "<!--") && !strings.HasPrefix(line, "```") {
+			return line
+		}
+	}
+	return ""
+}
