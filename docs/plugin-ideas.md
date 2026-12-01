@@ -40,6 +40,8 @@ Core: nothing. Config per repo: `url`, `pages`.
 
 ## 3. lessons: review findings become rules ([#84](https://github.com/hanse/agentctl/issues/84))
 
+Built: `plugins/lessons/`, see the README. The findings are sorted in kinds once a week, by Claude Haiku, not as they come: it sees them all at once, and it costs one call per repo and week. The agent gets them through the plugin's own `resolve`, so they land in `.agentctl/context.md` as JSON, not in the prompt.
+
 You said it yourself: the review bots find too much that the agent should have got right. The checklist at the top of each prompt is the start. This makes it grow by itself, per repo.
 
 - **Hears** `review` (findings), and reads the PR comments the bots left before `merged`.
@@ -96,4 +98,4 @@ Core: nothing. If `control-plane` already gets the errors, it could start the wo
 
 ## Order
 
-1, 2 and 3 first: they catch what the auto-merge lets through, and make each agent better. 4 is small and removes the dry loop runs. 6 needs nothing from core. 1 and 5 are built.
+1 and 2 first: they catch what the auto-merge lets through. 4 is small and removes the dry loop runs. 6 needs nothing from core. 1, 3 and 5 are built.
