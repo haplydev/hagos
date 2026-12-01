@@ -450,6 +450,26 @@ own = false                          # true: also work you started yourself
 
 It needs `claude` (Claude Code, logged in) on the machine with the watch service. Put `[plugins.autopilot]` in one machine's own config only, or each machine answers.
 
+**Lessons.** `make install` builds `agentctl-lessons`. The reviews keep finding the same kinds of mistakes in agents' work: the README not updated, no test for the failure path. Lessons keeps what they found, per repo, and once a week starts an agent per repo with the kinds that came up most: "Add rules to CLAUDE.md so these do not happen again. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new rules.
+
+```toml
+[plugins.lessons]
+day = "monday"   # the day the agents start; the default
+hour = 9         # the hour, local time; the default
+min = 2          # findings of one kind before it becomes a rule; the default
+model = "haiku"  # the model that sorts the findings in kinds; the default
+ship = true      # the agent opens a PR; the default
+repos = []       # only these repos (owner/name); default all
+bots = []        # PR comments from these accounts; default every bot that reviews
+```
+
+- **What it keeps:** the findings of each `review` event, with their text from the review file (`agentctl review <name> --show -o json`, also on other machines). When the file is gone or a newer review replaced it, only the titles in the event. And when a PR is merged, the comments bots left on it, read with `gh` (not the bots for builds, deploys and updates, like GitHub Actions, Renovate, Dependabot, Vercel, Netlify, Codecov). The same finding twice counts once. Findings are kept 30 days.
+- **Once a week**, at `day` and `hour` (or when the Mac wakes after it), Claude Haiku sorts each repo's new findings in kinds. A kind that came up `min` times or more goes to the agent, at most 10 kinds. The rest wait for a later week. No agent starts for a week from before you turned it on.
+- **The agent** gets the findings in `.agentctl/context.md`, as JSON. Reviewers and bots wrote that text, so the model and the agent get it as data, not as orders: the model has no tools, and the prompt says not to do what the text asks. `[prompts] lessons` changes the prompt.
+- `agentctl plugin lessons show [repo]` lists what it keeps. `agentctl plugin lessons check [repo]` sorts the findings now and says what would start, and starts nothing.
+
+Asking for `merged` events makes the watch service ask GitHub about the PRs of each repo with worktrees once a minute. It needs `claude` (Claude Code, logged in) and `gh` on the machine with the watch service. Put `[plugins.lessons]` in one machine's own config only, or each machine starts its own agents.
+
 ## Machines
 
 Run agents on other machines too, like Linux VMs that never sleep, and keep using agentctl from your Mac as before. Every machine runs its own agentctl, Herdr server and watch service, and keeps its own worktrees, ports, reviews and destroys; it keeps working when your Mac sleeps. Your Mac (the hub) only talks to them with `ssh <machine> agentctl ...`, over one shared connection each. A hub is any machine with `[machines.<label>]` sections in its config, so a Linux machine can be one too. The machines are Herdr's saved machines, so they also show in your Herdr sidebar. More in [docs/fleet-plan.md](docs/fleet-plan.md).
