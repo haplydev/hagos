@@ -176,7 +176,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if len(cfg.Packages) == 0 {
 		lines = append(lines, doctorLine{Text: "no packages to follow", Fix: `set packages = ["@devmoods/*"] in [plugins.ripple]`})
 	}
-	if v, err := w.run(ctx, "", "npm", "--version"); err != nil {
+	if v, err := w.run(ctx, "", "", "npm", "--version"); err != nil {
 		lines = append(lines, doctorLine{Text: "npm: " + err.Error(), Fix: "install Node.js, so npm is on the PATH of the watch service"})
 	} else {
 		lines = append(lines, doctorLine{OK: true, Text: "npm " + strings.TrimSpace(v)})
@@ -191,7 +191,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 		}
 	}
 	if len(cfg.Packages) > 0 {
-		uses := scanRepos(repos, cfg)
+		uses := w.scanRepos(ctx, repos, cfg)
 		apps := 0
 		for _, u := range uses {
 			if len(u.Deps) > 0 && cfg.app(u.Name) {

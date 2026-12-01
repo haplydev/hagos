@@ -7,10 +7,38 @@ import (
 	"path/filepath"
 )
 
-// state is the newest version of each package the plugin has seen on npm.
-// A version newer than that is news.
+// state is the newest version of each package the plugin has seen on npm
+// (a version newer than that is news), and the upgrades that wait for an
+// earlier ripple agent in the same app to finish.
 type state struct {
-	Versions map[string]string `json:"versions"`
+	Versions map[string]string               `json:"versions"`
+	Pending  map[string]map[string]pendingUp `json:"pending,omitempty"` // app → package → upgrade
+}
+
+// pendingUp is an upgrade an app has not got yet. It keeps what npm said,
+// so starting it later asks npm nothing.
+type pendingUp struct {
+	Version string `json:"version"`
+	From    string `json:"from"` // the version seen before it
+	GitHead string `json:"git_head,omitempty"`
+	GitHub  string `json:"github,omitempty"`
+}
+
+func (st *state) want(app, pkg string, p pendingUp) {
+	if st.Pending == nil {
+		st.Pending = map[string]map[string]pendingUp{}
+	}
+	if st.Pending[app] == nil {
+		st.Pending[app] = map[string]pendingUp{}
+	}
+	st.Pending[app][pkg] = p
+}
+
+func (st *state) done(app, pkg string) {
+	delete(st.Pending[app], pkg)
+	if len(st.Pending[app]) == 0 {
+		delete(st.Pending, app)
+	}
 }
 
 func stateFile() string { return filepath.Join(stateDir(), "state.json") }

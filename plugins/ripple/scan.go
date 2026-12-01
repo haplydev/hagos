@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
-	"io/fs"
+	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,41 +20,45 @@ type use struct {
 	Deps map[string]string // followed package → the version spec, from npm
 }
 
-// scanRepos reads each repo's package.json files: the root one and its
-// workspaces' (pnpm-workspace.yaml, or workspaces in package.json). Only
-// local files, so it is cheap enough for each round.
-func scanRepos(repos []repo, cfg config) []use {
+// scanRepos reads each repo's package.json files.
+func (w *world) scanRepos(ctx context.Context, repos []repo, cfg config) []use {
 	var uses []use
 	for _, r := range repos {
-		u := use{repo: r, Own: map[string]bool{}, Deps: map[string]string{}}
-		for _, m := range manifests(r.Path) {
-			if m.Name != "" {
-				u.Own[m.Name] = true
-			}
-			for _, deps := range []map[string]string{m.Dependencies, m.DevDependencies, m.OptionalDependencies} {
-				for pkg, spec := range deps {
-					// The name goes into the prompt, the label and npm's
-					// command line: @devmoods/* matches by prefix only.
-					if !npmNameRe.MatchString(pkg) || !cfg.follows(pkg) || !fromNpm(spec) {
-						continue
-					}
-					// Two workspaces with two versions: the oldest one says
-					// what needs the upgrade.
-					if old, ok := u.Deps[pkg]; ok && !older(spec, old) {
-						continue
-					}
-					u.Deps[pkg] = spec
-				}
-			}
-		}
-		// A library's own packages are not its dependencies, even when one
-		// of its workspaces uses another at a version.
-		for pkg := range u.Own {
-			delete(u.Deps, pkg)
-		}
-		uses = append(uses, u)
+		uses = append(uses, w.scan(ctx, r, cfg))
 	}
 	return uses
+}
+
+// scan reads the repo's package.json files: the root one and its
+// workspaces' (pnpm-workspace.yaml, or workspaces in package.json).
+func (w *world) scan(ctx context.Context, r repo, cfg config) use {
+	u := use{repo: r, Own: map[string]bool{}, Deps: map[string]string{}}
+	for _, m := range w.manifests(ctx, r.Path) {
+		if m.Name != "" {
+			u.Own[m.Name] = true
+		}
+		for _, deps := range []map[string]string{m.Dependencies, m.DevDependencies, m.OptionalDependencies} {
+			for pkg, spec := range deps {
+				// The name goes into the prompt, the label and npm's
+				// command line: @devmoods/* matches by prefix only.
+				if !npmNameRe.MatchString(pkg) || !cfg.follows(pkg) || !fromNpm(spec) {
+					continue
+				}
+				// Two workspaces with two versions: the oldest one says
+				// what needs the upgrade.
+				if old, ok := u.Deps[pkg]; ok && !older(spec, old) {
+					continue
+				}
+				u.Deps[pkg] = spec
+			}
+		}
+	}
+	// A library's own packages are not its dependencies, even when one of
+	// its workspaces uses another at a version.
+	for pkg := range u.Own {
+		delete(u.Deps, pkg)
+	}
+	return u
 }
 
 // manifest is the part of package.json we read.
@@ -65,51 +71,149 @@ type manifest struct {
 }
 
 // maxManifests is how many package.json files one repo may have, and
-// maxDepth how deep ** looks: a pattern like ** must not read a whole
-// disk each round.
+// maxDepth how many folders ** in a workspace pattern stands for.
 const (
 	maxManifests = 200
 	maxDepth     = 4
 )
 
+// treeCache is the manifests of a repo at one commit.
+type treeCache struct {
+	commit    string
+	manifests []manifest
+}
+
+// defaultRefs are where origin's default branch may be. Agents start from
+// origin, and ripple's own PRs merge there, while nobody pulls the main
+// checkout: origin says what the app has.
+var defaultRefs = []string{"origin/HEAD", "origin/main", "origin/master"}
+
+// source is where a repo's files are read: a commit of origin's default
+// branch, or the checkout when the repo has no origin.
+type source struct {
+	dir    string
+	commit string   // "" for the checkout
+	files  []string // the package.json and pnpm-workspace.yaml files in it, slash paths
+}
+
 // manifests is the repo's package.json files that can be read, the root
-// one first.
-func manifests(dir string) []manifest {
-	root, ok := readManifest(filepath.Join(dir, "package.json"))
-	if !ok {
+// one first. A commit already read is not read again: in a quiet round
+// that is one git call per repo.
+func (w *world) manifests(ctx context.Context, dir string) []manifest {
+	var commit string
+	for _, ref := range defaultRefs {
+		if out, err := w.run(ctx, dir, "", "git", "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
+			commit = strings.TrimSpace(out)
+			break
+		}
+	}
+	if c, ok := w.trees[dir]; ok && commit != "" && c.commit == commit {
+		return c.manifests
+	}
+	src := &source{dir: dir, commit: commit}
+	var out string
+	var err error
+	if commit != "" {
+		out, err = w.run(ctx, dir, "", "git", "ls-tree", "-r", "-z", "--name-only", commit)
+	} else {
+		out, err = w.run(ctx, dir, "", "git", "ls-files", "-z")
+	}
+	if err != nil {
+		return nil // not a git repo: agentctl knows none of those
+	}
+	for p := range strings.SplitSeq(out, "\x00") {
+		if (path.Base(p) == "package.json" && !slices.Contains(strings.Split(p, "/"), "node_modules")) || p == "pnpm-workspace.yaml" {
+			src.files = append(src.files, p)
+		}
+	}
+	ms := w.readManifests(ctx, src)
+	if commit != "" {
+		if w.trees == nil {
+			w.trees = map[string]treeCache{}
+		}
+		w.trees[dir] = treeCache{commit: commit, manifests: ms}
+	}
+	return ms
+}
+
+func (w *world) readManifests(ctx context.Context, src *source) []manifest {
+	if !slices.Contains(src.files, "package.json") {
+		return nil
+	}
+	first := w.read(ctx, src, []string{"package.json", "pnpm-workspace.yaml"})
+	var root manifest
+	if json.Unmarshal(first[0], &root) != nil {
 		return nil
 	}
 	list := []manifest{root}
-	seen := map[string]bool{filepath.Join(dir, "package.json"): true}
-	for _, pattern := range workspacePatterns(dir, root) {
-		for _, path := range workspaceManifests(dir, pattern) {
-			if seen[path] || len(list) >= maxManifests {
-				continue
-			}
-			seen[path] = true
-			if m, ok := readManifest(path); ok {
-				list = append(list, m)
-			}
+	var more []string
+	patterns := workspacePatterns(root, first[1])
+	for _, f := range src.files {
+		if f == "package.json" || path.Base(f) != "package.json" || len(more) >= maxManifests {
+			continue
+		}
+		dir := path.Dir(f)
+		if slices.ContainsFunc(patterns, func(p string) bool { return matchWorkspace(p, dir) }) {
+			more = append(more, f)
+		}
+	}
+	for _, data := range w.read(ctx, src, more) {
+		var m manifest
+		if json.Unmarshal(data, &m) == nil {
+			list = append(list, m)
 		}
 	}
 	return list
 }
 
-func readManifest(path string) (manifest, bool) {
-	data, err := os.ReadFile(path)
+// read gives the files' contents, nil for one that cannot be read: from
+// the commit with one git cat-file, or from the checkout.
+func (w *world) read(ctx context.Context, src *source, files []string) [][]byte {
+	data := make([][]byte, len(files))
+	if len(files) == 0 {
+		return data
+	}
+	if src.commit == "" {
+		for i, f := range files {
+			data[i], _ = os.ReadFile(filepath.Join(src.dir, filepath.FromSlash(f)))
+		}
+		return data
+	}
+	var in strings.Builder
+	for _, f := range files {
+		fmt.Fprintf(&in, "%s:%s\n", src.commit, f)
+	}
+	out, err := w.run(ctx, src.dir, in.String(), "git", "cat-file", "--batch")
 	if err != nil {
-		return manifest{}, false
+		return data
 	}
-	var m manifest
-	if json.Unmarshal(data, &m) != nil {
-		return manifest{}, false
+	// Each object is "<oid> <type> <size>\n<content>\n", or
+	// "<name> missing\n".
+	for i := range files {
+		header, rest, ok := strings.Cut(out, "\n")
+		if !ok {
+			break
+		}
+		f := strings.Fields(header)
+		if len(f) != 3 {
+			out = rest
+			continue
+		}
+		size, err := strconv.Atoi(f[2])
+		if err != nil || size < 0 || size > len(rest) {
+			break
+		}
+		if f[1] == "blob" {
+			data[i] = []byte(rest[:size])
+		}
+		out = strings.TrimPrefix(rest[size:], "\n")
 	}
-	return m, true
+	return data
 }
 
 // workspacePatterns is the repo's workspace globs, from pnpm-workspace.yaml
 // and package.json's workspaces (a list, or {"packages": [...]}).
-func workspacePatterns(dir string, root manifest) []string {
+func workspacePatterns(root manifest, pnpmYAML []byte) []string {
 	var patterns []string
 	var list []string
 	var obj struct {
@@ -120,9 +224,8 @@ func workspacePatterns(dir string, root manifest) []string {
 	} else if json.Unmarshal(root.Workspaces, &obj) == nil {
 		patterns = append(patterns, obj.Packages...)
 	}
-	if f, err := os.Open(filepath.Join(dir, "pnpm-workspace.yaml")); err == nil {
-		patterns = append(patterns, pnpmPackages(bufio.NewScanner(f))...)
-		f.Close()
+	if pnpmYAML != nil {
+		patterns = append(patterns, pnpmPackages(bufio.NewScanner(strings.NewReader(string(pnpmYAML))))...)
 	}
 	return patterns
 }
@@ -163,39 +266,34 @@ func pnpmPackages(sc *bufio.Scanner) []string {
 	return patterns
 }
 
-// workspaceManifests is the package.json files one workspace pattern
-// names, inside dir. ** finds them at any depth below, but not in
-// node_modules or hidden folders.
-func workspaceManifests(dir, pattern string) []string {
+// matchWorkspace says if the folder dir (a slash path in the repo) is a
+// workspace that pattern names. ** stands for up to maxDepth folders.
+// Negations (!) and patterns that leave the repo name nothing.
+func matchWorkspace(pattern, dir string) bool {
 	pattern = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(pattern), "./"), "/")
-	if pattern == "" || strings.HasPrefix(pattern, "!") || filepath.IsAbs(pattern) || slices.Contains(strings.Split(pattern, "/"), "..") {
-		return nil
+	if pattern == "" || strings.HasPrefix(pattern, "!") || strings.HasPrefix(pattern, "/") || slices.Contains(strings.Split(pattern, "/"), "..") {
+		return false
 	}
-	before, _, deep := strings.Cut(pattern, "**")
-	if !deep {
-		found, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(pattern), "package.json"))
-		return found
+	return matchSegs(strings.Split(pattern, "/"), strings.Split(dir, "/"))
+}
+
+func matchSegs(pat, segs []string) bool {
+	if len(pat) == 0 {
+		return len(segs) == 0
 	}
-	bases, _ := filepath.Glob(filepath.Join(dir, filepath.FromSlash(strings.TrimSuffix(before, "/"))))
-	var found []string
-	for _, base := range bases {
-		_ = filepath.WalkDir(base, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || len(found) >= maxManifests {
-				return fs.SkipDir
+	if pat[0] == "**" {
+		for n := 0; n <= min(maxDepth, len(segs)); n++ {
+			if matchSegs(pat[1:], segs[n:]) {
+				return true
 			}
-			if d.IsDir() && path != base {
-				rel, _ := filepath.Rel(base, path)
-				if d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".") || strings.Count(rel, string(filepath.Separator)) >= maxDepth {
-					return fs.SkipDir
-				}
-			}
-			if !d.IsDir() && d.Name() == "package.json" && path != filepath.Join(dir, "package.json") {
-				found = append(found, path)
-			}
-			return nil
-		})
+		}
+		return false
 	}
-	return found
+	if len(segs) == 0 {
+		return false
+	}
+	ok, err := path.Match(pat[0], segs[0])
+	return err == nil && ok && matchSegs(pat[1:], segs[1:])
 }
 
 // fromNpm says if a version spec comes from the registry: not a workspace,

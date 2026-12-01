@@ -74,16 +74,10 @@ func (r *round) skipf(format string, args ...any) {
 	}
 }
 
-// news is a package with a version newer than the one we saw last.
-type news struct {
-	pkg  string
-	from string // the version we saw last
-	rel  release
-}
-
 // upgrade is one package for one app.
 type upgrade struct {
-	news
+	pkg string
+	pendingUp
 	have string // the app's version, when its spec names one
 }
 
@@ -97,13 +91,12 @@ func (r *round) run(ctx context.Context) error {
 			r.logf("%s: agentctl knows no repo by that name (agentctl repos lists them)", name)
 		}
 	}
-	uses := scanRepos(repos, r.cfg)
+	uses := r.w.scanRepos(ctx, repos, r.cfg)
+	slices.SortFunc(uses, func(a, b use) int { return strings.Compare(a.Name, b.Name) })
 
-	pkgs := watched(uses, r.cfg)
-
-	found := map[string]news{}
-	noted := false
-	for _, pkg := range slices.Sorted(maps.Keys(pkgs)) {
+	// New versions on npm.
+	found := map[string]pendingUp{}
+	for _, pkg := range slices.Sorted(maps.Keys(watched(uses, r.cfg))) {
 		rel, err := r.w.npmRelease(ctx, pkg, "latest")
 		if err != nil {
 			if ctx.Err() != nil {
@@ -119,34 +112,107 @@ func (r *round) run(ctx context.Context) error {
 			// The first look: what is on npm now is old news.
 			r.skipf("%s: %s on npm; noted, an agent starts with the next version", pkg, rel.Version)
 			r.st.Versions[pkg] = rel.Version
-			noted = true
 		case !seen.less(latest):
 			r.skipf("%s: %s on npm, no new version", pkg, rel.Version)
 		default:
 			r.logf("%s: new version %s (was %s)", pkg, rel.Version, seen)
-			found[pkg] = news{pkg: pkg, from: seen.String(), rel: rel}
+			found[pkg] = pendingUp{Version: rel.Version, From: seen.String(), GitHead: rel.GitHead, GitHub: rel.GitHub}
 		}
 	}
 
-	slices.SortFunc(uses, func(a, b use) int { return strings.Compare(a.Name, b.Name) })
+	// Each app that uses one gets it, now or when its earlier ripple work
+	// for that package is done.
+	fresh := map[string]bool{} // app+" "+pkg added this round
+	byName := map[string]use{}
 	for _, u := range uses {
-		var ups []upgrade
+		byName[u.Name] = u
 		for _, pkg := range slices.Sorted(maps.Keys(u.Deps)) {
 			n, ok := found[pkg]
-			if !ok {
-				continue
-			}
-			latest, _ := parseVersion(n.rel.Version)
-			have, ok := specVersion(u.Deps[pkg])
 			switch {
-			case ok && !have.less(latest):
-				r.skipf("%s: has %s %s already", u.Name, pkg, u.Deps[pkg])
+			case !ok:
 				continue
 			case !r.cfg.app(u.Name):
 				r.skipf("%s: uses %s, but is not in repos", u.Name, pkg)
 				continue
 			}
-			up := upgrade{news: n}
+			latest, _ := parseVersion(n.Version)
+			if have, ok := specVersion(u.Deps[pkg]); ok && !have.less(latest) {
+				r.skipf("%s: has %s %s already", u.Name, pkg, u.Deps[pkg])
+				continue
+			}
+			r.st.want(u.Name, pkg, n)
+			fresh[u.Name+" "+pkg] = true
+		}
+	}
+	if err := r.startPending(ctx, byName, fresh); err != nil {
+		return err
+	}
+
+	if r.dryRun {
+		return nil
+	}
+	// Only now: a crash before this starts the same work again next time,
+	// and agentctl skips what it started already (the key).
+	for pkg, n := range found {
+		r.st.Versions[pkg] = n.Version
+	}
+	return r.st.save()
+}
+
+// startPending starts the upgrades that wait, in each app whose earlier
+// ripple work for the package is done. Right before a start it fetches
+// origin, and leaves out what the app has by then.
+func (r *round) startPending(ctx context.Context, apps map[string]use, fresh map[string]bool) error {
+	if len(r.st.Pending) == 0 {
+		return nil
+	}
+	busy, err := r.w.ripples(ctx)
+	if err != nil {
+		return fmt.Errorf("which ripple work is open: %w", err) // better wait than start a second agent
+	}
+	for _, app := range slices.Sorted(maps.Keys(r.st.Pending)) {
+		u, known := apps[app]
+		var ready []string
+		for _, pkg := range slices.Sorted(maps.Keys(r.st.Pending[app])) {
+			p := r.st.Pending[app][pkg]
+			switch {
+			case !known || !r.cfg.app(app) || u.Deps[pkg] == "":
+				r.logf("%s: no longer uses %s (or is not in repos); %s is dropped", app, pkg, p.Version)
+				r.st.done(app, pkg)
+			case !p.valid():
+				r.logf("%s: the state has a bad upgrade of %s; dropped", app, pkg)
+				r.st.done(app, pkg)
+			case busy[app][pkg] != "":
+				f := r.skipf
+				if fresh[app+" "+pkg] {
+					f = r.logf
+				}
+				f("%s: %s %s waits until the ripple work in %s is done", app, pkg, p.Version, busy[app][pkg])
+			default:
+				ready = append(ready, pkg)
+			}
+		}
+		if len(ready) == 0 {
+			continue
+		}
+		// The checkout is not pulled, and origin may have the upgrade
+		// merged since the last fetch.
+		if err := r.w.fetch(ctx, u.Path); err != nil {
+			r.logf("%s: %v (going on with what origin had)", app, err)
+		} else {
+			u = r.w.scan(ctx, u.repo, r.cfg)
+		}
+		var ups []upgrade
+		for _, pkg := range ready {
+			p := r.st.Pending[app][pkg]
+			latest, _ := parseVersion(p.Version)
+			have, ok := specVersion(u.Deps[pkg])
+			if u.Deps[pkg] == "" || (ok && !have.less(latest)) {
+				r.skipf("%s: has %s %s already", app, pkg, firstNonEmpty(u.Deps[pkg], "(gone)"))
+				r.st.done(app, pkg)
+				continue
+			}
+			up := upgrade{pkg: pkg, pendingUp: p}
 			if ok {
 				up.have = have.String()
 			}
@@ -155,20 +221,21 @@ func (r *round) run(ctx context.Context) error {
 		if len(ups) == 0 {
 			continue
 		}
-		if err := r.start(ctx, u.Name, ups); err != nil {
+		if err := r.start(ctx, app, ups); err != nil {
 			return err
 		}
+		for _, up := range ups {
+			r.st.done(app, up.pkg)
+		}
 	}
+	return nil
+}
 
-	if r.dryRun || (len(found) == 0 && !noted) {
-		return nil
-	}
-	// Only now: a crash before this starts the same work again next time,
-	// and agentctl skips what it started already (the key).
-	for pkg, n := range found {
-		r.st.Versions[pkg] = n.rel.Version
-	}
-	return r.st.save()
+// valid says if what the state file has can go into a prompt.
+func (p pendingUp) valid() bool {
+	_, okV := parseVersion(p.Version)
+	_, okF := parseVersion(p.From)
+	return okV && okF && (p.GitHead == "" || shaRe.MatchString(p.GitHead)) && (p.GitHub == "" || githubRepo(p.GitHub) == p.GitHub)
 }
 
 // watched is the packages to ask npm about: the ones the config names,
@@ -197,7 +264,7 @@ const labelMax = 200
 func (r *round) start(ctx context.Context, app string, ups []upgrade) error {
 	var names []string
 	for _, up := range ups {
-		names = append(names, up.pkg+"@"+up.rel.Version)
+		names = append(names, up.pkg+"@"+up.Version)
 	}
 	label := strings.Join(names, ",")
 	if len(label) > labelMax {
@@ -232,7 +299,7 @@ func (r *round) prompt(ctx context.Context, ups []upgrade) string {
 		if up.have != "" {
 			from = " from " + up.have
 		}
-		parts = append(parts, fmt.Sprintf("Upgrade %s%s to %s.", up.pkg, from, up.rel.Version))
+		parts = append(parts, fmt.Sprintf("Upgrade %s%s to %s.", up.pkg, from, up.Version))
 		if w := r.whatChanged(ctx, up); w != "" {
 			parts = append(parts, w)
 		}
@@ -246,18 +313,18 @@ func (r *round) prompt(ctx context.Context, ups []upgrade) string {
 // whatChanged says where the agent reads what changed: the PR the version
 // was published from, and the commits since the app's version.
 func (r *round) whatChanged(ctx context.Context, up upgrade) string {
-	gh := up.rel.GitHub
+	gh := up.GitHub
 	if gh == "" {
 		return fmt.Sprintf("npm view %s has where its code is.", up.pkg)
 	}
 	var parts []string
-	if up.rel.GitHead != "" {
-		if pr := r.prOf(ctx, gh, up.rel.GitHead); pr != "" {
+	if up.GitHead != "" {
+		if pr := r.prOf(ctx, gh, up.GitHead); pr != "" {
 			parts = append(parts, "The PR: "+pr+".")
 		}
-		from := firstNonEmpty(up.have, up.from)
-		if head := r.gitHead(ctx, up.pkg, from); head != "" && head != up.rel.GitHead {
-			parts = append(parts, fmt.Sprintf("All changes since %s: https://github.com/%s/compare/%s...%s", from, gh, head, up.rel.GitHead)+".")
+		from := firstNonEmpty(up.have, up.From)
+		if head := r.gitHead(ctx, up.pkg, from); head != "" && head != up.GitHead {
+			parts = append(parts, fmt.Sprintf("All changes since %s: https://github.com/%s/compare/%s...%s", from, gh, head, up.GitHead)+".")
 		}
 	}
 	if len(parts) == 0 {

@@ -13,10 +13,11 @@ import (
 	"time"
 )
 
-// world is what the plugin reads outside itself: agentctl, npm and gh.
-// Tests replace run.
+// world is what the plugin reads outside itself: agentctl, npm, gh and
+// git. Tests replace run.
 type world struct {
-	run func(ctx context.Context, dir, name string, args ...string) (string, error)
+	run   func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
+	trees map[string]treeCache // what a repo's package.json files say, by folder, while its commit stays
 }
 
 func newWorld() *world { return &world{run: execRun} }
@@ -25,12 +26,15 @@ func newWorld() *world { return &world{run: execRun} }
 const callTimeout = 60 * time.Second
 
 // execRun runs a program and gives its stdout, or an error with its stderr.
-func execRun(ctx context.Context, dir, name string, args ...string) (string, error) {
+func execRun(ctx context.Context, dir, stdin, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GH_PROMPT_DISABLED=1", "NO_UPDATE_NOTIFIER=1", "npm_config_update_notifier=false")
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "NO_UPDATE_NOTIFIER=1", "npm_config_update_notifier=false")
+	if stdin != "" {
+		cmd.Stdin = strings.NewReader(stdin)
+	}
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -71,7 +75,7 @@ type repo struct {
 
 // repos is the repos agentctl knows, each name once.
 func (w *world) repos(ctx context.Context) ([]repo, error) {
-	out, err := w.run(ctx, "", agentctl(), "repos", "-o", "json")
+	out, err := w.run(ctx, "", "", agentctl(), "repos", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +107,7 @@ type release struct {
 // uses npm, not the registry's URL, so your .npmrc (a private registry, a
 // token) counts.
 func (w *world) npmRelease(ctx context.Context, pkg, version string) (release, error) {
-	out, err := w.run(ctx, "", "npm", "view", pkg+"@"+version, "--json")
+	out, err := w.run(ctx, "", "", "npm", "view", pkg+"@"+version, "--json")
 	if err != nil {
 		return release{}, err
 	}
@@ -178,7 +182,7 @@ func githubRepo(u string) string {
 // prOf is the URL of the PR that brought commit into gh (owner/name), or
 // "" when there is none: a release pushed to main has no PR.
 func (w *world) prOf(ctx context.Context, gh, commit string) (string, error) {
-	out, err := w.run(ctx, "", "gh", "api", "repos/"+gh+"/commits/"+commit+"/pulls", "--jq", "[.[] | select(.merged_at != null) | .number] | first")
+	out, err := w.run(ctx, "", "", "gh", "api", "repos/"+gh+"/commits/"+commit+"/pulls", "--jq", "[.[] | select(.merged_at != null) | .number] | first")
 	if err != nil {
 		return "", err
 	}
@@ -187,4 +191,82 @@ func (w *world) prOf(ctx context.Context, gh, commit string) (string, error) {
 		return "", nil
 	}
 	return fmt.Sprintf("https://github.com/%s/pull/%d", gh, n), nil
+}
+
+// fetch updates the repo's copy of origin, so the next scan sees what was
+// merged since. Agents start from origin, not from the checkout.
+func (w *world) fetch(ctx context.Context, dir string) error {
+	_, err := w.run(ctx, dir, "", "git", "fetch", "--quiet", "origin")
+	return err
+}
+
+// ripples is the packages each app has ripple work for that is not done:
+// a worktree whose PR is not merged or closed, or work that waits in the
+// queue. By app, then package, the worktree or queue item.
+func (w *world) ripples(ctx context.Context) (map[string]map[string]string, error) {
+	busy := map[string]map[string]string{}
+	add := func(app, label, who string) {
+		for item := range strings.SplitSeq(label, ",") {
+			// pkg@version; a cut label ends in "+N more", which names none.
+			i := strings.LastIndex(item, "@")
+			if i <= 0 || app == "" {
+				continue
+			}
+			if busy[app] == nil {
+				busy[app] = map[string]string{}
+			}
+			busy[app][item[:i]] = who
+		}
+	}
+	out, err := w.run(ctx, "", "", agentctl(), "list", "-o", "json", "--all")
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		Name       string `json:"name"`
+		Repo       string `json:"repo"`
+		IsWorktree bool   `json:"is_worktree"`
+		Task       *struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"task"`
+		PR *struct {
+			State string `json:"state"`
+		} `json:"pr"`
+	}
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		return nil, fmt.Errorf("agentctl list -o json: %w", err)
+	}
+	for _, r := range rows {
+		if !r.IsWorktree || r.Task == nil || (r.PR != nil && (strings.EqualFold(r.PR.State, "merged") || strings.EqualFold(r.PR.State, "closed"))) {
+			continue
+		}
+		add(r.Repo, r.Task.Labels["ripple"], r.Name)
+	}
+	out, err = w.run(ctx, "", "", agentctl(), "queue", "list", "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	var queue []struct {
+		ID     int               `json:"id"`
+		Repo   string            `json:"repo"`
+		Args   []string          `json:"args"`
+		Labels map[string]string `json:"labels"`
+		Status string            `json:"status"`
+	}
+	if err := json.Unmarshal([]byte(out), &queue); err != nil {
+		return nil, fmt.Errorf("agentctl queue list -o json: %w", err)
+	}
+	for _, q := range queue {
+		if q.Status == "failed" {
+			continue // it will not start
+		}
+		label := q.Labels["ripple"]
+		for i, a := range q.Args {
+			if v, ok := strings.CutPrefix(a, "ripple="); ok && i > 0 && q.Args[i-1] == "--label" {
+				label = v
+			}
+		}
+		add(q.Repo, label, fmt.Sprintf("queue #%d", q.ID))
+	}
+	return busy, nil
 }
