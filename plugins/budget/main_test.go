@@ -355,6 +355,79 @@ func TestResumeAll(t *testing.T) {
 	}
 }
 
+// resume forgets a loop that is gone from the config: there is nothing
+// to resume, and it would fail each time.
+func TestResumeAllGoneLoop(t *testing.T) {
+	setup(t)
+	f := &fake{limits: claude(90, 10), loops: someLoops()}
+	roundAt(t, f, cfg80(), now)
+	f.loops = f.loops[1:] // app/sentry is removed from the config
+	f.calls = nil
+	var out bytes.Buffer
+	if err := run(context.Background(), f.world(), []string{"resume"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.calls) != 0 || !strings.Contains(out.String(), "app/sentry: not in agentctl loop list any more; forgot it") {
+		t.Fatalf("calls = %v, out = %q", f.calls, out.String())
+	}
+	st, _ := loadState()
+	if len(st.Paused) != 0 {
+		t.Errorf("state = %v", st.Paused)
+	}
+}
+
+// A crash between saving the state and the pause: the next round pauses
+// the loop again, and does not take it as one you resumed.
+func TestPauseDidNotFinish(t *testing.T) {
+	setup(t)
+	st := &state{Paused: map[string]time.Time{"app/sentry": now}, Pending: []string{"app/sentry"}}
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	f := &fake{limits: claude(90, 10), loops: someLoops()}
+	log := roundAt(t, f, cfg80(), now.Add(time.Minute))
+	if !slices.Equal(f.calls, []string{"pause app/sentry"}) || strings.Contains(log, "you resumed") {
+		t.Fatalf("calls = %v, log = %q", f.calls, log)
+	}
+	st, _ = loadState()
+	if _, ok := st.Paused["app/sentry"]; !ok || len(st.Pending) != 0 || len(st.Spared) != 0 {
+		t.Errorf("state = %+v", st)
+	}
+
+	// The pause went through, but the crash came before the mark was
+	// dropped: the next round drops it, so your resume later still wins.
+	st.Pending = []string{"app/sentry"}
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	f.calls = nil
+	roundAt(t, f, cfg80(), now.Add(2*time.Minute))
+	st, _ = loadState()
+	if len(f.calls) != 0 || len(st.Pending) != 0 {
+		t.Fatalf("calls = %v, state = %+v", f.calls, st)
+	}
+	f.loops[0].Paused = false
+	roundAt(t, f, cfg80(), now.Add(3*time.Minute))
+	if len(f.calls) != 0 {
+		t.Fatalf("paused it again: %v", f.calls)
+	}
+}
+
+// check names the loops budget holds, so "why are my loops paused?" has an
+// answer.
+func TestCheckNamesHeldLoops(t *testing.T) {
+	setup(t)
+	f := &fake{limits: claude(90, 10), loops: someLoops()}
+	roundAt(t, f, cfg80(), now)
+	var out bytes.Buffer
+	if err := check(context.Background(), f.world(), cfg80(), &out, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "app/sentry: paused by budget since 12:00") || strings.Contains(out.String(), "Nothing to do") {
+		t.Errorf("out = %q", out.String())
+	}
+}
+
 func TestConfig(t *testing.T) {
 	for _, tc := range []struct {
 		json    string

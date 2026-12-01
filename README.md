@@ -501,7 +501,7 @@ poll = 120                 # seconds between looks; the default
 - Every 2 minutes it reads `agentctl usage -o json`. When one limit of the tools in `tools` is at `pause_at` or more (add `"codex"` if your loops run Codex), it pauses each loop this machine runs that is on and not paused (`agentctl loop pause`). A run that has started goes on. A limit whose reset time has passed counts as empty.
 - When all limits are under `pause_at` again, it resumes the loops it paused, and only those: a loop you paused yourself stays paused. A loop it paused that you resume while the limit is full is left alone until the limit is under `pause_at` again.
 - Only loops this machine runs, and only the limits this machine sees (`agentctl usage`). Put `[plugins.budget]` on each machine whose loops should wait.
-- `agentctl plugin budget check` shows the limits and what it would do now, and changes nothing. `agentctl plugin budget resume` resumes the loops it paused: run it after you turn it off, or they stay paused. What it did goes to the watch log.
+- `agentctl plugin budget check` shows the limits, the loops it holds paused, and what it would do now, and changes nothing. `agentctl plugin budget resume` resumes the loops it paused (and forgets ones gone from the config): run it after you turn it off, or they stay paused. What it did goes to the watch log.
 
 ## Machines
 

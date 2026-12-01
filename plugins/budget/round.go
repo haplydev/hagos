@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -112,12 +113,21 @@ func (r *round) run(ctx context.Context, now time.Time) error {
 }
 
 // hold pauses each loop this machine runs that is not paused. The state
-// is saved before the pause, so a crash between them leaves a loop it
-// knows it paused, not one paused for good.
+// is saved before the pause, with the loop pending, so a crash between
+// them leaves a loop it knows it paused, not one paused for good; the next
+// round pauses it again.
 func (r *round) hold(ctx context.Context, st *state, loops []loop, reason string, now time.Time) error {
 	for _, l := range loops {
 		_, ours := st.Paused[l.Key]
 		switch {
+		case ours && !l.Paused && st.pending(l.Key):
+			if r.dryRun {
+				r.logf("%s: would pause it again; the last pause did not finish (%s)", l.Key, reason)
+				continue
+			}
+			if err := r.pauseLoop(ctx, st, l.Key, reason, now); err != nil {
+				return err
+			}
 		case ours && !l.Paused:
 			// You resumed it: that is your call until the limits are
 			// under pause_at again.
@@ -125,32 +135,54 @@ func (r *round) hold(ctx context.Context, st *state, loops []loop, reason string
 				r.logf("%s: you resumed it, so it is left alone", l.Key)
 				continue
 			}
-			delete(st.Paused, l.Key)
+			st.forget(l.Key)
 			st.Spared = append(st.Spared, l.Key)
 			if err := st.save(); err != nil {
 				return err
 			}
 			r.logf("%s: you resumed it, so it is left alone until the limits are under %v%%", l.Key, r.cfg.PauseAt)
-		case ours, l.Paused, !l.On, !l.CanRun, st.spared(l.Key):
-		case r.dryRun:
-			r.logf("%s: would pause it (%s)", l.Key, reason)
-		default:
-			st.Paused[l.Key] = now
+		case ours && r.dryRun: // check: why are my loops paused?
+			r.logf("%s: paused by budget since %s (%s)", l.Key, when(st.Paused[l.Key], now), reason)
+		case ours && st.pending(l.Key):
+			// The pause went through; a crash came before the mark was dropped.
+			st.Pending = slices.DeleteFunc(st.Pending, func(k string) bool { return k == l.Key })
 			if err := st.save(); err != nil {
 				return err
 			}
-			if err := r.w.pause(ctx, l.Key, true); err != nil {
-				r.logf("%s: could not pause it: %v", l.Key, err)
-				delete(st.Paused, l.Key)
-				if err := st.save(); err != nil {
-					return err
-				}
-				continue
+		case ours:
+		case l.Paused, !l.On, !l.CanRun, st.spared(l.Key):
+		case r.dryRun:
+			r.logf("%s: would pause it (%s)", l.Key, reason)
+		default:
+			if err := r.pauseLoop(ctx, st, l.Key, reason, now); err != nil {
+				return err
 			}
-			r.logf("%s: paused it (%s)", l.Key, reason)
 		}
 	}
 	return nil
+}
+
+// pauseLoop saves key as paused and pending, pauses it, and then drops
+// the pending mark, or the loop when the pause failed. Only a state it
+// cannot save is an error.
+func (r *round) pauseLoop(ctx context.Context, st *state, key, reason string, now time.Time) error {
+	if _, ok := st.Paused[key]; !ok {
+		st.Paused[key] = now
+	}
+	if !st.pending(key) {
+		st.Pending = append(st.Pending, key)
+	}
+	if err := st.save(); err != nil {
+		return err
+	}
+	if err := r.w.pause(ctx, key, true); err != nil {
+		r.logf("%s: could not pause it: %v", key, err)
+		st.forget(key)
+		return st.save()
+	}
+	st.Pending = slices.DeleteFunc(st.Pending, func(k string) bool { return k == key })
+	r.logf("%s: paused it (%s)", key, reason)
+	return st.save()
 }
 
 // release resumes the loops it paused. One it cannot resume is tried
@@ -166,14 +198,14 @@ func (r *round) release(ctx context.Context, st *state, loops []loop, now time.T
 		l, ok := byKey[key]
 		switch {
 		case !ok && now.Sub(st.Paused[key]) > goneAfter:
-			delete(st.Paused, key)
+			st.forget(key)
 			changed = true
 		case !ok:
 			if r.dryRun { // not each round in the watch log
 				r.logf("%s: not in agentctl loop list; it resumes it when it is back", key)
 			}
-		case !l.Paused: // you resumed it
-			delete(st.Paused, key)
+		case !l.Paused: // you resumed it, or a pause that did not finish
+			st.forget(key)
 			changed = true
 		case r.dryRun:
 			r.logf("%s: would resume it", key)
@@ -182,7 +214,7 @@ func (r *round) release(ctx context.Context, st *state, loops []loop, now time.T
 				r.logf("%s: could not resume it: %v", key, err)
 				continue
 			}
-			delete(st.Paused, key)
+			st.forget(key)
 			changed = true
 			r.logf("%s: resumed it, the plan limits are under %v%%", key, r.cfg.PauseAt)
 		}
@@ -244,6 +276,8 @@ func check(ctx context.Context, w *world, cfg config, out io.Writer, now time.Ti
 
 // resumeAll resumes the loops it paused, and forgets them: for when you
 // turn the plugin off. While it is on, the next round may pause them again.
+// A loop that is gone from the config is forgotten: there is nothing to
+// resume.
 func resumeAll(ctx context.Context, w *world, out io.Writer) error {
 	unlock, err := lock()
 	if err != nil {
@@ -258,14 +292,27 @@ func resumeAll(ctx context.Context, w *world, out io.Writer) error {
 		fmt.Fprintln(out, "It has no loops paused.")
 		return nil
 	}
+	loops, err := w.loops(ctx)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, l := range loops {
+		known[l.Key] = true
+	}
 	var failed []string
 	for _, key := range sortedKeys(st.Paused) {
+		if !known[key] {
+			st.forget(key)
+			fmt.Fprintf(out, "%s: not in agentctl loop list any more; forgot it\n", key)
+			continue
+		}
 		if err := w.pause(ctx, key, false); err != nil {
 			fmt.Fprintf(out, "%s: could not resume it: %v\n", key, err)
 			failed = append(failed, key)
 			continue
 		}
-		delete(st.Paused, key)
+		st.forget(key)
 		fmt.Fprintf(out, "%s: resumed\n", key)
 	}
 	if err := st.save(); err != nil {

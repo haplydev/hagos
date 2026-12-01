@@ -16,6 +16,10 @@ type state struct {
 	// Spared is the loops you resumed while the plugin held them. It
 	// leaves them alone until the limits are under pause_at again.
 	Spared []string `json:"spared,omitempty"`
+	// Pending is the loops it saved as paused but has not heard back
+	// about from agentctl loop pause. One that runs after a crash is
+	// paused again, not taken as one you resumed.
+	Pending []string `json:"pending,omitempty"`
 }
 
 // goneAfter is how long a loop it paused may be missing from loop list
@@ -66,7 +70,14 @@ func (st *state) save() error {
 	return os.Rename(tmp, stateFile())
 }
 
-func (st *state) spared(key string) bool { return slices.Contains(st.Spared, key) }
+func (st *state) spared(key string) bool  { return slices.Contains(st.Spared, key) }
+func (st *state) pending(key string) bool { return slices.Contains(st.Pending, key) }
+
+// forget drops key from the loops it paused.
+func (st *state) forget(key string) {
+	delete(st.Paused, key)
+	st.Pending = slices.DeleteFunc(st.Pending, func(k string) bool { return k == key })
+}
 
 // lock keeps the watch and agentctl plugin budget resume from writing the
 // state at once.

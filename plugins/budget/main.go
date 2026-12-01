@@ -21,7 +21,7 @@ import (
 
 const usage = `agentctl-budget: the agentctl plugin that keeps room in the plan limits for your own work
 
-  agentctl-budget check     show the plan limits and what the next round would do (changes nothing)
+  agentctl-budget check     show the plan limits, the loops it holds, and what the next round would do (changes nothing)
   agentctl-budget resume    resume the loops it paused now, and forget them (before you turn it off)
   agentctl-budget doctor    check agentctl and the config
   agentctl-budget watch     look at the plan limits every poll seconds (the watch service runs it)
