@@ -285,7 +285,7 @@ agentctl loop pause sentry   # and resume
 agentctl loop run myapp/ux   # one run of a template (or a loop that is off), without turning it on
 ```
 
-**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue (each when the one before has made its worktree), without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. Every run has the label `loop=<repo>/<name>` (`task.labels` in `list -o json` and the events), so a program can tell it from your own work, also from a manual `-b loop-x`. Work a plugin's `watch` starts has `plugin=<name>` the same way. When runs can work at the same time (a count, `max_open` over 1, or one is still busy), the prompt tells each run to claim its work first: `agentctl loop claim "Issue #12: fix the login"` saves it and prints what the other runs took before. The first claim wins, so two runs do not take the same issue. If one run cannot start, the rest of the count is dropped.
+**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue (each when the one before has made its worktree), without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. Every run has the label `loop=<repo>/<name>` (`task.labels` in `list -o json` and the events), so a program can tell it from your own work, also from a manual `-b loop-x`. Work a plugin's `watch` starts has `plugin=<name>` the same way, and the labels the plugin gives it (`ripple=`). When runs can work at the same time (a count, `max_open` over 1, or one is still busy), the prompt tells each run to claim its work first: `agentctl loop claim "Issue #12: fix the login"` saves it and prints what the other runs took before. The first claim wins, so two runs do not take the same issue. If one run cannot start, the rest of the count is dropped.
 
 **Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `agentctl "<prompt>"` with the template's prompt, harness, model and `ship`. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none.
 
@@ -449,6 +449,24 @@ own = false                          # true: also work you started yourself
 - `agentctl plugin autopilot check eng-123` shows what it would say about the agent's reply now, and sends nothing. What it did, and why it left a stop alone, goes to the watch log.
 
 It needs `claude` (Claude Code, logged in) on the machine with the watch service. Put `[plugins.autopilot]` in one machine's own config only, or each machine answers.
+
+**Ripple.** `make install` builds `agentctl-ripple`. When a library of yours gets a new version on npm, an agent starts in each app that uses it, to upgrade, read what changed, fix what breaks and use the new things where they help.
+
+```toml
+[plugins.ripple]
+packages = ["@devmoods/*"]                        # names, or @scope/*: each package of the scope your repos use
+repos = ["delemarked", "asset-management"]        # only these apps; default every repo agentctl knows
+poll = 600                                        # seconds between looks at npm; the default
+ship = false                                      # like --ship
+```
+
+- It asks npm (`npm view`, so your `.npmrc` counts) for the `latest` version of each package, every 10 minutes. The first time it only notes what is there; the next version starts work.
+- The apps are the repos `agentctl repos` lists whose `package.json` uses the package, also in a workspace (`pnpm-workspace.yaml`, or `workspaces` in `package.json`). Not the repo that makes the package, not a `workspace:`, `file:` or git dependency, and not an app that has the new version already.
+- One agent per app, also when several packages got a new version (a monorepo release): the work has the label `ripple=@devmoods/ui@2.25.0`, so `list -o json` and the events show where it came from. The prompt links the PR the version was published from and the commits since the app's version, when npm knows the commit and the repo is on GitHub (`gh`).
+- The agent is told to fix a bug it finds in the library in the library, with agentctl, not with a workaround in the app.
+- `agentctl plugin ripple check` shows the versions on npm, the apps, and the agents the next new version would start, and starts nothing. Run it before you turn it on: with `@scope/*` and no `repos`, a library that many repos use starts many agents. Renovate may open a PR for the same version; tell it to leave your own scope alone if the agents should do it.
+
+Put `[plugins.ripple]` in one machine's own config only, or each machine starts the agents.
 
 ## Machines
 

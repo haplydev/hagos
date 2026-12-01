@@ -399,10 +399,28 @@ func TestPluginStartArgs(t *testing.T) {
 	if args, _ := pluginStartArgs("renovate", pluginStart{Start: "ENG-1"}, ""); strings.Join(args, " ") != "--label plugin=renovate -- ENG-1" {
 		t.Errorf("no branch: %q", args)
 	}
+	// The plugin's own labels come after plugin=<name>, sorted, and the
+	// command line reads them back.
+	args, err = pluginStartArgs("ripple", pluginStart{Start: "Upgrade it", Repo: "app", Labels: map[string]string{"ripple": "@devmoods/ui@2.25.0", "from": "npm"}}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(args, " "), "--label plugin=ripple --label from=npm --label ripple=@devmoods/ui@2.25.0 --repo app -- Upgrade it"; got != want {
+		t.Errorf("labels:\ngot  %q\nwant %q", got, want)
+	}
+	o, err := parseArgs(args)
+	if err != nil || o.labels["ripple"] != "@devmoods/ui@2.25.0" || o.labels["plugin"] != "ripple" {
+		t.Errorf("parsed labels = %v, %v", o.labels, err)
+	}
 	for _, bad := range []pluginStart{
 		{Start: "x y", Branch: "--detach"},
 		{Start: "x y", Branch: "a b"},
 		{Start: "x y", Branch: "ok", Base: "-q"},
+		{Start: "x y", Labels: map[string]string{"plugin": "other"}},
+		{Start: "x y", Labels: map[string]string{"a b": "c"}},
+		{Start: "x y", Labels: map[string]string{"": "c"}},
+		{Start: "x y", Labels: map[string]string{"k": "two\nlines"}},
+		{Start: "x y", Labels: map[string]string{"k": strings.Repeat("x", 201)}},
 	} {
 		if _, err := pluginStartArgs("renovate", bad, ""); err == nil {
 			t.Errorf("%+v: want an error", bad)

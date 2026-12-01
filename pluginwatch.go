@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // pluginStart is one line a plugin's watch prints: what to start, like the
@@ -32,6 +33,9 @@ type pluginStart struct {
 	// someone else pushed works.
 	Branch string `json:"branch"`
 	Base   string `json:"base"`
+	// Labels for the work, like --label key=value, next to plugin=<name>.
+	// The ripple plugin marks the chain with ripple=<package>@<version>.
+	Labels map[string]string `json:"labels"`
 }
 
 const (
@@ -251,13 +255,27 @@ func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 
 // pluginStartArgs is the agentctl command line for s, which the plugin
 // called name printed. The work gets the label plugin=<name>, so
-// task.labels tells it from your own (the autopilot plugin needs that).
+// task.labels tells it from your own (the autopilot plugin needs that),
+// and the plugin's own labels.
 func pluginStartArgs(name string, s pluginStart, harness string) ([]string, error) {
 	args, err := startArgs(s.Start, s.Repo, harness, s.Model, s.Effort, s.Ship)
 	if err != nil {
 		return nil, err
 	}
 	pre := []string{"--label", "plugin=" + name}
+	for _, k := range sortedKeys(s.Labels) {
+		v := s.Labels[k]
+		switch {
+		case !labelKeyRe.MatchString(k):
+			return nil, fmt.Errorf("label %q: a key is letters, digits, dots, dashes and underscores", k)
+		case k == "plugin":
+			return nil, fmt.Errorf("label plugin=%s: agentctl sets plugin=%s itself", v, name)
+		case len(v) > 200 || strings.ContainsFunc(v, unicode.IsControl):
+			// list and the phone show it on one line.
+			return nil, fmt.Errorf("label %s: the value must be one line of at most 200 bytes", k)
+		}
+		pre = append(pre, "--label", k+"="+v)
+	}
 	for _, f := range []struct{ flag, value, name string }{{"-b", s.Branch, "branch"}, {"--base", s.Base, "base"}} {
 		v := strings.TrimSpace(f.value)
 		if v == "" {

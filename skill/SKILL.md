@@ -38,6 +38,10 @@ The comments can also come as a message from agentctl ("People left comments on 
 - Then run `agentctl ship`, without being asked: it pushes and posts your replies.
 - Merge conflicts: fix them right away, before the comments. Run `git fetch origin` and `git merge origin/<base>` (do not rebase, the branch is pushed), resolve the conflicts so both sides still work, run the tests, commit the merge and run `agentctl ship`. Ask the user when you cannot tell which side is right.
 
+## A bug in one of the user's own libraries
+
+When the cause is a bug in a library the user owns (one of the repos `agentctl repos` lists), do not work around it in this app. Start work in the library: `agentctl --repo <library> --detach "<the bug, how to see it, and what this app needs>"`. Say so in your reply, and keep the change here to what the app needs until the library has a new version.
+
 ## Other commands
 
 - `agentctl ship` pushes the branch and opens a pull request (`--draft` for a draft), or pushes to the open one and posts your replies to PR comments. Commit your work first. For a new PR it may first ask you to review your own change and write `.agentctl/self-review.md`, and to write the PR text into `.agentctl/pr.md`; do what it says, then run `agentctl ship` again. Take the self review seriously: read the whole diff as a stranger would, and fix what you find before the PR opens. `agentctl ship -n` shows what it would do without pushing. With `auto_merge = true` for the repo, ship turns on GitHub auto-merge for a new PR, so it can merge by itself when the checks pass. Once it is merged, ship refuses to push to it; ask the user before you start new work on a new branch.
