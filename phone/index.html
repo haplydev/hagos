@@ -1895,7 +1895,9 @@ function route() {
   showMerged(!current && location.hash === "#merged");
   const im = !current && location.hash.match(/^#issues\/(.+)$/);
   if (im && issuesView.hidden) homeScroll = scrollY;
-  showIssues(im ? decodeURIComponent(im[1]) : null);
+  let imRepo = null;
+  try { imRepo = im ? decodeURIComponent(im[1]) : null; } catch {} // a broken link shows the list
+  showIssues(imRepo);
   if (current && !was) homeScroll = scrollY;
   if (!current && document.activeElement === msg) msg.blur();
   $("#home").hidden = !!current;
