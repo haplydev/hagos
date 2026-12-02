@@ -46,7 +46,8 @@ type remote struct {
 	owner   string // Tailscale login allowed in
 	ownerAt time.Time
 	repos   []string
-	newDirs []string // where a new repo can go (newRepoDirs)
+	repoAt  map[string]string // owner/name → the repo's main checkout
+	newDirs []string          // where a new repo can go (newRepoDirs)
 	reposAt time.Time
 	prs     map[string]prCache // by worktree path
 	merged  mergedCache        // the first page of your merged PRs
@@ -131,6 +132,7 @@ func (rm *remote) mux() *http.ServeMux {
 	mux.HandleFunc("GET /api/digest/", handleDigestLatest)
 	mux.HandleFunc("GET /api/digests/{stamp}/{file...}", handleDigestFile)
 	mux.HandleFunc("GET /api/merged", rm.handleMerged)
+	mux.HandleFunc("GET /api/issues", rm.handleIssues)
 	mux.HandleFunc("GET /api/push", rm.handlePushKey)
 	mux.HandleFunc("POST /api/push", rm.handlePushSubscribe)
 	mux.HandleFunc("POST /api/push/pause", rm.handlePushPause)
@@ -214,6 +216,7 @@ type phoneAgent struct {
 	PRStatus    string `json:"prStatus,omitempty"` // see pullRequest.status
 	Main        bool   `json:"main,omitempty"`     // runs in the repo's main checkout, so no destroy
 	Started     string `json:"started,omitempty"`  // when the agent started, RFC 3339
+	Issue       string `json:"issue,omitempty"`    // the GitHub issue it was started on: #30 or owner/name#30
 }
 
 func (rm *remote) handleState(w http.ResponseWriter, r *http.Request) {
@@ -640,6 +643,9 @@ func (rm *remote) agents() ([]phoneAgent, error) {
 				if t, ok := agentStarted(r.Checkout); ok {
 					p.Started = t.Format(time.RFC3339)
 				}
+				if t := readTaskJSON(r.Checkout); t != nil && t.Kind == "github" {
+					p.Issue = t.ID
+				}
 				cfg := a.cfgFor(r)
 				p.Review = reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing[ag.WorkspaceID])
 				if pr := rm.branchPR(r.Checkout, r.Branch); pr != nil {
@@ -702,6 +708,16 @@ func (rm *remote) repoNames() []string {
 	return rm.repos
 }
 
+// repoPath is the main checkout of the repo named owner/name, as
+// repoNames has it.
+func (rm *remote) repoPath(name string) (string, bool) {
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	rm.findRepos()
+	p, ok := rm.repoAt[name]
+	return p, ok
+}
+
 // repoDirs are the folders a new repo can go in, new_repos_dir first.
 func (rm *remote) repoDirs() []string {
 	rm.mu.Lock()
@@ -717,8 +733,13 @@ func (rm *remote) findRepos() {
 	}
 	known := knownRepos(rm.a.cfg)
 	rm.repos = []string{}
+	rm.repoAt = map[string]string{}
 	for _, kr := range known {
-		rm.repos = append(rm.repos, ownerName(kr.Path))
+		name := ownerName(kr.Path)
+		rm.repos = append(rm.repos, name)
+		if _, ok := rm.repoAt[name]; !ok {
+			rm.repoAt[name] = kr.Path
+		}
 	}
 	slices.Sort(rm.repos) // by owner, then name
 	rm.repos = slices.Compact(rm.repos)

@@ -393,6 +393,16 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .mv .prBody { max-width: 720px; width: 100%; margin: 0 auto; }
 .moreBtn { display: flex; width: 100%; margin-top: 16px; }
 
+/* a repo's open GitHub issues, each with a Start, in their own view like the merged PRs */
+.iss .body { color: inherit; text-decoration: none; }
+.iss .labels { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.iss .lbl { font-size: 11px; font-weight: 600; line-height: 17px; padding: 0 6px; border-radius: 99px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--dim); border: 1px solid var(--line-strong); }
+.iss .lbl[style] { color: color-mix(in srgb, var(--c) 65%, var(--text)); border-color: color-mix(in srgb, var(--c) 55%, transparent); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.iss .go { flex: none; height: 34px; padding: 0 12px; font-size: 14px; text-decoration: none; }
+.iss .go.on { color: var(--accent); }
+.sheet p a { color: var(--accent); text-decoration: none; font-weight: 600; }
+
 /* an image of the PR on the full screen */
 .zoom { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; overflow: hidden;
   background: rgba(0, 0, 0, var(--a, 1)); touch-action: none; }
@@ -452,7 +462,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <button class="icon-btn theme" id="theme" type="button"></button>
   </header>
   <main>
-    <h2>New work<button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button><button class="icon-btn" id="newRepo" type="button" title="Make a new repo, and start an agent in it" hidden>New repo</button></h2>
+    <h2>New work<button class="icon-btn" id="issues" type="button" title="The repo's open GitHub issues, to start an agent on one" hidden>Issues</button><button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button><button class="icon-btn" id="newRepo" type="button" title="Make a new repo, and start an agent in it" hidden>New repo</button></h2>
     <form class="card new" id="new">
       <textarea id="task" rows="3" placeholder="Describe the outcome or give an issue ID…" autocapitalize="sentences" aria-label="Task"></textarea>
       <div class="photos" id="taskPhotos" hidden></div>
@@ -527,6 +537,21 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <p class="prMsg" id="mergedMsg" hidden></p>
     <div id="mergedList"></div>
     <button class="btn plain moreBtn" id="mergedMore" type="button" hidden>Show more</button>
+  </div>
+</div>
+
+<div id="issuesView" class="view mv" hidden>
+  <header>
+    <button class="back" id="issuesBack" type="button" aria-label="Back to agents"><b>‹</b></button>
+    <div class="title">
+      <h1>Issues</h1>
+      <div class="sub" id="issuesSub"></div>
+    </div>
+    <div class="side" id="issuesLink"></div>
+  </header>
+  <div class="prBody" id="issuesBody">
+    <p class="prMsg" id="issuesMsg" hidden></p>
+    <div class="card prs" id="issuesList" hidden></div>
   </div>
 </div>
 
@@ -786,6 +811,7 @@ function renderHome() {
   setHTML($("#agentCount"), [work || "", waiting ? `<span class="hot">${waiting} need${waiting === 1 ? "s" : ""} you</span>` : ""].filter(Boolean).join(" · "));
   $("#addLoop").hidden = !state.repos.length;
   $("#newRepo").hidden = !state.repoDirs?.length;
+  $("#issues").hidden = !state.gh || !state.repos.length;
   $("#digest").hidden = !state.digest;
   renderList(agents, state.loops || []);
   document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
@@ -1239,6 +1265,7 @@ async function loadState() {
   }
   renderHome();
   if (current) renderAgentHeader();
+  if (!issuesView.hidden) renderIssues();
 }
 
 function schedule() {
@@ -1360,6 +1387,9 @@ function photoBox(id, box, changed) {
     // What the Mac gets: the base64 without the data: prefix.
     body: () => list.length ? { photos: list.map(d => ({ data: d.slice(d.indexOf(",") + 1) })) } : {},
     clear() { if (list.length) { list = []; draw(); } },
+    // take empties the box and gives what was in it; put fills it again.
+    take() { const l = list; list = []; draw(); return l; },
+    put(l) { list = l.slice(); draw(); },
   };
 }
 // Photos take longer to send than text.
@@ -1414,27 +1444,39 @@ $("#new").addEventListener("submit", async e => {
 // list. What you type is kept for each repo until it starts, so a stray tap
 // outside the sheet loses nothing.
 const startTask = $("#startTask");
-let startRepo = "";
+let startRepo = "", startDraft = true, startKey = "", draftPhotos = null;
 const fitStartTask = () => { startTask.style.height = "auto"; startTask.style.height = startTask.scrollHeight + "px"; };
 const syncStartGo = () => { $("#startGo").disabled = !startTask.value.trim() || $("#startGo").dataset.busy === "1"; };
 const startPhotos = photoBox("start", startTask, syncStartGo);
-function startIn(repo) {
+// startIn opens the sheet to start work in repo. With text (an issue), the
+// box has it in place of the repo's draft. The draft stays, with its
+// photos: they are set aside until the box has the repo's draft again.
+function startIn(repo, text, title) {
   const d = $("#startSheet");
   if (!state || d.open) return;
-  if (repo !== startRepo) startPhotos.clear();
+  const key = text ? repo + " " + text : repo;
+  if (key !== startKey) {
+    if (startDraft) draftPhotos = { repo: startRepo, list: startPhotos.take() };
+    else startPhotos.clear();
+    if (!text && draftPhotos?.repo === repo) { startPhotos.put(draftPhotos.list); draftPhotos = null; }
+  }
+  startKey = key;
   startRepo = repo;
-  $("#startTitle").innerHTML = `<b>New work</b>in ${esc(repo)}`;
+  startDraft = !text;
+  const issues = state.gh && !text ? ` · <a href="#issues/${encodeURIComponent(repo)}" data-issues>Issues</a>` : "";
+  $("#startTitle").innerHTML = `<b>${esc(title || "New work")}</b>in ${esc(repo)}${issues}`;
   fillSelect($("#startKind"), state.kinds.map(k => ({ value: k, label: k })), pickedKind());
   fillTune(startTune, true);
   openTune(startTune, false);
-  startTask.value = store.get("task:" + repo) || "";
+  startTask.value = text ? text + " " : store.get("task:" + repo) || "";
   $("#startErr").textContent = "";
   syncStartGo();
   d.showModal();
   fitStartTask();
   startTask.focus();
 }
-startTask.addEventListener("input", () => { store.set("task:" + startRepo, startTask.value); fitStartTask(); syncStartGo(); });
+startTask.addEventListener("input", () => { if (startDraft) store.set("task:" + startRepo, startTask.value); fitStartTask(); syncStartGo(); });
+$("#startTitle").addEventListener("click", e => { if (e.target.closest("[data-issues]")) { issuesPushed = true; $("#startSheet").close(); } });
 startTask.addEventListener("keydown", e => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#startForm").requestSubmit(); }
 });
@@ -1456,7 +1498,7 @@ $("#startForm").addEventListener("submit", async e => {
     // This sheet has no PR switch: the repo's auto_ship decides.
     past.add(text, repo, agent, tune);
     startPhotos.clear();
-    store.set("task:" + repo, "");
+    if (startDraft) store.set("task:" + repo, "");
     $("#startSheet").close();
     haptic();
     toast(r.message);
@@ -1762,6 +1804,7 @@ function goHome() {
 $("#back").addEventListener("click", () => back());
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !mergedView.hidden && !$("#sheet").open) { closeMerged(); return; }
+  if (e.key === "Escape" && !issuesView.hidden && !document.querySelector("dialog[open]")) { closeIssues(); return; }
   if (e.key !== "Escape" || !current || $("#sheet").open) return;
   if (!zoom.hidden) { closeZoom(); return; }
   if (!prView.hidden) { closePR(); return; }
@@ -1860,6 +1903,11 @@ function route() {
   // Keep the list's place: route scrolls back to it when the archive opens and closes.
   if (!current && location.hash === "#merged" && mergedView.hidden) homeScroll = scrollY;
   showMerged(!current && location.hash === "#merged");
+  const im = !current && location.hash.match(/^#issues\/(.+)$/);
+  if (im && issuesView.hidden) homeScroll = scrollY;
+  let imRepo = null;
+  try { imRepo = im ? decodeURIComponent(im[1]) : null; } catch {} // a broken link shows the list
+  showIssues(imRepo);
   if (current && !was) homeScroll = scrollY;
   if (!current && document.activeElement === msg) msg.blur();
   $("#home").hidden = !!current;
@@ -2193,6 +2241,117 @@ async function closeMerged(p = 0) {
   else { history.replaceState(null, "", location.pathname + location.search); route(); }
 }
 
+// Issues: a repo's open GitHub issues at #issues/<owner/name>. Start opens
+// the new work sheet with "#<number>" in the box, so you can add notes, and
+// the agent reads the issue with gh. An issue an agent works on links to it.
+const issuesView = $("#issuesView");
+// issuesPushed: the view was opened with a new history entry, so closing it
+// goes back. Its own flag, as an agent opened from the list hides the view
+// and Back from the agent shows it again.
+let issuesRepo = null, issuesSeq = 0, issuesErr = null, issuesPushed = false;
+const issuesBy = new Map(); // the last list of each repo, shown at once next time
+
+$("#issues").addEventListener("click", async () => {
+  if (!state) return;
+  let repo = $("#repo").value || state.defaultRepo;
+  if (!state.repos.includes(repo)) {
+    const i = await sheet("Issues", "Which repo?", state.repos.map(r => [r]));
+    if (i < 0) return;
+    repo = state.repos[i];
+  }
+  issuesPushed = true;
+  location.hash = "#issues/" + encodeURIComponent(repo);
+});
+$("#issuesBack").addEventListener("click", () => closeIssues());
+// Back from an agent opened here comes back to the issues.
+$("#issuesList").addEventListener("click", e => { if (e.target.closest("a[href^='#a/']")) fromHome = slideIn = true; });
+
+function showIssues(repo) {
+  if (!repo && issuesView.hidden) return;
+  if (repo === issuesRepo && !issuesView.hidden) return;
+  const was = !issuesView.hidden;
+  issuesRepo = repo;
+  for (const a of issuesView.getAnimations()) a.cancel();
+  if (!repo) { issuesView.hidden = true; if (!current) issuesPushed = false; return; }
+  issuesView.hidden = false;
+  $("#issuesBody").scrollTop = 0;
+  if (!was && !calm()) issuesView.animate([{ transform: "translateX(100%)" }, { transform: "none" }], { duration: 380, easing: EASE });
+  issuesErr = null;
+  renderIssues();
+  loadIssues();
+}
+
+async function loadIssues() {
+  const repo = issuesRepo, seq = ++issuesSeq;
+  try {
+    const page = await api("api/issues?repo=" + encodeURIComponent(repo), null, 35000);
+    if (seq !== issuesSeq) return;
+    issuesBy.set(repo, page);
+    issuesErr = null;
+  } catch (err) {
+    if (seq !== issuesSeq) return;
+    issuesErr = err;
+  }
+  renderIssues();
+}
+
+// issueAgent is the agent on issue n of the list: what the Mac said, or an
+// agent that started on it since, from the state.
+function issueAgent(repo, is) {
+  if (is.pane) return { pane: is.pane, name: is.agent };
+  return state?.agents.find(a => !a.main && a.repo === repo && a.issue === "#" + is.number);
+}
+// issueJob is the newest start of issue n from this list, so a row shows
+// that it is starting before the agent is there.
+const issueJob = (repo, n) => state?.jobs.find(j => j.repo === repo && j.text.split(/\s/)[0] === "#" + n);
+
+function issueRow(repo, is) {
+  const labels = (is.labels || []).slice(0, 4).map(l =>
+    `<span class="lbl"${l.color ? ` style="--c:#${esc(l.color)}"` : ""}>${esc(l.name)}</span>`).join("");
+  const who = is.assignees?.length ? "→ " + is.assignees.join(", ") : is.author || "";
+  const a = issueAgent(repo, is), j = !a && issueJob(repo, is.number);
+  const go = a ? `<a class="btn plain go on" href="#a/${encodeURIComponent(a.pane)}" title="${esc(a.name)}">Agent ›</a>`
+    : j && ["waiting", "running"].includes(j.status) ? `<button class="btn plain go" type="button" disabled><span class="spin"></span>Starting</button>`
+    : `<button class="btn plain go" type="button" data-issue="${is.number}">${j?.status === "failed" ? "Try again" : "Start"}</button>`;
+  return `<div class="mpr iss">
+    <a class="body"${is.url ? ` href="${esc(is.url)}"` : ""} target="_blank" rel="noopener">
+      <span class="t">${esc(is.title || "(no title)")}</span>
+      <span class="meta"><span class="tag">#${is.number}</span><span class="repo">${esc(who)}</span><span class="n">· ${esc(ago(is.updatedAt))}</span></span>
+      ${labels ? `<span class="labels">${labels}</span>` : ""}
+    </a>${go}</div>`;
+}
+
+function renderIssues() {
+  if (issuesView.hidden || !issuesRepo) return;
+  const repo = issuesRepo, page = issuesBy.get(repo), list = page?.issues || [];
+  setHTML($("#issuesSub"), esc(repo) + (page ? ` · ${list.length}${page.more ? "+" : ""} open` : ""));
+  setHTML($("#issuesLink"), page?.github ? `<a class="icon-btn" href="https://github.com/${esc(page.github)}/issues" target="_blank" rel="noopener">GitHub ↗</a>` : "");
+  const msg = $("#issuesMsg");
+  msg.textContent = issuesErr ? issuesErr.message : !page ? "Loading…" : !list.length ? "No open issues." : page.more ? `The newest ${list.length}. GitHub has the rest.` : "";
+  msg.hidden = !msg.textContent;
+  msg.classList.toggle("bad", !!issuesErr);
+  $("#issuesList").hidden = !list.length;
+  setHTML($("#issuesList"), list.map(is => issueRow(repo, is)).join(""));
+}
+
+$("#issuesList").addEventListener("click", e => {
+  const b = e.target.closest("[data-issue]");
+  if (!b) return;
+  const is = issuesBy.get(issuesRepo)?.issues.find(x => String(x.number) === b.dataset.issue);
+  if (is) startIn(issuesRepo, "#" + is.number, `#${is.number} ${is.title}`);
+});
+
+// closeIssues slides the view out, from p (0 covers the screen, 1 is off
+// to the right), and goes back to the list.
+async function closeIssues(p = 0) {
+  if (issuesView.hidden || closeIssues.busy) return;
+  closeIssues.busy = true;
+  if (!calm()) await issuesView.animate([{ transform: `translateX(${p * 100}%)` }, { transform: "translateX(100%)" }], { duration: 300, easing: EASE, fill: "forwards" }).finished.catch(() => {});
+  closeIssues.busy = false;
+  if (issuesPushed) history.back();
+  else { history.replaceState(null, "", location.pathname + location.search); route(); }
+}
+
 // Moves between the list and an agent look like an iOS app: the agent slides
 // in from the right over the list, and out again on Back. A home screen app
 // has no swipe back of its own, so there a swipe from the left edge does it.
@@ -2338,6 +2497,7 @@ function edgeSwipe(el, close) {
 if (standalone) {
   edgeSwipe(prView, closePR);
   edgeSwipe(mergedView, closeMerged);
+  edgeSwipe(issuesView, closeIssues);
 }
 
 // iOS shows :active, the pressed look, only when the page listens to touches.
