@@ -1387,6 +1387,9 @@ function photoBox(id, box, changed) {
     // What the Mac gets: the base64 without the data: prefix.
     body: () => list.length ? { photos: list.map(d => ({ data: d.slice(d.indexOf(",") + 1) })) } : {},
     clear() { if (list.length) { list = []; draw(); } },
+    // take empties the box and gives what was in it; put fills it again.
+    take() { const l = list; list = []; draw(); return l; },
+    put(l) { list = l.slice(); draw(); },
   };
 }
 // Photos take longer to send than text.
@@ -1441,16 +1444,23 @@ $("#new").addEventListener("submit", async e => {
 // list. What you type is kept for each repo until it starts, so a stray tap
 // outside the sheet loses nothing.
 const startTask = $("#startTask");
-let startRepo = "", startDraft = true;
+let startRepo = "", startDraft = true, startKey = "", draftPhotos = null;
 const fitStartTask = () => { startTask.style.height = "auto"; startTask.style.height = startTask.scrollHeight + "px"; };
 const syncStartGo = () => { $("#startGo").disabled = !startTask.value.trim() || $("#startGo").dataset.busy === "1"; };
 const startPhotos = photoBox("start", startTask, syncStartGo);
 // startIn opens the sheet to start work in repo. With text (an issue), the
-// box has it in place of the repo's draft, and the draft stays.
+// box has it in place of the repo's draft. The draft stays, with its
+// photos: they are set aside until the box has the repo's draft again.
 function startIn(repo, text, title) {
   const d = $("#startSheet");
   if (!state || d.open) return;
-  if (repo !== startRepo || startDraft !== !text) startPhotos.clear();
+  const key = text ? repo + " " + text : repo;
+  if (key !== startKey) {
+    if (startDraft) draftPhotos = { repo: startRepo, list: startPhotos.take() };
+    else startPhotos.clear();
+    if (!text && draftPhotos?.repo === repo) { startPhotos.put(draftPhotos.list); draftPhotos = null; }
+  }
+  startKey = key;
   startRepo = repo;
   startDraft = !text;
   const issues = state.gh && !text ? ` · <a href="#issues/${encodeURIComponent(repo)}" data-issues>Issues</a>` : "";
@@ -1466,7 +1476,7 @@ function startIn(repo, text, title) {
   startTask.focus();
 }
 startTask.addEventListener("input", () => { if (startDraft) store.set("task:" + startRepo, startTask.value); fitStartTask(); syncStartGo(); });
-$("#startTitle").addEventListener("click", e => { if (e.target.closest("[data-issues]")) { fromList = true; $("#startSheet").close(); } });
+$("#startTitle").addEventListener("click", e => { if (e.target.closest("[data-issues]")) { issuesPushed = true; $("#startSheet").close(); } });
 startTask.addEventListener("keydown", e => {
   if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $("#startForm").requestSubmit(); }
 });
@@ -2235,7 +2245,10 @@ async function closeMerged(p = 0) {
 // the new work sheet with "#<number>" in the box, so you can add notes, and
 // the agent reads the issue with gh. An issue an agent works on links to it.
 const issuesView = $("#issuesView");
-let issuesRepo = null, issuesSeq = 0, issuesErr = null;
+// issuesPushed: the view was opened with a new history entry, so closing it
+// goes back. Its own flag, as an agent opened from the list hides the view
+// and Back from the agent shows it again.
+let issuesRepo = null, issuesSeq = 0, issuesErr = null, issuesPushed = false;
 const issuesBy = new Map(); // the last list of each repo, shown at once next time
 
 $("#issues").addEventListener("click", async () => {
@@ -2246,7 +2259,7 @@ $("#issues").addEventListener("click", async () => {
     if (i < 0) return;
     repo = state.repos[i];
   }
-  fromList = true;
+  issuesPushed = true;
   location.hash = "#issues/" + encodeURIComponent(repo);
 });
 $("#issuesBack").addEventListener("click", () => closeIssues());
@@ -2259,7 +2272,7 @@ function showIssues(repo) {
   const was = !issuesView.hidden;
   issuesRepo = repo;
   for (const a of issuesView.getAnimations()) a.cancel();
-  if (!repo) { issuesView.hidden = true; fromList = false; return; }
+  if (!repo) { issuesView.hidden = true; if (!current) issuesPushed = false; return; }
   issuesView.hidden = false;
   $("#issuesBody").scrollTop = 0;
   if (!was && !calm()) issuesView.animate([{ transform: "translateX(100%)" }, { transform: "none" }], { duration: 380, easing: EASE });
@@ -2335,7 +2348,7 @@ async function closeIssues(p = 0) {
   closeIssues.busy = true;
   if (!calm()) await issuesView.animate([{ transform: `translateX(${p * 100}%)` }, { transform: "translateX(100%)" }], { duration: 300, easing: EASE, fill: "forwards" }).finished.catch(() => {});
   closeIssues.busy = false;
-  if (fromList) history.back();
+  if (issuesPushed) history.back();
   else { history.replaceState(null, "", location.pathname + location.search); route(); }
 }
 
