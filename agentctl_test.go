@@ -2209,6 +2209,32 @@ func TestSkillPaths(t *testing.T) {
 	}
 }
 
+// pi gets the agentctl extension (/destroy) once it is set up; harnesses
+// without extensions get none, and a second run changes nothing.
+func TestEnsureExtension(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got := extensionPaths(); len(got) != 0 {
+		t.Errorf("pi is not set up, but got %v", got)
+	}
+	os.MkdirAll(filepath.Join(home, ".pi", "agent"), 0o755)
+	os.MkdirAll(filepath.Join(home, ".codex"), 0o755)
+	want := filepath.Join(home, ".pi", "agent", "extensions", "agentctl.ts")
+	if got := extensionPaths(); len(got) != 1 || got[0] != want {
+		t.Fatalf("extensionPaths() = %v, want [%s]", got, want)
+	}
+	if changed, err := ensureSkill(); err != nil || !changed {
+		t.Fatalf("ensureSkill() = %v, %v", changed, err)
+	}
+	data, err := os.ReadFile(want)
+	if err != nil || !strings.Contains(string(data), `registerCommand("destroy"`) {
+		t.Fatalf("no /destroy in %s: %v", want, err)
+	}
+	if changed, err := ensureSkill(); err != nil || changed {
+		t.Errorf("second ensureSkill() = %v, %v, want no change", changed, err)
+	}
+}
+
 // A worktree whose folder was deleted is still listed by git, and herdr
 // will not open it. PruneWorktree forgets it and keeps the branch; a
 // locked one git keeps, so it fails and says what to run.

@@ -1,0 +1,1 @@
+{ "name": "agentctl-destroy", "version": "0.1.0", "description": "/destroy in an agentctl worktree runs agentctl destroy, without asking the model" }

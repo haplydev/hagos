@@ -44,6 +44,8 @@ install: dist plugin
 	@mkdir -p $(HOME)/.claude/skills/agentctl && cp skill/SKILL.md $(HOME)/.claude/skills/agentctl/SKILL.md
 	@if [ -d $(HOME)/.codex ]; then mkdir -p $(HOME)/.codex/skills/agentctl && cp skill/SKILL.md $(HOME)/.codex/skills/agentctl/SKILL.md; fi
 	@if [ -d $(HOME)/.pi/agent ]; then mkdir -p $(HOME)/.pi/agent/skills/agentctl && cp skill/SKILL.md $(HOME)/.pi/agent/skills/agentctl/SKILL.md; fi
+	@# pi's /destroy, which runs agentctl destroy without the model.
+	@if [ -d $(HOME)/.pi/agent ]; then mkdir -p $(HOME)/.pi/agent/extensions && cp pi-extension/agentctl.ts $(HOME)/.pi/agent/extensions/agentctl.ts; fi
 	@if [ -d $(HOME)/.gemini ]; then mkdir -p $(HOME)/.gemini/config/skills/agentctl && cp skill/SKILL.md $(HOME)/.gemini/config/skills/agentctl/SKILL.md; fi
 	@# The PR status script for Herdr's tab bar and sidebar, and the destroy
 	@# popup. The Herdr config is the user's, so we only say how to turn it on.
@@ -58,7 +60,8 @@ install: dist plugin
 	@if [ -n "$$(herdr machine list --json 2>/dev/null | grep '"id"')" ]; then echo "Other machines still run the old agentctl: make sync (or agentctl machine sync)"; fi
 
 # The Claude Code mods, for the user: every session draws reviews as a card (agentctl-review)
-# and uploaded photos under the prompt that names them (agentctl-photos).
+# and uploaded photos under the prompt that names them (agentctl-photos), and in a worktree
+# /destroy runs agentctl destroy without the model (agentctl-destroy).
 # The marketplace is a folder, so Claude reads the copy here; /reload-plugins picks up a change.
 PLUGIN := $(HOME)/.local/share/agentctl/claude-plugin
 plugin:
@@ -66,10 +69,10 @@ plugin:
 		mkdir -p $(PLUGIN) && rsync -a --delete --exclude .claude-plugin/types --exclude tests claude-plugin/ $(PLUGIN)/ && \
 		{ claude plugin marketplace list 2>/dev/null | grep -q '❯ agentctl$$' || claude plugin marketplace add $(PLUGIN) >/dev/null; } && \
 		{ claude plugin marketplace update agentctl >/dev/null 2>&1 || true; } && \
-		for m in agentctl-review agentctl-photos; do \
+		for m in agentctl-review agentctl-photos agentctl-destroy; do \
 			claude plugin list 2>/dev/null | grep -q "$$m@agentctl" || claude plugin install $$m@agentctl --scope user >/dev/null || exit 1; \
 		done && \
-		echo "Claude Code mods agentctl-review and agentctl-photos installed (run /reload-plugins in open sessions)"; \
+		echo "Claude Code mods agentctl-review, agentctl-photos and agentctl-destroy installed (run /reload-plugins in open sessions)"; \
 	fi
 
 # agentctl for other machines, which agentctl machine add/sync copies there.
