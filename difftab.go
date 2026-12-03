@@ -1,6 +1,11 @@
 package main
 
-import "os/exec"
+import (
+	"os/exec"
+
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
+)
 
 // The "diff" tab runs hunk on everything the branch changed: commits,
 // uncommitted edits and new files, against where the branch started. hunk
@@ -20,24 +25,24 @@ func hasHunk() bool {
 // setDiffBase points the base ref at the branch's merge-base with origin's
 // default branch. With create false it only moves a ref that exists.
 func setDiffBase(t *target, create bool) error {
-	cur, err := git(t.path, "rev-parse", "--verify", "--quiet", diffBaseRef)
+	cur, err := git.Run(t.path, "rev-parse", "--verify", "--quiet", diffBaseRef)
 	if err != nil && !create {
 		return nil
 	}
 	if base := reviewBase(t); base != cur {
-		_, err := git(t.path, "update-ref", diffBaseRef, base)
+		_, err := git.Run(t.path, "update-ref", diffBaseRef, base)
 		return err
 	}
 	return nil
 }
 
 // updateDiffBases keeps the base ref of every open worktree current.
-func (a *app) updateDiffBases(wss []Workspace) {
+func (a *app) updateDiffBases(wss []mux.Workspace) {
 	for _, w := range wss {
 		if w.Worktree == nil || !w.Worktree.IsLinked {
 			continue
 		}
-		r, err := findRepo(w.Worktree.CheckoutPath)
+		r, err := git.Find(w.Worktree.CheckoutPath)
 		if err != nil {
 			continue
 		}

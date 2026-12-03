@@ -1,0 +1,585 @@
+package fleet
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/proxy"
+)
+
+// EventsHeartbeat is how often `agentctl node events` emits a keep-alive line.
+const EventsHeartbeat = 15 * time.Second
+
+// ReviewFinding is one finding of a review.
+type ReviewFinding struct {
+	N        int    `json:"n"`
+	Title    string `json:"title"`
+	Severity string `json:"severity,omitempty"` // high, medium, low
+	Where    string `json:"where,omitempty"`    // path/to/file.py:120-140
+	Body     string `json:"body,omitempty"`     // the rest, as Markdown
+}
+
+// WorktreeReview is a worktree's review file as the watch last saw it.
+type WorktreeReview struct {
+	At       time.Time       `json:"at"` // when it was written
+	Count    int             `json:"count"`
+	Findings []ReviewFinding `json:"findings,omitempty"`
+}
+
+// RemoteWorktree is a worktree agentctl made, as `node events` sends it.
+type RemoteWorktree struct {
+	Name    string     `json:"name"`
+	Path    string     `json:"path"`
+	Primary string     `json:"primary"`          // the repo's main checkout
+	Repo    string     `json:"repo"`             // the repo's folder name
+	GitHub  string     `json:"github,omitempty"` // owner/name on GitHub
+	Branch  string     `json:"branch"`
+	Task    *EventTask `json:"task,omitempty"`
+	// What an agentctl from before the review, blocked and done events
+	// does not send.
+	Started time.Time       `json:"started,omitzero"`   // when the agent got its task
+	CostUSD float64         `json:"cost_usd,omitempty"` // what its sessions cost so far
+	Review  *WorktreeReview `json:"review,omitempty"`   // the review file, once it is written
+}
+
+// RemoteAgent is one running agent reported by `agentctl node events`.
+type RemoteAgent struct {
+	Pane       string `json:"pane"`
+	Name       string `json:"name"` // the worktree (what go takes)
+	Path       string `json:"path,omitempty"`
+	Agent      string `json:"agent"`   // herdr's agent name
+	Kind       string `json:"kind"`    // claude, codex, ...
+	Status     string `json:"status"`  // working, blocked, done, idle
+	Context    string `json:"context"` // "myapp · you/eng-123"
+	Review     bool   `json:"review"`  // a reviewer in a review tab
+	Destroying bool   `json:"destroying,omitempty"`
+}
+
+// RemoteRoute is one dev-server route reported by `agentctl node events`.
+type RemoteRoute struct {
+	Host      string `json:"host"`
+	Name      string `json:"name"`
+	Repo      string `json:"repo"`
+	Port      int    `json:"port"`
+	Agent     string `json:"agent,omitempty"`
+	Localhost bool   `json:"localhost,omitempty"`
+	HTTPS     bool   `json:"https,omitempty"`
+}
+
+// NodeEvent is one line of `agentctl node events` output.
+type NodeEvent struct {
+	Protocol int           `json:"protocol"`
+	Agents   []RemoteAgent `json:"agents"`
+	Routes   []RemoteRoute `json:"routes"`
+	// The worktrees agentctl made here, for plugin events. nil from an
+	// agentctl that does not send them.
+	Worktrees   *[]RemoteWorktree `json:"worktrees,omitempty"`
+	UnreadRepos []string          `json:"unreadRepos,omitempty"` // repos whose worktrees are unknown now (not gone)
+	Error       string            `json:"error,omitempty"`       // herdr does not answer; the rest is not news
+}
+
+// WorktreeOf picks the worktree an agent is in from list: by path, or by
+// name when the machine's agentctl sends no path and the name is of one.
+func WorktreeOf(list []RemoteWorktree, path, name string) (RemoteWorktree, bool) {
+	var found []RemoteWorktree
+	for _, wt := range list {
+		if path != "" && config.SamePath(wt.Path, path) {
+			return wt, true
+		}
+		if path == "" && wt.Name == name {
+			found = append(found, wt)
+		}
+	}
+	if len(found) == 1 {
+		return found[0], true
+	}
+	return RemoteWorktree{}, false
+}
+
+// Notification decides if a status change is worth telling you about.
+func Notification(old, cur string) (title, sound string, ok bool) {
+	switch {
+	case old == cur:
+		return "", "", false
+	case cur == "blocked":
+		return "needs your input", "Ping", true
+	case old == "working" && (cur == "done" || cur == "idle"):
+		return "is done", "Glass", true
+	}
+	return "", "", false
+}
+
+// AgentEventType is the event for an agent that went from old to cur: the
+// same changes the watch notifies about.
+func AgentEventType(old, cur string) string {
+	switch {
+	case old == cur:
+	case cur == "blocked":
+		return "blocked"
+	case old == "working" && (cur == "done" || cur == "idle"):
+		return "done"
+	}
+	return ""
+}
+
+// Watch is the hub side of the watch service: it follows `agentctl node
+// events` on every other machine over one ssh connection each, and keeps the
+// last state of each. A machine that drops off is retried with backoff; on
+// reconnect its first line is its whole state again, so nothing is missed.
+type Watch struct {
+	mu      sync.Mutex
+	state   map[string]*MachineState
+	running map[string]context.CancelFunc
+	via     map[string]string // how each followed machine is reached
+}
+
+// MachineState is the hub's last known state for one remote machine.
+type MachineState struct {
+	Machine   Machine
+	Event     NodeEvent
+	Online    bool
+	HerdrDown bool // the machine answers, its herdr does not: Event is the last good state
+	Err       string
+}
+
+// NewWatch creates a fleet watcher.
+func NewWatch() *Watch {
+	return &Watch{
+		state:   map[string]*MachineState{},
+		running: map[string]context.CancelFunc{},
+		via:     map[string]string{},
+	}
+}
+
+// Start follows the machines. Every minute it reads the config again, so a
+// machine added (or changed, or removed) while the watch runs is picked up.
+func (fw *Watch) Start(cfg config.Config) {
+	go func() {
+		for {
+			if fresh, err := config.Load(&git.Repo{}); err == nil {
+				cfg = fresh
+			}
+			// herdr failing for a moment must not drop the machines it fills in.
+			if _, err := HerdrMachines(); err == nil {
+				fw.Sync(RemoteMachines(cfg))
+			}
+			time.Sleep(time.Minute)
+		}
+	}()
+}
+
+// Sync reconciles the set of followed remote machines with ms.
+func (fw *Watch) Sync(ms []Machine) {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	want := map[string]bool{}
+	for _, m := range ms {
+		want[m.Name] = true
+		via := m.Target + "|" + m.Session
+		if _, ok := fw.running[m.Name]; ok && fw.via[m.Name] == via {
+			continue
+		}
+		if cancel, ok := fw.running[m.Name]; ok {
+			cancel() // reached another way now
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		fw.running[m.Name], fw.via[m.Name] = cancel, via
+		fw.state[m.Name] = &MachineState{Machine: m}
+		go fw.follow(ctx, m)
+		fmt.Printf("%s  following %s\n", time.Now().Format("15:04:05"), m.Name)
+	}
+	for name, cancel := range fw.running {
+		if !want[name] {
+			cancel()
+			delete(fw.running, name)
+			delete(fw.state, name)
+			delete(fw.via, name)
+		}
+	}
+	fw.saveStatus()
+}
+
+// FleetStatus is which machines the watch can reach, for list, next and
+// name lookups: they skip a machine the watch knows is down instead of
+// waiting for ssh to give up.
+type FleetStatus map[string]MachineStatus
+
+// MachineStatus records whether one machine is currently online.
+type MachineStatus struct {
+	Online bool   `json:"online"`
+	Err    string `json:"err,omitempty"`
+}
+
+// FleetStatusPath returns the status file path written by the watch service.
+func FleetStatusPath() string { return filepath.Join(config.StateDir(), "fleet", "status.json") }
+
+// saveStatus writes FleetStatus; callers hold fw.mu.
+func (fw *Watch) saveStatus() {
+	st := FleetStatus{}
+	for name, s := range fw.state {
+		st[name] = MachineStatus{Online: s.Online, Err: s.Err}
+	}
+	data, _ := json.Marshal(st)
+	if os.MkdirAll(filepath.Dir(FleetStatusPath()), 0o755) == nil {
+		_ = os.WriteFile(FleetStatusPath(), data, 0o644)
+	}
+}
+
+// Reachable splits machines into the ones worth asking and the ones a
+// running watch service knows are down, with why. The watch writes the file
+// at least every minute; an older one (from a watch that stopped, or an
+// older agentctl that does not write it) counts for nothing.
+func Reachable(ms []Machine, watchRunning bool) (up []Machine, down map[string]string) {
+	var st FleetStatus
+	if info, err := os.Stat(FleetStatusPath()); err == nil && time.Since(info.ModTime()) < 3*time.Minute && watchRunning {
+		if data, err := os.ReadFile(FleetStatusPath()); err == nil {
+			_ = json.Unmarshal(data, &st)
+		}
+	}
+	down = map[string]string{}
+	for _, m := range ms {
+		if s, known := st[m.Name]; known && !s.Online {
+			down[m.Name] = config.FirstNonEmpty(s.Err, "offline")
+		} else {
+			up = append(up, m)
+		}
+	}
+	return up, down
+}
+
+func (fw *Watch) follow(ctx context.Context, m Machine) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		gotLine := fw.followOnce(ctx, m)
+		if gotLine {
+			backoff = time.Second
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, time.Minute)
+	}
+}
+
+// followOnce reads one events stream until it ends or goes quiet for three
+// heartbeats. It tells whether any line came.
+func (fw *Watch) followOnce(parent context.Context, m Machine) bool {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	cmd := m.Cmd(ctx, false, m.AgentctlCommand(false, []string{"node", "events"}))
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return false
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		fw.setOffline(m.Name, err.Error())
+		return false
+	}
+	lines := make(chan []byte)
+	var scanErr error
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+		defer close(lines)
+		for sc.Scan() {
+			select {
+			case lines <- append([]byte(nil), sc.Bytes()...):
+			case <-ctx.Done():
+				return
+			}
+		}
+		scanErr = sc.Err()
+	}()
+	got := false
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				err := cmd.Wait()
+				fw.setOffline(m.Name, m.SSHError(FirstErr(scanErr, err, io.EOF), stderr.String()).Error())
+				return got
+			}
+			var ev NodeEvent
+			if json.Unmarshal(line, &ev) != nil {
+				continue
+			}
+			if ev.Protocol != ProtocolVersion {
+				fw.setOffline(m.Name, fmt.Sprintf("speaks protocol %d, this hub %d: agentctl machine sync %s", ev.Protocol, ProtocolVersion, m.Name))
+				cancel()
+				_ = cmd.Wait()
+				return got
+			}
+			got = true
+			fw.mu.Lock()
+			if st, ok := fw.state[m.Name]; ok {
+				if !st.Online {
+					fmt.Printf("%s  %s is online\n", time.Now().Format("15:04:05"), m.Name)
+					st.Online = true
+					fw.saveStatus()
+				}
+				if ev.Error != "" {
+					// Keep what it had: herdr restarting is not every agent gone.
+					if !st.HerdrDown {
+						fmt.Printf("%s  %s: herdr does not answer: %s\n", time.Now().Format("15:04:05"), m.Name, ev.Error)
+					}
+					st.HerdrDown, st.Err = true, ev.Error
+				} else {
+					st.Event, st.HerdrDown, st.Err = ev, false, ""
+				}
+			}
+			fw.mu.Unlock()
+		case <-time.After(3 * EventsHeartbeat):
+			cancel()
+			_ = cmd.Wait()
+			fw.setOffline(m.Name, "no news for 45 seconds")
+			return got
+		}
+	}
+}
+
+// FirstErr returns the first non-nil error in errs.
+func FirstErr(errs ...error) error {
+	for _, e := range errs {
+		if e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (fw *Watch) setOffline(name, why string) {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	st, ok := fw.state[name]
+	if !ok {
+		return
+	}
+	if st.Online || st.Err != why {
+		fmt.Printf("%s  %s is offline: %s\n", time.Now().Format("15:04:05"), name, why)
+	}
+	changed := st.Online
+	st.Online, st.Err = false, why
+	if changed {
+		fw.saveStatus()
+	}
+}
+
+// Snapshot copies the state of every machine.
+func (fw *Watch) Snapshot() []MachineState {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	var out []MachineState
+	for _, st := range fw.state {
+		out = append(out, *st)
+	}
+	return out
+}
+
+// Routes are the apps on other machines, served here on their local names
+// through ssh. A name this machine has itself stays this machine's.
+func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
+	routes := map[string]proxy.Route{}
+	for _, st := range fw.Snapshot() {
+		if !st.Online {
+			continue
+		}
+		m := st.Machine
+		dial := func(ctx context.Context, port int) (net.Conn, error) {
+			return DialSSH(ctx, m, port)
+		}
+		for _, rr := range st.Event.Routes {
+			routes[rr.Host] = proxy.Route{
+				Host: rr.Host, Name: rr.Name, Repo: rr.Repo, Port: rr.Port, Agent: rr.Agent,
+				Localhost: rr.Localhost, HTTPS: rr.HTTPS, HTTPSPort: httpsPort,
+				Machine: m.Name, DialRemote: dial,
+			}
+			index := config.Slugify(rr.Repo, 30) + ".local"
+			routes[index] = proxy.Route{Host: index, Repo: rr.Repo, Index: true, HTTPS: rr.HTTPS, HTTPSPort: httpsPort}
+		}
+	}
+	return routes
+}
+
+// NotifyCallbacks provides explicit notification hooks for RemoteNotifier.
+type NotifyCallbacks struct {
+	AgentEvent func(typ, machine string, wt RemoteWorktree, kind string)
+	WebPush    func(title, body string)
+	EmitNotify func(title, body string)
+	Notify     func(title, body, sound, agent string)
+	UserAway   func() bool
+}
+
+// RemoteNotifier remembers the status of agents on other machines between
+// ticks, like the watch loop does for this machine's.
+type RemoteNotifier struct {
+	cb   NotifyCallbacks
+	prev map[string]string // machine|pane|kind -> status
+	seen map[string]bool   // machines whose first state came
+}
+
+// NewRemoteNotifier creates a RemoteNotifier with explicit callbacks.
+func NewRemoteNotifier(cb NotifyCallbacks) *RemoteNotifier {
+	return &RemoteNotifier{
+		cb:   cb,
+		prev: map[string]string{},
+		seen: map[string]bool{},
+	}
+}
+
+// Tick processes the latest fleet snapshot and fires notifications for changes.
+func (rn *RemoteNotifier) Tick(states []MachineState) {
+	if rn.prev == nil {
+		rn.prev, rn.seen = map[string]string{}, map[string]bool{}
+	}
+	userAway := rn.cb.UserAway
+	if userAway == nil {
+		userAway = DefaultUserAway
+	}
+	away, asked := false, false
+	for _, st := range states {
+		if !st.Online || st.HerdrDown {
+			continue // keep what it had: a reconnect must not notify again
+		}
+		first := !rn.seen[st.Machine.Name]
+		rn.seen[st.Machine.Name] = true
+		live := map[string]bool{}
+		for _, ra := range st.Event.Agents {
+			key := st.Machine.Name + "|" + ra.Pane + "|" + ra.Kind
+			live[key] = true
+			old, seen := rn.prev[key]
+			rn.prev[key] = ra.Status
+			// A new agent that waits right away is stuck at startup (a trust
+			// or login prompt): worth telling. What a machine already had
+			// when the watch started is not news.
+			if first || ra.Destroying || (!seen && ra.Status != "blocked") {
+				continue
+			}
+			name := ra.Name + "@" + st.Machine.Name
+			title, sound, ok := Notification(old, ra.Status)
+			if !ok {
+				continue
+			}
+			if ra.Review {
+				if old != "working" || ra.Status == "blocked" {
+					continue
+				}
+				title = "review is done"
+			} else if st.Event.Worktrees != nil && rn.cb.AgentEvent != nil {
+				if wt, ok := WorktreeOf(*st.Event.Worktrees, ra.Path, ra.Name); ok {
+					rn.cb.AgentEvent(AgentEventType(old, ra.Status), st.Machine.Name, wt, ra.Kind)
+				}
+			}
+			body := ra.Context + " · " + ra.Kind
+			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
+			if rn.cb.WebPush != nil {
+				rn.cb.WebPush(name+" "+title, body)
+			}
+			if !asked {
+				away, asked = userAway(), true
+			}
+			if away {
+				// Both laptops may follow the same machines; only the one
+				// in use shows it. Plugins (ntfy) get it as an event.
+				if rn.cb.EmitNotify != nil {
+					rn.cb.EmitNotify(name+" "+title, body)
+				}
+				continue
+			}
+			if rn.cb.Notify != nil {
+				rn.cb.Notify(name+" "+title, body, sound, name)
+			}
+		}
+		for key := range rn.prev {
+			if strings.HasPrefix(key, st.Machine.Name+"|") && !live[key] {
+				delete(rn.prev, key)
+			}
+		}
+	}
+}
+
+// DefaultUserAway tells whether nobody has used this Mac for 10 minutes.
+func DefaultUserAway() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	out, err := exec.Command("ioreg", "-c", "IOHIDSystem", "-d", "4").Output()
+	if err != nil {
+		return false
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if !strings.Contains(line, `"HIDIdleTime"`) {
+			continue
+		}
+		_, v, _ := strings.Cut(line, "=")
+		ns, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		return err == nil && time.Duration(ns) > 10*time.Minute
+	}
+	return false
+}
+
+// sshConn is a TCP connection to a port on another machine, carried by
+// `ssh -W` over the shared connection. The proxy uses it to reach dev
+// servers there, which usually listen on localhost only.
+type sshConn struct {
+	cmd *exec.Cmd
+	io.Reader
+	io.WriteCloser
+}
+
+// DialSSH opens a tunnelled TCP connection to localhost:port on m via `ssh -W`.
+func DialSSH(_ context.Context, m Machine, port int) (net.Conn, error) {
+	args := m.SSHArgs(false)
+	host := args[len(args)-1]
+	args = append(args[:len(args)-1], "-W", "localhost:"+strconv.Itoa(port), host)
+	cmd := exec.Command(SSHProgram(), args...)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return &sshConn{cmd: cmd, Reader: stdout, WriteCloser: stdin}, nil
+}
+
+func (c *sshConn) Close() error {
+	_ = c.WriteCloser.Close()
+	if c.cmd.Process != nil {
+		_ = c.cmd.Process.Kill()
+	}
+	_ = c.cmd.Wait()
+	return nil
+}
+
+type sshAddr string
+
+func (a sshAddr) Network() string { return "ssh" }
+func (a sshAddr) String() string  { return string(a) }
+
+func (c *sshConn) LocalAddr() net.Addr              { return sshAddr("local") }
+func (c *sshConn) RemoteAddr() net.Addr             { return sshAddr("remote") }
+func (c *sshConn) SetDeadline(time.Time) error      { return nil }
+func (c *sshConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *sshConn) SetWriteDeadline(time.Time) error { return nil }

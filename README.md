@@ -98,7 +98,7 @@ Running `agentctl ENG-123` again reuses the worktree and points you to the runni
 
 ## Harness and model
 
-The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent`, `oh-my-pi` (`omp`), `opencode` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`cursor`, `amp`, ...) start too, but without the agentctl skill. To add a harness, add an entry to `harnesses` in `harness.go`.
+The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent`, `oh-my-pi` (`omp`), `opencode` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`cursor`, `amp`, ...) start too, but without the agentctl skill. To add a harness, add an entry to `harnesses` in `internal/harness/harness.go`.
 
 The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent`, `oh-my-pi` and `opencode` run any provider they are logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
 

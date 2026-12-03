@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // ship pushes a worktree's branch and opens a PR for it (a draft with --draft) (or pushes to
@@ -48,7 +51,7 @@ func (a *app) ship(args []string) error {
 		return fmt.Errorf("%s has uncommitted changes (%s). Commit them first, or ask the agent to", name, strings.Join(files, ", "))
 	}
 	base := reviewBase(t)
-	if ahead, _ := git(t.path, "rev-list", "--count", base+"..HEAD"); ahead == "0" || ahead == "" {
+	if ahead, _ := git.Run(t.path, "rev-list", "--count", base+"..HEAD"); ahead == "0" || ahead == "" {
 		return fmt.Errorf("%s has no commits to ship", name)
 	}
 
@@ -157,7 +160,7 @@ func prKind(draft bool) string {
 // prText builds the PR title and body: the agent's text (see writePRText)
 // or the commit subjects, plus the issue and the review.
 func (a *app) prText(t *target, base string) (string, string) {
-	subjects, _ := git(t.path, "log", "--reverse", "--format=%s", base+"..HEAD")
+	subjects, _ := git.Run(t.path, "log", "--reverse", "--format=%s", base+"..HEAD")
 	lines := strings.Split(subjects, "\n")
 	title := lines[0]
 	agentTitle, agentBody, wrote := readPRFile(t)
@@ -237,7 +240,7 @@ func findPR(dir, branch string) *pullRequest {
 
 // defaultBranch is origin's default branch name (main, master, ...).
 func defaultBranch(t *target) string {
-	if head, err := git(t.repo.Primary, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+	if head, err := git.Run(t.repo.Primary, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		return strings.TrimPrefix(head, "origin/")
 	}
 	return "main"
@@ -283,7 +286,7 @@ func (a *app) writePRText(t *target, base string) error {
 		return nil // written for this commit already
 	}
 	name := filepath.Base(t.path)
-	vars := templateVars(t.repo, t.cfg, t.path, t.branch, name)
+	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name)
 	vars["base"] = shortRef(t.path, base)
 	vars["pr_file"] = prFile
 	vars["issue"] = ""
@@ -292,7 +295,7 @@ func (a *app) writePRText(t *target, base string) error {
 	} else if task.ID != "" {
 		vars["issue"] = fmt.Sprintf(" It is for issue %s (Linear or Sentry): say how the change solves it.", task.ID)
 	}
-	prompt := expand(firstNonEmpty(t.cfg.Prompts["pr"], defaultPRPrompt), vars)
+	prompt := config.Expand(config.FirstNonEmpty(t.cfg.Prompts["pr"], defaultPRPrompt), vars)
 	asked, err := a.askAuthor(t, authorStep{
 		what:   "PR text",
 		file:   prFile,

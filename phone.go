@@ -1,0 +1,154 @@
+package main
+
+import (
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/phone"
+)
+
+//go:embed phone
+var phoneFS embed.FS
+
+func newPhoneServer(a *app) *phone.Server {
+	// Its own app value: handlers run next to the watch loop, with r == nil
+	// so gcPlan covers all repos.
+	pa := &app{o: a.o, cfg: a.cfg, h: a.h}
+	static, _ := fs.Sub(phoneFS, "phone")
+
+	var gcMu sync.Mutex
+	gcTargets := map[string]*target{}
+	toGCItems := func(items []gcItem) []phone.GCItem {
+		out := make([]phone.GCItem, 0, len(items))
+		for _, it := range items {
+			out = append(out, phone.GCItem{
+				Name: filepath.Base(it.t.path),
+				Repo: it.t.repo.Name,
+				Path: it.t.path,
+				Why:  it.reason,
+			})
+		}
+		return out
+	}
+
+	return phone.New(phone.Deps{
+		StaticFS:    static,
+		Cfg:         pa.cfg,
+		Session:     pa.o.session,
+		Mux:         pa.h,
+		Subcommands: subcommands,
+		IsNonPromptTask: func(word string) bool {
+			t := parseTask([]string{word}, "", config.Config{})
+			return t.Kind != "prompt" || strings.HasPrefix(word, "http")
+		},
+		ReviewTabIDs: pa.reviewTabIDs,
+		ReviewState: func(r *git.Repo, cfg config.Config, reviewing bool) string {
+			return reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing)
+		},
+		CfgFor:       pa.cfgFor,
+		DescribeWork: describeWork,
+		ReadTaskJSON: readTaskJSON,
+		FindPR: func(path, branch string) *phone.PRSummary {
+			pr := findPR(path, branch)
+			if pr == nil {
+				return nil
+			}
+			return &phone.PRSummary{Number: pr.Number, URL: pr.URL, Status: pr.status()}
+		},
+		LostWork: func(r *git.Repo, cfg config.Config) []string {
+			return lostWork(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, false)
+		},
+		StartDestroy: startDestroy,
+		ShowPhotos:   showPhotos,
+		EmitFailed: func(repo, text, errMsg string) {
+			emitEvent(pluginEvent{
+				Type:    "failed",
+				Machine: fleet.LocalName(),
+				Repo:    repo,
+				Start:   text,
+				Task:    startTask(text, pa.cfg),
+				Error:   errMsg,
+			})
+		},
+		TryLockGC: gcRunning.TryLock,
+		UnlockGC:  gcRunning.Unlock,
+		GCPlan: func() (remove, keep []phone.GCItem) {
+			rem, kp := pa.gcPlan(nil)
+			gcMu.Lock()
+			gcTargets = make(map[string]*target, len(rem))
+			for _, it := range rem {
+				gcTargets[it.t.path] = it.t
+			}
+			gcMu.Unlock()
+			return toGCItems(rem), toGCItems(kp)
+		},
+		GCRemove: func(path string) error {
+			gcMu.Lock()
+			t := gcTargets[path]
+			gcMu.Unlock()
+			if t == nil {
+				return fmt.Errorf("worktree %s is no longer in gc plan", path)
+			}
+			return pa.removeWorktree(t, false)
+		},
+		HasDigest:        func() bool { return latestDigestPage() != "" },
+		HandleDigest:     handleDigestLatest,
+		HandleDigestFile: handleDigestFile,
+		LoopTemplate:     loopTemplateDeps(),
+	})
+}
+
+// attachNote is what a new agent's prompt says about the --attach files.
+func (a *app) attachNote(dir string) string {
+	rels := phone.AttachFiles(dir, a.o.attach)
+	if len(rels) == 0 {
+		return ""
+	}
+	return "\n\nThese files belong to the task. Look at them first: " + strings.Join(rels, ", ")
+}
+
+// agentctl phone puts the phone app on your tailnet; agentctl phone off
+// takes it off.
+func (a *app) phone(args []string) error {
+	if len(args) == 1 && args[0] == "off" {
+		unserve(phone.TailPort)
+		fmt.Println("The phone app is off your tailnet.")
+		return nil
+	}
+	if len(args) > 0 {
+		return errors.New("usage: agentctl phone [off]")
+	}
+	host, err := tailnetName()
+	if err != nil {
+		return err
+	}
+	out, err := exec.Command("tailscale", "serve", "--bg", "--yes", fmt.Sprintf("--https=%d", phone.TailPort),
+		fmt.Sprintf("http://127.0.0.1:%d", phone.LocalPort)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	url := fmt.Sprintf("https://%s:%d", host, phone.TailPort)
+	fmt.Printf("The phone app is on your tailnet at\n\n  %s\n\n%s\n", url, terminalQR(url))
+	fmt.Println("Open it on your phone (with Tailscale on), then Share → Add to Home Screen.")
+	fmt.Println("Only your own Tailscale user gets in. Turn it off with: agentctl phone off")
+	if !watchServiceRunning() {
+		fmt.Println("\n! The watch service runs the app, and it is not running. Start it with: agentctl watch --install")
+	}
+	fmt.Printf(`
+To start work from the share sheet (Linear, Sentry, Safari) or Siri, make a
+Shortcut: "Receive text and URLs from Share Sheet", then "Get Contents of URL"
+with %s/api/start, method POST, request body JSON with
+text = Shortcut Input (add repo = <name> to pick the repo), then
+"Show Result". The Mac answers with what it starts.
+`, url)
+	return nil
+}

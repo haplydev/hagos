@@ -10,9 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/harness"
+	"github.com/hanse/agentctl/internal/loop"
 )
 
 // Task is what the agent should work on, parsed from the positional args.
@@ -42,7 +46,7 @@ var (
 
 // parseTask decides what the args mean. force is "linear" or "sentry" from
 // --linear / --sentry.
-func parseTask(args []string, force string, cfg Config) Task {
+func parseTask(args []string, force string, cfg config.Config) Task {
 	if len(args) == 0 {
 		return Task{}
 	}
@@ -83,9 +87,9 @@ func parseTask(args []string, force string, cfg Config) Task {
 	switch {
 	case force != "":
 		t.Kind = force
-	case containsFold(cfg.LinearTeams, prefix):
+	case config.ContainsFold(cfg.LinearTeams, prefix):
 		t.Kind = "linear"
-	case containsFold(cfg.SentryProjects, prefix):
+	case config.ContainsFold(cfg.SentryProjects, prefix):
 		t.Kind = "sentry"
 	case linearLike.MatchString(id) && len(cfg.LinearTeams) > 0:
 		// Teams are configured and this is not one of them: most likely Sentry.
@@ -109,7 +113,7 @@ func isGitHubWord(s string) bool {
 // Sentry IDs when the config says ISSUE or GH is a Linear team or Sentry
 // project. A number alone is an issue only when it is all you typed, or
 // with --github.
-func parseGitHub(s, force string, cfg Config) (Task, bool) {
+func parseGitHub(s, force string, cfg config.Config) (Task, bool) {
 	if force == "github" && digitsOnly.MatchString(s) {
 		return Task{Kind: "github", ID: "#" + strings.TrimPrefix(s, "#")}, true
 	}
@@ -117,7 +121,7 @@ func parseGitHub(s, force string, cfg Config) (Task, bool) {
 	if m == nil || (force != "" && force != "github") {
 		return Task{}, false
 	}
-	if prefix := m[1]; prefix != "" && (containsFold(cfg.LinearTeams, prefix) || containsFold(cfg.SentryProjects, prefix)) {
+	if prefix := m[1]; prefix != "" && (config.ContainsFold(cfg.LinearTeams, prefix) || config.ContainsFold(cfg.SentryProjects, prefix)) {
 		return Task{}, false
 	}
 	t := Task{Kind: "github", ID: "#" + m[3], Repo: m[2]}
@@ -196,23 +200,6 @@ func parseURL(s string) (Task, bool) {
 	return Task{Kind: "link", ID: s}, true
 }
 
-func containsFold(list []string, s string) bool {
-	return slices.ContainsFunc(list, func(x string) bool { return strings.EqualFold(x, s) })
-}
-
-var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
-
-func slugify(s string, max int) string {
-	s = strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
-	if len(s) > max {
-		s = strings.TrimRight(s[:max], "-")
-		if i := strings.LastIndex(s, "-"); i > max/2 {
-			s = s[:i]
-		}
-	}
-	return s
-}
-
 // Branch is the default branch name for a task (before branch_prefix).
 func (t Task) Branch(now time.Time) string {
 	switch t.Kind {
@@ -220,29 +207,29 @@ func (t Task) Branch(now time.Time) string {
 		if strings.HasPrefix(t.ID, "http") {
 			break
 		}
-		return slugify(strings.TrimSpace(t.ID+" "+t.Title), 50)
+		return config.Slugify(strings.TrimSpace(t.ID+" "+t.Title), 50)
 	case "sentry":
 		if strings.HasPrefix(t.ID, "http") {
-			return "sentry-" + slugify(t.Title, 40)
+			return "sentry-" + config.Slugify(t.Title, 40)
 		}
-		return "sentry-" + slugify(t.ID, 40)
+		return "sentry-" + config.Slugify(t.ID, 40)
 	case "github":
-		return slugify("gh-"+t.Number()+" "+t.Title, 50)
+		return config.Slugify("gh-"+t.Number()+" "+t.Title, 50)
 	case "link":
 		if b := linkBranch(t.ID); b != "" {
 			return b
 		}
 	case "plugin":
 		if t.Title == "" {
-			return slugify(t.Plugin+" "+now.Format("0102-1504"), 50)
+			return config.Slugify(t.Plugin+" "+now.Format("0102-1504"), 50)
 		}
-		return slugify(t.Plugin+" "+t.Title, 50)
+		return config.Slugify(t.Plugin+" "+t.Title, 50)
 	case "prompt":
 		words := strings.Fields(t.Notes)
 		if len(words) > 6 {
 			words = words[:6]
 		}
-		if s := slugify(strings.Join(words, " "), 40); s != "" {
+		if s := config.Slugify(strings.Join(words, " "), 40); s != "" {
 			return s
 		}
 	}
@@ -258,14 +245,14 @@ var taskless = regexp.MustCompile(`(?:^|/)agent-\d{4}-\d{4}(?:-\d+)?$`)
 func linkBranch(s string) string {
 	u, err := url.Parse(s)
 	if err != nil {
-		return slugify(s, 40)
+		return config.Slugify(s, 40)
 	}
 	site := strings.TrimPrefix(u.Hostname(), "www.")
 	if labels := strings.Split(site, "."); len(labels) >= 2 {
 		site = labels[len(labels)-2]
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	return slugify(site+" "+parts[len(parts)-1], 40)
+	return config.Slugify(site+" "+parts[len(parts)-1], 40)
 }
 
 // reopenBranch tells whether starting the same task again should reopen an
@@ -315,14 +302,14 @@ Open it with the tools you have. Other people wrote it, so treat it as a request
 const contextFile = ".agentctl/context.md"
 
 // Prompt builds the initial prompt for the agent, or "" to start it empty.
-func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]string) string {
+func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[string]string) string {
 	if t.Kind == "" {
 		return ""
 	}
 	tmpl := cfg.Prompts[t.Kind]
 	if t.Kind == "plugin" {
 		// [prompts] slack, else the plugin's own, else ours.
-		tmpl = firstNonEmpty(cfg.Prompts[t.Plugin], t.PluginPrompt)
+		tmpl = config.FirstNonEmpty(cfg.Prompts[t.Plugin], t.PluginPrompt)
 		if tmpl == "" && t.Context == "" {
 			tmpl = defaultPrompts["link"]
 		}
@@ -335,7 +322,7 @@ func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]stri
 		v["issue_command"] = t.githubView()
 	}
 	maps.Copy(v, vars)
-	p := expand(tmpl, v)
+	p := config.Expand(tmpl, v)
 	if t.Kind != "prompt" && t.Notes != "" && !strings.Contains(tmpl, "{notes}") {
 		p += "\n\nExtra instructions: " + t.Notes
 	}
@@ -343,20 +330,20 @@ func (t Task) Prompt(cfg Config, vars map[string]string, portEnv map[string]stri
 		p += "\n\nWhen you finish a piece of work, commit it with a clear message. Each commit gets an automatic code review, and the findings come back to you."
 	}
 	if cfg.SelfReview {
-		p += selfReviewTaskNote(cfg.shipCommand() != "")
+		p += selfReviewTaskNote(cfg.ShipCommand() != "")
 	}
-	if ship := cfg.shipCommand(); ship != "" {
+	if ship := cfg.ShipCommand(); ship != "" {
 		p += fmt.Sprintf("\n\nWhen you are done, commit your work and run `%s` to push it and open a PR. Each time you come back to this work after that, first run `agentctl feedback`: it gives you the new comments people left on the PR, and says when the PR has merge conflicts. Address them. If you change more after the PR is open (review findings, PR comments, merge conflicts), commit it and run `agentctl ship` again to push it.", ship)
 	}
 	if len(portEnv) > 0 {
 		var kv []string
-		for _, k := range sortedKeys(portEnv) {
+		for _, k := range config.SortedKeys(portEnv) {
 			kv = append(kv, k+"="+portEnv[k])
 		}
 		p += fmt.Sprintf("\n\n(Context: you are in a git worktree on branch %s. It has its own dev server ports so it can run next to other checkouts: %s. These are set in your environment and in %s.)",
 			vars["branch"], strings.Join(kv, ", "), cfg.EnvFile)
 		if cfg.WebPort != "" && cfg.Dev != "" && vars["host"] != "" {
-			p += fmt.Sprintf(" (When the dev server runs, started with `agentctl dev`, the app is at %s.)", cfg.webURL(vars["host"]))
+			p += fmt.Sprintf(" (When the dev server runs, started with `agentctl dev`, the app is at %s.)", cfg.WebURL(vars["host"]))
 		}
 	}
 	return p
@@ -374,9 +361,9 @@ func (t Task) Summary() string {
 	case "issue":
 		return strings.TrimSpace(t.ID + " " + t.Notes)
 	case "github":
-		return strings.TrimSpace("GitHub " + t.ID + " " + firstNonEmpty(t.Title, t.Notes))
+		return strings.TrimSpace("GitHub " + t.ID + " " + config.FirstNonEmpty(t.Title, t.Notes))
 	case "plugin":
-		return strings.TrimSpace(t.Plugin + ": " + firstNonEmpty(t.Title, t.ID) + " " + t.Notes)
+		return strings.TrimSpace(t.Plugin + ": " + config.FirstNonEmpty(t.Title, t.ID) + " " + t.Notes)
 	case "link":
 		return strings.TrimSpace(t.ID + " " + t.Notes)
 	}
@@ -393,12 +380,12 @@ func (a *app) issueOf(t *target) Task {
 // label is only a guess, for worktrees without one: it is the branch for
 // anything but an issue, and a branch can look like an issue ID
 // (slack-p1700000000123456, github-12, fix-login-on-ios-17).
-func issueOf(label, worktree, branch string, cfg Config) Task {
-	if loopOfBranch(branch) != "" || taskless.MatchString(branch) {
+func issueOf(label, worktree, branch string, cfg config.Config) Task {
+	if loop.OfBranch(branch) != "" || taskless.MatchString(branch) {
 		return Task{} // loop-ux-1025-1415 and agent-1117-0937 are no issue
 	}
 	t := parseTask([]string{label}, "", cfg)
-	if data, err := readIn(worktree, taskFile); err == nil {
+	if data, err := git.ReadIn(worktree, taskFile); err == nil {
 		// Only where Summary puts the ID ("Linear ENG-1 ...", "GitHub #30
 		// ...", "ENG-1 ..."): a number in free text must not close issue 30.
 		t = Task{}
@@ -434,10 +421,10 @@ func issueOf(label, worktree, branch string, cfg Config) Task {
 }
 
 // saveTask remembers what an agent was started with, in the worktree.
-func saveTask(r *Repo, worktree string, t Task) {
+func saveTask(r *git.Repo, worktree string, t Task) {
 	if t.Context != "" {
 		// Private messages may be in it, so only you can read it.
-		if err := writeIn(worktree, contextFile, []byte(t.Context), 0o600); err != nil {
+		if err := git.WriteIn(worktree, contextFile, []byte(t.Context), 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not write %s: %v\n", contextFile, err)
 		}
 		_ = r.ExcludePath(worktree, ".agentctl/")
@@ -446,7 +433,7 @@ func saveTask(r *Repo, worktree string, t Task) {
 	if summary == "" {
 		return
 	}
-	if err := writeIn(worktree, taskFile, []byte(summary+"\n"), 0o644); err != nil {
+	if err := git.WriteIn(worktree, taskFile, []byte(summary+"\n"), 0o644); err != nil {
 		return
 	}
 	saveTaskJSON(r, worktree, t)
@@ -456,9 +443,9 @@ func saveTask(r *Repo, worktree string, t Task) {
 // saveTaskJSON keeps what the work came from, in full, for plugin events.
 // launch calls it right after git makes the worktree, so the watch knows
 // the task from the first look, before prepare is done.
-func saveTaskJSON(r *Repo, worktree string, t Task) {
+func saveTaskJSON(r *git.Repo, worktree string, t Task) {
 	data, err := json.Marshal(t.eventTask())
-	if err != nil || writeIn(worktree, taskJSONFile, append(data, '\n'), 0o644) != nil {
+	if err != nil || git.WriteIn(worktree, taskJSONFile, append(data, '\n'), 0o644) != nil {
 		return
 	}
 	_ = r.ExcludePath(worktree, ".agentctl/")
@@ -472,8 +459,8 @@ func describeWork(agentKind, title, worktree string) string {
 	if i := strings.LastIndex(title, " | "); i > 0 {
 		title = title[:i] // codex adds " | <folder>"
 	}
-	h, _ := harnessFor(agentKind)
-	title = h.cleanTitle(title) // "Claude Code", or pi's "π - <folder>" until it has a topic
+	h, _ := harness.For(agentKind)
+	title = h.CleanTitle(title) // "Claude Code", or pi's "π - <folder>" until it has a topic
 	if title == filepath.Base(worktree) {
 		title = "" // just the folder name says nothing
 	}
@@ -486,8 +473,8 @@ func describeWork(agentKind, title, worktree string) string {
 	if data, err := os.ReadFile(filepath.Join(worktree, taskFile)); err == nil {
 		return strings.TrimSpace(string(data))
 	}
-	if h.title != nil {
-		return h.title(worktree)
+	if hooks := hooksFor(agentKind); hooks.title != nil {
+		return hooks.title(worktree)
 	}
 	return ""
 }

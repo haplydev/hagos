@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 func TestDigestConfig(t *testing.T) {
@@ -19,39 +22,39 @@ func TestDigestConfig(t *testing.T) {
 	write := func(name, text string) { os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644) }
 
 	write("config.toml", "[digest]\nat = [\"06:30\"]\nrepos = [\"myapp\"]\n")
-	cfg, err := loadConfig(&Repo{})
+	cfg, err := config.Load(&git.Repo{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Digest == nil || cfg.Digest.At[0] != "06:30" || cfg.Digest.Repos[0] != "myapp" || cfg.Digest.model() != "sonnet" {
+	if cfg.Digest == nil || cfg.Digest.At[0] != "06:30" || cfg.Digest.Repos[0] != "myapp" || cfg.Digest.ModelName() != "sonnet" {
 		t.Errorf("digest = %+v", cfg.Digest)
 	}
 
 	// Without at it comes at 07:00.
-	if got := (DigestConfig{}).schedule().nextAt(time.Date(2026, 11, 12, 8, 0, 0, 0, time.Local)); got != time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local) {
+	if got := (config.DigestConfig{}).Schedule().NextAt(time.Date(2026, 11, 12, 8, 0, 0, 0, time.Local)); got != time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local) {
 		t.Errorf("next = %v", got)
 	}
 
 	write("config.toml", "[digest]\nat = [\"7am\"]\n")
-	if _, err := loadConfig(&Repo{}); err == nil || !strings.Contains(err.Error(), "digest.at") {
+	if _, err := config.Load(&git.Repo{}); err == nil || !strings.Contains(err.Error(), "digest.at") {
 		t.Errorf("bad at: %v", err)
 	}
 
 	write("config.toml", "[repos.myapp.digest]\nat = [\"07:00\"]\n")
-	if _, err := loadConfig(&Repo{}); err == nil || !strings.Contains(err.Error(), "top level") {
+	if _, err := config.Load(&git.Repo{}); err == nil || !strings.Contains(err.Error(), "top level") {
 		t.Errorf("digest in a repo: %v", err)
 	}
 
 	// The hub's digest is the hub's: it does not run on the machines it syncs to.
 	write("config.toml", "")
-	write(hubConfigFile, "[digest]\n")
-	if cfg, err := loadConfig(&Repo{}); err != nil || cfg.Digest != nil {
+	write(config.HubConfigFile, "[digest]\n")
+	if cfg, err := config.Load(&git.Repo{}); err != nil || cfg.Digest != nil {
 		t.Errorf("hub digest = %+v, %v", cfg.Digest, err)
 	}
 
 	repo := t.TempDir()
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[digest]\n"), 0o644)
-	if _, err := loadConfig(&Repo{Primary: repo, Name: "x"}); err == nil || !strings.Contains(err.Error(), "home config") {
+	if _, err := config.Load(&git.Repo{Primary: repo, Name: "x"}); err == nil || !strings.Contains(err.Error(), "home config") {
 		t.Errorf("digest in .agentctl.toml: %v", err)
 	}
 }
@@ -67,7 +70,7 @@ func TestRepoChangesSince(t *testing.T) {
 		run(other, "add", ".")
 		run(other, "commit", "-qm", msg)
 	}
-	r := knownRepo{Name: "repo", Path: primary}
+	r := config.KnownRepo{Name: "repo", Path: primary}
 	first := repoChangesSince(r, "", time.Now().Add(-time.Hour), true)
 	if first.Ref != "origin/main" || len(first.Commits) != 1 || first.Commits[0].Subject != "init" {
 		t.Fatalf("first = %+v", first)

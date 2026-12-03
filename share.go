@@ -11,6 +11,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // agentctl share <name> makes a worktree's app reachable from the devices on
@@ -124,12 +127,12 @@ func (a *app) share(args []string, on bool) error {
 			return nil
 		}
 		unserve(st.Port)
-		_ = removeIn(t.path, shareFile)
+		_ = git.RemoveIn(t.path, shareFile)
 		if isMain {
 			fmt.Printf("%s is no longer shared.\n", name)
 			return nil
 		}
-		local := t.cfg.webURL(hostName(t.repo.Name, t.path))
+		local := t.cfg.WebURL(config.HostName(t.repo.Name, t.path))
 		if err := applyURL(t, local); err != nil {
 			return err
 		}
@@ -188,7 +191,7 @@ func (a *app) share(args []string, on bool) error {
 	url := fmt.Sprintf("https://%s:%d", host, port)
 	st := shareState{URL: url, Port: port}
 	data, _ := json.Marshal(st)
-	if err := writeIn(t.path, shareFile, data, 0o644); err != nil {
+	if err := git.WriteIn(t.path, shareFile, data, 0o644); err != nil {
 		unserve(port)
 		return err
 	}
@@ -217,7 +220,7 @@ func unserve(port int) {
 func applyURL(t *target, url string) error {
 	envPath := filepath.Join(t.path, t.cfg.EnvFile)
 	fileEnv := readEnv(envPath)
-	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["url"] = url
 	setNumber(vars, "n", fileEnv[slotVar])
 	for k, v := range fileEnv {
@@ -228,7 +231,7 @@ func applyURL(t *target, url string) error {
 	update := map[string]string{}
 	for k, v := range t.cfg.Env {
 		if strings.Contains(v, "{url}") {
-			update[k] = expand(v, vars)
+			update[k] = config.Expand(v, vars)
 		}
 	}
 	if len(update) > 0 {
@@ -236,7 +239,7 @@ func applyURL(t *target, url string) error {
 			return err
 		}
 	}
-	return writeFiles(t.repo, t.cfg, t.path, vars)
+	return config.WriteFiles(t.repo, t.cfg, t.path, vars)
 }
 
 // restartDev restarts the worktree's dev server so it picks up the new URL.

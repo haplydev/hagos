@@ -1,0 +1,221 @@
+package fleet
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/hanse/agentctl/internal/config"
+)
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "agentctl-fleet-test-*")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_STATE_HOME", dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func TestSplitAt(t *testing.T) {
+	tests := []struct{ in, name, machine string }{
+		{"eng-123@vm-1", "eng-123", "vm-1"},
+		{"myapp/eng-123@vm-1", "myapp/eng-123", "vm-1"},
+		{"eng-123", "eng-123", ""},
+		{"@vm-1", "@vm-1", ""},
+		{"eng-123@", "eng-123@", ""},
+		{"mail bob@example.com", "mail bob@example.com", ""},
+		{"https://x@y.com/a", "https://x@y.com/a", ""},
+	}
+	for _, tt := range tests {
+		if n, m := SplitAt(tt.in); n != tt.name || m != tt.machine {
+			t.Errorf("SplitAt(%q) = %q, %q; want %q, %q", tt.in, n, m, tt.name, tt.machine)
+		}
+	}
+}
+
+func TestForwardArgs(t *testing.T) {
+	got := ForwardArgs([]string{"--on", "vm-1", "ship", "eng-1@vm-1", "--draft", "--session=x", "--", "--on", "a@b"}, "eng-1")
+	want := []string{"ship", "eng-1", "--draft", "--", "--on", "a@b"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ForwardArgs = %q, want %q", got, want)
+	}
+}
+
+func TestSSHHost(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"workbox":                   {"workbox", ""},
+		"me@host":                   {"me@host", ""},
+		"ssh://me@server:2222":      {"me@server", "2222"},
+		"ssh://server":              {"server", ""},
+		"ssh://me@[2001:db8::1]:22": {"me@2001:db8::1", "22"},
+	} {
+		if h, p := SSHHost(in); h != want[0] || p != want[1] {
+			t.Errorf("SSHHost(%q) = %q %q, want %q %q", in, h, p, want[0], want[1])
+		}
+	}
+}
+
+func TestGoPlatform(t *testing.T) {
+	for in, want := range map[string][2]string{
+		"Linux x86_64\n": {"linux", "amd64"},
+		"Linux aarch64":  {"linux", "arm64"},
+		"Darwin arm64":   {"darwin", "arm64"},
+		"":               {"linux", "amd64"},
+	} {
+		if osName, arch := GoPlatform(in); osName != want[0] || arch != want[1] {
+			t.Errorf("GoPlatform(%q) = %s/%s", in, osName, arch)
+		}
+	}
+}
+
+func TestPickNumbers(t *testing.T) {
+	if got := PickNumbers("3, 1 9 1", 4); !reflect.DeepEqual(got, []int{0, 2}) {
+		t.Errorf("PickNumbers = %v", got)
+	}
+	if got := PickNumbers("all", 3); !reflect.DeepEqual(got, []int{0, 1, 2}) {
+		t.Errorf("PickNumbers all = %v", got)
+	}
+	if got := PickNumbers("", 3); len(got) != 0 {
+		t.Errorf("PickNumbers empty = %v", got)
+	}
+}
+
+func TestCloneTarget(t *testing.T) {
+	home, _ := os.UserHomeDir()
+	if got := CloneTarget(filepath.Join(home, "dev", "github.com", "o", "r")); got != "dev/github.com/o/r" {
+		t.Error(got)
+	}
+	if got := CloneTarget("/opt/src/r"); got != "dev/r" {
+		t.Error(got)
+	}
+}
+
+func TestAccepts(t *testing.T) {
+	vm := Machine{Name: "vm-1", Cfg: config.MachineConfig{Account: "personal", Repos: []string{"hobby"}}}
+	if why := Accepts(vm, "hobby", config.Config{Account: "personal"}); why != "" {
+		t.Errorf("should accept: %s", why)
+	}
+	if why := Accepts(vm, "hobby", config.Config{Account: "work"}); !strings.Contains(why, "account") {
+		t.Errorf("work repo on a personal machine: %q", why)
+	}
+	if why := Accepts(vm, "other", config.Config{}); !strings.Contains(why, "does not take") {
+		t.Errorf("repo not in repos: %q", why)
+	}
+}
+
+func TestBusyLess(t *testing.T) {
+	c := func(name string, agents int, load float64, sleeps bool) Candidate {
+		return Candidate{Machine: Machine{Name: name, Cfg: config.MachineConfig{Sleeps: sleeps}}, Info: &NodeInfo{Agents: agents, Load: load, CPUs: 4}}
+	}
+	list := []Candidate{c("air", 0, 0, true), c("vm-1", 3, 1, false), c("vm-2", 1, 3, false), c("vm-3", 1, 0.5, false)}
+	slices.SortStableFunc(list, func(a, b Candidate) int {
+		if BusyLess(a, b) {
+			return -1
+		}
+		if BusyLess(b, a) {
+			return 1
+		}
+		return 0
+	})
+	var names []string
+	for _, x := range list {
+		names = append(names, x.Machine.Name)
+	}
+	if want := []string{"vm-3", "vm-2", "vm-1", "air"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("order = %v, want %v", names, want)
+	}
+}
+
+func TestMachinesFor(t *testing.T) {
+	t.Setenv("AGENTCTL_MACHINES", `[{"id":"a1","label":"vm-1","target":"vm-1","session":"default","enabled":true},
+		{"id":"a2","label":"vm-2","target":"vm-2","session":"default","enabled":true},
+		{"id":"a3","label":"old","target":"old","session":"default","enabled":false},
+		{"id":"a4","label":"herdr-only","target":"x","session":"default","enabled":true}]`)
+	t.Setenv("AGENTCTL_PROTOCOL", "")
+	cfg := config.Default()
+	cfg.Machines = map[string]config.MachineConfig{"vm-1": {Group: "hetzner"}, "vm-2": {Group: "hetzner"}}
+	names := func(ms []Machine) []string {
+		var out []string
+		for _, m := range ms {
+			out = append(out, m.Name)
+		}
+		return out
+	}
+	ms, err := MachinesFor(cfg, "hetzner")
+	if err != nil || !reflect.DeepEqual(names(ms), []string{"vm-1", "vm-2"}) {
+		t.Errorf("group: %v %v", names(ms), err)
+	}
+	if ms, _ := MachinesFor(cfg, "any"); len(ms) != 3 || !ms[0].Local {
+		t.Errorf("any: %v", names(ms))
+	}
+	if ms, _ := MachinesFor(cfg, "a2"); len(ms) != 1 || ms[0].Name != "vm-2" {
+		t.Errorf("by id: %v", names(ms))
+	}
+	if _, err := MachinesFor(cfg, "old"); err == nil {
+		t.Error("a disabled machine is not in the fleet")
+	}
+	if _, err := MachinesFor(cfg, "herdr-only"); err == nil {
+		t.Error("a machine without [machines.<label>] is not in the fleet")
+	}
+	if ms, _ := MachinesFor(cfg, "local"); len(ms) != 1 || !ms[0].Local {
+		t.Errorf("local: %v", names(ms))
+	}
+}
+
+func TestMachinesFromConfigWithoutHerdr(t *testing.T) {
+	t.Setenv("AGENTCTL_MACHINES", "[]") // herdr knows nothing
+	t.Setenv("AGENTCTL_PROTOCOL", "")
+	cfg := config.Default()
+	cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "dev@vm-1"}, "hand-written": {}, "local": {Account: "work"}}
+	ms := Machines(cfg)
+	if len(ms) != 2 || !ms[0].Local || ms[0].Cfg.Account != "work" || ms[1].Name != "vm-1" || ms[1].Target != "dev@vm-1" {
+		t.Errorf("Machines = %+v", ms)
+	}
+}
+
+func TestOlderBuild(t *testing.T) {
+	for _, tt := range []struct {
+		a, b  string
+		older bool
+	}{
+		{"20261013.0900-abc", "20261013.1000-def", true},
+		{"20261013.1000-def", "20261013.0900-abc", false},
+		{"20261013.1000-def-dirty", "20261013.1000-def", false},
+		{"dev", "20261013.1000-def", false},
+		{"20261013.1000-def", "", false},
+	} {
+		if got := OlderBuild(tt.a, tt.b); got != tt.older {
+			t.Errorf("OlderBuild(%q, %q) = %v", tt.a, tt.b, got)
+		}
+	}
+}
+
+func TestRemoteNotifier(t *testing.T) {
+	var got []string
+	rn := NewRemoteNotifier(NotifyCallbacks{
+		Notify:   func(title, body, sound, agent string) { got = append(got, title) },
+		UserAway: func() bool { return false },
+	})
+	vm := Machine{Name: "vm-1"}
+	state := func(herdrDown bool, agents ...RemoteAgent) []MachineState {
+		return []MachineState{{Machine: vm, Online: true, HerdrDown: herdrDown, Event: NodeEvent{Agents: agents}}}
+	}
+	a := func(pane, status string) RemoteAgent {
+		return RemoteAgent{Pane: pane, Name: "wt-" + pane, Kind: "claude", Status: status}
+	}
+	rn.Tick(state(false, a("p1", "blocked")))                     // there before: not news
+	rn.Tick(state(false, a("p1", "blocked"), a("p2", "blocked"))) // new and stuck at startup
+	rn.Tick(state(false, a("p1", "blocked"), a("p2", "blocked"), a("p3", "working")))
+	rn.Tick(state(true)) // herdr down: nothing changes
+	rn.Tick(state(false, a("p1", "working"), a("p2", "blocked"), a("p3", "done")))
+	want := []string{"wt-p2@vm-1 needs your input", "wt-p3@vm-1 is done"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("notifications = %q, want %q", got, want)
+	}
+}

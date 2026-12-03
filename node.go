@@ -12,9 +12,15 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/harness"
+	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 // `agentctl node ...` is what a hub runs on a machine over ssh. Every
@@ -52,25 +58,25 @@ func (a *app) node(args []string) error {
 	return fmt.Errorf("unknown node command %q", args[0])
 }
 
-func (a *app) nodeInfo() nodeInfo {
-	info := *localInfo(a)
+func (a *app) nodeInfo() fleet.NodeInfo {
+	info := *fleet.LocalInfo(a.cfg, a.h, version)
 	info.OS, info.Arch = runtime.GOOS, runtime.GOARCH
 	for i, r := range info.Repos {
-		info.Repos[i].Origin, _ = git(r.Path, "remote", "get-url", "origin")
+		info.Repos[i].Origin, _ = git.Run(r.Path, "remote", "get-url", "origin")
 	}
-	for _, t := range append(harnessKinds(), "herdr", "git", "gh", "tailscale", "hunk") {
+	for _, t := range append(harness.Kinds(), "herdr", "git", "gh", "tailscale", "hunk") {
 		if _, err := exec.LookPath(t); err == nil {
 			info.Tools = append(info.Tools, t)
 		}
 	}
-	info.Secrets = sortedKeys(readSecrets())
+	info.Secrets = config.SortedKeys(readSecrets())
 	info.Watch = watchServiceRunning()
 	return info
 }
 
 // --- secrets: tokens a hub gave this machine ---
 
-func secretsPath() string { return filepath.Join(configHome(), "secrets.env") }
+func secretsPath() string { return filepath.Join(config.ConfigHome(), "secrets.env") }
 
 // secretNames are the tokens agentctl knows how to use on a machine that
 // nobody logs in to by hand.
@@ -120,10 +126,10 @@ func nodeSecrets() error {
 	}
 	var b strings.Builder
 	b.WriteString("# Tokens for agents on this machine, written by agentctl machine add/sync.\n")
-	for _, k := range sortedKeys(cur) {
-		fmt.Fprintf(&b, "export %s=%s\n", k, shellQuote(cur[k]))
+	for _, k := range config.SortedKeys(cur) {
+		fmt.Fprintf(&b, "export %s=%s\n", k, config.ShellQuote(cur[k]))
 	}
-	if err := os.MkdirAll(configHome(), 0o700); err != nil {
+	if err := os.MkdirAll(config.ConfigHome(), 0o700); err != nil {
 		return err
 	}
 	tmp := secretsPath() + ".new"
@@ -133,7 +139,7 @@ func nodeSecrets() error {
 	if err := os.Rename(tmp, secretsPath()); err != nil {
 		return err
 	}
-	fmt.Printf("stored %s\n", strings.Join(sortedKeys(cur), ", "))
+	fmt.Printf("stored %s\n", strings.Join(config.SortedKeys(cur), ", "))
 	loadSecrets()
 	if err := shellLoadsSecrets(); err != nil {
 		fmt.Printf("! %v\n", err)
@@ -159,9 +165,9 @@ func secretsRCLine() string {
 	p := secretsPath()
 	home, _ := os.UserHomeDir()
 	if rel, err := filepath.Rel(home, p); err == nil && !strings.HasPrefix(rel, "..") {
-		p = `"$HOME"/` + shellQuote(rel)
+		p = `"$HOME"/` + config.ShellQuote(rel)
 	} else {
-		p = shellQuote(p)
+		p = config.ShellQuote(p)
 	}
 	return fmt.Sprintf("[ -f %s ] && . %s # agentctl: tokens for agents", p, p)
 }
@@ -265,18 +271,18 @@ func (a *app) nodePutFiles(args []string) error {
 	if err := json.NewDecoder(os.Stdin).Decode(&files); err != nil {
 		return err
 	}
-	for _, name := range sortedKeys(files) {
+	for _, name := range config.SortedKeys(files) {
 		data, err := base64.StdEncoding.DecodeString(files[name])
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
-		if old, err := readIn(r.Primary, name); err == nil && string(old) == string(data) {
+		if old, err := git.ReadIn(r.Primary, name); err == nil && string(old) == string(data) {
 			continue
 		}
-		if err := writeIn(r.Primary, name, data, 0o600); err != nil {
+		if err := git.WriteIn(r.Primary, name, data, 0o600); err != nil {
 			return err
 		}
-		fmt.Printf("updated %s in %s\n", name, tilde(r.Primary))
+		fmt.Printf("updated %s in %s\n", name, config.Tilde(r.Primary))
 	}
 	return nil
 }
@@ -288,13 +294,13 @@ func nodePutConfig() error {
 	if err != nil {
 		return err
 	}
-	if err := validTOML(string(data)); err != nil {
+	if err := config.ValidTOML(string(data)); err != nil {
 		return fmt.Errorf("the hub's config is not valid TOML: %w", err)
 	}
-	if err := os.MkdirAll(configHome(), 0o755); err != nil {
+	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
 		return err
 	}
-	path := filepath.Join(configHome(), hubConfigFile)
+	path := filepath.Join(config.ConfigHome(), config.HubConfigFile)
 	if old, err := os.ReadFile(path); err == nil {
 		first, _, _ := strings.Cut(string(old), "\n")
 		fmt.Println(first) // the hub tells you when another hub's config is replaced
@@ -316,17 +322,17 @@ func (a *app) nodeSetup() error {
 		}
 	}
 	if id.Name != "" {
-		if err := os.MkdirAll(configHome(), 0o755); err != nil {
+		if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(machineNameFile(), []byte(id.Name+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(fleet.MachineNameFile(), []byte(id.Name+"\n"), 0o644); err != nil {
 			return err
 		}
 	}
 	// Agents commit; without an identity their first commit fails.
 	for key, v := range map[string]string{"user.name": id.GitName, "user.email": id.GitEmail} {
-		if cur, _ := git(".", "config", "--global", key); v != "" && cur == "" {
-			if _, err := git(".", "config", "--global", key, v); err == nil {
+		if cur, _ := git.Run(".", "config", "--global", key); v != "" && cur == "" {
+			if _, err := git.Run(".", "config", "--global", key, v); err == nil {
 				fmt.Printf("set git %s\n", key)
 			}
 		}
@@ -377,10 +383,10 @@ func (a *app) nodeClone(args []string) error {
 		return fmt.Errorf("clone path must be inside your home folder: %s", rel)
 	}
 	if os.Getenv("GH_TOKEN") != "" {
-		src = githubHTTPS(src)
+		src = git.GitHubHTTPS(src)
 	}
 	if _, err := os.Stat(filepath.Join(dst, ".git")); err == nil {
-		fmt.Printf("%s is already there\n", tilde(dst))
+		fmt.Printf("%s is already there\n", config.Tilde(dst))
 	} else {
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 			return err
@@ -393,24 +399,14 @@ func (a *app) nodeClone(args []string) error {
 		}
 	}
 	if err := claudeTrust(dst); err != nil {
-		fmt.Printf("! could not trust %s for Claude: %v\n", tilde(dst), err)
+		fmt.Printf("! could not trust %s for Claude: %v\n", config.Tilde(dst), err)
 	}
-	if _, err := exec.LookPath("agy"); err == nil || dirExists(agyDataDir()) {
+	if _, err := exec.LookPath("agy"); err == nil || config.DirExists(usage.AgyDataDir()) {
 		if err := agyTrustDir(dst); err != nil {
-			fmt.Printf("! could not trust %s for Antigravity: %v\n", tilde(dst), err)
+			fmt.Printf("! could not trust %s for Antigravity: %v\n", config.Tilde(dst), err)
 		}
 	}
 	return nil
-}
-
-// githubHTTPS turns git@github.com:o/r.git into https://github.com/o/r.git.
-func githubHTTPS(u string) string {
-	for _, p := range []string{"git@github.com:", "ssh://git@github.com/"} {
-		if after, ok := strings.CutPrefix(u, p); ok {
-			return "https://github.com/" + after
-		}
-	}
-	return u
 }
 
 type lostWorkEntry struct {
@@ -423,17 +419,17 @@ type lostWorkEntry struct {
 // hub can refuse to remove the machine.
 func (a *app) nodeLostWork() error {
 	out := []lostWorkEntry{}
-	for _, kr := range knownRepos(a.cfg) {
-		r, err := findRepo(kr.Path)
+	for _, kr := range config.KnownRepos(a.cfg) {
+		r, err := git.Find(kr.Path)
 		if err != nil {
 			continue
 		}
 		wts, _ := r.Worktrees()
 		for _, wt := range wts {
-			if samePath(wt.Path, r.Primary) || strings.Contains(wt.Path, "/.git/") {
+			if config.SamePath(wt.Path, r.Primary) || strings.Contains(wt.Path, "/.git/") {
 				continue
 			}
-			t := &target{repo: r, cfg: a.cfgFor(r.worktree(wt)), path: wt.Path, branch: wt.Branch}
+			t := &target{repo: r, cfg: a.cfgFor(r.WorktreeRepo(wt)), path: wt.Path, branch: wt.Branch}
 			if p := lostWork(t, false); len(p) > 0 {
 				out = append(out, lostWorkEntry{Name: filepath.Base(wt.Path), Repo: kr.Name, Problems: p})
 			}
@@ -449,47 +445,12 @@ func nodeUninstall() error {
 	if err := os.Remove(secretsPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	_ = os.Remove(filepath.Join(configHome(), hubConfigFile))
+	_ = os.Remove(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	fmt.Println("removed the tokens and the hub's config")
 	return nil
 }
 
 // --- events: what the hub's watch service follows ---
-
-type remoteAgent struct {
-	Pane       string `json:"pane"`
-	Name       string `json:"name"` // the worktree (what go takes)
-	Path       string `json:"path,omitempty"`
-	Agent      string `json:"agent"`   // herdr's agent name
-	Kind       string `json:"kind"`    // claude, codex, ...
-	Status     string `json:"status"`  // working, blocked, done, idle
-	Context    string `json:"context"` // "myapp · you/eng-123"
-	Review     bool   `json:"review"`  // a reviewer in a review tab
-	Destroying bool   `json:"destroying,omitempty"`
-}
-
-type remoteRoute struct {
-	Host      string `json:"host"`
-	Name      string `json:"name"`
-	Repo      string `json:"repo"`
-	Port      int    `json:"port"`
-	Agent     string `json:"agent,omitempty"`
-	Localhost bool   `json:"localhost,omitempty"`
-	HTTPS     bool   `json:"https,omitempty"`
-}
-
-type nodeEvent struct {
-	Protocol int           `json:"protocol"`
-	Agents   []remoteAgent `json:"agents"`
-	Routes   []remoteRoute `json:"routes"`
-	// The worktrees agentctl made here, for plugin events. nil from an
-	// agentctl that does not send them.
-	Worktrees   *[]remoteWorktree `json:"worktrees,omitempty"`
-	UnreadRepos []string          `json:"unreadRepos,omitempty"` // repos whose worktrees are unknown now (not gone)
-	Error       string            `json:"error,omitempty"`       // herdr does not answer; the rest is not news
-}
-
-const eventsHeartbeat = 15 * time.Second
 
 // nodeEvents prints this machine's agents and app routes as one JSON line,
 // again whenever they change, and at least every 15 seconds so the hub knows
@@ -499,20 +460,20 @@ func (a *app) nodeEvents() error {
 	last, lastAt := "", time.Time{}
 	w := bufio.NewWriter(os.Stdout)
 	for {
-		ev := nodeEvent{Protocol: protocolVersion, Agents: []remoteAgent{}, Routes: []remoteRoute{}}
+		ev := fleet.NodeEvent{Protocol: fleet.ProtocolVersion, Agents: []fleet.RemoteAgent{}, Routes: []fleet.RemoteRoute{}}
 		wss, err1 := a.h.Workspaces()
 		agents, err2 := a.h.Agents()
-		if err := firstErr(err1, err2); err != nil {
+		if err := fleet.FirstErr(err1, err2); err != nil {
 			ev.Error = err.Error()
 		} else {
 			reviewTabs := a.reviewTabIDs(wss, agents)
-			byWS := map[string]Workspace{}
+			byWS := map[string]mux.Workspace{}
 			for _, ws := range wss {
 				byWS[ws.WorkspaceID] = ws
 			}
 			for _, ag := range agents {
 				path := ag.Cwd
-				ra := remoteAgent{Pane: ag.PaneID, Agent: ag.Name, Kind: ag.Kind, Status: ag.AgentStatus,
+				ra := fleet.RemoteAgent{Pane: ag.PaneID, Agent: ag.Name, Kind: ag.Kind, Status: ag.AgentStatus,
 					Context: describeAgent(ag), Review: reviewTabs[ag.TabID]}
 				if ws, ok := byWS[ag.WorkspaceID]; ok && ws.Worktree != nil {
 					path = ws.Worktree.CheckoutPath
@@ -524,17 +485,17 @@ func (a *app) nodeEvents() error {
 				ev.Agents = append(ev.Agents, ra)
 			}
 			for _, rt := range cache.routes(wss, agents) {
-				if rt.index || rt.name == "main" {
+				if rt.Index || rt.Name == "main" {
 					continue
 				}
-				ev.Routes = append(ev.Routes, remoteRoute{Host: rt.host, Name: rt.name, Repo: rt.repo, Port: rt.port,
-					Agent: rt.agent, Localhost: rt.localhost, HTTPS: rt.https})
+				ev.Routes = append(ev.Routes, fleet.RemoteRoute{Host: rt.Host, Name: rt.Name, Repo: rt.Repo, Port: rt.Port,
+					Agent: rt.Agent, Localhost: rt.Localhost, HTTPS: rt.HTTPS})
 			}
 		}
 		wts, unread := localWorktrees(a.cfg)
 		ev.Worktrees, ev.UnreadRepos = &wts, unread
 		data, _ := json.Marshal(ev)
-		if string(data) != last || time.Since(lastAt) >= eventsHeartbeat {
+		if string(data) != last || time.Since(lastAt) >= fleet.EventsHeartbeat {
 			if _, err := w.Write(append(data, '\n')); err != nil {
 				return nil // the hub is gone
 			}
@@ -545,30 +506,4 @@ func (a *app) nodeEvents() error {
 		}
 		time.Sleep(watchInterval)
 	}
-}
-
-// --- machine facts ---
-
-func numCPU() int { return runtime.NumCPU() }
-
-// loadAverage is the 1-minute load average.
-func loadAverage() float64 {
-	if runtime.GOOS == "linux" {
-		data, err := os.ReadFile("/proc/loadavg")
-		if err != nil {
-			return 0
-		}
-		f, _ := strconv.ParseFloat(strings.Fields(string(data))[0], 64)
-		return f
-	}
-	out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output()
-	if err != nil {
-		return 0
-	}
-	fields := strings.Fields(strings.Trim(strings.TrimSpace(string(out)), "{}"))
-	if len(fields) == 0 {
-		return 0
-	}
-	f, _ := strconv.ParseFloat(fields[0], 64)
-	return f
 }

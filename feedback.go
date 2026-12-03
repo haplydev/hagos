@@ -16,6 +16,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // PR feedback: what other people write on a pull request goes to the agent
@@ -95,7 +99,7 @@ func loadFeedback(worktree string) feedbackState {
 
 func saveFeedback(worktree string, st feedbackState) {
 	data, _ := json.MarshalIndent(st, "", "  ")
-	_ = writeIn(worktree, feedbackStateFile, append(data, '\n'), 0o644)
+	_ = git.WriteIn(worktree, feedbackStateFile, append(data, '\n'), 0o644)
 }
 
 var prURLPath = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/pull/([0-9]+)`)
@@ -249,7 +253,7 @@ func postedBefore(worktree string, pr *ghPullFeedback) []int64 {
 	var bodies []*regexp.Regexp
 	for _, f := range files {
 		var replies []prReply
-		if data, err := readIn(worktree, filepath.Join(".agentctl", filepath.Base(f))); err == nil && json.Unmarshal(data, &replies) == nil {
+		if data, err := git.ReadIn(worktree, filepath.Join(".agentctl", filepath.Base(f))); err == nil && json.Unmarshal(data, &replies) == nil {
 			for _, r := range replies {
 				if b := strings.TrimSpace(r.Body); b != "" {
 					bodies = append(bodies, regexp.MustCompile(`(^|\n\n)(@\S+ )?`+regexp.QuoteMeta(b)+`($|\n\n)`))
@@ -286,14 +290,14 @@ func conflictBase(pr *ghPullFeedback, told string) string {
 	if pr.Mergeable != "CONFLICTING" || (told != "" && told == pr.HeadRefOid) {
 		return ""
 	}
-	return firstNonEmpty(pr.BaseRefName, "main")
+	return config.FirstNonEmpty(pr.BaseRefName, "main")
 }
 
 // feedbackWhat says what goes to the agent: "2 comments and merge conflicts".
 func feedbackWhat(items int, noun, conflict string) string {
 	var parts []string
 	if items > 0 {
-		parts = append(parts, plural(items, noun))
+		parts = append(parts, config.Plural(items, noun))
 	}
 	if conflict != "" {
 		parts = append(parts, "merge conflicts with "+conflict)
@@ -353,7 +357,7 @@ func feedbackCopy(shown string) string {
 }
 
 // isCaller says whether this command was run by the agent itself, in its pane.
-func (a *app) isCaller(ag *Agent) bool {
+func (a *app) isCaller(ag *mux.Agent) bool {
 	if ag == nil || a.h == nil {
 		return false
 	}
@@ -364,25 +368,25 @@ func (a *app) isCaller(ag *Agent) bool {
 // handOver writes the items for the agent and asks it to act on them, and
 // on the PR's merge conflicts with the branch conflict ("": none). The
 // conflicts come first: the merge can change what a comment is about.
-func (a *app) handOver(t *target, author *Agent, pull *ghPullFeedback, prURL string, items []feedbackItem, conflict string) error {
+func (a *app) handOver(t *target, author *mux.Agent, pull *ghPullFeedback, prURL string, items []feedbackItem, conflict string) error {
 	var prompts []string
 	if conflict != "" {
-		prompts = append(prompts, expand(firstNonEmpty(t.cfg.Prompts["conflict"], defaultConflictPrompt), map[string]string{"pr_url": prURL, "base": conflict}))
+		prompts = append(prompts, config.Expand(config.FirstNonEmpty(t.cfg.Prompts["conflict"], defaultConflictPrompt), map[string]string{"pr_url": prURL, "base": conflict}))
 	}
 	shown := ""
 	if len(items) > 0 {
 		shown = renderFeedback(prURL, items)
-		if err := writeIn(t.path, feedbackFile, []byte(shown), 0o644); err != nil {
+		if err := git.WriteIn(t.path, feedbackFile, []byte(shown), 0o644); err != nil {
 			return err
 		}
 		// The prompt names a copy, so each round's prompt row keeps showing that
 		// round's comments. A [prompts] feedback override can still read feedbackFile.
 		file := feedbackCopy(shown)
-		if err := writeIn(t.path, file, []byte(shown), 0o644); err != nil {
+		if err := git.WriteIn(t.path, file, []byte(shown), 0o644); err != nil {
 			return err
 		}
 		_ = t.repo.ExcludePath(t.path, ".agentctl/")
-		prompts = append(prompts, expand(firstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL, "file": file}))
+		prompts = append(prompts, config.Expand(config.FirstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL, "file": file}))
 	}
 	prompt := strings.Join(prompts, "\n\n")
 	if a.isCaller(author) {
@@ -474,7 +478,7 @@ func (a *app) feedback(args []string) error {
 		return nil
 	}
 	fmt.Printf("Sent %s from %s to %s. It fixes, commits and runs agentctl ship, which pushes and posts its replies.\n",
-		feedbackWhat(len(items), "comment", conflict), pr.URL, firstNonEmpty(author.Name, author.PaneID))
+		feedbackWhat(len(items), "comment", conflict), pr.URL, config.FirstNonEmpty(author.Name, author.PaneID))
 	return nil
 }
 
@@ -498,7 +502,7 @@ var feedbackChecks = map[string]*prCheck{}
 // calls it every few seconds, so an agent gets them right after it goes
 // idle; GitHub is only asked once per feedbackEvery for each worktree. It
 // runs beside the watch loop: gh calls take a while.
-func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]bool, since map[string]time.Time) {
+func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map[string]bool, since map[string]time.Time) {
 	if !feedbackRunning.TryLock() {
 		return // the last check is still going
 	}
@@ -522,7 +526,7 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 				continue
 			}
 			live[t.path] = true
-			var author *Agent
+			var author *mux.Agent
 			busy := false
 			for i, ag := range agents {
 				if ag.WorkspaceID != w.WorkspaceID {
@@ -563,7 +567,7 @@ func (a *app) prFeedback(wss []Workspace, agents []Agent, reviewTabs map[string]
 			if len(items) == 0 && conflict == "" {
 				continue
 			}
-			label := firstNonEmpty(w.Label, filepath.Base(t.path))
+			label := config.FirstNonEmpty(w.Label, filepath.Base(t.path))
 			name := filepath.Base(t.path)
 			settled := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
 				time.Since(since[author.PaneID+"|"+author.Kind]) >= authorSettle
@@ -615,7 +619,7 @@ type prReply struct {
 // review threads, and one PR comment for the rest. Posted replies move
 // aside, so they never go twice.
 func (a *app) postReplies(t *target, prURL string) {
-	data, err := readIn(t.path, repliesFile)
+	data, err := git.ReadIn(t.path, repliesFile)
 	if err != nil {
 		return
 	}
@@ -697,7 +701,7 @@ func newCommentsNote(t *target, prURL string) {
 // pendingReplies are the replies ship would post.
 func pendingReplies(worktree string) []prReply {
 	var replies []prReply
-	if data, err := readIn(worktree, repliesFile); err == nil {
+	if data, err := git.ReadIn(worktree, repliesFile); err == nil {
 		_ = json.Unmarshal(data, &replies)
 	}
 	return replies

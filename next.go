@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // waiting is an agent that needs you, here or on another machine.
@@ -14,9 +18,9 @@ type waiting struct {
 	status   string
 	label    string
 	desc     string
-	local    *Agent
-	m        Machine // another machine (Name != "")
-	name     string  // its worktree there
+	local    *mux.Agent
+	m        fleet.Machine // another machine (Name != "")
+	name     string        // its worktree there
 	order    int
 	focused  bool
 	priority int
@@ -27,9 +31,9 @@ type waiting struct {
 // Running it again moves on to the one after, so you can work through them
 // like an inbox.
 func (a *app) next() error {
-	others, _ := reachable(remoteMachines(a.cfg))
-	remoteCh := make(chan []machineResult[[]listRow], 1)
-	go func() { remoteCh <- eachMachine(others, 6*time.Second, fetchRows) }()
+	others, _ := fleet.Reachable(fleet.RemoteMachines(a.cfg), watchServiceRunning())
+	remoteCh := make(chan []fleet.MachineResult[[]fleet.ListRow], 1)
+	go func() { remoteCh <- fleet.EachMachine(others, 6*time.Second, fleet.FetchRows) }()
 
 	agents, err := a.h.Agents()
 	if err != nil {
@@ -47,17 +51,17 @@ func (a *app) next() error {
 	for _, ag := range agents {
 		if p, ok := priority[ag.AgentStatus]; ok {
 			list = append(list, waiting{key: "|" + ag.PaneID, status: ag.AgentStatus, priority: p, local: &ag,
-				label: firstNonEmpty(labels[ag.WorkspaceID], ag.Name, ag.PaneID), desc: describeWork(ag.Kind, ag.Title, ag.Cwd),
+				label: config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name, ag.PaneID), desc: describeWork(ag.Kind, ag.Title, ag.Cwd),
 				order: order[ag.WorkspaceID], focused: ag.Focused})
 		} else if ag.AgentStatus == "working" {
 			working++
 		}
 	}
 	for i, res := range <-remoteCh {
-		for j, r := range res.val {
-			if p, ok := priority[r.Status]; ok && res.err == nil {
-				list = append(list, waiting{key: res.m.Name + "|" + r.Pane, status: r.Status, priority: p, m: res.m, name: r.Name,
-					label: r.Name + "@" + res.m.Name, desc: r.Description, order: 1000*(i+1) + j})
+		for j, r := range res.Val {
+			if p, ok := priority[r.Status]; ok && res.Err == nil {
+				list = append(list, waiting{key: res.Machine.Name + "|" + r.Pane, status: r.Status, priority: p, m: res.Machine, name: r.Name,
+					label: r.Name + "@" + res.Machine.Name, desc: r.Description, order: 1000*(i+1) + j})
 			} else if r.Status == "working" {
 				working++
 			}
@@ -76,7 +80,7 @@ func (a *app) next() error {
 
 	// Start after the one you are looking at, or else after the last pick,
 	// so repeated runs cycle.
-	lastFile := filepath.Join(stateDir(), "next-last")
+	lastFile := filepath.Join(config.StateDir(), "next-last")
 	last, _ := os.ReadFile(lastFile)
 	pick := list[0]
 	start := -1
@@ -99,10 +103,10 @@ func (a *app) next() error {
 		if err := a.h.Focus(pick.local.WorkspaceID, pick.local.TabID); err != nil {
 			return err
 		}
-	} else if err := pick.m.run("go", pick.name); err != nil {
+	} else if err := pick.m.Run("go", pick.name); err != nil {
 		return err
 	}
-	_ = os.MkdirAll(stateDir(), 0o755)
+	_ = os.MkdirAll(config.StateDir(), 0o755)
 	_ = os.WriteFile(lastFile, []byte(pick.key), 0o644)
 
 	what := "needs your input"

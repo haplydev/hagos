@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"syscall"
+
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // herdr's `agent start` returns once the agent is ready for input, which
@@ -51,7 +53,7 @@ func (a *app) startAgentJob() error {
 	if err := json.Unmarshal([]byte(os.Getenv(startJobEnv)), &job); err != nil || job.Name == "" {
 		return errors.New("__start-agent is run by agentctl itself")
 	}
-	h := newMux(job.Backend, job.Session)
+	h := mux.New(job.Backend, job.Session)
 	blocked, err := h.AgentStart(job.Name, job.Kind, job.Pane, job.Args)
 	switch {
 	case err != nil:

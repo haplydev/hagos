@@ -1,0 +1,405 @@
+package proxy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"os/exec"
+	"runtime"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+)
+
+// The watch service serves each worktree's app on a local name:
+// http://eng-123.myapp.local -> localhost:<web_port of that worktree>.
+//
+//   - Names: one `dns-sd -lo -P` process per name publishes it through
+//     mDNS on the local-only interface, so macOS resolves it to 127.0.0.1
+//     without /etc/hosts or sudo, and nothing is announced on the network.
+//   - Port 80: macOS lets normal users listen on low ports only on the
+//     wildcard address, so the proxy refuses anything not from this machine.
+
+const mdnsServicePrefix = "agentctl-"
+
+// Route is one local name: a worktree's app, or (Index) the list of all
+// worktrees of a repo on <repo>.local.
+type Route struct {
+	Host, Name, Repo string
+	Path             string
+	Port             int
+	Index            bool
+	Agent            string // agent status, "" when no agent runs
+	Localhost        bool   // send Host: localhost:<port> (proxy_localhost)
+	HTTPS            bool   // the repo has https = true: send http to https
+	HTTPSPort        int
+	Machine          string                                                // the app runs on another machine ("" when local)
+	DialRemote       func(ctx context.Context, port int) (net.Conn, error) // dials Machine when Machine != ""
+	Shared           bool                                                  // reached through tailscale serve (agentctl share)
+}
+
+// Router serves local HTTP/HTTPS reverse-proxy requests and manages mDNS
+// announcements for active routes.
+type Router struct {
+	// BranchOf returns the checked-out git branch of a local directory for
+	// the index page table. Optional.
+	BranchOf func(dir string) string
+
+	mu           sync.RWMutex
+	routes       map[string]Route
+	shares       map[string]Route // by tailnet host:port, see SharedRoutes
+	mdns         map[string][]*publisher
+	transportsMu sync.Mutex
+	transports   map[string]*http.Transport // reused SSH tunnel transports by machine name
+}
+
+// publisher is one dns-sd process announcing a name.
+type publisher struct {
+	cmd  *exec.Cmd
+	done chan struct{} // closed when it exits
+}
+
+func (p *publisher) exited() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// NewRouter creates a Router and cleans up any leftover dns-sd processes from
+// a previous watcher that exited abruptly.
+func NewRouter() *Router {
+	// dns-sd processes left over from a watcher that was killed hard.
+	_ = exec.Command("pkill", "-f", "dns-sd -lo -P "+mdnsServicePrefix).Run()
+	return &Router{
+		routes:     map[string]Route{},
+		mdns:       map[string][]*publisher{},
+		transports: map[string]*http.Transport{},
+	}
+}
+
+// NewStaticRouter creates a Router with pre-populated routes and no mDNS side
+// effects (useful for tests).
+func NewStaticRouter(routes, shares map[string]Route) *Router {
+	return &Router{
+		routes:     routes,
+		shares:     shares,
+		mdns:       map[string][]*publisher{},
+		transports: map[string]*http.Transport{},
+	}
+}
+
+// publish announces host on this machine only. Both an IPv4 and an IPv6
+// record are needed: with only one, lookups wait 5s for the other to time out.
+func publish(host string) []*publisher {
+	var ps []*publisher
+	for _, ip := range []string{"127.0.0.1", "::1"} {
+		cmd := exec.Command("dns-sd", "-lo", "-P", mdnsServicePrefix+host, "_http._tcp", "local", "80", host, ip)
+		if err := cmd.Start(); err != nil {
+			fmt.Fprintf(os.Stderr, "publish %s: %v\n", host, err)
+			continue
+		}
+		p := &publisher{cmd: cmd, done: make(chan struct{})}
+		go func() {
+			_ = cmd.Wait()
+			close(p.done)
+		}()
+		ps = append(ps, p)
+	}
+	return ps
+}
+
+func unpublish(ps []*publisher) {
+	for _, p := range ps {
+		_ = p.cmd.Process.Kill()
+	}
+}
+
+// SharedRoutes are the shared apps that only accept localhost. tailscale
+// serve keeps the tailnet name in Host and cannot change it, so agentctl
+// share sends these apps through this proxy, which can. They are kept apart
+// from the routes: their names are not published or listed.
+func SharedRoutes(routes map[string]Route) map[string]Route {
+	shares := map[string]Route{}
+	for _, rt := range routes {
+		if !rt.Localhost || rt.Index || rt.Machine != "" {
+			continue
+		}
+		st, ok := config.LoadShare(rt.Path)
+		if !ok {
+			continue
+		}
+		u, err := url.Parse(st.URL)
+		if err != nil || u.Host == "" {
+			continue
+		}
+		rt.Host, rt.HTTPS, rt.Shared = u.Host, false, true
+		shares[strings.ToLower(u.Host)] = rt
+	}
+	return shares
+}
+
+// Update replaces the route table and starts/stops name publishing to match.
+func (r *Router) Update(routes map[string]Route) {
+	shares := SharedRoutes(routes)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.routes = routes
+	r.shares = shares
+	for host, ps := range r.mdns {
+		// Gone, or a dns-sd that died (killed from outside): publish again.
+		if _, ok := routes[host]; !ok || slices.ContainsFunc(ps, (*publisher).exited) {
+			unpublish(ps)
+			delete(r.mdns, host)
+		}
+	}
+	for host := range routes {
+		if _, ok := r.mdns[host]; !ok && runtime.GOOS == "darwin" {
+			r.mdns[host] = publish(host)
+		}
+	}
+}
+
+// Stop terminates all active mDNS publisher processes.
+func (r *Router) Stop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, ps := range r.mdns {
+		unpublish(ps)
+	}
+	r.mdns = map[string][]*publisher{}
+}
+
+// Lookup looks up a route by lowercase host name.
+func (r *Router) Lookup(host string) (Route, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	rt, ok := r.routes[host]
+	return rt, ok
+}
+
+// List returns all routes sorted by Host.
+func (r *Router) List() []Route {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []Route
+	for _, rt := range r.routes {
+		out = append(out, rt)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
+	return out
+}
+
+func (r *Router) remoteTransport(rt Route) *http.Transport {
+	r.transportsMu.Lock()
+	defer r.transportsMu.Unlock()
+	if r.transports == nil {
+		r.transports = map[string]*http.Transport{}
+	}
+	if t, ok := r.transports[rt.Machine]; ok {
+		return t
+	}
+	dial := rt.DialRemote
+	t := &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			if dial == nil {
+				return nil, fmt.Errorf("no remote dialer for %s", rt.Machine)
+			}
+			_, p, _ := net.SplitHostPort(addr)
+			port, _ := strconv.Atoi(p)
+			return dial(ctx, port)
+		},
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     90 * time.Second,
+	}
+	r.transports[rt.Machine] = t
+	return t
+}
+
+func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if ip, _, err := net.SplitHostPort(req.RemoteAddr); err != nil || !net.ParseIP(ip).IsLoopback() {
+		http.Error(w, "agentctl only serves this machine", http.StatusForbidden)
+		return
+	}
+	host := strings.ToLower(req.Host)
+	r.mu.RLock()
+	rt, ok := r.shares[host] // the tailnet name keeps its port
+	r.mu.RUnlock()
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if !ok {
+		rt, ok = r.Lookup(host)
+	}
+	if ok && rt.HTTPS && req.TLS == nil {
+		// 307: browsers do not remember it, so turning https off works at once.
+		target := "https://" + host
+		if rt.HTTPSPort != 443 && rt.HTTPSPort != 0 {
+			target += ":" + strconv.Itoa(rt.HTTPSPort)
+		}
+		http.Redirect(w, req, target+req.URL.RequestURI(), http.StatusTemporaryRedirect)
+		return
+	}
+	if !ok {
+		page(w, http.StatusNotFound, "No worktree called "+host, r.table("", scheme(req)))
+		return
+	}
+	if rt.Index {
+		page(w, http.StatusOK, rt.Repo+" worktrees", r.table(rt.Repo, scheme(req)))
+		return
+	}
+	// localhost, not 127.0.0.1: Node dev servers (Vite) often listen on ::1 only.
+	target := &url.URL{Scheme: "http", Host: "localhost:" + strconv.Itoa(rt.Port)}
+	where := ""
+	var transport http.RoundTripper
+	if rt.Machine != "" {
+		where = "@" + rt.Machine
+		transport = r.remoteTransport(rt)
+	}
+	rp := &httputil.ReverseProxy{
+		Transport: transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.Host = pr.In.Host // the app sees its own name (CSRF, links)
+			if rt.Localhost {
+				// For apps that only accept localhost (Storybook's host check).
+				pr.Out.Host = "localhost:" + strconv.Itoa(rt.Port)
+			}
+			pr.SetXForwarded()
+			if rt.Shared {
+				pr.Out.Header.Set("X-Forwarded-Proto", "https") // tailscale serve ends the TLS
+			}
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+			start := fmt.Sprintf("<pre>agentctl dev %s</pre>", html.EscapeString(rt.Name+where))
+			if rt.Name == "main" {
+				start = "<p>its dev server in the main checkout (" + html.EscapeString(config.Tilde(rt.Path)) + "), the way you usually do.</p>"
+			}
+			page(w, http.StatusBadGateway, rt.Name+"."+rt.Repo+" is not running",
+				fmt.Sprintf("<p>Nothing answers on port %d. Start %s</p><p>This page reloads by itself.</p>", rt.Port, start))
+		},
+	}
+	rp.ServeHTTP(w, req)
+}
+
+func scheme(req *http.Request) string {
+	if req.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+// table lists the worktrees of one repo ("" = all repos) with their state.
+func (r *Router) table(repo, scheme string) string {
+	var rows []string
+	for _, rt := range r.List() {
+		if rt.Index || (repo != "" && rt.Repo != repo) {
+			continue
+		}
+		branch := "-"
+		if rt.Machine != "" {
+			branch = ""
+		} else if r.BranchOf != nil {
+			if b := r.BranchOf(rt.Path); b != "" {
+				branch = b
+			}
+		}
+		app := `<span class="off">stopped</span> <code>agentctl dev ` + html.EscapeString(rt.Name) + `</code>`
+		if rt.Machine != "" {
+			app = `on ` + html.EscapeString(rt.Machine)
+		} else if c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", rt.Port), 200*time.Millisecond); err == nil {
+			c.Close()
+			app = `<span class="on">running</span>`
+		}
+		agent := `<span class="off">no agent</span>`
+		if rt.Agent != "" {
+			agent = html.EscapeString(rt.Agent)
+		}
+		rows = append(rows, fmt.Sprintf(`<tr><td><a href="%[6]s://%[1]s">%[1]s</a></td><td>%[2]s</td><td>%[3]s</td><td>%[4]s</td><td>:%[5]d</td></tr>`,
+			html.EscapeString(rt.Host), html.EscapeString(branch), agent, app, rt.Port, scheme))
+	}
+	if len(rows) == 0 {
+		return "<p>No worktrees yet. Start one with <code>agentctl ENG-123</code>.</p>"
+	}
+	return `<table><tr><th>Worktree</th><th>Branch</th><th>Agent</th><th>App</th><th>Port</th></tr>` + strings.Join(rows, "") + `</table>`
+}
+
+func page(w http.ResponseWriter, status int, title, body string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	refresh := ""
+	if status == http.StatusBadGateway {
+		refresh = `<meta http-equiv="refresh" content="2">`
+	}
+	fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8">%s<title>%s</title>
+<style>body{font-family:system-ui,sans-serif;max-width:56rem;margin:4rem auto;padding:0 1rem;color:#222}pre,code{background:#f3f3f3;padding:.1rem .3rem}pre{padding:.6rem}table{border-collapse:collapse;width:100%%}td,th{text-align:left;padding:.45rem .6rem;border-bottom:1px solid #e5e5e5}.on{color:#1a7f37}.off{color:#888}</style>
+</head><body><h1>%s</h1>%s</body></html>`, refresh, html.EscapeString(title), html.EscapeString(title), body)
+}
+
+// ServeTLS listens for HTTPS proxy requests on port. Failure is not fatal.
+func (r *Router) ServeTLS(port int, ca *LocalCA) {
+	srv := &http.Server{Handler: r, TLSConfig: ca.TLSConfig(), ReadHeaderTimeout: 10 * time.Second}
+	ls, err := ListenAll(port)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "https proxy on port %d: %v\n", port, err)
+		return
+	}
+	for _, l := range ls {
+		go func() {
+			if err := srv.ServeTLS(l, "", ""); err != nil {
+				fmt.Fprintf(os.Stderr, "https proxy on port %d: %v\n", port, err)
+			}
+		}()
+	}
+}
+
+// Serve listens for HTTP proxy requests on port. Failure is not fatal.
+func (r *Router) Serve(port int) {
+	srv := &http.Server{Handler: r, ReadHeaderTimeout: 10 * time.Second}
+	ls, err := ListenAll(port)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "proxy on port %d: %v (local names will not work)\n", port, err)
+		return
+	}
+	for _, l := range ls {
+		go func() {
+			if err := srv.Serve(l); err != nil {
+				fmt.Fprintf(os.Stderr, "proxy on port %d: %v (local names will not work)\n", port, err)
+			}
+		}()
+	}
+}
+
+// ListenAll listens on port on all IPv4 and IPv6 addresses. It does not use
+// one dual-stack listener: macOS lets that bind even when another process
+// (puma-dev, say) holds the IPv4 port, and then 127.0.0.1 reaches the other
+// process. A separate IPv4 listener fails instead. IPv6 counts only when the
+// port is taken there, not when the machine has no IPv6.
+func ListenAll(port int) ([]net.Listener, error) {
+	l4, err := net.Listen("tcp4", fmt.Sprintf(":%d", port))
+	if err != nil {
+		return nil, err
+	}
+	ls := []net.Listener{l4}
+	if l6, err := net.Listen("tcp6", fmt.Sprintf(":%d", port)); err == nil {
+		ls = append(ls, l6)
+	} else if errors.Is(err, syscall.EADDRINUSE) {
+		l4.Close()
+		return nil, err
+	}
+	return ls, nil
+}

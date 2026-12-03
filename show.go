@@ -16,6 +16,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // agentctl show draws pictures in the terminal. A terminal that knows the
@@ -30,7 +33,7 @@ var photosMu sync.Mutex
 // showPhotos draws the agent's new pictures in a "photos" tab of its
 // workspace, so they can be seen at the desk too. The tab does not take the
 // focus. An older photos tab is closed first.
-func showPhotos(h Mux, ag Agent, rels []string) {
+func showPhotos(h mux.Mux, ag mux.Agent, rels []string) {
 	if len(rels) == 0 || ag.WorkspaceID == "" {
 		return
 	}
@@ -59,11 +62,11 @@ func showCommand(files []string) string {
 		self = "agentctl"
 	}
 	var cmd strings.Builder
-	cmd.WriteString(shellQuote(self))
+	cmd.WriteString(config.ShellQuote(self))
 	cmd.WriteString(" show")
 	for _, f := range files {
 		cmd.WriteString(" ")
-		cmd.WriteString(shellQuote(f))
+		cmd.WriteString(config.ShellQuote(f))
 	}
 	return cmd.String()
 }

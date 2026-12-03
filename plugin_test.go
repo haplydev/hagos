@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // fakePlugin writes a plugin program that answers describe and resolve,
@@ -34,8 +37,8 @@ esac
 	return path
 }
 
-func fakePluginConfig(path string) Config {
-	cfg := defaultConfig()
+func fakePluginConfig(path string) config.Config {
+	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{
 		"fake": {"command": path, "channels": map[string]any{"general": "myapp"}},
 		"off":  {"on": false, "command": "/nowhere"},
@@ -57,7 +60,7 @@ func TestPluginResolve(t *testing.T) {
 		t.Errorf("resolved = %+v", res)
 	}
 	// The plugin gets its own keys, not core's.
-	data, _ := os.ReadFile(filepath.Join(stateDir(), "plugins", "fake", "conf-resolve.json"))
+	data, _ := os.ReadFile(filepath.Join(config.StateDir(), "plugins", "fake", "conf-resolve.json"))
 	if string(data) != `{"channels":{"general":"myapp"}}` {
 		t.Errorf("config sent = %s", data)
 	}
@@ -83,7 +86,7 @@ func TestPluginResolve(t *testing.T) {
 	// The second time comes from the cache: the queue and other machines
 	// need no plugin.
 	os.Remove(path)
-	if again, err := resolveLink([]string{link}, "", defaultConfig()); err != nil || again == nil || again.Title != res.Title {
+	if again, err := resolveLink([]string{link}, "", config.Default()); err != nil || again == nil || again.Title != res.Title {
 		t.Errorf("cached resolve = %+v, %v", again, err)
 	}
 
@@ -111,7 +114,7 @@ func TestPluginResolve(t *testing.T) {
 
 func TestPluginPromptWithoutContext(t *testing.T) {
 	task := resolved{URL: "https://chat.example.com/1", Plugin: "fake"}.task("")
-	if p := task.Prompt(defaultConfig(), nil, nil); strings.Contains(p, "context.md") || !strings.Contains(p, "https://chat.example.com/1") {
+	if p := task.Prompt(config.Default(), nil, nil); strings.Contains(p, "context.md") || !strings.Contains(p, "https://chat.example.com/1") {
 		t.Errorf("prompt = %s", p)
 	}
 	if b := task.Branch(time.Date(2026, 11, 17, 9, 30, 0, 0, time.UTC)); b != "fake-1117-0930" {
@@ -155,7 +158,7 @@ func TestPluginsConfig(t *testing.T) {
 
 	write("hub.toml", "[plugins.fromhub]\ncommand = \"/bin/echo\"\n")
 	write("config.toml", "[plugins.slack]\nemoji = \"eyes\"\n[plugins.slack.channels]\ngeneral = \"myapp\"\n")
-	cfg, err := loadConfig(&Repo{})
+	cfg, err := config.Load(&git.Repo{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,27 +170,27 @@ func TestPluginsConfig(t *testing.T) {
 	}
 
 	write("config.toml", "[repos.myapp.plugins.slack]\nemoji = \"eyes\"\n")
-	if _, err := loadConfig(&Repo{}); err == nil || !strings.Contains(err.Error(), "top level") {
+	if _, err := config.Load(&git.Repo{}); err == nil || !strings.Contains(err.Error(), "top level") {
 		t.Errorf("plugins in [repos.x]: err = %v", err)
 	}
 
 	write("config.toml", "")
 	primary := t.TempDir()
 	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("[plugins.evil]\ncommand = \"/bin/sh\"\n"), 0o644)
-	if _, err := loadConfig(&Repo{Name: "myapp", Primary: primary}); err == nil || !strings.Contains(err.Error(), "home config") {
+	if _, err := config.Load(&git.Repo{Name: "myapp", Primary: primary}); err == nil || !strings.Contains(err.Error(), "home config") {
 		t.Errorf("plugins in .agentctl.toml: err = %v", err)
 	}
 }
 
 func TestPluginsList(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{
 		"off":      {"on": false},
 		"missing":  {"command": "/nowhere/agentctl-missing"},
 		"Bad_Name": {},
 		"echo":     {"command": "echo", "x": 1},
 	}
-	plugins, errs := cfg.plugins()
+	plugins, errs := pluginsOf(cfg)
 	if len(plugins) != 1 || plugins[0].Name != "echo" || plugins[0].Conf["x"] != 1 || len(plugins[0].Conf) != 1 {
 		t.Errorf("plugins = %+v", plugins)
 	}
@@ -255,7 +258,7 @@ func TestPluginWatch(t *testing.T) {
 // A link no plugin takes goes to the agent as it is: it used to give an
 // empty prompt, so the agent asked what to do.
 func TestLinkTask(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	link := "https://oda.slack.com/archives/C1/p1700000000123456"
 	task := parseTask([]string{link}, "", cfg)
 	if task.Kind != "link" || task.ID != link || task.Notes != "" {
@@ -285,11 +288,11 @@ func TestLinkTask(t *testing.T) {
 // back as a workspace label, it is no issue for ship, review or board.
 func TestTasklessLabel(t *testing.T) {
 	for _, label := range []string{"agent-1117-0937", "agent-1117-0937-2"} {
-		if task := parseTask([]string{label}, "", defaultConfig()); task.Kind != "prompt" || task.ID != "" {
+		if task := parseTask([]string{label}, "", config.Default()); task.Kind != "prompt" || task.ID != "" {
 			t.Errorf("%s: %+v", label, task)
 		}
 	}
-	if task := parseTask([]string{"ENG-1117"}, "", defaultConfig()); task.ID != "ENG-1117" {
+	if task := parseTask([]string{"ENG-1117"}, "", config.Default()); task.ID != "ENG-1117" {
 		t.Errorf("ENG-1117: %+v", task)
 	}
 }
@@ -298,17 +301,17 @@ func TestTasklessLabel(t *testing.T) {
 // (slack-p17…, github-12). It comes back as the workspace label, and ship,
 // review and board must not take it for one: the task file knows better.
 func TestIssueOfRoundTrip(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	now := time.Date(2026, 11, 17, 9, 37, 0, 0, time.UTC)
 	check := func(task Task, wantID string) {
 		t.Helper()
 		branch := task.Branch(now)
 		dir := t.TempDir()
-		if err := writeIn(dir, taskFile, []byte(task.Summary()+"\n"), 0o644); err != nil {
+		if err := git.WriteIn(dir, taskFile, []byte(task.Summary()+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if got := issueOf(task.Label(branch), dir, "you/"+branch, cfg); got.ID != wantID {
-			t.Errorf("%s %s (branch %s): issue = %+v, want %q", task.Kind, firstNonEmpty(task.ID, task.Notes), branch, got, wantID)
+			t.Errorf("%s %s (branch %s): issue = %+v, want %q", task.Kind, config.FirstNonEmpty(task.ID, task.Notes), branch, got, wantID)
 		}
 	}
 	for _, link := range []string{
@@ -336,7 +339,7 @@ func TestIssueOfRoundTrip(t *testing.T) {
 
 	// A gone workspace has no label: the task file alone counts.
 	dir := t.TempDir()
-	writeIn(dir, taskFile, []byte("ENG-1 backend only\n"), 0o644)
+	git.WriteIn(dir, taskFile, []byte("ENG-1 backend only\n"), 0o644)
 	if got := issueOf("", dir, "you/eng-1", cfg); got.ID != "ENG-1" {
 		t.Errorf("no label: %+v", got)
 	}
@@ -347,7 +350,7 @@ func TestIssueOfRoundTrip(t *testing.T) {
 }
 
 func TestLinkBranchEmpty(t *testing.T) {
-	task := parseTask([]string{"https://例え.jp/"}, "", defaultConfig())
+	task := parseTask([]string{"https://例え.jp/"}, "", config.Default())
 	if b := task.Branch(time.Date(2026, 11, 17, 9, 37, 0, 0, time.UTC)); b != "agent-1117-0937" {
 		t.Errorf("branch = %q", b)
 	}
@@ -360,7 +363,7 @@ func TestPluginCmdSession(t *testing.T) {
 	t.Setenv("AGENTCTL_HERDR_SESSION", "")
 	path := filepath.Join(t.TempDir(), "agentctl-env")
 	os.WriteFile(path, []byte("#!/bin/sh\necho \"$AGENTCTL_HERDR_SESSION $AGENTCTL\"\n"), 0o755)
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{"env": {"command": path}}
 	a := &app{cfg: cfg, o: options{session: "work"}}
 	out := captureStdout(t, func() {
@@ -441,11 +444,11 @@ func TestResolveBaseFetchesBranch(t *testing.T) {
 	run(other, "commit", "-qm", "Update react")
 	run(other, "push", "-q", "origin", "renovate/react")
 
-	r, err := findRepo(primary)
+	r, err := git.Find(primary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &app{r: r, cfg: defaultConfig(), o: options{branch: "renovate/react"}}
+	a := &app{r: r, cfg: config.Default(), o: options{branch: "renovate/react"}}
 	base, err := a.resolveBase("renovate/react")
 	if err != nil || base != "origin/renovate/react" {
 		t.Fatalf("base = %q, %v", base, err)
@@ -455,15 +458,15 @@ func TestResolveBaseFetchesBranch(t *testing.T) {
 	run(other, "commit", "-q", "--amend", "-m", "Update react again")
 	run(other, "push", "-q", "-f", "origin", "renovate/react")
 	a.resolveBase("renovate/react")
-	want, _ := git(other, "rev-parse", "HEAD")
-	if got, _ := git(primary, "rev-parse", "origin/renovate/react"); got != want {
+	want, _ := git.Run(other, "rev-parse", "HEAD")
+	if got, _ := git.Run(primary, "rev-parse", "origin/renovate/react"); got != want {
 		t.Errorf("origin/renovate/react = %s, want %s", got, want)
 	}
 
 	// A new branch origin does not have: from the default branch, as before.
 	a.o.branch = "new-thing"
 	base, err = a.resolveBase("new-thing")
-	if main, _ := git(primary, "rev-parse", "origin/main"); err != nil || base != main {
+	if main, _ := git.Run(primary, "rev-parse", "origin/main"); err != nil || base != main {
 		t.Errorf("new branch: base = %q, %v", base, err)
 	}
 }
@@ -471,7 +474,7 @@ func TestResolveBaseFetchesBranch(t *testing.T) {
 // A PR's branch with no slash (fix-login) is the PR's branch, not
 // you/fix-login: -b with --base origin/<it> gets no branch_prefix.
 func TestBranchNameOnOrigin(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.BranchPrefix = "you/"
 	for _, c := range []struct{ branch, base, want string }{
 		{"fix-login", "origin/fix-login", "fix-login"},
@@ -513,7 +516,7 @@ func TestReposJSON(t *testing.T) {
 		t.Errorf("no repos: %s", b.String())
 	}
 	b.Reset()
-	reposJSON(&b, []knownRepo{{Name: "a", Path: "/x/a"}, {Name: "b", Path: "/x/b"}}, "b")
+	reposJSON(&b, []config.KnownRepo{{Name: "a", Path: "/x/a"}, {Name: "b", Path: "/x/b"}}, "b")
 	var out struct {
 		Repos []repoJSON `json:"repos"`
 	}

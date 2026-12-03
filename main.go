@@ -14,9 +14,27 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/harness"
+	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
-const usage = `agentctl - start coding agents in Herdr, one git worktree per task
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+var subcommands = map[string]bool{
+	"list": true, "ls": true, "go": true, "open": true, "destroy": true, "rm": true,
+	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
+	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
+	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
+	"queue": true, "digest": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
+}
+
+const cliUsage = `agentctl - start coding agents in Herdr, one git worktree per task
 
 Usage:
   agentctl [options] [ISSUE | URL | PROMPT...]
@@ -269,7 +287,7 @@ func parseArgs(argv []string) (options, error) {
 				if o.set == nil {
 					o.set = map[string]any{}
 				}
-				err = parseSetting(kv, o.set)
+				err = config.ParseSetting(kv, o.set)
 			}
 		case "--no-open":
 			o.noOpen = true
@@ -297,7 +315,7 @@ func parseArgs(argv []string) (options, error) {
 			o.repo, err = value()
 		case "-H", "--harness", "-a", "--agent": // --agent is the old name
 			o.harness, err = value()
-			o.harness = harnessName(o.harness)
+			o.harness = harness.Name(o.harness)
 		case "-m", "--model":
 			o.model, err = value()
 		case "-e", "--effort":
@@ -337,7 +355,7 @@ func parseArgs(argv []string) (options, error) {
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		if err != errAlreadyShown {
+		if err != fleet.ErrAlreadyShown {
 			fmt.Fprintln(os.Stderr, "agentctl:", err)
 		}
 		os.Exit(1)
@@ -348,16 +366,16 @@ func main() {
 // with the defaults then, and the error to show.
 func looseApp(o options) (*app, error) {
 	cwd, _ := os.Getwd()
-	r, _ := findRepo(cwd)
+	r, _ := git.Find(cwd)
 	cfgRepo := r
 	if cfgRepo == nil {
-		cfgRepo = &Repo{}
+		cfgRepo = &git.Repo{}
 	}
-	cfg, err := loadConfig(cfgRepo)
-	if err != nil && !isWorktreeConfigError(err) {
-		cfg = defaultConfig()
+	cfg, err := config.Load(cfgRepo)
+	if err != nil && !config.IsWorktreeConfigError(err) {
+		cfg = config.Default()
 	}
-	return &app{o: o, r: r, cfg: cfg, h: newMux(cfg.Backend, o.session)}, err
+	return &app{o: o, r: r, cfg: cfg, h: mux.New(cfg.Backend, o.session)}, err
 }
 
 func run(argv []string) error {
@@ -366,7 +384,7 @@ func run(argv []string) error {
 		return err
 	}
 	loadSecrets()
-	if err := checkProtocol(); err != nil {
+	if err := fleet.CheckProtocol(version); err != nil {
 		return err
 	}
 	if len(o.args) > 0 && o.args[0] == "completion" {
@@ -397,10 +415,14 @@ func run(argv []string) error {
 	// config is broken or herdr is missing: Claude Code reaches the API
 	// through it.
 	if len(o.args) > 0 && o.args[0] == "usage" {
-		return usageCmd(o, o.args[1:])
+		return usage.RunCommand(usage.CommandOptions{
+			Install:   o.install,
+			Uninstall: o.uninstall,
+			Output:    o.output,
+		}, o.args[1:], launchAgentAdapter{})
 	}
 	if len(o.args) > 0 && o.args[0] == "__install-usage" { // make install
-		return installUsage(true)
+		return usage.Install(true, launchAgentAdapter{})
 	}
 	// doctor must run even when herdr is missing or the config is broken.
 	if len(o.args) > 0 && o.args[0] == "doctor" {
@@ -428,14 +450,14 @@ func run(argv []string) error {
 		return errors.New("herdr is not installed (https://herdr.dev); agentctl doctor checks the rest")
 	}
 	cwd, _ := os.Getwd()
-	r, repoErr := findRepo(cwd)
+	r, repoErr := git.Find(cwd)
 	// Outside a repo only the global config applies.
 	cfgRepo := r
 	if cfgRepo == nil {
-		cfgRepo = &Repo{}
+		cfgRepo = &git.Repo{}
 	}
-	cfg, err := loadConfig(cfgRepo)
-	if isWorktreeConfigError(err) {
+	cfg, err := config.Load(cfgRepo)
+	if config.IsWorktreeConfigError(err) {
 		// Commands for this worktree stop on it later. The rest need not.
 		if !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
 			fmt.Fprintf(os.Stderr, "warning: the options of this worktree do not load: %v\n", err)
@@ -447,12 +469,12 @@ func run(argv []string) error {
 	}
 	// Internal commands (completion, previews) would show it in the wrong place.
 	if len(cfg.Sources) == 0 && !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
-		fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", tilde(configHome()))
+		fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", config.Tilde(config.ConfigHome()))
 	}
 	if err := o.applyTo(&cfg); err != nil {
 		return err
 	}
-	a := &app{o: o, r: r, cfg: cfg, h: newMux(cfg.Backend, o.session)}
+	a := &app{o: o, r: r, cfg: cfg, h: mux.New(cfg.Backend, o.session)}
 
 	// A command for another machine goes there.
 	if routed, err := a.route(argv); routed {
@@ -533,7 +555,7 @@ func run(argv []string) error {
 	if repoErr != nil || o.repo != "" {
 		if r, err = pickRepo(cfg, o.repo, parseTask(o.args, o.forceKind, cfg)); err != nil {
 			// The repo may only be on another machine.
-			if o.repo != "" && !isNode() {
+			if o.repo != "" && !fleet.IsNode() {
 				if o.detach {
 					return a.detach(argv, o.repo, "")
 				}
@@ -561,9 +583,11 @@ func run(argv []string) error {
 		return a.detach(argv, a.r.Name, a.r.Primary)
 	}
 	// --here is this checkout, so this machine.
-	if !isNode() && (!o.here || o.on != "") {
-		m, err := a.place(o.on, a.r.Name, a.cfg)
-		if nr := (*noRoomError)(nil); errors.As(err, &nr) && !o.dryRun {
+	if !fleet.IsNode() && (!o.here || o.on != "") {
+		m, err := fleet.Place(a.cfg, o.on, a.r.Name, a.cfg, a.o.now, func() *fleet.NodeInfo {
+			return fleet.LocalInfo(a.cfg, a.h, version)
+		}, version)
+		if nr := (*fleet.NoRoomError)(nil); errors.As(err, &nr) && !o.dryRun {
 			return a.enqueue(argv, a.r.Name, a.r.Primary, nr)
 		}
 		if err != nil {
@@ -590,9 +614,9 @@ func run(argv []string) error {
 
 type app struct {
 	o      options
-	r      *Repo
-	cfg    Config
-	h      Mux
+	r      *git.Repo
+	cfg    config.Config
+	h      mux.Mux
 	noPick bool // resolvePath never asks which one
 
 	anyOptions bool // resolve takes a worktree whose own options do not load
@@ -619,25 +643,25 @@ func (a *app) launch(task Task) error {
 		want = a.cfg.BranchPrefix + task.Branch(time.Now())
 	}
 	reopen := a.o.branch != "" || task.reopenBranch()
-	root := a.cfg.worktreeRoot(a.r)
+	root := a.cfg.WorktreeRoot(a.r)
 	pick := func() (branch, slug, label string) {
 		branch = want
 		if a.o.branch == "" {
 			branch = a.freeBranch(want, root, reopen)
 		}
 		short := branch[strings.LastIndex(branch, "/")+1:]
-		return branch, slugify(short, 60), task.Label(short)
+		return branch, config.Slugify(short, 60), task.Label(short)
 	}
 
 	branch, slug, label := pick()
 	wt := a.r.FindWorktree(branch)
-	if wt != nil && !dirExists(wt.Path) {
+	if wt != nil && !config.DirExists(wt.Path) {
 		if a.o.dryRun {
-			fmt.Printf("worktree for %s at %s is gone; would prune it and make it again\n", branch, tilde(wt.Path))
+			fmt.Printf("worktree for %s at %s is gone; would prune it and make it again\n", branch, config.Tilde(wt.Path))
 			wt = nil
 		}
 	}
-	if wt != nil && dirExists(wt.Path) {
+	if wt != nil && config.DirExists(wt.Path) {
 		if wt.Path == a.r.Primary {
 			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
 		}
@@ -659,15 +683,15 @@ func (a *app) launch(task Task) error {
 		return err
 	}
 	bases := a.cfg.Ports
-	if !a.cfg.portsSet {
+	if !a.cfg.PortsSet {
 		bases = detectPorts(a.r, a.cfg)
 	}
 
 	if a.o.dryRun {
-		extra, _ := modelArgs(a.cfg.kind(), a.o.model, a.o.effort)
+		extra, _ := harness.ModelArgs(a.cfg.Kind(), a.o.model, a.o.effort)
 		fmt.Printf("task      %s %s\nbranch    %s (base %s)\nworktree  %s\nports     %v\nagent     %s\nprepare   %q\nsetup     %q\n",
-			orDash(task.Kind), task.ID, branch, orDash(base), path, bases,
-			strings.Join(append([]string{a.cfg.kind()}, append(slices.Clip(a.cfg.AgentArgs), extra...)...), " "), a.cfg.Prepare, a.cfg.Setup)
+			config.OrDash(task.Kind), task.ID, branch, config.OrDash(base), path, bases,
+			strings.Join(append([]string{a.cfg.Kind()}, append(slices.Clip(a.cfg.AgentArgs), extra...)...), " "), a.cfg.Prepare, a.cfg.Setup)
 		a.showSettings()
 		return nil
 	}
@@ -681,7 +705,7 @@ func (a *app) launch(task Task) error {
 	}
 	branch, slug, label = pick()
 	wt = a.r.FindWorktree(branch)
-	if wt != nil && !dirExists(wt.Path) {
+	if wt != nil && !config.DirExists(wt.Path) {
 		// The folder is gone but git still lists the worktree, and herdr
 		// will not open it ("worktree cannot be opened"). Forget it and
 		// make the worktree again below; the branch is kept.
@@ -689,7 +713,7 @@ func (a *app) launch(task Task) error {
 			unlock()
 			return err
 		}
-		fmt.Printf("The worktree for %s at %s was gone; git still listed it, so it is pruned\n", branch, tilde(wt.Path))
+		fmt.Printf("The worktree for %s at %s was gone; git still listed it, so it is pruned\n", branch, config.Tilde(wt.Path))
 		wt = nil
 	}
 	if wt != nil {
@@ -708,12 +732,12 @@ func (a *app) launch(task Task) error {
 		unlock()
 		return fmt.Errorf("add %s to .git/info/exclude: %w", root, err)
 	}
-	fmt.Printf("Creating worktree %s on branch %s\n", tilde(path), branch)
+	fmt.Printf("Creating worktree %s on branch %s\n", config.Tilde(path), branch)
 	// git makes the worktree, not herdr: herdr would open a shell in it right
 	// away, before env and prepare are done (a fresh shell can trip mise, for
 	// example, into making a venv in a loop).
 	addArgs := []string{"worktree", "add"}
-	_, noBranch := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	_, noBranch := git.Run(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	switch {
 	case noBranch == nil:
 		addArgs = append(addArgs, path, branch)
@@ -724,15 +748,15 @@ func (a *app) launch(task Task) error {
 	default:
 		addArgs = append(addArgs, "-b", branch, path, base)
 	}
-	_, addErr := git(a.r.Primary, addArgs...)
+	_, addErr := git.Run(a.r.Primary, addArgs...)
 	unlock()
 	if addErr != nil {
 		return addErr
 	}
 	leftBehind := func(err error) error {
-		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, tilde(path), hubName(slug))
+		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, config.Tilde(path), fleet.HubName(slug))
 	}
-	err = forgetSettings(path) // of an older worktree here
+	err = config.ForgetSettings(path) // of an older worktree here
 	if err == nil {
 		err = a.saveSettings(path)
 	}
@@ -741,7 +765,7 @@ func (a *app) launch(task Task) error {
 	}
 	saveTaskJSON(a.r, path, task)
 
-	vars := templateVars(a.r, a.cfg, path, branch, slug)
+	vars := config.TemplateVars(a.r, a.cfg, path, branch, slug)
 	for _, f := range a.cfg.Copy {
 		src, dst := filepath.Join(a.r.Primary, f), filepath.Join(path, f)
 		if _, err := os.Stat(dst); err == nil {
@@ -775,7 +799,7 @@ func (a *app) launch(task Task) error {
 		}
 		env[slotVar] = vars["n"]
 		for k, v := range a.cfg.Env {
-			env[k] = expand(v, vars)
+			env[k] = config.Expand(v, vars)
 		}
 		err = writeEnv(path, a.cfg.EnvFile, env)
 		unlock()
@@ -785,18 +809,18 @@ func (a *app) launch(task Task) error {
 		// The env file is agentctl's; keep agents from committing it.
 		_ = a.r.ExcludePath(path, a.cfg.EnvFile)
 	}
-	if err := writeFiles(a.r, a.cfg, path, vars); err != nil {
+	if err := config.WriteFiles(a.r, a.cfg, path, vars); err != nil {
 		return leftBehind(err)
 	}
 
 	if !a.o.noSetup {
 		for _, c := range a.cfg.Prepare {
-			c = expand(c, vars)
+			c = config.Expand(c, vars)
 			fmt.Println("$", c)
 			cmd := exec.Command("sh", "-c", c)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = path, os.Stdout, os.Stderr
 			cmd.Env = os.Environ()
-			for _, k := range sortedKeys(env) {
+			for _, k := range config.SortedKeys(env) {
 				cmd.Env = append(cmd.Env, k+"="+env[k])
 			}
 			if err := cmd.Run(); err != nil {
@@ -815,7 +839,7 @@ func (a *app) launch(task Task) error {
 	_, _ = ensureSkill()
 
 	// The root tab herdr made has no port env. Replace it with our own tabs.
-	agentTab, err := a.h.TabCreate(ws, path, a.cfg.kind(), env)
+	agentTab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), env)
 	if err != nil {
 		return leftBehind(err)
 	}
@@ -835,10 +859,10 @@ func (a *app) launch(task Task) error {
 	if len(a.cfg.Setup) > 0 && !a.o.noSetup {
 		var cmds []string
 		for _, c := range a.cfg.Setup {
-			cmds = append(cmds, expand(c, vars))
+			cmds = append(cmds, config.Expand(c, vars))
 		}
 		script := "set -e\n" + strings.Join(cmds, "\n")
-		if err := a.h.PaneRun(shellTab.RootPane.PaneID, "sh -c "+shellQuote(script)); err != nil {
+		if err := a.h.PaneRun(shellTab.RootPane.PaneID, "sh -c "+config.ShellQuote(script)); err != nil {
 			return leftBehind(err)
 		}
 		setupRunning = true
@@ -853,12 +877,12 @@ func (a *app) launch(task Task) error {
 		_ = a.h.Focus(ws, agentTab.Tab.TabID)
 	}
 
-	fmt.Printf("\n%s is starting on %s\n", a.cfg.kind(), describe(task, branch))
-	fmt.Printf("  worktree   %s\n", tilde(path))
+	fmt.Printf("\n%s is starting on %s\n", a.cfg.Kind(), describe(task, branch))
+	fmt.Printf("  worktree   %s\n", config.Tilde(path))
 	if len(portEnv) > 0 {
 		fmt.Printf("  ports      %s\n", formatEnv(portEnv))
 	}
-	tabs := fmt.Sprintf("%s (agent %s), shell", a.cfg.kind(), name)
+	tabs := fmt.Sprintf("%s (agent %s), shell", a.cfg.Kind(), name)
 	if setupRunning {
 		tabs += " (running setup)"
 	}
@@ -867,7 +891,7 @@ func (a *app) launch(task Task) error {
 	}
 	fmt.Printf("  herdr      workspace %s %q: %s\n", ws, label, tabs)
 	if !a.o.focus {
-		fmt.Printf("\nJump in with: agentctl go %s\n", hubName(slug))
+		fmt.Printf("\nJump in with: agentctl go %s\n", fleet.HubName(slug))
 	}
 	return nil
 }
@@ -875,7 +899,7 @@ func (a *app) launch(task Task) error {
 // reuse opens an existing worktree. If an agent already runs there we just
 // point at it, otherwise we start a new one.
 func (a *app) reuse(task Task, branch, label, path string) error {
-	cfg, err := a.reuseConfig(GitWorktree{Path: path, Branch: branch})
+	cfg, err := a.reuseConfig(git.Worktree{Path: path, Branch: branch})
 	if err != nil {
 		return err
 	}
@@ -906,14 +930,14 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 			if a.o.focus {
 				return a.h.Focus(ws, ag.TabID)
 			}
-			fmt.Printf("Jump in with: agentctl go %s\n", hubName(filepath.Base(path)))
+			fmt.Printf("Jump in with: agentctl go %s\n", fleet.HubName(filepath.Base(path)))
 			return nil
 		}
 	}
 
 	envFile := readEnv(filepath.Join(path, a.cfg.EnvFile))
 	env, portEnv := map[string]string{}, map[string]string{}
-	vars := templateVars(a.r, a.cfg, path, branch, filepath.Base(path))
+	vars := config.TemplateVars(a.r, a.cfg, path, branch, filepath.Base(path))
 	if n, ok := envFile[slotVar]; ok {
 		env[slotVar] = n
 		setNumber(vars, "n", n)
@@ -931,7 +955,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	}
 	env["AGENTCTL_WORKTREE"] = filepath.Base(path)
 	_, _ = ensureSkill()
-	tab, err := a.h.TabCreate(ws, path, a.cfg.kind(), env)
+	tab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), env)
 	if err != nil {
 		return err
 	}
@@ -943,7 +967,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	if a.o.focus {
 		_ = a.h.Focus(ws, tab.Tab.TabID)
 	}
-	fmt.Printf("Starting %s (agent %s) in existing worktree %s, herdr workspace %s\n", a.cfg.kind(), name, tilde(path), ws)
+	fmt.Printf("Starting %s (agent %s) in existing worktree %s, herdr workspace %s\n", a.cfg.Kind(), name, config.Tilde(path), ws)
 	return nil
 }
 
@@ -966,18 +990,18 @@ func (a *app) launchHere(task Task) error {
 			return err
 		}
 		for _, w := range wss {
-			if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, a.r.Checkout) {
+			if w.Worktree != nil && config.SamePath(w.Worktree.CheckoutPath, a.r.Checkout) {
 				ws = w.WorkspaceID
 				break
 			}
 		}
 	}
-	name := slugify(a.r.Branch, 60)
+	name := config.Slugify(a.r.Branch, 60)
 	if name == "" {
 		name = a.r.Name
 	}
 	if a.o.dryRun {
-		fmt.Printf("task      %s %s\ncheckout  %s (%s)\nworkspace %s\n", orDash(task.Kind), task.ID, a.r.Checkout, orDash(a.r.Branch), orDash(ws))
+		fmt.Printf("task      %s %s\ncheckout  %s (%s)\nworkspace %s\n", config.OrDash(task.Kind), task.ID, a.r.Checkout, config.OrDash(a.r.Branch), config.OrDash(ws))
 		return nil
 	}
 
@@ -988,15 +1012,15 @@ func (a *app) launchHere(task Task) error {
 			return err
 		}
 		ws, pane, tab = opened.Workspace.WorkspaceID, opened.RootPane.PaneID, opened.Tab.TabID
-		_ = a.h.TabRename(tab, a.cfg.kind())
+		_ = a.h.TabRename(tab, a.cfg.Kind())
 	} else {
-		opened, err := a.h.TabCreate(ws, a.r.Checkout, a.cfg.kind(), nil)
+		opened, err := a.h.TabCreate(ws, a.r.Checkout, a.cfg.Kind(), nil)
 		if err != nil {
 			return err
 		}
 		pane, tab = opened.RootPane.PaneID, opened.Tab.TabID
 	}
-	vars := templateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)
+	vars := config.TemplateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)
 	cfg := a.cfg
 	if a.r.Checkout == a.r.Primary {
 		cfg.AutoShip = "" // ship only works on a worktree branch
@@ -1009,7 +1033,7 @@ func (a *app) launchHere(task Task) error {
 		_ = a.h.Focus(ws, tab)
 	}
 	fmt.Printf("%s (agent %s) is starting on %s in %s, herdr workspace %s\n",
-		a.cfg.kind(), agentName, describe(task, orDash(a.r.Branch)), tilde(a.r.Checkout), ws)
+		a.cfg.Kind(), agentName, describe(task, config.OrDash(a.r.Branch)), config.Tilde(a.r.Checkout), ws)
 	return nil
 }
 
@@ -1020,7 +1044,7 @@ func (a *app) launchHere(task Task) error {
 func (a *app) freeBranch(branch, root string, reopen bool) string {
 	hasBranch := func(b string) bool {
 		for _, ref := range []string{"refs/heads/", "refs/remotes/origin/"} {
-			if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", ref+b); err == nil {
+			if _, err := git.Run(a.r.Primary, "rev-parse", "--verify", "--quiet", ref+b); err == nil {
 				return true
 			}
 		}
@@ -1035,26 +1059,26 @@ func (a *app) freeBranch(branch, root string, reopen bool) string {
 		wg    sync.WaitGroup
 		taken = map[string]bool{}
 	)
-	for _, kr := range append(knownRepos(a.cfg), knownRepo{Path: a.r.Primary}) {
+	for _, kr := range append(config.KnownRepos(a.cfg), config.KnownRepo{Path: a.r.Primary}) {
 		wg.Go(func() {
-			wts, _ := (&Repo{Primary: kr.Path}).Worktrees()
+			wts, _ := (&git.Repo{Primary: kr.Path}).Worktrees()
 			mu.Lock()
 			defer mu.Unlock()
 			for _, wt := range wts {
 				// Skip the primary, and worktrees whose folder is gone.
-				if samePath(wt.Path, kr.Path) || strings.Contains(wt.Path, "/.git/") || !dirExists(wt.Path) {
+				if config.SamePath(wt.Path, kr.Path) || strings.Contains(wt.Path, "/.git/") || !config.DirExists(wt.Path) {
 					continue
 				}
 				taken[filepath.Base(wt.Path)] = true
 				if wt.Branch != "" {
-					taken[slugify(wt.Branch[strings.LastIndex(wt.Branch, "/")+1:], 60)] = true
+					taken[config.Slugify(wt.Branch[strings.LastIndex(wt.Branch, "/")+1:], 60)] = true
 				}
 			}
 		})
 	}
 	wg.Wait()
 	free := func(b string) bool {
-		slug := slugify(b[strings.LastIndex(b, "/")+1:], 60)
+		slug := config.Slugify(b[strings.LastIndex(b, "/")+1:], 60)
 		_, err := os.Stat(filepath.Join(root, slug))
 		return !taken[slug] && err != nil
 	}
@@ -1072,7 +1096,7 @@ func (a *app) freeBranch(branch, root string, reopen bool) string {
 		// Shorten the name so the folder keeps the -N. slugify never makes
 		// a name longer, so tail + rest + -N fits in 60.
 		suffix := fmt.Sprintf("-%d", i)
-		b := keep + slugify(branch[len(keep):], max(60-len(tail)-len(suffix), 8)) + suffix
+		b := keep + config.Slugify(branch[len(keep):], max(60-len(tail)-len(suffix), 8)) + suffix
 		// The task ran in this repo before and got this name: reopen it.
 		if reopen && a.r.FindWorktree(b) != nil {
 			return b
@@ -1089,10 +1113,10 @@ func (a *app) freeBranch(branch, root string, reopen bool) string {
 func usageText() string {
 	return strings.NewReplacer(
 		"{harness}", wrapFlagHelp("agent CLI to run (default: claude-code, or harness in the config): "+
-			strings.Join(harnessNames(), ", ")+". Other herdr agent kinds start too, but without the agentctl skill (old name: -a, --agent)"),
+			strings.Join(harness.Names(), ", ")+". Other herdr agent kinds start too, but without the agentctl skill (old name: -a, --agent)"),
 		"{model}", wrapFlagHelp("model the harness runs, as provider/model: anthropic/opus, openai/gpt-5.2-codex, google/gemini-4-neon. claude-code runs anthropic models, codex openai, antigravity google/anthropic/openai, "+
-			strings.Join(anyProvider(), ", ")+" any"),
-	).Replace(usage)
+			strings.Join(harness.AnyProvider(), ", ")+" any"),
+	).Replace(cliUsage)
 }
 
 // wrapFlagHelp wraps the help of a flag to 80 columns, with the next lines
@@ -1127,12 +1151,12 @@ var (
 // -2 / -3 suffix from freeBranch so concurrent starts of the same long prompt
 // do not truncate to one agent name.
 func agentBaseName(base string) string {
-	s := slugify(base, max(len(base), 60))
+	s := config.Slugify(base, max(len(base), 60))
 	if len(s) > 28 {
 		if suf := numericSuffixRe.FindString(s); suf != "" {
-			base = slugify(strings.TrimSuffix(s, suf), 28-len(suf)) + suf
+			base = config.Slugify(strings.TrimSuffix(s, suf), 28-len(suf)) + suf
 		} else {
-			base = slugify(s, 28)
+			base = config.Slugify(s, 28)
 		}
 	} else {
 		base = s
@@ -1146,12 +1170,12 @@ func agentBaseName(base string) string {
 // startAgent starts the configured agent in the background (see
 // startInBackground), so agentctl returns before the agent is ready.
 func (a *app) startAgent(pane, base, prompt string) (name string, err error) {
-	extra, err := modelArgs(a.cfg.kind(), a.o.model, a.o.effort)
+	extra, err := harness.ModelArgs(a.cfg.Kind(), a.o.model, a.o.effort)
 	if err != nil {
 		return "", err
 	}
-	name, args := a.agentStart(a.cfg.kind(), append(slices.Clip(a.cfg.AgentArgs), extra...), pane, base, prompt)
-	return name, a.startInBackground(name, a.cfg.kind(), pane, args)
+	name, args := a.agentStart(a.cfg.Kind(), append(slices.Clip(a.cfg.AgentArgs), extra...), pane, base, prompt)
+	return name, a.startInBackground(name, a.cfg.Kind(), pane, args)
 }
 
 func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt string) (blocked bool, name string, err error) {
@@ -1172,10 +1196,10 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 	for i := 2; taken[name]; i++ {
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
-	h, _ := harnessFor(kind)
-	if h.trust != nil {
+	h, _ := harness.For(kind)
+	if hooks := hooksFor(kind); hooks.trust != nil {
 		if p, err := a.h.PaneCwd(pane); err == nil && a.r != nil {
-			h.trust(a.r.Primary, p, true)
+			hooks.trust(a.r.Primary, p, true)
 		}
 	}
 	args = append([]string{}, extra...)
@@ -1187,7 +1211,7 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 				line = short
 			}
 		}
-		args = append(args, h.promptArgs(line)...)
+		args = append(args, h.PromptArgs(line)...)
 	}
 	return name, args
 }
@@ -1212,10 +1236,10 @@ func (a *app) promptFile(pane, agent, prompt string) (string, error) {
 	data := []byte(strings.TrimSpace(prompt) + "\n")
 	sum := sha256.Sum256(data)
 	rel := ".agentctl/prompt-" + agent + "-" + hex.EncodeToString(sum[:4]) + ".md"
-	if err := writeIn(dir, rel, data, 0o644); err != nil {
+	if err := git.WriteIn(dir, rel, data, 0o644); err != nil {
 		return "", err
 	}
-	if r, err := findRepo(dir); err == nil {
+	if r, err := git.Find(dir); err == nil {
 		_ = r.ExcludePath(dir, ".agentctl/")
 	}
 	return "Your task is in " + rel + ". Read it and do what it says.", nil
@@ -1225,19 +1249,19 @@ func (a *app) promptFile(pane, agent, prompt string) (string, error) {
 // base. Otherwise --base, then config, then a fresh fetch of origin's default
 // branch (as a commit, so the new branch does not track main).
 func (a *app) resolveBase(branch string) (string, error) {
-	if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
+	if _, err := git.Run(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 		return "", nil
 	}
 	if a.o.branch != "" {
 		fetchBranch(a.r.Primary, branch)
 	}
-	if _, err := git(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); err == nil {
+	if _, err := git.Run(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+branch); err == nil {
 		return "origin/" + branch, nil
 	}
-	if b := firstNonEmpty(a.o.base, a.cfg.Base); b != "" {
+	if b := config.FirstNonEmpty(a.o.base, a.cfg.Base); b != "" {
 		return b, nil
 	}
-	head, err := git(a.r.Primary, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+	head, err := git.Run(a.r.Primary, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
 	if err != nil {
 		return "", nil // no origin: let git use HEAD
 	}
@@ -1247,7 +1271,7 @@ func (a *app) resolveBase(branch string) (string, error) {
 	if err := fetch.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not fetch origin/%s, using the local copy\n", remoteBranch)
 	}
-	return git(a.r.Primary, "rev-parse", head)
+	return git.Run(a.r.Primary, "rev-parse", head)
 }
 
 // fetchBranch brings origin's copy of a branch -b names, so a branch someone
@@ -1255,7 +1279,7 @@ func (a *app) resolveBase(branch string) (string, error) {
 // it, not as a new branch from the default one. A branch origin does not
 // have is a new one, and says nothing.
 func fetchBranch(dir, branch string) {
-	if _, err := git(dir, "remote", "get-url", "origin"); err != nil {
+	if _, err := git.Run(dir, "remote", "get-url", "origin"); err != nil {
 		return // no origin
 	}
 	// The whole refspec, so the branch is never read as an option, and +
@@ -1284,45 +1308,8 @@ func describe(t Task, branch string) string {
 
 func formatEnv(env map[string]string) string {
 	var parts []string
-	for _, k := range sortedKeys(env) {
+	for _, k := range config.SortedKeys(env) {
 		parts = append(parts, k+"="+env[k])
 	}
 	return strings.Join(parts, " ")
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func samePath(a, b string) bool {
-	if a == b {
-		return true
-	}
-	ra, err1 := filepath.EvalSymlinks(a)
-	rb, err2 := filepath.EvalSymlinks(b)
-	return err1 == nil && err2 == nil && ra == rb
-}
-
-func tilde(p string) string {
-	home, _ := os.UserHomeDir()
-	if home != "" && strings.HasPrefix(p, home+"/") {
-		return "~" + strings.TrimPrefix(p, home)
-	}
-	return p
-}
-
-func orDash(s string) string {
-	if s == "" {
-		return "-"
-	}
-	return s
-}
-
-func firstNonEmpty(ss ...string) string {
-	for _, s := range ss {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
 }

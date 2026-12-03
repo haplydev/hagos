@@ -4,6 +4,8 @@ import (
 	_ "embed"
 	"os"
 	"path/filepath"
+
+	"github.com/hanse/agentctl/internal/harness"
 )
 
 // The agentctl skill tells Claude inside agentctl worktrees what it can do
@@ -25,8 +27,8 @@ var extensionText string
 func skillPaths() []string {
 	home, _ := os.UserHomeDir()
 	var paths []string
-	for _, h := range harnesses {
-		if p := h.skillPath(home); p != "" {
+	for _, h := range harness.All() {
+		if p := h.SkillPath(home); p != "" {
 			paths = append(paths, p)
 		}
 	}
@@ -38,8 +40,8 @@ func skillPaths() []string {
 func extensionPaths() []string {
 	home, _ := os.UserHomeDir()
 	var paths []string
-	for _, h := range harnesses {
-		if p := h.extensionPath(home); p != "" {
+	for _, h := range harness.All() {
+		if p := h.ExtensionPath(home); p != "" {
 			paths = append(paths, p)
 		}
 	}

@@ -6,6 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // Automatic review, run by the watch service for repos with auto_review:
@@ -43,16 +47,16 @@ func loadAuto(worktree string) autoState {
 
 func saveAuto(worktree string, st autoState) {
 	data, _ := json.MarshalIndent(st, "", "  ")
-	_ = writeIn(worktree, autoStateFile, append(data, '\n'), 0o644)
+	_ = git.WriteIn(worktree, autoStateFile, append(data, '\n'), 0o644)
 }
 
 // targetFor builds the target for an open worktree workspace.
-func targetFor(w Workspace) (*target, error) {
-	r, err := findRepo(w.Worktree.CheckoutPath)
+func targetFor(w mux.Workspace) (*target, error) {
+	r, err := git.Find(w.Worktree.CheckoutPath)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := loadConfig(r)
+	cfg, err := config.Load(r)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +64,7 @@ func targetFor(w Workspace) (*target, error) {
 }
 
 // reviewTabIDs returns the ids of all "review" tabs in worktree workspaces.
-func (a *app) reviewTabIDs(wss []Workspace, agents []Agent) map[string]bool {
+func (a *app) reviewTabIDs(wss []mux.Workspace, agents []mux.Agent) map[string]bool {
 	hasAgent := map[string]bool{}
 	for _, ag := range agents {
 		hasAgent[ag.WorkspaceID] = true
@@ -82,7 +86,7 @@ func (a *app) reviewTabIDs(wss []Workspace, agents []Agent) map[string]bool {
 
 // reviewFinished runs when a reviewer agent finishes its turn: tell the user
 // what it found and, for automatic reviews, hand the findings to the author.
-func (a *app) reviewFinished(w Workspace, label string) {
+func (a *app) reviewFinished(w mux.Workspace, label string) {
 	t, err := targetFor(w)
 	if err != nil {
 		return
@@ -100,28 +104,28 @@ func (a *app) reviewFinished(w Workspace, label string) {
 	case n == 0:
 		a.tell(label+" review is clean", "No findings.", "Glass", name)
 	case !auto:
-		a.tell(fmt.Sprintf("%s review: %s", label, plural(n, "finding")), "Read them with: agentctl review "+name+" --show", "Glass", name)
+		a.tell(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "Read them with: agentctl review "+name+" --show", "Glass", name)
 	default:
 		author := a.authorAgent(t, "")
 		if author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") {
 			if a.sendFindings(t, author) == nil {
-				a.tell(fmt.Sprintf("%s review: %s, sent to the agent", label, plural(n, "finding")), "It is fixing them now.", "Glass", name)
+				a.tell(fmt.Sprintf("%s review: %s, sent to the agent", label, config.Plural(n, "finding")), "It is fixing them now.", "Glass", name)
 				return
 			}
 		}
 		st.SendWaiting = true
-		a.tell(fmt.Sprintf("%s review: %s", label, plural(n, "finding")), "They go to the agent when it is free.", "Glass", name)
+		a.tell(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "They go to the agent when it is free.", "Glass", name)
 	}
 }
 
 // autoReview checks every worktree with auto_review and starts reviews or
 // hands over waiting findings.
-func (a *app) autoReview(wss []Workspace, agents []Agent, reviewTabs map[string]bool, since map[string]time.Time) {
+func (a *app) autoReview(wss []mux.Workspace, agents []mux.Agent, reviewTabs map[string]bool, since map[string]time.Time) {
 	for _, w := range wss {
 		if w.Worktree == nil || !w.Worktree.IsLinked {
 			continue
 		}
-		var author *Agent
+		var author *mux.Agent
 		reviewing := false
 		for i, ag := range agents {
 			if ag.WorkspaceID != w.WorkspaceID {
@@ -144,7 +148,7 @@ func (a *app) autoReview(wss []Workspace, agents []Agent, reviewTabs map[string]
 		if !t.cfg.AutoReview {
 			continue
 		}
-		label := firstNonEmpty(w.Label, filepath.Base(t.path))
+		label := config.FirstNonEmpty(w.Label, filepath.Base(t.path))
 		st := loadAuto(t.path)
 		if st.Pending {
 			// The reviewer is gone or finished while we were not looking.
@@ -164,11 +168,11 @@ func (a *app) autoReview(wss []Workspace, agents []Agent, reviewTabs map[string]
 			}
 			continue
 		}
-		head, err := git(t.path, "rev-parse", "HEAD")
+		head, err := git.Run(t.path, "rev-parse", "HEAD")
 		if err != nil || head == st.ReviewedHead {
 			continue
 		}
-		if ahead, _ := git(t.path, "rev-list", "--count", reviewBase(t)+"..HEAD"); ahead == "0" || ahead == "" {
+		if ahead, _ := git.Run(t.path, "rev-list", "--count", reviewBase(t)+"..HEAD"); ahead == "0" || ahead == "" {
 			continue
 		}
 		if st.Rounds >= t.cfg.AutoRounds {
@@ -200,16 +204,9 @@ func (a *app) tell(title, body, sound, target string) {
 	notify(title, body, sound, target)
 }
 
-func plural(n int, word string) string {
-	if n == 1 {
-		return "1 " + word
-	}
-	return fmt.Sprintf("%d %ss", n, word)
-}
-
 // destroyRequested carries out destroy requests that agents left in their
 // worktree (agentctl destroy run inside it, possibly in a sandbox).
-func (a *app) destroyRequested(wss []Workspace) {
+func (a *app) destroyRequested(wss []mux.Workspace) {
 	self, err := os.Executable()
 	if err != nil {
 		return
@@ -249,21 +246,21 @@ func (a *app) destroyRequested(wss []Workspace) {
 // anything, so a request can never lose work for good.
 func takeDestroyRequest(dir string) (destroyRequest, bool) {
 	var req destroyRequest
-	data, err := readIn(dir, destroyRequestFile)
+	data, err := git.ReadIn(dir, destroyRequestFile)
 	if err != nil {
 		return req, false
 	}
-	if _, err := git(dir, "ls-files", "--error-unmatch", destroyRequestFile); err == nil {
+	if _, err := git.Run(dir, "ls-files", "--error-unmatch", destroyRequestFile); err == nil {
 		return req, false // checked in, so not asked by anyone here
 	}
 	now := time.Now().Unix()
 	if json.Unmarshal(data, &req) != nil || req.NotBefore < now-destroyRequestTTL || req.NotBefore > now+destroyRequestTTL {
-		_ = removeIn(dir, destroyRequestFile)
+		_ = git.RemoveIn(dir, destroyRequestFile)
 		return req, false
 	}
 	if now < req.NotBefore {
 		return req, false
 	}
-	_ = removeIn(dir, destroyRequestFile)
+	_ = git.RemoveIn(dir, destroyRequestFile)
 	return req, true
 }

@@ -8,6 +8,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/loop"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 func TestEventLog(t *testing.T) {
@@ -72,7 +78,7 @@ func TestParseReview(t *testing.T) {
 	if rv.Title != "Review of you/feat" || rv.Verdict != "Two problems." || len(rv.Findings) != 2 {
 		t.Fatalf("review = %+v", rv)
 	}
-	want := reviewFinding{N: 1, Title: "Off by one", Severity: "high", Where: "a.go:12-14", Body: "The loop stops early.\n\n1. a step\n\n**Fix:** use <=."}
+	want := fleet.ReviewFinding{N: 1, Title: "Off by one", Severity: "high", Where: "a.go:12-14", Body: "The loop stops early.\n\n1. a step\n\n**Fix:** use <=."}
 	if !reflect.DeepEqual(rv.Findings[0], want) {
 		t.Errorf("first finding = %+v", rv.Findings[0])
 	}
@@ -92,12 +98,12 @@ func TestParseReview(t *testing.T) {
 
 func TestReviewEvents(t *testing.T) {
 	at := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
-	wt := func(rv *worktreeReview) map[string]worktreeState {
+	wt := func(rv *fleet.WorktreeReview) map[string]worktreeState {
 		w := worktreeState{Machine: "mac", Name: "a", Path: "/w/a", Review: rv}
 		return map[string]worktreeState{w.key(): w}
 	}
-	two := &worktreeReview{At: at, Count: 2, Findings: []reviewFinding{{N: 1, Title: "x", Severity: "high"}, {N: 2, Title: "y"}}}
-	clean := &worktreeReview{At: at.Add(time.Hour)}
+	two := &fleet.WorktreeReview{At: at, Count: 2, Findings: []fleet.ReviewFinding{{N: 1, Title: "x", Severity: "high"}, {N: 2, Title: "y"}}}
+	clean := &fleet.WorktreeReview{At: at.Add(time.Hour)}
 	tests := []struct {
 		name     string
 		old, cur map[string]worktreeState
@@ -147,28 +153,28 @@ func TestAgentEvents(t *testing.T) {
 		{"working", "blocked", "blocked"}, {"idle", "blocked", "blocked"}, {"working", "done", "done"},
 		{"working", "idle", "done"}, {"blocked", "working", ""}, {"done", "idle", ""}, {"blocked", "blocked", ""},
 	} {
-		if got := agentEventType(tt.old, tt.cur); got != tt.want {
+		if got := fleet.AgentEventType(tt.old, tt.cur); got != tt.want {
 			t.Errorf("%s to %s = %q, want %q", tt.old, tt.cur, got, tt.want)
 		}
 	}
-	list := []remoteWorktree{{Name: "a", Path: "/r/one/.worktrees/a"}, {Name: "a", Path: "/r/two/.worktrees/a"}, {Name: "b", Path: "/r/one/.worktrees/b"}}
-	if wt, ok := worktreeOf(list, "/r/two/.worktrees/a", "a"); !ok || wt.Path != "/r/two/.worktrees/a" {
+	list := []fleet.RemoteWorktree{{Name: "a", Path: "/r/one/.worktrees/a"}, {Name: "a", Path: "/r/two/.worktrees/a"}, {Name: "b", Path: "/r/one/.worktrees/b"}}
+	if wt, ok := fleet.WorktreeOf(list, "/r/two/.worktrees/a", "a"); !ok || wt.Path != "/r/two/.worktrees/a" {
 		t.Errorf("by path = %+v, %v", wt, ok)
 	}
 	// An older agentctl sends no path: the name must be of one worktree.
-	if _, ok := worktreeOf(list, "", "a"); ok {
+	if _, ok := fleet.WorktreeOf(list, "", "a"); ok {
 		t.Error("a name of two worktrees matched")
 	}
-	if wt, ok := worktreeOf(list, "", "b"); !ok || wt.Name != "b" {
+	if wt, ok := fleet.WorktreeOf(list, "", "b"); !ok || wt.Name != "b" {
 		t.Errorf("by name = %+v, %v", wt, ok)
 	}
-	if _, ok := worktreeOf(list, "/r/one", "one"); ok {
+	if _, ok := fleet.WorktreeOf(list, "/r/one", "one"); ok {
 		t.Error("a main checkout matched")
 	}
 
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	agentEvent("done", "vm-1", remoteWorktree{Name: "b", Path: "/w/b", Repo: "myapp", GitHub: "o/myapp", Branch: "you/b", CostUSD: 3.5,
-		Task: &eventTask{Kind: "prompt", Text: "fix it", Labels: map[string]string{"note": "42"}}}, "claude")
+	agentEvent("done", "vm-1", fleet.RemoteWorktree{Name: "b", Path: "/w/b", Repo: "myapp", GitHub: "o/myapp", Branch: "you/b", CostUSD: 3.5,
+		Task: &fleet.EventTask{Kind: "prompt", Text: "fix it", Labels: map[string]string{"note": "42"}}}, "claude")
 	evs, _ := readEventLog(0)
 	if len(evs) != 1 {
 		t.Fatalf("log = %+v", evs)
@@ -223,16 +229,16 @@ func TestDigestInfoAndEvent(t *testing.T) {
 
 func TestLoopResultForOutput(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	costs := loadCostCache()
-	r := loopResult{Branch: "you/loop-ux-1025-1415", Text: "**Result: pr**\n\nFixed the menu.\nAnd the footer."}.forOutput(costs)
+	costs := usage.LoadCostCache()
+	r := loop.Result{Branch: "you/loop-ux-1025-1415", Text: "**Result: pr**\n\nFixed the menu.\nAnd the footer."}.ForOutput(costs)
 	if r.ID != "loop-ux-1025-1415" || r.Result != "pr" || r.Body != "Fixed the menu.\nAnd the footer." || r.CostUSD != 0 {
 		t.Errorf("result = %+v", r)
 	}
-	if r := (loopResult{Branch: "loop-ux-1025-1415", Text: "It broke."}).forOutput(costs); r.Result != "none" || r.Body != "It broke." {
+	if r := (loop.Result{Branch: "loop-ux-1025-1415", Text: "It broke."}).ForOutput(costs); r.Result != "none" || r.Body != "It broke." {
 		t.Errorf("no Result line = %+v", r)
 	}
-	d := loopDef{name: "ux", repo: &Repo{Name: "myapp"}}
-	ev := loopRunEvent(d, &loopRun{Branch: "you/loop-ux-1025-1415", Path: "/w/loop-ux-1025-1415", PR: "https://github.com/o/myapp/pull/12"}, "Result: pr\nDone.")
+	d := loop.Def{Name: "ux", Repo: &git.Repo{Name: "myapp"}}
+	ev := loopRunToPluginEvent(loop.BuildRunEvent(d, &loop.Run{Branch: "you/loop-ux-1025-1415", Path: "/w/loop-ux-1025-1415", PR: "https://github.com/o/myapp/pull/12"}, "Result: pr\nDone.", readTaskJSON))
 	if ev.Type != "loop_run" || ev.Repo != "myapp" || ev.Worktree != "loop-ux-1025-1415" || ev.PR == nil || ev.PR.Number != 12 ||
 		ev.Loop.Key != "myapp/ux" || ev.Loop.Run != "loop-ux-1025-1415" || ev.Loop.Result != "pr" || ev.Loop.Text != "Done." {
 		t.Errorf("event = %+v, loop %+v", ev, ev.Loop)
@@ -245,16 +251,16 @@ func TestLoopResultForOutput(t *testing.T) {
 	wt := t.TempDir()
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
 	os.WriteFile(filepath.Join(wt, taskJSONFile), []byte(`{"kind":"prompt","labels":{"loop":"myapp/ux"}}`), 0o644)
-	ev = loopRunEvent(d, &loopRun{Branch: "you/loop-ux-1025-1415", Path: wt}, "Result: nothing")
-	if ev.Task == nil || ev.Task.Labels[loopLabelKey] != "myapp/ux" {
+	ev = loopRunToPluginEvent(loop.BuildRunEvent(d, &loop.Run{Branch: "you/loop-ux-1025-1415", Path: wt}, "Result: nothing", readTaskJSON))
+	if ev.Task == nil || ev.Task.Labels[loop.LabelKey] != "myapp/ux" {
 		t.Errorf("task = %+v", ev.Task)
 	}
 }
 
 func TestWorkOf(t *testing.T) {
 	_, wt, run := gitRepoWithOrigin(t)
-	r, _ := findRepo(wt)
-	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
+	r, _ := git.Find(wt)
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
 	if w := workOf(tg, reviewBase(tg)); w.BaseBranch != "main" || w.CommitCount != 0 || len(w.Commits) != 0 || w.Commits == nil {
 		t.Errorf("no work = %+v", w)
 	}

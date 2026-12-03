@@ -11,12 +11,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sort"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 const machineUsage = `usage:
@@ -48,30 +50,30 @@ func (a *app) machineCmd(args []string) error {
 }
 
 func (a *app) machineList() error {
-	ms := machines(a.cfg)
-	results := eachMachine(ms, 8*time.Second, func(ctx context.Context, m Machine) (*nodeInfo, error) {
+	ms := fleet.Machines(a.cfg)
+	results := fleet.EachMachine(ms, 8*time.Second, func(ctx context.Context, m fleet.Machine) (*fleet.NodeInfo, error) {
 		if m.Local {
 			info := a.nodeInfo()
 			return &info, nil
 		}
-		return fetchInfo(ctx, m)
+		return fleet.FetchInfo(ctx, m, version)
 	})
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tGROUP\tACCOUNT\tSTATUS\tAGENTS\tLOAD\tVERSION\tREPOS")
 	for _, res := range results {
-		m := res.m
+		m := res.Machine
 		name := m.Name
 		if m.Local {
 			name += " (this)"
 		}
 		status, agents, load, ver, repos := "online", "-", "-", "-", "-"
-		if res.err != nil {
+		if res.Err != nil {
 			status = "offline"
-			if strings.Contains(res.err.Error(), "machine sync") {
+			if strings.Contains(res.Err.Error(), "machine sync") {
 				status = "needs sync"
 			}
 		} else {
-			info := res.val
+			info := res.Val
 			agents = fmt.Sprint(info.Agents)
 			if m.Cfg.MaxAgents > 0 {
 				agents += fmt.Sprintf("/%d", m.Cfg.MaxAgents)
@@ -90,14 +92,14 @@ func (a *app) machineList() error {
 				status = "no watch"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, orDash(m.Cfg.Group), orDash(m.Cfg.Account), status, agents, load, ver, orDash(repos))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, config.OrDash(m.Cfg.Group), config.OrDash(m.Cfg.Account), status, agents, load, ver, config.OrDash(repos))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
 	for _, res := range results {
-		if res.err != nil {
-			fmt.Printf("\n! %v", res.err)
+		if res.Err != nil {
+			fmt.Printf("\n! %v", res.Err)
 		}
 	}
 	if len(ms) == 1 {
@@ -176,21 +178,21 @@ func (a *app) machineAdd(args []string) error {
 			"group": opt.group, "account": opt.account}); err != nil {
 			return err
 		}
-		if a.cfg, err = loadConfig(orEmpty(a.r)); err != nil {
+		if a.cfg, err = config.Load(orEmpty(a.r)); err != nil {
 			return err
 		}
 		m.Cfg = a.cfg.Machines[m.Name]
-		step("[machines.%s] in %s", m.Name, tilde(filepath.Join(configHome(), "config.toml")))
+		step("[machines.%s] in %s", m.Name, config.Tilde(filepath.Join(config.ConfigHome(), "config.toml")))
 	}
 
 	// 2. agentctl.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	uname, err := m.sh(ctx, nil, "uname -sm")
+	uname, err := m.Sh(ctx, nil, "uname -sm")
 	cancel()
 	if err != nil {
 		return err
 	}
-	goos, goarch := goPlatform(string(uname))
+	goos, goarch := fleet.GoPlatform(string(uname))
 	msg, err := pushBinary(m, goos, goarch, false)
 	if err != nil {
 		return err
@@ -204,20 +206,20 @@ func (a *app) machineAdd(args []string) error {
 
 	// 4. the agent CLI.
 	ctx, cancel = context.WithTimeout(context.Background(), 20*time.Second)
-	info, err := fetchInfo(ctx, m)
+	info, err := fleet.FetchInfo(ctx, m, version)
 	cancel()
 	if err != nil {
 		return err
 	}
-	if a.cfg.kind() == "agy" {
-		if !info.has("agy") {
+	if a.cfg.Kind() == "agy" {
+		if !info.Has("agy") {
 			fmt.Printf("! Antigravity (agy) is not installed on %s. Install it there and run `agy` once to log in.\n", m.Name)
 		} else {
 			step("agy is installed")
 		}
-	} else if !info.has("claude") {
-		if confirm("Claude Code is not installed on " + m.Name + ". Install it (claude.ai/install.sh)?") {
-			if err := m.shTTY("curl -fsSL https://claude.ai/install.sh | bash"); err != nil {
+	} else if !info.Has("claude") {
+		if config.Confirm("Claude Code is not installed on " + m.Name + ". Install it (claude.ai/install.sh)?") {
+			if err := m.ShTTY("curl -fsSL https://claude.ai/install.sh | bash"); err != nil {
 				return err
 			}
 			step("claude installed")
@@ -225,7 +227,7 @@ func (a *app) machineAdd(args []string) error {
 	} else {
 		step("claude is installed")
 	}
-	if !info.has("gh") {
+	if !info.Has("gh") {
 		fmt.Printf("! gh is not installed on %s (ship and push need it): sudo apt install gh, or see examples/cloud-init.yaml\n", m.Name)
 	}
 
@@ -236,7 +238,7 @@ func (a *app) machineAdd(args []string) error {
 
 	// 6. a last look.
 	fmt.Printf("\nChecking %s:\n", m.Name)
-	if err := m.run("doctor"); err != nil {
+	if err := m.Run("doctor"); err != nil {
 		fmt.Printf("\nFix the problems above, then run agentctl machine add %s again.\n", m.Name)
 		return nil
 	}
@@ -244,24 +246,24 @@ func (a *app) machineAdd(args []string) error {
 	return nil
 }
 
-func orEmpty(r *Repo) *Repo {
+func orEmpty(r *git.Repo) *git.Repo {
 	if r == nil {
-		return &Repo{}
+		return &git.Repo{}
 	}
 	return r
 }
 
 // herdrMachine finds target among herdr's saved machines, or adds it with
 // herdr machine add (which installs herdr there, asking first).
-func (a *app) herdrMachine(opt addOptions) (Machine, error) {
-	find := func() (Machine, bool) {
-		hms, _ := herdrMachines()
+func (a *app) herdrMachine(opt addOptions) (fleet.Machine, error) {
+	find := func() (fleet.Machine, bool) {
+		hms, _ := fleet.HerdrMachines()
 		for _, hm := range hms {
 			if hm.Target == opt.target || hm.Label == opt.target || (opt.label != "" && hm.Label == opt.label) {
-				return Machine{Name: hm.Label, ID: hm.ID, Target: hm.Target, Session: hm.Session, Cfg: a.cfg.Machines[hm.Label]}, true
+				return fleet.Machine{Name: hm.Label, ID: hm.ID, Target: hm.Target, Session: hm.Session, Cfg: a.cfg.Machines[hm.Label]}, true
 			}
 		}
-		return Machine{}, false
+		return fleet.Machine{}, false
 	}
 	if m, ok := find(); ok {
 		return m, nil
@@ -274,30 +276,12 @@ func (a *app) herdrMachine(opt addOptions) (Machine, error) {
 	cmd := exec.Command("herdr", args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return Machine{}, fmt.Errorf("herdr machine add failed: %w", err)
+		return fleet.Machine{}, fmt.Errorf("herdr machine add failed: %w", err)
 	}
 	if m, ok := find(); ok {
 		return m, nil
 	}
-	return Machine{}, errors.New("herdr machine add did not save the machine")
-}
-
-// goPlatform reads `uname -sm`.
-func goPlatform(uname string) (goos, goarch string) {
-	f := strings.Fields(strings.ToLower(uname))
-	if len(f) < 2 {
-		return "linux", "amd64"
-	}
-	goos = f[0]
-	switch f[1] {
-	case "x86_64", "amd64":
-		goarch = "amd64"
-	case "aarch64", "arm64":
-		goarch = "arm64"
-	default:
-		goarch = f[1]
-	}
-	return goos, goarch
+	return fleet.Machine{}, errors.New("herdr machine add did not save the machine")
 }
 
 // distDir holds agentctl built for other machines (make install).
@@ -312,7 +296,7 @@ func binaryFor(goos, goarch string) (string, error) {
 	}
 	p := filepath.Join(distDir(), "agentctl-"+goos+"-"+goarch)
 	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no agentctl built for %s/%s: run make install in the agentctl repo (it builds them into %s)", goos, goarch, tilde(distDir()))
+		return "", fmt.Errorf("no agentctl built for %s/%s: run make install in the agentctl repo (it builds them into %s)", goos, goarch, config.Tilde(distDir()))
 	}
 	return p, nil
 }
@@ -321,19 +305,19 @@ func binaryFor(goos, goarch string) (string, error) {
 // goes back to an older build (another hub synced a newer one) unless
 // force. The new file only replaces the old one when it arrived whole and
 // runs there.
-func pushBinary(m Machine, goos, goarch string, force bool) (string, error) {
+func pushBinary(m fleet.Machine, goos, goarch string, force bool) (string, error) {
 	bin, err := binaryFor(goos, goarch)
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	out, _ := m.sh(ctx, nil, `"$HOME/.local/bin/agentctl" node version 2>/dev/null`)
+	out, _ := m.Sh(ctx, nil, `"$HOME/.local/bin/agentctl" node version 2>/dev/null`)
 	cancel()
 	cur := strings.TrimSpace(string(out))
 	switch {
 	case cur == version && !strings.HasSuffix(version, "-dirty"):
 		return "agentctl " + version + " is there already", nil
-	case !force && olderBuild(version, cur):
+	case !force && fleet.OlderBuild(version, cur):
 		return "", fmt.Errorf("%s runs agentctl %s, newer than this one (%s); another hub synced it. Update here (git pull, make install), or: agentctl machine sync %s --force",
 			m.Name, cur, version, m.Name)
 	}
@@ -350,7 +334,7 @@ func pushBinary(m Machine, goos, goarch string, force bool) (string, error) {
 	defer cancel()
 	// A temp file next to the target, then a move: replacing a running
 	// binary in place breaks it, and a cut connection must leave the old one.
-	_, err = m.sh(ctx, f, fmt.Sprintf(`mkdir -p "$HOME/.local/bin" && t=$(mktemp "$HOME/.local/bin/.agentctl.XXXXXX") || exit 1
+	_, err = m.Sh(ctx, f, fmt.Sprintf(`mkdir -p "$HOME/.local/bin" && t=$(mktemp "$HOME/.local/bin/.agentctl.XXXXXX") || exit 1
 if cat > "$t" && [ "$(wc -c < "$t" | tr -d ' ')" -eq %d ] && chmod 755 "$t" && "$t" node version >/dev/null; then
 	mv -f "$t" "$HOME/.local/bin/agentctl"
 else
@@ -362,37 +346,25 @@ fi`, info.Size()))
 	return fmt.Sprintf("agentctl %s → ~/.local/bin/agentctl (%s/%s)", version, goos, goarch), nil
 }
 
-// olderBuild tells whether build a is older than b. Versions from make
-// install start with the commit time (20261013.0954-abc1234); others
-// ("dev") are never older.
-func olderBuild(a, b string) bool {
-	ta, _, okA := strings.Cut(a, "-")
-	tb, _, okB := strings.Cut(b, "-")
-	if !okA || !okB || len(ta) != len("20060102.1504") || len(tb) != len(ta) {
-		return false
-	}
-	return ta < tb
-}
-
 const hubStamp = "# agentctl hub config from "
 
 // hubConfigFor is this hub's config for m: stamped with where it came from,
 // and without the [repos.<name>] sections m does not take (a work repo's
 // setup has no business on a personal machine).
-func (a *app) hubConfigFor(m Machine) (string, error) {
-	data, err := os.ReadFile(filepath.Join(configHome(), "config.toml"))
+func (a *app) hubConfigFor(m fleet.Machine) (string, error) {
+	data, err := os.ReadFile(filepath.Join(config.ConfigHome(), "config.toml"))
 	if err != nil {
 		return "", err
 	}
 	text := string(data)
-	for _, name := range sectionNames(text) {
-		cfg, err := loadConfig(&Repo{Name: name})
-		if err == nil && accepts(m, name, cfg) != "" {
-			text = removeSection(text, name)
+	for _, name := range config.SectionNames(text) {
+		cfg, err := config.Load(&git.Repo{Name: name})
+		if err == nil && fleet.Accepts(m, name, cfg) != "" {
+			text = config.RemoveSection(text, name)
 		}
 	}
 	return fmt.Sprintf("%s%s, agentctl %s, %s\n# Written by agentctl machine sync. Change config.toml on that machine instead.\n\n%s",
-		hubStamp, localName(), version, time.Now().Format(time.RFC3339), text), nil
+		hubStamp, fleet.LocalName(), version, time.Now().Format(time.RFC3339), text), nil
 }
 
 // hubIdentity is what a machine gets from the hub besides config: its name
@@ -406,10 +378,10 @@ type hubIdentity struct {
 	AgentsMD string `json:"agents_md,omitempty"`
 }
 
-func identityFor(m Machine) hubIdentity {
+func identityFor(m fleet.Machine) hubIdentity {
 	id := hubIdentity{Name: m.Name}
-	id.GitName, _ = git(".", "config", "--global", "user.name")
-	id.GitEmail, _ = git(".", "config", "--global", "user.email")
+	id.GitName, _ = git.Run(".", "config", "--global", "user.name")
+	id.GitEmail, _ = git.Run(".", "config", "--global", "user.email")
 	home, _ := os.UserHomeDir()
 	if data, err := os.ReadFile(filepath.Join(home, ".claude", "CLAUDE.md")); err == nil {
 		id.ClaudeMD = string(data)
@@ -425,17 +397,17 @@ func identityFor(m Machine) hubIdentity {
 
 // syncMachine pushes this hub's config and the machine's tokens, and
 // (re)installs the skill and the watch service.
-func (a *app) syncMachine(m Machine) error {
+func (a *app) syncMachine(m fleet.Machine) error {
 	step := func(format string, args ...any) { fmt.Printf("✓ "+format+"\n", args...) }
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if text, err := a.hubConfigFor(m); err == nil {
-		out, err := m.output(ctx, strings.NewReader(text), "node", "put-config")
+		out, err := m.Output(ctx, strings.NewReader(text), "node", "put-config")
 		if err != nil {
 			return err
 		}
 		if prev := strings.TrimSpace(string(out)); strings.HasPrefix(prev, hubStamp) {
-			if from, _, _ := strings.Cut(strings.TrimPrefix(prev, hubStamp), ","); from != localName() {
+			if from, _, _ := strings.Cut(strings.TrimPrefix(prev, hubStamp), ","); from != fleet.LocalName() {
 				fmt.Printf("! %s had the config of %s; it now has this one. The last hub to sync wins.\n", m.Name, from)
 			}
 		}
@@ -447,19 +419,19 @@ func (a *app) syncMachine(m Machine) error {
 			fmt.Printf("! no tokens stored for account %q. Store them with: agentctl machine tokens %s\n", acct, acct)
 		} else {
 			var in strings.Builder
-			for _, k := range sortedKeys(tokens) {
+			for _, k := range config.SortedKeys(tokens) {
 				fmt.Fprintf(&in, "%s=%s\n", k, tokens[k])
 			}
-			if _, err := m.output(ctx, strings.NewReader(in.String()), "node", "secrets"); err != nil {
+			if _, err := m.Output(ctx, strings.NewReader(in.String()), "node", "secrets"); err != nil {
 				return err
 			}
-			step("tokens of %s: %s", acct, strings.Join(sortedKeys(tokens), ", "))
+			step("tokens of %s: %s", acct, strings.Join(config.SortedKeys(tokens), ", "))
 		}
 	} else {
 		fmt.Printf("! %s has no account, so it gets no tokens. Set one: agentctl machine add %s --account personal\n", m.Name, m.Name)
 	}
 	idJSON, _ := json.Marshal(identityFor(m))
-	out, err := m.output(ctx, strings.NewReader(string(idJSON)), "node", "setup")
+	out, err := m.Output(ctx, strings.NewReader(string(idJSON)), "node", "setup")
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if strings.HasPrefix(line, "!") {
 			fmt.Println(line)
@@ -479,17 +451,17 @@ func (a *app) syncMachine(m Machine) error {
 
 // cloneMissing offers to clone the repos this machine has (that m takes)
 // and m does not.
-func (a *app) cloneMissing(m Machine, info *nodeInfo) error {
-	var missing []knownRepo
-	for _, kr := range knownRepos(a.cfg) {
-		if info.hasRepo(kr.Name) {
+func (a *app) cloneMissing(m fleet.Machine, info *fleet.NodeInfo) error {
+	var missing []config.KnownRepo
+	for _, kr := range config.KnownRepos(a.cfg) {
+		if info.HasRepo(kr.Name) {
 			continue
 		}
-		cfg, err := loadConfig(&Repo{Primary: kr.Path, Name: kr.Name})
-		if err != nil || accepts(m, kr.Name, cfg) != "" {
+		cfg, err := config.Load(&git.Repo{Primary: kr.Path, Name: kr.Name})
+		if err != nil || fleet.Accepts(m, kr.Name, cfg) != "" {
 			continue
 		}
-		if _, err := git(kr.Path, "remote", "get-url", "origin"); err != nil {
+		if _, err := git.Run(kr.Path, "remote", "get-url", "origin"); err != nil {
 			continue
 		}
 		missing = append(missing, kr)
@@ -504,11 +476,11 @@ func (a *app) cloneMissing(m Machine, info *nodeInfo) error {
 	}
 	fmt.Print("Clone which? Numbers, \"all\" or Enter for none: ")
 	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
-	picked := pickNumbers(strings.TrimSpace(line), len(missing))
+	picked := fleet.PickNumbers(strings.TrimSpace(line), len(missing))
 	for _, i := range picked {
 		kr := missing[i]
-		origin, _ := git(kr.Path, "remote", "get-url", "origin")
-		if err := m.run("node", "clone", origin, cloneTarget(kr.Path)); err != nil {
+		origin, _ := git.Run(kr.Path, "remote", "get-url", "origin")
+		if err := m.Run("node", "clone", origin, fleet.CloneTarget(kr.Path)); err != nil {
 			return err
 		}
 		fmt.Printf("✓ cloned %s\n", kr.Name)
@@ -516,32 +488,10 @@ func (a *app) cloneMissing(m Machine, info *nodeInfo) error {
 	return nil
 }
 
-// pickNumbers reads "1 3", "1,3" or "all" as zero-based indexes below n.
-func pickNumbers(s string, n int) []int {
-	if s == "all" {
-		out := make([]int, n)
-		for i := range out {
-			out[i] = i
-		}
-		return out
-	}
-	var out []int
-	seen := map[int]bool{}
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
-		var i int
-		if _, err := fmt.Sscanf(f, "%d", &i); err == nil && i >= 1 && i <= n && !seen[i-1] {
-			seen[i-1] = true
-			out = append(out, i-1)
-		}
-	}
-	sort.Ints(out)
-	return out
-}
-
 // saveMachineConfig writes group and account into [machines.<name>] of the
 // home config, keeping the rest of the file as it is.
 func saveMachineConfig(name string, set map[string]string) error {
-	path := filepath.Join(configHome(), "config.toml")
+	path := filepath.Join(config.ConfigHome(), "config.toml")
 	data, _ := os.ReadFile(path)
 	text := string(data)
 	var all struct {
@@ -558,20 +508,20 @@ func saveMachineConfig(name string, set map[string]string) error {
 		}
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "[machines.%s]\n", tomlKey(name))
-	for _, k := range sortedKeys(cfg) {
+	fmt.Fprintf(&b, "[machines.%s]\n", config.TOMLKey(name))
+	for _, k := range config.SortedKeys(cfg) {
 		fmt.Fprintf(&b, "%s = %s\n", k, tomlValue(cfg[k]))
 	}
-	if err := os.MkdirAll(configHome(), 0o755); err != nil {
+	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
 		return err
 	}
-	return writeTOML(path, replaceTable(text, "machines."+tomlKey(name), b.String()))
+	return config.WriteTOML(path, config.ReplaceTable(text, "machines."+config.TOMLKey(name), b.String()))
 }
 
 // tomlValue writes one value the way TOML does.
 func tomlValue(v any) string {
 	if s, ok := v.(string); ok {
-		return tomlString(s)
+		return config.TOMLString(s)
 	}
 	var b strings.Builder
 	_ = toml.NewEncoder(&b).Encode(map[string]any{"v": v})
@@ -585,16 +535,16 @@ func (a *app) machineSync(args []string) error {
 	if i := slices.Index(args, "--force"); i >= 0 {
 		force, args = true, slices.Delete(args, i, i+1)
 	}
-	var ms []Machine
+	var ms []fleet.Machine
 	switch {
 	case len(args) == 0 || (len(args) == 1 && args[0] == "--all"):
-		ms = remoteMachines(a.cfg)
+		ms = fleet.RemoteMachines(a.cfg)
 	case len(args) == 1:
-		m, err := findMachine(a.cfg, args[0])
+		m, err := fleet.FindMachine(a.cfg, args[0])
 		if err != nil {
 			return err
 		}
-		ms = []Machine{m}
+		ms = []fleet.Machine{m}
 	default:
 		return errors.New(machineUsage)
 	}
@@ -606,12 +556,12 @@ func (a *app) machineSync(args []string) error {
 		fmt.Printf("%s:\n", m.Name)
 		err := func() error {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			uname, err := m.sh(ctx, nil, "uname -sm")
+			uname, err := m.Sh(ctx, nil, "uname -sm")
 			cancel()
 			if err != nil {
 				return err
 			}
-			goos, goarch := goPlatform(string(uname))
+			goos, goarch := fleet.GoPlatform(string(uname))
 			msg, err := pushBinary(m, goos, goarch, force)
 			if err != nil {
 				return err
@@ -648,7 +598,7 @@ func (a *app) machineRemove(args []string) error {
 	if name == "" {
 		return errors.New(machineUsage)
 	}
-	m, err := findMachine(a.cfg, name)
+	m, err := fleet.FindMachine(a.cfg, name)
 	if err != nil {
 		return err
 	}
@@ -656,7 +606,7 @@ func (a *app) machineRemove(args []string) error {
 		return errors.New("that is this machine")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	out, err := m.output(ctx, nil, "node", "lost-work")
+	out, err := m.Output(ctx, nil, "node", "lost-work")
 	cancel()
 	switch {
 	case err != nil && !force:
@@ -677,12 +627,12 @@ func (a *app) machineRemove(args []string) error {
 		}
 	}
 	if purge {
-		if err := m.run("node", "uninstall"); err != nil {
+		if err := m.Run("node", "uninstall"); err != nil {
 			fmt.Printf("! %v\n", err)
 		}
 	}
 	if m.ID == "" {
-		hms, _ := herdrMachines()
+		hms, _ := fleet.HerdrMachines()
 		for _, hm := range hms {
 			if hm.Label == m.Name {
 				m.ID = hm.ID
@@ -694,11 +644,11 @@ func (a *app) machineRemove(args []string) error {
 			return fmt.Errorf("herdr machine remove: %v: %s", err, strings.TrimSpace(string(out)))
 		}
 	}
-	_ = os.Remove(rowsCachePath(m.Name))
-	path := filepath.Join(configHome(), "config.toml")
+	_ = os.Remove(fleet.RowsCachePath(m.Name))
+	path := filepath.Join(config.ConfigHome(), "config.toml")
 	if data, err := os.ReadFile(path); err == nil {
-		if text := removeTable(string(data), "machines."+tomlKey(m.Name)); text != string(data) {
-			if err := writeTOML(path, text); err != nil {
+		if text := config.RemoveTable(string(data), "machines."+config.TOMLKey(m.Name)); text != string(data) {
+			if err := config.WriteTOML(path, text); err != nil {
 				fmt.Printf("! %v\n", err)
 			}
 		}
@@ -717,7 +667,7 @@ func (a *app) machineRemove(args []string) error {
 // keychain; elsewhere in a file only you can read.
 
 func tokensFile(account string) string {
-	return filepath.Join(configHome(), "accounts", slugify(account, 40)+".env")
+	return filepath.Join(config.ConfigHome(), "accounts", config.Slugify(account, 40)+".env")
 }
 
 func keychainService(account string) string { return "agentctl account " + account }
@@ -745,7 +695,7 @@ func storeToken(account, name, value string) error {
 			cur[name] = value
 		}
 		var b strings.Builder
-		for _, k := range sortedKeys(cur) {
+		for _, k := range config.SortedKeys(cur) {
 			fmt.Fprintf(&b, "%s=%s\n", k, cur[k])
 		}
 		if err := os.MkdirAll(filepath.Dir(tokensFile(account)), 0o700); err != nil {
@@ -761,7 +711,7 @@ func storeToken(account, name, value string) error {
 	// command line.
 	cmd := exec.Command("security", "-i")
 	cmd.Stdin = strings.NewReader(fmt.Sprintf("add-generic-password -U -s %s -a %s -w %s\n",
-		shellQuote(keychainService(account)), shellQuote(name), shellQuote(value)))
+		config.ShellQuote(keychainService(account)), config.ShellQuote(name), config.ShellQuote(value)))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("keychain: %v: %s", err, strings.TrimSpace(string(out)))
 	}
@@ -797,7 +747,7 @@ func (a *app) machineTokens(args []string) error {
 	}
 	where := "your login keychain"
 	if runtime.GOOS != "darwin" {
-		where = tilde(tokensFile(account))
+		where = config.Tilde(tokensFile(account))
 	}
 	fmt.Printf("Tokens for account %q, stored in %s. Enter keeps the current one, \"-\" removes it.\n\n", account, where)
 	in := bufio.NewReader(os.Stdin)

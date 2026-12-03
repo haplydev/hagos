@@ -8,6 +8,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 func TestFit(t *testing.T) {
@@ -66,17 +69,17 @@ func TestDrawKitty(t *testing.T) {
 }
 
 type photoMux struct {
-	Mux
+	mux.Mux
 	did []string
 }
 
-func (m *photoMux) Tabs(string) ([]Tab, error) {
-	return []Tab{{TabID: "t1", Label: "claude"}, {TabID: "t2", Label: photosTab}}, nil
+func (m *photoMux) Tabs(string) ([]mux.Tab, error) {
+	return []mux.Tab{{TabID: "t1", Label: "claude"}, {TabID: "t2", Label: photosTab}}, nil
 }
 func (m *photoMux) TabClose(id string) error { m.did = append(m.did, "close "+id); return nil }
-func (m *photoMux) TabCreate(ws, cwd, label string, _ map[string]string) (*Opened, error) {
+func (m *photoMux) TabCreate(ws, cwd, label string, _ map[string]string) (*mux.Opened, error) {
 	m.did = append(m.did, "tab "+label+" in "+ws+" "+cwd)
-	return &Opened{RootPane: Pane{PaneID: "p9"}}, nil
+	return &mux.Opened{RootPane: mux.Pane{PaneID: "p9"}}, nil
 }
 func (m *photoMux) PaneRun(pane, cmd string) error {
 	m.did = append(m.did, pane+": "+cmd)
@@ -85,16 +88,16 @@ func (m *photoMux) PaneRun(pane, cmd string) error {
 
 func TestShowPhotos(t *testing.T) {
 	m := &photoMux{}
-	showPhotos(m, Agent{WorkspaceID: "w1", Cwd: "/wt"}, nil)
+	showPhotos(m, mux.Agent{WorkspaceID: "w1", Cwd: "/wt"}, nil)
 	if len(m.did) != 0 {
 		t.Fatalf("no photos, but did %v", m.did)
 	}
-	showPhotos(m, Agent{WorkspaceID: "w1", Cwd: "/wt"}, []string{".agentctl/uploads/a.jpg", ".agentctl/uploads/it's.png"})
+	showPhotos(m, mux.Agent{WorkspaceID: "w1", Cwd: "/wt"}, []string{".agentctl/uploads/a.jpg", ".agentctl/uploads/it's.png"})
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"close t2", "tab photos in w1 /wt", "p9: " + shellQuote(self) + ` show '.agentctl/uploads/a.jpg' '.agentctl/uploads/it'\''s.png'`}
+	want := []string{"close t2", "tab photos in w1 /wt", "p9: " + config.ShellQuote(self) + ` show '.agentctl/uploads/a.jpg' '.agentctl/uploads/it'\''s.png'`}
 	if !slices.Equal(m.did, want) {
 		t.Errorf("got %q\nwant %q", m.did, want)
 	}

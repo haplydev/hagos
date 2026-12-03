@@ -87,12 +87,3 @@ func procListeners() []listener {
 	}
 	return list
 }
-
-// logDir is where agentctl's background parts write their logs.
-func logDir() string {
-	if runtime.GOOS == "darwin" {
-		home, _ := os.UserHomeDir()
-		return filepath.Join(home, "Library", "Logs")
-	}
-	return stateDir()
-}

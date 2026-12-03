@@ -8,13 +8,18 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 // promptMux is a Mux with one workspace: an author agent and a reviewer in
 // a "review" tab. The methods prompt does not use are left nil.
 type promptMux struct {
-	Mux
-	author, reviewer Agent
+	mux.Mux
+	author, reviewer mux.Agent
 	here             string   // PaneHere
 	waits            []string // the states AgentWait returns, in turn
 	prompts          []string // pane: text, as AgentPrompt got them
@@ -23,10 +28,10 @@ type promptMux struct {
 
 func (m *promptMux) PaneHere() string { return m.here }
 
-func (m *promptMux) Agents() ([]Agent, error) { return []Agent{m.reviewer, m.author}, nil }
+func (m *promptMux) Agents() ([]mux.Agent, error) { return []mux.Agent{m.reviewer, m.author}, nil }
 
-func (m *promptMux) Tabs(string) ([]Tab, error) {
-	return []Tab{{TabID: "t1", WorkspaceID: "w1"}, {TabID: "t2", WorkspaceID: "w1", Label: "review"}}, nil
+func (m *promptMux) Tabs(string) ([]mux.Tab, error) {
+	return []mux.Tab{{TabID: "t1", WorkspaceID: "w1"}, {TabID: "t2", WorkspaceID: "w1", Label: "review"}}, nil
 }
 
 func (m *promptMux) AgentPrompt(target, text string) error {
@@ -34,7 +39,7 @@ func (m *promptMux) AgentPrompt(target, text string) error {
 	return nil
 }
 
-func (m *promptMux) AgentWait(target string, _ time.Duration, until ...string) (Agent, error) {
+func (m *promptMux) AgentWait(target string, _ time.Duration, until ...string) (mux.Agent, error) {
 	ag := m.author
 	if len(m.waits) > 0 {
 		ag.AgentStatus, m.waits = m.waits[0], m.waits[1:]
@@ -47,8 +52,8 @@ func (m *promptMux) AgentWait(target string, _ time.Duration, until ...string) (
 
 func newPromptMux(status string) *promptMux {
 	return &promptMux{
-		author:   Agent{Kind: "claude", PaneID: "w1:p1", TabID: "t1", WorkspaceID: "w1", AgentStatus: status},
-		reviewer: Agent{Kind: "codex", PaneID: "w1:p2", TabID: "t2", WorkspaceID: "w1", AgentStatus: "idle"},
+		author:   mux.Agent{Kind: "claude", PaneID: "w1:p1", TabID: "t1", WorkspaceID: "w1", AgentStatus: status},
+		reviewer: mux.Agent{Kind: "codex", PaneID: "w1:p2", TabID: "t2", WorkspaceID: "w1", AgentStatus: "idle"},
 	}
 }
 
@@ -56,7 +61,7 @@ func newPromptMux(status string) *promptMux {
 // take one.
 func TestPromptRefuses(t *testing.T) {
 	wt := t.TempDir()
-	tg := &target{path: filepath.Join(wt, "eng-1"), branch: "you/eng-1", ws: "w1", repo: &Repo{}}
+	tg := &target{path: filepath.Join(wt, "eng-1"), branch: "you/eng-1", ws: "w1", repo: &git.Repo{}}
 	for _, c := range []struct {
 		status, here, want string
 	}{
@@ -86,8 +91,8 @@ func TestPromptWait(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	wt := filepath.Join(home, "dev", "myapp", ".worktrees", "eng-1")
-	tg := &target{path: wt, branch: "you/eng-1", ws: "w1", repo: &Repo{}}
-	logDir := claudeLogDir(wt)
+	tg := &target{path: wt, branch: "you/eng-1", ws: "w1", repo: &git.Repo{}}
+	logDir := usage.ClaudeLogDir(wt)
 	if err := os.MkdirAll(filepath.Join(logDir, "s1", "subagents"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -164,15 +169,15 @@ func TestLogReplyPi(t *testing.T) {
 // Only the text is a worktree: prompt "<text>" must not look for a
 // worktree called like the text on other machines.
 func TestPromptRoute(t *testing.T) {
-	a := &app{o: options{args: []string{"prompt", "fix the test"}}, cfg: defaultConfig()}
-	a.cfg.Machines = map[string]MachineConfig{"vm-1": {Target: "vm-1"}}
+	a := &app{o: options{args: []string{"prompt", "fix the test"}}, cfg: config.Default()}
+	a.cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "vm-1"}}
 	if routed, err := a.route([]string{"prompt", "fix the test"}); routed || err != nil {
 		t.Errorf("route = %v, %v; want it to run here", routed, err)
 	}
 }
 
-func (m *promptMux) Workspaces() ([]Workspace, error) {
-	return []Workspace{{WorkspaceID: "w1", Label: "feat", Worktree: &WorkspaceWorktree{CheckoutPath: m.author.Cwd, IsLinked: true}}}, nil
+func (m *promptMux) Workspaces() ([]mux.Workspace, error) {
+	return []mux.Workspace{{WorkspaceID: "w1", Label: "feat", Worktree: &mux.WorkspaceWorktree{CheckoutPath: m.author.Cwd, IsLinked: true}}}, nil
 }
 
 // info -o json is what the Whiteboard plugin knows a worktree by.
@@ -182,7 +187,7 @@ func TestInfoJSON(t *testing.T) {
 	primary, wt, run := gitRepoWithOrigin(t)
 	t.Setenv("HOME", t.TempDir())
 	real, _ := filepath.EvalSymlinks(wt)
-	for _, dir := range []string{claudeLogDir(wt), claudeLogDir(real)} {
+	for _, dir := range []string{usage.ClaudeLogDir(wt), usage.ClaudeLogDir(real)} {
 		os.MkdirAll(dir, 0o755)
 		os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"go"}}`+"\n"+
 			`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done. Open a PR?"}]}}`+"\n"), 0o644)
@@ -195,7 +200,7 @@ func TestInfoJSON(t *testing.T) {
 
 	h := newPromptMux("idle")
 	h.author.Cwd = wt
-	a := &app{h: h, o: options{output: "json"}, cfg: defaultConfig()}
+	a := &app{h: h, o: options{output: "json"}, cfg: config.Default()}
 	out := captureStdout(t, func() {
 		if err := a.info([]string{wt}); err != nil {
 			t.Fatal(err)
@@ -205,7 +210,7 @@ func TestInfoJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &in); err != nil {
 		t.Fatalf("%v:\n%s", err, out)
 	}
-	if in.Name != "feat" || in.Machine != "mac" || in.Branch != "you/feat" || in.Base != base || !samePath(in.Path, wt) {
+	if in.Name != "feat" || in.Machine != "mac" || in.Branch != "you/feat" || in.Base != base || !config.SamePath(in.Path, wt) {
 		t.Errorf("info = %+v, want base %s", in, base)
 	}
 	if in.Agent == nil || in.Agent.Kind != "claude" || in.Agent.Pane != "w1:p1" {
@@ -234,14 +239,14 @@ func TestLatestReply(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	wt := filepath.Join(home, "dev", "myapp", ".worktrees", "eng-1")
-	logDir := claudeLogDir(wt)
+	logDir := usage.ClaudeLogDir(wt)
 	os.MkdirAll(logDir, 0o755)
 	write := func(name string, age time.Duration, lines ...string) {
 		path := filepath.Join(logDir, name)
 		os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 		os.Chtimes(path, time.Now().Add(-age), time.Now().Add(-age))
 	}
-	review := reviewMark(defaultConfig())
+	review := reviewMark(config.Default())
 
 	if got := latestReply("claude", wt, review); got != nil {
 		t.Errorf("no logs: %+v, want nil", got)
@@ -299,7 +304,7 @@ func TestLatestReply(t *testing.T) {
 // reviewMark is the review prompt up to its first placeholder, or "" when
 // that is too short to tell a reviewer by.
 func TestReviewMark(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	if got := reviewMark(cfg); got != "Review the changes on branch" {
 		t.Errorf("default: %q", got)
 	}

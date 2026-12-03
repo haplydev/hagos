@@ -12,39 +12,10 @@ import (
 	"strings"
 	"testing"
 	"time"
-)
 
-func TestParseAgyModels(t *testing.T) {
-	out := strings.Join([]string{
-		"gemini-4-neon-high\tGemini 4 Neon (High)",
-		"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)",
-		"gemini-4-neon-medium\tGemini 4 Neon (Medium)",
-		"gemini-4-neon-low\tGemini 4 Neon (Low)",
-		"gemini-pro-orchestrator-neon\tOrchestrator (Neon)",
-		"gemini-3.8-flash-high\tGemini 3.8 Flash (High)",
-		"gemini-3.8-flash-low\tGemini 3.8 Flash (Low)",
-		"claude-opus-5-5-low\tClaude Opus 5.5 (Low)",
-		"claude-opus-5-5-high\tClaude Opus 5.5 (High)",
-		"claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)",
-		"gpt-oss-120b-medium\tGPT-OSS 120B (Medium)",
-		"custom-model\tCustom Model",
-	}, "\n") + "\n"
-	want := strings.Join([]string{
-		"google/gemini-4-neon",
-		"google/gemini-pro-orchestrator-neon",
-		"google/gemini-3.8-flash",
-		"anthropic/claude-opus-5-5",
-		"anthropic/claude-sonnet-5-5",
-		"openai/gpt-oss-120b",
-		"custom-model",
-	}, ",")
-	if got := strings.Join(parseAgyModels(out), ","); got != want {
-		t.Errorf("parseAgyModels =\n %q\nwant\n %q", got, want)
-	}
-	if got := parseAgyModels(""); len(got) != 0 {
-		t.Errorf("empty output gave %q", got)
-	}
-}
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/usage"
+)
 
 func writeAgyConv(t *testing.T, home, id, ws, title string, updatedAt time.Time, compact, full []string) string {
 	t.Helper()
@@ -115,8 +86,8 @@ func TestAgyCostTitleAndReply(t *testing.T) {
 	}, nil)
 
 	// Per-worktree cost sums conv-old ($4.65) + conv-new ($4.10) = $8.75, excluding conv-other.
-	cc := &costCache{Files: map[string]fileCost{}}
-	usd, ok := cc.worktreeCost(wt)
+	cc := usage.LoadCostCache()
+	usd, ok := cc.WorktreeCost(wt)
 	if !ok || usd < 8.74 || usd > 8.76 {
 		t.Errorf("worktreeCost = %.4f, %v; want 8.75", usd, ok)
 	}
@@ -142,7 +113,7 @@ func TestAgyCostTitleAndReply(t *testing.T) {
 	if err := os.Symlink(wt, link); err != nil {
 		t.Fatal(err)
 	}
-	if got := agyTitle(link); got != "Fix checkout totals" {
+	if got := usage.AgyTitle(link); got != "Fix checkout totals" {
 		t.Errorf("agyTitle via symlink = %q", got)
 	}
 }
@@ -150,7 +121,7 @@ func TestAgyCostTitleAndReply(t *testing.T) {
 func TestAskAgyReadOnlyPermissions(t *testing.T) {
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args.txt")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + shellQuote(argsFile) + "\nprintf '{\"status\":\"SUCCESS\",\"response\":\"ok\"}\\n'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + config.ShellQuote(argsFile) + "\nprintf '{\"status\":\"SUCCESS\",\"response\":\"ok\"}\\n'\n"
 	if err := os.WriteFile(filepath.Join(dir, "agy"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +159,7 @@ func TestAgyResult(t *testing.T) {
 func TestHelperHarnessAndReviewFallback(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
-	if got := helperHarness(defaultConfig()); got != "" {
+	if got := helperHarness(config.Default()); got != "" {
 		t.Errorf("no tools: helperHarness = %q", got)
 	}
 	mk := func(name string) {
@@ -197,17 +168,17 @@ func TestHelperHarnessAndReviewFallback(t *testing.T) {
 		}
 	}
 	mk("agy")
-	if got := helperHarness(defaultConfig()); got != "agy" {
+	if got := helperHarness(config.Default()); got != "agy" {
 		t.Errorf("only agy: helperHarness = %q, want agy", got)
 	}
 	if got := defaultReviewKind("agy"); got != "agy" {
 		t.Errorf("only agy: defaultReviewKind = %q, want agy", got)
 	}
 	mk("claude")
-	if got := helperHarness(defaultConfig()); got != "claude" {
+	if got := helperHarness(config.Default()); got != "claude" {
 		t.Errorf("default claude-code: helperHarness = %q, want claude", got)
 	}
-	agyCfg := defaultConfig()
+	agyCfg := config.Default()
 	agyCfg.Harness = "antigravity"
 	if got := helperHarness(agyCfg); got != "agy" {
 		t.Errorf("configured antigravity: helperHarness = %q, want agy", got)

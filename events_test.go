@@ -9,6 +9,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 func eventTypes(evs []pluginEvent) string {
@@ -80,27 +84,27 @@ func TestEventWatcher(t *testing.T) {
 		_ = saveEventQueue("fake", nil)
 		return s
 	}
-	a := remoteWorktree{Name: "a", Path: "/w/a", Primary: "/r/myapp", Repo: "myapp", GitHub: "o/myapp", Branch: "you/a",
-		Task: &eventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1"}}
-	b := remoteWorktree{Name: "b", Path: "/w/b", Repo: "myapp", GitHub: "o/myapp", Branch: "you/b"}
-	vm := func(online bool, wts ...remoteWorktree) []machineState {
-		st := machineState{m: Machine{Name: "vm-1"}, online: online}
+	a := fleet.RemoteWorktree{Name: "a", Path: "/w/a", Primary: "/r/myapp", Repo: "myapp", GitHub: "o/myapp", Branch: "you/a",
+		Task: &fleet.EventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1"}}
+	b := fleet.RemoteWorktree{Name: "b", Path: "/w/b", Repo: "myapp", GitHub: "o/myapp", Branch: "you/b"}
+	vm := func(online bool, wts ...fleet.RemoteWorktree) []fleet.MachineState {
+		st := fleet.MachineState{Machine: fleet.Machine{Name: "vm-1"}, Online: online}
 		if wts != nil {
-			st.ev.Worktrees = &wts
+			st.Event.Worktrees = &wts
 		}
-		return []machineState{st}
+		return []fleet.MachineState{st}
 	}
 	ew := newEventWatcher()
 
 	// The first time is only the state: what was there is no news.
-	ew.check(vm(true, b), []remoteWorktree{a}, nil)
+	ew.check(vm(true, b), []fleet.RemoteWorktree{a}, nil)
 	if got := queued(); got != "" {
 		t.Errorf("first look sent %q", got)
 	}
 
 	// A new worktree on the VM.
-	c := remoteWorktree{Name: "c", Path: "/w/c", Repo: "myapp", GitHub: "o/myapp", Branch: "you/c"}
-	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	c := fleet.RemoteWorktree{Name: "c", Path: "/w/c", Repo: "myapp", GitHub: "o/myapp", Branch: "you/c"}
+	ew.check(vm(true, b, c), []fleet.RemoteWorktree{a}, nil)
 	if got := queued(); got != "started:c" {
 		t.Errorf("events = %q", got)
 	}
@@ -108,7 +112,7 @@ func TestEventWatcher(t *testing.T) {
 	// a gets a PR. GitHub is asked once a minute, unless a branch is new.
 	prs["you/a"] = ghPR{Number: 7, State: "OPEN", URL: "https://github.com/o/myapp/pull/7", Title: "Fix it"}
 	ew.prs = map[string]prLook{}
-	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	ew.check(vm(true, b, c), []fleet.RemoteWorktree{a}, nil)
 	evs := loadEventQueue("fake")
 	if got := queued(); got != "pr:a" {
 		t.Fatalf("events = %q", got)
@@ -118,15 +122,15 @@ func TestEventWatcher(t *testing.T) {
 		t.Errorf("event = %+v", ev)
 	}
 	before := asked
-	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	ew.check(vm(true, b, c), []fleet.RemoteWorktree{a}, nil)
 	if asked != before {
 		t.Error("GitHub asked again within a minute")
 	}
 
 	// The VM goes offline, or runs an old agentctl: its worktrees are kept,
 	// not destroyed.
-	ew.check(vm(false), []remoteWorktree{a}, nil)
-	ew.check(vm(true), []remoteWorktree{a}, nil)
+	ew.check(vm(false), []fleet.RemoteWorktree{a}, nil)
+	ew.check(vm(true), []fleet.RemoteWorktree{a}, nil)
 	if got := queued(); got != "" {
 		t.Errorf("events from a machine we cannot see: %q", got)
 	}
@@ -134,7 +138,7 @@ func TestEventWatcher(t *testing.T) {
 	// The repo cannot be read for a while (a config key this agentctl does
 	// not know): a is unknown, not gone, and its PR is not news again later.
 	ew.check(vm(true, b, c), nil, []string{"/r/myapp"})
-	ew.check(vm(true, b, c), []remoteWorktree{a}, nil)
+	ew.check(vm(true, b, c), []fleet.RemoteWorktree{a}, nil)
 	if got := queued(); got != "" {
 		t.Errorf("events from an unread repo: %q", got)
 	}
@@ -162,7 +166,7 @@ func TestEventWatcherStaleState(t *testing.T) {
 
 	// State from two days ago is old news, as when events were turned off.
 	_ = saveEventState(eventState{At: time.Now().Add(-48 * time.Hour), Worktrees: map[string]worktreeState{}})
-	newEventWatcher().check(nil, []remoteWorktree{{Name: "a", Path: "/w/a", Branch: "you/a"}}, nil)
+	newEventWatcher().check(nil, []fleet.RemoteWorktree{{Name: "a", Path: "/w/a", Branch: "you/a"}}, nil)
 	if q := loadEventQueue("fake"); len(q) != 0 {
 		t.Errorf("events = %q", eventTypes(q))
 	}
@@ -208,7 +212,7 @@ func TestDeliverEvents(t *testing.T) {
 	defer func(d time.Duration) { eventRetryMin = d }(eventRetryMin)
 	eventRetryMin = 50 * time.Millisecond
 
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{"fake": {"command": path}}
 	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
 	pr.sync(cfg)
@@ -276,17 +280,17 @@ func TestDeliverDropsOldEvents(t *testing.T) {
 func TestTaskJSONAndLocalWorktrees(t *testing.T) {
 	primary, wt, run := gitRepoWithOrigin(t)
 	run(primary, "remote", "set-url", "origin", "git@github.com:o/myapp.git")
-	r, err := findRepo(wt)
+	r, err := git.Find(wt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	saveTask(r, wt, Task{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1", Title: "Checkout fails"})
-	want := eventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1", Title: "Checkout fails", Text: "slack: Checkout fails"}
+	want := fleet.EventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1", Title: "Checkout fails", Text: "slack: Checkout fails"}
 	if got := readTaskJSON(wt); got == nil || !reflect.DeepEqual(*got, want) {
 		t.Errorf("task.json = %+v", got)
 	}
 
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.RepoPaths = []string{primary}
 	cfg.ReposDirs = nil
 	worktreeCache.at = time.Time{}

@@ -8,15 +8,124 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/phone"
+	"github.com/hanse/agentctl/internal/proxy"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 const (
 	watchLabel    = "dev.agentctl.watch"
 	watchInterval = 2 * time.Second
 )
+
+// launchAgentAdapter implements usage.LaunchAgent via package main's launchd helpers.
+type launchAgentAdapter struct{}
+
+func (launchAgentAdapter) Install(plist, label string, args []string, env map[string]string, logPath string, throttle int, restart bool) error {
+	return installLaunchAgent(plist, label, args, env, logPath, throttle, restart)
+}
+
+func (launchAgentAdapter) Bootout(label string) {
+	bootoutLaunchAgent(label)
+}
+
+// routeCache discovers open herdr worktree workspaces whose repo has a
+// web_port configured and whose env file sets it.
+type routeCache struct {
+	global  config.Config            // home config, to find repos (repos_dirs)
+	configs map[string]config.Config // by checkout
+	repos   []config.KnownRepo       // repos with a web_port, for main.<repo>.local
+	loaded  time.Time
+}
+
+// configFor is the config of a checkout of the repo at root.
+func (c *routeCache) configFor(root, checkout string) config.Config {
+	cfg, ok := c.configs[checkout]
+	if !ok {
+		cfg = (&app{}).cfgFor(&git.Repo{Primary: root, Checkout: checkout, Name: filepath.Base(root)})
+		c.configs[checkout] = cfg
+	}
+	return cfg
+}
+
+func (c *routeCache) routes(wss []mux.Workspace, agents []mux.Agent) map[string]proxy.Route {
+	agentByWS := map[string]string{}
+	for _, ag := range agents {
+		agentByWS[ag.WorkspaceID] = ag.AgentStatus
+	}
+	if time.Since(c.loaded) > 30*time.Second {
+		c.configs, c.loaded, c.repos = map[string]config.Config{}, time.Now(), nil
+		for _, kr := range config.KnownRepos(c.global) {
+			if c.configFor(kr.Path, kr.Path).WebPort != "" {
+				c.repos = append(c.repos, kr)
+			}
+		}
+	}
+	routes := map[string]proxy.Route{}
+
+	// main.<repo>.local: the main checkout, on the port it uses (its env
+	// file, else the configured base port, which is what main runs on).
+	for _, kr := range c.repos {
+		cfg := c.configFor(kr.Path, kr.Path)
+		port, err := strconv.Atoi(readEnv(filepath.Join(kr.Path, cfg.EnvFile))[cfg.WebPort])
+		if err != nil {
+			if port = cfg.Ports[cfg.WebPort]; port == 0 {
+				continue
+			}
+		}
+		repo := filepath.Base(kr.Path)
+		host := config.MainHostName(repo)
+		routes[host] = proxy.Route{Host: host, Name: "main", Repo: repo, Path: kr.Path, Port: port, Localhost: cfg.ProxyLocalhost,
+			HTTPS: cfg.HTTPS, HTTPSPort: cfg.HTTPSPort}
+		index := config.Slugify(repo, 30) + ".local"
+		routes[index] = proxy.Route{Host: index, Repo: repo, Index: true, HTTPS: cfg.HTTPS, HTTPSPort: cfg.HTTPSPort}
+	}
+
+	for _, w := range wss {
+		if w.Worktree == nil || !w.Worktree.IsLinked {
+			continue
+		}
+		root := w.Worktree.RepoRoot
+		path := w.Worktree.CheckoutPath
+		cfg := c.configFor(root, path)
+		if cfg.WebPort == "" {
+			continue
+		}
+		port, err := strconv.Atoi(readEnv(filepath.Join(path, cfg.EnvFile))[cfg.WebPort])
+		if err != nil {
+			continue
+		}
+		repo := filepath.Base(root)
+		host := config.HostName(repo, path)
+		if _, taken := routes[host]; taken {
+			continue // a worktree named "main" does not replace the main checkout
+		}
+		routes[host] = proxy.Route{Host: host, Name: filepath.Base(path), Repo: repo, Path: path, Port: port,
+			Agent: agentByWS[w.WorkspaceID], Localhost: cfg.ProxyLocalhost, HTTPS: cfg.HTTPS, HTTPSPort: cfg.HTTPSPort}
+		index := config.Slugify(repo, 30) + ".local"
+		routes[index] = proxy.Route{Host: index, Repo: repo, Index: true, HTTPS: cfg.HTTPS, HTTPSPort: cfg.HTTPSPort}
+	}
+	return routes
+}
+
+// watchServiceRunning tells whether some `agentctl watch` holds the lock.
+func watchServiceRunning() bool {
+	unlock, err := watchLock()
+	if err != nil {
+		return true
+	}
+	unlock()
+	return false
+}
 
 // watch polls herdr and sends a macOS notification when an agent needs input
 // or finishes a turn. Polling is simple and picks up new agents for free;
@@ -28,9 +137,9 @@ func (a *app) watch() error {
 	case a.o.uninstall:
 		return uninstallWatch()
 	case a.o.trust:
-		return trustCA()
+		return proxy.TrustCA()
 	case a.o.untrust:
-		return untrustCA()
+		return proxy.UntrustCA()
 	}
 
 	unlock, err := watchLock()
@@ -40,29 +149,43 @@ func (a *app) watch() error {
 	defer unlock()
 	fmt.Println("agentctl watch: notifying when agents need you or finish (Ctrl-C to stop)")
 
-	rt := newRouter()
+	rt := proxy.NewRouter()
+	rt.BranchOf = func(dir string) string {
+		if r, err := git.Find(dir); err == nil {
+			return r.Branch
+		}
+		return ""
+	}
 	// Local names are for the Mac you sit at. A Linux server has no browser
 	// and cannot listen on port 80 as you.
 	if runtime.GOOS == "darwin" {
-		rt.serve(a.cfg.ProxyPort)
-		if ca, err := loadOrCreateCA(); err != nil {
+		rt.Serve(a.cfg.ProxyPort)
+		if ca, err := proxy.LoadOrCreateCA(); err != nil {
 			fmt.Fprintf(os.Stderr, "no https: %v\n", err)
 		} else {
-			rt.serveTLS(a.cfg.HTTPSPort, ca)
-			_ = writeCABundle() // follows macOS root certificate updates
+			rt.ServeTLS(a.cfg.HTTPSPort, ca)
+			_ = proxy.WriteCABundle() // follows macOS root certificate updates
 		}
 	}
-	rm := newRemote(a)
-	rm.serve()
-	fw := newFleetWatch()
-	fw.start(a.cfg)
-	rn := &remoteNotifier{}
+	rm := newPhoneServer(a)
+	rm.Serve()
+	fw := fleet.NewWatch()
+	fw.Start(a.cfg)
+	rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
+		AgentEvent: agentEvent,
+		WebPush:    phone.Notify,
+		EmitNotify: func(title, body string) {
+			emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
+		},
+		Notify:   notify,
+		UserAway: fleet.DefaultUserAway,
+	})
 	plugins := newPluginRunner(a, rm)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
 		<-stop
-		rt.stop()
+		rt.Stop()
 		plugins.stopAll()
 		os.Exit(0)
 	}()
@@ -83,8 +206,8 @@ func (a *app) watch() error {
 		if tick > 0 {
 			time.Sleep(watchInterval)
 		}
-		states := fw.snapshot()
-		rn.tick(states)
+		states := fw.Snapshot()
+		rn.Tick(states)
 		agents, err := a.h.Agents()
 		if err != nil {
 			if tick%30 == 0 {
@@ -92,7 +215,7 @@ func (a *app) watch() error {
 			}
 			continue // herdr may be restarting; try again
 		}
-		rm.screens.follow(agents)
+		rm.Screens().Follow(agents)
 		wss, err := a.h.Workspaces()
 		if err != nil {
 			continue
@@ -101,13 +224,13 @@ func (a *app) watch() error {
 		for _, w := range wss {
 			labels[w.WorkspaceID] = w.Label
 		}
-		routes := fw.routes(a.cfg.HTTPSPort)
+		routes := fw.Routes(a.cfg.HTTPSPort)
 		// this machine's own names win
 		maps.Copy(routes, cache.routes(wss, agents))
-		rt.update(routes)
+		rt.Update(routes)
 		a.destroyRequested(wss)
 		reviewTabs := a.reviewTabIDs(wss, agents)
-		byWS := map[string]Workspace{}
+		byWS := map[string]mux.Workspace{}
 		for _, w := range wss {
 			byWS[w.WorkspaceID] = w
 		}
@@ -126,7 +249,7 @@ func (a *app) watch() error {
 			// A reviewer finishing gets its own notification with the result.
 			if reviewTabs[ag.TabID] && old.status == "working" && (ag.AgentStatus == "done" || ag.AgentStatus == "idle") {
 				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
-					a.reviewFinished(w, firstNonEmpty(labels[ag.WorkspaceID], ag.Name))
+					a.reviewFinished(w, config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name))
 				}
 				continue
 			}
@@ -136,7 +259,7 @@ func (a *app) watch() error {
 					continue
 				}
 			}
-			title, sound, ok := notification(old.status, ag.AgentStatus)
+			title, sound, ok := fleet.Notification(old.status, ag.AgentStatus)
 			if !ok {
 				continue
 			}
@@ -144,14 +267,14 @@ func (a *app) watch() error {
 			// work. On its own goroutine: it reads the worktrees and the
 			// session log, and the notification should not wait for that.
 			if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && !reviewTabs[ag.TabID] {
-				go a.localAgentEvent(agentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind)
+				go a.localAgentEvent(fleet.AgentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind)
 			}
 			// herdr marks the focused pane even when nobody looks at herdr, so
 			// only skip when the terminal is also the app in front.
 			if ag.Focused && terminalInFront() {
 				continue
 			}
-			name := firstNonEmpty(labels[ag.WorkspaceID], ag.Name)
+			name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
 			body := describeAgent(ag) + " · " + ag.Kind
 			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
 			notify(name+" "+title, body, sound, ag.Name)
@@ -166,7 +289,7 @@ func (a *app) watch() error {
 			a.autoReview(wss, agents, reviewTabs, since)
 			a.markUnpushed(wss, agents, reviewTabs)
 			a.updateDiffBases(wss)
-			loops.tick(wss, agents)
+			loops.Tick(wss, agents)
 			queue.tick() // starts on its own goroutine
 			digests.tick()
 			plugins.tick()
@@ -189,31 +312,18 @@ func (a *app) localAgentEvent(typ, path, kind string) {
 		return
 	}
 	list, _ := localWorktrees(a.cfg)
-	wt, ok := worktreeOf(list, path, "")
+	wt, ok := fleet.WorktreeOf(list, path, "")
 	if !ok {
 		return
 	}
 	// The list is up to 15 seconds old, and the turn that just ended is
 	// what cost the most.
-	costs := loadCostCache()
-	if usd, ok := costs.worktreeCost(wt.Path); ok {
-		wt.CostUSD = roundUSD(usd)
+	costs := usage.LoadCostCache()
+	if usd, ok := costs.WorktreeCost(wt.Path); ok {
+		wt.CostUSD = config.RoundUSD(usd)
 	}
-	costs.save()
-	agentEvent(typ, localName(), wt, kind)
-}
-
-// notification decides if a status change is worth telling you about.
-func notification(old, cur string) (title, sound string, ok bool) {
-	switch {
-	case old == cur:
-		return "", "", false
-	case cur == "blocked":
-		return "needs your input", "Ping", true
-	case old == "working" && (cur == "done" || cur == "idle"):
-		return "is done", "Glass", true
-	}
-	return "", "", false
+	costs.Save()
+	agentEvent(typ, fleet.LocalName(), wt, kind)
 }
 
 func terminalInFront() bool {
@@ -230,22 +340,22 @@ func terminalInFront() bool {
 }
 
 // describeAgent gives "myapp · you/eng-123" style context.
-func describeAgent(ag Agent) string {
-	r, err := findRepo(ag.Cwd)
+func describeAgent(ag mux.Agent) string {
+	r, err := git.Find(ag.Cwd)
 	if err != nil {
-		return tilde(ag.Cwd)
+		return config.Tilde(ag.Cwd)
 	}
-	return r.Name + " · " + orDash(r.Branch)
+	return r.Name + " · " + config.OrDash(r.Branch)
 }
 
 // notify shows a macOS notification. With terminal-notifier, clicking it
 // focuses the agent in herdr and brings the terminal forward.
 func notify(title, body, sound, agent string) {
-	webPushNotify(title, body) // the phone app gets them all
+	phone.Notify(title, body) // the phone app gets them all
 	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
 	var click []string
 	if self, err := os.Executable(); err == nil && agent != "" {
-		click = []string{"-execute", shellQuote(self) + " go " + shellQuote(agent)}
+		click = []string{"-execute", config.ShellQuote(self) + " go " + config.ShellQuote(agent)}
 	}
 	if app := os.Getenv("AGENTCTL_TERMINAL_APP"); app != "" {
 		click = append(click, "-activate", app)
@@ -256,7 +366,7 @@ func notify(title, body, sound, agent string) {
 // notifyLink is notify for something to read: a tap on the Mac opens macURL
 // (with terminal-notifier), and on the phone appPath in the phone app.
 func notifyLink(title, body, sound, macURL, appPath string) {
-	webPushNotifyURL(title, body, appPath)
+	phone.NotifyURL(title, body, appPath)
 	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
 	notifyRest(title, body, sound, "agentctl-link", []string{"-open", macURL})
 }
@@ -284,21 +394,13 @@ func appleQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
 
-func stateDir() string {
-	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, "agentctl")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl")
-}
-
 // watchLock makes sure only one watcher runs, so you never get the same
 // notification twice.
 func watchLock() (func(), error) {
-	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+	if err := os.MkdirAll(config.StateDir(), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(stateDir(), "watch.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(filepath.Join(config.StateDir(), "watch.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
@@ -320,11 +422,11 @@ func (a *app) ensureHerdrServer() {
 		fmt.Printf("%s  herdr is not on PATH (%s), so its server cannot be started\n", time.Now().Format("15:04:05"), os.Getenv("PATH"))
 		return
 	}
-	h, ok := a.h.(Herdr)
+	h, ok := a.h.(mux.Herdr)
 	if !ok || herdrServerRunning(h) {
 		return
 	}
-	log, err := os.OpenFile(filepath.Join(logDir(), "herdr-server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	log, err := os.OpenFile(filepath.Join(config.LogDir(), "herdr-server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return
 	}
@@ -344,7 +446,7 @@ func (a *app) ensureHerdrServer() {
 }
 
 // herdrServerRunning asks herdr status whether its server runs.
-func herdrServerRunning(h Herdr) bool {
+func herdrServerRunning(h mux.Herdr) bool {
 	args := []string{"status"}
 	if h.Session != "" {
 		args = append([]string{"--session", h.Session}, args...)
@@ -375,10 +477,10 @@ func herdrStatusField(status, section, key string) string {
 // picks its port slot, so starts from the CLI, the phone app and hubs at the
 // same time never collide on the same one.
 func startLock() (func(), error) {
-	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+	if err := os.MkdirAll(config.StateDir(), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(stateDir(), "start.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(filepath.Join(config.StateDir(), "start.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
@@ -407,16 +509,16 @@ func installWatch() error {
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
 	}
-	logPath := filepath.Join(logDir(), "agentctl-watch.log")
+	logPath := filepath.Join(config.LogDir(), "agentctl-watch.log")
 	env := map[string]string{"PATH": os.Getenv("PATH")}
-	if app := firstNonEmpty(os.Getenv("AGENTCTL_TERMINAL_APP"), os.Getenv("__CFBundleIdentifier")); app != "" {
+	if app := config.FirstNonEmpty(os.Getenv("AGENTCTL_TERMINAL_APP"), os.Getenv("__CFBundleIdentifier")); app != "" {
 		env["AGENTCTL_TERMINAL_APP"] = app
 	}
 	if err := installLaunchAgent(plistPath(), watchLabel, []string{self, "watch"}, env, logPath, 30, true); err != nil {
 		return err
 	}
 	notify("watch is on", "You get a notification when an agent needs you or is done.", "Glass", "")
-	fmt.Printf("Installed %s. It runs now and at every login.\nLog: %s\nStop it with: agentctl watch --uninstall\n", tilde(plistPath()), tilde(logPath))
+	fmt.Printf("Installed %s. It runs now and at every login.\nLog: %s\nStop it with: agentctl watch --uninstall\n", config.Tilde(plistPath()), config.Tilde(logPath))
 	return nil
 }
 
@@ -429,7 +531,7 @@ func installLaunchAgent(plist, label string, args []string, env map[string]strin
 		fmt.Fprintf(&argsXML, "\t\t<string>%s</string>\n", xmlEscape(a))
 	}
 	var envXML strings.Builder
-	for _, k := range sortedKeys(env) {
+	for _, k := range config.SortedKeys(env) {
 		fmt.Fprintf(&envXML, "\t\t<key>%s</key>\n\t\t<string>%s</string>\n", xmlEscape(k), xmlEscape(env[k]))
 	}
 	data := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
@@ -534,7 +636,7 @@ func installSystemd() error {
 			time.Sleep(500 * time.Millisecond)
 		}
 		if !lingerOn() {
-			return fmt.Errorf("your user services do not run without a login here. Run on %s: sudo loginctl enable-linger %s", localName(), os.Getenv("USER"))
+			return fmt.Errorf("your user services do not run without a login here. Run on %s: sudo loginctl enable-linger %s", fleet.LocalName(), os.Getenv("USER"))
 		}
 	}
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
@@ -568,7 +670,7 @@ WantedBy=default.target
 			return fmt.Errorf("systemctl --user %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
-	fmt.Printf("Installed %s. It runs now and at every boot.\nLog: journalctl --user -u %s\n", tilde(systemdUnitPath()), systemdUnit)
+	fmt.Printf("Installed %s. It runs now and at every boot.\nLog: journalctl --user -u %s\n", config.Tilde(systemdUnitPath()), systemdUnit)
 	return nil
 }
 

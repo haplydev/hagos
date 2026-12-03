@@ -7,6 +7,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // pickWorktree lets you choose a worktree with fzf, with a live preview of
@@ -32,7 +35,7 @@ func (a *app) pickWorktree(action string) (string, error) {
 	cmd := exec.Command(fzf,
 		"--height=60%", "--reverse", "--delimiter=\t", "--tabstop=28",
 		"--prompt="+action+"> ", "--header=Pick a worktree",
-		"--preview="+shellQuote(self)+" __preview {1}", "--preview-window=down,60%,wrap")
+		"--preview="+config.ShellQuote(self)+" __preview {1}", "--preview-window=down,60%,wrap")
 	cmd.Stdin, cmd.Stderr = strings.NewReader(in.String()), os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -54,7 +57,7 @@ func (a *app) preview(args []string) error {
 		fmt.Println(err)
 		return nil
 	}
-	fmt.Printf("%s  ·  %s  ·  review: %s\n", filepath.Base(t.path), orDash(t.branch), reviewState(t, false))
+	fmt.Printf("%s  ·  %s  ·  review: %s\n", filepath.Base(t.path), config.OrDash(t.branch), reviewState(t, false))
 	if desc := describeWork("", "", t.path); desc != "" {
 		fmt.Println(desc)
 	}
@@ -68,7 +71,7 @@ func (a *app) preview(args []string) error {
 			}
 		}
 	}
-	log, _ := git(t.path, "log", "--oneline", "-8", "--no-decorate")
+	log, _ := git.Run(t.path, "log", "--oneline", "-8", "--no-decorate")
 	fmt.Println("No agent runs here. Latest commits:")
 	fmt.Println(log)
 	return nil

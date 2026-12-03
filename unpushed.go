@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // The watch service puts "⇡N" on an agent's tab while its branch has commits
@@ -17,7 +20,7 @@ func unpushed(dir, branch string) int {
 	if branch == "" {
 		return 0
 	}
-	n, err := git(dir, "rev-list", "--count", "refs/remotes/origin/"+branch+"..HEAD")
+	n, err := git.Run(dir, "rev-list", "--count", "refs/remotes/origin/"+branch+"..HEAD")
 	if err != nil {
 		return 0
 	}
@@ -37,7 +40,7 @@ func unpushedLabel(label string, n int) string {
 }
 
 // markUnpushed updates the mark on the tab of every author agent in a worktree.
-func (a *app) markUnpushed(wss []Workspace, agents []Agent, reviewTabs map[string]bool) {
+func (a *app) markUnpushed(wss []mux.Workspace, agents []mux.Agent, reviewTabs map[string]bool) {
 	agentTabs := map[string]bool{}
 	for _, ag := range agents {
 		if !reviewTabs[ag.TabID] {
@@ -58,7 +61,7 @@ func (a *app) markUnpushed(wss []Workspace, agents []Agent, reviewTabs map[strin
 				continue
 			}
 			if n < 0 {
-				branch, _ := git(w.Worktree.CheckoutPath, "symbolic-ref", "--quiet", "--short", "HEAD")
+				branch, _ := git.Run(w.Worktree.CheckoutPath, "symbolic-ref", "--quiet", "--short", "HEAD")
 				n = unpushed(w.Worktree.CheckoutPath, branch)
 			}
 			if want := unpushedLabel(tab.Label, n); want != tab.Label {

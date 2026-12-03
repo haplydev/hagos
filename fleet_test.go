@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,169 +14,21 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/loop"
+	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/phone"
+	"github.com/hanse/agentctl/internal/proxy"
 )
-
-func TestSplitAt(t *testing.T) {
-	tests := []struct{ in, name, machine string }{
-		{"eng-123@vm-1", "eng-123", "vm-1"},
-		{"myapp/eng-123@vm-1", "myapp/eng-123", "vm-1"},
-		{"eng-123", "eng-123", ""},
-		{"@vm-1", "@vm-1", ""},
-		{"eng-123@", "eng-123@", ""},
-		{"mail bob@example.com", "mail bob@example.com", ""},
-		{"https://x@y.com/a", "https://x@y.com/a", ""},
-	}
-	for _, tt := range tests {
-		if n, m := splitAt(tt.in); n != tt.name || m != tt.machine {
-			t.Errorf("splitAt(%q) = %q, %q; want %q, %q", tt.in, n, m, tt.name, tt.machine)
-		}
-	}
-}
-
-func TestForwardArgs(t *testing.T) {
-	got := forwardArgs([]string{"--on", "vm-1", "ship", "eng-1@vm-1", "--draft", "--session=x", "--", "--on", "a@b"}, "eng-1")
-	want := []string{"ship", "eng-1", "--draft", "--", "--on", "a@b"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("forwardArgs = %q, want %q", got, want)
-	}
-}
-
-func TestSSHHost(t *testing.T) {
-	for in, want := range map[string][2]string{
-		"workbox":                   {"workbox", ""},
-		"me@host":                   {"me@host", ""},
-		"ssh://me@server:2222":      {"me@server", "2222"},
-		"ssh://server":              {"server", ""},
-		"ssh://me@[2001:db8::1]:22": {"me@2001:db8::1", "22"},
-	} {
-		if h, p := sshHost(in); h != want[0] || p != want[1] {
-			t.Errorf("sshHost(%q) = %q %q, want %q %q", in, h, p, want[0], want[1])
-		}
-	}
-}
-
-func TestGoPlatform(t *testing.T) {
-	for in, want := range map[string][2]string{
-		"Linux x86_64\n": {"linux", "amd64"},
-		"Linux aarch64":  {"linux", "arm64"},
-		"Darwin arm64":   {"darwin", "arm64"},
-		"":               {"linux", "amd64"},
-	} {
-		if os, arch := goPlatform(in); os != want[0] || arch != want[1] {
-			t.Errorf("goPlatform(%q) = %s/%s", in, os, arch)
-		}
-	}
-}
-
-func TestPickNumbers(t *testing.T) {
-	if got := pickNumbers("3, 1 9 1", 4); !reflect.DeepEqual(got, []int{0, 2}) {
-		t.Errorf("pickNumbers = %v", got)
-	}
-	if got := pickNumbers("all", 3); !reflect.DeepEqual(got, []int{0, 1, 2}) {
-		t.Errorf("pickNumbers all = %v", got)
-	}
-	if got := pickNumbers("", 3); len(got) != 0 {
-		t.Errorf("pickNumbers empty = %v", got)
-	}
-}
-
-func TestGithubHTTPS(t *testing.T) {
-	if got := githubHTTPS("git@github.com:o/r.git"); got != "https://github.com/o/r.git" {
-		t.Error(got)
-	}
-	if got := githubHTTPS("git@gitlab.com:o/r.git"); got != "git@gitlab.com:o/r.git" {
-		t.Error(got)
-	}
-}
-
-func TestCloneTarget(t *testing.T) {
-	home, _ := os.UserHomeDir()
-	if got := cloneTarget(filepath.Join(home, "dev", "github.com", "o", "r")); got != "dev/github.com/o/r" {
-		t.Error(got)
-	}
-	if got := cloneTarget("/opt/src/r"); got != "dev/r" {
-		t.Error(got)
-	}
-}
-
-func TestAccepts(t *testing.T) {
-	vm := Machine{Name: "vm-1", Cfg: MachineConfig{Account: "personal", Repos: []string{"hobby"}}}
-	if why := accepts(vm, "hobby", Config{Account: "personal"}); why != "" {
-		t.Errorf("should accept: %s", why)
-	}
-	if why := accepts(vm, "hobby", Config{Account: "work"}); !strings.Contains(why, "account") {
-		t.Errorf("work repo on a personal machine: %q", why)
-	}
-	if why := accepts(vm, "other", Config{}); !strings.Contains(why, "does not take") {
-		t.Errorf("repo not in repos: %q", why)
-	}
-}
-
-func TestBusyLess(t *testing.T) {
-	c := func(name string, agents int, load float64, sleeps bool) candidate {
-		return candidate{m: Machine{Name: name, Cfg: MachineConfig{Sleeps: sleeps}}, info: &nodeInfo{Agents: agents, Load: load, CPUs: 4}}
-	}
-	list := []candidate{c("air", 0, 0, true), c("vm-1", 3, 1, false), c("vm-2", 1, 3, false), c("vm-3", 1, 0.5, false)}
-	slices.SortStableFunc(list, func(a, b candidate) int {
-		if busyLess(a, b) {
-			return -1
-		}
-		if busyLess(b, a) {
-			return 1
-		}
-		return 0
-	})
-	var names []string
-	for _, x := range list {
-		names = append(names, x.m.Name)
-	}
-	if want := []string{"vm-3", "vm-2", "vm-1", "air"}; !reflect.DeepEqual(names, want) {
-		t.Errorf("order = %v, want %v", names, want)
-	}
-}
-
-func TestMachinesFor(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINES", `[{"id":"a1","label":"vm-1","target":"vm-1","session":"default","enabled":true},
-		{"id":"a2","label":"vm-2","target":"vm-2","session":"default","enabled":true},
-		{"id":"a3","label":"old","target":"old","session":"default","enabled":false},
-		{"id":"a4","label":"herdr-only","target":"x","session":"default","enabled":true}]`)
-	t.Setenv("AGENTCTL_PROTOCOL", "")
-	cfg := defaultConfig()
-	cfg.Machines = map[string]MachineConfig{"vm-1": {Group: "hetzner"}, "vm-2": {Group: "hetzner"}}
-	names := func(ms []Machine) []string {
-		var out []string
-		for _, m := range ms {
-			out = append(out, m.Name)
-		}
-		return out
-	}
-	ms, err := machinesFor(cfg, "hetzner")
-	if err != nil || !reflect.DeepEqual(names(ms), []string{"vm-1", "vm-2"}) {
-		t.Errorf("group: %v %v", names(ms), err)
-	}
-	if ms, _ := machinesFor(cfg, "any"); len(ms) != 3 || !ms[0].Local {
-		t.Errorf("any: %v", names(ms))
-	}
-	if ms, _ := machinesFor(cfg, "a2"); len(ms) != 1 || ms[0].Name != "vm-2" {
-		t.Errorf("by id: %v", names(ms))
-	}
-	if _, err := machinesFor(cfg, "old"); err == nil {
-		t.Error("a disabled machine is not in the fleet")
-	}
-	if _, err := machinesFor(cfg, "herdr-only"); err == nil {
-		t.Error("a machine without [machines.<label>] is not in the fleet")
-	}
-	if ms, _ := machinesFor(cfg, "local"); len(ms) != 1 || !ms[0].Local {
-		t.Errorf("local: %v", names(ms))
-	}
-}
 
 func TestMachineConfigLoads(t *testing.T) {
 	dir := t.TempDir()
@@ -189,9 +42,9 @@ func TestMachineConfigLoads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(hubConfigFile, "default_machine = \"hetzner\"\npush_url = \"https://ntfy.sh/hub\"\n[machines.vm-1]\ngroup = \"hetzner\"\naccount = \"personal\"\nmax_agents = 6\n[repos.work]\naccount = \"work\"\n")
+	write(config.HubConfigFile, "default_machine = \"hetzner\"\npush_url = \"https://ntfy.sh/hub\"\n[machines.vm-1]\ngroup = \"hetzner\"\naccount = \"personal\"\nmax_agents = 6\n[repos.work]\naccount = \"work\"\n")
 	write("config.toml", "push_url = \"https://ntfy.sh/mine\"\n")
-	cfg, err := loadConfig(&Repo{Name: "work"})
+	cfg, err := config.Load(&git.Repo{Name: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +57,7 @@ func TestMachineConfigLoads(t *testing.T) {
 		t.Errorf("machines.vm-1 = %+v", mc)
 	}
 	write("config.toml", "")
-	if cfg, _ := loadConfig(&Repo{}); cfg.OldPushURL != "" {
+	if cfg, _ := config.Load(&git.Repo{}); cfg.OldPushURL != "" {
 		t.Errorf("push_url from the hub's config: %q", cfg.OldPushURL)
 	}
 }
@@ -229,11 +82,11 @@ func TestSaveMachineConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cfg, err := loadConfig(&Repo{Name: "myapp"})
+	cfg, err := config.Load(&git.Repo{Name: "myapp"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mc := cfg.Machines["vm-1"]; !reflect.DeepEqual(mc, MachineConfig{Group: "hetzner", Account: "personal", MaxAgents: 4}) {
+	if mc := cfg.Machines["vm-1"]; !reflect.DeepEqual(mc, config.MachineConfig{Group: "hetzner", Account: "personal", MaxAgents: 4}) {
 		t.Errorf("vm-1 = %+v", mc)
 	}
 	if cfg.Machines["10.0.0.1"].Group != "hetzner" {
@@ -319,9 +172,9 @@ esac
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "hub-state"))
 	t.Setenv("AGENTCTL_PROTOCOL", "")
 	t.Setenv("AGENTCTL_HERDR_SESSION", "")
-	var list []herdrMachine
+	var list []fleet.HerdrMachine
 	for _, h := range hosts {
-		list = append(list, herdrMachine{ID: "id-" + h, Label: h, Target: h, Session: "default", Enabled: true})
+		list = append(list, fleet.HerdrMachine{ID: "id-" + h, Label: h, Target: h, Session: "default", Enabled: true})
 	}
 	data, _ := json.Marshal(list)
 	t.Setenv("AGENTCTL_MACHINES", string(data))
@@ -356,9 +209,9 @@ func TestFakeFleet(t *testing.T) {
 	root := fakeFleet(t, "vm-1", "vm-2")
 	fakeRepo(t, filepath.Join(root, "vm-1"), "myapp", "eng-1")
 	fakeRepo(t, filepath.Join(root, "vm-2"), "other", "")
-	cfg := defaultConfig()
-	cfg.Machines = map[string]MachineConfig{"vm-1": {}, "vm-2": {}}
-	vm1, err := findMachine(cfg, "vm-1")
+	cfg := config.Default()
+	cfg.Machines = map[string]config.MachineConfig{"vm-1": {}, "vm-2": {}}
+	vm1, err := fleet.FindMachine(cfg, "vm-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,51 +219,51 @@ func TestFakeFleet(t *testing.T) {
 	defer cancel()
 
 	t.Run("info", func(t *testing.T) {
-		info, err := fetchInfo(ctx, vm1)
+		info, err := fleet.FetchInfo(ctx, vm1, version)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !info.hasRepo("myapp") || info.hasRepo("other") || !info.has("herdr") {
+		if !info.HasRepo("myapp") || info.HasRepo("other") || !info.Has("herdr") {
 			t.Errorf("info = %+v", info)
 		}
 	})
 
 	t.Run("rows and lookup", func(t *testing.T) {
-		rows, err := fetchRows(ctx, vm1)
+		rows, err := fleet.FetchRows(ctx, vm1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != 1 || rows[0].Name != "eng-1" || rows[0].Status != "stopped" || rows[0].Machine != "vm-1" {
 			t.Fatalf("rows = %+v", rows)
 		}
-		if cached := cachedRows("vm-1"); len(cached) != 1 {
+		if cached := fleet.CachedRows("vm-1"); len(cached) != 1 {
 			t.Errorf("cached rows = %+v", cached)
 		}
-		m, err := findRemote(cfg, "eng-1")
+		m, err := fleet.FindRemote(cfg, "eng-1", watchServiceRunning())
 		if err != nil || m.Name != "vm-1" {
 			t.Errorf("findRemote = %v, %v", m.Name, err)
 		}
-		if _, err := findRemote(cfg, "nope"); err == nil || !strings.Contains(err.Error(), "no agent or worktree") {
+		if _, err := fleet.FindRemote(cfg, "nope", watchServiceRunning()); err == nil || !strings.Contains(err.Error(), "no agent or worktree") {
 			t.Errorf("findRemote(nope) = %v", err)
 		}
 	})
 
 	t.Run("placement", func(t *testing.T) {
 		c := cfg
-		c.Machines = map[string]MachineConfig{"vm-1": {Group: "hetzner"}, "vm-2": {Group: "hetzner"}}
-		a := &app{cfg: c, h: Herdr{}}
-		m, err := a.place("hetzner", "myapp", Config{})
+		c.Machines = map[string]config.MachineConfig{"vm-1": {Group: "hetzner"}, "vm-2": {Group: "hetzner"}}
+		a := &app{cfg: c, h: mux.Herdr{}}
+		m, err := testPlace(a, "hetzner", "myapp", config.Config{})
 		if err != nil || m.Name != "vm-1" {
 			t.Errorf("only vm-1 has myapp: %v %v", m.Name, err)
 		}
-		c.Machines["vm-1"] = MachineConfig{Group: "hetzner", MaxAgents: 1}
+		c.Machines["vm-1"] = config.MachineConfig{Group: "hetzner", MaxAgents: 1}
 		_ = os.WriteFile(filepath.Join(root, "vm-1", "agents.json"), []byte(`{"result":{"agents":[{"name":"x","agent_status":"working"}]}}`), 0o644)
 		defer os.Remove(filepath.Join(root, "vm-1", "agents.json"))
 		a.cfg = c
-		if _, err := a.place("hetzner", "myapp", Config{}); err == nil || !strings.Contains(err.Error(), "full") {
+		if _, err := testPlace(a, "hetzner", "myapp", config.Config{}); err == nil || !strings.Contains(err.Error(), "full") {
 			t.Errorf("vm-1 is full: %v", err)
 		}
-		if _, err := a.place("vm-2", "myapp", Config{Account: "work"}); err == nil || !strings.Contains(err.Error(), "account") {
+		if _, err := testPlace(a, "vm-2", "myapp", config.Config{Account: "work"}); err == nil || !strings.Contains(err.Error(), "account") {
 			t.Errorf("account: %v", err)
 		}
 	})
@@ -418,25 +271,25 @@ func TestFakeFleet(t *testing.T) {
 	t.Run("placement when machines are down", func(t *testing.T) {
 		// vm-3 and vm-4 have no home in the fake fleet, so ssh fails.
 		c := cfg
-		c.Machines = map[string]MachineConfig{
+		c.Machines = map[string]config.MachineConfig{
 			"vm-1": {Group: "mixed"},
 			"vm-3": {Group: "mixed", Target: "vm-3"},
 			"vm-4": {Group: "down", Target: "vm-4"},
 			"vm-5": {Group: "down", Target: "vm-5"},
 		}
-		a := &app{cfg: c, h: Herdr{}}
-		var de *downError
-		var nr *noRoomError
+		a := &app{cfg: c, h: mux.Herdr{}}
+		var de *fleet.DownError
+		var nr *fleet.NoRoomError
 		// None answers and none is full: the queue keeps such work waiting.
-		if _, err := a.place("down", "myapp", Config{}); !errors.As(err, &de) {
-			t.Errorf("all down: %T %v, want a downError", err, err)
+		if _, err := testPlace(a, "down", "myapp", config.Config{}); !errors.As(err, &de) {
+			t.Errorf("all down: %T %v, want a DownError", err, err)
 		}
 		// One is full: that wins, so the work goes in the queue.
-		c.Machines["vm-1"] = MachineConfig{Group: "mixed", MaxAgents: 1}
+		c.Machines["vm-1"] = config.MachineConfig{Group: "mixed", MaxAgents: 1}
 		_ = os.WriteFile(filepath.Join(root, "vm-1", "agents.json"), []byte(`{"result":{"agents":[{"name":"x","agent_status":"working"}]}}`), 0o644)
 		defer os.Remove(filepath.Join(root, "vm-1", "agents.json"))
-		if _, err := a.place("mixed", "myapp", Config{}); !errors.As(err, &nr) {
-			t.Errorf("one full, one down: %T %v, want a noRoomError", err, err)
+		if _, err := testPlace(a, "mixed", "myapp", config.Config{}); !errors.As(err, &nr) {
+			t.Errorf("one full, one down: %T %v, want a NoRoomError", err, err)
 		}
 	})
 
@@ -447,20 +300,20 @@ func TestFakeFleet(t *testing.T) {
 		for _, h := range []string{"vm-1", "vm-2"} {
 			dir := filepath.Join(root, h, ".config", "agentctl")
 			_ = os.MkdirAll(dir, 0o755)
-			if err := os.WriteFile(filepath.Join(dir, hubConfigFile), []byte(hub), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, config.HubConfigFile), []byte(hub), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			defer os.Remove(filepath.Join(dir, hubConfigFile))
+			defer os.Remove(filepath.Join(dir, config.HubConfigFile))
 		}
-		rows, err := fetchLoopRows(ctx, vm1)
+		rows, err := loop.FetchRows(ctx, vm1)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(rows) != 1 || rows[0].Key != "myapp/sentry" || !rows[0].CanRun || !strings.HasPrefix(rows[0].Next, "in ") {
 			t.Errorf("vm-1 rows = %+v", rows)
 		}
-		vm2, _ := findMachine(cfg, "vm-2")
-		rows, err = fetchLoopRows(ctx, vm2)
+		vm2, _ := fleet.FindMachine(cfg, "vm-2")
+		rows, err = loop.FetchRows(ctx, vm2)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -471,7 +324,7 @@ func TestFakeFleet(t *testing.T) {
 
 	t.Run("secrets", func(t *testing.T) {
 		in := strings.NewReader("CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-abc\n")
-		if _, err := vm1.output(ctx, in, "node", "secrets"); err != nil {
+		if _, err := vm1.Output(ctx, in, "node", "secrets"); err != nil {
 			t.Fatal(err)
 		}
 		home := filepath.Join(root, "vm-1")
@@ -499,7 +352,7 @@ func TestFakeFleet(t *testing.T) {
 
 	t.Run("put files", func(t *testing.T) {
 		in := strings.NewReader(`{".env":"UE9SVD0zMDAwCg=="}`) // PORT=3000
-		if _, err := vm1.output(ctx, in, "node", "put-files", "myapp"); err != nil {
+		if _, err := vm1.Output(ctx, in, "node", "put-files", "myapp"); err != nil {
 			t.Fatal(err)
 		}
 		data, _ := os.ReadFile(filepath.Join(root, "vm-1", "dev", "myapp", ".env"))
@@ -512,7 +365,7 @@ func TestFakeFleet(t *testing.T) {
 		wt := filepath.Join(root, "vm-1", "dev", "myapp", ".worktrees", "eng-1")
 		_ = os.WriteFile(filepath.Join(wt, "new.txt"), []byte("x"), 0o644)
 		defer os.Remove(filepath.Join(wt, "new.txt"))
-		out, err := vm1.output(ctx, nil, "node", "lost-work")
+		out, err := vm1.Output(ctx, nil, "node", "lost-work")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -523,7 +376,7 @@ func TestFakeFleet(t *testing.T) {
 	})
 
 	t.Run("protocol", func(t *testing.T) {
-		cmd := vm1.cmd(ctx, false, strings.Replace(vm1.agentctlCommand(false, []string{"node", "info"}), "AGENTCTL_PROTOCOL="+strconv.Itoa(protocolVersion), "AGENTCTL_PROTOCOL=99", 1))
+		cmd := vm1.Cmd(ctx, false, strings.Replace(vm1.AgentctlCommand(false, []string{"node", "info"}), "AGENTCTL_PROTOCOL="+strconv.Itoa(fleet.ProtocolVersion), "AGENTCTL_PROTOCOL=99", 1))
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "machine sync") {
 			t.Errorf("a hub with another protocol: %v %s", err, out)
@@ -543,35 +396,32 @@ func TestFakeFleet(t *testing.T) {
 		defer os.Remove(agents)
 		var mu sync.Mutex
 		var got []string
-		oldAway := userAway
-		userAway = func() bool { return false }
-		defer func() { userAway = oldAway }()
-		old := remoteNotify
-		remoteNotify = func(title, body, sound, agent string) {
-			mu.Lock()
-			got = append(got, title+" → go "+agent)
-			mu.Unlock()
-		}
-		defer func() { remoteNotify = old }()
 
-		fw := newFleetWatch()
-		fw.sync([]Machine{vm1})
-		defer fw.sync(nil)
-		rn := &remoteNotifier{}
-		waitFor := func(what string, ok func([]machineState) bool) {
+		fw := fleet.NewWatch()
+		fw.Sync([]fleet.Machine{vm1})
+		defer fw.Sync(nil)
+		rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
+			UserAway: func() bool { return false },
+			Notify: func(title, body, sound, agent string) {
+				mu.Lock()
+				got = append(got, title+" → go "+agent)
+				mu.Unlock()
+			},
+		})
+		waitFor := func(what string, ok func([]fleet.MachineState) bool) {
 			t.Helper()
 			for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
-				states := fw.snapshot()
-				rn.tick(states)
+				states := fw.Snapshot()
+				rn.Tick(states)
 				if ok(states) {
 					return
 				}
 			}
-			t.Fatalf("timed out waiting for %s: %+v", what, fw.snapshot())
+			t.Fatalf("timed out waiting for %s: %+v", what, fw.Snapshot())
 		}
-		status := func(want string) func([]machineState) bool {
-			return func(states []machineState) bool {
-				return len(states) == 1 && states[0].online && len(states[0].ev.Agents) == 1 && states[0].ev.Agents[0].Status == want
+		status := func(want string) func([]fleet.MachineState) bool {
+			return func(states []fleet.MachineState) bool {
+				return len(states) == 1 && states[0].Online && len(states[0].Event.Agents) == 1 && states[0].Event.Agents[0].Status == want
 			}
 		}
 		waitFor("working", status("working"))
@@ -590,8 +440,13 @@ func TestFakeFleet(t *testing.T) {
 		}))
 		defer app.Close()
 		port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
-		// Not newRouter: it stops the dns-sd processes of the real watch service.
-		rt := &router{routes: map[string]route{"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", repo: "myapp", port: port, machine: vm1}}}
+		// Not NewRouter: it stops the dns-sd processes of the real watch service.
+		rt := proxy.NewStaticRouter(map[string]proxy.Route{
+			"eng-1.myapp.local": {
+				Host: "eng-1.myapp.local", Name: "eng-1", Repo: "myapp", Port: port, Machine: vm1.Name,
+				DialRemote: func(ctx context.Context, port int) (net.Conn, error) { return fleet.DialSSH(ctx, vm1, port) },
+			},
+		}, nil)
 		req := httptest.NewRequest("GET", "http://eng-1.myapp.local/", nil)
 		req.RemoteAddr = "127.0.0.1:5555"
 		rec := httptest.NewRecorder()
@@ -602,8 +457,8 @@ func TestFakeFleet(t *testing.T) {
 	})
 
 	t.Run("offline", func(t *testing.T) {
-		gone := Machine{Name: "gone", Target: "gone"}
-		_, err := fetchInfo(ctx, gone)
+		gone := fleet.Machine{Name: "gone", Target: "gone"}
+		_, err := fleet.FetchInfo(ctx, gone, version)
 		if err == nil || !strings.Contains(err.Error(), "cannot reach gone") {
 			t.Errorf("offline machine: %v", err)
 		}
@@ -623,23 +478,6 @@ func TestMachineArgsNotParsed(t *testing.T) {
 	}
 }
 
-func TestOlderBuild(t *testing.T) {
-	for _, tt := range []struct {
-		a, b  string
-		older bool
-	}{
-		{"20261013.0900-abc", "20261013.1000-def", true},
-		{"20261013.1000-def", "20261013.0900-abc", false},
-		{"20261013.1000-def-dirty", "20261013.1000-def", false},
-		{"dev", "20261013.1000-def", false},
-		{"20261013.1000-def", "", false},
-	} {
-		if got := olderBuild(tt.a, tt.b); got != tt.older {
-			t.Errorf("olderBuild(%q, %q) = %v", tt.a, tt.b, got)
-		}
-	}
-}
-
 func TestHubConfigForLeavesOutOtherAccounts(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -648,51 +486,15 @@ func TestHubConfigForLeavesOutOtherAccounts(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "agentctl", "config.toml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := (&app{}).hubConfigFor(Machine{Name: "vm-1", Cfg: MachineConfig{Account: "personal"}})
+	got, err := (&app{}).hubConfigFor(fleet.Machine{Name: "vm-1", Cfg: config.MachineConfig{Account: "personal"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(got, "camino") || !strings.Contains(got, "[repos.hobby]") || !strings.HasPrefix(got, hubStamp) {
 		t.Errorf("hub config for a personal machine:\n%s", got)
 	}
-	if err := validTOML(got); err != nil {
+	if err := config.ValidTOML(got); err != nil {
 		t.Error(err)
-	}
-}
-
-func TestMachinesFromConfigWithoutHerdr(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINES", "[]") // herdr knows nothing
-	t.Setenv("AGENTCTL_PROTOCOL", "")
-	cfg := defaultConfig()
-	cfg.Machines = map[string]MachineConfig{"vm-1": {Target: "dev@vm-1"}, "hand-written": {}, "local": {Account: "work"}}
-	ms := machines(cfg)
-	if len(ms) != 2 || !ms[0].Local || ms[0].Cfg.Account != "work" || ms[1].Name != "vm-1" || ms[1].Target != "dev@vm-1" {
-		t.Errorf("machines = %+v", ms)
-	}
-}
-
-func TestRemoteNotifier(t *testing.T) {
-	var got []string
-	old, oldAway := remoteNotify, userAway
-	remoteNotify = func(title, body, sound, agent string) { got = append(got, title) }
-	userAway = func() bool { return false }
-	defer func() { remoteNotify, userAway = old, oldAway }()
-	vm := Machine{Name: "vm-1"}
-	state := func(herdrDown bool, agents ...remoteAgent) []machineState {
-		return []machineState{{m: vm, online: true, herdrDown: herdrDown, ev: nodeEvent{Agents: agents}}}
-	}
-	a := func(pane, status string) remoteAgent {
-		return remoteAgent{Pane: pane, Name: "wt-" + pane, Kind: "claude", Status: status}
-	}
-	rn := &remoteNotifier{}
-	rn.tick(state(false, a("p1", "blocked")))                     // there before: not news
-	rn.tick(state(false, a("p1", "blocked"), a("p2", "blocked"))) // new and stuck at startup
-	rn.tick(state(false, a("p1", "blocked"), a("p2", "blocked"), a("p3", "working")))
-	rn.tick(state(true)) // herdr down: nothing changes
-	rn.tick(state(false, a("p1", "working"), a("p2", "blocked"), a("p3", "done")))
-	want := []string{"wt-p2@vm-1 needs your input", "wt-p3@vm-1 is done"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("notifications = %q, want %q", got, want)
 	}
 }
 
@@ -710,23 +512,22 @@ func TestNoPushURL(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "agentctl", "config.toml"), []byte("push_url = \""+srv.URL+"\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := loadConfig(&Repo{}); err != nil {
+	if _, err := config.Load(&git.Repo{}); err != nil {
 		t.Fatalf("a config with push_url: %v", err)
 	}
 
 	// Nobody at this Mac: this is where core used to send to push_url.
-	old, oldAway := remoteNotify, userAway
-	remoteNotify = func(title, body, sound, agent string) {}
-	userAway = func() bool { return true }
-	defer func() { remoteNotify, userAway = old, oldAway }()
-	vm := Machine{Name: "vm-1"}
-	state := func(status string) []machineState {
-		return []machineState{{m: vm, online: true, ev: nodeEvent{Agents: []remoteAgent{{Pane: "p1", Name: "wt", Kind: "claude", Status: status}}}}}
+	vm := fleet.Machine{Name: "vm-1"}
+	state := func(status string) []fleet.MachineState {
+		return []fleet.MachineState{{Machine: vm, Online: true, Event: fleet.NodeEvent{Agents: []fleet.RemoteAgent{{Pane: "p1", Name: "wt", Kind: "claude", Status: status}}}}}
 	}
-	rn := &remoteNotifier{}
-	rn.tick(state("working"))
-	rn.tick(state("done"))
-	waitForPushes(5 * time.Second)
+	rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
+		UserAway: func() bool { return true },
+		Notify:   func(string, string, string, string) {},
+	})
+	rn.Tick(state("working"))
+	rn.Tick(state("done"))
+	phone.WaitForPushes(5 * time.Second)
 	if n := hits.Load(); n != 0 {
 		t.Errorf("core sent %d notification(s) to push_url", n)
 	}
@@ -737,7 +538,7 @@ func TestPushBinary(t *testing.T) {
 		t.Skip("builds agentctl")
 	}
 	root := fakeFleet(t, "vm-1")
-	vm1 := Machine{Name: "vm-1", Target: "vm-1"}
+	vm1 := fleet.Machine{Name: "vm-1", Target: "vm-1"}
 	target := filepath.Join(root, "vm-1", ".local", "bin", "agentctl")
 	// What a hub would push: its dist build for the machine (this host's
 	// binary under another name, since the fake machine is this host). Not
@@ -795,42 +596,5 @@ func TestPushBinary(t *testing.T) {
 	writeExe(target, []byte("#!/bin/sh\necho 20261013.1500-new\n"))
 	if msg, err := pushBinary(vm1, "linux", goarch, false); err != nil || !strings.Contains(msg, "already") {
 		t.Errorf("same build: %q %v", msg, err)
-	}
-}
-
-// A shell still starting can eat typed text, so the agent is only typed
-// once a probe has run; a mangled probe is cleared and typed again.
-func TestWaitShellPrompt(t *testing.T) {
-	dir := t.TempDir()
-	log := filepath.Join(dir, "calls")
-	herdr := `#!/bin/sh
-echo "$*" >> "` + log + `"
-case "$*" in
-  *"wait-output"*)
-    n=$(grep -c wait-output "` + log + `")
-    if [ "$n" -lt 2 ]; then echo '{"error":{"code":"timeout","message":"no match"}}' >&2; exit 1; fi
-    echo '{"result":{}}' ;;
-  *) echo '{"result":{}}' ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte(herdr), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	if !(Herdr{}).waitShellPrompt("w1:p1") {
-		t.Fatal("the shell answered the second probe")
-	}
-	data, _ := os.ReadFile(log)
-	var steps []string
-	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
-		f := strings.Fields(line)
-		steps = append(steps, f[0]+" "+f[1])
-	}
-	want := []string{"pane run", "pane wait-output", "pane send-keys", "pane run", "pane wait-output"}
-	if !reflect.DeepEqual(steps, want) {
-		t.Errorf("calls = %q, want %q", steps, want)
-	}
-	if !strings.Contains(string(data), `agentctl""-ready`) || !strings.Contains(string(data), "ctrl+c") {
-		t.Errorf("calls:\n%s", data)
 	}
 }
