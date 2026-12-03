@@ -32,7 +32,10 @@ export const register: Register = on => {
     }
     let text: string
     try {
-      const out = await $.process.run(['agentctl', 'destroy', ...args], { timeoutMs: 60_000 })
+      const out = await $.process.run(['agentctl', 'destroy', ...args], {
+        cwd: await $.session.cwd(), // destroy finds its worktree from here
+        timeoutMs: 60_000,
+      })
       text = [out.stdout, out.stderr].map(s => s.trim()).filter(Boolean).join('\n')
       if (out.exitCode !== 0 && !args.includes('--force') && /would be lost/.test(text)) {
         text += '\nTo destroy it anyway: /destroy --force'

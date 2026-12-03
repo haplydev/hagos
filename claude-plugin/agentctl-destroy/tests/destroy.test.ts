@@ -13,6 +13,8 @@ const typed = (args = '') =>
 test('in an agentctl worktree /destroy runs agentctl destroy', async ($, on) => {
   const registered: string[] = []
   const argvs: string[][] = []
+  const cwds: (string | undefined)[] = []
+  on('session.cwd', () => ({ value: '/w' }))
   on('env.get', ($, e) => ({ value: e.name === 'AGENTCTL_WORKTREE' ? 'repo-task' : undefined }))
   on('command.register', ($, e) => {
     registered.push(e.name)
@@ -21,6 +23,7 @@ test('in an agentctl worktree /destroy runs agentctl destroy', async ($, on) => 
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('process.run', ($, e) => {
     argvs.push([...e.argv])
+    cwds.push(e.init?.cwd)
     return ran('task will be destroyed in about 8 seconds\n')
   })
 
@@ -29,6 +32,7 @@ test('in an agentctl worktree /destroy runs agentctl destroy', async ($, on) => 
 
   const out = await $.command.run(typed(' --keep-branch '))
   expect(argvs).toEqual([['agentctl', 'destroy', '--keep-branch']])
+  expect(cwds).toEqual(['/w'])
   expect(out.text).toBe('task will be destroyed in about 8 seconds')
   expect(out.isTextDisplayOnly).toBe(true)
 })
@@ -47,6 +51,7 @@ test('outside an agentctl worktree there is no /destroy', async ($, on) => {
 })
 
 test('work that would be lost: it says how to destroy anyway', async ($, on) => {
+  on('session.cwd', () => ({ value: '/w' }))
   on('process.run', () => ran('', 1, 'task has work that would be lost:\n  2 unpushed commits\n'))
 
   const out = await $.command.run(typed())
@@ -66,6 +71,7 @@ test('another argument runs nothing', async ($, on) => {
 })
 
 test('agentctl missing: it says so', async ($, on) => {
+  on('session.cwd', () => ({ value: '/w' }))
   on('process.run', () => {
     throw new Error('spawn agentctl ENOENT')
   })

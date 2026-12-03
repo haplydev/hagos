@@ -185,14 +185,14 @@ func (a *app) doctor() error {
 	d.checkAgyUsage()
 	d.checkPlugins(a.cfg)
 
-	d.section("Agent skill (destroy, ship, review from inside a worktree)")
-	for _, path := range skillPaths() {
-		if data, err := os.ReadFile(path); err != nil {
-			d.warn("not installed at "+tilde(path), "start any agent with agentctl, or run make install")
-		} else if string(data) != skillText {
-			d.warn("out of date at "+tilde(path), "start any agent with agentctl, or run make install")
+	d.section("Agent skill and extension (destroy, ship, review from inside a worktree)")
+	for _, f := range agentFiles() {
+		if data, err := os.ReadFile(f.path); err != nil {
+			d.warn("not installed at "+tilde(f.path), "start any agent with agentctl, or run make install")
+		} else if string(data) != f.text {
+			d.warn("out of date at "+tilde(f.path), "start any agent with agentctl, or run make install")
 		} else {
-			d.ok("installed at " + tilde(path))
+			d.ok("installed at " + tilde(f.path))
 		}
 	}
 

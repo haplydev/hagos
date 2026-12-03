@@ -46,20 +46,31 @@ func extensionPaths() []string {
 	return paths
 }
 
+// agentFile is a file agentctl keeps up to date for a harness: the skill or
+// the extension.
+type agentFile struct{ path, text string }
+
+// agentFiles are the skill and extension files of the harnesses set up.
+func agentFiles() []agentFile {
+	var files []agentFile
+	for _, p := range skillPaths() {
+		files = append(files, agentFile{p, skillText})
+	}
+	for _, p := range extensionPaths() {
+		files = append(files, agentFile{p, extensionText})
+	}
+	return files
+}
+
 // ensureSkill installs or updates the skill and the extension for every
 // agent. It reports whether anything changed.
 func ensureSkill() (bool, error) {
 	changed := false
-	for _, f := range []struct {
-		paths []string
-		text  string
-	}{{skillPaths(), skillText}, {extensionPaths(), extensionText}} {
-		for _, path := range f.paths {
-			c, err := ensureFile(path, f.text)
-			changed = changed || c
-			if err != nil {
-				return changed, err
-			}
+	for _, f := range agentFiles() {
+		c, err := ensureFile(f.path, f.text)
+		changed = changed || c
+		if err != nil {
+			return changed, err
 		}
 	}
 	return changed, nil
