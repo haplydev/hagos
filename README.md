@@ -208,6 +208,8 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 3. Without the watch service, a detached process does the removal instead (log: `~/Library/Logs/agentctl-destroy.log`).
 4. You get a notification when it is done.
 
+**`/destroy` in the agent.** In Claude Code and Pi, type `/destroy` in an agentctl worktree: it runs `agentctl destroy` there and prints what it says, without asking the model, so it costs no tokens. `/destroy --force`, `--keep-branch` and `--dry-run` pass on. It only shows up in agents agentctl started. Claude Code gets it from the `agentctl-destroy` mod (in `claude-plugin/`, installed by `make install`; open sessions get it with `/reload-plugins`), Pi from an extension agentctl puts in `~/.pi/agent/extensions/agentctl.ts`. Codex, opencode and Antigravity do not get it, as agentctl knows no way there to run a command without the model (their own commands are prompts for it): tell the agent "destroy yourself", or use the Herdr key (`prefix+shift+k`, below).
+
 ## Ask the agent
 
 agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/agentctl`), Codex (`~/.codex/skills/agentctl`), Pi (`~/.pi/agent/skills/agentctl`) and Antigravity (`~/.gemini/config/skills/agentctl`), so inside a worktree you can just tell the agent "destroy yourself", "ship it", "review this", "start the dev server" or "share it". It asks you before forcing anything. Other Herdr agent kinds start too, but without the skill.

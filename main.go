@@ -811,7 +811,7 @@ func (a *app) launch(task Task) error {
 	}
 	ws := opened.Workspace.WorkspaceID
 
-	env["AGENTCTL_WORKTREE"] = slug // lets the agentctl skill know where it runs
+	env["AGENTCTL_WORKTREE"] = slug // lets the agentctl skill know where it runs, and turns on /destroy
 	_, _ = ensureSkill()
 
 	// The root tab herdr made has no port env. Replace it with our own tabs.

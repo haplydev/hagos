@@ -15,7 +15,8 @@ import (
 //
 // Everything agentctl knows about a harness is in its entry in harnesses.
 // To add one, add an entry; the rest of agentctl (start, --model and
-// --effort, the phone, doctor, completion, cost, skill) reads it from here.
+// --effort, the phone, doctor, completion, cost, skill, extension) reads it
+// from here.
 // herdr must know the kind (herdr agent start --help lists them), since it
 // starts the agent and tells when it waits.
 type harness struct {
@@ -37,6 +38,11 @@ type harness struct {
 	// home) is set, the skill is only installed once that folder is there:
 	// the harness makes it on its first run.
 	skillDir, setupDir string
+
+	// extensionDir is where it loads extensions (TypeScript) from home: the
+	// agentctl one gives it /destroy, which runs without the model. The
+	// same setupDir rule holds. "": it has no such extensions.
+	extensionDir string
 
 	// logs returns the session log files of a worktree (with subagents for
 	// cost, without them for reading the last reply), cost what one log cost
@@ -85,7 +91,8 @@ var harnesses = []harness{
 		effort:   flag("--thinking"),
 		models:   piModels,
 		skillDir: ".pi/agent/skills", setupDir: ".pi/agent",
-		logs: jsonlLogs(piLogDir), cost: piSessionCost, reply: logReply,
+		extensionDir: ".pi/agent/extensions",
+		logs:         jsonlLogs(piLogDir), cost: piSessionCost, reply: logReply,
 		titlePrefix: "π - ",
 	},
 	{
@@ -178,15 +185,28 @@ func (h harness) promptArgs(prompt string) []string {
 // skillPath is where the agentctl skill goes for it, "" when it needs none
 // or is not set up yet.
 func (h harness) skillPath(home string) string {
-	if h.skillDir == "" {
+	if h.skillDir == "" || !h.setUp(home) {
 		return ""
 	}
-	if h.setupDir != "" {
-		if info, err := os.Stat(filepath.Join(home, h.setupDir)); err != nil || !info.IsDir() {
-			return ""
-		}
-	}
 	return filepath.Join(home, h.skillDir, "agentctl", "SKILL.md")
+}
+
+// extensionPath is where the agentctl extension goes for it, "" when it
+// takes none or is not set up yet.
+func (h harness) extensionPath(home string) string {
+	if h.extensionDir == "" || !h.setUp(home) {
+		return ""
+	}
+	return filepath.Join(home, h.extensionDir, "agentctl.ts")
+}
+
+// setUp tells whether its setupDir is there, when it has one.
+func (h harness) setUp(home string) bool {
+	if h.setupDir == "" {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(home, h.setupDir))
+	return err == nil && info.IsDir()
 }
 
 // cleanTitle takes away what the harness puts in its terminal title that is
