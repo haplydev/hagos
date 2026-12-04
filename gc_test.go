@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,5 +269,37 @@ func TestAutoGCLooksUpOnlyItsWorktrees(t *testing.T) {
 	}
 	if q := loadEventQueue("fake"); len(q) != 0 {
 		t.Errorf("events = %q", eventTypes(q))
+	}
+}
+
+// When GitHub cannot be asked, the last state stays and nothing is removed.
+func TestAutoGCLookupFails(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	events.set(map[string][]string{})
+	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
+	state, fail := "OPEN", false
+	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+		if fail {
+			return nil, errors.New("gh: not logged in")
+		}
+		return map[string]ghPR{"you/a": {Number: 4, State: state}}, nil
+	}
+	ew := newEventWatcher()
+	var got []map[string]ghPR
+	ew.gc = func(ended map[string]ghPR) bool { got = append(got, ended); return true }
+	ew.gcPaths = map[string]bool{"/w/a": true}
+	local := []fleet.RemoteWorktree{{Name: "a", Path: "/w/a", GitHub: "o/r", Branch: "you/a"}}
+	ew.check(nil, local, nil)
+	state, fail = "MERGED", true
+	ew.prs = map[string]prLook{}
+	ew.check(nil, local, nil)
+	if len(got) != 0 {
+		t.Fatalf("gc ran with %v while GitHub could not be asked", got)
+	}
+	fail = false
+	ew.check(nil, local, nil)
+	if len(got) != 1 || got[0]["/w/a"].State != "MERGED" {
+		t.Errorf("gc ran with %v, want /w/a merged", got)
 	}
 }
