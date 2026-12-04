@@ -1,0 +1,187 @@
+// Package store is agentctl's state database: one SQLite file (WAL mode)
+// that every agentctl process on a machine shares, the CLI, the watch
+// service and the phone server alike. A change is one transaction, so two
+// processes that change the same state at once cannot lose each other's
+// change or see it half written, and no lock files are needed.
+//
+// The driver is pure Go (modernc.org/sqlite), so CGO_ENABLED=0 builds for
+// other machines (make dist) keep working.
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+
+	_ "modernc.org/sqlite" // the "sqlite" driver
+)
+
+// FileName is the database's name in agentctl's state folder.
+const FileName = "state.db"
+
+// migrations make the schema, in order. Migration i brings the database to
+// version i+1 (PRAGMA user_version). Only add to the end, and never change
+// one that has shipped: databases out there have run it already.
+//
+// An older agentctl finds a newer version and uses it as it is, so a
+// migration may only add (tables, columns with a default), never take away
+// or rename what an older agentctl uses.
+var migrations = []string{
+	// 1: the queue (queue.go). An item is its JSON, so a new field needs
+	// no migration. meta holds single values, like the last queue number.
+	`CREATE TABLE meta (
+		key   TEXT PRIMARY KEY,
+		value TEXT NOT NULL
+	);
+	CREATE TABLE queue (
+		id   INTEGER PRIMARY KEY,
+		item TEXT NOT NULL
+	);`,
+}
+
+// busyTimeout is how long a change waits for another process's change to
+// finish before it fails. Changes are small and quick; this is plenty.
+const busyTimeout = 10_000 // ms
+
+var (
+	mu  sync.Mutex
+	dbs = map[string]*sql.DB{} // one handle per file for the whole process
+)
+
+// Path is the database in agentctl's state folder.
+func Path() string { return filepath.Join(config.StateDir(), FileName) }
+
+// Default opens the database in agentctl's state folder.
+func Default() (*sql.DB, error) { return Open(Path()) }
+
+// Open opens the database at path, makes it if it is not there, and brings
+// its schema up to date. Each path is opened once per process; later calls
+// get the same handle, so callers do not close it.
+func Open(path string) (*sql.DB, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	if db := dbs[path]; db != nil {
+		return db, nil
+	}
+	db, err := open(path)
+	if err != nil {
+		return nil, err
+	}
+	dbs[path] = db
+	return db, nil
+}
+
+// open opens a new handle to the database at path, like another process
+// would.
+func open(path string) (*sql.DB, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	// _txlock=immediate: a transaction takes the write lock when it begins,
+	// not when it first writes. Every transaction here reads and then
+	// writes; with a deferred begin, two of them could both read, and then
+	// one would fail at once (SQLITE_BUSY) instead of waiting for the other.
+	// _pragma is the driver's documented form; busy_timeout runs first.
+	q := url.Values{}
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout))
+	q.Add("_pragma", "synchronous(NORMAL)") // safe with WAL; a crash may lose the last change, not corrupt the file
+	q.Set("_txlock", "immediate")
+	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// Several processes may open a new database at once. Switching it to
+	// WAL does not wait for busy_timeout (SQLite gives SQLITE_BUSY at
+	// once), so try again for as long as busy_timeout would have waited.
+	// WAL is kept in the file, so this is done once, not per connection.
+	for deadline := time.Now().Add(busyTimeout * time.Millisecond); ; {
+		err = setup(db)
+		if err == nil || !busy(err) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Duration(10+rand.IntN(40)) * time.Millisecond)
+	}
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("agentctl's state database %s: %w", config.Tilde(path), err)
+	}
+	return db, nil
+}
+
+func setup(db *sql.DB) error {
+	// Where WAL cannot work (some network folders) SQLite keeps the old
+	// journal; that is slower but still safe, so it is not an error.
+	if _, err := db.Exec("PRAGMA journal_mode = WAL"); err != nil {
+		return err
+	}
+	return migrate(db)
+}
+
+// busy tells whether err is SQLITE_BUSY: another connection holds a lock.
+func busy(err error) bool {
+	var coded interface{ Code() int }
+	return errors.As(err, &coded) && coded.Code()&0xff == 5 // SQLITE_BUSY and its extended codes
+}
+
+func migrate(db *sql.DB) error {
+	return Tx(db, func(tx *sql.Tx) error {
+		// Read in the transaction: another process may have migrated it
+		// while this one waited for the lock.
+		var version int
+		if err := tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+			return err
+		}
+		for i := version; i < len(migrations); i++ {
+			if _, err := tx.Exec(migrations[i]); err != nil {
+				return fmt.Errorf("migration %d: %w", i+1, err)
+			}
+		}
+		if version < len(migrations) {
+			// PRAGMA takes no ? parameter; the number is ours.
+			if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// Tx runs f in one transaction, which holds the write lock from the start
+// (other processes' changes wait for it). It commits when f returns nil,
+// and else rolls back, so nothing of a failed change is left.
+func Tx(db *sql.DB, f func(tx *sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	if err := f(tx); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	return tx.Commit()
+}
+
+// Meta reads a value from the meta table; ok is false when it is not set.
+func Meta(q interface {
+	QueryRow(query string, args ...any) *sql.Row
+}, key string) (value string, ok bool, err error) {
+	err = q.QueryRow(`SELECT value FROM meta WHERE key = ?`, key).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return value, err == nil, err
+}
+
+// SetMeta sets a value in the meta table.
+func SetMeta(tx *sql.Tx, key, value string) error {
+	_, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}

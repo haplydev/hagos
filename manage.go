@@ -192,7 +192,12 @@ func (a *app) list() error {
 		fmt.Printf("\nCost at API prices, all sessions in each worktree: %s total\n", usage.FormatUSD(total, true))
 	}
 	waiting, failed := 0, 0
-	for _, it := range loadQueue().Items {
+	queue, err := loadQueue()
+	if err != nil {
+		notes = append(notes, "the queue could not be read: "+err.Error())
+		queue = &queueState{}
+	}
+	for _, it := range queue.Items {
 		if it.Failed != "" {
 			failed++
 		} else {

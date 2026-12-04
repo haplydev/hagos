@@ -195,7 +195,7 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 
 **Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and takes its turn with the other work, so a full machine starts nothing more, whatever started it. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.
 
-`--on vm-1` names the machine, so it starts there right away, like before. The queue lives in `~/.local/state/agentctl/queue.json` on the machine you started the work from, and needs its watch service.
+`--on vm-1` names the machine, so it starts there right away, like before. The queue lives in agentctl's state database, `~/.local/state/agentctl/state.db` (SQLite), on the machine you started the work from, and needs its watch service. Every change to it is one transaction, so the CLI, the watch service and the phone app can change it at the same time. An older agentctl kept it in `queue.json`; the first new agentctl that uses the queue takes that in and keeps the file as `queue.json.imported`.
 
 ## Destroy
 

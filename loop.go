@@ -67,7 +67,11 @@ func newLoopRunner(a *app) *loop.Runner {
 		ReadTaskJSON: readTaskJSON,
 		LoadQueueGo: func() map[string]bool {
 			goLoops := map[string]bool{}
-			for _, it := range loadQueue().Items {
+			st, err := loadQueue()
+			if err != nil {
+				return goLoops // none may start; queueRunner logs the error
+			}
+			for _, it := range st.Items {
 				if it.Loop != "" && it.Go {
 					goLoops[it.Loop] = true
 				}
@@ -101,8 +105,9 @@ func syncLoopQueue(wants map[string]loop.Def, started []string) {
 		}
 		return false
 	}
-	if !needs(loadQueue()) {
-		return // most ticks: no write
+	st, err := loadQueue()
+	if err != nil || !needs(st) {
+		return // most ticks: no write. An error queueRunner logs.
 	}
 	_ = updateQueue(func(st *queueState) {
 		have := map[string]bool{}

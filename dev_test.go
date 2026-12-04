@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/hanse/agentctl/internal/config"
@@ -113,5 +115,43 @@ func TestHubOpensApp(t *testing.T) {
 	var warn strings.Builder
 	if !hubOpensApp("nnoe", &warn) || !strings.Contains(warn.String(), `"nnoe"`) {
 		t.Errorf("nnoe: warning %q", warn.String())
+	}
+}
+
+// Starts at the same time (the CLI, the queue, the phone app) each get
+// their own port slot: start.lock holds across processes until the slot is
+// in the worktree's env file.
+func TestPortSlotsAtOnce(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	primary, _, run := gitRepoWithOrigin(t)
+	cfg := config.Default()
+	cfg.Ports = map[string]int{"PORT": 41000}
+	cfg.PortStride = 7
+	const n = 6
+	var paths []string
+	for i := range n {
+		p := filepath.Join(primary, ".worktrees", "w"+strconv.Itoa(i))
+		run(primary, "worktree", "add", "-q", "-b", "w"+strconv.Itoa(i), p)
+		paths = append(paths, p)
+	}
+	r, _ := git.Find(primary)
+	envs := make([]map[string]string, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	captureStdout(t, func() {
+		for i, p := range paths {
+			wg.Go(func() { envs[i], errs[i] = ensurePorts(&target{repo: r, cfg: cfg, path: p}) })
+		}
+		wg.Wait()
+	})
+	slots := map[string]bool{}
+	for i, env := range envs {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		if slots[env[slotVar]] {
+			t.Errorf("slot %s given twice: %v", env[slotVar], envs)
+		}
+		slots[env[slotVar]] = true
 	}
 }
