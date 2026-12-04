@@ -471,10 +471,10 @@ func (qr *queueRunner) tick() {
 	if len(loadQueue().Items) == 0 || !qr.busy.CompareAndSwap(false, true) {
 		return
 	}
-	go func() {
+	goSafe("queue", func() {
 		defer qr.busy.Store(false)
 		qr.startNext()
-	}()
+	})
 }
 
 // startNext starts the oldest queued work that has room. Work that cannot

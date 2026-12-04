@@ -524,14 +524,14 @@ func (ew *eventWatcher) tick(cfg config.Config, states []fleet.MachineState) {
 	if !ew.running.TryLock() {
 		return
 	}
-	go func() {
+	goSafe("events", func() {
 		defer ew.running.Unlock()
 		local, unread := localWorktrees(cfg)
 		if ew.gc != nil && time.Since(ew.gcPathsAt) >= prLookEvery {
 			ew.gcPaths, ew.gcPathsAt = autoGCWorktrees(cfg), time.Now()
 		}
 		ew.check(states, local, unread)
-	}()
+	})
 }
 
 // check compares what the machines have now with the last state, sends

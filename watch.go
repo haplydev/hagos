@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -181,18 +183,26 @@ func (a *app) watch() error {
 		UserAway: fleet.DefaultUserAway,
 	})
 	plugins := newPluginRunner(a, rm)
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-stop
+
+	// A signal ends the loops below; then watch waits for what still runs
+	// and stops its child processes, and returns.
+	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
+	defer func() {
+		stopSignals() // a second Ctrl-C stops at once
+		fmt.Printf("%s  stopping\n", time.Now().Format("15:04:05"))
+		if !background.wait(shutdownWait) {
+			fmt.Printf("%s  work still runs after %s; stopping anyway\n", time.Now().Format("15:04:05"), shutdownWait)
+		}
 		rt.Stop()
-		plugins.stopAll()
-		os.Exit(0)
+		var children workGroup
+		children.Go(plugins.stopAll)
+		children.Go(fw.Stop)
+		if !children.wait(shutdownWait / 2) {
+			fmt.Printf("%s  plugins or ssh to other machines did not stop in time\n", time.Now().Format("15:04:05"))
+		}
 	}()
-	cache := &routeCache{global: a.cfg}
-	loops := newLoopRunner(a)
-	queue := &queueRunner{a: a}
-	digests := &digestRunner{}
+
 	eventsWatch := newEventWatcher()
 	if seesUnseen(a.h) {
 		// Auto gc right after a PR ends. Not with Rex: it does not tell
@@ -200,6 +210,9 @@ func (a *app) watch() error {
 		// hourly run removes, as it did before.
 		eventsWatch.gc = a.autoGC
 	}
+	var last atomic.Pointer[watchLook] // what the loop below saw last
+	reviews := newReviewQueue()
+	a.watchParts(ctx, &last, reviews, rt, fw, plugins, eventsWatch)
 
 	type state struct {
 		status string
@@ -208,107 +221,158 @@ func (a *app) watch() error {
 	prev := map[string]state{}
 	since := map[string]time.Time{}
 	first := true
+	looker := &muxLooker{h: a.h}
+	timer := time.NewTimer(0)
+	defer timer.Stop()
 	for tick := 0; ; tick++ {
-		if tick > 0 {
-			time.Sleep(watchInterval)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-timer.C:
 		}
-		states := fw.Snapshot()
-		rn.Tick(states)
-		agents, err := a.h.Agents()
-		if err != nil {
-			if tick%30 == 0 {
-				a.ensureHerdrServer()
+		runSafe("watch loop", func() {
+			rn.Tick(fw.Snapshot())
+			look, err := looker.look()
+			if err != nil {
+				if tick%30 == 0 {
+					a.ensureHerdrServer()
+				}
+				return // herdr may be restarting; try again
 			}
-			continue // herdr may be restarting; try again
+			agents, wss := look.Agents, look.Workspaces
+			rm.Screens().Follow(agents)
+			labels := map[string]string{}
+			byWS := map[string]mux.Workspace{}
+			for _, w := range wss {
+				labels[w.WorkspaceID] = w.Label
+				byWS[w.WorkspaceID] = w
+			}
+			a.destroyRequested(wss)
+			reviewTabs := reviewTabsOf(look.Tabs)
+			live := map[string]bool{}
+			for _, ag := range agents {
+				key := ag.PaneID + "|" + ag.Kind
+				live[key] = true
+				old, seen := prev[key]
+				if !seen || old.status != ag.AgentStatus {
+					prev[key] = state{ag.AgentStatus, time.Now()}
+				}
+				since[key] = prev[key].since
+				if first || !seen {
+					continue
+				}
+				// A reviewer finishing gets its own notification with the
+				// result, from the reviews part: it reads the review file and
+				// may hand the findings to the author.
+				if reviewTabs[ag.TabID] && old.status == "working" && (ag.AgentStatus == "done" || ag.AgentStatus == "idle") {
+					if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
+						reviews.add(w, config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name))
+					}
+					continue
+				}
+				// An agent that just asked to be destroyed is not "done" for you.
+				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
+					if _, err := os.Stat(filepath.Join(w.Worktree.CheckoutPath, destroyRequestFile)); err == nil {
+						continue
+					}
+				}
+				title, sound, ok := fleet.Notification(old.status, ag.AgentStatus)
+				if !ok {
+					continue
+				}
+				// Not for a reviewer: the event is about the agent that does the
+				// work. On its own goroutine: it reads the worktrees and the
+				// session log, and the notification should not wait for that.
+				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && !reviewTabs[ag.TabID] {
+					typ, path, kind := fleet.AgentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind
+					goSafe("agent event", func() { a.localAgentEvent(typ, path, kind) })
+				}
+				// herdr marks the focused pane even when nobody looks at herdr, so
+				// only skip when the terminal is also the app in front.
+				if ag.Focused && terminalInFront() {
+					continue
+				}
+				name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
+				body := describeAgent(ag) + " · " + ag.Kind
+				fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
+				notify(name+" "+title, body, sound, ag.Name)
+			}
+			for key := range prev {
+				if !live[key] {
+					delete(prev, key)
+					delete(since, key)
+				}
+			}
+			last.Store(&watchLook{wss: wss, agents: agents, tabs: look.Tabs, reviewTabs: reviewTabs, since: maps.Clone(since), at: time.Now()})
+			first = false
+		})
+		timer.Reset(watchInterval)
+	}
+}
+
+// watchParts starts the parts of the watch service that run beside its
+// loop, each on its own goroutine with its own pace, until ctx is done. They
+// work on what the loop saw last (last), and wait for its first look.
+func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], reviews *reviewQueue,
+	rt *proxy.Router, fw *fleet.Watch, plugins *pluginRunner, eventsWatch *eventWatcher) {
+	// with runs fn with what the loop saw last, unless that is stale.
+	with := func(fn func(l *watchLook)) func() {
+		return func() {
+			if l := last.Load(); l != nil && time.Since(l.at) < lookStale {
+				fn(l)
+			}
 		}
-		rm.Screens().Follow(agents)
-		wss, err := a.h.Workspaces()
-		if err != nil {
-			continue
-		}
-		labels := map[string]string{}
-		for _, w := range wss {
-			labels[w.WorkspaceID] = w.Label
+	}
+	slow := autoReviewTick * watchInterval
+
+	// The local names: on their own, so a slow part never holds up the
+	// proxy's routes.
+	cache := &routeCache{global: a.cfg}
+	// The names of other machines follow them also while herdr here does
+	// not answer; this machine's stay as herdr last had them.
+	every(ctx, "local names", watchInterval, func() {
+		l := last.Load()
+		if l == nil {
+			return
 		}
 		routes := fw.Routes(a.cfg.HTTPSPort)
 		// this machine's own names win
-		maps.Copy(routes, cache.routes(wss, agents))
+		maps.Copy(routes, cache.routes(l.wss, l.agents))
 		rt.Update(routes)
-		a.destroyRequested(wss)
-		reviewTabs := a.reviewTabIDs(wss, agents)
-		byWS := map[string]mux.Workspace{}
-		for _, w := range wss {
-			byWS[w.WorkspaceID] = w
+	})
+
+	// Reviews: finished ones when they finish, auto review and the diff
+	// bases in between. One goroutine, so a finished review is handled once.
+	everyOr(ctx, "reviews", slow, reviews.wake, func() {
+		for _, r := range reviews.take() {
+			runSafe("review finished", func() { a.reviewFinished(r.w, r.label) })
 		}
-		live := map[string]bool{}
-		for _, ag := range agents {
-			key := ag.PaneID + "|" + ag.Kind
-			live[key] = true
-			old, seen := prev[key]
-			if !seen || old.status != ag.AgentStatus {
-				prev[key] = state{ag.AgentStatus, time.Now()}
-			}
-			since[key] = prev[key].since
-			if first || !seen {
-				continue
-			}
-			// A reviewer finishing gets its own notification with the result.
-			if reviewTabs[ag.TabID] && old.status == "working" && (ag.AgentStatus == "done" || ag.AgentStatus == "idle") {
-				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
-					a.reviewFinished(w, config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name))
-				}
-				continue
-			}
-			// An agent that just asked to be destroyed is not "done" for you.
-			if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
-				if _, err := os.Stat(filepath.Join(w.Worktree.CheckoutPath, destroyRequestFile)); err == nil {
-					continue
-				}
-			}
-			title, sound, ok := fleet.Notification(old.status, ag.AgentStatus)
-			if !ok {
-				continue
-			}
-			// Not for a reviewer: the event is about the agent that does the
-			// work. On its own goroutine: it reads the worktrees and the
-			// session log, and the notification should not wait for that.
-			if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && !reviewTabs[ag.TabID] {
-				go a.localAgentEvent(fleet.AgentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind)
-			}
-			// herdr marks the focused pane even when nobody looks at herdr, so
-			// only skip when the terminal is also the app in front.
-			if ag.Focused && terminalInFront() {
-				continue
-			}
-			name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
-			body := describeAgent(ag) + " · " + ag.Kind
-			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
-			notify(name+" "+title, body, sound, ag.Name)
-		}
-		for key := range prev {
-			if !live[key] {
-				delete(prev, key)
-				delete(since, key)
-			}
-		}
-		if !first && tick%autoReviewTick == 0 {
-			a.autoReview(wss, agents, reviewTabs, since)
-			a.markUnpushed(wss, agents, reviewTabs)
-			a.updateDiffBases(wss)
-			loops.Tick(wss, agents)
-			queue.tick() // starts on its own goroutine
-			digests.tick()
-			plugins.tick()
-			eventsWatch.tick(a.cfg, states)
-		}
-		if !first && tick%feedbackTick == 0 {
-			a.prFeedback(wss, agents, reviewTabs, maps.Clone(since)) // it reads on its own goroutine
-		}
-		if !first && tick%autoGCTick == 0 {
-			a.autoGC(nil) // all of it, also what the fast path cannot see
-		}
-		first = false
-	}
+	}, with(func(l *watchLook) {
+		a.autoReview(l.wss, l.agents, l.reviewTabs, l.since)
+		a.updateDiffBases(l.wss)
+	}))
+
+	every(ctx, "unpushed marks", slow, with(func(l *watchLook) {
+		a.markUnpushed(l.wss, l.agents, l.tabs, l.reviewTabs)
+	}))
+
+	loops := newLoopRunner(a)
+	queue := &queueRunner{a: a}
+	every(ctx, "loops", slow, with(func(l *watchLook) {
+		loops.Tick(l.wss, l.agents)
+		queue.tick() // starts on its own goroutine
+	}))
+
+	digests := &digestRunner{}
+	every(ctx, "digests", slow, digests.tick)
+	every(ctx, "plugins", slow, plugins.tick)
+	every(ctx, "events", slow, func() { eventsWatch.tick(a.cfg, fw.Snapshot()) })
+	every(ctx, "PR feedback", feedbackTick*watchInterval, with(func(l *watchLook) {
+		a.prFeedback(l.wss, l.agents, l.reviewTabs, l.since) // it reads on its own goroutine
+	}))
+	every(ctx, "auto gc", autoGCTick*watchInterval, func() {
+		a.autoGC(nil) // all of it, also what the fast path cannot see
+	})
 }
 
 // localAgentEvent sends the blocked or done event of an agent on this

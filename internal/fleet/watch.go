@@ -145,6 +145,8 @@ type Watch struct {
 	state   map[string]*MachineState
 	running map[string]context.CancelFunc
 	via     map[string]string // how each followed machine is reached
+	stopped bool              // Stop ran: follow nothing more
+	follows sync.WaitGroup    // the follow goroutines
 }
 
 // MachineState is the hub's last known state for one remote machine.
@@ -169,7 +171,7 @@ func NewWatch() *Watch {
 // machine added (or changed, or removed) while the watch runs is picked up.
 func (fw *Watch) Start(cfg config.Config) {
 	go func() {
-		for {
+		for !fw.isStopped() {
 			if fresh, err := config.Load(&git.Repo{}); err == nil {
 				cfg = fresh
 			}
@@ -186,6 +188,9 @@ func (fw *Watch) Start(cfg config.Config) {
 func (fw *Watch) Sync(ms []Machine) {
 	fw.mu.Lock()
 	defer fw.mu.Unlock()
+	if fw.stopped {
+		return
+	}
 	want := map[string]bool{}
 	for _, m := range ms {
 		want[m.Name] = true
@@ -199,7 +204,7 @@ func (fw *Watch) Sync(ms []Machine) {
 		ctx, cancel := context.WithCancel(context.Background())
 		fw.running[m.Name], fw.via[m.Name] = cancel, via
 		fw.state[m.Name] = &MachineState{Machine: m}
-		go fw.follow(ctx, m)
+		fw.follows.Go(func() { fw.follow(ctx, m) })
 		fmt.Printf("%s  following %s\n", time.Now().Format("15:04:05"), m.Name)
 	}
 	for name, cancel := range fw.running {
@@ -211,6 +216,29 @@ func (fw *Watch) Sync(ms []Machine) {
 		}
 	}
 	fw.saveStatus()
+}
+
+// Stop stops following every machine, and waits until their ssh
+// processes are gone. The status file is left as it is: with the watch
+// service stopped, nobody trusts it.
+func (fw *Watch) Stop() {
+	fw.mu.Lock()
+	fw.stopped = true
+	for name, cancel := range fw.running {
+		cancel()
+		// Without a state, the follow that ends does not mark it offline.
+		delete(fw.running, name)
+		delete(fw.state, name)
+		delete(fw.via, name)
+	}
+	fw.mu.Unlock()
+	fw.follows.Wait()
+}
+
+func (fw *Watch) isStopped() bool {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	return fw.stopped
 }
 
 // FleetStatus is which machines the watch can reach, for list, next and

@@ -57,6 +57,7 @@ type pluginRunner struct {
 	running map[string]*pluginProc // watch hooks, by plugin name
 	senders map[string]*pluginProc // event hooks, by plugin name
 	warned  map[string]bool        // config problems already in the log
+	stopped bool                   // stopAll ran: start nothing more
 }
 
 type pluginProc struct {
@@ -102,9 +103,12 @@ func (pr *pluginRunner) sync(cfg config.Config) {
 			wants[p.Name] = info.Events
 		}
 	}
-	events.set(wants)
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
+	if pr.stopped {
+		return // a tick that was still going when the watch service stopped
+	}
+	events.set(wants)
 	if pr.senders == nil {
 		pr.senders = map[string]*pluginProc{}
 	}
@@ -142,6 +146,7 @@ func reconcile(running map[string]*pluginProc, want map[string]plugin, hook stri
 func (pr *pluginRunner) stopAll() {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
+	pr.stopped = true
 	for _, running := range []map[string]*pluginProc{pr.running, pr.senders} {
 		for name, proc := range running {
 			proc.cancel()

@@ -65,20 +65,15 @@ func targetFor(w mux.Workspace) (*target, error) {
 
 // reviewTabIDs returns the ids of all "review" tabs in worktree workspaces.
 func (a *app) reviewTabIDs(wss []mux.Workspace, agents []mux.Agent) map[string]bool {
-	hasAgent := map[string]bool{}
-	for _, ag := range agents {
-		hasAgent[ag.WorkspaceID] = true
-	}
+	return reviewTabsOf(worktreeTabs(a.h, wss, agents))
+}
+
+// reviewTabsOf returns the ids of the "review" tabs in tabs.
+func reviewTabsOf(tabs []mux.Tab) map[string]bool {
 	ids := map[string]bool{}
-	for _, w := range wss {
-		if w.Worktree == nil || !w.Worktree.IsLinked || !hasAgent[w.WorkspaceID] {
-			continue
-		}
-		tabs, _ := a.h.Tabs(w.WorkspaceID)
-		for _, tab := range tabs {
-			if tab.Label == "review" {
-				ids[tab.TabID] = true
-			}
+	for _, tab := range tabs {
+		if tab.Label == "review" {
+			ids[tab.TabID] = true
 		}
 	}
 	return ids

@@ -212,6 +212,29 @@ func (h Herdr) Agents() ([]Agent, error) {
 	return r.Agents, h.call(&r, "agent", "list")
 }
 
+// Look reads the agents, workspaces and tabs in one herdr call (herdr api
+// snapshot), where the watch service would otherwise start one herdr for
+// each, and one more for the tabs of every worktree, every 2 seconds.
+func (h Herdr) Look() (Look, error) {
+	var r struct {
+		Snapshot struct {
+			Agents     []Agent     `json:"agents"`
+			Workspaces []Workspace `json:"workspaces"`
+			Tabs       []Tab       `json:"tabs"`
+		} `json:"snapshot"`
+	}
+	if err := h.call(&r, "api", "snapshot"); err != nil {
+		return Look{}, err
+	}
+	s := r.Snapshot
+	// A list that is missing is a snapshot of another shape, not nothing
+	// open: an empty one is [].
+	if s.Agents == nil || s.Workspaces == nil || s.Tabs == nil {
+		return Look{}, errors.New("herdr api snapshot: no agents, workspaces or tabs in its answer")
+	}
+	return Look{Agents: s.Agents, Workspaces: s.Workspaces, Tabs: s.Tabs}, nil
+}
+
 // AgentStart launches an agent in a shell pane. A blocked startup (for example
 // a trust or login dialog) is not treated as failure: the agent is running and
 // waits for the user in its tab.

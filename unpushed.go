@@ -39,24 +39,25 @@ func unpushedLabel(label string, n int) string {
 	return label
 }
 
-// markUnpushed updates the mark on the tab of every author agent in a worktree.
-func (a *app) markUnpushed(wss []mux.Workspace, agents []mux.Agent, reviewTabs map[string]bool) {
+// markUnpushed updates the mark on the tab of every author agent in a
+// worktree. tabs are the tabs of the worktrees with an agent.
+func (a *app) markUnpushed(wss []mux.Workspace, agents []mux.Agent, tabs []mux.Tab, reviewTabs map[string]bool) {
 	agentTabs := map[string]bool{}
 	for _, ag := range agents {
 		if !reviewTabs[ag.TabID] {
 			agentTabs[ag.TabID] = true
 		}
 	}
+	byWS := map[string][]mux.Tab{}
+	for _, tab := range tabs {
+		byWS[tab.WorkspaceID] = append(byWS[tab.WorkspaceID], tab)
+	}
 	for _, w := range wss {
 		if w.Worktree == nil || !w.Worktree.IsLinked {
 			continue
 		}
-		tabs, err := a.h.Tabs(w.WorkspaceID)
-		if err != nil {
-			continue
-		}
 		n := -1 // counted when the workspace has an agent tab
-		for _, tab := range tabs {
+		for _, tab := range byWS[w.WorkspaceID] {
 			if !agentTabs[tab.TabID] {
 				continue
 			}

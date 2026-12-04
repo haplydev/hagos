@@ -253,6 +253,14 @@ func TestPluginWatch(t *testing.T) {
 	if len(pr.running) != 0 {
 		t.Errorf("still running: %v", pr.running)
 	}
+
+	// A tick still going when the watch service stops starts nothing.
+	cfg = fakePluginConfig(path)
+	pr.stopAll()
+	pr.sync(cfg)
+	if len(pr.running) != 0 {
+		t.Errorf("started after stopAll: %v", pr.running)
+	}
 }
 
 // A link no plugin takes goes to the agent as it is: it used to give an

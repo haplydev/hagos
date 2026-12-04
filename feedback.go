@@ -506,7 +506,7 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 	if !feedbackRunning.TryLock() {
 		return // the last check is still going
 	}
-	go func() {
+	goSafe("PR feedback", func() {
 		defer feedbackRunning.Unlock()
 		if _, err := exec.LookPath("gh"); err != nil {
 			return
@@ -605,7 +605,7 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			}
 			// A busy agent gets them on a later check.
 		}
-	}()
+	})
 }
 
 // --- replies, posted by ship ---
