@@ -128,8 +128,11 @@ func setup(db *sql.DB) error {
 
 // busy tells whether err is SQLITE_BUSY: another connection holds a lock.
 func busy(err error) bool {
-	var coded interface{ Code() int }
-	return errors.As(err, &coded) && coded.Code()&0xff == 5 // SQLITE_BUSY and its extended codes
+	coded, ok := errors.AsType[interface {
+		error
+		Code() int
+	}](err)
+	return ok && coded.Code()&0xff == 5 // SQLITE_BUSY and its extended codes
 }
 
 func migrate(db *sql.DB) error {
