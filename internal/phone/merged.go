@@ -10,14 +10,16 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hanse/agentctl/internal/git"
 )
 
-// The phone app's list of merged PRs: yours, in every repo, newest first.
-// With auto_merge, GitHub merges the agents' PRs on its own, and the agent is
-// gone from the list. This is where you find them again.
+// The phone app's list of merged PRs: yours, in the repos this Mac knows
+// (as in agentctl repos), newest first. So a work Mac shows work PRs and a
+// home Mac home PRs. With auto_merge, GitHub merges the agents' PRs on its
+// own, and the agent is gone from the list. This is where you find them again.
 
 // MergedPR is one merged pull request.
 type MergedPR struct {
@@ -43,13 +45,35 @@ type MergedPage struct {
 // mergedPageSize is how many PRs one page has.
 const mergedPageSize = 30
 
-// mergedQuery finds your merged PRs. Search cannot sort by when a PR was
-// merged, so it goes by when it was last updated, which merging also sets.
-const mergedQuery = "is:pr is:merged author:@me sort:updated-desc"
+// slugRe is a GitHub owner/name. Anything else is left out of the query,
+// so a strange remote cannot add its own search words.
+var slugRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
-// FetchMerged asks GitHub for a page of your merged PRs, after the cursor
-// of the page before ("" for the first).
-func FetchMerged(after string) (MergedPage, error) {
+// MergedQuery finds your merged PRs in the GitHub repos slugs (owner/name).
+// GitHub counts a PR in any of them, and skips repos that do not exist.
+// It is "" when there are no repos, as without repo: search finds your PRs
+// everywhere. Search cannot sort by when a PR was merged, so it goes by when
+// it was last updated, which merging also sets.
+func MergedQuery(slugs []string) string {
+	var repos []string
+	for _, s := range slugs {
+		if slugRe.MatchString(s) {
+			repos = append(repos, "repo:"+s)
+		}
+	}
+	if len(repos) == 0 {
+		return ""
+	}
+	slices.Sort(repos)
+	return "is:pr is:merged author:@me sort:updated-desc " + strings.Join(slices.Compact(repos), " ")
+}
+
+// FetchMerged asks GitHub for a page of the merged PRs query (from
+// MergedQuery) finds, after the cursor of the page before ("" for the first).
+func FetchMerged(query, after string) (MergedPage, error) {
+	if query == "" {
+		return MergedPage{PRs: []MergedPR{}}, nil // no repos on GitHub
+	}
 	if _, err := exec.LookPath("gh"); err != nil {
 		return MergedPage{}, errors.New("gh is not installed on your Mac")
 	}
@@ -59,7 +83,7 @@ func FetchMerged(after string) (MergedPage, error) {
 		"-f", "query=query($q: String!, $n: Int!, $after: String) { search(query: $q, type: ISSUE, first: $n, after: $after) {" +
 			" pageInfo { hasNextPage endCursor }" +
 			" nodes { ... on PullRequest { number title url mergedAt updatedAt additions deletions repository { nameWithOwner } } } } }",
-		"-f", "q=" + mergedQuery, "-F", fmt.Sprintf("n=%d", mergedPageSize)}
+		"-f", "q=" + query, "-F", fmt.Sprintf("n=%d", mergedPageSize)}
 	if after != "" {
 		args = append(args, "-f", "after="+after)
 	}
@@ -118,10 +142,35 @@ func ParseMerged(out []byte) (MergedPage, error) {
 }
 
 // mergedCache keeps the first page a minute, so opening the app often
-// does not ask GitHub each time.
+// does not ask GitHub each time. query is what it was asked with, so the
+// next pages ask the same, and their cursor fits.
 type mergedCache struct {
-	page MergedPage
-	at   time.Time
+	page  MergedPage
+	query string
+	at    time.Time
+}
+
+// mergedQuery is the query for the repos this Mac knows, by their origin on
+// GitHub: the folder names can differ from it, and repos not on GitHub have
+// no PRs. It runs git once for each repo, so only when the first page is
+// not cached.
+func (rm *Server) mergedQuery() string {
+	rm.mu.Lock()
+	rm.findRepos()
+	paths := slices.Clone(rm.paths)
+	rm.mu.Unlock()
+	slugs := make([]string, len(paths))
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8) // not hundreds of gits at once
+	for i, p := range paths {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			slugs[i] = git.RepoSlug(p)
+		})
+	}
+	wg.Wait()
+	return MergedQuery(slugs)
 }
 
 // GitHub's cursors are short base64 strings.
@@ -134,23 +183,25 @@ func (rm *Server) handleMerged(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad cursor", http.StatusBadRequest)
 		return
 	}
-	if after == "" {
-		rm.mu.Lock()
-		c := rm.merged
-		rm.mu.Unlock()
-		if !c.at.IsZero() && time.Since(c.at) < time.Minute {
-			writeJSON(w, c.page)
-			return
-		}
+	rm.mu.Lock()
+	c := rm.merged
+	rm.mu.Unlock()
+	if after == "" && !c.at.IsZero() && time.Since(c.at) < time.Minute {
+		writeJSON(w, c.page)
+		return
 	}
-	page, err := FetchMerged(after)
+	query := c.query
+	if after == "" || c.at.IsZero() {
+		query = rm.mergedQuery()
+	}
+	page, err := FetchMerged(query, after)
 	if err != nil {
 		http.Error(w, "GitHub: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	if after == "" {
 		rm.mu.Lock()
-		rm.merged = mergedCache{page: page, at: time.Now()}
+		rm.merged = mergedCache{page: page, query: query, at: time.Now()}
 		rm.mu.Unlock()
 	}
 	writeJSON(w, page)

@@ -3,8 +3,13 @@ package phone
 import (
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
 )
 
 func TestParseMerged(t *testing.T) {
@@ -45,5 +50,56 @@ func TestHandleMergedCursor(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Errorf("after=%s: status %d, want 400", after, w.Code)
 		}
+	}
+}
+
+func TestMergedQuery(t *testing.T) {
+	got := MergedQuery([]string{"work/b", "", "work/a", "work/b", "x/y repo:other/z", "nope", "a/b/c"})
+	if want := "is:pr is:merged author:@me sort:updated-desc repo:work/a repo:work/b"; got != want {
+		t.Errorf("query = %q, want %q", got, want)
+	}
+	// No repos must not become a search of every repo.
+	if got := MergedQuery([]string{"", "local-only"}); got != "" {
+		t.Errorf("no repos: %q, want \"\"", got)
+	}
+	if page, err := FetchMerged("", ""); err != nil || page.PRs == nil || len(page.PRs) != 0 || page.Next != "" {
+		t.Errorf("no repos: %+v, %v; want an empty list and no GitHub", page, err)
+	}
+}
+
+// The query names the repos this Mac knows by their origin on GitHub, not by
+// folder, and leaves out repos that are not on GitHub.
+func TestServerMergedQuery(t *testing.T) {
+	root := t.TempDir()
+	repo := func(dir, origin string) {
+		t.Helper()
+		path := filepath.Join(root, dir)
+		args := [][]string{{"init", "-q", path}}
+		if origin != "" {
+			args = append(args, []string{"-C", path, "remote", "add", "origin", origin})
+		}
+		for _, a := range args {
+			if out, err := exec.Command("git", a...).CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v %s", a, err, out)
+			}
+		}
+	}
+	repo("mine/app", "git@github.com:work-org/App.git")
+	repo("mine/site", "https://github.com/work-org/site")
+	repo("mine/local", "")
+	repo("mine/lab", "https://gitlab.com/work-org/lab.git")
+
+	rm := New(Deps{Cfg: config.Config{ReposDirs: []string{root}}})
+	if got, want := rm.mergedQuery(), "is:pr is:merged author:@me sort:updated-desc repo:work-org/App repo:work-org/site"; got != want {
+		t.Errorf("query = %q, want %q", got, want)
+	}
+	empty := New(Deps{Cfg: config.Config{ReposDirs: []string{t.TempDir()}}})
+	if got := empty.mergedQuery(); got != "" {
+		t.Errorf("no repos: %q", got)
+	}
+	w := httptest.NewRecorder()
+	empty.handleMerged(w, httptest.NewRequest("GET", "/api/merged", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"prs":[]`) {
+		t.Errorf("no repos: %d %s, want an empty list", w.Code, w.Body)
 	}
 }
