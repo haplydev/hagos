@@ -650,11 +650,12 @@ func installLaunchAgent(plist, label string, args []string, env map[string]strin
 
 // bootoutLaunchAgent stops a LaunchAgent and waits until it is gone:
 // bootout returns before that, and a bootstrap fails (error 5) while it is
-// still there.
+// still there. 20 seconds at most: the watch service finishes running work
+// first (shutdownWait), and launchd kills after 20 seconds.
 func bootoutLaunchAgent(label string) {
 	target := fmt.Sprintf("gui/%d/%s", os.Getuid(), label)
 	_ = exec.Command("launchctl", "bootout", target).Run()
-	for i := 0; i < 50 && exec.Command("launchctl", "print", target).Run() == nil; i++ {
+	for i := 0; i < 200 && exec.Command("launchctl", "print", target).Run() == nil; i++ {
 		time.Sleep(100 * time.Millisecond)
 	}
 }

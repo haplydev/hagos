@@ -498,7 +498,7 @@ type prLook struct {
 	byBranch map[string]ghPR // every branch asked about; Number 0 is no PR
 }
 
-// eventWatcher finds the events on each tick of the watch loop.
+// eventWatcher finds the events, every 10 seconds in the watch service.
 type eventWatcher struct {
 	running sync.Mutex
 	prs     map[string]prLook // by GitHub owner/name

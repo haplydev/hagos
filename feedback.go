@@ -498,8 +498,8 @@ type prCheck struct {
 var feedbackChecks = map[string]*prCheck{}
 
 // prFeedback checks the open PRs of worktrees whose repo has auto_pr_feedback,
-// and hands new comments and merge conflicts to the author once it is idle. The watch loop
-// calls it every few seconds, so an agent gets them right after it goes
+// and hands new comments and merge conflicts to the author once it is idle. The watch service
+// calls it every 10 seconds, so an agent gets them right after it goes
 // idle; GitHub is only asked once per feedbackEvery for each worktree. It
 // runs beside the watch loop: gh calls take a while.
 func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map[string]bool, since map[string]time.Time) {
