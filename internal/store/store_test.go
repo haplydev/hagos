@@ -48,10 +48,22 @@ func TestOpenMigrates(t *testing.T) {
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
 		t.Errorf("user_version = %d, %v; want %d", version, err, len(migrations))
 	}
-	var mode string
-	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
-		t.Errorf("journal_mode = %q, %v; want wal", mode, err)
+	// Each connection gets the settings, not only the first.
+	db.SetMaxIdleConns(0)
+	for range 2 {
+		var mode string
+		if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+			t.Errorf("journal_mode = %q, %v; want wal", mode, err)
+		}
+		var timeout, sync int
+		if err := db.QueryRow("PRAGMA busy_timeout").Scan(&timeout); err != nil || timeout != busyTimeout {
+			t.Errorf("busy_timeout = %d, %v; want %d", timeout, err, busyTimeout)
+		}
+		if err := db.QueryRow("PRAGMA synchronous").Scan(&sync); err != nil || sync != 1 {
+			t.Errorf("synchronous = %d, %v; want 1 (NORMAL)", sync, err)
+		}
 	}
+	db.SetMaxIdleConns(2)
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("the database is not at its path: %v", err)
 	}

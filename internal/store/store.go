@@ -12,10 +12,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/hanse/agentctl/internal/config"
 
@@ -87,21 +89,47 @@ func open(path string) (*sql.DB, error) {
 	// not when it first writes. Every transaction here reads and then
 	// writes; with a deferred begin, two of them could both read, and then
 	// one would fail at once (SQLITE_BUSY) instead of waiting for the other.
+	// _pragma is the driver's documented form; busy_timeout runs first.
 	q := url.Values{}
-	q.Set("_busy_timeout", fmt.Sprint(busyTimeout))
-	q.Set("_journal_mode", "WAL")
-	q.Set("_synchronous", "NORMAL") // safe with WAL; a crash may lose the last change, not corrupt the file
+	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", busyTimeout))
+	q.Add("_pragma", "synchronous(NORMAL)") // safe with WAL; a crash may lose the last change, not corrupt the file
 	q.Set("_txlock", "immediate")
 	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(db); err != nil {
+	// Several processes may open a new database at once. Switching it to
+	// WAL does not wait for busy_timeout (SQLite gives SQLITE_BUSY at
+	// once), so try again for as long as busy_timeout would have waited.
+	// WAL is kept in the file, so this is done once, not per connection.
+	for deadline := time.Now().Add(busyTimeout * time.Millisecond); ; {
+		err = setup(db)
+		if err == nil || !busy(err) || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Duration(10+rand.IntN(40)) * time.Millisecond)
+	}
+	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("agentctl's state database %s: %w", config.Tilde(path), err)
 	}
 	return db, nil
+}
+
+func setup(db *sql.DB) error {
+	// Where WAL cannot work (some network folders) SQLite keeps the old
+	// journal; that is slower but still safe, so it is not an error.
+	if _, err := db.Exec("PRAGMA journal_mode = WAL"); err != nil {
+		return err
+	}
+	return migrate(db)
+}
+
+// busy tells whether err is SQLITE_BUSY: another connection holds a lock.
+func busy(err error) bool {
+	var coded interface{ Code() int }
+	return errors.As(err, &coded) && coded.Code()&0xff == 5 // SQLITE_BUSY and its extended codes
 }
 
 func migrate(db *sql.DB) error {
