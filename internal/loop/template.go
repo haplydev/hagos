@@ -38,7 +38,7 @@ func MakeTemplate(r *git.Repo, name string, deps TemplateDeps) error {
 	if _, err := os.Stat(TemplatePath(name)); err == nil {
 		return nil
 	}
-	if deps.HelperHarness == nil || deps.HelperHarness(cfg) == "" {
+	if deps.HelperHarness == nil || deps.AskHelper == nil || deps.HelperHarness(cfg) == "" {
 		return nil
 	}
 	if err := CheckName(name); err != nil {
@@ -103,6 +103,9 @@ func CheckNew(r *git.Repo, name string, helperHarness func(config.Config) string
 // loop that does what want says. When the draft is not valid, it asks once
 // more with the problem. out gets what goes on.
 func DraftTemplate(ctx context.Context, r *git.Repo, name, want string, out io.Writer, deps TemplateDeps) (string, error) {
+	if deps.AskHelper == nil {
+		return "", errors.New("no template helper configured")
+	}
 	cfg, _ := config.Load(r)
 	helper := ""
 	if deps.HelperHarness != nil {

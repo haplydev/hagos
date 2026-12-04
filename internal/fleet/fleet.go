@@ -797,6 +797,9 @@ func LocalInfo(cfg config.Config, h mux.Mux, version string) *NodeInfo {
 // default_machine). The common case, work on this machine, asks no other
 // machine anything.
 func Place(cfg config.Config, spec, repo string, repoCfg config.Config, nowFlag bool, localInfo func() *NodeInfo, version string) (Machine, error) {
+	if localInfo == nil {
+		localInfo = func() *NodeInfo { return &NodeInfo{} }
+	}
 	pinned := spec != ""
 	spec = config.FirstNonEmpty(spec, repoCfg.DefaultMachine, "local")
 	if !pinned && (spec == "local" || spec == LocalName()) {

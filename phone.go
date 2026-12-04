@@ -19,6 +19,19 @@ import (
 //go:embed phone
 var phoneFS embed.FS
 
+func toPhoneGCItems(items []gcItem) []phone.GCItem {
+	out := make([]phone.GCItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, phone.GCItem{
+			Name: filepath.Base(it.t.path),
+			Repo: git.OwnerName(it.t.repo.Primary),
+			Path: it.t.path,
+			Why:  it.reason,
+		})
+	}
+	return out
+}
+
 func newPhoneServer(a *app) *phone.Server {
 	// Its own app value: handlers run next to the watch loop, with r == nil
 	// so gcPlan covers all repos.
@@ -27,18 +40,6 @@ func newPhoneServer(a *app) *phone.Server {
 
 	var gcMu sync.Mutex
 	gcTargets := map[string]*target{}
-	toGCItems := func(items []gcItem) []phone.GCItem {
-		out := make([]phone.GCItem, 0, len(items))
-		for _, it := range items {
-			out = append(out, phone.GCItem{
-				Name: filepath.Base(it.t.path),
-				Repo: it.t.repo.Name,
-				Path: it.t.path,
-				Why:  it.reason,
-			})
-		}
-		return out
-	}
 
 	return phone.New(phone.Deps{
 		StaticFS:    static,
@@ -89,7 +90,7 @@ func newPhoneServer(a *app) *phone.Server {
 				gcTargets[it.t.path] = it.t
 			}
 			gcMu.Unlock()
-			return toGCItems(rem), toGCItems(kp)
+			return toPhoneGCItems(rem), toPhoneGCItems(kp)
 		},
 		GCRemove: func(path string) error {
 			gcMu.Lock()

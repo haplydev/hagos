@@ -265,6 +265,9 @@ func installClaudeTracking(la LaunchAgent) (string, error) {
 		self = resolved
 	}
 	logPath := filepath.Join(config.LogDir(), "agentctl-usage.log")
+	if la == nil {
+		return "", errors.New("launch agent manager is not configured")
+	}
 	if err := la.Install(usageProxyPlist(), ProxyLabel, []string{self, "usage", "proxy"},
 		map[string]string{"PATH": os.Getenv("PATH")}, logPath, 1, false); err != nil {
 		return "", err
