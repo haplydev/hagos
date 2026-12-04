@@ -29,14 +29,18 @@ var ladybirdBuilds = []string{
 // ladybirdApps are where the downloaded app usually is.
 var ladybirdApps = []string{"/Applications/Ladybird.app", "~/Applications/Ladybird.app"}
 
+// BrowserNone is the browser setting that makes agentctl dev open nothing,
+// as if --no-open was given every time.
+const BrowserNone = "none"
+
 // BrowserName checks the browser setting, so a typo stops agentctl dev
 // before it starts anything. Case does not matter.
 func BrowserName(browser string) (string, error) {
 	switch b := strings.ToLower(browser); b {
-	case "", "ladybird":
+	case "", LadybirdLabel, BrowserNone:
 		return b, nil
 	}
-	return "", fmt.Errorf("browser = %q: use \"ladybird\", or leave it out for the Mac's browser", browser)
+	return "", fmt.Errorf("browser = %q: use \"ladybird\", \"none\" (open nothing), or leave it out for the Mac's browser", browser)
 }
 
 // ladybirdBinary finds a Ladybird to run: LADYBIRD_BINARY, a source build in

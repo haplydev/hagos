@@ -105,12 +105,14 @@ func TestLadybirdURL(t *testing.T) {
 }
 
 func TestBrowserName(t *testing.T) {
-	for in, want := range map[string]string{"": "", "ladybird": "ladybird", "Ladybird": "ladybird"} {
+	for in, want := range map[string]string{"": "", "ladybird": "ladybird", "Ladybird": "ladybird", "none": "none", "None": "none", "NONE": "none"} {
 		if got, err := BrowserName(in); err != nil || got != want {
 			t.Errorf("%q: got %q, %v", in, got, err)
 		}
 	}
-	if _, err := BrowserName("netscape"); err == nil || !strings.Contains(err.Error(), "netscape") {
-		t.Errorf("netscape: got %v", err)
+	for _, bad := range []string{"netscape", " none", "no"} {
+		if _, err := BrowserName(bad); err == nil || !strings.Contains(err.Error(), `"none"`) {
+			t.Errorf("%q: got %v", bad, err)
+		}
 	}
 }

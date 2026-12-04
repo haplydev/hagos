@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/hanse/agentctl/internal/config"
@@ -45,7 +44,7 @@ func (a *app) dev(args []string) error {
 	if t.cfg.Dev == "" {
 		return fmt.Errorf("no dev command for %s: set dev = \"...\" in the config", t.repo.Name)
 	}
-	browser, err := browserName(t.cfg.Browser)
+	browser, err := mux.BrowserName(t.cfg.Browser)
 	if err != nil {
 		return err
 	}
@@ -154,7 +153,21 @@ func (a *app) dev(args []string) error {
 	default:
 		fmt.Printf("\n  %s\n\n  For http://%s run: agentctl watch --install\n\n", url, vars["host"])
 	}
-	if a.o.noOpen {
+	return a.openWhenUp(t, browser, port, url, local)
+}
+
+// opensApp tells if agentctl dev opens the app: not with --no-open, and
+// not when the browser setting is "none".
+func opensApp(noOpen bool, browser string) bool {
+	return !noOpen && browser != mux.BrowserNone
+}
+
+// openURL opens url in the Mac's browser. Tests replace it.
+var openURL = func(url string) error { return exec.Command("open", url).Run() }
+
+// openWhenUp waits for the app to answer on port, then opens it.
+func (a *app) openWhenUp(t *target, browser string, port int, url, local string) error {
+	if !opensApp(a.o.noOpen, browser) {
 		return nil
 	}
 	fmt.Print("Waiting for the app to answer... ")
@@ -231,7 +244,7 @@ func ensurePorts(t *target) (map[string]string, error) {
 func (a *app) openApp(t *target, browser, url, local string) error {
 	switch browser {
 	case "":
-		return exec.Command("open", url).Run()
+		return openURL(url)
 	case "ladybird":
 		x, window, anchor := mux.Rex{}, "", ""
 		if a.h.Name() == x.Name() {
@@ -241,7 +254,7 @@ func (a *app) openApp(t *target, browser, url, local string) error {
 		}
 		if window == "" {
 			fmt.Println(`browser = "ladybird" shows the app in a Rex pane, and this is not in Rex; opening the Mac's browser`)
-			return exec.Command("open", url).Run()
+			return openURL(url)
 		}
 		url, cert := mux.LadybirdURL(url, local, proxy.EnsureCABundle)
 		if err := x.OpenLadybird(window, anchor, url, cert); err != nil {
@@ -251,14 +264,4 @@ func (a *app) openApp(t *target, browser, url, local string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown browser %q", browser)
-}
-
-// browserName checks the browser setting, so a typo stops agentctl dev
-// before it starts anything. Case does not matter.
-func browserName(browser string) (string, error) {
-	switch b := strings.ToLower(browser); b {
-	case "", "ladybird":
-		return b, nil
-	}
-	return "", fmt.Errorf("browser = %q: use \"ladybird\", or leave it out for the Mac's browser", browser)
 }
