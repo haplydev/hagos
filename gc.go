@@ -80,11 +80,18 @@ type gcScope struct {
 	want func(config.Config) bool
 	// ended: only these worktrees (by path), whose PR the watch service saw
 	// merged or closed. gcPlan then neither fetches nor asks GitHub.
-	ended map[string]ghPR
+	ended map[string]endedPR
 	// keepUnseen keeps a worktree whose agent is done but you have not seen
 	// its last reply (auto gc). Without it, the reply is a note on the
 	// worktree gc removes.
 	keepUnseen bool
+}
+
+// endedPR is a worktree's PR that the watch service saw merged or closed,
+// and the branch it was the PR of.
+type endedPR struct {
+	ghPR
+	Branch string
 }
 
 // gcUnseen is why a finished worktree stays with auto gc: Herdr shows an
@@ -133,8 +140,8 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 				continue
 			}
 			pr, ended := s.ended[wt.Path]
-			if s.ended != nil && !ended {
-				continue
+			if s.ended != nil && (!ended || pr.Branch != wt.Branch) {
+				continue // on another branch since the PR was looked up
 			}
 			// With options that do not load: the repo's config, and it stays.
 			cfg, cfgErr := config.Load(r.WorktreeRepo(wt))
@@ -179,7 +186,9 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 			if reason == "" {
 				continue
 			}
-			unseen := len(doneTabs) > 0 && a.unseenReply(t.ws, doneTabs)
+			// Loop runs and work a plugin started are done by themselves:
+			// nobody looks at their agent, so it stays done.
+			unseen := len(doneTabs) > 0 && !unattended(t.path, loops) && a.unseenReply(t.ws, doneTabs)
 			switch {
 			case config.SamePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
 				keep = append(keep, gcItem{t, reason + ", but you are inside it"})
@@ -202,13 +211,28 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 }
 
 // anyUnder says if one of the paths is in dir.
-func anyUnder(paths map[string]ghPR, dir string) bool {
+func anyUnder(paths map[string]endedPR, dir string) bool {
 	for p := range paths {
 		if strings.HasPrefix(p, dir+string(os.PathSeparator)) {
 			return true
 		}
 	}
 	return false
+}
+
+// unattended says if a worktree is a loop run or work a plugin started
+// (agentctl started it with a loop= or plugin= label).
+func unattended(path string, loops *loop.State) bool {
+	if loops.RunAt(path) != nil {
+		return true
+	}
+	task := readTaskJSON(path)
+	if task == nil {
+		return false
+	}
+	_, isLoop := task.Labels[loop.LabelKey]
+	_, isPlugin := task.Labels["plugin"]
+	return isLoop || isPlugin // not Kind plugin: that is a plugin's link you started yourself
 }
 
 // unseenReply says if one of the done agents (by tab) in a workspace has a
@@ -288,7 +312,7 @@ const (
 // watch loop: git fetch and gh take a while. With ended, only for those
 // worktrees, whose PR the watch service just saw merged or closed. It says
 // if it started: not while another gc runs.
-func (a *app) autoGC(ended map[string]ghPR) bool {
+func (a *app) autoGC(ended map[string]endedPR) bool {
 	if !gcRunning.TryLock() {
 		return false // the phone is cleaning up, or the last run still goes
 	}
@@ -303,7 +327,7 @@ func (a *app) autoGC(ended map[string]ghPR) bool {
 // keeps, it keeps what destroy would refuse (commits that exist nowhere
 // else), an empty worktree until it is a day old, as it may just be
 // starting, and one whose agent's last reply you have not seen.
-func (a *app) autoGCLocked(ended map[string]ghPR) {
+func (a *app) autoGCLocked(ended map[string]endedPR) {
 	ga := &app{o: a.o, cfg: a.cfg, h: a.h} // all repos, not the one watch started in
 	remove, _ := ga.gcPlan(gcScope{want: func(c config.Config) bool { return c.AutoGC }, ended: ended, keepUnseen: true})
 	var gone []string

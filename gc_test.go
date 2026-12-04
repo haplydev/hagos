@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/loop"
 	"github.com/hanse/agentctl/internal/mux"
 )
 
@@ -81,7 +84,7 @@ func gcWatcher(t *testing.T, a *app, state *string) (ew *eventWatcher, lookups, 
 		return out, nil
 	}
 	ew = newEventWatcher()
-	ew.gc = func(ended map[string]ghPR) bool {
+	ew.gc = func(ended map[string]endedPR) bool {
 		*runs++
 		a.autoGCLocked(ended)
 		return true
@@ -138,7 +141,7 @@ func TestAutoGCKeepsUnseen(t *testing.T) {
 	if *runs != 1 || !config.DirExists(wt) {
 		t.Fatalf("gc ran %d times, worktree there %v; want it kept", *runs, config.DirExists(wt))
 	}
-	ended := map[string]ghPR{wt: {Number: 12, State: "MERGED"}}
+	ended := map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}
 	_, keep := a.gcPlan(gcScope{ended: ended, keepUnseen: true})
 	if len(keep) != 1 || keep[0].reason != "PR #12 merged, but you have not seen the agent's last reply" {
 		t.Errorf("keep = %v", keep)
@@ -169,7 +172,7 @@ func TestAutoGCKeepsUnseen(t *testing.T) {
 func TestAutoGCIgnoresDoneReviewer(t *testing.T) {
 	a, m, _, wt, _ := autoGCEnv(t, "herdr")
 	m.status = map[string]string{"t1": "idle", "t2": "done"}
-	remove, keep := a.gcPlan(gcScope{ended: map[string]ghPR{wt: {Number: 3, State: "CLOSED"}}, keepUnseen: true})
+	remove, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 3, State: "CLOSED"}, "you/feat"}}, keepUnseen: true})
 	if len(remove) != 1 || remove[0].reason != "PR #3 closed" || len(keep) != 0 {
 		t.Errorf("remove %v, keep %v", remove, keep)
 	}
@@ -180,6 +183,71 @@ func TestAutoGCIgnoresDoneReviewer(t *testing.T) {
 func mergedAndDeleted(primary string, run func(string, ...string)) {
 	run(primary, "merge", "-q", "--ff-only", "you/feat")
 	run(primary, "push", "-q", "origin", "main", ":you/feat")
+}
+
+// Loop runs and work a plugin started end done, and nobody looks at their
+// agent: they go as before, without waiting for you.
+func TestAutoGCUnattended(t *testing.T) {
+	for _, tt := range []struct {
+		name, why string
+		setup     func(t *testing.T, wt string)
+	}{
+		{"loop run with a PR", "PR #12 merged", func(t *testing.T, wt string) {
+			loop.Update(func(st *loop.State) {
+				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/feat", Path: wt, PR: "https://github.com/o/repo/pull/12"}}}
+			})
+		}},
+		{"loop report you have read", "a loop report you have read", func(t *testing.T, wt string) {
+			loop.Update(func(st *loop.State) {
+				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/feat", Path: wt,
+					Result: "**Result: report**\nThree things.", Read: time.Now()}}}
+			})
+		}},
+		{"plugin label", "PR #12 merged", func(t *testing.T, wt string) {
+			taskWithLabel(t, wt, "plugin", "renovate")
+		}},
+		{"loop label", "PR #12 merged", func(t *testing.T, wt string) {
+			taskWithLabel(t, wt, loop.LabelKey, "repo/ux")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, m, _, wt, _ := autoGCEnv(t, "herdr")
+			m.status = map[string]string{"t1": "done"}
+			tt.setup(t, wt)
+			remove, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true})
+			if len(remove) != 1 || remove[0].reason != tt.why || len(keep) != 0 {
+				t.Errorf("remove %v, keep %v; want removed: %s", remove, keep, tt.why)
+			}
+		})
+	}
+
+	// A plugin's link you started yourself is your work: it waits for you.
+	a, m, _, wt, _ := autoGCEnv(t, "herdr")
+	m.status = map[string]string{"t1": "done"}
+	data, _ := json.Marshal(fleet.EventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1"})
+	git.WriteIn(wt, taskJSONFile, data, 0o644)
+	if _, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true}); len(keep) != 1 {
+		t.Errorf("keep %v, want the worktree you started from a Slack link kept", keep)
+	}
+}
+
+func taskWithLabel(t *testing.T, wt, key, value string) {
+	t.Helper()
+	data, _ := json.Marshal(fleet.EventTask{Kind: "prompt", Labels: map[string]string{key: value}})
+	if err := git.WriteIn(wt, taskJSONFile, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A worktree on another branch than the one whose PR the watch saw end is
+// not removed for that PR.
+func TestAutoGCOtherBranch(t *testing.T) {
+	a, _, _, wt, run := autoGCEnv(t, "herdr")
+	run(wt, "switch", "-q", "-c", "you/next")
+	remove, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true})
+	if len(remove) != 0 || len(keep) != 0 {
+		t.Errorf("remove %v, keep %v; want nothing", remove, keep)
+	}
 }
 
 // The hourly run keeps an unseen worktree too.
@@ -206,7 +274,7 @@ func TestAutoGCRexFallback(t *testing.T) {
 		t.Fatal("seesUnseen: only Herdr tells done from idle")
 	}
 	m.status = map[string]string{"t1": "done"}
-	remove, keep := a.gcPlan(gcScope{ended: map[string]ghPR{wt: {Number: 12, State: "MERGED"}}, keepUnseen: true})
+	remove, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true})
 	if len(remove) != 1 || remove[0].reason != "PR #12 merged" || len(keep) != 0 {
 		t.Errorf("remove %v, keep %v", remove, keep)
 	}
@@ -230,7 +298,7 @@ func TestAutoGCOneAtATime(t *testing.T) {
 	state := "MERGED"
 	ew, _, _ := gcWatcher(t, a, &state)
 	tries := 0
-	ew.gc = func(map[string]ghPR) bool { tries++; return false }
+	ew.gc = func(map[string]endedPR) bool { tries++; return false }
 	ew.check(nil, localFeat(primary, wt), nil)
 	ew.check(nil, localFeat(primary, wt), nil)
 	if tries != 2 {
@@ -256,7 +324,7 @@ func TestAutoGCLooksUpOnlyItsWorktrees(t *testing.T) {
 		return out, nil
 	}
 	ew := newEventWatcher()
-	ew.gc = func(map[string]ghPR) bool { return true }
+	ew.gc = func(map[string]endedPR) bool { return true }
 	ew.gcPaths = map[string]bool{"/w/a": true}
 	local := []fleet.RemoteWorktree{
 		{Name: "a", Path: "/w/a", GitHub: "o/r", Branch: "you/a"},
@@ -286,8 +354,8 @@ func TestAutoGCLookupFails(t *testing.T) {
 		return map[string]ghPR{"you/a": {Number: 4, State: state}}, nil
 	}
 	ew := newEventWatcher()
-	var got []map[string]ghPR
-	ew.gc = func(ended map[string]ghPR) bool { got = append(got, ended); return true }
+	var got []map[string]endedPR
+	ew.gc = func(ended map[string]endedPR) bool { got = append(got, ended); return true }
 	ew.gcPaths = map[string]bool{"/w/a": true}
 	local := []fleet.RemoteWorktree{{Name: "a", Path: "/w/a", GitHub: "o/r", Branch: "you/a"}}
 	ew.check(nil, local, nil)

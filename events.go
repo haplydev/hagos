@@ -507,7 +507,7 @@ type eventWatcher struct {
 	// Auto gc right after a PR is merged or closed. gc removes those
 	// worktrees (autoGC; false: another gc runs, try again), gcPaths are
 	// the worktrees on this machine with auto_gc. A nil gc is off.
-	gc        func(ended map[string]ghPR) bool
+	gc        func(ended map[string]endedPR) bool
 	gcPaths   map[string]bool
 	gcPathsAt time.Time
 	gcLast    map[string]string // the worktrees gc last ran for, and their PR state
@@ -634,13 +634,13 @@ func (ew *eventWatcher) autoGC(cur map[string]worktreeState) {
 	if ew.gc == nil {
 		return
 	}
-	ended := map[string]ghPR{}
+	ended := map[string]endedPR{}
 	news := false
 	for _, w := range cur {
 		if w.Machine != fleet.LocalName() || !ew.gcPaths[w.Path] || prEndReason(w.PR, w.PRState) == "" {
 			continue
 		}
-		ended[w.Path] = ghPR{Number: w.PR, State: w.PRState, URL: w.PRURL, Title: w.PRTitle}
+		ended[w.Path] = endedPR{ghPR{Number: w.PR, State: w.PRState, URL: w.PRURL, Title: w.PRTitle}, w.Branch}
 		news = news || ew.gcLast[w.Path] != fmt.Sprintf("%d %s", w.PR, w.PRState)
 	}
 	if len(ended) == 0 || (!news && time.Since(ew.gcAt) < prLookEvery) {
