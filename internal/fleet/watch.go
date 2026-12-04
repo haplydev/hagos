@@ -317,6 +317,10 @@ func (fw *Watch) followOnce(parent context.Context, m Machine) bool {
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
+	// A process ssh started can outlive it and keep its output open; once
+	// ssh is killed, Wait closes the pipes after this instead of waiting
+	// for that process.
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Start(); err != nil {
 		fw.setOffline(m.Name, err.Error())
 		return false
@@ -374,6 +378,12 @@ func (fw *Watch) followOnce(parent context.Context, m Machine) bool {
 				}
 			}
 			fw.mu.Unlock()
+		case <-ctx.Done():
+			// Stopped. Do not wait for the stream to end: a process ssh
+			// left behind can keep it open. Wait reaps ssh, which the
+			// context killed, and closes the pipe.
+			_ = cmd.Wait()
+			return got
 		case <-time.After(3 * EventsHeartbeat):
 			cancel()
 			_ = cmd.Wait()
