@@ -2191,7 +2191,7 @@ function renderMerged() {
   setHTML($("#mergedRecent"), list.slice(0, RECENT_MERGED).map(p => mergedRow(p, ago)).join(""));
   if (mergedView.hidden) return;
 
-  setHTML($("#mergedSub"), list.length ? `Yours, in every repo · ${list.length}${mergedNext ? "+" : ""}` : "Yours, in every repo");
+  setHTML($("#mergedSub"), list.length ? `Yours, in the repos on this Mac · ${list.length}${mergedNext ? "+" : ""}` : "Yours, in the repos on this Mac");
   const msg = $("#mergedMsg");
   msg.textContent = mergedErr ? mergedErr.message : !merged ? "Loading…" : !list.length && !mergedNext ? "No merged PRs yet." : "";
   msg.hidden = !msg.textContent;

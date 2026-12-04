@@ -95,6 +95,7 @@ type Server struct {
 	ownerAt time.Time
 	repos   []string
 	repoAt  map[string]string // owner/name → the repo's main checkout
+	paths   []string          // every repo's main checkout
 	newDirs []string          // where a new repo can go (NewRepoDirs)
 	reposAt time.Time
 	prs     map[string]prCache // by worktree path
@@ -809,9 +810,11 @@ func (rm *Server) findRepos() {
 	known := config.KnownRepos(rm.deps.Cfg)
 	rm.repos = []string{}
 	rm.repoAt = map[string]string{}
+	rm.paths = []string{}
 	for _, kr := range known {
 		name := git.OwnerName(kr.Path)
 		rm.repos = append(rm.repos, name)
+		rm.paths = append(rm.paths, kr.Path)
 		if _, ok := rm.repoAt[name]; !ok {
 			rm.repoAt[name] = kr.Path
 		}
