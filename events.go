@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -502,6 +503,15 @@ type eventWatcher struct {
 	running sync.Mutex
 	prs     map[string]prLook // by GitHub owner/name
 	warned  map[string]bool
+
+	// Auto gc right after a PR is merged or closed. gc removes those
+	// worktrees (autoGC; false: another gc runs, try again), gcPaths are
+	// the worktrees on this machine with auto_gc. A nil gc is off.
+	gc        func(ended map[string]endedPR) bool
+	gcPaths   map[string]bool
+	gcPathsAt time.Time
+	gcLast    map[string]string // the worktrees gc last ran for, and their PR state
+	gcAt      time.Time
 }
 
 func newEventWatcher() *eventWatcher {
@@ -517,6 +527,9 @@ func (ew *eventWatcher) tick(cfg config.Config, states []fleet.MachineState) {
 	go func() {
 		defer ew.running.Unlock()
 		local, unread := localWorktrees(cfg)
+		if ew.gc != nil && time.Since(ew.gcPathsAt) >= prLookEvery {
+			ew.gcPaths, ew.gcPathsAt = autoGCWorktrees(cfg), time.Now()
+		}
 		ew.check(states, local, unread)
 	}()
 }
@@ -570,10 +583,21 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		}
 	}
 
-	// Asking GitHub costs calls, so only when a plugin wants to know.
+	// Asking GitHub costs calls, so only when a plugin wants to know, or
+	// auto gc: then only for its worktrees, and it gives no PR events.
 	wantPRs := events.wanted("pr", "merged", "closed")
-	if wantPRs {
+	switch {
+	case wantPRs:
 		ew.lookUpPRs(cur, gone)
+	case ew.gc != nil && len(ew.gcPaths) > 0:
+		mine := map[string]worktreeState{}
+		for key, w := range cur {
+			if w.Machine == fleet.LocalName() && ew.gcPaths[w.Path] {
+				mine[key] = w
+			}
+		}
+		ew.lookUpPRs(mine, nil)
+		maps.Copy(cur, mine)
 	}
 	digests := digestIDs()
 	newest := ""
@@ -595,6 +619,38 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	st := eventState{At: time.Now(), PRs: wantPRs, Reviews: true, Digests: true, Digest: newest, Worktrees: cur}
 	if err := saveEventState(st); err != nil {
 		ew.warnOnce("events: could not keep the state: " + err.Error())
+	}
+	// After the merged event: the next look finds the worktree gone and
+	// says destroyed.
+	ew.autoGC(cur)
+}
+
+// autoGC hands the worktrees on this machine whose PR was merged or closed
+// to auto gc: at once when one is new, else once a minute. So one kept
+// because you had not seen the agent's last reply goes about a minute
+// after you have, and one kept for another reason is not looked at on
+// every tick.
+func (ew *eventWatcher) autoGC(cur map[string]worktreeState) {
+	if ew.gc == nil {
+		return
+	}
+	ended := map[string]endedPR{}
+	news := false
+	for _, w := range cur {
+		if w.Machine != fleet.LocalName() || !ew.gcPaths[w.Path] || prEndReason(w.PR, w.PRState) == "" {
+			continue
+		}
+		ended[w.Path] = endedPR{ghPR{Number: w.PR, State: w.PRState, URL: w.PRURL, Title: w.PRTitle}, w.Branch}
+		news = news || ew.gcLast[w.Path] != fmt.Sprintf("%d %s", w.PR, w.PRState)
+	}
+	if len(ended) == 0 || (!news && time.Since(ew.gcAt) < prLookEvery) {
+		return
+	}
+	if ew.gc(ended) {
+		ew.gcLast, ew.gcAt = map[string]string{}, time.Now()
+		for path, pr := range ended {
+			ew.gcLast[path] = fmt.Sprintf("%d %s", pr.Number, pr.State)
+		}
 	}
 }
 

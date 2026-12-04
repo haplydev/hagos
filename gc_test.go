@@ -1,0 +1,373 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/loop"
+	"github.com/hanse/agentctl/internal/mux"
+)
+
+// agentMux has one workspace, on wt, with an agent in tab t1 and a
+// reviewer in tab t2. status is theirs by tab.
+type agentMux struct {
+	mux.Mux
+	name   string
+	wt     string
+	status map[string]string
+	closed int
+}
+
+func (m *agentMux) Name() string { return m.name }
+func (m *agentMux) Workspaces() ([]mux.Workspace, error) {
+	if m.closed > 0 {
+		return nil, nil
+	}
+	return []mux.Workspace{{WorkspaceID: "w1", Worktree: &mux.WorkspaceWorktree{CheckoutPath: m.wt, IsLinked: true}}}, nil
+}
+func (m *agentMux) Agents() ([]mux.Agent, error) {
+	var out []mux.Agent
+	for _, tab := range config.SortedKeys(m.status) {
+		out = append(out, mux.Agent{WorkspaceID: "w1", TabID: tab, PaneID: "p-" + tab, AgentStatus: m.status[tab]})
+	}
+	return out, nil
+}
+func (m *agentMux) Tabs(string) ([]mux.Tab, error) {
+	return []mux.Tab{{TabID: "t1", Label: "claude"}, {TabID: "t2", Label: "review"}}, nil
+}
+func (m *agentMux) WorkspaceClose(string) error { m.closed++; return nil }
+
+// autoGCEnv is a repo with a worktree that has auto_gc, whose work is
+// pushed, and an app that knows the repo.
+func autoGCEnv(t *testing.T, backend string) (a *app, m *agentMux, primary, wt string, run func(string, ...string)) {
+	t.Helper()
+	primary, wt, run = worktreeConfigEnv(t)
+	t.Setenv("PATH", gitOnlyPath(t)) // nothing asks GitHub
+	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
+	run(wt, "add", "b.txt")
+	run(wt, "commit", "-qm", "Add b")
+	run(wt, "push", "-q", "-u", "origin", "you/feat")
+	writeSettings(t, wt, "auto_gc = true\n")
+	cfg := config.Default()
+	cfg.RepoPaths, cfg.ReposDirs = []string{primary}, nil // not your own repos
+	m = &agentMux{name: backend, wt: wt, status: map[string]string{"t1": "idle"}}
+	gone := []string{}
+	t.Cleanup(func(f func([]string)) func() { return func() { cleanedUp = f } }(cleanedUp))
+	cleanedUp = func(g []string) { gone = append(gone, g...) }
+	return &app{cfg: cfg, h: m}, m, primary, wt, run
+}
+
+// gcWatcher is an event watcher whose PR lookup answers state for the
+// worktree's branch, and whose gc runs at once. It counts both.
+func gcWatcher(t *testing.T, a *app, state *string) (ew *eventWatcher, lookups, runs *int) {
+	t.Helper()
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	events.set(map[string][]string{})
+	lookups, runs = new(int), new(int)
+	defer func(f func(string, []string) (map[string]ghPR, error)) {
+		t.Cleanup(func() { lookupPRs = f })
+	}(lookupPRs)
+	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+		*lookups++
+		out := map[string]ghPR{}
+		for _, b := range branches {
+			out[b] = ghPR{Number: 12, State: *state}
+		}
+		return out, nil
+	}
+	ew = newEventWatcher()
+	ew.gc = func(ended map[string]endedPR) bool {
+		*runs++
+		a.autoGCLocked(ended)
+		return true
+	}
+	ew.gcPaths = autoGCWorktrees(a.cfg)
+	return ew, lookups, runs
+}
+
+func localFeat(primary, wt string) []fleet.RemoteWorktree {
+	if !config.DirExists(wt) {
+		return nil
+	}
+	return []fleet.RemoteWorktree{{Name: "feat", Path: wt, Primary: primary, Repo: "repo", GitHub: "o/repo", Branch: "you/feat"}}
+}
+
+// A merged PR's worktree goes on the next look, not an hour later, with
+// one GitHub call for the repo.
+func TestAutoGCRightAfterMerge(t *testing.T) {
+	a, m, primary, wt, _ := autoGCEnv(t, "herdr")
+	state := "OPEN"
+	ew, lookups, runs := gcWatcher(t, a, &state)
+	if !ew.gcPaths[wt] {
+		t.Fatalf("auto gc worktrees = %v, want %s", ew.gcPaths, wt)
+	}
+
+	ew.check(nil, localFeat(primary, wt), nil)
+	if *runs != 0 || !config.DirExists(wt) {
+		t.Fatalf("gc ran %d times for an open PR", *runs)
+	}
+	state = "MERGED"
+	ew.prs = map[string]prLook{} // a minute later
+	ew.check(nil, localFeat(primary, wt), nil)
+	if config.DirExists(wt) {
+		t.Fatal("the worktree of a merged PR is still there")
+	}
+	if *runs != 1 || *lookups != 2 || m.closed != 1 {
+		t.Errorf("gc runs %d, GitHub calls %d, workspaces closed %d; want 1, 2, 1", *runs, *lookups, m.closed)
+	}
+	ew.check(nil, localFeat(primary, wt), nil)
+	if *runs != 1 {
+		t.Errorf("gc ran again for a worktree that is gone")
+	}
+}
+
+// With Herdr, auto gc keeps a finished worktree until you have seen what
+// the agent said last (done), and removes it about a minute after (idle).
+func TestAutoGCKeepsUnseen(t *testing.T) {
+	a, m, primary, wt, _ := autoGCEnv(t, "herdr")
+	m.status = map[string]string{"t1": "done", "t2": "idle"}
+	state := "MERGED"
+	ew, _, runs := gcWatcher(t, a, &state)
+
+	ew.check(nil, localFeat(primary, wt), nil)
+	if *runs != 1 || !config.DirExists(wt) {
+		t.Fatalf("gc ran %d times, worktree there %v; want it kept", *runs, config.DirExists(wt))
+	}
+	ended := map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}
+	_, keep := a.gcPlan(gcScope{ended: ended, keepUnseen: true})
+	if len(keep) != 1 || keep[0].reason != "PR #12 merged, but you have not seen the agent's last reply" {
+		t.Errorf("keep = %v", keep)
+	}
+
+	// Manual gc removes it, with the same note.
+	remove, _ := a.gcPlan(gcScope{ended: ended})
+	if len(remove) != 1 || remove[0].reason != "PR #12 merged (you have not seen the agent's last reply)" {
+		t.Errorf("gc: remove = %v", remove)
+	}
+
+	// Not on every tick while nothing changed.
+	ew.check(nil, localFeat(primary, wt), nil)
+	if *runs != 1 {
+		t.Errorf("gc ran %d times within a minute", *runs)
+	}
+
+	// You look at it: done becomes idle, and the next run removes it.
+	m.status["t1"] = "idle"
+	ew.gcAt = time.Now().Add(-prLookEvery)
+	ew.check(nil, localFeat(primary, wt), nil)
+	if *runs != 2 || config.DirExists(wt) {
+		t.Errorf("gc ran %d times, worktree there %v; want it removed after you saw it", *runs, config.DirExists(wt))
+	}
+}
+
+// A reviewer that is done does not count: you read its findings elsewhere.
+func TestAutoGCIgnoresDoneReviewer(t *testing.T) {
+	a, m, _, wt, _ := autoGCEnv(t, "herdr")
+	m.status = map[string]string{"t1": "idle", "t2": "done"}
+	remove, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 3, State: "CLOSED"}, "you/feat"}}, keepUnseen: true})
+	if len(remove) != 1 || remove[0].reason != "PR #3 closed" || len(keep) != 0 {
+		t.Errorf("remove %v, keep %v", remove, keep)
+	}
+}
+
+// mergedAndDeleted merges you/feat into main on origin and deletes it there,
+// as GitHub does on a merge.
+func mergedAndDeleted(primary string, run func(string, ...string)) {
+	run(primary, "merge", "-q", "--ff-only", "you/feat")
+	run(primary, "push", "-q", "origin", "main", ":you/feat")
+}
+
+// Loop runs and work a plugin started end done, and nobody looks at their
+// agent: they go as before, without waiting for you.
+func TestAutoGCUnattended(t *testing.T) {
+	for _, tt := range []struct {
+		name, why string
+		setup     func(t *testing.T, wt string)
+	}{
+		{"loop run with a PR", "PR #12 merged", func(t *testing.T, wt string) {
+			loop.Update(func(st *loop.State) {
+				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/feat", Path: wt, PR: "https://github.com/o/repo/pull/12"}}}
+			})
+		}},
+		{"loop report you have read", "a loop report you have read", func(t *testing.T, wt string) {
+			loop.Update(func(st *loop.State) {
+				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/feat", Path: wt,
+					Result: "**Result: report**\nThree things.", Read: time.Now()}}}
+			})
+		}},
+		{"plugin label", "PR #12 merged", func(t *testing.T, wt string) {
+			taskWithLabel(t, wt, "plugin", "renovate")
+		}},
+		{"loop label", "PR #12 merged", func(t *testing.T, wt string) {
+			taskWithLabel(t, wt, loop.LabelKey, "repo/ux")
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, m, _, wt, _ := autoGCEnv(t, "herdr")
+			m.status = map[string]string{"t1": "done"}
+			tt.setup(t, wt)
+			remove, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true})
+			if len(remove) != 1 || remove[0].reason != tt.why || len(keep) != 0 {
+				t.Errorf("remove %v, keep %v; want removed: %s", remove, keep, tt.why)
+			}
+		})
+	}
+
+	// A plugin's link you started yourself is your work: it waits for you.
+	a, m, _, wt, _ := autoGCEnv(t, "herdr")
+	m.status = map[string]string{"t1": "done"}
+	data, _ := json.Marshal(fleet.EventTask{Kind: "plugin", Plugin: "slack", ID: "https://x.slack.com/archives/C1/p1"})
+	git.WriteIn(wt, taskJSONFile, data, 0o644)
+	if _, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true}); len(keep) != 1 {
+		t.Errorf("keep %v, want the worktree you started from a Slack link kept", keep)
+	}
+}
+
+func taskWithLabel(t *testing.T, wt, key, value string) {
+	t.Helper()
+	data, _ := json.Marshal(fleet.EventTask{Kind: "prompt", Labels: map[string]string{key: value}})
+	if err := git.WriteIn(wt, taskJSONFile, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A worktree on another branch than the one whose PR the watch saw end is
+// not removed for that PR.
+func TestAutoGCOtherBranch(t *testing.T) {
+	a, _, _, wt, run := autoGCEnv(t, "herdr")
+	run(wt, "switch", "-q", "-c", "you/next")
+	remove, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true})
+	if len(remove) != 0 || len(keep) != 0 {
+		t.Errorf("remove %v, keep %v; want nothing", remove, keep)
+	}
+}
+
+// The hourly run keeps an unseen worktree too.
+func TestHourlyAutoGCKeepsUnseen(t *testing.T) {
+	a, m, primary, wt, run := autoGCEnv(t, "herdr")
+	mergedAndDeleted(primary, run)
+	m.status = map[string]string{"t1": "done"}
+	a.autoGCLocked(nil)
+	if !config.DirExists(wt) {
+		t.Fatal("the hourly run removed a worktree whose agent you have not seen")
+	}
+	m.status["t1"] = "idle"
+	a.autoGCLocked(nil)
+	if config.DirExists(wt) {
+		t.Error("the hourly run kept a worktree you have seen")
+	}
+}
+
+// Rex keeps done until the next prompt, so done does not mean unseen there:
+// no fast path, and the hourly run removes as before.
+func TestAutoGCRexFallback(t *testing.T) {
+	a, m, primary, wt, run := autoGCEnv(t, "rex")
+	if seesUnseen(m) || !seesUnseen(mux.Herdr{}) || seesUnseen(mux.Rex{}) {
+		t.Fatal("seesUnseen: only Herdr tells done from idle")
+	}
+	m.status = map[string]string{"t1": "done"}
+	remove, keep := a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true})
+	if len(remove) != 1 || remove[0].reason != "PR #12 merged" || len(keep) != 0 {
+		t.Errorf("remove %v, keep %v", remove, keep)
+	}
+	mergedAndDeleted(primary, run)
+	a.autoGCLocked(nil)
+	if config.DirExists(wt) {
+		t.Error("the hourly run kept a worktree with Rex")
+	}
+}
+
+// Auto gc after a merge, the hourly one and the phone never run at once:
+// one that finds another running is tried again on the next look.
+func TestAutoGCOneAtATime(t *testing.T) {
+	a, _, primary, wt, _ := autoGCEnv(t, "herdr")
+	gcRunning.Lock()
+	if a.autoGC(nil) {
+		t.Error("auto gc started while another gc runs")
+	}
+	gcRunning.Unlock()
+
+	state := "MERGED"
+	ew, _, _ := gcWatcher(t, a, &state)
+	tries := 0
+	ew.gc = func(map[string]endedPR) bool { tries++; return false }
+	ew.check(nil, localFeat(primary, wt), nil)
+	ew.check(nil, localFeat(primary, wt), nil)
+	if tries != 2 {
+		t.Errorf("tried %d times, want again when the last could not start", tries)
+	}
+}
+
+// Without a plugin that wants PR events, only auto gc's worktrees are
+// looked up, and no PR events come of it.
+func TestAutoGCLooksUpOnlyItsWorktrees(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	events.set(map[string][]string{"fake": {"destroyed"}})
+	t.Cleanup(func() { events.set(map[string][]string{}) })
+	var asked []string
+	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
+	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+		asked = append(asked, slug+":"+strings.Join(branches, ","))
+		out := map[string]ghPR{}
+		for _, b := range branches {
+			out[b] = ghPR{Number: 1, State: "OPEN"}
+		}
+		return out, nil
+	}
+	ew := newEventWatcher()
+	ew.gc = func(map[string]endedPR) bool { return true }
+	ew.gcPaths = map[string]bool{"/w/a": true}
+	local := []fleet.RemoteWorktree{
+		{Name: "a", Path: "/w/a", GitHub: "o/r", Branch: "you/a"},
+		{Name: "b", Path: "/w/b", GitHub: "o/r", Branch: "you/b"},
+		{Name: "c", Path: "/w/c", GitHub: "o/other", Branch: "you/c"},
+	}
+	ew.check(nil, local, nil)
+	if got := strings.Join(asked, " "); got != "o/r:you/a" {
+		t.Errorf("asked GitHub for %q, want only o/r:you/a", got)
+	}
+	if q := loadEventQueue("fake"); len(q) != 0 {
+		t.Errorf("events = %q", eventTypes(q))
+	}
+}
+
+// When GitHub cannot be asked, the last state stays and nothing is removed.
+func TestAutoGCLookupFails(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	events.set(map[string][]string{})
+	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
+	state, fail := "OPEN", false
+	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+		if fail {
+			return nil, errors.New("gh: not logged in")
+		}
+		return map[string]ghPR{"you/a": {Number: 4, State: state}}, nil
+	}
+	ew := newEventWatcher()
+	var got []map[string]endedPR
+	ew.gc = func(ended map[string]endedPR) bool { got = append(got, ended); return true }
+	ew.gcPaths = map[string]bool{"/w/a": true}
+	local := []fleet.RemoteWorktree{{Name: "a", Path: "/w/a", GitHub: "o/r", Branch: "you/a"}}
+	ew.check(nil, local, nil)
+	state, fail = "MERGED", true
+	ew.prs = map[string]prLook{}
+	ew.check(nil, local, nil)
+	if len(got) != 0 {
+		t.Fatalf("gc ran with %v while GitHub could not be asked", got)
+	}
+	fail = false
+	ew.check(nil, local, nil)
+	if len(got) != 1 || got[0]["/w/a"].State != "MERGED" {
+		t.Errorf("gc ran with %v, want /w/a merged", got)
+	}
+}

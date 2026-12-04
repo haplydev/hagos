@@ -83,7 +83,7 @@ func newPhoneServer(a *app) *phone.Server {
 		TryLockGC: gcRunning.TryLock,
 		UnlockGC:  gcRunning.Unlock,
 		GCPlan: func() (remove, keep []phone.GCItem) {
-			rem, kp := pa.gcPlan(nil)
+			rem, kp := pa.gcPlan(gcScope{})
 			gcMu.Lock()
 			gcTargets = make(map[string]*target, len(rem))
 			for _, it := range rem {

@@ -75,7 +75,7 @@ How it works:
 Not done yet:
 
 - **Focused agent:** unknown, so a notification also comes for the agent you look at. The app attaches to every session, so the client list does not tell which one is shown.
-- **`done` to `idle` when seen:** not done. `done` stays until the next prompt.
+- **`done` to `idle` when seen:** not done. `done` stays until the next prompt. So auto gc cannot tell if you have read the agent's last reply. With Herdr it keeps such a worktree and removes it right after a merge once you have looked; with Rex it does not wait for you, and only removes once an hour, as before.
 - **Startup dialogs in `list`:** show as `unknown`, not `blocked`.
 - **Pi and Antigravity:** if they report no status, they are reported as blocked after 15 s.
 - **PR state:** not shown in Rex yet.
