@@ -60,3 +60,16 @@ func Backend(backend, session string) Mux {
 	}
 	return Herdr{Session: session}
 }
+
+// Look is what the mux has open at one moment.
+type Look struct {
+	Agents     []Agent
+	Workspaces []Workspace
+	Tabs       []Tab
+}
+
+// Looker reads a whole Look in one call. Herdr can; a backend that cannot
+// is asked for agents, workspaces and tabs one at a time.
+type Looker interface {
+	Look() (Look, error)
+}

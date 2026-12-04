@@ -457,16 +457,17 @@ func nodeUninstall() error {
 // the line is alive. The first line is the whole state; so is every other.
 func (a *app) nodeEvents() error {
 	cache := &routeCache{global: a.cfg}
+	looker := &muxLooker{h: a.h, quiet: true}
 	last, lastAt := "", time.Time{}
 	w := bufio.NewWriter(os.Stdout)
 	for {
 		ev := fleet.NodeEvent{Protocol: fleet.ProtocolVersion, Agents: []fleet.RemoteAgent{}, Routes: []fleet.RemoteRoute{}}
-		wss, err1 := a.h.Workspaces()
-		agents, err2 := a.h.Agents()
-		if err := fleet.FirstErr(err1, err2); err != nil {
+		look, err := looker.look()
+		wss, agents := look.Workspaces, look.Agents
+		if err != nil {
 			ev.Error = err.Error()
 		} else {
-			reviewTabs := a.reviewTabIDs(wss, agents)
+			reviewTabs := reviewTabsOf(look.Tabs)
 			byWS := map[string]mux.Workspace{}
 			for _, ws := range wss {
 				byWS[ws.WorkspaceID] = ws

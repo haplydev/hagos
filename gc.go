@@ -316,10 +316,10 @@ func (a *app) autoGC(ended map[string]endedPR) bool {
 	if !gcRunning.TryLock() {
 		return false // the phone is cleaning up, or the last run still goes
 	}
-	go func() {
+	goSafe("auto gc", func() {
 		defer gcRunning.Unlock()
 		a.autoGCLocked(ended)
-	}()
+	})
 	return true
 }
 

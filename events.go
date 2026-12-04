@@ -498,7 +498,7 @@ type prLook struct {
 	byBranch map[string]ghPR // every branch asked about; Number 0 is no PR
 }
 
-// eventWatcher finds the events on each tick of the watch loop.
+// eventWatcher finds the events, every 10 seconds in the watch service.
 type eventWatcher struct {
 	running sync.Mutex
 	prs     map[string]prLook // by GitHub owner/name
@@ -524,14 +524,14 @@ func (ew *eventWatcher) tick(cfg config.Config, states []fleet.MachineState) {
 	if !ew.running.TryLock() {
 		return
 	}
-	go func() {
+	goSafe("events", func() {
 		defer ew.running.Unlock()
 		local, unread := localWorktrees(cfg)
 		if ew.gc != nil && time.Since(ew.gcPathsAt) >= prLookEvery {
 			ew.gcPaths, ew.gcPathsAt = autoGCWorktrees(cfg), time.Now()
 		}
 		ew.check(states, local, unread)
-	}()
+	})
 }
 
 // check compares what the machines have now with the last state, sends

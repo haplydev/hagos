@@ -761,13 +761,13 @@ func (dr *digestRunner) tick() {
 		return
 	}
 	dr.running.Store(true)
-	go func() {
+	goSafe("digest", func() {
 		defer dr.running.Store(false)
 		if _, err := sendDigest(cfg); err != nil && err.Error() != dr.warned {
 			dr.warned = err.Error()
 			fmt.Fprintf(os.Stderr, "%s  digest: %v\n", time.Now().Format("15:04:05"), err)
 		}
-	}()
+	})
 }
 
 // digestCmd is `agentctl digest`: show the last digest, or send one now.

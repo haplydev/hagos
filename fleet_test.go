@@ -399,7 +399,7 @@ func TestFakeFleet(t *testing.T) {
 
 		fw := fleet.NewWatch()
 		fw.Sync([]fleet.Machine{vm1})
-		defer fw.Sync(nil)
+		defer fw.Stop()
 		rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
 			UserAway: func() bool { return false },
 			Notify: func(title, body, sound, agent string) {
@@ -431,6 +431,20 @@ func TestFakeFleet(t *testing.T) {
 		defer mu.Unlock()
 		if len(got) != 1 || got[0] != "eng-1@vm-1 needs your input → go eng-1@vm-1" {
 			t.Errorf("notifications = %q", got)
+		}
+
+		// Stop ends the ssh to vm-1 and returns when it is gone; a Sync
+		// after it (the minute loop) follows nothing again.
+		stopped := make(chan struct{})
+		go func() { fw.Stop(); close(stopped) }()
+		select {
+		case <-stopped:
+		case <-time.After(10 * time.Second):
+			t.Fatal("Stop did not return")
+		}
+		fw.Sync([]fleet.Machine{vm1})
+		if states := fw.Snapshot(); len(states) != 0 {
+			t.Errorf("after Stop: %+v", states)
 		}
 	})
 
