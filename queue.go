@@ -105,7 +105,8 @@ func importQueueJSON(db *sql.DB, file string) error {
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 		case err != nil:
-			return fmt.Errorf("take in the old queue: %w", err) // tried again next time
+			// Tried again next time.
+			return fmt.Errorf("could not take in the old queue: %w\nMake it readable, or move it away to start with an empty queue", err)
 		default:
 			read = true
 			old := &queueState{}

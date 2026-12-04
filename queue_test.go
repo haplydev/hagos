@@ -391,3 +391,17 @@ func TestQueueAddsAtOnce(t *testing.T) {
 		t.Errorf("%d items, %d numbers, last %d; want %d of each", len(st.Items), len(seen), st.Last, n)
 	}
 }
+
+func TestQueueImportUnreadable(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	file := queueJSON()
+	_ = os.MkdirAll(file, 0o755) // a folder: there, but not a file to read
+	if _, err := loadQueue(); err == nil || !strings.Contains(err.Error(), "move it away") {
+		t.Fatalf("loadQueue = %v, want an error that says what to do", err)
+	}
+	// Fixed: taken in on the next try.
+	_ = os.Remove(file)
+	if st := testQueue(t); len(st.Items) != 0 {
+		t.Errorf("queue = %+v", st.Items)
+	}
+}
