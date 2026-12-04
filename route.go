@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"runtime"
@@ -168,7 +169,7 @@ func (a *app) openRemoteApp(m fleet.Machine, name string) error {
 		return nil
 	}
 	fmt.Printf("\n  %s   (on %s)\n\n", url, m.Name)
-	if browser, _ := mux.BrowserName(a.hubBrowser(row.Repo, cfg)); !opensApp(false, browser) {
+	if !hubOpensApp(a.hubBrowser(row.Repo, cfg), os.Stderr) {
 		return nil
 	}
 	fmt.Print("Waiting for the app to answer... ")
@@ -188,6 +189,17 @@ func (a *app) openRemoteApp(m fleet.Machine, name string) error {
 	}
 	fmt.Println()
 	return errors.New("the app did not answer within 2 minutes; check its dev tab")
+}
+
+// hubOpensApp tells if the hub opens the app of a worktree on another
+// machine. The other machine's dev already started the server, so a bad
+// setting does not stop anything: it opens the Mac's browser, and says why.
+func hubOpensApp(setting string, warn io.Writer) bool {
+	browser, err := mux.BrowserName(setting)
+	if err != nil {
+		fmt.Fprintf(warn, "warning: %v; opening the Mac's browser\n", err)
+	}
+	return opensApp(false, browser)
 }
 
 // hubBrowser is the browser setting for repo on this machine, which opens

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hanse/agentctl/internal/config"
@@ -98,5 +99,19 @@ func TestHubBrowser(t *testing.T) {
 	}
 	if got := a.hubBrowser("nothere", config.Config{Browser: "ladybird"}); got != "ladybird" {
 		t.Errorf("nothere: got %q, want ladybird", got)
+	}
+}
+
+func TestHubOpensApp(t *testing.T) {
+	for setting, want := range map[string]bool{"": true, "ladybird": true, "none": false, "None": false} {
+		var warn strings.Builder
+		if got := hubOpensApp(setting, &warn); got != want || warn.Len() != 0 {
+			t.Errorf("%q: got %v, warning %q", setting, got, warn.String())
+		}
+	}
+	// A typo opens the Mac's browser, but says why.
+	var warn strings.Builder
+	if !hubOpensApp("nnoe", &warn) || !strings.Contains(warn.String(), `"nnoe"`) {
+		t.Errorf("nnoe: warning %q", warn.String())
 	}
 }
