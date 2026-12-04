@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/fleet"
 	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // nameCommands take a worktree or agent name as their first argument, which
@@ -168,6 +168,9 @@ func (a *app) openRemoteApp(m fleet.Machine, name string) error {
 		return nil
 	}
 	fmt.Printf("\n  %s   (on %s)\n\n", url, m.Name)
+	if browser, _ := mux.BrowserName(a.hubBrowser(row.Repo, cfg)); !opensApp(false, browser) {
+		return nil
+	}
 	fmt.Print("Waiting for the app to answer... ")
 	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
@@ -180,11 +183,29 @@ func (a *app) openRemoteApp(m fleet.Machine, name string) error {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusBadGateway {
 			fmt.Println("up.")
-			return exec.Command("open", url).Run()
+			return openURL(url)
 		}
 	}
 	fmt.Println()
 	return errors.New("the app did not answer within 2 minutes; check its dev tab")
+}
+
+// hubBrowser is the browser setting for repo on this machine, which opens
+// the app of a worktree on another machine. cfg has the home config with
+// [repos.<repo>]; a clone of the repo here adds its .agentctl.toml.
+func (a *app) hubBrowser(repo string, cfg config.Config) string {
+	for _, kr := range config.KnownRepos(a.cfg) {
+		if kr.Name != repo {
+			continue
+		}
+		if r, err := git.Find(kr.Path); err == nil {
+			if local, err := config.Load(r); err == nil {
+				return local.Browser
+			}
+		}
+		break
+	}
+	return cfg.Browser
 }
 
 // startOn starts new work on m: it hands over the copy files (.env and the
