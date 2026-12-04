@@ -444,7 +444,7 @@ func TestSettingsInQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if it := loadQueue().Items[0]; !reflect.DeepEqual(it.Args, want) || it.Task != "fix it" {
+	if it := testQueue(t).Items[0]; !reflect.DeepEqual(it.Args, want) || it.Task != "fix it" {
 		t.Errorf("queued: %+v", it)
 	}
 	(&queueRunner{a: a}).startNext()

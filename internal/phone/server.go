@@ -86,8 +86,12 @@ type Deps struct {
 
 // Server serves the phone web app and HTTP API.
 type Server struct {
-	deps    Deps
-	startMu sync.Mutex // one start at a time: free port slots are found by looking
+	deps Deps
+	// One start from the phone at a time, so several do not run their
+	// prepare commands at once. Branch, worktree and port slot need no lock
+	// here: agentctl takes start.lock for those, which holds across
+	// processes (the CLI, the queue, other phone starts).
+	startMu sync.Mutex
 
 	mu      sync.Mutex
 	jobs    []*Job

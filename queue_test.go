@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -84,13 +85,13 @@ func TestQueueState(t *testing.T) {
 		}
 	}
 	_ = updateQueue(func(st *queueState) { st.remove(2) })
-	st := loadQueue()
+	st := testQueue(t)
 	if len(st.Items) != 2 || st.Items[0].Task != "one" || st.Items[1].Task != "three" || st.Last != 3 {
 		t.Fatalf("queue after rm 2 = %+v", st)
 	}
 	// An empty queue starts counting again.
 	_ = updateQueue(func(st *queueState) { st.Items = nil })
-	if st := loadQueue(); st.Last != 0 {
+	if st := testQueue(t); st.Last != 0 {
 		t.Errorf("Last = %d after the queue emptied, want 0", st.Last)
 	}
 }
@@ -125,7 +126,7 @@ func TestLoopRunsInQueue(t *testing.T) {
 	})
 	syncLoopQueue(wants, nil)
 	syncLoopQueue(wants, nil) // still one
-	st := loadQueue()
+	st := testQueue(t)
 	if len(st.Items) != 2 || st.Items[1].Loop != "myapp/ux" || st.Items[1].Task != "loop ux" || !st.Items[1].waiting() {
 		t.Fatalf("queue = %+v", st.Items)
 	}
@@ -135,20 +136,20 @@ func TestLoopRunsInQueue(t *testing.T) {
 	if !qr.letGo(st.Items[1], true) || qr.lastStart.IsZero() {
 		t.Fatal("letGo")
 	}
-	if it := loadQueue().find(st.Items[1].ID); !it.Go || it.waiting() || it.status() != "starting" {
+	if it := testQueue(t).find(st.Items[1].ID); !it.Go || it.waiting() || it.status() != "starting" {
 		t.Errorf("after letGo: %+v", it)
 	}
 
 	// Started: out of the queue; the other work stays.
 	syncLoopQueue(wants, []string{"myapp/ux"})
-	if st := loadQueue(); len(st.Items) != 1 || st.Items[0].Loop != "" {
+	if st := testQueue(t); len(st.Items) != 1 || st.Items[0].Loop != "" {
 		t.Fatalf("after the start: %+v", st.Items)
 	}
 
 	// Taken out by hand: the run is skipped, so it does not come back.
 	syncLoopQueue(wants, nil)
 	_ = loop.Update(func(st *loop.State) { st.Entry("myapp/ux").Due = true })
-	id := loadQueue().Items[1].ID
+	id := testQueue(t).Items[1].ID
 	a := &app{}
 	if err := a.queueCmd([]string{"rm", strconv.Itoa(id)}); err != nil {
 		t.Fatal(err)
@@ -160,7 +161,7 @@ func TestLoopRunsInQueue(t *testing.T) {
 	// A loop that is not due (paused, removed) leaves the queue.
 	syncLoopQueue(wants, nil)
 	syncLoopQueue(nil, nil)
-	if st := loadQueue(); len(st.Items) != 1 {
+	if st := testQueue(t); len(st.Items) != 1 {
 		t.Errorf("after the loop went: %+v", st.Items)
 	}
 }
@@ -178,7 +179,7 @@ func TestLoopRunsWithoutLimit(t *testing.T) {
 	// work is not held back for a minute.
 	qr := &queueRunner{a: &app{h: agentsMux{}}}
 	qr.startNext()
-	for _, it := range loadQueue().Items {
+	for _, it := range testQueue(t).Items {
 		if !it.Go {
 			t.Errorf("%s waits without a limit", it.Loop)
 		}
@@ -193,7 +194,7 @@ func TestLoopRunsWithoutLimit(t *testing.T) {
 	qr = &queueRunner{a: &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
 	qr.startNext()
 	gone := 0
-	for _, it := range loadQueue().Items {
+	for _, it := range testQueue(t).Items {
 		if it.Go {
 			gone++
 		}
@@ -243,7 +244,7 @@ func TestQueueStartsWithoutLimit(t *testing.T) {
 	queueTwo()
 	qr := &queueRunner{a: &app{h: agentsMux{}}}
 	qr.startNext()
-	if n, left := starts(log), len(loadQueue().Items); n != 2 || left != 0 {
+	if n, left := starts(log), len(testQueue(t).Items); n != 2 || left != 0 {
 		t.Errorf("without a limit: %d starts, %d left in the queue; want 2 and 0", n, left)
 	}
 	if !qr.lastStart.IsZero() {
@@ -258,7 +259,7 @@ func TestQueueStartsWithoutLimit(t *testing.T) {
 	queueTwo()
 	qr = &queueRunner{a: &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
 	qr.startNext()
-	if n, left := starts(log), len(loadQueue().Items); n != 1 || left != 1 {
+	if n, left := starts(log), len(testQueue(t).Items); n != 1 || left != 1 {
 		t.Errorf("with max_working: %d starts, %d left in the queue; want 1 and 1", n, left)
 	}
 	if qr.lastStart.IsZero() {
@@ -267,5 +268,126 @@ func TestQueueStartsWithoutLimit(t *testing.T) {
 	qr.startNext()
 	if n := starts(log); n != 1 {
 		t.Errorf("with max_working: %d starts within the minute, want 1", n)
+	}
+}
+
+// testQueue reads the queue, and fails the test when it cannot.
+func testQueue(t *testing.T) *queueState {
+	t.Helper()
+	st, err := loadQueue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestQueueImportsJSON(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	file := queueJSON()
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"last": 7, "items": [
+		{"id": 5, "added": "2026-12-01T10:00:00Z", "repo": "myapp", "args": ["--", "fix it"], "task": "fix it", "job": "jx", "labels": {"k": "v"}},
+		{"id": 7, "repo": "myapp", "task": "loop ux", "loop": "myapp/ux", "go": true}
+	]}`
+	if err := os.WriteFile(file, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := testQueue(t)
+	if len(st.Items) != 2 || st.Last != 7 {
+		t.Fatalf("imported queue = %+v", st)
+	}
+	if it := st.Items[0]; it.ID != 5 || it.Task != "fix it" || it.Job != "jx" || it.Labels["k"] != "v" || !reflect.DeepEqual(it.Args, []string{"--", "fix it"}) || !it.Added.Equal(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)) {
+		t.Errorf("item 5 = %+v", it)
+	}
+	if it := st.Items[1]; it.ID != 7 || it.Loop != "myapp/ux" || !it.Go {
+		t.Errorf("item 7 = %+v", it)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Errorf("queue.json is still there: %v", err)
+	}
+	if _, err := os.Stat(file + ".imported"); err != nil {
+		t.Errorf("queue.json was not kept: %v", err)
+	}
+
+	// New numbers go on from the old ones.
+	_ = updateQueue(func(st *queueState) {
+		st.Last++
+		st.Items = append(st.Items, &queueItem{ID: st.Last, Task: "new"})
+	})
+	if st := testQueue(t); st.Items[2].ID != 8 {
+		t.Errorf("new item got #%d, want #8", st.Items[2].ID)
+	}
+
+	// Once only: an old agentctl writing queue.json again does not bring
+	// back what was taken in, even in a new process.
+	if err := os.WriteFile(file, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	queueImported.Clear()
+	if st := testQueue(t); len(st.Items) != 3 {
+		t.Errorf("queue.json was taken in twice: %+v", st.Items)
+	}
+}
+
+func TestQueueImportsBrokenJSON(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	file := queueJSON()
+	_ = os.MkdirAll(filepath.Dir(file), 0o755)
+	if err := os.WriteFile(file, []byte("{half"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if st := testQueue(t); len(st.Items) != 0 {
+		t.Errorf("queue = %+v, want empty", st.Items)
+	}
+	if data, err := os.ReadFile(file + ".imported"); err != nil || string(data) != "{half" {
+		t.Errorf("the broken file was not kept: %q, %v", data, err)
+	}
+}
+
+func TestQueueChangeFailsWhole(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	_ = updateQueue(func(st *queueState) {
+		st.Last++
+		st.Items = append(st.Items, &queueItem{ID: st.Last, Task: "one"})
+	})
+	// Two items with one number: the change fails, and nothing of it is kept.
+	err := updateQueue(func(st *queueState) {
+		st.Items[0].Task = "changed"
+		st.Items = append(st.Items, &queueItem{ID: 1, Task: "same number"})
+	})
+	if err == nil {
+		t.Fatal("a queue with one number twice was saved")
+	}
+	if st := testQueue(t); len(st.Items) != 1 || st.Items[0].Task != "one" {
+		t.Errorf("after a failed change: %+v", st.Items)
+	}
+}
+
+func TestQueueAddsAtOnce(t *testing.T) {
+	// The CLI, the watch service and the phone server add at the same
+	// time: every item gets in, each with its own number.
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const n = 30
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			if err := updateQueue(func(st *queueState) {
+				st.Last++
+				st.Items = append(st.Items, &queueItem{ID: st.Last, Task: strconv.Itoa(i)})
+			}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	st := testQueue(t)
+	seen := map[int]bool{}
+	for _, it := range st.Items {
+		seen[it.ID] = true
+	}
+	if len(st.Items) != n || len(seen) != n || st.Last != n {
+		t.Errorf("%d items, %d numbers, last %d; want %d of each", len(st.Items), len(seen), st.Last, n)
 	}
 }

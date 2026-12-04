@@ -1,17 +1,19 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
-	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/hanse/agentctl/internal/fleet"
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/loop"
+	"github.com/hanse/agentctl/internal/store"
 )
 
 // The queue holds new work that found no room: every machine that may take
@@ -62,39 +65,150 @@ type queueState struct {
 	Items []*queueItem `json:"items"`
 }
 
-func queueFile() string { return filepath.Join(config.StateDir(), "queue.json") }
+// The queue is in agentctl's state database (internal/store), so every
+// change is one transaction: the CLI, the watch service and the phone
+// server can change it at the same time. It was in queue.json before; the
+// first agentctl that uses the database takes that in (importQueueJSON).
 
-func loadQueue() *queueState {
-	st := &queueState{}
-	if data, err := os.ReadFile(queueFile()); err == nil {
-		_ = json.Unmarshal(data, st)
+// queueJSON is where the queue was before the state database.
+func queueJSON() string { return filepath.Join(config.StateDir(), "queue.json") }
+
+// queueImported has the databases this process has seen queue.json taken
+// into, so it looks only once.
+var queueImported sync.Map
+
+func queueDB() (*sql.DB, error) {
+	db, err := store.Default()
+	if err != nil {
+		return nil, err
 	}
-	return st
+	if _, done := queueImported.Load(store.Path()); done {
+		return db, nil
+	}
+	if err := importQueueJSON(db, queueJSON()); err != nil {
+		return nil, err
+	}
+	queueImported.Store(store.Path(), true)
+	return db, nil
 }
 
-func updateQueue(f func(st *queueState)) error {
-	if err := os.MkdirAll(config.StateDir(), 0o755); err != nil {
+// importQueueJSON moves the queue from queue.json, which an older agentctl
+// wrote, into the database. It runs once per database: the same
+// transaction notes that it ran. The file is kept, as queue.json.imported.
+func importQueueJSON(db *sql.DB, file string) error {
+	read := false
+	err := store.Tx(db, func(tx *sql.Tx) error {
+		if _, done, err := store.Meta(tx, "queue.imported"); err != nil || done {
+			return err
+		}
+		data, err := os.ReadFile(file)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("take in the old queue: %w", err) // tried again next time
+		default:
+			read = true
+			old := &queueState{}
+			if err := json.Unmarshal(data, old); err != nil {
+				// The old agentctl read such a file as an empty queue too.
+				fmt.Fprintf(os.Stderr, "warning: %s is not a queue (%v); starting with an empty queue, the file is kept as %s.imported\n", config.Tilde(file), err, filepath.Base(file))
+			} else if err := writeQueue(tx, old); err != nil {
+				return err
+			}
+		}
+		return store.SetMeta(tx, "queue.imported", time.Now().UTC().Format(time.RFC3339))
+	})
+	if err == nil && read {
+		_ = os.Rename(file, file+".imported") // the database has it; this file is only read once anyway
+	}
+	return err
+}
+
+type queryer interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func readQueue(q queryer) (*queueState, error) {
+	st := &queueState{}
+	rows, err := q.Query(`SELECT id, item FROM queue ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var data string
+		if err := rows.Scan(&id, &data); err != nil {
+			return nil, err
+		}
+		it := &queueItem{}
+		if err := json.Unmarshal([]byte(data), it); err != nil {
+			return nil, fmt.Errorf("queue item #%d: %w", id, err)
+		}
+		it.ID = id
+		st.Items = append(st.Items, it)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	last, _, err := store.Meta(q, "queue.last")
+	if err != nil {
+		return nil, err
+	}
+	if last != "" {
+		if st.Last, err = strconv.Atoi(last); err != nil {
+			return nil, fmt.Errorf("queue.last %q: %w", last, err)
+		}
+	}
+	return st, nil
+}
+
+// writeQueue replaces the queue with st. The queue is short, so it writes
+// all of it.
+func writeQueue(tx *sql.Tx, st *queueState) error {
+	if _, err := tx.Exec(`DELETE FROM queue`); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(config.StateDir(), "queue.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	for _, it := range st.Items {
+		data, err := json.Marshal(it)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO queue (id, item) VALUES (?, ?)`, it.ID, string(data)); err != nil {
+			return fmt.Errorf("queue item #%d: %w", it.ID, err)
+		}
+	}
+	return store.SetMeta(tx, "queue.last", strconv.Itoa(st.Last))
+}
+
+func loadQueue() (*queueState, error) {
+	db, err := queueDB()
+	if err != nil {
+		return nil, err
+	}
+	return readQueue(db)
+}
+
+// updateQueue changes the queue in one transaction: f gets the queue as it
+// is, and what f leaves is saved. Another change waits until this one is
+// done.
+func updateQueue(f func(st *queueState)) error {
+	db, err := queueDB()
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
-	st := loadQueue()
-	f(st)
-	if len(st.Items) == 0 {
-		st.Last = 0 // keeps the numbers short
-	}
-	data, _ := json.MarshalIndent(st, "", "  ")
-	tmp := queueFile() + ".tmp"
-	if err := os.WriteFile(tmp, append(data, '\n'), 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, queueFile())
+	return store.Tx(db, func(tx *sql.Tx) error {
+		st, err := readQueue(tx)
+		if err != nil {
+			return err
+		}
+		f(st)
+		if len(st.Items) == 0 {
+			st.Last = 0 // keeps the numbers short
+		}
+		return writeQueue(tx, st)
+	})
 }
 
 func (st *queueState) find(id int) *queueItem {
@@ -275,8 +389,12 @@ func (a *app) queueCmd(args []string) error {
 		case "":
 			return a.queueList()
 		case "json":
+			st, err := loadQueue()
+			if err != nil {
+				return err
+			}
 			rows := []queueRow{}
-			for _, it := range loadQueue().Items {
+			for _, it := range st.Items {
 				rows = append(rows, queueRow{queueItem: it, Status: it.status()})
 			}
 			return json.NewEncoder(os.Stdout).Encode(rows)
@@ -358,7 +476,10 @@ func queueIDs(args []string) ([]int, error) {
 }
 
 func (a *app) queueList() error {
-	st := loadQueue()
+	st, err := loadQueue()
+	if err != nil {
+		return err
+	}
 	if len(st.Items) == 0 {
 		fmt.Println("The queue is empty. New work goes here when every machine is full (max_agents, max_working).")
 		return nil
@@ -465,16 +586,35 @@ type queueRunner struct {
 	busy      atomic.Bool
 	lastFleet time.Time
 	lastStart time.Time
+	errMu     sync.Mutex
+	lastErr   string // the error logged last, so it is not logged every tick
 }
 
 func (qr *queueRunner) tick() {
-	if len(loadQueue().Items) == 0 || !qr.busy.CompareAndSwap(false, true) {
+	st, err := qr.load()
+	if err != nil || len(st.Items) == 0 || !qr.busy.CompareAndSwap(false, true) {
 		return
 	}
 	goSafe("queue", func() {
 		defer qr.busy.Store(false)
 		qr.startNext()
 	})
+}
+
+// load reads the queue, and logs it when that fails (once, not every tick).
+func (qr *queueRunner) load() (*queueState, error) {
+	st, err := loadQueue()
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	qr.errMu.Lock() // tick and startNext both read the queue
+	defer qr.errMu.Unlock()
+	if msg != "" && msg != qr.lastErr {
+		fmt.Printf("%s  queue: %s\n", time.Now().Format("15:04:05"), msg)
+	}
+	qr.lastErr = msg
+	return st, err
 }
 
 // startNext starts the oldest queued work that has room. Work that cannot
@@ -486,7 +626,11 @@ func (qr *queueRunner) startNext() {
 	if !lm.Cfg.Limited() {
 		// No limit here: loop runs go at once, all of them, as before
 		// the queue. The waits below are for limits.
-		for _, it := range loadQueue().Items {
+		st, err := qr.load()
+		if err != nil {
+			return
+		}
+		for _, it := range st.Items {
 			if it.Loop != "" && it.waiting() {
 				qr.letGo(it, false)
 			}
@@ -512,7 +656,11 @@ func (qr *queueRunner) startNext() {
 	}
 	now := time.Now()
 	noRoom := map[string]bool{} // repo and --on that found no room in this pass
-	for _, it := range loadQueue().Items {
+	st, err := qr.load()
+	if err != nil {
+		return
+	}
+	for _, it := range st.Items {
 		if it.stuck(now) {
 			qr.fail(it, "its start was cut off; look for it in agentctl list before you start it again", "")
 			continue

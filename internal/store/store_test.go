@@ -1,0 +1,190 @@
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"testing"
+)
+
+func count(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	v, _, err := Meta(db, "n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, _ := strconv.Atoi(v)
+	return n
+}
+
+// add counts up n by one: read, then write, like the queue's changes.
+func add(db *sql.DB) error {
+	return Tx(db, func(tx *sql.Tx) error {
+		v, _, err := Meta(tx, "n")
+		if err != nil {
+			return err
+		}
+		n, _ := strconv.Atoi(v)
+		return SetMeta(tx, "n", strconv.Itoa(n+1))
+	})
+}
+
+func TestOpenMigrates(t *testing.T) {
+	// A folder that is not there yet, and a name a URL must escape.
+	path := filepath.Join(t.TempDir(), "state dir?#x", FileName)
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := Open(path); err != nil || again != db {
+		t.Errorf("Open again = %p, %v; want the same handle", again, err)
+	}
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
+		t.Errorf("user_version = %d, %v; want %d", version, err, len(migrations))
+	}
+	var mode string
+	if err := db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+		t.Errorf("journal_mode = %q, %v; want wal", mode, err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the database is not at its path: %v", err)
+	}
+
+	// A second handle (another process) finds it migrated and runs nothing again.
+	other, err := open(path)
+	if err != nil {
+		t.Fatalf("open a migrated database: %v", err)
+	}
+	other.Close()
+}
+
+func TestNewerSchema(t *testing.T) {
+	// A newer agentctl migrated further; this one uses the database as it is.
+	path := filepath.Join(t.TempDir(), FileName)
+	db, err := open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations)+3)); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	db, err = open(path)
+	if err != nil {
+		t.Fatalf("open a newer database: %v", err)
+	}
+	defer db.Close()
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations)+3 {
+		t.Errorf("user_version = %d, %v; an older agentctl must not change it", version, err)
+	}
+}
+
+func TestTxRollsBack(t *testing.T) {
+	db, err := open(filepath.Join(t.TempDir(), FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	boom := errors.New("boom")
+	err = Tx(db, func(tx *sql.Tx) error {
+		if err := SetMeta(tx, "n", "5"); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("Tx = %v, want boom", err)
+	}
+	if _, ok, _ := Meta(db, "n"); ok {
+		t.Error("a failed change was kept")
+	}
+}
+
+func TestChangesAtOnce(t *testing.T) {
+	// Handles of their own, like separate processes: no change is lost,
+	// and none fails because another holds the lock.
+	path := filepath.Join(t.TempDir(), FileName)
+	const handles, each = 4, 25
+	var wg sync.WaitGroup
+	errs := make(chan error, handles*each)
+	for range handles {
+		db, err := open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		wg.Go(func() {
+			for range each {
+				errs <- add(db)
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, _ := Open(path)
+	if n := count(t, db); n != handles*each {
+		t.Errorf("n = %d after %d changes", n, handles*each)
+	}
+}
+
+// TestProcessesAtOnce is TestChangesAtOnce with real processes: this test
+// binary run again as helperAdd.
+func TestProcessesAtOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts processes")
+	}
+	path := filepath.Join(t.TempDir(), FileName)
+	const procs, each = 4, 25
+	var wg sync.WaitGroup
+	outs := make([][]byte, procs)
+	errs := make([]error, procs)
+	for i := range procs {
+		wg.Go(func() {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestHelperAdd$")
+			cmd.Env = append(os.Environ(), "STORE_HELPER_DB="+path, "STORE_HELPER_N="+strconv.Itoa(each))
+			outs[i], errs[i] = cmd.CombinedOutput()
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("process %d: %v\n%s", i, err, outs[i])
+		}
+	}
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, db); n != procs*each {
+		t.Errorf("n = %d after %d changes from %d processes", n, procs*each, procs)
+	}
+}
+
+func TestHelperAdd(t *testing.T) {
+	path := os.Getenv("STORE_HELPER_DB")
+	if path == "" {
+		t.Skip("run by TestProcessesAtOnce")
+	}
+	n, _ := strconv.Atoi(os.Getenv("STORE_HELPER_N"))
+	db, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range n {
+		if err := add(db); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
