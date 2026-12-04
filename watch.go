@@ -343,11 +343,16 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 
 	// Reviews: finished ones when they finish, auto review and the diff
 	// bases in between. One goroutine, so a finished review is handled once.
-	everyOr(ctx, "reviews", slow, reviews.wake, func() {
+	finished := func() {
 		for _, r := range reviews.take() {
 			runSafe("review finished", func() { a.reviewFinished(r.w, r.label) })
 		}
-	}, with(func(l *watchLook) {
+	}
+	everyOr(ctx, "reviews", slow, reviews.wake, finished, with(func(l *watchLook) {
+		// The loop queues a finished review before it stores the look that
+		// shows it, so handle the queue first: else autoReview sees Pending
+		// and handles it, and the wake handles it a second time.
+		finished()
 		a.autoReview(l.wss, l.agents, l.reviewTabs, l.since)
 		a.updateDiffBases(l.wss)
 	}))
