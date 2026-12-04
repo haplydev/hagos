@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,6 +16,10 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 const (
@@ -24,7 +27,7 @@ const (
 	eventLogPrune = time.Hour           // how often the watch looks for them
 )
 
-func eventLogFile() string { return filepath.Join(stateDir(), "events.jsonl") }
+func eventLogFile() string { return filepath.Join(config.StateDir(), "events.jsonl") }
 
 var eventLogPruned time.Time
 
@@ -36,7 +39,7 @@ func logEvent(ev pluginEvent) {
 		return
 	}
 	data, err := json.Marshal(ev)
-	if err != nil || os.MkdirAll(stateDir(), 0o700) != nil {
+	if err != nil || os.MkdirAll(config.StateDir(), 0o700) != nil {
 		return
 	}
 	if time.Since(eventLogPruned) > eventLogPrune {
@@ -67,7 +70,7 @@ func pruneEventLog(before time.Time) {
 		data, _ := json.Marshal(ev)
 		out = append(out, append(data, '\n')...)
 	}
-	_ = writeFileAtomic(eventLogFile(), out, 0o600)
+	_ = config.WriteFileAtomic(eventLogFile(), out, 0o600)
 }
 
 // eventNanos is the time in an event's id, which is also the cursor.
@@ -180,10 +183,10 @@ func (a *app) eventsCmd(args []string) error {
 	fmt.Fprintln(tw, "WHEN\tEVENT\tREPO\tWORKTREE\tWHAT")
 	for _, ev := range evs {
 		where := ev.Worktree
-		if ev.Machine != "" && ev.Machine != localName() && where != "" {
+		if ev.Machine != "" && ev.Machine != fleet.LocalName() && where != "" {
 			where += "@" + ev.Machine
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ev.At.Local().Format("Jan 2 15:04"), ev.Type, orDash(ev.Repo), orDash(where), truncate(ev.describe(), 80))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ev.At.Local().Format("Jan 2 15:04"), ev.Type, config.OrDash(ev.Repo), config.OrDash(where), truncate(ev.describe(), 80))
 	}
 	return tw.Flush()
 }
@@ -197,28 +200,25 @@ func (ev pluginEvent) describe() string {
 	switch ev.Type {
 	case "started":
 		if ev.Task != nil {
-			return firstNonEmpty(ev.Task.Title, ev.Task.Text, ev.Task.ID, "-")
+			return config.FirstNonEmpty(ev.Task.Title, ev.Task.Text, ev.Task.ID, "-")
 		}
 	case "blocked", "done":
-		return strings.TrimSpace(ev.Agent + " " + formatUSD(ev.CostUSD, ev.CostUSD > 0))
+		return strings.TrimSpace(ev.Agent + " " + usage.FormatUSD(ev.CostUSD, ev.CostUSD > 0))
 	case "review":
 		if ev.Review != nil && ev.Review.Count > 0 {
-			return plural(ev.Review.Count, "finding")
+			return config.Plural(ev.Review.Count, "finding")
 		}
 		return "clean"
 	case "failed":
-		return firstNonEmpty(ev.Error, ev.Start, "-")
+		return config.FirstNonEmpty(ev.Error, ev.Start, "-")
 	case "loop_run":
 		if ev.Loop != nil {
 			return strings.TrimSpace(ev.Loop.Key + ": " + ev.Loop.Result + " " + pr)
 		}
 	case "digest":
 		if ev.Digest != nil {
-			return firstNonEmpty(ev.Digest.Summary, ev.Digest.Title)
+			return config.FirstNonEmpty(ev.Digest.Summary, ev.Digest.Title)
 		}
 	}
-	return orDash(pr)
+	return config.OrDash(pr)
 }
-
-// roundUSD is the amount in whole cents.
-func roundUSD(usd float64) float64 { return math.Round(usd*100) / 100 }

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // enableAutoMerge turns on GitHub's auto-merge for a new PR (auto_merge =
@@ -24,7 +26,7 @@ func enableAutoMerge(dir, url string) (string, error) {
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("could not read the PR: %s", ghError(err))
+		return "", fmt.Errorf("could not read the PR: %s", git.GHError(err))
 	}
 	var res struct {
 		Data struct {
@@ -56,7 +58,7 @@ func enableAutoMerge(dir, url string) (string, error) {
 	cmd = exec.Command("gh", "api", "graphql", "-f", "query="+mutation, "-f", "id="+pr.ID, "-f", "method="+method)
 	cmd.Dir = dir
 	if _, err := cmd.Output(); err != nil {
-		msg := strings.TrimSpace(strings.TrimPrefix(ghError(err), "gh:"))
+		msg := strings.TrimSpace(strings.TrimPrefix(git.GHError(err), "gh:"))
 		if strings.Contains(msg, "clean status") || strings.Contains(msg, "unstable status") {
 			return "", errors.New("GitHub has no required checks to wait for, so it would merge the PR now. Add required status checks to the base branch (branch protection or a ruleset)")
 		}

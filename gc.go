@@ -10,6 +10,10 @@ import (
 	"sync"
 	"text/tabwriter"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/loop"
 )
 
 // gcItem is a worktree gc found, with why it can go (or why it stays).
@@ -70,13 +74,13 @@ func (a *app) gc() error {
 
 // gcPlan finds the worktrees gc would remove, and the ones it keeps although
 // their work is finished. With want, only the ones whose config it likes.
-func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
-	var repos []*Repo
+func (a *app) gcPlan(want func(config.Config) bool) (remove, keep []gcItem) {
+	var repos []*git.Repo
 	if a.r != nil && !a.o.all {
-		repos = []*Repo{a.r}
+		repos = []*git.Repo{a.r}
 	} else {
-		for _, kr := range knownRepos(a.cfg) {
-			if r, err := findRepo(kr.Path); err == nil {
+		for _, kr := range config.KnownRepos(a.cfg) {
+			if r, err := git.Find(kr.Path); err == nil {
 				repos = append(repos, r)
 			}
 		}
@@ -88,17 +92,17 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 	wss, _ := a.h.Workspaces()
 	agents, _ := a.h.Agents()
 	cwd, _ := os.Getwd()
-	loops := loadLoops()
+	loops := loop.Load()
 
 	for _, r := range repos {
-		if r.linked() {
-			r = r.primary() // not with the options of the worktree we are in
+		if r.Linked() {
+			r = r.PrimaryRepo() // not with the options of the worktree we are in
 		}
-		cfg, err := loadConfig(r)
+		cfg, err := config.Load(r)
 		if err != nil {
 			continue
 		}
-		root := cfg.worktreeRoot(r)
+		root := cfg.WorktreeRoot(r)
 		wts, _ := r.Worktrees()
 		fetched := false
 		for _, wt := range wts {
@@ -107,8 +111,8 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 				continue
 			}
 			// With options that do not load: the repo's config, and it stays.
-			cfg, cfgErr := loadConfig(r.worktree(wt))
-			if (cfgErr != nil && !isWorktreeConfigError(cfgErr)) || (want != nil && !want(cfg)) {
+			cfg, cfgErr := config.Load(r.WorktreeRepo(wt))
+			if (cfgErr != nil && !config.IsWorktreeConfigError(cfgErr)) || (want != nil && !want(cfg)) {
 				continue
 			}
 			if !fetched {
@@ -118,7 +122,7 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 			}
 			t := &target{repo: r, cfg: cfg, path: wt.Path, branch: wt.Branch}
 			for _, w := range wss {
-				if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, wt.Path) {
+				if w.Worktree != nil && config.SamePath(w.Worktree.CheckoutPath, wt.Path) {
 					t.ws = w.WorkspaceID
 				}
 			}
@@ -130,8 +134,8 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 				}
 			}
 			reason := gcReason(t, hasGH, hasAgent)
-			if run := loops.runAt(t.path); run != nil && run.report() {
-				if run.unread() {
+			if run := loops.RunAt(t.path); run != nil && run.Report() {
+				if run.Unread() {
 					keep = append(keep, gcItem{t, "a loop report you have not read (agentctl loop show)"})
 					continue
 				}
@@ -141,7 +145,7 @@ func (a *app) gcPlan(want func(Config) bool) (remove, keep []gcItem) {
 				continue
 			}
 			switch {
-			case samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
+			case config.SamePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
 				keep = append(keep, gcItem{t, reason + ", but you are inside it"})
 			case busy:
 				keep = append(keep, gcItem{t, reason + ", but its agent is busy"})
@@ -173,12 +177,12 @@ func gcReason(t *target, hasGH, hasAgent bool) string {
 			return "" // an open PR means work is still going on
 		}
 	}
-	if track, _ := git(t.path, "for-each-ref", "--format=%(upstream:track)", "refs/heads/"+t.branch); strings.Contains(track, "gone") {
+	if track, _ := git.Run(t.path, "for-each-ref", "--format=%(upstream:track)", "refs/heads/"+t.branch); strings.Contains(track, "gone") {
 		return "branch deleted on origin"
 	}
 	// An empty worktree with an agent may just have started; only an
 	// abandoned one (no agent) counts.
-	ahead, _ := git(t.path, "rev-list", "--count", reviewBase(t)+"..HEAD")
+	ahead, _ := git.Run(t.path, "rev-list", "--count", reviewBase(t)+"..HEAD")
 	if !hasAgent && (ahead == "0" || ahead == "") && len(changedFiles(t)) == 0 {
 		return gcEmpty
 	}
@@ -209,7 +213,7 @@ func (a *app) autoGC() {
 	go func() {
 		defer gcRunning.Unlock()
 		ga := &app{o: a.o, cfg: a.cfg, h: a.h} // all repos, not the one watch started in
-		remove, _ := ga.gcPlan(func(c Config) bool { return c.AutoGC })
+		remove, _ := ga.gcPlan(func(c config.Config) bool { return c.AutoGC })
 		var gone []string
 		for _, it := range remove {
 			if autoGCKeeps(it) {
@@ -223,7 +227,7 @@ func (a *app) autoGC() {
 			gone = append(gone, filepath.Base(it.t.path))
 		}
 		if len(gone) > 0 {
-			notify("Cleaned up "+plural(len(gone), "worktree"), strings.Join(gone, ", "), "Glass", "")
+			notify("Cleaned up "+config.Plural(len(gone), "worktree"), strings.Join(gone, ", "), "Glass", "")
 		}
 	}()
 }

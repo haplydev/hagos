@@ -9,49 +9,59 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/loop"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // agentsMux is a Mux with a fixed list of agents.
 type agentsMux struct {
-	Mux
-	agents []Agent
+	mux.Mux
+	agents []mux.Agent
 }
 
-func (m agentsMux) Agents() ([]Agent, error) { return m.agents, nil }
+func (m agentsMux) Agents() ([]mux.Agent, error) { return m.agents, nil }
+
+func testPlace(a *app, spec, repo string, repoCfg config.Config) (fleet.Machine, error) {
+	return fleet.Place(a.cfg, spec, repo, repoCfg, a.o.now, func() *fleet.NodeInfo { return fleet.LocalInfo(a.cfg, a.h, version) }, version)
+}
 
 func TestPlaceFullGoesToQueue(t *testing.T) {
 	t.Setenv("AGENTCTL_MACHINE", "mac")
 	t.Setenv("AGENTCTL_MACHINES", "[]")
-	cfg := Config{Machines: map[string]MachineConfig{"local": {MaxAgents: 2}}, ReposDirs: []string{t.TempDir()}}
-	a := &app{cfg: cfg, h: agentsMux{agents: []Agent{{Name: "a"}, {Name: "b"}}}}
+	cfg := config.Config{Machines: map[string]config.MachineConfig{"local": {MaxAgents: 2}}, ReposDirs: []string{t.TempDir()}}
+	a := &app{cfg: cfg, h: agentsMux{agents: []mux.Agent{{Name: "a"}, {Name: "b"}}}}
 
-	_, err := a.place("", "", cfg)
-	var nr *noRoomError
+	_, err := testPlace(a, "", "", cfg)
+	var nr *fleet.NoRoomError
 	if !errors.As(err, &nr) {
-		t.Fatalf("place at max_agents = %v, want a noRoomError", err)
+		t.Fatalf("place at max_agents = %v, want a NoRoomError", err)
 	}
 
 	a.o.now = true
-	if m, err := a.place("", "", cfg); err != nil || !m.Local {
+	if m, err := testPlace(a, "", "", cfg); err != nil || !m.Local {
 		t.Fatalf("place --now = %v, %v; want this machine", m.Name, err)
 	}
 
 	a.o.now = false
-	a.h = agentsMux{agents: []Agent{{Name: "a"}}}
-	if m, err := a.place("", "", cfg); err != nil || !m.Local {
+	a.h = agentsMux{agents: []mux.Agent{{Name: "a"}}}
+	if m, err := testPlace(a, "", "", cfg); err != nil || !m.Local {
 		t.Fatalf("place with room = %v, %v; want this machine", m.Name, err)
 	}
 
 	// max_working counts only the agents at work.
-	cfg.Machines["local"] = MachineConfig{MaxWorking: 1}
+	cfg.Machines["local"] = config.MachineConfig{MaxWorking: 1}
 	a.cfg = cfg
-	a.h = agentsMux{agents: []Agent{{Name: "a", AgentStatus: "idle"}, {Name: "b", AgentStatus: "done"}}}
-	if m, err := a.place("", "", cfg); err != nil || !m.Local {
+	a.h = agentsMux{agents: []mux.Agent{{Name: "a", AgentStatus: "idle"}, {Name: "b", AgentStatus: "done"}}}
+	if m, err := testPlace(a, "", "", cfg); err != nil || !m.Local {
 		t.Fatalf("place with idle agents = %v, %v; want this machine", m.Name, err)
 	}
-	a.h = agentsMux{agents: []Agent{{Name: "a", AgentStatus: "working"}, {Name: "b", AgentStatus: "done"}}}
-	if _, err := a.place("", "", cfg); !errors.As(err, &nr) {
-		t.Fatalf("place with max_working at work = %v, want a noRoomError", err)
+	a.h = agentsMux{agents: []mux.Agent{{Name: "a", AgentStatus: "working"}, {Name: "b", AgentStatus: "done"}}}
+	if _, err := testPlace(a, "", "", cfg); !errors.As(err, &nr) {
+		t.Fatalf("place with max_working at work = %v, want a NoRoomError", err)
 	}
 }
 
@@ -105,8 +115,8 @@ func TestQueueItemStatus(t *testing.T) {
 
 func TestLoopRunsInQueue(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	ux := loopDef{repo: &Repo{Name: "myapp", Primary: "/dev/myapp"}, name: "ux"}
-	wants := map[string]loopDef{"myapp/ux": ux}
+	ux := loop.Def{Repo: &git.Repo{Name: "myapp", Primary: "/dev/myapp"}, Name: "ux"}
+	wants := map[string]loop.Def{"myapp/ux": ux}
 
 	// Other work came first; the due run waits behind it.
 	_ = updateQueue(func(st *queueState) {
@@ -137,13 +147,13 @@ func TestLoopRunsInQueue(t *testing.T) {
 
 	// Taken out by hand: the run is skipped, so it does not come back.
 	syncLoopQueue(wants, nil)
-	_ = updateLoops(func(st *loopsState) { st.entry("myapp/ux").Due = true })
+	_ = loop.Update(func(st *loop.State) { st.Entry("myapp/ux").Due = true })
 	id := loadQueue().Items[1].ID
 	a := &app{}
 	if err := a.queueCmd([]string{"rm", strconv.Itoa(id)}); err != nil {
 		t.Fatal(err)
 	}
-	if loadLoops().Loops["myapp/ux"].Due {
+	if loop.Load().Loops["myapp/ux"].Due {
 		t.Error("queue rm left the loop run due")
 	}
 
@@ -158,9 +168,9 @@ func TestLoopRunsInQueue(t *testing.T) {
 func TestLoopRunsWithoutLimit(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("AGENTCTL_MACHINE", "mac")
-	wants := map[string]loopDef{
-		"myapp/a": {repo: &Repo{Name: "myapp"}, name: "a"},
-		"myapp/b": {repo: &Repo{Name: "myapp"}, name: "b"},
+	wants := map[string]loop.Def{
+		"myapp/a": {Repo: &git.Repo{Name: "myapp"}, Name: "a"},
+		"myapp/b": {Repo: &git.Repo{Name: "myapp"}, Name: "b"},
 	}
 	syncLoopQueue(wants, nil)
 
@@ -180,7 +190,7 @@ func TestLoopRunsWithoutLimit(t *testing.T) {
 	// With a limit, one at a time.
 	_ = updateQueue(func(st *queueState) { st.Items = nil })
 	syncLoopQueue(wants, nil)
-	qr = &queueRunner{a: &app{cfg: Config{Machines: map[string]MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
+	qr = &queueRunner{a: &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
 	qr.startNext()
 	gone := 0
 	for _, it := range loadQueue().Items {
@@ -246,7 +256,7 @@ func TestQueueStartsWithoutLimit(t *testing.T) {
 	// With a limit: one, and then a wait.
 	_ = os.Remove(log)
 	queueTwo()
-	qr = &queueRunner{a: &app{cfg: Config{Machines: map[string]MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
+	qr = &queueRunner{a: &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
 	qr.startNext()
 	if n, left := starts(log), len(loadQueue().Items); n != 1 || left != 1 {
 		t.Errorf("with max_working: %d starts, %d left in the queue; want 1 and 1", n, left)

@@ -1,0 +1,226 @@
+package harness
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Harness is the agent CLI that runs the model: Claude Code, Codex, pi,
+// Antigravity. The model is named apart from it, as provider/model, so one
+// harness can run another provider's model (pi or Antigravity with a Claude
+// model).
+//
+// Everything agentctl knows about a harness's identity, flags, skills and
+// model choices is in its entry in harnesses. herdr must know the kind
+// (herdr agent start --help lists them), since it starts the agent and tells
+// when it waits.
+type Harness struct {
+	Name string // in the config and -H: claude-code
+	Kind string // the herdr agent kind, which is also its program: claude
+
+	// Providers are the providers whose models it runs, and it takes the
+	// model name without the provider. nil: it runs any provider's and
+	// takes provider/model as it is.
+	Providers []string
+	Model     bool                  // it takes --model
+	Efforts   func() []string       // what --effort takes; nil: agentctl cannot set it
+	Effort    func(string) []string // the CLI arguments for an effort
+	Models    func() []string       // the models the phone suggests, as provider/model
+
+	PromptFlag string // the flag before the first prompt; "": it is the last argument
+
+	// SkillDir is where it reads user skills, from home. When SetupDir (from
+	// home) is set, the skill is only installed once that folder is there:
+	// the harness makes it on its first run.
+	SkillDir, SetupDir string
+
+	// ExtensionDir is where it loads extensions (TypeScript) from home: the
+	// agentctl one gives it /destroy, which runs without the model. The
+	// same SetupDir rule holds. "": it has no such extensions.
+	ExtensionDir string
+
+	TitlePrefix string // what it puts in the terminal title before it has a topic
+	RexApp      string // what it calls itself in Rex's status records
+}
+
+var harnesses = []Harness{
+	{
+		Name: "claude-code", Kind: "claude",
+		Providers: []string{"anthropic"}, Model: true,
+		Efforts:     list("low", "medium", "high", "xhigh", "max"),
+		Effort:      flag("--effort"),
+		Models:      list("anthropic/fable", "anthropic/opus", "anthropic/sonnet", "anthropic/haiku"),
+		SkillDir:    ".claude/skills",
+		TitlePrefix: "Claude Code", RexApp: "claude-code",
+	},
+	{
+		Name: "codex", Kind: "codex",
+		Providers: []string{"openai", "openai-codex"}, Model: true,
+		Efforts:  func() []string { return CodexChoices().Efforts },
+		Effort:   func(e string) []string { return []string{"-c", "model_reasoning_effort=" + e} },
+		Models:   func() []string { return CodexChoices().Models },
+		SkillDir: ".codex/skills", SetupDir: ".codex",
+		RexApp: "codex",
+	},
+	{
+		Name: "pi-coding-agent", Kind: "pi",
+		Model:    true,
+		Efforts:  list(PiEfforts...),
+		Effort:   flag("--thinking"),
+		Models:   PiModels,
+		SkillDir: ".pi/agent/skills", SetupDir: ".pi/agent",
+		ExtensionDir: ".pi/agent/extensions",
+		TitlePrefix:  "π - ",
+	},
+	{
+		// oh-my-pi, a fork of pi that keeps its flags. Its thinking levels
+		// are taken to be pi's.
+		Name: "oh-my-pi", Kind: "omp",
+		Model:    true,
+		Efforts:  list(PiEfforts...),
+		Effort:   flag("--thinking"),
+		SkillDir: ".omp/agent/skills", SetupDir: ".omp/agent",
+	},
+	{
+		// opencode reads skills in ~/.claude/skills too, so it needs no
+		// copy of its own. Its first argument is a folder, not a prompt.
+		Name: "opencode", Kind: "opencode",
+		Model:      true,
+		PromptFlag: "--prompt",
+	},
+	{
+		Name: "antigravity", Kind: "agy",
+		Providers: []string{"google", "anthropic", "openai"}, Model: true,
+		Efforts:    list("low", "medium", "high", "xhigh", "max"),
+		Effort:     flag("--effort"),
+		Models:     AgyModels,
+		PromptFlag: "-i",
+		SkillDir:   ".gemini/config/skills", SetupDir: ".gemini", // made on its first run
+		TitlePrefix: "Antigravity", RexApp: "antigravity",
+	},
+}
+
+func list(xs ...string) func() []string { return func() []string { return xs } }
+
+func flag(name string) func(string) []string {
+	return func(v string) []string { return []string{name, v} }
+}
+
+// All returns a copy of the known harnesses list.
+func All() []Harness {
+	return slices.Clone(harnesses)
+}
+
+// For finds a harness by its name or its herdr kind. ok is false for
+// one agentctl does not know: then Name and Kind are s, and it has nothing
+// else (herdr starts more kinds than agentctl knows).
+func For(s string) (h Harness, ok bool) {
+	for _, h := range harnesses {
+		if s == h.Name || s == h.Kind {
+			return h, true
+		}
+	}
+	return Harness{Name: s, Kind: s}, false
+}
+
+// Name is the name of a harness from its name or its herdr kind
+// ("claude" was the name before).
+func Name(s string) string { h, _ := For(s); return h.Name }
+
+// Kind is the herdr agent kind of a harness, which is its program.
+func Kind(s string) string { h, _ := For(s); return h.Kind }
+
+// Names returns the canonical names of all known harnesses.
+func Names() []string {
+	var names []string
+	for _, h := range harnesses {
+		names = append(names, h.Name)
+	}
+	return names
+}
+
+// Kinds are the programs of the harnesses agentctl knows.
+func Kinds() []string {
+	var kinds []string
+	for _, h := range harnesses {
+		kinds = append(kinds, h.Kind)
+	}
+	return kinds
+}
+
+// RexKind maps what an agent calls itself in Rex status records to its kind.
+func RexKind(app string) string {
+	for _, h := range harnesses {
+		if h.RexApp != "" && h.RexApp == app {
+			return h.Kind
+		}
+	}
+	return ""
+}
+
+// Installed tells whether its program is on PATH.
+func (h Harness) Installed() bool { _, err := exec.LookPath(h.Kind); return err == nil }
+
+// PromptArgs are the arguments that give it its first prompt.
+func (h Harness) PromptArgs(prompt string) []string {
+	if h.PromptFlag != "" {
+		return []string{h.PromptFlag, prompt}
+	}
+	return []string{prompt}
+}
+
+// SkillPath is where the agentctl skill goes for it, "" when it needs none
+// or is not set up yet.
+func (h Harness) SkillPath(home string) string {
+	if h.SkillDir == "" || !h.SetUp(home) {
+		return ""
+	}
+	return filepath.Join(home, h.SkillDir, "agentctl", "SKILL.md")
+}
+
+// ExtensionPath is where the agentctl extension goes for it, "" when it
+// takes none or is not set up yet.
+func (h Harness) ExtensionPath(home string) string {
+	if h.ExtensionDir == "" || !h.SetUp(home) {
+		return ""
+	}
+	return filepath.Join(home, h.ExtensionDir, "agentctl.ts")
+}
+
+// SetUp tells whether its SetupDir is there, when it has one.
+func (h Harness) SetUp(home string) bool {
+	if h.SetupDir == "" {
+		return true
+	}
+	info, err := os.Stat(filepath.Join(home, h.SetupDir))
+	return err == nil && info.IsDir()
+}
+
+// CleanTitle takes away what the harness puts in its terminal title that is
+// not about the work. A prefix that does not end in a space is only taken
+// away when it is the whole title: "Claude Code plugin hooks" is a topic.
+func (h Harness) CleanTitle(title string) string {
+	if h.TitlePrefix != "" {
+		if rest, ok := strings.CutPrefix(title, h.TitlePrefix); ok && (rest == "" || strings.HasSuffix(h.TitlePrefix, " ")) {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return title
+}
+
+// AnyProvider are the harnesses that run any provider's models.
+func AnyProvider() []string {
+	var names []string
+	for _, h := range harnesses {
+		if h.Model && h.Providers == nil {
+			names = append(names, h.Name)
+		}
+	}
+	return names
+}
+
+// Has reports whether kind is a known harness kind.
+func Has(kind string) bool { return slices.Contains(Kinds(), kind) }

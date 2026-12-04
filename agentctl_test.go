@@ -1,35 +1,43 @@
 package main
 
 import (
-	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
-	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/harness"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
+// TestMain points state writes to a temp folder so tests never touch the
+// real ~/.local/state/agentctl or push to the user's real phone subscriptions.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "agentctl-test-state")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_STATE_HOME", dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 func TestParseTask(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	tests := []struct {
 		args       []string
 		force      string
@@ -70,7 +78,7 @@ func TestParseTask(t *testing.T) {
 }
 
 func TestPromptNotesAndPorts(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	task := parseTask([]string{"ENG-1", "only", "backend"}, "linear", cfg)
 	p := task.Prompt(cfg, map[string]string{"branch": "eng-1"}, map[string]string{"PORT": "3010"})
 	for _, want := range []string{"Linear issue ENG-1", "Extra instructions: only backend", "PORT=3010", "branch eng-1"} {
@@ -89,22 +97,22 @@ func TestAutoShip(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
 	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("auto_ship = true\n[repos.myrepo]\nauto_ship = \"draft\"\n"), 0o644)
 	repo := t.TempDir()
-	load := func(name string) Config {
+	load := func(name string) config.Config {
 		t.Helper()
-		cfg, err := loadConfig(&Repo{Primary: repo, Name: name})
+		cfg, err := config.Load(&git.Repo{Primary: repo, Name: name})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return cfg
 	}
-	if got := load("other").shipCommand(); got != "agentctl ship" {
+	if got := load("other").ShipCommand(); got != "agentctl ship" {
 		t.Errorf("top level: %q", got)
 	}
 	cfg := load("myrepo")
-	if got := cfg.shipCommand(); got != "agentctl ship --draft" {
+	if got := cfg.ShipCommand(); got != "agentctl ship --draft" {
 		t.Errorf("repo: %q", got)
 	}
-	if out := formatConfig(cfg); !strings.Contains(out, "auto_ship = \"draft\"\n") {
+	if out := config.Format(cfg); !strings.Contains(out, "auto_ship = \"draft\"\n") {
 		t.Errorf("formatConfig:\n%s", out)
 	}
 	task := parseTask([]string{"ENG-1"}, "linear", cfg)
@@ -117,12 +125,12 @@ func TestAutoShip(t *testing.T) {
 	if p := task.Prompt(cfg, nil, nil); strings.Contains(p, "agentctl ship") {
 		t.Errorf("auto_ship = false still ships:\n%s", p)
 	}
-	if out := formatConfig(cfg); !strings.Contains(out, "auto_ship = false\n") {
+	if out := config.Format(cfg); !strings.Contains(out, "auto_ship = false\n") {
 		t.Errorf("formatConfig:\n%s", out)
 	}
 
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("auto_ship = \"yes\"\n"), 0o644)
-	if _, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"}); err == nil {
+	if _, err := config.Load(&git.Repo{Primary: repo, Name: "myrepo"}); err == nil {
 		t.Error("want an error for auto_ship = \"yes\"")
 	}
 }
@@ -133,15 +141,15 @@ func TestAutoMerge(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
 	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[repos.myrepo]\nauto_merge = true\n"), 0o644)
 	repo := t.TempDir()
-	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	cfg, err := config.Load(&git.Repo{Primary: repo, Name: "myrepo"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.AutoMerge || !strings.Contains(formatConfig(cfg), "auto_merge = true\n") {
-		t.Errorf("auto_merge not read:\n%s", formatConfig(cfg))
+	if !cfg.AutoMerge || !strings.Contains(config.Format(cfg), "auto_merge = true\n") {
+		t.Errorf("auto_merge not read:\n%s", config.Format(cfg))
 	}
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("auto_merge = false\n"), 0o644)
-	if cfg, _ := loadConfig(&Repo{Primary: repo, Name: "myrepo"}); cfg.AutoMerge {
+	if cfg, _ := config.Load(&git.Repo{Primary: repo, Name: "myrepo"}); cfg.AutoMerge {
 		t.Error(".agentctl.toml auto_merge = false did not win")
 	}
 
@@ -181,7 +189,7 @@ func TestWriteEnv(t *testing.T) {
 func TestDetectPorts(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, ".env"), []byte("export DJANGO_PORT=8002\nPGPORT=5432\nREDIS_PORT=6379\n#VITE_PORT=5173\nPORT=3000\nSSH_PORT=22\n"), 0o644)
-	got := detectPorts(&Repo{Primary: dir}, defaultConfig())
+	got := detectPorts(&git.Repo{Primary: dir}, config.Default())
 	if len(got) != 2 || got["DJANGO_PORT"] != 8002 || got["PORT"] != 3000 {
 		t.Errorf("detectPorts = %v", got)
 	}
@@ -206,23 +214,23 @@ branch_prefix = "nope/"
 	repo := t.TempDir()
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("worktree_dir = \"~/wt/{repo}\"\n[env]\nX = \"{n}\"\n"), 0o644)
 
-	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	cfg, err := config.Load(&git.Repo{Primary: repo, Name: "myrepo"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if cfg.BranchPrefix != "you/" || cfg.PortStride != 1 || cfg.Setup[0] != "make setup" || cfg.Harness != "claude-code" {
 		t.Errorf("cfg = %+v", cfg)
 	}
-	if !cfg.portsSet || cfg.Ports["WEB_PORT"] != 8000 || cfg.Ports["GLOBAL_PORT"] != 1 || cfg.Env["X"] != "{n}" {
+	if !cfg.PortsSet || cfg.Ports["WEB_PORT"] != 8000 || cfg.Ports["GLOBAL_PORT"] != 1 || cfg.Env["X"] != "{n}" {
 		t.Errorf("maps = %v %v", cfg.Ports, cfg.Env)
 	}
 	userHome, _ := os.UserHomeDir()
-	if got := cfg.worktreeRoot(&Repo{Primary: repo, Name: "myrepo"}); got != filepath.Join(userHome, "wt", "myrepo") {
+	if got := cfg.WorktreeRoot(&git.Repo{Primary: repo, Name: "myrepo"}); got != filepath.Join(userHome, "wt", "myrepo") {
 		t.Errorf("worktreeRoot = %s", got)
 	}
 
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("typo_key = 1\n"), 0o644)
-	if _, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"}); err == nil {
+	if _, err := config.Load(&git.Repo{Primary: repo, Name: "myrepo"}); err == nil {
 		t.Error("expected error for unknown key")
 	}
 }
@@ -230,9 +238,9 @@ branch_prefix = "nope/"
 func TestTemplateVarsEnv(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, ".env"), []byte("export REGION=eu\n"), 0o644)
-	vars := templateVars(&Repo{Primary: dir, Name: "myapp"}, defaultConfig(), "/wt", "b", "b")
+	vars := config.TemplateVars(&git.Repo{Primary: dir, Name: "myapp"}, config.Default(), "/wt", "b", "b")
 	vars["n"] = "3"
-	if got := expand("myapp_{env.REGION}_wt{n}", vars); got != "myapp_eu_wt3" {
+	if got := config.Expand("myapp_{env.REGION}_wt{n}", vars); got != "myapp_eu_wt3" {
 		t.Errorf("expand = %q", got)
 	}
 }
@@ -252,7 +260,7 @@ func TestNotification(t *testing.T) {
 		{"blocked", "working", ""},
 	}
 	for _, tt := range tests {
-		got, _, ok := notification(tt.old, tt.cur)
+		got, _, ok := fleet.Notification(tt.old, tt.cur)
 		if got != tt.want || ok != (tt.want != "") {
 			t.Errorf("notification(%s -> %s) = %q, %v; want %q", tt.old, tt.cur, got, ok, tt.want)
 		}
@@ -260,152 +268,18 @@ func TestNotification(t *testing.T) {
 }
 
 func TestDefaultBranchPrefix(t *testing.T) {
-	p := defaultConfig().BranchPrefix
+	p := config.Default().BranchPrefix
 	if p == "" || !strings.HasSuffix(p, "/") || strings.Count(p, "/") != 1 {
 		t.Errorf("BranchPrefix = %q, want \"<user>/\"", p)
 	}
 }
 
-// Another process on the IPv4 port (puma-dev on 80) must make the proxy
-// fail, not leave it on IPv6 only while 127.0.0.1 reaches the other process.
-func TestListenAllIPv4Taken(t *testing.T) {
-	other, err := net.Listen("tcp4", ":0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Close()
-	port := other.Addr().(*net.TCPAddr).Port
-	if ls, err := listenAll(port); err == nil {
-		for _, l := range ls {
-			l.Close()
-		}
-		t.Fatalf("listenAll(%d) succeeded with the IPv4 port taken", port)
-	}
-	other.Close()
-	ls, err := listenAll(port)
-	if err != nil {
-		t.Fatalf("listenAll(%d) on a free port: %v", port, err)
-	}
-	for _, l := range ls {
-		l.Close()
-	}
-}
-
-// Vite on Node 17+ listens on localhost, which macOS resolves to ::1, so
-// the app answers on ::1 only. The proxy and the index page must find it.
-func TestProxyIPv6App(t *testing.T) {
-	l, err := net.Listen("tcp6", "[::1]:0")
-	if err != nil {
-		t.Skip("no IPv6 loopback:", err)
-	}
-	app := &httptest.Server{Listener: l, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ipv6 app")
-	})}}
-	app.Start()
-	defer app.Close()
-	port := l.Addr().(*net.TCPAddr).Port
-
-	r := &router{routes: map[string]route{
-		"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", repo: "myapp", port: port},
-		"myapp.local":       {host: "myapp.local", repo: "myapp", index: true},
-	}}
-	do := func(host string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("GET", "http://"+host+"/", nil)
-		req.RemoteAddr = "127.0.0.1:5000"
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		return rec
-	}
-	if rec := do("eng-1.myapp.local"); rec.Code != 200 || rec.Body.String() != "ipv6 app" {
-		t.Errorf("proxied: %d %q", rec.Code, rec.Body.String())
-	}
-	if body := do("myapp.local").Body.String(); !strings.Contains(body, `class="on">running`) {
-		t.Errorf("index page does not show the app running:\n%s", body)
-	}
-	if !portBusy(port) {
-		t.Errorf("portBusy(%d) = false with the app on ::1", port)
-	}
-}
-
-func TestProxy(t *testing.T) {
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "host=%s", r.Host)
-	}))
-	defer app.Close()
-	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
-
-	r := &router{routes: map[string]route{
-		"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", port: port},
-		"eng-2.myapp.local": {host: "eng-2.myapp.local", name: "eng-2", port: 1},
-	}}
-	do := func(host, remote string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest("GET", "http://"+host+"/x", nil)
-		req.RemoteAddr = remote
-		rec := httptest.NewRecorder()
-		r.ServeHTTP(rec, req)
-		return rec
-	}
-	if rec := do("eng-1.myapp.local", "127.0.0.1:5000"); rec.Code != 200 || rec.Body.String() != "host=eng-1.myapp.local" {
-		t.Errorf("proxied: %d %q", rec.Code, rec.Body.String())
-	}
-	r.routes["sb-1.lib.local"] = route{host: "sb-1.lib.local", name: "sb-1", port: port, localhost: true}
-	if rec := do("sb-1.lib.local", "127.0.0.1:5000"); rec.Body.String() != "host=localhost:"+strconv.Itoa(port) {
-		t.Errorf("proxy_localhost: %q", rec.Body.String())
-	}
-	if rec := do("eng-1.myapp.local", "192.168.1.20:5000"); rec.Code != http.StatusForbidden {
-		t.Errorf("remote client: got %d, want 403", rec.Code)
-	}
-	if rec := do("eng-2.myapp.local", "127.0.0.1:5000"); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "agentctl dev eng-2") {
-		t.Errorf("not running: %d %q", rec.Code, rec.Body.String())
-	}
-	if rec := do("nope.myapp.local", "[::1]:5000"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "eng-1.myapp.local") {
-		t.Errorf("unknown host: %d", rec.Code)
-	}
-	r.routes["myapp.local"] = route{host: "myapp.local", repo: "myapp", index: true}
-	r.routes["eng-1.myapp.local"] = route{host: "eng-1.myapp.local", name: "eng-1", repo: "myapp", port: port, agent: "working"}
-	r.routes["web-1.other.local"] = route{host: "web-1.other.local", name: "web-1", repo: "other", port: 1}
-	body := do("myapp.local", "127.0.0.1:5000").Body.String()
-	if !strings.Contains(body, "eng-1.myapp.local") || !strings.Contains(body, "working") || !strings.Contains(body, "running") || strings.Contains(body, "web-1") {
-		t.Errorf("index page:\n%s", body)
-	}
-}
-
-func TestProxyShared(t *testing.T) {
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "host=%s proto=%s", r.Host, r.Header.Get("X-Forwarded-Proto"))
-	}))
-	defer app.Close()
-	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
-
-	wt, other := t.TempDir(), t.TempDir()
-	for _, dir := range []string{wt, other} {
-		os.MkdirAll(filepath.Join(dir, ".agentctl"), 0o755)
-		os.WriteFile(filepath.Join(dir, shareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
-	}
-	shares := sharedRoutes(map[string]route{
-		"sb-1.lib.local": {host: "sb-1.lib.local", name: "sb-1", path: wt, port: port, localhost: true, https: true},
-		// Without proxy_localhost, share goes straight to the app, not here.
-		"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", path: other, port: port},
-	})
-	r := &router{routes: map[string]route{}, shares: shares}
-	if len(r.shares) != 1 {
-		t.Fatalf("shares = %v", r.shares)
-	}
-	req := httptest.NewRequest("GET", "http://mac.tail1.ts.net:8443/x", nil)
-	req.RemoteAddr = "127.0.0.1:5000"
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if want := fmt.Sprintf("host=localhost:%d proto=https", port); rec.Code != 200 || rec.Body.String() != want {
-		t.Errorf("shared: %d %q, want %q", rec.Code, rec.Body.String(), want)
-	}
-}
-
 func TestHostName(t *testing.T) {
-	if got := hostName("myapp", "/x/.worktrees/sentry-myapp-2tb"); got != "sentry-myapp-2tb.myapp.local" {
+	if got := config.HostName("myapp", "/x/.worktrees/sentry-myapp-2tb"); got != "sentry-myapp-2tb.myapp.local" {
 		t.Errorf("hostName = %q", got)
 	}
-	r := &Repo{Name: "myapp", Primary: "/x/myapp"}
-	if v := templateVars(r, defaultConfig(), "/x/myapp", "main", "myapp"); v["host"] != "main.myapp.local" || v["url"] != "http://main.myapp.local" {
+	r := &git.Repo{Name: "myapp", Primary: "/x/myapp"}
+	if v := config.TemplateVars(r, config.Default(), "/x/myapp", "main", "myapp"); v["host"] != "main.myapp.local" || v["url"] != "http://main.myapp.local" {
 		t.Errorf("main checkout host = %q, url = %q", v["host"], v["url"])
 	}
 }
@@ -421,9 +295,9 @@ func TestRepoDiscoveryAndOwners(t *testing.T) {
 	os.WriteFile(filepath.Join(root, "github.com/org/myapp/.worktrees/x/.git"), []byte("gitdir: ..."), 0o644)
 	os.MkdirAll(filepath.Join(root, "github.com/org/myapp/sub/.git"), 0o755)
 
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.ReposDirs = []string{root}
-	repos := knownRepos(cfg)
+	repos := config.KnownRepos(cfg)
 	var names []string
 	for _, kr := range repos {
 		names = append(names, kr.Name)
@@ -484,11 +358,11 @@ func TestReviewState(t *testing.T) {
 	wt := filepath.Join(dir, "wt")
 	run(primary, "worktree", "add", "-q", "-b", "feat", wt)
 
-	r, err := findRepo(wt)
+	r, err := git.Find(wt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
 	if got := reviewState(tg, false); got != "-" {
 		t.Errorf("no changes: %q", got)
 	}
@@ -557,14 +431,14 @@ func TestDescribeWork(t *testing.T) {
 		}
 	}
 	// A prefix without a space after it is only cut when it is the whole title.
-	claude, _ := harnessFor("claude")
-	pi, _ := harnessFor("pi")
+	claude, _ := harness.For("claude")
+	pi, _ := harness.For("pi")
 	for title, want := range map[string]string{"Claude Code": "", "Claude Code plugin hooks": "Claude Code plugin hooks", "Claude Codex setup": "Claude Codex setup"} {
-		if got := claude.cleanTitle(title); got != want {
+		if got := claude.CleanTitle(title); got != want {
 			t.Errorf("cleanTitle(%q) = %q, want %q", title, got, want)
 		}
 	}
-	if got := pi.cleanTitle("π - fix login"); got != "fix login" {
+	if got := pi.CleanTitle("π - fix login"); got != "fix login" {
 		t.Errorf("pi cleanTitle = %q", got)
 	}
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
@@ -575,7 +449,7 @@ func TestDescribeWork(t *testing.T) {
 	if got := (Task{Kind: "prompt", Notes: "fix  the\nflaky test"}).Summary(); got != "fix the flaky test" {
 		t.Errorf("Summary = %q", got)
 	}
-	if got := truncate("abcdefghij", 5); got != "abcd…" {
+	if got := config.Truncate("abcdefghij", 5); got != "abcd…" {
 		t.Errorf("truncate = %q", got)
 	}
 }
@@ -589,18 +463,18 @@ func TestAutoState(t *testing.T) {
 	if st := loadAuto(wt); st.ReviewedHead != "abc" || st.Rounds != 2 || !st.Pending {
 		t.Errorf("round trip = %+v", st)
 	}
-	if plural(1, "finding") != "1 finding" || plural(3, "finding") != "3 findings" {
+	if config.Plural(1, "finding") != "1 finding" || config.Plural(3, "finding") != "3 findings" {
 		t.Error("plural")
 	}
 }
 
 func TestFormatConfigRoundTrip(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.Prepare = []string{"a 'quoted' cmd", `b "x"`}
 	cfg.Files = map[string]string{"local.toml": "[env]\nX = \"{host}\"\n"}
 	cfg.Ports = map[string]int{"PORT": 3000}
-	out := formatConfig(cfg)
-	var back Config
+	out := config.Format(cfg)
+	var back config.Config
 	if _, err := toml.Decode(out, &back); err != nil {
 		t.Fatalf("output is not valid TOML: %v\n%s", err, out)
 	}
@@ -625,40 +499,40 @@ dev = "make run"
 `
 
 func TestSectionEditing(t *testing.T) {
-	if got := sectionNames(homeSample); strings.Join(got, ",") != "shop,other" {
+	if got := config.SectionNames(homeSample); strings.Join(got, ",") != "shop,other" {
 		t.Errorf("sectionNames = %v", got)
 	}
 	want := "# the shop app\n[repos.shop]\ndev = \"npm run dev\"\n\n[repos.shop.ports]\nPORT = 3000"
-	if got := repoSection(homeSample, "shop"); got != want {
+	if got := config.RepoSection(homeSample, "shop"); got != want {
 		t.Errorf("repoSection:\n%q\nwant\n%q", got, want)
 	}
-	replaced := replaceSection(homeSample, "shop", "[repos.shop]\ndev = \"pnpm dev\"\n")
+	replaced := config.ReplaceSection(homeSample, "shop", "[repos.shop]\ndev = \"pnpm dev\"\n")
 	if strings.Contains(replaced, "npm run dev") || !strings.Contains(replaced, `dev = "pnpm dev"`) ||
 		!strings.Contains(replaced, "# next one\n[repos.other]") || !strings.HasPrefix(replaced, "# my config") {
 		t.Errorf("replaceSection:\n%s", replaced)
 	}
-	added := replaceSection(homeSample, "new", "[repos.new]\ndev = \"x\"\n")
+	added := config.ReplaceSection(homeSample, "new", "[repos.new]\ndev = \"x\"\n")
 	if !strings.HasSuffix(added, "dev = \"make run\"\n\n[repos.new]\ndev = \"x\"\n") {
 		t.Errorf("append:\n%s", added)
 	}
-	if got := toLocal("[repos.shop]\ndev = \"x\"\n[repos.shop.ports]\nPORT = 1\n", "shop"); got != "# agentctl config for shop\ndev = \"x\"\n[ports]\nPORT = 1\n" {
+	if got := config.ToLocal("[repos.shop]\ndev = \"x\"\n[repos.shop.ports]\nPORT = 1\n", "shop"); got != "# agentctl config for shop\ndev = \"x\"\n[ports]\nPORT = 1\n" {
 		t.Errorf("toLocal = %q", got)
 	}
-	if got := removeSection(homeSample, "shop"); strings.Contains(got, "shop") || !strings.HasPrefix(got, "# my config") ||
+	if got := config.RemoveSection(homeSample, "shop"); strings.Contains(got, "shop") || !strings.HasPrefix(got, "# my config") ||
 		!strings.HasSuffix(got, "\n\n# next one\n[repos.other]\ndev = \"make run\"\n") {
 		t.Errorf("removeSection:\n%s", got)
 	}
-	if got := removeSection(homeSample, "other"); strings.Contains(got, "other") || !strings.HasSuffix(got, "PORT = 3000\n") {
+	if got := config.RemoveSection(homeSample, "other"); strings.Contains(got, "other") || !strings.HasSuffix(got, "PORT = 3000\n") {
 		t.Errorf("removeSection last:\n%q", got)
 	}
-	if got := replaceSection("a = 1\n\n[repos.shop]\ndev = \"x\"\n", "shop", "[repos.shop]\ndev = \"y\"\n"); got != "a = 1\n\n[repos.shop]\ndev = \"y\"\n" {
+	if got := config.ReplaceSection("a = 1\n\n[repos.shop]\ndev = \"x\"\n", "shop", "[repos.shop]\ndev = \"y\"\n"); got != "a = 1\n\n[repos.shop]\ndev = \"y\"\n" {
 		t.Errorf("replaceSection lost the blank line: %q", got)
 	}
 	section := "[repos.shop]\ndev = \"x\"\n\n[repos.shop.ports]\nPORT = 1\n"
-	if got := fromLocal(toLocal(section, "shop"), "shop"); got != section {
+	if got := config.FromLocal(config.ToLocal(section, "shop"), "shop"); got != section {
 		t.Errorf("fromLocal(toLocal) = %q", got)
 	}
-	if got := fromLocal("# team config\n[env]\nA = \"b\"\n", "shop"); got != "[repos.shop]\n# team config\n[repos.shop.env]\nA = \"b\"\n" {
+	if got := config.FromLocal("# team config\n[env]\nA = \"b\"\n", "shop"); got != "[repos.shop]\n# team config\n[repos.shop.env]\nA = \"b\"\n" {
 		t.Errorf("fromLocal = %q", got)
 	}
 	rest, path := splitPath("[repos.shop]\npath = \"~/x/shop\"\ndev = \"x\"\n[repos.shop.files]\npath = \"keep\"\n")
@@ -668,12 +542,12 @@ func TestSectionEditing(t *testing.T) {
 	if _, path := splitPath("[repos.shop]\ndev = \"x\"\n"); path != "" {
 		t.Errorf("splitPath found %q", path)
 	}
-	r := &Repo{Name: "shop", Primary: "/x/shop"}
+	r := &git.Repo{Name: "shop", Primary: "/x/shop"}
 	if p := initPrompt(r, homeSample, "dev = \"local\"\n"); !strings.Contains(p, "starting point") ||
 		!strings.Contains(p, `dev = "npm run dev"`) || !strings.Contains(p, `dev = "local"`) {
 		t.Error("initPrompt leaves out the existing config")
 	}
-	if p := initPrompt(&Repo{Name: "new", Primary: "/x/new"}, homeSample, ""); strings.Contains(p, "starting point") {
+	if p := initPrompt(&git.Repo{Name: "new", Primary: "/x/new"}, homeSample, ""); strings.Contains(p, "starting point") {
 		t.Error("initPrompt claims config for a new repo")
 	}
 }
@@ -700,33 +574,33 @@ dev = "y"
 `
 
 func TestSectionWithFileContents(t *testing.T) {
-	if got := sectionNames(homeWithFiles); strings.Join(got, ",") != "shop,next" {
+	if got := config.SectionNames(homeWithFiles); strings.Join(got, ",") != "shop,next" {
 		t.Errorf("sectionNames = %v", got)
 	}
-	section := repoSection(homeWithFiles, "shop")
+	section := config.RepoSection(homeWithFiles, "shop")
 	if !strings.HasSuffix(section, "other = '''\n[tools]\n'''") {
 		t.Errorf("repoSection stops early:\n%s", section)
 	}
-	if got := removeSection(homeWithFiles, "shop"); got != "a = 1\n\n[repos.next]\ndev = \"y\"\n" {
+	if got := config.RemoveSection(homeWithFiles, "shop"); got != "a = 1\n\n[repos.next]\ndev = \"y\"\n" {
 		t.Errorf("removeSection = %q", got)
 	}
-	local := toLocal(section, "shop")
+	local := config.ToLocal(section, "shop")
 	if !strings.Contains(local, "\n[files]\n") || !strings.Contains(local, "\n[env]\nURL") || !strings.Contains(local, "\n[tools]\n") {
 		t.Errorf("toLocal changed the file contents:\n%s", local)
 	}
-	if got := fromLocal(local, "shop"); got != section {
+	if got := config.FromLocal(local, "shop"); got != section {
 		t.Errorf("fromLocal(toLocal) =\n%s\nwant\n%s", got, section)
 	}
 	if _, path := splitPath("[repos.shop]\nx = \"\"\"\npath = 1\n\"\"\"\n"); path != "" {
 		t.Errorf("splitPath found %q inside a string", path)
 	}
-	for _, text := range []string{homeWithFiles, local, removeSection(homeWithFiles, "shop")} {
+	for _, text := range []string{homeWithFiles, local, config.RemoveSection(homeWithFiles, "shop")} {
 		var v map[string]any
 		if _, err := toml.Decode(text, &v); err != nil {
 			t.Errorf("not valid TOML: %v\n%s", err, text)
 		}
 	}
-	if err := writeTOML(filepath.Join(t.TempDir(), "c.toml"), "x = \"\"\"\n"); err == nil {
+	if err := config.WriteTOML(filepath.Join(t.TempDir(), "c.toml"), "x = \"\"\"\n"); err == nil {
 		t.Error("writeTOML wrote broken TOML")
 	}
 }
@@ -734,7 +608,7 @@ func TestSectionWithFileContents(t *testing.T) {
 func TestExtractAndCheck(t *testing.T) {
 	out := "Here it is:\n\n```toml\n[repos.shop]\ndev = \"npm run dev\"\nweb_port = \"PORT\"\n[repos.shop.ports]\nPORT = 3000\n```\nDone."
 	section := extractTOML(out)
-	r := &Repo{Name: "shop", Primary: t.TempDir()}
+	r := &git.Repo{Name: "shop", Primary: t.TempDir()}
 	if err := checkSection(r, section); err != nil {
 		t.Errorf("valid draft rejected: %v\n%s", err, section)
 	}
@@ -795,8 +669,8 @@ func gitRepoWithOrigin(t *testing.T) (primary, wt string, run func(dir string, a
 
 func TestGCReason(t *testing.T) {
 	_, wt, run := gitRepoWithOrigin(t)
-	r, _ := findRepo(wt)
-	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
+	r, _ := git.Find(wt)
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
 
 	if got := gcReason(tg, false, true); got != "" {
 		t.Errorf("fresh worktree with an agent: %q", got)
@@ -820,8 +694,8 @@ func TestGCReason(t *testing.T) {
 
 func TestAutoGCKeeps(t *testing.T) {
 	_, wt, run := gitRepoWithOrigin(t)
-	r, _ := findRepo(wt)
-	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
+	r, _ := git.Find(wt)
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
 
 	if !autoGCKeeps(gcItem{tg, gcEmpty}) {
 		t.Error("removes an empty worktree that was just made")
@@ -852,9 +726,9 @@ func TestPRText(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
 	os.WriteFile(filepath.Join(wt, taskFile), []byte("Linear ENG-42 backend only\n"), 0o644)
-	r, _ := findRepo(wt)
-	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch}
-	a := &app{cfg: defaultConfig()}
+	r, _ := git.Find(wt)
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
+	a := &app{cfg: config.Default()}
 	title, body := a.prText(tg, reviewBase(tg))
 	if title != "ENG-42: Fix the zoom level" {
 		t.Errorf("title = %q", title)
@@ -892,41 +766,6 @@ func TestPRText(t *testing.T) {
 	os.Chtimes(filepath.Join(wt, prFile), old, old)
 	if _, _, ok := readPRFile(tg); ok {
 		t.Error("an old PR text counts")
-	}
-}
-
-func TestSessionCost(t *testing.T) {
-	if p, _ := priceFor("claude-opus-5-5"); p.input != 4 {
-		t.Errorf("opus 5.5 matched %v", p)
-	}
-	if p, _ := priceFor("claude-opus-5-20260401"); p.input != 5 {
-		t.Errorf("opus 5 matched %v", p)
-	}
-	if p, _ := priceFor("claude-sonnet-4-6"); p.input != 3 {
-		t.Errorf("sonnet 4.6 matched %v", p)
-	}
-	if _, ok := priceFor("gpt-6"); ok {
-		t.Error("unknown model priced")
-	}
-
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	lines := []string{
-		`{"type":"user","message":{"role":"user","content":"hi"}}`,
-		// One message, logged twice (one line per content block): counted once.
-		`{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":100000,"cache_creation_input_tokens":1000000,"cache_read_input_tokens":1000000,"cache_creation":{"ephemeral_1h_input_tokens":1000000,"ephemeral_5m_input_tokens":0}}}}`,
-		`{"type":"assistant","message":{"id":"m1","model":"claude-opus-5-5","usage":{"input_tokens":1000000,"output_tokens":100000,"cache_creation_input_tokens":1000000,"cache_read_input_tokens":1000000,"cache_creation":{"ephemeral_1h_input_tokens":1000000,"ephemeral_5m_input_tokens":0}}}}`,
-		// Fast mode costs double; 5m cache write is 1.25x input.
-		`{"type":"assistant","message":{"id":"m2","model":"claude-opus-5-5","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":1000000,"speed":"fast"}}}`,
-		`{"type":"assistant","message":{"id":"m3","model":"gpt-6","usage":{"input_tokens":5000000}}}`,
-	}
-	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
-	// m1: 1M in $4 + 0.1M out $2 + 1M 1h write $8 + 1M read $0.20 = $14.20
-	// m2: 1M 5m write $5 x2 (fast) = $10
-	if got := sessionCost(path); got < 24.19 || got > 24.21 {
-		t.Errorf("sessionCost = %.4f, want 24.20", got)
-	}
-	if got := claudeLogDir("/Users/x/dev/camino/.worktrees/eng-1"); !strings.HasSuffix(got, "/.claude/projects/-Users-x-dev-camino--worktrees-eng-1") {
-		t.Errorf("claudeLogDir = %s", got)
 	}
 }
 
@@ -970,11 +809,11 @@ func TestOutputFlag(t *testing.T) {
 
 func TestNoWorktreeFilesInPrimary(t *testing.T) {
 	primary, wt, _ := gitRepoWithOrigin(t)
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.Files = map[string]string{"local.toml": "url = \"http://{host}\"\n"}
 	cfg.Ports = map[string]int{"PORT": 3000}
-	pr, _ := findRepo(primary)
-	if err := writeFiles(pr, cfg, primary, map[string]string{"host": "x.repo.local"}); err != nil {
+	pr, _ := git.Find(primary)
+	if err := config.WriteFiles(pr, cfg, primary, map[string]string{"host": "x.repo.local"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(primary, "local.toml")); err == nil {
@@ -983,112 +822,12 @@ func TestNoWorktreeFilesInPrimary(t *testing.T) {
 	if env, _ := ensurePorts(&target{repo: pr, cfg: cfg, path: pr.Checkout}); env["PORT"] != "" {
 		t.Errorf("main checkout got ports: %v", env)
 	}
-	wr, _ := findRepo(wt)
-	if err := writeFiles(wr, cfg, wr.Checkout, map[string]string{"host": "x.repo.local"}); err != nil {
+	wr, _ := git.Find(wt)
+	if err := config.WriteFiles(wr, cfg, wr.Checkout, map[string]string{"host": "x.repo.local"}); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(wt, "local.toml")); !strings.Contains(string(data), "http://x.repo.local") {
 		t.Errorf("worktree file = %q", data)
-	}
-}
-
-func TestLocalCA(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	ca, err := loadOrCreateCA()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info, _ := os.Stat(caKeyPath()); info.Mode().Perm() != 0o600 {
-		t.Errorf("CA key mode = %v", info.Mode().Perm())
-	}
-	pool := x509.NewCertPool()
-	pool.AddCert(ca.cert)
-	for _, name := range []string{"eng-1.camino.local", "main.camino.local", "camino.local"} {
-		c, err := ca.certFor(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := c.Leaf.Verify(x509.VerifyOptions{DNSName: name, Roots: pool}); err != nil {
-			t.Errorf("%s does not verify: %v", name, err)
-		}
-	}
-	if _, err := ca.certFor("example.com"); err == nil {
-		t.Error("made a certificate for a non-.local name")
-	}
-	// Even a certificate the CA signs for another domain must not verify.
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(9), DNSNames: []string{"google.com"},
-		NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	forged, _ := x509.ParseCertificate(der)
-	if _, err := forged.Verify(x509.VerifyOptions{DNSName: "google.com", Roots: pool}); err == nil {
-		t.Error("the CA's name constraint did not stop a google.com certificate")
-	}
-	// Loading again gives the same CA.
-	again, err := loadOrCreateCA()
-	if err != nil || !again.cert.Equal(ca.cert) {
-		t.Errorf("CA not reused: %v", err)
-	}
-}
-
-func TestHTTPSProxy(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	ca, err := loadOrCreateCA()
-	if err != nil {
-		t.Fatal(err)
-	}
-	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, "%s %s", r.Host, r.Header.Get("X-Forwarded-Proto"))
-	}))
-	defer app.Close()
-	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
-	rt := &router{routes: map[string]route{"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", port: port}}}
-	srv := httptest.NewUnstartedServer(rt)
-	srv.TLS = ca.tlsConfig()
-	srv.StartTLS()
-	defer srv.Close()
-
-	pool := x509.NewCertPool()
-	pool.AddCert(ca.cert)
-	addr := srv.Listener.Addr().String()
-	client := &http.Client{Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "eng-1.myapp.local"},
-		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, addr)
-		},
-	}}
-	resp, err := client.Get("https://eng-1.myapp.local/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if string(body) != "eng-1.myapp.local https" {
-		t.Errorf("proxied over https: %q", body)
-	}
-}
-
-func TestHTTPRedirectsToHTTPS(t *testing.T) {
-	r := &router{routes: map[string]route{
-		"eng-1.myapp.local": {host: "eng-1.myapp.local", name: "eng-1", port: 1, https: true, httpsPort: 443},
-		"eng-2.other.local": {host: "eng-2.other.local", name: "eng-2", port: 1},
-	}}
-	req := httptest.NewRequest("POST", "http://eng-1.myapp.local/admin/login/?next=/app", nil)
-	req.RemoteAddr = "127.0.0.1:5000"
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "https://eng-1.myapp.local/admin/login/?next=/app" {
-		t.Errorf("redirect: %d %q", rec.Code, rec.Header().Get("Location"))
-	}
-	req = httptest.NewRequest("GET", "http://eng-2.other.local/", nil)
-	req.RemoteAddr = "127.0.0.1:5000"
-	rec = httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code == http.StatusTemporaryRedirect {
-		t.Error("redirected a repo without https")
 	}
 }
 
@@ -1112,7 +851,7 @@ func TestResolveSameNameInTwoRepos(t *testing.T) {
 		run(p, "worktree", "add", "-q", "-b", "you/browser-test", wt)
 		paths[repo], _ = filepath.EvalSymlinks(wt)
 	}
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.ReposDirs = []string{root}
 	a := &app{cfg: cfg}
 	none := func(string) string { return "" }
@@ -1130,7 +869,7 @@ func TestResolveSameNameInTwoRepos(t *testing.T) {
 	if p, err := resolve("lib/browser-test"); err != nil || p != paths["lib"] {
 		t.Errorf("repo/name: %q %v", p, err)
 	}
-	a.r, _ = findRepo(filepath.Join(root, "shop"))
+	a.r, _ = git.Find(filepath.Join(root, "shop"))
 	if p, err := resolve("browser-test"); err != nil || p != paths["shop"] {
 		t.Errorf("inside shop: %q %v", p, err)
 	}
@@ -1173,22 +912,6 @@ func TestArchiveReview(t *testing.T) {
 	}
 }
 
-func TestPiCost(t *testing.T) {
-	if got := piLogDir("/Users/x/dev/github.com/acme/myapp/.worktrees/eng-1"); !strings.HasSuffix(got, "/.pi/agent/sessions/--Users-x-dev-github.com-acme-myapp-.worktrees-eng-1--") {
-		t.Errorf("piLogDir = %s", got)
-	}
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	os.WriteFile(path, []byte(strings.Join([]string{
-		`{"type":"session","id":"x"}`,
-		`{"type":"message","message":{"role":"user","content":"hi"}}`,
-		`{"type":"message","message":{"role":"assistant","usage":{"input":10,"cost":{"input":0.01,"total":0.25}}}}`,
-		`{"type":"message","message":{"role":"assistant","usage":{"input":10,"cost":{"total":1.5}}}}`,
-	}, "\n")+"\n"), 0o644)
-	if got := piSessionCost(path); got < 1.749 || got > 1.751 {
-		t.Errorf("piSessionCost = %v, want 1.75", got)
-	}
-}
-
 func TestAgyTrust(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -1220,8 +943,8 @@ func TestAgyTrust(t *testing.T) {
 func TestShareURL(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	_, wt, _ := gitRepoWithOrigin(t)
-	r, _ := findRepo(wt)
-	cfg := defaultConfig()
+	r, _ := git.Find(wt)
+	cfg := config.Default()
 	cfg.HTTPS = true
 	cfg.Ports = map[string]int{"PORT": 3000}
 	cfg.Env = map[string]string{"PUBLIC_URL": "{url}", "OTHER": "x"}
@@ -1229,12 +952,12 @@ func TestShareURL(t *testing.T) {
 	tg := &target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}
 	os.WriteFile(filepath.Join(wt, ".env"), []byte("PORT=3001\nPUBLIC_URL=https://feat.repo.local\nOTHER=x\nAGENTCTL_SLOT=1\n"), 0o644)
 
-	if v := templateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://feat.repo.local" {
+	if v := config.TemplateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://feat.repo.local" {
 		t.Errorf("unshared url = %q", v["url"])
 	}
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
 	os.WriteFile(filepath.Join(wt, shareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
-	if v := templateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://mac.tail1.ts.net:8443" {
+	if v := config.TemplateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://mac.tail1.ts.net:8443" {
 		t.Errorf("shared url = %q", v["url"])
 	}
 	if err := applyURL(tg, "https://mac.tail1.ts.net:8443"); err != nil {
@@ -1248,7 +971,7 @@ func TestShareURL(t *testing.T) {
 		t.Errorf("file after share: %q", data)
 	}
 	os.Remove(filepath.Join(wt, shareFile))
-	if err := applyURL(tg, cfg.webURL(hostName(r.Name, wt))); err != nil {
+	if err := applyURL(tg, cfg.WebURL(config.HostName(r.Name, wt))); err != nil {
 		t.Fatal(err)
 	}
 	if env := readEnv(filepath.Join(wt, ".env")); !strings.HasSuffix(env["PUBLIC_URL"], ".local") {
@@ -1272,98 +995,6 @@ func TestCountFindings(t *testing.T) {
 	}
 }
 
-func TestStartArgs(t *testing.T) {
-	cases := []struct {
-		text, repo, model, effort string
-		ship                      bool
-		want                      string
-	}{
-		{"ENG-123", "", "", "", false, "-- ENG-123"},
-		{"  ENG-123 backend only ", "myapp", "", "", false, "--repo myapp -- ENG-123|backend only"},
-		{"https://linear.app/x/issue/ENG-1/foo please", "", "", "", false, "-- https://linear.app/x/issue/ENG-1/foo|please"},
-		{"review the login code\nand fix it", "", "", "", false, "-- review the login code and fix it"},
-		{"ENG-123", "", "", "", true, "--ship -- ENG-123"},
-		{"ENG-123", "", "opus", "high", false, "--model opus --effort high -- ENG-123"},
-	}
-	for _, c := range cases {
-		args, err := startArgs(c.text, c.repo, "", c.model, c.effort, c.ship)
-		if err != nil {
-			t.Fatalf("%q: %v", c.text, err)
-		}
-		i := slices.Index(args, "--")
-		got := strings.Join(args[:i+1], " ") + " " + strings.Join(args[i+1:], "|")
-		if got != c.want {
-			t.Errorf("%q: got %q, want %q", c.text, got, c.want)
-		}
-	}
-	for _, bad := range []string{"", "   ", "review"} {
-		if _, err := startArgs(bad, "", "", "", "", false); err == nil {
-			t.Errorf("%q: want an error", bad)
-		}
-	}
-}
-
-func TestModelArgs(t *testing.T) {
-	cases := []struct {
-		kind, model, effort, want string
-	}{
-		{"claude", "", "", ""},
-		{"claude", "opus", "", "--model opus"},
-		{"claude", "", "max", "--effort max"},
-		{"claude", "anthropic/opus", "high", "--model opus --effort high"},
-		{"codex", "openai/gpt-x", "", "--model gpt-x"},
-		{"pi", "anthropic/opus", "high", "--model anthropic/opus --thinking high"},
-		{"pi", "openrouter/anthropic/opus", "", "--model openrouter/anthropic/opus"},
-		{"pi", "sonnet", "", "--model sonnet"},
-		{"agy", "", "", ""},
-		{"agy", "google/gemini-4-neon", "high", "--model gemini-4-neon --effort high"},
-		{"agy", "anthropic/claude-opus-5-5", "medium", "--model claude-opus-5-5 --effort medium"},
-		{"agy", "openai/gpt-oss-120b", "", "--model gpt-oss-120b"},
-		{"agy", "gemini-4-neon-high", "", "--model gemini-4-neon-high"},
-		{"omp", "anthropic/opus", "high", "--model anthropic/opus --thinking high"},
-		{"opencode", "anthropic/opus", "", "--model anthropic/opus"},
-	}
-	for _, c := range cases {
-		args, err := modelArgs(c.kind, c.model, c.effort)
-		if err != nil {
-			t.Fatalf("%v: %v", c, err)
-		}
-		if got := strings.Join(args, " "); got != c.want {
-			t.Errorf("%v: got %q, want %q", c, got, c.want)
-		}
-	}
-	for _, bad := range [][3]string{{"claude", "", "ultra"}, {"claude", "openai/gpt-x", ""}, {"codex", "anthropic/opus", ""}, {"agy", "xai/grok", ""}, {"agy", "", "ultra"}, {"opencode", "", "high"}} {
-		if _, err := modelArgs(bad[0], bad[1], bad[2]); err == nil {
-			t.Errorf("%v: want an error", bad)
-		}
-	}
-}
-
-func TestParseCodexModels(t *testing.T) {
-	data := `{"models": [
-		{"slug": "a", "visibility": "list", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}]},
-		{"slug": "hidden", "visibility": "hide", "supported_reasoning_levels": [{"effort": "secret"}]},
-		{"slug": "b", "visibility": "list", "supported_reasoning_levels": [{"effort": "high"}, {"effort": "max"}]}
-	]}`
-	c, ok := parseCodexModels([]byte(data))
-	if !ok || strings.Join(c.Models, ",") != "openai/a,openai/b" || strings.Join(c.Efforts, ",") != "low,high,max" {
-		t.Errorf("got %v %v", c, ok)
-	}
-	if _, ok := parseCodexModels([]byte(`{"models": []}`)); ok {
-		t.Error("an empty list should not count")
-	}
-}
-
-func TestParsePiModels(t *testing.T) {
-	out := "provider      model         context  max-out  thinking  images\nopenai-codex  gpt-x         272K     128K     yes       yes\nanthropic     claude-opus   500K     128K     yes       yes\n"
-	if got := strings.Join(parsePiModels(out), ","); got != "openai-codex/gpt-x,anthropic/claude-opus" {
-		t.Errorf("got %q", got)
-	}
-	if got := parsePiModels(""); len(got) != 0 {
-		t.Errorf("no output: got %q", got)
-	}
-}
-
 // harness has the old names agent and review_agent, and the harnesses the
 // old names claude, pi and agy.
 func TestHarnessOldNames(t *testing.T) {
@@ -1381,7 +1012,7 @@ func TestHarnessOldNames(t *testing.T) {
 		"harness = \"codex\"\n[repos.myrepo]\nagent = \"agy\"\n":            {"antigravity", ""},
 	} {
 		os.WriteFile(file, []byte(text), 0o644)
-		cfg, err := loadConfig(&Repo{Primary: t.TempDir(), Name: "myrepo"})
+		cfg, err := config.Load(&git.Repo{Primary: t.TempDir(), Name: "myrepo"})
 		if err != nil {
 			t.Fatalf("%q: %v", text, err)
 		}
@@ -1389,42 +1020,15 @@ func TestHarnessOldNames(t *testing.T) {
 			t.Errorf("%q: harness %q, review %q, want %v", text, cfg.Harness, cfg.ReviewHarness, want)
 		}
 	}
-	if k := (Config{Harness: "pi-coding-agent"}).kind(); k != "pi" {
+	if k := (config.Config{Harness: "pi-coding-agent"}).Kind(); k != "pi" {
 		t.Errorf("kind = %q", k)
 	}
 	o, err := parseArgs([]string{"--agent", "claude", "x"})
 	if err != nil || o.harness != "claude-code" {
 		t.Errorf("--agent claude: %q %v", o.harness, err)
 	}
-	if got := strings.Join(LoopConfig{Harness: "pi", Model: "anthropic/opus"}.agentArgs(), " "); got != "--harness pi-coding-agent --model anthropic/opus" {
+	if got := strings.Join(config.LoopConfig{Harness: "pi", Model: "anthropic/opus"}.AgentArgs(), " "); got != "--harness pi-coding-agent --model anthropic/opus" {
 		t.Errorf("loop args = %q", got)
-	}
-}
-
-func TestForPhone(t *testing.T) {
-	full := strings.Repeat("word ", 20) // 100 wide: the terminal
-	text := full + "\n  goes on here.\n\n  - a list item\n" + full + "\n" + strings.Repeat(" ", 80) + "notice\n" + strings.Repeat("─", 100) + "\n❯ prompt"
-	var got []string
-	for _, l := range forPhone(text) {
-		got = append(got, l.String())
-	}
-	want := strings.TrimSpace(full) + " goes on here.\n\n  - a list item\n" + strings.TrimSpace(full) + "\nnotice\n" + strings.Repeat("─", 30) + "\n❯ prompt"
-	if strings.Join(got, "\n") != want {
-		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), want)
-	}
-}
-
-func TestScreenHTML(t *testing.T) {
-	text := "\x1b[0m\x1b[1m\x1b[38;2;255;0;0mred\x1b[0m <b> https://x.dev/pr/1.\r\n" +
-		"  \x1b[48;2;61;1;0m - gone          \x1b[0m\r\n" +
-		"\x1b[32mok\x1b[0m\x1b]0;title\x07\r\n\r\n"
-	got := screenHTML(forPhone(text), nil)
-	want := `<div><span style="color:#ff0000;font-weight:600">red</span> &lt;b&gt; ` +
-		`<a href="https://x.dev/pr/1" target="_blank" rel="noopener">https://x.dev/pr/1</a>.</div>` +
-		`<div class="bar" style="background:#3d0100;--h:5ch">   - gone</div>` +
-		`<div><span style="color:#3fb950">ok</span></div>`
-	if got != want {
-		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 
@@ -1467,8 +1071,8 @@ func TestTakeDestroyRequest(t *testing.T) {
 // first, and leaves the worktree as it was.
 func TestSaveWork(t *testing.T) {
 	primary, wt, run := gitRepoWithOrigin(t)
-	r, _ := findRepo(wt)
-	tg := &target{repo: r, cfg: defaultConfig(), path: wt, branch: "you/feat"}
+	r, _ := git.Find(wt)
+	tg := &target{repo: r, cfg: config.Default(), path: wt, branch: "you/feat"}
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", "b.txt")
 	run(wt, "commit", "-qm", "unpushed")
@@ -1476,7 +1080,7 @@ func TestSaveWork(t *testing.T) {
 	os.WriteFile(filepath.Join(wt, "new.txt"), []byte("new\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, ".gitignore"), []byte("ignored.txt\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, "ignored.txt"), []byte("x\n"), 0o644)
-	writeIn(wt, destroyRequestFile, []byte("{}"), 0o644)
+	git.WriteIn(wt, destroyRequestFile, []byte("{}"), 0o644)
 	before := changedFiles(tg)
 
 	ref, err := saveWork(tg)
@@ -1484,16 +1088,16 @@ func TestSaveWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	for file, want := range map[string]string{"a.txt": "changed", "b.txt": "b", "new.txt": "new"} {
-		if got, err := git(primary, "show", ref+":"+file); err != nil || got != want {
+		if got, err := git.Run(primary, "show", ref+":"+file); err != nil || got != want {
 			t.Errorf("%s in %s: %q %v", file, ref, got, err)
 		}
 	}
 	for _, file := range []string{"ignored.txt", destroyRequestFile} {
-		if _, err := git(primary, "show", ref+":"+file); err == nil {
+		if _, err := git.Run(primary, "show", ref+":"+file); err == nil {
 			t.Errorf("%s was saved", file)
 		}
 	}
-	if _, err := git(primary, "merge-base", "--is-ancestor", "you/feat", ref); err != nil {
+	if _, err := git.Run(primary, "merge-base", "--is-ancestor", "you/feat", ref); err != nil {
 		t.Error("the unpushed commit is not in the saved work")
 	}
 	if after := changedFiles(tg); !slices.Equal(before, after) {
@@ -1511,10 +1115,10 @@ func TestSaveWork(t *testing.T) {
 	}
 	run(primary, "update-ref", old, strings.TrimSpace(string(out)))
 	pruneSavedWork(primary)
-	if _, err := git(primary, "rev-parse", "--verify", old); err == nil {
+	if _, err := git.Run(primary, "rev-parse", "--verify", old); err == nil {
 		t.Error("old saved work was kept")
 	}
-	if _, err := git(primary, "rev-parse", "--verify", ref); err != nil {
+	if _, err := git.Run(primary, "rev-parse", "--verify", ref); err != nil {
 		t.Error("new saved work was deleted")
 	}
 }
@@ -1522,14 +1126,14 @@ func TestSaveWork(t *testing.T) {
 // Values from a worktree's env file go into teardown shell commands.
 func TestTeardownVarsInjection(t *testing.T) {
 	primary, wt, _ := gitRepoWithOrigin(t)
-	r, _ := findRepo(primary)
-	cfg := defaultConfig()
+	r, _ := git.Find(primary)
+	cfg := config.Default()
 	cfg.Ports = map[string]int{"PORT": 8000}
 	os.WriteFile(filepath.Join(primary, ".env"), []byte("DB=main_db\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, ".env"), []byte(
 		"AGENTCTL_SLOT=1; printf INJECTED #\nPORT=$(printf INJECTED)\nDB=\"x`printf INJECTED`\"\nNAME=myapp_wt1\n"), 0o644)
 	vars := teardownVars(&target{repo: r, cfg: cfg, path: wt, branch: "you/feat"})
-	out, err := exec.Command("sh", "-c", expand("printf '%s\\n' db{n} {PORT} {env.DB} {env.NAME}", vars)).CombinedOutput()
+	out, err := exec.Command("sh", "-c", config.Expand("printf '%s\\n' db{n} {PORT} {env.DB} {env.NAME}", vars)).CombinedOutput()
 	if err != nil || strings.Contains(string(out), "INJECTED") {
 		t.Errorf("teardown ran injected commands: %q %v", out, err)
 	}
@@ -1555,14 +1159,14 @@ func TestWorktreeWritesStayInside(t *testing.T) {
 	if err := writeEnv(wt, ".env", map[string]string{"PORT": "31337"}); err == nil {
 		t.Error("writeEnv followed a link out of the worktree")
 	}
-	r := &Repo{Primary: filepath.Join(dir, "primary")}
-	if err := writeFiles(r, Config{Files: map[string]string{"local.conf": "X\n"}}, wt, nil); err == nil {
+	r := &git.Repo{Primary: filepath.Join(dir, "primary")}
+	if err := config.WriteFiles(r, config.Config{Files: map[string]string{"local.conf": "X\n"}}, wt, nil); err == nil {
 		t.Error("writeFiles followed a link out of the worktree")
 	}
-	if err := writeFiles(r, Config{Files: map[string]string{"up/outside": "X\n"}}, wt, nil); err == nil {
+	if err := config.WriteFiles(r, config.Config{Files: map[string]string{"up/outside": "X\n"}}, wt, nil); err == nil {
 		t.Error("writeFiles followed a parent link out of the worktree")
 	}
-	if err := writeFiles(r, Config{Files: map[string]string{"../outside": "X\n"}}, wt, nil); err == nil {
+	if err := config.WriteFiles(r, config.Config{Files: map[string]string{"../outside": "X\n"}}, wt, nil); err == nil {
 		t.Error("writeFiles wrote to ../")
 	}
 	if err := copyFile(filepath.Join(dir, "outside"), wt, "local.conf"); err == nil {
@@ -1588,7 +1192,7 @@ func TestDoctorAgentFromRepo(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
 	marker := filepath.Join(dir, "ran")
-	os.WriteFile(filepath.Join(dir, "probe"), []byte("#!/bin/sh\ntouch "+shellQuote(marker)+"\n"), 0o755)
+	os.WriteFile(filepath.Join(dir, "probe"), []byte("#!/bin/sh\ntouch "+config.ShellQuote(marker)+"\n"), 0o755)
 	d := &doctorReport{}
 	d.agent("./probe")
 	d.agent(filepath.Join(dir, "probe"))
@@ -1687,11 +1291,11 @@ func TestLostWorkAfterSquashMerge(t *testing.T) {
 	os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	r, err := findRepo(repo)
+	r, err := git.Find(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tg := &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: "feat"}
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: "feat"}
 	if p := lostWork(tg, false); len(p) != 0 {
 		t.Errorf("merged PR has the commits: %q", p)
 	}
@@ -1718,12 +1322,12 @@ func TestDiffBase(t *testing.T) {
 	run(primary, "commit", "-q", "--allow-empty", "-m", "one")
 	run(primary, "worktree", "add", "-q", "-b", "feat", wt)
 	run(wt, "commit", "-q", "--allow-empty", "-m", "work")
-	r, err := findRepo(wt)
+	r, err := git.Find(wt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	tg := &target{repo: r, path: r.Checkout, branch: r.Branch}
-	ref := func() string { out, _ := git(wt, "rev-parse", "--verify", "--quiet", diffBaseRef); return out }
+	ref := func() string { out, _ := git.Run(wt, "rev-parse", "--verify", "--quiet", diffBaseRef); return out }
 
 	setDiffBase(tg, false)
 	if ref() != "" {
@@ -1733,7 +1337,7 @@ func TestDiffBase(t *testing.T) {
 	if base := run(primary, "rev-parse", "main"); ref() != base {
 		t.Errorf("base = %q, want main %q", ref(), base)
 	}
-	if _, err := git(primary, "rev-parse", "--verify", "--quiet", diffBaseRef); err == nil {
+	if _, err := git.Run(primary, "rev-parse", "--verify", "--quiet", diffBaseRef); err == nil {
 		t.Errorf("the ref is visible in the primary checkout")
 	}
 	// main moves on and the branch is rebased onto it: the ref follows.
@@ -1746,7 +1350,7 @@ func TestDiffBase(t *testing.T) {
 }
 
 func TestParseGitHub(t *testing.T) {
-	cfg := defaultConfig()
+	cfg := config.Default()
 	for _, tt := range []struct {
 		args              []string
 		kind, id, repo    string
@@ -1788,7 +1392,7 @@ func TestParseGitHub(t *testing.T) {
 	if b := gh.Branch(time.Now()); b != "gh-30-login-fails-on-safari" {
 		t.Errorf("branch = %q", b)
 	}
-	if p := gh.Prompt(defaultConfig(), nil, nil); !strings.Contains(p, "gh issue view 30 --comments -R o/r") {
+	if p := gh.Prompt(config.Default(), nil, nil); !strings.Contains(p, "gh issue view 30 --comments -R o/r") {
 		t.Errorf("prompt:\n%s", p)
 	}
 	if s := gh.Summary(); s != "GitHub o/r#30 Login fails on Safari" {
@@ -1798,7 +1402,7 @@ func TestParseGitHub(t *testing.T) {
 
 func TestGitHubOwners(t *testing.T) {
 	dir := t.TempDir()
-	repos := []knownRepo{}
+	repos := []config.KnownRepo{}
 	for name, origin := range map[string]string{"navegante": "git@github.com:kolonialno/navegante.git", "other": "https://github.com/someone/navegante"} {
 		p := filepath.Join(dir, name)
 		_ = os.MkdirAll(p, 0o755)
@@ -1807,7 +1411,7 @@ func TestGitHubOwners(t *testing.T) {
 				t.Fatalf("%v %s", err, out)
 			}
 		}
-		repos = append(repos, knownRepo{Name: name, Path: p})
+		repos = append(repos, config.KnownRepo{Name: name, Path: p})
 	}
 	if got := githubOwners(repos, "KolonialNO/navegante"); len(got) != 1 || got[0].Name != "navegante" {
 		t.Errorf("githubOwners = %+v", got)
@@ -1825,7 +1429,7 @@ func TestLongPromptGoesInAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	a := &app{h: Herdr{}}
+	a := &app{h: mux.Herdr{}}
 
 	_, args := a.agentStart("claude", nil, "w1:p1", "eng-1", "Fix the bug.")
 	if len(args) != 1 || args[0] != "Fix the bug." {
@@ -1873,7 +1477,7 @@ func TestPromptFileKeepsEachPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	a := &app{h: Herdr{}}
+	a := &app{h: mux.Herdr{}}
 
 	first, err := a.promptFile("w1:p1", "claude", "First task.")
 	if err != nil {
@@ -1941,13 +1545,13 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	os.RemoveAll(gone)
 	// A prefix without a slash: slugify cuts the folder name at 60.
 	long := "hans-kristian-eng-1234-fix-the-checkout-flow-when-the-cart-is-empty"
-	run(lib, "worktree", "add", "-q", "-b", long, filepath.Join(lib, ".worktrees", slugify(long, 60)))
+	run(lib, "worktree", "add", "-q", "-b", long, filepath.Join(lib, ".worktrees", config.Slugify(long, 60)))
 
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.ReposDirs = []string{root}
 	a := &app{cfg: cfg}
-	a.r, _ = findRepo(shop)
-	wtRoot := cfg.worktreeRoot(a.r)
+	a.r, _ = git.Find(shop)
+	wtRoot := cfg.WorktreeRoot(a.r)
 
 	if got := a.freeBranch("you/fresh", wtRoot, true); got != "you/fresh" {
 		t.Errorf("free name: %q", got)
@@ -1977,7 +1581,7 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	}
 	// Running an issue again reopens its -N worktree; a prompt gets the next free name.
 	first := a.freeBranch("you/browser-test", wtRoot, true)
-	run(shop, "worktree", "add", "-q", "-b", first, filepath.Join(wtRoot, slugify(first[4:], 60)))
+	run(shop, "worktree", "add", "-q", "-b", first, filepath.Join(wtRoot, config.Slugify(first[4:], 60)))
 	if got := a.freeBranch("you/browser-test", wtRoot, true); got != first {
 		t.Errorf("second run (reopen): %q, want %q", got, first)
 	}
@@ -2012,11 +1616,11 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 	runGit("init", "-q", "-b", "main")
 	runGit("commit", "-q", "--allow-empty", "-m", "init")
 
-	r, err := findRepo(repo)
+	r, err := git.Find(repo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := defaultConfig()
+	cfg := config.Default()
 	cfg.BranchPrefix = "you/"
 	cfg.ReposDirs = []string{t.TempDir()}
 
@@ -2039,7 +1643,7 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 		if !strings.Contains(err.Error(), "agentctl destroy "+slug) {
 			t.Errorf("error after worktree creation missing destroy hint: %v", err)
 		}
-		if wt := r.FindWorktree(want); wt == nil || !dirExists(wt.Path) {
+		if wt := r.FindWorktree(want); wt == nil || !config.DirExists(wt.Path) {
 			t.Fatalf("expected worktree for %s", want)
 		}
 	}
@@ -2074,7 +1678,7 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"you/same-concurrent-prompt", "you/same-concurrent-prompt-2", "you/same-concurrent-prompt-3"} {
-		if wt := r.FindWorktree(want); wt == nil || !dirExists(wt.Path) {
+		if wt := r.FindWorktree(want); wt == nil || !config.DirExists(wt.Path) {
 			t.Errorf("missing concurrent worktree for %s", want)
 		}
 	}
@@ -2100,15 +1704,15 @@ func TestAutoPRFeedbackOldName(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
 	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[repos.myrepo]\npr_feedback = true\n"), 0o644)
 	repo := t.TempDir()
-	cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	cfg, err := config.Load(&git.Repo{Primary: repo, Name: "myrepo"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !cfg.AutoPRFeedback || !strings.Contains(formatConfig(cfg), "auto_pr_feedback = true\n") {
-		t.Errorf("pr_feedback (the old name) not read:\n%s", formatConfig(cfg))
+	if !cfg.AutoPRFeedback || !strings.Contains(config.Format(cfg), "auto_pr_feedback = true\n") {
+		t.Errorf("pr_feedback (the old name) not read:\n%s", config.Format(cfg))
 	}
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("pr_feedback = true\nauto_pr_feedback = false\n"), 0o644)
-	cfg, err = loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+	cfg, err = config.Load(&git.Repo{Primary: repo, Name: "myrepo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2117,80 +1721,13 @@ func TestAutoPRFeedbackOldName(t *testing.T) {
 	}
 }
 
-func TestAgentStarted(t *testing.T) {
-	made := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
-	started := time.Date(2026, 11, 16, 7, 11, 0, 0, time.UTC)
-	touch := func(path string, at time.Time) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
+// Every harness hook in package main pairs its logs and reply callbacks.
+func TestHarnessHooksTable(t *testing.T) {
+	for _, h := range harness.All() {
+		hooks := hooksFor(h.Kind)
+		if (hooks.logs == nil) != (hooks.reply == nil) {
+			t.Errorf("%s: logs and reply go together", h.Name)
 		}
-		if err := os.WriteFile(path, []byte("x\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chtimes(path, at, at); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	wt := t.TempDir()
-	touch(filepath.Join(wt, ".git"), made)
-	if got, ok := agentStarted(wt); !ok || !got.Equal(made) {
-		t.Errorf("no task file: got %v %v, want when the worktree was made, %v", got, ok, made)
-	}
-	// An agent started again in an old worktree.
-	touch(filepath.Join(wt, taskFile), started)
-	if got, ok := agentStarted(wt); !ok || !got.Equal(started) {
-		t.Errorf("task file: got %v %v, want %v", got, ok, started)
-	}
-
-	// A link out of the worktree is not followed.
-	link := t.TempDir()
-	if err := os.Symlink(filepath.Join(wt, ".git"), filepath.Join(link, ".git")); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := agentStarted(link); ok {
-		t.Error("a .git link should give no time")
-	}
-
-	main := t.TempDir()
-	if err := os.Mkdir(filepath.Join(main, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := agentStarted(main); ok {
-		t.Error("a main checkout has no start time")
-	}
-}
-
-// Every harness has a name and a kind no other has, and what it says it can
-// do it can: efforts come with the flag that sets them.
-func TestHarnessTable(t *testing.T) {
-	seen := map[string]bool{}
-	for _, h := range harnesses {
-		for _, s := range uniq([]string{h.name, h.kind}) {
-			if seen[s] {
-				t.Errorf("%q is used twice", s)
-			}
-			seen[s] = true
-		}
-		if (h.efforts == nil) != (h.effort == nil) {
-			t.Errorf("%s: efforts and effort go together", h.name)
-		}
-		if h.providers != nil && !h.model {
-			t.Errorf("%s: providers without --model", h.name)
-		}
-		if (h.logs == nil) != (h.cost == nil) {
-			t.Errorf("%s: logs and cost go together", h.name)
-		}
-		if (h.logs == nil) != (h.reply == nil) {
-			t.Errorf("%s: logs and reply go together", h.name)
-		}
-		if got, ok := harnessFor(h.kind); !ok || got.name != h.name {
-			t.Errorf("harnessFor(%q) = %q, %v", h.kind, got.name, ok)
-		}
-	}
-	if h, ok := harnessFor("cursor"); ok || h.name != "cursor" || h.kind != "cursor" {
-		t.Errorf("an unknown harness keeps its name: %+v, %v", h, ok)
 	}
 }
 
@@ -2240,7 +1777,7 @@ func TestEnsureExtension(t *testing.T) {
 // locked one git keeps, so it fails and says what to run.
 func TestPruneWorktree(t *testing.T) {
 	primary, wt, run := gitRepoWithOrigin(t)
-	r := &Repo{Primary: primary}
+	r := &git.Repo{Primary: primary}
 	gone := r.FindWorktree("you/feat")
 	if gone == nil {
 		t.Fatal("no worktree for you/feat")
@@ -2252,7 +1789,7 @@ func TestPruneWorktree(t *testing.T) {
 	if r.FindWorktree("you/feat") != nil {
 		t.Error("git still lists the worktree")
 	}
-	if _, err := git(primary, "rev-parse", "--verify", "--quiet", "refs/heads/you/feat"); err != nil {
+	if _, err := git.Run(primary, "rev-parse", "--verify", "--quiet", "refs/heads/you/feat"); err != nil {
 		t.Error("the branch was deleted")
 	}
 

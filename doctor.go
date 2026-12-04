@@ -17,6 +17,15 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/harness"
+	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/phone"
+	"github.com/hanse/agentctl/internal/proxy"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 // doctor checks everything agentctl relies on and says how to fix what is
@@ -42,6 +51,12 @@ func (d *doctorReport) fail(msg, fix string) {
 	}
 }
 
+// Exported methods satisfy usage.DoctorReporter.
+func (d *doctorReport) Section(name string)  { d.section(name) }
+func (d *doctorReport) OK(msg string)        { d.ok(msg) }
+func (d *doctorReport) Warn(msg, fix string) { d.warn(msg, fix) }
+func (d *doctorReport) Fail(msg, fix string) { d.fail(msg, fix) }
+
 func (a *app) doctor() error {
 	d := &doctorReport{}
 	fmt.Println("agentctl doctor")
@@ -50,32 +65,32 @@ func (a *app) doctor() error {
 	self, _ := os.Executable()
 	if onPath, err := exec.LookPath("agentctl"); err != nil {
 		d.warn("agentctl is not on your PATH", "add ~/.local/bin to PATH, or run make install")
-	} else if !samePath(onPath, self) {
-		d.warn("agentctl on your PATH is "+tilde(onPath)+", not this build ("+tilde(self)+")", "run make install")
+	} else if !config.SamePath(onPath, self) {
+		d.warn("agentctl on your PATH is "+config.Tilde(onPath)+", not this build ("+config.Tilde(self)+")", "run make install")
 	} else {
-		d.ok("agentctl " + tilde(self))
+		d.ok("agentctl " + config.Tilde(self))
 	}
-	d.checkHerdr(Herdr{Session: a.o.session})
+	d.checkHerdr(mux.Herdr{Session: a.o.session})
 	d.tool("git", []string{"--version"}, true, "brew install git", "")
-	requiredKinds := uniq([]string{a.cfg.kind(), harnessKind(a.cfg.ReviewHarness)})
+	requiredKinds := uniq([]string{a.cfg.Kind(), harness.Kind(a.cfg.ReviewHarness)})
 	userHome, _ := os.UserHomeDir()
 	for _, kind := range requiredKinds {
 		d.agent(kind)
-		if h, ok := harnessFor(kind); ok && h.skillDir != "" && h.skillPath(userHome) == "" {
-			d.warn(h.name+" has not been set up yet, so it has no agentctl skill", "run "+h.kind+" once and log in")
+		if h, ok := harness.For(kind); ok && h.SkillDir != "" && h.SkillPath(userHome) == "" {
+			d.warn(h.Name+" has not been set up yet, so it has no agentctl skill", "run "+h.Kind+" once and log in")
 		}
 	}
-	if a.cfg.ReviewHarness == "" && a.cfg.kind() != "codex" {
+	if a.cfg.ReviewHarness == "" && a.cfg.Kind() != "codex" {
 		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_harness chooses")
 	}
 	// The other harnesses that are installed, so you know you can use them.
-	for _, h := range harnesses {
-		if !h.installed() || slices.Contains(requiredKinds, h.kind) || (h.kind == "codex" && a.cfg.ReviewHarness == "") {
+	for _, h := range harness.All() {
+		if !h.Installed() || slices.Contains(requiredKinds, h.Kind) || (h.Kind == "codex" && a.cfg.ReviewHarness == "") {
 			continue
 		}
-		d.tool(h.kind, []string{"--version"}, false, "", "use it with --harness "+h.name)
-		if h.skillDir != "" && h.skillPath(userHome) == "" {
-			d.warn(h.name+" has not been set up yet, so it has no agentctl skill", "run "+h.kind+" once and log in")
+		d.tool(h.Kind, []string{"--version"}, false, "", "use it with --harness "+h.Name)
+		if h.SkillDir != "" && h.SkillPath(userHome) == "" {
+			d.warn(h.Name+" has not been set up yet, so it has no agentctl skill", "run "+h.Kind+" once and log in")
 		}
 	}
 	if d.tool("gh", []string{"--version"}, false, "brew install gh", "needed for ship and gc") {
@@ -92,8 +107,8 @@ func (a *app) doctor() error {
 		d.ok("not on Linux: local names and notifications (the hub has them)")
 	}
 	if secrets := readSecrets(); len(secrets) > 0 {
-		d.section("Tokens from the hub (" + tilde(secretsPath()) + ")")
-		for _, k := range sortedKeys(secrets) {
+		d.section("Tokens from the hub (" + config.Tilde(secretsPath()) + ")")
+		for _, k := range config.SortedKeys(secrets) {
 			d.ok(k)
 		}
 		if secrets["CLAUDE_CODE_OAUTH_TOKEN"] == "" {
@@ -108,36 +123,36 @@ func (a *app) doctor() error {
 	}
 
 	d.section("Config")
-	home := filepath.Join(configHome(), "config.toml")
+	home := filepath.Join(config.ConfigHome(), "config.toml")
 	homeText, err := os.ReadFile(home)
-	hubText, hubErr := os.ReadFile(filepath.Join(configHome(), hubConfigFile))
+	hubText, hubErr := os.ReadFile(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if hubErr == nil {
 		first, _, _ := strings.Cut(string(hubText), "\n")
-		d.ok(tilde(filepath.Join(configHome(), hubConfigFile)) + ": " + firstNonEmpty(strings.TrimPrefix(first, "# agentctl "), "the hub's config"))
+		d.ok(config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)) + ": " + config.FirstNonEmpty(strings.TrimPrefix(first, "# agentctl "), "the hub's config"))
 		homeText = append(append(homeText, '\n'), hubText...)
 	}
 	switch {
 	case os.IsNotExist(err) && hubErr == nil:
 	case os.IsNotExist(err):
-		d.warn("no "+tilde(home)+" (defaults only)", "agentctl config init, in a repo you use")
+		d.warn("no "+config.Tilde(home)+" (defaults only)", "agentctl config init, in a repo you use")
 	default:
-		if cfg, err := loadConfig(&Repo{}); err != nil {
+		if cfg, err := config.Load(&git.Repo{}); err != nil {
 			d.fail("config does not load: "+err.Error(), "agentctl config edit")
 		} else {
-			d.ok(tilde(home) + " loads")
+			d.ok(config.Tilde(home) + " loads")
 			if cfg.OldPushURL != "" {
 				d.warn("push_url moved to the ntfy plugin: notifications no longer go there",
-					"in "+tilde(home)+": remove push_url, and add these two lines at the end:\n      [plugins.ntfy]\n      "+fmt.Sprintf("topic_url = %q", cfg.OldPushURL))
+					"in "+config.Tilde(home)+": remove push_url, and add these two lines at the end:\n      [plugins.ntfy]\n      "+fmt.Sprintf("topic_url = %q", cfg.OldPushURL))
 			}
 		}
 	}
 	known := map[string]bool{}
-	for _, kr := range knownRepos(a.cfg) {
+	for _, kr := range config.KnownRepos(a.cfg) {
 		known[kr.Name] = true
 	}
-	for _, name := range sectionNames(string(homeText)) {
-		r := &Repo{Name: name}
-		for _, kr := range knownRepos(a.cfg) {
+	for _, name := range config.SectionNames(string(homeText)) {
+		r := &git.Repo{Name: name}
+		for _, kr := range config.KnownRepos(a.cfg) {
 			if kr.Name == name {
 				r.Primary = kr.Path
 			}
@@ -147,10 +162,10 @@ func (a *app) doctor() error {
 				"set path in [repos."+name+"] or repos_dirs")
 			continue
 		}
-		if _, err := loadConfig(r); err != nil {
+		if _, err := config.Load(r); err != nil {
 			d.fail(fmt.Sprintf("[repos.%s] does not load: %v", name, err), "agentctl config edit")
 		} else {
-			d.ok(fmt.Sprintf("[repos.%s] → %s", name, tilde(r.Primary)))
+			d.ok(fmt.Sprintf("[repos.%s] → %s", name, config.Tilde(r.Primary)))
 		}
 	}
 
@@ -161,8 +176,8 @@ func (a *app) doctor() error {
 	} else if _, err := os.Stat(plist); err != nil {
 		d.warn("not set up to start at login", "agentctl watch --install")
 	} else if out, err := exec.Command("plutil", "-extract", "ProgramArguments.0", "raw", plist).Output(); err == nil {
-		if bin := strings.TrimSpace(string(out)); !samePath(bin, self) {
-			d.warn("the LaunchAgent runs "+tilde(bin)+", not this build", "agentctl watch --install")
+		if bin := strings.TrimSpace(string(out)); !config.SamePath(bin, self) {
+			d.warn("the LaunchAgent runs "+config.Tilde(bin)+", not this build", "agentctl watch --install")
 		} else {
 			d.ok("starts at login (" + watchLabel + ")")
 		}
@@ -180,19 +195,19 @@ func (a *app) doctor() error {
 	}
 
 	if mac {
-		d.checkUsageProxy()
+		usage.CheckProxy(d)
 	}
-	d.checkAgyUsage()
+	usage.CheckAgyStatusLine(d)
 	d.checkPlugins(a.cfg)
 
 	d.section("Agent skill and extension (destroy, ship, review from inside a worktree)")
 	for _, f := range agentFiles() {
 		if data, err := os.ReadFile(f.path); err != nil {
-			d.warn("not installed at "+tilde(f.path), "start any agent with agentctl, or run make install")
+			d.warn("not installed at "+config.Tilde(f.path), "start any agent with agentctl, or run make install")
 		} else if string(data) != f.text {
-			d.warn("out of date at "+tilde(f.path), "start any agent with agentctl, or run make install")
+			d.warn("out of date at "+config.Tilde(f.path), "start any agent with agentctl, or run make install")
 		} else {
-			d.ok("installed at " + tilde(f.path))
+			d.ok("installed at " + config.Tilde(f.path))
 		}
 	}
 
@@ -203,14 +218,14 @@ func (a *app) doctor() error {
 		d.warn(err.Error(), "")
 	} else {
 		d.ok("ready: shared worktrees get https://" + name + ":<port>")
-		if served := servedPorts(); served[remoteTailPort] {
-			d.ok(fmt.Sprintf("phone app: https://%s:%d", name, remoteTailPort))
+		if served := servedPorts(); served[phone.TailPort] {
+			d.ok(fmt.Sprintf("phone app: https://%s:%d", name, phone.TailPort))
 		} else {
 			d.ok("phone app is off (agentctl phone turns it on)")
 		}
 	}
 
-	if !isNode() {
+	if !fleet.IsNode() {
 		d.checkFleet(a.cfg)
 	}
 
@@ -229,7 +244,7 @@ func (a *app) doctor() error {
 	if a.r != nil {
 		d.section("This repo: " + a.r.Name)
 		d.checkRepo(a.r, a.cfg)
-		if _, err := loadConfig(a.r); isWorktreeConfigError(err) {
+		if _, err := config.Load(a.r); config.IsWorktreeConfigError(err) {
 			d.fail("the options of this worktree do not load: "+err.Error(), "fix or delete that file")
 		}
 	}
@@ -251,12 +266,12 @@ func (a *app) doctor() error {
 // may name any program, like ./probe in the checkout, so only harnesses
 // agentctl knows are run.
 func (d *doctorReport) agent(kind string) {
-	if !hasHarness(kind) {
-		d.warn(fmt.Sprintf("harness %q is not one agentctl knows (%s), so doctor does not run it", kind, strings.Join(harnessNames(), ", ")),
+	if !harness.Has(kind) {
+		d.warn(fmt.Sprintf("harness %q is not one agentctl knows (%s), so doctor does not run it", kind, strings.Join(harness.Names(), ", ")),
 			"set harness or review_harness to one of them")
 		return
 	}
-	d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the "+harnessName(kind)+" harness")
+	d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the "+harness.Name(kind)+" harness")
 }
 
 // tool checks that a command runs and shows its version. Required tools
@@ -283,7 +298,7 @@ func (d *doctorReport) tool(name string, versionArgs []string, required bool, fi
 	if err != nil {
 		// A broken install, like a Ruby gem's x86-only terminal-notifier on
 		// Apple Silicon, is found but does not run.
-		return problem(name + " at " + tilde(path) + " does not run")
+		return problem(name + " at " + config.Tilde(path) + " does not run")
 	}
 	version := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
 	d.ok(strings.TrimSpace(name + " " + strings.TrimPrefix(version, name+" ")))
@@ -307,24 +322,26 @@ func (d *doctorReport) checkSystemd() {
 }
 
 // checkFleet lists the other machines and whether they answer.
-func (d *doctorReport) checkFleet(cfg Config) {
-	others := remoteMachines(cfg)
+func (d *doctorReport) checkFleet(cfg config.Config) {
+	others := fleet.RemoteMachines(cfg)
 	if len(others) == 0 {
 		return
 	}
 	d.section("Other machines (agentctl machine list)")
-	for _, res := range eachMachine(others, 10*time.Second, fetchInfo) {
+	for _, res := range fleet.EachMachine(others, 10*time.Second, func(ctx context.Context, m fleet.Machine) (*fleet.NodeInfo, error) {
+		return fleet.FetchInfo(ctx, m, version)
+	}) {
 		switch {
-		case res.err != nil:
-			d.warn(res.err.Error(), "agentctl doctor --on "+res.m.Name)
-		case !res.val.Watch:
-			d.warn(res.m.Name+": its watch service is not running", "agentctl machine sync "+res.m.Name)
+		case res.Err != nil:
+			d.warn(res.Err.Error(), "agentctl doctor --on "+res.Machine.Name)
+		case !res.Val.Watch:
+			d.warn(res.Machine.Name+": its watch service is not running", "agentctl machine sync "+res.Machine.Name)
 		default:
-			d.ok(fmt.Sprintf("%s: agentctl %s, %d agents", res.m.Name, res.val.Version, res.val.Agents))
+			d.ok(fmt.Sprintf("%s: agentctl %s, %d agents", res.Machine.Name, res.Val.Version, res.Val.Agents))
 		}
 	}
 	for name := range cfg.Machines {
-		if name == "local" || name == localName() {
+		if name == "local" || name == fleet.LocalName() {
 			continue
 		}
 		found := false
@@ -340,9 +357,9 @@ func (d *doctorReport) checkFleet(cfg Config) {
 // doctorAll runs doctor here and on every other machine.
 func (a *app) doctorAll() error {
 	failed := 0
-	for _, m := range machines(a.cfg) {
+	for _, m := range fleet.Machines(a.cfg) {
 		fmt.Printf("\n━━ %s ━━\n", m.Name)
-		if err := m.run("doctor"); err != nil {
+		if err := m.Run("doctor"); err != nil {
 			failed++
 		}
 	}
@@ -352,7 +369,7 @@ func (a *app) doctorAll() error {
 	return nil
 }
 
-func (d *doctorReport) checkHerdr(h Herdr) {
+func (d *doctorReport) checkHerdr(h mux.Herdr) {
 	if _, err := exec.LookPath("herdr"); err != nil {
 		d.fail("herdr not found", "https://herdr.dev")
 		return
@@ -418,9 +435,9 @@ func (d *doctorReport) checkProxy(port int) {
 	}
 }
 
-func (d *doctorReport) checkRepo(r *Repo, cfg Config) {
-	if _, err := git(r.Primary, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err != nil {
-		if _, err := git(r.Primary, "remote", "get-url", "origin"); err == nil {
+func (d *doctorReport) checkRepo(r *git.Repo, cfg config.Config) {
+	if _, err := git.Run(r.Primary, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"); err != nil {
+		if _, err := git.Run(r.Primary, "remote", "get-url", "origin"); err == nil {
 			d.warn("origin's default branch is unknown, so new branches start from HEAD", "git remote set-head origin --auto")
 		} else {
 			d.warn("no origin remote: new branches start from HEAD, and ship/gc cannot work", "")
@@ -432,13 +449,13 @@ func (d *doctorReport) checkRepo(r *Repo, cfg Config) {
 		d.warn("no config for this repo: only ports in .env files are detected", "agentctl config init")
 	}
 	bases := cfg.Ports
-	if !cfg.portsSet {
+	if !cfg.PortsSet {
 		bases = detectPorts(r, cfg)
 	}
 	if len(bases) == 0 {
 		d.warn("no ports to move per worktree: parallel dev servers will clash", "set [ports] in the config")
 	} else {
-		d.ok(fmt.Sprintf("ports per worktree: %s", strings.Join(sortedKeys(bases), ", ")))
+		d.ok(fmt.Sprintf("ports per worktree: %s", strings.Join(config.SortedKeys(bases), ", ")))
 	}
 	switch {
 	case cfg.Dev == "":
@@ -446,7 +463,7 @@ func (d *doctorReport) checkRepo(r *Repo, cfg Config) {
 	case cfg.WebPort == "":
 		d.warn("no web_port: agentctl dev works, but without a local name", "set web_port in the config")
 	default:
-		d.ok(fmt.Sprintf("dev: %s, served at %s", cfg.Dev, cfg.webURL(hostName(r.Name, "<name>"))))
+		d.ok(fmt.Sprintf("dev: %s, served at %s", cfg.Dev, cfg.WebURL(config.HostName(r.Name, "<name>"))))
 	}
 	for _, c := range append(append([]string{}, cfg.Prepare...), cfg.Setup...) {
 		fields := strings.Fields(c)
@@ -477,13 +494,13 @@ func uniq(list []string) []string {
 // checkHTTPS makes sure the https proxy answers with agentctl's certificate
 // and that macOS trusts it.
 func (d *doctorReport) checkHTTPS(port int) {
-	ca, err := loadOrCreateCA()
+	ca, err := proxy.LoadOrCreateCA()
 	if err != nil {
 		d.fail("no https: "+err.Error(), "")
 		return
 	}
 	pool := x509.NewCertPool()
-	pool.AddCert(ca.cert)
+	pool.AddCert(ca.Cert)
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", fmt.Sprintf("127.0.0.1:%d", port),
 		&tls.Config{RootCAs: pool, ServerName: "agentctl-doctor.local"})
 	if err != nil {
@@ -492,12 +509,12 @@ func (d *doctorReport) checkHTTPS(port int) {
 	}
 	conn.Close()
 	d.ok(fmt.Sprintf("https answers on port %d", port))
-	if caTrusted() {
+	if proxy.CATrusted() {
 		d.ok("macOS trusts its certificates (Safari, Chrome)")
 		if os.Getenv("NODE_EXTRA_CA_CERTS") == "" || os.Getenv("REQUESTS_CA_BUNDLE") == "" {
-			d.warn("command line tools (Node, Python, HTTPie) do not trust it yet", "add to your shell profile:\n      "+strings.ReplaceAll(shellTrustLines(), "\n", "\n      "))
+			d.warn("command line tools (Node, Python, HTTPie) do not trust it yet", "add to your shell profile:\n      "+strings.ReplaceAll(proxy.ShellTrustLines(), "\n", "\n      "))
 		}
-		if missing := firefoxMissingKeychain(); len(missing) > 0 {
+		if missing := proxy.FirefoxMissingKeychain(); len(missing) > 0 {
 			d.warn("Firefox does not trust the macOS keychain in profile(s) "+strings.Join(missing, ", "), "agentctl watch --trust, then restart Firefox")
 		}
 	} else {

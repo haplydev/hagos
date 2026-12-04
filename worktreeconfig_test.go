@@ -8,6 +8,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // worktreeConfigEnv is a repo with a worktree and auto_pr_feedback = true in
@@ -29,7 +34,7 @@ func worktreeConfigEnv(t *testing.T) (primary, wt string, run func(dir string, a
 // writeSettings writes the saved options of a worktree.
 func writeSettings(t *testing.T, wt, text string) {
 	t.Helper()
-	file := worktreeConfigFile(wt)
+	file := config.WorktreeConfigFile(wt)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +77,7 @@ func TestParseSetting(t *testing.T) {
 
 func TestSettingsRefused(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
-	r, _ := findRepo(wt)
+	r, _ := git.Find(wt)
 	for _, kv := range []string{"digest.at=[]", "plugins.slack.on=true", "machines.vm-1.max_agents=1", `repos_dirs=["~/x"]`, "default_repo=x",
 		"new_repos_dir=x", "worktree_dir=x", "loops.ux.on=true", "proxy_port=1", "https_port=1", "account=work", "default_machine=vm-1",
 		"repos.x.auto_review=true", "path=x", "backend=rex", "push_url=x", "env_file=x"} {
@@ -83,9 +88,9 @@ func TestSettingsRefused(t *testing.T) {
 			t.Errorf("-c %s: %v", kv, err)
 		}
 		// Nor in the file itself.
-		text, _ := settingsTOML(o.set)
+		text, _ := config.SettingsTOML(o.set)
 		writeSettings(t, wt, text)
-		if _, err := loadConfig(r); err == nil || !strings.Contains(err.Error(), worktreeConfigFile(wt)+": "+key+" belongs") {
+		if _, err := config.Load(r); err == nil || !strings.Contains(err.Error(), config.WorktreeConfigFile(wt)+": "+key+" belongs") {
 			t.Errorf("the saved file with %s: %v", kv, err)
 		}
 	}
@@ -112,7 +117,7 @@ func TestWorktreeLayer(t *testing.T) {
 	other := filepath.Join(primary, ".worktrees", "other")
 	run(primary, "worktree", "add", "-q", "-b", "you/other", other)
 	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("auto_review_rounds = 2\nauto_review = true\n[env]\nB = \"repo\"\n"), 0o644)
-	r, _ := findRepo(wt)
+	r, _ := git.Find(wt)
 
 	o := startOptions(t, "-c", "auto_pr_feedback=false", "-c", "auto_review_rounds=3", "-c", "env.C=wt", "-b", "you/feat")
 	cfg, err := o.startConfig(r)
@@ -123,14 +128,14 @@ func TestWorktreeLayer(t *testing.T) {
 	if err := a.saveSettings(wt); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(worktreeConfigFile(wt)); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(config.WorktreeConfigFile(wt)); err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf("the file others can read: %v, %v", info, err)
 	}
 
 	// The watch service: this worktree's options, and only here.
 	target := func(path string) *target {
 		t.Helper()
-		tg, err := targetFor(Workspace{Worktree: &WorkspaceWorktree{CheckoutPath: path, IsLinked: true}})
+		tg, err := targetFor(mux.Workspace{Worktree: &mux.WorkspaceWorktree{CheckoutPath: path, IsLinked: true}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +148,7 @@ func TestWorktreeLayer(t *testing.T) {
 	if want := map[string]string{"A": "home", "B": "repo", "C": "wt"}; !reflect.DeepEqual(got.Env, want) {
 		t.Errorf("env = %v, want %v", got.Env, want)
 	}
-	if last := got.Sources[len(got.Sources)-1]; last != worktreeConfigFile(wt) || len(got.Sources) != 3 {
+	if last := got.Sources[len(got.Sources)-1]; last != config.WorktreeConfigFile(wt) || len(got.Sources) != 3 {
 		t.Errorf("sources = %v", got.Sources)
 	}
 	for _, path := range []string{other, primary} {
@@ -154,12 +159,12 @@ func TestWorktreeLayer(t *testing.T) {
 
 	// agentctl config in the worktree lists the file.
 	a = &app{r: r, cfg: got}
-	if out := captureStdout(t, func() { _ = a.configCmd(nil) }); !strings.Contains(out, tilde(worktreeConfigFile(wt))+"\n") ||
+	if out := captureStdout(t, func() { _ = a.configCmd(nil) }); !strings.Contains(out, config.Tilde(config.WorktreeConfigFile(wt))+"\n") ||
 		!strings.Contains(out, "auto_review_rounds = 3\n") {
 		t.Errorf("config:\n%s", out)
 	}
 	// A list of other checkouts from here does not use them.
-	if pr, _ := findRepo(primary); !a.cfgFor(pr).AutoPRFeedback {
+	if pr, _ := git.Find(primary); !a.cfgFor(pr).AutoPRFeedback {
 		t.Error("cfgFor gave the main checkout this worktree's options")
 	}
 
@@ -183,7 +188,7 @@ func TestWorktreeLayer(t *testing.T) {
 
 	// A file that does not load says which one it is.
 	writeSettings(t, wt, "auto_review = \n")
-	if _, err := loadConfig(r); err == nil || !strings.Contains(err.Error(), worktreeConfigFile(wt)) {
+	if _, err := config.Load(r); err == nil || !strings.Contains(err.Error(), config.WorktreeConfigFile(wt)) {
 		t.Errorf("broken file: %v", err)
 	}
 }
@@ -192,11 +197,11 @@ func TestWorktreeLayer(t *testing.T) {
 // commands that run outside its sandbox. So nothing there sets options.
 func TestNoOptionsFromTheWorktree(t *testing.T) {
 	_, wt, run := worktreeConfigEnv(t)
-	r, _ := findRepo(wt)
+	r, _ := git.Find(wt)
 	bad := "teardown = [\"touch x\"]\nreview_args = [\"--dangerous\"]\nauto_merge = true\n"
 	check := func(what string) {
 		t.Helper()
-		tg, err := targetFor(Workspace{Worktree: &WorkspaceWorktree{CheckoutPath: wt, IsLinked: true}})
+		tg, err := targetFor(mux.Workspace{Worktree: &mux.WorkspaceWorktree{CheckoutPath: wt, IsLinked: true}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,8 +209,8 @@ func TestNoOptionsFromTheWorktree(t *testing.T) {
 			t.Errorf("%s set teardown %v, review_args %v, auto_merge %v", what, c.Teardown, c.ReviewArgs, c.AutoMerge)
 		}
 	}
-	for _, name := range []string{".agentctl/config.toml", ".agentctl.toml", filepath.Base(worktreeConfigFile(wt)), "worktrees/" + filepath.Base(worktreeConfigFile(wt))} {
-		writeIn(wt, name, []byte(bad), 0o644)
+	for _, name := range []string{".agentctl/config.toml", ".agentctl.toml", filepath.Base(config.WorktreeConfigFile(wt)), "worktrees/" + filepath.Base(config.WorktreeConfigFile(wt))} {
+		git.WriteIn(wt, name, []byte(bad), 0o644)
 	}
 	check("a file the agent wrote")
 	run(wt, "add", "-f", ".")
@@ -227,15 +232,15 @@ func TestBrokenWorktreeOptions(t *testing.T) {
 	primary, wt, _ := worktreeConfigEnv(t)
 	t.Setenv("PATH", gitOnlyPath(t))
 	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("teardown = [\"true\"]\n"), 0o644)
-	r, _ := findRepo(wt)
+	r, _ := git.Find(wt)
 	for _, text := range []string{"auto_review = \n", "teardown = [\"false\"]\nnope = 1\n"} {
 		writeSettings(t, wt, text)
-		cfg, err := loadConfig(r)
-		if !isWorktreeConfigError(err) || !slices.Equal(cfg.Teardown, []string{"true"}) {
+		cfg, err := config.Load(r)
+		if !config.IsWorktreeConfigError(err) || !slices.Equal(cfg.Teardown, []string{"true"}) {
 			t.Errorf("%q: %v, teardown %v; want the repo's config", text, err, cfg.Teardown)
 		}
 	}
-	a := &app{cfg: defaultConfig(), h: gcMux{}, o: options{dryRun: true}}
+	a := &app{cfg: config.Default(), h: gcMux{}, o: options{dryRun: true}}
 	if _, err := a.resolve(wt); err == nil {
 		t.Error("resolve took a worktree whose options do not load")
 	}
@@ -247,14 +252,14 @@ func TestBrokenWorktreeOptions(t *testing.T) {
 	if !strings.Contains(out, `run teardown ["true"]`) {
 		t.Errorf("destroy: %s", out)
 	}
-	a = &app{r: r, cfg: defaultConfig(), h: gcMux{}}
+	a = &app{r: r, cfg: config.Default(), h: gcMux{}}
 	remove, keep := a.gcPlan(nil)
 	if len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, "do not load") {
 		t.Errorf("gc: remove %v, keep %v", remove, keep)
 	}
 
 	// The watch service tells you, once.
-	_, err := loadConfig(r)
+	_, err := config.Load(r)
 	var told int
 	for range 3 {
 		out := captureStdout(t, func() { a.tellBroken(wt, err) })
@@ -267,15 +272,15 @@ func TestBrokenWorktreeOptions(t *testing.T) {
 	}
 
 	// A folder there goes too.
-	os.Remove(worktreeConfigFile(wt))
-	os.MkdirAll(filepath.Join(worktreeConfigFile(wt), "x"), 0o755)
-	if _, err := loadConfig(r); !isWorktreeConfigError(err) {
+	os.Remove(config.WorktreeConfigFile(wt))
+	os.MkdirAll(filepath.Join(config.WorktreeConfigFile(wt), "x"), 0o755)
+	if _, err := config.Load(r); !config.IsWorktreeConfigError(err) {
 		t.Errorf("a folder: %v", err)
 	}
-	if err := forgetSettings(wt); err != nil {
+	if err := config.ForgetSettings(wt); err != nil {
 		t.Error(err)
 	}
-	if _, err := loadConfig(r); err != nil {
+	if _, err := config.Load(r); err != nil {
 		t.Error(err)
 	}
 }
@@ -284,15 +289,15 @@ func TestBrokenWorktreeOptions(t *testing.T) {
 func TestSettingsGoWithTheWorktree(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
 	t.Setenv("HOME", t.TempDir()) // agents keep which folders they trust there
-	r, _ := findRepo(wt)
+	r, _ := git.Find(wt)
 	writeSettings(t, wt, "auto_review = true\n")
 	a := &app{h: gcMux{}}
 	captureStdout(t, func() {
-		if err := a.removeWorktree(&target{repo: r, cfg: defaultConfig(), path: wt, branch: r.Branch}, false); err != nil {
+		if err := a.removeWorktree(&target{repo: r, cfg: config.Default(), path: wt, branch: r.Branch}, false); err != nil {
 			t.Error(err)
 		}
 	})
-	if _, err := os.Stat(worktreeConfigFile(wt)); !os.IsNotExist(err) {
+	if _, err := os.Stat(config.WorktreeConfigFile(wt)); !os.IsNotExist(err) {
 		t.Errorf("the options are left: %v", err)
 	}
 }
@@ -301,7 +306,7 @@ func TestSettingsGoWithTheWorktree(t *testing.T) {
 func TestReuseChecksModel(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
 	writeSettings(t, wt, "harness = \"codex\"\n")
-	r, _ := findRepo(wt)
+	r, _ := git.Find(wt)
 	for model, ok := range map[string]bool{"openai/gpt-5.2-codex": true, "anthropic/opus": false} {
 		o := startOptions(t, "-m", model, "-c", "auto_review=true", "-b", "you/feat", "-n")
 		cfg, err := o.startConfig(r)
@@ -320,7 +325,7 @@ func TestReuseChecksModel(t *testing.T) {
 			if err := a.launch(Task{}); err == nil {
 				t.Errorf("--model %s started", model)
 			}
-			if got, _ := loadConfig(r); got.AutoReview {
+			if got, _ := config.Load(r); got.AutoReview {
 				t.Error("saved -c of a start that was refused")
 			}
 		}
@@ -333,7 +338,7 @@ func TestDetachChecksModel(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
 	t.Setenv("AGENTCTL_MACHINE", "mac")
 	t.Setenv("AGENTCTL_MACHINES", "[]")
-	r, _ := findRepo(wt)
+	r, _ := git.Find(wt)
 	check := func(vm, ok bool, argv ...string) {
 		t.Helper()
 		o := startOptions(t, argv...)
@@ -342,7 +347,7 @@ func TestDetachChecksModel(t *testing.T) {
 			t.Fatal(err)
 		}
 		if vm {
-			cfg.Machines = map[string]MachineConfig{"vm-1": {Target: "vm-1"}}
+			cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "vm-1"}}
 		}
 		if err := (&app{o: o, r: r, cfg: cfg}).checkDetach(); (err == nil) != ok {
 			t.Errorf("%v (other machine: %v) = %v, want ok %v", argv, vm, err, ok)
@@ -380,8 +385,8 @@ func TestGCWorktreeConfig(t *testing.T) {
 	other := filepath.Join(primary, ".worktrees", "other")
 	run(primary, "worktree", "add", "-q", "-b", "you/other", other)
 	writeSettings(t, wt, "teardown = [\"true\"]\nauto_gc = true\n")
-	r, _ := findRepo(wt)
-	cfg, err := loadConfig(r)
+	r, _ := git.Find(wt)
+	cfg, err := config.Load(r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,16 +399,16 @@ func TestGCWorktreeConfig(t *testing.T) {
 	if want := map[string]int{"feat": 1, "other": 0}; !reflect.DeepEqual(got, want) {
 		t.Errorf("teardown commands = %v, want %v", got, want)
 	}
-	remove, _ = a.gcPlan(func(c Config) bool { return c.AutoGC })
+	remove, _ = a.gcPlan(func(c config.Config) bool { return c.AutoGC })
 	if len(remove) != 1 || filepath.Base(remove[0].t.path) != "feat" {
 		t.Errorf("auto gc: %v, want only feat", remove)
 	}
 }
 
-type gcMux struct{ Mux }
+type gcMux struct{ mux.Mux }
 
-func (gcMux) Workspaces() ([]Workspace, error) { return nil, nil }
-func (gcMux) Agents() ([]Agent, error)         { return nil, nil }
+func (gcMux) Workspaces() ([]mux.Workspace, error) { return nil, nil }
+func (gcMux) Agents() ([]mux.Agent, error)         { return nil, nil }
 
 // gitOnlyPath is a PATH without gh, so nothing asks GitHub.
 func gitOnlyPath(t *testing.T) string {
@@ -429,13 +434,13 @@ func TestSettingsInQueue(t *testing.T) {
 	if got := queueArgs(argv); !reflect.DeepEqual(got, want) {
 		t.Errorf("queueArgs = %q, want %q", got, want)
 	}
-	if got := forwardArgs([]string{"--on", "vm-1", "-c", "auto_review=false", "fix"}, ""); !reflect.DeepEqual(got, []string{"-c", "auto_review=false", "fix"}) {
+	if got := fleet.ForwardArgs([]string{"--on", "vm-1", "-c", "auto_review=false", "fix"}, ""); !reflect.DeepEqual(got, []string{"-c", "auto_review=false", "fix"}) {
 		t.Errorf("forwardArgs = %q", got)
 	}
 
 	a := &app{o: startOptions(t, argv...), h: agentsMux{}}
 	captureStdout(t, func() {
-		if err := a.enqueue(argv, "myapp", "", &noRoomError{msg: "full"}); err != nil {
+		if err := a.enqueue(argv, "myapp", "", &fleet.NoRoomError{Msg: "full"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -461,9 +466,9 @@ func TestPRFeedbackPerWorktree(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 
 	a := &app{h: gcMux{}}
-	var wss []Workspace
+	var wss []mux.Workspace
 	for _, p := range []string{wt, other} {
-		wss = append(wss, Workspace{WorkspaceID: p, Worktree: &WorkspaceWorktree{CheckoutPath: p, IsLinked: true}})
+		wss = append(wss, mux.Workspace{WorkspaceID: p, Worktree: &mux.WorkspaceWorktree{CheckoutPath: p, IsLinked: true}})
 	}
 	a.prFeedback(wss, nil, nil, nil)
 	feedbackRunning.Lock() // waits for its goroutine
@@ -480,16 +485,16 @@ type openMux struct {
 	err error
 }
 
-func (m openMux) WorktreeOpen(_, _, _ string) (*Opened, error) {
-	o := &Opened{}
+func (m openMux) WorktreeOpen(_, _, _ string) (*mux.Opened, error) {
+	o := &mux.Opened{}
 	o.Workspace.WorkspaceID = "w1"
 	return o, m.err
 }
 
 func TestStartSavesSettings(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
-	r, _ := findRepo(wt)
-	start := func(h Mux, argv ...string) error {
+	r, _ := git.Find(wt)
+	start := func(h mux.Mux, argv ...string) error {
 		t.Helper()
 		o := startOptions(t, argv...)
 		cfg, err := o.startConfig(r)
@@ -503,7 +508,7 @@ func TestStartSavesSettings(t *testing.T) {
 	}
 	feedback := func(path string) bool {
 		t.Helper()
-		cfg, err := loadConfig(r.worktree(GitWorktree{Path: path}))
+		cfg, err := config.Load(r.WorktreeRepo(git.Worktree{Path: path}))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -515,7 +520,7 @@ func TestStartSavesSettings(t *testing.T) {
 	fresh := filepath.Join(r.Primary, ".worktrees", "new")
 	writeSettings(t, fresh, "auto_review = true\n")
 	stop := errors.New("stop here")
-	if err := start(openMux{err: stop}, "-n", "-c", "auto_pr_feedback=false", "-b", "you/new"); err != nil || dirExists(fresh) {
+	if err := start(openMux{err: stop}, "-n", "-c", "auto_pr_feedback=false", "-b", "you/new"); err != nil || config.DirExists(fresh) {
 		t.Fatalf("dry run: %v", err)
 	}
 	if err := start(openMux{err: stop}, "-c", "auto_pr_feedback=false", "-b", "you/new"); !errors.Is(err, stop) {
@@ -524,12 +529,12 @@ func TestStartSavesSettings(t *testing.T) {
 	if feedback(fresh) {
 		t.Error("the new worktree did not get auto_pr_feedback = false")
 	}
-	if cfg, _ := loadConfig(r.worktree(GitWorktree{Path: fresh})); cfg.AutoReview {
+	if cfg, _ := config.Load(r.WorktreeRepo(git.Worktree{Path: fresh})); cfg.AutoReview {
 		t.Error("the new worktree got the options of an older one")
 	}
 
 	// One that is there already, also while an agent runs in it.
-	running := openMux{agents: []Agent{{Name: "x", WorkspaceID: "w1"}}}
+	running := openMux{agents: []mux.Agent{{Name: "x", WorkspaceID: "w1"}}}
 	if err := start(running, "-n", "-c", "auto_pr_feedback=false", "-b", "you/feat"); err != nil || !feedback(wt) {
 		t.Errorf("dry run: %v, saved %v", err, !feedback(wt))
 	}

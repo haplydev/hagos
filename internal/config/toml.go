@@ -1,0 +1,265 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+// ValidTOML checks that text parses as TOML.
+func ValidTOML(text string) error {
+	var v map[string]any
+	_, err := toml.Decode(text, &v)
+	return err
+}
+
+// WriteTOML validates text as TOML, saves a .bak copy of any existing file,
+// and writes text to path.
+func WriteTOML(path, text string) error {
+	if err := ValidTOML(text); err != nil {
+		return fmt.Errorf("not written: the result for %s would not be valid TOML (%v). This is a bug in agentctl", Tilde(path), err)
+	}
+	if old, err := os.ReadFile(path); err == nil && len(old) > 0 {
+		if err := os.WriteFile(path+".bak", old, 0o644); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, []byte(text), 0o644)
+}
+
+var tableHeader = regexp.MustCompile(`(?m)^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*$`)
+
+// HeaderLocs finds table headers like tableHeader.FindAllStringSubmatchIndex,
+// but skips lines inside strings: a [files] entry often holds a whole file,
+// and its "[env]" line is not a header.
+func HeaderLocs(text string) [][]int {
+	strs := StringRanges(text)
+	var locs [][]int
+	for _, loc := range tableHeader.FindAllStringSubmatchIndex(text, -1) {
+		if !InString(strs, loc[0]+strings.Index(text[loc[0]:], "[")) {
+			locs = append(locs, loc)
+		}
+	}
+	return locs
+}
+
+// ReplaceHeaders replaces table headers outside string literals.
+func ReplaceHeaders(text string, f func(h, key string) string) string {
+	var b strings.Builder
+	last := 0
+	for _, loc := range HeaderLocs(text) {
+		b.WriteString(text[last:loc[0]])
+		b.WriteString(f(text[loc[0]:loc[1]], text[loc[2]:loc[3]]))
+		last = loc[1]
+	}
+	return b.String() + text[last:]
+}
+
+// StringRanges finds where the TOML strings in text are, as [start, end).
+func StringRanges(text string) [][2]int {
+	var ranges [][2]int
+	for i := 0; i < len(text); {
+		switch c := text[i]; {
+		case c == '#':
+			j := strings.IndexByte(text[i:], '\n')
+			if j < 0 {
+				return ranges
+			}
+			i += j
+		case strings.HasPrefix(text[i:], `"""`) || strings.HasPrefix(text[i:], `'''`):
+			q, j := text[i:i+3], i+3
+			for {
+				k := strings.Index(text[j:], q)
+				if k < 0 {
+					j = len(text)
+					break
+				}
+				if j += k; q == `"""` && escaped(text, j) {
+					j++
+					continue
+				}
+				// Up to two quotes right before the closing ones belong to the string.
+				for n := 0; n < 2 && j+3 < len(text) && text[j+3] == q[0]; n++ {
+					j++
+				}
+				j += 3
+				break
+			}
+			ranges = append(ranges, [2]int{i, j})
+			i = j
+		case c == '"' || c == '\'':
+			j := i + 1
+			for j < len(text) && text[j] != c && text[j] != '\n' {
+				if c == '"' && text[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			ranges = append(ranges, [2]int{i, j + 1})
+			i = j + 1
+		default:
+			i++
+		}
+	}
+	return ranges
+}
+
+// escaped reports whether text[i] comes after an odd number of backslashes.
+func escaped(text string, i int) bool {
+	n := 0
+	for i-n > 0 && text[i-n-1] == '\\' {
+		n++
+	}
+	return n%2 == 1
+}
+
+// InString reports whether byte offset i falls inside any of ranges.
+func InString(ranges [][2]int, i int) bool {
+	for _, r := range ranges {
+		if i >= r[0] && i < r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// SectionBounds finds [repos.<name>] and its sub-tables in config text,
+// including the comment lines right above it.
+func SectionBounds(text, name string) (start, end int, ok bool) {
+	return TableBounds(text, "repos."+name)
+}
+
+// TableBounds finds the [prefix] table and its subtables in text.
+func TableBounds(text, prefix string) (start, end int, ok bool) {
+	prefix = strings.ReplaceAll(prefix, `"`, "") // [machines."10.0.0.1"] is machines.10.0.0.1
+	locs := HeaderLocs(text)
+	for i, loc := range locs {
+		key := strings.ReplaceAll(text[loc[2]:loc[3]], `"`, "")
+		if key != prefix {
+			continue
+		}
+		// The match can take blank lines above the header along; start at its line.
+		start, end = strings.LastIndex(text[:loc[0]+strings.Index(text[loc[0]:], "[")], "\n")+1, len(text)
+		for _, next := range locs[i+1:] {
+			k := strings.ReplaceAll(text[next[2]:next[3]], `"`, "")
+			if k != prefix && !strings.HasPrefix(k, prefix+".") {
+				end = next[0]
+				break
+			}
+		}
+		// Take comment lines directly above the header along.
+		for start > 0 {
+			prev := strings.LastIndex(text[:start-1], "\n") + 1
+			if !strings.HasPrefix(strings.TrimSpace(text[prev:start]), "#") {
+				break
+			}
+			start = prev
+		}
+		// Comments at the end belong to whatever table comes next.
+		body := strings.TrimRight(text[start:end], "\n ")
+		for {
+			last := strings.LastIndex(body, "\n")
+			if last < 0 || !strings.HasPrefix(strings.TrimSpace(body[last+1:]), "#") {
+				break
+			}
+			body = strings.TrimRight(body[:last], "\n ")
+		}
+		return start, start + len(body), true
+	}
+	return 0, 0, false
+}
+
+// RepoSection returns the [repos.<name>] section from text, or "".
+func RepoSection(text, name string) string {
+	if s, e, ok := SectionBounds(text, name); ok {
+		return text[s:e]
+	}
+	return ""
+}
+
+// ReplaceSection replaces or appends [repos.<name>] in text.
+func ReplaceSection(text, name, section string) string {
+	return ReplaceTable(text, "repos."+name, section)
+}
+
+// ReplaceTable puts section in place of the [prefix] table, or at the end.
+func ReplaceTable(text, prefix, section string) string {
+	section = strings.TrimRight(section, "\n")
+	if s, e, ok := TableBounds(text, prefix); ok {
+		return text[:s] + section + text[e:]
+	}
+	if strings.TrimSpace(text) == "" {
+		return section + "\n"
+	}
+	return strings.TrimRight(text, "\n") + "\n\n" + section + "\n"
+}
+
+// RemoveSection removes [repos.<name>] and its subtables from text.
+func RemoveSection(text, name string) string {
+	return RemoveTable(text, "repos."+name)
+}
+
+// RemoveTable takes the [prefix] table and its subtables out of text.
+func RemoveTable(text, prefix string) string {
+	s, e, ok := TableBounds(text, prefix)
+	if !ok {
+		return text
+	}
+	before, after := strings.TrimRight(text[:s], "\n"), strings.TrimLeft(text[e:], "\n")
+	switch {
+	case before == "":
+		return after
+	case after == "":
+		return before + "\n"
+	}
+	return before + "\n\n" + after
+}
+
+// SectionNames lists the repo names with [repos.<name>] sections in text.
+func SectionNames(text string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, loc := range HeaderLocs(text) {
+		parts := strings.SplitN(strings.Trim(text[loc[2]:loc[3]], `"`), ".", 3)
+		if len(parts) >= 2 && parts[0] == "repos" && !seen[parts[1]] {
+			seen[parts[1]] = true
+			names = append(names, parts[1])
+		}
+	}
+	return names
+}
+
+// ToLocal turns a [repos.<name>] section into a stand-alone .agentctl.toml.
+func ToLocal(section, name string) string {
+	prefix := "repos." + name
+	return ReplaceHeaders(section, func(h, key string) string {
+		key = strings.Trim(key, `"`)
+		switch {
+		case key == prefix:
+			return keepSpace(h, "# agentctl config for "+name)
+		case strings.HasPrefix(key, prefix+"."):
+			return keepSpace(h, "["+strings.TrimPrefix(key, prefix+".")+"]")
+		}
+		return h
+	})
+}
+
+// FromLocal turns a stand-alone .agentctl.toml into a [repos.<name>] section.
+func FromLocal(text, name string) string {
+	prefix := "repos." + name
+	text = strings.Replace(text, "# agentctl config for "+name+"\n", "", 1)
+	text = ReplaceHeaders(text, func(h, key string) string {
+		return strings.Replace(h, key, prefix+"."+key, 1)
+	})
+	return "[" + prefix + "]\n" + strings.TrimLeft(text, "\n")
+}
+
+// keepSpace swaps the header in a tableHeader match for repl, keeping the
+// blank lines the match took along around it.
+func keepSpace(h, repl string) string {
+	start, end := strings.Index(h, "["), strings.LastIndex(h, "]")+1
+	return h[:start] + repl + h[end:]
+}

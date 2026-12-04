@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/phone"
 )
 
 func TestGithubSlug(t *testing.T) {
@@ -17,7 +20,7 @@ func TestGithubSlug(t *testing.T) {
 		"git@gitlab.com:o/r.git":                      "",
 		"/tmp/bare.git":                               "",
 	} {
-		if got := githubSlug(in); got != want {
+		if got := git.GitHubSlug(in); got != want {
 			t.Errorf("githubSlug(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -39,7 +42,7 @@ func TestUpload(t *testing.T) {
 	shot, notes := filepath.Join(dir, "1 før.PNG"), filepath.Join(dir, "notes.txt")
 	os.WriteFile(shot, []byte("png"), 0o644)
 	os.WriteFile(notes, []byte("text"), 0o644)
-	r, _ := findRepo(dir)
+	r, _ := git.Find(dir)
 	a := &app{r: r}
 
 	// A file GitHub does not take stops it before anything is sent.
@@ -66,7 +69,7 @@ func TestUpload(t *testing.T) {
 	if got := attachmentMarkdown("demo.mp4", link); got != link {
 		t.Errorf("video line = %q", got)
 	}
-	if escapePath("you-loop/1 før.png") != "you-loop/1%20f%C3%B8r.png" {
-		t.Error(escapePath("you-loop/1 før.png"))
+	if phone.EscapePath("you-loop/1 før.png") != "you-loop/1%20f%C3%B8r.png" {
+		t.Error(phone.EscapePath("you-loop/1 før.png"))
 	}
 }

@@ -1,0 +1,163 @@
+package phone
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestForPhone(t *testing.T) {
+	full := strings.Repeat("word ", 20) // 100 wide: the terminal
+	text := full + "\n  goes on here.\n\n  - a list item\n" + full + "\n" + strings.Repeat(" ", 80) + "notice\n" + strings.Repeat("─", 100) + "\n❯ prompt"
+	var got []string
+	for _, l := range ForPhone(text) {
+		got = append(got, l.String())
+	}
+	want := strings.TrimSpace(full) + " goes on here.\n\n  - a list item\n" + strings.TrimSpace(full) + "\nnotice\n" + strings.Repeat("─", 30) + "\n❯ prompt"
+	if strings.Join(got, "\n") != want {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), want)
+	}
+}
+
+func TestScreenHTML(t *testing.T) {
+	text := "\x1b[0m\x1b[1m\x1b[38;2;255;0;0mred\x1b[0m <b> https://x.dev/pr/1.\r\n" +
+		"  \x1b[48;2;61;1;0m - gone          \x1b[0m\r\n" +
+		"\x1b[32mok\x1b[0m\x1b]0;title\x07\r\n\r\n"
+	got := ScreenHTML(ForPhone(text), nil)
+	want := `<div><span style="color:#ff0000;font-weight:600">red</span> &lt;b&gt; ` +
+		`<a href="https://x.dev/pr/1" target="_blank" rel="noopener">https://x.dev/pr/1</a>.</div>` +
+		`<div class="bar" style="background:#3d0100;--h:5ch">   - gone</div>` +
+		`<div><span style="color:#3fb950">ok</span></div>`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestStartArgs(t *testing.T) {
+	isIssue := func(w string) bool { return w == "ENG-123" }
+	subs := map[string]bool{"review": true}
+	cases := []struct {
+		text, repo, model, effort string
+		ship                      bool
+		want                      string
+	}{
+		{"ENG-123", "", "", "", false, "-- ENG-123"},
+		{"  ENG-123 backend only ", "myapp", "", "", false, "--repo myapp -- ENG-123|backend only"},
+		{"https://linear.app/x/issue/ENG-1/foo please", "", "", "", false, "-- https://linear.app/x/issue/ENG-1/foo|please"},
+		{"review the login code\nand fix it", "", "", "", false, "-- review the login code and fix it"},
+		{"ENG-123", "", "", "", true, "--ship -- ENG-123"},
+		{"ENG-123", "", "opus", "high", false, "--model opus --effort high -- ENG-123"},
+	}
+	for _, c := range cases {
+		args, err := StartArgs(c.text, c.repo, "", c.model, c.effort, c.ship, isIssue, subs)
+		if err != nil {
+			t.Fatalf("%q: %v", c.text, err)
+		}
+		i := slices.Index(args, "--")
+		got := strings.Join(args[:i+1], " ") + " " + strings.Join(args[i+1:], "|")
+		if got != c.want {
+			t.Errorf("%q: got %q, want %q", c.text, got, c.want)
+		}
+	}
+	for _, bad := range []string{"", "   ", "review"} {
+		if _, err := StartArgs(bad, "", "", "", "", false, isIssue, subs); err == nil {
+			t.Errorf("%q: want an error", bad)
+		}
+	}
+}
+
+func TestPhoneLoopTurn(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
+	path := filepath.Join(home, "agentctl", "config.toml")
+	os.WriteFile(filepath.Join(home, "agentctl", "loops", "deps.md"), []byte("+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n"), 0o644)
+	orig := "[repos.myrepo.loops.test]\nevery = \"1h\"\nprompt = \"Test.\"\n"
+	os.WriteFile(path, []byte(orig), 0o644)
+	rm := New(Deps{})
+	call := func(method, targetURL, body string) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		rm.Mux().ServeHTTP(rec, httptest.NewRequest(method, targetURL, strings.NewReader(body)))
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s %s: %d %s", method, targetURL, rec.Code, rec.Body)
+		}
+		return out
+	}
+
+	if got := fmt.Sprint(call("GET", "/api/loops/choices?repo=myrepo", "")["loops"]); got != "[map[name:deps schedule:every 24h template:true]]" {
+		t.Errorf("choices: %s", got)
+	}
+	if msg := fmt.Sprint(call("POST", "/api/loops", `{"repo":"myrepo","name":"deps","on":true}`)["message"]); !strings.HasPrefix(msg, "myrepo/deps is on: every 24h") {
+		t.Errorf("add: %s", msg)
+	}
+	b, _ := os.ReadFile(path)
+	os.WriteFile(path, append(b, "max_open = 2\n"...), 0o644)
+	if out := call("POST", "/api/loops", `{"repo":"myrepo","name":"deps"}`); !strings.Contains(fmt.Sprint(out["confirm"]), "max_open") {
+		t.Errorf("remove without force: %v", out)
+	}
+	if msg := call("POST", "/api/loops", `{"repo":"myrepo","name":"deps","force":true}`)["message"]; msg != "myrepo/deps is removed" {
+		t.Errorf("remove: %v", msg)
+	}
+	if b, _ := os.ReadFile(path); string(b) != orig {
+		t.Errorf("config after remove:\n%s", b)
+	}
+}
+
+func TestPhoneLoopNewAndSave(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	text := "+++\nevery = \"24h\"\n+++\nHi.\n"
+
+	// An unknown repo is an error, not a crash.
+	rm := New(Deps{})
+	w := httptest.NewRecorder()
+	rm.handleLoopNew(w, httptest.NewRequest("POST", "/api/loops/new", strings.NewReader(`{"repo": "nope", "name": "deps", "want": "x"}`)))
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no repo called") {
+		t.Errorf("unknown repo: %d %s", w.Code, w.Body)
+	}
+
+	rm.jobs = []*Job{
+		{ID: "a", Loop: "deps", Status: "running"},
+		{ID: "b", Loop: "deps2", Status: "done", Draft: text},
+		{ID: "c", Status: "done"},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/loops/new/{id}", rm.handleLoopSave)
+	post := func(id string) int {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/loops/new/"+id, strings.NewReader("{}")))
+		return w.Code
+	}
+	for id, want := range map[string]int{"a": http.StatusConflict, "c": http.StatusNotFound, "b": 200} {
+		if got := post(id); got != want {
+			t.Errorf("save %s: %d, want %d", id, got, want)
+		}
+	}
+	if !rm.jobs[1].Saved || post("b") != 200 {
+		t.Error("b is not saved, or a second save failed")
+	}
+
+	// A new try waits while one runs, and replaces a draft that is not saved.
+	if err := rm.AddDraft(&Job{ID: "d", Loop: "deps", Status: "running"}); err == nil {
+		t.Error("a second draft of deps while one runs")
+	}
+	rm.jobs[0].Status, rm.jobs[0].Draft = "done", text
+	if err := rm.AddDraft(&Job{ID: "e", Loop: "deps", Status: "running"}); err != nil {
+		t.Error(err)
+	}
+	var ids []string
+	for _, j := range rm.jobs {
+		ids = append(ids, j.ID)
+	}
+	if got := strings.Join(ids, " "); got != "b c e" {
+		t.Errorf("jobs = %s, want b c e", got)
+	}
+}

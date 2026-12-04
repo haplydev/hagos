@@ -5,6 +5,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 // Antigravity (agy) asks "Do you trust the contents of this project?" for
@@ -14,7 +17,7 @@ import (
 // have not trusted yourself.
 
 func agySettingsPath() string {
-	return filepath.Join(agyDataDir(), "settings.json")
+	return filepath.Join(usage.AgyDataDir(), "settings.json")
 }
 
 // agyTrust adds (on) or removes (off) worktree in agy's trustedWorkspaces.
@@ -41,15 +44,15 @@ func agyTrust(primary, worktree string, on bool) {
 		if p == "" {
 			continue
 		}
-		expanded := expandHome(p)
-		if samePath(expanded, worktree) {
+		expanded := config.ExpandHome(p)
+		if config.SamePath(expanded, worktree) {
 			has = true
 			if !on {
 				continue
 			}
 		}
 		expandedReal := realPath(expanded)
-		if samePath(expanded, primary) || strings.HasPrefix(primaryReal+"/", strings.TrimSuffix(expandedReal, "/")+"/") {
+		if config.SamePath(expanded, primary) || strings.HasPrefix(primaryReal+"/", strings.TrimSuffix(expandedReal, "/")+"/") {
 			repoTrusted = true
 		}
 		list = append(list, p)
@@ -86,7 +89,7 @@ func agyTrustDir(dir string) error {
 		if p == "" {
 			continue
 		}
-		if samePath(expandHome(p), dir) {
+		if config.SamePath(config.ExpandHome(p), dir) {
 			return nil
 		}
 		list = append(list, p)
@@ -107,7 +110,7 @@ func writeAgySettings(path string, settings map[string]any) error {
 		}
 		return os.WriteFile(path, append(out, '\n'), 0o600)
 	}
-	return writeFileSafely(path, append(out, '\n'))
+	return config.WriteFileSafely(path, append(out, '\n'))
 }
 
 func realPath(p string) string {

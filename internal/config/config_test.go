@@ -1,0 +1,198 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hanse/agentctl/internal/git"
+)
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "agentctl-config-test-state")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_STATE_HOME", dir)
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+func TestConfigLayers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(home, "agentctl", name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(HubConfigFile, "default_machine = \"hetzner\"\npush_url = \"https://ntfy.sh/hub\"\n[machines.vm-1]\ngroup = \"hetzner\"\naccount = \"personal\"\nmax_agents = 6\n[repos.myrepo]\naccount = \"work\"\n")
+	write("config.toml", `
+branch_prefix = "you/"
+push_url = "https://ntfy.sh/mine"
+[ports]
+GLOBAL_PORT = 1
+[repos.myrepo]
+port_stride = 1
+setup = ["make setup"]
+[repos.myrepo.ports]
+PORT = 3000
+`)
+	repo := t.TempDir()
+	if err := os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("auto_ship = \"draft\"\n[ports]\nEXTRA = 4000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BranchPrefix != "you/" || cfg.DefaultMachine != "hetzner" || cfg.Account != "work" || cfg.OldPushURL != "https://ntfy.sh/mine" {
+		t.Errorf("layering: %+v", cfg)
+	}
+	if cfg.PortStride != 1 || cfg.AutoShip != "draft" || cfg.ShipCommand() != "agentctl ship --draft" {
+		t.Errorf("repo/local layer: stride=%d ship=%q", cfg.PortStride, cfg.AutoShip)
+	}
+	if cfg.Ports["GLOBAL_PORT"] != 1 || cfg.Ports["PORT"] != 3000 || cfg.Ports["EXTRA"] != 4000 || !cfg.PortsSet {
+		t.Errorf("merged ports: %v set=%v", cfg.Ports, cfg.PortsSet)
+	}
+	if out := Format(cfg); !strings.Contains(out, "auto_ship = \"draft\"\n") {
+		t.Errorf("Format:\n%s", out)
+	}
+}
+
+func TestConfigValidationErrors(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	_ = os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	repo := t.TempDir()
+	for _, bad := range []string{
+		"unknown_key = 1\n",
+		"auto_ship = \"yes\"\n",
+		"[digest]\nat = [\"07:00\"]\n",
+		"[plugins.slack]\non = true\n",
+	} {
+		_ = os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte(bad), 0o644)
+		if _, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"}); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+}
+
+func TestParseSettingAndWorktreeLayer(t *testing.T) {
+	vals := map[string]any{}
+	for _, arg := range []string{
+		"auto_review=false", "auto_review_rounds=2", `auto_ship="draft"`,
+		`pr_feedback_bots=["coderabbitai"]`, "review_harness=codex", "copy=[]",
+		`env.A="x=y"`, "env.B='1'", "base=origin/main",
+	} {
+		if err := ParseSetting(arg, vals); err != nil {
+			t.Fatalf("ParseSetting(%q): %v", arg, err)
+		}
+	}
+	want := map[string]any{
+		"auto_review": false, "auto_review_rounds": int64(2), "auto_ship": "draft",
+		"pr_feedback_bots": []any{"coderabbitai"}, "review_harness": "codex", "copy": []any{},
+		"env": map[string]any{"A": "x=y", "B": "1"}, "base": "origin/main",
+	}
+	if !reflect.DeepEqual(vals, want) {
+		t.Errorf("vals = %#v\nwant  %#v", vals, want)
+	}
+	for _, bad := range []string{"auto_review", "=x", "Auto=1", "copy=[", "env.A=two words", "base=", "auto_review=false\nplugins.x.on=true"} {
+		if err := ParseSetting(bad, map[string]any{}); err == nil {
+			t.Errorf("ParseSetting(%q) succeeded, want error", bad)
+		}
+	}
+
+	// Per-worktree refusal for machine/home-only keys
+	cfg := Default()
+	if err := cfg.ApplyWorktree("proxy_port = 8080\n"); err == nil || !strings.Contains(err.Error(), "proxy_port belongs in the home config") {
+		t.Errorf("proxy_port in worktree: %v", err)
+	}
+
+	// Linked worktree layer roundtrip and broken-file error
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	primary := t.TempDir()
+	wt := t.TempDir()
+	if _, err := SaveWorktreeSettings(wt, map[string]any{"auto_review": false, "auto_review_rounds": int64(3)}); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load(&git.Repo{Primary: primary, Checkout: wt, Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.AutoReview || loaded.AutoRounds != 3 {
+		t.Errorf("worktree layer not applied: %+v", loaded)
+	}
+	// Broken worktree config returns repo's base config + WorktreeConfigError
+	if err := os.WriteFile(WorktreeConfigFile(wt), []byte("not = [valid\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, err := Load(&git.Repo{Primary: primary, Checkout: wt, Name: "myrepo"})
+	if !IsWorktreeConfigError(err) {
+		t.Fatalf("want WorktreeConfigError, got %v", err)
+	}
+	if base.AutoRounds != Default().AutoRounds {
+		t.Errorf("base fallback not restored: %+v", base)
+	}
+	if err := ForgetSettings(wt); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoopConfigScheduleAndValidation(t *testing.T) {
+	now := time.Date(2026, 10, 24, 10, 30, 0, 0, time.Local)
+	every := LoopConfig{Every: "2h", Backoff: true}
+	for nothing, want := range []time.Duration{2, 4, 8, 16, 16} {
+		if got := every.Next(now, nothing).Sub(now); got != want*time.Hour {
+			t.Errorf("backoff after %d nothing: %s, want %dh", nothing, got, want)
+		}
+	}
+	at := LoopConfig{At: []string{"09:00", "14:00"}}
+	if got := at.Next(now, 0); !got.Equal(time.Date(2026, 10, 24, 14, 0, 0, 0, time.Local)) {
+		t.Errorf("at same day: %s", got)
+	}
+	if got := at.Next(time.Date(2026, 10, 24, 14, 0, 0, 0, time.Local), 0); !got.Equal(time.Date(2026, 10, 25, 9, 0, 0, 0, time.Local)) {
+		t.Errorf("at next day: %s", got)
+	}
+}
+
+func TestKnownRepos(t *testing.T) {
+	root := t.TempDir()
+	for _, p := range []string{"github.com/org/myapp", "github.com/org/myapp-admin", "github.com/me/tool"} {
+		_ = os.MkdirAll(filepath.Join(root, p, ".git"), 0o755)
+	}
+	_ = os.MkdirAll(filepath.Join(root, "github.com/org/myapp/.worktrees/x"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "github.com/org/myapp/.worktrees/x/.git"), []byte("gitdir: ..."), 0o644)
+	cfg := Default()
+	cfg.ReposDirs = []string{root}
+	repos := KnownRepos(cfg)
+	var names []string
+	for _, kr := range repos {
+		names = append(names, kr.Name)
+	}
+	if want := []string{"myapp", "myapp-admin", "tool"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("KnownRepos = %v, want %v", names, want)
+	}
+}
+
+func TestTOMLTableEditing(t *testing.T) {
+	text := "# top\nbranch_prefix = \"me/\"\n\n[repos.a]\n# comment\ndev = \"npm run dev\"\n\n[repos.a.files]\n\"x\" = '''\n[repos.b]\nnot a header\n'''\n\n[repos.b]\ndev = \"go run .\"\n"
+	if got := SectionNames(text); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Errorf("SectionNames = %v", got)
+	}
+	removed := RemoveSection(text, "a")
+	if strings.Contains(removed, "npm run dev") || !strings.Contains(removed, "[repos.b]") {
+		t.Errorf("RemoveSection:\n%s", removed)
+	}
+	if err := ValidTOML(removed); err != nil {
+		t.Errorf("RemoveSection invalid TOML: %v", err)
+	}
+}

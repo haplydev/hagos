@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // The self review: before ship opens a PR, the agent that wrote the code
@@ -57,11 +60,11 @@ func (a *app) selfReview(t *target, base string) error {
 	if fileSinceLastCommit(t, selfReviewFile) {
 		return nil
 	}
-	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["base"] = shortRef(t.path, base)
 	vars["checklist"] = reviewChecklist
 	vars["self_review_file"] = selfReviewFile
-	prompt := expand(firstNonEmpty(t.cfg.Prompts["self_review"], defaultSelfReviewPrompt), vars)
+	prompt := config.Expand(config.FirstNonEmpty(t.cfg.Prompts["self_review"], defaultSelfReviewPrompt), vars)
 	asked, err := a.askAuthor(t, authorStep{
 		what:   "self review",
 		file:   selfReviewFile,
@@ -100,7 +103,7 @@ type authorStep struct {
 // tested. asked is false when no agent runs in the worktree.
 func (a *app) askAuthor(t *target, s authorStep) (asked bool, err error) {
 	name := filepath.Base(t.path)
-	if err := mkdirIn(t.path, ".agentctl"); err != nil {
+	if err := git.MkdirIn(t.path, ".agentctl"); err != nil {
 		return false, err
 	}
 	_ = t.repo.ExcludePath(t.path, ".agentctl/")
@@ -137,7 +140,7 @@ func fileSinceLastCommit(t *target, rel string) bool {
 	if err != nil || fi.Size() == 0 {
 		return false
 	}
-	ct, err := git(t.path, "log", "-1", "--format=%ct")
+	ct, err := git.Run(t.path, "log", "-1", "--format=%ct")
 	sec, perr := strconv.ParseInt(ct, 10, 64)
 	return err == nil && perr == nil && fi.ModTime().Unix() >= sec
 }

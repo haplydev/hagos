@@ -17,6 +17,12 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/harness"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 const reviewFile = ".agentctl/review.md"
@@ -104,13 +110,13 @@ func (a *app) review(args []string) error {
 		if err != nil {
 			return fmt.Errorf("no review yet for %s (start one with: agentctl review %s)", filepath.Base(t.path), filepath.Base(t.path))
 		}
-		fmt.Printf("%s  (%s)\n\n", tilde(path), reviewState(t, false))
+		fmt.Printf("%s  (%s)\n\n", config.Tilde(path), reviewState(t, false))
 		printMarkdown(path, data)
 		if earlier := earlierReviews(t.path); len(earlier) > 0 {
 			fmt.Printf("\nEarlier reviews (%d), oldest first:\n", len(earlier))
 			for _, f := range earlier {
 				n, _ := countFindingsIn(f)
-				fmt.Printf("  %s  (%s)\n", tilde(f), plural(n, "finding"))
+				fmt.Printf("  %s  (%s)\n", config.Tilde(f), config.Plural(n, "finding"))
 			}
 		}
 		return nil
@@ -129,7 +135,7 @@ func (a *app) review(args []string) error {
 	st.Rounds, st.LimitNotified, st.SendWaiting = 0, false, false
 	saveAuto(t.path, st)
 	kind, name, blocked, base, tab := rv.kind, rv.name, rv.blocked, rv.base, rv.tab
-	fmt.Printf("%s (agent %s) is reviewing %s against %s in herdr workspace %s\n", kind, name, orDash(t.branch), shortRef(t.path, base), t.ws)
+	fmt.Printf("%s (agent %s) is reviewing %s against %s in herdr workspace %s\n", kind, name, config.OrDash(t.branch), shortRef(t.path, base), t.ws)
 	if blocked {
 		fmt.Printf("  ! %s is waiting for input. Open the review tab to answer it.\n", kind)
 	}
@@ -138,7 +144,7 @@ func (a *app) review(args []string) error {
 	}
 	if !a.o.fix {
 		fmt.Printf("Findings go to %s\nRead them with:  agentctl review %s --show\nSend them with:  agentctl review %s --send\n",
-			tilde(filepath.Join(t.path, reviewFile)), filepath.Base(t.path), filepath.Base(t.path))
+			config.Tilde(filepath.Join(t.path, reviewFile)), filepath.Base(t.path), filepath.Base(t.path))
 		return nil
 	}
 	return a.waitAndSend(t, tab.RootPane.PaneID)
@@ -147,14 +153,14 @@ func (a *app) review(args []string) error {
 type startedReview struct {
 	kind, name, base string
 	blocked          bool
-	tab              *Opened
+	tab              *mux.Opened
 }
 
 // startReview opens a "review" tab and starts the reviewer agent in it.
-// harness is --harness; "" uses review_harness, then codex, then claude.
-func (a *app) startReview(t *target, harness string) (*startedReview, error) {
+// harnessArg is --harness; "" uses review_harness, then codex, then claude.
+func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) {
 	base := reviewBase(t)
-	if commits, _ := git(t.path, "rev-list", "--count", base+"..HEAD"); commits == "0" && len(changedFiles(t)) == 0 {
+	if commits, _ := git.Run(t.path, "rev-list", "--count", base+"..HEAD"); commits == "0" && len(changedFiles(t)) == 0 {
 		return nil, fmt.Errorf("%s has no changes to review yet", filepath.Base(t.path))
 	}
 
@@ -173,7 +179,7 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 		_ = a.h.TabClose(tab.TabID)
 	}
 
-	if err := mkdirIn(t.path, ".agentctl"); err != nil {
+	if err := git.MkdirIn(t.path, ".agentctl"); err != nil {
 		return nil, err
 	}
 	earlier := archiveReview(t)
@@ -181,11 +187,11 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 		return nil, err
 	}
 
-	kind := harnessKind(firstNonEmpty(harness, t.cfg.ReviewHarness))
+	kind := harness.Kind(config.FirstNonEmpty(harnessArg, t.cfg.ReviewHarness))
 	if kind == "" {
-		kind = defaultReviewKind(t.cfg.kind())
+		kind = defaultReviewKind(t.cfg.Kind())
 	}
-	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["base"] = base
 	vars["review_file"] = filepath.Join(t.path, reviewFile)
 	vars["checklist"] = reviewChecklist
@@ -199,7 +205,7 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 	} else if task.ID != "" {
 		vars["issue"] = fmt.Sprintf(" The branch is for issue %s: look it up (Linear or Sentry) and check that the change does what was asked.", task.ID)
 	}
-	prompt := expand(firstNonEmpty(t.cfg.Prompts["review"], defaultReviewPrompt), vars)
+	prompt := config.Expand(config.FirstNonEmpty(t.cfg.Prompts["review"], defaultReviewPrompt), vars)
 
 	tab, err := a.h.TabCreate(t.ws, t.path, "review", nil)
 	if err != nil {
@@ -210,7 +216,7 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 		return nil, err
 	}
 	st := loadAuto(t.path)
-	if head, err := git(t.path, "rev-parse", "HEAD"); err == nil {
+	if head, err := git.Run(t.path, "rev-parse", "HEAD"); err == nil {
 		st.ReviewedHead = head
 	}
 	st.Pending = false
@@ -221,8 +227,8 @@ func (a *app) startReview(t *target, harness string) (*startedReview, error) {
 // reviewMark is the start of the review prompt, up to its first
 // placeholder: what tells a reviewer's session log from the author's in the
 // same folder. "" when that is too short to tell.
-func reviewMark(cfg Config) string {
-	mark, _, _ := strings.Cut(promptMark(firstNonEmpty(cfg.Prompts["review"], defaultReviewPrompt)), "{")
+func reviewMark(cfg config.Config) string {
+	mark, _, _ := strings.Cut(promptMark(config.FirstNonEmpty(cfg.Prompts["review"], defaultReviewPrompt)), "{")
 	if mark = strings.TrimSpace(mark); len([]rune(mark)) < 12 {
 		return ""
 	}
@@ -241,7 +247,7 @@ func defaultReviewKind(authorKind string) string {
 	if _, err := exec.LookPath("claude"); err == nil {
 		return "claude"
 	}
-	return firstNonEmpty(authorKind, "claude")
+	return config.FirstNonEmpty(authorKind, "claude")
 }
 
 // waitAndSend waits for the reviewer to finish, then hands over the findings.
@@ -270,7 +276,7 @@ func (a *app) waitAndSend(t *target, reviewer string) error {
 func (a *app) sendReview(t *target, reviewer string) error {
 	n, err := countFindings(t.path)
 	if err != nil {
-		return fmt.Errorf("no review found at %s (is the review done?)", tilde(filepath.Join(t.path, reviewFile)))
+		return fmt.Errorf("no review found at %s (is the review done?)", config.Tilde(filepath.Join(t.path, reviewFile)))
 	}
 	if n == 0 {
 		fmt.Println("The reviewer found nothing important. Nothing to send.")
@@ -279,19 +285,19 @@ func (a *app) sendReview(t *target, reviewer string) error {
 	author := a.authorAgent(t, reviewer)
 	switch {
 	case author == nil:
-		return fmt.Errorf("no author agent runs in %s; the findings are in %s", filepath.Base(t.path), tilde(filepath.Join(t.path, reviewFile)))
+		return fmt.Errorf("no author agent runs in %s; the findings are in %s", filepath.Base(t.path), config.Tilde(filepath.Join(t.path, reviewFile)))
 	case author.AgentStatus == "blocked":
 		return fmt.Errorf("the author agent is waiting for input; answer it first, then run: agentctl review %s --send", filepath.Base(t.path))
 	}
 	if err := a.sendFindings(t, author); err != nil {
 		return err
 	}
-	fmt.Printf("Sent the review to %s. It is working on the findings.\n", firstNonEmpty(author.Name, author.PaneID))
+	fmt.Printf("Sent the review to %s. It is working on the findings.\n", config.FirstNonEmpty(author.Name, author.PaneID))
 	return nil
 }
 
 // authorAgent is the agent in the worktree's workspace that is not a reviewer.
-func (a *app) authorAgent(t *target, reviewer string) *Agent {
+func (a *app) authorAgent(t *target, reviewer string) *mux.Agent {
 	agents, _ := a.h.Agents()
 	tabs, _ := a.h.Tabs(t.ws)
 	reviewTabs := map[string]bool{}
@@ -308,7 +314,7 @@ func (a *app) authorAgent(t *target, reviewer string) *Agent {
 	return nil
 }
 
-func (a *app) sendFindings(t *target, author *Agent) error {
+func (a *app) sendFindings(t *target, author *mux.Agent) error {
 	prompt := t.cfg.Prompts["fix"]
 	if prompt == "" {
 		file, err := snapshotReview(t.path)
@@ -326,13 +332,13 @@ func (a *app) sendFindings(t *target, author *Agent) error {
 // snapshotReview copies the review to .agentctl/review-<hash>.md, named by
 // its content, and returns that path relative to the worktree.
 func snapshotReview(worktree string) (string, error) {
-	data, err := readIn(worktree, reviewFile)
+	data, err := git.ReadIn(worktree, reviewFile)
 	if err != nil {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
 	rel := ".agentctl/review-" + hex.EncodeToString(sum[:4]) + ".md"
-	return rel, writeIn(worktree, rel, data, 0o644)
+	return rel, git.WriteIn(worktree, rel, data, 0o644)
 }
 
 // countFindings counts the numbered findings in the review file.
@@ -348,20 +354,11 @@ func countFindingsIn(path string) (int, error) {
 	return len(parseReview(string(data)).Findings), nil
 }
 
-// reviewFinding is one finding of a review.
-type reviewFinding struct {
-	N        int    `json:"n"`
-	Title    string `json:"title"`
-	Severity string `json:"severity,omitempty"` // high, medium, low
-	Where    string `json:"where,omitempty"`    // path/to/file.py:120-140
-	Body     string `json:"body,omitempty"`     // the rest, as Markdown
-}
-
 // parsedReview is a review file, taken apart.
 type parsedReview struct {
 	Title    string
 	Verdict  string
-	Findings []reviewFinding
+	Findings []fleet.ReviewFinding
 }
 
 var (
@@ -376,7 +373,7 @@ var (
 func parseReview(text string) parsedReview {
 	var rv parsedReview
 	var head, items []string
-	var cur *reviewFinding
+	var cur *fleet.ReviewFinding
 	var body []string
 	flush := func() {
 		if cur != nil {
@@ -390,7 +387,7 @@ func parseReview(text string) parsedReview {
 		switch {
 		case findingHeading.MatchString(line):
 			flush()
-			cur = &reviewFinding{N: len(rv.Findings) + 1, Title: strings.TrimSpace(findingHeading.ReplaceAllString(line, ""))}
+			cur = &fleet.ReviewFinding{N: len(rv.Findings) + 1, Title: strings.TrimSpace(findingHeading.ReplaceAllString(line, ""))}
 		case cur != nil:
 			if m := findingSeverity.FindStringSubmatch(line); m != nil && cur.Severity == "" {
 				cur.Severity = severityName(m[1])
@@ -413,7 +410,7 @@ func parseReview(text string) parsedReview {
 	rv.Verdict = strings.TrimSpace(strings.Join(head, "\n"))
 	if len(rv.Findings) == 0 {
 		for i, item := range items {
-			rv.Findings = append(rv.Findings, reviewFinding{N: i + 1, Title: item})
+			rv.Findings = append(rv.Findings, fleet.ReviewFinding{N: i + 1, Title: item})
 		}
 	}
 	return rv
@@ -434,14 +431,14 @@ func severityName(s string) string {
 
 // reviewOutput is `agentctl review --show -o json`.
 type reviewOutput struct {
-	Name     string          `json:"name"`
-	State    string          `json:"state"` // as review_state in list -o json
-	Path     string          `json:"path,omitempty"`
-	At       *time.Time      `json:"at,omitempty"` // when it was written
-	Title    string          `json:"title,omitempty"`
-	Verdict  string          `json:"verdict,omitempty"`
-	Findings []reviewFinding `json:"findings"`
-	Earlier  []earlierReview `json:"earlier"` // the reviews before it, oldest first
+	Name     string                `json:"name"`
+	State    string                `json:"state"` // as review_state in list -o json
+	Path     string                `json:"path,omitempty"`
+	At       *time.Time            `json:"at,omitempty"` // when it was written
+	Title    string                `json:"title,omitempty"`
+	Verdict  string                `json:"verdict,omitempty"`
+	Findings []fleet.ReviewFinding `json:"findings"`
+	Earlier  []earlierReview       `json:"earlier"` // the reviews before it, oldest first
 }
 
 type earlierReview struct {
@@ -465,7 +462,7 @@ func (a *app) shownReview(t *target) reviewOutput {
 		}
 	}
 	state, _ := reviewStateOf(reviewState(t, reviewing))
-	out := reviewOutput{Name: filepath.Base(t.path), State: state, Findings: []reviewFinding{}, Earlier: []earlierReview{}}
+	out := reviewOutput{Name: filepath.Base(t.path), State: state, Findings: []fleet.ReviewFinding{}, Earlier: []earlierReview{}}
 	path := filepath.Join(t.path, reviewFile)
 	if data, err := os.ReadFile(path); err == nil {
 		rv := parseReview(string(data))
@@ -512,7 +509,7 @@ func reviewStateOf(text string) (state string, findings int) {
 func printMarkdown(path string, data []byte) {
 	width := terminalWidth()
 	if glow, err := exec.LookPath("glow"); err == nil && width > 0 {
-		style := firstNonEmpty(os.Getenv("GLAMOUR_STYLE"), "dark")
+		style := config.FirstNonEmpty(os.Getenv("GLAMOUR_STYLE"), "dark")
 		var out bytes.Buffer
 		cmd := exec.Command(glow, "-s", style, "-w", strconv.Itoa(min(width, 100)), path)
 		cmd.Stdout = &out
@@ -537,30 +534,30 @@ func terminalWidth() int {
 // reviewBase is where the branch left origin's default branch (or the
 // primary checkout's branch when there is no origin).
 func reviewBase(t *target) string {
-	for _, ref := range []string{"refs/remotes/origin/HEAD", t.repo.primaryBranch()} {
+	for _, ref := range []string{"refs/remotes/origin/HEAD", primaryBranch(t.repo)} {
 		if ref == "" {
 			continue
 		}
-		if mb, err := git(t.path, "merge-base", "HEAD", ref); err == nil {
+		if mb, err := git.Run(t.path, "merge-base", "HEAD", ref); err == nil {
 			return mb
 		}
 	}
 	return "HEAD"
 }
 
-func (r *Repo) primaryBranch() string {
-	b, _ := git(r.Primary, "symbolic-ref", "--quiet", "--short", "HEAD")
+func primaryBranch(r *git.Repo) string {
+	b, _ := git.Run(r.Primary, "symbolic-ref", "--quiet", "--short", "HEAD")
 	return b
 }
 
 func shortRef(dir, sha string) string {
-	if s, err := git(dir, "rev-parse", "--short", sha); err == nil {
+	if s, err := git.Run(dir, "rev-parse", "--short", sha); err == nil {
 		return s
 	}
 	return sha
 }
 
-func workspaceLabel(h Mux, ws string) string {
+func workspaceLabel(h mux.Mux, ws string) string {
 	if ws == "" {
 		return ""
 	}
@@ -579,7 +576,7 @@ const reviewsDir = ".agentctl/reviews"
 // when it was written and the commit it looked at, so a new review does not
 // wipe it. It returns how many earlier reviews there are now.
 func archiveReview(t *target) int {
-	_ = inRoot(t.path, func(root *os.Root) error {
+	_ = git.InRoot(t.path, func(root *os.Root) error {
 		info, err := root.Stat(reviewFile)
 		if err != nil {
 			return err

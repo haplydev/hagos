@@ -10,6 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/proxy"
 )
 
 // dev starts the repo's dev command in a "dev" tab of the worktree's herdr
@@ -51,7 +55,7 @@ func (a *app) dev(args []string) error {
 		return err
 	}
 	name := filepath.Base(t.path)
-	vars := templateVars(t.repo, t.cfg, t.path, t.branch, name)
+	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name)
 	setNumber(vars, "n", fileEnv[slotVar])
 	env := map[string]string{}
 	for k, base := range t.cfg.Ports {
@@ -73,11 +77,11 @@ func (a *app) dev(args []string) error {
 		env[slotVar] = n
 	}
 	// Older worktrees may miss newer [files]; they are safe to rewrite.
-	if err := writeFiles(t.repo, t.cfg, t.path, vars); err != nil {
+	if err := config.WriteFiles(t.repo, t.cfg, t.path, vars); err != nil {
 		return err
 	}
 
-	if t.ws == "" && isMain && a.r != nil && samePath(a.r.Checkout, t.path) {
+	if t.ws == "" && isMain && a.r != nil && config.SamePath(a.r.Checkout, t.path) {
 		t.ws = a.herdrWorkspaceHere() // a workspace on main may not show it as a worktree
 	}
 	switch {
@@ -119,7 +123,7 @@ func (a *app) dev(args []string) error {
 			return err
 		}
 		tabID = opened.Tab.TabID
-		if err := a.h.PaneRun(opened.RootPane.PaneID, expand(t.cfg.Dev, vars)); err != nil {
+		if err := a.h.PaneRun(opened.RootPane.PaneID, config.Expand(t.cfg.Dev, vars)); err != nil {
 			return err
 		}
 		fmt.Printf("Started `%s` in the dev tab of herdr workspace %s\n", t.cfg.Dev, t.ws)
@@ -136,7 +140,7 @@ func (a *app) dev(args []string) error {
 	}
 	url := local
 	if port > 0 && watchServiceRunning() {
-		url = t.cfg.webURL(vars["host"])
+		url = t.cfg.WebURL(vars["host"])
 	}
 	if st, shared := loadShare(t.path); shared {
 		url = st.URL
@@ -204,13 +208,13 @@ func ensurePorts(t *target) (map[string]string, error) {
 			env[k] = strconv.Itoa(base + n*max(t.cfg.PortStride, 1))
 		}
 	}
-	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["n"] = strconv.Itoa(n)
 	maps.Copy(vars, fileEnv)
 	maps.Copy(vars, env)
 	for k, v := range t.cfg.Env {
 		if _, ok := fileEnv[k]; !ok {
-			env[k] = expand(v, vars)
+			env[k] = config.Expand(v, vars)
 		}
 	}
 	if err := writeEnv(t.path, t.cfg.EnvFile, env); err != nil {
@@ -229,7 +233,7 @@ func (a *app) openApp(t *target, browser, url, local string) error {
 	case "":
 		return exec.Command("open", url).Run()
 	case "ladybird":
-		x, window, anchor := Rex{}, "", ""
+		x, window, anchor := mux.Rex{}, "", ""
 		if a.h.Name() == x.Name() {
 			window = t.ws
 		} else if window = x.Here(); window != "" {
@@ -239,7 +243,7 @@ func (a *app) openApp(t *target, browser, url, local string) error {
 			fmt.Println(`browser = "ladybird" shows the app in a Rex pane, and this is not in Rex; opening the Mac's browser`)
 			return exec.Command("open", url).Run()
 		}
-		url, cert := ladybirdURL(url, local)
+		url, cert := mux.LadybirdURL(url, local, proxy.EnsureCABundle)
 		if err := x.OpenLadybird(window, anchor, url, cert); err != nil {
 			return err
 		}

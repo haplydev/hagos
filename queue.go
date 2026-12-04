@@ -14,6 +14,11 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/loop"
 )
 
 // The queue holds new work that found no room: every machine that may take
@@ -57,7 +62,7 @@ type queueState struct {
 	Items []*queueItem `json:"items"`
 }
 
-func queueFile() string { return filepath.Join(stateDir(), "queue.json") }
+func queueFile() string { return filepath.Join(config.StateDir(), "queue.json") }
 
 func loadQueue() *queueState {
 	st := &queueState{}
@@ -68,10 +73,10 @@ func loadQueue() *queueState {
 }
 
 func updateQueue(f func(st *queueState)) error {
-	if err := os.MkdirAll(stateDir(), 0o755); err != nil {
+	if err := os.MkdirAll(config.StateDir(), 0o755); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(stateDir(), "queue.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	lock, err := os.OpenFile(filepath.Join(config.StateDir(), "queue.lock"), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err
 	}
@@ -174,12 +179,12 @@ func queueArgs(argv []string) []string {
 }
 
 // enqueue puts new work that found no room in the queue.
-func (a *app) enqueue(argv []string, repo, primary string, why *noRoomError) error {
+func (a *app) enqueue(argv []string, repo, primary string, why *fleet.NoRoomError) error {
 	task := strings.Join(a.o.args, " ")
 	if task == "" && a.o.branch != "" {
 		task = "-b " + a.o.branch
 	}
-	it := &queueItem{Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, Args: queueArgs(argv), Task: firstNonEmpty(task, "(no task)")}
+	it := &queueItem{Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, Args: queueArgs(argv), Task: config.FirstNonEmpty(task, "(no task)")}
 	ahead := 0
 	if err := updateQueue(func(st *queueState) {
 		st.Last++
@@ -193,7 +198,7 @@ func (a *app) enqueue(argv []string, repo, primary string, why *noRoomError) err
 	}); err != nil {
 		return err
 	}
-	_, reasons, _ := strings.Cut(why.msg, "\n")
+	_, reasons, _ := strings.Cut(why.Msg, "\n")
 	fmt.Fprintf(os.Stderr, "No room for new work:\n%s\n", reasons)
 	where := "first in line"
 	if ahead > 0 {
@@ -237,7 +242,7 @@ func (a *app) detach(argv []string, repo, primary string) error {
 		task = "-b " + a.o.branch
 	}
 	it := &queueItem{Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, Args: queueArgs(argv),
-		Task: firstNonEmpty(task, "(no task)"), Job: "j" + strconv.FormatInt(time.Now().UnixNano(), 36), Labels: a.o.labels}
+		Task: config.FirstNonEmpty(task, "(no task)"), Job: "j" + strconv.FormatInt(time.Now().UnixNano(), 36), Labels: a.o.labels}
 	if err := updateQueue(func(st *queueState) {
 		st.Last++
 		it.ID = st.Last
@@ -310,9 +315,9 @@ func (a *app) queueCmd(args []string) error {
 		// A loop run taken out of the queue is skipped; else the loop
 		// runner puts it back.
 		if len(loops) > 0 {
-			err = updateLoops(func(st *loopsState) {
+			err = loop.Update(func(st *loop.State) {
 				for _, key := range loops {
-					e := st.entry(key)
+					e := st.Entry(key)
 					e.Due, e.Asked = false, 0
 				}
 			})
@@ -363,7 +368,7 @@ func (a *app) queueList() error {
 	fmt.Fprintln(tw, "#\tSTATUS\tQUEUED\tREPO\tON\tTASK")
 	var failed []string
 	for _, it := range st.Items {
-		fmt.Fprintf(tw, "%d\t%s\t%s ago\t%s\t%s\t%s\n", it.ID, it.status(), shortDuration(now.Sub(it.Added)), it.Repo, orDash(it.On), truncate(it.Task, 60))
+		fmt.Fprintf(tw, "%d\t%s\t%s ago\t%s\t%s\t%s\n", it.ID, it.status(), config.ShortDuration(now.Sub(it.Added)), it.Repo, config.OrDash(it.On), truncate(it.Task, 60))
 		if it.Failed != "" {
 			failed = append(failed, fmt.Sprintf("#%d could not start: %s", it.ID, it.Failed))
 		} else if it.Waits != "" {
@@ -380,10 +385,10 @@ func (a *app) queueList() error {
 	if len(failed) > 0 {
 		fmt.Println("  agentctl queue start <n> tries again, rm <n> drops it.")
 	}
-	lm := localMachine(a.cfg)
-	if lm.Cfg.limited() {
-		fmt.Printf("This machine: %s.\n", (candidate{m: lm, info: localInfo(a)}).describe())
-	} else if len(remoteMachines(a.cfg)) == 0 {
+	lm := fleet.LocalMachine(a.cfg)
+	if lm.Cfg.Limited() {
+		fmt.Printf("This machine: %s.\n", (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}).Describe())
+	} else if len(fleet.RemoteMachines(a.cfg)) == 0 {
 		fmt.Println("This machine has no max_agents or max_working, so the watch service starts these right away.")
 	}
 	if !watchServiceRunning() {
@@ -448,7 +453,7 @@ func (a *app) queueStartNow(id int) error {
 		}
 	})
 	if runErr != nil {
-		return errAlreadyShown
+		return fleet.ErrAlreadyShown
 	}
 	return nil
 }
@@ -477,8 +482,8 @@ func (qr *queueRunner) tick() {
 // you to look at.
 func (qr *queueRunner) startNext() {
 	a := qr.a
-	lm := localMachine(a.cfg)
-	if !lm.Cfg.limited() {
+	lm := fleet.LocalMachine(a.cfg)
+	if !lm.Cfg.Limited() {
 		// No limit here: loop runs go at once, all of them, as before
 		// the queue. The waits below are for limits.
 		for _, it := range loadQueue().Items {
@@ -495,8 +500,8 @@ func (qr *queueRunner) startNext() {
 	if err != nil {
 		return
 	}
-	localFull := (candidate{m: lm, info: &nodeInfo{Agents: len(agents), Working: countWorking(agents)}}).full()
-	if len(remoteMachines(a.cfg)) > 0 {
+	localFull := (fleet.Candidate{Machine: lm, Info: &fleet.NodeInfo{Agents: len(agents), Working: fleet.CountWorking(agents)}}).Full()
+	if len(fleet.RemoteMachines(a.cfg)) > 0 {
 		// Asking every machine is slow; room does not come that often.
 		if time.Since(qr.lastFleet) < queueFleetCheck {
 			return
@@ -522,33 +527,35 @@ func (qr *queueRunner) startNext() {
 			}
 			continue
 		}
-		r := &Repo{Name: it.Repo}
+		r := &git.Repo{Name: it.Repo}
 		if it.Primary != "" {
-			if found, err := findRepo(it.Primary); err == nil {
+			if found, err := git.Find(it.Primary); err == nil {
 				r = found
 			}
 		}
-		cfg, err := loadConfig(r)
+		cfg, err := config.Load(r)
 		if err != nil {
 			// Maybe half edited; try again next time.
 			qr.wait(it, "the config does not load: "+err.Error())
 			continue
 		}
-		m, err := a.place(it.On, it.Repo, cfg)
-		var nr *noRoomError
-		var de *downError
+		m, err := fleet.Place(a.cfg, it.On, it.Repo, cfg, a.o.now, func() *fleet.NodeInfo {
+			return fleet.LocalInfo(a.cfg, a.h, version)
+		}, version)
+		var nr *fleet.NoRoomError
+		var de *fleet.DownError
 		switch {
 		case errors.As(err, &nr):
 			qr.wait(it, "")
 			noRoom[it.Repo+"|"+it.On] = true // the next may fit elsewhere
 		case errors.As(err, &de):
-			qr.wait(it, de.msg) // asleep or offline machines come back
+			qr.wait(it, de.Msg) // asleep or offline machines come back
 			noRoom[it.Repo+"|"+it.On] = true
 		case err != nil:
 			qr.fail(it, err.Error(), "")
 		default:
 			qr.start(it, m)
-			if m.Cfg.limited() {
+			if m.Cfg.Limited() {
 				return
 			}
 		}
@@ -598,21 +605,21 @@ func (qr *queueRunner) fail(it *queueItem, why, out string) {
 	task := startTask(it.Task, qr.a.cfg)
 	if it.Job != "" || len(it.Labels) > 0 {
 		if task == nil {
-			task = &eventTask{}
+			task = &fleet.EventTask{}
 		}
 		task.Job, task.Labels = it.Job, it.Labels
 	}
 	repo := it.Repo
 	if it.Primary != "" {
-		repo = firstNonEmpty(repoSlug(it.Primary), repo) // as the other events name it
+		repo = config.FirstNonEmpty(git.RepoSlug(it.Primary), repo) // as the other events name it
 	}
-	emitEvent(pluginEvent{Type: "failed", Machine: localName(), Repo: repo, Start: it.Task, Task: task, Error: why, Output: out})
+	emitEvent(pluginEvent{Type: "failed", Machine: fleet.LocalName(), Repo: repo, Start: it.Task, Task: task, Error: why, Output: out})
 }
 
 // start runs it on m like `agentctl <task>` in a terminal, through your
 // login shell, so prepare commands find your tools. --on names the machine,
 // so it does not wait for room again.
-func (qr *queueRunner) start(it *queueItem, m Machine) {
+func (qr *queueRunner) start(it *queueItem, m fleet.Machine) {
 	claimed := false
 	_ = updateQueue(func(st *queueState) {
 		// It may have been dropped or started by hand meanwhile.
@@ -637,17 +644,17 @@ func (qr *queueRunner) start(it *queueItem, m Machine) {
 	args = append(args, it.Args...)
 	// A new agent is not working yet, so it does not count for a limit:
 	// the next start waits. A machine without a limit needs no wait.
-	if m.Cfg.limited() {
+	if m.Cfg.Limited() {
 		qr.lastStart = time.Now()
 	}
 	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, it.Task)
-	out, err := agentctlInShell(args).CombinedOutput()
-	if m.Cfg.limited() {
+	out, err := config.AgentctlInShell(args).CombinedOutput()
+	if m.Cfg.Limited() {
 		qr.lastStart = time.Now() // the agent starts working after agentctl returns
 	}
 	if err != nil {
-		log := strings.TrimSpace(zleNoise.ReplaceAllString(string(out), ""))
-		why, before := startError(log)
+		log := strings.TrimSpace(config.ZLENoise.ReplaceAllString(string(out), ""))
+		why, before := config.StartError(log)
 		fmt.Printf("%s  queue: #%d could not start: %v\n%s\n", time.Now().Format("15:04:05"), it.ID, err, log)
 		qr.fail(it, why, before)
 		return

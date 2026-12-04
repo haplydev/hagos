@@ -21,6 +21,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
 )
 
 var pluginNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -32,12 +35,12 @@ type plugin struct {
 	Conf map[string]any // its table without core's keys (on, command)
 }
 
-// plugins lists the plugins this machine's config turns on, by name. A
+// pluginsOf lists the plugins this machine's config turns on, by name. A
 // plugin whose program is missing is left out, with an error.
-func (c Config) plugins() ([]plugin, []error) {
+func pluginsOf(c config.Config) ([]plugin, []error) {
 	var out []plugin
 	var errs []error
-	for _, name := range sortedKeys(c.Plugins) {
+	for _, name := range config.SortedKeys(c.Plugins) {
 		table := c.Plugins[name]
 		if on, ok := table["on"].(bool); ok && !on {
 			continue
@@ -68,7 +71,7 @@ func (c Config) plugins() ([]plugin, []error) {
 // may not have it).
 func pluginProgram(name, command string) (string, error) {
 	if command != "" {
-		command = expandHome(command)
+		command = config.ExpandHome(command)
 		if !strings.Contains(command, "/") {
 			if p, err := exec.LookPath(command); err == nil {
 				return p, nil
@@ -78,7 +81,7 @@ func pluginProgram(name, command string) (string, error) {
 		if isExecutable(command) {
 			return command, nil
 		}
-		return "", fmt.Errorf("plugins.%s: %s is not a program", name, tilde(command))
+		return "", fmt.Errorf("plugins.%s: %s is not a program", name, config.Tilde(command))
 	}
 	prog := "agentctl-" + name
 	if p, err := exec.LookPath(prog); err == nil {
@@ -97,7 +100,7 @@ func isExecutable(path string) bool {
 }
 
 // stateDir is the folder the plugin may keep its own state in.
-func (p plugin) stateDir() string { return filepath.Join(stateDir(), "plugins", p.Name) }
+func (p plugin) stateDir() string { return filepath.Join(config.StateDir(), "plugins", p.Name) }
 
 // command is the plugin's program with args, with its name, config and
 // state folder in the environment. Stdin stays free, so the plugin's own
@@ -132,7 +135,7 @@ func (p plugin) call(timeout time.Duration, out any, args ...string) error {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return fmt.Errorf("%s plugin: %s", p.Name, msg)
 		}
-		return fmt.Errorf("%s plugin: %s %s: %w", p.Name, tilde(p.Path), args[0], err)
+		return fmt.Errorf("%s plugin: %s %s: %w", p.Name, config.Tilde(p.Path), args[0], err)
 	}
 	if err := json.Unmarshal(data, out); err != nil {
 		return fmt.Errorf("%s plugin: %s did not answer with JSON: %w", p.Name, args[0], err)
@@ -206,7 +209,7 @@ const resolvedFresh = 24 * time.Hour
 
 func resolvedPath(url string) string {
 	sum := sha256.Sum256([]byte(url))
-	return filepath.Join(stateDir(), "resolved", hex.EncodeToString(sum[:8])+".json")
+	return filepath.Join(config.StateDir(), "resolved", hex.EncodeToString(sum[:8])+".json")
 }
 
 func loadResolved(url string) (*resolved, bool) {
@@ -242,12 +245,12 @@ func saveResolved(r resolved) error {
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, data, 0o600)
+	return config.WriteFileAtomic(path, data, 0o600)
 }
 
 // resolveLink asks the plugins about a link core does not know. It returns
 // nil when it is not a link, or no plugin takes it: then it stays a prompt.
-func resolveLink(args []string, force string, cfg Config) (*resolved, error) {
+func resolveLink(args []string, force string, cfg config.Config) (*resolved, error) {
 	if len(args) == 0 || force != "" {
 		return nil, nil
 	}
@@ -258,7 +261,7 @@ func resolveLink(args []string, force string, cfg Config) (*resolved, error) {
 	if r, ok := loadResolved(url); ok {
 		return r, nil
 	}
-	plugins, errs := cfg.plugins()
+	plugins, errs := pluginsOf(cfg)
 	for _, err := range errs {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", err)
 	}
@@ -288,14 +291,14 @@ func resolveLink(args []string, force string, cfg Config) (*resolved, error) {
 // sendResolved gives m what a plugin made of the link, so m starts the
 // work without the plugin. An older agentctl there does not know it, and
 // then starts the link as a plain prompt.
-func (a *app) sendResolved(m Machine) {
+func (a *app) sendResolved(m fleet.Machine) {
 	if a.resolved == nil || a.o.dryRun {
 		return
 	}
 	data, _ := json.Marshal(a.resolved)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if _, err := m.output(ctx, bytes.NewReader(data), "node", "put-resolved"); err != nil {
+	if _, err := m.Output(ctx, bytes.NewReader(data), "node", "put-resolved"); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: could not send what the %s plugin found to %s: %v\n", a.resolved.Plugin, m.Name, err)
 	}
 }
@@ -308,16 +311,6 @@ func nodePutResolved() error {
 	}
 	r.At = time.Now()
 	return saveResolved(r)
-}
-
-// writeFileAtomic writes path through a temp file, so a reader never sees
-// half of it.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 // pluginCmd is `agentctl plugin`: list the plugins, or run one's own
@@ -353,7 +346,7 @@ func (a *app) pluginCmd(args []string) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
-			return errAlreadyShown
+			return fleet.ErrAlreadyShown
 		}
 		return err
 	}
@@ -365,16 +358,16 @@ func (a *app) pluginList() error {
 		fmt.Println("No plugins. Add one to ~/.config/agentctl/config.toml: [plugins.<name>] (see docs/plugins-plan.md)")
 		return nil
 	}
-	plugins, errs := a.cfg.plugins()
+	plugins, errs := pluginsOf(a.cfg)
 	for _, p := range plugins {
 		info, err := p.describe()
 		if err != nil {
-			fmt.Printf("%-12s %s: %v\n", p.Name, tilde(p.Path), err)
+			fmt.Printf("%-12s %s: %v\n", p.Name, config.Tilde(p.Path), err)
 			continue
 		}
-		fmt.Printf("%-12s %s (%s)\n", p.Name, tilde(p.Path), strings.Join(info.Hooks, ", "))
+		fmt.Printf("%-12s %s (%s)\n", p.Name, config.Tilde(p.Path), strings.Join(info.Hooks, ", "))
 	}
-	for _, name := range sortedKeys(a.cfg.Plugins) {
+	for _, name := range config.SortedKeys(a.cfg.Plugins) {
 		if on, ok := a.cfg.Plugins[name]["on"].(bool); ok && !on {
 			fmt.Printf("%-12s off\n", name)
 		}
@@ -393,12 +386,12 @@ type doctorLine struct {
 }
 
 // checkPlugins asks each plugin that has a doctor to check itself.
-func (d *doctorReport) checkPlugins(cfg Config) {
+func (d *doctorReport) checkPlugins(cfg config.Config) {
 	if len(cfg.Plugins) == 0 {
 		return
 	}
 	d.section("Plugins (agentctl plugin)")
-	plugins, errs := cfg.plugins()
+	plugins, errs := pluginsOf(cfg)
 	for _, err := range errs {
 		d.fail(err.Error(), "install it, or set command in [plugins.<name>]")
 	}
@@ -408,7 +401,7 @@ func (d *doctorReport) checkPlugins(cfg Config) {
 			d.fail(err.Error(), "")
 			continue
 		}
-		d.ok(fmt.Sprintf("%s: %s (%s)", p.Name, tilde(p.Path), strings.Join(info.Hooks, ", ")))
+		d.ok(fmt.Sprintf("%s: %s (%s)", p.Name, config.Tilde(p.Path), strings.Join(info.Hooks, ", ")))
 		if !info.has("doctor") {
 			continue
 		}

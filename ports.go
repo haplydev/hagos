@@ -11,6 +11,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 const slotVar = "AGENTCTL_SLOT"
@@ -51,7 +54,7 @@ var sharedService = regexp.MustCompile(`(?i)PG|POSTGRES|DB|DATABASE|REDIS|MYSQL|
 
 // detectPorts finds *_PORT / PORT variables in the primary checkout's env
 // files and uses their values as base ports.
-func detectPorts(r *Repo, cfg Config) map[string]int {
+func detectPorts(r *git.Repo, cfg config.Config) map[string]int {
 	ports := map[string]int{}
 	files := append([]string{}, cfg.Copy...)
 	files = append(files, cfg.EnvFile, ".env.example", ".env.sample", ".env.development")
@@ -90,7 +93,7 @@ func portBusy(p int) bool {
 // allocatePorts picks the lowest slot N >= 1 where base+N*stride is free for
 // every port: not listening now, and not claimed by another worktree's env
 // file (it may just be stopped).
-func allocatePorts(r *Repo, cfg Config, bases map[string]int, skip string) (int, map[string]int, error) {
+func allocatePorts(r *git.Repo, cfg config.Config, bases map[string]int, skip string) (int, map[string]int, error) {
 	claimed := map[int]bool{}
 	slots := map[int]bool{}
 	wts, _ := r.Worktrees()
@@ -127,14 +130,14 @@ func allocatePorts(r *Repo, cfg Config, bases map[string]int, skip string) (int,
 			return n, ports, nil
 		}
 	}
-	return 0, nil, fmt.Errorf("no free port slot found for %v", sortedKeys(bases))
+	return 0, nil, fmt.Errorf("no free port slot found for %v", config.SortedKeys(bases))
 }
 
 // writeEnv sets vars in the dotenv file name in a worktree: existing lines
 // are updated in place (keeping "export"), new ones are appended in an
 // agentctl block.
 func writeEnv(worktree, name string, vars map[string]string) error {
-	data, err := readIn(worktree, name)
+	data, err := git.ReadIn(worktree, name)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -158,7 +161,7 @@ func writeEnv(worktree, name string, vars map[string]string) error {
 		}
 	}
 	var added []string
-	for _, k := range sortedKeys(vars) {
+	for _, k := range config.SortedKeys(vars) {
 		if done[k] {
 			continue
 		}
@@ -175,7 +178,7 @@ func writeEnv(worktree, name string, vars map[string]string) error {
 		lines = append(lines, "# Set by agentctl for this worktree")
 		lines = append(lines, added...)
 	}
-	return writeIn(worktree, name, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	return git.WriteIn(worktree, name, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 }
 
 func quoteEnv(v string) string {
@@ -192,7 +195,7 @@ func copyFile(src, worktree, name string) error {
 		return err
 	}
 	info, _ := os.Stat(src)
-	return writeIn(worktree, name, data, info.Mode().Perm())
+	return git.WriteIn(worktree, name, data, info.Mode().Perm())
 }
 
 // netstat -anv lines end the process column with "name:pid" before a 5-digit

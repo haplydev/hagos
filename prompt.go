@@ -13,6 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 // worktreeArg is the worktree a command is for: name, else the worktree we
@@ -107,12 +112,12 @@ func lastReply(kind, worktree, sent string, since time.Time) string {
 	if promptMark(sent) == "" {
 		return "" // "" would match any prompt
 	}
-	h, _ := harnessFor(kind)
-	if h.logs == nil || h.reply == nil {
+	hooks := hooksFor(kind)
+	if hooks.logs == nil || hooks.reply == nil {
 		return ""
 	}
-	for _, path := range newestLogs(h.logs(worktree, false), since.Add(-time.Second)) {
-		if turn, ok := h.reply(path, sent); ok {
+	for _, path := range newestLogs(hooks.logs(worktree, false), since.Add(-time.Second)) {
+		if turn, ok := hooks.reply(path, sent); ok {
 			return turn.reply
 		}
 	}
@@ -163,12 +168,12 @@ type infoReply struct {
 // or the agent has not answered the last prompt yet. While the agent works,
 // it is what it has said so far.
 func latestReply(kind, worktree, review string) *infoReply {
-	h, _ := harnessFor(kind)
-	if h.logs == nil || h.reply == nil {
+	hooks := hooksFor(kind)
+	if hooks.logs == nil || hooks.reply == nil {
 		return nil
 	}
-	for _, path := range newestLogs(h.logs(worktree, false), time.Time{}) {
-		turn, ok := h.reply(path, "")
+	for _, path := range newestLogs(hooks.logs(worktree, false), time.Time{}) {
+		turn, ok := hooks.reply(path, "")
 		if !ok || (review != "" && strings.Contains(turn.first, review)) {
 			continue
 		}
@@ -298,7 +303,7 @@ type worktreeInfo struct {
 	GitHub  string            `json:"github,omitempty"`     // owner/name
 	Started *time.Time        `json:"started_at,omitempty"` // when the agent got its task
 	CostUSD float64           `json:"cost_usd,omitempty"`   // what the worktree's sessions cost, at API prices
-	Task    *eventTask        `json:"task,omitempty"`       // what it was started with
+	Task    *fleet.EventTask  `json:"task,omitempty"`       // what it was started with
 	Work    workSummary       `json:"work"`                 // what the branch has that its base has not
 	Issue   *infoIssue        `json:"issue,omitempty"`
 	Agent   *infoAgent        `json:"agent,omitempty"` // the author agent, not a reviewer
@@ -336,20 +341,20 @@ const workCommitsMax = 50
 // default branch at.
 func workOf(t *target, base string) workSummary {
 	w := workSummary{Commits: []workCommit{}, Uncommitted: len(changedFiles(t))}
-	if ref, err := git(t.path, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
+	if ref, err := git.Run(t.path, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
 		w.BaseBranch = strings.TrimPrefix(ref, "origin/")
 	} else {
-		w.BaseBranch = t.repo.primaryBranch()
+		w.BaseBranch = primaryBranch(t.repo)
 	}
 	if base == "HEAD" {
 		return w // no base found: nothing to compare with
 	}
-	if n, err := git(t.path, "rev-list", "--count", "--no-merges", base+"..HEAD"); err == nil {
+	if n, err := git.Run(t.path, "rev-list", "--count", "--no-merges", base+"..HEAD"); err == nil {
 		w.CommitCount, _ = strconv.Atoi(n)
 	}
 	// %x1f between the fields and %x1e after each commit: a message can
 	// hold anything else.
-	out, _ := git(t.path, "log", "--no-merges", fmt.Sprintf("--max-count=%d", workCommitsMax),
+	out, _ := git.Run(t.path, "log", "--no-merges", fmt.Sprintf("--max-count=%d", workCommitsMax),
 		"--format=%H%x1f%cI%x1f%an%x1f%s%x1f%b%x1e", base+"..HEAD")
 	for rec := range strings.SplitSeq(out, "\x1e") {
 		f := strings.Split(strings.TrimSpace(rec), "\x1f")
@@ -359,7 +364,7 @@ func workOf(t *target, base string) workSummary {
 		at, _ := time.Parse(time.RFC3339, f[1])
 		w.Commits = append(w.Commits, workCommit{SHA: f[0], At: at, Author: f[2], Subject: f[3], Body: strings.TrimSpace(f[4])})
 	}
-	if out, err := git(t.path, "diff", "--numstat", base, "HEAD"); err == nil {
+	if out, err := git.Run(t.path, "diff", "--numstat", base, "HEAD"); err == nil {
 		for _, fc := range parseNumstat(out) {
 			w.Files++
 			w.Insertions += fc.Added
@@ -394,20 +399,20 @@ func (a *app) info(args []string) error {
 		return err
 	}
 	name := filepath.Base(t.path)
-	in := worktreeInfo{Name: name, Machine: localName(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
-		Base: reviewBase(t), Vars: templateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
-		GitHub: repoSlug(t.repo.Primary), Task: readTaskJSON(t.path)}
+	in := worktreeInfo{Name: name, Machine: fleet.LocalName(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
+		Base: reviewBase(t), Vars: config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
+		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path)}
 	in.Work = workOf(t, in.Base)
-	if at, ok := agentStarted(t.path); ok && t.path != t.repo.Primary {
+	if at, ok := git.AgentStarted(t.path); ok && t.path != t.repo.Primary {
 		in.Started = &at
 	}
 	if t.path != t.repo.Primary {
 		// As in list: the main checkout's logs are all your own sessions.
-		costs := loadCostCache()
-		if usd, ok := costs.worktreeCost(t.path); ok {
-			in.CostUSD = roundUSD(usd)
+		costs := usage.LoadCostCache()
+		if usd, ok := costs.WorktreeCost(t.path); ok {
+			in.CostUSD = config.RoundUSD(usd)
 		}
-		costs.save()
+		costs.Save()
 	}
 	if in.Prompts == nil {
 		in.Prompts = map[string]string{}
@@ -415,7 +420,7 @@ func (a *app) info(args []string) error {
 	if task := a.issueOf(t); task.ID != "" {
 		in.Issue = &infoIssue{Kind: task.Kind, ID: task.ID}
 	}
-	kind := t.cfg.kind()
+	kind := t.cfg.Kind()
 	if ag := a.authorAgent(t, ""); ag != nil {
 		in.Agent = &infoAgent{Name: ag.Name, Kind: ag.Kind, Status: ag.AgentStatus, Pane: ag.PaneID}
 		kind = ag.Kind
@@ -428,9 +433,9 @@ func (a *app) info(args []string) error {
 		enc.SetIndent("", "  ")
 		return enc.Encode(in)
 	}
-	fmt.Printf("name:    %s\nrepo:    %s\npath:    %s\nbranch:  %s\nbase:    %s\n", in.Name, in.Repo, tilde(in.Path), orDash(in.Branch), shortRef(t.path, in.Base))
+	fmt.Printf("name:    %s\nrepo:    %s\npath:    %s\nbranch:  %s\nbase:    %s\n", in.Name, in.Repo, config.Tilde(in.Path), config.OrDash(in.Branch), shortRef(t.path, in.Base))
 	if w := in.Work; w.CommitCount > 0 {
-		fmt.Printf("work:    %s, %s changed (+%d -%d)\n", plural(w.CommitCount, "commit"), plural(w.Files, "file"), w.Insertions, w.Deletions)
+		fmt.Printf("work:    %s, %s changed (+%d -%d)\n", config.Plural(w.CommitCount, "commit"), config.Plural(w.Files, "file"), w.Insertions, w.Deletions)
 	}
 	if in.Issue != nil {
 		fmt.Printf("issue:   %s\n", in.Issue.ID)

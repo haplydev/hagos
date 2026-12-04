@@ -2,18 +2,20 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // nameCommands take a worktree or agent name as their first argument, which
@@ -28,7 +30,7 @@ var hubOnly = map[string]bool{"queue": true, "digest": true, "machine": true, "m
 // route sends a command to the machine it is for and tells whether it did.
 // Starting new work is placed later, once the repo is known.
 func (a *app) route(argv []string) (bool, error) {
-	if isNode() || len(a.o.args) == 0 {
+	if fleet.IsNode() || len(a.o.args) == 0 {
 		return false, nil
 	}
 	cmd := a.o.args[0]
@@ -42,7 +44,7 @@ func (a *app) route(argv []string) (bool, error) {
 		return true, a.doctorAll()
 	}
 	if a.o.on != "" {
-		m, err := findMachine(a.cfg, a.o.on)
+		m, err := fleet.FindMachine(a.cfg, a.o.on)
 		if err != nil {
 			return true, err
 		}
@@ -51,7 +53,7 @@ func (a *app) route(argv []string) (bool, error) {
 		}
 		name := ""
 		if nameCommands[cmd] && len(a.o.args) > 1 && !(cmd == "prompt" && len(a.o.args) < 3) {
-			name, _ = splitAt(a.o.args[1])
+			name, _ = fleet.SplitAt(a.o.args[1])
 		}
 		return true, a.forward(m, cmd, argv, name)
 	}
@@ -61,9 +63,9 @@ func (a *app) route(argv []string) (bool, error) {
 	if cmd == "prompt" && len(a.o.args) < 3 {
 		return false, nil // only the text: the worktree we are in
 	}
-	name, on := splitAt(a.o.args[1])
+	name, on := fleet.SplitAt(a.o.args[1])
 	if on != "" {
-		m, err := findMachine(a.cfg, on)
+		m, err := fleet.FindMachine(a.cfg, on)
 		if err != nil {
 			return true, err
 		}
@@ -73,10 +75,10 @@ func (a *app) route(argv []string) (bool, error) {
 		}
 		return true, a.forward(m, cmd, argv, name)
 	}
-	if len(remoteMachines(a.cfg)) == 0 || a.hasLocal(name) {
+	if len(fleet.RemoteMachines(a.cfg)) == 0 || a.hasLocal(name) {
 		return false, nil
 	}
-	m, err := findRemote(a.cfg, name)
+	m, err := fleet.FindRemote(a.cfg, name, watchServiceRunning())
 	if err != nil {
 		return true, err
 	}
@@ -112,42 +114,42 @@ func (a *app) hasLocal(name string) bool {
 }
 
 // forward runs the command on m, as typed, minus the hub's own options.
-func (a *app) forward(m Machine, cmd string, argv []string, name string) error {
-	args := forwardArgs(argv, name)
+func (a *app) forward(m fleet.Machine, cmd string, argv []string, name string) error {
+	args := fleet.ForwardArgs(argv, name)
 	switch cmd {
 	case "go", "open":
-		if err := m.run(args...); err != nil {
+		if err := m.Run(args...); err != nil {
 			return err
 		}
 		fmt.Printf("In Herdr, pick %s in the sidebar if it is not showing.\n", m.Name)
 		return nil
 	case "dev":
 		if a.o.noOpen {
-			return m.run(args...)
+			return m.Run(args...)
 		}
-		if err := m.run(append(args, "--no-open")...); err != nil {
+		if err := m.Run(append(args, "--no-open")...); err != nil {
 			return err
 		}
 		return a.openRemoteApp(m, name)
 	}
-	return m.run(args...)
+	return m.Run(args...)
 }
 
 // openRemoteApp opens the app of a worktree on m through this machine's
 // proxy, once the watch service here serves it.
-func (a *app) openRemoteApp(m Machine, name string) error {
+func (a *app) openRemoteApp(m fleet.Machine, name string) error {
 	if name == "" {
 		return nil // picked there; the dev output above has its address
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	rows, err := fetchRows(ctx, m)
+	rows, err := fleet.FetchRows(ctx, m)
 	if err != nil {
 		return err
 	}
-	var row *listRow
+	var row *fleet.ListRow
 	for i := range rows {
-		if rows[i].matches(name) {
+		if rows[i].Matches(name) {
 			row = &rows[i]
 			break
 		}
@@ -155,12 +157,12 @@ func (a *app) openRemoteApp(m Machine, name string) error {
 	if row == nil || row.Repo == "-" {
 		return nil
 	}
-	cfg, err := loadConfig(&Repo{Name: row.Repo})
+	cfg, err := config.Load(&git.Repo{Name: row.Repo})
 	if err != nil {
 		cfg = a.cfg
 	}
-	host := hostName(row.Repo, row.Path)
-	url := cfg.webURL(host)
+	host := config.HostName(row.Repo, row.Path)
+	url := cfg.WebURL(host)
 	if runtime.GOOS != "darwin" || !watchServiceRunning() {
 		fmt.Printf("The app runs on %s. Run agentctl watch here to open it as %s\n", m.Name, url)
 		return nil
@@ -188,15 +190,15 @@ func (a *app) openRemoteApp(m Machine, name string) error {
 // startOn starts new work on m: it hands over the copy files (.env and the
 // like) from this checkout, makes sure m has the repo, and runs the same
 // command there.
-func (a *app) startOn(m Machine, argv []string) error {
+func (a *app) startOn(m fleet.Machine, argv []string) error {
 	repo := a.r.Name
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	info, err := fetchInfo(ctx, m)
+	info, err := fleet.FetchInfo(ctx, m, version)
 	cancel()
 	if err != nil {
 		return err
 	}
-	if !info.hasRepo(repo) {
+	if !info.HasRepo(repo) {
 		if a.o.dryRun {
 			return fmt.Errorf("%s does not have %s yet; without -n agentctl offers to clone it", m.Name, repo)
 		}
@@ -204,10 +206,10 @@ func (a *app) startOn(m Machine, argv []string) error {
 			return err
 		}
 	}
-	if files := copyFilesOf(a.r, a.cfg); len(files) > 0 && !a.o.dryRun {
+	if files := fleet.CopyFilesOf(a.r, a.cfg); len(files) > 0 && !a.o.dryRun {
 		data, _ := json.Marshal(files)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		out, err := m.output(ctx, strings.NewReader(string(data)), "node", "put-files", repo)
+		out, err := m.Output(ctx, strings.NewReader(string(data)), "node", "put-files", repo)
 		cancel()
 		if err != nil {
 			return err
@@ -215,24 +217,26 @@ func (a *app) startOn(m Machine, argv []string) error {
 		fmt.Fprint(os.Stderr, string(out))
 	}
 	a.sendResolved(m)
-	args := forwardArgs(argv, "")
+	args := fleet.ForwardArgs(argv, "")
 	if !slices.Contains(args, "-r") && !slices.Contains(args, "--repo") {
 		args = append([]string{"--repo", repo}, args...)
 	}
-	return m.run(args...)
+	return m.Run(args...)
 }
 
 // startElsewhere starts work in a repo this machine does not have.
 func (a *app) startElsewhere(argv []string, repo string) error {
-	cfg, err := loadConfig(&Repo{Name: repo})
+	cfg, err := config.Load(&git.Repo{Name: repo})
 	if err != nil {
 		return err
 	}
 	if err := a.o.applyTo(&cfg); err != nil {
 		return err
 	}
-	m, err := a.place(a.o.on, repo, cfg)
-	if nr := (*noRoomError)(nil); errors.As(err, &nr) && !a.o.dryRun {
+	m, err := fleet.Place(a.cfg, a.o.on, repo, cfg, a.o.now, func() *fleet.NodeInfo {
+		return fleet.LocalInfo(a.cfg, a.h, version)
+	}, version)
+	if nr := (*fleet.NoRoomError)(nil); errors.As(err, &nr) && !a.o.dryRun {
 		return a.enqueue(argv, repo, "", nr)
 	}
 	if err != nil {
@@ -242,47 +246,25 @@ func (a *app) startElsewhere(argv []string, repo string) error {
 		return fmt.Errorf("no repo called %q here (looked in %s)", repo, strings.Join(cfg.ReposDirs, ", "))
 	}
 	a.sendResolved(m)
-	args := forwardArgs(argv, "")
+	args := fleet.ForwardArgs(argv, "")
 	if !slices.Contains(args, "-r") && !slices.Contains(args, "--repo") {
 		args = append([]string{"--repo", repo}, args...) // it may come from the plugin
 	}
-	return m.run(args...)
-}
-
-// copyFilesOf reads the copy files of the primary checkout, for another
-// machine.
-func copyFilesOf(r *Repo, cfg Config) map[string]string {
-	files := map[string]string{}
-	for _, name := range cfg.Copy {
-		if data, err := readIn(r.Primary, name); err == nil {
-			files[name] = base64.StdEncoding.EncodeToString(data)
-		}
-	}
-	return files
+	return m.Run(args...)
 }
 
 // cloneOn clones r on m, at the same place under home as here.
-func (a *app) cloneOn(m Machine, r *Repo) error {
-	origin, err := git(r.Primary, "remote", "get-url", "origin")
+func (a *app) cloneOn(m fleet.Machine, r *git.Repo) error {
+	origin, err := git.Run(r.Primary, "remote", "get-url", "origin")
 	if err != nil {
 		return fmt.Errorf("%s does not have %s, and it has no origin to clone from", m.Name, r.Name)
 	}
-	rel := cloneTarget(r.Primary)
+	rel := fleet.CloneTarget(r.Primary)
 	if !interactive() {
 		return fmt.Errorf("%s does not have %s. Clone it with: agentctl machine add %s", m.Name, r.Name, m.Name)
 	}
-	if !confirm(fmt.Sprintf("%s is not on %s. Clone it to ~/%s?", r.Name, m.Name, rel)) {
+	if !config.Confirm(fmt.Sprintf("%s is not on %s. Clone it to ~/%s?", r.Name, m.Name, rel)) {
 		return errors.New("not started")
 	}
-	return m.run("node", "clone", origin, rel)
-}
-
-// cloneTarget is where a repo goes on another machine: the same place under
-// home as here, so [repos.<name>] paths in the hub's config fit there too.
-func cloneTarget(primary string) string {
-	home, _ := os.UserHomeDir()
-	if rel, err := filepath.Rel(home, primary); err == nil && !strings.HasPrefix(rel, "..") {
-		return rel
-	}
-	return filepath.Join("dev", filepath.Base(primary))
+	return m.Run("node", "clone", origin, rel)
 }

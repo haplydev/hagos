@@ -6,6 +6,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/hanse/agentctl/internal/config"
 )
 
 // configCmd prints the config agentctl uses here (defaults merged with every
@@ -32,7 +34,7 @@ func (a *app) configCmd(args []string) error {
 		if err != nil {
 			return err
 		}
-		if cfg, err = loadConfig(r); err != nil {
+		if cfg, err = config.Load(r); err != nil {
 			return err
 		}
 		where = r.Name
@@ -46,25 +48,25 @@ func (a *app) configCmd(args []string) error {
 	} else {
 		fmt.Println("# read from, later wins:")
 		for _, s := range cfg.Sources {
-			fmt.Printf("#   %s\n", tilde(s))
+			fmt.Printf("#   %s\n", config.Tilde(s))
 		}
 	}
-	if a.r != nil && a.o.repo == "" && !cfg.portsSet {
+	if a.r != nil && a.o.repo == "" && !cfg.PortsSet {
 		if ports := detectPorts(a.r, cfg); len(ports) > 0 {
 			fmt.Println("# [ports] is not set; found in the repo's env files:")
-			for _, k := range sortedKeys(ports) {
+			for _, k := range config.SortedKeys(ports) {
 				fmt.Printf("#   %s = %d\n", k, ports[k])
 			}
 		}
 	}
 	fmt.Println()
 
-	fmt.Print(formatConfig(cfg))
+	fmt.Print(config.Format(cfg))
 	return nil
 }
 
 func editConfig() error {
-	path := filepath.Join(configHome(), "config.toml")
+	path := filepath.Join(config.ConfigHome(), "config.toml")
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
@@ -74,10 +76,10 @@ func editConfig() error {
 			return err
 		}
 	}
-	editor := firstNonEmpty(os.Getenv("VISUAL"), os.Getenv("EDITOR"))
+	editor := config.FirstNonEmpty(os.Getenv("VISUAL"), os.Getenv("EDITOR"))
 	var cmd *exec.Cmd
 	if editor != "" {
-		cmd = exec.Command("sh", "-c", editor+" "+shellQuote(path))
+		cmd = exec.Command("sh", "-c", editor+" "+config.ShellQuote(path))
 	} else {
 		cmd = exec.Command("open", "-t", path)
 	}

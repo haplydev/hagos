@@ -16,6 +16,11 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/harness"
+	"github.com/hanse/agentctl/internal/phone"
 )
 
 // pluginStart is one line a plugin's watch prints: what to start, like the
@@ -60,7 +65,7 @@ type pluginProc struct {
 	done   chan struct{}
 }
 
-func newPluginRunner(a *app, rm *remote) *pluginRunner {
+func newPluginRunner(a *app, rm *phone.Server) *pluginRunner {
 	pr := &pluginRunner{a: a, running: map[string]*pluginProc{}, senders: map[string]*pluginProc{}, warned: map[string]bool{}}
 	pr.start = func(p plugin, s pluginStart) { pr.startWork(rm, p, s) }
 	return pr
@@ -69,15 +74,15 @@ func newPluginRunner(a *app, rm *remote) *pluginRunner {
 // tick runs the plugins the config wants, and stops or restarts the ones
 // whose config changed.
 func (pr *pluginRunner) tick() {
-	cfg, err := loadConfig(&Repo{})
+	cfg, err := config.Load(&git.Repo{})
 	if err != nil {
 		return
 	}
 	pr.sync(cfg)
 }
 
-func (pr *pluginRunner) sync(cfg Config) {
-	plugins, errs := cfg.plugins()
+func (pr *pluginRunner) sync(cfg config.Config) {
+	plugins, errs := pluginsOf(cfg)
 	for _, err := range errs {
 		pr.warnOnce(err.Error())
 	}
@@ -118,7 +123,7 @@ func reconcile(running map[string]*pluginProc, want map[string]plugin, hook stri
 			logf("plugin %s: stopped its %s hook (config changed)", name, hook)
 		}
 	}
-	for _, name := range sortedKeys(want) {
+	for _, name := range config.SortedKeys(want) {
 		if _, ok := running[name]; ok {
 			continue
 		}
@@ -223,7 +228,7 @@ func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 			logf("plugin %s: skipped a line that is not {\"start\": ...}: %s", p.Name, truncate(line, 200))
 			continue
 		}
-		key := firstNonEmpty(s.Key, s.Start)
+		key := config.FirstNonEmpty(s.Key, s.Start)
 		if !markStarted(p.Name, key) {
 			continue
 		}
@@ -236,9 +241,9 @@ func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 }
 
 // startWork starts s like the phone does, so the phone shows how it goes.
-func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
-	harness := harnessName(s.Harness)
-	args, err := pluginStartArgs(p.Name, s, harness)
+func (pr *pluginRunner) startWork(rm *phone.Server, p plugin, s pluginStart) {
+	hName := harness.Name(s.Harness)
+	args, err := pluginStartArgs(p.Name, s, hName)
 	if err != nil {
 		pr.a.tell(p.Name+": could not start", err.Error(), "", "")
 		emitEvent(pluginEvent{Type: "failed", Repo: s.Repo, Start: s.Start, Task: startTask(s.Start, pr.a.cfg), Error: err.Error()})
@@ -246,7 +251,7 @@ func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 	}
 	text := strings.TrimSpace(s.Start)
 	logf("plugin %s: starting %s", p.Name, truncate(text, 100))
-	rm.startJobThen(text, s.Repo, harness, args, func(j *job) {
+	rm.StartJobThen(text, s.Repo, hName, args, func(j *phone.Job) {
 		if j.Status == "failed" {
 			pr.a.tell(p.Name+": could not start", truncate(text, 60)+" · "+pluginStartError(p, s, j.Log), "", "")
 		}
@@ -257,13 +262,17 @@ func (pr *pluginRunner) startWork(rm *remote, p plugin, s pluginStart) {
 // called name printed. The work gets the label plugin=<name>, so
 // task.labels tells it from your own (the autopilot plugin needs that),
 // and the plugin's own labels.
-func pluginStartArgs(name string, s pluginStart, harness string) ([]string, error) {
-	args, err := startArgs(s.Start, s.Repo, harness, s.Model, s.Effort, s.Ship)
+func pluginStartArgs(name string, s pluginStart, hName string) ([]string, error) {
+	isNonPrompt := func(word string) bool {
+		t := parseTask([]string{word}, "", config.Config{})
+		return t.Kind != "prompt" || strings.HasPrefix(word, "http")
+	}
+	args, err := phone.StartArgs(s.Start, s.Repo, hName, s.Model, s.Effort, s.Ship, isNonPrompt, subcommands)
 	if err != nil {
 		return nil, err
 	}
 	pre := []string{"--label", "plugin=" + name}
-	for _, k := range sortedKeys(s.Labels) {
+	for _, k := range config.SortedKeys(s.Labels) {
 		v := s.Labels[k]
 		switch {
 		case !labelKeyRe.MatchString(k):
@@ -294,7 +303,7 @@ func pluginStartArgs(name string, s pluginStart, harness string) ([]string, erro
 // With no repo from the plugin and no default_repo, agentctl says to pass
 // --repo, which you cannot do here, so it says what to set instead.
 func pluginStartError(p plugin, s pluginStart, log string) string {
-	why := jobError(log)
+	why := phone.JobError(log)
 	if s.Repo == "" && strings.Contains(why, "not inside a git repository") {
 		return fmt.Sprintf("no repo for it: set default_repo, or give it a repo in [plugins.%s]", p.Name)
 	}
@@ -302,7 +311,7 @@ func pluginStartError(p plugin, s pluginStart, log string) string {
 }
 
 func startedFile(name string) string {
-	return filepath.Join(stateDir(), "plugin-started", name+".json")
+	return filepath.Join(config.StateDir(), "plugin-started", name+".json")
 }
 
 // markStarted remembers key for the plugin, and says if it is new. Each
@@ -322,7 +331,7 @@ func markStarted(name, key string) bool {
 	}
 	data, _ := json.Marshal(keys)
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil {
-		if err := writeFileAtomic(path, data, 0o600); err != nil {
+		if err := config.WriteFileAtomic(path, data, 0o600); err != nil {
 			logf("plugin %s: could not remember what it started: %v", name, err)
 		}
 	}

@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 const pullJSON = `{
@@ -183,19 +186,19 @@ func TestHandOverToCaller(t *testing.T) {
 	t.Setenv("HERDR_ENV", "1")
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("REX_BLOCK", "b7")
-	me := &Agent{PaneID: "w1:p1"}
+	me := &mux.Agent{PaneID: "w1:p1"}
 	t.Setenv("PATH", wt) // no herdr to find: a prompt typed into a pane would fail
-	a := &app{h: Herdr{}}
-	if !a.isCaller(me) || a.isCaller(&Agent{PaneID: "w1:p2"}) || a.isCaller(nil) {
+	a := &app{h: mux.Herdr{}}
+	if !a.isCaller(me) || a.isCaller(&mux.Agent{PaneID: "w1:p2"}) || a.isCaller(nil) {
 		t.Fatal("isCaller is wrong")
 	}
-	if (&app{h: Herdr{Session: "other"}}).isCaller(me) {
+	if (&app{h: mux.Herdr{Session: "other"}}).isCaller(me) {
 		t.Error("a pane ID from another herdr session must not match")
 	}
-	if rex := (&app{h: Rex{}}); !rex.isCaller(&Agent{PaneID: "b7"}) || rex.isCaller(me) {
+	if rex := (&app{h: mux.Rex{}}); !rex.isCaller(&mux.Agent{PaneID: "b7"}) || rex.isCaller(me) {
 		t.Error("in Rex the pane is REX_BLOCK")
 	}
-	tg := &target{path: wt, repo: &Repo{Primary: wt}}
+	tg := &target{path: wt, repo: &git.Repo{Primary: wt}}
 	out := captureStdout(t, func() {
 		if err := a.handOver(tg, me, &pull, "https://github.com/o/r/pull/7", items, ""); err != nil {
 			t.Fatal(err)
@@ -235,10 +238,10 @@ func TestHandOverConflict(t *testing.T) {
 	t.Setenv("HERDR_ENV", "1")
 	t.Setenv("HERDR_PANE_ID", "w1:p1")
 	t.Setenv("PATH", wt)
-	a := &app{h: Herdr{}}
-	tg := &target{path: wt, repo: &Repo{Primary: wt}}
+	a := &app{h: mux.Herdr{}}
+	tg := &target{path: wt, repo: &git.Repo{Primary: wt}}
 	out := captureStdout(t, func() {
-		if err := a.handOver(tg, &Agent{PaneID: "w1:p1"}, &pull, "https://github.com/o/r/pull/7", nil, "main"); err != nil {
+		if err := a.handOver(tg, &mux.Agent{PaneID: "w1:p1"}, &pull, "https://github.com/o/r/pull/7", nil, "main"); err != nil {
 			t.Fatal(err)
 		}
 	})

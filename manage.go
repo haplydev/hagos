@@ -13,25 +13,32 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/loop"
+	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 // target is one worktree we manage, found by agent name, branch or dir.
 type target struct {
-	repo   *Repo
-	cfg    Config
+	repo   *git.Repo
+	cfg    config.Config
 	path   string
 	branch string
 	ws     string // open herdr workspace, "" when closed
 }
 
-func (a *app) findWorktree(name string) (*GitWorktree, error) {
+func (a *app) findWorktree(name string) (*git.Worktree, error) {
 	wts, err := a.r.Worktrees()
 	if err != nil {
 		return nil, err
 	}
 	abs, _ := filepath.Abs(name)
 	for _, wt := range wts {
-		if wt.Branch == name || filepath.Base(wt.Path) == name || samePath(wt.Path, abs) {
+		if wt.Branch == name || filepath.Base(wt.Path) == name || config.SamePath(wt.Path, abs) {
 			return &wt, nil
 		}
 	}
@@ -60,12 +67,12 @@ func (a *app) resolve(name string) (*target, error) {
 		return nil, err
 	}
 
-	r, err := findRepo(path)
+	r, err := git.Find(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	cfg, err := loadConfig(r)
-	if isWorktreeConfigError(err) && a.anyOptions {
+	cfg, err := config.Load(r)
+	if config.IsWorktreeConfigError(err) && a.anyOptions {
 		fmt.Fprintf(os.Stderr, "warning: using the repo's config: %v\n", err)
 		err = nil
 	}
@@ -74,54 +81,11 @@ func (a *app) resolve(name string) (*target, error) {
 	}
 	t := &target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}
 	for _, w := range wss {
-		if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, t.path) {
+		if w.Worktree != nil && config.SamePath(w.Worktree.CheckoutPath, t.path) {
 			t.ws = w.WorkspaceID
 		}
 	}
 	return t, nil
-}
-
-// listRow is one line of agentctl list. -o json prints these; a hub reads
-// them from its other machines.
-type listRow struct {
-	Machine     string  `json:"machine,omitempty"`
-	Name        string  `json:"name"`
-	Status      string  `json:"status"`
-	Review      string  `json:"review"`
-	Cost        string  `json:"cost"`
-	CostUSD     float64 `json:"cost_usd,omitempty"`
-	Ports       string  `json:"ports"`
-	Repo        string  `json:"repo"`
-	Branch      string  `json:"branch"`
-	Description string  `json:"description"`
-	Agent       string  `json:"agent"`
-	Kind        string  `json:"kind,omitempty"`
-	Slot        string  `json:"slot"`
-	Assigned    string  `json:"assigned"`
-	Workspace   string  `json:"workspace"`
-	Path        string  `json:"path"`
-	Pane        string  `json:"pane,omitempty"`
-	Focused     bool    `json:"focused,omitempty"`
-	Offline     bool    `json:"offline,omitempty"` // a hub's last known row of a machine that did not answer
-
-	// The same as the columns above, as fields a program can use. Review,
-	// Cost and Description stay the text the table shows.
-	ReviewState    string     `json:"review_state,omitempty"`    // none, needed, reviewing, outdated, clean, findings
-	ReviewFindings int        `json:"review_findings,omitempty"` // how many, when the state is findings
-	IsWorktree     bool       `json:"is_worktree"`               // a worktree, not a repo's main checkout
-	GitHub         string     `json:"github,omitempty"`          // owner/name
-	StartedAt      *time.Time `json:"started_at,omitempty"`      // when the agent got its task
-	Title          string     `json:"title,omitempty"`           // Description, short
-	Task           *eventTask `json:"task,omitempty"`            // what it was started with: the whole prompt, the labels
-	PR             *listPR    `json:"pr,omitempty"`              // the branch's newest PR, as the watch service last saw it
-}
-
-// listPR is a worktree's pull request in list -o json.
-type listPR struct {
-	Number int    `json:"number"`
-	URL    string `json:"url"`
-	State  string `json:"state"` // open, merged, closed
-	Title  string `json:"title,omitempty"`
 }
 
 // listTitleMax is how long the short title of a row may be.
@@ -139,18 +103,18 @@ func (a *app) list() error {
 		return fmt.Errorf("unknown output format %q (supported: wide, json)", a.o.output)
 	}
 	// Ask the other machines while this one looks at its own.
-	var remote []machineResult[[]listRow]
+	var remote []fleet.MachineResult[[]fleet.ListRow]
 	done := make(chan struct{})
-	others := []Machine{}
+	others := []fleet.Machine{}
 	if !asJSON {
-		others = remoteMachines(a.cfg)
+		others = fleet.RemoteMachines(a.cfg)
 	}
-	up, down := reachable(others)
+	up, down := fleet.Reachable(others, watchServiceRunning())
 	go func() {
-		remote = eachMachine(up, 6*time.Second, fetchRows)
+		remote = fleet.EachMachine(up, 6*time.Second, fleet.FetchRows)
 		for _, m := range others {
 			if why, ok := down[m.Name]; ok {
-				remote = append(remote, machineResult[[]listRow]{m: m, err: errors.New(why + " (the watch service cannot reach it)")})
+				remote = append(remote, fleet.MachineResult[[]fleet.ListRow]{Machine: m, Err: errors.New(why + " (the watch service cannot reach it)")})
 			}
 		}
 		close(done)
@@ -161,7 +125,7 @@ func (a *app) list() error {
 	}
 	if asJSON {
 		if rows == nil {
-			rows = []listRow{}
+			rows = []fleet.ListRow{}
 		}
 		return json.NewEncoder(os.Stdout).Encode(rows)
 	}
@@ -169,27 +133,27 @@ func (a *app) list() error {
 	var notes []string
 	if len(others) > 0 {
 		for i := range rows {
-			rows[i].Machine = localName()
+			rows[i].Machine = fleet.LocalName()
 		}
 	}
 	for _, res := range remote {
-		if res.err != nil {
-			cached := cachedRows(res.m.Name)
-			note := fmt.Sprintf("%s did not answer: %v", res.m.Name, res.err)
-			if info, err := os.Stat(rowsCachePath(res.m.Name)); err == nil && len(cached) > 0 {
+		if res.Err != nil {
+			cached := fleet.CachedRows(res.Machine.Name)
+			note := fmt.Sprintf("%s did not answer: %v", res.Machine.Name, res.Err)
+			if info, err := os.Stat(fleet.RowsCachePath(res.Machine.Name)); err == nil && len(cached) > 0 {
 				note += fmt.Sprintf(" (its rows are from %s)", info.ModTime().Format("Jan 2 15:04"))
 			}
 			notes = append(notes, note)
 			for _, r := range cached {
-				r.Machine, r.Offline, r.Status = res.m.Name, true, "offline"
+				r.Machine, r.Offline, r.Status = res.Machine.Name, true, "offline"
 				rows = append(rows, r)
 			}
 			continue
 		}
-		rows = append(rows, res.val...)
+		rows = append(rows, res.Val...)
 	}
 
-	fleet := len(others) > 0
+	fleetMode := len(others) > 0
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	// NAME is what go/dev/destroy take. AGENT is herdr's name for the agent,
 	// which herdr drops when the agent in the pane exits or is replaced.
@@ -197,14 +161,14 @@ func (a *app) list() error {
 	if wide {
 		header += "\tAGENT\tSLOT\tASSIGNED\tWORKSPACE\tPATH"
 	}
-	if fleet {
+	if fleetMode {
 		header = "MACHINE\t" + header
 	}
 	fmt.Fprintln(tw, header)
 	total, counted := 0.0, 0
 	for _, r := range rows {
 		line := ""
-		if fleet {
+		if fleetMode {
 			line = r.Machine + "\t"
 		}
 		desc := r.Description
@@ -213,7 +177,7 @@ func (a *app) list() error {
 		}
 		line += strings.Join([]string{r.Name, r.Status, r.Review, r.Cost, r.Ports, r.Repo, r.Branch, desc}, "\t")
 		if wide {
-			line += "\t" + strings.Join([]string{r.Agent, r.Slot, r.Assigned, orDash(r.Workspace), tilde(r.Path)}, "\t")
+			line += "\t" + strings.Join([]string{r.Agent, r.Slot, r.Assigned, config.OrDash(r.Workspace), config.Tilde(r.Path)}, "\t")
 		}
 		fmt.Fprintln(tw, line)
 		if r.CostUSD > 0 {
@@ -225,7 +189,7 @@ func (a *app) list() error {
 		return err
 	}
 	if counted > 0 {
-		fmt.Printf("\nCost at API prices, all sessions in each worktree: %s total\n", formatUSD(total, true))
+		fmt.Printf("\nCost at API prices, all sessions in each worktree: %s total\n", usage.FormatUSD(total, true))
 	}
 	waiting, failed := 0, 0
 	for _, it := range loadQueue().Items {
@@ -252,7 +216,7 @@ func (a *app) list() error {
 
 // listRows are this machine's agents, and the worktrees without one: of the
 // repo you are in, or with all of every known repo.
-func (a *app) listRows(all bool) ([]listRow, error) {
+func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 	wss, err := a.h.Workspaces()
 	if err != nil {
 		return nil, err
@@ -261,7 +225,7 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 	if err != nil {
 		return nil, err
 	}
-	byID := map[string]Workspace{}
+	byID := map[string]mux.Workspace{}
 	for _, w := range wss {
 		byID[w.WorkspaceID] = w
 	}
@@ -290,29 +254,29 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 	go func() { listeningCh <- listeningByDir() }()
 	var listening map[string][]int
 	gotListening := false
-	costs := loadCostCache()
-	defer costs.save()
+	costs := usage.LoadCostCache()
+	defer costs.Save()
 	counted := map[string]bool{}
 	seen := map[string]bool{}
 	slugs := map[string]string{} // primary checkout → GitHub owner/name
 	// The watch service asks GitHub about the PRs; asking here would make
 	// list slow.
 	seenPRs, _ := loadEventState()
-	var rows []listRow
-	row := func(ag Agent, status, path, ws string) {
-		r := listRow{Name: filepath.Base(path), Status: status, Review: "-", Cost: "-", Ports: "-", Repo: "-", Branch: "-",
-			Description: orDash(describeWork(ag.Kind, ag.Title, path)), Agent: orDash(ag.Name), Kind: ag.Kind, Slot: "-",
+	var rows []fleet.ListRow
+	row := func(ag mux.Agent, status, path, ws string) {
+		r := fleet.ListRow{Name: filepath.Base(path), Status: status, Review: "-", Cost: "-", Ports: "-", Repo: "-", Branch: "-",
+			Description: config.OrDash(describeWork(ag.Kind, ag.Title, path)), Agent: config.OrDash(ag.Name), Kind: ag.Kind, Slot: "-",
 			Assigned: "-", Workspace: ws, Path: path, Pane: ag.PaneID, Focused: ag.Focused}
-		if gr, err := findRepo(path); err == nil {
+		if gr, err := git.Find(path); err == nil {
 			cfg := a.cfgFor(gr)
-			r.Repo, r.Branch = gr.Name, orDash(gr.Branch)
-			if loop := loopOfBranch(gr.Branch); loop != "" {
-				r.Description = strings.TrimSuffix("loop:"+loop+" "+r.Description, " -")
+			r.Repo, r.Branch = gr.Name, config.OrDash(gr.Branch)
+			if l := loop.OfBranch(gr.Branch); l != "" {
+				r.Description = strings.TrimSuffix("loop:"+l+" "+r.Description, " -")
 			}
 			env := readEnv(filepath.Join(gr.Checkout, cfg.EnvFile))
-			r.Slot = orDash(env[slotVar])
+			r.Slot = config.OrDash(env[slotVar])
 			var set []string
-			for _, k := range sortedKeys(cfg.Ports) {
+			for _, k := range config.SortedKeys(cfg.Ports) {
 				if v, ok := env[k]; ok {
 					set = append(set, k+"="+v)
 				}
@@ -342,24 +306,24 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 			r.Review = reviewState(&target{repo: gr, cfg: cfg, path: gr.Checkout, branch: gr.Branch}, reviewing[ws])
 			slug, ok := slugs[gr.Primary]
 			if !ok {
-				slug = repoSlug(gr.Primary)
+				slug = git.RepoSlug(gr.Primary)
 				slugs[gr.Primary] = slug
 			}
 			r.GitHub = slug
 			if r.IsWorktree = gr.Checkout != gr.Primary; r.IsWorktree {
-				if t, ok := agentStarted(gr.Checkout); ok {
+				if t, ok := git.AgentStarted(gr.Checkout); ok {
 					r.StartedAt = &t
 				}
 				r.Task = readTaskJSON(gr.Checkout)
-				if w, ok := seenPRs.Worktrees[localName()+"|"+gr.Checkout]; ok && w.PR != 0 && w.Branch == gr.Branch {
-					r.PR = &listPR{Number: w.PR, URL: w.PRURL, State: strings.ToLower(w.PRState), Title: w.PRTitle}
+				if w, ok := seenPRs.Worktrees[fleet.LocalName()+"|"+gr.Checkout]; ok && w.PR != 0 && w.Branch == gr.Branch {
+					r.PR = &fleet.ListPR{Number: w.PR, URL: w.PRURL, State: strings.ToLower(w.PRState), Title: w.PRTitle}
 				}
 			}
 			// The primary checkout's logs are all your own sessions there,
 			// not one agent's work.
 			if gr.Checkout != gr.Primary {
-				usd, ok := costs.worktreeCost(gr.Checkout)
-				r.Cost = formatUSD(usd, ok)
+				usd, ok := costs.WorktreeCost(gr.Checkout)
+				r.Cost = usage.FormatUSD(usd, ok)
 				if ok && !counted[gr.Checkout] {
 					counted[gr.Checkout] = true
 					r.CostUSD = usd
@@ -387,44 +351,44 @@ func (a *app) listRows(all bool) ([]listRow, error) {
 	}
 
 	// Worktrees that have no agent right now.
-	var repos []*Repo
+	var repos []*git.Repo
 	if all {
-		for _, kr := range knownRepos(a.cfg) {
-			if r, err := findRepo(kr.Path); err == nil {
+		for _, kr := range config.KnownRepos(a.cfg) {
+			if r, err := git.Find(kr.Path); err == nil {
 				repos = append(repos, r)
 			}
 		}
 	} else if a.r != nil {
-		repos = []*Repo{a.r}
+		repos = []*git.Repo{a.r}
 	}
 	for _, r := range repos {
 		wts, _ := r.Worktrees()
 		for _, wt := range wts {
 			// Tools like review bots keep throwaway worktrees inside .git; skip them.
-			if seen[wt.Path] || samePath(wt.Path, r.Primary) || strings.Contains(wt.Path, "/.git/") {
+			if seen[wt.Path] || config.SamePath(wt.Path, r.Primary) || strings.Contains(wt.Path, "/.git/") {
 				continue
 			}
 			seen[wt.Path] = true
 			ws, status := "", "stopped"
 			for _, w := range wss {
-				if w.Worktree != nil && samePath(w.Worktree.CheckoutPath, wt.Path) {
+				if w.Worktree != nil && config.SamePath(w.Worktree.CheckoutPath, wt.Path) {
 					ws, status = w.WorkspaceID, "no agent"
 				}
 			}
-			row(Agent{}, status, wt.Path, ws)
+			row(mux.Agent{}, status, wt.Path, ws)
 		}
 	}
 	return rows, nil
 }
 
-func (a *app) cfgFor(r *Repo) Config {
+func (a *app) cfgFor(r *git.Repo) config.Config {
 	if a.r != nil && a.r.Primary == r.Primary && a.r.Checkout == r.Checkout {
 		return a.cfg
 	}
-	if cfg, err := loadConfig(r); err == nil || isWorktreeConfigError(err) {
+	if cfg, err := config.Load(r); err == nil || config.IsWorktreeConfigError(err) {
 		return cfg
 	}
-	return defaultConfig()
+	return config.Default()
 }
 
 func (a *app) goTo(args []string) error {
@@ -460,10 +424,10 @@ func (a *app) goTo(args []string) error {
 	if err := a.h.Focus(t.ws, tab); err != nil {
 		return err
 	}
-	markLoopReadAt(t.path)
+	loop.MarkReadAt(t.path)
 	switch {
-	case isNode():
-		fmt.Printf("Focused %s on %s.\n", filepath.Base(t.path), localName())
+	case fleet.IsNode():
+		fmt.Printf("Focused %s on %s.\n", filepath.Base(t.path), fleet.LocalName())
 	case a.h.Name() == "herdr" && os.Getenv("HERDR_ENV") != "1":
 		fmt.Printf("Focused herdr workspace %s. Run `herdr` to attach.\n", t.ws)
 	}
@@ -500,7 +464,7 @@ func (a *app) destroy(args []string) error {
 		return errors.New("refusing to destroy the primary checkout")
 	}
 	cwd, _ := os.Getwd()
-	inside := samePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/")
+	inside := config.SamePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/")
 
 	problems := lostWork(t, a.o.keepBranch)
 	if len(problems) > 0 && !a.o.force {
@@ -508,14 +472,14 @@ func (a *app) destroy(args []string) error {
 			notify(filepath.Base(t.path)+" was not destroyed", "It has work that would be lost: "+strings.Join(problems, "; "), "Ping", "")
 		}
 		return fmt.Errorf("%s has work that would be lost:\n  %s\nCommit and push it, or run again with --force (it saves the work in a ref first)",
-			tilde(t.path), strings.Join(problems, "\n  "))
+			config.Tilde(t.path), strings.Join(problems, "\n  "))
 	}
 	if a.o.dryRun {
 		if len(problems) > 0 {
 			fmt.Printf("would save the work that would be lost in %s/%s-<time>\n", savedWorkRefs, filepath.Base(t.path))
 		}
 		fmt.Printf("would close workspace %s, run teardown %q, remove %s and delete branch %s\n",
-			orDash(t.ws), t.cfg.Teardown, t.path, orDash(t.branch))
+			config.OrDash(t.ws), t.cfg.Teardown, t.path, config.OrDash(t.branch))
 		return nil
 	}
 	if inside {
@@ -538,7 +502,7 @@ func (a *app) destroy(args []string) error {
 		}
 		done = fmt.Sprintf("Its work is saved; get it back with: git branch %s %s", orName(t.branch, filepath.Base(t.path)), ref)
 		fmt.Printf("Saved the work in %s (kept %d days). Get it back with:\n  git -C %s branch %s %s\n",
-			ref, savedWorkDays, tilde(t.repo.Primary), orName(t.branch, filepath.Base(t.path)), ref)
+			ref, savedWorkDays, config.Tilde(t.repo.Primary), orName(t.branch, filepath.Base(t.path)), ref)
 	}
 	err = a.removeWorktree(t, a.o.keepBranch)
 	if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
@@ -601,12 +565,12 @@ func saveWork(t *target) (string, error) {
 	}
 	name := filepath.Base(t.path)
 	commit, err := gitIndex("commit-tree", tree, "-p", "HEAD", "-m",
-		fmt.Sprintf("agentctl: work in %s (%s) when it was destroyed", name, orDash(t.branch)))
+		fmt.Sprintf("agentctl: work in %s (%s) when it was destroyed", name, config.OrDash(t.branch)))
 	if err != nil {
 		return "", err
 	}
 	ref := fmt.Sprintf("%s/%s-%s", savedWorkRefs, name, time.Now().Format("20060102-150405"))
-	if _, err := git(t.repo.Primary, "update-ref", ref, commit); err != nil {
+	if _, err := git.Run(t.repo.Primary, "update-ref", ref, commit); err != nil {
 		return "", err
 	}
 	pruneSavedWork(t.repo.Primary)
@@ -615,19 +579,19 @@ func saveWork(t *target) (string, error) {
 
 // pruneSavedWork deletes saved work older than savedWorkDays.
 func pruneSavedWork(primary string) {
-	out, _ := git(primary, "for-each-ref", "--format=%(refname) %(committerdate:unix)", savedWorkRefs)
+	out, _ := git.Run(primary, "for-each-ref", "--format=%(refname) %(committerdate:unix)", savedWorkRefs)
 	old := time.Now().AddDate(0, 0, -savedWorkDays).Unix()
 	for line := range strings.Lines(out) {
 		ref, at, _ := strings.Cut(strings.TrimSpace(line), " ")
 		if n, err := strconv.ParseInt(at, 10, 64); err == nil && n < old {
-			_, _ = git(primary, "update-ref", "-d", ref)
+			_, _ = git.Run(primary, "update-ref", "-d", ref)
 		}
 	}
 }
 
 func destroyLogPath() string {
-	_ = os.MkdirAll(logDir(), 0o755)
-	return filepath.Join(logDir(), "agentctl-destroy.log")
+	_ = os.MkdirAll(config.LogDir(), 0o755)
+	return filepath.Join(config.LogDir(), "agentctl-destroy.log")
 }
 
 const destroyRequestFile = ".agentctl/destroy"
@@ -656,9 +620,9 @@ func (a *app) destroyLater(t *target) error {
 	// The service has the backend of the config. When this workspace is in
 	// another one (AGENTCTL_BACKEND), the service would not see it, so it is
 	// not asked then.
-	if a.h.Name() == backendMux(a.cfg.Backend, "").Name() && watchServiceRunning() {
+	if a.h.Name() == mux.Backend(a.cfg.Backend, "").Name() && watchServiceRunning() {
 		req, _ := json.Marshal(destroyRequest{NotBefore: time.Now().Add(8 * time.Second).Unix(), KeepBranch: a.o.keepBranch, Force: a.o.force})
-		if err := writeIn(t.path, destroyRequestFile, req, 0o644); err == nil {
+		if err := git.WriteIn(t.path, destroyRequestFile, req, 0o644); err == nil {
 			fmt.Print(done)
 			return nil
 		}
@@ -722,10 +686,10 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 		fmt.Printf("Stopped %d leftover process(es) running in the worktree\n", n)
 	}
 
-	if len(t.cfg.Teardown) > 0 && dirExists(t.path) {
+	if len(t.cfg.Teardown) > 0 && config.DirExists(t.path) {
 		vars := teardownVars(t)
 		for _, c := range t.cfg.Teardown {
-			c = expand(c, vars)
+			c = config.Expand(c, vars)
 			fmt.Println("$", c)
 			cmd := exec.Command("sh", "-c", c)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = t.path, os.Stdout, os.Stderr
@@ -736,24 +700,24 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 	}
 
 	trustOff(t.repo.Primary, t.path)
-	if st, shared := loadShare(t.path); shared {
+	if st, shared := config.LoadShare(t.path); shared {
 		unserve(st.Port)
 		fmt.Printf("Stopped sharing %s on the tailnet\n", st.URL)
 	}
-	loopRunRemoved(t.path)
-	if dirExists(t.path) {
-		if _, err := git(t.repo.Primary, "worktree", "remove", "--force", t.path); err != nil {
+	loop.RunRemoved(t.path)
+	if config.DirExists(t.path) {
+		if _, err := git.Run(t.repo.Primary, "worktree", "remove", "--force", t.path); err != nil {
 			return err
 		}
 	}
-	_, _ = git(t.repo.Primary, "worktree", "prune")
-	if err := forgetSettings(t.path); err != nil {
+	_, _ = git.Run(t.repo.Primary, "worktree", "prune")
+	if err := config.ForgetSettings(t.path); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: its options are left: %v\n", err)
 	}
-	fmt.Printf("Removed %s\n", tilde(t.path))
+	fmt.Printf("Removed %s\n", config.Tilde(t.path))
 
 	if !keepBranch && t.branch != "" {
-		if _, err := git(t.repo.Primary, "branch", "-D", t.branch); err != nil {
+		if _, err := git.Run(t.repo.Primary, "branch", "-D", t.branch); err != nil {
 			return err
 		}
 		fmt.Printf("Deleted branch %s\n", t.branch)
@@ -765,7 +729,7 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 // of the worktree's env file that are safe to put in a shell command.
 func teardownVars(t *target) map[string]string {
 	env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
-	vars := templateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
+	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	setNumber(vars, "n", env[slotVar])
 	for k := range t.cfg.Ports {
 		setNumber(vars, k, env[k])
@@ -796,7 +760,7 @@ func lostWork(t *target, keepBranch bool) []string {
 	}
 	if t.branch != "" && !keepBranch {
 		// Commits only this branch has: not on a remote, not on another branch.
-		out, _ := git(t.path, "rev-list", "--count", t.branch, "--not", "--remotes", "--exclude="+t.branch, "--branches")
+		out, _ := git.Run(t.path, "rev-list", "--count", t.branch, "--not", "--remotes", "--exclude="+t.branch, "--branches")
 		if out != "" && out != "0" {
 			if p := unpushedProblem(t, out); p != "" {
 				problems = append(problems, p)
@@ -819,7 +783,7 @@ func unpushedProblem(t *target, count string) string {
 		return msg
 	}
 	// Fails when the PR's last commit is not here, so it was not pushed from here.
-	after, err := git(t.path, "rev-list", "--count", pr.HeadOid+".."+t.branch)
+	after, err := git.Run(t.path, "rev-list", "--count", pr.HeadOid+".."+t.branch)
 	switch {
 	case err != nil:
 		return msg
@@ -827,11 +791,6 @@ func unpushedProblem(t *target, count string) string {
 		return ""
 	}
 	return fmt.Sprintf("%s commit(s) on %s made after PR #%d was merged", after, t.branch, pr.Number)
-}
-
-func dirExists(p string) bool {
-	info, err := os.Stat(p)
-	return err == nil && info.IsDir()
 }
 
 // stopProcessesIn sends SIGTERM (then SIGKILL) to processes whose working
@@ -892,7 +851,7 @@ func changedFiles(t *target) []string {
 	for f := range t.cfg.Files {
 		ours[f] = true
 	}
-	// Not git(): it trims the output, and the leading space of " M file" matters.
+	// Not git.Run(): it trims the output, and the leading space of " M file" matters.
 	out, _ := exec.Command("git", "-C", t.path, "status", "--porcelain", "-z").Output()
 	var files []string
 	entries := strings.Split(string(out), "\x00")
@@ -924,14 +883,14 @@ func reviewState(t *target, reviewing bool) string {
 		return "reviewing"
 	}
 	base := reviewBase(t)
-	ahead, _ := git(t.path, "rev-list", "--count", base+"..HEAD")
+	ahead, _ := git.Run(t.path, "rev-list", "--count", base+"..HEAD")
 	dirty := changedFiles(t)
 	if (ahead == "0" || ahead == "") && len(dirty) == 0 {
 		return "-"
 	}
 	var last time.Time
 	if ahead != "0" {
-		if ct, err := git(t.path, "log", "-1", "--format=%ct"); err == nil {
+		if ct, err := git.Run(t.path, "log", "-1", "--format=%ct"); err == nil {
 			if sec, err := strconv.ParseInt(ct, 10, 64); err == nil {
 				last = time.Unix(sec, 0)
 			}
@@ -969,8 +928,8 @@ var (
 // (herdr agent name, worktree folder or branch, in any repo) and only picks
 // one when that is clear: a single match, or one in the repo you are in.
 // "repo/name" (camino/browser-test) names it exactly.
-func (a *app) resolvePath(name string, wss []Workspace, agents []Agent, checkout func(string) string) (string, error) {
-	repos := knownRepos(a.cfg)
+func (a *app) resolvePath(name string, wss []mux.Workspace, agents []mux.Agent, checkout func(string) string) (string, error) {
+	repos := config.KnownRepos(a.cfg)
 	repoFilter, short := "", name
 	if i := strings.Index(name, "/"); i > 0 {
 		for _, kr := range repos {
@@ -979,7 +938,7 @@ func (a *app) resolvePath(name string, wss []Workspace, agents []Agent, checkout
 			}
 		}
 	}
-	if abs, err := filepath.Abs(name); err == nil && (filepath.IsAbs(name) || strings.HasPrefix(name, ".")) && dirExists(abs) {
+	if abs, err := filepath.Abs(name); err == nil && (filepath.IsAbs(name) || strings.HasPrefix(name, ".")) && config.DirExists(abs) {
 		return abs, nil
 	}
 
@@ -994,7 +953,7 @@ func (a *app) resolvePath(name string, wss []Workspace, agents []Agent, checkout
 	if repoFilter == "" {
 		for _, ag := range agents {
 			if ag.Name == name {
-				add(firstNonEmpty(checkout(ag.WorkspaceID), ag.Cwd))
+				add(config.FirstNonEmpty(checkout(ag.WorkspaceID), ag.Cwd))
 			}
 		}
 	}
@@ -1007,7 +966,7 @@ func (a *app) resolvePath(name string, wss []Workspace, agents []Agent, checkout
 		if repoFilter != "" && kr.Name != repoFilter {
 			continue
 		}
-		wts, _ := (&Repo{Primary: kr.Path}).Worktrees()
+		wts, _ := (&git.Repo{Primary: kr.Path}).Worktrees()
 		for _, wt := range wts {
 			if strings.Contains(wt.Path, "/.git/") {
 				continue
@@ -1024,7 +983,7 @@ func (a *app) resolvePath(name string, wss []Workspace, agents []Agent, checkout
 	}
 
 	repoOf := func(p string) string {
-		if r, err := findRepo(p); err == nil {
+		if r, err := git.Find(p); err == nil {
 			return r.Name
 		}
 		return ""

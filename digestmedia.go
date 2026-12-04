@@ -18,6 +18,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // The digest shows the pictures and videos from the descriptions of the PRs
@@ -45,7 +48,7 @@ func prNumber(subject string) int {
 	if m == nil {
 		return 0
 	}
-	n, _ := strconv.Atoi(firstNonEmpty(m[1], m[2]))
+	n, _ := strconv.Atoi(config.FirstNonEmpty(m[1], m[2]))
 	return n
 }
 
@@ -138,7 +141,7 @@ func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
 	}
 	if err := json.Unmarshal(out, &res); err != nil {
 		if runErr != nil {
-			return nil, fmt.Errorf("%s", ghError(runErr))
+			return nil, fmt.Errorf("%s", git.GHError(runErr))
 		}
 		return nil, err
 	}
@@ -178,7 +181,7 @@ func downloadMedia(prs []digestPR, dir string) {
 	for i, pr := range prs {
 		for j, link := range pr.Media {
 			if len(jobs) < maxDigestMedia {
-				jobs = append(jobs, &job{pr: i, name: fmt.Sprintf("%s-%d-%d", slugify(pr.Repo, 40), pr.Number, j+1), link: link})
+				jobs = append(jobs, &job{pr: i, name: fmt.Sprintf("%s-%d-%d", config.Slugify(pr.Repo, 40), pr.Number, j+1), link: link})
 			}
 		}
 	}
@@ -220,7 +223,7 @@ func downloadFile(link, dir, name string) (string, error) {
 	typ, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	ext := mediaExt(typ)
 	if ext == "" {
-		return "", fmt.Errorf("not a picture or video we keep (%s)", firstNonEmpty(typ, "no type"))
+		return "", fmt.Errorf("not a picture or video we keep (%s)", config.FirstNonEmpty(typ, "no type"))
 	}
 	file := name + ext
 	f, err := os.Create(filepath.Join(dir, file))
@@ -351,7 +354,7 @@ var digestFileRe = regexp.MustCompile(`^[\w-]+\.[a-z0-9]+$`)
 // handleDigestFile sends a digest's page or one of its pictures and videos.
 // http.ServeFile answers range requests, which phones need for video.
 func handleDigestFile(w http.ResponseWriter, r *http.Request) {
-	stamp, file := r.PathValue("stamp"), firstNonEmpty(r.PathValue("file"), "index.html")
+	stamp, file := r.PathValue("stamp"), config.FirstNonEmpty(r.PathValue("file"), "index.html")
 	if !digestStampRe.MatchString(stamp) || !digestFileRe.MatchString(file) {
 		http.Error(w, "no such file", http.StatusNotFound)
 		return

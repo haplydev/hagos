@@ -1,0 +1,167 @@
+package proxy
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/hanse/agentctl/internal/config"
+)
+
+// Another process on the IPv4 port (puma-dev on 80) must make the proxy
+// fail, not leave it on IPv6 only while 127.0.0.1 reaches the other process.
+func TestListenAllIPv4Taken(t *testing.T) {
+	other, err := net.Listen("tcp4", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	port := other.Addr().(*net.TCPAddr).Port
+	if ls, err := ListenAll(port); err == nil {
+		for _, l := range ls {
+			l.Close()
+		}
+		t.Fatalf("ListenAll(%d) succeeded with the IPv4 port taken", port)
+	}
+	other.Close()
+	ls, err := ListenAll(port)
+	if err != nil {
+		t.Fatalf("ListenAll(%d) on a free port: %v", port, err)
+	}
+	for _, l := range ls {
+		l.Close()
+	}
+}
+
+// Vite on Node 17+ listens on localhost, which macOS resolves to ::1, so
+// the app answers on ::1 only. The proxy and the index page must find it.
+func TestProxyIPv6App(t *testing.T) {
+	l, err := net.Listen("tcp6", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 loopback:", err)
+	}
+	app := &httptest.Server{Listener: l, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "ipv6 app")
+	})}}
+	app.Start()
+	defer app.Close()
+	port := l.Addr().(*net.TCPAddr).Port
+
+	r := NewStaticRouter(map[string]Route{
+		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Repo: "myapp", Port: port},
+		"myapp.local":       {Host: "myapp.local", Repo: "myapp", Index: true},
+	}, nil)
+	do := func(host string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "http://"+host+"/", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("eng-1.myapp.local"); rec.Code != 200 || rec.Body.String() != "ipv6 app" {
+		t.Errorf("proxied: %d %q", rec.Code, rec.Body.String())
+	}
+	if body := do("myapp.local").Body.String(); !strings.Contains(body, `class="on">running`) {
+		t.Errorf("index page does not show the app running:\n%s", body)
+	}
+}
+
+func TestProxy(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "host=%s", r.Host)
+	}))
+	defer app.Close()
+	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
+
+	r := NewStaticRouter(map[string]Route{
+		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Port: port},
+		"eng-2.myapp.local": {Host: "eng-2.myapp.local", Name: "eng-2", Port: 1},
+	}, nil)
+	do := func(host, remote string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "http://"+host+"/x", nil)
+		req.RemoteAddr = remote
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("eng-1.myapp.local", "127.0.0.1:5000"); rec.Code != 200 || rec.Body.String() != "host=eng-1.myapp.local" {
+		t.Errorf("proxied: %d %q", rec.Code, rec.Body.String())
+	}
+	r.routes["sb-1.lib.local"] = Route{Host: "sb-1.lib.local", Name: "sb-1", Port: port, Localhost: true}
+	if rec := do("sb-1.lib.local", "127.0.0.1:5000"); rec.Body.String() != "host=localhost:"+strconv.Itoa(port) {
+		t.Errorf("proxy_localhost: %q", rec.Body.String())
+	}
+	if rec := do("eng-1.myapp.local", "192.168.1.20:5000"); rec.Code != http.StatusForbidden {
+		t.Errorf("remote client: got %d, want 403", rec.Code)
+	}
+	if rec := do("eng-2.myapp.local", "127.0.0.1:5000"); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "agentctl dev eng-2") {
+		t.Errorf("not running: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do("nope.myapp.local", "[::1]:5000"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "eng-1.myapp.local") {
+		t.Errorf("unknown host: %d", rec.Code)
+	}
+	r.routes["myapp.local"] = Route{Host: "myapp.local", Repo: "myapp", Index: true}
+	r.routes["eng-1.myapp.local"] = Route{Host: "eng-1.myapp.local", Name: "eng-1", Repo: "myapp", Port: port, Agent: "working"}
+	r.routes["web-1.other.local"] = Route{Host: "web-1.other.local", Name: "web-1", Repo: "other", Port: 1}
+	body := do("myapp.local", "127.0.0.1:5000").Body.String()
+	if !strings.Contains(body, "eng-1.myapp.local") || !strings.Contains(body, "working") || !strings.Contains(body, "running") || strings.Contains(body, "web-1") {
+		t.Errorf("index page:\n%s", body)
+	}
+}
+
+func TestProxyShared(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "host=%s proto=%s", r.Host, r.Header.Get("X-Forwarded-Proto"))
+	}))
+	defer app.Close()
+	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
+
+	wt, other := t.TempDir(), t.TempDir()
+	for _, dir := range []string{wt, other} {
+		_ = os.MkdirAll(filepath.Join(dir, ".agentctl"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, config.ShareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
+	}
+	shares := SharedRoutes(map[string]Route{
+		"sb-1.lib.local": {Host: "sb-1.lib.local", Name: "sb-1", Path: wt, Port: port, Localhost: true, HTTPS: true},
+		// Without proxy_localhost, share goes straight to the app, not here.
+		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Path: other, Port: port},
+	})
+	r := NewStaticRouter(map[string]Route{}, shares)
+	if len(r.shares) != 1 {
+		t.Fatalf("shares = %v", r.shares)
+	}
+	req := httptest.NewRequest("GET", "http://mac.tail1.ts.net:8443/x", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if want := fmt.Sprintf("host=localhost:%d proto=https", port); rec.Code != 200 || rec.Body.String() != want {
+		t.Errorf("shared: %d %q, want %q", rec.Code, rec.Body.String(), want)
+	}
+}
+
+func TestHTTPRedirectsToHTTPS(t *testing.T) {
+	r := NewStaticRouter(map[string]Route{
+		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Port: 1, HTTPS: true, HTTPSPort: 443},
+		"eng-2.other.local": {Host: "eng-2.other.local", Name: "eng-2", Port: 1},
+	}, nil)
+	req := httptest.NewRequest("POST", "http://eng-1.myapp.local/admin/login/?next=/app", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusTemporaryRedirect || rec.Header().Get("Location") != "https://eng-1.myapp.local/admin/login/?next=/app" {
+		t.Errorf("redirect: %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	req = httptest.NewRequest("GET", "http://eng-2.other.local/", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code == http.StatusTemporaryRedirect {
+		t.Error("redirected a repo without https")
+	}
+}

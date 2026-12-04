@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 // selfReviewSetup is a worktree with one commit, for an author agent in
@@ -16,11 +19,11 @@ func selfReviewSetup(t *testing.T) (*target, func(dir string, args ...string)) {
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", ".")
 	run(wt, "commit", "-qm", "Add b")
-	r, err := findRepo(wt)
+	r, err := git.Find(wt)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &target{repo: r, cfg: defaultConfig(), path: r.Checkout, branch: r.Branch, ws: "w1"}, run
+	return &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch, ws: "w1"}, run
 }
 
 // ship asks the author to review its own change and waits for the file.
@@ -108,9 +111,9 @@ func TestSelfReviewConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
 	repo := t.TempDir()
-	load := func() Config {
+	load := func() config.Config {
 		t.Helper()
-		cfg, err := loadConfig(&Repo{Primary: repo, Name: "myrepo"})
+		cfg, err := config.Load(&git.Repo{Primary: repo, Name: "myrepo"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +127,7 @@ func TestSelfReviewConfig(t *testing.T) {
 	if p := task.Prompt(cfg, nil, nil); !strings.Contains(p, reviewChecklist) {
 		t.Errorf("task prompt has no checklist:\n%s", p)
 	}
-	if !strings.Contains(expand(defaultReviewPrompt, map[string]string{"checklist": reviewChecklist}), "- Twice and at once:") {
+	if !strings.Contains(config.Expand(defaultReviewPrompt, map[string]string{"checklist": reviewChecklist}), "- Twice and at once:") {
 		t.Error("the reviewer does not get the checklist")
 	}
 
@@ -136,7 +139,7 @@ func TestSelfReviewConfig(t *testing.T) {
 	if p := task.Prompt(cfg, nil, nil); strings.Contains(p, "- Callers:") {
 		t.Errorf("self_review = false still has the checklist:\n%s", p)
 	}
-	if out := formatConfig(cfg); !strings.Contains(out, "self_review = false\n") {
+	if out := config.Format(cfg); !strings.Contains(out, "self_review = false\n") {
 		t.Errorf("formatConfig:\n%s", out)
 	}
 }

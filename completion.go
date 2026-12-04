@@ -6,6 +6,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/harness"
 )
 
 // completion prints the shell completion script: agentctl completion zsh.
@@ -25,7 +29,7 @@ func (a *app) complete(args []string) error {
 	}
 	switch args[0] {
 	case "harnesses":
-		for _, name := range harnessNames() {
+		for _, name := range harness.Names() {
 			fmt.Println(name)
 		}
 	case "names":
@@ -33,12 +37,12 @@ func (a *app) complete(args []string) error {
 			fmt.Println(line)
 		}
 	case "repos":
-		for _, kr := range knownRepos(a.cfg) {
-			fmt.Printf("%s:%s\n", kr.Name, tilde(kr.Path))
+		for _, kr := range config.KnownRepos(a.cfg) {
+			fmt.Printf("%s:%s\n", kr.Name, config.Tilde(kr.Path))
 		}
 	case "machines":
 		groups := map[string]bool{}
-		for _, m := range machines(a.cfg) {
+		for _, m := range fleet.Machines(a.cfg) {
 			desc := m.Target
 			if m.Local {
 				desc = "this machine"
@@ -55,9 +59,9 @@ func (a *app) complete(args []string) error {
 		// For the harness of -H, or the configured one.
 		var list []string
 		if args[0] == "efforts" {
-			list, _ = effortsFor(a.cfg.kind())
+			list, _ = harness.EffortsFor(a.cfg.Kind())
 		} else {
-			c, _ := choicesFor(a.cfg.kind())
+			c, _ := harness.ChoicesFor(a.cfg.Kind())
 			list = c.Models
 		}
 		for _, v := range list {
@@ -115,17 +119,17 @@ func (a *app) completeNames() []string {
 		}
 		desc := e.repo + " · " + e.status
 		if e.desc != "" {
-			desc += " · " + truncate(e.desc, 60)
+			desc += " · " + config.Truncate(e.desc, 60)
 		}
 		lines = append(lines, name+":"+strings.ReplaceAll(desc, ":", `\:`))
 	}
 	// What other machines had when last asked: no waiting for them here.
-	if !isNode() {
-		for _, m := range remoteMachines(a.cfg) {
-			for _, r := range cachedRows(m.Name) {
+	if !fleet.IsNode() {
+		for _, m := range fleet.RemoteMachines(a.cfg) {
+			for _, r := range fleet.CachedRows(m.Name) {
 				desc := r.Repo + " · " + r.Status + " on " + m.Name
 				if r.Description != "" && r.Description != "-" {
-					desc += " · " + truncate(r.Description, 60)
+					desc += " · " + config.Truncate(r.Description, 60)
 				}
 				lines = append(lines, r.Name+"@"+m.Name+":"+strings.ReplaceAll(desc, ":", `\:`))
 			}
