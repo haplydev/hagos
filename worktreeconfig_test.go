@@ -253,7 +253,7 @@ func TestBrokenWorktreeOptions(t *testing.T) {
 		t.Errorf("destroy: %s", out)
 	}
 	a = &app{r: r, cfg: config.Default(), h: gcMux{}}
-	remove, keep := a.gcPlan(nil)
+	remove, keep := a.gcPlan(gcScope{})
 	if len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, "do not load") {
 		t.Errorf("gc: remove %v, keep %v", remove, keep)
 	}
@@ -391,7 +391,7 @@ func TestGCWorktreeConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{r: r, cfg: cfg, h: gcMux{}}
-	remove, _ := a.gcPlan(nil)
+	remove, _ := a.gcPlan(gcScope{})
 	got := map[string]int{}
 	for _, it := range remove {
 		got[filepath.Base(it.t.path)] = len(it.t.cfg.Teardown)
@@ -399,7 +399,7 @@ func TestGCWorktreeConfig(t *testing.T) {
 	if want := map[string]int{"feat": 1, "other": 0}; !reflect.DeepEqual(got, want) {
 		t.Errorf("teardown commands = %v, want %v", got, want)
 	}
-	remove, _ = a.gcPlan(func(c config.Config) bool { return c.AutoGC })
+	remove, _ = a.gcPlan(gcScope{want: func(c config.Config) bool { return c.AutoGC }})
 	if len(remove) != 1 || filepath.Base(remove[0].t.path) != "feat" {
 		t.Errorf("auto gc: %v, want only feat", remove)
 	}

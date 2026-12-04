@@ -40,7 +40,7 @@ type Config struct {
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs agentctl ship when done: true, draft or false
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // ship turns on GitHub's auto-merge for a new PR
-	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc every hour, without asking
+	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent (old name: pr_feedback)
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"

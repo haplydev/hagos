@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"text/tabwriter"
@@ -14,6 +15,7 @@ import (
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/loop"
+	"github.com/hanse/agentctl/internal/mux"
 )
 
 // gcItem is a worktree gc found, with why it can go (or why it stays).
@@ -28,7 +30,7 @@ type gcItem struct {
 // never touches uncommitted changes or a busy agent, and asks before
 // removing anything.
 func (a *app) gc() error {
-	remove, keep := a.gcPlan(nil)
+	remove, keep := a.gcPlan(gcScope{})
 	if len(remove) == 0 && len(keep) == 0 {
 		fmt.Println("Nothing to clean up.")
 		return nil
@@ -72,9 +74,26 @@ func (a *app) gc() error {
 	return nil
 }
 
+// gcScope is what gcPlan looks at.
+type gcScope struct {
+	// want: only the worktrees whose options it likes.
+	want func(config.Config) bool
+	// ended: only these worktrees (by path), whose PR the watch service saw
+	// merged or closed. gcPlan then neither fetches nor asks GitHub.
+	ended map[string]ghPR
+	// keepUnseen keeps a worktree whose agent is done but you have not seen
+	// its last reply (auto gc). Without it, the reply is a note on the
+	// worktree gc removes.
+	keepUnseen bool
+}
+
+// gcUnseen is why a finished worktree stays with auto gc: Herdr shows an
+// agent as done until you have looked at it, then as idle.
+const gcUnseen = "you have not seen the agent's last reply"
+
 // gcPlan finds the worktrees gc would remove, and the ones it keeps although
-// their work is finished. With want, only the ones whose config it likes.
-func (a *app) gcPlan(want func(config.Config) bool) (remove, keep []gcItem) {
+// their work is finished.
+func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 	var repos []*git.Repo
 	if a.r != nil && !a.o.all {
 		repos = []*git.Repo{a.r}
@@ -103,6 +122,9 @@ func (a *app) gcPlan(want func(config.Config) bool) (remove, keep []gcItem) {
 			continue
 		}
 		root := cfg.WorktreeRoot(r)
+		if s.ended != nil && !anyUnder(s.ended, root) {
+			continue // none of its worktrees is asked about
+		}
 		wts, _ := r.Worktrees()
 		fetched := false
 		for _, wt := range wts {
@@ -110,12 +132,16 @@ func (a *app) gcPlan(want func(config.Config) bool) (remove, keep []gcItem) {
 			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
 				continue
 			}
-			// With options that do not load: the repo's config, and it stays.
-			cfg, cfgErr := config.Load(r.WorktreeRepo(wt))
-			if (cfgErr != nil && !config.IsWorktreeConfigError(cfgErr)) || (want != nil && !want(cfg)) {
+			pr, ended := s.ended[wt.Path]
+			if s.ended != nil && !ended {
 				continue
 			}
-			if !fetched {
+			// With options that do not load: the repo's config, and it stays.
+			cfg, cfgErr := config.Load(r.WorktreeRepo(wt))
+			if (cfgErr != nil && !config.IsWorktreeConfigError(cfgErr)) || (s.want != nil && !s.want(cfg)) {
+				continue
+			}
+			if !fetched && !ended {
 				// Learn which branches are gone on origin.
 				_ = exec.Command("git", "-C", r.Primary, "fetch", "--prune", "--quiet", "origin").Run()
 				fetched = true
@@ -127,13 +153,22 @@ func (a *app) gcPlan(want func(config.Config) bool) (remove, keep []gcItem) {
 				}
 			}
 			busy, hasAgent := false, false
+			var doneTabs []string
 			for _, ag := range agents {
 				if ag.WorkspaceID == t.ws && t.ws != "" {
 					hasAgent = true
 					busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
+					if ag.AgentStatus == "done" {
+						doneTabs = append(doneTabs, ag.TabID)
+					}
 				}
 			}
-			reason := gcReason(t, hasGH, hasAgent)
+			reason := ""
+			if ended {
+				reason = prEndReason(pr.Number, pr.State)
+			} else {
+				reason = gcReason(t, hasGH, hasAgent)
+			}
 			if run := loops.RunAt(t.path); run != nil && run.Report() {
 				if run.Unread() {
 					keep = append(keep, gcItem{t, "a loop report you have not read (agentctl loop show)"})
@@ -144,6 +179,7 @@ func (a *app) gcPlan(want func(config.Config) bool) (remove, keep []gcItem) {
 			if reason == "" {
 				continue
 			}
+			unseen := len(doneTabs) > 0 && a.unseenReply(t.ws, doneTabs)
 			switch {
 			case config.SamePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
 				keep = append(keep, gcItem{t, reason + ", but you are inside it"})
@@ -153,6 +189,10 @@ func (a *app) gcPlan(want func(config.Config) bool) (remove, keep []gcItem) {
 				keep = append(keep, gcItem{t, reason + ", but its options do not load: " + cfgErr.Error()})
 			case len(changedFiles(t)) > 0:
 				keep = append(keep, gcItem{t, reason + ", but it has uncommitted changes"})
+			case unseen && s.keepUnseen:
+				keep = append(keep, gcItem{t, reason + ", but " + gcUnseen})
+			case unseen:
+				remove = append(remove, gcItem{t, reason + " (" + gcUnseen + ")"})
 			default:
 				remove = append(remove, gcItem{t, reason})
 			}
@@ -161,6 +201,41 @@ func (a *app) gcPlan(want func(config.Config) bool) (remove, keep []gcItem) {
 	return remove, keep
 }
 
+// anyUnder says if one of the paths is in dir.
+func anyUnder(paths map[string]ghPR, dir string) bool {
+	for p := range paths {
+		if strings.HasPrefix(p, dir+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// unseenReply says if one of the done agents (by tab) in a workspace has a
+// reply you have not seen. Only Herdr tells: it turns done into idle when
+// you look. Rex keeps done until the next prompt, so there it is never
+// unseen, and auto gc removes as before (see seesUnseen). A reviewer does
+// not count: you read its findings elsewhere, and seldom look at its tab.
+func (a *app) unseenReply(ws string, doneTabs []string) bool {
+	if !seesUnseen(a.h) {
+		return false
+	}
+	tabs, err := a.h.Tabs(ws)
+	if err != nil {
+		return true // cannot tell: keep it
+	}
+	for _, id := range doneTabs {
+		if !slices.ContainsFunc(tabs, func(tab mux.Tab) bool { return tab.TabID == id && tab.Label == "review" }) {
+			return true
+		}
+	}
+	return false
+}
+
+// seesUnseen says if the backend tells a reply you have seen (idle) from
+// one you have not (done). Herdr does, Rex does not.
+func seesUnseen(h mux.Mux) bool { return h.Name() == "herdr" }
+
 // gcReason says why a worktree's work is finished, or "" when it is not.
 func gcReason(t *target, hasGH, hasAgent bool) string {
 	if t.branch == "" {
@@ -168,13 +243,8 @@ func gcReason(t *target, hasGH, hasAgent bool) string {
 	}
 	if hasGH {
 		if pr := findPR(t.path, t.branch); pr != nil {
-			switch pr.State {
-			case "MERGED":
-				return fmt.Sprintf("PR #%d merged", pr.Number)
-			case "CLOSED":
-				return fmt.Sprintf("PR #%d closed", pr.Number)
-			}
-			return "" // an open PR means work is still going on
+			// An open PR means work is still going on.
+			return prEndReason(pr.Number, pr.State)
 		}
 	}
 	if track, _ := git.Run(t.path, "for-each-ref", "--format=%(upstream:track)", "refs/heads/"+t.branch); strings.Contains(track, "gone") {
@@ -191,45 +261,103 @@ func gcReason(t *target, hasGH, hasAgent bool) string {
 
 const gcEmpty = "no agent, and nothing was done in it"
 
+// prEndReason is why a worktree whose PR has this state can go, or "" when
+// the PR is still open.
+func prEndReason(number int, state string) string {
+	switch state {
+	case "MERGED":
+		return fmt.Sprintf("PR #%d merged", number)
+	case "CLOSED":
+		return fmt.Sprintf("PR #%d closed", number)
+	}
+	return ""
+}
+
 // --- in the watch service ---
 
-// gcRunning: one gc at a time in the watch service (auto_gc and the phone),
-// and none while one removes.
+// gcRunning: one gc at a time in the watch service (auto gc after a merge,
+// the hourly auto gc and the phone), and none while one removes.
 var gcRunning sync.Mutex
 
 const (
-	autoGCTick     = 1800           // watch loops (of watchInterval) between auto gc runs: 1 hour
+	autoGCTick     = 1800           // watch loops (of watchInterval) between full auto gc runs: 1 hour
 	autoGCEmptyAge = 24 * time.Hour // how old an empty worktree must be before auto gc removes it
 )
 
-// autoGC runs gc for the repos with auto_gc, without asking. On top of what
-// gc keeps, it keeps what destroy would refuse (commits that exist nowhere
-// else), and an empty worktree until it is a day old, as it may just be
-// starting. It runs beside the watch loop: git fetch and gh take a while.
-func (a *app) autoGC() {
+// autoGC runs gc for the repos with auto_gc, without asking, beside the
+// watch loop: git fetch and gh take a while. With ended, only for those
+// worktrees, whose PR the watch service just saw merged or closed. It says
+// if it started: not while another gc runs.
+func (a *app) autoGC(ended map[string]ghPR) bool {
 	if !gcRunning.TryLock() {
-		return // the phone is cleaning up, or the last run still goes
+		return false // the phone is cleaning up, or the last run still goes
 	}
 	go func() {
 		defer gcRunning.Unlock()
-		ga := &app{o: a.o, cfg: a.cfg, h: a.h} // all repos, not the one watch started in
-		remove, _ := ga.gcPlan(func(c config.Config) bool { return c.AutoGC })
-		var gone []string
-		for _, it := range remove {
-			if autoGCKeeps(it) {
-				continue
-			}
-			fmt.Printf("%s  auto gc: removing %s (%s)\n", time.Now().Format("15:04:05"), it.t.path, it.reason)
-			if err := ga.removeWorktree(it.t, false); err != nil {
-				fmt.Fprintf(os.Stderr, "auto gc: could not remove %s: %v\n", it.t.path, err)
-				continue
-			}
-			gone = append(gone, filepath.Base(it.t.path))
-		}
-		if len(gone) > 0 {
-			notify("Cleaned up "+config.Plural(len(gone), "worktree"), strings.Join(gone, ", "), "Glass", "")
-		}
+		a.autoGCLocked(ended)
 	}()
+	return true
+}
+
+// autoGCLocked is autoGC for one who holds gcRunning. On top of what gc
+// keeps, it keeps what destroy would refuse (commits that exist nowhere
+// else), an empty worktree until it is a day old, as it may just be
+// starting, and one whose agent's last reply you have not seen.
+func (a *app) autoGCLocked(ended map[string]ghPR) {
+	ga := &app{o: a.o, cfg: a.cfg, h: a.h} // all repos, not the one watch started in
+	remove, _ := ga.gcPlan(gcScope{want: func(c config.Config) bool { return c.AutoGC }, ended: ended, keepUnseen: true})
+	var gone []string
+	for _, it := range remove {
+		if autoGCKeeps(it) {
+			continue
+		}
+		fmt.Printf("%s  auto gc: removing %s (%s)\n", time.Now().Format("15:04:05"), it.t.path, it.reason)
+		if err := ga.removeWorktree(it.t, false); err != nil {
+			fmt.Fprintf(os.Stderr, "auto gc: could not remove %s: %v\n", it.t.path, err)
+			continue
+		}
+		gone = append(gone, filepath.Base(it.t.path))
+	}
+	if len(gone) > 0 {
+		cleanedUp(gone)
+	}
+}
+
+// cleanedUp tells you what auto gc removed (a variable for tests).
+var cleanedUp = func(gone []string) {
+	notify("Cleaned up "+config.Plural(len(gone), "worktree"), strings.Join(gone, ", "), "Glass", "")
+}
+
+// autoGCWorktrees are the worktrees on this machine that auto gc may
+// remove: agentctl made them, and their options have auto_gc.
+func autoGCWorktrees(cfg config.Config) map[string]bool {
+	out := map[string]bool{}
+	for _, kr := range config.KnownRepos(cfg) {
+		r, err := git.Find(kr.Path)
+		if err != nil {
+			continue
+		}
+		if r.Linked() {
+			r = r.PrimaryRepo()
+		}
+		rc, err := config.Load(r)
+		if err != nil {
+			continue
+		}
+		root := rc.WorktreeRoot(r)
+		wts, _ := r.Worktrees()
+		for _, wt := range wts {
+			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
+				continue
+			}
+			// As gcPlan: the repo's options when its own do not load.
+			c, err := config.Load(r.WorktreeRepo(wt))
+			if (err == nil || config.IsWorktreeConfigError(err)) && c.AutoGC {
+				out[wt.Path] = true
+			}
+		}
+	}
+	return out
 }
 
 // autoGCKeeps says if auto gc keeps a worktree that gc would remove.

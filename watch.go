@@ -194,6 +194,12 @@ func (a *app) watch() error {
 	queue := &queueRunner{a: a}
 	digests := &digestRunner{}
 	eventsWatch := newEventWatcher()
+	if seesUnseen(a.h) {
+		// Auto gc right after a PR ends. Not with Rex: it does not tell
+		// if you have seen the agent's last reply, so there only the
+		// hourly run removes, as it did before.
+		eventsWatch.gc = a.autoGC
+	}
 
 	type state struct {
 		status string
@@ -299,7 +305,7 @@ func (a *app) watch() error {
 			a.prFeedback(wss, agents, reviewTabs, maps.Clone(since)) // it reads on its own goroutine
 		}
 		if !first && tick%autoGCTick == 0 {
-			a.autoGC()
+			a.autoGC(nil) // all of it, also what the fast path cannot see
 		}
 		first = false
 	}
