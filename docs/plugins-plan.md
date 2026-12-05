@@ -4,7 +4,7 @@ Goal: new places work comes from (Slack first) without putting them in core. Rea
 
 ## Status (2026-11-17)
 
-Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 2 to 4 of "What moves out of core next" are done: ntfy in `plugins/ntfy/`, `agentctl prompt`, and the Whiteboard plugin. The Renovate plugin (`plugins/renovate/`) took over the renovatefix repo: a watch that starts agents on the PRs' own branches (`branch` and `base` on a watch line), approves, and comments. The autopilot plugin (`plugins/autopilot/`) answers the easy stops of loop and plugin work, on the `done` event. The ripple plugin (`plugins/ripple/`) starts an agent in each app that uses a library with a new npm version (`labels` on a watch line). The lessons plugin (`plugins/lessons/`) keeps review findings and the bots' PR comments per repo, and once a week starts an agent that adds rules to CLAUDE.md. The budget plugin (`plugins/budget/`) pauses the loops when a plan limit is near full, and resumes them when it resets. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/ntfy/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
+Phases 1 to 4 are built (README, "Plugins"), merged in #53. Phase 5, the event hook, is built too. Steps 2 to 4 of "What moves out of core next" are done: ntfy in `plugins/ntfy/`, `agentctl prompt`, and the Whiteboard plugin. The Renovate plugin (`plugins/renovate/`) took over the renovatefix repo: a watch that starts agents on the PRs' own branches (`branch` and `base` on a watch line), approves, and comments. The autopilot plugin (`plugins/autopilot/`) answers the easy stops of loop and plugin work, on the `done` event. The ripple plugin (`plugins/ripple/`) starts an agent in each app that uses a library with a new npm version (`labels` on a watch line). The lessons plugin (`plugins/lessons/`) keeps review findings and the bots' PR comments per repo, and once a week starts an agent that adds rules to CLAUDE.md. The budget plugin (`plugins/budget/`) pauses the loops when a plan limit is near full, and resumes them when it resets. The morning digest left core for the digest plugin (`plugins/digest/`, #105): for it, plugins got notifications (a `notify` line from `watch`, or `agentctl notify`) and pages in the phone app. Code: `plugin.go`, `pluginwatch.go`, `events.go`, `prompt.go`, `plugins/slack/`, `plugins/ntfy/`, `plugins/whiteboard/`. Tests use a fake plugin (`plugin_test.go`, `events_test.go`) and a fake Slack API (`plugins/slack/main_test.go`). Not yet tried against a real Slack workspace.
 
 Where the build differs from the plan below:
 
@@ -44,6 +44,7 @@ Every call gets these in its environment:
 - `AGENTCTL_PLUGIN_CONFIG`: its table as JSON, without `on` and `command`
 - `AGENTCTL_PLUGIN_STATE`: a folder it can keep state in (`~/.local/state/agentctl/plugins/<name>/`)
 - `AGENTCTL`: the agentctl that runs it, to call back (it may not be the one on the PATH)
+- `AGENTCTL_PLUGIN_ON`: `true`, or `false` when you run its own command (`agentctl plugin <name> ...`) while the config does not turn it on
 
 A plugin that works on a worktree asks core with commands, not by importing it: `agentctl info [name] -o json` (path, branch, base, issue, the author agent and its last reply, the repo's `[prompts]` and their placeholders), and `agentctl prompt [name] "<text>" --wait` to ask the agent.
 
@@ -56,7 +57,7 @@ $ agentctl-slack describe
 {"hooks":["watch","resolve"],"urls":["^https://[^/]+\\.slack\\.com/archives/"]}
 ```
 
-`hooks` says what it can do. `urls` are the links (Go regexps) `resolve` takes.
+`hooks` says what it can do. `urls` are the links (Go regexps) `resolve` takes. `page` (optional) is the text of its link in the phone app, like `"Summary"` (see "Pages and notifications").
 
 ### resolve: a link becomes a task
 
@@ -89,11 +90,21 @@ The watch service runs `agentctl-slack watch` and keeps it running: if it stops,
 
 `start` is what you would type on the phone: a link, an issue ID or text. Optional: `repo`, `harness`, `model`, `effort`, `ship`, as in the phone's `/api/start`, and `branch` and `base`, like `-b` and `--base`: work on a branch that is already there, as the Renovate plugin does on a PR's branch. `labels` (`{"ripple": "@devmoods/ui@2.25.0"}`) are like `--label`, next to the `plugin=<name>` core gives all of them; a value is one line of at most 200 bytes. The start then works like one from the phone: queue, `default_machine`, `account`, and the phone shows its progress.
 
+A line can also be a notification instead of work: `{"notify": {"title": "12 changes in 3 repos", "body": "...", "page": "2026-12-05-0700/"}}` (see "Pages and notifications").
+
 `key` is how core knows it already started this one. Core remembers the last 1000 keys per plugin (`~/.local/state/agentctl/plugin-started/<name>.json`, outside the plugin's own folder), so a plugin that starts again after a crash, or a reaction you take off and put back, starts nothing twice. Without a key, the `start` text is the key.
 
 The plugin finds the work how it likes: polling, a WebSocket, anything. It should not start old things the first time it runs.
 
-When the config changes, the watch service stops the plugin and starts it again with the new config (it checks each tick, like the digest).
+When the config changes, the watch service stops the plugin and starts it again with the new config (it checks each tick).
+
+### Pages and notifications
+
+A plugin can show you things, not only start work. The digest plugin uses both.
+
+- **Notifications.** A `notify` line from `watch` (above), or `agentctl notify` with the same object as JSON on stdin, from the plugin's own commands. `title` is needed; `body` is plain text (cut at 3000 bytes); `sound` is a macOS sound (default `Glass`). It goes where agentctl's own go: this Mac, the phone app, and the plugins that want the `notify` event (ntfy). From `agentctl notify` the `notify` event only goes to the log, as from any command outside the watch service, so a plugin whose notifications should reach ntfy prints them from `watch`.
+- **Pages.** A plugin writes files to `pages/` in its state folder. The phone app serves them at `api/plugins/<name>/<file>` (a folder serves its `index.html`), only for plugins that are on, and nothing outside that folder. When `describe` has `page` and `pages/index.html` is there, the app shows a link to it in its header. `.html` files are served as the app's own (a plugin is a program you chose to run); other files get a CSP with `sandbox`, since they may be other people's (pictures from a PR). So a page's scripts can do what the app does (start, prompt and destroy agents): a plugin that puts other people's text (PR descriptions, Slack messages) on a page must escape all of it, as the digest does, and keep only file types it knows (no SVG or HTML from others). From `api/plugins/<name>/` the app is `../../../`, and one more `../` for each folder deeper (the digest's pages link back with `../../../../`).
+- **Both.** `page` in a notification is a file or folder in `pages/`: a tap opens it, on the Mac as a file (with terminal-notifier), on the phone in the app.
 
 ### doctor
 
@@ -148,12 +159,11 @@ The events:
 | `merged`, `closed` | the PR was merged, or closed without it | `pr` |
 | `destroyed` | the worktree was removed | |
 | `loop_run` | a run of a loop ended (or could not start) | `loop`: `key`, `name`, `run`, `result`, `text`, `cost_usd`; `pr` |
-| `digest` | a digest was made | `digest`: `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, `text` |
 | `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
 
 `task` also has `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`, and work a plugin's `watch` started has `plugin=<name>` and the plugin's own `labels`) and `job` (the id `--detach` printed). `loop_run` has `task` while the run's worktree is still there.
 
-`blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.agentctl/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop, and `digest` when the watch sees a new file in `digests/`, so `agentctl digest send` in a terminal gives one too.
+`blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.agentctl/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop. (There was a `digest` event while the digest was in core. It went with #105: a plugin cannot send events of its own yet, and no plugin used it. The digest's notification still comes as `notify`.)
 
 **The log.** Every event but `notify` is also written to `~/.local/state/agentctl/events.jsonl`, with or without plugins, and kept 30 days. `agentctl events --since <cursor> -o json` reads it; the cursor is the `id` of the last event you had. So the watch now looks for events all the time. Only the PR events still need a plugin that asks for them (`pr`, `merged` or `closed`), since they cost a GitHub call per repo each minute.
 
@@ -202,7 +212,12 @@ Most of core is not like Slack, but some of it is. In this order:
 2. **ntfy (`push_url`)** becomes a plugin on the `notify` event. Done: `plugins/ntfy/`, `[plugins.ntfy]` with `topic_url` and `only_when_away`. An old `push_url` still loads, and `agentctl doctor` says what to write instead. What we win is that Pushover, Telegram or a Slack DM do not each go into core.
 3. **`agentctl prompt [name] "<text>" --wait`** (done), a public command that sends a prompt to the author agent in a worktree and waits until it is done, then prints its last reply (from the session log; Claude Code and Pi). It refuses while the agent works or waits for input. Works on other machines like the other name commands.
 4. **`agentctl board` (Whiteboard)** (done) is now `agentctl plugin whiteboard board [name]`, in `plugins/whiteboard/` (`agentctl-whiteboard`). Its `doctor` has the Whiteboard check that was in `doctor.go`. It uses step 3 in place of `authorAgent`, `AgentPrompt` and `waitForAgent`, and the new `agentctl info -o json` for the rest (base, issue, agent kind, `[prompts] board` and its placeholders), so `[prompts] board` still works. `agentctl board` says where it went. The plugin only works for worktrees on the Mac, as before.
-5. **The digest, maybe** (`digest.go`, `digestmd.go`, `digestmedia.go`, about 1300 lines). It needs the repo list, `notify`, and a page in the phone app (`/api/digest/`), so plugins need a way to give the phone a page first. Or make it a loop (`loop.go`).
+5. **The digest** (done, #105) is `plugins/digest/` (`agentctl-digest`), with `agentctl digest ...` as a short way to run its commands. What it needed from core, and core now gives every plugin: the repo list (`agentctl repos -o json`, there already), notifications (a `notify` line, `agentctl notify`) and a page in the phone app (`pages/`, `page` in describe). `[digest]` still turns it on, with a warning from `agentctl doctor`; its first run moves the old digests and state. Core lost `digest*.go` (about 1400 lines), `DigestConfig`, the digest runner in `watch.go`, the `digest` event and the digest routes of the phone app.
+6. **PR feedback (`auto_pr_feedback`), next.** `agentctl feedback <name>` already does the work, and remembers what it handed over, so a plugin could run it. Gaps first: (a) a plugin cannot read repo settings like `auto_pr_feedback`, `pr_feedback_bots` or `-c` per worktree; `agentctl info -o json` should give them. (b) No event says "the author has been idle for 30 seconds"; `done` is close, but the plugin needs a timer for comments that come while the agent is idle. (c) New PR comments are no event, so the plugin asks GitHub itself, once a minute per open PR, as core does now. (d) `feedback` must refuse, not wait, while a review round runs (it skips the worktree today in the watch, not in the command). With (a) and (d) in core, the watch part (`prFeedback`, about 150 lines) can move.
+7. **Auto review (`auto_review`), after feedback.** It needs the same repo settings (a), plus `auto_rounds`, and hangs on review state that is core's (`.agentctl/review.md`, the review tab, `reviewState`). `agentctl review --fix` and `--send` and the `review` and `done` events cover most of it; missing is a way to ask "is a reviewer running in this worktree" (`agentctl info -o json` could say). Feedback and auto review wait for each other (a review round goes first), so they should move together, or both stay.
+8. **Loops stay in core**, in `internal/loop/` (about 2800 lines, already its own package since #108). They are tied to the queue (`max_open`, `max_waiting`, claims), the phone app (add, run once, templates) and `loop_run` events, and plugins already drive them through `agentctl loop` (the budget plugin pauses and resumes them). A plugin would need most of the queue's API to do the same.
+
+**Old names.** These still work, and `agentctl doctor` says to rename them. They go after 2027-03-01: `agent` and `review_agent` (now `harness` and `review_harness`), `pr_feedback` (now `auto_pr_feedback`), and `[digest]` (now `[plugins.digest]`). `push_url` already does nothing but make doctor say how to set up `[plugins.ntfy]`; it goes then too.
 
 These stay in core: Linear and Sentry (core only reads their IDs and links and writes prompts, and `ship`, `review` and branch names need the IDs), GitHub, harnesses, backends (Herdr, Rex), Tailscale share, the phone app's web push, ports and the proxy.
 

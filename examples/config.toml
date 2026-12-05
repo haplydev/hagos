@@ -62,7 +62,7 @@
 # backoff = true                  # run less often while runs find nothing
 # on = true                       # turns on a loop from <repo>/.agentctl.toml; false turns one off
 #
-# [digest]                        # a summary each morning of what changed in your repos (README: Digest)
+# [plugins.digest]                # a summary each morning of what changed in your repos (README: Digest)
 # at = ["07:00"]                  # when it is sent (default 07:00); days = ["mon", ...] like loops
 # repos = ["myapp"]               # default: every repo agentctl finds that has commits by you
 # model = "sonnet"                # the Claude model that writes it

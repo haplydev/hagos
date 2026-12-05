@@ -372,8 +372,6 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 		queue.tick() // starts on its own goroutine
 	}))
 
-	digests := &digestRunner{}
-	every(ctx, "digests", slow, digests.tick)
 	every(ctx, "plugins", slow, plugins.tick)
 	every(ctx, "events", slow, func() { eventsWatch.tick(a.cfg, fw.Snapshot()) })
 	every(ctx, "PR feedback", feedbackTick*watchInterval, with(func(l *watchLook) {

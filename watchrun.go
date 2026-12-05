@@ -19,7 +19,7 @@ import (
 var background workGroup
 
 // shutdownWait is how long a stop waits for work that runs: gc that
-// removes a worktree, a digest that is sent. launchd kills after 20s.
+// removes a worktree, a queue start. launchd kills after 20s.
 const shutdownWait = 10 * time.Second
 
 // goSafe runs fn on its own goroutine. A panic in fn is logged with its

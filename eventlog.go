@@ -215,10 +215,6 @@ func (ev pluginEvent) describe() string {
 		if ev.Loop != nil {
 			return strings.TrimSpace(ev.Loop.Key + ": " + ev.Loop.Result + " " + pr)
 		}
-	case "digest":
-		if ev.Digest != nil {
-			return config.FirstNonEmpty(ev.Digest.Summary, ev.Digest.Title)
-		}
 	}
 	return config.OrDash(pr)
 }

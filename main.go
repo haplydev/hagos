@@ -32,6 +32,7 @@ var subcommands = map[string]bool{
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
+	"notify": true,
 }
 
 const cliUsage = `agentctl - start coding agents in Herdr, one git worktree per task
@@ -89,19 +90,23 @@ Usage:
                                    oldest first; start <n> starts one now,
                                    rm <n> drops it (rm --all: all of them)
   agentctl digest [send|open]      the last morning summary of what changed in
-                                   your repos ([digest] in the home config);
-                                   send makes and sends one now (--dry-run: only
-                                   print it), open shows its page with the
-                                   pictures from the PRs, list the saved ones,
-                                   show <id> one of them (-o json)
+                                   your repos (the digest plugin,
+                                   [plugins.digest]); send makes and sends one
+                                   now (--dry-run: only print it), open shows
+                                   its page with the pictures from the PRs,
+                                   list the saved ones, show <id> one of them
+                                   (-o json)
   agentctl events                  what happened to the work, as the watch
                                    service wrote it down: started, blocked,
                                    done, review, pr, merged, closed, destroyed,
-                                   failed, loop_run, digest (--since <cursor>:
+                                   failed, loop_run (--since <cursor>:
                                    only what came after; -o json)
   agentctl plugin [list]           the plugins in the config ([plugins.<name>]);
                                    plugin <name> ... runs the plugin's own
                                    commands (agentctl plugin slack setup)
+  agentctl notify                  show a notification here and on the phone,
+                                   from JSON on stdin: title, body, and page
+                                   (for plugins)
   agentctl prompt [name] "<text>"  send a prompt to the agent in a worktree;
                                    --wait waits until it is done and prints
                                    its reply ("-": the text from stdin)
@@ -538,6 +543,8 @@ func run(argv []string) error {
 			return a.eventsCmd(o.args[1:])
 		case "plugin", "plugins":
 			return a.pluginCmd(o.args[1:])
+		case "notify":
+			return a.notifyCmd(o.args[1:])
 		case "upload":
 			return a.upload(o.args[1:])
 		case "share":

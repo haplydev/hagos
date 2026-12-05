@@ -206,13 +206,22 @@ func TestPluginWatch(t *testing.T) {
 	path := fakePlugin(t, `	printf '%s\n' '{"start":"https://chat.example.com/1","key":"C1/1"}'
 	printf '%s\n' '{"start":"https://chat.example.com/1 again","key":"C1/1"}'
 	printf '%s\n' 'hello'
+	printf '%s\n' '{"notify":{"title":"3 changes","page":"x/"}}'
 	printf '%s\n' '{"start":"fix the flaky test","repo":"myapp"}'
 	exec sleep 60`)
 	cfg := fakePluginConfig(path)
 
 	got := make(chan pluginStart, 10)
+	notes := make(chan pluginNotice, 10)
 	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
 	pr.start = func(p plugin, s pluginStart) { got <- s }
+	pr.notify = func(name string, n pluginNotice) error {
+		if name != "fake" {
+			t.Errorf("notification from %q", name)
+		}
+		notes <- n
+		return nil
+	}
 	pr.sync(cfg)
 	defer pr.stopAll()
 
@@ -227,6 +236,15 @@ func TestPluginWatch(t *testing.T) {
 	}
 	if starts[0].Start != "https://chat.example.com/1" || starts[1].Start != "fix the flaky test" || starts[1].Repo != "myapp" {
 		t.Errorf("starts = %+v", starts)
+	}
+	// A notify line is a notification, not work.
+	select {
+	case n := <-notes:
+		if n.Title != "3 changes" || n.Page != "x/" {
+			t.Errorf("notification = %+v", n)
+		}
+	default:
+		t.Error("the notify line gave no notification")
 	}
 
 	// Same config: it keeps running. Another config: it starts again, and
@@ -533,5 +551,55 @@ func TestReposJSON(t *testing.T) {
 	}
 	if len(out.Repos) != 2 || out.Repos[0] != (repoJSON{Name: "a", Path: "/x/a"}) || !out.Repos[1].Default {
 		t.Errorf("repos = %+v", out.Repos)
+	}
+}
+
+// A stop asks the watch hook to end (SIGTERM), so it can clean up, before
+// it is killed.
+func TestPluginWatchStopsWithTerm(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := fakePlugin(t, `	trap 'echo term > "$AGENTCTL_PLUGIN_STATE/term"; exit 0' TERM
+	echo up > "$AGENTCTL_PLUGIN_STATE/up"
+	while :; do sleep 0.05; done`)
+	cfg := fakePluginConfig(path)
+	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
+	pr.start = func(plugin, pluginStart) {}
+	pr.sync(cfg)
+	state := filepath.Join(config.StateDir(), "plugins", "fake")
+	for i := 0; i < 100 && !fileExists(filepath.Join(state, "up")); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	began := time.Now()
+	pr.stopAll()
+	if data, _ := os.ReadFile(filepath.Join(state, "term")); string(data) != "term\n" {
+		t.Errorf("the hook got no SIGTERM (term file %q)", data)
+	}
+	if took := time.Since(began); took >= pluginStopWait {
+		t.Errorf("stop took %s", took)
+	}
+}
+
+// Plugins stop at the same time: two that each take a second to end take
+// about a second together, not two.
+func TestPluginStopAllAtOnce(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := fakePlugin(t, `	trap 'sleep 1; exit 0' TERM
+	echo up > "$AGENTCTL_PLUGIN_STATE/up"
+	while :; do sleep 0.05; done`)
+	cfg := config.Default()
+	cfg.Plugins = map[string]map[string]any{"a": {"command": path}, "b": {"command": path}}
+	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
+	pr.start = func(plugin, pluginStart) {}
+	pr.sync(cfg)
+	for _, name := range []string{"a", "b"} {
+		up := filepath.Join(config.StateDir(), "plugins", name, "up")
+		for i := 0; i < 100 && !fileExists(up); i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	began := time.Now()
+	pr.stopAll()
+	if took := time.Since(began); took > 1800*time.Millisecond {
+		t.Errorf("stopping two plugins took %s: one after the other", took)
 	}
 }

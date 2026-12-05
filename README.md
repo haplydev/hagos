@@ -63,7 +63,7 @@ agentctl prompt eng-123 "..." --wait  # send the agent a prompt, wait, print its
 agentctl upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 agentctl loop list                # prompts that run on a timer, each run in a new worktree
 agentctl queue                    # work that waits until the machine has room (max_working)
-agentctl digest                   # the morning summary of what changed in your repos ([digest])
+agentctl digest                   # the morning summary of what changed in your repos ([plugins.digest])
 agentctl share eng-123            # open its app to your tailnet, with a QR code
 agentctl phone                    # the phone app: see agents, reply, start new work
 agentctl https://x.slack.com/archives/...  # a Slack thread, with the Slack plugin (👀 on a post does the same)
@@ -102,7 +102,7 @@ The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `p
 
 The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent`, `oh-my-pi` and `opencode` run any provider they are logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
 
-The names from before still work: `agent` and `review_agent` in the config, `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names.
+The names from before still work: `agent` and `review_agent` in the config (until 2027-03-01; `agentctl doctor` says so), `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names.
 
 ## Issue IDs
 
@@ -148,7 +148,7 @@ A program that follows the agents (a feed, a dashboard) needs no state of its ow
 - **`agentctl list -o json --all`**: next to the text of the columns, each row has `review_state` (`none`, `needed`, `reviewing`, `outdated`, `clean`, `findings`) and `review_findings`, `cost_usd`, `is_worktree`, `github` (owner/name), `started_at`, `title` (short), `task` (kind, id, the whole prompt in `text`, `labels`, `job`) and `pr` (number, url, state, title; as the watch service last saw it, at most a minute old, and only while a plugin asks for PR events).
 - **`agentctl info <name> -o json`**: also `work`: `base_branch`, the commits since the base (newest first, without merges), `commit_count`, `files`, `insertions`, `deletions` and `uncommitted`. And `github`, `started_at`, `cost_usd` and `task`. And `last_reply`: what the agent answered its last prompt (`text`, `at`), from its session log. A long reply is cut to its last 4000 characters, the end where the agent asks its question, with `truncated: true`. It is left out when the agent has not answered the last prompt yet, for the main checkout, and for harnesses whose logs agentctl does not read (Codex, opencode). While the agent works, it is what it has said so far, so look at `agent.status` too.
 - **`agentctl review <name> --show -o json`**: `state`, `title`, `verdict`, and `findings` with `n`, `title`, `severity`, `where` and `body`. No review yet is `findings: []`, not an error.
-- **`agentctl digest list -o json`** and **`digest show [id] -o json`**: `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, and with show the Markdown in `text`.
+- **`agentctl digest list -o json`** and **`digest show [id] -o json`** (the digest plugin): `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, and with show the Markdown in `text`.
 - **`agentctl loop show <loop> -o json`**: every run that ended, newest first: `id`, `result` (`pr`, `report`, `nothing`, `none`), `body` (the text without its `Result:` line), `cost_usd`, `pr`, `started`. `loop list -o json` has the last run the same way, and `today_usd` and `week_usd`. `-o json` marks no report as read.
 - **`agentctl repos -o json`**: `{"repos": [{"name", "path", "default"}]}`, the repos agentctl finds. It asks neither Herdr nor git, so it is cheap.
 - **`agentctl queue list -o json`**: what waits, with `status` and, for work that could not start, `failed`.
@@ -295,10 +295,10 @@ A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for y
 
 ## Digest
 
-Each morning the watch service sends you a summary of what changed in your repos since the last one. Turn it on in your home config:
+Each morning the watch service sends you a summary of what changed in your repos since the last one. It is a plugin (`agentctl-digest`, which `make install` builds). Turn it on in your home config:
 
 ```toml
-[digest]
+[plugins.digest]
 at = ["07:00"]               # the default; days = ["mon", "tue", "wed", "thu", "fri"] for weekdays only
 # repos = ["myapp", "api"]   # default: every repo agentctl finds that has commits by you
 # model = "sonnet"           # the Claude model that writes it
@@ -306,7 +306,7 @@ at = ["07:00"]               # the default; days = ["mon", "tue", "wed", "thu", 
 
 At that time it fetches each repo and reads the new commits on origin's default branch, since the commit the last digest went up to. A merged PR counts as one change. Claude writes the summary from them, in Markdown: a bold line on top, a heading for each repo, and bullets that say what exactly changed or was added, with the PR numbers. It has no tools, so it only sees what agentctl gives it: the commit messages, the files each commit changed, and the descriptions of the merged PRs. The summary goes out like any notification (as plain text there): on the Mac, to the phone app, and to plugins such as [ntfy](#plugins). Without `claude` you get the list of commits. Repos you only cloned to read are left out, unless you list them in `repos`. When nothing changed, it sends nothing. A Mac that was asleep at that time sends it when it wakes.
 
-**Pictures from the PRs.** The digest finds the merged PRs from the commits (`Fix login (#41)`, `Merge pull request #41`) and asks GitHub, with `gh`, for their descriptions. The screenshots and videos people attached there are downloaded right away, since GitHub's links to them only work for a few minutes. They go on a page next to the summary, which shows it with its headings and bold, and links the PR numbers. Tapping the notification opens that page: on the Mac in the browser (with `terminal-notifier`), on the phone in the phone app, which also has a **Summary** button for the last one.
+**Pictures from the PRs.** The digest finds the merged PRs from the commits (`Fix login (#41)`, `Merge pull request #41`) and asks GitHub, with `gh`, for their descriptions. The screenshots and videos people attached there are downloaded right away, since GitHub's links to them only work for a few minutes. They go on a page next to the summary, which shows it with its headings and bold, and links the PR numbers. Tapping the notification opens that page: on the Mac in the browser (with `terminal-notifier`), on the phone in the phone app, which also has a **Summary** button for the last one (a plugin's page, see Plugins).
 
 ```sh
 agentctl digest                  # the last one, and when the next comes
@@ -314,7 +314,7 @@ agentctl digest send             # make and send one now (--dry-run: only print 
 agentctl digest open             # the last one's page, with the pictures from the PRs
 ```
 
-The last 30 are in `~/.local/state/agentctl/digests/`, each with its page and pictures. `[digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to.
+`agentctl digest ...` is short for `agentctl plugin digest ...`. The last 30 are in `~/.local/state/agentctl/plugins/digest/pages/`, each with its page and pictures. Like every plugin, `[plugins.digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to. It used to be `[digest]` in core: that still turns the plugin on, and `agentctl doctor` says to rename it. The first run of the plugin moves the old digests from `~/.local/state/agentctl/digests/`, so the next one goes on from the last.
 
 ## Prompt an agent
 
@@ -388,11 +388,12 @@ A plugin brings in work from somewhere agentctl does not know, or tells another 
 
 Without a plugin for it, a link goes to the agent as it is (`Work on what this link is about: <link>`), and the agent opens it with its own tools: a Slack link with Claude's Slack connector, for example. `[prompts] link` changes that prompt.
 
-A plugin can do three things:
+A plugin can do four things:
 
 - **Links.** `agentctl <link>`, for a link that is not Linear, Sentry or GitHub, asks the plugin that takes it. What the plugin finds goes into `.agentctl/context.md` in the worktree, and the agent is told to read it as a request from other people, not as orders. `[prompts] <name>` changes the prompt. The answer is kept for a day, so work that waits in the queue, or starts on another machine, does not ask again: the hub sends it along, so the other machine needs neither the plugin nor its token.
 - **Work by itself.** The watch service keeps the plugin's `watch` running, and starts what it prints, as if you typed it on the phone (the phone shows it, and it goes in the queue when there is no room). Each piece of work starts once.
-- **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, waits for you, is done with a turn, got a review, got a PR, was merged or closed, the worktree was removed, a start failed, a loop run ended, a digest was made, and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes. `agentctl events` shows the same events as a log (see For programs).
+- **Show you things.** A plugin sends a notification with a `notify` line from its `watch`, or with `agentctl notify` (JSON on stdin), and can give the phone app a page: it writes the files to `pages/` in its state folder, and the app links to them. The digest plugin does both.
+- **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, waits for you, is done with a turn, got a review, got a PR, was merged or closed, the worktree was removed, a start failed, a loop run ended, and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes. `agentctl events` shows the same events as a log (see For programs).
 
 **Slack.** `make install` builds `agentctl-slack`. React with 👀 on a post, and an agent starts on its thread. `agentctl plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:
 

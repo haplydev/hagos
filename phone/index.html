@@ -456,7 +456,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
   <header>
     <h1 class="mono">agent<span class="ctl">ctl</span></h1>
     <span class="conn" id="conn" role="status"></span>
-    <a class="icon-btn" id="digest" href="api/digest/" title="The last morning summary" hidden>Summary</a>
+    <span id="pages" style="display: contents"></span>
     <button class="icon-btn" id="bell" type="button" hidden>Notify me</button>
     <button class="icon-btn theme" id="reload" type="button" title="Reload the app" aria-label="Reload the app">↻</button>
     <button class="icon-btn theme" id="theme" type="button"></button>
@@ -820,7 +820,9 @@ function renderHome() {
   $("#addLoop").hidden = !state.repos.length;
   $("#newRepo").hidden = !state.repoDirs?.length;
   $("#issues").hidden = !state.gh || !state.repos.length;
-  $("#digest").hidden = !state.digest;
+  // The plugins' pages, like the digest's morning summary.
+  setHTML($("#pages"), (state.pages || []).map(p =>
+    `<a class="icon-btn" href="${esc(p.href)}" title="${esc(p.plugin)} plugin">${esc(p.title)}</a>`).join(""));
   renderList(agents, state.loops || []);
   document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
 }

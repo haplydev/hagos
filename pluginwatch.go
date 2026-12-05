@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -47,11 +48,13 @@ const (
 	pluginRestartMin = 10 * time.Second
 	pluginRestartMax = 5 * time.Minute
 	pluginKeysKept   = 1000
+	pluginStopWait   = 4 * time.Second // under shutdownWait/2, so the kill comes before the watch service gives up
 )
 
 type pluginRunner struct {
-	a     *app
-	start func(p plugin, s pluginStart) // starts the work; tests replace it
+	a      *app
+	start  func(p plugin, s pluginStart)           // starts the work; tests replace it
+	notify func(name string, n pluginNotice) error // shows a notification; tests replace it
 
 	mu      sync.Mutex
 	running map[string]*pluginProc // watch hooks, by plugin name
@@ -69,6 +72,7 @@ type pluginProc struct {
 func newPluginRunner(a *app, rm *phone.Server) *pluginRunner {
 	pr := &pluginRunner{a: a, running: map[string]*pluginProc{}, senders: map[string]*pluginProc{}, warned: map[string]bool{}}
 	pr.start = func(p plugin, s pluginStart) { pr.startWork(rm, p, s) }
+	pr.notify = pluginNotify
 	return pr
 }
 
@@ -119,13 +123,18 @@ func (pr *pluginRunner) sync(cfg config.Config) {
 // reconcile runs run for each plugin in want, and stops the ones no longer
 // wanted or whose config changed.
 func reconcile(running map[string]*pluginProc, want map[string]plugin, hook string, run func(context.Context, plugin)) {
+	// All at once: each may take pluginStopWait to end.
+	var stopping []string
 	for name, proc := range running {
 		if p, ok := want[name]; !ok || pluginKey(p) != proc.conf {
 			proc.cancel()
-			<-proc.done
-			delete(running, name)
-			logf("plugin %s: stopped its %s hook (config changed)", name, hook)
+			stopping = append(stopping, name)
 		}
+	}
+	for _, name := range stopping {
+		<-running[name].done
+		delete(running, name)
+		logf("plugin %s: stopped its %s hook (config changed)", name, hook)
 	}
 	for _, name := range config.SortedKeys(want) {
 		if _, ok := running[name]; ok {
@@ -147,9 +156,15 @@ func (pr *pluginRunner) stopAll() {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
 	pr.stopped = true
+	// Ask them all to end first, then wait: each may take pluginStopWait,
+	// and the watch service gives all of them shutdownWait/2.
+	for _, running := range []map[string]*pluginProc{pr.running, pr.senders} {
+		for _, proc := range running {
+			proc.cancel()
+		}
+	}
 	for _, running := range []map[string]*pluginProc{pr.running, pr.senders} {
 		for name, proc := range running {
-			proc.cancel()
 			<-proc.done
 			delete(running, name)
 		}
@@ -201,6 +216,11 @@ func (pr *pluginRunner) keepRunning(ctx context.Context, p plugin) {
 
 func (pr *pluginRunner) runOnce(ctx context.Context, p plugin) error {
 	cmd := p.command(ctx, "watch")
+	// A stop (the watch service stops, the config changed) asks it to end
+	// first, so it can stop what it started (the digest plugin's claude) and
+	// clean up. Kill it when it has not ended after a few seconds.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = pluginStopWait
 	cmd.Stderr = prefixWriter{prefix: "plugin " + p.Name + ": ", w: os.Stdout}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -219,7 +239,7 @@ func (pr *pluginRunner) runOnce(ctx context.Context, p plugin) error {
 }
 
 // readStarts starts the work in each line, once per key, until the plugin
-// stops.
+// stops. A line with notify is a notification to show.
 func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -228,16 +248,27 @@ func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 		if line == "" {
 			continue
 		}
-		var s pluginStart
-		if err := json.Unmarshal([]byte(line), &s); err != nil || strings.TrimSpace(s.Start) == "" {
-			logf("plugin %s: skipped a line that is not {\"start\": ...}: %s", p.Name, truncate(line, 200))
+		var s struct {
+			pluginStart
+			Notify *pluginNotice `json:"notify"`
+		}
+		err := json.Unmarshal([]byte(line), &s)
+		if err == nil && s.Notify != nil {
+			// Not work but a notification, like the digest's.
+			if err := pr.notify(p.Name, *s.Notify); err != nil {
+				logf("plugin %s: skipped a notification: %v", p.Name, err)
+			}
+			continue
+		}
+		if err != nil || strings.TrimSpace(s.Start) == "" {
+			logf("plugin %s: skipped a line that is not {\"start\": ...} or {\"notify\": ...}: %s", p.Name, truncate(line, 200))
 			continue
 		}
 		key := config.FirstNonEmpty(s.Key, s.Start)
 		if !markStarted(p.Name, key) {
 			continue
 		}
-		pr.start(p, s)
+		pr.start(p, s.pluginStart)
 	}
 	if err := sc.Err(); err != nil {
 		return fmt.Errorf("reading its output: %w", err)

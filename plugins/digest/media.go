@@ -18,15 +18,12 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
 )
 
 // The digest shows the pictures and videos from the descriptions of the PRs
 // it covers. GitHub signs attachment links for a few minutes only, so the
 // digest downloads them when it is made, next to a page that shows them:
-// digests/<stamp>/index.html.
+// pages/<stamp>/index.html, which the phone app serves.
 
 // digestPR is a merged PR the digest covers, with its attachments.
 type digestPR struct {
@@ -48,7 +45,7 @@ func prNumber(subject string) int {
 	if m == nil {
 		return 0
 	}
-	n, _ := strconv.Atoi(config.FirstNonEmpty(m[1], m[2]))
+	n, _ := strconv.Atoi(firstNonEmpty(m[1], m[2]))
 	return n
 }
 
@@ -83,7 +80,7 @@ const (
 
 // digestPRs reads the PRs behind the commits from GitHub, with gh: one
 // question per repo. A repo not on GitHub, or without gh, has none.
-func digestPRs(changes []repoChanges) []digestPR {
+func digestPRs(ctx context.Context, changes []repoChanges) []digestPR {
 	if _, err := exec.LookPath("gh"); err != nil {
 		return nil
 	}
@@ -101,7 +98,7 @@ func digestPRs(changes []repoChanges) []digestPR {
 		if len(numbers) == 0 {
 			continue
 		}
-		found, err := fetchPRs(rc.Slug, numbers)
+		found, err := fetchPRs(ctx, rc.Slug, numbers)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "digest: PRs of %s: %v\n", rc.Name, err)
 		}
@@ -115,7 +112,7 @@ func digestPRs(changes []repoChanges) []digestPR {
 
 // fetchPRs asks GitHub for some PRs of one repo, in the order given. PRs it
 // does not know (a number from another repo) are left out.
-func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
+func fetchPRs(ctx context.Context, slug string, numbers []int) ([]digestPR, error) {
 	owner, name, _ := strings.Cut(slug, "/")
 	var q strings.Builder
 	q.WriteString("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {")
@@ -123,7 +120,7 @@ func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
 		fmt.Fprintf(&q, " pr%d: pullRequest(number: %d) { number title url body bodyHTML }", n, n)
 	}
 	q.WriteString(" } }")
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	// A missing PR makes gh fail, but the others are still in the answer.
 	out, runErr := exec.CommandContext(ctx, "gh", "api", "graphql", "-f", "query="+q.String(),
@@ -141,7 +138,7 @@ func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
 	}
 	if err := json.Unmarshal(out, &res); err != nil {
 		if runErr != nil {
-			return nil, fmt.Errorf("%s", git.GHError(runErr))
+			return nil, fmt.Errorf("%s", ghError(runErr))
 		}
 		return nil, err
 	}
@@ -170,7 +167,7 @@ func (d digest) mediaCount() int {
 
 // downloadMedia saves each PR's attachments in dir, as <repo>-<pr>-<n>.<ext>,
 // a few at a time, before their links run out. One that fails is left out.
-func downloadMedia(prs []digestPR, dir string) {
+func downloadMedia(ctx context.Context, prs []digestPR, dir string) {
 	type job struct {
 		pr   int
 		name string
@@ -181,7 +178,7 @@ func downloadMedia(prs []digestPR, dir string) {
 	for i, pr := range prs {
 		for j, link := range pr.Media {
 			if len(jobs) < maxDigestMedia {
-				jobs = append(jobs, &job{pr: i, name: fmt.Sprintf("%s-%d-%d", config.Slugify(pr.Repo, 40), pr.Number, j+1), link: link})
+				jobs = append(jobs, &job{pr: i, name: fmt.Sprintf("%s-%d-%d", slugify(pr.Repo, 40), pr.Number, j+1), link: link})
 			}
 		}
 	}
@@ -191,7 +188,7 @@ func downloadMedia(prs []digestPR, dir string) {
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			file, err := downloadFile(jb.link, dir, jb.name)
+			file, err := downloadFile(ctx, jb.link, dir, jb.name)
 			if err != nil {
 				pr := prs[jb.pr]
 				fmt.Fprintf(os.Stderr, "digest: %s #%d: %v\n", pr.Repo, pr.Number, err)
@@ -209,9 +206,13 @@ func downloadMedia(prs []digestPR, dir string) {
 
 // downloadFile saves link in dir as name plus the extension of its type, and
 // returns the file name. Only images and videos are kept.
-func downloadFile(link, dir, name string) (string, error) {
+func downloadFile(ctx context.Context, link, dir, name string) (string, error) {
 	client := &http.Client{Timeout: 2 * time.Minute}
-	resp, err := client.Get(link)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -223,7 +224,7 @@ func downloadFile(link, dir, name string) (string, error) {
 	typ, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	ext := mediaExt(typ)
 	if ext == "" {
-		return "", fmt.Errorf("not a picture or video we keep (%s)", config.FirstNonEmpty(typ, "no type"))
+		return "", fmt.Errorf("not a picture or video we keep (%s)", firstNonEmpty(typ, "no type"))
 	}
 	file := name + ext
 	f, err := os.Create(filepath.Join(dir, file))
@@ -302,8 +303,8 @@ h3 .repo { color: var(--faint); font-weight: normal; }
 img, video { display: block; max-width: 100%%; height: auto; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 6px; }
 </style></head><body><main>
 `)
-	// From the phone app (/api/digests/<stamp>/) back to it; not for the file on the Mac.
-	b.WriteString(`<a class="back" href="../../../" hidden>← agentctl</a>
+	// From the phone app (api/plugins/digest/<stamp>/) back to it; not for the file on the Mac.
+	b.WriteString(`<a class="back" href="../../../../" hidden>← agentctl</a>
 <script>if (location.protocol !== "file:") document.querySelector(".back").hidden = false;</script>
 `)
 	links := map[string]string{}
@@ -334,47 +335,4 @@ img, video { display: block; max-width: 100%%; height: auto; margin: 0 0 12px; b
 	}
 	b.WriteString("</main></body></html>\n")
 	return b.String()
-}
-
-// handleDigestLatest sends the phone app to the newest digest's page.
-func handleDigestLatest(w http.ResponseWriter, _ *http.Request) {
-	page := latestDigestPage()
-	if page == "" {
-		http.Error(w, "no digest yet", http.StatusNotFound)
-		return
-	}
-	stamp := filepath.Base(filepath.Dir(page))
-	// Relative, so it works wherever the app is served (http.Redirect makes it absolute).
-	w.Header().Set("Location", "../digests/"+stamp+"/")
-	w.WriteHeader(http.StatusFound)
-}
-
-var digestFileRe = regexp.MustCompile(`^[\w-]+\.[a-z0-9]+$`)
-
-// handleDigestFile sends a digest's page or one of its pictures and videos.
-// http.ServeFile answers range requests, which phones need for video.
-func handleDigestFile(w http.ResponseWriter, r *http.Request) {
-	stamp, file := r.PathValue("stamp"), config.FirstNonEmpty(r.PathValue("file"), "index.html")
-	if !digestStampRe.MatchString(stamp) || !digestFileRe.MatchString(file) {
-		http.Error(w, "no such file", http.StatusNotFound)
-		return
-	}
-	path := filepath.Join(digestDir(), stamp, file)
-	if _, err := os.Stat(path); err != nil {
-		http.Error(w, "no such file", http.StatusNotFound)
-		return
-	}
-	if file == "index.html" {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
-		data, _ := os.ReadFile(path)
-		_, _ = w.Write(data)
-		return
-	}
-	// The files are other people's. Even one that is not what it says must
-	// not run scripts as the app.
-	// img-src and media-src 'self' let a picture or video opened on its own show.
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	http.ServeFile(w, r, path)
 }
