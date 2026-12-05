@@ -371,3 +371,6 @@ func TestAutoGCLookupFails(t *testing.T) {
 		t.Errorf("gc ran with %v, want /w/a merged", got)
 	}
 }
+
+// The fake tells seen from unseen like the backend it stands for.
+func (m *agentMux) TellsSeen() bool { return m.name == "herdr" }

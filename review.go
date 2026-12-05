@@ -135,7 +135,7 @@ func (a *app) review(args []string) error {
 	st.Rounds, st.LimitNotified, st.SendWaiting = 0, false, false
 	saveAuto(t.path, st)
 	kind, name, blocked, base, tab := rv.kind, rv.name, rv.blocked, rv.base, rv.tab
-	fmt.Printf("%s (agent %s) is reviewing %s against %s in herdr workspace %s\n", kind, name, config.OrDash(t.branch), shortRef(t.path, base), t.ws)
+	fmt.Printf("%s (agent %s) is reviewing %s against %s in workspace %s\n", kind, name, config.OrDash(t.branch), shortRef(t.path, base), t.ws)
 	if blocked {
 		fmt.Printf("  ! %s is waiting for input. Open the review tab to answer it.\n", kind)
 	}
@@ -173,7 +173,7 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 		}
 		for _, ag := range agents {
 			if ag.TabID == tab.TabID && ag.AgentStatus == "working" {
-				return nil, fmt.Errorf("a review is still running in herdr workspace %s", t.ws)
+				return nil, fmt.Errorf("a review is still running in workspace %s", t.ws)
 			}
 		}
 		_ = a.h.TabClose(tab.TabID)

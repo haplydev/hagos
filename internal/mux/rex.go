@@ -39,6 +39,13 @@ type Rex struct{}
 
 func (Rex) Name() string { return "rex" }
 
+func (Rex) Installed() error {
+	if _, err := exec.LookPath(rexBin()); err != nil {
+		return errors.New("rex is not installed (https://www.superlogical.com/rex)")
+	}
+	return nil
+}
+
 // PaneHere is the Rex terminal agentctl runs in.
 func (Rex) PaneHere() string { return os.Getenv("REX_BLOCK") }
 

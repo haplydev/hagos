@@ -70,7 +70,7 @@ func (a *app) doctor() error {
 	} else {
 		d.ok("agentctl " + config.Tilde(self))
 	}
-	d.checkHerdr(mux.Herdr{Session: a.o.session})
+	d.checkBackend(a.h)
 	d.tool("git", []string{"--version"}, true, "brew install git", "")
 	requiredKinds := uniq([]string{a.cfg.Kind(), harness.Kind(a.cfg.ReviewHarness)})
 	userHome, _ := os.UserHomeDir()
@@ -450,8 +450,26 @@ func (a *app) doctorAll() error {
 	return nil
 }
 
+// checkBackend checks the backend agentctl uses here (the config's, or
+// AGENTCTL_BACKEND). Herdr tells more about its server than the others.
+func (d *doctorReport) checkBackend(h mux.Mux) {
+	if hd, ok := h.(mux.Herdr); ok {
+		d.checkHerdr(hd)
+		return
+	}
+	if err := h.Installed(); err != nil {
+		d.fail(err.Error(), "")
+		return
+	}
+	if _, err := h.Workspaces(); err != nil {
+		d.fail(h.Name()+" does not answer: "+err.Error(), "start "+h.Name())
+		return
+	}
+	d.ok(h.Name() + " answers")
+}
+
 func (d *doctorReport) checkHerdr(h mux.Herdr) {
-	if _, err := exec.LookPath("herdr"); err != nil {
+	if h.Installed() != nil {
 		d.fail("herdr not found", "https://herdr.dev")
 		return
 	}
@@ -461,7 +479,7 @@ func (d *doctorReport) checkHerdr(h mux.Herdr) {
 	}
 	out, _ := exec.Command("herdr", args...).CombinedOutput()
 	status := string(out)
-	field := func(section, key string) string { return herdrStatusField(status, section, key) }
+	field := func(section, key string) string { return mux.HerdrStatusField(status, section, key) }
 	client, server := field("client", "version"), field("server", "version")
 	switch {
 	case field("server", "status") != "running":

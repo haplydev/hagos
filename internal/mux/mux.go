@@ -17,6 +17,9 @@ type Mux interface {
 	// PaneHere is the pane agentctl itself runs in, as Agent.PaneID names
 	// it, or "" outside the mux.
 	PaneHere() string
+	// Installed is nil when the backend's program is there, else an error
+	// that says where to get it.
+	Installed() error
 
 	WorktreeOpen(repo, path, label string) (*Opened, error)
 	WorkspaceCreate(cwd, label string) (*Opened, error)
@@ -66,6 +69,19 @@ type Look struct {
 	Agents     []Agent
 	Workspaces []Workspace
 	Tabs       []Tab
+}
+
+// SeenTeller is a backend that tells a reply you have seen from one you
+// have not: done turns idle when you look at the agent. Herdr does; Rex
+// keeps done until the next prompt.
+type SeenTeller interface {
+	TellsSeen() bool
+}
+
+// Attacher is a backend you see by running a program in a terminal.
+// AttachHint says how, or "" when agentctl already runs in it.
+type Attacher interface {
+	AttachHint() string
 }
 
 // Looker reads a whole Look in one call. Herdr can; a backend that cannot

@@ -125,9 +125,9 @@ func (a *app) dev(args []string) error {
 		if err := a.h.PaneRun(opened.RootPane.PaneID, config.Expand(t.cfg.Dev, vars)); err != nil {
 			return err
 		}
-		fmt.Printf("Started `%s` in the dev tab of herdr workspace %s\n", t.cfg.Dev, t.ws)
+		fmt.Printf("Started `%s` in the dev tab of workspace %s\n", t.cfg.Dev, t.ws)
 	} else {
-		fmt.Printf("%s already has a dev tab in herdr workspace %s\n", name, t.ws)
+		fmt.Printf("%s already has a dev tab in workspace %s\n", name, t.ws)
 	}
 	if a.o.focus {
 		_ = a.h.Focus(t.ws, tabID)

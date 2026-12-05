@@ -462,9 +462,6 @@ func run(argv []string) error {
 		}
 		return a.configCmd(o.args[1:])
 	}
-	if _, err := exec.LookPath("herdr"); err != nil {
-		return errors.New("herdr is not installed (https://herdr.dev); agentctl doctor checks the rest")
-	}
 	cwd, _ := os.Getwd()
 	r, repoErr := git.Find(cwd)
 	// Outside a repo only the global config applies.
@@ -496,6 +493,9 @@ func run(argv []string) error {
 		return err
 	}
 	a := &app{o: o, r: r, cfg: cfg, h: mux.New(cfg.Backend, o.session)}
+	if err := a.h.Installed(); err != nil {
+		return fmt.Errorf("%w; agentctl doctor checks the rest", err)
+	}
 
 	// A command for another machine goes there.
 	if routed, err := a.route(argv); routed {
@@ -912,7 +912,7 @@ func (a *app) launch(task Task) error {
 	if diffTab {
 		tabs += ", diff"
 	}
-	fmt.Printf("  herdr      workspace %s %q: %s\n", ws, label, tabs)
+	fmt.Printf("  %-10s workspace %s %q: %s\n", a.h.Name(), ws, label, tabs)
 	if !a.o.focus {
 		fmt.Printf("\nJump in with: agentctl go %s\n", fleet.HubName(slug))
 	}
@@ -946,7 +946,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	agents, _ := a.h.Agents()
 	for _, ag := range agents {
 		if ag.WorkspaceID == ws {
-			fmt.Printf("%s already has agent %s (%s) in herdr workspace %s\n", branch, ag.Name, ag.AgentStatus, ws)
+			fmt.Printf("%s already has agent %s (%s) in workspace %s\n", branch, ag.Name, ag.AgentStatus, ws)
 			if len(a.o.set) > 0 {
 				fmt.Println("Saved the -c options for it")
 			}
@@ -990,7 +990,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	if a.o.focus {
 		_ = a.h.Focus(ws, tab.Tab.TabID)
 	}
-	fmt.Printf("Starting %s (agent %s) in existing worktree %s, herdr workspace %s\n", a.cfg.Kind(), name, config.Tilde(path), ws)
+	fmt.Printf("Starting %s (agent %s) in existing worktree %s, workspace %s\n", a.cfg.Kind(), name, config.Tilde(path), ws)
 	return nil
 }
 
@@ -1055,7 +1055,7 @@ func (a *app) launchHere(task Task) error {
 	if a.o.focus {
 		_ = a.h.Focus(ws, tab)
 	}
-	fmt.Printf("%s (agent %s) is starting on %s in %s, herdr workspace %s\n",
+	fmt.Printf("%s (agent %s) is starting on %s in %s, workspace %s\n",
 		a.cfg.Kind(), agentName, describe(task, config.OrDash(a.r.Branch)), config.Tilde(a.r.Checkout), ws)
 	return nil
 }

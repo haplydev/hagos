@@ -2,6 +2,8 @@ package mux
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -67,5 +69,26 @@ func TestNewMux(t *testing.T) {
 	t.Setenv(BackendEnv, "rex")
 	if got := New("herdr", "").Name(); got != "rex" {
 		t.Errorf("env wins: got %q", got)
+	}
+}
+
+// Each backend asks for its own program.
+func TestInstalled(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("PATH", dir)
+	if (Herdr{}).Installed() == nil || (Rex{}).Installed() == nil {
+		t.Fatal("nothing on PATH, yet a backend is installed")
+	}
+	for _, name := range []string{"herdr", "rex"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := (Herdr{}).Installed(); err != nil {
+		t.Error(err)
+	}
+	if err := (Rex{}).Installed(); err != nil {
+		t.Error(err)
 	}
 }
