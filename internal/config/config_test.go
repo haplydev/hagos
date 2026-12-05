@@ -151,6 +151,28 @@ other_key = 1
 	}
 }
 
+// A loop key from hub.toml may hold control characters: Problem() quotes it
+// before it reaches loop list or the watch log.
+func TestSkippedLoopKeyIsQuoted(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := "[repos.myrepo.loops.nightly]\nevery = \"24h\"\nprompt = \"x\"\n\"evil\\u001b[2J\" = 1\n"
+	if err := os.WriteFile(filepath.Join(home, "agentctl", HubConfigFile), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(&git.Repo{Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Loops["nightly"].Problem()
+	if !strings.Contains(p, `"evil\x1b[2J"`) || strings.Contains(p, "\x1b") {
+		t.Errorf("Problem() = %q", p)
+	}
+}
+
 func TestParseSettingAndWorktreeLayer(t *testing.T) {
 	vals := map[string]any{}
 	for _, arg := range []string{

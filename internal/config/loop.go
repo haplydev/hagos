@@ -291,7 +291,7 @@ func (l LoopConfig) Problem() string {
 	switch {
 	case len(l.skipped) > 0:
 		return fmt.Sprintf("%s has keys for it that this agentctl does not know (%s); update agentctl here: agentctl machine sync, on the hub",
-			HubConfigFile, strings.Join(l.skipped, ", "))
+			HubConfigFile, ShowKeys(l.skipped))
 	case l.tmplErr != "":
 		return l.tmplErr
 	case l.Prompt == "" && l.PromptFile == "":

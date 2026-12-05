@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/fleet"
@@ -367,15 +366,8 @@ func main() {
 // ignoredKeys says that hub.toml has keys this agentctl skips: the hub that
 // wrote it has a newer agentctl.
 func ignoredKeys(keys []string) string {
-	shown := make([]string, len(keys))
-	for i, k := range keys {
-		shown[i] = k
-		if strings.ContainsFunc(k, func(r rune) bool { return !unicode.IsPrint(r) }) {
-			shown[i] = strconv.Quote(k) // a quoted key may hold anything; keep it off the terminal
-		}
-	}
 	return fmt.Sprintf("%s has keys this agentctl (%s) does not know, so they do nothing here: %s",
-		config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)), version, strings.Join(shown, ", "))
+		config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)), version, config.ShowKeys(keys))
 }
 
 // updateNode is how a machine gets the hub's agentctl.

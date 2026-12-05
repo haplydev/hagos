@@ -11,7 +11,9 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 	"github.com/hanse/agentctl/internal/git"
@@ -376,6 +378,20 @@ func (c *Config) skipUnknown(key string) bool {
 	}
 	c.Ignored = append(c.Ignored, key)
 	return true
+}
+
+// ShowKeys joins keys for a message, with a key that has control characters
+// quoted: a quoted TOML key may hold anything, and it must not reach the
+// terminal as it is.
+func ShowKeys(keys []string) string {
+	shown := make([]string, len(keys))
+	for i, k := range keys {
+		shown[i] = k
+		if strings.ContainsFunc(k, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			shown[i] = strconv.Quote(k)
+		}
+	}
+	return strings.Join(shown, ", ")
 }
 
 // Kind is the herdr agent kind of the configured harness.
