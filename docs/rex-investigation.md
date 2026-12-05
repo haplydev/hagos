@@ -79,9 +79,8 @@ Not done yet:
 - **Startup dialogs in `list`:** show as `unknown`, not `blocked`.
 - **Pi and Antigravity:** if they report no status, they are reported as blocked after 15 s.
 - **PR state:** not shown in Rex yet.
-- **Machines, `doctor`, the watch service starting the server:** still Herdr only.
+- **Machines, the watch service starting the server:** still Herdr only. `doctor` checks Rex: that it is installed and answers. Herdr need not be installed to use Rex.
 - **Codex through agentctl:** not tested, the installed Codex is 0.162.1.
-- **Text:** agentctl still says "herdr workspace" in its output.
 
 ## What is better in Rex
 

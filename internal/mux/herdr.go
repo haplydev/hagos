@@ -86,6 +86,24 @@ type Opened struct {
 
 func (Herdr) Name() string { return "herdr" }
 
+func (Herdr) Installed() error {
+	if _, err := exec.LookPath("herdr"); err != nil {
+		return errors.New("herdr is not installed (https://herdr.dev)")
+	}
+	return nil
+}
+
+// TellsSeen is true: herdr turns done into idle when you look.
+func (Herdr) TellsSeen() bool { return true }
+
+// AttachHint is how to see herdr from outside it.
+func (Herdr) AttachHint() string {
+	if os.Getenv("HERDR_ENV") == "1" {
+		return ""
+	}
+	return "Run `herdr` to see it."
+}
+
 // Here is the herdr workspace agentctl runs in, or "" outside herdr or when
 // --session points at another session.
 func (h Herdr) Here() string {

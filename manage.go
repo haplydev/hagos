@@ -28,7 +28,7 @@ type target struct {
 	cfg    config.Config
 	path   string
 	branch string
-	ws     string // open herdr workspace, "" when closed
+	ws     string // open workspace, "" when closed
 }
 
 func (a *app) findWorktree(name string) (*git.Worktree, error) {
@@ -433,13 +433,13 @@ func (a *app) goTo(args []string) error {
 	switch {
 	case fleet.IsNode():
 		fmt.Printf("Focused %s on %s.\n", filepath.Base(t.path), fleet.LocalName())
-	case a.h.Name() == "herdr" && os.Getenv("HERDR_ENV") != "1":
-		fmt.Printf("Focused herdr workspace %s. Run `herdr` to attach.\n", t.ws)
+	case attachHint(a.h) != "":
+		fmt.Printf("Focused workspace %s. %s\n", t.ws, attachHint(a.h))
 	}
 	return nil
 }
 
-// destroy stops the agent (by closing its herdr workspace), runs teardown,
+// destroy stops the agent (by closing its workspace), runs teardown,
 // removes the worktree and deletes the branch. Without --force it refuses
 // when work would be lost; with it, it saves that work in a ref first.
 func (a *app) destroy(args []string) error {
@@ -682,7 +682,7 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 		if err := a.h.WorkspaceClose(t.ws); err != nil {
 			return err
 		}
-		fmt.Printf("Stopped agent and closed herdr workspace %s\n", t.ws)
+		fmt.Printf("Stopped agent and closed workspace %s\n", t.ws)
 	}
 
 	// Some dev servers (Caddy) leave the terminal's process group and survive

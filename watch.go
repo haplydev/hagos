@@ -495,12 +495,15 @@ func (a *app) ensureHerdrServer() {
 	if runtime.GOOS == "darwin" {
 		return // the herdr app or a terminal starts it
 	}
-	if _, err := exec.LookPath("herdr"); err != nil {
+	h, ok := a.h.(mux.Herdr)
+	if !ok {
+		return // other backends start their own server
+	}
+	if h.Installed() != nil {
 		fmt.Printf("%s  herdr is not on PATH (%s), so its server cannot be started\n", time.Now().Format("15:04:05"), os.Getenv("PATH"))
 		return
 	}
-	h, ok := a.h.(mux.Herdr)
-	if !ok || herdrServerRunning(h) {
+	if h.ServerRunning() {
 		return
 	}
 	log, err := os.OpenFile(filepath.Join(config.LogDir(), "herdr-server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
@@ -520,34 +523,6 @@ func (a *app) ensureHerdrServer() {
 		fmt.Printf("%s  started the herdr server\n", time.Now().Format("15:04:05"))
 		go func() { _ = cmd.Wait() }() // reap it if it stops
 	}
-}
-
-// herdrServerRunning asks herdr status whether its server runs.
-func herdrServerRunning(h mux.Herdr) bool {
-	args := []string{"status"}
-	if h.Session != "" {
-		args = append([]string{"--session", h.Session}, args...)
-	}
-	out, _ := exec.Command("herdr", args...).CombinedOutput()
-	return herdrStatusField(string(out), "server", "status") == "running"
-}
-
-// herdrStatusField reads "key: value" in a section of herdr status.
-func herdrStatusField(status, section, key string) string {
-	i := strings.Index(status, section+":")
-	if i < 0 {
-		return ""
-	}
-	for _, line := range strings.Split(status[i:], "\n")[1:] {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasSuffix(line, ":") {
-			break
-		}
-		if k, v, ok := strings.Cut(line, ":"); ok && k == key {
-			return strings.TrimSpace(v)
-		}
-	}
-	return ""
 }
 
 // startLock is held while a start claims its worktree/branch and while it

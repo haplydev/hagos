@@ -258,7 +258,19 @@ func (a *app) unseenReply(ws string, doneTabs []string) bool {
 
 // seesUnseen says if the backend tells a reply you have seen (idle) from
 // one you have not (done). Herdr does, Rex does not.
-func seesUnseen(h mux.Mux) bool { return h.Name() == "herdr" }
+func seesUnseen(h mux.Mux) bool {
+	t, ok := h.(mux.SeenTeller)
+	return ok && t.TellsSeen()
+}
+
+// attachHint says how to see the backend, or "" when there is nothing to
+// run (agentctl runs in it, or it is an app).
+func attachHint(h mux.Mux) string {
+	if at, ok := h.(mux.Attacher); ok {
+		return at.AttachHint()
+	}
+	return ""
+}
 
 // gcReason says why a worktree's work is finished, or "" when it is not.
 func gcReason(t *target, hasGH, hasAgent bool) string {

@@ -121,8 +121,8 @@ func (a *app) next() error {
 	if len(list) > 1 {
 		fmt.Printf("%d more waiting. Run agentctl next again for the next one.\n", len(list)-1)
 	}
-	if a.h.Name() == "herdr" && os.Getenv("HERDR_ENV") != "1" {
-		fmt.Println("Run `herdr` to see it.")
+	if hint := attachHint(a.h); hint != "" {
+		fmt.Println(hint)
 	}
 	return nil
 }
