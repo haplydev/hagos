@@ -346,3 +346,33 @@ func TestAPIClientHeader(t *testing.T) {
 		t.Errorf("headers: %q", b)
 	}
 }
+
+// Over ssh, the watch moves to the API only when the hub would use it: not
+// while it is waiting after a failure (that would reconnect ssh on every
+// line), and right after the wait.
+func TestSSHSwitchesToAPIWhenUsable(t *testing.T) {
+	m := apiMachine(t, nil, "")
+	addr := "100.64.0.9:8401"
+	SaveAPIAddr(m.Name, addr)
+	markAPIFailed(m.Name, "connection refused", time.Minute)
+	fw := NewWatch()
+	fw.state[m.Name] = &MachineState{Machine: m}
+	line := fmt.Appendf(nil, `{"protocol":%d,"agents":[],"routes":[],"api":%q}`, ProtocolVersion, addr)
+	run := func() streamEnd {
+		lines := make(chan []byte, 3)
+		lines <- line
+		lines <- line
+		close(lines)
+		_, end := fw.readLines(context.Background(), m, "ssh", lines)
+		return end
+	}
+	if end := run(); end != endClosed {
+		t.Errorf("while waiting after a failure: end %d, want the ssh stream kept", end)
+	}
+	st := loadAPIState(m.Name)
+	st.RetryAt = time.Now().Add(-time.Second)
+	saveAPIState(m.Name, st)
+	if end := run(); end != endSwitch {
+		t.Errorf("after the wait: end %d, want a switch to the API", end)
+	}
+}

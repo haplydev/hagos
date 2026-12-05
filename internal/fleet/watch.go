@@ -359,7 +359,7 @@ func (fw *Watch) readLines(ctx context.Context, m Machine, via string, lines <-c
 				// (machine sync set it up, or it answers again after a
 				// restart), follow it there.
 				SaveAPIAddr(m.Name, ev.API)
-				if st := loadAPIState(m.Name); ev.API != "" && time.Since(st.FailedAt) > time.Minute {
+				if m.hasAPI() {
 					return got, endSwitch
 				}
 			}
@@ -411,7 +411,7 @@ func (fw *Watch) followAPI(parent context.Context, m Machine) (bool, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		msg := apiError(resp)
-		markAPIFailed(m.Name, msg)
+		markAPIFailed(m.Name, msg, apiRetry)
 		return false, fmt.Errorf("%s: node API: %s", m.Name, msg)
 	}
 	lines := make(chan []byte)

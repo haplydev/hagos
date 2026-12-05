@@ -282,7 +282,13 @@ func NewAPIServer(deps APIDeps) *APIServer {
 func (s *APIServer) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /v1/info", func(w http.ResponseWriter, r *http.Request) {
-		writeAPIJSON(w, s.deps.Info())
+		info := s.deps.Info()
+		// The API is where this request came in, also when the watch runs
+		// outside its service (then node info does not name it).
+		if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && info.API == "" {
+			info.API = a.String()
+		}
+		writeAPIJSON(w, info)
 	})
 	m.HandleFunc("GET /v1/list", func(w http.ResponseWriter, r *http.Request) {
 		rows, err := s.deps.Rows()
@@ -470,14 +476,22 @@ func (s *APIServer) Serve(ctx context.Context) {
 // ErrNoAPI says a machine has no node API this hub can use now: ssh then.
 var ErrNoAPI = errors.New("no node API")
 
-// apiRetry is how long a hub uses ssh after the API of a machine failed.
-const apiRetry = 10 * time.Minute
+// How long a hub uses ssh after the API of a machine failed. Nothing
+// listening there is most often its watch service starting again (machine
+// sync): try again soon. Anything else (a timeout, as when the Tailscale ACL
+// does not let the hub in; this hub not let in) waits longer, so commands
+// do not wait for it each time.
+const (
+	apiRetry        = 10 * time.Minute
+	apiRetryRefused = 30 * time.Second
+)
 
 // apiState is what a hub knows of a machine's API, kept in the state dir
 // so every agentctl command on the hub knows it.
 type apiState struct {
 	Addr     string    `json:"addr"`
 	FailedAt time.Time `json:"failed_at,omitzero"`
+	RetryAt  time.Time `json:"retry_at,omitzero"` // ssh until then
 	Why      string    `json:"why,omitempty"`
 }
 
@@ -515,12 +529,12 @@ func SaveAPIAddr(machine, addr string) {
 	saveAPIState(machine, apiState{Addr: addr}) // a new address gets a fresh try
 }
 
-func markAPIFailed(machine, why string) {
+func markAPIFailed(machine, why string, after time.Duration) {
 	st := loadAPIState(machine)
 	if st.Addr == "" {
 		return
 	}
-	st.FailedAt, st.Why = time.Now(), why
+	st.FailedAt, st.RetryAt, st.Why = time.Now(), time.Now().Add(after), why
 	saveAPIState(machine, st)
 }
 
@@ -532,7 +546,7 @@ func (m Machine) APIStatus() (via, why string) {
 		return "", ""
 	case st.Addr == "":
 		return "ssh", "no node API (an older agentctl, or not synced since)"
-	case time.Since(st.FailedAt) < apiRetry:
+	case time.Now().Before(st.RetryAt):
 		return "ssh", st.Why
 	}
 	return "api", ""
@@ -579,13 +593,17 @@ func (m Machine) api(ctx context.Context, method, path string, body io.Reader, h
 	resp, err := apiClient.Do(req)
 	if err != nil {
 		if ctx.Err() == nil {
-			markAPIFailed(m.Name, err.Error())
+			after := apiRetry
+			if errors.Is(err, syscall.ECONNREFUSED) {
+				after = apiRetryRefused
+			}
+			markAPIFailed(m.Name, err.Error(), after)
 		}
 		return nil, fmt.Errorf("%s: node API: %w", m.Name, err)
 	}
 	if resp.Header.Get(refusedHeader) != "" {
 		msg := apiError(resp)
-		markAPIFailed(m.Name, msg)
+		markAPIFailed(m.Name, msg, apiRetry)
 		return nil, &RefusedError{fmt.Sprintf("%s: node API: %s", m.Name, msg)}
 	}
 	return resp, nil
@@ -616,7 +634,7 @@ func (m Machine) apiJSON(ctx context.Context, path string, v any) error {
 	}
 	defer resp.Body.Close()
 	if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
-		markAPIFailed(m.Name, "unexpected answer: "+err.Error())
+		markAPIFailed(m.Name, "unexpected answer: "+err.Error(), apiRetry)
 		return fmt.Errorf("%s: node API: unexpected answer: %w", m.Name, err)
 	}
 	return nil
@@ -634,7 +652,7 @@ func ProbeAPI(ctx context.Context, m Machine) (string, error) {
 	}
 	resp.Body.Close()
 	st := loadAPIState(m.Name)
-	st.FailedAt, st.Why = time.Time{}, ""
+	st.FailedAt, st.RetryAt, st.Why = time.Time{}, time.Time{}, ""
 	saveAPIState(m.Name, st)
 	return st.Addr, nil
 }

@@ -29,8 +29,9 @@ import (
 // agentctl, herdr server and watch service, and owns its worktrees, ports,
 // reviews and destroys. The machine you type on (the hub) talks to the others
 // through `ssh <machine> agentctl ...`, or the node API their agentctl
-// serves (api.go), so nothing has to be kept in sync. The machines are herdr's saved machines (herdr machine add); config
-// for them goes in [machines.<label>]. See docs/fleet-plan.md.
+// serves (api.go), so nothing has to be kept in sync. The machines are
+// herdr's saved machines (herdr machine add); config for them goes in
+// [machines.<label>]. See docs/fleet-plan.md.
 
 // ProtocolVersion goes up when a hub and a node of different builds would
 // misread each other.
