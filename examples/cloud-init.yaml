@@ -48,6 +48,8 @@ packages:
 runcmd:
   # On the tailnet, with Tailscale ssh. CHANGE: a tagged auth key from
   # https://login.tailscale.com/admin/settings/keys
+  # With your own Tailscale ACL, let your hubs reach tcp:8401 on
+  # tag:agent-vm too: the node API (README, Machines). Without it they use ssh.
   - curl -fsSL https://tailscale.com/install.sh | sh
   - tailscale up --auth-key=tskey-auth-CHANGE --ssh --advertise-tags=tag:agent-vm
   # The user's services (agentctl watch, and through it the herdr server)

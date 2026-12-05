@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"errors"
 	"fmt"
@@ -32,7 +33,9 @@ func toPhoneGCItems(items []gcItem) []phone.GCItem {
 	return out
 }
 
-func newPhoneServer(a *app) *phone.Server {
+// newPhoneServer makes the phone app of the watch service. remotes are the
+// other machines the watch reaches; it shows their agents too.
+func newPhoneServer(a *app, remotes func() []fleet.Machine) *phone.Server {
 	// Its own app value: handlers run next to the watch loop, with r == nil
 	// so gcPlan covers all repos.
 	pa := &app{o: a.o, cfg: a.cfg, h: a.h}
@@ -105,6 +108,25 @@ func newPhoneServer(a *app) *phone.Server {
 		HandleDigest:     handleDigestLatest,
 		HandleDigestFile: handleDigestFile,
 		LoopTemplate:     loopTemplateDeps(),
+		Remotes:          remotes,
+	})
+}
+
+// nodeAPI is this machine's node API (see fleet.APIServer): what `agentctl
+// node info`, `list -o json --all` and `node events` print, files for new
+// work, and the phone app's API, for the hubs that set this machine up.
+func (a *app) nodeAPI(rm *phone.Server) *fleet.APIServer {
+	return fleet.NewAPIServer(fleet.APIDeps{
+		Info: a.nodeInfo,
+		Rows: func() ([]fleet.ListRow, error) {
+			// Its own app value: handlers run next to the watch loop.
+			return (&app{o: a.o, cfg: a.cfg, h: a.h}).listRows(true)
+		},
+		Events: func(ctx context.Context, emit func([]byte) error) error {
+			return (&app{o: a.o, cfg: a.cfg, h: a.h}).nodeEventLines(ctx, emit)
+		},
+		Keep:  keepAttachments,
+		Phone: rm.Mux(),
 	})
 }
 

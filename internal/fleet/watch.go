@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -90,6 +92,7 @@ type NodeEvent struct {
 	Worktrees   *[]RemoteWorktree `json:"worktrees,omitempty"`
 	UnreadRepos []string          `json:"unreadRepos,omitempty"` // repos whose worktrees are unknown now (not gone)
 	Error       string            `json:"error,omitempty"`       // herdr does not answer; the rest is not news
+	API         string            `json:"api,omitempty"`         // where the machine serves the node API, when it does
 }
 
 // WorktreeOf picks the worktree an agent is in from list: by path, or by
@@ -137,9 +140,10 @@ func AgentEventType(old, cur string) string {
 }
 
 // Watch is the hub side of the watch service: it follows `agentctl node
-// events` on every other machine over one ssh connection each, and keeps the
-// last state of each. A machine that drops off is retried with backoff; on
-// reconnect its first line is its whole state again, so nothing is missed.
+// events` on every other machine, one stream each, and keeps the last state
+// of each. The stream comes from the machine's node API when it has one, else
+// over ssh. A machine that drops off is retried with backoff; on reconnect
+// its first line is its whole state again, so nothing is missed.
 type Watch struct {
 	mu      sync.Mutex
 	state   map[string]*MachineState
@@ -154,7 +158,8 @@ type MachineState struct {
 	Machine   Machine
 	Event     NodeEvent
 	Online    bool
-	HerdrDown bool // the machine answers, its herdr does not: Event is the last good state
+	HerdrDown bool   // the machine answers, its herdr does not: Event is the last good state
+	Via       string // how the stream comes: "api" or "ssh"
 	Err       string
 }
 
@@ -306,8 +311,134 @@ func (fw *Watch) follow(ctx context.Context, m Machine) {
 }
 
 // followOnce reads one events stream until it ends or goes quiet for three
-// heartbeats. It tells whether any line came.
+// heartbeats. It tells whether any line came. The stream comes from the node
+// API when the machine has one, else (or when the API does not answer) over
+// ssh.
 func (fw *Watch) followOnce(parent context.Context, m Machine) bool {
+	if m.hasAPI() {
+		got, err := fw.followAPI(parent, m)
+		if err == nil || got || parent.Err() != nil {
+			return got
+		}
+		fmt.Printf("%s  %v; following %s over ssh\n", time.Now().Format("15:04:05"), err, m.Name)
+	}
+	return fw.followSSH(parent, m)
+}
+
+// streamEnd is why reading a stream stopped.
+type streamEnd int
+
+const (
+	endClosed   streamEnd = iota // the stream ended
+	endStopped                   // the watch stopped following
+	endQuiet                     // no line for three heartbeats
+	endProtocol                  // the machine speaks another protocol
+	endSwitch                    // ssh, and the machine has an API now
+)
+
+// readLines handles the lines of one stream until it stops, and says why.
+func (fw *Watch) readLines(ctx context.Context, m Machine, via string, lines <-chan []byte) (got bool, end streamEnd) {
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				return got, endClosed
+			}
+			var ev NodeEvent
+			if json.Unmarshal(line, &ev) != nil {
+				continue
+			}
+			if ev.Protocol != ProtocolVersion {
+				fw.setOffline(m.Name, fmt.Sprintf("speaks protocol %d, this hub %d: agentctl machine sync %s", ev.Protocol, ProtocolVersion, m.Name))
+				return got, endProtocol
+			}
+			got = true
+			fw.update(m, via, ev)
+			if via == "ssh" {
+				// Where the API is comes with every line. Once it is there
+				// (machine sync set it up, or it answers again after a
+				// restart), follow it there.
+				SaveAPIAddr(m.Name, ev.API)
+				if m.hasAPI() {
+					return got, endSwitch
+				}
+			}
+		case <-ctx.Done():
+			return got, endStopped
+		case <-time.After(3 * EventsHeartbeat):
+			return got, endQuiet
+		}
+	}
+}
+
+// update keeps the last state of m from a line of its stream.
+func (fw *Watch) update(m Machine, via string, ev NodeEvent) {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	st, ok := fw.state[m.Name]
+	if !ok {
+		return
+	}
+	if !st.Online || st.Via != via {
+		how := "over ssh"
+		if via == "api" {
+			how = "over its node API"
+		}
+		fmt.Printf("%s  %s is online (%s)\n", time.Now().Format("15:04:05"), m.Name, how)
+		st.Online, st.Via = true, via
+		fw.saveStatus()
+	}
+	if ev.Error != "" {
+		// Keep what it had: herdr restarting is not every agent gone.
+		if !st.HerdrDown {
+			fmt.Printf("%s  %s: herdr does not answer: %s\n", time.Now().Format("15:04:05"), m.Name, ev.Error)
+		}
+		st.HerdrDown, st.Err = true, ev.Error
+	} else {
+		st.Event, st.HerdrDown, st.Err = ev, false, ""
+	}
+}
+
+// followAPI reads the events of m from its node API. err is set when the
+// stream did not start.
+func (fw *Watch) followAPI(parent context.Context, m Machine) (bool, error) {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	resp, err := m.API(ctx, http.MethodGet, "/v1/events", nil, nil)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg := apiError(resp)
+		markAPIFailed(m.Name, msg, apiRetry)
+		return false, fmt.Errorf("%s: node API: %s", m.Name, msg)
+	}
+	lines := make(chan []byte)
+	var readErr error
+	go func() {
+		defer close(lines)
+		readErr = readSSE(resp.Body, func(line []byte) {
+			select {
+			case lines <- append([]byte(nil), line...):
+			case <-ctx.Done():
+			}
+		})
+	}()
+	got, end := fw.readLines(ctx, m, "api", lines)
+	cancel() // ends the request, so the reader above returns
+	switch end {
+	case endClosed:
+		<-lines // closed: readErr is set
+		fw.setOffline(m.Name, fmt.Sprintf("node API: the stream ended (%v)", FirstErr(readErr, io.EOF)))
+	case endQuiet:
+		fw.setOffline(m.Name, "no news for 45 seconds")
+	}
+	return got, nil
+}
+
+// followSSH reads the events of m from `agentctl node events` over ssh.
+func (fw *Watch) followSSH(parent context.Context, m Machine) bool {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	cmd := m.Cmd(ctx, false, m.AgentctlCommand(false, []string{"node", "events"}))
@@ -340,57 +471,20 @@ func (fw *Watch) followOnce(parent context.Context, m Machine) bool {
 		}
 		scanErr = sc.Err()
 	}()
-	got := false
-	for {
-		select {
-		case line, ok := <-lines:
-			if !ok {
-				err := cmd.Wait()
-				fw.setOffline(m.Name, m.SSHError(FirstErr(scanErr, err, io.EOF), stderr.String()).Error())
-				return got
-			}
-			var ev NodeEvent
-			if json.Unmarshal(line, &ev) != nil {
-				continue
-			}
-			if ev.Protocol != ProtocolVersion {
-				fw.setOffline(m.Name, fmt.Sprintf("speaks protocol %d, this hub %d: agentctl machine sync %s", ev.Protocol, ProtocolVersion, m.Name))
-				cancel()
-				_ = cmd.Wait()
-				return got
-			}
-			got = true
-			fw.mu.Lock()
-			if st, ok := fw.state[m.Name]; ok {
-				if !st.Online {
-					fmt.Printf("%s  %s is online\n", time.Now().Format("15:04:05"), m.Name)
-					st.Online = true
-					fw.saveStatus()
-				}
-				if ev.Error != "" {
-					// Keep what it had: herdr restarting is not every agent gone.
-					if !st.HerdrDown {
-						fmt.Printf("%s  %s: herdr does not answer: %s\n", time.Now().Format("15:04:05"), m.Name, ev.Error)
-					}
-					st.HerdrDown, st.Err = true, ev.Error
-				} else {
-					st.Event, st.HerdrDown, st.Err = ev, false, ""
-				}
-			}
-			fw.mu.Unlock()
-		case <-ctx.Done():
-			// Stopped. Do not wait for the stream to end: a process ssh
-			// left behind can keep it open. Wait reaps ssh, which the
-			// context killed, and closes the pipe.
-			_ = cmd.Wait()
-			return got
-		case <-time.After(3 * EventsHeartbeat):
-			cancel()
-			_ = cmd.Wait()
-			fw.setOffline(m.Name, "no news for 45 seconds")
-			return got
-		}
+	got, end := fw.readLines(ctx, m, "ssh", lines)
+	if end == endClosed {
+		err := cmd.Wait()
+		fw.setOffline(m.Name, m.SSHError(FirstErr(scanErr, err, io.EOF), stderr.String()).Error())
+		return got
 	}
+	// Do not wait for the stream to end: a process ssh left behind can keep
+	// it open. Wait reaps ssh, which cancel kills, and closes the pipe.
+	cancel()
+	_ = cmd.Wait()
+	if end == endQuiet {
+		fw.setOffline(m.Name, "no news for 45 seconds")
+	}
+	return got
 }
 
 // FirstErr returns the first non-nil error in errs.
@@ -428,6 +522,18 @@ func (fw *Watch) Snapshot() []MachineState {
 	for _, st := range fw.state {
 		out = append(out, *st)
 	}
+	return out
+}
+
+// Online is the other machines the watch reaches now, by name.
+func (fw *Watch) Online() []Machine {
+	var out []Machine
+	for _, st := range fw.Snapshot() {
+		if st.Online {
+			out = append(out, st.Machine)
+		}
+	}
+	slices.SortFunc(out, func(a, b Machine) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 

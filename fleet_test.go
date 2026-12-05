@@ -361,6 +361,26 @@ func TestFakeFleet(t *testing.T) {
 		}
 	})
 
+	t.Run("attach", func(t *testing.T) {
+		// --attach names a file on this machine; vm-1 gets a copy, and the
+		// start there names that copy.
+		shot := filepath.Join(t.TempDir(), "shot.png")
+		_ = os.WriteFile(shot, []byte("png bytes"), 0o644)
+		a := &app{o: options{attach: []string{shot, filepath.Join(t.TempDir(), "gone.png")}}}
+		args := a.sendAttachments(vm1, []string{"--attach", "shot.png", "--attach=gone.png", "-m", "opus", "--", "fix it", "--attach", "x"})
+		if len(args) != 8 || args[0] != "--attach" || strings.Join(args[2:], " ") != "-m opus -- fix it --attach x" {
+			t.Fatalf("args = %q", args)
+		}
+		if data, err := os.ReadFile(args[1]); err != nil || string(data) != "png bytes" || args[1] == shot || filepath.Ext(args[1]) != ".png" {
+			t.Errorf("the copy on vm-1 %s: %q %v", args[1], data, err)
+		}
+		// Unreachable: the work starts without the files, and says so.
+		gone := fleet.Machine{Name: "gone", Target: "gone"}
+		if args := a.sendAttachments(gone, []string{"--attach", "shot.png", "--", "x"}); strings.Join(args, " ") != "-- x" {
+			t.Errorf("unreachable: %q", args)
+		}
+	})
+
 	t.Run("lost work", func(t *testing.T) {
 		wt := filepath.Join(root, "vm-1", "dev", "myapp", ".worktrees", "eng-1")
 		_ = os.WriteFile(filepath.Join(wt, "new.txt"), []byte("x"), 0o644)
@@ -477,6 +497,16 @@ func TestFakeFleet(t *testing.T) {
 			t.Errorf("offline machine: %v", err)
 		}
 	})
+}
+
+func TestWithoutAttach(t *testing.T) {
+	got := withoutAttach([]string{"--attach", "a", "-m", "x", "--attach=b", "--", "--attach", "c"})
+	if strings.Join(got, " ") != "-m x -- --attach c" {
+		t.Errorf("withoutAttach = %q", got)
+	}
+	if got := withoutAttach([]string{"task", "--attach"}); strings.Join(got, " ") != "task" {
+		t.Errorf("a last --attach without a file: %q", got)
+	}
 }
 
 func TestMachineArgsNotParsed(t *testing.T) {

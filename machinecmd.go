@@ -59,14 +59,15 @@ func (a *app) machineList() error {
 		return fleet.FetchInfo(ctx, m, version)
 	})
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tGROUP\tACCOUNT\tSTATUS\tAGENTS\tLOAD\tVERSION\tREPOS")
+	// VIA is how this hub asks the machine: its node API, or ssh.
+	fmt.Fprintln(tw, "NAME\tGROUP\tACCOUNT\tSTATUS\tVIA\tAGENTS\tLOAD\tVERSION\tREPOS")
 	for _, res := range results {
 		m := res.Machine
 		name := m.Name
 		if m.Local {
 			name += " (this)"
 		}
-		status, agents, load, ver, repos := "online", "-", "-", "-", "-"
+		status, via, agents, load, ver, repos := "online", "-", "-", "-", "-", "-"
 		if res.Err != nil {
 			status = "offline"
 			if strings.Contains(res.Err.Error(), "machine sync") {
@@ -74,6 +75,7 @@ func (a *app) machineList() error {
 			}
 		} else {
 			info := res.Val
+			via = config.OrDash(info.Via)
 			agents = fmt.Sprint(info.Agents)
 			if m.Cfg.MaxAgents > 0 {
 				agents += fmt.Sprintf("/%d", m.Cfg.MaxAgents)
@@ -92,7 +94,7 @@ func (a *app) machineList() error {
 				status = "no watch"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, config.OrDash(m.Cfg.Group), config.OrDash(m.Cfg.Account), status, agents, load, ver, config.OrDash(repos))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, config.OrDash(m.Cfg.Group), config.OrDash(m.Cfg.Account), status, via, agents, load, ver, config.OrDash(repos))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -100,6 +102,8 @@ func (a *app) machineList() error {
 	for _, res := range results {
 		if res.Err != nil {
 			fmt.Printf("\n! %v", res.Err)
+		} else if via, why := res.Machine.APIStatus(); via == "ssh" && why != "" && res.Val.API != "" {
+			fmt.Printf("\n! %s: node API: %s (ssh until it answers again)", res.Machine.Name, why)
 		}
 	}
 	if len(ms) == 1 {
@@ -370,16 +374,23 @@ func (a *app) hubConfigFor(m fleet.Machine) (string, error) {
 // hubIdentity is what a machine gets from the hub besides config: its name
 // in the fleet, your git identity, and your global agent instructions.
 type hubIdentity struct {
-	Name     string `json:"name"`
-	GitName  string `json:"git_name,omitempty"`
-	GitEmail string `json:"git_email,omitempty"`
-	ClaudeMD string `json:"claude_md,omitempty"`
-	GeminiMD string `json:"gemini_md,omitempty"`
-	AgentsMD string `json:"agents_md,omitempty"`
+	Name string `json:"name"`
+	// The hub, which may use the machine's node API: its name, and its
+	// node on the tailnet ("" when Tailscale does not answer here).
+	Hub         string `json:"hub,omitempty"`
+	TailscaleID string `json:"tailscale_id,omitempty"`
+	GitName     string `json:"git_name,omitempty"`
+	GitEmail    string `json:"git_email,omitempty"`
+	ClaudeMD    string `json:"claude_md,omitempty"`
+	GeminiMD    string `json:"gemini_md,omitempty"`
+	AgentsMD    string `json:"agents_md,omitempty"`
 }
 
 func identityFor(m fleet.Machine) hubIdentity {
-	id := hubIdentity{Name: m.Name}
+	id := hubIdentity{Name: m.Name, Hub: fleet.LocalName()}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	id.TailscaleID, _ = fleet.TailscaleID(ctx)
+	cancel()
 	id.GitName, _ = git.Run(".", "config", "--global", "user.name")
 	id.GitEmail, _ = git.Run(".", "config", "--global", "user.email")
 	home, _ := os.UserHomeDir()
@@ -430,7 +441,8 @@ func (a *app) syncMachine(m fleet.Machine) error {
 	} else {
 		fmt.Printf("! %s has no account, so it gets no tokens. Set one: agentctl machine add %s --account personal\n", m.Name, m.Name)
 	}
-	idJSON, _ := json.Marshal(identityFor(m))
+	id := identityFor(m)
+	idJSON, _ := json.Marshal(id)
 	out, err := m.Output(ctx, strings.NewReader(string(idJSON)), "node", "setup")
 	for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if strings.HasPrefix(line, "!") {
@@ -446,7 +458,45 @@ func (a *app) syncMachine(m fleet.Machine) error {
 		}
 	}
 	step("skill and watch service")
+	if id.TailscaleID == "" {
+		fmt.Printf("! Tailscale does not answer here, so %s does not know this hub: it uses ssh. Start Tailscale and run agentctl machine sync %s\n", m.Name, m.Name)
+		return nil
+	}
+	if addr, err := probeAPI(m); err != nil {
+		fmt.Printf("! node API: %v\n  This hub uses ssh for %s. Does the Tailscale ACL let this machine reach tcp port %d there?\n", err, m.Name, fleet.APIPort)
+	} else {
+		step("node API at %s", addr)
+	}
 	return nil
+}
+
+// probeAPI waits for the node API of m, which the watch service there
+// serves once it has started again (node setup restarts it).
+func probeAPI(m fleet.Machine) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for {
+		// node info says where the API is (or that m has none).
+		info, err := fleet.FetchInfo(ctx, m, version)
+		if err != nil {
+			return "", err
+		}
+		if info.API == "" {
+			if !info.Watch {
+				return "", errors.New("the watch service does not run there")
+			}
+			return "", errors.New("no tailnet address there (tailscale ip -4)")
+		}
+		addr, err := fleet.ProbeAPI(ctx, m)
+		if refused := (*fleet.RefusedError)(nil); err == nil || errors.As(err, &refused) {
+			return addr, err
+		}
+		select {
+		case <-ctx.Done():
+			return "", err
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // cloneMissing offers to clone the repos this machine has (that m takes)
