@@ -200,3 +200,26 @@ func TestHelperAdd(t *testing.T) {
 		}
 	}
 }
+
+type codeErr int
+
+func (e codeErr) Error() string { return "sqlite " + strconv.Itoa(int(e)) }
+func (e codeErr) Code() int     { return int(e) }
+
+func TestBusy(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{codeErr(5), true},                                // SQLITE_BUSY
+		{codeErr(5 | 2<<8), true},                         // SQLITE_BUSY_SNAPSHOT
+		{fmt.Errorf("migration 1: %w", codeErr(5)), true}, // wrapped
+		{codeErr(6), false},                               // SQLITE_LOCKED
+		{errors.New("other"), false},
+		{nil, false},
+	} {
+		if got := busy(c.err); got != c.want {
+			t.Errorf("busy(%v) = %v, want %v", c.err, got, c.want)
+		}
+	}
+}
