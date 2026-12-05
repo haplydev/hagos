@@ -2,12 +2,15 @@ package phone
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/hanse/agentctl/internal/mux"
 )
@@ -46,7 +49,8 @@ func TestClaudeCommands(t *testing.T) {
 		".claude/settings.json":               `{"enabledPlugins": {"other@m": true}}`,
 		".claude/settings.local.json":         `{"enabledPlugins": {"tools@m": true}}`,
 		".claude/commands/notes.txt":          "not a command",
-		".claude/commands/sub/nested.md":      "only the folder's own files count",
+		".claude/commands/sub/nested.md":      "A folder only sorts them\n",
+		".claude/commands/a/b/c/deep.md":      "Too deep\n",
 		".claude/skills/has space/SKILL.md":   "---\ndescription: x\n---\n",
 		".claude/skills/no-skill-file/README": "",
 	})
@@ -72,8 +76,8 @@ func TestClaudeCommands(t *testing.T) {
 	write(t, off, map[string]string{"skills/nope/SKILL.md": "---\nname: nope\n---\n"})
 	write(t, other, map[string]string{"skills/nope/SKILL.md": "---\nname: nope\n---\n"})
 
-	cmds := Commands("claude", cwd, home)
-	want := "deploy tdd plain long kit:grill kit:review kit:cards kit:hi compact context clear"
+	cmds := Commands("claude", cwd, home, filepath.Join(home, ".claude"))
+	want := "deploy nested tdd plain long kit:grill kit:review kit:cards kit:hi compact context clear"
 	if got := names(cmds); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
@@ -82,7 +86,7 @@ func TestClaudeCommands(t *testing.T) {
 		about[c.Name] = c.About
 	}
 	for name, want := range map[string]string{
-		"deploy": "Deploy it", "tdd": "Project TDD", "plain": "Say hello", "long": "Folded over two lines.",
+		"deploy": "Deploy it", "nested": "A folder only sorts them", "tdd": "Project TDD", "plain": "Say hello", "long": "Folded over two lines.",
 		"kit:review": "Review it", "kit:hi": "Say hi",
 	} {
 		if about[name] != want {
@@ -90,7 +94,7 @@ func TestClaudeCommands(t *testing.T) {
 		}
 	}
 	// The harness's name finds it as well as its kind.
-	if got := names(Commands("claude-code", cwd, home)); got != want {
+	if got := names(Commands("claude-code", cwd, home, filepath.Join(home, ".claude"))); got != want {
 		t.Errorf("claude-code: got %s", got)
 	}
 }
@@ -108,7 +112,7 @@ func TestPiCommands(t *testing.T) {
 		".pi/agent/skills/agentctl/SKILL.md": "---\nname: agentctl\ndescription: Manage it\n---\n",
 	})
 	want := "check skill:check skill:deep skill:agentctl compact session new"
-	if got := names(Commands("pi", cwd, home)); got != want {
+	if got := names(Commands("pi", cwd, home, "")); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
@@ -116,10 +120,10 @@ func TestPiCommands(t *testing.T) {
 func TestCommandsNone(t *testing.T) {
 	// A harness agentctl does not know the commands of, and folders that
 	// are not there: no commands, and no error.
-	if got := Commands("codex", t.TempDir(), t.TempDir()); len(got) != 0 {
+	if got := Commands("codex", t.TempDir(), t.TempDir(), t.TempDir()); len(got) != 0 {
 		t.Errorf("codex: %v", got)
 	}
-	if got := names(Commands("claude", "", "")); got != "compact context clear" {
+	if got := names(Commands("claude", "", "", "")); got != "compact context clear" {
 		t.Errorf("no folders: %s", got)
 	}
 }
@@ -145,6 +149,12 @@ func (m agentsMux) Agents() ([]mux.Agent, error) { return m.agents, nil }
 func TestHandleCommands(t *testing.T) {
 	home, cwd := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
+	// Claude Code's own folder can be elsewhere: the user's commands are
+	// read from there, not from ~/.claude.
+	claudeDir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", claudeDir)
+	write(t, claudeDir, map[string]string{"commands/mine.md": "Mine\n"})
+	write(t, home, map[string]string{".claude/commands/unused.md": "Not read\n"})
 	write(t, cwd, map[string]string{".claude/commands/deploy.md": "Deploy\n"})
 	rm := New(Deps{Mux: agentsMux{agents: []mux.Agent{
 		{PaneID: "w1:p1", Kind: "claude", Cwd: cwd},
@@ -158,7 +168,7 @@ func TestHandleCommands(t *testing.T) {
 	}
 	code, body := get("w1:p1")
 	var r struct{ Commands []Command }
-	if code != 200 || json.Unmarshal([]byte(body), &r) != nil || names(r.Commands) != "deploy compact context clear" {
+	if code != 200 || json.Unmarshal([]byte(body), &r) != nil || names(r.Commands) != "deploy mine compact context clear" {
 		t.Errorf("claude: %d %s", code, body)
 	}
 	// None is an empty list, not null, so the app can read it as one.
@@ -167,5 +177,52 @@ func TestHandleCommands(t *testing.T) {
 	}
 	if code, _ := get("w1:p9"); code != http.StatusNotFound {
 		t.Errorf("a gone agent: %d", code)
+	}
+}
+
+// The agent can write to its worktree: a FIFO there must not hang the list
+// (opening one blocks until someone writes to it).
+func TestCommandsSkipFIFO(t *testing.T) {
+	cwd := t.TempDir()
+	write(t, cwd, map[string]string{".claude/commands/ok.md": "Fine\n"})
+	for _, p := range []string{".claude/commands/fifo.md", ".claude/settings.json"} {
+		if err := syscall.Mkfifo(filepath.Join(cwd, p), 0o644); err != nil {
+			t.Skip("no FIFOs here:", err)
+		}
+	}
+	os.MkdirAll(filepath.Join(cwd, ".claude", "skills", "pipe"), 0o755)
+	syscall.Mkfifo(filepath.Join(cwd, ".claude", "skills", "pipe", "SKILL.md"), 0o644)
+	done := make(chan string, 1)
+	go func() { done <- names(Commands("claude", cwd, "", "")) }()
+	select {
+	case got := <-done:
+		if got != "ok compact context clear" {
+			t.Errorf("got %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Commands hangs on a FIFO")
+	}
+}
+
+// A link to a big folder costs little: the list stops after maxLooks.
+func TestCommandsLooksAreCapped(t *testing.T) {
+	home := t.TempDir()
+	files := map[string]string{}
+	for i := range maxLooks + 100 {
+		files[fmt.Sprintf(".pi/agent/prompts/p%05d.md", i)] = "x\n"
+	}
+	write(t, home, files)
+	got := Commands("pi", "", home, "")
+	// All of the budget goes on the first folder; the built in ones still come.
+	if n := len(got); n > maxCommands || n < 3 || got[n-1].Name != "new" {
+		t.Errorf("%d commands, last %+v", n, got[len(got)-1])
+	}
+	f := &finder{left: maxLooks}
+	f.mdCommands(filepath.Join(home, ".pi", "agent", "prompts"), "", 1)
+	if f.left != 0 {
+		t.Errorf("left = %d after a folder bigger than the budget", f.left)
+	}
+	if _, err := f.open(filepath.Join(home, ".pi", "agent", "prompts", "p00000.md")); err == nil {
+		t.Error("opened a file with no looks left")
 	}
 }
