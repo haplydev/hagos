@@ -210,6 +210,7 @@ func (a *app) doctor() error {
 		usage.CheckProxy(d)
 	}
 	usage.CheckAgyStatusLine(d)
+	d.checkLogs(usage.CheckLogs(usage.DefaultSources(), logsChecked))
 	d.checkPlugins(a.cfg)
 
 	d.section("Agent skill and extension (destroy, ship, review from inside a worktree)")
@@ -272,6 +273,74 @@ func (a *app) doctor() error {
 		fmt.Println("All good.")
 	}
 	return nil
+}
+
+// logsChecked is how many of the newest session logs of each harness doctor
+// reads. Some may have no reply yet (a session that just started), but not
+// all of them.
+const logsChecked = 5
+
+// checkLogs says when a harness's newest session logs no longer parse, so
+// an update that changed their format shows here and not as cost $0 and no
+// last_reply.
+func (d *doctorReport) checkLogs(checks []usage.LogCheck) {
+	if len(checks) == 0 {
+		return
+	}
+	d.section("Session logs (cost, last_reply, agentctl usage)")
+	for _, c := range checks {
+		h, _ := harness.For(c.Tool)
+		name := fmt.Sprintf("%s (%s)", h.Name, h.Tier)
+		fix := "update agentctl (make install); if it is current, " + h.Name + " changed its log format: open an issue in agentctl"
+		if len(c.Parsed) == 0 {
+			d.warn(fmt.Sprintf("%s: none of its %d newest logs has replies agentctl can read, so it shows no cost for them", name, c.Logs), fix)
+			continue
+		}
+		reply := hooksFor(h.Kind).reply
+		if reply == nil {
+			d.ok(fmt.Sprintf("%s: %d of its %d newest logs parse", name, len(c.Parsed), c.Logs))
+			continue
+		}
+		if !slices.ContainsFunc(c.Parsed, func(path string) bool { return readsReply(reply, replyLog(path)) }) {
+			d.warn(fmt.Sprintf("%s: its newest logs have cost, but no reply agentctl can read, so info has no last_reply", name), fix)
+			continue
+		}
+		d.ok(fmt.Sprintf("%s: %d of its %d newest logs parse, with replies", name, len(c.Parsed), c.Logs))
+	}
+}
+
+// readsReply tells whether a log has an answer agentctl can read: to the
+// last prompt, or to the first, as a session often ends with a prompt that
+// got no answer before it was closed.
+func readsReply(reply func(path, sent string) (logTurn, bool), path string) bool {
+	turn, ok := reply(path, "")
+	if !ok || turn.reply != "" {
+		return turn.reply != ""
+	}
+	// Antigravity puts <USER_REQUEST> on a line before each prompt.
+	mark := ""
+	for line := range strings.Lines(turn.first) {
+		if line = strings.TrimSpace(line); line != "" && (!strings.HasPrefix(line, "<") || !strings.HasSuffix(line, ">")) {
+			mark = line
+			break
+		}
+	}
+	if mark == "" {
+		return false
+	}
+	turn, ok = reply(path, mark)
+	return ok && turn.reply != ""
+}
+
+// replyLog is the log that has the reply text for one usage reads cost
+// from. Antigravity writes the whole answer to transcript_full.jsonl only.
+func replyLog(path string) string {
+	if filepath.Base(path) == "transcript.jsonl" {
+		if full := filepath.Join(filepath.Dir(path), "transcript_full.jsonl"); fileExists(full) {
+			return full
+		}
+	}
+	return path
 }
 
 // agent checks the CLI of a harness, by its herdr kind. The repo's config

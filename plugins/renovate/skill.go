@@ -28,7 +28,6 @@ func skillDirs() []string {
 	for _, h := range []struct{ setup, skills string }{
 		{".codex", ".codex/skills"},
 		{".pi/agent", ".pi/agent/skills"},
-		{".omp/agent", ".omp/agent/skills"},
 		{".gemini", ".gemini/config/skills"},
 	} {
 		if info, err := os.Stat(filepath.Join(home, h.setup)); err == nil && info.IsDir() {

@@ -1008,7 +1008,7 @@ func TestHarnessOldNames(t *testing.T) {
 		"agent = \"pi\"\nreview_agent = \"claude\"\n":                       {"pi-coding-agent", "claude-code"},
 		"harness = \"codex\"\nagent = \"pi\"\n":                             {"codex", ""},
 		"harness = \"pi-coding-agent\"\nreview_harness = \"antigravity\"\n": {"pi-coding-agent", "antigravity"},
-		"agent = \"pi\"\n[repos.myrepo]\nharness = \"opencode\"\n":          {"opencode", ""},
+		"agent = \"pi\"\n[repos.myrepo]\nharness = \"cursor\"\n":            {"cursor", ""},
 		"harness = \"codex\"\n[repos.myrepo]\nagent = \"agy\"\n":            {"antigravity", ""},
 	} {
 		os.WriteFile(file, []byte(text), 0o644)
@@ -1435,9 +1435,9 @@ func TestLongPromptGoesInAFile(t *testing.T) {
 	if len(args) != 1 || args[0] != "Fix the bug." {
 		t.Errorf("a short prompt is typed as it is: %q", args)
 	}
-	// opencode takes a folder as its argument, so the prompt needs --prompt.
-	if _, args := a.agentStart("opencode", nil, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "--prompt Fix the bug." {
-		t.Errorf("opencode: %q", args)
+	// Antigravity takes the prompt after -i.
+	if _, args := a.agentStart("agy", nil, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "-i Fix the bug." {
+		t.Errorf("agy: %q", args)
 	}
 	long := "Work on ENG-1.\n\n" + strings.Repeat("Some context about ports and the review. ", 40)
 	name, args := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, "w1:p1", "eng-1", long)
@@ -1728,15 +1728,19 @@ func TestHarnessHooksTable(t *testing.T) {
 		if (hooks.logs == nil) != (hooks.reply == nil) {
 			t.Errorf("%s: logs and reply go together", h.Name)
 		}
+		// Tier 1 promises cost and last_reply from the session logs.
+		if h.Tier == harness.Tier1 && hooks.logs == nil {
+			t.Errorf("%s is tier 1, but agentctl reads no logs of it", h.Name)
+		}
 	}
 }
 
 func TestSkillPaths(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	os.MkdirAll(filepath.Join(home, ".omp", "agent"), 0o755)
+	os.MkdirAll(filepath.Join(home, ".pi", "agent"), 0o755)
 	got := strings.Join(skillPaths(), "\n")
-	for _, want := range []string{".claude/skills/agentctl/SKILL.md", ".omp/agent/skills/agentctl/SKILL.md"} {
+	for _, want := range []string{".claude/skills/agentctl/SKILL.md", ".pi/agent/skills/agentctl/SKILL.md"} {
 		if !strings.Contains(got, filepath.Join(home, want)) {
 			t.Errorf("no %s in\n%s", want, got)
 		}

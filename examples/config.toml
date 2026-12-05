@@ -7,7 +7,7 @@
 # repos_dirs = ["~/dev", "~/src", "~/code", "~/projects"]  # where to find repos from anywhere
 # default_repo = "myapp"          # listed first in the repo picker; used when there is no terminal
 # new_repos_dir = "~/dev/github.com/me"  # where the phone makes new repos (default: the folder with most of your repos)
-# harness = "claude-code"         # the agent CLI: claude-code, codex, pi-coding-agent, oh-my-pi, opencode, antigravity (other herdr kinds start, without the skill)
+# harness = "claude-code"         # the agent CLI: claude-code, codex, pi-coding-agent, antigravity (other herdr kinds start, without the skill)
 # agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
 # branch_prefix = "you/"          # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)

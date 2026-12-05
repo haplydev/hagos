@@ -312,7 +312,7 @@ type worktreeInfo struct {
 
 	// LastReply is what the author agent answered its last prompt, from its
 	// session log. Left out when it has not answered yet, or its harness
-	// has no log agentctl reads (Codex, opencode).
+	// has no log agentctl reads (Codex, and harnesses agentctl does not know).
 	LastReply *infoReply `json:"last_reply,omitempty"`
 }
 

@@ -19,9 +19,18 @@ func TestHarnesses(t *testing.T) {
 		if got, ok := For(h.Kind); !ok || got.Name != h.Name {
 			t.Errorf("For(%q) = %q, %v", h.Kind, got.Name, ok)
 		}
+		if h.Tier != Tier1 && h.Tier != Tier2 {
+			t.Errorf("%s: a known harness is tier 1 or 2, not %v", h.Name, h.Tier)
+		}
+		// Only tier 1 gets code that must follow each release of the CLI.
+		if h.ExtensionDir != "" && h.Tier != Tier1 {
+			t.Errorf("%s: an extension is for tier 1 harnesses", h.Name)
+		}
 	}
-	if h, ok := For("cursor"); ok || h.Name != "cursor" || h.Kind != "cursor" {
-		t.Errorf("an unknown harness keeps its name: %+v, %v", h, ok)
+	for _, name := range []string{"cursor", "oh-my-pi", "omp", "opencode"} {
+		if h, ok := For(name); ok || h.Name != name || h.Kind != name || h.Tier != TierOther {
+			t.Errorf("an unknown harness keeps its name: %+v, %v", h, ok)
+		}
 	}
 }
 
@@ -59,8 +68,6 @@ func TestModelArgs(t *testing.T) {
 		{"agy", "anthropic/claude-opus-5-5", "medium", "--model claude-opus-5-5 --effort medium"},
 		{"agy", "openai/gpt-oss-120b", "", "--model gpt-oss-120b"},
 		{"agy", "gemini-4-neon-high", "", "--model gemini-4-neon-high"},
-		{"omp", "anthropic/opus", "high", "--model anthropic/opus --thinking high"},
-		{"opencode", "anthropic/opus", "", "--model anthropic/opus"},
 	}
 	for _, c := range cases {
 		args, err := ModelArgs(c.kind, c.model, c.effort)
@@ -77,7 +84,7 @@ func TestModelArgs(t *testing.T) {
 		{"codex", "anthropic/opus", ""},
 		{"agy", "xai/grok", ""},
 		{"agy", "", "ultra"},
-		{"opencode", "", "high"},
+		{"pi", "", "ultra"},
 	} {
 		if _, err := ModelArgs(bad[0], bad[1], bad[2]); err == nil {
 			t.Errorf("%v: want an error", bad)
