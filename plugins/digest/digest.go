@@ -266,7 +266,7 @@ func (d digest) title() string {
 // makeDigest reads what changed in every repo since the last digest and
 // writes the summary. With mediaDir, it downloads the attachments of the
 // PRs there while Claude writes; otherwise it saves nothing.
-func makeDigest(w *world, cfg config, repos []repo, st state, fetch bool, mediaDir string) digest {
+func makeDigest(ctx context.Context, w *world, cfg config, repos []repo, st state, fetch bool, mediaDir string) digest {
 	d := digest{Since: st.Last, Heads: map[string]string{}}
 	if d.Since.IsZero() {
 		d.Since = time.Now().Add(-24 * time.Hour)
@@ -301,7 +301,7 @@ func makeDigest(w *world, cfg config, repos []repo, st state, fetch bool, mediaD
 	if d.commits() == 0 {
 		return d
 	}
-	d.PRs = w.prs(d.Changes)
+	d.PRs = w.prs(ctx, d.Changes)
 	// The links GitHub signed last minutes, and Claude can take that long.
 	var downloads sync.WaitGroup
 	if mediaDir != "" && d.mediaCount() > 0 {
@@ -312,7 +312,7 @@ func makeDigest(w *world, cfg config, repos []repo, st state, fetch bool, mediaD
 		}
 	}
 	text := plainDigest(d)
-	if out, err := w.summarize(cfg.Model, d); err == nil && strings.TrimSpace(out) != "" {
+	if out, err := w.summarize(ctx, cfg.Model, d); err == nil && strings.TrimSpace(out) != "" {
 		text = strings.TrimSpace(out)
 	} else if err != nil {
 		fmt.Fprintf(os.Stderr, "digest: %v\n", err)
@@ -458,13 +458,14 @@ func trimBody(body string, n int) string {
 	return body
 }
 
-// claudeDigest asks Claude, without tools, to write the summary.
-func claudeDigest(model string, d digest) (string, error) {
+// claudeDigest asks Claude, without tools, to write the summary. When ctx
+// ends (the watch service stops), claude is stopped too.
+func claudeDigest(ctx context.Context, model string, d digest) (string, error) {
 	if _, err := exec.LookPath("claude"); err != nil {
 		return "", errors.New("claude is not on PATH, so the digest lists the commits")
 	}
 	me, _ := gitRun(".", "config", "--global", "user.name")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	// On stdin: a week of commits can be more than one argument may hold.
 	cmd := exec.CommandContext(ctx, "claude", "-p",

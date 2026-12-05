@@ -126,8 +126,8 @@ type notice struct {
 // replace it.
 type world struct {
 	repos     func(ctx context.Context) ([]repo, error)
-	summarize func(model string, d digest) (string, error)
-	prs       func(changes []repoChanges) []digestPR
+	summarize func(ctx context.Context, model string, d digest) (string, error)
+	prs       func(ctx context.Context, changes []repoChanges) []digestPR
 	notify    func(n notice) error
 }
 
@@ -340,8 +340,14 @@ func sendDigest(ctx context.Context, w *world, cfg config, now time.Time) (strin
 	if err != nil {
 		return "", err
 	}
-	st := loadState() // after the lock: another may just have sent one
-	d := makeDigest(w, cfg, repos, st, true, digestFolder(now))
+	st := loadState()  // after the lock: another may just have sent one
+	removeUnfinished() // from a run that was stopped halfway
+	d := makeDigest(ctx, w, cfg, repos, st, true, digestFolder(now))
+	if ctx.Err() != nil {
+		// Stopped halfway: Claude did not finish. The next run makes it.
+		_ = os.RemoveAll(digestFolder(now))
+		return "", ctx.Err()
+	}
 	st.Last, st.Heads = now, d.Heads
 	if err := saveState(st); err != nil {
 		_ = os.RemoveAll(digestFolder(now)) // the attachments, which no .md would ever clean up
@@ -369,7 +375,7 @@ func send(ctx context.Context, w *world, cfg config, dryRun bool, out io.Writer)
 		if err != nil {
 			return err
 		}
-		d := makeDigest(w, cfg, repos, loadState(), true, "")
+		d := makeDigest(ctx, w, cfg, repos, loadState(), true, "")
 		if d.commits() == 0 {
 			fmt.Fprintf(out, "Nothing new since %s.\n", d.Since.Format("Mon 2 Jan 15:04"))
 			return nil

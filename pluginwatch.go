@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -47,6 +48,7 @@ const (
 	pluginRestartMin = 10 * time.Second
 	pluginRestartMax = 5 * time.Minute
 	pluginKeysKept   = 1000
+	pluginStopWait   = 5 * time.Second
 )
 
 type pluginRunner struct {
@@ -203,6 +205,11 @@ func (pr *pluginRunner) keepRunning(ctx context.Context, p plugin) {
 
 func (pr *pluginRunner) runOnce(ctx context.Context, p plugin) error {
 	cmd := p.command(ctx, "watch")
+	// A stop (the watch service stops, the config changed) asks it to end
+	// first, so it can stop what it started (the digest plugin's claude) and
+	// clean up. Kill it when it has not ended after a few seconds.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = pluginStopWait
 	cmd.Stderr = prefixWriter{prefix: "plugin " + p.Name + ": ", w: os.Stdout}
 	out, err := cmd.StdoutPipe()
 	if err != nil {

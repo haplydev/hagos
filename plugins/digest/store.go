@@ -195,6 +195,38 @@ func digestFiles() []string {
 	return files
 }
 
+// removeUnfinished removes the folders of digests that have no .md: a run
+// that was stopped (the watch service stopped, or the config changed)
+// after it downloaded the pictures but before it saved the text. Pruning
+// only finds digests by their .md, so nothing else would remove them. Call
+// it with the lock held, so no run is busy with one.
+func removeUnfinished() {
+	dirs, _ := os.ReadDir(pagesDir())
+	for _, e := range dirs {
+		if e.IsDir() && digestStampRe.MatchString(e.Name()) && !fileExists(filepath.Join(pagesDir(), e.Name()+".md")) {
+			_ = os.RemoveAll(filepath.Join(pagesDir(), e.Name()))
+		}
+	}
+}
+
+// oldBackLink is the link back to the phone app on a page from before the
+// digest was a plugin, when it was served from api/digests/<stamp>/.
+const oldBackLink = `<a class="back" href="../../../" hidden>`
+
+// fixBackLinks points the back links of moved pages to the app again: they
+// are one folder deeper now (api/plugins/digest/<stamp>/).
+func fixBackLinks() {
+	pages, _ := filepath.Glob(filepath.Join(pagesDir(), "*", "index.html"))
+	for _, page := range pages {
+		data, err := os.ReadFile(page)
+		if err != nil || !strings.Contains(string(data), oldBackLink) {
+			continue
+		}
+		fixed := strings.Replace(string(data), oldBackLink, `<a class="back" href="../../../../" hidden>`, 1)
+		_ = writeFileAtomic(page, []byte(fixed), 0o644)
+	}
+}
+
 // lock makes sure only one digest is made at a time: the watch service's
 // and one you send from a terminal would both send the same changes. It
 // returns nil when another holds it.
@@ -234,6 +266,7 @@ func migrate() error {
 		if err := os.Rename(filepath.Join(core, "digests"), pagesDir()); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("moving the old digests: %w", err)
 		}
+		fixBackLinks()
 		_ = writeIndex()
 	}
 	// Last: once state.json is there, this never runs again.

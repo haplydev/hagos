@@ -125,20 +125,33 @@ func (a *app) notifyCmd(args []string) error {
 }
 
 // pluginPages are the pages the phone app links to: of each plugin that is
-// on, says "page" in describe, and has a pages/index.html. Kept for 30
-// seconds, since the app asks on every look.
+// on, says "page" in describe, and has a pages/index.html. The app asks on
+// every look, and describe can take seconds (a broken plugin: 10), so it
+// gets the last list, and a list older than 30 seconds is made again in the
+// background. Only the first look waits for one.
 var pluginPages = struct {
 	sync.Mutex
-	at    time.Time
-	pages []phone.Page
+	at         time.Time
+	pages      []phone.Page
+	refreshing bool
 }{}
 
 func listPluginPages() []phone.Page {
 	pluginPages.Lock()
-	defer pluginPages.Unlock()
-	if time.Since(pluginPages.at) < 30*time.Second {
-		return slices.Clone(pluginPages.pages)
+	if pluginPages.at.IsZero() {
+		pluginPages.Unlock()
+		return findPluginPages()
 	}
+	if time.Since(pluginPages.at) >= 30*time.Second && !pluginPages.refreshing {
+		pluginPages.refreshing = true
+		go findPluginPages()
+	}
+	defer pluginPages.Unlock()
+	return slices.Clone(pluginPages.pages)
+}
+
+// findPluginPages makes the list of pages, and keeps it.
+func findPluginPages() []phone.Page {
 	var pages []phone.Page
 	if cfg, err := config.Load(&git.Repo{}); err == nil {
 		plugins, _ := pluginsOf(cfg)
@@ -150,7 +163,9 @@ func listPluginPages() []phone.Page {
 			pages = append(pages, phone.Page{Plugin: p.Name, Title: info.Page, Href: "api/plugins/" + p.Name + "/"})
 		}
 	}
-	pluginPages.at, pluginPages.pages = time.Now(), pages
+	pluginPages.Lock()
+	pluginPages.at, pluginPages.pages, pluginPages.refreshing = time.Now(), pages, false
+	pluginPages.Unlock()
 	return slices.Clone(pages)
 }
 

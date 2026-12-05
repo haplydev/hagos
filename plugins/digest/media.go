@@ -80,7 +80,7 @@ const (
 
 // digestPRs reads the PRs behind the commits from GitHub, with gh: one
 // question per repo. A repo not on GitHub, or without gh, has none.
-func digestPRs(changes []repoChanges) []digestPR {
+func digestPRs(ctx context.Context, changes []repoChanges) []digestPR {
 	if _, err := exec.LookPath("gh"); err != nil {
 		return nil
 	}
@@ -98,7 +98,7 @@ func digestPRs(changes []repoChanges) []digestPR {
 		if len(numbers) == 0 {
 			continue
 		}
-		found, err := fetchPRs(rc.Slug, numbers)
+		found, err := fetchPRs(ctx, rc.Slug, numbers)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "digest: PRs of %s: %v\n", rc.Name, err)
 		}
@@ -112,7 +112,7 @@ func digestPRs(changes []repoChanges) []digestPR {
 
 // fetchPRs asks GitHub for some PRs of one repo, in the order given. PRs it
 // does not know (a number from another repo) are left out.
-func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
+func fetchPRs(ctx context.Context, slug string, numbers []int) ([]digestPR, error) {
 	owner, name, _ := strings.Cut(slug, "/")
 	var q strings.Builder
 	q.WriteString("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {")
@@ -120,7 +120,7 @@ func fetchPRs(slug string, numbers []int) ([]digestPR, error) {
 		fmt.Fprintf(&q, " pr%d: pullRequest(number: %d) { number title url body bodyHTML }", n, n)
 	}
 	q.WriteString(" } }")
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	// A missing PR makes gh fail, but the others are still in the answer.
 	out, runErr := exec.CommandContext(ctx, "gh", "api", "graphql", "-f", "query="+q.String(),

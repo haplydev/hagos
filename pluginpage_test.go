@@ -7,9 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/phone"
 )
 
 func TestCleanNotice(t *testing.T) {
@@ -91,14 +93,25 @@ func TestPluginPages(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
 	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[plugins.pager]\ncommand = \""+path+"\"\n"), 0o644)
 
-	pluginPages.at = pluginPages.at.AddDate(-1, 0, 0)
+	pluginPages.at = time.Time{} // the first look waits for the list
 	if pages := listPluginPages(); len(pages) != 0 {
 		t.Errorf("pages without an index.html: %+v", pages)
 	}
 	os.MkdirAll(pagesDir("pager"), 0o755)
 	os.WriteFile(filepath.Join(pagesDir("pager"), "index.html"), []byte("hi"), 0o644)
-	pluginPages.at = pluginPages.at.AddDate(-1, 0, 0)
-	pages := listPluginPages()
+	// A later look gets the last list at once, and a new one comes in the
+	// background.
+	pluginPages.at = time.Now().Add(-time.Minute)
+	if pages := listPluginPages(); len(pages) != 0 {
+		t.Errorf("not the last list: %+v", pages)
+	}
+	var pages []phone.Page
+	for range 100 {
+		if pages = listPluginPages(); len(pages) > 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	if len(pages) != 1 || pages[0].Plugin != "pager" || pages[0].Title != "Summary" || pages[0].Href != "api/plugins/pager/" {
 		t.Fatalf("pages = %+v", pages)
 	}
@@ -117,7 +130,7 @@ func TestPluginPages(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Errorf("a plugin that is not on: %d", w.Code)
 	}
-	pluginPages.at = pluginPages.at.AddDate(-1, 0, 0)
+	pluginPages.at = time.Time{}
 }
 
 func TestOldDigestConfig(t *testing.T) {

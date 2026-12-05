@@ -553,3 +553,28 @@ func TestReposJSON(t *testing.T) {
 		t.Errorf("repos = %+v", out.Repos)
 	}
 }
+
+// A stop asks the watch hook to end (SIGTERM), so it can clean up, before
+// it is killed.
+func TestPluginWatchStopsWithTerm(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := fakePlugin(t, `	trap 'echo term > "$AGENTCTL_PLUGIN_STATE/term"; exit 0' TERM
+	echo up > "$AGENTCTL_PLUGIN_STATE/up"
+	while :; do sleep 0.05; done`)
+	cfg := fakePluginConfig(path)
+	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
+	pr.start = func(plugin, pluginStart) {}
+	pr.sync(cfg)
+	state := filepath.Join(config.StateDir(), "plugins", "fake")
+	for i := 0; i < 100 && !fileExists(filepath.Join(state, "up")); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	began := time.Now()
+	pr.stopAll()
+	if data, _ := os.ReadFile(filepath.Join(state, "term")); string(data) != "term\n" {
+		t.Errorf("the hook got no SIGTERM (term file %q)", data)
+	}
+	if took := time.Since(began); took >= pluginStopWait {
+		t.Errorf("stop took %s", took)
+	}
+}

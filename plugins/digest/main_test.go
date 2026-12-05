@@ -431,9 +431,11 @@ func TestDescribe(t *testing.T) {
 // fakeWorld is the world without claude, gh or agentctl.
 func fakeWorld(repos []repo, notes *[]notice) *world {
 	return &world{
-		repos:     func(context.Context) ([]repo, error) { return repos, nil },
-		summarize: func(string, digest) (string, error) { return "**All good.**\n\n## repo\n\n- **Init**: it starts.", nil },
-		prs:       func([]repoChanges) []digestPR { return nil },
+		repos: func(context.Context) ([]repo, error) { return repos, nil },
+		summarize: func(context.Context, string, digest) (string, error) {
+			return "**All good.**\n\n## repo\n\n- **Init**: it starts.", nil
+		},
+		prs: func(context.Context, []repoChanges) []digestPR { return nil },
 		notify: func(n notice) error {
 			*notes = append(*notes, n)
 			return nil
@@ -524,7 +526,7 @@ func TestMigrate(t *testing.T) {
 	t.Setenv("AGENTCTL_PLUGIN_STATE", filepath.Join(core, "plugins", "digest"))
 	os.MkdirAll(filepath.Join(core, "digests", "2026-11-13-0700"), 0o755)
 	os.WriteFile(filepath.Join(core, "digests", "2026-11-13-0700.md"), []byte("Fri 13 Nov 07:00, 1 change in 1 repo\n\n**Hi.**\n"), 0o644)
-	os.WriteFile(filepath.Join(core, "digests", "2026-11-13-0700", "index.html"), []byte("<p>hi</p>"), 0o644)
+	os.WriteFile(filepath.Join(core, "digests", "2026-11-13-0700", "index.html"), []byte(oldBackLink+"← agentctl</a><p>hi</p>"), 0o644)
 	os.WriteFile(filepath.Join(core, "digest.json"), []byte(`{"last":"2026-11-13T07:00:00Z","heads":{"/r":"abc"}}`), 0o644)
 	if err := migrate(); err != nil {
 		t.Fatal(err)
@@ -537,6 +539,10 @@ func TestMigrate(t *testing.T) {
 	}
 	if !fileExists(filepath.Join(pagesDir(), "index.html")) {
 		t.Error("no index page after the move")
+	}
+	// The moved page links back to the app from one folder deeper.
+	if page, _ := os.ReadFile(latestDigestPage()); !strings.Contains(string(page), `href="../../../../" hidden`) {
+		t.Errorf("moved page = %s", page)
 	}
 	// Once only: new old files are left alone.
 	os.WriteFile(filepath.Join(core, "digest.json"), []byte(`{"heads":{"/r":"new"}}`), 0o644)
@@ -611,5 +617,52 @@ func TestReadDigest(t *testing.T) {
 	}
 	if info, _ := readDigest("2026-11-20-0700", false); info.Text != "" || info.Title != "2 changes in 1 repo" {
 		t.Errorf("without text = %+v", info)
+	}
+}
+
+func TestRemoveUnfinished(t *testing.T) {
+	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	now := time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local)
+	d := digest{Since: now, Text: "x", Changes: []repoChanges{{Name: "a", Commits: []digestCommit{{Subject: "x"}}}}}
+	if _, err := saveDigest(now, &d); err != nil {
+		t.Fatal(err)
+	}
+	// A run that was stopped after its downloads, before its text.
+	stopped := digestFolder(now.Add(time.Hour))
+	os.MkdirAll(stopped, 0o755)
+	os.WriteFile(filepath.Join(stopped, "a-1-1.png"), []byte("png"), 0o644)
+	removeUnfinished()
+	if _, err := os.Stat(stopped); !os.IsNotExist(err) {
+		t.Error("the stopped run's folder is still there")
+	}
+	if latestDigestPage() == "" {
+		t.Error("a whole digest was removed")
+	}
+}
+
+// A digest stopped halfway (the watch service stops) saves nothing, so the
+// next run makes it whole.
+func TestSendStopped(t *testing.T) {
+	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	primary, _, run := gitRepoWithOrigin(t)
+	run(primary, "config", "user.name", "t")
+	var notes []notice
+	w := fakeWorld([]repo{{Name: "repo", Path: primary}}, &notes)
+	ctx, cancel := context.WithCancel(context.Background())
+	w.summarize = func(context.Context, string, digest) (string, error) {
+		cancel() // stopped while Claude writes
+		return "", context.Canceled
+	}
+	cfg, _ := loadConfig()
+	before := state{Last: time.Now().Add(-48 * time.Hour)}
+	saveState(before)
+	if _, err := sendDigest(ctx, w, cfg, time.Now()); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v", err)
+	}
+	if st := loadState(); !st.Last.Equal(before.Last) || len(notes) != 0 || len(digestIDs()) != 0 {
+		t.Errorf("state %+v, %d notes, %v digests", st, len(notes), digestIDs())
+	}
+	if dirs, _ := os.ReadDir(pagesDir()); len(dirs) != 0 {
+		t.Errorf("left behind: %v", dirs)
 	}
 }
