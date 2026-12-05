@@ -78,17 +78,17 @@ func (r *round) skipf(format string, args ...any) {
 }
 
 func (r *round) run(ctx context.Context) error {
-	paths, err := r.w.repoPaths(ctx)
+	repos, err := r.w.repoPaths(ctx)
 	if err != nil {
 		return err
 	}
 	for _, name := range r.cfg.Repos {
-		path, ok := paths[name]
+		rp, ok := repos[name]
 		if !ok {
 			r.logf("%s: agentctl knows no repo by that name (agentctl repos lists them)", name)
 			continue
 		}
-		if err := r.repo(ctx, name, path); err != nil {
+		if err := r.repo(ctx, name, rp); err != nil {
 			if errors.Is(err, errOutput) || ctx.Err() != nil {
 				return err
 			}
@@ -98,7 +98,10 @@ func (r *round) run(ctx context.Context) error {
 	return nil
 }
 
-func (r *round) repo(ctx context.Context, name, dir string) error {
+// repo handles one repo's PRs, as far as its autonomy level lets it: fix
+// agents push to ready PRs, so they need pr; approvals need automerge.
+func (r *round) repo(ctx context.Context, name string, rp repo) error {
+	dir := rp.Path
 	gh, err := r.w.nameWithOwner(ctx, dir)
 	if err != nil {
 		return err
@@ -112,10 +115,14 @@ func (r *round) repo(ctx context.Context, name, dir string) error {
 		return err
 	}
 	r.skipf("%s: %d open Renovate PRs", gh, len(prs))
-	if err := r.fixes(name, gh, prs, branches); err != nil {
+	if !rp.allows("pr") {
+		r.skipf("%s: no fix agents, autonomy = %s (they push to ready PRs, which needs pr)", gh, rp.Autonomy)
+	} else if err := r.fixes(name, gh, prs, branches); err != nil {
 		return err
 	}
-	if r.cfg.Approve {
+	if r.cfg.Approve && !rp.allows("automerge") {
+		r.skipf("%s: no approvals, autonomy = %s (approve needs automerge)", gh, rp.Autonomy)
+	} else if r.cfg.Approve {
 		r.approvals(ctx, dir, gh, prs)
 	}
 	if r.cfg.ReleaseNotes {

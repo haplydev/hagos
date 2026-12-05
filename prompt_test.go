@@ -192,7 +192,7 @@ func TestInfoJSON(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"go"}}`+"\n"+
 			`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done. Open a PR?"}]}}`+"\n"), 0o644)
 	}
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"draft\"\n[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", ".")
 	run(wt, "commit", "-qm", "work")
@@ -218,6 +218,9 @@ func TestInfoJSON(t *testing.T) {
 	}
 	if in.LastReply == nil || in.LastReply.Text != "Done. Open a PR?" || in.LastReply.Truncated {
 		t.Errorf("last_reply = %+v, want the agent's answer", in.LastReply)
+	}
+	if in.Autonomy != "draft" {
+		t.Errorf("autonomy = %q, want the repo's draft", in.Autonomy)
 	}
 	if in.Prompts["board"] != "Draw {branch}" || in.Vars["branch"] != "you/feat" || in.Vars["repo"] == "" {
 		t.Errorf("prompts = %v, vars = %v", in.Prompts, in.Vars)

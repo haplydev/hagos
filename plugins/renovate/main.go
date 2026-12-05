@@ -35,6 +35,9 @@ Run them as agentctl plugin renovate <command>. Turn it on in
   approve = true             # approve green PRs only Renovate wrote (not majors)
   release_notes = true       # comment on what minor and major updates mean for us
   review_requests = true     # a review agent for each PR that asks you for a review
+
+The repo's autonomy caps it: fix agents need autonomy pr, approve needs
+automerge.
 `
 
 // config is [plugins.renovate], which agentctl gives as JSON.

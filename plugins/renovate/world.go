@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -58,28 +59,48 @@ func agentctl() string {
 	return "agentctl"
 }
 
+// repo is one repo agentctl knows: its checkout and its autonomy level.
+type repo struct {
+	Path     string
+	Autonomy string // local, draft, pr, automerge; "" from an agentctl before autonomy, which has no ceiling
+}
+
+// autonomyLevels are agentctl's autonomy levels, from least to most.
+var autonomyLevels = []string{"local", "draft", "pr", "automerge"}
+
+// allows tells whether the repo's autonomy level is level or more. An
+// unknown level allows nothing: it may be a new one, lower than local.
+func (r repo) allows(level string) bool {
+	if r.Autonomy == "" {
+		return true
+	}
+	have := slices.Index(autonomyLevels, r.Autonomy)
+	return have >= 0 && have >= slices.Index(autonomyLevels, level)
+}
+
 // repoPaths is each repo agentctl knows, by name.
-func (w *world) repoPaths(ctx context.Context) (map[string]string, error) {
+func (w *world) repoPaths(ctx context.Context) (map[string]repo, error) {
 	out, err := w.run(ctx, "", "", agentctl(), "repos", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
 	var r struct {
 		Repos []struct {
-			Name string `json:"name"`
-			Path string `json:"path"`
+			Name     string `json:"name"`
+			Path     string `json:"path"`
+			Autonomy string `json:"autonomy"`
 		} `json:"repos"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		return nil, fmt.Errorf("agentctl repos -o json: %w (is agentctl older than this plugin? make install)", err)
 	}
-	paths := map[string]string{}
-	for _, repo := range r.Repos {
-		if _, dup := paths[repo.Name]; !dup {
-			paths[repo.Name] = repo.Path
+	repos := map[string]repo{}
+	for _, x := range r.Repos {
+		if _, dup := repos[x.Name]; !dup {
+			repos[x.Name] = repo{Path: x.Path, Autonomy: x.Autonomy}
 		}
 	}
-	return paths, nil
+	return repos, nil
 }
 
 // nameWithOwner is the repo on GitHub, owner/name.

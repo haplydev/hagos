@@ -309,6 +309,9 @@ type worktreeInfo struct {
 	Agent   *infoAgent        `json:"agent,omitempty"` // the author agent, not a reviewer
 	Vars    map[string]string `json:"vars"`            // the {placeholders} prompts and commands take
 	Prompts map[string]string `json:"prompts"`         // [prompts] for this repo
+	// Autonomy is the most unattended work may do in this worktree:
+	// local, draft, pr or automerge. Plugins (autopilot) follow it.
+	Autonomy string `json:"autonomy"`
 
 	// LastReply is what the author agent answered its last prompt, from its
 	// session log. Left out when it has not answered yet, or its harness
@@ -397,7 +400,7 @@ func (a *app) info(args []string) error {
 	name := filepath.Base(t.path)
 	in := worktreeInfo{Name: name, Machine: fleet.LocalName(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
 		Base: reviewBase(t), Vars: config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
-		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path)}
+		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path), Autonomy: t.cfg.AutonomyLevel()}
 	in.Work = workOf(t, in.Base)
 	if at, ok := git.AgentStarted(t.path); ok && t.path != t.repo.Primary {
 		in.Started = &at

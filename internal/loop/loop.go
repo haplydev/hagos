@@ -405,6 +405,13 @@ type Def struct {
 	Loop config.LoopConfig
 }
 
+// ShipMode is how the loop's runs end: its ship setting, cut down to the
+// repo's autonomy level.
+func (d Def) ShipMode() string { return d.Cfg.CapShip(d.Loop.ShipMode()) }
+
+// FreeAtMode is the loop's free_at, for runs that ship like ShipMode.
+func (d Def) FreeAtMode() string { return d.Loop.FreeAtFor(d.ShipMode()) }
+
 // Key returns "<repo>/<loop>".
 func (d Def) Key() string { return d.Repo.Name + "/" + d.Name }
 
@@ -772,7 +779,7 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 					run.Worked = true
 				}
 				if !run.Free {
-					switch l.FreeAtMode() {
+					switch d.FreeAtMode() {
 					case "idle":
 						run.Free = run.Result != "" || (run.Worked && a.agents > 0 && a.busy == 0)
 					case "pr":
@@ -780,7 +787,7 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 					}
 					// An agent that is gone (closed, crashed) does no more
 					// work; only gone waits for the worktree itself.
-					if l.FreeAtMode() != "gone" && a.agents == 0 && now.Sub(run.Started) > 2*time.Minute {
+					if d.FreeAtMode() != "gone" && a.agents == 0 && now.Sub(run.Started) > 2*time.Minute {
 						run.Free = true
 					}
 				}
@@ -1023,12 +1030,12 @@ func Prompt(d Def, e *Entry, history []Result) (string, error) {
 		b.WriteString("\n\nOther runs of this loop may work at the same time as you, each in its own worktree. As soon as you know what you will work on, and before you change anything, claim it in one line: `agentctl loop claim \"Issue #12: fix the login\"`. It prints what the other runs took before you. If one of them took the same thing, pick something else and claim that.")
 	}
 	fmt.Fprintf(&b, "\n\nWhen you are done, write the result of this run to %s. The first line is `Result: pr` (you opened a PR), `Result: report` or `Result: nothing` (there was nothing to do). Then a few short lines: what you did, and what you looked at and left alone, and why. The next runs read it, so they do not look at the same things again.", ResultFile)
-	switch d.Loop.ShipMode() {
+	switch d.ShipMode() {
 	case "false":
 		b.WriteString("\n\nThis run is a report: change no code and open no PR. Write the report as the result (`Result: report`), and stop.")
 	default:
 		ship := "agentctl ship"
-		if d.Loop.ShipMode() == "draft" {
+		if d.ShipMode() == "draft" {
 			ship += " --draft"
 		}
 		fmt.Fprintf(&b, "\n\nIf you changed code: commit it, write the result, then open the PR with `%s`. If there is nothing to do: write the result, then run `agentctl destroy` to remove this worktree.", ship)
@@ -1150,12 +1157,12 @@ func OncePrompt(d Def) (string, error) {
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(prompt))
 	fmt.Fprintf(&b, "\n\n---\n\nThis is one run of the loop %q, started by hand. agentctl does not run it again.", d.Name)
-	switch d.Loop.ShipMode() {
+	switch d.ShipMode() {
 	case "false":
 		b.WriteString("\n\nThis run is a report: change no code and open no PR. Write the report as your answer, and stop.")
 	default:
 		ship := "agentctl ship"
-		if d.Loop.ShipMode() == "draft" {
+		if d.ShipMode() == "draft" {
 			ship += " --draft"
 		}
 		fmt.Fprintf(&b, "\n\nIf you changed code: commit it, then open the PR with `%s`. If there is nothing to do: say so, and stop.", ship)

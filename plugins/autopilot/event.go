@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -108,6 +109,8 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 		return skip("answered %d times already (max = %d)", wt.Answers, cfg.Max)
 	}
 	switch {
+	case !answersIn(in.Autonomy):
+		return skip("autonomy = %s in this repo, so a person answers", in.Autonomy)
 	case in.Branch != ev.Branch:
 		return skip("it is on %s now, not %s", in.Branch, ev.Branch)
 	case in.Agent == nil:
@@ -164,6 +167,13 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	return nil
 }
 
+// answersIn tells whether autopilot answers for work at an autonomy level.
+// At local a person is in the loop, and the answer would only tell the
+// agent to ship what it may not. A level it does not know may be lower.
+func answersIn(level string) bool {
+	return slices.Contains([]string{"", "draft", "pr", "automerge"}, level)
+}
+
 // check is `agentctl-autopilot check <name>`: what the model says about the
 // agent's last reply now. It sends nothing, and does not count.
 func check(ctx context.Context, w *world, cfg config, name string, out io.Writer) error {
@@ -186,7 +196,10 @@ func check(ctx context.Context, w *world, cfg config, name string, out io.Writer
 		return err
 	}
 	verdict := "no, a person answers it"
-	if yes {
+	switch {
+	case !answersIn(in.Autonomy):
+		verdict = fmt.Sprintf("no, autonomy = %s in this repo, so a person answers it", in.Autonomy)
+	case yes:
 		verdict = fmt.Sprintf("yes, it would send %q", cfg.Answer)
 	}
 	fmt.Fprintf(out, "work by: %s\nreply:   %s\nmodel:   %s\nanswer:  %s\n", by, truncate(oneLine(in.LastReply.Text), 300), truncate(oneLine(said), 100), verdict)

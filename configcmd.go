@@ -59,6 +59,10 @@ func (a *app) configCmd(args []string) error {
 			}
 		}
 	}
+	fmt.Printf("# autonomy: %s\n", cfg.AutonomyLine())
+	for _, over := range cfg.OverAutonomy() {
+		fmt.Printf("#   %s\n", over)
+	}
 	fmt.Println()
 
 	fmt.Print(config.Format(cfg))

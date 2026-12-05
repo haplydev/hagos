@@ -356,6 +356,20 @@ func TestLoopPrompt(t *testing.T) {
 	if p, _ := Prompt(d, &Entry{}, nil); strings.Contains(p, "agentctl ship") || !strings.Contains(p, "Result: report") {
 		t.Errorf("report prompt:\n%s", p)
 	}
+
+	// The repo's autonomy caps ship: a draft under draft, a report under local.
+	d.Loop.Ship = ""
+	d.Cfg.Autonomy = "draft"
+	if p, _ := Prompt(d, e, hist); !strings.Contains(p, "`agentctl ship --draft`") || d.FreeAtMode() != "pr" {
+		t.Errorf("autonomy = draft prompt:\n%s", p)
+	}
+	if p, _ := OncePrompt(d); !strings.Contains(p, "`agentctl ship --draft`") {
+		t.Errorf("autonomy = draft, run once:\n%s", p)
+	}
+	d.Cfg.Autonomy = "local"
+	if p, _ := Prompt(d, &Entry{}, nil); strings.Contains(p, "agentctl ship") || !strings.Contains(p, "Result: report") || d.FreeAtMode() != "idle" {
+		t.Errorf("autonomy = local prompt (free_at %s):\n%s", d.FreeAtMode(), p)
+	}
 }
 
 func TestLoopResults(t *testing.T) {

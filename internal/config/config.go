@@ -45,6 +45,7 @@ type Config struct {
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // ship turns on GitHub's auto-merge for a new PR
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent (old name: pr_feedback)
+	Autonomy       string            `toml:"autonomy,omitempty"`         // the most unattended work may do: local, draft, pr or automerge (see autonomy.go)
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"
 	SelfReview     bool              `toml:"self_review"`                // ship has the agent review its own change before a new PR
@@ -92,6 +93,9 @@ type Config struct {
 	// "repos.app.new_key". A hub with a newer agentctl may write them; they
 	// are skipped so this machine keeps working. Warn about them.
 	Ignored []string `toml:"-"`
+
+	AutonomyFrom  string   `toml:"-"` // the file (and section) autonomy came from; "" for the default
+	AutonomyRaise []string `toml:"-"` // .agentctl.toml or -c asked for more autonomy, which they cannot give
 
 	PortsSet bool   `toml:"-"` // true when some layer defined [ports], which turns off auto-detection
 	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.agentctl.toml) or "worktree" (-c)
@@ -354,6 +358,16 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			}
 			continue
 		}
+		if key == "autonomy" {
+			var level string
+			if err := md.PrimitiveDecode(p, &level); err != nil {
+				return fmt.Errorf("autonomy: %w", err)
+			}
+			if err := c.setAutonomy(level); err != nil {
+				return err
+			}
+			continue
+		}
 		if field.Kind() == reflect.Map {
 			fresh := reflect.New(field.Type())
 			if err := md.PrimitiveDecode(p, fresh.Interface()); err != nil {
@@ -418,9 +432,10 @@ func ShowKeys(keys []string) string {
 // Kind is the herdr agent kind of the configured harness.
 func (c Config) Kind() string { return harness.Kind(c.Harness) }
 
-// ShipCommand is what the agent runs when it is done (auto_ship), or "".
+// ShipCommand is what the agent runs when it is done (auto_ship, cut down
+// to the autonomy level), or "".
 func (c Config) ShipCommand() string {
-	switch c.AutoShip {
+	switch c.CapShip(c.AutoShip) {
 	case "true":
 		return "agentctl ship"
 	case "draft":

@@ -497,8 +497,8 @@ type prCheck struct {
 // under feedbackRunning.
 var feedbackChecks = map[string]*prCheck{}
 
-// prFeedback checks the open PRs of worktrees whose repo has auto_pr_feedback,
-// and hands new comments and merge conflicts to the author once it is idle. The watch service
+// prFeedback checks the open PRs of worktrees whose repo has auto_pr_feedback
+// (and autonomy pr or more), and hands new comments and merge conflicts to the author once it is idle. The watch service
 // calls it every 10 seconds, so an agent gets them right after it goes
 // idle; GitHub is only asked once per feedbackEvery for each worktree. It
 // runs beside the watch loop: gh calls take a while.
@@ -522,7 +522,7 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 				a.tellBroken(w.Worktree.CheckoutPath, err)
 				continue
 			}
-			if !t.cfg.AutoPRFeedback || t.branch == "" {
+			if !t.cfg.PRFeedbackOn() || t.branch == "" {
 				continue
 			}
 			live[t.path] = true

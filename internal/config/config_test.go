@@ -284,3 +284,106 @@ func TestTOMLTableEditing(t *testing.T) {
 		t.Errorf("RemoveSection invalid TOML: %v", err)
 	}
 }
+
+// autonomy: the home config sets it, a repo's section can raise it, and the
+// repo's own .agentctl.toml and -c can only lower it.
+func TestAutonomyLayers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	_ = os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(home, "agentctl", "config.toml"), "autonomy = \"draft\"\n[repos.app]\nautonomy = \"pr\"\n")
+	repo := t.TempDir()
+	load := func(name string) Config {
+		t.Helper()
+		cfg, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if cfg := load("other"); cfg.AutonomyLevel() != "draft" || cfg.AutonomyFrom != "config.toml" {
+		t.Errorf("top level: %q from %q", cfg.AutonomyLevel(), cfg.AutonomyFrom)
+	}
+	if cfg := load("app"); cfg.AutonomyLevel() != "pr" || cfg.AutonomyFrom != "config.toml [repos.app]" {
+		t.Errorf("repo section: %q from %q", cfg.AutonomyLevel(), cfg.AutonomyFrom)
+	}
+
+	write(filepath.Join(repo, ".agentctl.toml"), "autonomy = \"automerge\"\n")
+	cfg := load("app")
+	if cfg.AutonomyLevel() != "pr" || len(cfg.AutonomyRaise) != 1 || !strings.Contains(cfg.AutonomyLine(), ".agentctl.toml asks for automerge") {
+		t.Errorf(".agentctl.toml raised it: %q %v", cfg.AutonomyLevel(), cfg.AutonomyRaise)
+	}
+	write(filepath.Join(repo, ".agentctl.toml"), "autonomy = \"local\"\n")
+	if cfg := load("app"); cfg.AutonomyLevel() != "local" || cfg.AutonomyFrom != ".agentctl.toml" {
+		t.Errorf(".agentctl.toml did not lower it: %q from %q", cfg.AutonomyLevel(), cfg.AutonomyFrom)
+	}
+
+	os.Remove(filepath.Join(repo, ".agentctl.toml"))
+	cfg = load("app")
+	if err := cfg.ApplyWorktree("autonomy = \"automerge\"\n"); err != nil || cfg.AutonomyLevel() != "pr" {
+		t.Errorf("-c raised it: %q, %v", cfg.AutonomyLevel(), err)
+	}
+	if err := cfg.ApplyWorktree("autonomy = \"draft\"\n"); err != nil || cfg.AutonomyLevel() != "draft" || cfg.AutonomyFrom != "-c" {
+		t.Errorf("-c did not lower it: %q, %v", cfg.AutonomyLevel(), err)
+	}
+
+	// Without autonomy, nothing changes: the default is the top.
+	os.Remove(filepath.Join(home, "agentctl", "config.toml"))
+	if cfg := load("app"); cfg.AutonomyLevel() != "automerge" || cfg.Autonomy != "" || !strings.HasPrefix(cfg.AutonomyLine(), "automerge (from the default)") {
+		t.Errorf("default: %q, line %q", cfg.AutonomyLevel(), cfg.AutonomyLine())
+	}
+	for _, bad := range []string{"autonomy = \"yolo\"\n", "autonomy = \"\"\n", "autonomy = 3\n"} {
+		write(filepath.Join(repo, ".agentctl.toml"), bad)
+		if _, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "app"}); err == nil || !strings.Contains(err.Error(), "autonomy") {
+			t.Errorf("%q: %v", bad, err)
+		}
+	}
+}
+
+// Each level caps what auto_ship, auto_merge, auto_pr_feedback and a loop's
+// ship do.
+func TestAutonomyCaps(t *testing.T) {
+	type want struct{ ship, draftShip, merge, feedback string }
+	cases := map[string]want{
+		"":          {"agentctl ship", "agentctl ship --draft", "on", "on"},
+		"automerge": {"agentctl ship", "agentctl ship --draft", "on", "on"},
+		"pr":        {"agentctl ship", "agentctl ship --draft", "off", "on"},
+		"draft":     {"agentctl ship --draft", "agentctl ship --draft", "off", "off"},
+		"local":     {"", "", "off", "off"},
+	}
+	onOff := func(b bool) string {
+		if b {
+			return "on"
+		}
+		return "off"
+	}
+	for level, w := range cases {
+		cfg := Config{Autonomy: level, AutoShip: "true", AutoMerge: true, AutoPRFeedback: true}
+		draft := cfg
+		draft.AutoShip = "draft"
+		got := want{cfg.ShipCommand(), draft.ShipCommand(), onOff(cfg.AutoMergeOn()), onOff(cfg.PRFeedbackOn())}
+		if got != w {
+			t.Errorf("autonomy %q: got %+v, want %+v", level, got, w)
+		}
+		if over := cfg.OverAutonomy(); (level == "" || level == "automerge") != (len(over) == 0) {
+			t.Errorf("autonomy %q: over = %v", level, over)
+		}
+	}
+	cfg := Config{Autonomy: "local", AutoShip: "false", Loops: map[string]LoopConfig{"nightly": {Ship: "draft"}}}
+	if over := cfg.OverAutonomy(); len(over) != 1 || !strings.Contains(over[0], "loop nightly: ship = draft works as false") {
+		t.Errorf("over = %v", over)
+	}
+	if l := (LoopConfig{}); l.FreeAtFor(cfg.CapShip(l.ShipMode())) != "idle" || l.FreeAtMode() != "pr" {
+		t.Errorf("free_at under local: %q", l.FreeAtFor(cfg.CapShip(l.ShipMode())))
+	}
+	// Nothing to cap.
+	if over := (Config{Autonomy: "local"}).OverAutonomy(); len(over) != 0 {
+		t.Errorf("nothing set: %v", over)
+	}
+}

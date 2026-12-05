@@ -311,11 +311,15 @@ func (l LoopConfig) IsOn() bool { return l.home && (l.On == nil || *l.On) }
 func (l LoopConfig) ShipMode() string { return FirstNonEmpty(l.Ship, "true") }
 
 // FreeAtMode is the effective free_at setting ("idle", "pr", or "gone").
-func (l LoopConfig) FreeAtMode() string {
+func (l LoopConfig) FreeAtMode() string { return l.FreeAtFor(l.ShipMode()) }
+
+// FreeAtFor is FreeAtMode for runs that ship like ship (true, draft or
+// false), which the repo's autonomy may have cut down.
+func (l LoopConfig) FreeAtFor(ship string) string {
 	if l.FreeAt != "" {
 		return l.FreeAt
 	}
-	if l.ShipMode() == "false" {
+	if ship == "false" {
 		return "idle"
 	}
 	return "pr"

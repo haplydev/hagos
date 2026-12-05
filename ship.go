@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -60,6 +61,9 @@ func (a *app) ship(args []string) error {
 		return fmt.Errorf("%s was already merged in PR #%d; clean it up with: agentctl gc", name, pr.Number)
 	}
 	newPR := pr == nil || pr.State != "OPEN"
+	if err := a.capShip(t, pr, newPR); err != nil {
+		return err
+	}
 	if newPR && !a.o.dryRun && t.cfg.SelfReview {
 		// First: it may commit fixes, which the review state and the PR
 		// text below must see.
@@ -96,7 +100,9 @@ func (a *app) ship(args []string) error {
 			fmt.Println("The agent writes the PR text first. Without it, the text is:")
 		}
 		fmt.Printf("would push %s and open %s PR against %s:\n\n%s\n\n%s\n", t.branch, prKind(a.o.draft), defaultBranch(t), title, body)
-		if t.cfg.AutoMerge && !a.o.draft {
+		if t.cfg.AutoMerge && !t.cfg.AutoMergeOn() {
+			fmt.Printf("\nbut not turn on auto-merge: autonomy = %s for %s\n", t.cfg.AutonomyLevel(), t.repo.Name)
+		} else if t.cfg.AutoMerge && !a.o.draft {
 			if findings != "" {
 				fmt.Printf("\nbut not turn on auto-merge: the last review found %s\n", findings)
 			} else {
@@ -134,6 +140,8 @@ func (a *app) ship(args []string) error {
 		// The PR is open, so a failure here is a note, not an error: ship
 		// again would only push.
 		switch {
+		case !t.cfg.AutoMergeOn():
+			fmt.Printf("auto_merge is on, but autonomy = %s for %s, so auto-merge stays off (it needs autonomy = automerge).\n", t.cfg.AutonomyLevel(), t.repo.Name)
 		case a.o.draft:
 			fmt.Println("auto_merge is on, but GitHub does not auto-merge a draft. Mark it ready and turn on auto-merge on the PR page.")
 		case findings != "":
@@ -146,6 +154,44 @@ func (a *app) ship(args []string) error {
 				fmt.Printf("Auto-merge is on: GitHub merges it (%s) when the checks pass.\n", method)
 			}
 		}
+	}
+	return nil
+}
+
+// agentEnvVar marks the tab of an agent agentctl started, so ship knows the
+// agent runs it, also when its harness gives the command a terminal.
+const agentEnvVar = "AGENTCTL_AGENT"
+
+// agentEnv is env for the agent's own tab: env and agentEnvVar.
+func agentEnv(env map[string]string) map[string]string {
+	out := maps.Clone(env)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[agentEnvVar] = "1"
+	return out
+}
+
+// attended tells whether a person runs this: at a terminal, and not in an
+// agent's tab.
+func attended() bool { return interactive() && os.Getenv(agentEnvVar) == "" }
+
+// capShip holds a ship nobody watches (an agent, a loop, a script) to the
+// repo's autonomy level. Under draft it makes a new PR a draft. You, in a
+// terminal, can go past the level.
+func (a *app) capShip(t *target, pr *pullRequest, newPR bool) error {
+	if attended() || t.cfg.Allows(config.AutonomyPR) {
+		return nil
+	}
+	level := t.cfg.AutonomyLevel()
+	switch {
+	case !t.cfg.Allows(config.AutonomyDraft):
+		return fmt.Errorf("autonomy = %s for %s: agents do not push or open PRs there. Run agentctl ship yourself in a terminal (not the agent's tab), or raise autonomy in config.toml", level, t.repo.Name)
+	case !newPR && !pr.IsDraft:
+		return fmt.Errorf("autonomy = %s for %s: agents only push to draft PRs, and %s is ready for review. Run agentctl ship yourself in a terminal (not the agent's tab), or raise autonomy in config.toml", level, t.repo.Name, pr.URL)
+	case newPR && !a.o.draft:
+		fmt.Printf("autonomy = %s for %s: this opens a draft PR.\n", level, t.repo.Name)
+		a.o.draft = true
 	}
 	return nil
 }
@@ -203,6 +249,7 @@ type pullRequest struct {
 	HeadOid string `json:"headRefOid"` // the PR's last commit
 	// APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED or "" (no review rules)
 	ReviewDecision string `json:"reviewDecision"`
+	IsDraft        bool   `json:"isDraft"`
 }
 
 // status is the PR's state in one word, as Herdr's sidebar shows it:
@@ -225,7 +272,7 @@ func (pr *pullRequest) status() string {
 
 // findPR returns the newest PR for a branch, or nil.
 func findPR(dir, branch string) *pullRequest {
-	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision", "--limit", "1")
+	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision,isDraft", "--limit", "1")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

@@ -534,6 +534,7 @@ func TestReposOutput(t *testing.T) {
 }
 
 func TestReposJSON(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var b strings.Builder
 	if err := reposJSON(&b, nil, ""); err != nil {
 		t.Fatal(err)
@@ -549,7 +550,7 @@ func TestReposJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(b.String()), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Repos) != 2 || out.Repos[0] != (repoJSON{Name: "a", Path: "/x/a"}) || !out.Repos[1].Default {
+	if len(out.Repos) != 2 || out.Repos[0] != (repoJSON{Name: "a", Path: "/x/a", Autonomy: "automerge"}) || !out.Repos[1].Default {
 		t.Errorf("repos = %+v", out.Repos)
 	}
 }
