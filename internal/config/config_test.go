@@ -124,6 +124,10 @@ other_key = 1
 	if cfg.DefaultMachine != "vm-1" || cfg.Dev != "make dev" || cfg.Loops["nightly"].Every != "24h" {
 		t.Errorf("the known keys are not applied: %+v", cfg)
 	}
+	// The key may limit the loop, so the loop does not run without it.
+	if p := cfg.Loops["nightly"].Problem(); !strings.Contains(p, "new_loop_key") {
+		t.Errorf("Problem() = %q, want it to name new_loop_key", p)
+	}
 	if cfg, err := Load(&git.Repo{}); err != nil || !reflect.DeepEqual(cfg.Ignored, []string{"new_top"}) {
 		t.Errorf("outside a repo: Ignored = %q, err = %v", cfg.Ignored, err)
 	}

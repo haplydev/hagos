@@ -41,6 +41,7 @@ type LoopConfig struct {
 	mine    map[string]bool // keys a home config set: the repo's .agentctl.toml does not change them
 	set     map[string]bool // keys any config file set: the prompt file's defaults do not change them
 	tmplErr string          // the prompt file's defaults cannot be read
+	skipped []string        // keys of hub.toml this agentctl does not know: the loop does not run
 }
 
 // applyLoops merges [loops.<loop>] key by key, so the home config can turn
@@ -59,7 +60,15 @@ func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 			return fmt.Errorf("%s: a loop name is lower case letters, digits and dashes", name)
 		}
 		l := c.Loops[name]
-		skipKey := func(key string) bool { return c.skipUnknown("loops." + name + "." + key) }
+		// A skipped key may limit the loop (a cap, a guard), so the loop
+		// does not run without it: Problem says so.
+		skipKey := func(key string) bool {
+			if !c.skipUnknown("loops." + name + "." + key) {
+				return false
+			}
+			l.skipped = append(l.skipped, key)
+			return true
+		}
 		if err := l.apply(md, loops[name], c.layer == "local", skipKey); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -280,6 +289,9 @@ func (l *LoopConfig) SetHome(home bool) { l.home = home }
 // Problem says why a loop that is on cannot run, or "".
 func (l LoopConfig) Problem() string {
 	switch {
+	case len(l.skipped) > 0:
+		return fmt.Sprintf("%s has keys for it that this agentctl does not know (%s); update agentctl here: agentctl machine sync, on the hub",
+			HubConfigFile, strings.Join(l.skipped, ", "))
 	case l.tmplErr != "":
 		return l.tmplErr
 	case l.Prompt == "" && l.PromptFile == "":
