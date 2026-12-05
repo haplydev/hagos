@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -20,10 +21,12 @@ import (
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/harness"
 	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/phone"
 	"github.com/hanse/agentctl/internal/usage"
 )
 
-// `agentctl node ...` is what a hub runs on a machine over ssh. Every
+// `agentctl node ...` is what a hub runs on a machine over ssh (the node API
+// serves the same answers, see fleet.APIServer). Every
 // subcommand prints JSON or plain status lines, and none of them asks
 // anything: a hub calls them without a terminal.
 func (a *app) node(args []string) error {
@@ -40,6 +43,8 @@ func (a *app) node(args []string) error {
 		return a.nodeEvents()
 	case "put-files":
 		return a.nodePutFiles(args[1:])
+	case "put-attach":
+		return nodePutAttach()
 	case "put-config":
 		return nodePutConfig()
 	case "put-resolved":
@@ -71,6 +76,11 @@ func (a *app) nodeInfo() fleet.NodeInfo {
 	}
 	info.Secrets = config.SortedKeys(readSecrets())
 	info.Watch = watchServiceRunning()
+	if info.Watch {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		info.API = fleet.APIAddr(ctx) // the watch serves it
+		cancel()
+	}
 	return info
 }
 
@@ -329,6 +339,15 @@ func (a *app) nodeSetup() error {
 			return err
 		}
 	}
+	// The hub may use the node API from now on; the watch service, which
+	// serves it, starts again below.
+	if id.TailscaleID != "" {
+		if err := fleet.AddHub(fleet.Hub{ID: id.TailscaleID, Name: id.Hub, Added: time.Now()}); err != nil {
+			fmt.Printf("! the node API: %v (the hub uses ssh)\n", err)
+		} else {
+			fmt.Printf("node API for %s\n", config.FirstNonEmpty(id.Hub, id.TailscaleID))
+		}
+	}
 	// Agents commit; without an identity their first commit fails.
 	for key, v := range map[string]string{"user.name": id.GitName, "user.email": id.GitEmail} {
 		if cur, _ := git.Run(".", "config", "--global", key); v != "" && cur == "" {
@@ -446,7 +465,10 @@ func nodeUninstall() error {
 		return err
 	}
 	_ = os.Remove(filepath.Join(config.ConfigHome(), config.HubConfigFile))
-	fmt.Println("removed the tokens and the hub's config")
+	if err := fleet.RemoveHubs(); err != nil {
+		return err
+	}
+	fmt.Println("removed the tokens, the hub's config and the hubs of the node API")
 	return nil
 }
 
@@ -456,10 +478,23 @@ func nodeUninstall() error {
 // again whenever they change, and at least every 15 seconds so the hub knows
 // the line is alive. The first line is the whole state; so is every other.
 func (a *app) nodeEvents() error {
+	w := bufio.NewWriter(os.Stdout)
+	_ = a.nodeEventLines(context.Background(), func(line []byte) error {
+		if _, err := w.Write(append(line, '\n')); err != nil {
+			return err
+		}
+		return w.Flush()
+	})
+	return nil // emit failed: the hub is gone
+}
+
+// nodeEventLines calls emit with each line `agentctl node events` prints,
+// until ctx ends or emit fails. The node API sends the same lines.
+func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) error {
 	cache := &routeCache{global: a.cfg}
 	looker := &muxLooker{h: a.h, quiet: true}
 	last, lastAt := "", time.Time{}
-	w := bufio.NewWriter(os.Stdout)
+	api, apiAt := "", time.Time{}
 	for {
 		ev := fleet.NodeEvent{Protocol: fleet.ProtocolVersion, Agents: []fleet.RemoteAgent{}, Routes: []fleet.RemoteRoute{}}
 		look, err := looker.look()
@@ -495,16 +530,58 @@ func (a *app) nodeEvents() error {
 		}
 		wts, unread := localWorktrees(a.cfg)
 		ev.Worktrees, ev.UnreadRepos = &wts, unread
+		// Where the node API is, so a hub that follows over ssh moves to
+		// it. tailscale is asked once a minute, not on every look.
+		if time.Since(apiAt) > time.Minute {
+			api, apiAt = "", time.Now()
+			if watchServiceRunning() {
+				api = fleet.APIAddr(ctx)
+			}
+		}
+		ev.API = api
 		data, _ := json.Marshal(ev)
 		if string(data) != last || time.Since(lastAt) >= fleet.EventsHeartbeat {
-			if _, err := w.Write(append(data, '\n')); err != nil {
-				return nil // the hub is gone
-			}
-			if err := w.Flush(); err != nil {
-				return nil
+			if err := emit(data); err != nil {
+				return err
 			}
 			last, lastAt = string(data), time.Now()
 		}
-		time.Sleep(watchInterval)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(watchInterval):
+		}
 	}
+}
+
+// --- files for new work: what --attach names on the hub ---
+
+// nodePutAttach keeps the files a hub sends with new work, until the work
+// starts here, and prints where they are: {"paths": [...]}. Stdin:
+// {"files": [{"name", "data" (base64)}]}. The node API does the same.
+func nodePutAttach() error {
+	var body struct {
+		Files []fleet.AttachFile `json:"files"`
+	}
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, fleet.MaxAttachBody)).Decode(&body); err != nil {
+		return fmt.Errorf("node put-attach: %w", err)
+	}
+	paths, err := keepAttachments(body.Files)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string][]string{"paths": paths})
+}
+
+// keepAttachments stores files from a hub where the phone keeps its photos
+// for work that has not started: --attach copies them into the worktree.
+func keepAttachments(files []fleet.AttachFile) ([]string, error) {
+	if len(files) == 0 {
+		return nil, errors.New("no files")
+	}
+	keep := make([]phone.PhotoFile, len(files))
+	for i, f := range files {
+		keep[i] = phone.PhotoFile{Name: fleet.AttachName(f.Name), Data: f.Data}
+	}
+	return phone.KeepPhotos(keep)
 }

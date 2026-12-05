@@ -82,6 +82,9 @@ type Deps struct {
 	HandleDigest     http.HandlerFunc
 	HandleDigestFile http.HandlerFunc
 	LoopTemplate     loop.TemplateDeps
+	// Remotes are the other machines the watch service reaches now; the
+	// app shows their agents too (remote.go). nil: only this machine's.
+	Remotes func() []fleet.Machine
 }
 
 // Server serves the phone web app and HTTP API.
@@ -111,6 +114,8 @@ type Server struct {
 	finder  loop.Finder
 
 	screens *Scrollback
+
+	remote map[string]*remoteState // the agents of other machines, by machine
 }
 
 // prCache is a worktree's PR as gh last saw it.
@@ -174,13 +179,17 @@ func (rm *Server) Mux() *http.ServeMux {
 		m.Handle("GET /", http.FileServerFS(rm.deps.StaticFS))
 	}
 	m.HandleFunc("GET /api/state", rm.handleState)
-	m.HandleFunc("GET /api/agents/{pane}/screen", rm.handleScreen)
-	m.HandleFunc("GET /api/agents/{pane}/pr", rm.handlePR)
-	m.HandleFunc("GET /api/agents/{pane}/pr/file", rm.handlePRFile)
-	m.HandleFunc("GET /api/agents/{pane}/upload/{name}", rm.handleUpload)
-	m.HandleFunc("POST /api/agents/{pane}/prompt", rm.handlePrompt)
-	m.HandleFunc("POST /api/agents/{pane}/keys", rm.handleKeys)
-	m.HandleFunc("POST /api/agents/{pane}/destroy", rm.handleDestroy)
+	// An agent on another machine (pane@machine) is that machine's to answer.
+	fixed := func(rest string) func(*http.Request) string { return func(*http.Request) string { return rest } }
+	m.HandleFunc("GET /api/agents/{pane}/screen", rm.onMachine(rm.handleScreen, fixed("screen")))
+	m.HandleFunc("GET /api/agents/{pane}/pr", rm.onMachine(rm.handlePR, fixed("pr")))
+	m.HandleFunc("GET /api/agents/{pane}/pr/file", rm.onMachine(rm.handlePRFile, fixed("pr/file")))
+	m.HandleFunc("GET /api/agents/{pane}/upload/{name}", rm.onMachine(rm.handleUpload, func(r *http.Request) string {
+		return "upload/" + url.PathEscape(r.PathValue("name"))
+	}))
+	m.HandleFunc("POST /api/agents/{pane}/prompt", rm.onMachine(rm.handlePrompt, fixed("prompt")))
+	m.HandleFunc("POST /api/agents/{pane}/keys", rm.onMachine(rm.handleKeys, fixed("keys")))
+	m.HandleFunc("POST /api/agents/{pane}/destroy", rm.onMachine(rm.handleDestroy, fixed("destroy")))
 	m.HandleFunc("POST /api/start", rm.handleStart)
 	m.HandleFunc("POST /api/repos", rm.handleNewRepo)
 	m.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
@@ -285,6 +294,7 @@ type Agent struct {
 	Main        bool   `json:"main,omitempty"`     // runs in the repo's main checkout, so no destroy
 	Started     string `json:"started,omitempty"`  // when the agent started, RFC 3339
 	Issue       string `json:"issue,omitempty"`    // the GitHub issue it was started on: #30 or owner/name#30
+	Machine     string `json:"machine,omitempty"`  // another machine it runs on; Pane is then pane@machine
 }
 
 func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -293,6 +303,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	agents = append(agents, rm.remoteAgents()...)
 	var kinds []string
 	choices := map[string]harness.AgentChoices{}
 	for _, h := range harness.All() {
@@ -328,7 +339,8 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"harness":     rm.deps.Cfg.Harness,
 		"jobs":        jobs,
 		"loops":       rm.loopRows(),
-		"digest":      hasDigest, // the phone shows a link to it
+		"digest":      hasDigest,         // the phone shows a link to it
+		"machines":    rm.machineNames(), // where new work can go; none: only here
 	})
 }
 
@@ -988,7 +1000,7 @@ func (rm *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 		if !HasUpload(ag.Cwd, name) {
 			return ""
 		}
-		return "api/agents/" + url.PathEscape(ag.PaneID) + "/upload/" + url.PathEscape(name)
+		return "api/agents/" + url.PathEscape(ag.PaneID+paneSuffixOf(r)) + "/upload/" + url.PathEscape(name)
 	})})
 }
 
@@ -1205,11 +1217,12 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		Text string `json:"text"`
 		Repo string `json:"repo"`
 		harnessBody
-		Model  string  `json:"model"`   // provider/model; "" for the harness's default
-		Effort string  `json:"effort"`  // "" for the harness's default
-		Ship   bool    `json:"ship"`    // the agent runs agentctl ship when done
-		DryRun bool    `json:"dry_run"` // only show what would happen
-		Photos []Photo `json:"photos"`
+		Model   string  `json:"model"`   // provider/model; "" for the harness's default
+		Effort  string  `json:"effort"`  // "" for the harness's default
+		Ship    bool    `json:"ship"`    // the agent runs agentctl ship when done
+		DryRun  bool    `json:"dry_run"` // only show what would happen
+		Photos  []Photo `json:"photos"`
+		Machine string  `json:"machine"` // "" for where placement puts it
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, MaxPhotoBody)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -1222,6 +1235,10 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	args, err := StartArgs(body.Text, body.Repo, body.harness(), body.Model, body.Effort, body.Ship, rm.deps.IsNonPromptTask, rm.deps.Subcommands)
 	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if args, err = rm.onArgs(body.Machine, args); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -1247,6 +1264,9 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 	}
 	j := rm.StartJob(strings.TrimSpace(body.Text), body.Repo, body.harness(), args)
 	where := config.FirstNonEmpty(body.Repo, "the repo it belongs to")
+	if body.Machine != "" {
+		where += " on " + body.Machine
+	}
 	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting %s in %s.", config.Truncate(j.Text, 60), where)})
 }
 

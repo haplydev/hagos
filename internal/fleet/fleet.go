@@ -28,8 +28,8 @@ import (
 // The fleet: agentctl on more than one machine. Every machine runs its own
 // agentctl, herdr server and watch service, and owns its worktrees, ports,
 // reviews and destroys. The machine you type on (the hub) talks to the others
-// only through `ssh <machine> agentctl ...`, so nothing has to be kept in
-// sync. The machines are herdr's saved machines (herdr machine add); config
+// through `ssh <machine> agentctl ...`, or the node API their agentctl
+// serves (api.go), so nothing has to be kept in sync. The machines are herdr's saved machines (herdr machine add); config
 // for them goes in [machines.<label>]. See docs/fleet-plan.md.
 
 // ProtocolVersion goes up when a hub and a node of different builds would
@@ -478,9 +478,12 @@ type NodeInfo struct {
 	Load     float64    `json:"load"`
 	CPUs     int        `json:"cpus"`
 	Repos    []NodeRepo `json:"repos"`
-	Tools    []string   `json:"tools"`   // agent CLIs and tools found
-	Secrets  []string   `json:"secrets"` // names set in secrets.env
-	Watch    bool       `json:"watch"`   // the watch service runs
+	Tools    []string   `json:"tools"`         // agent CLIs and tools found
+	Secrets  []string   `json:"secrets"`       // names set in secrets.env
+	Watch    bool       `json:"watch"`         // the watch service runs
+	API      string     `json:"api,omitempty"` // where its watch serves the node API (ip:port)
+
+	Via string `json:"-"` // how the hub asked: "api" or "ssh"
 }
 
 // HasRepo reports whether n has a repository named name.
@@ -498,15 +501,28 @@ func (n *NodeInfo) Has(tool string) bool {
 	return slices.Contains(n.Tools, tool)
 }
 
-// FetchInfo retrieves NodeInfo from m and checks protocol compatibility.
+// FetchInfo retrieves NodeInfo from m and checks protocol compatibility:
+// over the node API when m has one, else over ssh.
 func FetchInfo(ctx context.Context, m Machine, version string) (*NodeInfo, error) {
-	out, err := m.Output(ctx, nil, "node", "info")
-	if err != nil {
-		return nil, err
-	}
 	var info NodeInfo
-	if err := json.Unmarshal(out, &info); err != nil {
-		return nil, fmt.Errorf("%s: unexpected answer from agentctl node info (an old agentctl? run agentctl machine sync %s)", m.Name, m.Name)
+	if err := m.apiJSON(ctx, "/v1/info", &info); err == nil {
+		info.Via = "api"
+	} else {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		out, err := m.Output(ctx, nil, "node", "info")
+		if err != nil {
+			return nil, err
+		}
+		info = NodeInfo{}
+		if err := json.Unmarshal(out, &info); err != nil {
+			return nil, fmt.Errorf("%s: unexpected answer from agentctl node info (an old agentctl? run agentctl machine sync %s)", m.Name, m.Name)
+		}
+		info.Via = "ssh"
+	}
+	if !m.Local {
+		SaveAPIAddr(m.Name, info.API)
 	}
 	if info.Protocol != ProtocolVersion {
 		return nil, fmt.Errorf("%s runs agentctl %s (protocol %d), this one is %s (protocol %d): run agentctl machine sync %s",
@@ -606,15 +622,22 @@ func (r ListRow) Matches(name string) bool {
 	return r.Name == name || r.Agent == name || r.Branch == name
 }
 
-// FetchRows fetches `agentctl list -o json --all` from m and caches the snapshot.
+// FetchRows fetches `agentctl list -o json --all` from m (over the node API
+// when it has one) and caches the snapshot.
 func FetchRows(ctx context.Context, m Machine) ([]ListRow, error) {
-	out, err := m.Output(ctx, nil, "list", "-o", "json", "--all")
-	if err != nil {
-		return nil, err
-	}
 	var rows []ListRow
-	if err := json.Unmarshal(out, &rows); err != nil {
-		return nil, fmt.Errorf("%s: unexpected answer from agentctl list (run agentctl machine sync %s)", m.Name, m.Name)
+	if err := m.apiJSON(ctx, "/v1/list", &rows); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		out, err := m.Output(ctx, nil, "list", "-o", "json", "--all")
+		if err != nil {
+			return nil, err
+		}
+		rows = nil
+		if err := json.Unmarshal(out, &rows); err != nil {
+			return nil, fmt.Errorf("%s: unexpected answer from agentctl list (run agentctl machine sync %s)", m.Name, m.Name)
+		}
 	}
 	for i := range rows {
 		rows[i].Machine = m.Name

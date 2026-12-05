@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -250,11 +251,71 @@ func (a *app) startOn(m fleet.Machine, argv []string) error {
 		fmt.Fprint(os.Stderr, string(out))
 	}
 	a.sendResolved(m)
-	args := fleet.ForwardArgs(argv, "")
+	args := a.sendAttachments(m, fleet.ForwardArgs(argv, ""))
 	if !slices.Contains(args, "-r") && !slices.Contains(args, "--repo") {
 		args = append([]string{"--repo", repo}, args...)
 	}
 	return m.Run(args...)
+}
+
+// sendAttachments hands the --attach files to m, which keeps them until the
+// work starts there, and points args at its copies. Files that cannot go
+// are left out with a warning, as a file that is not there is
+// (phone.AttachFiles): the work still starts.
+func (a *app) sendAttachments(m fleet.Machine, args []string) []string {
+	if len(a.o.attach) == 0 || a.o.dryRun {
+		return args
+	}
+	var files []fleet.AttachFile
+	size := 0
+	for _, f := range a.o.attach {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "! could not attach %s: %v\n", f, err)
+			continue
+		}
+		// What fits in one request, base64 and all.
+		if size += len(data); size > maxAttachSend {
+			fmt.Fprintf(os.Stderr, "! could not attach %s: the files are over %d MB together\n", f, maxAttachSend>>20)
+			continue
+		}
+		files = append(files, fleet.AttachFile{Name: filepath.Base(f), Data: data})
+	}
+	args = withoutAttach(args)
+	if len(files) == 0 {
+		return args
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	paths, err := fleet.SendAttachments(ctx, m, files)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "! the attached files did not reach %s, so the agent starts without them: %v\n", m.Name, err)
+		return args
+	}
+	var attach []string
+	for _, p := range paths {
+		attach = append(attach, "--attach", p)
+	}
+	return append(attach, args...)
+}
+
+const maxAttachSend = 40 << 20
+
+// withoutAttach is args without its --attach options (before a "--").
+func withoutAttach(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--":
+			return append(out, args[i:]...)
+		case a == "--attach":
+			i++
+		case strings.HasPrefix(a, "--attach="):
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // startElsewhere starts work in a repo this machine does not have.
@@ -279,7 +340,7 @@ func (a *app) startElsewhere(argv []string, repo string) error {
 		return fmt.Errorf("no repo called %q here (looked in %s)", repo, strings.Join(cfg.ReposDirs, ", "))
 	}
 	a.sendResolved(m)
-	args := fleet.ForwardArgs(argv, "")
+	args := a.sendAttachments(m, fleet.ForwardArgs(argv, ""))
 	if !slices.Contains(args, "-r") && !slices.Contains(args, "--repo") {
 		args = append([]string{"--repo", repo}, args...) // it may come from the plugin
 	}

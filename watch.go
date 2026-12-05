@@ -169,9 +169,10 @@ func (a *app) watch() error {
 			_ = proxy.WriteCABundle() // follows macOS root certificate updates
 		}
 	}
-	rm := newPhoneServer(a)
-	rm.Serve()
 	fw := fleet.NewWatch()
+	// The phone app shows the agents of the other machines too.
+	rm := newPhoneServer(a, fw.Online)
+	rm.Serve()
 	fw.Start(a.cfg)
 	rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
 		AgentEvent: agentEvent,
@@ -202,6 +203,9 @@ func (a *app) watch() error {
 			fmt.Printf("%s  plugins or ssh to other machines did not stop in time\n", time.Now().Format("15:04:05"))
 		}
 	}()
+
+	// The node API, for the hubs that set this machine up (none: off).
+	goSafe("node API", func() { a.nodeAPI(rm).Serve(ctx) })
 
 	eventsWatch := newEventWatcher()
 	if seesUnseen(a.h) {

@@ -7,12 +7,11 @@ Goal: start, watch and manage agents on many machines from one place, with the s
 Phases 1–5 are built (branch `hanse/fleet`). How to use it: README, "Machines". What is not done yet:
 
 - Phase 0 spikes on a real VM. Tested only on a fake fleet (other home folders on one Mac, fake `ssh` and `herdr`).
-- Phase 6, the phone app across machines: it shows the agents of the machine it runs on.
 - Everything under Future improvements.
 
 Where the build differs from the plan below:
 
-- **No `node do`.** A hub runs the same command on the machine: `agentctl ship eng-123@vm-1` runs `agentctl ship eng-123` there. Less code, and output and questions work as on the Mac. `node` only has what a hub needs that the CLI has not: `info`, `events`, `put-files`, `put-config`, `secrets`, `setup`, `clone`, `lost-work`, `uninstall`. The snapshot is `agentctl list -o json --all`.
+- **No `node do`.** A hub runs the same command on the machine: `agentctl ship eng-123@vm-1` runs `agentctl ship eng-123` there. Less code, and output and questions work as on the Mac. `node` only has what a hub needs that the CLI has not: `info`, `events`, `put-files`, `put-attach`, `put-config`, `secrets`, `setup`, `clone`, `lost-work`, `uninstall`. The snapshot is `agentctl list -o json --all`.
 - **No request ID.** For issues, links and `-b`, a retried start finds the branch it made and reuses the worktree. Free-text prompts and taskless runs start a fresh `-2`, `-3`, … branch instead, so retrying one after a partial failure leaves the earlier worktree behind.
 - **Accounts.** Tokens are stored per account (`agentctl machine tokens personal`), and a machine gets the tokens of its `account`. A repo with `account = "work"` only goes to machines with that account.
 - **Tokens reach agents through the shell**, not the command line: `~/.config/agentctl/secrets.env`, loaded from `~/.bashrc`/`~/.zshrc`. Herdr starts agents in a shell, so all of them get the tokens, and so do you over ssh.
@@ -34,6 +33,8 @@ Where the build differs from the plan below:
   - Push only when away from a Mac.
 - **Round 3** (checked by me; the reviewer agent ran out of usage credits): `list`/`next` ignore a watch status file older than 3 minutes and show why a machine is down; zsh's no-terminal noise is filtered too; `pushBinary` has its own test (broken build kept out, older build refused, same build skipped).
 - **The node knows its name** (`AGENTCTL_MACHINE`) and gets your branch prefix (`AGENTCTL_BRANCH_PREFIX`), so branches are `you/eng-123`, not `dev/eng-123`.
+- **A node API next to ssh (#104, 2026-12).** The watch service of a machine serves HTTP on its tailnet address (port 8401) to the hubs that set it up: `node setup` stores the hub's tailnet node ID in `hubs.json`, and `tailscale whois` checks each caller against it. `GET /v1/info`, `/v1/list`, `/v1/events` (the `node events` lines as server-sent events), `POST /v1/attach` (files for new work) and `/v1/phone/...` (the phone app's API). A hub uses it for `FetchInfo`, `FetchRows`, the watch's event stream and attachments, and falls back to ssh when a machine has none or it fails (then ssh for 10 minutes). Commands with a terminal still go over ssh. No protocol bump: an older node just has no API.
+- **Phase 6, the phone app across machines:** a hub's phone app lists the agents of every machine its watch reaches (from their node API, pane IDs `pane@machine`), sends their screen, replies, keys and destroy there, and starts work on a machine (`--on`). `--attach` files and phone photos go to the machine before the work starts there.
 
 ## Accounts
 
@@ -71,7 +72,7 @@ account = "work"
 
 1. **Every machine is self-sufficient.** Each machine runs its own agentctl, Herdr server and watch service. It owns its worktrees, port slots, auto reviews, destroys and gc. It keeps working when your laptop sleeps.
 2. **No central state.** Like today, all state comes from git and Herdr on the machine itself. A hub only asks and combines. Nothing to migrate, back up or repair, and several hubs can run at once.
-3. **One way in.** A hub only talks to a machine through `ssh <machine> agentctl node ...`. It never runs git, Herdr or files on a machine directly. Only exception: focusing a pane in your Herdr TUI.
+3. **One way in.** A hub only talks to a machine through `ssh <machine> agentctl node ...`, or the node API that the machine's agentctl serves (the same answers). It never runs git, Herdr or files on a machine directly. Only exception: focusing a pane in your Herdr TUI.
 4. **Local is just another machine.** The local machine uses the same node code, run without SSH. The fleet code path then gets used every day, not only when VMs are attached.
 5. **Fail loud and fast, never half.** Every remote call has a timeout. A machine that is offline or asleep shows as such. Starting new work is safe to retry. Removing a machine never loses work silently.
 
