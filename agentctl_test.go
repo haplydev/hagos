@@ -1813,3 +1813,10 @@ func TestPruneWorktree(t *testing.T) {
 		t.Errorf("git still lists the locked worktree after: %s", hint)
 	}
 }
+
+func TestIgnoredKeysQuotesControlCharacters(t *testing.T) {
+	got := ignoredKeys([]string{"auto_new", "repos.app.x", "evil\x1b[2J"})
+	if !strings.Contains(got, ": auto_new, repos.app.x, \"evil\\x1b[2J\"") || strings.Contains(got, "\x1b") {
+		t.Errorf("ignoredKeys = %q", got)
+	}
+}
