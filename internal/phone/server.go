@@ -197,6 +197,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("GET /api/agents/{pane}/upload/{name}", rm.onMachine(rm.handleUpload, func(r *http.Request) string {
 		return "upload/" + url.PathEscape(r.PathValue("name"))
 	}))
+	m.HandleFunc("GET /api/agents/{pane}/commands", rm.onMachine(rm.handleCommands, fixed("commands")))
 	m.HandleFunc("POST /api/agents/{pane}/prompt", rm.onMachine(rm.handlePrompt, fixed("prompt")))
 	m.HandleFunc("POST /api/agents/{pane}/keys", rm.onMachine(rm.handleKeys, fixed("keys")))
 	m.HandleFunc("POST /api/agents/{pane}/destroy", rm.onMachine(rm.handleDestroy, fixed("destroy")))

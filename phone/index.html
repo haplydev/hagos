@@ -293,7 +293,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 }
 .latest.show { opacity: 1; transform: none; pointer-events: auto; }
 .note { padding: 7px 16px; font-size: 13px; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, var(--bg)); border-top: 1px solid var(--line); }
-/* The keys scroll sideways; Ship it and Actions stay at the end. */
+/* The keys scroll sideways; /, Ship it and Actions stay at the end. */
 .keyBar { display: flex; gap: 6px; padding: 8px 12px 0; }
 .keys { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
 .keys::-webkit-scrollbar { display: none; }
@@ -505,7 +505,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <button class="latest" id="latest" type="button">↓ Latest</button>
   </div>
   <div class="note" id="note" role="status" hidden></div>
-  <div class="keyBar"><div class="keys" id="keys"></div><button class="more" id="shipIt" type="button">Ship it</button><button class="more" id="more" type="button">Actions</button></div>
+  <div class="keyBar"><div class="keys" id="keys"></div><button class="more" id="slash" type="button" title="Run a slash command" aria-label="Run a slash command">/</button><button class="more" id="shipIt" type="button">Ship it</button><button class="more" id="more" type="button">Actions</button></div>
   <div class="photos" id="msgPhotos" hidden></div>
   <form class="reply" id="reply">
     <button class="pick" id="msgPick" type="button" title="Add photos" aria-label="Add photos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L8 19"/></svg></button><input id="msgFile" type="file" accept="image/*" multiple hidden>
@@ -1721,6 +1721,38 @@ $("#more").addEventListener("click", async () => {
   if (act.warn && !await ask(`Send "${act.text}" to the agent?`, act.warn, act.label, true)) return;
   send({ text: act.text });
 });
+// / lists the agent's slash commands: its skills, its commands and its
+// plugins', read on the Mac each time. Picking one puts it in the reply box,
+// so you can add to it before you send it. "Type one" is there also when the
+// Mac cannot list them (a machine with an older agentctl, or a harness it
+// does not know).
+let slashBusy = false;
+$("#slash").addEventListener("click", async () => {
+  const pane = current;
+  if (!pane || gone || slashBusy) return;
+  slashBusy = true;
+  let cmds = [], note = "";
+  try { cmds = (await api(`api/agents/${encodeURIComponent(pane)}/commands`))?.commands ?? []; }
+  catch (err) { note = "Can't list its commands: " + err.message; }
+  finally { slashBusy = false; }
+  if (pane !== current || gone) return;
+  if (!note && !cmds.length) note = "No commands found for this agent.";
+  const i = await sheet("Slash commands", note, [["Type one…"], ...cmds.map(c => ["/" + c.name, false, c.about])]);
+  if (i < 0 || pane !== current || gone) return;
+  putCommand(i === 0 ? "/" : "/" + cmds[i - 1].name);
+});
+// putCommand puts a command first in the reply box. A command already there
+// is replaced; other text stays after it, as the command's arguments.
+function putCommand(cmd) {
+  const rest = msg.value.replace(/^\/\S*/, "").trim();
+  msg.value = cmd === "/" && !rest ? "/" : cmd + " " + rest;
+  store.set(draftKey(), msg.value);
+  autosize();
+  syncSend();
+  msg.focus();
+  const at = cmd === "/" ? 1 : msg.value.length;
+  msg.setSelectionRange(at, at);
+}
 // send gives the agent keys or a whole message.
 async function send({ keys, text }) {
   if (!current || gone || keyBusy) return;
@@ -1776,7 +1808,7 @@ const msgPhotos = photoBox("msg", msg, syncSend);
 msg.addEventListener("input", () => { if (current) store.set(draftKey(), msg.value); autosize(); syncSend(); });
 // A tap on Send or a key keeps the focus in the reply box, so the keyboard
 // does not close and open again.
-for (const el of [$("#send"), $("#keys"), $("#shipIt"), $("#more"), $("#msgPhotos")]) el.addEventListener("mousedown", e => { if (document.activeElement === msg) e.preventDefault(); });
+for (const el of [$("#send"), $("#keys"), $("#slash"), $("#shipIt"), $("#more"), $("#msgPhotos")]) el.addEventListener("mousedown", e => { if (document.activeElement === msg) e.preventDefault(); });
 // The agent gets the reply as one line anyway, so Enter sends.
 msg.addEventListener("keydown", e => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("#reply").requestSubmit(); }
@@ -1837,6 +1869,7 @@ function renderAgentHeader() {
   for (const b of $("#keys").children) b.disabled = gone;
   $("#more").disabled = gone;
   $("#shipIt").disabled = gone;
+  $("#slash").disabled = gone;
   // main has nothing to ship.
   $("#shipIt").hidden = !!a?.main;
   msg.disabled = gone;
