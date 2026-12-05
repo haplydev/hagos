@@ -12,6 +12,14 @@ import (
 // replies are not wrong with an error: they are $0 and missing. So doctor
 // reads the newest logs of each tool and says when none of them parse.
 
+// isSubagentLog tells a Claude Code subagent's log
+// (<session>/subagents/*.jsonl). It has cost, but only sidechain lines, which
+// have no reply for last_reply, and a session with subagents at work writes
+// them after its own log: they could be all of the newest.
+func isSubagentLog(path string) bool {
+	return filepath.Base(filepath.Dir(path)) == "subagents"
+}
+
 // LogCheck is how the newest session logs of one tool parse.
 type LogCheck struct {
 	Tool   string   // ToolClaude, ...
@@ -19,8 +27,8 @@ type LogCheck struct {
 	Parsed []string // of them, those with replies agentctl reads, newest first
 }
 
-// CheckLogs reads the n newest logs of each tool in sources. A tool with no
-// logs on this machine is left out.
+// CheckLogs reads the n newest logs of each tool in sources, not counting
+// subagents' logs. A tool with no logs on this machine is left out.
 func CheckLogs(sources []Source, n int) []LogCheck {
 	type log struct {
 		path  string
@@ -31,7 +39,7 @@ func CheckLogs(sources []Source, n int) []LogCheck {
 	var tools []string
 	for _, src := range sources {
 		_ = filepath.WalkDir(src.Dir, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !src.match(path) {
+			if err != nil || d.IsDir() || !src.match(path) || isSubagentLog(path) {
 				return nil
 			}
 			info, err := d.Info()

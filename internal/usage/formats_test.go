@@ -116,6 +116,13 @@ func TestCheckLogs(t *testing.T) {
 	if c := CheckLogs(src, 3); len(c) != 1 || c[0].Logs != 3 || len(c[0].Parsed) != 1 || filepath.Base(c[0].Parsed[0]) != "old.jsonl" {
 		t.Errorf("with 3, the old log parses: %+v", c)
 	}
+	// Subagents' logs have cost, but no reply; newer ones do not count.
+	sub := writeLog(t, dir, "session/subagents/agent-1.jsonl", string(data))
+	later := now.Add(time.Hour)
+	_ = os.Chtimes(sub, later, later)
+	if c := CheckLogs(src, 3); len(c) != 1 || c[0].Logs != 3 || len(c[0].Parsed) != 1 || filepath.Base(c[0].Parsed[0]) != "old.jsonl" {
+		t.Errorf("a subagent's log was counted: %+v", c)
+	}
 	if c := CheckLogs([]Source{{Tool: ToolPi, Dir: filepath.Join(dir, "none"), Parse: PiUsage}}, 5); len(c) != 0 {
 		t.Errorf("a tool with no logs here is left out: %+v", c)
 	}

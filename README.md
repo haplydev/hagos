@@ -111,7 +111,7 @@ agentctl does not support every harness equally. Some things it reads from a har
 
 Tier 1 is what agentctl promises: tests with sample logs in each format, and `agentctl doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras (Codex models and plan limits, Antigravity cost, replies, folder trust and limits) are best effort: they may stop working when the CLI changes, and doctor warns when it notices. To add a harness, add an entry to `harnesses` in `internal/harness/harness.go`: a new one is tier 2, and needs no code of its own.
 
-`oh-my-pi` and `opencode` were harnesses before; agentctl no longer knows them. They still start as other Herdr kinds, without the skill or `--model`. opencode reads its first argument as a folder, not a prompt, so pick another harness for it.
+`oh-my-pi` and `opencode` were harnesses before; agentctl no longer knows them. `harness = "omp"` (Herdr's kind) still starts oh-my-pi as another Herdr kind, without the skill or `--model`; `harness = "oh-my-pi"` no longer does. opencode reads its first argument as a folder, not a prompt, so pick another harness for it.
 
 The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
 
