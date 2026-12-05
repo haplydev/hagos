@@ -48,7 +48,7 @@ const (
 	pluginRestartMin = 10 * time.Second
 	pluginRestartMax = 5 * time.Minute
 	pluginKeysKept   = 1000
-	pluginStopWait   = 5 * time.Second
+	pluginStopWait   = 4 * time.Second // under shutdownWait/2, so the kill comes before the watch service gives up
 )
 
 type pluginRunner struct {
@@ -123,13 +123,18 @@ func (pr *pluginRunner) sync(cfg config.Config) {
 // reconcile runs run for each plugin in want, and stops the ones no longer
 // wanted or whose config changed.
 func reconcile(running map[string]*pluginProc, want map[string]plugin, hook string, run func(context.Context, plugin)) {
+	// All at once: each may take pluginStopWait to end.
+	var stopping []string
 	for name, proc := range running {
 		if p, ok := want[name]; !ok || pluginKey(p) != proc.conf {
 			proc.cancel()
-			<-proc.done
-			delete(running, name)
-			logf("plugin %s: stopped its %s hook (config changed)", name, hook)
+			stopping = append(stopping, name)
 		}
+	}
+	for _, name := range stopping {
+		<-running[name].done
+		delete(running, name)
+		logf("plugin %s: stopped its %s hook (config changed)", name, hook)
 	}
 	for _, name := range config.SortedKeys(want) {
 		if _, ok := running[name]; ok {
@@ -151,9 +156,15 @@ func (pr *pluginRunner) stopAll() {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
 	pr.stopped = true
+	// Ask them all to end first, then wait: each may take pluginStopWait,
+	// and the watch service gives all of them shutdownWait/2.
+	for _, running := range []map[string]*pluginProc{pr.running, pr.senders} {
+		for _, proc := range running {
+			proc.cancel()
+		}
+	}
 	for _, running := range []map[string]*pluginProc{pr.running, pr.senders} {
 		for name, proc := range running {
-			proc.cancel()
 			<-proc.done
 			delete(running, name)
 		}

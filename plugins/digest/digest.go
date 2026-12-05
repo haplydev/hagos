@@ -308,7 +308,7 @@ func makeDigest(ctx context.Context, w *world, cfg config, repos []repo, st stat
 		if err := os.MkdirAll(mediaDir, 0o755); err != nil {
 			fmt.Fprintf(os.Stderr, "digest: %v\n", err)
 		} else {
-			downloads.Go(func() { downloadMedia(d.PRs, mediaDir) })
+			downloads.Go(func() { downloadMedia(ctx, d.PRs, mediaDir) })
 		}
 	}
 	text := plainDigest(d)

@@ -578,3 +578,28 @@ func TestPluginWatchStopsWithTerm(t *testing.T) {
 		t.Errorf("stop took %s", took)
 	}
 }
+
+// Plugins stop at the same time: two that each take a second to end take
+// about a second together, not two.
+func TestPluginStopAllAtOnce(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := fakePlugin(t, `	trap 'sleep 1; exit 0' TERM
+	echo up > "$AGENTCTL_PLUGIN_STATE/up"
+	while :; do sleep 0.05; done`)
+	cfg := config.Default()
+	cfg.Plugins = map[string]map[string]any{"a": {"command": path}, "b": {"command": path}}
+	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
+	pr.start = func(plugin, pluginStart) {}
+	pr.sync(cfg)
+	for _, name := range []string{"a", "b"} {
+		up := filepath.Join(config.StateDir(), "plugins", name, "up")
+		for i := 0; i < 100 && !fileExists(up); i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	began := time.Now()
+	pr.stopAll()
+	if took := time.Since(began); took > 1800*time.Millisecond {
+		t.Errorf("stopping two plugins took %s: one after the other", took)
+	}
+}

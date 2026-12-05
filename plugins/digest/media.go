@@ -167,7 +167,7 @@ func (d digest) mediaCount() int {
 
 // downloadMedia saves each PR's attachments in dir, as <repo>-<pr>-<n>.<ext>,
 // a few at a time, before their links run out. One that fails is left out.
-func downloadMedia(prs []digestPR, dir string) {
+func downloadMedia(ctx context.Context, prs []digestPR, dir string) {
 	type job struct {
 		pr   int
 		name string
@@ -188,7 +188,7 @@ func downloadMedia(prs []digestPR, dir string) {
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			file, err := downloadFile(jb.link, dir, jb.name)
+			file, err := downloadFile(ctx, jb.link, dir, jb.name)
 			if err != nil {
 				pr := prs[jb.pr]
 				fmt.Fprintf(os.Stderr, "digest: %s #%d: %v\n", pr.Repo, pr.Number, err)
@@ -206,9 +206,13 @@ func downloadMedia(prs []digestPR, dir string) {
 
 // downloadFile saves link in dir as name plus the extension of its type, and
 // returns the file name. Only images and videos are kept.
-func downloadFile(link, dir, name string) (string, error) {
+func downloadFile(ctx context.Context, link, dir, name string) (string, error) {
 	client := &http.Client{Timeout: 2 * time.Minute}
-	resp, err := client.Get(link)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}

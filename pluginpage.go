@@ -144,7 +144,7 @@ func listPluginPages() []phone.Page {
 	}
 	if time.Since(pluginPages.at) >= 30*time.Second && !pluginPages.refreshing {
 		pluginPages.refreshing = true
-		go findPluginPages()
+		goSafe("plugin pages", func() { findPluginPages() })
 	}
 	defer pluginPages.Unlock()
 	return slices.Clone(pluginPages.pages)
@@ -152,6 +152,14 @@ func listPluginPages() []phone.Page {
 
 // findPluginPages makes the list of pages, and keeps it.
 func findPluginPages() []phone.Page {
+	done := false
+	defer func() {
+		if !done { // a panic: try again on the next look
+			pluginPages.Lock()
+			pluginPages.refreshing = false
+			pluginPages.Unlock()
+		}
+	}()
 	var pages []phone.Page
 	if cfg, err := config.Load(&git.Repo{}); err == nil {
 		plugins, _ := pluginsOf(cfg)
@@ -166,6 +174,7 @@ func findPluginPages() []phone.Page {
 	pluginPages.Lock()
 	pluginPages.at, pluginPages.pages, pluginPages.refreshing = time.Now(), pages, false
 	pluginPages.Unlock()
+	done = true
 	return slices.Clone(pages)
 }
 

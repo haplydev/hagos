@@ -296,20 +296,26 @@ func TestDownloadFile(t *testing.T) {
 	}))
 	defer srv.Close()
 	dir := t.TempDir()
-	if file, err := downloadFile(srv.URL+"/shot", dir, "app-41-1"); err != nil || file != "app-41-1.png" {
+	if file, err := downloadFile(context.Background(), srv.URL+"/shot", dir, "app-41-1"); err != nil || file != "app-41-1.png" {
 		t.Errorf("shot = %q, %v", file, err)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "app-41-1.png")); string(data) != "png" {
 		t.Errorf("saved %q", data)
 	}
-	if _, err := downloadFile(srv.URL+"/page", dir, "app-41-2"); err == nil {
+	if _, err := downloadFile(context.Background(), srv.URL+"/page", dir, "app-41-2"); err == nil {
 		t.Error("a web page was saved as a picture")
 	}
-	if _, err := downloadFile(srv.URL+"/gone", dir, "app-41-3"); err == nil {
+	if _, err := downloadFile(context.Background(), srv.URL+"/gone", dir, "app-41-3"); err == nil {
 		t.Error("a 404 was saved")
 	}
-	if _, err := downloadFile(srv.URL+"/svg", dir, "app-41-4"); err == nil {
+	if _, err := downloadFile(context.Background(), srv.URL+"/svg", dir, "app-41-4"); err == nil {
 		t.Error("an SVG was saved: it could run scripts in the phone app")
+	}
+	// A stop ends a download at once, and leaves no half file.
+	stopped, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := downloadFile(stopped, srv.URL+"/shot", dir, "app-41-5"); err == nil || fileExists(filepath.Join(dir, "app-41-5.png")) {
+		t.Errorf("a stopped download: %v", err)
 	}
 
 	// All of a digest's downloads, a few at a time, in the PRs' order.
@@ -318,7 +324,7 @@ func TestDownloadFile(t *testing.T) {
 		{Repo: "api", Number: 7, Media: []string{srv.URL + "/shot"}},
 	}
 	more := t.TempDir()
-	downloadMedia(prs, more)
+	downloadMedia(context.Background(), prs, more)
 	if got := fmt.Sprint(prs[0].Files, prs[1].Files); got != "[my-app-41-1.png my-app-41-3.png] [api-7-1.png]" {
 		t.Errorf("files = %s", got)
 	}
