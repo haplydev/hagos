@@ -277,6 +277,8 @@ func TestSkips(t *testing.T) {
 		"no agent":       {func(in *info, _ *string) { in.Agent = nil }, 1},
 		"no reply":       {func(in *info, _ *string) { in.LastReply = nil }, 1},
 		"another branch": {func(in *info, _ *string) { in.Branch = "you/other" }, 1},
+		"autonomy local": {func(in *info, _ *string) { in.Autonomy = "local" }, 1},
+		"a new level":    {func(in *info, _ *string) { in.Autonomy = "new-level" }, 1},
 		"an hour old": {func(_ *info, ev *string) {
 			*ev = strings.Replace(*ev, `"type":"done"`, `"type":"done","at":"`+time.Now().Add(-time.Hour).Format(time.RFC3339)+`"`, 1)
 		}, 0},

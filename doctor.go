@@ -175,6 +175,9 @@ func (a *app) doctor() error {
 		} else {
 			d.ok(fmt.Sprintf("[repos.%s] → %s", name, config.Tilde(r.Primary)))
 			ignored = append(ignored, cfg.Ignored...)
+			if a.r == nil || name != a.r.Name {
+				d.checkAutonomy(name, cfg) // this repo's comes under "This repo"
+			}
 		}
 	}
 	if slices.Sort(ignored); len(ignored) > 0 {
@@ -386,6 +389,68 @@ func (d *doctorReport) tool(name string, versionArgs []string, required bool, fi
 	return true
 }
 
+// checkAutonomy warns about the settings of a repo that ask for more than
+// its autonomy level allows: they do less than they say.
+func (d *doctorReport) checkAutonomy(name string, cfg config.Config) {
+	for _, over := range cfg.OverAutonomy() {
+		d.warn(name+": "+over, "raise autonomy in [repos."+name+"] of config.toml, or turn the setting off")
+	}
+	for _, raise := range cfg.AutonomyRaise {
+		d.warn(name+": "+raise, "")
+	}
+}
+
+// checkRequiredChecks warns when auto-merge is on for a repo whose default
+// branch has no required checks: GitHub then merges a PR without waiting
+// for CI. It reads rulesets and branch protection, which gh can read with
+// read access to the repo.
+func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
+	slug := git.RepoSlug(r.Primary)
+	if slug == "" {
+		return
+	}
+	branch := defaultBranch(&target{repo: r})
+	n, err := requiredChecks(slug, branch)
+	switch {
+	case err != nil:
+		d.warn("auto_merge is on, but doctor could not read the required checks of "+branch+": "+err.Error(), "")
+	case n == 0:
+		d.warn("auto_merge is on, but "+branch+" has no required checks: GitHub merges agents' PRs without waiting for CI",
+			"add required status checks to "+branch+" (Settings → Rules or Branches), or set autonomy = \"pr\"")
+	default:
+		d.ok(fmt.Sprintf("auto-merge waits for %s on %s", config.Plural(n, "required check"), branch))
+	}
+}
+
+// requiredChecks counts the status checks a PR into branch must pass, from
+// rulesets and classic branch protection; a check both require counts once.
+func requiredChecks(slug, branch string) (int, error) {
+	path := "repos/" + slug + "/rules/branches/" + branch
+	out, err := exec.Command("gh", "api", path, "--jq", `.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context`).Output()
+	if err != nil {
+		return 0, fmt.Errorf("gh api %s: %s", path, git.GHError(err))
+	}
+	names := lines(string(out))
+	path = "repos/" + slug + "/branches/" + branch
+	// Rulesets alone are fine; an old GitHub Enterprise may not have this.
+	if out, err := exec.Command("gh", "api", path, "--jq", `(.protection.required_status_checks.contexts // [])[], (.protection.required_status_checks.checks // [])[].context`).Output(); err == nil {
+		names = append(names, lines(string(out))...)
+	}
+	slices.Sort(names)
+	return len(slices.Compact(names)), nil
+}
+
+// lines are the lines of s that are not blank, trimmed.
+func lines(s string) []string {
+	var out []string
+	for l := range strings.Lines(s) {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
 // checkSystemd checks the watch service on Linux.
 func (d *doctorReport) checkSystemd() {
 	if _, err := os.Stat(systemdUnitPath()); err != nil {
@@ -546,6 +611,11 @@ func (d *doctorReport) checkRepo(r *git.Repo, cfg config.Config) {
 	}
 	if len(cfg.Sources) < 2 {
 		d.warn("no config for this repo: only ports in .env files are detected", "agentctl config init")
+	}
+	d.ok("autonomy: " + cfg.AutonomyLine())
+	d.checkAutonomy(r.Name, cfg)
+	if cfg.AutoMergeOn() {
+		d.checkRequiredChecks(r)
 	}
 	bases := cfg.Ports
 	if !cfg.PortsSet {

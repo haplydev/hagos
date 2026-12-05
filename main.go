@@ -41,9 +41,9 @@ Usage:
   agentctl [options] [ISSUE | URL | PROMPT...]
   agentctl list [-o wide]          running agents, and this repo's worktrees
                                    (-o json: for programs)
-  agentctl repos                   the repos agentctl finds: agents, worktrees
-                                   and config of each
-                                   (-o json: name and path, for programs)
+  agentctl repos                   the repos agentctl finds: agents, worktrees,
+                                   autonomy and config of each
+                                   (-o json: name, path and autonomy, for programs)
   agentctl go <agent|branch>       focus an agent's Herdr workspace
   agentctl next                    focus the next agent that needs you
   agentctl ship [name]             push and open a PR (--draft: as a draft), and
@@ -862,7 +862,7 @@ func (a *app) launch(task Task) error {
 	_, _ = ensureSkill()
 
 	// The root tab herdr made has no port env. Replace it with our own tabs.
-	agentTab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), env)
+	agentTab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), agentEnv(env))
 	if err != nil {
 		return leftBehind(err)
 	}
@@ -978,7 +978,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	}
 	env["AGENTCTL_WORKTREE"] = filepath.Base(path)
 	_, _ = ensureSkill()
-	tab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), env)
+	tab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), agentEnv(env))
 	if err != nil {
 		return err
 	}

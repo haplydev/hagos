@@ -121,7 +121,8 @@ func issueOwners(repos []config.KnownRepo, id string) []config.KnownRepo {
 	return owners
 }
 
-func interactive() bool {
+// interactive tells whether a person is at a terminal. Tests replace it.
+var interactive = func() bool {
 	for _, f := range []*os.File{os.Stdin, os.Stderr} {
 		info, err := f.Stat()
 		if err != nil || info.Mode()&os.ModeCharDevice == 0 {
@@ -232,7 +233,7 @@ func (a *app) reposCmd() error {
 				}
 				agentCount = strconv.Itoa(n)
 			}
-			worktrees, cfgWhere := "-", "-"
+			worktrees, cfgWhere, autonomy := "-", "-", "-"
 			if r, err := git.Find(kr.Path); err == nil {
 				if wts, err := r.Worktrees(); err == nil {
 					n := 0
@@ -243,14 +244,16 @@ func (a *app) reposCmd() error {
 					}
 					worktrees = strconv.Itoa(n)
 				}
-				cfgWhere = configWhere(a.cfgFor(r).Sources)
+				if cfg, err := config.Load(r); err == nil || config.IsWorktreeConfigError(err) {
+					cfgWhere, autonomy = configWhere(cfg.Sources), cfg.AutonomyLevel()
+				}
 			}
-			lines[i] = strings.Join([]string{name, agentCount, worktrees, cfgWhere, config.Tilde(kr.Path)}, "\t")
+			lines[i] = strings.Join([]string{name, agentCount, worktrees, autonomy, cfgWhere, config.Tilde(kr.Path)}, "\t")
 		})
 	}
 	wg.Wait()
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tAGENTS\tWORKTREES\tCONFIG\tPATH")
+	fmt.Fprintln(tw, "NAME\tAGENTS\tWORKTREES\tAUTONOMY\tCONFIG\tPATH")
 	for _, line := range lines {
 		fmt.Fprintln(tw, line)
 	}
@@ -264,21 +267,29 @@ func (a *app) reposCmd() error {
 }
 
 // repoJSON is one repo in `agentctl repos -o json`, for programs (plugins)
-// that need a repo's checkout.
+// that need a repo's checkout, and what they may do there unattended.
 type repoJSON struct {
 	Name    string `json:"name"`
 	Path    string `json:"path"`
 	Default bool   `json:"default,omitempty"`
+	// Autonomy is the repo's level (local, draft, pr or automerge): the
+	// most a plugin may do there without a person. A repo whose config
+	// does not load gets local.
+	Autonomy string `json:"autonomy"`
 }
 
-// reposJSON prints {"repos": [...]}: no herdr or git calls, so it is cheap
-// to ask often.
+// reposJSON prints {"repos": [...]}: no herdr or git calls, only config
+// files, so it is cheap to ask often.
 func reposJSON(w io.Writer, repos []config.KnownRepo, defaultRepo string) error {
 	out := struct {
 		Repos []repoJSON `json:"repos"`
 	}{Repos: []repoJSON{}}
 	for _, kr := range repos {
-		out.Repos = append(out.Repos, repoJSON{Name: kr.Name, Path: kr.Path, Default: kr.Name == defaultRepo})
+		autonomy := config.AutonomyLocal // a broken config gives no more than the least
+		if cfg, err := config.Load(&git.Repo{Primary: kr.Path, Checkout: kr.Path, Name: kr.Name}); err == nil {
+			autonomy = cfg.AutonomyLevel()
+		}
+		out.Repos = append(out.Repos, repoJSON{Name: kr.Name, Path: kr.Path, Default: kr.Name == defaultRepo, Autonomy: autonomy})
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")

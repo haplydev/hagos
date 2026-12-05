@@ -93,7 +93,10 @@ type info struct {
 	Branch  string     `json:"branch"`
 	Started *time.Time `json:"started_at"` // when the worktree got its task
 	Task    *task      `json:"task"`
-	Agent   *struct {
+	// Autonomy is the worktree's level: local, draft, pr or automerge.
+	// "" is an agentctl from before it, which has no ceiling.
+	Autonomy string `json:"autonomy"`
+	Agent    *struct {
 		Kind   string `json:"kind"`
 		Status string `json:"status"`
 	} `json:"agent"`

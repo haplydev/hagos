@@ -14,6 +14,7 @@ import (
 // fake plays agentctl, gh, git and claude.
 type fake struct {
 	repos     map[string]string // agentctl repo name → path
+	autonomy  map[string]string // agentctl repo name → its autonomy level; none: an agentctl before autonomy
 	prs       map[string][]pr   // by path
 	reviews   map[string][]reviewPR
 	worktrees map[string][]string // branches, by path
@@ -39,7 +40,11 @@ func (f *fake) run(_ context.Context, dir, stdin, name string, args ...string) (
 			Repos []map[string]string `json:"repos"`
 		}{}
 		for n, p := range f.repos {
-			out.Repos = append(out.Repos, map[string]string{"name": n, "path": p})
+			r := map[string]string{"name": n, "path": p}
+			if level, ok := f.autonomy[n]; ok {
+				r["autonomy"] = level
+			}
+			out.Repos = append(out.Repos, r)
 		}
 		return js(out)
 	case strings.HasPrefix(call, "gh repo view"):
@@ -277,6 +282,42 @@ func TestRoundApprove(t *testing.T) {
 	runRound(t, f, testConfig(t, `{"repos":["app"],"approve":true}`))
 	if f.called("gh pr review 1 --approve") != 1 || f.called("gh pr review 2") != 0 {
 		t.Errorf("calls = %v", f.calls)
+	}
+}
+
+// The repo's autonomy caps the plugin: approvals need automerge, and fix
+// agents, which push to ready PRs, need pr.
+func TestRoundAutonomy(t *testing.T) {
+	setup(t)
+	newFake := func(level string) *fake {
+		return &fake{repos: map[string]string{"app": "/r/app"}, autonomy: map[string]string{"app": level}, prs: map[string][]pr{"/r/app": {
+			renovatePR(1, "a", green("test")...),
+			renovatePR(2, "b", check{Name: "test", Conclusion: "FAILURE"}),
+		}}}
+	}
+	for _, c := range []struct {
+		level          string
+		approve, fixes int
+	}{{"automerge", 1, 1}, {"pr", 0, 1}, {"draft", 0, 0}, {"local", 0, 0}, {"new-level", 0, 0}} {
+		setup(t)
+		f := newFake(c.level)
+		starts, _ := runRound(t, f, testConfig(t, `{"repos":["app"],"approve":true}`))
+		if f.called("gh pr review 1 --approve") != c.approve || len(starts) != c.fixes {
+			t.Errorf("autonomy %s: approvals %d, fixes %+v; want %d and %d", c.level, f.called("gh pr review 1 --approve"), starts, c.approve, c.fixes)
+		}
+	}
+}
+
+// release_notes comments on GitHub, so it needs autonomy draft.
+func TestRoundReleaseNotesAutonomy(t *testing.T) {
+	for level, want := range map[string]int{"local": 0, "draft": 1} {
+		setup(t)
+		f := &fake{repos: map[string]string{"app": "/r/app"}, autonomy: map[string]string{"app": level}, prs: map[string][]pr{"/r/app": {minorPR(1, "a")}},
+			claude: "React 19.1 deprecates `findDOMNode`.\n"}
+		runRound(t, f, testConfig(t, `{"repos":["app"],"release_notes":true}`))
+		if f.called("claude") != want || len(f.comments) != want {
+			t.Errorf("autonomy %s: claude %d, comments %d; want %d", level, f.called("claude"), len(f.comments), want)
+		}
 	}
 }
 
@@ -533,6 +574,13 @@ func TestDoctor(t *testing.T) {
 	doctor(context.Background(), &world{run: f.run}, testConfig(t, `{"repos":["app"]}`), &out)
 	if strings.Contains(out.String(), `"ok":false`) {
 		t.Errorf("all good, but: %s", out.String())
+	}
+
+	f.autonomy = map[string]string{"app": "pr"}
+	out.Reset()
+	doctor(context.Background(), &world{run: f.run}, testConfig(t, `{"repos":["app"],"approve":true}`), &out)
+	if !strings.Contains(out.String(), "app: autonomy = pr, so it does no approve (needs automerge)") {
+		t.Errorf("approve over autonomy: %s", out.String())
 	}
 }
 

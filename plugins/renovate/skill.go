@@ -102,15 +102,33 @@ func doctor(ctx context.Context, w *world, cfg config, out io.Writer) error {
 		if err := say(false, "no repos, so it runs on none", `set repos = ["myapp"] in [plugins.renovate]`); err != nil {
 			return err
 		}
-	} else if paths, err := w.repoPaths(ctx); err != nil {
+	} else if repos, err := w.repoPaths(ctx); err != nil {
 		if err := say(false, "could not list the repos: "+err.Error(), ""); err != nil {
 			return err
 		}
 	} else {
 		var missing []string
 		for _, name := range cfg.Repos {
-			if paths[name] == "" {
+			rp, ok := repos[name]
+			if !ok || rp.Path == "" {
 				missing = append(missing, name)
+				continue
+			}
+			var off []string
+			if !rp.allows("pr") {
+				off = append(off, "fix agents (need pr)")
+			}
+			if cfg.ReleaseNotes && !rp.allows("draft") {
+				off = append(off, "release_notes (needs draft)")
+			}
+			if cfg.Approve && !rp.allows("automerge") {
+				off = append(off, "approve (needs automerge)")
+			}
+			if len(off) > 0 {
+				if err := say(false, fmt.Sprintf("%s: autonomy = %s, so it does no %s", name, rp.Autonomy, strings.Join(off, " or ")),
+					"raise autonomy in [repos."+name+"] of config.toml, or leave it: the rest still runs"); err != nil {
+					return err
+				}
 			}
 		}
 		if len(missing) > 0 {

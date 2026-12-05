@@ -34,6 +34,8 @@ Run them as agentctl plugin autopilot <command>. Turn it on in
   model = "haiku"                      # the model that decides; default haiku
   answer = "Yes, go on and ship it."   # what it sends; default this
   own = false                          # true: also work you started yourself
+
+It never answers in a repo with autonomy = "local".
 `
 
 // config is [plugins.autopilot], which agentctl gives as JSON.
