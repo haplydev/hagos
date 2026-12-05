@@ -1742,9 +1742,10 @@ $("#slash").addEventListener("click", async () => {
   putCommand(i === 0 ? "/" : "/" + cmds[i - 1].name);
 });
 // putCommand puts a command first in the reply box. A command already there
-// is replaced; other text stays after it, as the command's arguments.
+// is replaced; other text (a path like /src/x too) stays after it, as the
+// command's arguments.
 function putCommand(cmd) {
-  const rest = msg.value.replace(/^\/\S*/, "").trim();
+  const rest = msg.value.replace(/^\/[\w.:-]*(?=\s|$)/, "").trim();
   msg.value = cmd === "/" && !rest ? "/" : cmd + " " + rest;
   store.set(draftKey(), msg.value);
   autosize();
