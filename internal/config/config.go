@@ -80,9 +80,14 @@ type Config struct {
 	RepoPaths  []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	OldPushURL string   `toml:"-"` // push_url, which moved to [plugins.ntfy]: doctor says so
 	Sources    []string `toml:"-"` // the files (and sections) this config was read from
+	// Ignored are the keys of hub.toml this agentctl does not know, like
+	// "repos.app.new_key". A hub with a newer agentctl may write them; they
+	// are skipped so this machine keeps working. Warn about them.
+	Ignored []string `toml:"-"`
 
 	PortsSet bool   `toml:"-"` // true when some layer defined [ports], which turns off auto-detection
 	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.agentctl.toml) or "worktree" (-c)
+	table    string // the section being applied, like "repos.app" ("" for the top level)
 }
 
 // Default returns the default Config before any files are applied.
@@ -242,7 +247,10 @@ func (cfg *Config) applyHome(global string, r *git.Repo) error {
 		}
 	}
 	if rc, ok := repos[r.Name]; ok && r.Name != "" {
-		if err := cfg.apply(md, rc); err != nil {
+		cfg.table = "repos." + r.Name
+		err := cfg.apply(md, rc)
+		cfg.table = ""
+		if err != nil {
 			return fmt.Errorf("%s: repos.%s: %w", global, r.Name, err)
 		}
 		cfg.Sources = append(cfg.Sources, global+" [repos."+r.Name+"]")
@@ -344,14 +352,30 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			return fmt.Errorf("%s: %w", key, err)
 		}
 	}
-	for k := range raw {
-		if !known[k] {
+	for _, k := range SortedKeys(raw) {
+		if !known[k] && !c.skipUnknown(k) {
 			return fmt.Errorf("unknown key %q", k)
 		}
 	}
 	// "claude", "pi" and "agy" were the names before.
 	c.Harness, c.ReviewHarness = harness.Name(c.Harness), harness.Name(c.ReviewHarness)
 	return nil
+}
+
+// skipUnknown tells whether key, which no setting has, is skipped instead of
+// an error. Only hub.toml's are: it comes from the hub, which may have a
+// newer agentctl, and a new key there must not stop this machine. In your
+// own files an unknown key is a typo. key is relative to the section being
+// applied ("loops.nightly.x" in [repos.app] is "repos.app.loops.nightly.x").
+func (c *Config) skipUnknown(key string) bool {
+	if c.layer != "hub" {
+		return false
+	}
+	if c.table != "" {
+		key = c.table + "." + key
+	}
+	c.Ignored = append(c.Ignored, key)
+	return true
 }
 
 // Kind is the herdr agent kind of the configured harness.

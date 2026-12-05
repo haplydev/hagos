@@ -363,6 +363,16 @@ func main() {
 	}
 }
 
+// ignoredKeys says that hub.toml has keys this agentctl skips: the hub that
+// wrote it has a newer agentctl.
+func ignoredKeys(keys []string) string {
+	return fmt.Sprintf("%s has keys this agentctl (%s) does not know, so they do nothing here: %s",
+		config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)), version, strings.Join(keys, ", "))
+}
+
+// updateNode is how a machine gets the hub's agentctl.
+const updateNode = "on the hub: agentctl machine sync (it updates agentctl here too)"
+
 // looseApp is the app for commands that must work when the config is broken:
 // with the defaults then, and the error to show.
 func looseApp(o options) (*app, error) {
@@ -469,8 +479,13 @@ func run(argv []string) error {
 		return fmt.Errorf("%w\n(agentctl config edit and config init still work)", err)
 	}
 	// Internal commands (completion, previews) would show it in the wrong place.
-	if len(cfg.Sources) == 0 && !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
-		fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", config.Tilde(config.ConfigHome()))
+	if !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
+		if len(cfg.Sources) == 0 {
+			fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", config.Tilde(config.ConfigHome()))
+		}
+		if len(cfg.Ignored) > 0 {
+			fmt.Fprintf(os.Stderr, "warning: %s\n  → %s\n", ignoredKeys(cfg.Ignored), updateNode)
+		}
 	}
 	if err := o.applyTo(&cfg); err != nil {
 		return err

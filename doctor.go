@@ -123,6 +123,7 @@ func (a *app) doctor() error {
 	}
 
 	d.section("Config")
+	var ignored []string // keys of hub.toml this agentctl skips
 	home := filepath.Join(config.ConfigHome(), "config.toml")
 	homeText, err := os.ReadFile(home)
 	hubText, hubErr := os.ReadFile(filepath.Join(config.ConfigHome(), config.HubConfigFile))
@@ -131,19 +132,18 @@ func (a *app) doctor() error {
 		d.ok(config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)) + ": " + config.FirstNonEmpty(strings.TrimPrefix(first, "# agentctl "), "the hub's config"))
 		homeText = append(append(homeText, '\n'), hubText...)
 	}
-	switch {
-	case os.IsNotExist(err) && hubErr == nil:
-	case os.IsNotExist(err):
+	if os.IsNotExist(err) && hubErr != nil {
 		d.warn("no "+config.Tilde(home)+" (defaults only)", "agentctl config init, in a repo you use")
-	default:
-		if cfg, err := config.Load(&git.Repo{}); err != nil {
-			d.fail("config does not load: "+err.Error(), "agentctl config edit")
-		} else {
+	} else if cfg, loadErr := config.Load(&git.Repo{}); loadErr != nil {
+		d.fail("config does not load: "+loadErr.Error(), "agentctl config edit")
+	} else {
+		if !os.IsNotExist(err) {
 			d.ok(config.Tilde(home) + " loads")
-			if cfg.OldPushURL != "" {
-				d.warn("push_url moved to the ntfy plugin: notifications no longer go there",
-					"in "+config.Tilde(home)+": remove push_url, and add these two lines at the end:\n      [plugins.ntfy]\n      "+fmt.Sprintf("topic_url = %q", cfg.OldPushURL))
-			}
+		}
+		ignored = append(ignored, cfg.Ignored...)
+		if cfg.OldPushURL != "" {
+			d.warn("push_url moved to the ntfy plugin: notifications no longer go there",
+				"in "+config.Tilde(home)+": remove push_url, and add these two lines at the end:\n      [plugins.ntfy]\n      "+fmt.Sprintf("topic_url = %q", cfg.OldPushURL))
 		}
 	}
 	known := map[string]bool{}
@@ -162,11 +162,15 @@ func (a *app) doctor() error {
 				"set path in [repos."+name+"] or repos_dirs")
 			continue
 		}
-		if _, err := config.Load(r); err != nil {
+		if cfg, err := config.Load(r); err != nil {
 			d.fail(fmt.Sprintf("[repos.%s] does not load: %v", name, err), "agentctl config edit")
 		} else {
 			d.ok(fmt.Sprintf("[repos.%s] → %s", name, config.Tilde(r.Primary)))
+			ignored = append(ignored, cfg.Ignored...)
 		}
+	}
+	if slices.Sort(ignored); len(ignored) > 0 {
+		d.warn(ignoredKeys(slices.Compact(ignored)), updateNode)
 	}
 
 	d.section("Watch service (notifications, local names)")

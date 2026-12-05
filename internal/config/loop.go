@@ -59,7 +59,8 @@ func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 			return fmt.Errorf("%s: a loop name is lower case letters, digits and dashes", name)
 		}
 		l := c.Loops[name]
-		if err := l.apply(md, loops[name], c.layer == "local"); err != nil {
+		skipKey := func(key string) bool { return c.skipUnknown("loops." + name + "." + key) }
+		if err := l.apply(md, loops[name], c.layer == "local", skipKey); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		switch c.layer {
@@ -73,7 +74,9 @@ func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 	return nil
 }
 
-func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repoFile bool) error {
+// apply sets the keys raw has. skip, if not nil, tells whether an unknown
+// key is skipped instead of an error.
+func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repoFile bool, skip func(key string) bool) error {
 	v := reflect.ValueOf(l).Elem()
 	known := map[string]bool{"agent": true}
 	// agent is the old name of harness. It is read as harness, so set and
@@ -118,8 +121,8 @@ func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repo
 			return fmt.Errorf("%s: %w", key, err)
 		}
 	}
-	for k := range raw {
-		if !known[k] {
+	for _, k := range SortedKeys(raw) {
+		if !known[k] && (skip == nil || !skip(k)) {
 			return fmt.Errorf("unknown key %q", k)
 		}
 	}
@@ -199,7 +202,7 @@ func ParseLoopTemplate(front string) (LoopConfig, error) {
 			return t, fmt.Errorf("%s belongs in the config, not in the template", k)
 		}
 	}
-	err = t.apply(md, raw, false)
+	err = t.apply(md, raw, false, nil)
 	return t, err
 }
 
