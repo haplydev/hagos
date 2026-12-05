@@ -206,13 +206,22 @@ func TestPluginWatch(t *testing.T) {
 	path := fakePlugin(t, `	printf '%s\n' '{"start":"https://chat.example.com/1","key":"C1/1"}'
 	printf '%s\n' '{"start":"https://chat.example.com/1 again","key":"C1/1"}'
 	printf '%s\n' 'hello'
+	printf '%s\n' '{"notify":{"title":"3 changes","page":"x/"}}'
 	printf '%s\n' '{"start":"fix the flaky test","repo":"myapp"}'
 	exec sleep 60`)
 	cfg := fakePluginConfig(path)
 
 	got := make(chan pluginStart, 10)
+	notes := make(chan pluginNotice, 10)
 	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
 	pr.start = func(p plugin, s pluginStart) { got <- s }
+	pr.notify = func(name string, n pluginNotice) error {
+		if name != "fake" {
+			t.Errorf("notification from %q", name)
+		}
+		notes <- n
+		return nil
+	}
 	pr.sync(cfg)
 	defer pr.stopAll()
 
@@ -227,6 +236,15 @@ func TestPluginWatch(t *testing.T) {
 	}
 	if starts[0].Start != "https://chat.example.com/1" || starts[1].Start != "fix the flaky test" || starts[1].Repo != "myapp" {
 		t.Errorf("starts = %+v", starts)
+	}
+	// A notify line is a notification, not work.
+	select {
+	case n := <-notes:
+		if n.Title != "3 changes" || n.Page != "x/" {
+			t.Errorf("notification = %+v", n)
+		}
+	default:
+		t.Error("the notify line gave no notification")
 	}
 
 	// Same config: it keeps running. Another config: it starts again, and

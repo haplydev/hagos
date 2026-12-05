@@ -79,7 +79,7 @@ type eventLoop struct {
 // the event log (agentctl events).
 type pluginEvent struct {
 	ID       string           `json:"id"`
-	Type     string           `json:"type"` // started, blocked, done, review, failed, pr, merged, closed, destroyed, loop_run, digest, notify
+	Type     string           `json:"type"` // started, blocked, done, review, failed, pr, merged, closed, destroyed, loop_run, notify
 	At       time.Time        `json:"at"`
 	Machine  string           `json:"machine,omitempty"`
 	Repo     string           `json:"repo,omitempty"` // GitHub owner/name, else the repo's folder name
@@ -91,7 +91,6 @@ type pluginEvent struct {
 	CostUSD  float64          `json:"cost_usd,omitempty"` // blocked, done: what the worktree's sessions cost so far
 	Review   *eventReview     `json:"review,omitempty"`   // review
 	Loop     *eventLoop       `json:"loop,omitempty"`     // loop_run
-	Digest   *digestInfo      `json:"digest,omitempty"`   // digest
 	Start    string           `json:"start,omitempty"`    // failed: what was to start
 	Error    string           `json:"error,omitempty"`    // failed: why
 	Output   string           `json:"output,omitempty"`   // failed: the last lines the start printed before the error
@@ -461,8 +460,6 @@ type eventState struct {
 	At        time.Time                `json:"at"`
 	PRs       bool                     `json:"prs"`               // PR state was followed
 	Reviews   bool                     `json:"reviews,omitempty"` // and the review files
-	Digests   bool                     `json:"digests,omitempty"` // and the digests
-	Digest    string                   `json:"digest,omitempty"`  // the newest digest then
 	Worktrees map[string]worktreeState `json:"worktrees"`
 }
 
@@ -599,24 +596,12 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		ew.lookUpPRs(mine, nil)
 		maps.Copy(cur, mine)
 	}
-	digests := digestIDs()
-	newest := ""
-	if len(digests) > 0 {
-		newest = digests[len(digests)-1]
-	}
 	if had {
 		for _, ev := range diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews) {
 			emitEvent(ev)
 		}
-		for _, id := range digests {
-			if old.Digests && id > old.Digest {
-				if info, err := readDigest(id, true); err == nil {
-					emitEvent(pluginEvent{Type: "digest", At: info.At, Machine: fleet.LocalName(), Digest: &info})
-				}
-			}
-		}
 	}
-	st := eventState{At: time.Now(), PRs: wantPRs, Reviews: true, Digests: true, Digest: newest, Worktrees: cur}
+	st := eventState{At: time.Now(), PRs: wantPRs, Reviews: true, Worktrees: cur}
 	if err := saveEventState(st); err != nil {
 		ew.warnOnce("events: could not keep the state: " + err.Error())
 	}

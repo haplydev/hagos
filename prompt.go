@@ -365,11 +365,7 @@ func workOf(t *target, base string) workSummary {
 		w.Commits = append(w.Commits, workCommit{SHA: f[0], At: at, Author: f[2], Subject: f[3], Body: strings.TrimSpace(f[4])})
 	}
 	if out, err := git.Run(t.path, "diff", "--numstat", base, "HEAD"); err == nil {
-		for _, fc := range parseNumstat(out) {
-			w.Files++
-			w.Insertions += fc.Added
-			w.Deletions += fc.Deleted
-		}
+		w.Files, w.Insertions, w.Deletions = numstatTotals(out)
 	}
 	return w
 }
@@ -446,4 +442,21 @@ func (a *app) info(args []string) error {
 		fmt.Println("agent:   -")
 	}
 	return nil
+}
+
+// numstatTotals adds up git diff --numstat: files, lines added and lines
+// deleted. A binary file counts as a file with no lines.
+func numstatTotals(out string) (files, added, deleted int) {
+	for line := range strings.SplitSeq(out, "\n") {
+		f := strings.SplitN(strings.TrimSpace(line), "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		files++
+		a, _ := strconv.Atoi(f[0])
+		d, _ := strconv.Atoi(f[1])
+		added += a
+		deleted += d
+	}
+	return files, added, deleted
 }

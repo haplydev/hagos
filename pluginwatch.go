@@ -50,8 +50,9 @@ const (
 )
 
 type pluginRunner struct {
-	a     *app
-	start func(p plugin, s pluginStart) // starts the work; tests replace it
+	a      *app
+	start  func(p plugin, s pluginStart)           // starts the work; tests replace it
+	notify func(name string, n pluginNotice) error // shows a notification; tests replace it
 
 	mu      sync.Mutex
 	running map[string]*pluginProc // watch hooks, by plugin name
@@ -69,6 +70,7 @@ type pluginProc struct {
 func newPluginRunner(a *app, rm *phone.Server) *pluginRunner {
 	pr := &pluginRunner{a: a, running: map[string]*pluginProc{}, senders: map[string]*pluginProc{}, warned: map[string]bool{}}
 	pr.start = func(p plugin, s pluginStart) { pr.startWork(rm, p, s) }
+	pr.notify = pluginNotify
 	return pr
 }
 
@@ -219,7 +221,7 @@ func (pr *pluginRunner) runOnce(ctx context.Context, p plugin) error {
 }
 
 // readStarts starts the work in each line, once per key, until the plugin
-// stops.
+// stops. A line with notify is a notification to show.
 func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
@@ -228,16 +230,27 @@ func (pr *pluginRunner) readStarts(p plugin, r io.Reader) error {
 		if line == "" {
 			continue
 		}
-		var s pluginStart
-		if err := json.Unmarshal([]byte(line), &s); err != nil || strings.TrimSpace(s.Start) == "" {
-			logf("plugin %s: skipped a line that is not {\"start\": ...}: %s", p.Name, truncate(line, 200))
+		var s struct {
+			pluginStart
+			Notify *pluginNotice `json:"notify"`
+		}
+		err := json.Unmarshal([]byte(line), &s)
+		if err == nil && s.Notify != nil {
+			// Not work but a notification, like the digest's.
+			if err := pr.notify(p.Name, *s.Notify); err != nil {
+				logf("plugin %s: skipped a notification: %v", p.Name, err)
+			}
+			continue
+		}
+		if err != nil || strings.TrimSpace(s.Start) == "" {
+			logf("plugin %s: skipped a line that is not {\"start\": ...} or {\"notify\": ...}: %s", p.Name, truncate(line, 200))
 			continue
 		}
 		key := config.FirstNonEmpty(s.Key, s.Start)
 		if !markStarted(p.Name, key) {
 			continue
 		}
-		pr.start(p, s)
+		pr.start(p, s.pluginStart)
 	}
 	if err := sc.Err(); err != nil {
 		return fmt.Errorf("reading its output: %w", err)

@@ -104,11 +104,10 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine) *phone.Server {
 			}
 			return pa.removeWorktree(t, false)
 		},
-		HasDigest:        func() bool { return latestDigestPage() != "" },
-		HandleDigest:     handleDigestLatest,
-		HandleDigestFile: handleDigestFile,
-		LoopTemplate:     loopTemplateDeps(),
-		Remotes:          remotes,
+		Pages:        listPluginPages,
+		HandlePage:   handlePluginPage,
+		LoopTemplate: loopTemplateDeps(),
+		Remotes:      remotes,
 	})
 }
 

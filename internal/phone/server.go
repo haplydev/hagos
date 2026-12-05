@@ -58,30 +58,32 @@ type GCItem struct {
 
 // Deps holds all explicit dependencies required by Server.
 type Deps struct {
-	StaticFS         fs.FS // phone/ static files (embedded by package main)
-	Cfg              config.Config
-	Session          string
-	Mux              mux.Mux
-	Subcommands      map[string]bool
-	IsNonPromptTask  func(word string) bool
-	ReviewTabIDs     func(wss []mux.Workspace, agents []mux.Agent) map[string]bool
-	ReviewState      func(r *git.Repo, cfg config.Config, reviewing bool) string
-	CfgFor           func(r *git.Repo) config.Config
-	DescribeWork     func(kind, title, path string) string
-	ReadTaskJSON     func(worktree string) *fleet.EventTask
-	FindPR           func(path, branch string) *PRSummary
-	LostWork         func(r *git.Repo, cfg config.Config) []string
-	StartDestroy     func(self, repo string, args []string, delay string) error
-	ShowPhotos       func(h mux.Mux, ag mux.Agent, rels []string)
-	EmitFailed       func(repo, text, errMsg string)
-	TryLockGC        func() bool
-	UnlockGC         func()
-	GCPlan           func() (remove, keep []GCItem)
-	GCRemove         func(path string) error
-	HasDigest        func() bool
-	HandleDigest     http.HandlerFunc
-	HandleDigestFile http.HandlerFunc
-	LoopTemplate     loop.TemplateDeps
+	StaticFS        fs.FS // phone/ static files (embedded by package main)
+	Cfg             config.Config
+	Session         string
+	Mux             mux.Mux
+	Subcommands     map[string]bool
+	IsNonPromptTask func(word string) bool
+	ReviewTabIDs    func(wss []mux.Workspace, agents []mux.Agent) map[string]bool
+	ReviewState     func(r *git.Repo, cfg config.Config, reviewing bool) string
+	CfgFor          func(r *git.Repo) config.Config
+	DescribeWork    func(kind, title, path string) string
+	ReadTaskJSON    func(worktree string) *fleet.EventTask
+	FindPR          func(path, branch string) *PRSummary
+	LostWork        func(r *git.Repo, cfg config.Config) []string
+	StartDestroy    func(self, repo string, args []string, delay string) error
+	ShowPhotos      func(h mux.Mux, ag mux.Agent, rels []string)
+	EmitFailed      func(repo, text, errMsg string)
+	TryLockGC       func() bool
+	UnlockGC        func()
+	GCPlan          func() (remove, keep []GCItem)
+	GCRemove        func(path string) error
+	// Pages are the plugins' pages the app links to (a plugin's describe
+	// gives "page"), and HandlePage serves their files at
+	// api/plugins/{plugin}/{file...}.
+	Pages        func() []Page
+	HandlePage   http.HandlerFunc
+	LoopTemplate loop.TemplateDeps
 	// Remotes are the other machines the watch service reaches now; the
 	// app shows their agents too (remote.go). nil: only this machine's.
 	Remotes func() []fleet.Machine
@@ -123,6 +125,14 @@ type prCache struct {
 	pr      *PRSummary // nil: none
 	checked time.Time
 	busy    bool
+}
+
+// Page is a plugin's page the app links to, like the digest's morning
+// summary.
+type Page struct {
+	Plugin string `json:"plugin"`
+	Title  string `json:"title"` // the link's text: short, like "Summary"
+	Href   string `json:"href"`  // relative to the app: api/plugins/<plugin>/
 }
 
 // Job is one start of new work from the phone.
@@ -201,11 +211,8 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("POST /api/loops/new/{id}", rm.handleLoopSave)
 	m.HandleFunc("GET /api/gc", rm.handleGCPlan)
 	m.HandleFunc("POST /api/gc", rm.handleGC)
-	if rm.deps.HandleDigest != nil {
-		m.HandleFunc("GET /api/digest/", rm.deps.HandleDigest)
-	}
-	if rm.deps.HandleDigestFile != nil {
-		m.HandleFunc("GET /api/digests/{stamp}/{file...}", rm.deps.HandleDigestFile)
+	if rm.deps.HandlePage != nil {
+		m.HandleFunc("GET /api/plugins/{plugin}/{file...}", rm.deps.HandlePage)
 	}
 	m.HandleFunc("GET /api/merged", rm.handleMerged)
 	m.HandleFunc("GET /api/issues", rm.handleIssues)
@@ -327,7 +334,10 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		jobs = append(jobs, j)
 	}
 	rm.mu.Unlock()
-	hasDigest := rm.deps.HasDigest != nil && rm.deps.HasDigest()
+	pages := []Page{}
+	if rm.deps.Pages != nil {
+		pages = append(pages, rm.deps.Pages()...)
+	}
 	writeJSON(w, map[string]any{
 		"agents":      agents,
 		"repos":       rm.repoNames(),
@@ -339,7 +349,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"harness":     rm.deps.Cfg.Harness,
 		"jobs":        jobs,
 		"loops":       rm.loopRows(),
-		"digest":      hasDigest,         // the phone shows a link to it
+		"pages":       pages,             // the phone shows a link to each
 		"machines":    rm.machineNames(), // where new work can go; none: only here
 	})
 }

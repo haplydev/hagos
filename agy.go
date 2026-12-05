@@ -57,8 +57,8 @@ func agyLogReply(path, sent string) (turn logTurn, ok bool) {
 // helperHarness picks the CLI agentctl uses for read-only repo helper tasks
 // (config init, drafting loop templates): the configured harness when it is
 // Claude Code or Antigravity and installed, else whichever of the two is on
-// PATH. Digests stay on Claude only, since agy has no flag that turns all
-// tools off for untrusted commit/PR text.
+// PATH. The digest plugin stays on Claude only, since agy has no flag that
+// turns all tools off for untrusted commit/PR text.
 func helperHarness(cfg config.Config) string {
 	order := []string{"claude", "agy"}
 	if cfg.Kind() == "agy" {

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +34,7 @@ type plugin struct {
 	Name string
 	Path string         // the program
 	Conf map[string]any // its table without core's keys (on, command)
+	off  bool           // its own command, run while the config does not turn it on
 }
 
 // pluginsOf lists the plugins this machine's config turns on, by name. A
@@ -115,7 +117,7 @@ func (p plugin) env() []string {
 	conf, _ := json.Marshal(p.Conf)
 	_ = os.MkdirAll(p.stateDir(), 0o700)
 	env := append(os.Environ(), "AGENTCTL_PLUGIN="+p.Name, "AGENTCTL_PLUGIN_CONFIG="+string(conf),
-		"AGENTCTL_PLUGIN_STATE="+p.stateDir())
+		"AGENTCTL_PLUGIN_STATE="+p.stateDir(), "AGENTCTL_PLUGIN_ON="+strconv.FormatBool(!p.off))
 	// The agentctl to call back, which may not be the one on the PATH.
 	if self, err := os.Executable(); err == nil {
 		env = append(env, "AGENTCTL="+self)
@@ -148,6 +150,7 @@ type pluginInfo struct {
 	Hooks  []string `json:"hooks"`
 	URLs   []string `json:"urls"`   // regexps of the links resolve takes
 	Events []string `json:"events"` // the event types its event hook wants
+	Page   string   `json:"page"`   // the title of its link in the phone app, to pages/index.html
 
 	urls []*regexp.Regexp
 }
@@ -336,7 +339,8 @@ func (a *app) pluginCmd(args []string) error {
 			conf[k] = v
 		}
 	}
-	p := plugin{Name: name, Path: path, Conf: conf}
+	on, _ := table["on"].(bool)
+	p := plugin{Name: name, Path: path, Conf: conf, off: table == nil || (!on && table["on"] != nil)}
 	cmd := exec.Command(p.Path, args[1:]...)
 	cmd.Env = p.env()
 	if a.o.session != "" {
@@ -424,4 +428,20 @@ func (d *doctorReport) checkPlugins(cfg config.Config) {
 			}
 		}
 	}
+}
+
+// digestCmd is `agentctl digest`, which runs the digest plugin's own
+// commands (agentctl plugin digest ...): the digest was part of core before.
+// -o and --dry-run go along.
+func (a *app) digestCmd(args []string) error {
+	if len(args) == 0 {
+		args = []string{"show"}
+	}
+	if a.o.output != "" {
+		args = append(args, "-o", a.o.output)
+	}
+	if a.o.dryRun {
+		args = append(args, "--dry-run")
+	}
+	return a.pluginCmd(append([]string{"digest"}, args...))
 }

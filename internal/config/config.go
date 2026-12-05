@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -75,13 +76,18 @@ type Config struct {
 
 	Loops map[string]LoopConfig `toml:"loops,omitempty"` // in [repos.<name>]: prompts the watch service runs on a timer
 
-	Digest *DigestConfig `toml:"digest,omitempty"` // top level of the home config: a summary each morning of what changed
-
 	Plugins map[string]map[string]any `toml:"plugins,omitempty"` // top level of this machine's own config.toml: programs that bring in work or hear what happened
 
 	RepoPaths  []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	OldPushURL string   `toml:"-"` // push_url, which moved to [plugins.ntfy]: doctor says so
-	Sources    []string `toml:"-"` // the files (and sections) this config was read from
+	// OldDigest is [digest], which moved to [plugins.digest]. It still
+	// turns the digest plugin on when that has no table of its own;
+	// doctor says to move it.
+	OldDigest map[string]any `toml:"-"`
+	// OldNames are the keys of the OldNames map this machine's own
+	// config.toml uses at the top level; doctor says to rename them.
+	OldNames []string `toml:"-"`
+	Sources  []string `toml:"-"` // the files (and sections) this config was read from
 	// Ignored are the keys of hub.toml this agentctl does not know, like
 	// "repos.app.new_key". A hub with a newer agentctl may write them; they
 	// are skipped so this machine keeps working. Warn about them.
@@ -157,14 +163,21 @@ func Load(r *git.Repo) (Config, error) {
 	if err := cfg.applyHome(filepath.Join(ConfigHome(), HubConfigFile), r); err != nil {
 		return cfg, err
 	}
-	// The digest comes from the machine whose own config has it, not from
-	// every machine the hub's config went to.
-	cfg.Digest = nil
-	cfg.Plugins = nil   // and plugins, or every machine would start the same work
+	// Plugins come from the machine whose own config has them, not from
+	// every machine the hub's config went to, or every machine would start
+	// the same work (and send the same digest).
+	cfg.Plugins = nil
+	cfg.OldDigest = nil
 	cfg.OldPushURL = "" // it only counted in a machine's own config
 	cfg.layer = "own"
 	if err := cfg.applyHome(filepath.Join(ConfigHome(), "config.toml"), r); err != nil {
 		return cfg, err
+	}
+	if cfg.OldDigest != nil && cfg.Plugins["digest"] == nil {
+		if cfg.Plugins == nil {
+			cfg.Plugins = map[string]map[string]any{}
+		}
+		cfg.Plugins["digest"] = maps.Clone(cfg.OldDigest)
 	}
 	if r.Primary == "" {
 		cfg.loopTemplates()
@@ -242,7 +255,7 @@ func (cfg *Config) applyHome(global string, r *git.Repo) error {
 	}
 	for _, name := range SortedKeys(repos) {
 		if _, ok := repos[name]["digest"]; ok {
-			return fmt.Errorf("%s: repos.%s: digest is for all repos: put [digest] at the top level", global, name)
+			return fmt.Errorf("%s: repos.%s: digest is for all repos: put [plugins.digest] at the top level", global, name)
 		}
 		if _, ok := repos[name]["plugins"]; ok {
 			return fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
@@ -260,6 +273,11 @@ func (cfg *Config) applyHome(global string, r *git.Repo) error {
 	return nil
 }
 
+// OldNames are the old names of keys that still work, and their new
+// names. agentctl doctor warns about them; they go after 2027-03-01
+// (docs/plugins-plan.md).
+var OldNames = map[string]string{"agent": "harness", "review_agent": "review_harness", "pr_feedback": "auto_pr_feedback"}
+
 // apply overwrites only the keys a layer defines. Tables ([ports], [env],
 // [prompts]) are merged key by key.
 func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
@@ -270,7 +288,7 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 	}
 	v := reflect.ValueOf(c).Elem()
 	t := v.Type()
-	known := map[string]bool{"repos": true, "pr_feedback": true, "push_url": true, "agent": true, "review_agent": true}
+	known := map[string]bool{"repos": true, "pr_feedback": true, "push_url": true, "digest": true, "agent": true, "review_agent": true}
 	// The old names of harness and review_harness; the new names win.
 	for old, to := range map[string]*string{"agent": &c.Harness, "review_agent": &c.ReviewHarness} {
 		if p, ok := raw[old]; ok {
@@ -279,10 +297,27 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			}
 		}
 	}
+	if c.layer == "own" {
+		for _, old := range SortedKeys(OldNames) {
+			if _, ok := raw[old]; ok && !slices.Contains(c.OldNames, old) {
+				c.OldNames = append(c.OldNames, old)
+			}
+		}
+	}
 	if p, ok := raw["push_url"]; ok { // moved to [plugins.ntfy]; doctor says how
 		if err := md.PrimitiveDecode(p, &c.OldPushURL); err != nil {
 			return fmt.Errorf("push_url: %w", err)
 		}
+	}
+	if p, ok := raw["digest"]; ok { // moved to [plugins.digest]; still turns it on, and doctor says how
+		if c.layer == "local" || c.layer == "worktree" {
+			return errors.New("digest belongs in the home config, not in .agentctl.toml")
+		}
+		d := map[string]any{}
+		if err := md.PrimitiveDecode(p, &d); err != nil {
+			return fmt.Errorf("digest: %w", err)
+		}
+		c.OldDigest = d
 	}
 	if p, ok := raw["pr_feedback"]; ok { // the old name of auto_pr_feedback; auto_pr_feedback wins
 		if err := md.PrimitiveDecode(p, &c.AutoPRFeedback); err != nil {
@@ -304,20 +339,6 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			if err := c.applyLoops(md, p); err != nil {
 				return fmt.Errorf("loops.%w", err)
 			}
-			continue
-		}
-		if key == "digest" {
-			if c.layer == "local" {
-				return errors.New("digest belongs in the home config, not in .agentctl.toml")
-			}
-			var d DigestConfig
-			if err := md.PrimitiveDecode(p, &d); err != nil {
-				return fmt.Errorf("digest: %w", err)
-			}
-			if err := d.Check(); err != nil {
-				return fmt.Errorf("digest.%w", err)
-			}
-			c.Digest = &d
 			continue
 		}
 		if key == "plugins" && c.layer == "local" {

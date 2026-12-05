@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -182,48 +181,6 @@ func TestAgentEvents(t *testing.T) {
 	if ev := evs[0]; ev.Type != "done" || ev.Machine != "vm-1" || ev.Repo != "o/myapp" || ev.Worktree != "b" || ev.Agent != "claude" ||
 		ev.CostUSD != 3.5 || ev.Task.Labels["note"] != "42" {
 		t.Errorf("event = %+v", ev)
-	}
-}
-
-func TestDigestInfoAndEvent(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "mac")
-	os.MkdirAll(digestDir(), 0o755)
-	// A digest from before digest.json: the name and the first line say it.
-	os.WriteFile(filepath.Join(digestDir(), "2026-11-19-0700.md"),
-		[]byte("Thu 19 Nov 07:00, 1 change in 1 repo (since Wed 18 Nov 07:00)\n\n**A small day.**\n\n## myapp\n\n- **Fix**: one.\n"), 0o644)
-	old, err := readDigest("2026-11-19-0700", true)
-	if err != nil || old.Changes != 1 || old.Repos != 1 || old.Title != "1 change in 1 repo" || old.Summary != "A small day." ||
-		!strings.HasPrefix(old.Text, "**A small day.**") || old.At.Hour() != 7 {
-		t.Errorf("old digest = %+v, %v", old, err)
-	}
-	if _, err := readDigest("../x", false); err == nil {
-		t.Error("a path was taken as a digest id")
-	}
-
-	ew := newEventWatcher()
-	ew.check(nil, nil, nil) // the first look: what is there is no news
-	now := time.Date(2026, 11, 20, 7, 0, 0, 0, time.Local)
-	d := digest{Since: now.Add(-24 * time.Hour), Text: "**Two things.**\n\n## myapp\n\n- **New**: a thing. (#4)",
-		Changes: []repoChanges{{Name: "myapp", Commits: []digestCommit{{}, {}}}}}
-	if _, err := saveDigest(now, &d); err != nil {
-		t.Fatal(err)
-	}
-	if ids := digestIDs(); !reflect.DeepEqual(ids, []string{"2026-11-19-0700", "2026-11-20-0700"}) {
-		t.Errorf("ids = %v", ids)
-	}
-	ew.check(nil, nil, nil)
-	ew.check(nil, nil, nil) // not again
-	evs, _ := readEventLog(0)
-	if len(evs) != 1 || evs[0].Type != "digest" || evs[0].Digest == nil {
-		t.Fatalf("events = %+v", evs)
-	}
-	if g := evs[0].Digest; g.ID != "2026-11-20-0700" || g.Changes != 2 || g.Repos != 1 || g.Summary != "Two things." ||
-		!g.Since.Equal(d.Since) || !strings.Contains(g.Text, "a thing") || g.Page == "" {
-		t.Errorf("digest = %+v", g)
-	}
-	if info, _ := readDigest("2026-11-20-0700", false); info.Text != "" || info.Title != "2 changes in 1 repo" {
-		t.Errorf("without text = %+v", info)
 	}
 }
 

@@ -145,6 +145,14 @@ func (a *app) doctor() error {
 			d.warn("push_url moved to the ntfy plugin: notifications no longer go there",
 				"in "+config.Tilde(home)+": remove push_url, and add these two lines at the end:\n      [plugins.ntfy]\n      "+fmt.Sprintf("topic_url = %q", cfg.OldPushURL))
 		}
+		if cfg.OldDigest != nil {
+			d.warn("[digest] moved to the digest plugin; it still works for now",
+				"in "+config.Tilde(home)+": rename [digest] to [plugins.digest] (with both, [plugins.digest] is the one in use)")
+		}
+		for _, old := range cfg.OldNames {
+			d.warn(fmt.Sprintf("%s is the old name of %s; it stops working after 2027-03-01", old, config.OldNames[old]),
+				fmt.Sprintf("in %s: rename %s to %s", config.Tilde(home), old, config.OldNames[old]))
+		}
 	}
 	known := map[string]bool{}
 	for _, kr := range config.KnownRepos(a.cfg) {

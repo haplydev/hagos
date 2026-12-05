@@ -1,76 +1,56 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
 )
 
-func TestDigestConfig(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", home)
-	dir := filepath.Join(home, "agentctl")
-	os.MkdirAll(dir, 0o755)
-	write := func(name, text string) { os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644) }
-
-	write("config.toml", "[digest]\nat = [\"06:30\"]\nrepos = [\"myapp\"]\n")
-	cfg, err := config.Load(&git.Repo{})
-	if err != nil {
-		t.Fatal(err)
+// gitRepoWithOrigin is a repo with one commit, pushed to a bare origin.
+func gitRepoWithOrigin(t *testing.T) (primary, origin string, run func(dir string, args ...string)) {
+	dir := t.TempDir()
+	run = func(d string, args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", d}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
 	}
-	if cfg.Digest == nil || cfg.Digest.At[0] != "06:30" || cfg.Digest.Repos[0] != "myapp" || cfg.Digest.ModelName() != "sonnet" {
-		t.Errorf("digest = %+v", cfg.Digest)
-	}
-
-	// Without at it comes at 07:00.
-	if got := (config.DigestConfig{}).Schedule().NextAt(time.Date(2026, 11, 12, 8, 0, 0, 0, time.Local)); got != time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local) {
-		t.Errorf("next = %v", got)
-	}
-
-	write("config.toml", "[digest]\nat = [\"7am\"]\n")
-	if _, err := config.Load(&git.Repo{}); err == nil || !strings.Contains(err.Error(), "digest.at") {
-		t.Errorf("bad at: %v", err)
-	}
-
-	write("config.toml", "[repos.myapp.digest]\nat = [\"07:00\"]\n")
-	if _, err := config.Load(&git.Repo{}); err == nil || !strings.Contains(err.Error(), "top level") {
-		t.Errorf("digest in a repo: %v", err)
-	}
-
-	// The hub's digest is the hub's: it does not run on the machines it syncs to.
-	write("config.toml", "")
-	write(config.HubConfigFile, "[digest]\n")
-	if cfg, err := config.Load(&git.Repo{}); err != nil || cfg.Digest != nil {
-		t.Errorf("hub digest = %+v, %v", cfg.Digest, err)
-	}
-
-	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[digest]\n"), 0o644)
-	if _, err := config.Load(&git.Repo{Primary: repo, Name: "x"}); err == nil || !strings.Contains(err.Error(), "home config") {
-		t.Errorf("digest in .agentctl.toml: %v", err)
-	}
+	origin = filepath.Join(dir, "origin.git")
+	primary = filepath.Join(dir, "repo")
+	os.MkdirAll(primary, 0o755)
+	run(dir, "init", "-q", "--bare", "-b", "main", origin)
+	run(primary, "init", "-q", "-b", "main")
+	os.WriteFile(filepath.Join(primary, "a.txt"), []byte("a\n"), 0o644)
+	run(primary, "add", ".")
+	run(primary, "commit", "-qm", "init")
+	run(primary, "remote", "add", "origin", origin)
+	run(primary, "push", "-q", "-u", "origin", "main")
+	run(primary, "remote", "set-head", "origin", "main")
+	return primary, origin, run
 }
 
 func TestRepoChangesSince(t *testing.T) {
-	primary, _, run := gitRepoWithOrigin(t)
+	primary, origin, run := gitRepoWithOrigin(t)
 	// Someone else pushes to origin from another clone.
 	other := filepath.Join(t.TempDir(), "other")
-	origin := filepath.Join(filepath.Dir(primary), "origin.git")
 	run(filepath.Dir(other), "clone", "-q", origin, other)
 	commit := func(file, msg string) {
 		os.WriteFile(filepath.Join(other, file), []byte(msg+"\n"), 0o644)
 		run(other, "add", ".")
 		run(other, "commit", "-qm", msg)
 	}
-	r := config.KnownRepo{Name: "repo", Path: primary}
+	r := repo{Name: "repo", Path: primary}
 	first := repoChangesSince(r, "", time.Now().Add(-time.Hour), true)
 	if first.Ref != "origin/main" || len(first.Commits) != 1 || first.Commits[0].Subject != "init" {
 		t.Fatalf("first = %+v", first)
@@ -348,7 +328,7 @@ func TestDownloadFile(t *testing.T) {
 }
 
 func TestDigestPageAndFiles(t *testing.T) {
-	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
 	now := time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local)
 	d := digest{Since: now.Add(-24 * time.Hour), Text: "agentctl\n- <Queue> work",
 		Changes: []repoChanges{{Name: "agentctl", Commits: []digestCommit{{Subject: "Queue (#41)"}}}},
@@ -366,7 +346,7 @@ func TestDigestPageAndFiles(t *testing.T) {
 	d.PRs[0].Files = []string{"agentctl-41-1.png", "agentctl-41-2.mp4"}
 	html := digestPage(d.head(now), d.body(), d.PRs)
 	for _, want := range []string{"&lt;Queue&gt; work", "#41 Queue &amp; wait", `<img src="agentctl-41-1.png"`, `<video src="agentctl-41-2.mp4"`,
-		`href="../../../" hidden`} {
+		`href="../../../../" hidden`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page has no %q", want)
 		}
@@ -384,30 +364,9 @@ func TestDigestPageAndFiles(t *testing.T) {
 		t.Errorf("text = %q", text)
 	}
 
-	// The phone app serves the page and its files, and nothing else.
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/digest/", handleDigestLatest)
-	mux.HandleFunc("GET /api/digests/{stamp}/{file...}", handleDigestFile)
-	get := func(path string) *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
-		return w
-	}
-	if w := get("/api/digest/"); w.Code != http.StatusFound || w.Header().Get("Location") != "../digests/2026-11-13-0700/" {
-		t.Errorf("latest: %d %q", w.Code, w.Header().Get("Location"))
-	}
-	if w := get("/api/digests/2026-11-13-0700/"); w.Code != 200 || !strings.Contains(w.Body.String(), "&lt;Queue&gt;") {
-		t.Errorf("page: %d", w.Code)
-	}
-	if w := get("/api/digests/2026-11-13-0700/agentctl-41-1.png"); w.Code != 200 || w.Body.String() != "png" ||
-		!strings.Contains(w.Header().Get("Content-Security-Policy"), "sandbox") || w.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Errorf("picture: %d %q %v", w.Code, w.Body.String(), w.Header())
-	}
-	for _, bad := range []string{"/api/digests/2026-11-13-0700/missing.png", "/api/digests/x/index.html",
-		"/api/digests/2026-11-13-0700/..%2f..%2fdigest.json", "/api/digests/2026-11-13-0700/a/b.png"} {
-		if w := get(bad); w.Code != http.StatusNotFound {
-			t.Errorf("%s: %d", bad, w.Code)
-		}
+	// The page that leads the phone app to the newest digest.
+	if index, _ := os.ReadFile(filepath.Join(pagesDir(), "index.html")); !strings.Contains(string(index), `url=2026-11-13-0700/"`) {
+		t.Errorf("index = %s", index)
 	}
 
 	// Old digests go, folder and all.
@@ -421,5 +380,236 @@ func TestDigestPageAndFiles(t *testing.T) {
 	}
 	if n := len(digestFiles()); n != keepDigests {
 		t.Errorf("%d digests kept", n)
+	}
+}
+
+func TestConfig(t *testing.T) {
+	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"at": ["06:30"], "repos": ["myapp"]}`)
+	c, err := loadConfig()
+	if err != nil || c.At[0] != "06:30" || c.Repos[0] != "myapp" || c.Model != "sonnet" {
+		t.Errorf("config = %+v, %v", c, err)
+	}
+	// Without at it comes at 07:00, on the days asked for.
+	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"days": ["mon"]}`)
+	c, _ = loadConfig()
+	thu := time.Date(2026, 11, 12, 8, 0, 0, 0, time.Local)
+	if got := c.nextAt(thu); got != time.Date(2026, 11, 16, 7, 0, 0, 0, time.Local) {
+		t.Errorf("next = %v", got)
+	}
+	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
+	c, _ = loadConfig()
+	if got := c.nextAt(thu); got != time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local) {
+		t.Errorf("next = %v", got)
+	}
+	for conf, want := range map[string]string{
+		`{"at": ["7am"]}`:          "plugins.digest.at",
+		`{"days": ["monday"]}`:     "plugins.digest.days",
+		`{"model": "--dangerous"}`: "plugins.digest.model",
+		`{"at": "07:00"}`:          "[plugins.digest]",
+	} {
+		t.Setenv("AGENTCTL_PLUGIN_CONFIG", conf)
+		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", conf, err)
+		}
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"describe"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Hooks []string `json:"hooks"`
+		Page  string   `json:"page"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &d); err != nil || strings.Join(d.Hooks, ",") != "watch,doctor" || d.Page == "" {
+		t.Errorf("describe = %s (%v)", out.String(), err)
+	}
+}
+
+// fakeWorld is the world without claude, gh or agentctl.
+func fakeWorld(repos []repo, notes *[]notice) *world {
+	return &world{
+		repos:     func(context.Context) ([]repo, error) { return repos, nil },
+		summarize: func(string, digest) (string, error) { return "**All good.**\n\n## repo\n\n- **Init**: it starts.", nil },
+		prs:       func([]repoChanges) []digestPR { return nil },
+		notify: func(n notice) error {
+			*notes = append(*notes, n)
+			return nil
+		},
+	}
+}
+
+func TestWatchSendsWhenDue(t *testing.T) {
+	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	primary, _, run := gitRepoWithOrigin(t)
+	run(primary, "config", "user.name", "t") // the commits are yours
+	var notes []notice
+	w := fakeWorld([]repo{{Name: "repo", Path: primary}}, &notes)
+	cfg, _ := loadConfig()
+	ctx := context.Background()
+
+	// The first look only notes the time: the first digest covers from there.
+	start := time.Date(2026, 11, 12, 8, 0, 0, 0, time.Local)
+	if err := tick(ctx, w, cfg, start); err != nil || !loadState().Last.Equal(start) {
+		t.Fatalf("first tick: %v, last %v", err, loadState().Last)
+	}
+	// Not due yet.
+	if err := tick(ctx, w, cfg, start.Add(time.Hour)); err != nil || len(notes) != 0 {
+		t.Fatalf("early tick: %v, %d notes", err, len(notes))
+	}
+	// Due: the commit from before (since a day back, there was no head) is new.
+	st := loadState()
+	st.Last = time.Now().Add(-48 * time.Hour)
+	saveState(st)
+	now := time.Now()
+	if err := tick(ctx, w, cfg, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0].Title != "1 change in 1 repo" || notes[0].Page != digestStamp(now)+"/" || !strings.Contains(notes[0].Body, "All good.") {
+		t.Fatalf("notes = %+v", notes)
+	}
+	if info, err := readDigest(digestStamp(now), true); err != nil || info.Summary != "All good." {
+		t.Errorf("saved = %+v, %v", info, err)
+	}
+	if st := loadState(); !st.Last.Equal(now) || st.Heads[primary] == "" {
+		t.Errorf("state = %+v", st)
+	}
+	// Nothing new: nothing is sent, but the time moves on.
+	later := now.Add(48 * time.Hour)
+	if err := tick(ctx, w, cfg, later); err != nil || len(notes) != 1 || !loadState().Last.Equal(later) {
+		t.Errorf("again: %v, %d notes", err, len(notes))
+	}
+}
+
+func TestSendWaitsForAnother(t *testing.T) {
+	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	unlock, err := lock()
+	if err != nil || unlock == nil {
+		t.Fatalf("lock: %v", err)
+	}
+	defer unlock()
+	var notes []notice
+	w := fakeWorld(nil, &notes)
+	cfg, _ := loadConfig()
+	if _, err := sendDigest(context.Background(), w, cfg, time.Now()); !errors.Is(err, errBusy) {
+		t.Errorf("send while another runs: %v", err)
+	}
+	// The watch skips it quietly; the one that holds the lock moves Last on.
+	st := state{Last: time.Now().Add(-72 * time.Hour)}
+	saveState(st)
+	if err := tick(context.Background(), w, cfg, time.Now()); err != nil {
+		t.Errorf("tick while another runs: %v", err)
+	}
+}
+
+func TestWatchNotifiesOnStdout(t *testing.T) {
+	var out bytes.Buffer
+	w := newWorld(&out, true)
+	if err := w.notify(notice{Title: "3 changes", Body: "a\nb", Page: "x/"}); err != nil {
+		t.Fatal(err)
+	}
+	var line struct {
+		Notify notice `json:"notify"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &line); err != nil || line.Notify.Title != "3 changes" || line.Notify.Page != "x/" ||
+		strings.Count(out.String(), "\n") != 1 {
+		t.Errorf("line = %q (%v)", out.String(), err)
+	}
+}
+
+func TestMigrate(t *testing.T) {
+	core := t.TempDir()
+	t.Setenv("AGENTCTL_PLUGIN_STATE", filepath.Join(core, "plugins", "digest"))
+	os.MkdirAll(filepath.Join(core, "digests", "2026-11-13-0700"), 0o755)
+	os.WriteFile(filepath.Join(core, "digests", "2026-11-13-0700.md"), []byte("Fri 13 Nov 07:00, 1 change in 1 repo\n\n**Hi.**\n"), 0o644)
+	os.WriteFile(filepath.Join(core, "digests", "2026-11-13-0700", "index.html"), []byte("<p>hi</p>"), 0o644)
+	os.WriteFile(filepath.Join(core, "digest.json"), []byte(`{"last":"2026-11-13T07:00:00Z","heads":{"/r":"abc"}}`), 0o644)
+	if err := migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if st := loadState(); st.Heads["/r"] != "abc" || st.Last.IsZero() {
+		t.Errorf("state = %+v", st)
+	}
+	if ids := digestIDs(); len(ids) != 1 || ids[0] != "2026-11-13-0700" || latestDigestPage() == "" {
+		t.Errorf("digests = %v", ids)
+	}
+	if !fileExists(filepath.Join(pagesDir(), "index.html")) {
+		t.Error("no index page after the move")
+	}
+	// Once only: new old files are left alone.
+	os.WriteFile(filepath.Join(core, "digest.json"), []byte(`{"heads":{"/r":"new"}}`), 0o644)
+	if err := migrate(); err != nil || loadState().Heads["/r"] != "abc" {
+		t.Errorf("second migrate: %v, %+v", err, loadState())
+	}
+}
+
+func TestCommands(t *testing.T) {
+	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("AGENTCTL_PLUGIN_ON", "false")
+	ctx := context.Background()
+	var out bytes.Buffer
+	if err := run(ctx, nil, &out, &out); err != nil || !strings.Contains(out.String(), "Add [plugins.digest]") {
+		t.Errorf("show without digests: %v %q", err, out.String())
+	}
+	out.Reset()
+	if err := run(ctx, []string{"list", "-o", "json"}, &out, &out); err != nil || strings.TrimSpace(out.String()) != "[]" {
+		t.Errorf("list: %v %q", err, out.String())
+	}
+	if err := run(ctx, []string{"send", "-o", "json"}, &out, &out); err == nil || !strings.Contains(err.Error(), "output format") {
+		t.Errorf("send -o json: %v", err)
+	}
+	if err := run(ctx, []string{"show", "nope"}, &out, &out); err == nil || !strings.Contains(err.Error(), "not a digest") {
+		t.Errorf("show nope: %v", err)
+	}
+	if err := run(ctx, []string{"bogus"}, &out, &out); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Errorf("bogus: %v", err)
+	}
+	now := time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local)
+	d := digest{Since: now.Add(-24 * time.Hour), Text: "**Hi.**", Changes: []repoChanges{{Name: "a", Commits: []digestCommit{{Subject: "x"}}}}}
+	if _, err := saveDigest(now, &d); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run(ctx, []string{"-o", "json"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	var info digestInfo
+	if err := json.Unmarshal(out.Bytes(), &info); err != nil || info.ID != "2026-11-13-0700" || info.Summary != "Hi." || info.Text == "" {
+		t.Errorf("show -o json = %s (%v)", out.String(), err)
+	}
+}
+
+func TestReadDigest(t *testing.T) {
+	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	os.MkdirAll(pagesDir(), 0o755)
+	// A digest from before digest.json: the name and the first line say it.
+	os.WriteFile(filepath.Join(pagesDir(), "2026-11-19-0700.md"),
+		[]byte("Thu 19 Nov 07:00, 1 change in 1 repo (since Wed 18 Nov 07:00)\n\n**A small day.**\n\n## myapp\n\n- **Fix**: one.\n"), 0o644)
+	old, err := readDigest("2026-11-19-0700", true)
+	if err != nil || old.Changes != 1 || old.Repos != 1 || old.Title != "1 change in 1 repo" || old.Summary != "A small day." ||
+		!strings.HasPrefix(old.Text, "**A small day.**") || old.At.Hour() != 7 {
+		t.Errorf("old digest = %+v, %v", old, err)
+	}
+	if _, err := readDigest("../x", false); err == nil {
+		t.Error("a path was taken as a digest id")
+	}
+	now := time.Date(2026, 11, 20, 7, 0, 0, 0, time.Local)
+	d := digest{Since: now.Add(-24 * time.Hour), Text: "**Two things.**\n\n## myapp\n\n- **New**: a thing. (#4)",
+		Changes: []repoChanges{{Name: "myapp", Commits: []digestCommit{{}, {}}}}}
+	if _, err := saveDigest(now, &d); err != nil {
+		t.Fatal(err)
+	}
+	if ids := digestIDs(); strings.Join(ids, ",") != "2026-11-19-0700,2026-11-20-0700" {
+		t.Errorf("ids = %v", ids)
+	}
+	g, err := readDigest("2026-11-20-0700", true)
+	if err != nil || g.Changes != 2 || g.Repos != 1 || g.Summary != "Two things." || !g.Since.Equal(d.Since) ||
+		!strings.Contains(g.Text, "a thing") || g.Page == "" {
+		t.Errorf("digest = %+v, %v", g, err)
+	}
+	if info, _ := readDigest("2026-11-20-0700", false); info.Text != "" || info.Title != "2 changes in 1 repo" {
+		t.Errorf("without text = %+v", info)
 	}
 }
