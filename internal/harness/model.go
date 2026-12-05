@@ -35,7 +35,7 @@ func ChoicesFor(kind string) (c AgentChoices, ok bool) {
 	return c, h.Model || h.Efforts != nil
 }
 
-// PiEfforts are the thinking effort levels supported by pi and oh-my-pi.
+// PiEfforts are the thinking effort levels pi supports.
 var PiEfforts = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 // HarnessModel is the model name a harness takes for provider/model. Claude
@@ -55,7 +55,7 @@ func HarnessModel(kind, model string) (string, error) {
 				shown = append(shown, p)
 			}
 		}
-		return "", fmt.Errorf("%s runs %s models only, not %s (%s run any provider's)", h.Name, strings.Join(shown, ", "), model, strings.Join(AnyProvider(), ", "))
+		return "", fmt.Errorf("%s runs %s models only, not %s (%s runs any provider's)", h.Name, strings.Join(shown, ", "), model, strings.Join(AnyProvider(), ", "))
 	}
 	return name, nil
 }

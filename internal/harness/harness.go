@@ -17,9 +17,16 @@ import (
 // model choices is in its entry in harnesses. herdr must know the kind
 // (herdr agent start --help lists them), since it starts the agent and tells
 // when it waits.
+//
+// A new harness is a new entry here and nothing more: it is Tier2. It
+// starts, gets its first prompt, the agentctl skill and --model/--effort,
+// and herdr tells its status. Reading its logs (cost, last_reply) or giving
+// it /destroy is code agentctl must keep up with each release of the CLI,
+// so only Tier1 harnesses get that promise.
 type Harness struct {
 	Name string // in the config and -H: claude-code
 	Kind string // the herdr agent kind, which is also its program: claude
+	Tier Tier
 
 	// Providers are the providers whose models it runs, and it takes the
 	// model name without the provider. nil: it runs any provider's and
@@ -46,9 +53,37 @@ type Harness struct {
 	RexApp      string // what it calls itself in Rex's status records
 }
 
+// Tier is how much agentctl promises for a harness.
+type Tier int
+
+const (
+	// TierOther is a herdr agent kind agentctl does not know: it starts,
+	// with the prompt as its last argument, and that is all.
+	TierOther Tier = iota
+	// Tier1 harnesses get all agentctl has: cost and last_reply from their
+	// session logs, /destroy without the model, and fixture tests and
+	// doctor checks that catch it when an update changes their log format.
+	Tier1
+	// Tier2 harnesses start with a prompt, the skill and --model/--effort,
+	// and herdr tells their status. Anything more agentctl reads from them
+	// (logs, model lists, plan limits) is best effort: it may stop working
+	// when the CLI changes, and agentctl doctor says so when it notices.
+	Tier2
+)
+
+func (t Tier) String() string {
+	switch t {
+	case Tier1:
+		return "tier 1"
+	case Tier2:
+		return "tier 2"
+	}
+	return "other"
+}
+
 var harnesses = []Harness{
 	{
-		Name: "claude-code", Kind: "claude",
+		Name: "claude-code", Kind: "claude", Tier: Tier1,
 		Providers: []string{"anthropic"}, Model: true,
 		Efforts:     list("low", "medium", "high", "xhigh", "max"),
 		Effort:      flag("--effort"),
@@ -57,7 +92,7 @@ var harnesses = []Harness{
 		TitlePrefix: "Claude Code", RexApp: "claude-code",
 	},
 	{
-		Name: "codex", Kind: "codex",
+		Name: "codex", Kind: "codex", Tier: Tier2,
 		Providers: []string{"openai", "openai-codex"}, Model: true,
 		Efforts:  func() []string { return CodexChoices().Efforts },
 		Effort:   func(e string) []string { return []string{"-c", "model_reasoning_effort=" + e} },
@@ -66,7 +101,7 @@ var harnesses = []Harness{
 		RexApp: "codex",
 	},
 	{
-		Name: "pi-coding-agent", Kind: "pi",
+		Name: "pi-coding-agent", Kind: "pi", Tier: Tier1,
 		Model:    true,
 		Efforts:  list(PiEfforts...),
 		Effort:   flag("--thinking"),
@@ -76,23 +111,7 @@ var harnesses = []Harness{
 		TitlePrefix:  "π - ",
 	},
 	{
-		// oh-my-pi, a fork of pi that keeps its flags. Its thinking levels
-		// are taken to be pi's.
-		Name: "oh-my-pi", Kind: "omp",
-		Model:    true,
-		Efforts:  list(PiEfforts...),
-		Effort:   flag("--thinking"),
-		SkillDir: ".omp/agent/skills", SetupDir: ".omp/agent",
-	},
-	{
-		// opencode reads skills in ~/.claude/skills too, so it needs no
-		// copy of its own. Its first argument is a folder, not a prompt.
-		Name: "opencode", Kind: "opencode",
-		Model:      true,
-		PromptFlag: "--prompt",
-	},
-	{
-		Name: "antigravity", Kind: "agy",
+		Name: "antigravity", Kind: "agy", Tier: Tier2,
 		Providers: []string{"google", "anthropic", "openai"}, Model: true,
 		Efforts:    list("low", "medium", "high", "xhigh", "max"),
 		Effort:     flag("--effort"),
@@ -115,8 +134,9 @@ func All() []Harness {
 }
 
 // For finds a harness by its name or its herdr kind. ok is false for
-// one agentctl does not know: then Name and Kind are s, and it has nothing
-// else (herdr starts more kinds than agentctl knows).
+// one agentctl does not know: then Name and Kind are s, its Tier is
+// TierOther, and it has nothing else (herdr starts more kinds than agentctl
+// knows).
 func For(s string) (h Harness, ok bool) {
 	for _, h := range harnesses {
 		if s == h.Name || s == h.Kind {

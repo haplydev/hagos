@@ -42,7 +42,7 @@ agentctl github 30                # GitHub issue (also #30, gh-30, issue-30, own
 agentctl https://linear.app/...   # issue URL (Linear, Sentry or GitHub)
 agentctl "fix the flaky test"     # free text
 agentctl --here ENG-123           # current checkout and branch, no worktree
-agentctl -H codex ENG-123         # another harness: claude-code (default), codex, pi-coding-agent, oh-my-pi, opencode, antigravity
+agentctl -H codex ENG-123         # another harness: claude-code (default), codex, pi-coding-agent, antigravity
 agentctl -m anthropic/opus -e high ENG-123  # pick the model (provider/model) and effort
 agentctl -H pi-coding-agent -m anthropic/opus ENG-123  # pi with a Claude model
 agentctl --ship ENG-123           # the agent opens a PR when it is done (auto_ship = true for always)
@@ -98,9 +98,22 @@ Running `agentctl ENG-123` again reuses the worktree and points you to the runni
 
 ## Harness and model
 
-The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent`, `oh-my-pi` (`omp`), `opencode` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`cursor`, `amp`, ...) start too, but without the agentctl skill. To add a harness, add an entry to `harnesses` in `internal/harness/harness.go`.
+The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`cursor`, `amp`, ...) start too, but without the agentctl skill.
 
-The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent`, `oh-my-pi` and `opencode` run any provider they are logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
+agentctl does not support every harness equally. Some things it reads from a harness's own files (session logs, model lists), which the harness can change in any release. So there are two tiers:
+
+| | Tier 1: `claude-code`, `pi-coding-agent` | Tier 2: `codex`, `antigravity` | Other Herdr kinds |
+|---|---|---|---|
+| Start with the prompt, status from Herdr | yes | yes | yes |
+| agentctl skill, `--model`, `--effort` | yes | yes | no |
+| Cost and `last_reply` from session logs | yes, tested | best effort (Antigravity; not Codex) | no |
+| `/destroy` without the model | yes | no | no |
+
+Tier 1 is what agentctl promises: tests with sample logs in each format, and `agentctl doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras (Codex models and plan limits, Antigravity cost, replies, folder trust and limits) are best effort: they may stop working when the CLI changes, and doctor warns when it notices. To add a harness, add an entry to `harnesses` in `internal/harness/harness.go`: a new one is tier 2, and needs no code of its own.
+
+`oh-my-pi` and `opencode` were harnesses before; agentctl no longer knows them. `harness = "omp"` (Herdr's kind) still starts oh-my-pi as another Herdr kind, without the skill or `--model`; `harness = "oh-my-pi"` no longer does. opencode reads its first argument as a folder, not a prompt, so pick another harness for it.
+
+The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
 
 The names from before still work: `agent` and `review_agent` in the config (until 2027-03-01; `agentctl doctor` says so), `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names.
 
@@ -146,7 +159,7 @@ A program that follows the agents (a feed, a dashboard) needs no state of its ow
 
 - **`agentctl events --since <cursor> -o json`**: what happened, oldest first: `{"events": [...], "cursor": "..."}`. Give the cursor back as `--since` next time. `--since` also takes a time (`2026-11-21T07:00:00Z`) or how long ago (`90m`, `24h`, `7d`). The watch service writes the events to `~/.local/state/agentctl/events.jsonl` as it finds them, for every machine it follows, and keeps them 30 days. The events are the ones a plugin's event hook gets (see Plugins), without `notify`. A plugin gets them at once; the log is for catching up. The PR events (`pr`, `merged`, `closed`) are found only while a plugin asks for one of them, since they cost GitHub calls.
 - **`agentctl list -o json --all`**: next to the text of the columns, each row has `review_state` (`none`, `needed`, `reviewing`, `outdated`, `clean`, `findings`) and `review_findings`, `cost_usd`, `is_worktree`, `github` (owner/name), `started_at`, `title` (short), `task` (kind, id, the whole prompt in `text`, `labels`, `job`) and `pr` (number, url, state, title; as the watch service last saw it, at most a minute old, and only while a plugin asks for PR events).
-- **`agentctl info <name> -o json`**: also `work`: `base_branch`, the commits since the base (newest first, without merges), `commit_count`, `files`, `insertions`, `deletions` and `uncommitted`. And `github`, `started_at`, `cost_usd` and `task`. And `last_reply`: what the agent answered its last prompt (`text`, `at`), from its session log. A long reply is cut to its last 4000 characters, the end where the agent asks its question, with `truncated: true`. It is left out when the agent has not answered the last prompt yet, for the main checkout, and for harnesses whose logs agentctl does not read (Codex, opencode). While the agent works, it is what it has said so far, so look at `agent.status` too.
+- **`agentctl info <name> -o json`**: also `work`: `base_branch`, the commits since the base (newest first, without merges), `commit_count`, `files`, `insertions`, `deletions` and `uncommitted`. And `github`, `started_at`, `cost_usd` and `task`. And `last_reply`: what the agent answered its last prompt (`text`, `at`), from its session log. A long reply is cut to its last 4000 characters, the end where the agent asks its question, with `truncated: true`. It is left out when the agent has not answered the last prompt yet, for the main checkout, and for harnesses whose logs agentctl does not read (Codex, and other Herdr kinds). While the agent works, it is what it has said so far, so look at `agent.status` too.
 - **`agentctl review <name> --show -o json`**: `state`, `title`, `verdict`, and `findings` with `n`, `title`, `severity`, `where` and `body`. No review yet is `findings: []`, not an error.
 - **`agentctl digest list -o json`** and **`digest show [id] -o json`** (the digest plugin): `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, and with show the Markdown in `text`.
 - **`agentctl loop show <loop> -o json`**: every run that ended, newest first: `id`, `result` (`pr`, `report`, `nothing`, `none`), `body` (the text without its `Result:` line), `cost_usd`, `pr`, `started`. `loop list -o json` has the last run the same way, and `today_usd` and `week_usd`. `-o json` marks no report as read.
@@ -208,7 +221,7 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 3. Without the watch service, a detached process does the removal instead (log: `~/Library/Logs/agentctl-destroy.log`).
 4. You get a notification when it is done.
 
-**`/destroy` in the agent.** In Claude Code and Pi, type `/destroy` in an agentctl worktree: it runs `agentctl destroy` there and prints what it says, without asking the model, so it costs no tokens. `/destroy --force`, `--keep-branch` and `--dry-run` pass on. It only shows up in agents agentctl started. Claude Code gets it from the `agentctl-destroy` mod (in `claude-plugin/`, installed by `make install`; open sessions get it with `/reload-plugins`), Pi from an extension agentctl puts in `~/.pi/agent/extensions/agentctl.ts`. Codex, opencode and Antigravity do not get it, as agentctl knows no way there to run a command without the model (their own commands are prompts for it): tell the agent "destroy yourself", or use the Herdr key (`prefix+shift+k`, below).
+**`/destroy` in the agent.** In Claude Code and Pi, type `/destroy` in an agentctl worktree: it runs `agentctl destroy` there and prints what it says, without asking the model, so it costs no tokens. `/destroy --force`, `--keep-branch` and `--dry-run` pass on. It only shows up in agents agentctl started. Claude Code gets it from the `agentctl-destroy` mod (in `claude-plugin/`, installed by `make install`; open sessions get it with `/reload-plugins`), Pi from an extension agentctl puts in `~/.pi/agent/extensions/agentctl.ts`. Codex and Antigravity do not get it, as agentctl knows no way there to run a command without the model (their own commands are prompts for it): tell the agent "destroy yourself", or use the Herdr key (`prefix+shift+k`, below).
 
 ## Ask the agent
 
@@ -583,4 +596,4 @@ zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_ag
 
 ## Doctor
 
-`agentctl doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, the usage proxy when Claude Code uses it, Antigravity's `statusLine` hook when installed, HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale and the phone app, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.
+`agentctl doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, the usage proxy when Claude Code uses it, Antigravity's `statusLine` hook when installed, that the newest session logs of each harness still parse (cost and replies; a harness update can change them), HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale and the phone app, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.

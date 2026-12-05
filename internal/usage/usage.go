@@ -421,20 +421,28 @@ func codexHome() string {
 
 // Source describes a directory of agent session logs to parse.
 type Source struct {
+	Tool  string // ToolClaude, ...
 	Dir   string
 	Parse func(string) FileUsage
 	Match func(string) bool // nil: any *.jsonl file
+}
+
+func (src Source) match(path string) bool {
+	if src.Match != nil {
+		return src.Match(path)
+	}
+	return strings.HasSuffix(path, ".jsonl")
 }
 
 // DefaultSources returns all standard session log sources on this machine.
 func DefaultSources() []Source {
 	home, _ := os.UserHomeDir()
 	return []Source{
-		{Dir: filepath.Join(ClaudeConfigDir(), "projects"), Parse: ClaudeUsage},
-		{Dir: filepath.Join(codexHome(), "sessions"), Parse: CodexUsage},
-		{Dir: filepath.Join(codexHome(), "archived_sessions"), Parse: CodexUsage},
-		{Dir: filepath.Join(home, ".pi", "agent", "sessions"), Parse: PiUsage},
-		{Dir: filepath.Join(AgyDataDir(), "brain"), Parse: AgyUsage, Match: func(p string) bool { return filepath.Base(p) == "transcript.jsonl" }},
+		{Tool: ToolClaude, Dir: filepath.Join(ClaudeConfigDir(), "projects"), Parse: ClaudeUsage},
+		{Tool: ToolCodex, Dir: filepath.Join(codexHome(), "sessions"), Parse: CodexUsage},
+		{Tool: ToolCodex, Dir: filepath.Join(codexHome(), "archived_sessions"), Parse: CodexUsage},
+		{Tool: ToolPi, Dir: filepath.Join(home, ".pi", "agent", "sessions"), Parse: PiUsage},
+		{Tool: ToolAntigravity, Dir: filepath.Join(AgyDataDir(), "brain"), Parse: AgyUsage, Match: func(p string) bool { return filepath.Base(p) == "transcript.jsonl" }},
 	}
 }
 
@@ -467,11 +475,7 @@ func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 			if err != nil || d.IsDir() {
 				return nil
 			}
-			if src.Match != nil {
-				if !src.Match(path) {
-					return nil
-				}
-			} else if !strings.HasSuffix(path, ".jsonl") {
+			if !src.match(path) {
 				return nil
 			}
 			info, err := d.Info()

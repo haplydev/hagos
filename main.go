@@ -162,9 +162,9 @@ Options:
                       treat the issue ID as Linear / Sentry / GitHub
   -H, --harness NAME  {harness}
   -m, --model MODEL   {model}
-  -e, --effort LEVEL  how hard the model thinks (claude-code: low, medium,
-                      high, xhigh, max; codex: low ... xhigh;
-                      pi-coding-agent and oh-my-pi: off ... max)
+  -e, --effort LEVEL  how hard the model thinks (claude-code and antigravity:
+                      low, medium, high, xhigh, max; codex: low ... xhigh;
+                      pi-coding-agent: off ... max)
   -f, --focus         focus the new tab in Herdr
   --attach FILE       give the agent a file with the task, like a screenshot
                       (copied to .agentctl/uploads in the worktree; repeat
