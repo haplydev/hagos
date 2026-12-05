@@ -202,6 +202,24 @@ func TestCommandsSkipFIFO(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Commands hangs on a FIFO")
 	}
+	// The folders themselves can be FIFOs too. os.ReadDir opens a folder
+	// with O_DIRECTORY, so a FIFO fails at once and does not block.
+	cwd = t.TempDir()
+	os.MkdirAll(filepath.Join(cwd, ".claude"), 0o755)
+	for _, p := range []string{".claude/commands", ".claude/skills"} {
+		if err := syscall.Mkfifo(filepath.Join(cwd, p), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	go func() { done <- names(Commands("claude", cwd, "", "")) }()
+	select {
+	case got := <-done:
+		if got != "compact context clear" {
+			t.Errorf("FIFO folders: got %s", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Commands hangs on a FIFO folder")
+	}
 }
 
 // A link to a big folder costs little: the list stops after maxLooks.
