@@ -118,6 +118,9 @@ func doctor(ctx context.Context, w *world, cfg config, out io.Writer) error {
 			if !rp.allows("pr") {
 				off = append(off, "fix agents (need pr)")
 			}
+			if cfg.ReleaseNotes && !rp.allows("draft") {
+				off = append(off, "release_notes (needs draft)")
+			}
 			if cfg.Approve && !rp.allows("automerge") {
 				off = append(off, "approve (needs automerge)")
 			}

@@ -98,8 +98,9 @@ func (r *round) run(ctx context.Context) error {
 	return nil
 }
 
-// repo handles one repo's PRs, as far as its autonomy level lets it: fix
-// agents push to ready PRs, so they need pr; approvals need automerge.
+// repo handles one repo's PRs, as far as its autonomy level lets it:
+// release note comments write to GitHub, so they need draft; fix agents
+// push to ready PRs, so they need pr; approvals need automerge.
 func (r *round) repo(ctx context.Context, name string, rp repo) error {
 	dir := rp.Path
 	gh, err := r.w.nameWithOwner(ctx, dir)
@@ -125,7 +126,9 @@ func (r *round) repo(ctx context.Context, name string, rp repo) error {
 	} else if r.cfg.Approve {
 		r.approvals(ctx, dir, gh, prs)
 	}
-	if r.cfg.ReleaseNotes {
+	if r.cfg.ReleaseNotes && !rp.allows("draft") {
+		r.skipf("%s: no release note comments, autonomy = %s (comments on GitHub need draft)", gh, rp.Autonomy)
+	} else if r.cfg.ReleaseNotes {
 		r.releaseNotes(ctx, dir, gh, prs)
 	}
 	if r.cfg.ReviewRequests {

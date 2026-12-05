@@ -11,7 +11,7 @@ import (
 // service) may do in a repo. Each auto_* setting and plugin setting still
 // says whether a thing runs, but none of them goes past this level.
 const (
-	AutonomyLocal     = "local"     // work in the worktree; no push and no PR
+	AutonomyLocal     = "local"     // work in the worktree; no push, no PR, no GitHub comments
 	AutonomyDraft     = "draft"     // also push to and open draft PRs
 	AutonomyPR        = "pr"        // also open ready PRs and answer PR comments
 	AutonomyAutomerge = "automerge" // also turn on auto-merge and approve PRs
@@ -22,7 +22,7 @@ var AutonomyLevels = []string{AutonomyLocal, AutonomyDraft, AutonomyPR, Autonomy
 
 // autonomyText says what each level lets unattended work do.
 var autonomyText = map[string]string{
-	AutonomyLocal:     "works in its worktree; never pushes or opens a PR",
+	AutonomyLocal:     "works in its worktree; never pushes, opens a PR or comments on GitHub",
 	AutonomyDraft:     "may push and open draft PRs; no ready PRs, no auto-merge",
 	AutonomyPR:        "may open ready PRs and answer PR comments; no auto-merge or approvals",
 	AutonomyAutomerge: "may open PRs, turn on auto-merge and approve PRs",

@@ -308,6 +308,19 @@ func TestRoundAutonomy(t *testing.T) {
 	}
 }
 
+// release_notes comments on GitHub, so it needs autonomy draft.
+func TestRoundReleaseNotesAutonomy(t *testing.T) {
+	for level, want := range map[string]int{"local": 0, "draft": 1} {
+		setup(t)
+		f := &fake{repos: map[string]string{"app": "/r/app"}, autonomy: map[string]string{"app": level}, prs: map[string][]pr{"/r/app": {minorPR(1, "a")}},
+			claude: "React 19.1 deprecates `findDOMNode`.\n"}
+		runRound(t, f, testConfig(t, `{"repos":["app"],"release_notes":true}`))
+		if f.called("claude") != want || len(f.comments) != want {
+			t.Errorf("autonomy %s: claude %d, comments %d; want %d", level, f.called("claude"), len(f.comments), want)
+		}
+	}
+}
+
 // A repo that wants two approvals still says REVIEW_REQUIRED after yours:
 // one approval per commit, not one each round. A failed one is tried again.
 func TestRoundApprovesOnce(t *testing.T) {

@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -176,7 +175,9 @@ func (a *app) doctor() error {
 		} else {
 			d.ok(fmt.Sprintf("[repos.%s] → %s", name, config.Tilde(r.Primary)))
 			ignored = append(ignored, cfg.Ignored...)
-			d.checkAutonomy(name, cfg)
+			if a.r == nil || name != a.r.Name {
+				d.checkAutonomy(name, cfg) // this repo's comes under "This repo"
+			}
 		}
 	}
 	if slices.Sort(ignored); len(ignored) > 0 {
@@ -422,24 +423,32 @@ func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
 }
 
 // requiredChecks counts the status checks a PR into branch must pass, from
-// both rulesets and classic branch protection.
+// rulesets and classic branch protection; a check both require counts once.
 func requiredChecks(slug, branch string) (int, error) {
 	path := "repos/" + slug + "/rules/branches/" + branch
-	out, err := exec.Command("gh", "api", path, "--jq", `[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks | length] | add // 0`).Output()
+	out, err := exec.Command("gh", "api", path, "--jq", `.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context`).Output()
 	if err != nil {
 		return 0, fmt.Errorf("gh api %s: %s", path, git.GHError(err))
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil {
-		return 0, fmt.Errorf("gh api %s: %q is no number", path, out)
-	}
+	names := lines(string(out))
 	path = "repos/" + slug + "/branches/" + branch
-	out, err = exec.Command("gh", "api", path, "--jq", `(.protection.required_status_checks.contexts // []) + [(.protection.required_status_checks.checks // [])[] | .context] | unique | length`).Output()
-	if err != nil {
-		return n, nil // rulesets alone are fine; an old GitHub Enterprise may not have this
+	// Rulesets alone are fine; an old GitHub Enterprise may not have this.
+	if out, err := exec.Command("gh", "api", path, "--jq", `(.protection.required_status_checks.contexts // [])[], (.protection.required_status_checks.checks // [])[].context`).Output(); err == nil {
+		names = append(names, lines(string(out))...)
 	}
-	m, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	return n + m, nil
+	slices.Sort(names)
+	return len(slices.Compact(names)), nil
+}
+
+// lines are the lines of s that are not blank, trimmed.
+func lines(s string) []string {
+	var out []string
+	for l := range strings.Lines(s) {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 // checkSystemd checks the watch service on Linux.
