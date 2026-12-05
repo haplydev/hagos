@@ -41,6 +41,7 @@ type LoopConfig struct {
 	mine    map[string]bool // keys a home config set: the repo's .agentctl.toml does not change them
 	set     map[string]bool // keys any config file set: the prompt file's defaults do not change them
 	tmplErr string          // the prompt file's defaults cannot be read
+	skipped []string        // keys of hub.toml this agentctl does not know: the loop does not run
 }
 
 // applyLoops merges [loops.<loop>] key by key, so the home config can turn
@@ -59,7 +60,16 @@ func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 			return fmt.Errorf("%s: a loop name is lower case letters, digits and dashes", name)
 		}
 		l := c.Loops[name]
-		if err := l.apply(md, loops[name], c.layer == "local"); err != nil {
+		// A skipped key may limit the loop (a cap, a guard), so the loop
+		// does not run without it: Problem says so.
+		skipKey := func(key string) bool {
+			if !c.skipUnknown("loops." + name + "." + key) {
+				return false
+			}
+			l.skipped = append(l.skipped, key)
+			return true
+		}
+		if err := l.apply(md, loops[name], c.layer == "local", skipKey); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		switch c.layer {
@@ -73,7 +83,9 @@ func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 	return nil
 }
 
-func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repoFile bool) error {
+// apply sets the keys raw has. skip, if not nil, tells whether an unknown
+// key is skipped instead of an error.
+func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repoFile bool, skip func(key string) bool) error {
 	v := reflect.ValueOf(l).Elem()
 	known := map[string]bool{"agent": true}
 	// agent is the old name of harness. It is read as harness, so set and
@@ -118,8 +130,8 @@ func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repo
 			return fmt.Errorf("%s: %w", key, err)
 		}
 	}
-	for k := range raw {
-		if !known[k] {
+	for _, k := range SortedKeys(raw) {
+		if !known[k] && (skip == nil || !skip(k)) {
 			return fmt.Errorf("unknown key %q", k)
 		}
 	}
@@ -199,7 +211,7 @@ func ParseLoopTemplate(front string) (LoopConfig, error) {
 			return t, fmt.Errorf("%s belongs in the config, not in the template", k)
 		}
 	}
-	err = t.apply(md, raw, false)
+	err = t.apply(md, raw, false, nil)
 	return t, err
 }
 
@@ -277,6 +289,9 @@ func (l *LoopConfig) SetHome(home bool) { l.home = home }
 // Problem says why a loop that is on cannot run, or "".
 func (l LoopConfig) Problem() string {
 	switch {
+	case len(l.skipped) > 0:
+		return fmt.Sprintf("%s has keys for it that this agentctl does not know (%s); update agentctl here: agentctl machine sync, on the hub",
+			HubConfigFile, ShowKeys(l.skipped))
 	case l.tmplErr != "":
 		return l.tmplErr
 	case l.Prompt == "" && l.PromptFile == "":

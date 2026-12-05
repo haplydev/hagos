@@ -85,6 +85,94 @@ func TestConfigValidationErrors(t *testing.T) {
 	}
 }
 
+// A hub with a newer agentctl may write keys this one does not know into
+// hub.toml. They are skipped and listed, so the machine keeps working. In the
+// machine's own files they are still an error.
+func TestHubConfigSkipsUnknownKeys(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(home, "agentctl", name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(HubConfigFile, `
+default_machine = "vm-1"
+new_top = true
+[repos.myrepo]
+dev = "make dev"
+new_repo_key = "x"
+[repos.myrepo.loops.nightly]
+every = "24h"
+prompt = "look around"
+new_loop_key = 2
+[repos.other]
+other_key = 1
+`)
+	repo := t.TempDir()
+	cfg, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"})
+	if err != nil {
+		t.Fatalf("hub.toml with unknown keys: %v", err)
+	}
+	want := []string{"new_top", "repos.myrepo.loops.nightly.new_loop_key", "repos.myrepo.new_repo_key"}
+	if !reflect.DeepEqual(cfg.Ignored, want) {
+		t.Errorf("Ignored = %q, want %q", cfg.Ignored, want)
+	}
+	if cfg.DefaultMachine != "vm-1" || cfg.Dev != "make dev" || cfg.Loops["nightly"].Every != "24h" {
+		t.Errorf("the known keys are not applied: %+v", cfg)
+	}
+	// The key may limit the loop, so the loop does not run without it.
+	if p := cfg.Loops["nightly"].Problem(); !strings.Contains(p, "new_loop_key") {
+		t.Errorf("Problem() = %q, want it to name new_loop_key", p)
+	}
+	if cfg, err := Load(&git.Repo{}); err != nil || !reflect.DeepEqual(cfg.Ignored, []string{"new_top"}) {
+		t.Errorf("outside a repo: Ignored = %q, err = %v", cfg.Ignored, err)
+	}
+
+	// The machine's own config.toml is checked as before.
+	for _, bad := range []string{
+		"new_top = true\n",
+		"[repos.myrepo]\nnew_repo_key = 1\n",
+		"[repos.myrepo.loops.nightly]\nnew_loop_key = 2\n",
+	} {
+		write("config.toml", bad)
+		if _, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"}); err == nil || !strings.Contains(err.Error(), "unknown key") {
+			t.Errorf("config.toml %q: err = %v, want unknown key", bad, err)
+		}
+	}
+	// And a broken value in hub.toml is still an error: only keys are skipped.
+	write("config.toml", "")
+	write(HubConfigFile, "auto_ship = \"yes\"\nnew_top = 1\n")
+	if _, err := Load(&git.Repo{}); err == nil {
+		t.Error("auto_ship = \"yes\" in hub.toml loads")
+	}
+}
+
+// A loop key from hub.toml may hold control characters: Problem() quotes it
+// before it reaches loop list or the watch log.
+func TestSkippedLoopKeyIsQuoted(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := "[repos.myrepo.loops.nightly]\nevery = \"24h\"\nprompt = \"x\"\n\"evil\\u001b[2J\" = 1\n"
+	if err := os.WriteFile(filepath.Join(home, "agentctl", HubConfigFile), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(&git.Repo{Name: "myrepo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.Loops["nightly"].Problem()
+	if !strings.Contains(p, `"evil\x1b[2J"`) || strings.Contains(p, "\x1b") {
+		t.Errorf("Problem() = %q", p)
+	}
+}
+
 func TestParseSettingAndWorktreeLayer(t *testing.T) {
 	vals := map[string]any{}
 	for _, arg := range []string{
