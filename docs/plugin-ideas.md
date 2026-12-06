@@ -52,7 +52,7 @@ Core: nothing. The `review` event has the finding titles (at most 20); the full 
 
 ## 4. inbox: issues start themselves ([#85](https://github.com/hanse/agentctl/issues/85))
 
-Built: `plugins/inbox/`, see the README. Only what happens after it first sees a repo counts (the issue's timeline says when a label or assignment came), so it does not empty the issue list. "One you open yourself" is off by default (`mine`): agents open issues as you too, and each of those would start at once. A split needs `autonomy = "pr"`, since it opens issues.
+Built: `plugins/inbox/`, see the README. Only what happens after it first sees a repo counts (the issue's timeline says when a label or assignment came), so it does not empty the issue list. "One you open yourself" is off by default (`mine`): agents open issues as you too, and each of those would start at once. A split needs `autonomy = "pr"`, since it opens issues. Only labels and assignments you make count (`others` for the rest): anyone with triage rights, or an issue template, can set a label.
 
 `pick-random-issue` runs on a timer, and runs dry. You also type "Github issue 134" by hand.
 

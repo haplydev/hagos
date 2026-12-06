@@ -20,6 +20,9 @@ type state struct {
 	// Done is the issues it started or left alone for good (lower-case
 	// owner/name#N, and " split" for a split), oldest first.
 	Done []string `json:"done"`
+	// Told is the starts it refused and sent a notification about, so it
+	// says so once. They are not done: they start when the reason is gone.
+	Told []string `json:"told,omitempty"`
 }
 
 // doneKept is how many issues the state remembers. agentctl remembers the
@@ -31,6 +34,14 @@ func (st *state) done(key string) bool { return slices.Contains(st.Done, key) }
 func (st *state) markDone(key string) {
 	if !st.done(key) {
 		st.Done = append(st.Done, key)
+	}
+}
+
+func (st *state) isTold(key string) bool { return slices.Contains(st.Told, key) }
+
+func (st *state) markTold(key string) {
+	if !st.isTold(key) {
+		st.Told = append(st.Told, key)
 	}
 }
 
@@ -59,6 +70,7 @@ func loadState() (*state, error) {
 // save writes the state through a temp file, so a crash leaves the old one.
 func (st *state) save() error {
 	st.Done = st.Done[max(0, len(st.Done)-doneKept):]
+	st.Told = st.Told[max(0, len(st.Told)-doneKept):]
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
 		return err
 	}

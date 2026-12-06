@@ -540,6 +540,7 @@ label = "agent"              # an issue that gets this label starts; the default
 split_label = "agent:split"  # this one starts an agent that splits the issue; the default
 assigned = true              # an issue assigned to you starts; the default
 mine = false                 # every issue you open starts, also the ones agents open as you
+others = false               # also labels and assignments other people make
 ship = true                  # like --ship; the default
 repos = []                   # only these repos (names as agentctl repos shows them); default all
 poll = 60                    # seconds between looks; the default
@@ -547,8 +548,9 @@ poll = 60                    # seconds between looks; the default
 
 - **Only what happens after it starts.** The issues you have now stay as they are, also the ones with the label or assigned to you: a label or an assignment from before inbox first saw the repo starts nothing (it reads when it happened from the issue's timeline). So it does not empty your issue list; the `pick-random-issue` loops can still take old issues. Each issue starts once, also after a restart, and also when you take the label off and put it back.
 - **One GraphQL call a minute** for all repos: a search for open issues updated since the last look, with one `user:` per owner of the repos `agentctl repos` lists with a GitHub origin. Issues in other repos are left alone.
-- **`agent:split`** starts an agent that reads the issue, makes smaller issues that can each be merged on their own, comments the list on the issue, and changes no code. No `--ship`. It opens issues on GitHub as you, so it needs `autonomy = "pr"` or more for the repo. The new issues are yours: with `mine = true` each of them starts too.
+- **`agent:split`** starts an agent that reads the issue, makes smaller issues that can each be merged on their own, comments the list on the issue, and changes no code. No `--ship`. It opens issues on GitHub as you, so it needs `autonomy = "pr"` or more for the repo; below that you get a notification once. Raise it and comment on the issue, and the split starts. The split runs when `agent:split` is the newest reason; a later `agent` label or assignment starts the work, also with the old split label still on. The new issues are yours: with `mine = true` each of them starts too.
 - **`mine`** is off by default. Agents and loops that open issues with `gh` do it as you, so with it on, every issue they open starts at once.
+- **Only your own labels and assignments count**, as the issue's timeline says who made them. Anyone with triage rights can set a label, and an issue template sets its labels for any author, also outside people on a public repo: with `others = true` each of those starts a `--ship` agent on your machine, with their issue text as the task. Turn it on only where you trust everyone who can label.
 - An issue that already has a worktree (you started it by hand, or from the phone) is left alone. The work has the label `inbox=owner/name#N`. `--ship` follows the repo's `autonomy`, as for any plugin.
 - `agentctl plugin inbox check` shows what the issues of the last 24 hours would start, and why it skips the rest, and starts nothing. What it started goes to the watch log.
 

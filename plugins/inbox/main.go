@@ -36,6 +36,7 @@ Run them as agentctl plugin inbox <command>. Turn it on in
   split_label = "agent:split"  # this one starts an agent that splits the issue; the default
   assigned = true              # an issue assigned to you starts; the default
   mine = false                 # every issue you open starts (also the ones your agents open as you)
+  others = false               # also labels and assignments other people make (and issue templates)
   ship = true                  # like --ship; the default
   repos = []                   # only these repos (names as agentctl repos shows them); default all
   poll = 60                    # seconds between looks; the default
@@ -47,6 +48,7 @@ type config struct {
 	SplitLabel string   `json:"split_label"`
 	Assigned   *bool    `json:"assigned"`
 	Mine       bool     `json:"mine"`
+	Others     bool     `json:"others"` // also labels and assignments other people make
 	Ship       *bool    `json:"ship"`
 	Repos      []string `json:"repos"` // agentctl names; empty is all
 	Poll       int      `json:"poll"`

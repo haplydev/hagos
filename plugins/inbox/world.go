@@ -179,6 +179,7 @@ type timelineItem struct {
 	CreatedAt time.Time `json:"createdAt"`
 	Label     *label    `json:"label"`
 	Assignee  *login    `json:"assignee"`
+	Actor     *login    `json:"actor"` // who added the label or made the assignment
 }
 
 // page is what one search found.
@@ -199,8 +200,8 @@ const issueFields = `... on Issue {
       timelineItems(last: 20, itemTypes: [LABELED_EVENT, ASSIGNED_EVENT]) {
         nodes {
           __typename
-          ... on LabeledEvent { createdAt label { name } }
-          ... on AssignedEvent { createdAt assignee { ... on User { login } } }
+          ... on LabeledEvent { createdAt actor { login } label { name } }
+          ... on AssignedEvent { createdAt actor { login } assignee { ... on User { login } } }
         }
       }
     }`

@@ -118,22 +118,35 @@ func issueAt(repo string, n int, created time.Time, author string) issue {
 	return is
 }
 
-func (is issue) labeled(name string, at time.Time) issue {
+// labeled adds the label, put on by you (hanse).
+func (is issue) labeled(name string, at time.Time) issue { return is.labeledBy(name, at, "hanse") }
+
+func (is issue) labeledBy(name string, at time.Time, actor string) issue {
 	is.Labels.Nodes = append(is.Labels.Nodes, label{name})
-	is.Timeline.Nodes = append(is.Timeline.Nodes, timelineItem{Type: "LabeledEvent", CreatedAt: at, Label: &label{name}})
+	is.Timeline.Nodes = append(is.Timeline.Nodes, timelineItem{Type: "LabeledEvent", CreatedAt: at, Label: &label{name}, Actor: &login{actor}})
 	is.UpdatedAt = maxTime(is.UpdatedAt, at)
 	return is
 }
 
-func (is issue) assigned(who string, at time.Time) issue {
+// assigned assigns who, done by you (hanse).
+func (is issue) assigned(who string, at time.Time) issue { return is.assignedBy(who, at, "hanse") }
+
+func (is issue) assignedBy(who string, at time.Time, actor string) issue {
 	is.Assignees.Nodes = append(is.Assignees.Nodes, login{who})
-	is.Timeline.Nodes = append(is.Timeline.Nodes, timelineItem{Type: "AssignedEvent", CreatedAt: at, Assignee: &login{who}})
+	is.Timeline.Nodes = append(is.Timeline.Nodes, timelineItem{Type: "AssignedEvent", CreatedAt: at, Assignee: &login{who}, Actor: &login{actor}})
 	is.UpdatedAt = maxTime(is.UpdatedAt, at)
 	return is
 }
 
 // round runs one watch round and gives the starts it printed and its log.
 func (f *fake) round(t *testing.T, cfgJSON string) ([]start, string) {
+	t.Helper()
+	starts, _, log := f.roundAll(t, cfgJSON)
+	return starts, log
+}
+
+// roundAll also gives the notifications it printed.
+func (f *fake) roundAll(t *testing.T, cfgJSON string) ([]start, []notification, string) {
 	t.Helper()
 	t.Setenv("AGENTCTL_PLUGIN_CONFIG", cfgJSON)
 	cfg, err := loadConfig()
@@ -149,21 +162,24 @@ func (f *fake) round(t *testing.T, cfgJSON string) ([]start, string) {
 	if err := r.run(context.Background()); err != nil {
 		t.Fatalf("round: %v\n%s", err, log.String())
 	}
-	return decodeStarts(t, out.String()), log.String()
-}
-
-func decodeStarts(t *testing.T, out string) []start {
-	t.Helper()
 	var starts []start
-	dec := json.NewDecoder(strings.NewReader(out))
+	var notes []notification
+	dec := json.NewDecoder(strings.NewReader(out.String()))
 	for dec.More() {
-		var s start
-		if err := dec.Decode(&s); err != nil {
+		var line struct {
+			start
+			Notify *notification `json:"notify"`
+		}
+		if err := dec.Decode(&line); err != nil {
 			t.Fatal(err)
 		}
-		starts = append(starts, s)
+		if line.Notify != nil {
+			notes = append(notes, *line.Notify)
+		} else {
+			starts = append(starts, line.start)
+		}
 	}
-	return starts
+	return starts, notes, log.String()
 }
 
 func TestOldIssuesStayAndNewLabelStarts(t *testing.T) {
@@ -221,9 +237,66 @@ func TestSplitLabel(t *testing.T) {
 	if !strings.Contains(log, "devmoods/lib#3") || !strings.Contains(log, "autonomy = draft") {
 		t.Errorf("log does not say why devmoods/lib#3 did not start:\n%s", log)
 	}
+}
+
+func TestSplitRefusedTellsOnceAndStartsLater(t *testing.T) {
+	f := newFake(t)
+	f.round(t, "")
+	f.now = t0.Add(time.Minute)
+	f.issues = []issue{issueAt("devmoods/lib", 3, t0.Add(-time.Hour), "someone").labeled("agent:split", t0.Add(30*time.Second))}
+	starts, notes, log := f.roundAll(t, "")
+	if len(starts) != 0 || len(notes) != 1 || !strings.Contains(notes[0].Title, "devmoods/lib#3") || !strings.Contains(notes[0].Body, "autonomy = draft") {
+		t.Fatalf("starts %v, notifications %v, want one notification\n%s", starts, notes, log)
+	}
+	// The next round says nothing more.
 	f.now = t0.Add(2 * time.Minute)
-	if starts, log = f.round(t, ""); len(starts) != 0 || strings.Contains(log, "devmoods/lib#3") {
-		t.Errorf("second round: starts %v, log:\n%s", starts, log)
+	if starts, notes, log = f.roundAll(t, ""); len(starts) != 0 || len(notes) != 0 || strings.Contains(log, "devmoods/lib#3") {
+		t.Fatalf("second round: starts %v, notifications %v, log:\n%s", starts, notes, log)
+	}
+	// You raise autonomy and comment on the issue: now it starts.
+	f.repos[1].Autonomy = "pr"
+	f.now = t0.Add(30 * time.Minute)
+	f.issues[0].UpdatedAt = f.now
+	if starts, _ = f.round(t, ""); len(starts) != 1 || starts[0].Key != "devmoods/lib#3 split" {
+		t.Fatalf("after autonomy = pr: starts = %v, want the split", starts)
+	}
+}
+
+func TestOldSplitLabelDoesNotWinOverNewWork(t *testing.T) {
+	f := newFake(t)
+	f.round(t, "")
+	f.now = t0.Add(time.Minute)
+	// The split ran; then you put agent on it, to do the work.
+	f.issues = []issue{issueAt("hanse/app", 9, t0.Add(-time.Hour), "someone").labeled("agent:split", t0.Add(10*time.Second))}
+	if starts, _ := f.round(t, ""); len(starts) != 1 || starts[0].Key != "hanse/app#9 split" {
+		t.Fatalf("starts = %v, want the split", starts)
+	}
+	f.now = t0.Add(5 * time.Minute)
+	f.issues[0] = f.issues[0].labeled("agent", t0.Add(4*time.Minute))
+	starts, log := f.round(t, "")
+	if len(starts) != 1 || starts[0].Key != "hanse/app#9" || !starts[0].Ship {
+		t.Fatalf("starts = %v, want the work on hanse/app#9\n%s", starts, log)
+	}
+}
+
+func TestOnlyYourOwnLabelsCount(t *testing.T) {
+	f := newFake(t)
+	f.round(t, "")
+	f.now = t0.Add(time.Minute)
+	withTemplate := issueAt("hanse/app", 22, t0.Add(20*time.Second), "outsider")
+	withTemplate.Labels.Nodes = []label{{"agent"}} // an issue template's label: no event
+	f.issues = []issue{
+		issueAt("hanse/app", 20, t0.Add(-time.Hour), "someone").labeledBy("agent", t0.Add(10*time.Second), "triager"),
+		issueAt("hanse/app", 21, t0.Add(-time.Hour), "someone").assignedBy("hanse", t0.Add(10*time.Second), "triager"),
+		withTemplate,
+	}
+	if starts, log := f.round(t, ""); len(starts) != 0 {
+		t.Fatalf("other people's label, assignment and template started %v\n%s", starts, log)
+	}
+	f.now = t0.Add(2 * time.Minute)
+	starts, log := f.round(t, `{"others": true}`)
+	if len(starts) != 3 {
+		t.Fatalf("with others: starts = %v, want all three\n%s", starts, log)
 	}
 }
 

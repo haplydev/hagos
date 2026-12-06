@@ -193,8 +193,12 @@ func (r *round) startAll(ctx context.Context, found []candidate) error {
 			r.logf("%s: %s, but %s works on it already", c.key, c.why, busy[strings.ToLower(c.key)])
 		case c.split && !c.repo.allows("pr"):
 			// The agent opens issues and comments, which local and draft
-			// do not allow.
-			r.logf("%s: %s, but autonomy = %s for %s, and a split opens issues on GitHub (it needs pr); not started", c.key, c.why, c.repo.Autonomy, c.repo.Name)
+			// do not allow. Not done: raise autonomy and touch the issue
+			// (a comment will do), and it starts.
+			if err := r.refuse(c, fmt.Sprintf("autonomy = %s for %s, and a split opens issues on GitHub (it needs pr)", c.repo.Autonomy, c.repo.Name)); err != nil {
+				return err
+			}
+			continue
 		default:
 			if err := r.start(c); err != nil {
 				return err
@@ -205,6 +209,36 @@ func (r *round) startAll(ctx context.Context, found []candidate) error {
 		}
 	}
 	return nil
+}
+
+// refuse says once why the candidate does not start: in the watch log and
+// as a notification, since few read the log. check only says it.
+func (r *round) refuse(c candidate, reason string) error {
+	dk := doneKey(c.key, c.split)
+	if r.st.isTold(dk) {
+		r.skipf("%s: %s, but %s; not started", c.key, c.why, reason)
+		return nil
+	}
+	r.logf("%s: %s, but %s; not started", c.key, c.why, reason)
+	if r.dryRun {
+		return nil
+	}
+	n := notice{Notify: notification{Title: "inbox: " + c.key + " not started", Body: reason + ". Raise autonomy, then comment on the issue, and it starts."}}
+	if err := r.out.Encode(n); err != nil {
+		return fmt.Errorf("%w: %v", errOutput, err)
+	}
+	r.st.markTold(dk)
+	return nil
+}
+
+// notice is a notification line for agentctl's watch service.
+type notice struct {
+	Notify notification `json:"notify"`
+}
+
+type notification struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
 }
 
 // labelKey is the label on the work, with the issue as its value.
@@ -257,46 +291,64 @@ func splitPrompt(key string) string {
 
 // trigger says why the issue is work, and when that happened: the newest
 // of a label (split first), an assignment to you, and that you opened it.
-// "" is no work. When the timeline does not show the event, the time is
-// when the issue was made, so an old issue stays old.
+// "" is no work.
 func (r *round) trigger(is issue, viewer string) (split bool, why string, at time.Time) {
-	labelAt := func(name string) time.Time {
-		t := is.CreatedAt
+	isViewer := func(l *login) bool { return l != nil && strings.EqualFold(l.Login, viewer) }
+	// eventAt is when the newest matching event was, made by you unless
+	// others is on: anyone who can set a label could otherwise start an
+	// agent here. With no matching event at all (a label set when the
+	// issue was made may have none), it is when the issue was made, if
+	// you made it or others is on.
+	eventAt := func(match func(timelineItem) bool) (time.Time, bool) {
+		var t time.Time
+		found, any := false, false
 		for _, e := range is.Timeline.Nodes {
-			if e.Type == "LabeledEvent" && e.Label != nil && strings.EqualFold(e.Label.Name, name) && e.CreatedAt.After(t) {
-				t = e.CreatedAt
+			if !match(e) {
+				continue
+			}
+			any = true
+			if (r.cfg.Others || isViewer(e.Actor)) && (!found || e.CreatedAt.After(t)) {
+				t, found = e.CreatedAt, true
 			}
 		}
-		return t
+		if !found && !any && (r.cfg.Others || isViewer(is.Author)) {
+			return is.CreatedAt, true
+		}
+		return t, found
+	}
+	labelAt := func(name string) (time.Time, bool) {
+		return eventAt(func(e timelineItem) bool {
+			return e.Type == "LabeledEvent" && e.Label != nil && strings.EqualFold(e.Label.Name, name)
+		})
 	}
 	hasLabel := func(name string) bool {
 		return slices.ContainsFunc(is.Labels.Nodes, func(l label) bool { return strings.EqualFold(l.Name, name) })
 	}
-	add := func(w string, t time.Time) {
-		if why == "" || t.After(at) {
+	add := func(w string, t time.Time, ok bool) {
+		if ok && (why == "" || t.After(at)) {
 			why, at = w, t
 		}
 	}
+	splitWhy := "label " + r.cfg.SplitLabel
 	if hasLabel(r.cfg.SplitLabel) {
-		split = true
-		add("label "+r.cfg.SplitLabel, labelAt(r.cfg.SplitLabel))
+		t, ok := labelAt(r.cfg.SplitLabel)
+		add(splitWhy, t, ok)
 	}
 	if hasLabel(r.cfg.Label) {
-		add("label "+r.cfg.Label, labelAt(r.cfg.Label))
+		t, ok := labelAt(r.cfg.Label)
+		add("label "+r.cfg.Label, t, ok)
 	}
-	if *r.cfg.Assigned && slices.ContainsFunc(is.Assignees.Nodes, func(l login) bool { return strings.EqualFold(l.Login, viewer) }) {
-		t := is.CreatedAt
-		for _, e := range is.Timeline.Nodes {
-			if e.Type == "AssignedEvent" && e.Assignee != nil && strings.EqualFold(e.Assignee.Login, viewer) && e.CreatedAt.After(t) {
-				t = e.CreatedAt
-			}
-		}
-		add("assigned to you", t)
+	if *r.cfg.Assigned && slices.ContainsFunc(is.Assignees.Nodes, func(l login) bool { return isViewer(&l) }) {
+		t, ok := eventAt(func(e timelineItem) bool { return e.Type == "AssignedEvent" && isViewer(e.Assignee) })
+		add("assigned to you", t, ok)
 	}
-	if r.cfg.Mine && is.Author != nil && strings.EqualFold(is.Author.Login, viewer) {
-		add("opened by you", is.CreatedAt)
+	if r.cfg.Mine && isViewer(is.Author) {
+		add("opened by you", is.CreatedAt, true)
 	}
-	return split, why, at
+	// A split only when the split label is the newest reason (a tie too):
+	// an old split label must not turn a new label or assignment into
+	// another split.
+	return why == splitWhy, why, at
 }
 
 // owners is the GitHub owners of the repos, sorted.
