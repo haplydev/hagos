@@ -69,6 +69,11 @@
 # repos = ["myapp"]               # default: every repo agentctl finds that has commits by you
 # model = "sonnet"                # the Claude model that writes it
 #
+# [plugins.sentry]                # new Sentry errors start work (README: Sentry)
+# projects = { "my-org/myapp-web" = "myapp" }   # Sentry org/project → repo
+# min_events = 10                 # events in the last 7 days before an issue starts
+# max_per_day = 3                 # starts in 24 hours
+#
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000
 #
