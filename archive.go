@@ -82,9 +82,10 @@ type archivedPR struct {
 func archiveRoot() string { return filepath.Join(config.StateDir(), "archive") }
 
 // archiveWorktree saves t's record and .agentctl files in the archive and
-// returns the folder. kind is the agent's Herdr kind. Run it before the
-// worktree is removed; nothing in the worktree changes.
-func (a *app) archiveWorktree(t *target, kind, why string) (string, error) {
+// returns the folder. kind is the agent's Herdr kind and issue its issue,
+// both found while its workspace was open. Run it before the worktree is
+// removed; nothing in the worktree changes.
+func archiveWorktree(t *target, kind string, issue Task, why string) (string, error) {
 	name := filepath.Base(t.path)
 	rec := archived{Name: name, Machine: fleet.LocalName(), Repo: t.repo.Name, GitHub: git.RepoSlug(t.repo.Primary),
 		Path: t.path, Branch: t.branch, Base: reviewBase(t), Removed: time.Now().UTC().Truncate(time.Second),
@@ -99,8 +100,8 @@ func (a *app) archiveWorktree(t *target, kind, why string) (string, error) {
 		rec.CostUSD = config.RoundUSD(usd)
 	}
 	costs.Save()
-	if task := a.issueOf(t); task.ID != "" {
-		rec.Issue = &infoIssue{Kind: task.Kind, ID: task.ID}
+	if issue.ID != "" {
+		rec.Issue = &infoIssue{Kind: issue.Kind, ID: issue.ID}
 	}
 	if rec.Work.CommitCount > 0 && rec.GitHub != "" {
 		rec.PR = branchPR(t.repo.Primary, t.branch)
@@ -271,7 +272,6 @@ func pruneArchive(now time.Time) {
 				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
 			}
 		}
-		_ = os.Remove(dir) // only when empty
 	}
 }
 

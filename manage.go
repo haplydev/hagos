@@ -684,7 +684,9 @@ func startDestroy(self, dir string, args []string, delay string) error {
 // runs teardown, removes it and (unless keepBranch) deletes its branch.
 // Callers check for lost work. why goes in the archive: destroy, gc: ...
 func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
-	kind := t.cfg.Kind()
+	// For the archive, while the workspace is open: the agent's kind, and
+	// the workspace label, which names the issue of an older worktree.
+	kind, issue := t.cfg.Kind(), a.issueOf(t)
 	if t.ws != "" {
 		if ag := a.authorAgent(t, ""); ag != nil {
 			kind = ag.Kind
@@ -711,7 +713,7 @@ func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
 	archive := ""
 	if config.DirExists(t.path) {
 		var err error
-		if archive, err = a.archiveWorktree(t, kind, why); err != nil {
+		if archive, err = archiveWorktree(t, kind, issue, why); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not save it in the archive: %v\n", err)
 		} else {
 			fmt.Printf("Saved its record in %s\n", config.Tilde(archive))

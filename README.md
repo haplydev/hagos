@@ -237,7 +237,7 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 A worktree's `.agentctl` folder holds what its agent did: the task and prompts, reviews, the PR text, PR comments and the replies to them. It goes when the worktree goes. So before `destroy`, `gc`, auto gc or the phone removes a worktree, agentctl saves a record of it in `~/.local/state/agentctl/archive/<repo>/<name>-<time>/`, for later and for audit:
 
 - `record.json`: name, repo, machine, branch, base and the commit HEAD was at; when it started and was removed, and why (`destroy`, `destroy --force`, `gc: PR #12 merged`, ...); the task and issue; the PR (number, state, URL; asked from `gh`, at most 10 seconds); the commits and diff size; cost; the agent's last reply; where its session logs are; and the ref a forced destroy saved the work in.
-- `files/`: a copy of the `.agentctl` folder. Links, the destroy request and files over 5 MB are left out, and at most 25 MB is copied per worktree. `record.json` lists what was left out.
+- `files/`: a copy of the `.agentctl` folder. Links, the destroy request, share state, temporary files and files over 5 MB are left out, and at most 25 MB is copied per worktree. `record.json` lists what was left out.
 
 The session logs themselves are not copied, only named: they can be large, and the harness deletes them by its own rules (Claude Code after 30 days by default). The archive keeps each record 365 days. Only you can read it (mode 700).
 

@@ -110,15 +110,32 @@ func TestRemoveWorktreeFailedKeepsNoArchive(t *testing.T) {
 	}
 }
 
+// A failed archive (a full disk) does not keep the worktree: its work is
+// safe, only the record is missing.
+func TestRemoveWorktreeWithoutArchive(t *testing.T) {
+	tg, wt := archiveEnv(t)
+	file := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(file, nil, 0o600)
+	t.Setenv("XDG_STATE_HOME", file) // no folder can be made in it
+	a := &app{h: gcMux{}}
+	captureStdout(t, func() {
+		if err := a.removeWorktree(tg, false, "destroy"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if config.DirExists(wt) {
+		t.Error("the worktree is still there")
+	}
+}
+
 // Two removals in the same second get a folder each.
 func TestArchiveTwice(t *testing.T) {
 	tg, _ := archiveEnv(t)
-	a := &app{h: gcMux{}}
-	one, err := a.archiveWorktree(tg, "claude", "destroy")
+	one, err := archiveWorktree(tg, "claude", Task{}, "destroy")
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := a.archiveWorktree(tg, "claude", "destroy")
+	two, err := archiveWorktree(tg, "claude", Task{}, "destroy")
 	if err != nil {
 		t.Fatal(err)
 	}
