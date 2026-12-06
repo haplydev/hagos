@@ -10,15 +10,14 @@ Looked at a third time 2026-12-06, for layouts, with Rex 0.1.0-preview.27 (API r
 
 ## Answer
 
-**Possible, but do not switch yet.** Rex fits agentctl's model well, and for Claude Code and Codex it is better than Herdr in some ways. One thing stops a full switch today:
+**Possible, but do not switch yet.** Rex fits agentctl's model well, and for Claude Code and Codex it is better than Herdr in some ways. Two things stop a full switch today:
 
 - **Rex has no stable API promise.** Since 2026-12-03 anyone can install it, free, with no waitlist. It still states no license, and the docs promise no stable API. Before that it was an invite-only beta.
-
-Rex also still cannot give Herdr's layout one to one: it has one level less (see the third look).
+- **Rex cannot give Herdr's layout.** It has one level less, so we lose either Herdr's tab row or its project level (see the third look). The proof of concept works without the tab row, so this is a loss, not a hard stop.
 
 The first look had a second blocker: Codex reported no status. That is gone. Codex 0.163.0 and newer report status to Rex themselves.
 
-**Suggestion:** keep Herdr as the default. Look again when Rex promises a stable API, or gets a fourth layout level. If you want Rex earlier for your own use, a second backend now covers both Claude Code and Codex (see [If we build it](#if-we-build-it)). It needs Codex 0.163.0 or newer; this machine has 0.162.1.
+**Suggestion:** keep Herdr as the default. Look again when Rex promises a stable API or gets a fourth layout level. If you want Rex earlier for your own use, a second backend now covers both Claude Code and Codex (see [If we build it](#if-we-build-it)). It needs Codex 0.163.0 or newer; this machine has 0.162.1.
 
 ## What changed since the first look
 
@@ -158,7 +157,7 @@ Not done yet:
 - **Nothing knows what an agent is.** Herdr gives name, kind, title, status, pane, tab and workspace in `agent list`. In Rex, agentctl must build this from blocks, status records and the foreground process.
 - **Nothing knows what a worktree is.** Herdr's `worktree open` and `workspace.worktree` have no match. agentctl must link session to worktree by itself, for example by session label or `pwd`.
 - **No status during startup dialogs.** Claude's and Codex's trust dialogs report nothing. To find them: the agent is the foreground process, there is no record after some seconds, then read the screen. Herdr returns `agent_not_ready`.
-- **No env option for new terminals.** New terminals do not get the caller's env either. `env` as a wrapper works (above), with the ports visible in `ps`.
+- **Env for new terminals: only from preview.27, and not on `window new`.** New terminals do not get the caller's env. `split`, `run` and `new` now take `--env`, which Rex saves with the terminal. Before that, `env` as a wrapper worked (above), with the ports visible in `ps`. The proof of concept still uses the wrapper.
 - **Capture is not a big win for Claude.** `rex capture` gives up to 64 MiB of scrollback, also while an agent works. But Claude runs on the alternate screen here, which has no scrollback, so we get one screen. `scrollback.go` stays. Codex runs on the main screen, so it would gain.
 - **No attach from a terminal.** The Mac app is the only client in general testing (iOS is in alpha), and `rex --help` has no attach command. Herdr's TUI runs anywhere, also over ssh on a VM.
 - **Linux is "in testing".** The docs say install commands show after logging in with Discord. `herdr machine add` installs Herdr for you, and the machine list lives in Herdr; both need replacing.
@@ -172,7 +171,7 @@ Not done yet:
 |---|---|---|---|
 | Workspace per worktree | `workspace`, `worktree open` | session: `rex new`, `ls`, `kill` | yes |
 | Tabs | `tab create/list/rename/close` | window: `rex window new/ls/rename/close` | `new` only |
-| Env per tab | `--env` | `env` wrapper | yes |
+| Env per tab | `--env` | `--env` on `split`, `run`, `new` from preview.27; `env` wrapper before | wrapper yes, `--env` no |
 | Start agent | `agent start` | direct command (above) | Claude |
 | Status | `agent list` | `program_status`, `rex events` | Claude yes, Codex yes from 0.163.0 |
 | Wait for a state | `agent wait` | events, or poll | events seen |
@@ -215,6 +214,7 @@ Switch fully when all of these hold:
 
 - Rex has a stable public release with a license.
 - The CLI JSON or API has a stability promise.
+- Rex has a fourth layout level (tabs inside a window, or folders of sessions), or we accept losing Herdr's tab row.
 
 ## Sources
 
