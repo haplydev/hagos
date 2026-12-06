@@ -15,7 +15,7 @@ Looked at a third time 2026-12-06, for layouts, with Rex 0.1.0-preview.27 (API r
 - **Rex has no stable API promise.** Since 2026-12-03 anyone can install it, free, with no waitlist. It still states no license, and the docs promise no stable API. Before that it was an invite-only beta.
 - **Rex cannot give Herdr's layout.** It has one level less, so we lose either Herdr's tab row or its project level (see the third look). The proof of concept works without the tab row, so this is a loss, not a hard stop.
 
-The first look had a second blocker: Codex reported no status. That is gone. Codex 0.163.0 and newer report status to Rex themselves.
+The first look had another blocker: Codex reported no status. That is gone. Codex 0.163.0 and newer report status to Rex themselves.
 
 **Suggestion:** keep Herdr as the default. Look again when Rex promises a stable API or gets a fourth layout level. If you want Rex earlier for your own use, a second backend now covers both Claude Code and Codex (see [If we build it](#if-we-build-it)). It needs Codex 0.163.0 or newer; this machine has 0.162.1.
 
