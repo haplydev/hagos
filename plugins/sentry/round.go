@@ -132,6 +132,10 @@ func (r *round) run(ctx context.Context) error {
 				r.skipf("%s: started already %s", f.name(), r.st.Started[f.key].At.Local().Format("2006-01-02 15:04"))
 			case r.st.Noted[f.key] == f.kind:
 				r.skipf("%s: there already at the first look", f.name())
+			case f.kind == "new" && seenBefore(f.is, r.st.Projects[f.p.name()]):
+				// The first look notes only what its search gave, at most
+				// searchLimit; an issue ranked lower was there too.
+				r.skipf("%s: first seen before the first look", f.name())
 			case int(f.is.Count) < r.cfg.MinEvents:
 				r.skipf("%s: starts at %d events (min_events)", f.name(), r.cfg.MinEvents)
 			default:
@@ -275,6 +279,12 @@ var (
 	// when the host has "sentry" in it.
 	permalinkRe = regexp.MustCompile(`^https://[a-z0-9.-]*sentry[a-z0-9.-]*(:[0-9]+)?/(organizations/[a-z0-9_-]+/)?issues/([0-9]+)/?$`)
 )
+
+// seenBefore says if Sentry first saw the issue before t.
+func seenBefore(is issue, t time.Time) bool {
+	first, ok := is.firstSeen()
+	return ok && first.Before(t)
+}
 
 // cleanShortID is the short ID in capitals, or "" when it is not one.
 func cleanShortID(s string) string {

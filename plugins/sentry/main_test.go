@@ -597,3 +597,37 @@ func TestStateFolder(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestOneLineDropsControlCharacters(t *testing.T) {
+	if got := oneLine("ValueError: invalid id '\x1b]0;pwned\x07x'\n\tat foo"); got != "ValueError: invalid id ' ]0;pwned x' at foo" {
+		t.Errorf("oneLine = %q", got)
+	}
+}
+
+func TestFirstLookCutAtLimit(t *testing.T) {
+	cfg := setup(t, `{"projects": {"my-org/api": "api"}, "min_events": 1, "max_per_day": 10}`)
+	f := newFake()
+	withFirstSeen := func(is issue, at string) issue {
+		is.Lifetime = &struct {
+			FirstSeen string `json:"firstSeen"`
+		}{at}
+		return is
+	}
+	// The first look's search is full: the issue ranked lower is not in it.
+	var many []issue
+	for i := range searchLimit {
+		many = append(many, withFirstSeen(mkIssue(fmt.Sprint(1000+i), fmt.Sprintf("API-%dX", i), "api", 100), "2026-12-05T08:00:00Z"))
+	}
+	f.issues["my-org new"] = many
+	runRound(t, f, cfg) // f.now is 2026-12-06 09:00
+
+	f.now = f.now.Add(time.Hour)
+	f.issues["my-org new"] = []issue{
+		withFirstSeen(mkIssue("2000", "API-OLD1", "api", 500), "2026-12-04T10:00:00.488000Z"), // there before the first look
+		withFirstSeen(mkIssue("2001", "API-NEW1", "api", 400), "2026-12-06T09:30:00Z"),        // after it
+	}
+	starts, _ := runRound(t, f, cfg)
+	if got := strings.Join(startTexts(starts), " "); got != "API-NEW1" {
+		t.Errorf("starts = %q, want only the issue first seen after the first look", got)
+	}
+}

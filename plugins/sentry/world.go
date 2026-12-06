@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // world is what the plugin reads outside itself: the Sentry CLI and
@@ -58,7 +59,16 @@ func why(stdout, stderr string, err error) string {
 	return err.Error()
 }
 
+// oneLine puts other people's text on one line, with no control
+// characters: check prints it in a terminal, and ESC could carry escape
+// sequences.
 func oneLine(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
 	return shorten(strings.Join(strings.Fields(s), " "), 300)
 }
 
@@ -107,6 +117,20 @@ type issue struct {
 	Substatus string                `json:"substatus"`
 	Permalink string                `json:"permalink"`
 	Project   struct{ Slug string } `json:"project"`
+	// Lifetime is the issue over all time. The fields above are cut to
+	// the period asked for: firstSeen there is the first event in it.
+	Lifetime *struct {
+		FirstSeen string `json:"firstSeen"`
+	} `json:"lifetime"`
+}
+
+// firstSeen is when Sentry saw the issue the first time, if it says.
+func (is issue) firstSeen() (time.Time, bool) {
+	if is.Lifetime == nil {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, is.Lifetime.FirstSeen)
+	return t, err == nil
 }
 
 // flexInt is a number Sentry gives as a string ("count": "12"), or as a
