@@ -93,7 +93,8 @@ func (r *round) tellf(key, format string, args ...any) {
 	}
 }
 
-// found is one issue a search gave.
+// found is one issue a search gave. Its title and short ID are other
+// people's text: they only go to the log, on one line.
 type found struct {
 	key, kind string
 	p         project
@@ -101,7 +102,7 @@ type found struct {
 }
 
 func (f found) name() string {
-	return fmt.Sprintf("%s %s (%s, %d events: %s)", f.p.name(), firstNonEmpty(f.is.ShortID, f.is.ID), f.kind, f.is.Count, shorten(oneLine(f.is.Title), 80))
+	return fmt.Sprintf("%s %s (%s, %d events: %s)", f.p.name(), shorten(oneLine(firstNonEmpty(f.is.ShortID, f.is.ID)), 40), f.kind, f.is.Count, shorten(oneLine(f.is.Title), 80))
 }
 
 func (r *round) run(ctx context.Context) error {
