@@ -38,6 +38,8 @@ install: dist plugin
 	@mv -f $(HOME)/.local/bin/.agentctl-budget.new $(HOME)/.local/bin/agentctl-budget
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-digest.new ./plugins/digest
 	@mv -f $(HOME)/.local/bin/.agentctl-digest.new $(HOME)/.local/bin/agentctl-digest
+	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-inbox.new ./plugins/inbox
+	@mv -f $(HOME)/.local/bin/.agentctl-inbox.new $(HOME)/.local/bin/agentctl-inbox
 	@# agentctl-rex: the same agentctl with Rex as the backend (proof of concept).
 	@printf '#!/bin/sh\nAGENTCTL_BACKEND=rex exec "$$(dirname "$$0")/agentctl" "$$@"\n' > $(HOME)/.local/bin/agentctl-rex && chmod 755 $(HOME)/.local/bin/agentctl-rex
 	@mkdir -p $(HOME)/.local/share/zsh/site-functions
