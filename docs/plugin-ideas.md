@@ -92,6 +92,8 @@ Sentry issue IDs work already, but only when you type them.
 
 Core: nothing. If `control-plane` already gets the errors, it could start the work there instead (`--detach`), and this plugin is not needed.
 
+Built: `plugins/sentry/`, see the README. control-plane does read the errors (its `errors` collector), but only to post them in the feed; it starts agents only from notes you write. So both ways needed new code, and the plugin does not need control-plane to run. It asks for `is:new` and `is:regressed`, counts the events of the last 7 days (the time Sentry keeps an issue new or regressed), and starts the short ID, or the issue's link when the ID could be a Linear one.
+
 ## Not worth it now
 
 - More places for notifications (Telegram, Pushover). ntfy and the phone app cover it.
@@ -100,4 +102,4 @@ Core: nothing. If `control-plane` already gets the errors, it could start the wo
 
 ## Order
 
-1 and 2 first: they catch what the auto-merge lets through. 4 is small and removes the dry loop runs. 6 needs nothing from core. 1, 3 and 5 are built.
+1 and 2 first: they catch what the auto-merge lets through. 4 is small and removes the dry loop runs. 1, 3, 5, 6 and 7 are built.

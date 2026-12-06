@@ -532,6 +532,27 @@ poll = 120                 # seconds between looks; the default
 - Only loops this machine runs, and only the limits this machine sees (`agentctl usage`). Put `[plugins.budget]` on each machine whose loops should wait.
 - `agentctl plugin budget check` shows the limits, the loops it holds paused, and what it would do now, and changes nothing. `agentctl plugin budget resume` resumes the loops it paused (and forgets ones gone from the config): run it after you turn it off, or they stay paused. What it did goes to the watch log.
 
+**Sentry.** `make install` builds `agentctl-sentry`. A new error in Sentry starts work by itself, as if you typed its ID: the agent finds the cause and fixes it, and opens a PR.
+
+```toml
+[plugins.sentry]
+projects = { "my-org/myapp-web" = "myapp" }   # Sentry org/project → repo, as agentctl repos names it
+min_events = 10                               # events in the last 7 days; the default
+max_per_day = 3                               # starts in 24 hours, all projects together; the default
+poll = 300                                    # seconds between looks; the default
+ship = true                                   # like --ship; the default
+cli = "sentry"                                # the Sentry CLI; the default
+```
+
+- Every 5 minutes it asks Sentry (`sentry api`, with the login of `sentry auth login`) for the unresolved issues that are new (first seen in the last 7 days) or regressed, in the projects you name. An issue with `min_events` events or more in the last 7 days starts work in the project's repo, the most events first.
+- It starts the short ID (`MYAPP-WEB-3A`), with the label `sentry=MYAPP-WEB-3A`. A short ID that could also be a Linear issue (`MYAPP-12`) starts as the issue's link instead, so the agent does not look in Linear first.
+- Each issue starts once, also when it comes back after the fix. At most `max_per_day` in 24 hours; the rest wait for room, while they are still new or regressed.
+- The first look at a project only notes the new and regressed issues that are there; issues after that start work. An issue noted as new that regresses later starts.
+- The repo's `autonomy` caps `ship`, as for all plugin work.
+- `agentctl plugin sentry check` shows the issues, and what the next round would start and why it skips the rest, and starts nothing. `agentctl doctor` checks the CLI, the projects and the repos.
+
+It needs the [Sentry CLI](https://cli.sentry.dev) (`sentry`, not the older `sentry-cli`) logged in on the machine with the watch service, and the agents need Sentry tools to read the issue. Put `[plugins.sentry]` in one machine's own config only, or each machine starts the work.
+
 ## Machines
 
 Run agents on other machines too, like Linux VMs that never sleep, and keep using agentctl from your Mac as before. Every machine runs its own agentctl, Herdr server and watch service, and keeps its own worktrees, ports, reviews and destroys; it keeps working when your Mac sleeps. Your Mac (the hub) talks to them through their node API (below), and with `ssh <machine> agentctl ...` over one shared connection each for the rest. A hub is any machine with `[machines.<label>]` sections in its config, so a Linux machine can be one too. The machines are Herdr's saved machines, so they also show in your Herdr sidebar. More in [docs/fleet-plan.md](docs/fleet-plan.md).
