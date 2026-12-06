@@ -20,6 +20,9 @@ import (
 
 const selfReviewFile = ".agentctl/self-review.md"
 
+// selfReviewsDir keeps the earlier self reviews, for the archive.
+const selfReviewsDir = ".agentctl/self-reviews"
+
 // reviewChecklist is what reviewers found most often in agents' PRs, and
 // what an author misses when it only checks that its own case works.
 const reviewChecklist = `- Callers: every other place that uses what you changed (other commands, flags, scripts, the app, plugins, an older version of the code that still runs somewhere) still works.
@@ -71,6 +74,7 @@ func (a *app) selfReview(t *target, base string) error {
 		prompt: prompt,
 		off:    "self_review = false",
 		done:   func() bool { return fileSinceLastCommit(t, selfReviewFile) },
+		keep:   selfReviewsDir,
 	})
 	if err == nil && !asked {
 		fmt.Printf("No agent runs in %s to review its own change; it goes out without a self review.\n", filepath.Base(t.path))
@@ -96,6 +100,7 @@ type authorStep struct {
 	prompt string      // what the agent is asked
 	off    string      // the setting that turns the step off
 	done   func() bool // the file is written, and fresh
+	keep   string      // "": an old file is deleted; else it moves into this folder
 }
 
 // askAuthor asks the author agent to do s and waits until it is done. The
@@ -107,7 +112,10 @@ func (a *app) askAuthor(t *target, s authorStep) (asked bool, err error) {
 		return false, err
 	}
 	_ = t.repo.ExcludePath(t.path, ".agentctl/")
-	_ = os.Remove(filepath.Join(t.path, s.file)) // an old one, for earlier commits
+	// An old one, for earlier commits.
+	if s.keep == "" || keepOld(t.path, s.file, s.keep, "") != nil {
+		_ = os.Remove(filepath.Join(t.path, s.file))
+	}
 
 	author := a.authorAgent(t, "")
 	switch {

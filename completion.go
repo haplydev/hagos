@@ -206,6 +206,7 @@ _agentctl() {
     'prompt:send a prompt to the agent in a worktree'
     'info:a worktree and its agent'
     'destroy:stop the agent and remove the worktree'
+    'archive:what removed worktrees did'
     'config:show, edit or set up the config'
     'machine:your other machines'
     'watch:notifications and local names'
@@ -273,6 +274,8 @@ _agentctl() {
           _arguments $common '--all[every result]' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
         digest)
           _arguments $common '--dry-run[only print it]' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action:(show list send open)' '2:digest:' ;;
+        archive)
+          _arguments $common '--all[every repo]' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list show)' '2:name:' ;;
         events)
           _arguments $common '--since[only what came after]:cursor, time or how long ago:' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
         plugin|plugins)

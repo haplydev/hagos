@@ -32,7 +32,7 @@ var subcommands = map[string]bool{
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
-	"notify": true,
+	"notify": true, "archive": true,
 }
 
 const cliUsage = `agentctl - start coding agents in Herdr, one git worktree per task
@@ -60,6 +60,10 @@ Usage:
                                    a merge, and every hour)
   agentctl destroy [name]          stop the agent, run teardown, remove the
                                    worktree and its branch
+  agentctl archive [--all]         what removed worktrees did: task, commits,
+                                   PR, cost, reviews, last reply; destroy and
+                                   gc save it (archive show <name>: one;
+                                   -o json)
   agentctl share [name]            open the worktree's app to your tailnet
                                    (tailscale serve); unshare turns it off
   agentctl phone [off]             put the phone app on your tailnet: list agents,
@@ -557,6 +561,8 @@ func run(argv []string) error {
 			return a.next()
 		case "gc":
 			return a.gc()
+		case "archive":
+			return a.archiveCmd(o.args[1:])
 		case "__complete":
 			return a.complete(o.args[1:])
 		case "__preview":

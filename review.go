@@ -576,28 +576,35 @@ const reviewsDir = ".agentctl/reviews"
 // when it was written and the commit it looked at, so a new review does not
 // wipe it. It returns how many earlier reviews there are now.
 func archiveReview(t *target) int {
-	_ = git.InRoot(t.path, func(root *os.Root) error {
-		info, err := root.Stat(reviewFile)
+	suffix := ""
+	if head := loadAuto(t.path).ReviewedHead; len(head) >= 7 {
+		suffix = "-" + head[:7]
+	}
+	_ = keepOld(t.path, reviewFile, reviewsDir, suffix)
+	return len(earlierReviews(t.path))
+}
+
+// keepOld moves file into dir, both relative to the worktree, named by when
+// the file was written plus suffix, so a new one does not wipe it.
+func keepOld(worktree, file, dir, suffix string) error {
+	return git.InRoot(worktree, func(root *os.Root) error {
+		info, err := root.Lstat(file)
 		if err != nil {
 			return err
 		}
-		name := info.ModTime().Format("2006-01-02-1504")
-		if head := loadAuto(t.path).ReviewedHead; len(head) >= 7 {
-			name += "-" + head[:7]
-		}
-		if err := root.MkdirAll(reviewsDir, 0o755); err != nil {
+		name := info.ModTime().Format("2006-01-02-1504") + suffix
+		if err := root.MkdirAll(dir, 0o755); err != nil {
 			return err
 		}
-		dst := filepath.Join(reviewsDir, name+".md")
+		dst := filepath.Join(dir, name+".md")
 		for i := 2; ; i++ {
 			if _, err := root.Lstat(dst); os.IsNotExist(err) {
 				break
 			}
-			dst = filepath.Join(reviewsDir, fmt.Sprintf("%s-%d.md", name, i))
+			dst = filepath.Join(dir, fmt.Sprintf("%s-%d.md", name, i))
 		}
-		return root.Rename(reviewFile, dst)
+		return root.Rename(file, dst)
 	})
-	return len(earlierReviews(t.path))
 }
 
 // earlierReviews lists the archived reviews, oldest first (by when they

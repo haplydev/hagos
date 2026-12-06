@@ -29,6 +29,8 @@ type target struct {
 	path   string
 	branch string
 	ws     string // open workspace, "" when closed
+
+	savedWork string // the ref a forced destroy saved the work in, for the archive
 }
 
 func (a *app) findWorktree(name string) (*git.Worktree, error) {
@@ -505,11 +507,16 @@ func (a *app) destroy(args []string) error {
 			}
 			return err
 		}
+		t.savedWork = ref
 		done = fmt.Sprintf("Its work is saved; get it back with: git branch %s %s", orName(t.branch, filepath.Base(t.path)), ref)
 		fmt.Printf("Saved the work in %s (kept %d days). Get it back with:\n  git -C %s branch %s %s\n",
 			ref, savedWorkDays, config.Tilde(t.repo.Primary), orName(t.branch, filepath.Base(t.path)), ref)
 	}
-	err = a.removeWorktree(t, a.o.keepBranch)
+	why := "destroy"
+	if a.o.force {
+		why = "destroy --force"
+	}
+	err = a.removeWorktree(t, a.o.keepBranch, why)
 	if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
 		if err != nil {
 			notify(filepath.Base(t.path)+" was not destroyed", err.Error(), "Ping", "")
@@ -673,9 +680,18 @@ func startDestroy(self, dir string, args []string, delay string) error {
 	return cmd.Process.Release()
 }
 
-// removeWorktree stops everything in a worktree, runs teardown, removes it
-// and (unless keepBranch) deletes its branch. Callers check for lost work.
-func (a *app) removeWorktree(t *target, keepBranch bool) error {
+// removeWorktree stops everything in a worktree, saves it in the archive,
+// runs teardown, removes it and (unless keepBranch) deletes its branch.
+// Callers check for lost work. why goes in the archive: destroy, gc: ...
+func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
+	// For the archive, while the workspace is open: the agent's kind, and
+	// the workspace label, which names the issue of an older worktree.
+	kind, issue := t.cfg.Kind(), a.issueOf(t)
+	if t.ws != "" {
+		if ag := a.authorAgent(t, ""); ag != nil {
+			kind = ag.Kind
+		}
+	}
 	// Close the workspace first so the agent and dev servers stop before
 	// teardown drops their database.
 	if t.ws != "" {
@@ -690,6 +706,29 @@ func (a *app) removeWorktree(t *target, keepBranch bool) error {
 	if n := stopProcessesIn(t.path); n > 0 {
 		fmt.Printf("Stopped %d leftover process(es) running in the worktree\n", n)
 	}
+
+	// Now that the agent has stopped, so its last files are written. A
+	// failed archive does not stop the removal: the work itself is safe
+	// (callers check for lost work), only the record is missing.
+	archive := ""
+	if config.DirExists(t.path) {
+		var err error
+		if archive, err = archiveWorktree(t, kind, issue, why); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not save it in the archive: %v\n", err)
+		} else {
+			fmt.Printf("Saved its record in %s\n", config.Tilde(archive))
+		}
+	}
+	err := a.removeFiles(t, keepBranch)
+	if err != nil && archive != "" && config.DirExists(t.path) {
+		// Still there, so a later destroy or gc archives it again.
+		_ = os.RemoveAll(archive)
+	}
+	return err
+}
+
+// removeFiles is the part of removeWorktree after the archive.
+func (a *app) removeFiles(t *target, keepBranch bool) error {
 
 	if len(t.cfg.Teardown) > 0 && config.DirExists(t.path) {
 		vars := teardownVars(t)
