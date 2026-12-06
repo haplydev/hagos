@@ -35,7 +35,7 @@ import (
 
 // ProtocolVersion goes up when a hub and a node of different builds would
 // misread each other.
-const ProtocolVersion = 6 // 2: --harness, and the harness names (claude-code, pi-coding-agent); 3: prompt and info, which an older node would start as new work; 4: --job and --label, which an older node does not know; 5: -c, which an older node does not know; 6: autonomy, which an older node skips in hub.toml and so has no limit
+const ProtocolVersion = 7 // 2: --harness, and the harness names (claude-code, pi-coding-agent); 3: prompt and info, which an older node would start as new work; 4: --job and --label, which an older node does not know; 5: -c, which an older node does not know; 6: autonomy, which an older node skips in hub.toml and so has no limit; 7: archive, which an older node would start as new work
 
 // Machine represents either this machine (Local: true) or a remote node.
 type Machine struct {

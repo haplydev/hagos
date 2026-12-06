@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -67,6 +68,7 @@ type archived struct {
 	LastReply *infoReply       `json:"last_reply,omitempty"`
 	Sessions  []string         `json:"sessions,omitempty"` // the agent's session logs; the harness may delete them later
 	Files     []string         `json:"files"`              // copied from .agentctl, into files/
+	Reviews   []string         `json:"reviews"`            // of Files: review.md, self-review.md and the earlier ones
 	Skipped   []string         `json:"skipped,omitempty"`  // left out, with why
 
 	Dir string `json:"dir"` // where it is, set when read
@@ -89,8 +91,10 @@ func archiveWorktree(t *target, kind string, issue Task, why string) (string, er
 	name := filepath.Base(t.path)
 	rec := archived{Name: name, Machine: fleet.LocalName(), Repo: t.repo.Name, GitHub: git.RepoSlug(t.repo.Primary),
 		Path: t.path, Branch: t.branch, Base: reviewBase(t), Removed: time.Now().UTC().Truncate(time.Second),
-		Why: why, SavedWork: t.savedWork, Harness: kind, Task: readTaskJSON(t.path), Files: []string{}}
-	rec.Head, _ = git.Run(t.path, "rev-parse", "HEAD")
+		Why: why, SavedWork: t.savedWork, Harness: kind, Task: readTaskJSON(t.path), Files: []string{}, Reviews: []string{}}
+	if head, err := git.Run(t.path, "rev-parse", "HEAD"); err == nil {
+		rec.Head = head
+	}
 	rec.Work = workOf(t, rec.Base)
 	if at, ok := git.AgentStarted(t.path); ok {
 		rec.Started = &at
@@ -124,6 +128,7 @@ func archiveWorktree(t *target, kind string, issue Task, why string) (string, er
 	}
 	defer os.RemoveAll(tmp) // gone after the rename; left only on failure
 	rec.Files, rec.Skipped = copyAgentctlFiles(t.path, filepath.Join(tmp, archiveFilesDir))
+	rec.Reviews = slices.DeleteFunc(slices.Clone(rec.Files), func(f string) bool { return !isReviewFile(f) })
 	data, _ := json.MarshalIndent(rec, "", "  ")
 	if err := os.WriteFile(filepath.Join(tmp, archiveRecord), append(data, '\n'), 0o600); err != nil {
 		return "", err
@@ -158,8 +163,9 @@ func archiveSafe(s string) string {
 // copyAgentctlFiles copies the regular files in the worktree's .agentctl
 // folder into dst. Anything in the worktree may have written them, so it
 // reads through os.Root (a link can not lead outside the worktree), skips
-// links, and stops at the size and count limits. It returns the files it
-// copied and the ones it left out, with why.
+// links, and stops at the size and count limits. Reviews go first, so big
+// uploads can not push them out. It returns the files it copied and the
+// ones it left out, with why.
 func copyAgentctlFiles(worktree, dst string) (copied, skipped []string) {
 	copied = []string{}
 	root, err := os.OpenRoot(worktree)
@@ -172,7 +178,12 @@ func copyAgentctlFiles(worktree, dst string) (copied, skipped []string) {
 		return copied, nil // no .agentctl folder
 	}
 	defer sub.Close()
-	total := int64(0)
+	type file struct {
+		path string
+		size int64
+	}
+	var files []file
+	more := 0
 	_ = fs.WalkDir(sub.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == "." || d.IsDir() {
 			return nil
@@ -180,30 +191,57 @@ func copyAgentctlFiles(worktree, dst string) (copied, skipped []string) {
 		if !d.Type().IsRegular() || archiveSkip[p] || strings.HasSuffix(p, ".tmp") {
 			return nil
 		}
-		info, err := d.Info()
-		if err != nil {
+		if len(files) >= archiveFilesMax {
+			more++
 			return nil
 		}
-		switch {
-		case len(copied) >= archiveFilesMax:
-			skipped = append(skipped, p+" (too many files)")
-			return nil
-		case info.Size() > archiveFileMax:
-			skipped = append(skipped, fmt.Sprintf("%s (%d MB, more than %d MB)", p, info.Size()>>20, archiveFileMax>>20))
-			return nil
-		case total+info.Size() > archiveTotalMax:
-			skipped = append(skipped, fmt.Sprintf("%s (the archive is full at %d MB)", p, archiveTotalMax>>20))
-			return nil
+		if info, err := d.Info(); err == nil {
+			files = append(files, file{p, info.Size()})
 		}
-		if err := copyRootFile(sub, p, filepath.Join(dst, filepath.FromSlash(p)), archiveFileMax); err != nil {
-			skipped = append(skipped, p+" ("+err.Error()+")")
-			return nil
-		}
-		total += info.Size()
-		copied = append(copied, p)
 		return nil
 	})
+	slices.SortStableFunc(files, func(x, y file) int {
+		return cmp.Compare(archiveOrder(x.path), archiveOrder(y.path))
+	})
+	total := int64(0)
+	for _, f := range files {
+		switch {
+		case f.size > archiveFileMax:
+			skipped = append(skipped, fmt.Sprintf("%s (%d MB, more than %d MB)", f.path, f.size>>20, archiveFileMax>>20))
+			continue
+		case total+f.size > archiveTotalMax:
+			skipped = append(skipped, fmt.Sprintf("%s (the archive is full at %d MB)", f.path, archiveTotalMax>>20))
+			continue
+		}
+		if err := copyRootFile(sub, f.path, filepath.Join(dst, filepath.FromSlash(f.path)), archiveFileMax); err != nil {
+			skipped = append(skipped, f.path+" ("+err.Error()+")")
+			continue
+		}
+		total += f.size
+		copied = append(copied, f.path)
+	}
+	if more > 0 {
+		skipped = append(skipped, fmt.Sprintf("%d more files (more than %d)", more, archiveFilesMax))
+	}
+	slices.Sort(copied)
 	return copied, skipped
+}
+
+// isReviewFile: the reviews and self-reviews in .agentctl, now and earlier.
+func isReviewFile(p string) bool {
+	return p == "review.md" || p == "self-review.md" ||
+		strings.HasPrefix(p, "reviews/") || strings.HasPrefix(p, "self-reviews/")
+}
+
+// archiveOrder: reviews first, then the other text, uploads last.
+func archiveOrder(p string) int {
+	switch {
+	case isReviewFile(p):
+		return 0
+	case strings.HasPrefix(p, "uploads/"):
+		return 2
+	}
+	return 1
 }
 
 func copyRootFile(root *os.Root, name, dst string, max int64) error {
@@ -302,6 +340,9 @@ func loadArchive(repo string) []archived {
 			if rec.Files == nil {
 				rec.Files = []string{}
 			}
+			if rec.Reviews == nil {
+				rec.Reviews = []string{}
+			}
 			out = append(out, rec)
 		}
 	}
@@ -351,7 +392,11 @@ func (a *app) archiveCmd(args []string) error {
 		if len(args) != 1 {
 			return errors.New("usage: agentctl archive show <name> [-o json] (a name from agentctl archive)")
 		}
-		rec, ok := findArchived(loadArchive(""), args[0])
+		// This repo's first: another repo may have a worktree by that name.
+		rec, ok := findArchived(loadArchive(repo), args[0])
+		if !ok && repo != "" {
+			rec, ok = findArchived(loadArchive(""), args[0])
+		}
 		if !ok {
 			return fmt.Errorf("nothing in the archive is called %s (agentctl archive --all lists it)", args[0])
 		}
@@ -449,6 +494,12 @@ func printArchived(w io.Writer, rec archived) {
 		fmt.Fprintln(w, "\nsession logs (the harness may have deleted them):")
 		for _, s := range rec.Sessions {
 			fmt.Fprintln(w, "  "+termSafe(config.Tilde(s)))
+		}
+	}
+	if len(rec.Reviews) > 0 {
+		fmt.Fprintln(w, "\nreviews:")
+		for _, f := range rec.Reviews {
+			fmt.Fprintln(w, "  "+termSafe(config.Tilde(filepath.Join(rec.Dir, archiveFilesDir, filepath.FromSlash(f)))))
 		}
 	}
 	fmt.Fprintf(w, "\nfiles, in %s:\n", config.Tilde(filepath.Join(rec.Dir, archiveFilesDir)))

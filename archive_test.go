@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,9 @@ func archiveEnv(t *testing.T) (*target, string) {
 		".agentctl/task.json":         `{"kind":"prompt","text":"add b"}`,
 		".agentctl/pr.md":             "# Add b\n",
 		".agentctl/reviews/old.md":    "old review\n",
+		".agentctl/review.md":         "## 1. a finding\n",
+		".agentctl/self-review.md":    "- Callers: ok\n",
+		".agentctl/self-reviews/1.md": "- Callers: first\n",
 		".agentctl/destroy":           `{"not_before":1}`,
 		".agentctl/uploads/big.png":   strings.Repeat("x", archiveFileMax+1),
 		".agentctl/review.md.123.tmp": "half written",
@@ -71,9 +75,12 @@ func TestRemoveWorktreeArchives(t *testing.T) {
 	if rec.Task == nil || rec.Task.Text != "add b" {
 		t.Errorf("task: %+v", rec.Task)
 	}
-	want := []string{"pr.md", "reviews/old.md", "task.json"}
+	want := []string{"pr.md", "review.md", "reviews/old.md", "self-review.md", "self-reviews/1.md", "task.json"}
 	if !slices.Equal(rec.Files, want) {
 		t.Errorf("files %v, want %v (no destroy request, link, temp file or big file)", rec.Files, want)
+	}
+	if want := []string{"review.md", "reviews/old.md", "self-review.md", "self-reviews/1.md"}; !slices.Equal(rec.Reviews, want) {
+		t.Errorf("reviews %v, want %v", rec.Reviews, want)
 	}
 	if len(rec.Skipped) != 1 || !strings.HasPrefix(rec.Skipped[0], "uploads/big.png (") {
 		t.Errorf("skipped %v, want the big upload", rec.Skipped)
@@ -128,6 +135,31 @@ func TestRemoveWorktreeWithoutArchive(t *testing.T) {
 	}
 }
 
+// Reviews go in first, so uploads can not push them out of a full archive.
+func TestArchiveKeepsReviewsWhenFull(t *testing.T) {
+	wt := t.TempDir()
+	chunk := strings.Repeat("x", archiveFileMax)
+	for i := range archiveTotalMax/archiveFileMax + 1 {
+		git.WriteIn(wt, fmt.Sprintf(".agentctl/a-upload-%d.png", i), []byte(chunk), 0o644)
+	}
+	git.WriteIn(wt, ".agentctl/self-review.md", []byte("- Callers: ok\n"), 0o644)
+	git.WriteIn(wt, ".agentctl/reviews/old.md", []byte("old\n"), 0o644)
+	copied, skipped := copyAgentctlFiles(wt, filepath.Join(t.TempDir(), "files"))
+	for _, f := range []string{"self-review.md", "reviews/old.md"} {
+		if !slices.Contains(copied, f) {
+			t.Errorf("%s left out; copied %v", f, copied)
+		}
+	}
+	if len(skipped) == 0 {
+		t.Error("nothing left out")
+	}
+	for _, f := range skipped {
+		if !strings.HasPrefix(f, "a-upload-") || !strings.Contains(f, "the archive is full") {
+			t.Errorf("left out %s, want only uploads", f)
+		}
+	}
+}
+
 // Two removals in the same second get a folder each.
 func TestArchiveTwice(t *testing.T) {
 	tg, _ := archiveEnv(t)
@@ -174,12 +206,20 @@ func TestArchiveCmd(t *testing.T) {
 	os.MkdirAll(dir, 0o700)
 	rec := archived{Name: "eng-1", Repo: "myapp", Branch: "you/eng-1", Why: "gc: PR #4 merged",
 		Removed: time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC), PR: &archivedPR{Number: 4, State: "MERGED"},
-		LastReply: &infoReply{Text: "Done.\x1b]0;evil\x07"}, Files: []string{"pr.md"}}
+		LastReply: &infoReply{Text: "Done.\x1b]0;evil\x07"}, Files: []string{"pr.md", "review.md"}, Reviews: []string{"review.md"}}
 	data, _ := json.Marshal(rec)
 	os.WriteFile(filepath.Join(dir, archiveRecord), data, 0o600)
 
 	a := &app{}
 	out := captureStdout(t, func() {
+		if err := a.archiveCmd([]string{"show", "eng-1"}); err != nil {
+			t.Error(err)
+		}
+	})
+	if !strings.Contains(out, "reviews:\n") || !strings.Contains(out, filepath.Join(dir, archiveFilesDir, "review.md")) {
+		t.Errorf("show has no reviews:\n%s", out)
+	}
+	out = captureStdout(t, func() {
 		if err := a.archiveCmd(nil); err != nil {
 			t.Error(err)
 		}
@@ -203,6 +243,23 @@ func TestArchiveCmd(t *testing.T) {
 	if err := a.archiveCmd([]string{"show", "nope"}); err == nil {
 		t.Error("show nope: no error")
 	}
+
+	// Another repo has a newer eng-1: in myapp, show takes myapp's.
+	other := filepath.Join(archiveRoot(), "other", "eng-1-20261207-120000")
+	os.MkdirAll(other, 0o700)
+	data, _ = json.Marshal(archived{Name: "eng-1", Repo: "other", Why: "destroy", Removed: rec.Removed.Add(24 * time.Hour)})
+	os.WriteFile(filepath.Join(other, archiveRecord), data, 0o600)
+	a.r = &git.Repo{Name: "myapp"}
+	out = captureStdout(t, func() { _ = a.archiveCmd([]string{"show", "eng-1"}) })
+	if !strings.Contains(out, "gc: PR #4 merged") {
+		t.Errorf("show eng-1 in myapp took the other repo's:\n%s", out)
+	}
+	a.r = nil
+	out = captureStdout(t, func() { _ = a.archiveCmd([]string{"show", "eng-1"}) })
+	if !strings.Contains(out, "repo:     other") {
+		t.Errorf("show eng-1 outside a repo, want the newest:\n%s", out)
+	}
+	os.RemoveAll(filepath.Dir(other))
 
 	a.o.output = "json"
 	out = captureStdout(t, func() {

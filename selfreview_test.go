@@ -63,6 +63,14 @@ func TestSelfReviewAsksTheAuthor(t *testing.T) {
 			t.Errorf("an old self review counts: err = %v, prompts = %v", err, h.prompts)
 		}
 	})
+	// The old one is kept, for the archive.
+	kept, _ := filepath.Glob(filepath.Join(tg.path, selfReviewsDir, old.Format("2006-01-02-1504")+".md"))
+	if len(kept) != 1 {
+		t.Fatalf("the old self review is not in %s: %v", selfReviewsDir, kept)
+	}
+	if data, _ := os.ReadFile(kept[0]); !strings.Contains(string(data), "checked ship and loop runs") {
+		t.Errorf("kept %q", data)
+	}
 }
 
 // The agent that runs ship itself is busy: ship tells it what to do. A
