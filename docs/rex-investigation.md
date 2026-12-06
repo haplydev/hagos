@@ -6,15 +6,19 @@ Tested 2026-11-06 on macOS with Rex server 0.0.1793645657 (app 0.1.0 build 1758)
 
 Looked at again 2026-11-10 with Codex 0.167.0 on the same Rex server. See [What changed since the first look](#what-changed-since-the-first-look).
 
+Looked at a third time 2026-12-06, for layouts, with Rex 0.1.0-preview.27 (API revision 31). See [Third look: can Rex give Herdr's layout?](#third-look-can-rex-give-herdrs-layout).
+
 ## Answer
 
 **Possible, but do not switch yet.** Rex fits agentctl's model well, and for Claude Code and Codex it is better than Herdr in some ways. One thing stops a full switch today:
 
-- **Rex is an invite-only beta.** It states no license, and the docs promise no stable API. The stable channel has no release yet. The README and site tell people to install what agentctl runs on, and they cannot just install Rex.
+- **Rex has no stable API promise.** Since 2026-12-03 anyone can install it, free, with no waitlist. It still states no license, and the docs promise no stable API. Before that it was an invite-only beta.
+
+Rex also still cannot give Herdr's layout one to one: it has one level less (see the third look).
 
 The first look had a second blocker: Codex reported no status. That is gone. Codex 0.163.0 and newer report status to Rex themselves.
 
-**Suggestion:** keep Herdr as the default. Look again when Rex has a stable public release. If you want Rex earlier for your own use, a second backend now covers both Claude Code and Codex (see [If we build it](#if-we-build-it)). It needs Codex 0.163.0 or newer; this machine has 0.162.1.
+**Suggestion:** keep Herdr as the default. Look again when Rex promises a stable API, or gets a fourth layout level. If you want Rex earlier for your own use, a second backend now covers both Claude Code and Codex (see [If we build it](#if-we-build-it)). It needs Codex 0.163.0 or newer; this machine has 0.162.1.
 
 ## What changed since the first look
 
@@ -44,6 +48,49 @@ Build 1853 was then run as a second server on its own socket and state folder, n
 - After a server stop and start, sessions, windows, labels and folders came back as new shells. The programs in them were gone, and so was the scrollback. So agents do not survive a Rex restart. agentctl would have to start them again, for example with `claude --continue`.
 - `rex hosts` and `rex -S HOST ...` run commands on other machines. This could replace part of `herdr machine`. Not tested, it needs a second machine.
 - Still no env option, no attach command and no way to set a status from outside.
+
+## Third look: can Rex give Herdr's layout?
+
+**No, not one to one.** Rex still has three levels, Herdr has four:
+
+```
+Herdr                         Rex
+project       (sidebar)       session  (sidebar)
+worktree      (sidebar)       window   (sidebar, and the tab row)
+tab           (tab row)       block    (pane in the window)
+pane          (in the tab)    -
+```
+
+So we must drop one level. Today's proof of concept drops the tab row: claude, shell and diff sit side by side in the worktree's window.
+
+What is new since 2026-11-10, and what it means for layout:
+
+| New in Rex | Helps with layout? |
+|---|---|
+| Open to everyone since 2026-12-03, free, no waitlist. Still no license and no API promise | no, but it removes the install blocker |
+| The app sidebar can collapse and expand a session's tabs (`session.collapse`, `session.expand`, `session.collapse_others`) | a little: a session per project with its worktree windows folds like Herdr's project |
+| Floating layers (`session.new_layer`, `float_block`, minimize) and detached blocks (`new_block`, `detach_block`, `move_block`) | could fake hidden tabs, but no tab row shows them |
+| `zoom` a block to fill its window | one pane at a time full size, no row to pick another |
+| `--env` on `split`, `run` and `new` (not `window new`). Rex saves the values with the terminal, so not for secrets | no, but it can replace the `/usr/bin/env` wrapper |
+| Session restore: sessions, tabs and panes come back after a server restart, Claude Code resumes | no, but it fixes "agents do not survive a Rex restart" |
+| Mark as Unread and Mute Tab, per tab, in the app | no; the unread state stays in the app, the server does not report it, so `done` to `idle` when seen is still not possible |
+| Custom UI (`rex.ui.input`, `rex.ui.pick`) | no, it is prompts in the command palette only |
+
+Checked in `rex api list`, `rex api describe session.new_window` and `session.view`: a window's layout is still only `block` and `split` nodes, plus floating layers. There is no tab or stack node, and no group of sessions.
+
+The two ways to map it:
+
+| | A: session per project (today) | B: session per worktree |
+|---|---|---|
+| Sidebar | project, then its worktrees | worktrees only, flat. Order can keep a project's worktrees together (`session.move`), label like `repo/branch` |
+| Inside a worktree | claude, shell, diff side by side | claude, shell, diff, review as tabs, each full size, like Herdr |
+| Lost | Herdr's tab row | Herdr's project level |
+
+Neither matches Herdr. A is closer to the sidebar; B is closer to working in one worktree. #36 tried a form of B (worktree sessions under a project session, `└` in the label), and #37 replaced it with A.
+
+**Suggestion:** keep A. Ask Superlogical for tabs inside a window, or folders of sessions in the sidebar. Either would give Herdr's layout. Look again when one of them ships.
+
+The snapshot Lua script in `rex.go` still works on API revision 31.
 
 ## Proof of concept
 
