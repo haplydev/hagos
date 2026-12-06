@@ -293,7 +293,7 @@ func TestSettingsGoWithTheWorktree(t *testing.T) {
 	writeSettings(t, wt, "auto_review = true\n")
 	a := &app{h: gcMux{}}
 	captureStdout(t, func() {
-		if err := a.removeWorktree(&target{repo: r, cfg: config.Default(), path: wt, branch: r.Branch}, false); err != nil {
+		if err := a.removeWorktree(&target{repo: r, cfg: config.Default(), path: wt, branch: r.Branch}, false, "test"); err != nil {
 			t.Error(err)
 		}
 	})

@@ -67,7 +67,7 @@ func (a *app) gc() error {
 	}
 	for _, it := range remove {
 		fmt.Printf("\n%s:\n", filepath.Base(it.t.path))
-		if err := a.removeWorktree(it.t, false); err != nil {
+		if err := a.removeWorktree(it.t, false, "gc: "+it.reason); err != nil {
 			fmt.Fprintf(os.Stderr, "  could not remove: %v\n", err)
 		}
 	}
@@ -348,7 +348,7 @@ func (a *app) autoGCLocked(ended map[string]endedPR) {
 			continue
 		}
 		fmt.Printf("%s  auto gc: removing %s (%s)\n", time.Now().Format("15:04:05"), it.t.path, it.reason)
-		if err := ga.removeWorktree(it.t, false); err != nil {
+		if err := ga.removeWorktree(it.t, false, "auto gc: "+it.reason); err != nil {
 			fmt.Fprintf(os.Stderr, "auto gc: could not remove %s: %v\n", it.t.path, err)
 			continue
 		}

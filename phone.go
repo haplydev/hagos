@@ -102,7 +102,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine) *phone.Server {
 			if t == nil {
 				return fmt.Errorf("worktree %s is no longer in gc plan", path)
 			}
-			return pa.removeWorktree(t, false)
+			return pa.removeWorktree(t, false, "gc from the phone")
 		},
 		Pages:        listPluginPages,
 		HandlePage:   handlePluginPage,

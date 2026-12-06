@@ -1,0 +1,475 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/usage"
+)
+
+// The archive keeps what a worktree's agent did after the worktree is gone
+// (destroy, gc, auto gc, the phone): a record of the work and a copy of the
+// .agentctl folder (task, prompts, reviews, PR text, PR comments and
+// replies, uploads). One folder per removed worktree, in
+// <state>/archive/<repo>/<name>-<time>/, kept archiveDays days.
+
+const (
+	archiveDays     = 365
+	archiveRecord   = "record.json"
+	archiveFilesDir = "files"
+
+	// Limits on what is copied from .agentctl, which anything in the
+	// worktree can write to.
+	archiveFileMax  = 5 << 20
+	archiveTotalMax = 25 << 20
+	archiveFilesMax = 1000
+)
+
+// archiveSkip are files in .agentctl that say nothing about the work.
+var archiveSkip = map[string]bool{"destroy": true, "share.json": true}
+
+// archived is what the archive keeps about a removed worktree.
+type archived struct {
+	ID        string           `json:"id"` // <repo>/<folder>
+	Name      string           `json:"name"`
+	Machine   string           `json:"machine"`
+	Repo      string           `json:"repo"`
+	GitHub    string           `json:"github,omitempty"`
+	Path      string           `json:"path"`
+	Branch    string           `json:"branch"`
+	Base      string           `json:"base"`
+	Head      string           `json:"head,omitempty"` // the commit HEAD was at
+	Started   *time.Time       `json:"started_at,omitempty"`
+	Removed   time.Time        `json:"removed_at"`
+	Why       string           `json:"why"`                  // destroy, gc: PR #12 merged, ...
+	SavedWork string           `json:"saved_work,omitempty"` // the ref a forced destroy saved the work in
+	Harness   string           `json:"harness,omitempty"`    // the agent's Herdr kind: claude, codex, pi
+	CostUSD   float64          `json:"cost_usd,omitempty"`
+	Task      *fleet.EventTask `json:"task,omitempty"`
+	Issue     *infoIssue       `json:"issue,omitempty"`
+	PR        *archivedPR      `json:"pr,omitempty"`
+	Work      workSummary      `json:"work"`
+	LastReply *infoReply       `json:"last_reply,omitempty"`
+	Sessions  []string         `json:"sessions,omitempty"` // the agent's session logs; the harness may delete them later
+	Files     []string         `json:"files"`              // copied from .agentctl, into files/
+	Skipped   []string         `json:"skipped,omitempty"`  // left out, with why
+
+	Dir string `json:"dir"` // where it is, set when read
+}
+
+type archivedPR struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	State  string `json:"state"` // OPEN, MERGED, CLOSED
+	Title  string `json:"title,omitempty"`
+}
+
+func archiveRoot() string { return filepath.Join(config.StateDir(), "archive") }
+
+// archiveWorktree saves t's record and .agentctl files in the archive and
+// returns the folder. kind is the agent's Herdr kind. Run it before the
+// worktree is removed; nothing in the worktree changes.
+func (a *app) archiveWorktree(t *target, kind, why string) (string, error) {
+	name := filepath.Base(t.path)
+	rec := archived{Name: name, Machine: fleet.LocalName(), Repo: t.repo.Name, GitHub: git.RepoSlug(t.repo.Primary),
+		Path: t.path, Branch: t.branch, Base: reviewBase(t), Removed: time.Now().UTC().Truncate(time.Second),
+		Why: why, SavedWork: t.savedWork, Harness: kind, Task: readTaskJSON(t.path), Files: []string{}}
+	rec.Head, _ = git.Run(t.path, "rev-parse", "HEAD")
+	rec.Work = workOf(t, rec.Base)
+	if at, ok := git.AgentStarted(t.path); ok {
+		rec.Started = &at
+	}
+	costs := usage.LoadCostCache()
+	if usd, ok := costs.WorktreeCost(t.path); ok {
+		rec.CostUSD = config.RoundUSD(usd)
+	}
+	costs.Save()
+	if task := a.issueOf(t); task.ID != "" {
+		rec.Issue = &infoIssue{Kind: task.Kind, ID: task.ID}
+	}
+	if rec.Work.CommitCount > 0 && rec.GitHub != "" {
+		rec.PR = branchPR(t.repo.Primary, t.branch)
+	}
+	rec.LastReply = latestReply(kind, t.path, reviewMark(t.cfg))
+	if hooks := hooksFor(kind); hooks.logs != nil {
+		rec.Sessions = hooks.logs(t.path, false)
+	}
+
+	dir := filepath.Join(archiveRoot(), archiveSafe(t.repo.Name))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	// Written in a temporary folder and renamed when complete, so a
+	// failure leaves no half record, and two removals at once (destroy and
+	// the watch service) each get their own folder.
+	tmp, err := os.MkdirTemp(dir, ".tmp-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp) // gone after the rename; left only on failure
+	rec.Files, rec.Skipped = copyAgentctlFiles(t.path, filepath.Join(tmp, archiveFilesDir))
+	data, _ := json.MarshalIndent(rec, "", "  ")
+	if err := os.WriteFile(filepath.Join(tmp, archiveRecord), append(data, '\n'), 0o600); err != nil {
+		return "", err
+	}
+	base := archiveSafe(name) + "-" + rec.Removed.Local().Format("20060102-150405")
+	for i := 1; ; i++ {
+		final := filepath.Join(dir, base)
+		if i > 1 {
+			final = fmt.Sprintf("%s-%d", final, i)
+		}
+		err := os.Rename(tmp, final)
+		if err == nil {
+			pruneArchive(time.Now())
+			return final, nil
+		}
+		if _, statErr := os.Stat(final); statErr != nil || i >= 20 {
+			return "", err // not a name clash
+		}
+	}
+}
+
+// archiveSafe makes s safe as one folder name.
+func archiveSafe(s string) string {
+	s = strings.NewReplacer("/", "-", "\\", "-", "\x00", "").Replace(s)
+	s = strings.TrimLeft(s, ".")
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+// copyAgentctlFiles copies the regular files in the worktree's .agentctl
+// folder into dst. Anything in the worktree may have written them, so it
+// reads through os.Root (a link can not lead outside the worktree), skips
+// links, and stops at the size and count limits. It returns the files it
+// copied and the ones it left out, with why.
+func copyAgentctlFiles(worktree, dst string) (copied, skipped []string) {
+	copied = []string{}
+	root, err := os.OpenRoot(worktree)
+	if err != nil {
+		return copied, nil
+	}
+	defer root.Close()
+	sub, err := root.OpenRoot(".agentctl")
+	if err != nil {
+		return copied, nil // no .agentctl folder
+	}
+	defer sub.Close()
+	total := int64(0)
+	_ = fs.WalkDir(sub.FS(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == "." || d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() || archiveSkip[p] || strings.HasSuffix(p, ".tmp") {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		switch {
+		case len(copied) >= archiveFilesMax:
+			skipped = append(skipped, p+" (too many files)")
+			return nil
+		case info.Size() > archiveFileMax:
+			skipped = append(skipped, fmt.Sprintf("%s (%d MB, more than %d MB)", p, info.Size()>>20, archiveFileMax>>20))
+			return nil
+		case total+info.Size() > archiveTotalMax:
+			skipped = append(skipped, fmt.Sprintf("%s (the archive is full at %d MB)", p, archiveTotalMax>>20))
+			return nil
+		}
+		if err := copyRootFile(sub, p, filepath.Join(dst, filepath.FromSlash(p)), archiveFileMax); err != nil {
+			skipped = append(skipped, p+" ("+err.Error()+")")
+			return nil
+		}
+		total += info.Size()
+		copied = append(copied, p)
+		return nil
+	})
+	return copied, skipped
+}
+
+func copyRootFile(root *os.Root, name, dst string, max int64) error {
+	in, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	// The file may have grown since it was measured.
+	if _, err := io.Copy(out, io.LimitReader(in, max)); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
+}
+
+// branchPR is the newest PR of branch, or nil when gh is not there, does
+// not answer within 10 seconds or there is none.
+func branchPR(dir, branch string) *archivedPR {
+	if branch == "" {
+		return nil
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,title", "--limit", "1")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var prs []archivedPR
+	if json.Unmarshal(out, &prs) != nil || len(prs) == 0 {
+		return nil
+	}
+	return &prs[0]
+}
+
+// pruneArchive deletes archived worktrees older than archiveDays, and
+// folders a failed archive left behind.
+func pruneArchive(now time.Time) {
+	old := now.AddDate(0, 0, -archiveDays)
+	repos, _ := os.ReadDir(archiveRoot())
+	for _, r := range repos {
+		if !r.IsDir() {
+			continue
+		}
+		dir := filepath.Join(archiveRoot(), r.Name())
+		entries, _ := os.ReadDir(dir)
+		for _, e := range entries {
+			info, err := e.Info()
+			if err != nil || !e.IsDir() {
+				continue
+			}
+			tmp := strings.HasPrefix(e.Name(), ".tmp-")
+			if info.ModTime().Before(old) || (tmp && info.ModTime().Before(now.Add(-time.Hour))) {
+				_ = os.RemoveAll(filepath.Join(dir, e.Name()))
+			}
+		}
+		_ = os.Remove(dir) // only when empty
+	}
+}
+
+// loadArchive reads every archived worktree, newest first. repo "" is all
+// repos.
+func loadArchive(repo string) []archived {
+	var out []archived
+	repos, _ := os.ReadDir(archiveRoot())
+	for _, r := range repos {
+		if !r.IsDir() || (repo != "" && r.Name() != archiveSafe(repo)) {
+			continue
+		}
+		entries, _ := os.ReadDir(filepath.Join(archiveRoot(), r.Name()))
+		for _, e := range entries {
+			if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			dir := filepath.Join(archiveRoot(), r.Name(), e.Name())
+			data, err := os.ReadFile(filepath.Join(dir, archiveRecord))
+			if err != nil {
+				continue
+			}
+			var rec archived
+			if json.Unmarshal(data, &rec) != nil {
+				continue
+			}
+			rec.ID, rec.Dir = r.Name()+"/"+e.Name(), dir
+			if rec.Files == nil {
+				rec.Files = []string{}
+			}
+			out = append(out, rec)
+		}
+	}
+	slices.SortStableFunc(out, func(x, y archived) int { return y.Removed.Compare(x.Removed) })
+	return out
+}
+
+// findArchived is the newest archived worktree that has q as its id,
+// folder, worktree name or branch.
+func findArchived(all []archived, q string) (archived, bool) {
+	for _, rec := range all {
+		if rec.ID == q || path.Base(rec.ID) == q || rec.Name == q || (rec.Branch != "" && rec.Branch == q) {
+			return rec, true
+		}
+	}
+	return archived{}, false
+}
+
+// archiveCmd is `agentctl archive [list|show <name>] [--all] [-o json]`.
+func (a *app) archiveCmd(args []string) error {
+	sub := "list"
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	if a.o.output != "" && a.o.output != "json" {
+		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
+	}
+	repo := ""
+	if a.r != nil && !a.o.all {
+		repo = a.r.Name
+	}
+	switch sub {
+	case "list", "ls":
+		if len(args) > 0 {
+			return errors.New("usage: agentctl archive [list] [--all] [-o json]")
+		}
+		recs := loadArchive(repo)
+		if a.o.output == "json" {
+			if recs == nil {
+				recs = []archived{}
+			}
+			return printJSON(map[string]any{"archive": recs})
+		}
+		printArchiveList(os.Stdout, recs, repo)
+		return nil
+	case "show":
+		if len(args) != 1 {
+			return errors.New("usage: agentctl archive show <name> [-o json] (a name from agentctl archive)")
+		}
+		rec, ok := findArchived(loadArchive(""), args[0])
+		if !ok {
+			return fmt.Errorf("nothing in the archive is called %s (agentctl archive --all lists it)", args[0])
+		}
+		if a.o.output == "json" {
+			return printJSON(rec)
+		}
+		printArchived(os.Stdout, rec)
+		return nil
+	}
+	return fmt.Errorf("unknown archive command %q (list, show)", sub)
+}
+
+func printJSON(v any) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func printArchiveList(w io.Writer, recs []archived, repo string) {
+	if len(recs) == 0 {
+		where := "the archive"
+		if repo != "" {
+			where = repo + "'s archive (--all: every repo)"
+		}
+		fmt.Fprintf(w, "Nothing in %s yet. A worktree goes there when destroy or gc removes it.\n", where)
+		return
+	}
+	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "REMOVED\tREPO\tNAME\tWORK\tPR\tCOST\tWHY")
+	for _, rec := range recs {
+		work := "-"
+		if rec.Work.CommitCount > 0 {
+			work = config.Plural(rec.Work.CommitCount, "commit")
+		}
+		pr := "-"
+		if rec.PR != nil {
+			pr = fmt.Sprintf("#%d %s", rec.PR.Number, strings.ToLower(rec.PR.State))
+		}
+		cost := "-"
+		if rec.CostUSD > 0 {
+			cost = usage.FormatUSD(rec.CostUSD, true)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", rec.Removed.Local().Format("2006-01-02 15:04"), termSafe(rec.Repo),
+			termSafe(path.Base(rec.ID)), work, pr, cost, truncate(termSafe(rec.Why), 50))
+	}
+	tw.Flush()
+}
+
+func printArchived(w io.Writer, rec archived) {
+	line := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(w, "%-9s %s\n", k+":", termSafe(v))
+		}
+	}
+	line("name", rec.Name)
+	line("repo", rec.Repo)
+	line("machine", rec.Machine)
+	line("branch", rec.Branch)
+	if rec.Started != nil {
+		line("started", rec.Started.Local().Format("2006-01-02 15:04"))
+	}
+	line("removed", rec.Removed.Local().Format("2006-01-02 15:04")+" ("+rec.Why+")")
+	if rec.Task != nil {
+		line("task", truncate(firstLine(config.FirstNonEmpty(rec.Task.Title, rec.Task.Text)), 100))
+	}
+	if rec.Issue != nil {
+		line("issue", rec.Issue.ID)
+	}
+	if rec.PR != nil {
+		line("pr", fmt.Sprintf("#%d %s %s", rec.PR.Number, strings.ToLower(rec.PR.State), rec.PR.URL))
+	}
+	if wk := rec.Work; wk.CommitCount > 0 {
+		line("work", fmt.Sprintf("%s, %s changed (+%d -%d)", config.Plural(wk.CommitCount, "commit"), config.Plural(wk.Files, "file"), wk.Insertions, wk.Deletions))
+	}
+	if rec.Work.Uncommitted > 0 {
+		line("left", config.Plural(rec.Work.Uncommitted, "uncommitted file"))
+	}
+	if rec.CostUSD > 0 {
+		line("cost", usage.FormatUSD(rec.CostUSD, true))
+	}
+	line("saved", rec.SavedWork)
+	if len(rec.Work.Commits) > 0 {
+		fmt.Fprintln(w, "\ncommits:")
+		for _, c := range rec.Work.Commits {
+			fmt.Fprintf(w, "  %.7s %s\n", c.SHA, termSafe(c.Subject))
+		}
+	}
+	if rec.LastReply != nil {
+		fmt.Fprintln(w, "\nlast reply:")
+		for l := range strings.Lines(termSafe(rec.LastReply.Text)) {
+			fmt.Fprintln(w, "  "+strings.TrimRight(l, "\n"))
+		}
+	}
+	if len(rec.Sessions) > 0 {
+		fmt.Fprintln(w, "\nsession logs (the harness may have deleted them):")
+		for _, s := range rec.Sessions {
+			fmt.Fprintln(w, "  "+termSafe(config.Tilde(s)))
+		}
+	}
+	fmt.Fprintf(w, "\nfiles, in %s:\n", config.Tilde(filepath.Join(rec.Dir, archiveFilesDir)))
+	if len(rec.Files) == 0 {
+		fmt.Fprintln(w, "  (none)")
+	}
+	for _, f := range rec.Files {
+		fmt.Fprintln(w, "  "+termSafe(f))
+	}
+	for _, f := range rec.Skipped {
+		fmt.Fprintln(w, "  left out: "+termSafe(f))
+	}
+}
+
+// termSafe drops control characters (escape sequences) from text others
+// wrote, so it can not change the terminal. Newlines and tabs stay.
+func termSafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || (r >= 0x20 && r != 0x7f && !(r >= 0x80 && r < 0xa0)) {
+			return r
+		}
+		return -1
+	}, s)
+}

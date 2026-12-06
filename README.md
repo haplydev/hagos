@@ -55,6 +55,7 @@ agentctl next                     # focus the next agent that needs you
 agentctl ship eng-123             # push and open a PR
 agentctl gc                       # remove worktrees whose PR merged or closed
 agentctl destroy eng-123          # stop agent, teardown, remove worktree + branch
+agentctl archive                  # what removed worktrees did: task, commits, PR, reviews, last reply
 
 agentctl dev eng-123              # start the dev server, open http://eng-123.myapp.local
 agentctl review eng-123 --fix     # second agent reviews, author fixes the findings
@@ -163,6 +164,7 @@ A program that follows the agents (a feed, a dashboard) needs no state of its ow
 - **`agentctl review <name> --show -o json`**: `state`, `title`, `verdict`, and `findings` with `n`, `title`, `severity`, `where` and `body`. No review yet is `findings: []`, not an error.
 - **`agentctl digest list -o json`** and **`digest show [id] -o json`** (the digest plugin): `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, and with show the Markdown in `text`.
 - **`agentctl loop show <loop> -o json`**: every run that ended, newest first: `id`, `result` (`pr`, `report`, `nothing`, `none`), `body` (the text without its `Result:` line), `cost_usd`, `pr`, `started`. `loop list -o json` has the last run the same way, and `today_usd` and `week_usd`. `-o json` marks no report as read.
+- **`agentctl archive -o json`** (`--all`: every repo): `{"archive": [...]}`, the removed worktrees, newest first, each as its `record.json` with `id` (`<repo>/<folder>`, what `archive show` takes) and `dir`. `archive show <name> -o json` gives one.
 - **`agentctl repos -o json`**: `{"repos": [{"name", "path", "default", "autonomy"}]}`, the repos agentctl finds, and the autonomy level of each (`local` when its config does not load). It asks neither Herdr nor git, only reads config files, so it is cheap.
 - **`agentctl queue list -o json`**: what waits, with `status` and, for work that could not start, `failed`.
 
@@ -229,6 +231,25 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 4. You get a notification when it is done.
 
 **`/destroy` in the agent.** In Claude Code and Pi, type `/destroy` in an agentctl worktree: it runs `agentctl destroy` there and prints what it says, without asking the model, so it costs no tokens. `/destroy --force`, `--keep-branch` and `--dry-run` pass on. It only shows up in agents agentctl started. Claude Code gets it from the `agentctl-destroy` mod (in `claude-plugin/`, installed by `make install`; open sessions get it with `/reload-plugins`), Pi from an extension agentctl puts in `~/.pi/agent/extensions/agentctl.ts`. Codex and Antigravity do not get it, as agentctl knows no way there to run a command without the model (their own commands are prompts for it): tell the agent "destroy yourself", or use the Herdr key (`prefix+shift+k`, below).
+
+## Archive
+
+A worktree's `.agentctl` folder holds what its agent did: the task and prompts, reviews, the PR text, PR comments and the replies to them. It goes when the worktree goes. So before `destroy`, `gc`, auto gc or the phone removes a worktree, agentctl saves a record of it in `~/.local/state/agentctl/archive/<repo>/<name>-<time>/`, for later and for audit:
+
+- `record.json`: name, repo, machine, branch, base and the commit HEAD was at; when it started and was removed, and why (`destroy`, `destroy --force`, `gc: PR #12 merged`, ...); the task and issue; the PR (number, state, URL; asked from `gh`, at most 10 seconds); the commits and diff size; cost; the agent's last reply; where its session logs are; and the ref a forced destroy saved the work in.
+- `files/`: a copy of the `.agentctl` folder. Links, the destroy request and files over 5 MB are left out, and at most 25 MB is copied per worktree. `record.json` lists what was left out.
+
+The session logs themselves are not copied, only named: they can be large, and the harness deletes them by its own rules (Claude Code after 30 days by default). The archive keeps each record 365 days. Only you can read it (mode 700).
+
+```sh
+agentctl archive                  # this repo's removed worktrees, newest first (--all: every repo)
+agentctl archive show eng-123     # one of them: task, PR, commits, last reply, files (by name, branch or folder)
+agentctl archive --on vm-1        # the archive of another machine (each machine keeps its own)
+```
+
+Each machine keeps the archive of the worktrees it removed. Run `agentctl machine sync vm-1` before `--on vm-1`: an older agentctl there does not know `archive`, and starts it as a task.
+
+The archive is written once the agent has stopped and before teardown. When it fails (a full disk), the worktree is still removed and you get a warning: the work itself is safe, as destroy and gc check for lost work first. When the removal fails, the record goes too, so the next destroy or gc writes it again.
 
 ## Ask the agent
 
