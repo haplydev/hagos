@@ -24,8 +24,8 @@ type world struct {
 	run func(ctx context.Context, dir, name string, args ...string) (string, error)
 	now func() time.Time
 	// browse opens each URL in the browser bin, with its screenshot in
-	// dir, and says what it saw.
-	browse func(ctx context.Context, bin string, urls []string, dir string) ([]pageResult, error)
+	// dir, and says what it saw. Errors that match ignore are left out.
+	browse func(ctx context.Context, bin string, urls []string, dir string, ignore []*regexp.Regexp) ([]pageResult, error)
 	// command runs a check's command in dir with env, and gives its
 	// output and exit code.
 	command func(ctx context.Context, dir, command string, env []string) commandResult
@@ -172,13 +172,13 @@ func playwrightBuild(path string) int {
 
 // tryBrowser starts the browser once, to know it works.
 func (w *world) tryBrowser(ctx context.Context, bin string) error {
-	_, err := w.browse(ctx, bin, nil, "")
+	_, err := w.browse(ctx, bin, nil, "", nil)
 	return err
 }
 
 // browse is the real browse: one Chrome for all the pages, a new tab for
 // each.
-func browse(ctx context.Context, bin string, urls []string, dir string) ([]pageResult, error) {
+func browse(ctx context.Context, bin string, urls []string, dir string, ignore []*regexp.Regexp) ([]pageResult, error) {
 	b, err := launch(ctx, bin)
 	if err != nil {
 		return nil, err
@@ -190,7 +190,7 @@ func browse(ctx context.Context, bin string, urls []string, dir string) ([]pageR
 		if dir != "" {
 			shot = filepath.Join(dir, fmt.Sprintf("%d.jpg", i+1))
 		}
-		res = append(res, b.visit(ctx, u, shot))
+		res = append(res, b.visit(ctx, u, shot, ignore))
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}

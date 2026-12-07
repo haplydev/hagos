@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -266,7 +268,7 @@ const (
 
 // visit loads url in a new tab of its own (no cookies from another page),
 // and says what it saw. shot, when not "", is where the screenshot goes.
-func (b *browser) visit(ctx context.Context, url, shot string) (res pageResult) {
+func (b *browser) visit(ctx context.Context, url, shot string, ignore []*regexp.Regexp) (res pageResult) {
 	start := time.Now()
 	res.URL = url
 	defer func() { res.Took = time.Since(start).Round(100 * time.Millisecond).String() }()
@@ -346,7 +348,7 @@ func (b *browser) visit(ctx context.Context, url, shot string) (res pageResult) 
 		return res
 	}
 
-	w := pageWatch{loader: nav.LoaderID, inflight: map[string]bool{}}
+	w := pageWatch{loader: nav.LoaderID, inflight: map[string]bool{}, ignore: ignore}
 	// Done when the load event came and the network was still for quiet
 	// since, or quietMax after the load event (a page that polls).
 	var lastNet time.Time
@@ -418,6 +420,7 @@ type pageWatch struct {
 	loadedAt time.Time
 	errs     []string
 	dropped  int
+	ignore   []*regexp.Regexp
 }
 
 // take reads one event, and says if it was the load event.
@@ -522,7 +525,12 @@ func (w *pageWatch) take(m cdpMessage) bool {
 	return false
 }
 
+// add keeps an error, unless the config ignores it. The ignored ones do
+// not count toward errsMax, so "(n more errors)" is never one of them.
 func (w *pageWatch) add(s string) {
+	if slices.ContainsFunc(w.ignore, func(re *regexp.Regexp) bool { return re.MatchString(s) }) {
+		return
+	}
 	if len(w.errs) >= errsMax {
 		w.dropped++
 		return

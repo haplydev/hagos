@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -25,9 +26,11 @@ type fake struct {
 	pages     map[string]pageResult
 	browsed   int
 	browseErr error
-	commands  []string
-	cmdRes    commandResult
-	repos     string // agentctl repos -o json
+	// duringBrowse runs while the pages are open.
+	duringBrowse func()
+	commands     []string
+	cmdRes       commandResult
+	repos        string // agentctl repos -o json
 }
 
 func newFake(t *testing.T) *fake {
@@ -52,8 +55,11 @@ func newFake(t *testing.T) *fake {
 			}
 			return "", fmt.Errorf("unexpected %s %v", name, args)
 		},
-		browse: func(ctx context.Context, bin string, urls []string, dir string) ([]pageResult, error) {
+		browse: func(ctx context.Context, bin string, urls []string, dir string, ignore []*regexp.Regexp) ([]pageResult, error) {
 			f.browsed++
+			if f.duringBrowse != nil {
+				f.duringBrowse()
+			}
 			if f.browseErr != nil {
 				return nil, f.browseErr
 			}
@@ -242,6 +248,30 @@ func TestNewerDeploySkipsTheOlder(t *testing.T) {
 	tickAt(t, f, cfg, f.now.Add(time.Minute))
 	if f.browsed != 1 {
 		t.Fatalf("browsed %d times", f.browsed)
+	}
+}
+
+func TestNewerDeployWhileChecking(t *testing.T) {
+	f := newFake(t)
+	cfg := setConfig(t, fakturaConfig)
+	sendEvent(t, f, cfg, deployed("ev1", 12, "3f2a000"))
+	f.pages["https://faktura.no/"] = pageResult{Status: 500}
+	tickAt(t, f, cfg, f.now.Add(time.Minute))
+	// The newer deploy comes while the second try has the pages open: what
+	// that try saw may be the new version, so it blames no one.
+	f.duringBrowse = func() {
+		f.duringBrowse = nil
+		sendEvent(t, f, cfg, deployed("ev2", 13, "4b3c000"))
+	}
+	if lines := tickAt(t, f, cfg, f.now.Add(2*time.Minute)); len(lines) != 0 {
+		t.Fatalf("lines: %+v", lines)
+	}
+	s := mustState(t)
+	if c := s.find("faktura-12"); c.State != stateSkipped || c.Agent || len(s.Agents) != 0 {
+		t.Fatalf("old check: %+v, agents %v", c, s.Agents)
+	}
+	if c := s.find("faktura-13"); c.State != stateWaiting {
+		t.Fatalf("new check: %+v", c)
 	}
 }
 
@@ -526,6 +556,8 @@ func TestRealBrowser(t *testing.T) {
 			fmt.Fprint(w, `<!doctype html><title>ok</title><h1>Hi</h1><script>console.error("boom"); setTimeout(() => { throw new Error("later") }, 100)</script>`)
 		case "/fine":
 			fmt.Fprint(w, `<!doctype html><title>ok</title><h1>Fine</h1>`)
+		case "/noisy":
+			fmt.Fprint(w, `<!doctype html><title>ok</title><script>for (let i = 0; i < 30; i++) console.error("noise " + i)</script>`)
 		case "/alert":
 			fmt.Fprint(w, `<!doctype html><title>ok</title><script>alert("hi")</script><h1>After</h1>`)
 		default:
@@ -536,7 +568,7 @@ func TestRealBrowser(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := browse(ctx, bin, []string{srv.URL + "/", srv.URL + "/fine", srv.URL + "/gone", srv.URL + "/alert"}, dir)
+	res, err := browse(ctx, bin, []string{srv.URL + "/", srv.URL + "/fine", srv.URL + "/gone", srv.URL + "/alert", srv.URL + "/noisy"}, dir, []*regexp.Regexp{regexp.MustCompile("noise")})
 	if err != nil && runtime.GOOS == "linux" && os.Getenv("CI") != "" {
 		// Linux CI runners may not let Chrome make its sandbox.
 		t.Skip(err)
@@ -544,7 +576,7 @@ func TestRealBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res) != 4 {
+	if len(res) != 5 {
 		t.Fatalf("%+v", res)
 	}
 	errs := strings.Join(res[0].Errors, "\n")
@@ -559,6 +591,10 @@ func TestRealBrowser(t *testing.T) {
 	}
 	if res[3].Problem != "" || res[3].Status != 200 {
 		t.Errorf("/alert: %+v", res[3])
+	}
+	// 30 ignored errors are none, not "(10 more errors)".
+	if len(res[4].Errors) != 0 {
+		t.Errorf("/noisy: %+v", res[4])
 	}
 	if info, err := os.Stat(filepath.Join(dir, "2.jpg")); err != nil || info.Size() == 0 || res[1].Screenshot != "2.jpg" {
 		t.Errorf("screenshot: %v", err)

@@ -225,7 +225,7 @@ func runCheck(ctx context.Context, w *world, cfg config, rc repoConfig, id, comm
 		res.Problem = err.Error()
 		return res
 	}
-	pages, err := w.browse(ctx, bin, urls, dir)
+	pages, err := w.browse(ctx, bin, urls, dir, rc.Ignore)
 	if err != nil && len(pages) == 0 {
 		res.Problem = err.Error()
 		return res
