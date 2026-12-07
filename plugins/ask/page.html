@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask</title>
+<style>
+:root { color-scheme: light dark; --bg: #fff; --fg: #1f2328; --faint: #656d76; --line: #d0d7de; --accent: #0969da; --code: #eff1f3; --bad: #cf222e; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0d1117; --fg: #e6edf3; --faint: #8d96a0; --line: #30363d; --accent: #4493f8; --code: #262c36; --bad: #f85149; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 -apple-system, system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 16px 16px 48px; }
+a { color: var(--accent); }
+.back { display: inline-block; margin-bottom: 8px; text-decoration: none; }
+h1 { font-size: 22px; margin: 0 0 12px; }
+textarea, input { box-sizing: border-box; width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+textarea { min-height: 88px; resize: vertical; }
+.row { display: flex; gap: 8px; margin-top: 8px; }
+.row input { flex: 1; }
+button { font: inherit; padding: 8px 16px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; }
+button:disabled { opacity: .5; }
+.q { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 12px; }
+.q h2 { font-size: 17px; margin: 0 0 4px; }
+.meta { color: var(--faint); font-size: 14px; }
+.text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px; }
+.err { color: var(--bad); }
+code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style></head><body><main>
+<a class="back" href="../../../">← agentctl</a>
+<h1>Ask your repos</h1>
+<form id="ask">
+  <textarea id="question" placeholder="Where do we check the session token?" required></textarea>
+  <div class="row">
+    <input id="repo" placeholder="Repo (optional)" autocapitalize="off" autocorrect="off">
+    <button id="go">Ask</button>
+  </div>
+  <p class="meta err" id="error" hidden></p>
+</form>
+<div id="answers"></div>
+<script>
+// Everything from the answers goes in with textContent: the question, the
+// answer and the links are text, never HTML.
+const list = document.getElementById("answers");
+const shown = new Map(); // id → element
+// An answer still working after this is lost (the Mac slept or restarted
+// the plugin): the ask itself gives up after about 12 minutes.
+const lostAfter = 20 * 60 * 1000;
+const lost = a => a.status === "working" && a.at && Date.now() - new Date(a.at) > lostAfter;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+// answerText puts the answer in e, with each cited place that has a link
+// made a link.
+function answerText(e, text, links) {
+  const byRef = new Map((links || []).filter(l => l.url).map(l => [l.ref, l.url]));
+  if (!byRef.size) { e.textContent = text; return; }
+  const refs = [...byRef.keys()].sort((a, b) => b.length - a.length)
+    .map(r => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const re = new RegExp(refs.join("|"), "g");
+  let at = 0;
+  for (const m of text.matchAll(re)) {
+    e.append(text.slice(at, m.index));
+    const a = el("a", "", m[0]);
+    a.href = byRef.get(m[0]);
+    a.target = "_blank";
+    a.rel = "noopener";
+    e.append(a);
+    at = m.index + m[0].length;
+  }
+  e.append(text.slice(at));
+}
+
+function render(a) {
+  let box = shown.get(a.id);
+  if (!box) {
+    box = el("div", "q");
+    shown.set(a.id, box);
+    list.prepend(box);
+  }
+  box.replaceChildren();
+  box.append(el("h2", "", a.question));
+  const when = a.at ? new Date(a.at).toLocaleString() : "";
+  if (lost(a)) {
+    box.append(el("div", "meta err", "No answer came: the Mac may have slept. Ask again."));
+    return;
+  }
+  if (a.status === "working") {
+    box.append(el("div", "meta", "Looking… (" + when + ")"));
+    return;
+  }
+  if (a.status === "failed") {
+    box.append(el("div", "meta err", a.error || "failed"));
+    return;
+  }
+  const from = (a.repos || []).map(r => r.name + " (" + r.ref + " at " + (r.sha || "").slice(0, 7) + ")").join(", ");
+  box.append(el("div", "meta", "Read in " + from + " · " + when));
+  const t = el("div", "text");
+  answerText(t, a.answer || "", a.links);
+  box.append(t);
+}
+
+async function load(id) {
+  const r = await fetch("answers/" + encodeURIComponent(id) + ".json", { cache: "no-store" });
+  if (!r.ok) return null;
+  const a = await r.json();
+  render(a);
+  return a;
+}
+
+async function follow(id) {
+  for (;;) {
+    const a = await load(id).catch(() => null);
+    if (a && (a.status !== "working" || lost(a))) return;
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
+
+async function start() {
+  const r = await fetch("answers/index.json", { cache: "no-store" }).catch(() => null);
+  if (!r || !r.ok) return;
+  const ids = await r.json();
+  for (const id of ids.slice().reverse()) {
+    const a = await load(id).catch(() => null);
+    if (a && a.status === "working" && !lost(a)) follow(id);
+  }
+}
+
+document.getElementById("ask").addEventListener("submit", async e => {
+  e.preventDefault();
+  const q = document.getElementById("question");
+  const repo = document.getElementById("repo");
+  const err = document.getElementById("error");
+  const go = document.getElementById("go");
+  err.hidden = true;
+  go.disabled = true;
+  try {
+    const r = await fetch("actions/phone", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: q.value, repo: repo.value }),
+    });
+    const text = await r.text();
+    if (!r.ok) throw new Error(text.trim() || r.statusText);
+    const { id } = JSON.parse(text);
+    q.value = "";
+    follow(id);
+  } catch (x) {
+    err.textContent = String(x.message || x);
+    err.hidden = false;
+  } finally {
+    go.disabled = false;
+  }
+});
+
+start();
+</script>
+</main></body></html>

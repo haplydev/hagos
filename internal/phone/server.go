@@ -82,8 +82,11 @@ type Deps struct {
 	// Pages are the plugins' pages the app links to (a plugin's describe
 	// gives "page"), and HandlePage serves their files at
 	// api/plugins/{plugin}/{file...}.
-	Pages        func() []Page
-	HandlePage   http.HandlerFunc
+	Pages      func() []Page
+	HandlePage http.HandlerFunc
+	// HandleAction runs a plugin's action for its page:
+	// POST api/plugins/{plugin}/actions/{action}.
+	HandleAction http.HandlerFunc
 	LoopTemplate loop.TemplateDeps
 	// Remotes are the other machines the watch service reaches now; the
 	// app shows their agents too (remote.go). nil: only this machine's.
@@ -240,6 +243,9 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("POST /api/gc", rm.handleGC)
 	if rm.deps.HandlePage != nil {
 		m.HandleFunc("GET /api/plugins/{plugin}/{file...}", rm.deps.HandlePage)
+	}
+	if rm.deps.HandleAction != nil {
+		m.HandleFunc("POST /api/plugins/{plugin}/actions/{action}", rm.deps.HandleAction)
 	}
 	m.HandleFunc("GET /api/merged", rm.handleMerged)
 	m.HandleFunc("GET /api/issues", rm.handleIssues)

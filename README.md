@@ -361,6 +361,35 @@ agentctl digest open             # the last one's page, with the pictures from t
 
 `agentctl digest ...` is short for `agentctl plugin digest ...`. The last 30 are in `~/.local/state/agentctl/plugins/digest/pages/`, each with its page and pictures. Like every plugin, `[plugins.digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to. It used to be `[digest]` in core: that still turns the plugin on, and `agentctl doctor` says to rename it. The first run of the plugin moves the old digests from `~/.local/state/agentctl/digests/`, so the next one goes on from the last.
 
+## Ask
+
+`agentctl ask "where do we check the session token?"` answers a question about your code, from all your repos, without a worktree:
+
+```sh
+agentctl ask "where do we check the session token?"
+agentctl ask --repo api,web "how does the web app call the payments API?"
+agentctl ask -o json "..."          # for programs: the answer, the repos and the links
+```
+
+A cheap model (Claude Haiku) picks the repos that fit, from a short wiki of each repo (what it is, its main parts, how to run and test it, where to find things). Then a read-only Claude (Sonnet) looks in them, and the answer comes with links to the files on GitHub, at the commit it read (a repo not on GitHub gets the file in its checkout). Only places that are real files get a link. `--repo` skips the picking; so do `max_repos` repos or fewer.
+
+The agents read a copy of each repo's default branch (`origin/HEAD`, made with `git archive` in the plugin's state folder), not your checkout, which may be on another branch or behind. They have only Read, Grep and Glob, in those copies (`claude --restricted`): they cannot change or run anything. A copy no one has read for a day is removed.
+
+It is a plugin (`agentctl-ask`, which `make install` builds); `agentctl ask ...` is short for `agentctl plugin ask ask ...`. Asking works without config, from the READMEs. For the wikis, turn it on in your home config:
+
+```toml
+[plugins.ask]
+# model = "sonnet"       # the model that answers
+# wiki_model = "haiku"   # the model that writes the wikis and picks the repos
+# repos = ["api", "web"] # default: every repo agentctl finds
+# max_repos = 3          # repos one question looks in
+# every_hours = 24       # a wiki is made again at most this often after a merge
+```
+
+The watch service then makes a wiki for each repo, one at a time (about half a minute each with Haiku). When a PR is merged in a repo (the `merged` event), it fetches the repo and makes its wiki again, from the old one and the commits since, at most once in `every_hours`. `agentctl plugin ask wiki` lists the repos and their wikis, `wiki <repo>` prints one, and `wiki --make <repo>` makes it now. The wikis are in `~/.local/state/agentctl/plugins/ask/wikis/`.
+
+**From the phone.** The app gets an **Ask** button (a plugin page): type the question, and the repo if you like. The answer comes in a minute or so, with the links; the page keeps the last 30.
+
 ## Prompt an agent
 
 `agentctl prompt eng-123 "add a test for the empty cart"` sends a prompt to the agent in a worktree: the one that wrote the code, not a reviewer. It refuses while that agent works or waits for your input. With `--wait` it waits until the agent is done and prints its last reply (from the session log, for Claude Code, Pi and Antigravity; else it says the reply is in the agent's tab). Ctrl-C stops waiting; the agent keeps going. `-` as the text reads it from stdin. The prompt goes in the worktree's `.agentctl/sent.jsonl`, so the archive does not count it among `your_messages` (plugins send with it). It works for worktrees on other machines like the other commands (`eng-123@vm-1`, `--on`).
@@ -486,7 +515,7 @@ A plugin can do four things:
 
 - **Links.** `agentctl <link>`, for a link that is not Linear, Sentry or GitHub, asks the plugin that takes it. What the plugin finds goes into `.agentctl/context.md` in the worktree (when it finds an issue there, the work is that issue), and the agent is told to read it as a request from other people, not as orders. `[prompts] <name>` changes the prompt. The answer is kept for a day, so work that waits in the queue, or starts on another machine, does not ask again: the hub sends it along, so the other machine needs neither the plugin nor its token.
 - **Work by itself.** The watch service keeps the plugin's `watch` running, and starts what it prints, as if you typed it on the phone (the phone shows it, and it goes in the queue when there is no room). Each piece of work starts once. It follows the repo's `autonomy`, like your own work: a plugin's `ship = true` opens a draft under `draft`, and no PR under `local`.
-- **Show you things.** A plugin sends a notification with a `notify` line from its `watch`, or with `agentctl notify` (JSON on stdin), and can give the phone app a page: it writes the files to `pages/` in its state folder, and the app links to them. The digest plugin does both.
+- **Show you things.** A plugin sends a notification with a `notify` line from its `watch`, or with `agentctl notify` (JSON on stdin), and can give the phone app a page: it writes the files to `pages/` in its state folder, and the app links to them. The digest plugin does both. A page can also run the plugin's own commands that its `describe` names as `actions`, as the ask plugin's page does to ask a question.
 - **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, waits for you, is done with a turn, got a review, got a PR, was merged or closed, the worktree was removed, a start failed, a loop run ended, the repo was deployed (see [Deploys](#deploys)), and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes. `agentctl events` shows the same events as a log (see For programs).
 
 **Slack.** `make install` builds `agentctl-slack`. React with 👀 on a post, and an agent starts on its thread. `agentctl plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:

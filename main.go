@@ -32,7 +32,7 @@ var subcommands = map[string]bool{
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
-	"queue": true, "digest": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
+	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
 	"notify": true, "archive": true, "hooks": true,
 }
 
@@ -102,6 +102,12 @@ Usage:
                                    its page with the pictures from the PRs,
                                    list the saved ones, show <id> one of them
                                    (-o json)
+  agentctl ask <question>          answer a question about your code: picks the
+                                   repos from their wikis, a read-only agent
+                                   reads them (no worktree), and prints the
+                                   answer with links to the files (the ask
+                                   plugin, [plugins.ask]; --repo a,b: look
+                                   there, -o json)
   agentctl events                  what happened to the work, as the watch
                                    service wrote it down: started, blocked,
                                    done, review, pr, merged, closed, destroyed,
@@ -563,6 +569,8 @@ func run(argv []string) error {
 			return a.queueCmd(o.args[1:])
 		case "digest":
 			return a.digestCmd(o.args[1:])
+		case "ask":
+			return a.askCmd(o.args[1:])
 		case "events":
 			return a.eventsCmd(o.args[1:])
 		case "plugin", "plugins":
