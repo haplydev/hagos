@@ -1257,7 +1257,7 @@ const SHOW = {
       [`Opened ready PR: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 200],
       [`<span class="c-d">  Fixes ENG-123</span>`, 60],
       [`<span class="c-d">  Posted 3 replies to review comments</span>`, 60],
-      [`Auto-merge is on: GitHub merges it (squash) when the checks pass.`, 300],
+      [`The watch service merges it once it is settled: the checks pass, every PR comment is handled and the agent is done.`, 300],
       ["", 40],
       ["$ agentctl gc", 200],
       [`sentry-4x  <span class="c-g">PR #411 merged</span>     remove`, 60],
@@ -1266,7 +1266,7 @@ const SHOW = {
     ],
     h: "A PR worth reading",
     p: "The agent that wrote the code writes the PR: the smallest picture that makes the change clear, evidence, and how risky it is to merge.",
-    li: ["Links the issue, so Linear and Sentry see it", "Posts replies to reviewers once the fix is pushed", "Warns when the last review had findings", "<code>auto_merge</code>: GitHub merges it when the checks pass"],
+    li: ["Links the issue, so Linear and Sentry see it", "Posts replies to reviewers once the fix is pushed", "Warns when the last review had findings", "<code>auto_merge</code>: merged once the checks pass and every comment is handled"],
   },
   share: {
     lines: [

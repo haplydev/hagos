@@ -17,7 +17,7 @@
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
 # auto_review_rounds = 2          # max automatic rounds per branch
 # auto_ship = true                # tell the agent to run agentctl ship when done ("draft": a draft PR); --ship / --no-ship per task
-# auto_merge = true              # ship turns on GitHub auto-merge for a new PR: merged when the checks pass
+# auto_merge = true              # the watch merges a new PR once it is settled: checks pass, comments handled
 # autonomy = "pr"                 # the most unattended work may do: local, draft, pr or automerge (the default);
 #                                 # auto_ship, auto_merge, auto_pr_feedback, loops and plugins stay under it
 # plan_gate = "unattended"        # the agent writes .agentctl/plan.md first and waits: off (the default),

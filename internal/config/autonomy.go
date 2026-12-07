@@ -14,7 +14,7 @@ const (
 	AutonomyLocal     = "local"     // work in the worktree; no push, no PR, no GitHub comments
 	AutonomyDraft     = "draft"     // also push to and open draft PRs, comment and approve bots' PRs
 	AutonomyPR        = "pr"        // also open ready PRs and answer PR comments
-	AutonomyAutomerge = "automerge" // also turn on auto-merge
+	AutonomyAutomerge = "automerge" // also let agentctl merge the PR
 )
 
 // AutonomyLevels are the levels, from least to most.
@@ -25,7 +25,7 @@ var autonomyText = map[string]string{
 	AutonomyLocal:     "works in its worktree; never pushes, opens a PR or comments on GitHub",
 	AutonomyDraft:     "may push and open draft PRs, comment on and approve bots' PRs (an approval can let the bot's own automerge merge); no ready PRs, no auto-merge",
 	AutonomyPR:        "may open ready PRs and answer PR comments; no auto-merge",
-	AutonomyAutomerge: "may open PRs and turn on auto-merge",
+	AutonomyAutomerge: "may open PRs, and agentctl merges them when settled",
 }
 
 // AutonomyRank is the place of level in AutonomyLevels, or -1. Unset ("")
@@ -63,7 +63,7 @@ func (c Config) CapShip(mode string) string {
 	return mode
 }
 
-// AutoMergeOn tells whether ship turns on auto-merge: auto_merge, and the
+// AutoMergeOn tells whether agentctl merges a new PR: auto_merge, and the
 // level allows it.
 func (c Config) AutoMergeOn() bool { return c.AutoMerge && c.Allows(AutonomyAutomerge) }
 
