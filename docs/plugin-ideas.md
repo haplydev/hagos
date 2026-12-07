@@ -29,6 +29,8 @@ Core: nothing required. `agentctl repos -o json` (from #81) gives the path per r
 
 ## 2. smoke: check the app after the merge ([#83](https://github.com/hanse/agentctl/issues/83))
 
+Not built yet.
+
 125 PRs merged in a week with nobody looking at the app. A broken page is found when you use it.
 
 - **Hears** `merged`.
@@ -83,7 +85,7 @@ Loops and plugins use the same plan limits as you.
 
 Core: nothing. `agentctl usage -o json` already has the plan limits.
 
-Built: `plugins/budget/`, see the README. It looks at the limits every 2 minutes (a `watch` that prints no work), not on `done`: while the loops are paused, no `done` may come to say the limit reset. It pauses only the loops this machine runs; a hub's `loop list -o json` does not say if a loop on another machine is paused. Not built yet: the notification when a worktree costs more than $30. A plugin has no way to send one; core would need something like `agentctl notify`.
+Built: `plugins/budget/`, see the README. It looks at the limits every 2 minutes (a `watch` that prints no work), not on `done`: while the loops are paused, no `done` may come to say the limit reset. It pauses only the loops this machine runs; a hub's `loop list -o json` does not say if a loop on another machine is paused. Not built yet: the notification when a worktree costs more than $30 ([#138](https://github.com/hanse/agentctl/issues/138)). Plugins can send notifications now (`agentctl notify`, since #105), so nothing blocks it.
 
 ## 7. sentry: new errors start work ([#88](https://github.com/hanse/agentctl/issues/88))
 
@@ -104,4 +106,4 @@ Built: `plugins/sentry/`, see the README. control-plane does read the errors (it
 
 ## Order
 
-1 and 2 first: they catch what the auto-merge lets through. 4 is small and removes the dry loop runs. 6 needs nothing from core. 1, 3, 4, 5, 6 and 7 are built.
+1 and 2 first: they catch what the auto-merge lets through. 4 is small and removes the dry loop runs. 6 needs nothing from core. 1, 3, 4, 5, 6 and 7 are built (6 without the cost notification). Left: 2, and the rest of 6. What is left in all plans: [roadmap.md](roadmap.md).

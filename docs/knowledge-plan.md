@@ -93,4 +93,4 @@ Each step is its own PR, and each is useful without the next.
 ## Not in this plan
 
 - Best-of-N across harnesses (too many tokens for now).
-- Rules for all repos in `~/.claude/CLAUDE.md`. Later: when the same kind comes up in 3 repos, a notification suggests the line.
+- Rules for all repos in `~/.claude/CLAUDE.md`. Later: when the same kind comes up in 3 repos, a notification suggests the line ([#145](https://github.com/hanse/agentctl/issues/145)).

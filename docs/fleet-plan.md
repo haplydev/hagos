@@ -7,7 +7,7 @@ Goal: start, watch and manage agents on many machines from one place, with the s
 Phases 1–5 are built (branch `hanse/fleet`). How to use it: README, "Machines". What is not done yet:
 
 - Phase 0 spikes on a real VM. Tested only on a fake fleet (other home folders on one Mac, fake `ssh` and `herdr`).
-- Everything under Future improvements.
+- Everything under Future improvements. No issues for these: no other machines are in use yet (2026-12-07).
 
 Where the build differs from the plan below:
 
