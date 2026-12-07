@@ -562,6 +562,7 @@ type EventTask struct {
 	Kind   string            `json:"kind"`
 	ID     string            `json:"id,omitempty"`
 	Plugin string            `json:"plugin,omitempty"`
+	Link   string            `json:"link,omitempty"` // the plugin's link, when the task is an issue it found there (Slack thread → Linear)
 	Title  string            `json:"title,omitempty"`
 	Text   string            `json:"text,omitempty"`   // the task on one line: the prompt, or the issue and its notes
 	Labels map[string]string `json:"labels,omitempty"` // --label key=value, as given at the start

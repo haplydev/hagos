@@ -25,7 +25,7 @@ Turn it on in ~/.config/agentctl/config.toml:
 
   [plugins.slack]
   emoji = "eyes"                          # the reaction that starts an agent
-  channels = { "team-checkout" = "myapp" } # channel name or ID → repo
+  channels = { "team-checkout" = "myapp" } # channel name or ID → repo (an issue in the thread wins)
   reply = true                            # reply in the thread with the PR (posts as you)
   merged_emoji = "white_check_mark"       # react on the message when the PR is merged
 `

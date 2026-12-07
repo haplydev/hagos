@@ -322,6 +322,25 @@ func TestRepoDiscoveryAndOwners(t *testing.T) {
 			t.Errorf("issueOwners(%s) = %v, want %s", id, got, want)
 		}
 	}
+
+	// A plugin's link: the repo of the issue it found wins over its hint
+	// (a Slack channel's repo); without one the hint counts.
+	slack := resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Repo: "myapp-admin"}
+	for task, want := range map[string]string{
+		"TL-12":     "tool",
+		"XYZ-1":     "myapp-admin", // no repo has it
+		"MYAPP-2TB": "myapp",
+		"":          "myapp-admin",
+	} {
+		slack.Task = task
+		if got := slack.repo(repos, slack.task("", cfg)); got != want {
+			t.Errorf("resolved repo for %q = %q, want %q", task, got, want)
+		}
+	}
+	slack.Repo, slack.Task = "", "TL-12"
+	if got := slack.repo(repos, slack.task("", cfg)); got != "" {
+		t.Errorf("no hint: repo = %q, want pickRepo to choose", got)
+	}
 }
 
 func TestPRStatus(t *testing.T) {

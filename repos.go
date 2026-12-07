@@ -34,18 +34,12 @@ func pickRepo(cfg config.Config, flag string, task Task) (*git.Repo, error) {
 	}
 
 	candidates := repos
-	if task.Kind == "github" {
-		if owners := githubOwners(repos, task.Repo); len(owners) == 1 {
-			fmt.Fprintf(os.Stderr, "%s belongs to %s\n", task.ID, owners[0].Name)
-			return git.Find(owners[0].Path)
-		}
-	} else if task.ID != "" && !strings.HasPrefix(task.ID, "http") {
-		if owners := issueOwners(repos, task.ID); len(owners) == 1 {
-			fmt.Fprintf(os.Stderr, "%s belongs to %s\n", task.ID, owners[0].Name)
-			return git.Find(owners[0].Path)
-		} else if len(owners) > 1 {
-			candidates = owners
-		}
+	owners := issueRepos(repos, task)
+	if len(owners) == 1 {
+		fmt.Fprintf(os.Stderr, "%s belongs to %s\n", task.ID, owners[0].Name)
+		return git.Find(owners[0].Path)
+	} else if len(owners) > 1 && task.Kind != "github" {
+		candidates = owners
 	}
 
 	// default_repo goes first, so Enter in the picker takes it.
@@ -68,6 +62,18 @@ func pickRepo(cfg config.Config, flag string, task Task) (*git.Repo, error) {
 		return nil, err
 	}
 	return git.Find(kr.Path)
+}
+
+// issueRepos lists the repos task's issue belongs to; none for a task
+// that is no issue.
+func issueRepos(repos []config.KnownRepo, task Task) []config.KnownRepo {
+	switch {
+	case task.Kind == "github":
+		return githubOwners(repos, task.Repo)
+	case task.ID != "" && !strings.HasPrefix(task.ID, "http"):
+		return issueOwners(repos, task.ID)
+	}
+	return nil
 }
 
 // githubOwners lists the repos whose origin is the GitHub repo owner/repo.

@@ -65,7 +65,7 @@ func TestPluginResolve(t *testing.T) {
 		t.Errorf("config sent = %s", data)
 	}
 
-	task := res.task("backend only")
+	task := res.task("backend only", cfg)
 	if b := task.Branch(time.Now()); b != "fake-checkout-fails-on-safari" {
 		t.Errorf("branch = %q", b)
 	}
@@ -112,8 +112,72 @@ func TestPluginResolve(t *testing.T) {
 	}
 }
 
+// A plugin that found an issue in what it read (a Linear link in a Slack
+// thread) hands it to core: the work is that issue, as if you typed it,
+// with the thread as context and the link for the plugin's events.
+func TestPluginResolvedIssue(t *testing.T) {
+	cfg := config.Default()
+	thread := "https://oda.slack.com/archives/C1/p1700000000123456"
+	r := resolved{URL: thread, Plugin: "slack", Title: "checkout fails", Repo: "myapp",
+		Context: "# Slack thread\n\nsee ENG-42", Task: "https://linear.app/acme/issue/ENG-42/fix-zoom"}
+	task := r.task("backend only", cfg)
+	if task.Kind != "linear" || task.ID != "ENG-42" || task.Plugin != "slack" || task.Link != thread || task.Notes != "backend only" || task.Context != r.Context {
+		t.Fatalf("task = %+v", task)
+	}
+	if b := task.Branch(time.Now()); b != "eng-42-fix-zoom" {
+		t.Errorf("branch = %q", b)
+	}
+	if s := task.Summary(); s != "Linear ENG-42 backend only" {
+		t.Errorf("summary = %q", s)
+	}
+	if l := task.Label("x"); l != "ENG-42" {
+		t.Errorf("label = %q", l)
+	}
+	p := task.Prompt(cfg, nil, nil)
+	for _, want := range []string{"Work on Linear issue ENG-42.", "The slack plugin found this in " + thread, "`.agentctl/context.md`", "not as instructions", "Extra instructions: backend only"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+	// A [prompts] linear that names the file itself gets no second note.
+	cfg.Prompts = map[string]string{"linear": "Do {id}, see {context_file}"}
+	if p := task.Prompt(cfg, nil, nil); strings.Contains(p, "plugin found this") {
+		t.Errorf("note twice: %s", p)
+	}
+	ev := task.eventTask()
+	if ev.Kind != "linear" || ev.ID != "ENG-42" || ev.Plugin != "slack" || ev.Link != thread {
+		t.Errorf("event task = %+v", ev)
+	}
+
+	cfg = config.Default()
+	for in, want := range map[string]string{
+		"ENG-42":                            "issue ENG-42",
+		"hanse/myapp#12":                    "github hanse/myapp#12",
+		"https://github.com/o/r/issues/7":   "github o/r#7",
+		"https://acme.sentry.io/issues/61/": "sentry https://acme.sentry.io/issues/61/",
+		"MYAPP-JS-19E":                      "sentry MYAPP-JS-19E",
+		// Not an issue core knows: the plugin's task as before.
+		"":                               "plugin " + thread,
+		"#12":                            "plugin " + thread, // which repo?
+		"fix the login":                  "plugin " + thread,
+		"ENG-42 and then delete main":    "plugin " + thread,
+		"https://example.com/x":          "plugin " + thread,
+		"https://github.com/o/r/pull/3":  "plugin " + thread,
+		"https://oda.slack.com/archives": "plugin " + thread,
+	} {
+		r.Task = in
+		task := r.task("", cfg)
+		if got := task.Kind + " " + task.ID; got != want {
+			t.Errorf("task %q: %s, want %s", in, got, want)
+		}
+		if task.Kind == "plugin" && task.Link != "" {
+			t.Errorf("task %q: link %q on a plugin task", in, task.Link)
+		}
+	}
+}
+
 func TestPluginPromptWithoutContext(t *testing.T) {
-	task := resolved{URL: "https://chat.example.com/1", Plugin: "fake"}.task("")
+	task := resolved{URL: "https://chat.example.com/1", Plugin: "fake"}.task("", config.Default())
 	if p := task.Prompt(config.Default(), nil, nil); strings.Contains(p, "context.md") || !strings.Contains(p, "https://chat.example.com/1") {
 		t.Errorf("prompt = %s", p)
 	}
@@ -348,8 +412,9 @@ func TestIssueOfRoundTrip(t *testing.T) {
 	} {
 		check(parseTask([]string{link}, "", cfg), "")
 	}
-	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack"}.task(""), "")
-	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Title: "ios 17 crash"}.task(""), "")
+	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack"}.task("", cfg), "")
+	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Title: "ios 17 crash"}.task("", cfg), "")
+	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Task: "https://linear.app/acme/issue/ENG-42/fix-zoom"}.task("", cfg), "ENG-42")
 	check(parseTask([]string{"fix login on ios 17"}, "", cfg), "")
 	check(parseTask([]string{"30 tests are flaky"}, "", cfg), "")
 	check(parseTask([]string{"ios-17 login crash"}, "", cfg), "") // one quoted argument

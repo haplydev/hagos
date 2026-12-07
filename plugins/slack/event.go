@@ -20,6 +20,7 @@ type event struct {
 		Kind   string `json:"kind"`
 		Plugin string `json:"plugin"`
 		ID     string `json:"id"`
+		Link   string `json:"link"` // the thread, when the task is an issue found in it
 	} `json:"task"`
 	PR *struct {
 		Number int    `json:"number"`
@@ -57,7 +58,8 @@ func handleEvent(c *client, cfg config, r io.Reader) error {
 	if !(ev.Type == "pr" && cfg.Reply) && !(ev.Type == "merged" && cfg.MergedEmoji != "") {
 		return nil
 	}
-	l, err := parseLink(ev.Task.ID)
+	thread := firstNonEmpty(ev.Task.Link, ev.Task.ID)
+	l, err := parseLink(thread)
 	if err != nil {
 		return nil // not a Slack message
 	}
@@ -82,7 +84,7 @@ func handleEvent(c *client, cfg config, r io.Reader) error {
 		if _, ok := errors.AsType[*slackError](err); ok {
 			// Gone or not ours (a deleted message, a made-up link): trying
 			// again only holds back the events after this one.
-			fmt.Fprintf(os.Stderr, "not answering in %s: %v\n", ev.Task.ID, err)
+			fmt.Fprintf(os.Stderr, "not answering in %s: %v\n", thread, err)
 			return nil
 		}
 		if err != nil {
@@ -94,7 +96,7 @@ func handleEvent(c *client, cfg config, r io.Reader) error {
 	}
 	root = firstNonEmpty(root, l.TS)
 	if !slices.Contains(threads, l.Channel+"/"+root) {
-		fmt.Fprintf(os.Stderr, "not answering in %s: no work started from that thread here\n", ev.Task.ID)
+		fmt.Fprintf(os.Stderr, "not answering in %s: no work started from that thread here\n", thread)
 		return nil
 	}
 	switch ev.Type {

@@ -35,7 +35,7 @@ const taskJSONFile = ".agentctl/task.json"
 const taskTextMax = 2000
 
 func (t Task) eventTask() *fleet.EventTask {
-	return &fleet.EventTask{Kind: t.Kind, ID: t.ID, Plugin: t.Plugin, Title: t.Title,
+	return &fleet.EventTask{Kind: t.Kind, ID: t.ID, Plugin: t.Plugin, Link: t.Link, Title: t.Title,
 		Text: truncate(t.Summary(), taskTextMax), Labels: t.Labels, Job: t.Job}
 }
 
