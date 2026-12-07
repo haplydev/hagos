@@ -225,9 +225,6 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 	return &startedReview{kind: kind, name: name, base: base, blocked: blocked, tab: tab}, nil
 }
 
-// reviewMark is the start of the review prompt, up to its first
-// placeholder: what tells a reviewer's session log from the author's in the
-// same folder. "" when that is too short to tell.
 // reviewerBase is what startReview names the reviewer of worktree, before
 // agentStart makes it a free agent name.
 func reviewerBase(worktree string) string { return "review-" + filepath.Base(worktree) }
@@ -244,6 +241,9 @@ func isReviewerSession(first, review, worktree string) bool {
 	return strings.Contains(first, ".agentctl/prompt-"+agentBaseName(reviewerBase(worktree))+"-")
 }
 
+// reviewMark is the start of the review prompt, up to its first
+// placeholder: what tells a reviewer's session log from the author's in the
+// same folder. "" when that is too short to tell.
 func reviewMark(cfg config.Config) string {
 	mark, _, _ := strings.Cut(promptMark(config.FirstNonEmpty(cfg.Prompts["review"], defaultReviewPrompt)), "{")
 	if mark = strings.TrimSpace(mark); len([]rune(mark)) < 12 {
