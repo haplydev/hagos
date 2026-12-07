@@ -11,7 +11,7 @@ Not built. Written 2026-12-07 to answer: should agentctl have a small deploy API
 
 ```mermaid
 flowchart LR
-  D["any deploy tool<br/>(sherpa, a CI job, a script)"] -->|"POST /hooks/deploy"| W[watch service]
+  D["any deploy tool<br/>(a CI job, a script, your own tool)"] -->|"POST /hooks/deploy"| W[watch service]
   W -->|"deployed + PRs now live"| E[plugins: smoke, slack, digest, sentry]
 ```
 
@@ -48,7 +48,7 @@ Answers:
 
 The token: `agentctl hooks token` prints it, and makes one the first time (32 random bytes, in `~/.local/state/agentctl/hook-token`, mode 0600). `agentctl hooks token --new` makes a new one. The phone app's checks against DNS rebinding and other sites stay: `Host` must be `localhost`, `127.0.0.1` or a `.ts.net` name, and the body must be JSON.
 
-**From another machine.** The route listens on 127.0.0.1 only. To reach it from the tailnet, `tailscale serve` it, as `agentctl phone` does for the app. From the internet (a SaaS deploy service), funnel only this path, never the whole port, which would put the phone app on the internet too: `tailscale funnel --set-path /hooks/deploy http://127.0.0.1:8399/hooks/deploy`. Your own proxy must also send `Host: localhost`, or the Host check refuses it. agentctl opens nothing to the internet by itself; the token is what keeps others out then, so it is always needed, also on localhost.
+**From another machine.** The route listens on 127.0.0.1 only. To reach it from the tailnet, `tailscale serve` it, as `agentctl phone` does for the app. From the internet (a SaaS deploy service), funnel only this path, never the whole port, which would put the phone app on the internet too: `tailscale funnel --set-path /hooks/deploy http://127.0.0.1:8399/hooks/deploy`. Try it before the README gives the command: check that Tailscale keeps the path when it proxies. Your own proxy must also send `Host: localhost`, or the Host check refuses it. agentctl opens nothing to the internet by itself; the token is what keeps others out then, so it is always needed, also on localhost.
 
 **Agents can call it too.** The agents run as you, so they can run `agentctl hooks token` and `curl` the route. agentctl cannot stop a process that runs as you. So nothing that acts on a deploy trusts what the sender says more than it must: `prs` come from agentctl's own table, never from the body, and smoke checks the URL in its own config, never `url` from the event. A fake deploy can then at most make smoke check the app once more, or Slack say "live" too early.
 
@@ -82,9 +82,10 @@ The token: `agentctl hooks token` prints it, and makes one the first time (32 ra
 ## Core changes
 
 1. **`merged` gets the merge commit** (`pr.commit`). Add `mergeCommit { oid }` to the GraphQL query in `lookupPRs`; no new calls. #83 found this missing.
-2. **A table of merged PRs.** The watch's state (`events.json`) only holds the worktrees there are now, and auto gc removes a worktree about a minute after the merge, so the PR is gone long before the deploy. On each `merged` event, keep repo, number, URL, title, merge commit and time in the state database, for 30 days. The PR lookups only run while a plugin wants `pr`, `merged` or `closed`; they must also run while one wants `deployed`.
+2. **A table of merged PRs.** The watch's state (`events.json`) only holds the worktrees there are now, and auto gc removes a worktree about a minute after the merge, so the PR is gone long before the deploy. Where the watch sees that a PR was merged (not in `emitEvent`, which only queues events for plugins that asked), keep repo, number, URL, title, merge commit and time in the state database, for 30 days. The PR lookups only run while a plugin wants `pr`, `merged` or `closed` (`events.wanted` in `events.go`); add `deployed` there.
 3. **`POST /hooks/deploy`** on the watch service, and `agentctl hooks token`. The handler checks the body, writes the deploy to the state database, and answers. A goroutine finds the PRs and sends the event, then marks the row done. Rows not done when the watch service stopped are done when it starts again. One `git fetch` per deploy, not per PR, and one fetch at a time per repo.
-4. **The README** gets a "Deploys" part: the curl line above, the fields, and how to `tailscale serve` it.
+4. **Docs and the usual places.** The README gets a "Deploys" part: the curl line above, the fields, and how to `tailscale serve` it. `deployed` and `deploy_failed` go in the event table in `docs/plugins-plan.md` and the README, and in the comment on `pluginEvent.Type`. `agentctl hooks token` needs usage, completion, the skill and a line in `route.go`.
+5. **`error` is text from a build log.** `agentctl events` passes it through `termSafe` before it prints it, as sentry and archive do with other people's text.
 
 ## Not now
 
@@ -92,13 +93,13 @@ The token: `agentctl hooks token` prints it, and makes one the first time (32 ra
 - **GitHub's own `deployment_status` webhook** (Vercel, Netlify and GitHub Actions environments send it). It has its own body and an HMAC signature. A second route can take it later.
 - **`agentctl deployed <repo> <commit>`**, a CLI that posts to the webhook, for scripts. Small, when wanted.
 
-## For sherpa (not in this repo)
+## For a deploy tool (not in this repo)
 
-sherpa calls the webhook after `deploy.succeeded` and `deploy.failed`, with the app's `github` as `repo`, the rollout's `commit` and `previousCommit`, and the app name as `app`. The URL and token come from sherpa's own config. agentctl does not know it is sherpa.
+The deploy tool calls the webhook when a deploy ends, with the GitHub owner/name of the app's repo as `repo`, the commit it deployed, the one that was live before as `previous` (when it knows it), and its own name of the app as `app`. The URL and token come from its own config.
 
 ## Order
 
 1. `merged` with the merge commit, and the table of merged PRs.
 2. The webhook, the token and the `deployed` event.
-3. sherpa calls it.
+3. Your deploy tool calls it.
 4. smoke (#83) hears `deployed`.
