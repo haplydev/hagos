@@ -144,7 +144,10 @@ type comment struct {
 	Line      int    `json:"line"`
 	URL       string `json:"html_url"`
 	InReplyTo int64  `json:"in_reply_to_id"` // a line comment that answers another
-	kind      string // issue, line, review
+	// Association is what the author is to the repo: OWNER, MEMBER,
+	// COLLABORATOR, CONTRIBUTOR, NONE, ...
+	Association string `json:"author_association"`
+	kind        string // issue, line, review
 }
 
 // prComments are the comments on PR n of repo (owner/name), of all three

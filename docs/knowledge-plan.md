@@ -28,7 +28,7 @@ Knowledge goes two ways: fast (the gate hands the notes that fit to the next age
 **Your corrections.** What you type to an agent after its first prompt: "no, use X", "don't touch the migrations", and your answers to a plan the gate asked you about. These are the best rules, since they come from you.
 
 - Core: when it archives a worktree, it also saves `your_messages` in the record: the user messages in the session logs after the first prompt, without the ones core sent itself. Core already reads these logs (`logReply`, `isPrompt`). To tell its own prompts apart, core writes each prompt it sends (self review, review findings, PR feedback, `agentctl prompt`, the phone's Actions) to `.agentctl/sent.jsonl` (time and a hash). Free text you type on the phone is not written there, so it counts as yours.
-- lessons: wants `destroyed`. Reads `agentctl archive show <name>@<machine> -o json`. With no `your_messages` it does nothing, and that is the most common case. Otherwise haiku decides per message: is it a correction that holds beyond this task? It keeps the ones that do, as `from: "you"`.
+- lessons: wants `destroyed`. Reads `agentctl archive show <name>@<machine> -o json`. With no `your_messages` it does nothing, and that is the most common case. Otherwise haiku decides per message: is it a correction that holds beyond this task? It keeps the ones that do, as `from: "(you)"`.
 
 **What the agent had to find out.** One more line in the self-review prompt: "write in `.agentctl/learned.md` what you had to find out about this repo that the next agent should know (one line each, or nothing)". The agent has the context already, so it costs almost nothing. It is in the archive (`files/learned.md`), and lessons reads it on `destroyed`.
 

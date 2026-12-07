@@ -122,7 +122,7 @@ func corrections(ctx context.Context, w *world, cfg config, repo string, p pendi
 		}
 		fs = append(fs, finding{
 			ID: hash("you", repo, p.Archive, strconv.Itoa(k.N), text)[:16], At: now, Kind: kind,
-			From: "you", Branch: p.Branch, PR: p.PR,
+			From: fromYou, Branch: p.Branch, PR: p.PR,
 			Title: firstNonEmpty(oneLine(k.Lesson), oneLine(text)), Body: text,
 		})
 	}

@@ -22,7 +22,7 @@ type finding struct {
 	ID       string    `json:"id"`   // the same finding twice has the same ID
 	At       time.Time `json:"at"`   // when we got it
 	Kind     string    `json:"kind"` // mistake or fact
-	From     string    `json:"from"` // review, a login, you, or agent (learned.md)
+	From     string    `json:"from"` // review, a login, (you), or (agent) for learned.md
 	Branch   string    `json:"branch,omitempty"`
 	PR       int       `json:"pr,omitempty"`
 	URL      string    `json:"url,omitempty"`
@@ -36,6 +36,12 @@ type finding struct {
 const (
 	kindMistake = "mistake" // reviews, bots, people on the PR
 	kindFact    = "fact"    // learned.md
+
+	// fromYou and fromAgent mark your corrections and learned.md. A GitHub
+	// login (letters, digits and -) can not be either, so a PR comment by
+	// an account called you is not taken for yours.
+	fromYou   = "(you)"
+	fromAgent = "(agent)"
 )
 
 // repoState is what the plugin keeps of one repo.

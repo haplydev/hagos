@@ -1,4 +1,4 @@
-Code reviews of AI coding agents' pull requests found the problems in the JSON that comes with this. Each finding has an id, a title, and maybe where it is, how bad it is, who found it and more text. Most come from reviews and bots; some from people on the PR, and some from the person who gave the agent its task (from: "you").
+Code reviews of AI coding agents' pull requests found the problems in the JSON that comes with this. Each finding has an id, a title, and maybe where it is, how bad it is, who found it and more text. Most come from reviews and bots; some from people on the PR, and some from the person who gave the agent its task (from: "(you)").
 
 Put the findings in groups by the kind of mistake the agent made, so a rule for the agent could stop each kind. Name each group in a few plain words, general enough to be such a rule and not one bug: "README not updated after a change", "no test for the failure path", "error swallowed without a message". Two findings are of one kind when the same rule would have stopped both, also when they are in other files.
 

@@ -45,7 +45,7 @@ Run them as agentctl plugin lessons <command>. Turn it on in
   ship = true        # the agent opens a PR; default true
   repos = []         # only these repos (owner/name); default all
   bots = []          # PR comments from these accounts, all of them; default every bot that reviews
-                     # (people's comments that start a thread count either way)
+                     # (comments that start a thread by the repo's owner, members and collaborators count either way)
 `
 
 // config is [plugins.lessons], which agentctl gives as JSON.

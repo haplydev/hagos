@@ -45,7 +45,7 @@ func TestDestroyedKeepsLearnedAndYourMessages(t *testing.T) {
 	var titles []string
 	for _, x := range fs {
 		titles = append(titles, x.Title)
-		if x.Kind != kindFact || x.From != "agent" || x.Branch != "you/eng-1" || x.PR != 7 {
+		if x.Kind != kindFact || x.From != fromAgent || x.Branch != "you/eng-1" || x.PR != 7 {
 			t.Errorf("fact = %+v", x)
 		}
 	}
@@ -85,7 +85,7 @@ func TestDestroyedKeepsLearnedAndYourMessages(t *testing.T) {
 		t.Fatalf("after the watch: %d pending, %+v", len(rs.Pending), rs.Findings)
 	}
 	c := rs.Findings[3]
-	if c.From != "you" || c.Kind != kindMistake || c.Title != "Put new code in its own folder." || c.Body != "no, put b in its own folder" || c.PR != 7 {
+	if c.From != fromYou || c.Kind != kindMistake || c.Title != "Put new code in its own folder." || c.Body != "no, put b in its own folder" || c.PR != 7 {
 		t.Errorf("correction = %+v", c)
 	}
 	if !strings.Contains(wlog.String(), "kept 1 correction of 2 messages to you/eng-1") {
@@ -106,7 +106,7 @@ func TestDestroyedKeepsLearnedAndYourMessages(t *testing.T) {
 	if err := json.Unmarshal(nout.Bytes(), &got); err != nil {
 		t.Fatalf("%v\n%s", err, nout.String())
 	}
-	if got.Repo != "o/myapp" || len(got.Notes) != 4 || got.Notes[0].From != "you" || got.Notes[0].Said != "no, put b in its own folder" {
+	if got.Repo != "o/myapp" || len(got.Notes) != 4 || got.Notes[0].From != fromYou || got.Notes[0].Said != "no, put b in its own folder" {
 		t.Errorf("notes = %+v", got)
 	}
 	for _, n := range got.Notes {
@@ -229,12 +229,12 @@ func TestNotes(t *testing.T) {
 	now := time.Now()
 	var fs []finding
 	for i := range notesMax + 5 {
-		fs = append(fs, finding{ID: fmt.Sprint("f", i), At: now.Add(time.Duration(i) * time.Minute), Kind: kindFact, From: "agent", Title: fmt.Sprint("fact ", i)})
+		fs = append(fs, finding{ID: fmt.Sprint("f", i), At: now.Add(time.Duration(i) * time.Minute), Kind: kindFact, From: fromAgent, Title: fmt.Sprint("fact ", i)})
 	}
 	// The same fact from two agents is one note; a used one is none.
-	fs = append(fs, finding{ID: "dup", At: now.Add(time.Hour), Kind: kindFact, From: "agent", Title: "Fact 34"},
-		finding{ID: "used", At: now.Add(2 * time.Hour), Kind: kindMistake, From: "you", Title: "in a weekly PR", Used: "run-1"},
-		finding{ID: "long", At: now.Add(3 * time.Hour), Kind: kindFact, From: "agent", Title: strings.Repeat("x", titleMax+10)})
+	fs = append(fs, finding{ID: "dup", At: now.Add(time.Hour), Kind: kindFact, From: fromAgent, Title: "Fact 34"},
+		finding{ID: "used", At: now.Add(2 * time.Hour), Kind: kindMistake, From: fromYou, Title: "in a weekly PR", Used: "run-1"},
+		finding{ID: "long", At: now.Add(3 * time.Hour), Kind: kindFact, From: fromAgent, Title: strings.Repeat("x", titleMax+10)})
 	fs[len(fs)-1].Body = fs[len(fs)-1].Title
 	rs.add(fs)
 	rs.save(now)

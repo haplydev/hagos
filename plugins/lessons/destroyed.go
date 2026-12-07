@@ -100,7 +100,7 @@ func learnedFacts(ev event, a *archived, now time.Time) []finding {
 			// Per branch: one fact that two agents had to find out counts
 			// twice, which tells the weekly agent it matters.
 			ID: hash("learned", ev.Repo, a.Branch, strings.ToLower(line))[:16], At: now, Kind: kindFact,
-			From: "agent", Branch: a.Branch, Title: line,
+			From: fromAgent, Branch: a.Branch, Title: line,
 		}
 		if a.PR != nil {
 			f.PR = a.PR.Number

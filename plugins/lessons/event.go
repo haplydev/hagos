@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -157,9 +158,14 @@ func sameReview(ev, file []reviewFinding) bool {
 // replyMark ends every reply agentctl posts for an agent, as you.
 const replyMark = "<!-- agentctl:reply -->"
 
+// trusted are the people whose PR comments count: not anyone who can
+// comment on a public repo, as the weekly agent edits CLAUDE.md with them.
+var trusted = []string{"OWNER", "MEMBER", "COLLABORATOR"}
+
 // commentFindings are the comments the reviewing bots left on the PR, and
-// the ones people left that start a thread. A reply in a thread is most
-// often an agent's answer, posted as you by agentctl feedback. A comment
+// the ones people of the repo left that start a thread. A reply in a
+// thread is most often an agent's answer, posted as you by agentctl
+// feedback. A comment
 // may also be praise or a summary; the weekly grouping drops those.
 func commentFindings(cfg config, ev event, cs []comment) []finding {
 	var fs []finding
@@ -168,7 +174,8 @@ func commentFindings(cfg config, ev event, cs []comment) []finding {
 		if body == "" || strings.Contains(body, replyMark) {
 			continue
 		}
-		if !cfg.reviewer(c.User.Login, c.User.Type) && !(c.User.Type == "User" && c.InReplyTo == 0) {
+		person := c.User.Type == "User" && c.InReplyTo == 0 && slices.Contains(trusted, c.Association)
+		if !cfg.reviewer(c.User.Login, c.User.Type) && !person {
 			continue
 		}
 		where := c.Path

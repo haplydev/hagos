@@ -16,7 +16,7 @@ const notesMax = 30
 type note struct {
 	ID     string    `json:"id"`
 	Kind   string    `json:"kind"` // mistake or fact
-	From   string    `json:"from"` // you, or agent (learned.md)
+	From   string    `json:"from"` // (you), or (agent) for learned.md
 	Text   string    `json:"text"`
 	Said   string    `json:"said,omitempty"` // what you wrote, when text is the model's line for it
 	At     time.Time `json:"at"`
@@ -32,11 +32,11 @@ func notesOf(rs *repoState) []note {
 	seen := map[string]bool{}
 	out := []note{}
 	for _, f := range fs {
-		if f.Kind != kindFact && f.From != "you" {
+		if f.Kind != kindFact && f.From != fromYou {
 			continue // the mistakes reviews and PR comments found
 		}
 		n := note{ID: f.ID, Kind: f.Kind, From: f.From, Text: f.Title, At: f.At, Branch: f.Branch, PR: f.PR}
-		if f.From == "you" {
+		if f.From == fromYou {
 			n.Said = f.Body
 		} else if f.Body != "" {
 			n.Text = f.Body // the title is cut
