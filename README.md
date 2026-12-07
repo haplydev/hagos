@@ -458,7 +458,7 @@ The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on
 
 ## Deploys
 
-agentctl knows no deploy tool. Your deploy tool (a CI job, a script, your own tool) tells the watch service when a deploy ends, and agentctl sends a `deployed` event with the PRs that are live now. Plugins act on it: Slack can say "live" in the thread, smoke checks can run when the PR is live, not a guess after the merge.
+agentctl knows no deploy tool. Your deploy tool (a CI job, a script, your own tool) tells the watch service when a deploy ends, and agentctl sends a `deployed` event with the PRs that are live now. Plugins act on it: Slack can say "live" in the thread, and [smoke](#plugins) checks the app when the PR is live, not a guess after the merge.
 
 ```sh
 curl -X POST http://127.0.0.1:8399/hooks/deploy \
@@ -693,6 +693,34 @@ cli = "sentry"                                # the Sentry CLI; the default
 - `agentctl plugin sentry check` shows the issues, and what the next round would start and why it skips the rest, and starts nothing. `agentctl doctor` checks the CLI, the projects and the repos.
 
 It needs the [Sentry CLI](https://cli.sentry.dev) (`sentry`, not the older `sentry-cli`) logged in on the machine with the watch service, and the agents need Sentry tools to read the issue. Put `[plugins.sentry]` in one machine's own config only, or each machine starts the work.
+
+**Smoke.** `make install` builds `agentctl-smoke`. After a deploy, it opens the pages you list in Chrome without a window, and looks at what each answers and the console errors. A page that is broken twice starts an agent that fixes it. It hears the `deployed` event, so your deploy tool must call the webhook (see [Deploys](#deploys)).
+
+```toml
+[plugins.smoke]
+wait = 30            # seconds after the deploy before the check; the default
+ship = true          # the agent that fixes it ships, like --ship; the default
+notify_ok = false    # also a notification when all pages are fine; the default
+browser = ""         # Chrome or Chromium; default: Google Chrome, Chromium or Playwright's
+
+[plugins.smoke.repos."hanse/faktura"]    # GitHub owner/name
+url = "https://faktura.no"
+pages = ["/", "/login"]                  # default ["/"], at most 20
+env = "production"                       # the deploys to check; the default
+app = ""                                 # only this app's deploys; default all
+ignore = ["ResizeObserver loop"]         # errors that do not count (Go regexps)
+command = "npx playwright test smoke"    # optional: the main flow (below)
+```
+
+- **What fails a page:** no answer, a status of 400 or more, a console error, an uncaught exception, or a file or request that did not load (a 404 of a script, a 500 from the API), after `ignore`. It waits for the load event and then for the network to be still for a second (at most 10 seconds), so a single page app has loaded its data. Each page gets a new tab with no cookies, so pages behind a login only show the login: check those with `command`.
+- **`command`** runs with `sh` in the repo's main checkout, as it is, with `SMOKE_URL`, `SMOKE_COMMIT`, `SMOKE_ENV` and `SMOKE_REPO` set, for at most 10 minutes. A non-zero exit fails the check. Use it for the main flow, with Playwright tests that read `SMOKE_URL` as their base URL.
+- **Twice before it is broken.** A check that fails is checked again a minute later. Only a second failure starts an agent, with `--ship` (the repo's `autonomy` caps it), the label `smoke=<check>` and what the browser saw in `.agentctl/context.md`: each page's status and errors, the screenshots, the command's output, and the PRs that went live. The prompt says to find the cause in this deploy, fix it or revert the PR, and to say what to `ignore` when the app is fine.
+- **One agent at a time** per repo, env and app. While the agent works (until its PR is merged or closed, its worktree is removed, or a day has passed), the next broken deploy only sends a notification.
+- **A newer deploy wins.** A check that still waits when a newer deploy of the same repo, env and app comes is skipped: it would check the new version. A browser that cannot start is no broken app: you get a notification, and no agent starts.
+- The `url` in the deploy event is not used: anyone who has the token can send one. It checks the `url` in the config.
+- Each broken check sends a notification. The checks and their screenshots are in the phone app ("Smoke" in the header), kept 14 days. `agentctl plugin smoke list` shows the last checks, and `agentctl plugin smoke check <owner/name>` checks a repo's pages now and prints what it saw, and starts nothing. `agentctl doctor` checks that the browser starts.
+
+It needs Google Chrome or Chromium on the machine with the watch service. Playwright's own works too (`npx playwright install chromium-headless-shell`). It drives Chrome with the DevTools protocol over a pipe, so no port is opened. Put `[plugins.smoke]` in one machine's own config only, or each machine checks and starts its own agent. Not built: a revert by itself (`revert = true`); a flaky check that reverts is worse than a broken page for the few minutes the agent takes.
 
 ## Machines
 

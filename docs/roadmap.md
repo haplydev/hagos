@@ -2,10 +2,6 @@
 
 The plans in this folder are mostly built. This is what is left, with one issue each. Updated 2026-12-07.
 
-## Next
-
-- **smoke: check the app after the merge** ([#83](https://github.com/hanse/agentctl/issues/83)). See [plugin-ideas.md](plugin-ideas.md). It hears `deployed` now: a small webhook any deploy tool calls (#154, README "Deploys", [deploy-plan.md](deploy-plan.md)).
-
 ## Out of core
 
 From "What moves out of core next" in [plugins-plan.md](plugins-plan.md):

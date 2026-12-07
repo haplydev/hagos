@@ -81,6 +81,11 @@
 # min_events = 10                 # events in the last 7 days before an issue starts
 # max_per_day = 3                 # starts in 24 hours
 #
+# [plugins.smoke]                 # check the app after a deploy, an agent fixes it (README: Smoke)
+# [plugins.smoke.repos."hanse/myapp"]
+# url = "https://myapp.example"
+# pages = ["/", "/login"]
+#
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000
 #
