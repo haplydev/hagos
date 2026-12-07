@@ -23,6 +23,7 @@ import (
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/harness"
 	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/sent"
 )
 
 const reviewFile = ".agentctl/review.md"
@@ -326,6 +327,7 @@ func (a *app) sendFindings(t *target, author *mux.Agent) error {
 	if t.cfg.AutoReview {
 		prompt += " When you are done, commit the fixes; the commit gets reviewed again."
 	}
+	_ = sent.Record(t.path, sent.FromReview, prompt)
 	return a.h.AgentPrompt(author.PaneID, prompt)
 }
 

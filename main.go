@@ -20,6 +20,7 @@ import (
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/harness"
 	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/sent"
 	"github.com/hanse/agentctl/internal/usage"
 )
 
@@ -61,9 +62,9 @@ Usage:
   agentctl destroy [name]          stop the agent, run teardown, remove the
                                    worktree and its branch
   agentctl archive [--all]         what removed worktrees did: task, commits,
-                                   PR, cost, reviews, last reply; destroy and
-                                   gc save it (archive show <name>: one;
-                                   -o json)
+                                   PR, cost, reviews, last reply, your
+                                   messages; destroy and gc save it
+                                   (archive show <name>: one; -o json)
   agentctl share [name]            open the worktree's app to your tailnet
                                    (tailscale serve); unshare turns it off
   agentctl phone [off]             put the phone app on your tailnet: list agents,
@@ -898,7 +899,7 @@ func (a *app) launch(task Task) error {
 	}
 
 	saveTask(a.r, path, task)
-	name, err := a.startAgent(agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
+	name, err := a.startAgent(path, agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
 	if err != nil {
 		return leftBehind(err)
 	}
@@ -989,7 +990,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		return err
 	}
 	saveTask(a.r, path, task)
-	name, err := a.startAgent(tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
+	name, err := a.startAgent(path, tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
 	if err != nil {
 		return err
 	}
@@ -1051,10 +1052,12 @@ func (a *app) launchHere(task Task) error {
 	}
 	vars := config.TemplateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)
 	cfg := a.cfg
+	dir := a.r.Checkout
 	if a.r.Checkout == a.r.Primary {
 		cfg.AutoShip = "" // ship only works on a worktree branch
+		dir = ""          // nothing archives the main checkout: no sent.jsonl there
 	}
-	agentName, err := a.startAgent(pane, name, task.Prompt(cfg, vars, nil)+a.attachNote(a.r.Checkout))
+	agentName, err := a.startAgent(dir, pane, name, task.Prompt(cfg, vars, nil)+a.attachNote(a.r.Checkout))
 	if err != nil {
 		return err
 	}
@@ -1198,23 +1201,28 @@ func agentBaseName(base string) string {
 
 // startAgent starts the configured agent in the background (see
 // startInBackground), so agentctl returns before the agent is ready.
-func (a *app) startAgent(pane, base, prompt string) (name string, err error) {
+// The prompt it types goes in dir's sent.jsonl, so the archive does not
+// count it as yours.
+func (a *app) startAgent(dir, pane, base, prompt string) (name string, err error) {
 	extra, err := harness.ModelArgs(a.cfg.Kind(), a.o.model, a.o.effort)
 	if err != nil {
 		return "", err
 	}
-	name, args := a.agentStart(a.cfg.Kind(), append(slices.Clip(a.cfg.AgentArgs), extra...), pane, base, prompt)
+	name, args, typed := a.agentStart(a.cfg.Kind(), append(slices.Clip(a.cfg.AgentArgs), extra...), pane, base, prompt)
+	_ = sent.Record(dir, sent.FromStart, typed)
 	return name, a.startInBackground(name, a.cfg.Kind(), pane, args)
 }
 
 func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt string) (blocked bool, name string, err error) {
-	name, args := a.agentStart(kind, extra, pane, base, prompt)
+	name, args, _ := a.agentStart(kind, extra, pane, base, prompt)
 	blocked, err = a.h.AgentStart(name, kind, pane, args)
 	return blocked, name, err
 }
 
 // agentStart picks a free agent name and builds the agent's arguments.
-func (a *app) agentStart(kind string, extra []string, pane, base, prompt string) (name string, args []string) {
+// typed is the prompt as the agent gets it: one line, or the short line
+// that names the prompt file.
+func (a *app) agentStart(kind string, extra []string, pane, base, prompt string) (name string, args []string, typed string) {
 	base = agentBaseName(base)
 	taken := map[string]bool{}
 	agents, _ := a.h.Agents()
@@ -1241,8 +1249,9 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 			}
 		}
 		args = append(args, h.PromptArgs(line)...)
+		typed = line
 	}
-	return name, args
+	return name, args, typed
 }
 
 // maxTypedPrompt is the longest prompt typed into the shell as it is. herdr

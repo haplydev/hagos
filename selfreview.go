@@ -9,6 +9,7 @@ import (
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/sent"
 )
 
 // The self review: before ship opens a PR, the agent that wrote the code
@@ -22,6 +23,11 @@ const selfReviewFile = ".agentctl/self-review.md"
 
 // selfReviewsDir keeps the earlier self reviews, for the archive.
 const selfReviewsDir = ".agentctl/self-reviews"
+
+// learnedFile is where the self review asks the agent to note what it had
+// to find out about the repo, for the next agents. Not committed; the
+// archive keeps it.
+const learnedFile = ".agentctl/learned.md"
 
 // reviewChecklist is what reviewers found most often in agents' PRs, and
 // what an author misses when it only checks that its own case works.
@@ -43,7 +49,9 @@ Read the whole diff (git diff {base}...HEAD), not only the parts you remember. T
 
 Fix what you find, add the tests that are missing, run the repo's checks (see CLAUDE.md / AGENTS.md) and commit. Do not push and do not open the PR: agentctl ship does that.
 
-Last, after your last commit, write {self_review_file}: one short line per point above, with what you checked and what you fixed, or "n/a". Do not commit it.`
+Last, after your last commit, write {self_review_file}: one short line per point above, with what you checked and what you fixed, or "n/a". Do not commit it.
+
+Also add to {learned_file} what you had to find out about this repo that the next agent should know (how to run or test something, where a thing lives, a trap you fell in), one line each. Leave out what CLAUDE.md, AGENTS.md or the README already say. Nothing new: add nothing. Do not commit it.`
 
 // selfReviewTaskNote goes at the end of the task prompt: the bar to work
 // to, not only to check at the end. ship tells whether the agent is told
@@ -67,9 +75,11 @@ func (a *app) selfReview(t *target, base string) error {
 	vars["base"] = shortRef(t.path, base)
 	vars["checklist"] = reviewChecklist
 	vars["self_review_file"] = selfReviewFile
+	vars["learned_file"] = learnedFile
 	prompt := config.Expand(config.FirstNonEmpty(t.cfg.Prompts["self_review"], defaultSelfReviewPrompt), vars)
 	asked, err := a.askAuthor(t, authorStep{
 		what:   "self review",
+		from:   sent.FromSelfReview,
 		file:   selfReviewFile,
 		prompt: prompt,
 		off:    "self_review = false",
@@ -96,6 +106,7 @@ func (a *app) selfReview(t *target, base string) error {
 // that ends with a file it writes.
 type authorStep struct {
 	what   string      // "self review", "PR text"
+	from   string      // what sent.jsonl calls it: sent.FromSelfReview
 	file   string      // where the agent writes it, relative to the worktree
 	prompt string      // what the agent is asked
 	off    string      // the setting that turns the step off
@@ -128,6 +139,7 @@ func (a *app) askAuthor(t *target, s authorStep) (asked bool, err error) {
 		// tells it what to do.
 		return false, fmt.Errorf("the %s is not done yet, and the agent in %s is busy.\n\nIf you are that agent, do this, then run agentctl ship again:\n\n%s\n\nIf not: run agentctl ship when the agent is done, or set %s", s.what, name, s.prompt, s.off)
 	}
+	_ = sent.Record(t.path, s.from, s.prompt)
 	if err := a.h.AgentPrompt(author.PaneID, s.prompt); err != nil {
 		return false, err
 	}

@@ -1431,16 +1431,19 @@ func TestLongPromptGoesInAFile(t *testing.T) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	a := &app{h: mux.Herdr{}}
 
-	_, args := a.agentStart("claude", nil, "w1:p1", "eng-1", "Fix the bug.")
-	if len(args) != 1 || args[0] != "Fix the bug." {
+	_, args, typed := a.agentStart("claude", nil, "w1:p1", "eng-1", "Fix the bug.")
+	if len(args) != 1 || args[0] != "Fix the bug." || typed != "Fix the bug." {
 		t.Errorf("a short prompt is typed as it is: %q", args)
 	}
 	// Antigravity takes the prompt after -i.
-	if _, args := a.agentStart("agy", nil, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "-i Fix the bug." {
+	if _, args, _ := a.agentStart("agy", nil, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "-i Fix the bug." {
 		t.Errorf("agy: %q", args)
 	}
 	long := "Work on ENG-1.\n\n" + strings.Repeat("Some context about ports and the review. ", 40)
-	name, args := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, "w1:p1", "eng-1", long)
+	name, args, typed := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, "w1:p1", "eng-1", long)
+	if typed != args[len(args)-1] {
+		t.Errorf("typed is the short line the agent gets: %q", typed)
+	}
 	m := regexp.MustCompile(`\.agentctl/prompt-` + name + `-[0-9a-f]{8}\.md`).FindString(args[len(args)-1])
 	if len(args) != 3 || len(args[2]) > 100 || m == "" {
 		t.Fatalf("args = %q", args)

@@ -10,24 +10,29 @@ import (
 type harnessHooks struct {
 	logs  func(dir string, subagents bool) []string
 	reply func(path, sent string) (logTurn, bool)
-	trust func(primary, worktree string, on bool)
-	title func(dir string) string
+	// prompts are the prompts in a session log, for your_messages.
+	prompts func(path string) []logPrompt
+	trust   func(primary, worktree string, on bool)
+	title   func(dir string) string
 }
 
 var mainHarnessHooks = map[string]harnessHooks{
 	"claude": {
-		logs:  usage.JSONLLogs(usage.ClaudeLogDir),
-		reply: logReply,
+		logs:    usage.JSONLLogs(usage.ClaudeLogDir),
+		reply:   logReply,
+		prompts: logPrompts,
 	},
 	"pi": {
-		logs:  usage.JSONLLogs(usage.PiLogDir),
-		reply: logReply,
+		logs:    usage.JSONLLogs(usage.PiLogDir),
+		reply:   logReply,
+		prompts: logPrompts,
 	},
 	"agy": {
-		logs:  usage.AgyLogFiles,
-		reply: agyLogReply,
-		trust: agyTrust,
-		title: usage.AgyTitle,
+		logs:    usage.AgyLogFiles,
+		reply:   agyLogReply,
+		prompts: agyLogPrompts,
+		trust:   agyTrust,
+		title:   usage.AgyTitle,
 	},
 }
 

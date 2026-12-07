@@ -1706,7 +1706,7 @@ $("#keys").addEventListener("click", async e => {
   send({ keys: [key] });
 });
 // Ship it is used most, so it has its own button and needs one tap.
-$("#shipIt").addEventListener("click", () => send({ text: "ship it" }));
+$("#shipIt").addEventListener("click", () => send({ text: "ship it", action: true }));
 // Actions opens a sheet with the prompts and Destroy. Picking one there is
 // the choice, so only the ones with a warning ask again.
 $("#more").addEventListener("click", async () => {
@@ -1719,7 +1719,7 @@ $("#more").addEventListener("click", async () => {
   if (!act) return;
   if (act.destroy) { destroyAgent(); return; }
   if (act.warn && !await ask(`Send "${act.text}" to the agent?`, act.warn, act.label, true)) return;
-  send({ text: act.text });
+  send({ text: act.text, action: true });
 });
 // / lists the agent's slash commands: its skills, its commands and its
 // plugins', read on the Mac each time. Picking one puts it in the reply box,
@@ -1754,14 +1754,15 @@ function putCommand(cmd) {
   const at = cmd === "/" ? 1 : msg.value.length;
   msg.setSelectionRange(at, at);
 }
-// send gives the agent keys or a whole message.
-async function send({ keys, text }) {
+// send gives the agent keys or a whole message. action: the app wrote the
+// text, not you (the Mac keeps it apart from what you type).
+async function send({ keys, text, action }) {
   if (!current || gone || keyBusy) return;
   keyBusy = true;
   haptic();
   try {
     if (keys) { await api(`api/agents/${encodeURIComponent(current)}/keys`, { keys }); pollScreen(350); }
-    else { await api(`api/agents/${encodeURIComponent(current)}/prompt`, { text }, 15000); stick = true; pollScreen(500); toast("Sent"); }
+    else { await api(`api/agents/${encodeURIComponent(current)}/prompt`, { text, action: !!action }, 15000); stick = true; pollScreen(500); toast("Sent"); }
   }
   catch (err) { toast(err.message, true); }
   finally { keyBusy = false; }

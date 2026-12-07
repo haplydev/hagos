@@ -78,7 +78,7 @@
 # PORT = 3000
 #
 # [prompts]                       # override prompts: linear, sentry, issue, prompt, link, review ({base}, {issue}, {checklist}), fix, board, pr ({base}, {issue}, {pr_file}),
-#                                 # self_review ({base}, {checklist}, {self_review_file}), feedback ({pr_url}, {file}), conflict ({pr_url}, {base})
+#                                 # self_review ({base}, {checklist}, {self_review_file}, {learned_file}), feedback ({pr_url}, {file}), conflict ({pr_url}, {base})
 # sentry = "Fix Sentry issue {id}. ..."
 
 # Example: a web app with an API, a Vite frontend and a Postgres database.

@@ -12,6 +12,8 @@ import (
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/sent"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 // archiveEnv is a worktree with a commit and an .agentctl folder, and a
@@ -52,6 +54,12 @@ func archiveEnv(t *testing.T) (*target, string) {
 func TestRemoveWorktreeArchives(t *testing.T) {
 	tg, wt := archiveEnv(t)
 	tg.savedWork = "refs/agentctl/destroyed/feat-1"
+	git.WriteIn(wt, learnedFile, []byte("- make check runs the same checks as CI\n"), 0o644)
+	sent.Record(wt, sent.FromFeedback, "People left comments on your pull request")
+	writeLines(t, filepath.Join(usage.ClaudeLogDir(wt), "s.jsonl"),
+		claudeUser("2026-12-01T10:00:00Z", "add b"),
+		claudeUser("2026-12-01T10:01:00Z", "People left comments on your pull request"),
+		claudeUser("2026-12-01T10:02:00Z", "no, \x1b[31mput b in its own folder"))
 	a := &app{h: gcMux{}}
 	captureStdout(t, func() {
 		if err := a.removeWorktree(tg, false, "destroy --force"); err != nil {
@@ -75,7 +83,7 @@ func TestRemoveWorktreeArchives(t *testing.T) {
 	if rec.Task == nil || rec.Task.Text != "add b" {
 		t.Errorf("task: %+v", rec.Task)
 	}
-	want := []string{"pr.md", "review.md", "reviews/old.md", "self-review.md", "self-reviews/1.md", "task.json"}
+	want := []string{"learned.md", "pr.md", "review.md", "reviews/old.md", "self-review.md", "self-reviews/1.md", "sent.jsonl", "task.json"}
 	if !slices.Equal(rec.Files, want) {
 		t.Errorf("files %v, want %v (no destroy request, link, temp file or big file)", rec.Files, want)
 	}
@@ -87,6 +95,17 @@ func TestRemoveWorktreeArchives(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(filepath.Join(rec.Dir, archiveFilesDir, "reviews", "old.md")); string(data) != "old review\n" {
 		t.Errorf("reviews/old.md is %q", data)
+	}
+	if len(rec.YourMessages) != 1 || !strings.HasPrefix(rec.YourMessages[0].Text, "no, ") || rec.YourMessages[0].At == nil {
+		t.Errorf("your messages: %+v, want only the one you typed", rec.YourMessages)
+	}
+	show := new(strings.Builder)
+	printArchived(show, rec)
+	if !strings.Contains(show.String(), "your messages:\n  ") || !strings.Contains(show.String(), "no, [31mput b in its own folder") {
+		t.Errorf("archive show:\n%s", show)
+	}
+	if data, _ := os.ReadFile(filepath.Join(rec.Dir, archiveFilesDir, "learned.md")); !strings.Contains(string(data), "make check") {
+		t.Errorf("learned.md is %q", data)
 	}
 	if info, err := os.Stat(rec.Dir); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("the archive folder: %v %v, want only the user to read it", info.Mode(), err)

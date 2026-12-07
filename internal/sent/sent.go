@@ -1,0 +1,122 @@
+// Package sent keeps a list of the prompts agentctl sends to an agent, in
+// the worktree's .agentctl/sent.jsonl: when, from where, and a hash of the
+// text. The archive uses it to tell what you typed to an agent from what
+// agentctl typed for you (your_messages). Free text you type on the phone
+// is not written, so it counts as yours.
+package sent
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/hanse/agentctl/internal/git"
+)
+
+// File is where the list is, relative to the worktree.
+const File = ".agentctl/sent.jsonl"
+
+// readMax is how much of the file Hashes reads. A line is about 120
+// bytes, so this is many thousands of prompts.
+const readMax = 4 << 20
+
+// From says which part of agentctl sent a prompt.
+const (
+	FromStart      = "start"       // the task prompt an agent starts with
+	FromSelfReview = "self_review" // agentctl ship's self review
+	FromPRText     = "pr_text"     // agentctl ship's PR text
+	FromReview     = "review"      // review findings
+	FromFeedback   = "feedback"    // PR comments and merge conflicts
+	FromPrompt     = "prompt"      // agentctl prompt (plugins too)
+	FromPhone      = "phone"       // the phone's Actions sheet and Ship it
+)
+
+// Entry is one line of the file.
+type Entry struct {
+	At     time.Time `json:"at"`
+	From   string    `json:"from,omitempty"`
+	SHA256 string    `json:"sha256"`
+}
+
+// Hash is the hash of text as a session log has it. Harnesses and herdr
+// may change line breaks and spaces (herdr takes one line), so only the
+// words count.
+func Hash(text string) string {
+	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(text), " ")))
+	return hex.EncodeToString(sum[:])
+}
+
+// Record adds text to worktree's list. Write it before the prompt goes
+// out: a prompt that failed to send leaves a line that matches nothing you
+// typed, while one sent and not written would count as yours. Lines are
+// short and appended in one write, so two at once do not mix.
+func Record(worktree, from, text string) error {
+	if worktree == "" || strings.TrimSpace(text) == "" {
+		return nil
+	}
+	line, err := json.Marshal(Entry{At: time.Now().UTC().Truncate(time.Second), From: from, SHA256: Hash(text)})
+	if err != nil {
+		return err
+	}
+	err = git.InRoot(worktree, func(root *os.Root) error {
+		if err := root.MkdirAll(filepath.Dir(File), 0o755); err != nil {
+			return err
+		}
+		// os.Root on macOS sometimes says "no such file" when two make
+		// the file at once (Go 1.27); a second try finds it.
+		var f *os.File
+		var err error
+		for range 5 {
+			f, err = root.OpenFile(File, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+			if !errors.Is(err, fs.ErrNotExist) {
+				break
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(append(line, '\n')); err != nil {
+			f.Close()
+			return err
+		}
+		return f.Close()
+	})
+	if err != nil {
+		return err
+	}
+	if r, err := git.Find(worktree); err == nil {
+		_ = r.ExcludePath(worktree, ".agentctl/")
+	}
+	return nil
+}
+
+// Hashes are the hashes in worktree's list. A missing file is an empty
+// list; lines that are not an entry are skipped.
+func Hashes(worktree string) map[string]bool {
+	out := map[string]bool{}
+	_ = git.InRoot(worktree, func(root *os.Root) error {
+		f, err := root.Open(File)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		sc := bufio.NewScanner(io.LimitReader(f, readMax))
+		sc.Buffer(make([]byte, 0, 4096), 64<<10)
+		for sc.Scan() {
+			var e Entry
+			if json.Unmarshal(sc.Bytes(), &e) == nil && e.SHA256 != "" {
+				out[e.SHA256] = true
+			}
+		}
+		return sc.Err() // a line too long: the lines before it still count
+	})
+	return out
+}

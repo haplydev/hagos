@@ -26,6 +26,7 @@ import (
 	"github.com/hanse/agentctl/internal/harness"
 	"github.com/hanse/agentctl/internal/loop"
 	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/sent"
 	"github.com/hanse/agentctl/internal/usage"
 )
 
@@ -1086,6 +1087,8 @@ func (rm *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Text   string  `json:"text"`
 		Photos []Photo `json:"photos"`
+		// Action: the app wrote the text (Actions, Ship it), not you.
+		Action bool `json:"action"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, MaxPhotoBody)
 	if json.NewDecoder(r.Body).Decode(&body) != nil || (strings.TrimSpace(body.Text) == "" && len(body.Photos) == 0) {
@@ -1113,6 +1116,9 @@ func (rm *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 	}
 	// herdr takes a prompt as one line.
 	text := PhotoPrompt(strings.Join(strings.Fields(body.Text), " "), rels)
+	if body.Action {
+		recordAction(ag.Cwd, text)
+	}
 	if err := rm.deps.Mux.AgentPrompt(ag.PaneID, text); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
@@ -1122,6 +1128,18 @@ func (rm *Server) handlePrompt(w http.ResponseWriter, r *http.Request) {
 		go rm.deps.ShowPhotos(rm.deps.Mux, ag, rels)
 	}
 	writeJSON(w, map[string]string{"ok": "sent"})
+}
+
+// recordAction writes a prompt the app wrote (an action, not your own text)
+// in the worktree's sent.jsonl, so the archive does not count it as yours.
+// Not in the main checkout: nothing archives it.
+func recordAction(cwd, text string) {
+	if cwd == "" {
+		return
+	}
+	if r, err := git.Find(cwd); err == nil && r.Checkout != r.Primary {
+		_ = sent.Record(r.Checkout, sent.FromPhone, text)
+	}
 }
 
 // phoneKeys are the keys the app can press: enough to answer an agent's

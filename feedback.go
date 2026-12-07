@@ -20,6 +20,7 @@ import (
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/sent"
 )
 
 // PR feedback: what other people write on a pull request goes to the agent
@@ -395,8 +396,11 @@ func (a *app) handOver(t *target, author *mux.Agent, pull *ghPullFeedback, prURL
 		if shown != "" {
 			fmt.Printf("\n%s", shown)
 		}
-	} else if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
-		return err
+	} else {
+		_ = sent.Record(t.path, sent.FromFeedback, prompt)
+		if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
+			return err
+		}
 	}
 	st := loadFeedback(t.path)
 	if conflict != "" {

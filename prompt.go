@@ -17,6 +17,7 @@ import (
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/fleet"
 	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/sent"
 	"github.com/hanse/agentctl/internal/usage"
 )
 
@@ -83,7 +84,8 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 	case author.AgentStatus == "blocked":
 		return fmt.Errorf("the agent in %s is waiting for your input; answer it first", name)
 	}
-	sent := time.Now()
+	_ = sent.Record(t.path, sent.FromPrompt, text)
+	at := time.Now()
 	if err := a.h.AgentPrompt(author.PaneID, text); err != nil {
 		return err
 	}
@@ -95,7 +97,7 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 	if err := a.waitForAgent(author.PaneID); err != nil {
 		return err
 	}
-	if reply := lastReply(author.Kind, t.path, text, sent); reply != "" {
+	if reply := lastReply(author.Kind, t.path, text, at); reply != "" {
 		fmt.Println(reply)
 		return nil
 	}
@@ -205,20 +207,56 @@ func promptMark(text string) string {
 
 // logReply reads what the agent answered after the last user message with
 // sent in it, or with sent "" after the last prompt. ok is false when the
-// log has no such message. Claude Code writes
-// {"type":"assistant","message":{...}}, one line per content block with
-// the same message id; Pi writes {"type":"message","message":{...}}. Both
-// have message.role and message.content, and a timestamp.
+// log has no such message.
 func logReply(path, sent string) (turn logTurn, ok bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return turn, false
-	}
-	defer f.Close()
 	mark := promptMark(sent)
 	var parts []string
 	lastID := ""
-	r := bufio.NewReaderSize(f, 1<<20)
+	readLog(path, func(m logMessage) {
+		switch {
+		case m.role == "user":
+			prompt := isPrompt(m.text, m.meta)
+			if prompt && turn.first == "" {
+				turn.first = m.text
+			}
+			if (mark == "" && prompt) || (mark != "" && strings.Contains(m.text, mark)) {
+				ok, parts, lastID, turn.at = true, nil, "", time.Time{}
+			}
+		case m.role == "assistant" && ok:
+			if m.id == "" || m.id != lastID {
+				parts = nil
+			}
+			parts = append(parts, m.text)
+			lastID = m.id
+			turn.at = m.at
+		}
+	})
+	turn.reply = strings.TrimSpace(strings.Join(parts, "\n\n"))
+	return turn, ok
+}
+
+// logMessage is a message with text in a Claude Code or Pi session log.
+type logMessage struct {
+	role string // user, assistant
+	id   string // the message id: Claude Code logs each content block of a message on its own line
+	text string
+	meta bool      // a note the harness added itself (meta, compact summary)
+	at   time.Time // zero when the log does not say
+}
+
+// readLog calls f for each message with text in a Claude Code or Pi
+// session log, in order, without the ones of subagents (sidechains).
+// Claude Code writes {"type":"assistant","message":{...}}, one line per
+// content block with the same message id; Pi writes
+// {"type":"message","message":{...}}. Both have message.role and
+// message.content, and a timestamp. A log it can not open has no messages.
+func readLog(path string, f func(logMessage)) {
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	r := bufio.NewReaderSize(file, 1<<20)
 	for {
 		line, err := r.ReadBytes('\n')
 		if bytes.Contains(line, []byte(`"assistant"`)) || bytes.Contains(line, []byte(`"user"`)) {
@@ -234,23 +272,9 @@ func logReply(path, sent string) (turn logTurn, ok bool) {
 				} `json:"message"`
 			}
 			if json.Unmarshal(line, &e) == nil && !e.Sidechain {
-				text := contentText(e.Message.Content)
-				switch {
-				case e.Message.Role == "user" && text != "":
-					prompt := isPrompt(text, e.Meta || e.Summary)
-					if prompt && turn.first == "" {
-						turn.first = text
-					}
-					if (mark == "" && prompt) || (mark != "" && strings.Contains(text, mark)) {
-						ok, parts, lastID, turn.at = true, nil, "", time.Time{}
-					}
-				case e.Message.Role == "assistant" && ok && text != "":
-					if e.Message.ID == "" || e.Message.ID != lastID {
-						parts = nil
-					}
-					parts = append(parts, text)
-					lastID = e.Message.ID
-					turn.at, _ = time.Parse(time.RFC3339, e.Timestamp)
+				if text := contentText(e.Message.Content); text != "" {
+					at, _ := time.Parse(time.RFC3339, e.Timestamp)
+					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at})
 				}
 			}
 		}
@@ -258,8 +282,6 @@ func logReply(path, sent string) (turn logTurn, ok bool) {
 			break
 		}
 	}
-	turn.reply = strings.TrimSpace(strings.Join(parts, "\n\n"))
-	return turn, ok
 }
 
 // isPrompt tells a prompt from the other user messages with text that

@@ -13,6 +13,7 @@ import (
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/sent"
 )
 
 // ship pushes a worktree's branch and opens a PR for it (a draft with --draft) (or pushes to
@@ -345,6 +346,7 @@ func (a *app) writePRText(t *target, base string) error {
 	prompt := config.Expand(config.FirstNonEmpty(t.cfg.Prompts["pr"], defaultPRPrompt), vars)
 	asked, err := a.askAuthor(t, authorStep{
 		what:   "PR text",
+		from:   sent.FromPRText,
 		file:   prFile,
 		prompt: prompt,
 		off:    `pr_description = "commits"`,
