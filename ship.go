@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hanse/agentctl/internal/config"
@@ -180,7 +181,19 @@ func attended() bool { return interactive() && os.Getenv(agentEnvVar) == "" }
 // capShip holds a ship nobody watches (an agent, a loop, a script) to the
 // repo's autonomy level. Under draft it makes a new PR a draft. You, in a
 // terminal, can go past the level.
+//
+// Whatever the level, an agent pushes only to your own PRs and bots'
+// (Renovate's): a review agent sits on a colleague's branch, and must not
+// push to their PR.
 func (a *app) capShip(t *target, pr *pullRequest, newPR bool) error {
+	if !attended() && !newPR {
+		if other, err := someoneElses(t.path, pr.Author); other {
+			if err != nil {
+				return fmt.Errorf("cannot tell whose PR %s is (%v), so an agent does not push to it. Run agentctl ship yourself in a terminal (not the agent's tab)", pr.URL, err)
+			}
+			return fmt.Errorf("%s is @%s's PR, not yours: agents do not push to other people's PRs. Run agentctl ship yourself in a terminal (not the agent's tab) if you mean to", pr.URL, pr.Author.Login)
+		}
+	}
 	if attended() || t.cfg.Allows(config.AutonomyPR) {
 		return nil
 	}
@@ -249,8 +262,61 @@ type pullRequest struct {
 	URL     string `json:"url"`
 	HeadOid string `json:"headRefOid"` // the PR's last commit
 	// APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED or "" (no review rules)
-	ReviewDecision string `json:"reviewDecision"`
-	IsDraft        bool   `json:"isDraft"`
+	ReviewDecision string   `json:"reviewDecision"`
+	IsDraft        bool     `json:"isDraft"`
+	Author         prAuthor `json:"author"`
+}
+
+// prAuthor is who opened a PR, as gh pr list gives it.
+type prAuthor struct {
+	Login string `json:"login"`
+	IsBot bool   `json:"is_bot"`
+}
+
+// ghViewer is the GitHub login gh is logged in as. Tests replace it.
+var ghViewer = viewerLogin
+
+var viewer struct {
+	sync.Mutex
+	login string
+}
+
+// viewerLogin asks gh once; a failure is not kept, so the next call asks again.
+func viewerLogin(dir string) (string, error) {
+	viewer.Lock()
+	defer viewer.Unlock()
+	if viewer.login != "" {
+		return viewer.login, nil
+	}
+	cmd := exec.Command("gh", "api", "user", "--jq", ".login")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			return "", fmt.Errorf("gh api user: %s", strings.TrimSpace(string(ee.Stderr)))
+		}
+		return "", err
+	}
+	login := strings.TrimSpace(string(out))
+	if login == "" {
+		return "", errors.New("gh api user: no login")
+	}
+	viewer.login = login
+	return login, nil
+}
+
+// someoneElses tells whether a PR was opened by a person other than you.
+// Agents push to and answer only your PRs and bots' (Renovate's). When gh
+// cannot say who you are, it counts as someone else's, with the error.
+func someoneElses(dir string, author prAuthor) (bool, error) {
+	if author.IsBot {
+		return false, nil
+	}
+	me, err := ghViewer(dir)
+	if err != nil {
+		return true, err
+	}
+	return !strings.EqualFold(author.Login, me), nil
 }
 
 // status is the PR's state in one word, as Herdr's sidebar shows it:
@@ -273,7 +339,7 @@ func (pr *pullRequest) status() string {
 
 // findPR returns the newest PR for a branch, or nil.
 func findPR(dir, branch string) *pullRequest {
-	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision,isDraft", "--limit", "1")
+	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision,isDraft,author", "--limit", "1")
 	cmd.Dir = dir
 	out, err := cmd.Output()
 	if err != nil {

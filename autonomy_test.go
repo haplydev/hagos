@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,8 +17,10 @@ import (
 func TestCapShip(t *testing.T) {
 	old := interactive
 	t.Cleanup(func() { interactive = old })
-	ready := &pullRequest{State: "OPEN", URL: "https://github.com/o/r/pull/1"}
-	draft := &pullRequest{State: "OPEN", URL: "https://github.com/o/r/pull/2", IsDraft: true}
+	stubViewer(t, "me", nil)
+	me := prAuthor{Login: "me"}
+	ready := &pullRequest{State: "OPEN", URL: "https://github.com/o/r/pull/1", Author: me}
+	draft := &pullRequest{State: "OPEN", URL: "https://github.com/o/r/pull/2", IsDraft: true, Author: me}
 	cases := []struct {
 		level     string
 		terminal  bool
@@ -94,5 +97,46 @@ func TestReposJSONAutonomy(t *testing.T) {
 	}
 	if got["a"] != "pr" || got["b"] != "automerge" || got["broken"] != "local" {
 		t.Errorf("autonomy = %v", got)
+	}
+}
+
+func stubViewer(t *testing.T, login string, err error) {
+	old := ghViewer
+	t.Cleanup(func() { ghViewer = old })
+	ghViewer = func(string) (string, error) { return login, err }
+}
+
+// An agent pushes only to your PRs and bots', at any level: a review agent
+// on a colleague's branch must not push to their PR. You, in a terminal, can.
+func TestCapShipSomeoneElsesPR(t *testing.T) {
+	old := interactive
+	t.Cleanup(func() { interactive = old })
+	theirs := &pullRequest{State: "OPEN", URL: "https://github.com/o/r/pull/3", Author: prAuthor{Login: "colleague"}}
+	renovate := &pullRequest{State: "OPEN", URL: "https://github.com/o/r/pull/4", Author: prAuthor{Login: "app/renovate", IsBot: true}}
+	mine := &pullRequest{State: "OPEN", URL: "https://github.com/o/r/pull/5", Author: prAuthor{Login: "Me"}}
+	cases := []struct {
+		name      string
+		pr        *pullRequest
+		terminal  bool
+		viewerErr error
+		wantErr   string
+	}{
+		{name: "theirs", pr: theirs, wantErr: "@colleague's PR, not yours"},
+		{name: "theirs, you in a terminal", pr: theirs, terminal: true},
+		{name: "a bot's", pr: renovate},
+		{name: "yours, other case", pr: mine},
+		{name: "gh does not say who you are", pr: mine, viewerErr: errors.New("not logged in"), wantErr: "cannot tell whose PR"},
+		{name: "a bot's, gh does not say", pr: renovate, viewerErr: errors.New("not logged in")},
+	}
+	for _, c := range cases {
+		interactive = func() bool { return c.terminal }
+		t.Setenv(agentEnvVar, "")
+		stubViewer(t, "me", c.viewerErr)
+		a := &app{}
+		tg := &target{repo: &git.Repo{Name: "app"}, cfg: config.Config{Autonomy: "automerge"}}
+		err := a.capShip(tg, c.pr, false)
+		if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+			t.Errorf("%s: err = %v, want %q", c.name, err, c.wantErr)
+		}
 	}
 }
