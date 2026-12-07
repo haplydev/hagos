@@ -659,11 +659,12 @@ func TestCheckSaysWhenNothingToStart(t *testing.T) {
 	// One that would start, one under min_events; an org that fails gets
 	// its error, not a count.
 	f.issues["my-org new"] = []issue{mkIssue("950", "API-9X", "api", 50), mkIssue("951", "API-9Y", "api", 1)}
+	f.issues["my-org regressed"] = []issue{mkIssue("952", "MYAPP-WEB-9Z", "myapp-web", 1)}
 	f.errs["other"] = errors.New("sentry api: Not found")
 	out = check()
 	for _, want := range []string{
 		"my-org/api: 2 new or regressed issues, 1 would start\n",
-		"my-org/myapp-web: 0 new or regressed issues\n",
+		"my-org/myapp-web: 1 new or regressed issue\n",
 		"other: sentry api: Not found\n",
 	} {
 		if !strings.Contains(out, want) {
