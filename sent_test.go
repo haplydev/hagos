@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/sent"
 )
 
@@ -145,5 +146,72 @@ func TestSelfReviewLearnedFileVar(t *testing.T) {
 	})
 	if len(h.prompts) != 1 || !strings.HasSuffix(h.prompts[0], "Notes go in "+learnedFile+".") {
 		t.Errorf("prompts = %v", h.prompts)
+	}
+}
+
+// startMux starts agents in dir and keeps their arguments.
+type startMux struct {
+	*promptMux
+	dir  string
+	args []string
+}
+
+func (m *startMux) PaneCwd(string) (string, error) { return m.dir, nil }
+
+func (m *startMux) AgentStart(name, kind, pane string, args []string) (bool, error) {
+	m.args = args
+	return false, nil
+}
+
+// A reviewer's prompt is longer than a line, so it gets the short line that
+// names its prompt file. That line goes in sent.jsonl, and its session is
+// a reviewer's.
+func TestReviewerStartIsRecorded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	wt := filepath.Join(home, "build-step-1-of-the-attached")
+	os.MkdirAll(wt, 0o755)
+	h := &startMux{promptMux: newPromptMux("idle"), dir: wt}
+	a := &app{h: h}
+	prompt := "Review the changes on branch you/x like a careful senior engineer.\n\n" + strings.Repeat("Check the callers. ", 60)
+	if _, _, err := a.startAgentKind(wt, "claude", nil, "w1:p2", reviewerBase(wt), prompt); err != nil {
+		t.Fatal(err)
+	}
+	typed := h.args[len(h.args)-1]
+	if !strings.HasPrefix(typed, "Your task is in .agentctl/prompt-review-") {
+		t.Fatalf("typed %q, want the short line", typed)
+	}
+	if !sentPrompt(t, wt, sent.FromReviewer, typed) {
+		t.Errorf("the reviewer's start is not recorded: %+v", sentEntries(t, wt))
+	}
+	if !isReviewerSession(typed, reviewMark(config.Default()), wt) {
+		t.Errorf("%q is not taken for a reviewer's session", typed)
+	}
+}
+
+// The reviewer is told by its name, also when the worktree's name starts
+// with review- or the name is cut to fit.
+func TestIsReviewerSession(t *testing.T) {
+	review := reviewMark(config.Default())
+	for _, c := range []struct {
+		worktree, first string
+		want            bool
+	}{
+		{"/wt/eng-1", "Review the changes on branch you/eng-1 like a careful senior engineer.", true},
+		{"/wt/eng-1", "Your task is in .agentctl/prompt-review-eng-1-0a1b2c3d.md. Read it and do what it says.", true},
+		{"/wt/eng-1", "Your task is in .agentctl/prompt-review-eng-1-2-0a1b2c3d.md. Read it and do what it says.", true}, // the name was taken
+		{"/wt/eng-1", "Your task is in .agentctl/prompt-eng-1-0a1b2c3d.md. Read it and do what it says.", false},
+		{"/wt/review-login", "Your task is in .agentctl/prompt-review-login-0a1b2c3d.md. Read it and do what it says.", false},
+		{"/wt/review-login", "Your task is in .agentctl/prompt-review-review-login-0a1b2c3d.md. Read it and do what it says.", true},
+		{"/wt/build-step-1-of-the-attached", "Your task is in .agentctl/prompt-build-step-1-of-the-attached-0a1b2c3d.md. Read it and do what it says.", false},
+		{"/wt/build-step-1-of-the-attached", "Your task is in .agentctl/prompt-" + agentBaseName("review-build-step-1-of-the-attached") + "-0a1b2c3d.md. Read it and do what it says.", true},
+		{"/wt/eng-1", "fix the login", false},
+	} {
+		if got := isReviewerSession(c.first, review, c.worktree); got != c.want {
+			t.Errorf("%s: %q = %v, want %v", c.worktree, c.first, got, c.want)
+		}
+	}
+	if isReviewerSession("Review the changes on branch x", "", "/wt/eng-1") {
+		t.Error("no review mark: the review text alone does not tell")
 	}
 }

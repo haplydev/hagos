@@ -34,6 +34,7 @@ const (
 	FromSelfReview = "self_review" // agentctl ship's self review
 	FromPRText     = "pr_text"     // agentctl ship's PR text
 	FromReview     = "review"      // review findings
+	FromReviewer   = "reviewer"    // the prompt a reviewer starts with
 	FromFeedback   = "feedback"    // PR comments and merge conflicts
 	FromPrompt     = "prompt"      // agentctl prompt (plugins too)
 	FromPhone      = "phone"       // the phone's Actions sheet and Ship it

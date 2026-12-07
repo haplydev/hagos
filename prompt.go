@@ -165,8 +165,8 @@ type infoReply struct {
 }
 
 // latestReply is the agent's answer to the last prompt in the newest
-// session log of the worktree, skipping the logs of reviewers (their first
-// prompt has review in it). nil when the harness has no log agentctl reads,
+// session log of the worktree, skipping the logs of reviewers
+// (isReviewerSession). nil when the harness has no log agentctl reads,
 // or the agent has not answered the last prompt yet. While the agent works,
 // it is what it has said so far.
 func latestReply(kind, worktree, review string) *infoReply {
@@ -176,7 +176,7 @@ func latestReply(kind, worktree, review string) *infoReply {
 	}
 	for _, path := range newestLogs(hooks.logs(worktree, false), time.Time{}) {
 		turn, ok := hooks.reply(path, "")
-		if !ok || (review != "" && strings.Contains(turn.first, review)) {
+		if !ok || isReviewerSession(turn.first, review, worktree) {
 			continue
 		}
 		if turn.reply == "" {

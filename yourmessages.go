@@ -92,7 +92,7 @@ func typedText(text string) string {
 
 // yourMessages are the messages you wrote to the agent of worktree, oldest
 // first: the prompts in its session logs, without reviewers' sessions
-// (their first prompt has review in it), the first prompt of its first
+// (isReviewerSession), the first prompt of its first
 // session (the task) and the prompts in sent.jsonl. At most
 // yourMessagesMax; more is how many were left out. nil when the harness
 // has no log agentctl reads (Codex) or you wrote nothing.
@@ -104,7 +104,7 @@ func yourMessages(kind, worktree, review string) (msgs []yourMessage, more int) 
 	var sessions [][]logPrompt
 	for _, path := range hooks.logs(worktree, false) {
 		ps := hooks.prompts(path)
-		if len(ps) == 0 || (review != "" && strings.Contains(ps[0].text, review)) {
+		if len(ps) == 0 || isReviewerSession(ps[0].text, review, worktree) {
 			continue
 		}
 		sessions = append(sessions, ps)

@@ -1213,8 +1213,11 @@ func (a *app) startAgent(dir, pane, base, prompt string) (name string, err error
 	return name, a.startInBackground(name, a.cfg.Kind(), pane, args)
 }
 
-func (a *app) startAgentKind(kind string, extra []string, pane, base, prompt string) (blocked bool, name string, err error) {
-	name, args, _ := a.agentStart(kind, extra, pane, base, prompt)
+// startAgentKind starts a reviewer. The prompt it types goes in dir's
+// sent.jsonl, as for startAgent.
+func (a *app) startAgentKind(dir, kind string, extra []string, pane, base, prompt string) (blocked bool, name string, err error) {
+	name, args, typed := a.agentStart(kind, extra, pane, base, prompt)
+	_ = sent.Record(dir, sent.FromReviewer, typed)
 	blocked, err = a.h.AgentStart(name, kind, pane, args)
 	return blocked, name, err
 }

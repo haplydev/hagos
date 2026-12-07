@@ -81,7 +81,11 @@ func TestYourMessages(t *testing.T) {
 	writeLines(t, filepath.Join(logDir, "s3.jsonl"),
 		claudeUser("2026-12-01T12:00:00Z", task),
 		claudeUser("2026-12-01T12:01:00Z", "the tests in api/ are slow, run only those you touch"))
-	// A reviewer of the same harness: none of it is yours.
+	// A reviewer of the same harness: none of it is yours. The default
+	// review prompt is too long to type, so it gets the short line.
+	writeLines(t, filepath.Join(logDir, "review-long.jsonl"),
+		claudeUser("2026-12-01T10:20:00Z", "Your task is in .agentctl/prompt-"+agentBaseName(reviewerBase(wt))+"-0a1b2c3d.md. Read it and do what it says."),
+		claudeUser("2026-12-01T10:21:00Z", "another prompt to the reviewer"))
 	writeLines(t, filepath.Join(logDir, "review.jsonl"),
 		claudeUser("2026-12-01T10:30:00Z", "Review the changes on branch you/eng-1 like a careful senior engineer."),
 		claudeUser("2026-12-01T10:31:00Z", "a prompt to the reviewer"))
