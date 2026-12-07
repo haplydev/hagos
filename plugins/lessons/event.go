@@ -157,7 +157,8 @@ func handleStarted(ev event) error {
 
 // forgetBranch drops when the work on a removed worktree's branch
 // started: the branch is deleted with it, and new work may get the same
-// name later. The merged event of that worktree comes before this.
+// name later. Its findings keep the start, as the weekly run sorts them
+// later. The merged event of that worktree comes before this.
 func forgetBranch(ev event) error {
 	if ev.Branch == "" {
 		return nil
@@ -174,10 +175,9 @@ func forgetBranch(ev event) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := rs.Branches[ev.Branch]; !ok {
+	if !rs.forget(ev.Branch) {
 		return nil
 	}
-	delete(rs.Branches, ev.Branch)
 	return rs.save(time.Now())
 }
 

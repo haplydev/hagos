@@ -32,6 +32,9 @@ type finding struct {
 	Body     string    `json:"body,omitempty"`
 	Used     string    `json:"used,omitempty"`  // the weekly run that gave it to an agent
 	Group    string    `json:"group,omitempty"` // the kind the last weekly grouping put a mistake in
+	// Start is when the work on its branch started, kept when the branch
+	// is forgotten (its worktree was removed).
+	Start time.Time `json:"start,omitzero"`
 }
 
 const (
@@ -324,10 +327,29 @@ func (rs *repoState) started(branch string, at time.Time) bool {
 // workStart is when the work f is about started: its branch's start, or
 // when f was kept.
 func (rs *repoState) workStart(f finding) time.Time {
+	if !f.Start.IsZero() && f.Start.Before(f.At) {
+		return f.Start
+	}
 	if at, ok := rs.Branches[f.Branch]; ok && f.Branch != "" && at.Before(f.At) {
 		return at
 	}
 	return f.At
+}
+
+// forget drops when the work on branch started, and keeps it on the
+// branch's findings first, so they still count as the work they were.
+func (rs *repoState) forget(branch string) bool {
+	at, ok := rs.Branches[branch]
+	if !ok {
+		return false
+	}
+	for i, f := range rs.Findings {
+		if f.Branch == branch && f.Start.IsZero() {
+			rs.Findings[i].Start = at
+		}
+	}
+	delete(rs.Branches, branch)
+	return true
 }
 
 // after tells if f is of work that started after the rule landed: work

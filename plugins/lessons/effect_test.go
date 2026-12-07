@@ -416,3 +416,35 @@ func TestABranchNameUsedAgain(t *testing.T) {
 		t.Errorf("since = %+v", got)
 	}
 }
+
+// Work that was running when the rule landed is found after it, and its
+// worktree is removed before the weekly run sorts the finding: it still
+// counts as before the rule.
+func TestInFlightWorkRemovedBeforeTheWeeklyRun(t *testing.T) {
+	cfg := setup(t, "")
+	landed := time.Now().Add(-5 * 24 * time.Hour)
+	keep(t, "o/myapp", mistake("other", "y", "x", landed.Add(-72*time.Hour)))
+	f := &fake{archiveErr: errors.New("nothing in the archive for eng-1")}
+	destroyed := destroyedEvent()
+	destroyed["branch"] = "in-flight"
+	if _, err := handle(t, f, cfg, map[string]any{"id": "s1", "type": "started", "at": landed.Add(-48 * time.Hour), "repo": "o/myapp", "worktree": "eng-1", "branch": "in-flight"}); err != nil {
+		t.Fatal(err)
+	}
+	keep(t, "o/myapp", mistake("m1", "in-flight", "README not updated", landed.Add(24*time.Hour)))
+	if _, err := handle(t, f, cfg, destroyed); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := loadRepo("o/myapp")
+	if _, ok := rs.Branches["in-flight"]; ok {
+		t.Fatalf("branch not forgotten: %v", rs.Branches)
+	}
+	rs.land("docs not updated", "run-1", 12, landed)
+	all := []group{{Name: "docs not updated", Findings: rs.mistakes()}}
+	if got := sinceRules(rs, all); len(got) != 0 {
+		t.Errorf("since = %+v", got)
+	}
+	rs.tag(all)
+	if r := rs.rule("docs not updated"); len(r.Since) != 0 || !slices.Contains(r.Before, "m1") {
+		t.Errorf("rule = %+v", r)
+	}
+}
