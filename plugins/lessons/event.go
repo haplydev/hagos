@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -78,6 +79,8 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	switch ev.Type {
 	case "destroyed":
 		return handleDestroyed(ctx, w, ev, log)
+	case "started":
+		return handleStarted(ev)
 	case "review":
 		fs = reviewFindings(ctx, w, ev, log)
 		from = "the review of " + ev.Worktree
@@ -118,6 +121,35 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	}
 	fmt.Fprintf(log, "%s: kept %s from %s\n", ev.Repo, count(n, "new finding"), from)
 	return nil
+}
+
+// handleStarted keeps when the work on a branch started, so a rule that
+// lands after it is not held against it. Only for a repo it keeps
+// something of: a repo with a weekly PR has that.
+func handleStarted(ev event) error {
+	if ev.Branch == "" {
+		return nil
+	}
+	at := ev.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := os.Stat(repoFile(ev.Repo)); err != nil {
+		return nil
+	}
+	rs, err := loadRepo(ev.Repo)
+	if err != nil {
+		return err
+	}
+	if !rs.started(ev.Branch, at) {
+		return nil
+	}
+	return rs.save(time.Now())
 }
 
 // landRules keeps when the rules of a weekly PR landed, when ev is the

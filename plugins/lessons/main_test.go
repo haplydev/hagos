@@ -651,7 +651,7 @@ func TestDescribe(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.URLs) != 1 || d.URLs[0] != `^https://agentctl\.invalid/lessons/` || strings.Join(d.Events, ",") != "review,merged,destroyed" {
+	if len(d.URLs) != 1 || d.URLs[0] != `^https://agentctl\.invalid/lessons/` || strings.Join(d.Events, ",") != "started,review,merged,destroyed" {
 		t.Errorf("describe = %s", out.String())
 	}
 }

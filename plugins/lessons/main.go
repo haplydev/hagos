@@ -183,7 +183,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 	case "describe":
 		return enc.Encode(map[string]any{
 			"hooks":  []string{"watch", "event", "resolve", "doctor"},
-			"events": []string{"review", "merged", "destroyed"},
+			"events": []string{"started", "review", "merged", "destroyed"},
 			"urls":   []string{"^" + strings.ReplaceAll(runURLPrefix, ".", `\.`)},
 		})
 	case "event":

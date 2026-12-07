@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -318,5 +320,68 @@ func TestWeeklyRunWhenTheFactsCallFails(t *testing.T) {
 	}
 	if !strings.Contains(log.String(), "the facts: claude -p: overloaded; again in") {
 		t.Errorf("log = %s", log.String())
+	}
+}
+
+// A branch that was running when the rule landed has the old CLAUDE.md:
+// its findings after the merge do not count as "the rule did not stop it".
+func TestWorkStartedBeforeTheRuleIsNotSince(t *testing.T) {
+	cfg := setup(t, "")
+	landed := time.Now().Add(-5 * 24 * time.Hour)
+	keep(t, "o/myapp", mistake("old", "x", "README not updated", landed.Add(-72*time.Hour)))
+	f := &fake{}
+	// Before and after the merge; and a repo it keeps nothing of.
+	for _, ev := range []map[string]any{
+		{"id": "s1", "type": "started", "at": landed.Add(-time.Hour), "repo": "o/myapp", "worktree": "eng-1", "branch": "in-flight"},
+		{"id": "s2", "type": "started", "at": landed.Add(time.Hour), "repo": "o/myapp", "worktree": "eng-2", "branch": "fresh"},
+		{"id": "s3", "type": "started", "at": landed, "repo": "o/other", "worktree": "eng-3", "branch": "b"},
+	} {
+		if _, err := handle(t, f, cfg, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if repos, _ := allRepos(); len(repos) != 1 {
+		t.Errorf("a started event made a repo: %d", len(repos))
+	}
+	// The same started event again, later, keeps the first time.
+	handle(t, f, cfg, map[string]any{"id": "s1b", "type": "started", "at": landed.Add(48 * time.Hour), "repo": "o/myapp", "worktree": "eng-1", "branch": "in-flight"})
+	keep(t, "o/myapp",
+		mistake("m1", "in-flight", "README not updated", landed.Add(24*time.Hour)),
+		mistake("m2", "fresh", "README still old", landed.Add(25*time.Hour)),
+		mistake("m3", "late", "docs say --old", landed.Add(26*time.Hour)), // no started event: its first finding
+	)
+	rs, _ := loadRepo("o/myapp")
+	if !rs.Branches["in-flight"].Equal(landed.Add(-time.Hour)) {
+		t.Errorf("branches = %v", rs.Branches)
+	}
+	rs.land("docs not updated", "run-1", 12, landed)
+	all := []group{{Name: "docs not updated", Findings: rs.Findings}}
+	got := sinceRules(rs, all)
+	if len(got) != 1 || len(got[0].Findings) != 2 || got[0].Findings[0].ID != "m2" || got[0].Findings[1].ID != "m3" {
+		t.Fatalf("since = %+v", got)
+	}
+	rs.tag(all)
+	r := rs.rule("docs not updated")
+	if len(r.Since) != 2 || len(r.Before) != 2 || !slices.Contains(r.Before, "m1") {
+		t.Errorf("rule = %+v", r)
+	}
+}
+
+// Only the newest rules go to the model, and only rulesMax are kept.
+func TestRulesAreCapped(t *testing.T) {
+	setup(t, "")
+	rs := &repoState{Repo: "o/myapp"}
+	t0 := time.Now().Add(-24 * time.Hour)
+	for i := range rulesMax + 5 {
+		rs.land(fmt.Sprintf("kind %d", i), fmt.Sprintf("run-%d", i), i, t0.Add(time.Duration(i)*time.Minute))
+	}
+	if k := rs.ruleKinds(); len(k) != knownMax || k[0] != fmt.Sprintf("kind %d", rulesMax+4) {
+		t.Errorf("known = %d, first %q", len(k), k[0])
+	}
+	if err := rs.save(time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if rs.rule("kind 0") != nil || len(rs.Rules) != rulesMax || rs.rule(fmt.Sprintf("kind %d", rulesMax+4)) == nil {
+		t.Errorf("kept %d rules", len(rs.Rules))
 	}
 }

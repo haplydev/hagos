@@ -200,13 +200,14 @@ func planWeek(ctx context.Context, w *world, cfg config, rs *repoState) (week, e
 	return wk, nil
 }
 
-// sinceRules is groups with the kinds that have a rule cut to what came
-// after the rule: the findings before it are what the rule was for.
+// sinceRules is groups with the kinds that have a rule cut to the work
+// that started after the rule: the findings before it are what the rule
+// was for, and a branch that started before it had the old CLAUDE.md.
 func sinceRules(rs *repoState, groups []group) []group {
 	var out []group
 	for _, g := range groups {
 		if r := rs.rule(g.Name); r != nil {
-			g.Findings = slices.DeleteFunc(slices.Clone(g.Findings), func(f finding) bool { return f.At.Before(r.Landed) })
+			g.Findings = slices.DeleteFunc(slices.Clone(g.Findings), func(f finding) bool { return !rs.after(f, r) })
 			g.Again = r.Landed
 		}
 		if len(g.Findings) > 0 {
@@ -319,8 +320,7 @@ func (run lessonRun) summary() string {
 // effects are the rules of rs and the findings before and after each,
 // newest rule first.
 func effects(rs *repoState) []effect {
-	rules := slices.Clone(rs.Rules)
-	slices.SortStableFunc(rules, func(a, b rule) int { return b.Landed.Compare(a.Landed) })
+	rules := rs.newestRules()
 	var out []effect
 	for _, r := range rules[:min(len(rules), effectMax)] {
 		out = append(out, effect{Kind: r.Kind, Landed: r.Landed, PR: r.PR, Before: len(r.Before), Since: len(r.Since)})
