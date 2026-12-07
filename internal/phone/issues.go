@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hanse/agentctl/internal/git"
@@ -177,6 +178,9 @@ func (rm *Server) handleIssues(w http.ResponseWriter, r *http.Request) {
 	page := IssuePage{Repo: repo, Issues: issues}
 	if len(page.Issues) > issueLimit {
 		page.Issues, page.More = page.Issues[:issueLimit], true
+	} else {
+		// The overview shows the same number as the list you just saw.
+		rm.setIssueCount(IssueCount{Repo: repo, Open: len(page.Issues)})
 	}
 	if len(page.Issues) > 0 {
 		page.GitHub = IssueSlug(page.Issues[0].URL)
@@ -189,4 +193,129 @@ func (rm *Server) handleIssues(w http.ResponseWriter, r *http.Request) {
 		MarkIssueAgents(repo, page.Issues, agents)
 	}
 	writeJSON(w, page)
+}
+
+// The overview at #issues: how many open issues each repo has, so you see at
+// once which repos have any. gh asks GitHub once for each repo, so the counts
+// are kept issueCountTTL and worked out in the background: the phone asks
+// again while Loading is true, and gets the counts that are done so far.
+
+// issueCountTTL is how long the counts are kept before gh is asked again.
+const issueCountTTL = 5 * time.Minute
+
+// IssueCount is how many open issues one repo has on GitHub.
+type IssueCount struct {
+	Repo  string `json:"repo"` // owner/name, as the phone knows it
+	Open  int    `json:"open"`
+	Off   bool   `json:"off,omitempty"`   // issues are turned off on GitHub
+	Error string `json:"error,omitempty"` // gh could not count them, like in a repo not on GitHub
+}
+
+// IssueCounts is what GET /api/issues/counts answers.
+type IssueCounts struct {
+	Repos   []IssueCount `json:"repos"`             // by name; a repo not counted yet is left out
+	Loading bool         `json:"loading,omitempty"` // still counting: ask again soon
+}
+
+// ErrNotOnGitHub is IssueCount.Error for a repo that has no GitHub remote.
+const ErrNotOnGitHub = "not on GitHub"
+
+// FetchIssueCount asks gh how many open issues the repo checked out in dir
+// has. gh finds the GitHub repo the same way as in FetchIssues.
+func FetchIssueCount(dir string) (open int, off bool, err error) {
+	if _, err := exec.LookPath("gh"); err != nil {
+		return 0, false, errors.New("gh is not installed on your Mac")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "repo", "view", "--json", "issues,hasIssuesEnabled")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		msg := git.GHError(err)
+		if strings.Contains(msg, "no git remotes found") || strings.Contains(msg, "known GitHub host") {
+			msg = ErrNotOnGitHub // the overview says so in its own words
+		}
+		return 0, false, errors.New(msg)
+	}
+	return ParseIssueCount(out)
+}
+
+// ParseIssueCount reads gh repo view's JSON. Its issues count is the open
+// ones only.
+func ParseIssueCount(out []byte) (open int, off bool, err error) {
+	var raw struct {
+		HasIssuesEnabled *bool `json:"hasIssuesEnabled"`
+		Issues           *struct {
+			TotalCount int `json:"totalCount"`
+		} `json:"issues"`
+	}
+	if err := json.Unmarshal(out, &raw); err != nil {
+		return 0, false, fmt.Errorf("could not read gh's answer: %w", err)
+	}
+	if raw.Issues == nil || raw.HasIssuesEnabled == nil {
+		return 0, false, errors.New("gh's answer has no issue count")
+	}
+	if !*raw.HasIssuesEnabled {
+		return 0, true, nil
+	}
+	return max(raw.Issues.TotalCount, 0), false, nil
+}
+
+// handleIssueCounts is GET /api/issues/counts: each repo's open issues, as
+// far as they are counted. It starts a new count when the last one is older
+// than issueCountTTL, and never two at once.
+func (rm *Server) handleIssueCounts(w http.ResponseWriter, r *http.Request) {
+	names := rm.repoNames()
+	rm.countsMu.Lock()
+	if !rm.counting && (rm.countsAt.IsZero() || time.Since(rm.countsAt) >= issueCountTTL) {
+		rm.counting = true
+		go rm.countIssues()
+	}
+	page := IssueCounts{Repos: []IssueCount{}, Loading: rm.counting}
+	for _, name := range names {
+		if c, ok := rm.counts[name]; ok {
+			page.Repos = append(page.Repos, c)
+		}
+	}
+	rm.countsMu.Unlock()
+	writeJSON(w, page)
+}
+
+// countIssues counts the open issues of every repo, a few at a time. The
+// counts from before stay until their repo has a new one, so the overview
+// does not go blank while it works.
+func (rm *Server) countIssues() {
+	names := rm.repoNames()
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 8) // not hundreds of gh calls at once
+	for _, name := range names {
+		dir, ok := rm.repoPath(name)
+		if !ok {
+			continue
+		}
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			c := IssueCount{Repo: name}
+			var err error
+			if c.Open, c.Off, err = rm.issueCount(dir); err != nil {
+				c.Error = err.Error()
+			}
+			rm.setIssueCount(c)
+		})
+	}
+	wg.Wait()
+	rm.countsMu.Lock()
+	rm.counting, rm.countsAt = false, time.Now()
+	rm.countsMu.Unlock()
+}
+
+func (rm *Server) setIssueCount(c IssueCount) {
+	rm.countsMu.Lock()
+	defer rm.countsMu.Unlock()
+	if rm.counts == nil {
+		rm.counts = map[string]IssueCount{}
+	}
+	rm.counts[c.Repo] = c
 }

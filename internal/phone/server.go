@@ -119,6 +119,13 @@ type Server struct {
 	screens *Scrollback
 
 	remote map[string]*remoteState // the agents of other machines, by machine
+
+	// The open issues of each repo, for the overview (issues.go).
+	countsMu   sync.Mutex
+	counts     map[string]IssueCount // by owner/name
+	countsAt   time.Time             // when the last count was done
+	counting   bool
+	issueCount func(dir string) (open int, off bool, err error) // FetchIssueCount; tests replace it
 }
 
 // prCache is a worktree's PR as gh last saw it.
@@ -159,9 +166,10 @@ type Job struct {
 // New creates a phone Server with explicit dependencies.
 func New(deps Deps) *Server {
 	return &Server{
-		deps:    deps,
-		finder:  loop.Finder{Cfg: deps.Cfg},
-		screens: NewScrollback(deps.Mux),
+		deps:       deps,
+		finder:     loop.Finder{Cfg: deps.Cfg},
+		screens:    NewScrollback(deps.Mux),
+		issueCount: FetchIssueCount,
 	}
 }
 
@@ -218,6 +226,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	}
 	m.HandleFunc("GET /api/merged", rm.handleMerged)
 	m.HandleFunc("GET /api/issues", rm.handleIssues)
+	m.HandleFunc("GET /api/issues/counts", rm.handleIssueCounts)
 	m.HandleFunc("GET /api/push", rm.handlePushKey)
 	m.HandleFunc("POST /api/push", rm.handlePushSubscribe)
 	m.HandleFunc("POST /api/push/pause", rm.handlePushPause)
