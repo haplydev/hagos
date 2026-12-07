@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -192,7 +193,11 @@ func TestInfoJSON(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"go"}}`+"\n"+
 			`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done. Open a PR?"}]}}`+"\n"), 0o644)
 	}
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"draft\"\nplan_gate = \"unattended\"\n[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"draft\"\nplan_gate = \"unattended\"\nauto_pr_feedback = true\nauto_review = true\n[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
+	// What the agent was started with (-c) wins over the repo.
+	if _, err := config.SaveWorktreeSettings(wt, map[string]any{"auto_review_rounds": 5, "pr_feedback_bots": []string{"coderabbitai"}}); err != nil {
+		t.Fatal(err)
+	}
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", ".")
 	run(wt, "commit", "-qm", "work")
@@ -229,11 +234,56 @@ func TestInfoJSON(t *testing.T) {
 	if in.PlanGate != "unattended" {
 		t.Errorf("plan_gate = %q, want the repo's unattended", in.PlanGate)
 	}
+	// auto_pr_feedback is on in the repo, but draft is below pr: the watch does not run it.
+	if in.AutoPRFeedback || !in.AutoReview || in.AutoReviewRounds != 5 || !slices.Equal(in.PRFeedbackBots, []string{"coderabbitai"}) {
+		t.Errorf("settings: auto_pr_feedback %v, auto_review %v, rounds %d, bots %v; want false, true, 5 (-c), [coderabbitai] (-c)",
+			in.AutoPRFeedback, in.AutoReview, in.AutoReviewRounds, in.PRFeedbackBots)
+	}
+	if in.Reviewing {
+		t.Error("reviewing, with the reviewer idle")
+	}
 	if p := in.Plan; p == nil || p.Text != "Change b.txt.\nconfidence: 3/5" || p.Confidence != 3 || !p.At.Equal(planAt) || !p.Ready {
 		t.Errorf("plan = %+v", p)
 	}
 	if in.Prompts["board"] != "Draw {branch}" || in.Vars["branch"] != "you/feat" || in.Vars["repo"] == "" {
 		t.Errorf("prompts = %v, vars = %v", in.Prompts, in.Vars)
+	}
+}
+
+// info -o json gives [] for no bots, the repo's settings with no -c, and
+// says when a reviewer works or waits for input.
+func TestInfoJSONReviewing(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	primary, wt, _ := gitRepoWithOrigin(t)
+	t.Setenv("HOME", t.TempDir())
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"pr\"\nauto_pr_feedback = true\n"), 0o644)
+	for _, c := range []struct {
+		status string
+		want   bool
+	}{{"working", true}, {"blocked", true}, {"idle", false}, {"done", false}} {
+		h := newPromptMux("idle")
+		h.author.Cwd = wt
+		h.reviewer.AgentStatus = c.status
+		a := &app{h: h, o: options{output: "json"}, cfg: config.Default()}
+		out := captureStdout(t, func() {
+			if err := a.info([]string{wt}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		var raw map[string]any
+		if err := json.Unmarshal([]byte(out), &raw); err != nil {
+			t.Fatalf("%v:\n%s", err, out)
+		}
+		if raw["reviewing"] != c.want {
+			t.Errorf("reviewer %s: reviewing = %v, want %v", c.status, raw["reviewing"], c.want)
+		}
+		if bots, ok := raw["pr_feedback_bots"].([]any); !ok || len(bots) != 0 {
+			t.Errorf("pr_feedback_bots = %#v, want []", raw["pr_feedback_bots"])
+		}
+		if raw["auto_pr_feedback"] != true || raw["auto_review"] != false || raw["auto_review_rounds"] != 2.0 {
+			t.Errorf("settings = %v %v %v, want true false 2", raw["auto_pr_feedback"], raw["auto_review"], raw["auto_review_rounds"])
+		}
 	}
 }
 

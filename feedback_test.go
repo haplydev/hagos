@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/mux"
 )
@@ -267,6 +269,46 @@ func TestHandOverConflict(t *testing.T) {
 	}
 	if got := feedbackWhat(2, "comment", "main"); got != "2 comments and merge conflicts with main" {
 		t.Errorf("feedbackWhat = %q", got)
+	}
+}
+
+// agentctl feedback refuses while a reviewer works or waits for input, so
+// the author does not fix comments under it. --show still lists them.
+func TestFeedbackRefusesWhileReviewing(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	_, wt, _ := gitRepoWithOrigin(t)
+	// git and no gh: a run that gets past the check stops there.
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(gitPath, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for _, c := range []struct {
+		status string
+		show   bool
+		want   string
+	}{
+		{"working", false, "a reviewer is running in feat; run agentctl feedback feat again when the review is done"},
+		{"blocked", false, "a reviewer is running in feat"},
+		{"working", true, "feedback needs the GitHub CLI"},
+		{"idle", false, "feedback needs the GitHub CLI"},
+		{"done", false, "feedback needs the GitHub CLI"},
+	} {
+		h := newPromptMux("idle")
+		h.author.Cwd = wt
+		h.reviewer.AgentStatus = c.status
+		a := &app{h: h, o: options{show: c.show}, cfg: config.Default()}
+		if err := a.feedback([]string{wt}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("reviewer %s, show %v: err = %v, want %q", c.status, c.show, err, c.want)
+		}
+		if len(h.prompts) > 0 {
+			t.Errorf("reviewer %s: a prompt was sent: %v", c.status, h.prompts)
+		}
 	}
 }
 

@@ -434,6 +434,11 @@ func (a *app) feedback(args []string) error {
 		return err
 	}
 	name := filepath.Base(t.path)
+	if !a.o.show && !a.o.dryRun && a.reviewerRunning(t) {
+		// As in the watch: a review round goes first, so the author does not
+		// fix comments while the reviewer reads the code.
+		return fmt.Errorf("a reviewer is running in %s; run agentctl feedback %s again when the review is done (--show lists the comments now)", name, name)
+	}
 	if _, err := exec.LookPath("gh"); err != nil {
 		return errors.New("feedback needs the GitHub CLI (gh)")
 	}

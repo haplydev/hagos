@@ -340,6 +340,16 @@ type worktreeInfo struct {
 	// has not.
 	Plan *infoPlan `json:"plan,omitempty"`
 
+	// The settings for the worktree's PR feedback and auto review, from the
+	// config files and the worktree's -c, as the watch service reads them.
+	AutoPRFeedback   bool     `json:"auto_pr_feedback"` // on, and autonomy is pr or more
+	PRFeedbackBots   []string `json:"pr_feedback_bots"` // the bots whose comments count; empty: all bots
+	AutoReview       bool     `json:"auto_review"`
+	AutoReviewRounds int      `json:"auto_review_rounds"` // the most automatic rounds per branch
+	// Reviewing is true while a reviewer works in the worktree, or waits
+	// for input in its review tab. agentctl feedback refuses then.
+	Reviewing bool `json:"reviewing"`
+
 	// LastReply is what the author agent answered its last prompt, from its
 	// session log. Left out when it has not answered yet, or its harness
 	// has no log agentctl reads (Codex, and harnesses agentctl does not know).
@@ -427,7 +437,12 @@ func (a *app) info(args []string) error {
 	name := filepath.Base(t.path)
 	in := worktreeInfo{Name: name, Machine: fleet.LocalName(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
 		Base: reviewBase(t), Vars: config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
-		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path), Autonomy: t.cfg.AutonomyLevel(), PlanGate: t.cfg.PlanGateLevel()}
+		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path), Autonomy: t.cfg.AutonomyLevel(), PlanGate: t.cfg.PlanGateLevel(),
+		AutoPRFeedback: t.cfg.PRFeedbackOn(), PRFeedbackBots: slices.Clone(t.cfg.PRFeedbackBots), AutoReview: t.cfg.AutoReview,
+		AutoReviewRounds: t.cfg.AutoRounds, Reviewing: a.reviewerRunning(t)}
+	if in.PRFeedbackBots == nil {
+		in.PRFeedbackBots = []string{}
+	}
 	in.Work = workOf(t, in.Base)
 	if at, ok := git.AgentStarted(t.path); ok && t.path != t.repo.Primary {
 		in.Started = &at
@@ -479,6 +494,9 @@ func (a *app) info(args []string) error {
 		fmt.Printf("agent:   %s (%s)\n", in.Agent.Kind, in.Agent.Status)
 	} else {
 		fmt.Println("agent:   -")
+	}
+	if in.Reviewing {
+		fmt.Println("review:  running")
 	}
 	return nil
 }

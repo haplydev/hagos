@@ -50,7 +50,7 @@ Usage:
   agentctl ship [name]             push and open a PR (--draft: as a draft), and
                                    post the agent's replies to PR comments
   agentctl feedback [name]         hand new PR comments and merge conflicts to
-                                   the agent
+                                   the agent; not while a reviewer runs
                                    (--show: only print them, --all: also the
                                    ones it had)
                                    (auto_pr_feedback = true: automatic)
@@ -118,8 +118,9 @@ Usage:
                                    its reply ("-": the text from stdin)
   agentctl info [name]             a worktree's path, branch, base, issue and
                                    agent (-o json: also its commits and diff
-                                   size, cost, prompts and placeholders, and
-                                   the agent's last reply)
+                                   size, cost, prompts and placeholders, PR
+                                   feedback and review settings, whether a
+                                   reviewer runs, and the agent's last reply)
   agentctl config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
   agentctl config init             let Claude study the repo and draft its config
