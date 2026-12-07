@@ -161,3 +161,31 @@ func TestPhoneLoopNewAndSave(t *testing.T) {
 		t.Errorf("jobs = %s, want b c e", got)
 	}
 }
+
+func TestHooksSkipTheTailnetLogin(t *testing.T) {
+	hooks := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusAccepted) })
+	h := New(Deps{Hooks: hooks}).Handler()
+	tests := []struct {
+		name, path, host, ctype, remote string
+		want                            int
+	}{
+		{"a hook from localhost", "/hooks/deploy", "localhost:8399", "application/json", "127.0.0.1:5000", http.StatusAccepted},
+		{"through tailscale serve", "/hooks/deploy", "mac.tail1.ts.net", "application/json; charset=utf-8", "127.0.0.1:5000", http.StatusAccepted},
+		{"DNS rebinding", "/hooks/deploy", "evil.example", "application/json", "127.0.0.1:5000", http.StatusForbidden},
+		{"from another machine", "/hooks/deploy", "localhost", "application/json", "10.0.0.2:5000", http.StatusForbidden},
+		{"a form from another site", "/hooks/deploy", "localhost", "text/plain", "127.0.0.1:5000", http.StatusUnsupportedMediaType},
+		{"the app still needs the login", "/api/start", "localhost", "application/json", "127.0.0.1:5000", http.StatusForbidden},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader("{}"))
+			req.Host, req.RemoteAddr = tt.host, tt.remote
+			req.Header.Set("Content-Type", tt.ctype)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Errorf("status = %d, want %d (%s)", rec.Code, tt.want, rec.Body.String())
+			}
+		})
+	}
+}

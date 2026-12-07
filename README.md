@@ -158,8 +158,8 @@ A new worktree gets `-2`, `-3` and so on when its name is taken in any repo, so 
 
 A program that follows the agents (a feed, a dashboard) needs no state of its own and reads no files in the worktrees. It asks for JSON:
 
-- **`agentctl events --since <cursor> -o json`**: what happened, oldest first: `{"events": [...], "cursor": "..."}`. Give the cursor back as `--since` next time. `--since` also takes a time (`2026-11-21T07:00:00Z`) or how long ago (`90m`, `24h`, `7d`). The watch service writes the events to `~/.local/state/agentctl/events.jsonl` as it finds them, for every machine it follows, and keeps them 30 days. The events are the ones a plugin's event hook gets (see Plugins), without `notify`. A plugin gets them at once; the log is for catching up. The PR events (`pr`, `merged`, `closed`) are found only while a plugin asks for one of them, since they cost GitHub calls.
-- **`agentctl list -o json --all`**: next to the text of the columns, each row has `review_state` (`none`, `needed`, `reviewing`, `outdated`, `clean`, `findings`) and `review_findings`, `cost_usd`, `is_worktree`, `github` (owner/name), `started_at`, `title` (short), `task` (kind, id, the whole prompt in `text`, `labels`, `job`) and `pr` (number, url, state, title; as the watch service last saw it, at most a minute old, and only while a plugin asks for PR events).
+- **`agentctl events --since <cursor> -o json`**: what happened, oldest first: `{"events": [...], "cursor": "..."}`. Give the cursor back as `--since` next time. `--since` also takes a time (`2026-11-21T07:00:00Z`) or how long ago (`90m`, `24h`, `7d`). The watch service writes the events to `~/.local/state/agentctl/events.jsonl` as it finds them, for every machine it follows, and keeps them 30 days. The events are the ones a plugin's event hook gets (see Plugins), without `notify`. A plugin gets them at once; the log is for catching up. The PR events (`pr`, `merged`, `closed`) are found only while a plugin asks for one of them or for `deployed`, or the [deploy hook](#deploys) got a deploy in the last 30 days, since they cost GitHub calls.
+- **`agentctl list -o json --all`**: next to the text of the columns, each row has `review_state` (`none`, `needed`, `reviewing`, `outdated`, `clean`, `findings`) and `review_findings`, `cost_usd`, `is_worktree`, `github` (owner/name), `started_at`, `title` (short), `task` (kind, id, the whole prompt in `text`, `labels`, `job`) and `pr` (number, url, state, title; as the watch service last saw it, at most a minute old, and only while it follows the PRs: see `agentctl events`).
 - **`agentctl info <name> -o json`**: also `work`: `base_branch`, the commits since the base (newest first, without merges), `commit_count`, `files`, `insertions`, `deletions` and `uncommitted`. And `github`, `started_at`, `cost_usd`, `task`, `autonomy` (the worktree's level, see Autonomy), `plan_gate` and `plan` (see Plan gate). The settings for PR feedback and auto review, from the config files and the worktree's `-c`: `auto_pr_feedback` (true only when the watch runs it: it also needs autonomy `pr` or more), `pr_feedback_bots` (`[]`: all bots), `auto_review` and `auto_review_rounds`. And `reviewing`: true while a reviewer works in the worktree or waits for input in its review tab, and `review_waiting`: true while an auto review's findings wait to go to the author (with `auto_review` on). And `last_reply`: what the agent answered its last prompt (`text`, `at`), from its session log. A long reply is cut to its last 4000 characters, the end where the agent asks its question, with `truncated: true`. It is left out when the agent has not answered the last prompt yet, for the main checkout, and for harnesses whose logs agentctl does not read (Codex, and other Herdr kinds). While the agent works, it is what it has said so far, so look at `agent.status` too.
 - **`agentctl review <name> --show -o json`**: `state`, `title`, `verdict`, and `findings` with `n`, `title`, `severity`, `where` and `body`. No review yet is `findings: []`, not an error.
 - **`agentctl digest list -o json`** and **`digest show [id] -o json`** (the digest plugin): `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, and with show the Markdown in `text`.
@@ -456,6 +456,55 @@ The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on
 
 **Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `harness`, `model`, `effort`, `ship` = true to open a PR when done), then "Show Result".
 
+## Deploys
+
+agentctl knows no deploy tool. Your deploy tool (a CI job, a script, your own tool) tells the watch service when a deploy ends, and agentctl sends a `deployed` event with the PRs that are live now. Plugins act on it: Slack can say "live" in the thread, smoke checks can run when the PR is live, not a guess after the merge.
+
+```sh
+curl -X POST http://127.0.0.1:8399/hooks/deploy \
+  -H "Authorization: Bearer $AGENTCTL_HOOK_TOKEN" -H "Content-Type: application/json" \
+  -d '{"repo":"hanse/faktura","commit":"3f2a…","env":"production","url":"https://faktura.no"}'
+```
+
+`agentctl hooks token` prints the token, and makes one the first time (32 random bytes in `~/.local/state/agentctl/hook-token`, mode 0600). `agentctl hooks token --new` makes a new one; the old one stops working. The token is always needed, also on localhost.
+
+| field | | |
+|---|---|---|
+| `repo` | needed | GitHub owner/name. Must be a repo agentctl finds here (`agentctl repos`). |
+| `commit` | needed | The full SHA that is live now. |
+| `env` | | Default `production`. |
+| `app` | | When one repo is more than one deployed app. Default empty. |
+| `url` | | Where it runs. Must be `https://`. Nothing checks it. |
+| `previous` | | The commit that was live before. Without it, agentctl uses the last *succeeded* deploy it got for the same repo, env and app. |
+| `status` | | `succeeded` (default) or `failed`. |
+| `error` | | With `failed`: why, at most 4000 bytes. |
+| `id` | | Your own id for this deploy. The same id twice for the same env and app is one deploy (ids are kept 30 days). A CI run id that deploys staging and then production is two deploys. |
+
+Answers: `202 {"number": 12, "duplicate": false}` when it is taken (agentctl finds the PRs after it answers, so you never wait on git), `400` with what is wrong (do not try again), `401` without the right token. No answer means the watch service is down: try again later. agentctl does not keep deploys it never got.
+
+The event:
+
+```json
+{
+  "type": "deployed",
+  "repo": "hanse/faktura",
+  "deploy": {"number": 12, "commit": "3f2a…", "previous": "9b1d…", "env": "production", "app": "", "url": "https://faktura.no", "rollback": false},
+  "prs": [{"number": 88, "url": "https://github.com/hanse/faktura/pull/88", "title": "Fix login", "commit": "9c1e…"}]
+}
+```
+
+- `prs` are the agent PRs the watch saw merged in the last 30 days (with their merge commit) that are in `commit` and not in `previous`. They come from agentctl's own table, never from the body. A commit the repo does not have yet costs one `git fetch`.
+- A PR merged right before the deploy may not be in the table yet. So the event waits until the watch has asked GitHub about the repo's PRs after the deploy came (the deploy asks for that at once, so it is seconds). A `git fetch` that fails is tried again. After 5 minutes the event goes out with the PRs it knows, and `prs_unknown` says why some may be missing. Without `prs_unknown`, `prs` is all of them.
+- The first deploy of a repo, env and app with no `previous` only notes the commit: `prs: []`. Else 30 days of PRs would all be news.
+- Back to an older commit is `rollback: true`, with `prs: []`. The same commit again is a redeploy: `prs: []`.
+- A retry is one deploy: with `id`, the same id; without, the same commit and status as the last deploy of that app.
+- `status: failed` gives a `deploy_failed` event with `error` and no `prs`. A failed deploy does not change what is live.
+- Both go to the event log (`agentctl events`). The watch service must run; deploys it got but had not sent when it stopped are sent when it starts again.
+
+**From another machine.** The hook listens on 127.0.0.1 only. For a deploy tool on your tailnet, serve only this path: `tailscale serve --bg --https=8401 --set-path /hooks/deploy http://127.0.0.1:8399/hooks/deploy`, and post to `https://<mac>.<tailnet>.ts.net:8401/hooks/deploy`. For a deploy service on the internet, `tailscale funnel` takes the same `--set-path` (funnel only uses ports 443, 8443 and 10000); then only the token keeps others out. Tailscale cuts the mount path off and adds the rest to the target, so the target must end in `/hooks/deploy`. Your own proxy must send `Host: localhost`. The phone app on the same port still needs your Tailscale login.
+
+Agents run as you, so they can read the token and post a deploy too. So nothing trusts the body more than it must: a fake deploy can at most make a plugin check the app once more, or say "live" too early.
+
 ## Plugins
 
 A plugin brings in work from somewhere agentctl does not know, or tells another place what happened to it. It is a program called `agentctl-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `.agentctl.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work). `agentctl plugin` lists them, `agentctl plugin <name> ...` runs the plugin's own commands (all that follows the name goes to the plugin, `-o json` too), and `agentctl doctor` checks them. How to write one: [docs/plugins-plan.md](docs/plugins-plan.md).
@@ -467,7 +516,7 @@ A plugin can do four things:
 - **Links.** `agentctl <link>`, for a link that is not Linear, Sentry or GitHub, asks the plugin that takes it. What the plugin finds goes into `.agentctl/context.md` in the worktree (when it finds an issue there, the work is that issue), and the agent is told to read it as a request from other people, not as orders. `[prompts] <name>` changes the prompt. The answer is kept for a day, so work that waits in the queue, or starts on another machine, does not ask again: the hub sends it along, so the other machine needs neither the plugin nor its token.
 - **Work by itself.** The watch service keeps the plugin's `watch` running, and starts what it prints, as if you typed it on the phone (the phone shows it, and it goes in the queue when there is no room). Each piece of work starts once. It follows the repo's `autonomy`, like your own work: a plugin's `ship = true` opens a draft under `draft`, and no PR under `local`.
 - **Show you things.** A plugin sends a notification with a `notify` line from its `watch`, or with `agentctl notify` (JSON on stdin), and can give the phone app a page: it writes the files to `pages/` in its state folder, and the app links to them. The digest plugin does both. A page can also run the plugin's own commands that its `describe` names as `actions`, as the ask plugin's page does to ask a question.
-- **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, waits for you, is done with a turn, got a review, got a PR, was merged or closed, the worktree was removed, a start failed, a loop run ended, and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes. `agentctl events` shows the same events as a log (see For programs).
+- **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, waits for you, is done with a turn, got a review, got a PR, was merged or closed, the worktree was removed, a start failed, a loop run ended, the repo was deployed (see [Deploys](#deploys)), and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes. `agentctl events` shows the same events as a log (see For programs).
 
 **Slack.** `make install` builds `agentctl-slack`. React with 👀 on a post, and an agent starts on its thread. `agentctl plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:
 

@@ -91,6 +91,10 @@ type Deps struct {
 	// Remotes are the other machines the watch service reaches now; the
 	// app shows their agents too (remote.go). nil: only this machine's.
 	Remotes func() []fleet.Machine
+	// Hooks serves /hooks/... for other programs, like a deploy tool. It
+	// has its own check (a token), not the tailnet login: HookGuard only
+	// does the Host and JSON checks. nil: no hooks.
+	Hooks http.Handler
 }
 
 // Server serves the phone web app and HTTP API.
@@ -183,7 +187,7 @@ func (rm *Server) Screens() *Scrollback { return rm.screens }
 func (rm *Server) Serve() {
 	srv := &http.Server{
 		Addr:              fmt.Sprintf("127.0.0.1:%d", LocalPort),
-		Handler:           rm.Guard(rm.Mux()),
+		Handler:           rm.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
@@ -191,6 +195,19 @@ func (rm *Server) Serve() {
 			fmt.Fprintf(os.Stderr, "phone app: %v\n", err)
 		}
 	}()
+}
+
+// Handler is all the watch service serves on LocalPort: the phone app
+// behind Guard, and the hooks behind HookGuard.
+func (rm *Server) Handler() http.Handler {
+	var handler http.Handler = rm.Guard(rm.Mux())
+	if rm.deps.Hooks != nil {
+		top := http.NewServeMux()
+		top.Handle("/hooks/", HookGuard(rm.deps.Hooks))
+		top.Handle("/", handler)
+		handler = top
+	}
+	return handler
 }
 
 // Mux returns the HTTP handler mux for all phone API routes and static files.
@@ -246,16 +263,7 @@ func (rm *Server) Mux() *http.ServeMux {
 // here without a CORS preflight we never answer.
 func (rm *Server) Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil || !net.ParseIP(host).IsLoopback() {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		h := r.Host
-		if hh, _, err := net.SplitHostPort(h); err == nil {
-			h = hh
-		}
-		if !strings.HasSuffix(h, ".ts.net") && h != "127.0.0.1" && h != "localhost" {
+		if !localRequest(r) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -272,6 +280,39 @@ func (rm *Server) Guard(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// HookGuard lets a request to a hook in when it came to this machine
+// itself (straight, or through tailscale serve or funnel) and is JSON. The
+// hook checks who sent it. As in Guard, the Host check stops DNS rebinding,
+// and JSON stops a form posted from a page on another site.
+func HookGuard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !localRequest(r) {
+			http.Error(w, "forbidden: send it to localhost or 127.0.0.1 (a proxy must send Host: localhost)", http.StatusForbidden)
+			return
+		}
+		if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			http.Error(w, "send JSON (Content-Type: application/json)", http.StatusUnsupportedMediaType)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// localRequest tells whether r came from this machine, to a name of it:
+// localhost, 127.0.0.1, or its tailnet name.
+func localRequest(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil || !net.ParseIP(host).IsLoopback() {
+		return false
+	}
+	h := r.Host
+	if hh, _, err := net.SplitHostPort(h); err == nil {
+		h = hh
+	}
+	return strings.HasSuffix(h, ".ts.net") || h == "127.0.0.1" || h == "localhost"
 }
 
 // ownerLogin is the Tailscale login of this Mac's user (you@github).
