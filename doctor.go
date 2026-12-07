@@ -403,9 +403,9 @@ func (d *doctorReport) checkAutonomy(name string, cfg config.Config) {
 	}
 }
 
-// checkRequiredChecks warns when auto-merge is on for a repo whose default
-// branch has no required checks: GitHub then merges a PR without waiting
-// for CI. It reads rulesets and branch protection, which gh can read with
+// checkRequiredChecks warns when auto_merge is on for a repo whose default
+// branch has no required checks: the watch then does not merge, as nothing
+// tells it CI ran (see mergePR). It reads rulesets and branch protection, which gh can read with
 // read access to the repo.
 func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
 	slug := git.RepoSlug(r.Primary)
@@ -418,10 +418,10 @@ func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
 	case err != nil:
 		d.warn("auto_merge is on, but doctor could not read the required checks of "+branch+": "+err.Error(), "")
 	case n == 0:
-		d.warn("auto_merge is on, but "+branch+" has no required checks: GitHub merges agents' PRs without waiting for CI",
+		d.warn("auto_merge is on, but "+branch+" has no required checks: agentctl cannot tell that CI ran, so it merges nothing",
 			"add required status checks to "+branch+" (Settings → Rules or Branches), or set autonomy = \"pr\"")
 	default:
-		d.ok(fmt.Sprintf("auto-merge waits for %s on %s", config.Plural(n, "required check"), branch))
+		d.ok(fmt.Sprintf("auto_merge waits for %s on %s", config.Plural(n, "required check"), branch))
 	}
 }
 

@@ -102,14 +102,8 @@ func (a *app) ship(args []string) error {
 			fmt.Println("The agent writes the PR text first. Without it, the text is:")
 		}
 		fmt.Printf("would push %s and open %s PR against %s:\n\n%s\n\n%s\n", t.branch, prKind(a.o.draft), defaultBranch(t), title, body)
-		if t.cfg.AutoMerge && !t.cfg.AutoMergeOn() {
-			fmt.Printf("\nbut not turn on auto-merge: autonomy = %s for %s\n", t.cfg.AutonomyLevel(), t.repo.Name)
-		} else if t.cfg.AutoMerge && !a.o.draft {
-			if findings != "" {
-				fmt.Printf("\nbut not turn on auto-merge: the last review found %s\n", findings)
-			} else {
-				fmt.Println("\nand turn on auto-merge (auto_merge = true)")
-			}
+		if _, note := mergePlan(t.cfg, t.repo.Name, a.o.draft, findings); note != "" {
+			fmt.Printf("\n%s\n", note)
 		}
 		return nil
 	}
@@ -138,24 +132,16 @@ func (a *app) ship(args []string) error {
 	}
 	url := strings.TrimSpace(string(out))
 	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.draft), url)
-	if t.cfg.AutoMerge {
+	mark, note := mergePlan(t.cfg, t.repo.Name, a.o.draft, findings)
+	if mark {
 		// The PR is open, so a failure here is a note, not an error: ship
 		// again would only push.
-		switch {
-		case !t.cfg.AutoMergeOn():
-			fmt.Printf("auto_merge is on, but autonomy = %s for %s, so auto-merge stays off (it needs autonomy = automerge).\n", t.cfg.AutonomyLevel(), t.repo.Name)
-		case a.o.draft:
-			fmt.Println("auto_merge is on, but GitHub does not auto-merge a draft. Mark it ready and turn on auto-merge on the PR page.")
-		case findings != "":
-			fmt.Printf("Auto-merge is off for this PR: the last review found %s. Fix them, or turn it on on the PR page.\n", findings)
-		default:
-			method, err := enableAutoMerge(t.path, url)
-			if err != nil {
-				fmt.Printf("Could not turn on auto-merge: %v\n", err)
-			} else {
-				fmt.Printf("Auto-merge is on: GitHub merges it (%s) when the checks pass.\n", method)
-			}
+		if err := markForMerge(t, url); err != nil {
+			note = fmt.Sprintf("Could not mark it for auto_merge: %v. Merge it yourself.", err)
 		}
+	}
+	if note != "" {
+		fmt.Println(note)
 	}
 	return nil
 }

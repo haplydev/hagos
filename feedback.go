@@ -108,8 +108,9 @@ var prURLPath = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/pull/([0-9]+)`)
 const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $n) {
-      author { login }
-      mergeable baseRefName headRefOid
+      id author { login } isDraft
+      mergeable mergeStateStatus baseRefName headRefOid
+      repository { squashMergeAllowed rebaseMergeAllowed }
       reviewThreads(first: 100) { nodes { isResolved path line originalLine
         comments(first: 50) { nodes { databaseId author { login __typename } body url } } } }
       reviews(first: 100) { nodes { databaseId author { login __typename } state body url } }
@@ -132,10 +133,19 @@ type ghNote struct {
 }
 
 type ghPullFeedback struct {
-	Author        ghAuthor `json:"author"`
-	Mergeable     string   `json:"mergeable"` // MERGEABLE, CONFLICTING or UNKNOWN (GitHub has not looked yet)
-	BaseRefName   string   `json:"baseRefName"`
-	HeadRefOid    string   `json:"headRefOid"` // the PR's last commit
+	ID        string   `json:"id"`
+	Author    ghAuthor `json:"author"`
+	IsDraft   bool     `json:"isDraft"`
+	Mergeable string   `json:"mergeable"` // MERGEABLE, CONFLICTING or UNKNOWN (GitHub has not looked yet)
+	// CLEAN when GitHub can merge it now: checks pass, threads resolved, no
+	// conflicts. BLOCKED, UNSTABLE, BEHIND, DIRTY, ... when not.
+	MergeStateStatus string `json:"mergeStateStatus"`
+	Repo             struct {
+		Squash bool `json:"squashMergeAllowed"`
+		Rebase bool `json:"rebaseMergeAllowed"`
+	} `json:"repository"`
+	BaseRefName   string `json:"baseRefName"`
+	HeadRefOid    string `json:"headRefOid"` // the PR's last commit
 	ReviewThreads struct {
 		Nodes []struct {
 			IsResolved   bool   `json:"isResolved"`
@@ -541,10 +551,13 @@ func watchSkips(dir string, pr *pullRequest) bool {
 }
 
 // prFeedback checks the open PRs of worktrees whose repo has auto_pr_feedback
-// (and autonomy pr or more), but only your PRs and bots', and hands new comments and merge conflicts to the author once it is idle. The watch service
-// calls it every 10 seconds, so an agent gets them right after it goes
-// idle; GitHub is only asked once per feedbackEvery for each worktree. It
-// runs beside the watch loop: gh calls take a while.
+// (and autonomy pr or more), but only your PRs and bots', and hands new
+// comments and merge conflicts to the author once it is idle. It also
+// merges a PR ship marked for auto_merge once it is settled
+// (mergeIfSettled). The watch service calls it every 10 seconds, so an
+// agent gets them right after it goes idle; GitHub is only asked once per
+// feedbackEvery for each worktree. It runs beside the watch loop: gh calls
+// take a while.
 func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map[string]bool, since map[string]time.Time) {
 	if !feedbackRunning.TryLock() {
 		return // the last check is still going
@@ -555,7 +568,10 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			return
 		}
 		live := map[string]bool{}
-		defer maps.DeleteFunc(feedbackChecks, func(path string, _ *prCheck) bool { return !live[path] }) // worktrees that are gone
+		defer func() { // worktrees that are gone
+			maps.DeleteFunc(feedbackChecks, func(path string, _ *prCheck) bool { return !live[path] })
+			maps.DeleteFunc(mergeTried, func(path string, _ string) bool { return !live[path] })
+		}()
 		for _, w := range wss {
 			if w.Worktree == nil || !w.Worktree.IsLinked {
 				continue
@@ -565,7 +581,9 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 				a.tellBroken(w.Worktree.CheckoutPath, err)
 				continue
 			}
-			if !t.cfg.PRFeedbackOn() || t.branch == "" {
+			feedbackOn := t.cfg.PRFeedbackOn()
+			mergeOn := t.cfg.AutoMergeOn() && markedForMerge(t.path) != ""
+			if !(feedbackOn || mergeOn) || t.branch == "" {
 				continue
 			}
 			live[t.path] = true
@@ -588,6 +606,7 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 				continue
 			}
 			c := feedbackChecks[t.path]
+			fetched := false // c.pull is from just now
 			if c == nil || time.Since(c.at) >= feedbackEvery {
 				c = &prCheck{at: time.Now()}
 				feedbackChecks[t.path] = c
@@ -600,7 +619,7 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 						fmt.Printf("%s  %s: PR comments: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
 						continue
 					}
-					c.url, c.pull = found.URL, pull
+					c.url, c.pull, fetched = found.URL, pull, true
 				}
 			}
 			if c.pull == nil {
@@ -608,15 +627,31 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			}
 			// What the agent got since the fetch (it may have looked itself) is in Sent.
 			st := loadFeedback(t.path)
-			items := feedbackItems(c.pull, slices.Concat(st.Sent, postedBefore(t.path, c.pull)), t.cfg.PRFeedbackBots)
-			conflict := conflictBase(c.pull, st.Conflict)
-			if len(items) == 0 && conflict == "" {
-				continue
+			var items []feedbackItem
+			conflict := ""
+			if feedbackOn {
+				items = feedbackItems(c.pull, slices.Concat(st.Sent, postedBefore(t.path, c.pull)), t.cfg.PRFeedbackBots)
+				conflict = conflictBase(c.pull, st.Conflict)
 			}
 			label := config.FirstNonEmpty(w.Label, filepath.Base(t.path))
 			name := filepath.Base(t.path)
 			settled := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
 				time.Since(since[author.PaneID+"|"+author.Kind]) >= authorSettle
+			if mergeOn && fetched {
+				// Only on what GitHub said just now, so no comment from the
+				// last minute is missed; at most once a minute.
+				waiting := len(items)
+				if conflict != "" {
+					waiting++
+				}
+				if a.mergeIfSettled(t, label, c.url, c.pull, author, settled, waiting) {
+					c.pull = nil
+					continue
+				}
+			}
+			if len(items) == 0 && conflict == "" {
+				continue
+			}
 			if settled {
 				if err := a.handOver(t, author, c.pull, c.url, items, conflict); err == nil {
 					a.tell(label+": "+feedbackWhat(len(items), "PR comment", conflict)+" sent to the agent", "It fixes, commits and runs agentctl ship.", "Glass", name)
