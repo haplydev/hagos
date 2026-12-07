@@ -50,6 +50,8 @@ The token: `agentctl hooks token` prints it, and makes one the first time (32 ra
 
 **From another machine.** The route listens on 127.0.0.1 only. To reach it from the tailnet, `tailscale serve` it, as `agentctl phone` does for the app. From the internet (a SaaS deploy service), `tailscale funnel` or your own proxy. agentctl opens nothing to the internet by itself; the token is what keeps others out then, so it is always needed, also on localhost.
 
+**Agents can call it too.** The agents run as you, so they can read the token and `curl` the route. agentctl cannot stop a process that runs as you. So nothing that acts on a deploy trusts what the sender says more than it must: `prs` come from agentctl's own table, never from the body, and smoke checks the URL in its own config, never `url` from the event. A fake deploy can then at most make smoke check the app once more, or Slack say "live" too early.
+
 ## The event
 
 ```json
@@ -61,10 +63,12 @@ The token: `agentctl hooks token` prints it, and makes one the first time (32 ra
 }
 ```
 
-- `prs`: PRs from agentctl's worktrees in the repo, merged in the last 30 days, whose merge commit is in `commit` and not in `previous`. Found with `git merge-base --is-ancestor`, after one `git fetch` when a commit is not known locally. Can be empty: a deploy of work done by hand is still a deploy.
+- `prs`: PRs from the merged-PR table (see "Core changes", step 2) whose merge commit is in `commit` and not in `previous`. Found with `git merge-base --is-ancestor`, after one `git fetch` when a commit is not known locally. Can be empty: a deploy of work done by hand is still a deploy.
+- **The first deploy** of a repo, env and app with no `previous` from the sender: agentctl has nothing to compare with, so it only notes the commit and sends the event with `prs: []`. Else 30 days of old PRs would all be "live now", and Slack would post in old threads.
 - `rollback`: `commit` is an ancestor of `previous`. Then `prs` is empty.
+- `commit` and `previous` that went apart (a force push, a deploy from another branch): `prs` are the PRs in `commit` and not in their merge base.
 - `status: failed` gives a `deploy_failed` event instead, with `error` and no `prs`.
-- The same repo, env, app, commit and status twice is one event, so a sender that retries does no harm.
+- The same as the **last** deploy of the same repo, env and app (same commit and status) is one event, so a sender that retries does no harm. A deploy back to an older commit is not the last one, so a real rollback is not lost.
 - Both go to the event log, so `agentctl events` shows deploys.
 
 ## What it gives
@@ -78,8 +82,9 @@ The token: `agentctl hooks token` prints it, and makes one the first time (32 ra
 ## Core changes
 
 1. **`merged` gets the merge commit** (`pr.commit`). Add `mergeCommit { oid }` to the GraphQL query in `lookupPRs`; no new calls. #83 found this missing.
-2. **`POST /hooks/deploy`** on the watch service, and `agentctl hooks token`. The handler checks the body, writes the deploy to the state database, and answers. A goroutine finds the PRs and sends the event, then marks the row done. Rows not done when the watch service stopped are done when it starts again. One `git fetch` per deploy, not per PR, and one fetch at a time per repo.
-3. **The README** gets a "Deploys" part: the curl line above, the fields, and how to `tailscale serve` it.
+2. **A table of merged PRs.** The watch's state (`events.json`) only holds the worktrees there are now, and auto gc removes a worktree about a minute after the merge, so the PR is gone long before the deploy. On each `merged` event, keep repo, number, URL, title, merge commit and time in the state database, for 30 days. The PR lookups only run while a plugin wants `pr`, `merged` or `closed`; they must also run while one wants `deployed`.
+3. **`POST /hooks/deploy`** on the watch service, and `agentctl hooks token`. The handler checks the body, writes the deploy to the state database, and answers. A goroutine finds the PRs and sends the event, then marks the row done. Rows not done when the watch service stopped are done when it starts again. One `git fetch` per deploy, not per PR, and one fetch at a time per repo.
+4. **The README** gets a "Deploys" part: the curl line above, the fields, and how to `tailscale serve` it.
 
 ## Not now
 
@@ -93,7 +98,7 @@ sherpa calls the webhook after `deploy.succeeded` and `deploy.failed`, with the 
 
 ## Order
 
-1. `merged` with the merge commit.
+1. `merged` with the merge commit, and the table of merged PRs.
 2. The webhook, the token and the `deployed` event.
 3. sherpa calls it.
 4. smoke (#83) hears `deployed`.
