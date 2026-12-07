@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"text/tabwriter"
 	"time"
 
 	"github.com/hanse/agentctl/internal/config"
@@ -58,15 +60,22 @@ func pluginsOf(c config.Config) ([]plugin, []error) {
 			errs = append(errs, err)
 			continue
 		}
-		conf := map[string]any{}
-		for k, v := range table {
-			if k != "on" && k != "command" {
-				conf[k] = v
-			}
-		}
-		out = append(out, plugin{Name: name, Path: path, Conf: conf})
+		out = append(out, newPlugin(name, path, table))
 	}
 	return out, errs
+}
+
+// newPlugin is the plugin with its [plugins.<name>] table, without core's
+// keys (on, command).
+func newPlugin(name, path string, table map[string]any) plugin {
+	conf := map[string]any{}
+	for k, v := range table {
+		if k != "on" && k != "command" {
+			conf[k] = v
+		}
+	}
+	on, _ := table["on"].(bool)
+	return plugin{Name: name, Path: path, Conf: conf, off: table == nil || (!on && table["on"] != nil)}
 }
 
 // pluginProgram finds a plugin's program: command when set, else
@@ -391,14 +400,7 @@ func (a *app) pluginCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	conf := map[string]any{}
-	for k, v := range table {
-		if k != "on" && k != "command" {
-			conf[k] = v
-		}
-	}
-	on, _ := table["on"].(bool)
-	p := plugin{Name: name, Path: path, Conf: conf, off: table == nil || (!on && table["on"] != nil)}
+	p := newPlugin(name, path, table)
 	cmd := exec.Command(p.Path, args[1:]...)
 	cmd.Env = p.env()
 	if a.o.session != "" {
@@ -415,29 +417,138 @@ func (a *app) pluginCmd(args []string) error {
 	return nil
 }
 
-func (a *app) pluginList() error {
-	if len(a.cfg.Plugins) == 0 {
-		fmt.Println("No plugins. Add one to ~/.config/agentctl/config.toml: [plugins.<name>] (see docs/plugins-plan.md)")
-		return nil
+// bundledPlugins are the plugins in plugins/, which make install builds,
+// with a line on what each does. agentctl plugin list shows them also when
+// they are not installed or not in the config, so you can find them.
+var bundledPlugins = map[string]string{
+	"ask":        "answers questions about the code of all your repos (agentctl ask)",
+	"autopilot":  "answers the easy stops of loop and plugin work, and judges plans",
+	"budget":     "pauses loops when a plan limit is near full",
+	"digest":     "a morning summary of what changed in your repos (agentctl digest)",
+	"inbox":      "starts work on GitHub issues labelled agent or assigned to you",
+	"lessons":    "turns review findings and PR comments into checks and CLAUDE.md rules",
+	"ntfy":       "sends the notifications to an ntfy topic",
+	"renovate":   "fixes, approves and comments on Renovate PRs",
+	"ripple":     "carries a new library version over to the apps that use it",
+	"sentry":     "starts work on new and regressed Sentry issues",
+	"slack":      "starts work on a Slack thread when you react with 👀",
+	"smoke":      "checks the app's pages in Chrome after a deploy",
+	"whiteboard": "the agent explains its change on Whiteboard",
+}
+
+// pluginRow is one line of agentctl plugin list.
+type pluginRow struct {
+	Name string `json:"name"`
+	// State is on, off, broken (on, but describe failed), not installed
+	// (in the config, but its program is missing), installed (not in the
+	// config) or available (neither).
+	State    string   `json:"state"`
+	InConfig bool     `json:"in_config"`
+	Bundled  bool     `json:"bundled"` // it comes with agentctl
+	Program  string   `json:"program,omitempty"`
+	Hooks    []string `json:"hooks,omitempty"` // only for the ones that are on
+	About    string   `json:"about,omitempty"`
+	Error    string   `json:"error,omitempty"`
+}
+
+// pluginRows lists the plugins agentctl comes with and the ones in the
+// config. Only the ones the config turns on are run (describe): a program
+// the config does not name is not run.
+func pluginRows(cfg config.Config) []pluginRow {
+	names := map[string]bool{}
+	for name := range bundledPlugins {
+		names[name] = true
 	}
-	plugins, errs := pluginsOf(a.cfg)
-	for _, p := range plugins {
-		info, err := p.describe()
-		if err != nil {
-			fmt.Printf("%-12s %s: %v\n", p.Name, config.Tilde(p.Path), err)
+	for name := range cfg.Plugins {
+		names[name] = true
+	}
+	var rows []pluginRow
+	for _, name := range config.SortedKeys(names) {
+		table, inConfig := cfg.Plugins[name]
+		about, bundled := bundledPlugins[name]
+		row := pluginRow{Name: name, InConfig: inConfig, Bundled: bundled, About: about}
+		if !pluginNameRe.MatchString(name) {
+			row.State = "broken"
+			row.Error = fmt.Sprintf("plugins.%s: a plugin name is lower case letters, digits and dashes", name)
+			rows = append(rows, row)
 			continue
 		}
-		fmt.Printf("%-12s %s (%s)\n", p.Name, config.Tilde(p.Path), strings.Join(info.Hooks, ", "))
-	}
-	for _, name := range config.SortedKeys(a.cfg.Plugins) {
-		if on, ok := a.cfg.Plugins[name]["on"].(bool); ok && !on {
-			fmt.Printf("%-12s off\n", name)
+		command, _ := table["command"].(string)
+		path, err := pluginProgram(name, command)
+		if err == nil {
+			row.Program = path
 		}
+		switch on, ok := table["on"].(bool); {
+		case !inConfig && err == nil:
+			row.State = "installed"
+		case !inConfig:
+			row.State = "available"
+		case ok && !on:
+			row.State = "off"
+		case err != nil:
+			row.State = "not installed"
+			row.Error = err.Error()
+		default:
+			row.State = "on"
+			info, err := newPlugin(name, path, table).describe()
+			if err != nil {
+				row.State = "broken"
+				row.Error = err.Error()
+				break
+			}
+			row.Hooks = info.Hooks
+		}
+		rows = append(rows, row)
 	}
-	for _, err := range errs {
-		fmt.Println(err)
+	return rows
+}
+
+func (a *app) pluginList() error {
+	if a.o.output != "" && a.o.output != "json" {
+		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
 	}
+	rows := pluginRows(a.cfg)
+	if a.o.output == "json" {
+		if rows == nil {
+			rows = []pluginRow{}
+		}
+		return printJSON(map[string]any{"plugins": rows})
+	}
+	printPluginRows(os.Stdout, rows)
 	return nil
+}
+
+func printPluginRows(w io.Writer, rows []pluginRow) {
+	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "NAME\tSTATE\tPROGRAM\tABOUT")
+	var problems []string
+	notInConfig, missing := false, false
+	for _, r := range rows {
+		program := "-"
+		if r.Program != "" {
+			program = config.Tilde(r.Program)
+		}
+		about := r.About
+		if about == "" && len(r.Hooks) > 0 {
+			about = "hooks: " + strings.Join(r.Hooks, ", ")
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", termSafe(r.Name), r.State, termSafe(program), termSafe(about))
+		if r.Error != "" {
+			problems = append(problems, termSafe(r.Error))
+		}
+		notInConfig = notInConfig || !r.InConfig
+		missing = missing || (r.Bundled && r.Program == "")
+	}
+	tw.Flush()
+	for _, p := range problems {
+		fmt.Fprintln(w, p)
+	}
+	if notInConfig {
+		fmt.Fprintln(w, "\nTo turn one on, add [plugins.<name>] to "+config.Tilde(filepath.Join(config.ConfigHome(), "config.toml"))+" (README, Plugins).")
+	}
+	if missing {
+		fmt.Fprintln(w, "make install in the agentctl checkout builds the ones that come with agentctl.")
+	}
 }
 
 // doctorLine is one check a plugin's doctor prints.

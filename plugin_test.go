@@ -722,3 +722,114 @@ func TestPluginGetsItsOptions(t *testing.T) {
 		t.Errorf("plugins -o json: %v %q", err, o.output)
 	}
 }
+
+func TestPluginRows(t *testing.T) {
+	// No agentctl-* on the PATH or in ~/.local/bin, but agentctl-slack.
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.WriteFile(filepath.Join(bin, "agentctl-slack"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	broken := filepath.Join(t.TempDir(), "agentctl-broken")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\necho 'no token' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Plugins = map[string]map[string]any{
+		"fake":     {"command": fakePlugin(t, "")},
+		"ntfy":     {"on": false},
+		"sentry":   {},
+		"broken":   {"command": broken},
+		"Bad_Name": {},
+	}
+	rows := pluginRows(cfg)
+	byName := map[string]pluginRow{}
+	for _, r := range rows {
+		byName[r.Name] = r
+	}
+	if len(rows) != len(bundledPlugins)+3 {
+		t.Errorf("%d rows, want the %d bundled ones and fake, broken, Bad_Name", len(rows), len(bundledPlugins))
+	}
+	for name, want := range map[string]string{
+		"fake":     "on",
+		"ntfy":     "off",
+		"sentry":   "not installed",
+		"broken":   "broken",
+		"Bad_Name": "broken",
+		"slack":    "installed",
+		"ask":      "available",
+	} {
+		if got := byName[name].State; got != want {
+			t.Errorf("%s: state %q, want %q (%+v)", name, got, want, byName[name])
+		}
+	}
+	if r := byName["fake"]; strings.Join(r.Hooks, ",") != "resolve,watch" || r.Bundled || !r.InConfig {
+		t.Errorf("fake = %+v", r)
+	}
+	if r := byName["slack"]; r.InConfig || !r.Bundled || r.Program != filepath.Join(bin, "agentctl-slack") || r.Hooks != nil {
+		t.Errorf("slack = %+v (a plugin not in the config is not run)", r)
+	}
+	if r := byName["sentry"]; !strings.Contains(r.Error, "agentctl-sentry is not installed") {
+		t.Errorf("sentry = %+v", r)
+	}
+	if r := byName["broken"]; !strings.Contains(r.Error, "no token") {
+		t.Errorf("broken = %+v", r)
+	}
+
+	var out strings.Builder
+	printPluginRows(&out, rows)
+	for _, want := range []string{"NAME", "fake", "hooks: resolve, watch", bundledPlugins["slack"], "no token", "To turn one on", "make install"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("output has no %q:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestPluginRowsNoHints(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+	cfg := config.Default()
+	cfg.Plugins = map[string]map[string]any{}
+	for name := range bundledPlugins {
+		cfg.Plugins[name] = map[string]any{"on": false, "command": "/bin/sh"}
+	}
+	var out strings.Builder
+	printPluginRows(&out, pluginRows(cfg))
+	if strings.Contains(out.String(), "To turn one on") || strings.Contains(out.String(), "make install") {
+		t.Errorf("hints when all are in the config and installed:\n%s", out.String())
+	}
+}
+
+// TestBundledPlugins keeps the list in step with plugins/ and the Makefile.
+func TestBundledPlugins(t *testing.T) {
+	entries, err := os.ReadDir("plugins")
+	if err != nil {
+		t.Fatal(err)
+	}
+	makefile, err := os.ReadFile("Makefile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := map[string]bool{}
+	for _, e := range entries {
+		if _, err := os.Stat(filepath.Join("plugins", e.Name(), "main.go")); e.IsDir() && err == nil {
+			dirs[e.Name()] = true
+		}
+	}
+	for name := range dirs {
+		if bundledPlugins[name] == "" {
+			t.Errorf("plugins/%s is not in bundledPlugins", name)
+		}
+	}
+	for name := range bundledPlugins {
+		if !dirs[name] {
+			t.Errorf("bundledPlugins has %s, but there is no plugins/%s", name, name)
+		}
+		if !strings.Contains(string(makefile), "./plugins/"+name+"\n") {
+			t.Errorf("make install does not build plugins/%s", name)
+		}
+	}
+}
