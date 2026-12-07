@@ -23,7 +23,7 @@ var AutonomyLevels = []string{AutonomyLocal, AutonomyDraft, AutonomyPR, Autonomy
 // autonomyText says what each level lets unattended work do.
 var autonomyText = map[string]string{
 	AutonomyLocal:     "works in its worktree; never pushes, opens a PR or comments on GitHub",
-	AutonomyDraft:     "may push and open draft PRs; no ready PRs, no auto-merge",
+	AutonomyDraft:     "may push and open draft PRs, comment on and approve bots' PRs (an approval can let the bot's own automerge merge); no ready PRs, no auto-merge",
 	AutonomyPR:        "may open ready PRs and answer PR comments; no auto-merge",
 	AutonomyAutomerge: "may open PRs and turn on auto-merge",
 }
