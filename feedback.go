@@ -137,8 +137,9 @@ type ghPullFeedback struct {
 	Author    ghAuthor `json:"author"`
 	IsDraft   bool     `json:"isDraft"`
 	Mergeable string   `json:"mergeable"` // MERGEABLE, CONFLICTING or UNKNOWN (GitHub has not looked yet)
-	// CLEAN when GitHub can merge it now: checks pass, threads resolved, no
-	// conflicts. BLOCKED, UNSTABLE, BEHIND, DIRTY, ... when not.
+	// CLEAN (or HAS_HOOKS) when GitHub can merge it now: checks pass,
+	// threads resolved, no conflicts. BLOCKED, UNSTABLE, BEHIND, DIRTY, ...
+	// when not.
 	MergeStateStatus string `json:"mergeStateStatus"`
 	Repo             struct {
 		Squash bool `json:"squashMergeAllowed"`

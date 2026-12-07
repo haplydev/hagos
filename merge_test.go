@@ -18,6 +18,11 @@ func TestMergeBlocker(t *testing.T) {
 	if got := settled().blocker(); got != "" {
 		t.Fatalf("settled PR: %q", got)
 	}
+	hooks := settled()
+	hooks.pull.MergeStateStatus = "HAS_HOOKS" // GitHub Enterprise: mergeable, with pre-receive hooks
+	if got := hooks.blocker(); got != "" {
+		t.Errorf("HAS_HOOKS: %q", got)
+	}
 	for _, c := range []struct {
 		change func(*mergeFacts)
 		want   string
@@ -33,6 +38,7 @@ func TestMergeBlocker(t *testing.T) {
 		{func(f *mergeFacts) { f.findings = "2 findings" }, "2 findings"},
 		{func(f *mergeFacts) { f.pull.MergeStateStatus = "BLOCKED" }, "(blocked)"}, // checks running, threads open
 		{func(f *mergeFacts) { f.pull.MergeStateStatus = "" }, "cannot merge"},
+		{func(f *mergeFacts) { f.pull.MergeStateStatus = "UNSTABLE" }, "(unstable)"}, // a check that is not required failed
 	} {
 		f := settled()
 		c.change(&f)

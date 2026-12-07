@@ -94,7 +94,7 @@ func (f mergeFacts) blocker() string {
 		return "a review is running or due"
 	case f.findings != "":
 		return "the last review found " + f.findings
-	case f.pull.MergeStateStatus != "CLEAN":
+	case f.pull.MergeStateStatus != "CLEAN" && f.pull.MergeStateStatus != "HAS_HOOKS":
 		// Checks running or failed, threads unresolved, conflicts, ...
 		return "GitHub cannot merge it yet (" + strings.ToLower(f.pull.MergeStateStatus) + ")"
 	}
@@ -110,24 +110,24 @@ var mergeTried = map[string]string{}
 // pull was fetched just now; feedback is what the agent has not had of it.
 // It tells whether it merged.
 func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback, author *mux.Agent, settled bool, feedback int) bool {
-	if markedForMerge(t.path) != url {
+	if markedForMerge(t.path) != url || mergeTried[t.path] == pull.HeadRefOid {
 		return false
 	}
-	head, _ := git.Run(t.path, "rev-parse", "HEAD")
-	st := loadAuto(t.path)
-	f := mergeFacts{
-		pull:      pull,
-		feedback:  feedback,
-		agentBusy: author != nil && !settled,
-		head:      head,
-		dirty:     len(changedFiles(t)) > 0,
-		replies:   len(pendingReplies(t.path)) > 0,
-		reviewDue: st.Pending || (t.cfg.AutoReview && author != nil && st.ReviewedHead != head && st.Rounds < t.cfg.AutoRounds),
+	// First what GitHub and the agent say, so git runs only when that is
+	// settled: not every minute while CI runs.
+	f := mergeFacts{pull: pull, feedback: feedback, agentBusy: author != nil && !settled, head: pull.HeadRefOid}
+	if f.blocker() != "" {
+		return false
 	}
+	f.head, _ = git.Run(t.path, "rev-parse", "HEAD")
+	f.dirty = len(changedFiles(t)) > 0
+	f.replies = len(pendingReplies(t.path)) > 0
+	st := loadAuto(t.path)
+	f.reviewDue = st.Pending || (t.cfg.AutoReview && author != nil && st.ReviewedHead != f.head && st.Rounds < t.cfg.AutoRounds)
 	if state := reviewState(t, false); strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings") {
 		f.findings = state
 	}
-	if f.blocker() != "" || mergeTried[t.path] == pull.HeadRefOid {
+	if f.blocker() != "" {
 		return false
 	}
 	mergeTried[t.path] = pull.HeadRefOid
