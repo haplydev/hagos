@@ -85,7 +85,7 @@ Loops and plugins use the same plan limits as you.
 
 Core: nothing. `agentctl usage -o json` already has the plan limits.
 
-Built: `plugins/budget/`, see the README. It looks at the limits every 2 minutes (a `watch` that prints no work), not on `done`: while the loops are paused, no `done` may come to say the limit reset. It pauses only the loops this machine runs; a hub's `loop list -o json` does not say if a loop on another machine is paused. Not built yet: the notification when a worktree costs more than $30 ([#138](https://github.com/hanse/agentctl/issues/138)). Plugins can send notifications now (`agentctl notify`, since #105), so nothing blocks it.
+Built: `plugins/budget/`, see the README. It looks at the limits every 2 minutes (a `watch` that prints no work), not on `done`: while the loops are paused, no `done` may come to say the limit reset. It pauses only the loops this machine runs; a hub's `loop list -o json` does not say if a loop on another machine is paused. The notification when a worktree costs more than `max_worktree_usd` comes on `done` and `blocked`, once per worktree, with `agentctl notify` ([#138](https://github.com/hanse/agentctl/issues/138)).
 
 ## 7. sentry: new errors start work ([#88](https://github.com/hanse/agentctl/issues/88))
 
