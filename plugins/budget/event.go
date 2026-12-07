@@ -35,7 +35,8 @@ var hookBudget = 25 * time.Second
 // handleEvent sends a notification the first time a worktree costs more
 // than max_worktree_usd, and forgets the worktree when it is destroyed. An
 // error makes agentctl send the event again later: a notification that
-// failed is tried again, one that went is not sent twice.
+// failed is tried again. It is saved as sent after it went, so a state it
+// cannot save then gives a second one, not none.
 func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, hookBudget)
 	defer cancel()

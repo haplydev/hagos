@@ -3,8 +3,8 @@
 // plan limit (5 hours, a week) gets near full, it pauses the loops this
 // machine runs, and resumes them when the limit resets. It only resumes the
 // loops it paused itself. With max_worktree_usd, it sends a notification
-// when one worktree costs more than that. It talks to agentctl as docs/plugins-plan.md
-// says, and does not import agentctl.
+// when one worktree costs more than that. It talks to agentctl as
+// docs/plugins-plan.md says, and does not import agentctl.
 package main
 
 import (
