@@ -267,6 +267,13 @@ func check(ctx context.Context, w *world, cfg config, out io.Writer, now time.Ti
 		}
 		fmt.Fprintln(out, line)
 	}
+	if cfg.MaxWorktreeUSD > 0 {
+		line := "A notification when a worktree costs more than " + usd(cfg.MaxWorktreeUSD)
+		if st, err := loadState(); err == nil && len(st.Notified) > 0 {
+			line += "; sent for " + strings.Join(sortedKeys(st.Notified), ", ")
+		}
+		fmt.Fprintln(out, line+".")
+	}
 	var buf strings.Builder
 	r := &round{w: w, cfg: cfg, log: &buf, dryRun: true}
 	if err := r.run(ctx, now); err != nil {

@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-// state is the loops the plugin paused, so it resumes only those.
+// state is the loops the plugin paused, so it resumes only those, and the
+// worktrees it sent a cost notification for, so each gets one.
 type state struct {
 	Paused map[string]time.Time `json:"paused"` // loop key: when it paused it
 	// Spared is the loops you resumed while the plugin held them. It
@@ -20,6 +21,9 @@ type state struct {
 	// about from agentctl loop pause. One that runs after a crash is
 	// paused again, not taken as one you resumed.
 	Pending []string `json:"pending,omitempty"`
+	// Notified is the worktrees that cost more than max_worktree_usd and
+	// got a notification (repo/worktree@machine: when). destroyed drops one.
+	Notified map[string]time.Time `json:"notified,omitempty"`
 }
 
 // goneAfter is how long a loop it paused may be missing from loop list
@@ -53,6 +57,9 @@ func loadState() (*state, error) {
 	}
 	if st.Paused == nil {
 		st.Paused = map[string]time.Time{}
+	}
+	if st.Notified == nil {
+		st.Notified = map[string]time.Time{}
 	}
 	return st, nil
 }
