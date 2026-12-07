@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +292,31 @@ func TestEffectTableCells(t *testing.T) {
 	text := effectTable([]effect{{Kind: "a | b <!-- hide\nthe rest", Landed: time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC), Before: 4, Since: 1}})
 	if !strings.Contains(text, "| a \\| b &lt;!-- hide the rest | 2026-11-02 | 4 | 1 |\n") {
 		t.Errorf("table:\n%s", text)
+	}
+}
+
+// When the facts call fails after the mistakes call, nothing starts and
+// nothing is marked: the repo tries again later, with both.
+func TestWeeklyRunWhenTheFactsCallFails(t *testing.T) {
+	cfg := setup(t, "")
+	slot := lastSlot(time.Now(), cfg.weekday, cfg.hour)
+	at := slot.Add(-time.Hour)
+	keep(t, "o/myapp",
+		mistake("m1", "a", "README not updated", at),
+		mistake("m2", "b", "README still old", at),
+		finding{ID: "f1", At: at, Kind: kindFact, From: fromAgent, Branch: "a", Title: "tests need TZ=UTC"},
+		finding{ID: "f2", At: at, Kind: kindFact, From: fromAgent, Branch: "b", Title: "TZ=UTC for tests"},
+	)
+	f := &fake{models: []string{`{"groups":[{"name":"docs not updated","ids":["m1","m2"]}]}`}, modelErr: errors.New("claude -p: overloaded")}
+	var out, log bytes.Buffer
+	if err := newTicker(f, cfg, slot.AddDate(0, 0, -3), &out, &log).tick(context.Background(), slot.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := loadRepo("o/myapp")
+	if out.Len() != 0 || len(f.asked) != 2 || !rs.LastRun.IsZero() || len(rs.unused()) != 4 || rs.Findings[0].Group != "" {
+		t.Errorf("out %q, asked %d, last run %v, unused %d, tags %+v", out.String(), len(f.asked), rs.LastRun, len(rs.unused()), rs.Findings)
+	}
+	if !strings.Contains(log.String(), "the facts: claude -p: overloaded; again in") {
+		t.Errorf("log = %s", log.String())
 	}
 }
