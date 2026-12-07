@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-// state is the loops the plugin paused, so it resumes only those.
+// state is the loops the plugin paused, so it resumes only those, and the
+// worktrees it sent a cost notification for, so each gets one.
 type state struct {
 	Paused map[string]time.Time `json:"paused"` // loop key: when it paused it
 	// Spared is the loops you resumed while the plugin held them. It
@@ -20,11 +21,17 @@ type state struct {
 	// about from agentctl loop pause. One that runs after a crash is
 	// paused again, not taken as one you resumed.
 	Pending []string `json:"pending,omitempty"`
+	// Notified is the worktrees that cost more than max_worktree_usd and
+	// got a notification (repo/worktree@machine: when). destroyed drops one;
+	// one older than goneAfter is dropped too, as destroyed may never come
+	// (a machine no longer followed, an event core gave up on).
+	Notified map[string]time.Time `json:"notified,omitempty"`
 }
 
 // goneAfter is how long a loop it paused may be missing from loop list
 // before it forgets it. A config that cannot be read for a while must not
-// leave a loop paused for good.
+// leave a loop paused for good. It is also how long it remembers a
+// worktree that got a cost notification.
 const goneAfter = 30 * 24 * time.Hour
 
 func stateDir() string {
@@ -54,6 +61,9 @@ func loadState() (*state, error) {
 	if st.Paused == nil {
 		st.Paused = map[string]time.Time{}
 	}
+	if st.Notified == nil {
+		st.Notified = map[string]time.Time{}
+	}
 	return st, nil
 }
 
@@ -77,6 +87,24 @@ func (st *state) pending(key string) bool { return slices.Contains(st.Pending, k
 func (st *state) forget(key string) {
 	delete(st.Paused, key)
 	st.Pending = slices.DeleteFunc(st.Pending, func(k string) bool { return k == key })
+}
+
+// notifiedAt says if key got a cost notification less than goneAfter ago.
+func (st *state) notifiedAt(key string, now time.Time) bool {
+	at, ok := st.Notified[key]
+	return ok && now.Sub(at) <= goneAfter
+}
+
+// pruneNotified drops the worktrees that got a cost notification more than
+// goneAfter ago, and says if it dropped any.
+func (st *state) pruneNotified(now time.Time) bool {
+	n := len(st.Notified)
+	for key := range st.Notified {
+		if !st.notifiedAt(key, now) {
+			delete(st.Notified, key)
+		}
+	}
+	return len(st.Notified) != n
 }
 
 // lock keeps the watch and agentctl plugin budget resume from writing the

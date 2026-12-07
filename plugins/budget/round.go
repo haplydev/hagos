@@ -98,6 +98,11 @@ func (r *round) run(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if st.pruneNotified(now) && !r.dryRun {
+		if err := st.save(); err != nil {
+			return err
+		}
+	}
 	limits, err := r.w.limits(ctx)
 	if err != nil {
 		return err
@@ -266,6 +271,13 @@ func check(ctx context.Context, w *world, cfg config, out io.Writer, now time.Ti
 			line += " (full)"
 		}
 		fmt.Fprintln(out, line)
+	}
+	if cfg.MaxWorktreeUSD > 0 {
+		line := "A notification when a worktree costs more than " + usd(cfg.MaxWorktreeUSD)
+		if st, err := loadState(); err == nil && len(st.Notified) > 0 {
+			line += "; sent for " + strings.Join(sortedKeys(st.Notified), ", ")
+		}
+		fmt.Fprintln(out, line+".")
 	}
 	var buf strings.Builder
 	r := &round{w: w, cfg: cfg, log: &buf, dryRun: true}
