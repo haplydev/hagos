@@ -285,8 +285,9 @@ func TestRoundApprove(t *testing.T) {
 	}
 }
 
-// The repo's autonomy caps the plugin: approvals need automerge, and fix
-// agents, which push to ready PRs, need pr.
+// The repo's autonomy caps the plugin: approvals need draft (not
+// automerge), and fix agents, which push to ready PRs, need pr. local does
+// nothing on GitHub.
 func TestRoundAutonomy(t *testing.T) {
 	setup(t)
 	newFake := func(level string) *fake {
@@ -298,7 +299,7 @@ func TestRoundAutonomy(t *testing.T) {
 	for _, c := range []struct {
 		level          string
 		approve, fixes int
-	}{{"automerge", 1, 1}, {"pr", 0, 1}, {"draft", 0, 0}, {"local", 0, 0}, {"new-level", 0, 0}} {
+	}{{"automerge", 1, 1}, {"pr", 1, 1}, {"draft", 1, 0}, {"local", 0, 0}, {"new-level", 0, 0}} {
 		setup(t)
 		f := newFake(c.level)
 		starts, _ := runRound(t, f, testConfig(t, `{"repos":["app"],"approve":true}`))
@@ -576,11 +577,17 @@ func TestDoctor(t *testing.T) {
 		t.Errorf("all good, but: %s", out.String())
 	}
 
-	f.autonomy = map[string]string{"app": "pr"}
+	f.autonomy = map[string]string{"app": "local"}
 	out.Reset()
 	doctor(context.Background(), &world{run: f.run}, testConfig(t, `{"repos":["app"],"approve":true}`), &out)
-	if !strings.Contains(out.String(), "app: autonomy = pr, so it does no approve (needs automerge)") {
+	if !strings.Contains(out.String(), "app: autonomy = local, so it does no fix agents (need pr) or approve (needs draft)") {
 		t.Errorf("approve over autonomy: %s", out.String())
+	}
+	f.autonomy = map[string]string{"app": "draft"}
+	out.Reset()
+	doctor(context.Background(), &world{run: f.run}, testConfig(t, `{"repos":["app"],"approve":true}`), &out)
+	if strings.Contains(out.String(), "approve (needs") {
+		t.Errorf("approve warned under draft: %s", out.String())
 	}
 }
 

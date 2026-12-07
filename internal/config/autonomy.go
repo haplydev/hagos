@@ -12,9 +12,9 @@ import (
 // says whether a thing runs, but none of them goes past this level.
 const (
 	AutonomyLocal     = "local"     // work in the worktree; no push, no PR, no GitHub comments
-	AutonomyDraft     = "draft"     // also push to and open draft PRs
+	AutonomyDraft     = "draft"     // also push to and open draft PRs, comment and approve bots' PRs
 	AutonomyPR        = "pr"        // also open ready PRs and answer PR comments
-	AutonomyAutomerge = "automerge" // also turn on auto-merge and approve PRs
+	AutonomyAutomerge = "automerge" // also turn on auto-merge
 )
 
 // AutonomyLevels are the levels, from least to most.
@@ -23,9 +23,9 @@ var AutonomyLevels = []string{AutonomyLocal, AutonomyDraft, AutonomyPR, Autonomy
 // autonomyText says what each level lets unattended work do.
 var autonomyText = map[string]string{
 	AutonomyLocal:     "works in its worktree; never pushes, opens a PR or comments on GitHub",
-	AutonomyDraft:     "may push and open draft PRs; no ready PRs, no auto-merge",
-	AutonomyPR:        "may open ready PRs and answer PR comments; no auto-merge or approvals",
-	AutonomyAutomerge: "may open PRs, turn on auto-merge and approve PRs",
+	AutonomyDraft:     "may push and open draft PRs, comment on and approve bots' PRs (an approval can let the bot's own automerge merge); no ready PRs, no auto-merge",
+	AutonomyPR:        "may open ready PRs and answer PR comments; no auto-merge",
+	AutonomyAutomerge: "may open PRs and turn on auto-merge",
 }
 
 // AutonomyRank is the place of level in AutonomyLevels, or -1. Unset ("")
