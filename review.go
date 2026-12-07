@@ -23,6 +23,7 @@ import (
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/harness"
 	"github.com/hanse/agentctl/internal/mux"
+	"github.com/hanse/agentctl/internal/sent"
 )
 
 const reviewFile = ".agentctl/review.md"
@@ -211,7 +212,7 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 	if err != nil {
 		return nil, err
 	}
-	blocked, name, err := a.startAgentKind(kind, t.cfg.ReviewArgs, tab.RootPane.PaneID, "review-"+filepath.Base(t.path), prompt)
+	blocked, name, err := a.startAgentKind(t.path, kind, t.cfg.ReviewArgs, tab.RootPane.PaneID, reviewerBase(t.path), prompt)
 	if err != nil {
 		return nil, err
 	}
@@ -222,6 +223,22 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 	st.Pending = false
 	saveAuto(t.path, st)
 	return &startedReview{kind: kind, name: name, base: base, blocked: blocked, tab: tab}, nil
+}
+
+// reviewerBase is what startReview names the reviewer of worktree, before
+// agentStart makes it a free agent name.
+func reviewerBase(worktree string) string { return "review-" + filepath.Base(worktree) }
+
+// isReviewerSession tells a reviewer's session log of worktree by its first
+// prompt: the review prompt itself (review is its reviewMark), or, when that
+// was too long to type, the line that names the reviewer's prompt file
+// (.agentctl/prompt-review-<name>-<hash>.md). The author's prompt file has
+// the author's name, which never starts with the reviewer's.
+func isReviewerSession(first, review, worktree string) bool {
+	if review != "" && strings.Contains(first, review) {
+		return true
+	}
+	return strings.Contains(first, ".agentctl/prompt-"+agentBaseName(reviewerBase(worktree))+"-")
 }
 
 // reviewMark is the start of the review prompt, up to its first
@@ -326,6 +343,7 @@ func (a *app) sendFindings(t *target, author *mux.Agent) error {
 	if t.cfg.AutoReview {
 		prompt += " When you are done, commit the fixes; the commit gets reviewed again."
 	}
+	_ = sent.Record(t.path, sent.FromReview, prompt)
 	return a.h.AgentPrompt(author.PaneID, prompt)
 }
 

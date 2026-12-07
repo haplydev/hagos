@@ -66,10 +66,15 @@ type archived struct {
 	PR        *archivedPR      `json:"pr,omitempty"`
 	Work      workSummary      `json:"work"`
 	LastReply *infoReply       `json:"last_reply,omitempty"`
-	Sessions  []string         `json:"sessions,omitempty"` // the agent's session logs; the harness may delete them later
-	Files     []string         `json:"files"`              // copied from .agentctl, into files/
-	Reviews   []string         `json:"reviews"`            // of Files: review.md, self-review.md and the earlier ones
-	Skipped   []string         `json:"skipped,omitempty"`  // left out, with why
+	// YourMessages is what you wrote to the agent after its first prompt,
+	// from its session logs: the prompts agentctl sent (sent.jsonl) are
+	// left out. Left out when you wrote nothing, or its harness has no log
+	// agentctl reads (Codex).
+	YourMessages []yourMessage `json:"your_messages,omitempty"`
+	Sessions     []string      `json:"sessions,omitempty"` // the agent's session logs; the harness may delete them later
+	Files        []string      `json:"files"`              // copied from .agentctl, into files/
+	Reviews      []string      `json:"reviews"`            // of Files: review.md, self-review.md and the earlier ones
+	Skipped      []string      `json:"skipped,omitempty"`  // left out, with why
 
 	Dir string `json:"dir"` // where it is, set when read
 }
@@ -111,6 +116,8 @@ func archiveWorktree(t *target, kind string, issue Task, why string) (string, er
 		rec.PR = branchPR(t.repo.Primary, t.branch)
 	}
 	rec.LastReply = latestReply(kind, t.path, reviewMark(t.cfg))
+	msgs, more := yourMessages(kind, t.path, reviewMark(t.cfg))
+	rec.YourMessages = msgs
 	if hooks := hooksFor(kind); hooks.logs != nil {
 		rec.Sessions = hooks.logs(t.path, false)
 	}
@@ -128,6 +135,9 @@ func archiveWorktree(t *target, kind string, issue Task, why string) (string, er
 	}
 	defer os.RemoveAll(tmp) // gone after the rename; left only on failure
 	rec.Files, rec.Skipped = copyAgentctlFiles(t.path, filepath.Join(tmp, archiveFilesDir))
+	if more > 0 {
+		rec.Skipped = append(rec.Skipped, fmt.Sprintf("%d more of your messages (more than %d)", more, yourMessagesMax))
+	}
 	rec.Reviews = slices.DeleteFunc(slices.Clone(rec.Files), func(f string) bool { return !isReviewFile(f) })
 	data, _ := json.MarshalIndent(rec, "", "  ")
 	if err := os.WriteFile(filepath.Join(tmp, archiveRecord), append(data, '\n'), 0o600); err != nil {
@@ -233,10 +243,11 @@ func isReviewFile(p string) bool {
 		strings.HasPrefix(p, "reviews/") || strings.HasPrefix(p, "self-reviews/")
 }
 
-// archiveOrder: reviews first, then the other text, uploads last.
+// archiveOrder: reviews and learned.md first, then the other text, uploads
+// last.
 func archiveOrder(p string) int {
 	switch {
-	case isReviewFile(p):
+	case isReviewFile(p) || p == path.Base(learnedFile):
 		return 0
 	case strings.HasPrefix(p, "uploads/"):
 		return 2
@@ -488,6 +499,26 @@ func printArchived(w io.Writer, rec archived) {
 		fmt.Fprintln(w, "\nlast reply:")
 		for l := range strings.Lines(termSafe(rec.LastReply.Text)) {
 			fmt.Fprintln(w, "  "+strings.TrimRight(l, "\n"))
+		}
+	}
+	if len(rec.YourMessages) > 0 {
+		fmt.Fprintln(w, "\nyour messages:")
+		for _, m := range rec.YourMessages {
+			at := ""
+			if m.At != nil {
+				at = m.At.Local().Format("2006-01-02 15:04") + "  "
+			}
+			text := termSafe(m.Text)
+			if m.Truncated {
+				text += " ..."
+			}
+			for i, l := range strings.Split(text, "\n") {
+				if i == 0 {
+					fmt.Fprintln(w, "  "+at+l)
+				} else {
+					fmt.Fprintln(w, "  "+strings.Repeat(" ", len(at))+l)
+				}
+			}
 		}
 	}
 	if len(rec.Sessions) > 0 {

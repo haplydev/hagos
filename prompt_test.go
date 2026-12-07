@@ -278,6 +278,11 @@ func TestLatestReply(t *testing.T) {
 		`{"type":"user","message":{"role":"user","content":"Review the changes on branch you/eng-1 like a careful senior engineer.\n\nMore"}}`,
 		`{"type":"assistant","message":{"id":"r1","role":"assistant","content":[{"type":"text","text":"No findings."}]}}`)
 
+	// A reviewer with the default prompt, too long to type: the short line.
+	write("review-long.jsonl", 0,
+		`{"type":"user","message":{"role":"user","content":"Your task is in .agentctl/prompt-review-eng-1-0a1b2c3d.md. Read it and do what it says."}}`,
+		`{"type":"assistant","message":{"id":"r2","role":"assistant","content":[{"type":"text","text":"Findings in review.md."}]}}`)
+
 	got := latestReply("claude", wt, review)
 	if got == nil || got.Text != "Should I open the PR?" || got.Truncated || got.At == nil || !got.At.Equal(time.Date(2026, 11, 30, 10, 1, 0, 0, time.UTC)) {
 		t.Errorf("latestReply = %+v, want the answer to the last prompt", got)
