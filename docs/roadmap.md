@@ -11,8 +11,6 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 From "What moves out of core next" in [plugins-plan.md](plugins-plan.md):
 
-- **PR feedback and auto review, step 1: what a plugin needs from core** ([#139](https://github.com/hanse/agentctl/issues/139)).
-- **Step 2: move them to a plugin** ([#140](https://github.com/hanse/agentctl/issues/140)). Needs #139.
 - **Remove old config names** ([#146](https://github.com/hanse/agentctl/issues/146)). Not before 2027-03-01.
 
 ## Plugins
@@ -28,6 +26,7 @@ From "What moves out of core next" in [plugins-plan.md](plugins-plan.md):
 
 ## No issue, on purpose
 
+- **PR feedback and auto review as a plugin**: it adds more code than it takes out of core. See step 6 and 7 in [plugins-plan.md](plugins-plan.md) ([#140](https://github.com/hanse/agentctl/issues/140), closed).
 - **Fleet**: phase 0 spikes on a real VM, `machine create/delete` for Hetzner, a Mac as a remote node, Herdr Cloud. See [fleet-plan.md](fleet-plan.md). No other machines in use yet.
 - **Best-of-N across harnesses**: too many tokens for now.
 - **Before/after video in PRs**: the screenshots are enough.
