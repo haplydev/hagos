@@ -117,7 +117,9 @@ Usage:
   agentctl hooks token             the token a deploy tool sends to the watch
                                    service's POST /hooks/deploy; made the
                                    first time (--new: a new one)
-  agentctl plugin [list]           the plugins in the config ([plugins.<name>]);
+  agentctl plugin [list]           the plugins: the ones that come with
+                                   agentctl, installed or not, and the ones
+                                   in the config ([plugins.<name>]); -o json.
                                    plugin <name> ... runs the plugin's own
                                    commands (agentctl plugin slack setup)
   agentctl notify                  show a notification here and on the phone,
