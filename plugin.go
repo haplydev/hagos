@@ -25,6 +25,7 @@ import (
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
 )
 
 var pluginNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -207,8 +208,9 @@ type resolved struct {
 // task is the task the agent gets for r, with notes from the command line.
 // When the plugin found an issue, it is that issue's task, as if you had
 // typed it, and Link keeps where it came from for the plugin's events.
-func (r resolved) task(notes string, cfg config.Config) Task {
-	if t, ok := r.issueTask(cfg); ok {
+// here is the repo the work goes to, when that is known, or nil.
+func (r resolved) task(notes string, cfg config.Config, here *git.Repo) Task {
+	if t, ok := r.issueTask(cfg, here); ok {
 		t.Notes, t.Plugin, t.Context, t.Link = notes, r.Plugin, r.Context, r.URL
 		return t
 	}
@@ -228,9 +230,18 @@ func (r resolved) repo(repos []config.KnownRepo, task Task) string {
 	return r.Repo
 }
 
+// hasGitHubRepo says if owner/repo is yours: the repo the work goes to
+// (which may be outside repos_dirs), or one of the known repos.
+func hasGitHubRepo(cfg config.Config, here *git.Repo, ownerRepo string) bool {
+	if here != nil && len(githubOwners([]config.KnownRepo{{Name: here.Name, Path: here.Primary}}, ownerRepo)) > 0 {
+		return true
+	}
+	return len(githubOwners(config.KnownRepos(cfg), ownerRepo)) > 0
+}
+
 // issueTask is the issue in r.Task, if it is one core knows. Other text
 // (a prompt, another link) does not count: someone else wrote the thread.
-func (r resolved) issueTask(cfg config.Config) (Task, bool) {
+func (r resolved) issueTask(cfg config.Config, here *git.Repo) (Task, bool) {
 	s := strings.TrimSpace(r.Task)
 	if s == "" || strings.ContainsAny(s, " \t\n") {
 		return Task{}, false
@@ -239,6 +250,10 @@ func (r resolved) issueTask(cfg config.Config) (Task, bool) {
 	switch {
 	case t.Kind == "github" && t.Repo == "":
 		// #12 alone would be an issue in whatever repo the work goes to.
+		return Task{}, false
+	case t.Kind == "github" && !hasGitHubRepo(cfg, here, t.Repo):
+		// Someone else's repo (an upstream bug in next.js): ship would
+		// write Fixes owner/repo#12 in your PR, and may close their issue.
 		return Task{}, false
 	case t.Kind == "linear", t.Kind == "sentry", t.Kind == "issue", t.Kind == "github":
 		return t, true

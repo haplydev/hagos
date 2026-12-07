@@ -333,12 +333,12 @@ func TestRepoDiscoveryAndOwners(t *testing.T) {
 		"":          "myapp-admin",
 	} {
 		slack.Task = task
-		if got := slack.repo(repos, slack.task("", cfg)); got != want {
+		if got := slack.repo(repos, slack.task("", cfg, nil)); got != want {
 			t.Errorf("resolved repo for %q = %q, want %q", task, got, want)
 		}
 	}
 	slack.Repo, slack.Task = "", "TL-12"
-	if got := slack.repo(repos, slack.task("", cfg)); got != "" {
+	if got := slack.repo(repos, slack.task("", cfg, nil)); got != "" {
 		t.Errorf("no hint: repo = %q, want pickRepo to choose", got)
 	}
 }

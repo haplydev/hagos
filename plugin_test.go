@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func TestPluginResolve(t *testing.T) {
 		t.Errorf("config sent = %s", data)
 	}
 
-	task := res.task("backend only", cfg)
+	task := res.task("backend only", cfg, nil)
 	if b := task.Branch(time.Now()); b != "fake-checkout-fails-on-safari" {
 		t.Errorf("branch = %q", b)
 	}
@@ -120,7 +121,7 @@ func TestPluginResolvedIssue(t *testing.T) {
 	thread := "https://oda.slack.com/archives/C1/p1700000000123456"
 	r := resolved{URL: thread, Plugin: "slack", Title: "checkout fails", Repo: "myapp",
 		Context: "# Slack thread\n\nsee ENG-42", Task: "https://linear.app/acme/issue/ENG-42/fix-zoom"}
-	task := r.task("backend only", cfg)
+	task := r.task("backend only", cfg, nil)
 	if task.Kind != "linear" || task.ID != "ENG-42" || task.Plugin != "slack" || task.Link != thread || task.Notes != "backend only" || task.Context != r.Context {
 		t.Fatalf("task = %+v", task)
 	}
@@ -149,11 +150,23 @@ func TestPluginResolvedIssue(t *testing.T) {
 		t.Errorf("event task = %+v", ev)
 	}
 
+	// One known repo, hanse/myapp on GitHub.
 	cfg = config.Default()
+	cfg.ReposDirs = []string{t.TempDir()}
+	myapp := filepath.Join(cfg.ReposDirs[0], "myapp")
+	for _, args := range [][]string{{"init", "-q", myapp}, {"-C", myapp, "remote", "add", "origin", "git@github.com:hanse/myapp.git"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
 	for in, want := range map[string]string{
-		"ENG-42":                            "issue ENG-42",
-		"hanse/myapp#12":                    "github hanse/myapp#12",
-		"https://github.com/o/r/issues/7":   "github o/r#7",
+		"ENG-42":         "issue ENG-42",
+		"hanse/myapp#12": "github hanse/myapp#12",
+		"https://github.com/hanse/myapp/issues/7": "github hanse/myapp#7",
+		// A repo you do not have (an upstream bug): ship must not write
+		// Fixes vercel/next.js#123 in your PR.
+		"https://github.com/vercel/next.js/issues/123": "plugin " + thread,
+		"o/r#7":                             "plugin " + thread,
 		"https://acme.sentry.io/issues/61/": "sentry https://acme.sentry.io/issues/61/",
 		"MYAPP-JS-19E":                      "sentry MYAPP-JS-19E",
 		// Not an issue core knows: the plugin's task as before.
@@ -166,7 +179,7 @@ func TestPluginResolvedIssue(t *testing.T) {
 		"https://oda.slack.com/archives": "plugin " + thread,
 	} {
 		r.Task = in
-		task := r.task("", cfg)
+		task := r.task("", cfg, nil)
 		if got := task.Kind + " " + task.ID; got != want {
 			t.Errorf("task %q: %s, want %s", in, got, want)
 		}
@@ -176,8 +189,34 @@ func TestPluginResolvedIssue(t *testing.T) {
 	}
 }
 
+// The repo you start in counts as yours, also outside repos_dirs: an
+// issue of that repo is the task there.
+func TestPluginResolvedIssueInRepoHere(t *testing.T) {
+	cfg := config.Default()
+	cfg.ReposDirs = []string{t.TempDir()} // nothing in it
+	work := filepath.Join(t.TempDir(), "myapp")
+	for _, args := range [][]string{{"init", "-q", work}, {"-C", work, "remote", "add", "origin", "https://github.com/Hanse/MyApp.git"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	here := &git.Repo{Name: "myapp", Primary: work, Checkout: work}
+	r := resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Task: "https://github.com/hanse/myapp/issues/12"}
+	if task := r.task("", cfg, here); task.Kind != "github" || task.ID != "hanse/myapp#12" {
+		t.Errorf("in the issue's repo: %s %s", task.Kind, task.ID)
+	}
+	// Not known yet (picking the repo), or another repo: no issue.
+	if task := r.task("", cfg, nil); task.Kind != "plugin" {
+		t.Errorf("no repo yet: %s %s", task.Kind, task.ID)
+	}
+	r.Task = "https://github.com/vercel/next.js/issues/123"
+	if task := r.task("", cfg, here); task.Kind != "plugin" {
+		t.Errorf("upstream issue in myapp: %s %s", task.Kind, task.ID)
+	}
+}
+
 func TestPluginPromptWithoutContext(t *testing.T) {
-	task := resolved{URL: "https://chat.example.com/1", Plugin: "fake"}.task("", config.Default())
+	task := resolved{URL: "https://chat.example.com/1", Plugin: "fake"}.task("", config.Default(), nil)
 	if p := task.Prompt(config.Default(), nil, nil); strings.Contains(p, "context.md") || !strings.Contains(p, "https://chat.example.com/1") {
 		t.Errorf("prompt = %s", p)
 	}
@@ -412,9 +451,9 @@ func TestIssueOfRoundTrip(t *testing.T) {
 	} {
 		check(parseTask([]string{link}, "", cfg), "")
 	}
-	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack"}.task("", cfg), "")
-	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Title: "ios 17 crash"}.task("", cfg), "")
-	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Task: "https://linear.app/acme/issue/ENG-42/fix-zoom"}.task("", cfg), "ENG-42")
+	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack"}.task("", cfg, nil), "")
+	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Title: "ios 17 crash"}.task("", cfg, nil), "")
+	check(resolved{URL: "https://oda.slack.com/archives/C1/p1", Plugin: "slack", Task: "https://linear.app/acme/issue/ENG-42/fix-zoom"}.task("", cfg, nil), "ENG-42")
 	check(parseTask([]string{"fix login on ios 17"}, "", cfg), "")
 	check(parseTask([]string{"30 tests are flaky"}, "", cfg), "")
 	check(parseTask([]string{"ios-17 login crash"}, "", cfg), "") // one quoted argument
