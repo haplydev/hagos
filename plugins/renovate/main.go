@@ -36,8 +36,8 @@ Run them as agentctl plugin renovate <command>. Turn it on in
   release_notes = true       # comment on what minor and major updates mean for us
   review_requests = true     # a review agent for each PR that asks you for a review
 
-The repo's autonomy caps it: release_notes needs autonomy draft, fix
-agents need pr, approve needs automerge.
+The repo's autonomy caps it: release_notes and approve need autonomy
+draft, fix agents need pr.
 `
 
 // config is [plugins.renovate], which agentctl gives as JSON.

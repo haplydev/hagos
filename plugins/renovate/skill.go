@@ -121,8 +121,8 @@ func doctor(ctx context.Context, w *world, cfg config, out io.Writer) error {
 			if cfg.ReleaseNotes && !rp.allows("draft") {
 				off = append(off, "release_notes (needs draft)")
 			}
-			if cfg.Approve && !rp.allows("automerge") {
-				off = append(off, "approve (needs automerge)")
+			if cfg.Approve && !rp.allows("draft") {
+				off = append(off, "approve (needs draft)")
 			}
 			if len(off) > 0 {
 				if err := say(false, fmt.Sprintf("%s: autonomy = %s, so it does no %s", name, rp.Autonomy, strings.Join(off, " or ")),
