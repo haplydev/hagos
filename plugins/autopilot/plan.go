@@ -67,6 +67,11 @@ func decidePlan(ctx context.Context, w *world, cfg config, task, repo string, p 
 		}
 		return planDecision{Why: why}, nil
 	}
+	if p.Truncated {
+		// The model would see only the start, but confidence is from
+		// the end: a go would be for work it never read.
+		return planDecision{Why: "the plan is longer than agentctl gives (64 KB), so a person reads it all"}, nil
+	}
 	notes, err := w.notes(ctx, repo)
 	if err != nil {
 		fmt.Fprintf(log, "no notes for %s, judging the plan without them: %s\n", repo, truncate(oneLine(err.Error()), 200))
@@ -167,12 +172,18 @@ func handlePlan(ctx context.Context, w *world, cfg config, st *state, wt *worktr
 	if err := st.save(); err != nil {
 		return err
 	}
-	if d.Go {
-		err = w.prompt(ctx, name, goAhead(d.Notes))
-	} else {
-		err = w.notify(ctx, "Plan for "+ev.Worktree+" needs you", d.Why)
+	if !d.Go {
+		// Best effort: agentctl notify shows it at once, then waits for
+		// the phone pushes, and may be stopped then. A try again would
+		// show it twice, and the watch's "has a plan ready" is there too.
+		if err := w.notify(ctx, "Plan for "+ev.Worktree+" needs you", d.Why); err != nil {
+			fmt.Fprintf(log, "%s: plan for you (%s), but the notification: %s\n", ev.Worktree, d.Why, truncate(oneLine(err.Error()), 200))
+			return nil
+		}
+		fmt.Fprintf(log, "%s: plan sent to you: %s\n", ev.Worktree, d.Why)
+		return nil
 	}
-	if err != nil {
+	if err := w.prompt(ctx, name, goAhead(d.Notes)); err != nil {
 		// Not sent: take it back, so the next try of this event sends it.
 		wt.Plans, wt.PlanGo = wt.Plans[:len(wt.Plans)-1], false
 		if serr := st.save(); serr != nil {
@@ -180,10 +191,6 @@ func handlePlan(ctx context.Context, w *world, cfg config, st *state, wt *worktr
 		}
 		return err
 	}
-	if d.Go {
-		fmt.Fprintf(log, "%s: plan approved with %d notes (%s), work by %s\n", ev.Worktree, len(d.Notes), d.Why, firstNonEmpty(ev.Task.startedBy(), "you"))
-	} else {
-		fmt.Fprintf(log, "%s: plan sent to you: %s\n", ev.Worktree, d.Why)
-	}
+	fmt.Fprintf(log, "%s: plan approved with %d notes (%s), work by %s\n", ev.Worktree, len(d.Notes), d.Why, firstNonEmpty(ev.Task.startedBy(), "you"))
 	return nil
 }

@@ -150,6 +150,24 @@ func TestPlanLowConfidence(t *testing.T) {
 	}
 }
 
+// A plan longer than info gives goes to you: the model would judge only
+// its start, while confidence is from its end.
+func TestPlanTruncated(t *testing.T) {
+	cfg := setup(t)
+	f := &fake{info: planAgent("The start of a long plan.", 5), notes: repoNotes, model: `{"go": true}`}
+	f.info.Plan.Truncated = true
+	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.calls, []string{"agentctl info eng-1@mac", "agentctl notify"}) || !strings.Contains(f.notices[0], "longer than agentctl gives") {
+		t.Errorf("calls %q, notices %q", f.calls, f.notices)
+	}
+	var out bytes.Buffer
+	if err := check(context.Background(), f.world(), cfg, "eng-1", &out); err != nil || !strings.Contains(out.String(), "model:      not asked") {
+		t.Errorf("check = %s, %v", out.String(), err)
+	}
+}
+
 // Without lessons there are no notes, and the gate works without them.
 func TestPlanWithoutNotes(t *testing.T) {
 	for name, f := range map[string]*fake{
@@ -220,16 +238,20 @@ func TestPlanOrShip(t *testing.T) {
 // try the event again.
 func TestPlanFailures(t *testing.T) {
 	cfg := setup(t)
-	f := &fake{info: planAgent("Fix it.\nconfidence: 5/5", 5), notes: repoNotes, model: `{"go": false, "why": "unsure"}`, notifyErr: errors.New("agentctl notify: boom")}
-	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err == nil {
-		t.Fatal("a failed notification gave no error")
+	// The notification is best effort: agentctl notify may have shown it
+	// before it failed, and the watch says "has a plan ready" anyway. A
+	// try again would ask the model and show it twice.
+	f := &fake{info: planAgent("Fix it.\nconfidence: 5/5", 5), notes: repoNotes, model: `{"go": false, "why": "unsure"}`, notifyErr: errors.New("agentctl notify: signal: killed")}
+	log, err := handle(t, f, cfg, doneEvent(loopLabels))
+	if err != nil || !strings.Contains(log, "but the notification: agentctl notify: signal: killed") {
+		t.Fatalf("a failed notification: %v, log %q", err, log)
 	}
-	if wt := planState(t); len(wt.Plans) != 0 || wt.PlanGo {
-		t.Errorf("a failed notification marked %+v", wt)
+	if wt := planState(t); len(wt.Plans) != 1 || wt.PlanGo {
+		t.Errorf("a failed notification: state %+v", wt)
 	}
-	f.notifyErr = nil
-	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil || len(f.notices) != 1 {
-		t.Errorf("again: %v, notices %d", err, len(f.notices))
+	f.calls = nil
+	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil || len(f.calls) != 1 {
+		t.Errorf("again: %v, calls %q", err, f.calls)
 	}
 
 	cfg = setup(t)
@@ -340,7 +362,7 @@ func TestPlanConfigAndCheck(t *testing.T) {
 	if err := check(context.Background(), f.world(), cfg, "eng-1", &out); err != nil {
 		t.Fatal(err)
 	}
-	if s := out.String(); !strings.Contains(s, "answer:     go (fits)") || !strings.Contains(s, "- The CSS is generated.") || !strings.Contains(s, "work by:    loop o/myapp/ux") {
+	if s := out.String(); strings.Contains(s, "not asked") || !strings.Contains(s, "answer:     go (fits)") || !strings.Contains(s, "- The CSS is generated.") || !strings.Contains(s, "work by:    loop o/myapp/ux") {
 		t.Errorf("check = %s", s)
 	}
 	if len(f.prompts)+len(f.notices) != 0 {

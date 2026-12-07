@@ -230,6 +230,9 @@ func checkPlan(ctx context.Context, w *world, cfg config, in *info, by string, o
 	default:
 		fmt.Fprintf(out, "answer:     ask you: %s\n", d.Why)
 	}
+	if !d.Asked {
+		fmt.Fprintln(out, "model:      not asked")
+	}
 	return nil
 }
 
