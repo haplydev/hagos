@@ -212,7 +212,12 @@ func (rs *repoState) add(fs []finding) int {
 			continue
 		}
 		rs.Findings = append(rs.Findings, f)
-		rs.started(f.Branch, f.At)
+		// Only mistakes count against a rule. Facts and your corrections
+		// come when the worktree is removed, and must not start a branch
+		// that is gone.
+		if f.Kind == kindMistake && f.From != fromYou {
+			rs.started(f.Branch, f.At)
+		}
 		n++
 	}
 	return n

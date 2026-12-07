@@ -385,3 +385,34 @@ func TestRulesAreCapped(t *testing.T) {
 		t.Errorf("kept %d rules", len(rs.Rules))
 	}
 }
+
+// A branch name comes back after its worktree was removed: the new work
+// has its own start, not the old one.
+func TestABranchNameUsedAgain(t *testing.T) {
+	cfg := setup(t, "")
+	landed := time.Now().Add(-5 * 24 * time.Hour)
+	keep(t, "o/myapp", mistake("old", "sentry-1", "README not updated", landed.Add(-72*time.Hour)))
+	f := &fake{archive: strings.ReplaceAll(archiveJSON("- tests need TZ=UTC"), "you/eng-1", "sentry-1")}
+	destroyed := destroyedEvent()
+	destroyed["branch"] = "sentry-1"
+	for _, ev := range []map[string]any{
+		{"id": "s1", "type": "started", "at": landed.Add(-96 * time.Hour), "repo": "o/myapp", "worktree": "eng-1", "branch": "sentry-1"},
+		destroyed, // its learned.md does not start the branch again
+		{"id": "s2", "type": "started", "at": landed.Add(time.Hour), "repo": "o/myapp", "worktree": "eng-1", "branch": "sentry-1"},
+	} {
+		if _, err := handle(t, f, cfg, ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rs, _ := loadRepo("o/myapp")
+	if !rs.Branches["sentry-1"].Equal(landed.Add(time.Hour)) || len(rs.facts()) != 1 {
+		t.Fatalf("branches = %v, facts %+v", rs.Branches, rs.facts())
+	}
+	keep(t, "o/myapp", mistake("new", "sentry-1", "README still old", landed.Add(48*time.Hour)))
+	rs, _ = loadRepo("o/myapp")
+	rs.land("docs not updated", "run-1", 12, landed)
+	got := sinceRules(rs, []group{{Name: "docs not updated", Findings: rs.mistakes()}})
+	if len(got) != 1 || len(got[0].Findings) != 1 || got[0].Findings[0].ID != "new" {
+		t.Errorf("since = %+v", got)
+	}
+}

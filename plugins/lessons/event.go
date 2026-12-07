@@ -78,7 +78,10 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	var from string
 	switch ev.Type {
 	case "destroyed":
-		return handleDestroyed(ctx, w, ev, log)
+		if err := handleDestroyed(ctx, w, ev, log); err != nil {
+			return err
+		}
+		return forgetBranch(ev)
 	case "started":
 		return handleStarted(ev)
 	case "review":
@@ -149,6 +152,32 @@ func handleStarted(ev event) error {
 	if !rs.started(ev.Branch, at) {
 		return nil
 	}
+	return rs.save(time.Now())
+}
+
+// forgetBranch drops when the work on a removed worktree's branch
+// started: the branch is deleted with it, and new work may get the same
+// name later. The merged event of that worktree comes before this.
+func forgetBranch(ev event) error {
+	if ev.Branch == "" {
+		return nil
+	}
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := os.Stat(repoFile(ev.Repo)); err != nil {
+		return nil
+	}
+	rs, err := loadRepo(ev.Repo)
+	if err != nil {
+		return err
+	}
+	if _, ok := rs.Branches[ev.Branch]; !ok {
+		return nil
+	}
+	delete(rs.Branches, ev.Branch)
 	return rs.save(time.Now())
 }
 
