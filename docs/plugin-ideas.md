@@ -40,6 +40,8 @@ Not built yet.
 
 Core: nothing. Config per repo: `url`, `pages`.
 
+How it would know of the deploy: [deploy-plan.md](deploy-plan.md).
+
 ## 3. lessons: review findings become rules ([#84](https://github.com/hanse/agentctl/issues/84))
 
 Built: `plugins/lessons/`, see the README. The findings are sorted in kinds once a week, by Claude Haiku, not as they come: it sees them all at once, and it costs one call per repo and week (two when facts from several agents came in). The agent gets them through the plugin's own `resolve`, so they land in `.agentctl/context.md` as JSON, not in the prompt.
