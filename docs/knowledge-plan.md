@@ -86,7 +86,7 @@ New autopilot config: `plan = true` (default, when `plan_gate` is on in the repo
 2. **Done.** lessons: `destroyed` (corrections, learned.md), human comments, `kind`, `notes`. The hook keeps learned.md at once; your messages wait for the watch, which asks haiku, since the event hook has 30 seconds and a failed event holds the plugin's next ones. Core: `archive show <name>@<machine>`, `learned` in its `-o json`, and `agentctl plugin <name>` passes on all that follows (also `-o json`).
 3. **Done.** Core: `plan_gate`, the prompt, `plan` in `info`, the notification. `.agentctl.toml` and `-c` can only make `plan_gate` stricter. `info` also has `plan_gate`, and `plan.ready` (newer than the last commit, no prompt since), which is what the notification uses.
 4. **Done.** autopilot: the gate, with notes. A plan below `min_confidence`, or one cut at 64 KB, goes to you without a model call. A start gets one go-ahead; a plan after that is for you. When it asks, you get the notification, and the watch's "has a plan ready" too. Only work autopilot answers anyway: loop and plugin work (or `own = true`), not at `autonomy = "local"`.
-5. lessons: the weekly sections, check before rule, effect.
+5. **Done.** lessons: the weekly sections, check before rule, effect. Facts are grouped by Haiku in a second call, only when facts came from `min` branches. Your corrections are their own section, no longer grouped with the mistakes. All kinds of a merged weekly PR count as having a rule. A kind with a rule goes again when it came up on `min` branches after the rule; only those findings go. `check` shows it too.
 
 Each step is its own PR, and each is useful without the next.
 

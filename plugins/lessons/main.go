@@ -1,12 +1,14 @@
 // Command agentctl-lessons is the agentctl plugin that turns review findings
-// into rules in CLAUDE.md. It keeps what the reviews of agents' branches
-// found, what bots and people said on their PRs, what you told the agents
-// and what they had to find out (learned.md), per repo. The facts and your
-// corrections are notes the next agents can get at once. Once a week it groups
-// them with a cheap model and starts an agent per repo with the kinds that
-// came up most: "Add rules to CLAUDE.md so these do not happen again". It
-// talks to agentctl as docs/plugins-plan.md says, and does not import
-// agentctl.
+// into checks and rules in CLAUDE.md. It keeps what the reviews of agents'
+// branches found, what bots and people said on their PRs, what you told the
+// agents and what they had to find out (learned.md), per repo. The facts and
+// your corrections are notes the next agents can get at once. Once a week it
+// groups them with a cheap model and starts an agent per repo with the kinds
+// of mistakes that came up most, the facts several agents found and your
+// corrections: "Add a check, or else a rule in CLAUDE.md". When that PR is
+// merged it keeps when each kind's rule landed, and the next weeks show if
+// the kind still comes up. It talks to agentctl as docs/plugins-plan.md
+// says, and does not import agentctl.
 package main
 
 import (
@@ -22,9 +24,10 @@ import (
 	"time"
 )
 
-const usage = `agentctl-lessons: the agentctl plugin that turns review findings into rules in CLAUDE.md
+const usage = `agentctl-lessons: the agentctl plugin that turns review findings into checks and rules in CLAUDE.md
 
-  agentctl-lessons show [repo]   the findings kept per repo, or the ones of one repo not yet used
+  agentctl-lessons show [repo]   the findings kept per repo, or the ones of one repo not yet used,
+                                 and if the rules of earlier weeks worked
   agentctl-lessons notes <repo> [-o json]
                                  the facts and your corrections of a repo not yet in a weekly PR
   agentctl-lessons check [repo]  group the findings now and say what would start (starts nothing)
@@ -40,7 +43,7 @@ Run them as agentctl plugin lessons <command>. Turn it on in
   [plugins.lessons]
   day = "monday"     # the day the agents start; default monday
   hour = 9           # the hour (local time); default 9
-  min = 2            # branches a kind of finding must come up on to become a rule; default 2
+  min = 2            # branches a kind of mistake must come up on, and agents a fact must come from; default 2
   model = "haiku"    # the model that groups the findings; default haiku
   ship = true        # the agent opens a PR; default true
   repos = []         # only these repos (owner/name); default all
@@ -236,7 +239,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if len(cfg.Repos) > 0 {
 		which = strings.Join(cfg.Repos, ", ")
 	}
-	lines := []doctorLine{{OK: true, Text: fmt.Sprintf("keeps findings of %s; starts agents %s at %02d:00 for kinds found on %d branches or more", which, cfg.weekday, cfg.hour, cfg.Min)}}
+	lines := []doctorLine{{OK: true, Text: fmt.Sprintf("keeps findings of %s; starts agents %s at %02d:00 for kinds of mistakes found on %d branches or more, facts %d agents found, and your corrections", which, cfg.weekday, cfg.hour, cfg.Min, cfg.Min)}}
 	help, err := w.run(ctx, "", "", "claude", "--help")
 	switch {
 	case err != nil:

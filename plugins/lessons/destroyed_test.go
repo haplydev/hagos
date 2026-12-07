@@ -192,7 +192,8 @@ func TestPendingWhenTheModelFails(t *testing.T) {
 	}
 }
 
-// The weekly run groups the mistakes; facts wait for the notes.
+// The weekly run groups the mistakes apart from the facts, and facts of
+// one agent are no group.
 func TestWeeklyRunLeavesTheFacts(t *testing.T) {
 	cfg := setup(t, "")
 	f := &fake{archive: archiveJSON("- tests need TZ=UTC\n- the API is on :8080")}
@@ -202,7 +203,8 @@ func TestWeeklyRunLeavesTheFacts(t *testing.T) {
 	if got := rs.mistakes(); len(got) != 1 || got[0].Title != "README not updated" {
 		t.Errorf("mistakes = %+v", got)
 	}
-	// Two facts are not two mistakes: no model, no agent.
+	// Two facts of one agent are not two mistakes, and not a fact two
+	// agents found: no model, no agent.
 	var out bytes.Buffer
 	if err := check(context.Background(), f.world(), cfg, nil, &out); err != nil || len(f.asked) != 0 {
 		t.Errorf("check: %v, asked %d\n%s", err, len(f.asked), out.String())
