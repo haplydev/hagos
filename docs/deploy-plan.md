@@ -6,6 +6,8 @@ Where the code went another way than the plan below:
 
 - **The answer is `202 {"number": 12, "duplicate": false}`**, not the event id. An event id is also the cursor of `agentctl events`, so it is made when the event is sent, after the PRs are found. An id made at the answer could be older than events sent while git ran, and a program that reads the log would miss the deploy. `number` is in the event too, as `deploy.number`, and the sender's own id as `deploy.id`.
 - **The watch follows the PRs also when no plugin wants `deployed`**, once the hook got a deploy in the last 30 days, so `agentctl events` has the PRs too.
+- **A deploy waits for the PRs.** The watch asks GitHub about the PRs once a minute, so a PR merged right before the deploy may not be in the table yet, and the next deploy would compare with this commit: the PR would never be in an event. So the event waits until a look at the repo's PRs started after the deploy (the deploy asks for one at once), and a failed `git fetch` is tried again. After 5 minutes it goes out with what is known, and `prs_unknown` says why. A repo with no worktree has nothing left to look up, and does not wait.
+- **The same `id` is one deploy per env and app**, not per repo: one CI run may deploy staging, then production.
 - **The body may not have fields agentctl does not know** (`400`), so a typo like `previos` is not lost without a word.
 - **Tailscale was tested** (1.102, with `serve`, the same mount as `funnel`): it cuts the mount path off and adds the rest to the target. So `--set-path /hooks/deploy http://127.0.0.1:8399/hooks/deploy` is right, and the request gets there as `/hooks/deploy`.
 

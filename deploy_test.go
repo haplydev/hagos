@@ -88,7 +88,8 @@ func newDeployTest(t *testing.T) *deployTest {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("AGENTCTL_MACHINE", "mac")
 	events.set(map[string][]string{"fake": {"deployed", "deploy_failed"}})
-	t.Cleanup(func() { events.set(map[string][]string{}); deploysUsed.Store(false) })
+	prLooks = newPRLookLog()
+	t.Cleanup(func() { events.set(map[string][]string{}); deploysUsed.Store(false); prLooks = newPRLookLog() })
 	primary, _, run := gitRepoWithOrigin(t)
 	tok, _, err := hookToken(false)
 	if err != nil {
@@ -126,12 +127,14 @@ func (dt *deployTest) post(body, token string) (int, map[string]any) {
 	return rec.Code, out
 }
 
-// deploy posts a deploy, sends its event, and gives the events sent.
+// deploy posts a deploy, sends its event, and gives the events sent. The
+// watch has looked at the PRs after the deploy came.
 func (dt *deployTest) deploy(body string) []pluginEvent {
 	dt.t.Helper()
 	if code, out := dt.post(body, dt.token); code != http.StatusAccepted {
 		dt.t.Fatalf("%s: %d %v", body, code, out)
 	}
+	prLooks.record(time.Now(), map[string]bool{}, nil)
 	(&deployRunner{}).drain(context.Background(), "o/app")
 	evs := loadEventQueue("fake")
 	_ = saveEventQueue("fake", nil)
@@ -306,16 +309,32 @@ func TestDeployEvents(t *testing.T) {
 		t.Errorf("after a fetch: PRs %v, previous %s", got, ev.Deploy.Previous)
 	}
 
-	// A commit that is nowhere still gives its event, without PRs.
+	// One CI run (its id) deploys staging, then production: two deploys.
+	ev = one(dt.deploy(`{"repo":"o/app","env":"staging","commit":"` + c6 + `","id":"ci-1"}`))
+	if ev.Deploy.Env != "staging" {
+		t.Errorf("staging: %+v", ev.Deploy)
+	}
+	ev = one(dt.deploy(`{"repo":"o/app","commit":"` + c6 + `","id":"ci-1"}`))
+	if ev.Deploy.Env != "production" || ev.Deploy.ID != "ci-1" {
+		t.Errorf("production with the same id: %+v", ev.Deploy)
+	}
+
+	// A commit that is nowhere: tried again until deployWaitMax, then the
+	// event goes out and says the PRs are unknown.
+	defer func(w, r time.Duration) { deployWaitMax, deployRetryMin = w, r }(deployWaitMax, deployRetryMin)
+	deployWaitMax, deployRetryMin = 300*time.Millisecond, 50*time.Millisecond
 	nowhere := strings.Repeat("b", 40)
 	ev = one(dt.deploy(`{"repo":"o/app","commit":"` + nowhere + `"}`))
-	if ev.Type != "deployed" || len(ev.PRs) != 0 || ev.Deploy.Rollback {
+	if ev.Type != "deployed" || len(ev.PRs) != 0 || ev.Deploy.Rollback || !strings.Contains(ev.PRsUnknown, "no commit bbbbbbbbbbbb") {
 		t.Errorf("unknown commit: %+v", ev)
+	}
+	if got := ev.describe(); !strings.HasSuffix(got, "PRs unknown") {
+		t.Errorf("describe = %q", got)
 	}
 
 	// All of them are in the log too.
 	logged, _ := readEventLog(0)
-	if len(logged) != 10 {
+	if len(logged) != 12 {
 		t.Errorf("log has %d events", len(logged))
 	}
 }
@@ -330,6 +349,7 @@ func TestDeploysSentAfterARestart(t *testing.T) {
 	}
 	deploysUsed.Store(false)
 	t.Cleanup(func() { deploysUsed.Store(false) })
+	prLooks.record(time.Now(), map[string]bool{}, nil)
 	dr := newDeployRunner()
 	ctx := t.Context()
 	dr.start(ctx)
@@ -362,10 +382,24 @@ func TestMergedPRsKept(t *testing.T) {
 	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
 		return map[string]ghPR{"you/a": pr}, nil
 	}
+	prLooks = newPRLookLog()
+	t.Cleanup(func() { prLooks = newPRLookLog() })
 	a := fleet.RemoteWorktree{Name: "a", Path: "/w/a", Repo: "app", GitHub: "o/app", Branch: "you/a"}
 	ew := newEventWatcher()
 	ew.check(nil, []fleet.RemoteWorktree{a}, nil)
 	ew.check(nil, []fleet.RemoteWorktree{a}, nil)
+
+	// A deploy comes: GitHub is asked at once, not after the minute.
+	deployAt := time.Now()
+	if prLooks.seenSince("o/app", deployAt) {
+		t.Error("seen before any look after the deploy")
+	}
+	prLooks.request("o/app")
+	ew.check(nil, []fleet.RemoteWorktree{a}, nil)
+	if !prLooks.seenSince("o/app", deployAt) {
+		t.Error("the look the deploy asked for is not noted")
+	}
+
 	pr.State, pr.MergeCommit.OID = "MERGED", strings.Repeat("c", 40)
 	ew.prs = map[string]prLook{}
 	ew.check(nil, nil, nil) // merged, and auto gc removed it
@@ -379,5 +413,54 @@ func TestMergedPRsKept(t *testing.T) {
 	if err := db.QueryRow(`SELECT number, sha, title FROM merged_prs WHERE repo = 'o/app'`).Scan(&n, &sha, &title); err != nil ||
 		n != 7 || sha != pr.MergeCommit.OID || title != "Fix it" {
 		t.Errorf("merged_prs: %d %s %s %v", n, sha, title, err)
+	}
+}
+
+// A deploy that comes right after a merge, before the watch asked GitHub
+// about it, waits for that look, and asks for it at once.
+func TestDeployWaitsForTheMergedPRs(t *testing.T) {
+	dt := newDeployTest(t)
+	defer func(r time.Duration) { deployRetryMin = r }(deployRetryMin)
+	deployRetryMin = 20 * time.Millisecond
+	c1 := dt.commit(dt.primary, "one")
+	dt.deploy(`{"repo":"o/app","commit":"` + c1 + `"}`)
+	c2 := dt.commit(dt.primary, "PR 1")
+
+	// The watch follows o/app (a worktree there), and last asked GitHub
+	// before this deploy.
+	before := time.Now().Add(-time.Minute)
+	followed := map[string]bool{"o/app": true}
+	prLooks.record(before, followed, map[string]time.Time{"o/app": before})
+	if code, out := dt.post(`{"repo":"o/app","commit":"`+c2+`"}`, dt.token); code != 202 {
+		t.Fatalf("%d %v", code, out)
+	}
+	done := make(chan struct{})
+	go func() { (&deployRunner{}).drain(context.Background(), "o/app"); close(done) }()
+	time.Sleep(150 * time.Millisecond)
+	if evs := loadEventQueue("fake"); len(evs) != 0 {
+		t.Fatalf("sent before the PRs were looked up: %+v", evs)
+	}
+	if !prLooks.takeAsk("o/app") {
+		t.Error("the deploy did not ask for a look now")
+	}
+	// A look that answered for another repo only is not enough.
+	now := time.Now()
+	prLooks.record(now, followed, map[string]time.Time{"o/other": now})
+	time.Sleep(100 * time.Millisecond)
+	if evs := loadEventQueue("fake"); len(evs) != 0 {
+		t.Fatalf("sent before o/app was looked up: %+v", evs)
+	}
+
+	// The look finds the merge.
+	keepMergedPRs([]worktreeState{{GitHub: "o/app", PR: 1, PRState: "MERGED", PRCommit: c2}}, time.Now())
+	prLooks.record(time.Now(), followed, map[string]time.Time{"o/app": time.Now()})
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the deploy still waits")
+	}
+	evs := loadEventQueue("fake")
+	if len(evs) != 1 || jsonString(prNumbers(evs[0])) != "[1]" || evs[0].PRsUnknown != "" {
+		t.Fatalf("events = %+v", evs)
 	}
 }

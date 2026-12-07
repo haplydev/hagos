@@ -75,7 +75,7 @@ var migrations = []string{
 		done      INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX deploys_by_app ON deploys (repo, env, app, id);
-	CREATE INDEX deploys_by_sender ON deploys (repo, sender_id);
+	CREATE INDEX deploys_by_sender ON deploys (repo, env, app, sender_id);
 	CREATE INDEX deploys_pending ON deploys (done, repo, id);`,
 }
 

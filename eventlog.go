@@ -226,6 +226,8 @@ func (ev pluginEvent) describe() string {
 				s += config.FirstNonEmpty(ev.Error, "failed")
 			case d.Rollback:
 				s += "rollback"
+			case len(ev.PRs) == 0 && ev.PRsUnknown != "":
+				s += "PRs unknown"
 			case len(ev.PRs) == 0:
 				s += "no PRs"
 			default:
@@ -234,6 +236,9 @@ func (ev pluginEvent) describe() string {
 					nums = append(nums, fmt.Sprintf("#%d", p.Number))
 				}
 				s += strings.Join(nums, " ")
+				if ev.PRsUnknown != "" {
+					s += ", maybe more"
+				}
 			}
 			return s
 		}

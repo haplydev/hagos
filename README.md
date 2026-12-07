@@ -449,7 +449,7 @@ curl -X POST http://127.0.0.1:8399/hooks/deploy \
 | `previous` | | The commit that was live before. Without it, agentctl uses the last *succeeded* deploy it got for the same repo, env and app. |
 | `status` | | `succeeded` (default) or `failed`. |
 | `error` | | With `failed`: why, at most 4000 bytes. |
-| `id` | | Your own id for this deploy. The same id twice is one deploy (ids are kept 30 days). |
+| `id` | | Your own id for this deploy. The same id twice for the same env and app is one deploy (ids are kept 30 days). A CI run id that deploys staging and then production is two deploys. |
 
 Answers: `202 {"number": 12, "duplicate": false}` when it is taken (agentctl finds the PRs after it answers, so you never wait on git), `400` with what is wrong (do not try again), `401` without the right token. No answer means the watch service is down: try again later. agentctl does not keep deploys it never got.
 
@@ -465,6 +465,7 @@ The event:
 ```
 
 - `prs` are the agent PRs the watch saw merged in the last 30 days (with their merge commit) that are in `commit` and not in `previous`. They come from agentctl's own table, never from the body. A commit the repo does not have yet costs one `git fetch`.
+- A PR merged right before the deploy may not be in the table yet. So the event waits until the watch has asked GitHub about the repo's PRs after the deploy came (the deploy asks for that at once, so it is seconds). A `git fetch` that fails is tried again. After 5 minutes the event goes out with the PRs it knows, and `prs_unknown` says why some may be missing. Without `prs_unknown`, `prs` is all of them.
 - The first deploy of a repo, env and app with no `previous` only notes the commit: `prs: []`. Else 30 days of PRs would all be news.
 - Back to an older commit is `rollback: true`, with `prs: []`. The same commit again is a redeploy: `prs: []`.
 - A retry is one deploy: with `id`, the same id; without, the same commit and status as the last deploy of that app.

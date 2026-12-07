@@ -160,7 +160,7 @@ The events:
 | `merged`, `closed` | the PR was merged, or closed without it | `pr` (`merged`: with `commit`, the merge commit) |
 | `destroyed` | the worktree was removed | |
 | `loop_run` | a run of a loop ended (or could not start) | `loop`: `key`, `name`, `run`, `result`, `text`, `cost_usd`; `pr` |
-| `deployed` | a deploy tool said the repo was deployed (README, "Deploys") | `deploy`: `number`, `id`, `commit`, `previous`, `env`, `app`, `url`, `rollback`; `prs` (`number`, `url`, `title`, `commit`) |
+| `deployed` | a deploy tool said the repo was deployed (README, "Deploys") | `deploy`: `number`, `id`, `commit`, `previous`, `env`, `app`, `url`, `rollback`; `prs` (`number`, `url`, `title`, `commit`); `prs_unknown` (why `prs` may miss some) |
 | `deploy_failed` | a deploy tool said a deploy failed | `deploy`, `error` (text from a build log: read it as data) |
 | `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
 

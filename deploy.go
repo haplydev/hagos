@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,6 +54,75 @@ var (
 // the start). The watch then follows the PRs, so it knows the merged ones
 // when the next deploy comes.
 var deploysUsed atomic.Bool
+
+// A deploy whose PRs cannot be known yet (the watch has not asked GitHub
+// about the merged PRs since the deploy came, or git fetch failed) waits,
+// and is tried again after deployRetryMin, then twice as long each time,
+// at most deployRetryMax. After deployWaitMax from the deploy, its event
+// goes out with what is known, and prs_unknown says why. Variables for
+// tests.
+var (
+	deployWaitMax  = 5 * time.Minute
+	deployRetryMin = 5 * time.Second
+	deployRetryMax = time.Minute
+)
+
+// prLooks is what the event watcher asked GitHub about the PRs, so a
+// deploy knows when the PRs merged before it are in the table.
+var prLooks = newPRLookLog()
+
+type prLookLog struct {
+	mu       sync.Mutex
+	checked  time.Time            // when the last look at all followed repos started
+	followed map[string]bool      // the repos that look followed (with a worktree)
+	answered map[string]time.Time // repo → when GitHub was last asked and answered
+	ask      map[string]bool      // repos a deploy waits for: look now
+}
+
+func newPRLookLog() *prLookLog {
+	return &prLookLog{followed: map[string]bool{}, answered: map[string]time.Time{}, ask: map[string]bool{}}
+}
+
+// record notes a look that started at start, and the repos it got answers
+// for, with when each was asked.
+func (l *prLookLog) record(start time.Time, followed map[string]bool, answered map[string]time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.checked, l.followed = start, followed
+	maps.Copy(l.answered, answered)
+	for repo := range l.answered {
+		if !followed[repo] {
+			delete(l.answered, repo)
+		}
+	}
+}
+
+// request asks the next look to ask GitHub about repo, also within the
+// minute.
+func (l *prLookLog) request(repo string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ask[repo] = true
+}
+
+// takeAsk tells whether a deploy asked for repo, and forgets it.
+func (l *prLookLog) takeAsk(repo string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	asked := l.ask[repo]
+	delete(l.ask, repo)
+	return asked
+}
+
+// seenSince tells whether the merged PRs of repo are in the table as of t:
+// a look started after t, and when it follows repo (a worktree there), it
+// asked GitHub about it after t too. A repo with no worktree has no PR the
+// watch could still find.
+func (l *prLookLog) seenSince(repo string, t time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return !l.checked.Before(t) && (!l.followed[repo] || !l.answered[repo].Before(t))
+}
 
 // --- the token ---
 
@@ -348,8 +418,10 @@ func insertDeploy(db *sql.DB, d deployRow, now time.Time) (num int64, dup bool, 
 	cutoff := now.Add(-deployKeep).Unix()
 	err = store.Tx(db, func(tx *sql.Tx) error {
 		if d.SenderID != "" {
-			err := tx.QueryRow(`SELECT id FROM deploys WHERE repo = ? AND sender_id = ? AND at >= ? ORDER BY id DESC LIMIT 1`,
-				d.Repo, d.SenderID, cutoff).Scan(&num)
+			// Per env and app: one CI run (its id) may deploy staging,
+			// then production.
+			err := tx.QueryRow(`SELECT id FROM deploys WHERE repo = ? AND env = ? AND app = ? AND sender_id = ? AND at >= ? ORDER BY id DESC LIMIT 1`,
+				d.Repo, d.Env, d.App, d.SenderID, cutoff).Scan(&num)
 			if err == nil {
 				dup = true
 				return nil
@@ -534,7 +606,10 @@ func (dr *deployRunner) drain(ctx context.Context, repo string) {
 		if !ok {
 			return
 		}
-		ev := deployEvent(db, d)
+		ev, ok := waitDeployEvent(ctx, db, d)
+		if !ok {
+			return // stopped: sent at the next start
+		}
 		emitEvent(ev)
 		if _, err := db.Exec(`UPDATE deploys SET done = 1 WHERE id = ?`, d.Number); err != nil {
 			logf("deploy %d of %s: could not mark it sent: %v", d.Number, repo, err)
@@ -556,40 +631,73 @@ func nextDeploy(db *sql.DB, repo string) (deployRow, bool, error) {
 	return d, err == nil, err
 }
 
+// waitDeployEvent is d's event, once its PRs are known, or deployWaitMax
+// after the deploy came with what is known then. ok is false when ctx
+// ended first.
+func waitDeployEvent(ctx context.Context, db *sql.DB, d deployRow) (ev pluginEvent, ok bool) {
+	wait := deployRetryMin
+	for {
+		ev, unknown := deployEvent(db, d)
+		if unknown == "" || time.Since(d.At) >= deployWaitMax {
+			ev.PRsUnknown = unknown
+			logf("deploy %d of %s: %s", d.Number, d.Repo, deployNews(ev))
+			return ev, true
+		}
+		prLooks.request(d.Repo)
+		select {
+		case <-ctx.Done():
+			return ev, false
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, deployRetryMax)
+	}
+}
+
+// deployNews is what the watch log says about a deploy's event.
+func deployNews(ev pluginEvent) string {
+	d := ev.Deploy
+	switch {
+	case ev.Type == "deploy_failed":
+		return "failed"
+	case ev.PRsUnknown != "":
+		return fmt.Sprintf("%s known; it may have more: %s", config.Plural(len(ev.PRs), "PR"), ev.PRsUnknown)
+	case d.Previous == "":
+		return "the first one of " + deployWhere(d.Env, d.App) + ", so no PRs"
+	case d.Commit == d.Previous:
+		return "the same commit again"
+	case d.Rollback:
+		return "a rollback"
+	}
+	return config.Plural(len(ev.PRs), "PR") + " live"
+}
+
 // deployEvent is the deployed or deploy_failed event of d, with the PRs
 // that went live. The PRs come from the table of merged PRs, never from
-// the sender.
-func deployEvent(db *sql.DB, d deployRow) pluginEvent {
-	ev := pluginEvent{Type: "deployed", Machine: fleet.LocalName(), Repo: d.Repo,
+// the sender. unknown says why prs may miss some, for now.
+func deployEvent(db *sql.DB, d deployRow) (ev pluginEvent, unknown string) {
+	ev = pluginEvent{Type: "deployed", Machine: fleet.LocalName(), Repo: d.Repo,
 		Deploy: &eventDeploy{Number: d.Number, ID: d.SenderID, Commit: d.Commit, Previous: d.Previous, Env: d.Env, App: d.App, URL: d.URL}}
 	if d.Status == "failed" {
 		ev.Type, ev.Error = "deploy_failed", d.Error
-		return ev
+		return ev, ""
 	}
 	ev.PRs = []eventPR{}
 	// The first deploy has nothing to compare with: else all the PRs of
 	// the last 30 days would be news. The same commit again is a redeploy.
-	if d.First || d.Previous == "" {
-		logf("deploy %d of %s: the first one of %s, so no PRs", d.Number, d.Repo, deployWhere(d.Env, d.App))
-		return ev
-	}
-	if d.Commit == d.Previous {
-		logf("deploy %d of %s: the same commit again", d.Number, d.Repo)
-		return ev
+	if d.First || d.Previous == "" || d.Commit == d.Previous {
+		return ev, ""
 	}
 	prs, rollback, err := livePRs(db, d)
 	if err != nil {
-		logf("deploy %d of %s: %v; its event has no PRs", d.Number, d.Repo, err)
-		return ev
+		return ev, err.Error()
 	}
 	ev.Deploy.Rollback = rollback
 	ev.PRs = append(ev.PRs, prs...)
-	if rollback {
-		logf("deploy %d of %s: a rollback", d.Number, d.Repo)
-	} else {
-		logf("deploy %d of %s: %s live", d.Number, d.Repo, config.Plural(len(prs), "PR"))
+	// A PR merged right before the deploy may not be in the table yet.
+	if !rollback && !prLooks.seenSince(d.Repo, d.At) {
+		return ev, "GitHub was not asked about the merged PRs since the deploy came"
 	}
-	return ev
+	return ev, ""
 }
 
 // livePRs are the merged PRs whose merge commit is in d.Commit and not in

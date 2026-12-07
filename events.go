@@ -99,6 +99,9 @@ type pluginEvent struct {
 	Body     string           `json:"body,omitempty"`     // notify
 	Deploy   *eventDeploy     `json:"deploy,omitempty"`   // deployed, deploy_failed
 	PRs      []eventPR        `json:"prs,omitzero"`       // deployed: the PRs that went live; [] when none
+	// deployed: why prs may miss some (git fetch failed, GitHub not asked
+	// about the merged PRs since the deploy). Empty when prs is all.
+	PRsUnknown string `json:"prs_unknown,omitempty"`
 }
 
 const eventFindingsMax = 20
@@ -601,9 +604,11 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	// deployed event needs the merged PRs), deploys come in, or auto gc:
 	// then only for its worktrees, and it gives no PR events.
 	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load()
+	var looked map[string]time.Time // the repos asked about now, and when
+	start := time.Now()
 	switch {
 	case wantPRs:
-		ew.lookUpPRs(cur, gone)
+		looked = ew.lookUpPRs(cur, gone)
 	case ew.gc != nil && len(ew.gcPaths) > 0:
 		mine := map[string]worktreeState{}
 		for key, w := range cur {
@@ -615,6 +620,11 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		maps.Copy(cur, mine)
 	}
 	ew.keepMerged(cur, gone)
+	if wantPRs {
+		// After keepMerged: a deploy that waits for this look finds its
+		// merged PRs in the table.
+		prLooks.record(start, followedRepos(cur, gone), looked)
+	}
 	if had {
 		for _, ev := range diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews) {
 			emitEvent(ev)
@@ -711,8 +721,11 @@ func prEventsBetween(o, c worktreeState) []pluginEvent {
 
 // lookUpPRs fills in each worktree's PR: one GitHub call per repo, at most
 // once a minute. A repo with a worktree that just went is asked at once,
-// so a PR that auto gc removed after its merge still gives merged.
-func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeState) {
+// so a PR that auto gc removed after its merge still gives merged, and so
+// is one a deploy waits for (prLooks.ask). looked are the repos GitHub
+// answered for now, with when it was asked.
+func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeState) (looked map[string]time.Time) {
+	looked = map[string]time.Time{}
 	branches := map[string][]string{}
 	now := map[string]bool{}
 	for _, w := range cur {
@@ -732,15 +745,17 @@ func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeS
 	}
 	for _, slug := range config.SortedKeys(branches) {
 		look := ew.prs[slug]
-		fresh := now[slug] || time.Since(look.at) >= prLookEvery ||
+		fresh := now[slug] || prLooks.takeAsk(slug) || time.Since(look.at) >= prLookEvery ||
 			slices.ContainsFunc(branches[slug], func(b string) bool { _, ok := look.byBranch[b]; return !ok })
 		if fresh {
+			start := time.Now()
 			found, err := lookupPRs(slug, branches[slug])
 			if err != nil {
 				ew.warnOnce("events: PRs of " + slug + ": " + err.Error())
 			} else {
 				look = prLook{at: time.Now(), byBranch: found}
 				ew.prs[slug] = look
+				looked[slug] = start
 			}
 		}
 		set := func(w *worktreeState) {
@@ -765,6 +780,24 @@ func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeS
 			delete(ew.prs, slug)
 		}
 	}
+	return looked
+}
+
+// followedRepos are the repos whose PRs the watch follows: the ones with a
+// worktree, now or just gone.
+func followedRepos(cur map[string]worktreeState, gone []worktreeState) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range cur {
+		if w.GitHub != "" && w.Branch != "" {
+			out[w.GitHub] = true
+		}
+	}
+	for _, g := range gone {
+		if g.GitHub != "" && g.Branch != "" {
+			out[g.GitHub] = true
+		}
+	}
+	return out
 }
 
 func (ew *eventWatcher) warnOnce(msg string) {
