@@ -675,6 +675,20 @@ func TestCheckSaysWhenNothingToStart(t *testing.T) {
 		t.Errorf("a project whose org failed got a count:\n%s", out)
 	}
 
+	// A search cut at its limit gives a count that may be low.
+	delete(f.errs, "other")
+	f.issues = map[string][]issue{}
+	for i := range searchLimit {
+		f.issues["other new"] = append(f.issues["other new"], mkIssue(fmt.Sprint(2000+i), fmt.Sprintf("WEB-%dX", i), "web", 1))
+	}
+	out = check()
+	if want := fmt.Sprintf("other/web: %d or more new or regressed issues\n", searchLimit); !strings.Contains(out, want) {
+		t.Errorf("check does not say %q:\n%s", want, out)
+	}
+	if !strings.Contains(out, "my-org/api: 0 new or regressed issues\n") {
+		t.Errorf("a cut search in one org changed another org's count:\n%s", out)
+	}
+
 	// The watch log stays quiet on an empty round.
 	delete(f.errs, "other")
 	f.issues = map[string][]issue{}

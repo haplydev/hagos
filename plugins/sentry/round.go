@@ -109,10 +109,12 @@ func (r *round) run(ctx context.Context) error {
 	now := r.w.now()
 	orgs := r.cfg.orgs()
 	var news []found
-	// For check's summary: what each project's search gave, and the
+	// For check's summary: what each project's search gave, the projects
+	// whose search was cut at its limit (they may have more), and the
 	// projects that had their first look or no answer, which have a line
 	// of their own.
 	issues := map[string]int{}
+	cut := map[string]bool{}
 	would := map[string]int{}
 	ownLine := map[string]bool{}
 	for _, org := range slices.Sorted(maps.Keys(orgs)) {
@@ -126,6 +128,11 @@ func (r *round) run(ctx context.Context) error {
 				ownLine[p.name()] = true
 			}
 			continue
+		}
+		if !complete {
+			for _, p := range orgs[org] {
+				cut[p.name()] = true
+			}
 		}
 		seen := map[string]string{} // key → kind, in this round's searches
 		noted := map[string]int{}   // project → issues noted on its first look
@@ -204,7 +211,13 @@ func (r *round) run(ctx context.Context) error {
 			if ownLine[p.name()] {
 				continue
 			}
-			line := fmt.Sprintf("%s: %d new or regressed %s", p.name(), issues[p.name()], plural(issues[p.name()], "issue"))
+			n := issues[p.name()]
+			count := fmt.Sprintf("%d new or regressed %s", n, plural(n, "issue"))
+			if cut[p.name()] {
+				// Sentry gave as many as it may: there can be more.
+				count = fmt.Sprintf("%d or more new or regressed issues", n)
+			}
+			line := fmt.Sprintf("%s: %s", p.name(), count)
 			if n := would[p.name()]; n > 0 {
 				line += fmt.Sprintf(", %d would start", n)
 			}
