@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -297,6 +298,7 @@ func (a *app) sendReview(t *target, reviewer string) error {
 	}
 	if n == 0 {
 		fmt.Println("The reviewer found nothing important. Nothing to send.")
+		clearSendWaiting(t.path)
 		return nil
 	}
 	author := a.authorAgent(t, reviewer)
@@ -309,8 +311,44 @@ func (a *app) sendReview(t *target, reviewer string) error {
 	if err := a.sendFindings(t, author); err != nil {
 		return err
 	}
+	clearSendWaiting(t.path)
 	fmt.Printf("Sent the review to %s. It is working on the findings.\n", config.FirstNonEmpty(author.Name, author.PaneID))
 	return nil
+}
+
+// clearSendWaiting notes that the findings an auto review left for the
+// author went by hand (review --send), so the watch does not send them
+// again and feedback no longer waits for them.
+func clearSendWaiting(worktree string) {
+	if st := loadAuto(worktree); st.SendWaiting {
+		st.SendWaiting = false
+		saveAuto(worktree, st)
+	}
+}
+
+// reviewWaiting says whether an auto review's findings wait for the
+// author: the watch hands them over once it has been idle for a while.
+// Only with auto_review on, as the watch sends them only then.
+func reviewWaiting(t *target) bool {
+	return t.cfg.AutoReview && loadAuto(t.path).SendWaiting
+}
+
+// reviewerRunning says whether a reviewer works in t's workspace now, or
+// waits for input there: an agent in a "review" tab that is working or
+// blocked. False when the backend cannot say.
+func (a *app) reviewerRunning(t *target) bool {
+	if t.ws == "" || a.h == nil {
+		return false
+	}
+	agents, err := a.h.Agents()
+	if err != nil {
+		return false
+	}
+	tabs, _ := a.h.Tabs(t.ws)
+	reviewTabs := reviewTabsOf(tabs)
+	return slices.ContainsFunc(agents, func(ag mux.Agent) bool {
+		return ag.WorkspaceID == t.ws && reviewTabs[ag.TabID] && (ag.AgentStatus == "working" || ag.AgentStatus == "blocked")
+	})
 }
 
 // authorAgent is the agent in the worktree's workspace that is not a reviewer.
@@ -468,18 +506,7 @@ type earlierReview struct {
 // shownReview is the worktree's review for -o json. No review yet is no
 // error there: the state says so.
 func (a *app) shownReview(t *target) reviewOutput {
-	reviewing := false
-	if agents, err := a.h.Agents(); err == nil && t.ws != "" {
-		tabs, _ := a.h.Tabs(t.ws)
-		for _, ag := range agents {
-			for _, tab := range tabs {
-				if tab.Label == "review" && tab.TabID == ag.TabID && (ag.AgentStatus == "working" || ag.AgentStatus == "blocked") {
-					reviewing = true
-				}
-			}
-		}
-	}
-	state, _ := reviewStateOf(reviewState(t, reviewing))
+	state, _ := reviewStateOf(reviewState(t, a.reviewerRunning(t)))
 	out := reviewOutput{Name: filepath.Base(t.path), State: state, Findings: []fleet.ReviewFinding{}, Earlier: []earlierReview{}}
 	path := filepath.Join(t.path, reviewFile)
 	if data, err := os.ReadFile(path); err == nil {

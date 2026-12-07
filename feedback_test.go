@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/mux"
 )
@@ -267,6 +269,102 @@ func TestHandOverConflict(t *testing.T) {
 	}
 	if got := feedbackWhat(2, "comment", "main"); got != "2 comments and merge conflicts with main" {
 		t.Errorf("feedbackWhat = %q", got)
+	}
+}
+
+// agentctl feedback refuses while a reviewer works or waits for input, so
+// the author does not fix comments under it. --show still lists them.
+func TestFeedbackRefusesWhileReviewing(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	_, wt, _ := gitRepoWithOrigin(t)
+	// git and no gh: a run that gets past the check stops there.
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(gitPath, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	for _, c := range []struct {
+		status string
+		show   bool
+		want   string
+	}{
+		{"working", false, "a reviewer is running in feat; run agentctl feedback feat again when the review is done"},
+		{"blocked", false, "a reviewer is running in feat"},
+		{"working", true, "feedback needs the GitHub CLI"},
+		{"idle", false, "feedback needs the GitHub CLI"},
+		{"done", false, "feedback needs the GitHub CLI"},
+	} {
+		h := newPromptMux("idle")
+		h.author.Cwd = wt
+		h.reviewer.AgentStatus = c.status
+		a := &app{h: h, o: options{show: c.show}, cfg: config.Default()}
+		if err := a.feedback([]string{wt}); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("reviewer %s, show %v: err = %v, want %q", c.status, c.show, err, c.want)
+		}
+		if len(h.prompts) > 0 {
+			t.Errorf("reviewer %s: a prompt was sent: %v", c.status, h.prompts)
+		}
+	}
+}
+
+// Findings of an auto review that wait for the author go first too, but
+// only with auto_review on: off, the watch never sends them. review --send
+// hands them over and lets feedback go on.
+func TestFeedbackRefusesWhileFindingsWait(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	primary, wt, _ := gitRepoWithOrigin(t)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(gitPath, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	saveAuto(wt, autoState{SendWaiting: true})
+	feedback := func(show bool) error {
+		h := newPromptMux("idle")
+		h.author.Cwd = wt
+		return (&app{h: h, o: options{show: show}, cfg: config.Default()}).feedback([]string{wt})
+	}
+
+	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "feedback needs the GitHub CLI") {
+		t.Errorf("auto_review off: err = %v, want it to go on", err)
+	}
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("auto_review = true\n"), 0o644)
+	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "agentctl review feat --send hands them over now") {
+		t.Errorf("findings wait: err = %v", err)
+	}
+	if err := feedback(true); err == nil || !strings.Contains(err.Error(), "feedback needs the GitHub CLI") {
+		t.Errorf("--show: err = %v, want it to go on", err)
+	}
+
+	os.WriteFile(filepath.Join(wt, reviewFile), []byte("1. first\n2. second\n"), 0o644)
+	h := newPromptMux("idle")
+	h.author.Cwd = wt
+	a := &app{h: h, cfg: config.Default()}
+	tg, err := a.resolve(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureStdout(t, func() {
+		if err := a.sendReview(tg, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(h.prompts) != 1 || loadAuto(wt).SendWaiting {
+		t.Errorf("review --send: prompts %v, send_waiting %v; want one prompt and false", h.prompts, loadAuto(wt).SendWaiting)
+	}
+	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "feedback needs the GitHub CLI") {
+		t.Errorf("after review --send: err = %v, want it to go on", err)
 	}
 }
 
