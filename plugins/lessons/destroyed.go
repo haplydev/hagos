@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	learnedMax  = 30   // lines of one learned.md kept
-	messagesMax = 30   // of your messages to one agent, the last ones
-	messageMax  = 1500 // runes of one message the model reads
+	learnedLinesMax = 30   // lines of one learned.md kept
+	messagesMax     = 30   // of your messages to one agent, the last ones
+	messageMax      = 1500 // runes of one message the model reads
 )
 
 // handleDestroyed reads the archive of a removed worktree: the lines of
@@ -93,7 +93,7 @@ func learnedFacts(ev event, a *archived, now time.Time) []finding {
 			continue
 		}
 		line = oneLine(listMark.ReplaceAllString(line, ""))
-		if line == "" || len(fs) == learnedMax {
+		if line == "" || len(fs) == learnedLinesMax {
 			continue
 		}
 		f := finding{
