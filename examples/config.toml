@@ -20,6 +20,8 @@
 # auto_merge = true              # ship turns on GitHub auto-merge for a new PR: merged when the checks pass
 # autonomy = "pr"                 # the most unattended work may do: local, draft, pr or automerge (the default);
 #                                 # auto_ship, auto_merge, auto_pr_feedback, loops and plugins stay under it
+# plan_gate = "unattended"        # the agent writes .agentctl/plan.md first and waits: off (the default),
+#                                 # unattended (loop and plugin work) or all; .agentctl.toml can only make it stricter
 # auto_pr_feedback = true         # the watch service hands new PR comments to the agent
 # pr_feedback_bots = ["coderabbitai"]  # only these bots' PR comments go to the agent (not set: all bots)
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)

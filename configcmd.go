@@ -63,6 +63,7 @@ func (a *app) configCmd(args []string) error {
 	for _, over := range cfg.OverAutonomy() {
 		fmt.Printf("#   %s\n", over)
 	}
+	fmt.Printf("# plan_gate: %s\n", cfg.PlanGateLine())
 	fmt.Println()
 
 	fmt.Print(config.Format(cfg))

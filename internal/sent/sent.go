@@ -99,25 +99,48 @@ func Record(worktree, from, text string) error {
 	return nil
 }
 
+// Last is when agentctl last sent a prompt to worktree's agent (to the
+// second), or zero when the list is missing or empty. A reviewer's start
+// prompt does not count: it went to another agent.
+func Last(worktree string) time.Time {
+	var last time.Time
+	each(worktree, func(e Entry) {
+		if e.From != FromReviewer && e.At.After(last) {
+			last = e.At
+		}
+	})
+	return last
+}
+
 // Hashes are the hashes in worktree's list. A missing file is an empty
 // list; lines that are not an entry are skipped.
 func Hashes(worktree string) map[string]bool {
 	out := map[string]bool{}
+	each(worktree, func(e Entry) {
+		if e.SHA256 != "" {
+			out[e.SHA256] = true
+		}
+	})
+	return out
+}
+
+// each calls f with each entry in worktree's list, in order. Lines that are
+// not an entry are skipped.
+func each(worktree string, f func(Entry)) {
 	_ = git.InRoot(worktree, func(root *os.Root) error {
-		f, err := root.Open(File)
+		file, err := root.Open(File)
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		sc := bufio.NewScanner(io.LimitReader(f, readMax))
+		defer file.Close()
+		sc := bufio.NewScanner(io.LimitReader(file, readMax))
 		sc.Buffer(make([]byte, 0, 4096), 64<<10)
 		for sc.Scan() {
 			var e Entry
-			if json.Unmarshal(sc.Bytes(), &e) == nil && e.SHA256 != "" {
-				out[e.SHA256] = true
+			if json.Unmarshal(sc.Bytes(), &e) == nil {
+				f(e)
 			}
 		}
 		return sc.Err() // a line too long: the lines before it still count
 	})
-	return out
 }

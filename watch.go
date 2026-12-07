@@ -284,6 +284,10 @@ func (a *app) watch() error {
 				if !ok {
 					continue
 				}
+				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && fleet.AgentEventType(old.status, ag.AgentStatus) == "done" &&
+					planReady(ag.Kind, w.Worktree.CheckoutPath) {
+					title = fleet.PlanReadyTitle
+				}
 				// Not for a reviewer: the event is about the agent that does the
 				// work. On its own goroutine: it reads the worktrees and the
 				// session log, and the notification should not wait for that.

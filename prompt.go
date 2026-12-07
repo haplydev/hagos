@@ -334,6 +334,11 @@ type worktreeInfo struct {
 	// Autonomy is the most unattended work may do in this worktree:
 	// local, draft, pr or automerge. Plugins (autopilot) follow it.
 	Autonomy string `json:"autonomy"`
+	// PlanGate is which work writes a plan first: off, unattended or all.
+	PlanGate string `json:"plan_gate"`
+	// Plan is what the agent wrote to .agentctl/plan.md; left out when it
+	// has not.
+	Plan *infoPlan `json:"plan,omitempty"`
 
 	// LastReply is what the author agent answered its last prompt, from its
 	// session log. Left out when it has not answered yet, or its harness
@@ -422,7 +427,7 @@ func (a *app) info(args []string) error {
 	name := filepath.Base(t.path)
 	in := worktreeInfo{Name: name, Machine: fleet.LocalName(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
 		Base: reviewBase(t), Vars: config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
-		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path), Autonomy: t.cfg.AutonomyLevel()}
+		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path), Autonomy: t.cfg.AutonomyLevel(), PlanGate: t.cfg.PlanGateLevel()}
 	in.Work = workOf(t, in.Base)
 	if at, ok := git.AgentStarted(t.path); ok && t.path != t.repo.Primary {
 		in.Started = &at
@@ -446,9 +451,15 @@ func (a *app) info(args []string) error {
 		in.Agent = &infoAgent{Name: ag.Name, Kind: ag.Kind, Status: ag.AgentStatus, Pane: ag.PaneID}
 		kind = ag.Kind
 	}
+	if t.path != t.repo.Primary {
+		in.Plan = readPlan(t.path)
+	}
 	if a.o.output == "json" {
 		if t.path != t.repo.Primary {
 			in.LastReply = latestReply(kind, t.path, reviewMark(t.cfg))
+			if in.Plan != nil {
+				in.Plan.Ready = planWaits(kind, t.path, reviewMark(t.cfg), in.Plan.At)
+			}
 		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
@@ -460,6 +471,9 @@ func (a *app) info(args []string) error {
 	}
 	if in.Issue != nil {
 		fmt.Printf("issue:   %s\n", in.Issue.ID)
+	}
+	if p := in.Plan; p != nil {
+		fmt.Printf("plan:    %s, written %s, confidence %s\n", planFile, p.At.Local().Format("2006-01-02 15:04"), planConfidenceText(p.Confidence))
 	}
 	if in.Agent != nil {
 		fmt.Printf("agent:   %s (%s)\n", in.Agent.Kind, in.Agent.Status)

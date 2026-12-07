@@ -227,12 +227,7 @@ func unattended(path string, loops *loop.State) bool {
 		return true
 	}
 	task := readTaskJSON(path)
-	if task == nil {
-		return false
-	}
-	_, isLoop := task.Labels[loop.LabelKey]
-	_, isPlugin := task.Labels["plugin"]
-	return isLoop || isPlugin // not Kind plugin: that is a plugin's link you started yourself
+	return task != nil && (Task{Labels: task.Labels}).Unattended()
 }
 
 // unseenReply says if one of the done agents (by tab) in a workspace has a

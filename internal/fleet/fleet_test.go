@@ -219,3 +219,27 @@ func TestRemoteNotifier(t *testing.T) {
 		t.Errorf("notifications = %q, want %q", got, want)
 	}
 }
+
+// An agent that stopped on a plan (plan_gate) has a plan ready, not work
+// done. A reviewer is never one.
+func TestRemoteNotifierPlanReady(t *testing.T) {
+	var got []string
+	rn := NewRemoteNotifier(NotifyCallbacks{
+		Notify:   func(title, body, sound, agent string) { got = append(got, title) },
+		UserAway: func() bool { return false },
+	})
+	vm := Machine{Name: "vm-1"}
+	state := func(agents ...RemoteAgent) []MachineState {
+		return []MachineState{{Machine: vm, Online: true, Event: NodeEvent{Agents: agents}}}
+	}
+	a := func(pane, status string, plan, review bool) RemoteAgent {
+		return RemoteAgent{Pane: pane, Name: "wt-" + pane, Kind: "claude", Status: status, PlanReady: plan, Review: review}
+	}
+	rn.Tick(state(a("p1", "working", false, false), a("p2", "working", false, false), a("p3", "working", false, true)))
+	rn.Tick(state(a("p1", "done", true, false), a("p2", "idle", false, false), a("p3", "done", true, true)))
+	rn.Tick(state(a("p1", "blocked", true, false), a("p2", "idle", false, false), a("p3", "done", true, true)))
+	want := []string{"wt-p1@vm-1 has a plan ready", "wt-p2@vm-1 is done", "wt-p3@vm-1 review is done", "wt-p1@vm-1 needs your input"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("notifications = %q, want %q", got, want)
+	}
+}

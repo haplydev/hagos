@@ -1063,6 +1063,9 @@ func (a *app) launchHere(task Task) error {
 	if a.r.Checkout == a.r.Primary {
 		cfg.AutoShip = "" // ship only works on a worktree branch
 		dir = ""          // nothing archives the main checkout: no sent.jsonl there
+		// No plan there: git does not leave .agentctl/ out in the main
+		// checkout, and info shows no plan for it.
+		cfg.PlanGate = config.PlanGateOff
 	}
 	agentName, err := a.startAgent(dir, pane, name, task.Prompt(cfg, vars, nil)+a.attachNote(a.r.Checkout))
 	if err != nil {

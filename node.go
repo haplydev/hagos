@@ -495,6 +495,13 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 	looker := &muxLooker{h: a.h, quiet: true}
 	last, lastAt := "", time.Time{}
 	api, apiAt := "", time.Time{}
+	// planReady of each done agent (by pane and kind), and the status it
+	// was worked out for: it reads the session logs, so not on every look.
+	type planLook struct {
+		status string
+		ready  bool
+	}
+	plans := map[string]planLook{}
 	for {
 		ev := fleet.NodeEvent{Protocol: fleet.ProtocolVersion, Agents: []fleet.RemoteAgent{}, Routes: []fleet.RemoteRoute{}}
 		look, err := looker.look()
@@ -507,6 +514,7 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 			for _, ws := range wss {
 				byWS[ws.WorkspaceID] = ws
 			}
+			seenPlans := map[string]planLook{}
 			for _, ag := range agents {
 				path := ag.Cwd
 				ra := fleet.RemoteAgent{Pane: ag.PaneID, Agent: ag.Name, Kind: ag.Kind, Status: ag.AgentStatus,
@@ -516,10 +524,19 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 					if _, err := os.Stat(filepath.Join(path, destroyRequestFile)); err == nil {
 						ra.Destroying = true
 					}
+					if !ra.Review && (ag.AgentStatus == "done" || ag.AgentStatus == "idle") {
+						key := ag.PaneID + "|" + ag.Kind
+						p, ok := plans[key]
+						if !ok || p.status != ag.AgentStatus {
+							p = planLook{ag.AgentStatus, planReady(ag.Kind, path)}
+						}
+						seenPlans[key], ra.PlanReady = p, p.ready
+					}
 				}
 				ra.Name, ra.Path = filepath.Base(path), path
 				ev.Agents = append(ev.Agents, ra)
 			}
+			plans = seenPlans
 			for _, rt := range cache.routes(wss, agents) {
 				if rt.Index || rt.Name == "main" {
 					continue

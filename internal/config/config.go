@@ -46,6 +46,7 @@ type Config struct {
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent (old name: pr_feedback)
 	Autonomy       string            `toml:"autonomy,omitempty"`         // the most unattended work may do: local, draft, pr or automerge (see autonomy.go)
+	PlanGate       string            `toml:"plan_gate,omitempty"`        // which work writes a plan first and waits: off, unattended or all (see plangate.go)
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
 	PRDescription  string            `toml:"pr_description,omitempty"`   // who writes the PR text: "agent" or "commits"
 	SelfReview     bool              `toml:"self_review"`                // ship has the agent review its own change before a new PR
@@ -96,6 +97,8 @@ type Config struct {
 
 	AutonomyFrom  string   `toml:"-"` // the file (and section) autonomy came from; "" for the default
 	AutonomyRaise []string `toml:"-"` // .agentctl.toml or -c asked for more autonomy, which they cannot give
+	PlanGateFrom  string   `toml:"-"` // the file (and section) plan_gate came from; "" for the default
+	PlanGateLower []string `toml:"-"` // .agentctl.toml or -c asked for less plan_gate, which they cannot give
 
 	PortsSet bool   `toml:"-"` // true when some layer defined [ports], which turns off auto-detection
 	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.agentctl.toml) or "worktree" (-c)
@@ -364,6 +367,16 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 				return fmt.Errorf("autonomy: %w", err)
 			}
 			if err := c.setAutonomy(level); err != nil {
+				return err
+			}
+			continue
+		}
+		if key == "plan_gate" {
+			var level string
+			if err := md.PrimitiveDecode(p, &level); err != nil {
+				return fmt.Errorf("plan_gate: %w", err)
+			}
+			if err := c.setPlanGate(level); err != nil {
 				return err
 			}
 			continue
