@@ -92,7 +92,7 @@ func decidePlan(ctx context.Context, w *world, cfg config, task, repo string, p 
 		// Only notes the model was given, once each, in their order:
 		// what goes to the agent is their text, never the model's words.
 		for _, n := range notes {
-			if slices.Contains(v.Notes, n.ID) && n.ID != "" && len(d.Notes) < notesSent {
+			if slices.Contains(v.Notes, n.ID) && n.ID != "" && strings.TrimSpace(n.Text) != "" && len(d.Notes) < notesSent {
 				d.Notes = append(d.Notes, n)
 			}
 		}

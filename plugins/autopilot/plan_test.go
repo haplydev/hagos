@@ -22,7 +22,8 @@ func planAgent(text string, confidence int) info {
 const repoNotes = `{"repo":"o/myapp","notes":[
   {"id":"n1","kind":"fact","from":"(agent)","text":"Tests need make db first."},
   {"id":"n2","kind":"mistake","from":"(you)","text":"Never touch the migrations folder."},
-  {"id":"n3","kind":"fact","from":"(agent)","text":"The CSS is generated."}
+  {"id":"n3","kind":"fact","from":"(agent)","text":"The CSS is generated."},
+  {"id":"n4","kind":"fact","from":"(agent)","text":"  "}
 ]}`
 
 func planState(t *testing.T) *worktreeState {
@@ -44,7 +45,7 @@ func TestPlanGo(t *testing.T) {
 	}
 
 	f := &fake{info: planAgent("Fix the retry in flaky_test.go.\nconfidence: 4/5", 4), notes: repoNotes,
-		model: "```json\n{\"go\": true, \"why\": \"It fixes the test only.\", \"notes\": [\"n2\", \"nope\", \"n1\", \"n1\"]}\n```"}
+		model: "```json\n{\"go\": true, \"why\": \"It fixes the test only.\", \"notes\": [\"n2\", \"nope\", \"n1\", \"n1\", \"n4\"]}\n```"}
 	log, err := handle(t, f, cfg, doneEvent(loopLabels))
 	if err != nil {
 		t.Fatal(err)
@@ -62,7 +63,7 @@ func TestPlanGo(t *testing.T) {
 		t.Errorf("log = %q", log)
 	}
 	var q planQuestion
-	if err := json.Unmarshal([]byte(f.asked[0]), &q); err != nil || q.Task != "Fix the flaky test and ship it" || q.Confidence != 4 || len(q.Notes) != 3 || !strings.HasPrefix(q.Plan, "Fix the retry") {
+	if err := json.Unmarshal([]byte(f.asked[0]), &q); err != nil || q.Task != "Fix the flaky test and ship it" || q.Confidence != 4 || len(q.Notes) != 4 || !strings.HasPrefix(q.Plan, "Fix the retry") {
 		t.Errorf("stdin = %s (%v)", f.asked[0], err)
 	}
 	if p := f.args[0][1]; !strings.Contains(p, "at least 4") || strings.Contains(p, "{min_confidence}") {
