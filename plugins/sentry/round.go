@@ -109,6 +109,14 @@ func (r *round) run(ctx context.Context) error {
 	now := r.w.now()
 	orgs := r.cfg.orgs()
 	var news []found
+	// For check's summary: what each project's search gave, the projects
+	// whose search was cut at its limit (they may have more), and the
+	// projects that had their first look or no answer, which have a line
+	// of their own.
+	issues := map[string]int{}
+	cut := map[string]bool{}
+	would := map[string]int{}
+	ownLine := map[string]bool{}
 	for _, org := range slices.Sorted(maps.Keys(orgs)) {
 		list, complete, err := r.search(ctx, org, orgs[org])
 		if err != nil {
@@ -116,12 +124,21 @@ func (r *round) run(ctx context.Context) error {
 				return ctx.Err()
 			}
 			r.logf("%s: %v", org, err) // the other orgs still get their turn
+			for _, p := range orgs[org] {
+				ownLine[p.name()] = true
+			}
 			continue
+		}
+		if !complete {
+			for _, p := range orgs[org] {
+				cut[p.name()] = true
+			}
 		}
 		seen := map[string]string{} // key → kind, in this round's searches
 		noted := map[string]int{}   // project → issues noted on its first look
 		for _, f := range list {
 			seen[f.key] = f.kind
+			issues[f.p.name()]++
 			switch {
 			case r.st.Projects[f.p.name()].IsZero():
 				// The first look: what is there now is old news.
@@ -147,6 +164,7 @@ func (r *round) run(ctx context.Context) error {
 				continue
 			}
 			r.st.Projects[p.name()] = now
+			ownLine[p.name()] = true
 			if r.dryRun {
 				r.logf("%s: not watched yet; the first round notes the %d new or regressed issues there, and starts work on issues after that", p.name(), noted[p.name()])
 			} else {
@@ -182,10 +200,29 @@ func (r *round) run(ctx context.Context) error {
 		if err := r.start(f, text, now); err != nil {
 			return err
 		}
+		would[f.p.name()]++
 		room--
 	}
 
 	if r.dryRun {
+		// Check always says something, also when there is nothing to
+		// start. The watch log stays quiet then.
+		for _, p := range r.cfg.Projects {
+			if ownLine[p.name()] {
+				continue
+			}
+			n := issues[p.name()]
+			count := fmt.Sprintf("%d new or regressed %s", n, plural(n, "issue"))
+			if cut[p.name()] {
+				// Sentry gave as many as it may: there can be more.
+				count = fmt.Sprintf("%d or more new or regressed issues (the search for %s hit Sentry's limit of %d)", n, p.Org, searchLimit)
+			}
+			line := fmt.Sprintf("%s: %s", p.name(), count)
+			if n := would[p.name()]; n > 0 {
+				line += fmt.Sprintf(", %d would start", n)
+			}
+			r.logf("%s", line)
+		}
 		return nil
 	}
 	return r.st.save()
@@ -308,6 +345,13 @@ func startText(is issue) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
 }
 
 func shorten(s string, n int) string {
