@@ -30,7 +30,11 @@ type finding struct {
 	Severity string    `json:"severity,omitempty"`
 	Where    string    `json:"where,omitempty"`
 	Body     string    `json:"body,omitempty"`
-	Used     string    `json:"used,omitempty"` // the weekly run that gave it to an agent
+	Used     string    `json:"used,omitempty"`  // the weekly run that gave it to an agent
+	Group    string    `json:"group,omitempty"` // the kind the last weekly grouping put a mistake in
+	// Start is when the work on its branch started, kept when the branch
+	// is forgotten (its worktree was removed).
+	Start time.Time `json:"start,omitzero"`
 }
 
 const (
@@ -55,6 +59,26 @@ type repoState struct {
 	// Archives are the removed worktrees already read, by archive id, so
 	// an event that comes twice is read once.
 	Archives map[string]time.Time `json:"archives,omitempty"`
+	// Rules are the kinds of mistakes a weekly PR made a rule for, and
+	// what came after. They are kept after the findings go, so the effect
+	// of a rule shows for longer than keepFor.
+	Rules []rule `json:"rules,omitempty"`
+	// Branches are when the work on each branch started: the started
+	// event, or the first finding on it. A branch that started before a
+	// rule landed has the old CLAUDE.md, so the rule could not stop it.
+	Branches map[string]time.Time `json:"branches,omitempty"`
+}
+
+// rule is a kind of mistake a merged weekly PR made a rule (or a check)
+// for, and the findings of that kind before and after. The findings are
+// IDs, so a finding the weekly grouping sees twice counts once.
+type rule struct {
+	Kind   string    `json:"kind"`
+	Landed time.Time `json:"landed"` // when the PR was merged
+	Run    string    `json:"run"`    // the weekly run of that PR
+	PR     int       `json:"pr,omitempty"`
+	Before []string  `json:"before,omitempty"` // findings in the effectWindow before Landed
+	Since  []string  `json:"since,omitempty"`  // findings after Landed
 }
 
 // pending is what you wrote to the agent of one removed worktree.
@@ -68,9 +92,13 @@ type pending struct {
 }
 
 const (
-	keepFor  = 30 * 24 * time.Hour // findings older than this are dropped
-	bodyMax  = 1500                // runes of a finding's text kept
-	titleMax = 160
+	keepFor      = 30 * 24 * time.Hour // findings older than this are dropped
+	effectWindow = 28 * 24 * time.Hour // the weeks before a rule that its effect is held against
+	branchKeep   = 90 * 24 * time.Hour // how long when a branch started is kept
+	rulesMax     = 100                 // rules kept per repo, the newest
+	knownMax     = 30                  // kinds with a rule the model gets, the newest
+	bodyMax      = 1500                // runes of a finding's text kept
+	titleMax     = 160
 )
 
 func stateDir() string {
@@ -187,6 +215,12 @@ func (rs *repoState) add(fs []finding) int {
 			continue
 		}
 		rs.Findings = append(rs.Findings, f)
+		// Only mistakes count against a rule. Facts and your corrections
+		// come when the worktree is removed, and must not start a branch
+		// that is gone.
+		if f.Kind == kindMistake && f.From != fromYou {
+			rs.started(f.Branch, f.At)
+		}
 		n++
 	}
 	return n
@@ -203,15 +237,177 @@ func (rs *repoState) unused() []finding {
 	return out
 }
 
-// mistakes are the unused findings the weekly run groups: not the facts.
+// mistakes are the unused mistakes reviews, bots and people on the PRs
+// found: the weekly run groups them in kinds.
 func (rs *repoState) mistakes() []finding {
 	var out []finding
 	for _, f := range rs.unused() {
-		if f.Kind != kindFact {
+		if f.Kind != kindFact && f.From != fromYou {
 			out = append(out, f)
 		}
 	}
 	return out
+}
+
+// facts are the unused lines of agents' learned.md: the weekly run groups
+// the ones that say the same.
+func (rs *repoState) facts() []finding {
+	var out []finding
+	for _, f := range rs.unused() {
+		if f.Kind == kindFact && f.From != fromYou {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// corrections are your unused corrections, mistakes and facts: one is
+// enough for the weekly agent, as you said it.
+func (rs *repoState) corrections() []finding {
+	var out []finding
+	for _, f := range rs.unused() {
+		if f.From == fromYou {
+			out = append(out, f)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b finding) int { return a.At.Compare(b.At) })
+	return out
+}
+
+// sameKind tells if two kind names are one: the model is asked to reuse
+// a name, and may change its case.
+func sameKind(a, b string) bool { return strings.EqualFold(oneLine(a), oneLine(b)) }
+
+// rule is the rule for kind, or nil.
+func (rs *repoState) rule(kind string) *rule {
+	for i := range rs.Rules {
+		if sameKind(rs.Rules[i].Kind, kind) {
+			return &rs.Rules[i]
+		}
+	}
+	return nil
+}
+
+// ruleKinds are the names of the kinds with a rule, newest rule first, at
+// most knownMax: a long list pulls new findings into old kinds.
+func (rs *repoState) ruleKinds() []string {
+	var out []string
+	for _, r := range rs.newestRules() {
+		if len(out) == knownMax {
+			break
+		}
+		out = append(out, r.Kind)
+	}
+	return out
+}
+
+// newestRules are the rules, newest first.
+func (rs *repoState) newestRules() []rule {
+	rules := slices.Clone(rs.Rules)
+	slices.SortStableFunc(rules, func(a, b rule) int { return b.Landed.Compare(a.Landed) })
+	return rules
+}
+
+// started keeps that the work on branch started at, when it knows of no
+// earlier start.
+func (rs *repoState) started(branch string, at time.Time) bool {
+	if branch == "" || at.IsZero() {
+		return false
+	}
+	if old, ok := rs.Branches[branch]; ok && !at.Before(old) {
+		return false
+	}
+	if rs.Branches == nil {
+		rs.Branches = map[string]time.Time{}
+	}
+	rs.Branches[branch] = at
+	return true
+}
+
+// workStart is when the work f is about started: its branch's start, or
+// when f was kept.
+func (rs *repoState) workStart(f finding) time.Time {
+	if !f.Start.IsZero() && f.Start.Before(f.At) {
+		return f.Start
+	}
+	if at, ok := rs.Branches[f.Branch]; ok && f.Branch != "" && at.Before(f.At) {
+		return at
+	}
+	return f.At
+}
+
+// forget drops when the work on branch started, and keeps it on the
+// branch's findings first, so they still count as the work they were.
+func (rs *repoState) forget(branch string) bool {
+	at, ok := rs.Branches[branch]
+	if !ok {
+		return false
+	}
+	for i, f := range rs.Findings {
+		if f.Branch == branch && f.Start.IsZero() {
+			rs.Findings[i].Start = at
+		}
+	}
+	delete(rs.Branches, branch)
+	return true
+}
+
+// after tells if f is of work that started after the rule landed: work
+// that started before has the old CLAUDE.md.
+func (rs *repoState) after(f finding, r *rule) bool { return !rs.workStart(f).Before(r.Landed) }
+
+// land keeps that the rule for kind landed at, from weekly run run. The
+// same run again changes nothing, so a merged event that comes twice
+// counts once. A new rule for a kind that had one starts over: the new
+// rule is held against the weeks before it.
+func (rs *repoState) land(kind, run string, pr int, at time.Time) bool {
+	r := rs.rule(kind)
+	if r != nil && r.Run == run {
+		return false
+	}
+	if r == nil {
+		rs.Rules = append(rs.Rules, rule{})
+		r = &rs.Rules[len(rs.Rules)-1]
+	}
+	*r = rule{Kind: kind, Landed: at, Run: run, PR: pr}
+	for _, f := range rs.Findings {
+		if f.Group != "" && sameKind(f.Group, kind) {
+			r.count(f, rs.after(f, r))
+		}
+	}
+	return true
+}
+
+// count adds f to the findings after the rule, or before it: in the
+// effectWindow before, or of work that started before the rule and was
+// found after.
+func (r *rule) count(f finding, after bool) {
+	switch {
+	case after:
+		if !slices.Contains(r.Since, f.ID) {
+			r.Since = append(r.Since, f.ID)
+		}
+	case r.Landed.Sub(f.At) <= effectWindow:
+		if !slices.Contains(r.Before, f.ID) {
+			r.Before = append(r.Before, f.ID)
+		}
+	}
+}
+
+// tag keeps the kind each finding in groups was put in, and counts it for
+// the rule of that kind. It may run twice with the same groups.
+func (rs *repoState) tag(groups []group) {
+	for _, g := range groups {
+		r := rs.rule(g.Name)
+		for _, f := range g.Findings {
+			if i := slices.IndexFunc(rs.Findings, func(o finding) bool { return o.ID == f.ID }); i >= 0 {
+				rs.Findings[i].Group = g.Name
+			}
+			if r != nil {
+				r.count(f, rs.after(f, r))
+			}
+		}
+	}
 }
 
 // save writes the state through a temp file, so a crash leaves the old
@@ -220,6 +416,10 @@ func (rs *repoState) save(now time.Time) error {
 	rs.Findings = slices.DeleteFunc(rs.Findings, func(f finding) bool { return now.Sub(f.At) > keepFor })
 	rs.Pending = slices.DeleteFunc(rs.Pending, func(p pending) bool { return now.Sub(p.At) > keepFor })
 	maps.DeleteFunc(rs.Archives, func(_ string, at time.Time) bool { return now.Sub(at) > keepFor })
+	maps.DeleteFunc(rs.Branches, func(_ string, at time.Time) bool { return now.Sub(at) > branchKeep })
+	if len(rs.Rules) > rulesMax {
+		rs.Rules = rs.newestRules()[:rulesMax]
+	}
 	return writeJSON(repoFile(rs.Repo), rs)
 }
 

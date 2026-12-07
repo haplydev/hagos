@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -23,6 +24,11 @@ type event struct {
 		Number int    `json:"number"`
 		URL    string `json:"url"`
 	} `json:"pr"`
+	Task *struct {
+		Kind   string `json:"kind"`
+		ID     string `json:"id"` // a plugin's task: the link it resolved
+		Plugin string `json:"plugin"`
+	} `json:"task"`
 	Review *struct {
 		State    string          `json:"state"`
 		Count    int             `json:"count"`
@@ -72,11 +78,19 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	var from string
 	switch ev.Type {
 	case "destroyed":
-		return handleDestroyed(ctx, w, ev, log)
+		if err := handleDestroyed(ctx, w, ev, log); err != nil {
+			return err
+		}
+		return forgetBranch(ev)
+	case "started":
+		return handleStarted(ev)
 	case "review":
 		fs = reviewFindings(ctx, w, ev, log)
 		from = "the review of " + ev.Worktree
 	case "merged":
+		if err := landRules(ev, log); err != nil {
+			return err
+		}
 		if ev.prNumber() == 0 || !ghRepo.MatchString(ev.Repo) {
 			return nil // not a GitHub PR
 		}
@@ -109,6 +123,112 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 		return err
 	}
 	fmt.Fprintf(log, "%s: kept %s from %s\n", ev.Repo, count(n, "new finding"), from)
+	return nil
+}
+
+// handleStarted keeps when the work on a branch started, so a rule that
+// lands after it is not held against it. Only for a repo it keeps
+// something of: a repo with a weekly PR has that.
+func handleStarted(ev event) error {
+	if ev.Branch == "" {
+		return nil
+	}
+	at := ev.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := os.Stat(repoFile(ev.Repo)); err != nil {
+		return nil
+	}
+	rs, err := loadRepo(ev.Repo)
+	if err != nil {
+		return err
+	}
+	if !rs.started(ev.Branch, at) {
+		return nil
+	}
+	return rs.save(time.Now())
+}
+
+// forgetBranch drops when the work on a removed worktree's branch
+// started: the branch is deleted with it, and new work may get the same
+// name later. Its findings keep the start, as the weekly run sorts them
+// later. The merged event of that worktree comes before this.
+func forgetBranch(ev event) error {
+	if ev.Branch == "" {
+		return nil
+	}
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := os.Stat(repoFile(ev.Repo)); err != nil {
+		return nil
+	}
+	rs, err := loadRepo(ev.Repo)
+	if err != nil {
+		return err
+	}
+	if !rs.forget(ev.Branch) {
+		return nil
+	}
+	return rs.save(time.Now())
+}
+
+// landRules keeps when the rules of a weekly PR landed, when ev is the
+// merge of one: per kind of mistake the run had, so the next weekly runs
+// can tell if the rule worked. All the run's kinds count; the agent may
+// have found a kind already had a rule, and that rule now counts from here.
+func landRules(ev event, log io.Writer) error {
+	if ev.Task == nil || ev.Task.Plugin != "lessons" {
+		return nil
+	}
+	id, ok := strings.CutPrefix(ev.Task.ID, runURLPrefix)
+	if !ok || !runIDRe.MatchString(id) {
+		return nil
+	}
+	run, err := loadRun(id)
+	if err != nil {
+		// Gone after keepFor, or removed by hand: nothing to tell from.
+		fmt.Fprintf(log, "%s: the rules of #%d are not counted: %v\n", ev.Repo, ev.prNumber(), err)
+		return nil
+	}
+	if len(run.Groups) == 0 {
+		return nil // only facts and corrections: no kind to count
+	}
+	at := ev.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	unlock, err := lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	// The run's repo, as the findings were kept under it.
+	rs, err := loadRepo(run.Repo)
+	if err != nil {
+		return err
+	}
+	var landed []string
+	for _, g := range run.Groups {
+		if rs.land(g.Name, id, ev.prNumber(), at) {
+			landed = append(landed, g.Name)
+		}
+	}
+	if len(landed) == 0 {
+		return nil // the same event again
+	}
+	if err := rs.save(time.Now()); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "%s: the rules of #%d landed, for %s\n", run.Repo, ev.prNumber(), count(len(landed), "kind"))
 	return nil
 }
 

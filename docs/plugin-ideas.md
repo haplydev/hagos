@@ -40,7 +40,7 @@ Core: nothing. Config per repo: `url`, `pages`.
 
 ## 3. lessons: review findings become rules ([#84](https://github.com/hanse/agentctl/issues/84))
 
-Built: `plugins/lessons/`, see the README. The findings are sorted in kinds once a week, by Claude Haiku, not as they come: it sees them all at once, and it costs one call per repo and week. The agent gets them through the plugin's own `resolve`, so they land in `.agentctl/context.md` as JSON, not in the prompt.
+Built: `plugins/lessons/`, see the README. The findings are sorted in kinds once a week, by Claude Haiku, not as they come: it sees them all at once, and it costs one call per repo and week (two when facts from several agents came in). The agent gets them through the plugin's own `resolve`, so they land in `.agentctl/context.md` as JSON, not in the prompt.
 
 You said it yourself: the review bots find too much that the agent should have got right. The checklist at the top of each prompt is the start. This makes it grow by itself, per repo.
 
