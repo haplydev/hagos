@@ -240,6 +240,10 @@ func (r resolved) issueTask(cfg config.Config) (Task, bool) {
 	case t.Kind == "github" && t.Repo == "":
 		// #12 alone would be an issue in whatever repo the work goes to.
 		return Task{}, false
+	case t.Kind == "github" && len(githubOwners(config.KnownRepos(cfg), t.Repo)) == 0:
+		// Someone else's repo (an upstream bug in next.js): ship would
+		// write Fixes owner/repo#12 in your PR, and may close their issue.
+		return Task{}, false
 	case t.Kind == "linear", t.Kind == "sentry", t.Kind == "issue", t.Kind == "github":
 		return t, true
 	}

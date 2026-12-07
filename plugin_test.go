@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -149,11 +150,23 @@ func TestPluginResolvedIssue(t *testing.T) {
 		t.Errorf("event task = %+v", ev)
 	}
 
+	// One known repo, hanse/myapp on GitHub.
 	cfg = config.Default()
+	cfg.ReposDirs = []string{t.TempDir()}
+	myapp := filepath.Join(cfg.ReposDirs[0], "myapp")
+	for _, args := range [][]string{{"init", "-q", myapp}, {"-C", myapp, "remote", "add", "origin", "git@github.com:hanse/myapp.git"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
 	for in, want := range map[string]string{
-		"ENG-42":                            "issue ENG-42",
-		"hanse/myapp#12":                    "github hanse/myapp#12",
-		"https://github.com/o/r/issues/7":   "github o/r#7",
+		"ENG-42":         "issue ENG-42",
+		"hanse/myapp#12": "github hanse/myapp#12",
+		"https://github.com/hanse/myapp/issues/7": "github hanse/myapp#7",
+		// A repo you do not have (an upstream bug): ship must not write
+		// Fixes vercel/next.js#123 in your PR.
+		"https://github.com/vercel/next.js/issues/123": "plugin " + thread,
+		"o/r#7":                             "plugin " + thread,
 		"https://acme.sentry.io/issues/61/": "sentry https://acme.sentry.io/issues/61/",
 		"MYAPP-JS-19E":                      "sentry MYAPP-JS-19E",
 		// Not an issue core knows: the plugin's task as before.
