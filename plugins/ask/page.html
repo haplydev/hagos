@@ -39,6 +39,10 @@ code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
 // answer and the links are text, never HTML.
 const list = document.getElementById("answers");
 const shown = new Map(); // id → element
+// An answer still working after this is lost (the Mac slept or restarted
+// the plugin): the ask itself gives up after about 12 minutes.
+const lostAfter = 20 * 60 * 1000;
+const lost = a => a.status === "working" && a.at && Date.now() - new Date(a.at) > lostAfter;
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -78,6 +82,10 @@ function render(a) {
   box.replaceChildren();
   box.append(el("h2", "", a.question));
   const when = a.at ? new Date(a.at).toLocaleString() : "";
+  if (lost(a)) {
+    box.append(el("div", "meta err", "No answer came: the Mac may have slept. Ask again."));
+    return;
+  }
   if (a.status === "working") {
     box.append(el("div", "meta", "Looking… (" + when + ")"));
     return;
@@ -104,7 +112,7 @@ async function load(id) {
 async function follow(id) {
   for (;;) {
     const a = await load(id).catch(() => null);
-    if (a && a.status !== "working") return;
+    if (a && (a.status !== "working" || lost(a))) return;
     await new Promise(r => setTimeout(r, 3000));
   }
 }
@@ -115,7 +123,7 @@ async function start() {
   const ids = await r.json();
   for (const id of ids.slice().reverse()) {
     const a = await load(id).catch(() => null);
-    if (a && a.status === "working") follow(id);
+    if (a && a.status === "working" && !lost(a)) follow(id);
   }
 }
 
