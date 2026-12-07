@@ -467,6 +467,13 @@ func pluginRows(cfg config.Config) []pluginRow {
 		table, inConfig := cfg.Plugins[name]
 		about, bundled := bundledPlugins[name]
 		row := pluginRow{Name: name, InConfig: inConfig, Bundled: bundled, About: about}
+		on, onSet := table["on"].(bool)
+		if onSet && !on && !pluginNameRe.MatchString(name) {
+			// Off, so pluginsOf and doctor do not look at its name either.
+			row.State = "off"
+			rows = append(rows, row)
+			continue
+		}
 		if !pluginNameRe.MatchString(name) {
 			row.State = "broken"
 			row.Error = fmt.Sprintf("plugins.%s: a plugin name is lower case letters, digits and dashes", name)
@@ -478,12 +485,12 @@ func pluginRows(cfg config.Config) []pluginRow {
 		if err == nil {
 			row.Program = path
 		}
-		switch on, ok := table["on"].(bool); {
+		switch {
 		case !inConfig && err == nil:
 			row.State = "installed"
 		case !inConfig:
 			row.State = "available"
-		case ok && !on:
+		case onSet && !on:
 			row.State = "off"
 		case err != nil:
 			row.State = "not installed"

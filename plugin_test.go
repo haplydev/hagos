@@ -743,14 +743,15 @@ func TestPluginRows(t *testing.T) {
 		"sentry":   {},
 		"broken":   {"command": broken},
 		"Bad_Name": {},
+		"Off_Bad":  {"on": false},
 	}
 	rows := pluginRows(cfg)
 	byName := map[string]pluginRow{}
 	for _, r := range rows {
 		byName[r.Name] = r
 	}
-	if len(rows) != len(bundledPlugins)+3 {
-		t.Errorf("%d rows, want the %d bundled ones and fake, broken, Bad_Name", len(rows), len(bundledPlugins))
+	if len(rows) != len(bundledPlugins)+4 {
+		t.Errorf("%d rows, want the %d bundled ones and fake, broken, Bad_Name, Off_Bad", len(rows), len(bundledPlugins))
 	}
 	for name, want := range map[string]string{
 		"fake":     "on",
@@ -758,6 +759,7 @@ func TestPluginRows(t *testing.T) {
 		"sentry":   "not installed",
 		"broken":   "broken",
 		"Bad_Name": "broken",
+		"Off_Bad":  "off",
 		"slack":    "installed",
 		"ask":      "available",
 	} {
