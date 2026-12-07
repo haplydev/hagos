@@ -98,6 +98,11 @@ func (r *round) run(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	if st.pruneNotified(now) && !r.dryRun {
+		if err := st.save(); err != nil {
+			return err
+		}
+	}
 	limits, err := r.w.limits(ctx)
 	if err != nil {
 		return err

@@ -177,3 +177,31 @@ func TestCheckNamesNotified(t *testing.T) {
 		t.Errorf("out = %q", out.String())
 	}
 }
+
+// destroyed may never come. A worktree noted more than goneAfter ago is
+// dropped by the round, and gets a notification again until then.
+func TestOldNotifiedIsForgotten(t *testing.T) {
+	setup(t)
+	old := time.Now().Add(-goneAfter - time.Hour)
+	st := &state{Notified: map[string]time.Time{"hanse/app/fix-login@vm-1": old, "hanse/app/new@vm-1": time.Now()}}
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	f := &fake{limits: claude(10, 10)}
+	if _, err := sendEvent(t, f, cfgMax(30), doneOver); err != nil || len(f.notified) != 1 {
+		t.Fatalf("old entry: %v, %v", err, f.notified)
+	}
+
+	st = &state{Notified: map[string]time.Time{"hanse/app/old@vm-1": now.Add(-goneAfter - time.Hour), "hanse/app/new@vm-1": now}}
+	if err := st.save(); err != nil {
+		t.Fatal(err)
+	}
+	roundAt(t, f, cfg80(), now)
+	got, err := loadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got.Notified["hanse/app/old@vm-1"]; ok || len(got.Notified) != 1 {
+		t.Fatalf("notified = %v", got.Notified)
+	}
+}

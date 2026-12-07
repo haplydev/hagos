@@ -66,7 +66,7 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	if err != nil {
 		return err
 	}
-	if _, ok := st.Notified[key]; ok {
+	if st.notifiedAt(key, time.Now()) {
 		return nil
 	}
 	title := fmt.Sprintf("%s cost %s", ev.Worktree, usd(ev.CostUSD))
