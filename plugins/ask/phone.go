@@ -96,10 +96,7 @@ func phoneAsk(w *world, stdin io.Reader, stdout io.Writer) error {
 	}
 	now := w.now()
 	id := now.UTC().Format("20060102-150405") + "-" + randomID()
-	if err := writeAnswer(savedAnswer{ID: id, Status: "working", Question: q.Question, At: now}); err != nil {
-		return err
-	}
-	if err := addToIndex(id); err != nil {
+	if err := addToIndex(savedAnswer{ID: id, Status: "working", Question: q.Question, At: now}); err != nil {
 		return err
 	}
 	args := []string{"ask", "--save", id}
@@ -114,9 +111,36 @@ func phoneAsk(w *world, stdin io.Reader, stdout io.Writer) error {
 	return json.NewEncoder(stdout).Encode(map[string]string{"id": id})
 }
 
-// addToIndex puts id last in answers/index.json, and removes the answers
-// past the last answersKeep.
-func addToIndex(id string) error {
+// maxWorking is how many questions from the phone may be answered at
+// once: each runs a model for minutes, and a double tap should not pay
+// twice.
+const maxWorking = 2
+
+// lostAfter is when an answer still working is taken as lost (the Mac
+// slept, or the process was stopped): the ask gives up after about 12
+// minutes. The page uses the same.
+const lostAfter = 20 * time.Minute
+
+// working tells if the saved answer id is still being made.
+func working(id string, now time.Time) bool {
+	var s struct {
+		Status string    `json:"status"`
+		At     time.Time `json:"at"`
+	}
+	data, err := os.ReadFile(filepath.Join(answersDir(), id+".json"))
+	if err != nil || json.Unmarshal(data, &s) != nil {
+		return false
+	}
+	return s.Status == "working" && now.Sub(s.At) < lostAfter
+}
+
+// errBusy is a question while maxWorking others are still answered.
+var errBusy = fmt.Errorf("%d questions are still being answered; ask again when one is done", maxWorking)
+
+// addToIndex writes the working answer a and puts it last in
+// answers/index.json, unless maxWorking others are working. It removes
+// the answers past the last answersKeep, but never one still working.
+func addToIndex(a savedAnswer) error {
 	unlock, err := lock()
 	if err != nil {
 		return err
@@ -127,12 +151,27 @@ func addToIndex(id string) error {
 	if data, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(data, &ids)
 	}
-	ids = slices.DeleteFunc(append(ids, id), func(s string) bool { return !answerID.MatchString(s) })
-	if n := len(ids) - answersKeep; n > 0 {
-		for _, old := range ids[:n] {
-			_ = os.Remove(filepath.Join(answersDir(), old+".json"))
+	ids = slices.DeleteFunc(ids, func(s string) bool { return !answerID.MatchString(s) })
+	busy := 0
+	for _, id := range ids {
+		if working(id, a.At) {
+			busy++
 		}
-		ids = ids[n:]
+	}
+	if busy >= maxWorking {
+		return errBusy
+	}
+	if err := writeAnswer(a); err != nil {
+		return err
+	}
+	ids = append(ids, a.ID)
+	for i := 0; len(ids) > answersKeep && i < len(ids); {
+		if working(ids[i], a.At) {
+			i++
+			continue
+		}
+		_ = os.Remove(filepath.Join(answersDir(), ids[i]+".json"))
+		ids = slices.Delete(ids, i, i+1)
 	}
 	data, _ := json.Marshal(ids)
 	return writeFile(path, data)

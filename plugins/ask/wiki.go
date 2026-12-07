@@ -24,10 +24,11 @@ const wikiTimeout = 15 * time.Minute
 // reads a copy of the files. An old wiki and the commits since it go
 // along, so the agent changes what changed.
 func makeWiki(ctx context.Context, w *world, cfg config, r repo, sha, label string) error {
-	dir, err := w.snapshot(ctx, r, sha)
+	dir, done, err := w.wikiCopy(ctx, r, sha)
 	if err != nil {
 		return err
 	}
+	defer done()
 	s, err := read()
 	if err != nil {
 		return err
@@ -314,7 +315,7 @@ func listWikis(cfg config, repos []repo, now time.Time, out io.Writer) error {
 		if f, ok := s.Failed[r.Name]; ok {
 			note = "failed " + ago(now.Sub(f.At)) + " ago: " + firstLine(f.Error)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", r.Name, wiki, note)
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", termSafe(r.Name), wiki, termSafe(note))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -338,6 +339,17 @@ func ago(d time.Duration) string {
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return cutBytes(s, 120)
+}
+
+// termSafe drops control characters but newline and tab: model output
+// and errors must not move the cursor or change the terminal.
+func termSafe(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || (r >= 0x20 && r != 0x7f && !(r >= 0x80 && r < 0xa0)) {
+			return r
+		}
+		return -1
+	}, s)
 }
 
 // cutBytes cuts s to at most n bytes, at a rune.

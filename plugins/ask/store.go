@@ -202,13 +202,9 @@ func (w *world) snapshot(ctx context.Context, r repo, sha string) (string, error
 		_ = os.Chtimes(dir, now, now) // read now: keep it a day more
 		return dir, nil
 	}
-	tmp := filepath.Join(stateDir(), "snapshots", key(r.Name), ".tmp-"+randomID())
-	if err := os.MkdirAll(tmp, 0o700); err != nil {
+	tmp, err := w.copyTo(ctx, r, sha, filepath.Join(stateDir(), "snapshots", key(r.Name)))
+	if err != nil {
 		return "", err
-	}
-	if err := w.extract(ctx, r.Path, sha, tmp); err != nil {
-		os.RemoveAll(tmp)
-		return "", fmt.Errorf("copying %s at %s: %w", r.Name, short(sha), err)
 	}
 	if err := os.Rename(tmp, dir); err != nil {
 		os.RemoveAll(tmp)
@@ -218,6 +214,56 @@ func (w *world) snapshot(ctx context.Context, r repo, sha string) (string, error
 		return "", err
 	}
 	return dir, nil
+}
+
+// copyTo makes a copy of the files of sha of r in a new folder in parent.
+// Links that lead out of the copy are left out: the agent's --restricted
+// does not follow them either, but a copy without them does not depend on
+// that.
+func (w *world) copyTo(ctx context.Context, r repo, sha, parent string) (string, error) {
+	tmp := filepath.Join(parent, ".tmp-"+randomID())
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return "", err
+	}
+	err := w.extract(ctx, r.Path, sha, tmp)
+	if err == nil {
+		err = dropOutsideLinks(tmp)
+	}
+	if err != nil {
+		os.RemoveAll(tmp)
+		return "", fmt.Errorf("copying %s at %s: %w", r.Name, short(sha), err)
+	}
+	return tmp, nil
+}
+
+// wikiCopy is a copy of r at sha for one wiki, which the caller removes
+// when done: a wiki is made once per commit, so it is not kept.
+func (w *world) wikiCopy(ctx context.Context, r repo, sha string) (dir string, done func(), err error) {
+	dir, err = w.copyTo(ctx, r, sha, filepath.Join(stateDir(), "snapshots", key(r.Name)))
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() { _ = os.RemoveAll(dir) }, nil
+}
+
+// dropOutsideLinks removes the symlinks in dir whose target is outside
+// it, or absolute. A link to a link inside that leads out is removed
+// itself.
+func dropOutsideLinks(dir string) error {
+	return filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.Type()&os.ModeSymlink == 0 {
+			return err
+		}
+		target, err := os.Readlink(path)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(dir, filepath.Join(filepath.Dir(path), target))
+		if filepath.IsAbs(target) || err != nil || !filepath.IsLocal(rel) {
+			return os.Remove(path)
+		}
+		return nil
+	})
 }
 
 // pruneSnapshots removes the copies no one has read for a day, and the

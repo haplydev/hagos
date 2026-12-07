@@ -197,8 +197,9 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	return lines
 }
 
-// claudeFlags are the flags that keep the agents read-only.
-var claudeFlags = []string{"--tools", "--restricted", "--add-dir", "--permission-mode", "--no-session-persistence"}
+// claudeFlags are the flags we pass: the ones that keep the agents
+// read-only, and --safe-mode for the model that picks the repos.
+var claudeFlags = []string{"--tools", "--restricted", "--add-dir", "--permission-mode", "--no-session-persistence", "--strict-mcp-config", "--safe-mode"}
 
 func hasFlags(help string) bool {
 	for _, f := range claudeFlags {
