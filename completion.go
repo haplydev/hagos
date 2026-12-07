@@ -200,8 +200,9 @@ _agentctl() {
     'loop:prompts that run on a timer'
     'queue:work that waits for room'
     'digest:the morning summary of what changed (the digest plugin)'
+    'ask:answer a question about your code (the ask plugin)'
     'events:what happened to the work'
-    'plugin:plugins (Slack, ntfy, Whiteboard, digest)'
+    'plugin:plugins (Slack, ntfy, Whiteboard, digest, ask)'
     'notify:show a notification, from JSON on stdin (for plugins)'
     'prompt:send a prompt to the agent in a worktree'
     'info:a worktree and its agent'
@@ -274,6 +275,8 @@ _agentctl() {
           _arguments $common '--all[every result]' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
         digest)
           _arguments $common '--dry-run[only print it]' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action:(show list send open)' '2:digest:' ;;
+        ask)
+          _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '*:question:' ;;
         archive)
           _arguments $common '--all[every repo]' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list show)' '2:name:' ;;
         events)

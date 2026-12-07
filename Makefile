@@ -42,6 +42,8 @@ install: dist plugin
 	@mv -f $(HOME)/.local/bin/.agentctl-inbox.new $(HOME)/.local/bin/agentctl-inbox
 	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-sentry.new ./plugins/sentry
 	@mv -f $(HOME)/.local/bin/.agentctl-sentry.new $(HOME)/.local/bin/agentctl-sentry
+	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.agentctl-ask.new ./plugins/ask
+	@mv -f $(HOME)/.local/bin/.agentctl-ask.new $(HOME)/.local/bin/agentctl-ask
 	@# agentctl-rex: the same agentctl with Rex as the backend (proof of concept).
 	@printf '#!/bin/sh\nAGENTCTL_BACKEND=rex exec "$$(dirname "$$0")/agentctl" "$$@"\n' > $(HOME)/.local/bin/agentctl-rex && chmod 755 $(HOME)/.local/bin/agentctl-rex
 	@mkdir -p $(HOME)/.local/share/zsh/site-functions

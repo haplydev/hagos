@@ -106,6 +106,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine) *phone.Server {
 		},
 		Pages:        listPluginPages,
 		HandlePage:   handlePluginPage,
+		HandleAction: handlePluginAction,
 		LoopTemplate: loopTemplateDeps(),
 		Remotes:      remotes,
 	})

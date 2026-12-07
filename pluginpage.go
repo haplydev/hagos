@@ -6,6 +6,8 @@ package main
 // its morning summary. See docs/plugins-plan.md.
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -189,6 +191,83 @@ func handlePluginPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	servePage(w, r, pagesDir(name), file)
+}
+
+// actionTimeout is how long a plugin's action may take: the page waits for
+// it. An action that takes longer starts its work in the background, as
+// the ask plugin does.
+const actionTimeout = 30 * time.Second
+
+// actionBodyMax is the most a page may post to an action.
+const actionBodyMax = 64 << 10
+
+// notActions are core's hooks: a page never runs them, whatever describe
+// says.
+var notActions = []string{"describe", "resolve", "watch", "event", "doctor"}
+
+// handlePluginAction runs one of a plugin's commands for its page in the
+// phone app: POST api/plugins/<name>/actions/<action>, with the posted
+// JSON on stdin, and answers with the JSON the plugin prints. Only plugins
+// that are on, and only the actions their describe names. The app's guard
+// has let the request in, as for a start from the phone.
+func handlePluginAction(w http.ResponseWriter, r *http.Request) {
+	name, action := r.PathValue("plugin"), r.PathValue("action")
+	cfg, err := config.Load(&git.Repo{})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	plugins, _ := pluginsOf(cfg)
+	i := slices.IndexFunc(plugins, func(p plugin) bool { return p.Name == name })
+	if i < 0 {
+		http.Error(w, "no plugin called "+name+" is on", http.StatusNotFound)
+		return
+	}
+	p := plugins[i]
+	info, err := p.describe()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if !pluginNameRe.MatchString(action) || slices.Contains(notActions, action) || !slices.Contains(info.Actions, action) {
+		http.Error(w, "the "+name+" plugin has no action "+action, http.StatusNotFound)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, actionBodyMax+1))
+	switch {
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	case len(body) > actionBodyMax:
+		http.Error(w, "too much to send", http.StatusRequestEntityTooLarge)
+		return
+	case !json.Valid(body):
+		http.Error(w, "send JSON", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), actionTimeout)
+	defer cancel()
+	cmd := p.command(ctx, action)
+	cmd.Stdin = bytes.NewReader(body)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if ctx.Err() != nil {
+			msg = "the " + name + " plugin took too long"
+		} else if msg == "" {
+			msg = err.Error()
+		}
+		http.Error(w, cutBytes(msg, 2000), http.StatusBadGateway)
+		return
+	}
+	if !json.Valid(out) {
+		http.Error(w, "the "+name+" plugin did not answer with JSON", http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(out)
 }
 
 func fileExists(path string) bool {

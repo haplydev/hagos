@@ -207,3 +207,84 @@ func TestDigestCmd(t *testing.T) {
 		t.Errorf("off = %q", out)
 	}
 }
+
+func TestAskCmd(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	path := filepath.Join(t.TempDir(), "agentctl-ask")
+	os.WriteFile(path, []byte("#!/bin/sh\necho \"$AGENTCTL_PLUGIN $AGENTCTL_PLUGIN_ON $*\"\n"), 0o755)
+	cfg := config.Default()
+	cfg.Plugins = map[string]map[string]any{"ask": {"command": path}}
+	run := func(a *app, args ...string) string {
+		return captureStdout(t, func() {
+			if err := a.askCmd(args); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	if out := run(&app{cfg: cfg}, "where", "is", "it?"); out != "ask true ask -- where is it?\n" {
+		t.Errorf("ask = %q", out)
+	}
+	// --repo and -o are agentctl's flags, so it passes them on; the words
+	// after -- are the question, also one that starts with a dash.
+	if out := run(&app{cfg: cfg, o: options{repo: "api", output: "json"}}, "-v?"); out != "ask true ask --repo api -o json -- -v?\n" {
+		t.Errorf("ask --repo -o = %q", out)
+	}
+	// Not in the config: asking still works.
+	delete(cfg.Plugins, "ask")
+	t.Setenv("PATH", filepath.Dir(path)+":"+os.Getenv("PATH"))
+	if out := run(&app{cfg: cfg}, "hi"); out != "ask false ask -- hi\n" {
+		t.Errorf("not in the config = %q", out)
+	}
+}
+
+func TestPluginAction(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	path := filepath.Join(t.TempDir(), "agentctl-asker")
+	os.WriteFile(path, []byte(`#!/bin/sh
+case "$1" in
+describe) echo '{"hooks":["watch"],"page":"Ask","actions":["phone","broken","text","watch"]}' ;;
+phone) printf '{"got":%s}\n' "$(cat)" ;;
+broken) echo "no question" >&2; exit 1 ;;
+text) echo "not json" ;;
+watch) echo '{"ran":"watch"}' ;;
+*) echo '{"ran":"other"}' ;;
+esac
+`), 0o755)
+	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[plugins.asker]\ncommand = \""+path+"\"\n[plugins.offed]\non = false\ncommand = \""+path+"\"\n"), 0o644)
+
+	post := func(plugin, action, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/plugins/"+plugin+"/actions/"+action, strings.NewReader(body))
+		r.SetPathValue("plugin", plugin)
+		r.SetPathValue("action", action)
+		handlePluginAction(w, r)
+		return w
+	}
+	if w := post("asker", "phone", `{"question":"hi"}`); w.Code != 200 || strings.TrimSpace(w.Body.String()) != `{"got":{"question":"hi"}}` || w.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("phone: %d %q", w.Code, w.Body.String())
+	}
+	for _, c := range []struct {
+		plugin, action, body string
+		code                 int
+	}{
+		{"asker", "other", `{}`, http.StatusNotFound},  // not in its actions
+		{"asker", "watch", `{}`, http.StatusNotFound},  // a hook, whatever describe says
+		{"asker", "../x", `{}`, http.StatusNotFound},   // no action name
+		{"offed", "phone", `{}`, http.StatusNotFound},  // not on
+		{"nobody", "phone", `{}`, http.StatusNotFound}, // not in the config
+		{"asker", "phone", `not json`, http.StatusBadRequest},
+		{"asker", "phone", `"` + strings.Repeat("x", actionBodyMax) + `"`, http.StatusRequestEntityTooLarge},
+		{"asker", "broken", `{}`, http.StatusBadGateway},
+		{"asker", "text", `{}`, http.StatusBadGateway},
+	} {
+		if w := post(c.plugin, c.action, c.body); w.Code != c.code {
+			t.Errorf("%s %s: %d %q, want %d", c.plugin, c.action, w.Code, w.Body.String(), c.code)
+		}
+	}
+	if w := post("asker", "broken", `{}`); !strings.Contains(w.Body.String(), "no question") {
+		t.Errorf("the plugin's error: %q", w.Body.String())
+	}
+}
