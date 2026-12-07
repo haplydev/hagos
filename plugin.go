@@ -198,12 +198,52 @@ type resolved struct {
 	Repo    string    `json:"repo"`    // a hint, where agentctl would otherwise pick the repo
 	Context string    `json:"context"` // Markdown, written to .agentctl/context.md
 	Prompt  string    `json:"prompt"`  // optional; else core's own
+	// Task is optional: an issue core knows (ENG-123, owner/repo#12, a
+	// Linear, Sentry or GitHub issue link) the plugin found in what it
+	// read. The work is then that issue, with the context next to it.
+	Task string `json:"task,omitempty"`
 }
 
 // task is the task the agent gets for r, with notes from the command line.
-func (r resolved) task(notes string) Task {
+// When the plugin found an issue, it is that issue's task, as if you had
+// typed it, and Link keeps where it came from for the plugin's events.
+func (r resolved) task(notes string, cfg config.Config) Task {
+	if t, ok := r.issueTask(cfg); ok {
+		t.Notes, t.Plugin, t.Context, t.Link = notes, r.Plugin, r.Context, r.URL
+		return t
+	}
 	return Task{Kind: "plugin", Plugin: r.Plugin, ID: r.URL, Title: r.Title, Notes: notes,
 		Context: r.Context, PluginPrompt: r.Prompt}
+}
+
+// repo is the repo for task, which r made: the one repo the issue it found
+// belongs to, else the plugin's hint, else "" (core picks as for any task).
+func (r resolved) repo(repos []config.KnownRepo, task Task) string {
+	if r.Repo == "" {
+		return "" // pickRepo looks at the issue itself
+	}
+	if owners := issueRepos(repos, task); len(owners) == 1 {
+		return owners[0].Name
+	}
+	return r.Repo
+}
+
+// issueTask is the issue in r.Task, if it is one core knows. Other text
+// (a prompt, another link) does not count: someone else wrote the thread.
+func (r resolved) issueTask(cfg config.Config) (Task, bool) {
+	s := strings.TrimSpace(r.Task)
+	if s == "" || strings.ContainsAny(s, " \t\n") {
+		return Task{}, false
+	}
+	t := parseTask([]string{s}, "", cfg)
+	switch {
+	case t.Kind == "github" && t.Repo == "":
+		// #12 alone would be an issue in whatever repo the work goes to.
+		return Task{}, false
+	case t.Kind == "linear", t.Kind == "sentry", t.Kind == "issue", t.Kind == "github":
+		return t, true
+	}
+	return Task{}, false
 }
 
 // resolvedFresh is how long a cached resolve stays good. Long enough for

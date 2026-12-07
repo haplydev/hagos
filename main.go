@@ -587,12 +587,19 @@ func run(argv []string) error {
 		return err
 	}
 	a.resolved = res
-	if res != nil && res.Repo != "" && o.repo == "" && repoErr != nil {
-		o.repo = res.Repo
+	taskFor := func(cfg config.Config) Task {
+		if res != nil {
+			return res.task(strings.Join(o.args[1:], " "), cfg)
+		}
+		return parseTask(o.args, o.forceKind, cfg)
 	}
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
 	if repoErr != nil || o.repo != "" {
-		if r, err = pickRepo(cfg, o.repo, parseTask(o.args, o.forceKind, cfg)); err != nil {
+		task := taskFor(cfg)
+		if res != nil && o.repo == "" {
+			o.repo = res.repo(config.KnownRepos(cfg), task)
+		}
+		if r, err = pickRepo(cfg, o.repo, task); err != nil {
 			// The repo may only be on another machine.
 			if o.repo != "" && !fleet.IsNode() {
 				if o.detach {
@@ -607,10 +614,7 @@ func run(argv []string) error {
 		return err
 	}
 	a.r, a.cfg = r, cfg
-	task := parseTask(o.args, o.forceKind, cfg)
-	if res != nil {
-		task = res.task(strings.Join(o.args[1:], " "))
-	}
+	task := taskFor(cfg)
 	task.Labels, task.Job = o.labels, o.job
 	if o.detach {
 		if o.here {

@@ -15,7 +15,6 @@ From "What moves out of core next" in [plugins-plan.md](plugins-plan.md):
 
 ## Plugins
 
-- **Slack: hand Linear, Sentry and GitHub links in a thread to core** ([#141](https://github.com/hanse/agentctl/issues/141)). The plugin has also never run against a real Slack workspace.
 - **lessons: suggest global rules when a kind comes up in 3+ repos** ([#145](https://github.com/hanse/agentctl/issues/145)). From [knowledge-plan.md](knowledge-plan.md).
 
 ## Later (from the Devin comparison, 2026-12-07)

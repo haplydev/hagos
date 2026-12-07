@@ -17,7 +17,6 @@ import (
 type start struct {
 	Start string `json:"start"`
 	Key   string `json:"key"`
-	Repo  string `json:"repo,omitempty"`
 	Ship  bool   `json:"ship,omitempty"`
 }
 
@@ -125,7 +124,9 @@ func poll(c *client, cfg config, me string, out io.Writer) error {
 				return err
 			}
 		}
-		starts = append(starts, start{Start: href, Key: key, Repo: cfg.repoFor(ch), Ship: cfg.Ship})
+		// No repo here: resolve gives the channel's, and the repo of an
+		// issue the thread names wins over it. --repo would win over both.
+		starts = append(starts, start{Start: href, Key: key, Ship: cfg.Ship})
 	}
 	if err := st.save(); err != nil {
 		return err

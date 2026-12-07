@@ -145,6 +145,12 @@ type message struct {
 		Title string `json:"title"`
 	} `json:"files"`
 	Permalink string `json:"permalink"`
+	// Apps (Sentry, Linear, link unfurls) put their link here.
+	Attachments []struct {
+		TitleLink   string `json:"title_link"`
+		FromURL     string `json:"from_url"`
+		OriginalURL string `json:"original_url"`
+	} `json:"attachments"`
 }
 
 type reaction struct {

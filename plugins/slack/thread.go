@@ -15,6 +15,10 @@ type resolved struct {
 	Title   string `json:"title"`
 	Repo    string `json:"repo,omitempty"`
 	Context string `json:"context"`
+	// Task is the Linear, Sentry or GitHub issue the thread is about, if
+	// it names one: agentctl then works on that issue, with the thread as
+	// context, and picks the repo from the issue before Repo.
+	Task string `json:"task,omitempty"`
 }
 
 // link is a Slack message link:
@@ -84,6 +88,7 @@ func resolve(c *client, cfg config, s string) (resolved, error) {
 		Title:   title(c, msgs[0].Text),
 		Repo:    cfg.repoFor(ch),
 		Context: threadMarkdown(c, ch, s, l.TS, msgs),
+		Task:    threadIssue(msgs, l.TS),
 	}, nil
 }
 
