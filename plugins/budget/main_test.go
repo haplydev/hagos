@@ -20,11 +20,19 @@ type fake struct {
 	pauseErr  map[string]error // by loop key, for pause and resume
 	limitsErr error
 	calls     []string // "pause app/a", "resume app/a"
+	notified  []string // the JSON agentctl notify got
+	notifyErr error
 }
 
 func (f *fake) world() *world {
-	return &world{run: func(ctx context.Context, name string, args ...string) (string, error) {
+	return &world{run: func(ctx context.Context, stdin, name string, args ...string) (string, error) {
 		switch {
+		case args[0] == "notify":
+			if f.notifyErr != nil {
+				return "", f.notifyErr
+			}
+			f.notified = append(f.notified, stdin)
+			return "", nil
 		case args[0] == "usage":
 			if f.limitsErr != nil {
 				return "", f.limitsErr
@@ -421,8 +429,8 @@ func TestStoppedMidPause(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	w := f.world()
 	inner := w.run
-	w.run = func(c context.Context, name string, args ...string) (string, error) {
-		out, err := inner(c, name, args...)
+	w.run = func(c context.Context, stdin, name string, args ...string) (string, error) {
+		out, err := inner(c, stdin, name, args...)
 		if args[0] == "loop" && args[1] == "pause" {
 			cancel() // SIGTERM: exec kills agentctl after it wrote the state
 			return out, errors.New("signal: killed")
@@ -472,6 +480,8 @@ func TestConfig(t *testing.T) {
 		{json: `{"pause_at":120}`, err: "pause_at"},
 		{json: `{"pause_at":-1}`, err: "pause_at"},
 		{json: `{"pause_at":"80"}`, err: "[plugins.budget]"},
+		{json: `{"max_worktree_usd":-5}`, err: "max_worktree_usd"},
+		{json: `{"max_worktree_usd":"30"}`, err: "[plugins.budget]"},
 	} {
 		t.Setenv("AGENTCTL_PLUGIN_CONFIG", tc.json)
 		c, err := loadConfig()
