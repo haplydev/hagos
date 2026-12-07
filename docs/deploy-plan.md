@@ -34,7 +34,7 @@ The body:
 | `env` | | Default `production`. |
 | `app` | | When one repo is more than one deployed app. Default empty. |
 | `url` | | Where it runs. Must be `https://`. |
-| `previous` | | The commit that was live before. Without it, agentctl uses the last one it got for the same repo, env and app. |
+| `previous` | | The commit that was live before. Without it, agentctl uses the last *succeeded* deploy it got for the same repo, env and app; a failed deploy never changes what is live. |
 | `status` | | `succeeded` (default) or `failed`. |
 | `error` | | With `failed`: why, at most 4000 bytes. |
 | `id` | | The sender's own id for this deploy. |
@@ -48,9 +48,9 @@ Answers:
 
 The token: `agentctl hooks token` prints it, and makes one the first time (32 random bytes, in `~/.local/state/agentctl/hook-token`, mode 0600). `agentctl hooks token --new` makes a new one. The phone app's checks against DNS rebinding and other sites stay: `Host` must be `localhost`, `127.0.0.1` or a `.ts.net` name, and the body must be JSON.
 
-**From another machine.** The route listens on 127.0.0.1 only. To reach it from the tailnet, `tailscale serve` it, as `agentctl phone` does for the app. From the internet (a SaaS deploy service), `tailscale funnel` or your own proxy. agentctl opens nothing to the internet by itself; the token is what keeps others out then, so it is always needed, also on localhost.
+**From another machine.** The route listens on 127.0.0.1 only. To reach it from the tailnet, `tailscale serve` it, as `agentctl phone` does for the app. From the internet (a SaaS deploy service), funnel only this path, never the whole port, which would put the phone app on the internet too: `tailscale funnel --set-path /hooks/deploy http://127.0.0.1:8399/hooks/deploy`. Your own proxy must also send `Host: localhost`, or the Host check refuses it. agentctl opens nothing to the internet by itself; the token is what keeps others out then, so it is always needed, also on localhost.
 
-**Agents can call it too.** The agents run as you, so they can read the token and `curl` the route. agentctl cannot stop a process that runs as you. So nothing that acts on a deploy trusts what the sender says more than it must: `prs` come from agentctl's own table, never from the body, and smoke checks the URL in its own config, never `url` from the event. A fake deploy can then at most make smoke check the app once more, or Slack say "live" too early.
+**Agents can call it too.** The agents run as you, so they can run `agentctl hooks token` and `curl` the route. agentctl cannot stop a process that runs as you. So nothing that acts on a deploy trusts what the sender says more than it must: `prs` come from agentctl's own table, never from the body, and smoke checks the URL in its own config, never `url` from the event. A fake deploy can then at most make smoke check the app once more, or Slack say "live" too early.
 
 ## The event
 
