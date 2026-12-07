@@ -140,8 +140,11 @@ func TestMergeIfSettled(t *testing.T) {
 	}
 	gitOut(t, tg.path, "reset", "-q", "--hard", head)
 	os.WriteFile(filepath.Join(tg.path, "c.txt"), []byte("c\n"), 0o644)
-	if merge(cleanPull(head), true, 0) {
-		t.Error("merged with uncommitted changes")
+	if merge(cleanPull(head), true, 0) || !strings.Contains(out, "uncommitted") {
+		t.Errorf("merged with uncommitted changes, or did not say why:\n%s", out)
+	}
+	if merge(cleanPull(head), true, 0) || out != "" {
+		t.Errorf("a reason git found is printed again:\n%s", out)
 	}
 	os.Remove(filepath.Join(tg.path, "c.txt"))
 	if data, _ := os.ReadFile(log); len(data) > 0 {
@@ -170,6 +173,27 @@ func TestMergeWaitsForTheAgent(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(log); len(data) > 0 {
 		t.Errorf("asked GitHub:\n%s", data)
+	}
+}
+
+func TestRefused(t *testing.T) {
+	for _, c := range []struct {
+		answer string
+		want   bool
+	}{
+		{`{"errors":[{"type":"UNPROCESSABLE","message":"Head branch was modified. Review and try the merge again."}]}`, false},
+		{`{"errors":[{"message":"Base branch was modified. Review and try the merge again."}]}`, false},
+		{`{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`, false},
+		{`{"errors":[{"message":"Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug."}]}`, false},
+		{`{"errors":[{"message":"Pull request is not mergeable"}]}`, true},
+		{`{"errors":[{"type":"FORBIDDEN","message":"Resource not accessible by integration"}]}`, true},
+		{``, false},          // no answer: network, 5xx
+		{`<html>502`, false}, // not JSON
+		{`{"data":{}}`, false},
+	} {
+		if got := refused([]byte(c.answer)); got != c.want {
+			t.Errorf("refused(%s) = %v, want %v", c.answer, got, c.want)
+		}
 	}
 }
 

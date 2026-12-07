@@ -155,6 +155,7 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	if a.mergeWaits(t, label, f.blocker()) {
 		return false
 	}
+	delete(mergeWait, t.path) // if it waits again after this try, say so again
 	name := filepath.Base(t.path)
 	method, err := mergePR(t.path, url, pull)
 	if err != nil {
@@ -179,11 +180,14 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 // reason changes, so a PR that waits for long says why. It tells whether
 // there is a reason.
 func (a *app) mergeWaits(t *target, label, reason string) bool {
-	if reason != "" && reason != mergeWait[t.path] {
-		fmt.Printf("%s  %s: not merged yet: %s\n", time.Now().Format("15:04:05"), label, reason)
+	if reason == "" {
+		return false
 	}
-	mergeWait[t.path] = reason
-	return reason != ""
+	if reason != mergeWait[t.path] {
+		fmt.Printf("%s  %s: not merged yet: %s\n", time.Now().Format("15:04:05"), label, reason)
+		mergeWait[t.path] = reason
+	}
+	return true
 }
 
 // mergePR merges a PR GitHub says can merge (CLEAN), but only the commit
@@ -213,15 +217,33 @@ func mergePR(dir, url string, pull *ghPullFeedback) (string, error) {
 	cmd := exec.Command("gh", "api", "graphql", "-f", "query="+mutation, "-f", "id="+pull.ID, "-f", "method="+method, "-f", "head="+pull.HeadRefOid)
 	cmd.Dir = dir
 	if out, err := cmd.Output(); err != nil {
-		// gh prints GitHub's answer, with "errors", when GitHub refused;
-		// nothing when it got no answer (network, 5xx).
-		var res struct {
-			Errors []json.RawMessage `json:"errors"`
-		}
-		refused := json.Unmarshal(out, &res) == nil && len(res.Errors) > 0
-		return "", &mergeError{msg: strings.TrimSpace(strings.TrimPrefix(git.GHError(err), "gh:")), final: refused}
+		return "", &mergeError{msg: strings.TrimSpace(strings.TrimPrefix(git.GHError(err), "gh:")), final: refused(out)}
 	}
 	return strings.ToLower(method), nil
+}
+
+// refused tells whether GitHub's answer to a merge (as gh prints it) is a
+// refusal that holds until the next push. No answer (network, 5xx) is not,
+// and neither are errors that pass: a rate limit, a timeout, or a race
+// that says to try again ("Base branch was modified. Review and try the
+// merge again.").
+func refused(answer []byte) bool {
+	var res struct {
+		Errors []struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if json.Unmarshal(answer, &res) != nil || len(res.Errors) == 0 {
+		return false
+	}
+	for _, e := range res.Errors {
+		msg := strings.ToLower(e.Message)
+		if e.Type == "RATE_LIMITED" || strings.Contains(msg, "timeout") || strings.Contains(msg, "try again") || strings.Contains(msg, "try the merge again") {
+			return false
+		}
+	}
+	return true
 }
 
 // autoMergeMethod picks how a PR merges: squash when the repo allows it,
