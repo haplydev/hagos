@@ -587,15 +587,15 @@ func run(argv []string) error {
 		return err
 	}
 	a.resolved = res
-	taskFor := func(cfg config.Config) Task {
+	taskFor := func(cfg config.Config, here *git.Repo) Task {
 		if res != nil {
-			return res.task(strings.Join(o.args[1:], " "), cfg)
+			return res.task(strings.Join(o.args[1:], " "), cfg, here)
 		}
 		return parseTask(o.args, o.forceKind, cfg)
 	}
 	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
 	if repoErr != nil || o.repo != "" {
-		task := taskFor(cfg)
+		task := taskFor(cfg, nil) // the repo is not chosen yet
 		if res != nil && o.repo == "" {
 			o.repo = res.repo(config.KnownRepos(cfg), task)
 		}
@@ -614,7 +614,7 @@ func run(argv []string) error {
 		return err
 	}
 	a.r, a.cfg = r, cfg
-	task := taskFor(cfg)
+	task := taskFor(cfg, r)
 	task.Labels, task.Job = o.labels, o.job
 	if o.detach {
 		if o.here {
