@@ -3,9 +3,13 @@
 // a PR?" or "Tests pass, done", and someone has to type "yes". This plugin
 // hears the done event, asks a cheap model if a yes is what the task
 // already says, and if so sends the answer with agentctl prompt, at most a
-// few times per worktree. Everything else stays a normal notification. It
-// talks to agentctl as docs/plugins-plan.md says, and does not import
-// agentctl.
+// few times per worktree. Everything else stays a normal notification.
+//
+// It is also the plan gate (plan_gate, docs/knowledge-plan.md): when the
+// agent stopped on its plan, the model judges the plan with the repo's notes
+// from the lessons plugin, and it sends a go-ahead with the notes that fit,
+// or asks you. It talks to agentctl as docs/plugins-plan.md says, and does
+// not import agentctl.
 package main
 
 import (
@@ -21,7 +25,7 @@ import (
 
 const usage = `agentctl-autopilot: the agentctl plugin that answers the easy stops
 
-  agentctl-autopilot check <name>  ask the model about the agent's last reply now (sends nothing)
+  agentctl-autopilot check <name>  ask the model about the agent's last reply or plan now (sends nothing)
   agentctl-autopilot doctor        check claude and the config
   agentctl-autopilot event         handle an agentctl event on stdin (the watch service runs it)
   agentctl-autopilot describe      what this plugin can do
@@ -34,6 +38,8 @@ Run them as agentctl plugin autopilot <command>. Turn it on in
   model = "haiku"                      # the model that decides; default haiku
   answer = "Yes, go on and ship it."   # what it sends; default this
   own = false                          # true: also work you started yourself
+  plan = true                          # judge the plans of plan_gate work; default true
+  min_confidence = 4                   # go only on a plan with at least confidence: N/5; default 4
 
 It never answers in a repo with autonomy = "local".
 `
@@ -44,7 +50,14 @@ type config struct {
 	Model  string `json:"model"`  // default haiku
 	Answer string `json:"answer"` // what it sends to the agent
 	Own    bool   `json:"own"`    // also work without a loop or plugin label
+	// Plan: judge the plans of work under plan_gate. nil is the default,
+	// true; false leaves plans to you.
+	Plan          *bool `json:"plan"`
+	MinConfidence int   `json:"min_confidence"` // 1 to 5; default 4
 }
+
+// plans tells whether autopilot judges plans.
+func (c config) plans() bool { return c.Plan == nil || *c.Plan }
 
 const defaultAnswer = "Yes, go on and ship it."
 
@@ -72,6 +85,12 @@ func loadConfig() (config, error) {
 	// agentctl would read a leading dash as a flag, and "-" as "read stdin".
 	if strings.HasPrefix(c.Answer, "-") {
 		return c, fmt.Errorf("answer: %q may not start with a dash", c.Answer)
+	}
+	if c.MinConfidence == 0 {
+		c.MinConfidence = 4
+	}
+	if c.MinConfidence < 1 || c.MinConfidence > 5 {
+		return c, fmt.Errorf("min_confidence: %d is not 1 to 5", c.MinConfidence)
 	}
 	return c, nil
 }
@@ -142,6 +161,11 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 		lines = append(lines, doctorLine{Text: "claude is too old: it has no --safe-mode or --tools", Fix: "claude update"})
 	default:
 		lines = append(lines, doctorLine{OK: true, Text: "claude is there"})
+	}
+	if cfg.plans() {
+		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("judges the plans of plan_gate work: a go-ahead at confidence %d/5 or more, with the notes of the lessons plugin when it has some", cfg.MinConfidence)})
+	} else {
+		lines = append(lines, doctorLine{OK: true, Text: "leaves plans to you (plan = false)"})
 	}
 	return lines
 }

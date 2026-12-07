@@ -23,11 +23,15 @@ type fake struct {
 	modelDelay time.Duration // a slow model: it ignores the deadline
 	modelHangs bool          // a model that answers only when stopped
 	promptErr  error
+	notes      string // what lessons notes -o json prints
+	notesErr   error
+	notifyErr  error
 
 	calls   []string // "agentctl info eng-1@mac", "claude", "agentctl prompt ..."
 	asked   []string // stdin claude got
 	args    [][]string
 	prompts []string // the text of each prompt sent
+	notices []string // the JSON of each notification
 }
 
 func (f *fake) world() *world {
@@ -52,6 +56,16 @@ func (f *fake) world() *world {
 			}
 			data, _ := json.Marshal(f.info)
 			return string(data), nil
+		case args[0] == "plugin":
+			f.calls = append(f.calls, "agentctl "+strings.Join(args, " "))
+			return f.notes, f.notesErr
+		case args[0] == "notify":
+			f.calls = append(f.calls, "agentctl notify")
+			if f.notifyErr != nil {
+				return "", f.notifyErr
+			}
+			f.notices = append(f.notices, stdin)
+			return "", nil
 		case args[0] == "prompt":
 			f.calls = append(f.calls, "agentctl prompt "+args[1])
 			if f.promptErr != nil {
@@ -401,7 +415,7 @@ func TestDescribeDoctorCheck(t *testing.T) {
 	if err := run(context.Background(), f.world(), []string{"doctor"}, nil, &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), `"ok":false`) || strings.Count(out.String(), "\n") != 2 {
+	if strings.Contains(out.String(), `"ok":false`) || strings.Count(out.String(), "\n") != 3 {
 		t.Errorf("doctor = %s", out.String())
 	}
 	old := &world{run: func(context.Context, string, string, ...string) (string, error) { return "  --model\n", nil }}
