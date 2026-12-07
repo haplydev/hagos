@@ -398,6 +398,9 @@ func (d *doctorReport) checkAutonomy(name string, cfg config.Config) {
 	for _, raise := range cfg.AutonomyRaise {
 		d.warn(name+": "+raise, "")
 	}
+	for _, lower := range cfg.PlanGateLower {
+		d.warn(name+": plan_gate: "+lower, "")
+	}
 }
 
 // checkRequiredChecks warns when auto-merge is on for a repo whose default
@@ -613,6 +616,7 @@ func (d *doctorReport) checkRepo(r *git.Repo, cfg config.Config) {
 		d.warn("no config for this repo: only ports in .env files are detected", "agentctl config init")
 	}
 	d.ok("autonomy: " + cfg.AutonomyLine())
+	d.ok("plan_gate: " + cfg.PlanGateLine())
 	d.checkAutonomy(r.Name, cfg)
 	if cfg.AutoMergeOn() {
 		d.checkRequiredChecks(r)

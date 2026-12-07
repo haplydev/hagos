@@ -192,10 +192,14 @@ func TestInfoJSON(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"go"}}`+"\n"+
 			`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done. Open a PR?"}]}}`+"\n"), 0o644)
 	}
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"draft\"\n[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"draft\"\nplan_gate = \"unattended\"\n[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", ".")
 	run(wt, "commit", "-qm", "work")
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.WriteFile(filepath.Join(wt, planFile), []byte("Change b.txt.\nconfidence: 3/5\n"), 0o644)
+	planAt := time.Now().Add(time.Minute).Truncate(time.Second) // after the commit
+	os.Chtimes(filepath.Join(wt, planFile), planAt, planAt)
 	base := strings.TrimSpace(gitOut(t, primary, "rev-parse", "main"))
 
 	h := newPromptMux("idle")
@@ -221,6 +225,12 @@ func TestInfoJSON(t *testing.T) {
 	}
 	if in.Autonomy != "draft" {
 		t.Errorf("autonomy = %q, want the repo's draft", in.Autonomy)
+	}
+	if in.PlanGate != "unattended" {
+		t.Errorf("plan_gate = %q, want the repo's unattended", in.PlanGate)
+	}
+	if p := in.Plan; p == nil || p.Text != "Change b.txt.\nconfidence: 3/5" || p.Confidence != 3 || !p.At.Equal(planAt) || !p.Ready {
+		t.Errorf("plan = %+v", p)
 	}
 	if in.Prompts["board"] != "Draw {branch}" || in.Vars["branch"] != "you/feat" || in.Vars["repo"] == "" {
 		t.Errorf("prompts = %v, vars = %v", in.Prompts, in.Vars)

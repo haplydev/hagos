@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // gitWorktree is a git repo with one commit.
@@ -146,5 +147,21 @@ func TestRecordAtOnce(t *testing.T) {
 	}
 	if n != 50 || len(Hashes(wt)) != 50 {
 		t.Errorf("%d lines, %d hashes, want 50", n, len(Hashes(wt)))
+	}
+}
+
+func TestLast(t *testing.T) {
+	wt := t.TempDir()
+	if got := Last(wt); !got.IsZero() {
+		t.Errorf("no list: %v", got)
+	}
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	lines := `{"at":"2026-12-01T10:00:00Z","sha256":"a"}` + "\nnot json\n" + `{"at":"2026-12-01T12:00:00Z","sha256":"b"}` + "\n" + `{"at":"2026-12-01T11:00:00Z","sha256":"c"}` + "\n"
+	os.WriteFile(filepath.Join(wt, File), []byte(lines), 0o644)
+	if got := Last(wt); !got.Equal(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)) {
+		t.Errorf("last: %v", got)
+	}
+	if h := Hashes(wt); len(h) != 3 || !h["b"] {
+		t.Errorf("hashes: %v", h)
 	}
 }

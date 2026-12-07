@@ -69,6 +69,9 @@ type RemoteAgent struct {
 	Context    string `json:"context"` // "myapp · you/eng-123"
 	Review     bool   `json:"review"`  // a reviewer in a review tab
 	Destroying bool   `json:"destroying,omitempty"`
+	// PlanReady: the agent is done and stopped on a plan that waits for an
+	// answer (plan_gate). Only set while it is done or idle.
+	PlanReady bool `json:"plan_ready,omitempty"`
 }
 
 // RemoteRoute is one dev-server route reported by `agentctl node events`.
@@ -125,6 +128,10 @@ func Notification(old, cur string) (title, sound string, ok bool) {
 	}
 	return "", "", false
 }
+
+// PlanReadyTitle is the done notification of an agent that stopped on a
+// plan (plan_gate): it waits for a go-ahead, not for you to look at work.
+const PlanReadyTitle = "has a plan ready"
 
 // AgentEventType is the event for an agent that went from old to cur: the
 // same changes the watch notifies about.
@@ -626,7 +633,10 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 					continue
 				}
 				title = "review is done"
-			} else if st.Event.Worktrees != nil && rn.cb.AgentEvent != nil {
+			} else if ra.PlanReady && AgentEventType(old, ra.Status) == "done" {
+				title = PlanReadyTitle
+			}
+			if !ra.Review && st.Event.Worktrees != nil && rn.cb.AgentEvent != nil {
 				if wt, ok := WorktreeOf(*st.Event.Worktrees, ra.Path, ra.Name); ok {
 					rn.cb.AgentEvent(AgentEventType(old, ra.Status), st.Machine.Name, wt, ra.Kind)
 				}
