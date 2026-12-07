@@ -571,7 +571,9 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 		live := map[string]bool{}
 		defer func() { // worktrees that are gone
 			maps.DeleteFunc(feedbackChecks, func(path string, _ *prCheck) bool { return !live[path] })
-			maps.DeleteFunc(mergeTried, func(path string, _ string) bool { return !live[path] })
+			for _, m := range []map[string]string{mergeTried, mergeTold, mergeWait} {
+				maps.DeleteFunc(m, func(path string, _ string) bool { return !live[path] })
+			}
 		}()
 		for _, w := range wss {
 			if w.Worktree == nil || !w.Worktree.IsLinked {

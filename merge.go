@@ -69,6 +69,7 @@ type mergeFacts struct {
 	feedback  int             // PR comments and merge conflicts the agent has not had
 	agentBusy bool            // the author works, waits for you, or went idle less than authorSettle ago
 	head      string          // the worktree's HEAD
+	prAhead   bool            // the PR has commits HEAD does not (Update branch on GitHub)
 	dirty     bool            // uncommitted changes
 	replies   bool            // replies to PR comments written, but not posted: the agent has not shipped
 	reviewDue bool            // a review runs, or auto review is to start one for HEAD
@@ -84,6 +85,8 @@ func (f mergeFacts) blocker() string {
 		return "the agent has not had all PR comments"
 	case f.agentBusy:
 		return "the agent is not done"
+	case f.prAhead:
+		return "the PR has commits the worktree does not have (Update branch on GitHub?): pull them"
 	case f.head != f.pull.HeadRefOid:
 		return "the branch has commits that are not pushed"
 	case f.dirty:
@@ -101,10 +104,27 @@ func (f mergeFacts) blocker() string {
 	return ""
 }
 
-// mergeTried is the PR commit the watch last tried to merge, by worktree
-// path: a merge that failed is not tried again until the next push. Only
-// prFeedback's goroutine uses it, under feedbackRunning.
-var mergeTried = map[string]string{}
+// Per worktree path, only for prFeedback's goroutine (under feedbackRunning):
+var (
+	// mergeTried is the PR commit GitHub refused to merge (or the setup
+	// cannot merge): not tried again until the next push.
+	mergeTried = map[string]string{}
+	// mergeTold is the PR commit you were told a merge failed for. An error
+	// that may pass (network, GitHub 5xx) is tried again at the next fetch,
+	// but told only once.
+	mergeTold = map[string]string{}
+	// mergeWait is why a marked PR waits, as last printed to the watch log.
+	mergeWait = map[string]string{}
+)
+
+// mergeError is a failed merge. final: GitHub refused, or the repo cannot
+// merge this way; trying again before the next push does not help.
+type mergeError struct {
+	msg   string
+	final bool
+}
+
+func (e *mergeError) Error() string { return e.msg }
 
 // mergeIfSettled merges a worktree's marked PR when nothing more is coming.
 // pull was fetched just now; feedback is what the agent has not had of it.
@@ -116,10 +136,15 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	// First what GitHub and the agent say, so git runs only when that is
 	// settled: not every minute while CI runs.
 	f := mergeFacts{pull: pull, feedback: feedback, agentBusy: author != nil && !settled, head: pull.HeadRefOid}
-	if f.blocker() != "" {
+	if a.mergeWaits(t, label, f.blocker()) {
 		return false
 	}
 	f.head, _ = git.Run(t.path, "rev-parse", "HEAD")
+	if f.head != pull.HeadRefOid {
+		// Not an ancestor of HEAD (or not here at all): pushed by someone else.
+		_, err := git.Run(t.path, "merge-base", "--is-ancestor", pull.HeadRefOid, "HEAD")
+		f.prAhead = err != nil
+	}
 	f.dirty = len(changedFiles(t)) > 0
 	f.replies = len(pendingReplies(t.path)) > 0
 	st := loadAuto(t.path)
@@ -127,20 +152,38 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	if state := reviewState(t, false); strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings") {
 		f.findings = state
 	}
-	if f.blocker() != "" {
+	if a.mergeWaits(t, label, f.blocker()) {
 		return false
 	}
-	mergeTried[t.path] = pull.HeadRefOid
 	name := filepath.Base(t.path)
 	method, err := mergePR(t.path, url, pull)
 	if err != nil {
-		a.tell(label+": not merged", err.Error()+". Merge it on GitHub.", "Ping", name)
+		if me, ok := errors.AsType[*mergeError](err); ok && me.final {
+			mergeTried[t.path] = pull.HeadRefOid
+		}
+		if mergeTold[t.path] != pull.HeadRefOid {
+			mergeTold[t.path] = pull.HeadRefOid
+			a.tell(label+": not merged", err.Error()+". Merge it on GitHub.", "Ping", name)
+		} else {
+			fmt.Printf("%s  %s: not merged: %v\n", time.Now().Format("15:04:05"), label, err)
+		}
 		return false
 	}
 	_ = git.RemoveIn(t.path, mergeFile)
 	fmt.Printf("%s  %s: merged %s (%s)\n", time.Now().Format("15:04:05"), label, url, method)
 	notify(label+": merged", url, "Glass", name)
 	return true
+}
+
+// mergeWaits prints why a marked PR waits to the watch log, when the
+// reason changes, so a PR that waits for long says why. It tells whether
+// there is a reason.
+func (a *app) mergeWaits(t *target, label, reason string) bool {
+	if reason != "" && reason != mergeWait[t.path] {
+		fmt.Printf("%s  %s: not merged yet: %s\n", time.Now().Format("15:04:05"), label, reason)
+	}
+	mergeWait[t.path] = reason
+	return reason != ""
 }
 
 // mergePR merges a PR GitHub says can merge (CLEAN), but only the commit
@@ -151,26 +194,32 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 func mergePR(dir, url string, pull *ghPullFeedback) (string, error) {
 	m := prURLPath.FindStringSubmatch(url)
 	if m == nil {
-		return "", fmt.Errorf("not a GitHub pull request: %s", url)
+		return "", &mergeError{msg: "not a GitHub pull request: " + url, final: true}
 	}
 	method := autoMergeMethod(pull.Repo.Squash, pull.Repo.Rebase)
 	if method == "" {
-		return "", errors.New("the repo allows only merge commits, and auto_merge never makes one. Allow squash or rebase merging in its settings")
+		return "", &mergeError{msg: "the repo allows only merge commits, and auto_merge never makes one. Allow squash or rebase merging in its settings", final: true}
 	}
 	n, err := requiredChecks(m[1]+"/"+m[2], pull.BaseRefName)
 	if err != nil {
-		return "", err
+		return "", err // may pass: try again
 	}
 	if n == 0 {
-		return "", fmt.Errorf("%s has no required checks, so nothing tells that CI ran. Add required status checks to it (branch protection or a ruleset)", pull.BaseRefName)
+		return "", &mergeError{msg: pull.BaseRefName + " has no required checks, so nothing tells that CI ran. Add required status checks to it (branch protection or a ruleset)", final: true}
 	}
 	const mutation = `mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {
   mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { clientMutationId }
 }`
 	cmd := exec.Command("gh", "api", "graphql", "-f", "query="+mutation, "-f", "id="+pull.ID, "-f", "method="+method, "-f", "head="+pull.HeadRefOid)
 	cmd.Dir = dir
-	if _, err := cmd.Output(); err != nil {
-		return "", errors.New(strings.TrimSpace(strings.TrimPrefix(git.GHError(err), "gh:")))
+	if out, err := cmd.Output(); err != nil {
+		// gh prints GitHub's answer, with "errors", when GitHub refused;
+		// nothing when it got no answer (network, 5xx).
+		var res struct {
+			Errors []json.RawMessage `json:"errors"`
+		}
+		refused := json.Unmarshal(out, &res) == nil && len(res.Errors) > 0
+		return "", &mergeError{msg: strings.TrimSpace(strings.TrimPrefix(git.GHError(err), "gh:")), final: refused}
 	}
 	return strings.ToLower(method), nil
 }
