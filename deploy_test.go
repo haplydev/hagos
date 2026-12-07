@@ -88,7 +88,7 @@ func newDeployTest(t *testing.T) *deployTest {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("AGENTCTL_MACHINE", "mac")
 	events.set(map[string][]string{"fake": {"deployed", "deploy_failed"}})
-	t.Cleanup(func() { events.set(map[string][]string{}) })
+	t.Cleanup(func() { events.set(map[string][]string{}); deploysUsed.Store(false) })
 	primary, _, run := gitRepoWithOrigin(t)
 	tok, _, err := hookToken(false)
 	if err != nil {
