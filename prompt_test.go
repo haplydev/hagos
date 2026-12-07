@@ -203,6 +203,7 @@ func TestInfoJSON(t *testing.T) {
 	run(wt, "commit", "-qm", "work")
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
 	os.WriteFile(filepath.Join(wt, planFile), []byte("Change b.txt.\nconfidence: 3/5\n"), 0o644)
+	saveAuto(wt, autoState{SendWaiting: true})                  // auto_review is on: they go first
 	planAt := time.Now().Add(time.Minute).Truncate(time.Second) // after the commit
 	os.Chtimes(filepath.Join(wt, planFile), planAt, planAt)
 	base := strings.TrimSpace(gitOut(t, primary, "rev-parse", "main"))
@@ -239,8 +240,8 @@ func TestInfoJSON(t *testing.T) {
 		t.Errorf("settings: auto_pr_feedback %v, auto_review %v, rounds %d, bots %v; want false, true, 5 (-c), [coderabbitai] (-c)",
 			in.AutoPRFeedback, in.AutoReview, in.AutoReviewRounds, in.PRFeedbackBots)
 	}
-	if in.Reviewing {
-		t.Error("reviewing, with the reviewer idle")
+	if in.Reviewing || !in.ReviewWaiting {
+		t.Errorf("reviewing %v, review_waiting %v; want false (the reviewer is idle), true", in.Reviewing, in.ReviewWaiting)
 	}
 	if p := in.Plan; p == nil || p.Text != "Change b.txt.\nconfidence: 3/5" || p.Confidence != 3 || !p.At.Equal(planAt) || !p.Ready {
 		t.Errorf("plan = %+v", p)
@@ -258,6 +259,8 @@ func TestInfoJSONReviewing(t *testing.T) {
 	primary, wt, _ := gitRepoWithOrigin(t)
 	t.Setenv("HOME", t.TempDir())
 	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"pr\"\nauto_pr_feedback = true\n"), 0o644)
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	saveAuto(wt, autoState{SendWaiting: true}) // with auto_review off, the watch never sends them
 	for _, c := range []struct {
 		status string
 		want   bool
@@ -280,6 +283,9 @@ func TestInfoJSONReviewing(t *testing.T) {
 		}
 		if bots, ok := raw["pr_feedback_bots"].([]any); !ok || len(bots) != 0 {
 			t.Errorf("pr_feedback_bots = %#v, want []", raw["pr_feedback_bots"])
+		}
+		if raw["review_waiting"] != false {
+			t.Errorf("review_waiting = %v with auto_review off", raw["review_waiting"])
 		}
 		if raw["auto_pr_feedback"] != true || raw["auto_review"] != false || raw["auto_review_rounds"] != 2.0 {
 			t.Errorf("settings = %v %v %v, want true false 2", raw["auto_pr_feedback"], raw["auto_review"], raw["auto_review_rounds"])

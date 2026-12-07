@@ -439,6 +439,9 @@ func (a *app) feedback(args []string) error {
 		// fix comments while the reviewer reads the code.
 		return fmt.Errorf("a reviewer is running in %s; run agentctl feedback %s again when the review is done (--show lists the comments now)", name, name)
 	}
+	if !a.o.show && !a.o.dryRun && reviewWaiting(t) {
+		return fmt.Errorf("the findings of the review in %s wait for the agent, and go first; agentctl review %s --send hands them over now, then run agentctl feedback %s again (--show lists the comments now)", name, name, name)
+	}
 	if _, err := exec.LookPath("gh"); err != nil {
 		return errors.New("feedback needs the GitHub CLI (gh)")
 	}

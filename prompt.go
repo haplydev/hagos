@@ -349,6 +349,9 @@ type worktreeInfo struct {
 	// Reviewing is true while a reviewer works in the worktree, or waits
 	// for input in its review tab. agentctl feedback refuses then.
 	Reviewing bool `json:"reviewing"`
+	// ReviewWaiting is true while an auto review's findings wait to go to
+	// the author (auto_review on): they go first, and feedback refuses.
+	ReviewWaiting bool `json:"review_waiting"`
 
 	// LastReply is what the author agent answered its last prompt, from its
 	// session log. Left out when it has not answered yet, or its harness
@@ -439,7 +442,7 @@ func (a *app) info(args []string) error {
 		Base: reviewBase(t), Vars: config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
 		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path), Autonomy: t.cfg.AutonomyLevel(), PlanGate: t.cfg.PlanGateLevel(),
 		AutoPRFeedback: t.cfg.PRFeedbackOn(), PRFeedbackBots: slices.Clone(t.cfg.PRFeedbackBots), AutoReview: t.cfg.AutoReview,
-		AutoReviewRounds: t.cfg.AutoRounds, Reviewing: a.reviewerRunning(t)}
+		AutoReviewRounds: t.cfg.AutoRounds, Reviewing: a.reviewerRunning(t), ReviewWaiting: reviewWaiting(t)}
 	if in.PRFeedbackBots == nil {
 		in.PRFeedbackBots = []string{}
 	}
@@ -495,8 +498,11 @@ func (a *app) info(args []string) error {
 	} else {
 		fmt.Println("agent:   -")
 	}
-	if in.Reviewing {
+	switch {
+	case in.Reviewing:
 		fmt.Println("review:  running")
+	case in.ReviewWaiting:
+		fmt.Println("review:  findings wait for the agent")
 	}
 	return nil
 }

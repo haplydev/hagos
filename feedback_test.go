@@ -312,6 +312,62 @@ func TestFeedbackRefusesWhileReviewing(t *testing.T) {
 	}
 }
 
+// Findings of an auto review that wait for the author go first too, but
+// only with auto_review on: off, the watch never sends them. review --send
+// hands them over and lets feedback go on.
+func TestFeedbackRefusesWhileFindingsWait(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	primary, wt, _ := gitRepoWithOrigin(t)
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.Symlink(gitPath, filepath.Join(bin, "git")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	saveAuto(wt, autoState{SendWaiting: true})
+	feedback := func(show bool) error {
+		h := newPromptMux("idle")
+		h.author.Cwd = wt
+		return (&app{h: h, o: options{show: show}, cfg: config.Default()}).feedback([]string{wt})
+	}
+
+	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "feedback needs the GitHub CLI") {
+		t.Errorf("auto_review off: err = %v, want it to go on", err)
+	}
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("auto_review = true\n"), 0o644)
+	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "agentctl review feat --send hands them over now") {
+		t.Errorf("findings wait: err = %v", err)
+	}
+	if err := feedback(true); err == nil || !strings.Contains(err.Error(), "feedback needs the GitHub CLI") {
+		t.Errorf("--show: err = %v, want it to go on", err)
+	}
+
+	os.WriteFile(filepath.Join(wt, reviewFile), []byte("1. first\n2. second\n"), 0o644)
+	h := newPromptMux("idle")
+	h.author.Cwd = wt
+	a := &app{h: h, cfg: config.Default()}
+	tg, err := a.resolve(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	captureStdout(t, func() {
+		if err := a.sendReview(tg, ""); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if len(h.prompts) != 1 || loadAuto(wt).SendWaiting {
+		t.Errorf("review --send: prompts %v, send_waiting %v; want one prompt and false", h.prompts, loadAuto(wt).SendWaiting)
+	}
+	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "feedback needs the GitHub CLI") {
+		t.Errorf("after review --send: err = %v, want it to go on", err)
+	}
+}
+
 func captureStdout(t *testing.T, f func()) string {
 	t.Helper()
 	old := os.Stdout

@@ -298,6 +298,7 @@ func (a *app) sendReview(t *target, reviewer string) error {
 	}
 	if n == 0 {
 		fmt.Println("The reviewer found nothing important. Nothing to send.")
+		clearSendWaiting(t.path)
 		return nil
 	}
 	author := a.authorAgent(t, reviewer)
@@ -310,8 +311,26 @@ func (a *app) sendReview(t *target, reviewer string) error {
 	if err := a.sendFindings(t, author); err != nil {
 		return err
 	}
+	clearSendWaiting(t.path)
 	fmt.Printf("Sent the review to %s. It is working on the findings.\n", config.FirstNonEmpty(author.Name, author.PaneID))
 	return nil
+}
+
+// clearSendWaiting notes that the findings an auto review left for the
+// author went by hand (review --send), so the watch does not send them
+// again and feedback no longer waits for them.
+func clearSendWaiting(worktree string) {
+	if st := loadAuto(worktree); st.SendWaiting {
+		st.SendWaiting = false
+		saveAuto(worktree, st)
+	}
+}
+
+// reviewWaiting says whether an auto review's findings wait for the
+// author: the watch hands them over once it has been idle for a while.
+// Only with auto_review on, as the watch sends them only then.
+func reviewWaiting(t *target) bool {
+	return t.cfg.AutoReview && loadAuto(t.path).SendWaiting
 }
 
 // reviewerRunning says whether a reviewer works in t's workspace now, or
