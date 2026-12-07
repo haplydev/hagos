@@ -215,7 +215,7 @@ func (r *round) run(ctx context.Context) error {
 			count := fmt.Sprintf("%d new or regressed %s", n, plural(n, "issue"))
 			if cut[p.name()] {
 				// Sentry gave as many as it may: there can be more.
-				count = fmt.Sprintf("%d or more new or regressed issues", n)
+				count = fmt.Sprintf("%d or more new or regressed issues (the search for %s hit Sentry's limit of %d)", n, p.Org, searchLimit)
 			}
 			line := fmt.Sprintf("%s: %s", p.name(), count)
 			if n := would[p.name()]; n > 0 {

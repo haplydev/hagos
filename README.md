@@ -691,7 +691,7 @@ cli = "sentry"                                # the Sentry CLI; the default
 - Each issue starts once, also when it comes back after the fix. At most `max_per_day` in 24 hours; the rest wait for room, while they are still new or regressed.
 - The first look at a project only notes the new and regressed issues that are there; issues after that start work. An issue noted as new that regresses later starts.
 - The repo's `autonomy` caps `ship`, as for all plugin work.
-- `agentctl plugin sentry check` shows the issues, and what the next round would start and why it skips the rest, and starts nothing. It ends with one line per project: how many new or regressed issues it has ("100 or more" when the search hit its limit of 100), and how many would start. `agentctl doctor` checks the CLI, the projects and the repos.
+- `agentctl plugin sentry check` shows the issues, and what the next round would start and why it skips the rest, and starts nothing. It ends with one line per project: how many new or regressed issues it has ("N or more" when the org's search hit Sentry's limit of 100 issues), and how many would start. `agentctl doctor` checks the CLI, the projects and the repos.
 
 It needs the [Sentry CLI](https://cli.sentry.dev) (`sentry`, not the older `sentry-cli`) logged in on the machine with the watch service, and the agents need Sentry tools to read the issue. Put `[plugins.sentry]` in one machine's own config only, or each machine starts the work.
 

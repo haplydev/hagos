@@ -682,7 +682,7 @@ func TestCheckSaysWhenNothingToStart(t *testing.T) {
 		f.issues["other new"] = append(f.issues["other new"], mkIssue(fmt.Sprint(2000+i), fmt.Sprintf("WEB-%dX", i), "web", 1))
 	}
 	out = check()
-	if want := fmt.Sprintf("other/web: %d or more new or regressed issues\n", searchLimit); !strings.Contains(out, want) {
+	if want := fmt.Sprintf("other/web: %d or more new or regressed issues (the search for other hit Sentry's limit of %d)\n", searchLimit, searchLimit); !strings.Contains(out, want) {
 		t.Errorf("check does not say %q:\n%s", want, out)
 	}
 	if !strings.Contains(out, "my-org/api: 0 new or regressed issues\n") {
