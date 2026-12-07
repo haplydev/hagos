@@ -170,8 +170,10 @@ func (a *app) watch() error {
 		}
 	}
 	fw := fleet.NewWatch()
-	// The phone app shows the agents of the other machines too.
-	rm := newPhoneServer(a, fw.Online)
+	// The phone app shows the agents of the other machines too. Next to
+	// it, the hooks other programs call: a deploy tool's deploys.
+	deploys := newDeployRunner()
+	rm := newPhoneServer(a, fw.Online, newDeployHook(a.cfg, deploys).handler())
 	rm.Serve()
 	fw.Start(a.cfg)
 	rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
@@ -206,6 +208,7 @@ func (a *app) watch() error {
 
 	// The node API, for the hubs that set this machine up (none: off).
 	goSafe("node API", func() { a.nodeAPI(rm).Serve(ctx) })
+	deploys.start(ctx)
 
 	eventsWatch := newEventWatcher()
 	if seesUnseen(a.h) {

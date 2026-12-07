@@ -51,3 +51,4 @@ When the cause is a bug in a library the user owns (one of the repos `agentctl r
 - `agentctl share` makes the app reachable from the user's other devices on their tailnet and prints the address; `agentctl unshare` stops it.
 - `agentctl list` shows all agents and worktrees, with status, review state, ports and cost.
 - `agentctl prompt <name> "<text>" --wait` sends a prompt to the agent in another worktree, waits until it is done and prints its reply. Only when the user asks you to talk to another agent. It refuses while that agent is busy.
+- `agentctl hooks token` prints the token for the watch service's deploy hook (`POST http://127.0.0.1:8399/hooks/deploy`, see the README, "Deploys"). Only when the user asks you to set up a deploy tool or to report a deploy; never post a deploy that did not happen.

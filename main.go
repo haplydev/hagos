@@ -33,7 +33,7 @@ var subcommands = map[string]bool{
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
-	"notify": true, "archive": true,
+	"notify": true, "archive": true, "hooks": true,
 }
 
 const cliUsage = `agentctl - start coding agents in Herdr, one git worktree per task
@@ -111,8 +111,12 @@ Usage:
   agentctl events                  what happened to the work, as the watch
                                    service wrote it down: started, blocked,
                                    done, review, pr, merged, closed, destroyed,
-                                   failed, loop_run (--since <cursor>:
-                                   only what came after; -o json)
+                                   failed, loop_run, deployed, deploy_failed
+                                   (--since <cursor>: only what came after;
+                                   -o json)
+  agentctl hooks token             the token a deploy tool sends to the watch
+                                   service's POST /hooks/deploy; made the
+                                   first time (--new: a new one)
   agentctl plugin [list]           the plugins in the config ([plugins.<name>]);
                                    plugin <name> ... runs the plugin's own
                                    commands (agentctl plugin slack setup)
@@ -210,11 +214,11 @@ worktree (see README).
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach bool
-	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job                                                                                   string
-	args, attach                                                                                                                                                                   []string
-	labels                                                                                                                                                                         map[string]string
-	set                                                                                                                                                                            map[string]any // -c
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew bool
+	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job                                                                                          string
+	args, attach                                                                                                                                                                          []string
+	labels                                                                                                                                                                                map[string]string
+	set                                                                                                                                                                                   map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -291,6 +295,8 @@ func parseArgs(argv []string) (options, error) {
 			o.wait = true
 		case "--detach":
 			o.detach = true
+		case "--new":
+			o.renew = true
 		case "--since":
 			o.since, err = value()
 		case "--job": // set by the queue, for work started with --detach
@@ -446,6 +452,10 @@ func run(argv []string) error {
 	// show only draws: it needs no herdr, repo or config.
 	if len(o.args) > 0 && o.args[0] == "show" {
 		return show(o.args[1:], o.blocks)
+	}
+	// Nor does the hook token: a script or an agent may ask for it.
+	if len(o.args) > 0 && o.args[0] == "hooks" {
+		return hooksCmd(o.args[1:], o.renew)
 	}
 	// usage needs none of them either. Its proxy must start even when the
 	// config is broken or herdr is missing: Claude Code reaches the API

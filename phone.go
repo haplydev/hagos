@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -34,8 +35,9 @@ func toPhoneGCItems(items []gcItem) []phone.GCItem {
 }
 
 // newPhoneServer makes the phone app of the watch service. remotes are the
-// other machines the watch reaches; it shows their agents too.
-func newPhoneServer(a *app, remotes func() []fleet.Machine) *phone.Server {
+// other machines the watch reaches; it shows their agents too. hooks serves
+// /hooks/... next to it.
+func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) *phone.Server {
 	// Its own app value: handlers run next to the watch loop, with r == nil
 	// so gcPlan covers all repos.
 	pa := &app{o: a.o, cfg: a.cfg, h: a.h}
@@ -109,6 +111,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine) *phone.Server {
 		HandleAction: handlePluginAction,
 		LoopTemplate: loopTemplateDeps(),
 		Remotes:      remotes,
+		Hooks:        hooks,
 	})
 }
 

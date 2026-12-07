@@ -202,6 +202,7 @@ _agentctl() {
     'digest:the morning summary of what changed (the digest plugin)'
     'ask:answer a question about your code (the ask plugin)'
     'events:what happened to the work'
+    'hooks:the token for the deploy hook'
     'plugin:plugins (Slack, ntfy, Whiteboard, digest, ask)'
     'notify:show a notification, from JSON on stdin (for plugins)'
     'prompt:send a prompt to the agent in a worktree'
@@ -319,6 +320,8 @@ _agentctl() {
           _arguments '1:shell:(zsh)' ;;
         phone)
           _arguments '1:action:((off\:"take the phone app off the tailnet"))' ;;
+        hooks)
+          _arguments '--new[make a new token; the old one stops working]' '1:action:((token\:"print the token a deploy tool sends"))' ;;
       esac
       ;;
   esac

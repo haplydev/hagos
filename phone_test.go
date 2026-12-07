@@ -35,7 +35,7 @@ func TestToPhoneGCItemsUsesOwnerName(t *testing.T) {
 
 func TestNewPhoneServerServesEmbeddedApp(t *testing.T) {
 	a := &app{cfg: config.Default(), h: mux.Herdr{}}
-	rm := newPhoneServer(a, nil)
+	rm := newPhoneServer(a, nil, nil)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rm.Mux().ServeHTTP(rec, req)
