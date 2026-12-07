@@ -48,7 +48,7 @@ Answers:
 
 The token: `agentctl hooks token` prints it, and makes one the first time (32 random bytes, in `~/.local/state/agentctl/hook-token`, mode 0600). `agentctl hooks token --new` makes a new one. The phone app's checks against DNS rebinding and other sites stay: `Host` must be `localhost`, `127.0.0.1` or a `.ts.net` name, and the body must be JSON.
 
-**From another machine.** The route listens on 127.0.0.1 only. To reach it from the tailnet, `tailscale serve` it, as `agentctl phone` does for the app. From the internet (a SaaS deploy service), funnel only this path, never the whole port, which would put the phone app on the internet too: `tailscale funnel --set-path /hooks/deploy http://127.0.0.1:8399/hooks/deploy`. Try it before the README gives the command: check that Tailscale keeps the path when it proxies. Your own proxy must also send `Host: localhost`, or the Host check refuses it. agentctl opens nothing to the internet by itself; the token is what keeps others out then, so it is always needed, also on localhost.
+**From another machine.** The route listens on 127.0.0.1 only. To reach it from the tailnet, `tailscale serve` it, as `agentctl phone` does for the app. From the internet (a SaaS deploy service), funnel only this path, not the whole port. The phone app would still refuse those requests (funnel sends no `Tailscale-User-Login`), but nothing else on it needs to be public: `tailscale funnel --set-path /hooks/deploy http://127.0.0.1:8399/hooks/deploy`. Test it once with a real request before the README gives the command: if Tailscale does not strip the mount path, the request ends up at `/hooks/deploy/hooks/deploy`, and the target must be `http://127.0.0.1:8399` instead. Your own proxy must also send `Host: localhost`, or the Host check refuses it. agentctl opens nothing to the internet by itself; the token is what keeps others out then, so it is always needed, also on localhost.
 
 **Agents can call it too.** The agents run as you, so they can run `agentctl hooks token` and `curl` the route. agentctl cannot stop a process that runs as you. So nothing that acts on a deploy trusts what the sender says more than it must: `prs` come from agentctl's own table, never from the body, and smoke checks the URL in its own config, never `url` from the event. A fake deploy can then at most make smoke check the app once more, or Slack say "live" too early.
 
@@ -65,10 +65,11 @@ The token: `agentctl hooks token` prints it, and makes one the first time (32 ra
 
 - `prs`: PRs from the merged-PR table (see "Core changes", step 2) whose merge commit is in `commit` and not in `previous`. Found with `git merge-base --is-ancestor`, after one `git fetch` when a commit is not known locally. Can be empty: a deploy of work done by hand is still a deploy.
 - **The first deploy** of a repo, env and app with no `previous` from the sender: agentctl has nothing to compare with, so it only notes the commit and sends the event with `prs: []`. Else 30 days of old PRs would all be "live now", and Slack would post in old threads.
-- `rollback`: `commit` is an ancestor of `previous`. Then `prs` is empty.
+- `rollback`: `commit` is an ancestor of `previous` and not the same commit. Then `prs` is empty.
+- `commit` equal to `previous` is a redeploy: no rollback, `prs: []`.
 - `commit` and `previous` that went apart (a force push, a deploy from another branch): `prs` are the PRs in `commit` and not in their merge base.
 - `status: failed` gives a `deploy_failed` event instead, with `error` and no `prs`.
-- The same as the **last** deploy of the same repo, env and app (same commit and status) is one event, so a sender that retries does no harm. A deploy back to an older commit is not the last one, so a real rollback is not lost.
+- A retry is one event. With `id`, the same `id` twice is one event, so a redeploy of the same commit on purpose (a config change) still gives one. Without `id`, the same as the **last** deploy of the same repo, env and app (same commit and status) is one event. A deploy back to an older commit is not the last one, so a real rollback is not lost.
 - Both go to the event log, so `agentctl events` shows deploys.
 
 ## What it gives
