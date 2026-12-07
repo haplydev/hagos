@@ -59,6 +59,24 @@ func (a *app) route(argv []string) (bool, error) {
 		}
 		return true, a.forward(m, cmd, argv, name)
 	}
+	// archive show eng-1@vm-1: the archive of the machine that removed it.
+	// Without @, this machine's: the worktree is gone, so no machine has it
+	// to ask about.
+	if cmd == "archive" && len(a.o.args) == 3 && a.o.args[1] == "show" {
+		name, on := fleet.SplitAt(a.o.args[2])
+		if on == "" {
+			return false, nil
+		}
+		m, err := fleet.FindMachine(a.cfg, on)
+		if err != nil {
+			return true, err
+		}
+		if m.Local {
+			a.o.args[2] = name
+			return false, nil
+		}
+		return true, a.forward(m, cmd, argv, name)
+	}
 	if !nameCommands[cmd] || len(a.o.args) < 2 {
 		return false, nil
 	}

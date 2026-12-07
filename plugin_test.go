@@ -604,3 +604,17 @@ func TestPluginStopAllAtOnce(t *testing.T) {
 		t.Errorf("stopping two plugins took %s: one after the other", took)
 	}
 }
+
+// What follows agentctl plugin <name> is the plugin's, its options too.
+func TestPluginGetsItsOptions(t *testing.T) {
+	o, err := parseArgs([]string{"--session", "s1", "plugin", "lessons", "notes", "o/app", "-o", "json", "--whatever"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(o.args, " "); got != "plugin lessons notes o/app -o json --whatever" || o.output != "" || o.session != "s1" {
+		t.Errorf("args = %q, output = %q, session = %q", got, o.output, o.session)
+	}
+	if o, err := parseArgs([]string{"plugins", "-o", "json"}); err != nil || o.output != "json" {
+		t.Errorf("plugins -o json: %v %q", err, o.output)
+	}
+}
