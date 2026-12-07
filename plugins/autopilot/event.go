@@ -105,9 +105,6 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 		return err // the machine may be away for a moment
 	}
 	wt := st.worktree(ev.key(in.Started))
-	if wt.Answers >= cfg.Max {
-		return skip("answered %d times already (max = %d)", wt.Answers, cfg.Max)
-	}
 	switch {
 	case !answersIn(in.Autonomy):
 		return skip("autonomy = %s in this repo, so a person answers", in.Autonomy)
@@ -117,6 +114,11 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 		return skip("no agent runs there")
 	case in.Agent.Status == "working" || in.Agent.Status == "blocked":
 		return skip("the agent is %s again", in.Agent.Status) // someone answered it
+	case in.waitsOnPlan():
+		// Never "ship it" to an agent that waits on its plan.
+		return handlePlan(ctx, w, cfg, st, wt, ev, in, name, deadline, log)
+	case wt.Answers >= cfg.Max:
+		return skip("answered %d times already (max = %d)", wt.Answers, cfg.Max)
 	case in.LastReply == nil || strings.TrimSpace(in.LastReply.Text) == "":
 		// Also what an agentctl from before last_reply gives.
 		return skip("no reply from the %s agent (one agentctl cannot read the log of, or agentctl is older than this plugin: make install)", in.Agent.Kind)
@@ -181,15 +183,18 @@ func check(ctx context.Context, w *world, cfg config, name string, out io.Writer
 	if err != nil {
 		return err
 	}
-	if in.LastReply == nil || strings.TrimSpace(in.LastReply.Text) == "" {
-		return fmt.Errorf("%s: no reply in the agent's session log", name)
-	}
 	by := in.Task.startedBy()
 	if by == "" {
 		by = "you"
 		if !cfg.Own {
 			by += " (autopilot leaves it alone; own = true changes that)"
 		}
+	}
+	if in.waitsOnPlan() {
+		return checkPlan(ctx, w, cfg, in, by, out)
+	}
+	if in.LastReply == nil || strings.TrimSpace(in.LastReply.Text) == "" {
+		return fmt.Errorf("%s: no reply in the agent's session log", name)
 	}
 	yes, said, err := w.ask(ctx, cfg, question{Task: taskText(in.Task, nil), Reply: in.LastReply.Text})
 	if err != nil {
@@ -203,6 +208,31 @@ func check(ctx context.Context, w *world, cfg config, name string, out io.Writer
 		verdict = fmt.Sprintf("yes, it would send %q", cfg.Answer)
 	}
 	fmt.Fprintf(out, "work by: %s\nreply:   %s\nmodel:   %s\nanswer:  %s\n", by, truncate(oneLine(in.LastReply.Text), 300), truncate(oneLine(said), 100), verdict)
+	return nil
+}
+
+// checkPlan is check for an agent that waits on its plan.
+func checkPlan(ctx context.Context, w *world, cfg config, in *info, by string, out io.Writer) error {
+	fmt.Fprintf(out, "work by:    %s\nplan:       %s\nconfidence: %d/5\n", by, truncate(oneLine(in.Plan.Text), 300), in.Plan.Confidence)
+	if !cfg.plans() {
+		fmt.Fprintln(out, "answer:     none, plan = false, so a person answers it")
+		return nil
+	}
+	d, err := decidePlan(ctx, w, cfg, taskText(in.Task, nil), in.GitHub, in.Plan, out)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !answersIn(in.Autonomy):
+		fmt.Fprintf(out, "answer:     none, autonomy = %s in this repo, so a person answers it\n", in.Autonomy)
+	case d.Go:
+		fmt.Fprintf(out, "answer:     go (%s), it would send:\n%s\n", d.Why, goAhead(d.Notes))
+	default:
+		fmt.Fprintf(out, "answer:     ask you: %s\n", d.Why)
+	}
+	if !d.Asked {
+		fmt.Fprintln(out, "model:      not asked")
+	}
 	return nil
 }
 

@@ -64,7 +64,7 @@ Core: nothing. GitHub issue starts are core already.
 
 ## 5. autopilot: answer the easy stops ([#86](https://github.com/hanse/agentctl/issues/86))
 
-Built: `plugins/autopilot/`, see the README. It hears only `done`: an agent that is `blocked` waits in a dialog (a permission, a question with choices), and `agentctl prompt` refuses to type into that.
+Built: `plugins/autopilot/`, see the README. It hears only `done`: an agent that is `blocked` waits in a dialog (a permission, a question with choices), and `agentctl prompt` refuses to type into that. It is also the plan gate (`plan_gate`, [docs/knowledge-plan.md](knowledge-plan.md)): it judges a plan with the repo's notes from lessons, and sends a go-ahead with the notes that fit, or asks you.
 
 An agent stops for things like "Should I go on?", "Want me to open a PR?" or "Tests pass, done". You read it and type "yes".
 

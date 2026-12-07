@@ -85,7 +85,7 @@ New autopilot config: `plan = true` (default, when `plan_gate` is on in the repo
 1. **Done.** Core: `sent.jsonl`, `your_messages` in the archive, `learned.md` in the self-review prompt. Also in `sent.jsonl`: the task prompt an agent starts with, the PR text prompt and the phone's Ship it. `your_messages` reads Claude Code, Pi and Antigravity logs (not Codex).
 2. **Done.** lessons: `destroyed` (corrections, learned.md), human comments, `kind`, `notes`. The hook keeps learned.md at once; your messages wait for the watch, which asks haiku, since the event hook has 30 seconds and a failed event holds the plugin's next ones. Core: `archive show <name>@<machine>`, `learned` in its `-o json`, and `agentctl plugin <name>` passes on all that follows (also `-o json`).
 3. **Done.** Core: `plan_gate`, the prompt, `plan` in `info`, the notification. `.agentctl.toml` and `-c` can only make `plan_gate` stricter. `info` also has `plan_gate`, and `plan.ready` (newer than the last commit, no prompt since), which is what the notification uses.
-4. autopilot: the gate, with notes.
+4. **Done.** autopilot: the gate, with notes. A plan below `min_confidence`, or one cut at 64 KB, goes to you without a model call. A start gets one go-ahead; a plan after that is for you. When it asks, you get the notification, and the watch's "has a plan ready" too. Only work autopilot answers anyway: loop and plugin work (or `own = true`), not at `autonomy = "local"`.
 5. lessons: the weekly sections, check before rule, effect.
 
 Each step is its own PR, and each is useful without the next.

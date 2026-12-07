@@ -9,8 +9,9 @@ import (
 	"time"
 )
 
-// state is what the plugin did per start of a worktree, so it answers at most max
-// times, and judges each reply once.
+// state is what the plugin did per start of a worktree, so it answers at
+// most max times, judges each reply and each plan once, and gives at most
+// one go-ahead to a plan.
 type state struct {
 	Worktrees map[string]*worktreeState `json:"worktrees"`
 }
@@ -19,6 +20,11 @@ type worktreeState struct {
 	Answers int       `json:"answers"`
 	Seen    []string  `json:"seen"` // replyID of the replies the model judged
 	At      time.Time `json:"at"`   // last change; old ones are dropped
+	// Plans are the replyID of the plans judged: each one is judged once.
+	Plans []string `json:"plans,omitempty"`
+	// PlanGo is true once a plan got a go-ahead. A new plan after that is
+	// for a person.
+	PlanGo bool `json:"plan_go,omitempty"`
 }
 
 const (
@@ -69,12 +75,18 @@ func (st *state) worktree(key string) *worktreeState {
 
 func (wt *worktreeState) seen(id string) bool { return slices.Contains(wt.Seen, id) }
 
+func (wt *worktreeState) judged(plan string) bool { return slices.Contains(wt.Plans, plan) }
+
+func (wt *worktreeState) empty() bool {
+	return wt.Answers == 0 && len(wt.Seen) == 0 && len(wt.Plans) == 0 && !wt.PlanGo
+}
+
 // save writes the state through a temp file, so a crash leaves the old one.
 // Empty worktrees, and ones not changed for stateTTL, are dropped.
 func (st *state) save() error {
 	now := time.Now()
 	for k, wt := range st.Worktrees {
-		if wt.Answers == 0 && len(wt.Seen) == 0 {
+		if wt.empty() {
 			delete(st.Worktrees, k)
 			continue
 		}
@@ -83,6 +95,7 @@ func (st *state) save() error {
 			continue
 		}
 		wt.Seen = wt.Seen[max(0, len(wt.Seen)-seenKept):]
+		wt.Plans = wt.Plans[max(0, len(wt.Plans)-seenKept):]
 	}
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
 		return err

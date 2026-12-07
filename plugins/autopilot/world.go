@@ -91,6 +91,7 @@ type info struct {
 	Name    string     `json:"name"`
 	Machine string     `json:"machine"`
 	Branch  string     `json:"branch"`
+	GitHub  string     `json:"github"`     // owner/name
 	Started *time.Time `json:"started_at"` // when the worktree got its task
 	Task    *task      `json:"task"`
 	// Autonomy is the worktree's level: local, draft, pr or automerge.
@@ -105,6 +106,27 @@ type info struct {
 		Truncated bool       `json:"truncated"`
 		At        *time.Time `json:"at"`
 	} `json:"last_reply"`
+	// PlanGate is off, unattended or all; "" is an agentctl from before it.
+	PlanGate string `json:"plan_gate"`
+	Plan     *plan  `json:"plan"` // what the agent wrote to .agentctl/plan.md
+}
+
+// plan is info's plan.
+type plan struct {
+	Text      string    `json:"text"`
+	Truncated bool      `json:"truncated"`
+	At        time.Time `json:"at"`
+	// Confidence is N of its last line "confidence: N/5", or 0.
+	Confidence int `json:"confidence"`
+	// Ready: the agent waits for an answer to it.
+	Ready bool `json:"ready"`
+}
+
+// waitsOnPlan tells whether the agent stopped to wait for an answer to its
+// plan, under plan_gate. A plan.md in work without the gate is the agent's
+// own notes, and its stop is a normal one.
+func (in *info) waitsOnPlan() bool {
+	return in.PlanGate != "" && in.PlanGate != "off" && in.Plan != nil && in.Plan.Ready
 }
 
 func (w *world) info(ctx context.Context, name string) (*info, error) {
@@ -126,8 +148,51 @@ func (w *world) prompt(ctx context.Context, name, text string) error {
 	return err
 }
 
+// notify shows a notification here and on the phone, with agentctl notify.
+func (w *world) notify(ctx context.Context, title, body string) error {
+	data, _ := json.Marshal(map[string]string{"title": title, "body": body})
+	_, err := w.run(ctx, string(data), agentctl(), "notify")
+	return err
+}
+
+// note is one fact or correction of a repo, as the lessons plugin gives it.
+type note struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // fact or mistake
+	From string `json:"from"` // (you) or (agent)
+	Text string `json:"text"`
+}
+
+// notesTimeout is how long lessons may take for its notes. It locks its
+// store, and a weekly run may hold that.
+const notesTimeout = 5 * time.Second
+
+// notes are repo's notes from the lessons plugin. With lessons not
+// installed there are none, and that is an error the gate goes on without.
+func (w *world) notes(ctx context.Context, repo string) ([]note, error) {
+	if repo == "" || strings.HasPrefix(repo, "-") || strings.ContainsAny(repo, " \t\n") {
+		return nil, fmt.Errorf("no repo name I can pass on: %q", repo)
+	}
+	ctx, cancel := context.WithTimeout(ctx, notesTimeout)
+	defer cancel()
+	out, err := w.run(ctx, "", agentctl(), "plugin", "lessons", "notes", repo, "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		Notes []note `json:"notes"`
+	}
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		return nil, fmt.Errorf("agentctl plugin lessons notes -o json: %w", err)
+	}
+	return r.Notes, nil
+}
+
 //go:embed prompt.md
 var decidePrompt string
+
+//go:embed plan-prompt.md
+var planPrompt string
 
 // askTimeout is how long the model may take. The event hook has 30
 // seconds in all, and agentctl info takes a few of them.
@@ -145,17 +210,26 @@ type question struct {
 // come back from it; what goes to the agent is always answer, never the
 // model's words, so a reply that talks the model round gets at most a yes.
 func (w *world) ask(ctx context.Context, cfg config, q question) (yes bool, said string, err error) {
-	data, _ := json.MarshalIndent(q, "", "  ")
+	said, err = w.model(ctx, cfg, strings.ReplaceAll(decidePrompt, "{answer}", cfg.Answer), q)
+	if err != nil {
+		return false, "", err
+	}
+	word := strings.ToUpper(strings.Trim(firstWord(strings.Fields(said)), ".,!*\"'`"))
+	return word == "YES", said, nil
+}
+
+// model runs the model with prompt, and data as JSON on stdin. It gives
+// what the model said.
+func (w *world) model(ctx context.Context, cfg config, prompt string, data any) (string, error) {
+	in, _ := json.MarshalIndent(data, "", "  ")
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
 	// No tools, no MCP servers, no CLAUDE.md, hooks or plugins, and no
 	// session left behind: it only reads the JSON on stdin.
-	out, err := w.run(ctx, string(data), "claude", "-p", strings.ReplaceAll(decidePrompt, "{answer}", cfg.Answer),
+	out, err := w.run(ctx, string(in), "claude", "-p", prompt,
 		"--model", cfg.Model, "--tools", "", "--strict-mcp-config", "--safe-mode", "--no-session-persistence")
 	if err != nil {
-		return false, "", err
+		return "", err
 	}
-	said = strings.TrimSpace(out)
-	word := strings.ToUpper(strings.Trim(firstWord(strings.Fields(said)), ".,!*\"'`"))
-	return word == "YES", said, nil
+	return strings.TrimSpace(out), nil
 }
