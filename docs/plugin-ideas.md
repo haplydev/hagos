@@ -38,7 +38,7 @@ Not built yet.
 - **Checks** the pages in a short list per repo: answers 200, no console errors, the main flow works (Playwright, or Ladybird). Screenshots go to the feed.
 - **On failure** starts an agent with `--ship`: "The deploy of #88 broke /login: <what it saw>". Or reverts, when `revert = true`.
 
-Core: nothing. Config per repo: `url`, `pages`.
+Core: the merge commit on `merged`, and the `deployed` event, from [deploy-plan.md](deploy-plan.md). Config per repo: `url`, `pages`.
 
 ## 3. lessons: review findings become rules ([#84](https://github.com/hanse/agentctl/issues/84))
 
