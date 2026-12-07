@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -279,4 +280,41 @@ func captureStdout(t *testing.T, f func()) string {
 	w.Close()
 	out, _ := io.ReadAll(r)
 	return string(out)
+}
+
+// Another person's PR: agentctl feedback from an agent sends its comments to
+// no agent, and the watch skips it. A gh error shows in the watch output.
+func TestOthersPRFeedback(t *testing.T) {
+	old := interactive
+	t.Cleanup(func() { interactive = old })
+	t.Setenv(agentEnvVar, "")
+	theirs := &pullRequest{URL: "https://github.com/o/r/pull/3", Author: prAuthor{Login: "colleague"}}
+	mine := &pullRequest{URL: "https://github.com/o/r/pull/5", Author: prAuthor{Login: "me"}}
+	bot := &pullRequest{URL: "https://github.com/o/r/pull/4", Author: prAuthor{Login: "app/renovate", IsBot: true}}
+	stubViewer(t, "me", nil)
+
+	interactive = func() bool { return false }
+	if err := othersFeedback("", theirs); err == nil || !strings.Contains(err.Error(), "@colleague's PR, not yours") {
+		t.Errorf("an agent's feedback on their PR: %v", err)
+	}
+	if err := othersFeedback("", mine); err != nil {
+		t.Errorf("your PR: %v", err)
+	}
+	if err := othersFeedback("", bot); err != nil {
+		t.Errorf("a bot's PR: %v", err)
+	}
+	interactive = func() bool { return true }
+	if err := othersFeedback("", theirs); err != nil {
+		t.Errorf("you in a terminal: %v", err)
+	}
+
+	if !watchSkips("", theirs) || watchSkips("", mine) || watchSkips("", bot) {
+		t.Error("the watch skips only other people's PRs")
+	}
+	stubViewer(t, "", errors.New("not logged in"))
+	var skip bool
+	out := captureStdout(t, func() { skip = watchSkips("/x/wt", mine) })
+	if !skip || !strings.Contains(out, "wt: whose PR: not logged in") {
+		t.Errorf("gh fails: skip = %v, output %q", skip, out)
+	}
 }

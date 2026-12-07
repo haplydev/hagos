@@ -441,6 +441,9 @@ func (a *app) feedback(args []string) error {
 	if pr == nil || pr.State != "OPEN" {
 		return fmt.Errorf("%s has no open pull request", name)
 	}
+	if err := othersFeedback(t.path, pr); err != nil && !a.o.show && !a.o.dryRun {
+		return err
+	}
 	pull, err := fetchPullFeedback(t.path, pr.URL)
 	if err != nil {
 		return err
@@ -501,8 +504,36 @@ type prCheck struct {
 // under feedbackRunning.
 var feedbackChecks = map[string]*prCheck{}
 
+// othersFeedback says why agentctl feedback sends a PR's comments to no
+// agent: another person opened it (a review agent sits on their branch), so
+// the comments are for them. You, in a terminal, may still send them.
+func othersFeedback(dir string, pr *pullRequest) error {
+	if attended() {
+		return nil
+	}
+	switch other, err := someoneElses(dir, pr.Author); {
+	case !other:
+		return nil
+	case err != nil:
+		return fmt.Errorf("cannot tell whose PR %s is: %v", pr.URL, err)
+	default:
+		return fmt.Errorf("%s is @%s's PR, not yours: its comments are for its author, so agentctl sends them to no agent (--show lists them)", pr.URL, pr.Author.Login)
+	}
+}
+
+// watchSkips tells whether the watch leaves a PR's comments alone: another
+// person opened it. When gh cannot say who you are it skips your PRs too, so
+// it prints the error, and a broken gh login shows in the watch output.
+func watchSkips(dir string, pr *pullRequest) bool {
+	other, err := someoneElses(dir, pr.Author)
+	if err != nil {
+		fmt.Printf("%s  %s: whose PR: %v\n", time.Now().Format("15:04:05"), filepath.Base(dir), err)
+	}
+	return other
+}
+
 // prFeedback checks the open PRs of worktrees whose repo has auto_pr_feedback
-// (and autonomy pr or more), and hands new comments and merge conflicts to the author once it is idle. The watch service
+// (and autonomy pr or more), but only your PRs and bots', and hands new comments and merge conflicts to the author once it is idle. The watch service
 // calls it every 10 seconds, so an agent gets them right after it goes
 // idle; GitHub is only asked once per feedbackEvery for each worktree. It
 // runs beside the watch loop: gh calls take a while.
@@ -553,6 +584,9 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 				c = &prCheck{at: time.Now()}
 				feedbackChecks[t.path] = c
 				if found := findPR(t.path, t.branch); found != nil && found.State == "OPEN" {
+					if watchSkips(t.path, found) {
+						continue
+					}
 					pull, err := fetchPullFeedback(t.path, found.URL)
 					if err != nil {
 						fmt.Printf("%s  %s: PR comments: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
