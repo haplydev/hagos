@@ -56,6 +56,7 @@ type eventPR struct {
 	Number int    `json:"number"`
 	URL    string `json:"url,omitempty"`
 	Title  string `json:"title,omitempty"`
+	Commit string `json:"commit,omitempty"` // merged, deployed: the merge commit
 }
 
 // eventReview is a finished review: clean, or its findings.
@@ -79,7 +80,7 @@ type eventLoop struct {
 // the event log (agentctl events).
 type pluginEvent struct {
 	ID       string           `json:"id"`
-	Type     string           `json:"type"` // started, blocked, done, review, failed, pr, merged, closed, destroyed, loop_run, notify
+	Type     string           `json:"type"` // started, blocked, done, review, failed, pr, merged, closed, destroyed, loop_run, deployed, deploy_failed, notify
 	At       time.Time        `json:"at"`
 	Machine  string           `json:"machine,omitempty"`
 	Repo     string           `json:"repo,omitempty"` // GitHub owner/name, else the repo's folder name
@@ -92,10 +93,12 @@ type pluginEvent struct {
 	Review   *eventReview     `json:"review,omitempty"`   // review
 	Loop     *eventLoop       `json:"loop,omitempty"`     // loop_run
 	Start    string           `json:"start,omitempty"`    // failed: what was to start
-	Error    string           `json:"error,omitempty"`    // failed: why
+	Error    string           `json:"error,omitempty"`    // failed, deploy_failed: why
 	Output   string           `json:"output,omitempty"`   // failed: the last lines the start printed before the error
 	Title    string           `json:"title,omitempty"`    // notify
 	Body     string           `json:"body,omitempty"`     // notify
+	Deploy   *eventDeploy     `json:"deploy,omitempty"`   // deployed, deploy_failed
+	PRs      []eventPR        `json:"prs,omitzero"`       // deployed: the PRs that went live; [] when none
 }
 
 const eventFindingsMax = 20
@@ -209,15 +212,20 @@ type eventBus struct {
 	mu    sync.Mutex
 	wants map[string][]string      // plugin → event types
 	wake  map[string]chan struct{} // plugin → a new event waits
+	// ready is closed once set ran: then it is known who wants what. Work
+	// that waited from before a restart (deploys) sends its events after.
+	ready     chan struct{}
+	readyOnce sync.Once
 }
 
-var events = &eventBus{wants: map[string][]string{}, wake: map[string]chan struct{}{}}
+var events = &eventBus{wants: map[string][]string{}, wake: map[string]chan struct{}{}, ready: make(chan struct{})}
 
 // set says which plugins want which events. The plugin runner calls it on
 // each tick.
 func (b *eventBus) set(wants map[string][]string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.readyOnce.Do(func() { close(b.ready) })
 	b.wants = wants
 	for name := range wants {
 		if b.wake[name] == nil {
@@ -409,6 +417,8 @@ type worktreeState struct {
 	PRState string `json:"prState,omitempty"` // OPEN, MERGED, CLOSED
 	PRURL   string `json:"prUrl,omitempty"`
 	PRTitle string `json:"prTitle,omitempty"`
+	// The merge commit of a merged PR.
+	PRCommit string `json:"prCommit,omitempty"`
 }
 
 func (w worktreeState) key() string { return w.Machine + "|" + w.Path }
@@ -418,6 +428,9 @@ func (w worktreeState) event(typ string) pluginEvent {
 		Worktree: w.Name, Branch: w.Branch, Task: w.Task}
 	if w.PR != 0 && typ != "started" {
 		ev.PR = &eventPR{Number: w.PR, URL: w.PRURL, Title: w.PRTitle}
+		if typ == "merged" {
+			ev.PR.Commit = w.PRCommit
+		}
 	}
 	switch typ {
 	case "started":
@@ -484,10 +497,13 @@ func saveEventState(st eventState) error {
 
 // ghPR is a branch's newest PR as GitHub has it.
 type ghPR struct {
-	Number int    `json:"number"`
-	State  string `json:"state"`
-	URL    string `json:"url"`
-	Title  string `json:"title"`
+	Number      int    `json:"number"`
+	State       string `json:"state"`
+	URL         string `json:"url"`
+	Title       string `json:"title"`
+	MergeCommit struct {
+		OID string `json:"oid"`
+	} `json:"mergeCommit"` // a merged PR's commit on the base branch; empty else
 }
 
 type prLook struct {
@@ -500,6 +516,7 @@ type eventWatcher struct {
 	running sync.Mutex
 	prs     map[string]prLook // by GitHub owner/name
 	warned  map[string]bool
+	merged  map[string]bool // repo#number: merged PRs kept in the table of merged PRs
 
 	// Auto gc right after a PR is merged or closed. gc removes those
 	// worktrees (autoGC; false: another gc runs, try again), gcPaths are
@@ -512,7 +529,7 @@ type eventWatcher struct {
 }
 
 func newEventWatcher() *eventWatcher {
-	return &eventWatcher{prs: map[string]prLook{}, warned: map[string]bool{}}
+	return &eventWatcher{prs: map[string]prLook{}, warned: map[string]bool{}, merged: map[string]bool{}}
 }
 
 // tick looks for events beside the watch loop: git and gh take a while.
@@ -541,7 +558,7 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		for _, wt := range list {
 			w := worktreeState{Machine: machine, RemoteWorktree: wt}
 			if o, ok := old.Worktrees[w.key()]; ok && o.Branch == w.Branch {
-				w.PR, w.PRState, w.PRURL, w.PRTitle = o.PR, o.PRState, o.PRURL, o.PRTitle
+				w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit = o.PR, o.PRState, o.PRURL, o.PRTitle, o.PRCommit
 			}
 			cur[w.key()] = w
 		}
@@ -580,9 +597,10 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		}
 	}
 
-	// Asking GitHub costs calls, so only when a plugin wants to know, or
-	// auto gc: then only for its worktrees, and it gives no PR events.
-	wantPRs := events.wanted("pr", "merged", "closed")
+	// Asking GitHub costs calls, so only when a plugin wants to know (a
+	// deployed event needs the merged PRs), deploys come in, or auto gc:
+	// then only for its worktrees, and it gives no PR events.
+	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load()
 	switch {
 	case wantPRs:
 		ew.lookUpPRs(cur, gone)
@@ -596,6 +614,7 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		ew.lookUpPRs(mine, nil)
 		maps.Copy(cur, mine)
 	}
+	ew.keepMerged(cur, gone)
 	if had {
 		for _, ev := range diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews) {
 			emitEvent(ev)
@@ -726,7 +745,7 @@ func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeS
 		}
 		set := func(w *worktreeState) {
 			if pr, ok := look.byBranch[w.Branch]; ok && pr.Number != 0 {
-				w.PR, w.PRState, w.PRURL, w.PRTitle = pr.Number, pr.State, pr.URL, pr.Title
+				w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit = pr.Number, pr.State, pr.URL, pr.Title, pr.MergeCommit.OID
 			}
 		}
 		for key, w := range cur {
@@ -765,7 +784,7 @@ var lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
 		q.WriteString("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {")
 		for i, b := range chunk {
 			quoted, _ := json.Marshal(b)
-			fmt.Fprintf(&q, " b%d: pullRequests(headRefName: %s, first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state url title } }", i, quoted)
+			fmt.Fprintf(&q, " b%d: pullRequests(headRefName: %s, first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state url title mergeCommit { oid } } }", i, quoted)
 		}
 		q.WriteString(" } }")
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

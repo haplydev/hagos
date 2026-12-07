@@ -45,6 +45,38 @@ var migrations = []string{
 		id   INTEGER PRIMARY KEY,
 		item TEXT NOT NULL
 	);`,
+	// 2: deploys (deploy.go). merged_prs are the PRs the watch saw merged,
+	// with their merge commit, so a deploy can tell which went live.
+	// deploys are what POST /hooks/deploy got; done is 1 once its event
+	// is sent. Times are Unix seconds.
+	`CREATE TABLE merged_prs (
+		repo      TEXT NOT NULL,
+		number    INTEGER NOT NULL,
+		url       TEXT NOT NULL,
+		title     TEXT NOT NULL,
+		sha       TEXT NOT NULL,
+		merged_at INTEGER NOT NULL,
+		PRIMARY KEY (repo, number)
+	);
+	CREATE TABLE deploys (
+		id        INTEGER PRIMARY KEY,
+		at        INTEGER NOT NULL,
+		repo      TEXT NOT NULL,
+		path      TEXT NOT NULL,
+		env       TEXT NOT NULL,
+		app       TEXT NOT NULL,
+		sha       TEXT NOT NULL,
+		previous  TEXT NOT NULL,
+		first     INTEGER NOT NULL,
+		status    TEXT NOT NULL,
+		url       TEXT NOT NULL,
+		error     TEXT NOT NULL,
+		sender_id TEXT NOT NULL,
+		done      INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX deploys_by_app ON deploys (repo, env, app, id);
+	CREATE INDEX deploys_by_sender ON deploys (repo, sender_id);
+	CREATE INDEX deploys_pending ON deploys (done, repo, id);`,
 }
 
 // busyTimeout is how long a change waits for another process's change to

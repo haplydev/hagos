@@ -1,6 +1,13 @@
 # Plan: know when a repo was deployed
 
-Not built. Written 2026-12-07 to answer: should agentctl have a small deploy API, so it knows when a deploy happened? Pull, or other systems push (webhooks)?
+Built in #154 (2026-12-07): steps 1 and 2 of "Order". Code: `deploy.go`; the README's "Deploys" is the user's side. Written first to answer: should agentctl have a small deploy API, so it knows when a deploy happened? Pull, or other systems push (webhooks)?
+
+Where the code went another way than the plan below:
+
+- **The answer is `202 {"number": 12, "duplicate": false}`**, not the event id. An event id is also the cursor of `agentctl events`, so it is made when the event is sent, after the PRs are found. An id made at the answer could be older than events sent while git ran, and a program that reads the log would miss the deploy. `number` is in the event too, as `deploy.number`, and the sender's own id as `deploy.id`.
+- **The watch follows the PRs also when no plugin wants `deployed`**, once the hook got a deploy in the last 30 days, so `agentctl events` has the PRs too.
+- **The body may not have fields agentctl does not know** (`400`), so a typo like `previos` is not lost without a word.
+- **Tailscale was tested** (1.102, with `serve`, the same mount as `funnel`): it cuts the mount path off and adds the rest to the target. So `--set-path /hooks/deploy http://127.0.0.1:8399/hooks/deploy` is right, and the request gets there as `/hooks/deploy`.
 
 ## Decided
 

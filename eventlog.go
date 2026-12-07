@@ -186,7 +186,10 @@ func (a *app) eventsCmd(args []string) error {
 		if ev.Machine != "" && ev.Machine != fleet.LocalName() && where != "" {
 			where += "@" + ev.Machine
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ev.At.Local().Format("Jan 2 15:04"), ev.Type, config.OrDash(ev.Repo), config.OrDash(where), truncate(ev.describe(), 80))
+		// The text is other people's (a build log, a PR title): no
+		// escapes for the terminal, and one line.
+		what := strings.Join(strings.Fields(termSafe(ev.describe())), " ")
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", ev.At.Local().Format("Jan 2 15:04"), ev.Type, config.OrDash(ev.Repo), config.OrDash(where), truncate(what, 80))
 	}
 	return tw.Flush()
 }
@@ -214,6 +217,25 @@ func (ev pluginEvent) describe() string {
 	case "loop_run":
 		if ev.Loop != nil {
 			return strings.TrimSpace(ev.Loop.Key + ": " + ev.Loop.Result + " " + pr)
+		}
+	case "deployed", "deploy_failed":
+		if d := ev.Deploy; d != nil {
+			s := deployWhere(d.Env, d.App) + " " + shortSHA(d.Commit) + ": "
+			switch {
+			case ev.Type == "deploy_failed":
+				s += config.FirstNonEmpty(ev.Error, "failed")
+			case d.Rollback:
+				s += "rollback"
+			case len(ev.PRs) == 0:
+				s += "no PRs"
+			default:
+				var nums []string
+				for _, p := range ev.PRs {
+					nums = append(nums, fmt.Sprintf("#%d", p.Number))
+				}
+				s += strings.Join(nums, " ")
+			}
+			return s
 		}
 	}
 	return config.OrDash(pr)

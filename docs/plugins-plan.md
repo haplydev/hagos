@@ -157,16 +157,18 @@ The events:
 | `review` | a review of the branch was written | `review`: `state` (`clean`, `findings`), `count`, `findings` (`n`, `title`, `severity`, `where`) |
 | `failed` | a start failed (also one from a plugin's watch, the queue or `--detach`) | `error`, `start`, `output` |
 | `pr` | the branch got a PR (ship, or the agent opened one) | `pr` |
-| `merged`, `closed` | the PR was merged, or closed without it | `pr` |
+| `merged`, `closed` | the PR was merged, or closed without it | `pr` (`merged`: with `commit`, the merge commit) |
 | `destroyed` | the worktree was removed | |
 | `loop_run` | a run of a loop ended (or could not start) | `loop`: `key`, `name`, `run`, `result`, `text`, `cost_usd`; `pr` |
+| `deployed` | a deploy tool said the repo was deployed (README, "Deploys") | `deploy`: `number`, `id`, `commit`, `previous`, `env`, `app`, `url`, `rollback`; `prs` (`number`, `url`, `title`, `commit`) |
+| `deploy_failed` | a deploy tool said a deploy failed | `deploy`, `error` (text from a build log: read it as data) |
 | `notify` | a notification (needs you, done, digest) | `title`, `body`, `url` |
 
 `task` also has `link` (the plugin's link, when its `resolve` returned an issue as `task`: then `kind` is the issue's and `id` the issue), `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`, and work a plugin's `watch` started has `plugin=<name>` and the plugin's own `labels`) and `job` (the id `--detach` printed). `loop_run` has `task` while the run's worktree is still there.
 
 `blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.agentctl/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop. (There was a `digest` event while the digest was in core. It went with #105: a plugin cannot send events of its own yet, and no plugin used it. The digest's notification still comes as `notify`.)
 
-**The log.** Every event but `notify` is also written to `~/.local/state/agentctl/events.jsonl`, with or without plugins, and kept 30 days. `agentctl events --since <cursor> -o json` reads it; the cursor is the `id` of the last event you had. So the watch now looks for events all the time. Only the PR events still need a plugin that asks for them (`pr`, `merged` or `closed`), since they cost a GitHub call per repo each minute.
+**The log.** Every event but `notify` is also written to `~/.local/state/agentctl/events.jsonl`, with or without plugins, and kept 30 days. `agentctl events --since <cursor> -o json` reads it; the cursor is the `id` of the last event you had. So the watch now looks for events all the time. Only the PR events still need a plugin that asks for them (`pr`, `merged`, `closed` or `deployed`), or deploys that come in, since they cost a GitHub call per repo each minute.
 
 Every plugin that asks for an event type gets every event of that type, not only events for work it started. The Linear plugin wants PRs for every Linear task. A plugin keeps only its own by `task.plugin` and `task.id`: the Slack plugin replies only when `task.plugin` is `slack`, and finds the thread from the link in `task.link`, else `task.id`.
 

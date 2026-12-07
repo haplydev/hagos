@@ -5,7 +5,7 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 ## Next
 
 - **budget: notify when one worktree costs too much** ([#138](https://github.com/hanse/agentctl/issues/138)). Small, nothing blocks it.
-- **smoke: check the app after the merge** ([#83](https://github.com/hanse/agentctl/issues/83)). See [plugin-ideas.md](plugin-ideas.md). First it needs to know when a repo was deployed: a small webhook any deploy tool calls, and a `deployed` event. See [deploy-plan.md](deploy-plan.md).
+- **smoke: check the app after the merge** ([#83](https://github.com/hanse/agentctl/issues/83)). See [plugin-ideas.md](plugin-ideas.md). It hears `deployed` now: a small webhook any deploy tool calls (#154, README "Deploys", [deploy-plan.md](deploy-plan.md)).
 
 ## Out of core
 
