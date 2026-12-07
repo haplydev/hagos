@@ -1,6 +1,8 @@
 // Command agentctl-lessons is the agentctl plugin that turns review findings
 // into rules in CLAUDE.md. It keeps what the reviews of agents' branches
-// found, and what bots said on their PRs, per repo. Once a week it groups
+// found, what bots and people said on their PRs, what you told the agents
+// and what they had to find out (learned.md), per repo. The facts and your
+// corrections are notes the next agents can get at once. Once a week it groups
 // them with a cheap model and starts an agent per repo with the kinds that
 // came up most: "Add rules to CLAUDE.md so these do not happen again". It
 // talks to agentctl as docs/plugins-plan.md says, and does not import
@@ -23,6 +25,8 @@ import (
 const usage = `agentctl-lessons: the agentctl plugin that turns review findings into rules in CLAUDE.md
 
   agentctl-lessons show [repo]   the findings kept per repo, or the ones of one repo not yet used
+  agentctl-lessons notes <repo> [-o json]
+                                 the facts and your corrections of a repo not yet in a weekly PR
   agentctl-lessons check [repo]  group the findings now and say what would start (starts nothing)
   agentctl-lessons doctor        check claude, gh and the config
   agentctl-lessons event         keep the findings of an agentctl event on stdin (the watch service runs it)
@@ -40,7 +44,8 @@ Run them as agentctl plugin lessons <command>. Turn it on in
   model = "haiku"    # the model that groups the findings; default haiku
   ship = true        # the agent opens a PR; default true
   repos = []         # only these repos (owner/name); default all
-  bots = []          # PR comments from these accounts; default every bot that reviews
+  bots = []          # PR comments from these accounts, all of them; default every bot that reviews
+                     # (comments that start a thread by the repo's owner, members and collaborators count either way)
 `
 
 // config is [plugins.lessons], which agentctl gives as JSON.
@@ -175,7 +180,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 	case "describe":
 		return enc.Encode(map[string]any{
 			"hooks":  []string{"watch", "event", "resolve", "doctor"},
-			"events": []string{"review", "merged"},
+			"events": []string{"review", "merged", "destroyed"},
 			"urls":   []string{"^" + strings.ReplaceAll(runURLPrefix, ".", `\.`)},
 		})
 	case "event":
@@ -196,6 +201,8 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 			return fmt.Errorf("usage: agentctl plugin lessons show [repo]")
 		}
 		return show(cfg, args[1:], stdout)
+	case "notes":
+		return notes(args[1:], stdout)
 	case "check":
 		if len(args) > 2 {
 			return fmt.Errorf("usage: agentctl plugin lessons check [repo]")

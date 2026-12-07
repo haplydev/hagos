@@ -85,6 +85,50 @@ func (w *world) review(ctx context.Context, name string) ([]reviewFinding, error
 	return r.Findings, nil
 }
 
+// archived is what agentctl archive show -o json gives of a removed
+// worktree (the fields we use).
+type archived struct {
+	ID     string `json:"id"` // <repo>/<folder>: one per removal
+	Repo   string `json:"repo"`
+	GitHub string `json:"github"`
+	Branch string `json:"branch"`
+	Task   *struct {
+		Title string `json:"title"`
+		Text  string `json:"text"`
+	} `json:"task"`
+	PR *struct {
+		Number int `json:"number"`
+	} `json:"pr"`
+	YourMessages []struct {
+		Text string `json:"text"`
+	} `json:"your_messages"`
+	Learned string `json:"learned"` // the text of learned.md
+}
+
+// errNotArchived is a worktree with no archive: removed by hand, or the
+// archive failed. Asking again does not help.
+var errNotArchived = errors.New("not in the archive")
+
+// archive reads the archive of a removed worktree (name@machine), through
+// agentctl: each machine keeps the archive of what it removed. --all, so
+// the repo the watch runs in is not looked in first.
+func (w *world) archive(ctx context.Context, name string) (*archived, error) {
+	out, err := w.run(ctx, "", "", agentctl(), "archive", "show", name, "--all", "-o", "json")
+	if err != nil {
+		// What agentctl says when it has no such record, or no longer
+		// knows the machine.
+		if msg := err.Error(); strings.Contains(msg, "nothing in the archive") || strings.Contains(msg, "no machine called") {
+			return nil, fmt.Errorf("%w: %v", errNotArchived, err)
+		}
+		return nil, err
+	}
+	var a archived
+	if err := json.Unmarshal([]byte(out), &a); err != nil {
+		return nil, fmt.Errorf("agentctl archive show -o json: %w", err)
+	}
+	return &a, nil
+}
+
 // ghRepo is owner/name as GitHub writes it, so it is safe in a gh api path.
 var ghRepo = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
@@ -95,11 +139,15 @@ type comment struct {
 		Login string `json:"login"`
 		Type  string `json:"type"`
 	} `json:"user"`
-	Body string `json:"body"`
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	URL  string `json:"html_url"`
-	kind string // issue, line, review
+	Body      string `json:"body"`
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	URL       string `json:"html_url"`
+	InReplyTo int64  `json:"in_reply_to_id"` // a line comment that answers another
+	// Association is what the author is to the repo: OWNER, MEMBER,
+	// COLLABORATOR, CONTRIBUTOR, NONE, ...
+	Association string `json:"author_association"`
+	kind        string // issue, line, review
 }
 
 // prComments are the comments on PR n of repo (owner/name), of all three

@@ -64,7 +64,8 @@ Usage:
   agentctl archive [--all]         what removed worktrees did: task, commits,
                                    PR, cost, reviews, last reply, your
                                    messages; destroy and gc save it
-                                   (archive show <name>: one; -o json)
+                                   (archive show <name>[@machine]: one;
+                                   -o json)
   agentctl share [name]            open the worktree's app to your tailnet
                                    (tailscale serve); unshare turns it off
   agentctl phone [off]             put the phone app on your tailnet: list agents,
@@ -227,6 +228,12 @@ func parseArgs(argv []string) (options, error) {
 		var err error
 		// agentctl machine has its own options.
 		if len(o.args) == 0 && (a == "machine" || a == "machines") {
+			o.args = append(o.args, argv[i:]...)
+			return o, nil
+		}
+		// Anything after agentctl plugin <name> goes to the plugin, its
+		// options too: agentctl plugin lessons notes o/app -o json.
+		if len(o.args) == 1 && (o.args[0] == "plugin" || o.args[0] == "plugins") && !strings.HasPrefix(a, "-") && a != "list" && a != "ls" {
 			o.args = append(o.args, argv[i:]...)
 			return o, nil
 		}

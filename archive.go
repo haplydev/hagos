@@ -401,7 +401,7 @@ func (a *app) archiveCmd(args []string) error {
 		return nil
 	case "show":
 		if len(args) != 1 {
-			return errors.New("usage: agentctl archive show <name> [-o json] (a name from agentctl archive)")
+			return errors.New("usage: agentctl archive show <name>[@machine] [-o json] (a name from agentctl archive)")
 		}
 		// This repo's first: another repo may have a worktree by that name.
 		rec, ok := findArchived(loadArchive(repo), args[0])
@@ -412,12 +412,48 @@ func (a *app) archiveCmd(args []string) error {
 			return fmt.Errorf("nothing in the archive is called %s (agentctl archive --all lists it)", args[0])
 		}
 		if a.o.output == "json" {
-			return printJSON(rec)
+			return printJSON(archivedShow{archived: rec, Learned: archivedLearned(rec)})
 		}
 		printArchived(os.Stdout, rec)
 		return nil
 	}
 	return fmt.Errorf("unknown archive command %q (list, show)", sub)
+}
+
+// archivedShow is what archive show -o json gives: the record and the text
+// of learned.md, which a program on another machine cannot read in dir.
+type archivedShow struct {
+	archived
+	Learned string `json:"learned,omitempty"`
+}
+
+// learnedMax is how much of learned.md archive show gives.
+const learnedMax = 32 << 10
+
+// archivedLearned is the text of the archived learned.md, at most
+// learnedMax bytes, cut at a line.
+func archivedLearned(rec archived) string {
+	if !slices.Contains(rec.Files, path.Base(learnedFile)) {
+		return ""
+	}
+	root, err := os.OpenRoot(filepath.Join(rec.Dir, archiveFilesDir))
+	if err != nil {
+		return ""
+	}
+	defer root.Close()
+	f, err := root.Open(path.Base(learnedFile))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, _ := io.ReadAll(io.LimitReader(f, learnedMax+1))
+	if len(data) > learnedMax {
+		data = data[:learnedMax]
+		if i := strings.LastIndexByte(string(data), '\n'); i >= 0 {
+			data = data[:i+1]
+		}
+	}
+	return strings.ToValidUTF8(string(data), "")
 }
 
 func printJSON(v any) error {

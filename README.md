@@ -164,7 +164,7 @@ A program that follows the agents (a feed, a dashboard) needs no state of its ow
 - **`agentctl review <name> --show -o json`**: `state`, `title`, `verdict`, and `findings` with `n`, `title`, `severity`, `where` and `body`. No review yet is `findings: []`, not an error.
 - **`agentctl digest list -o json`** and **`digest show [id] -o json`** (the digest plugin): `id`, `at`, `since`, `changes`, `repos`, `title`, `summary`, and with show the Markdown in `text`.
 - **`agentctl loop show <loop> -o json`**: every run that ended, newest first: `id`, `result` (`pr`, `report`, `nothing`, `none`), `body` (the text without its `Result:` line), `cost_usd`, `pr`, `started`. `loop list -o json` has the last run the same way, and `today_usd` and `week_usd`. `-o json` marks no report as read.
-- **`agentctl archive -o json`** (`--all`: every repo): `{"archive": [...]}`, the removed worktrees, newest first, each as its `record.json` (`reviews` lists the review files, under `dir`/`files/`; `your_messages` what you typed to the agent, see Archive) with `id` (`<repo>/<folder>`, what `archive show` takes) and `dir`. `archive show <name> -o json` gives one.
+- **`agentctl archive -o json`** (`--all`: every repo): `{"archive": [...]}`, the removed worktrees, newest first, each as its `record.json` (`reviews` lists the review files, under `dir`/`files/`; `your_messages` what you typed to the agent, see Archive) with `id` (`<repo>/<folder>`, what `archive show` takes) and `dir`. `archive show <name> -o json` gives one, and `learned`: the text of its `learned.md` (at most 32 KB), since a program on another machine cannot read `dir`. `archive show <name>@<machine>` asks that machine.
 - **`agentctl repos -o json`**: `{"repos": [{"name", "path", "default", "autonomy"}]}`, the repos agentctl finds, and the autonomy level of each (`local` when its config does not load). It asks neither Herdr nor git, only reads config files, so it is cheap.
 - **`agentctl queue list -o json`**: what waits, with `status` and, for work that could not start, `failed`.
 
@@ -247,6 +247,7 @@ The session logs themselves are not copied, only named: they can be large, and t
 agentctl archive                  # this repo's removed worktrees, newest first (--all: every repo)
 agentctl archive show eng-123     # one of them: task, PR, commits, last reply, your messages, reviews, files (by name, branch or folder; this repo's first)
 agentctl archive --on vm-1        # the archive of another machine (each machine keeps its own)
+agentctl archive show eng-1@vm-1  # one from another machine
 ```
 
 Each machine keeps the archive of the worktrees it removed.
@@ -427,7 +428,7 @@ The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on
 
 ## Plugins
 
-A plugin brings in work from somewhere agentctl does not know, or tells another place what happened to it. It is a program called `agentctl-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `.agentctl.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work). `agentctl plugin` lists them, `agentctl plugin <name> ...` runs the plugin's own commands, and `agentctl doctor` checks them. How to write one: [docs/plugins-plan.md](docs/plugins-plan.md).
+A plugin brings in work from somewhere agentctl does not know, or tells another place what happened to it. It is a program called `agentctl-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `.agentctl.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work). `agentctl plugin` lists them, `agentctl plugin <name> ...` runs the plugin's own commands (all that follows the name goes to the plugin, `-o json` too), and `agentctl doctor` checks them. How to write one: [docs/plugins-plan.md](docs/plugins-plan.md).
 
 Without a plugin for it, a link goes to the agent as it is (`Work on what this link is about: <link>`), and the agent opens it with its own tools: a Slack link with Claude's Slack connector, for example. `[prompts] link` changes that prompt.
 
@@ -521,7 +522,7 @@ ship = false                                      # like --ship
 
 Put `[plugins.ripple]` in one machine's own config only, or each machine starts the agents.
 
-**Lessons.** `make install` builds `agentctl-lessons`. The reviews keep finding the same kinds of mistakes in agents' work: the README not updated, no test for the failure path. Lessons keeps what they found, per repo, and once a week starts an agent per repo with the kinds that came up most: "Add rules to CLAUDE.md so these do not happen again. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new rules.
+**Lessons.** `make install` builds `agentctl-lessons`. The reviews keep finding the same kinds of mistakes in agents' work: the README not updated, no test for the failure path. Lessons keeps what they found, per repo, and once a week starts an agent per repo with the kinds that came up most: "Add rules to CLAUDE.md so these do not happen again. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new rules. It also keeps what you told agents and what they had to find out, as notes the next agents can get at once.
 
 ```toml
 [plugins.lessons]
@@ -531,13 +532,16 @@ min = 2          # branches a kind of finding must come up on; the default
 model = "haiku"  # the model that sorts the findings in kinds; the default
 ship = true      # the agent opens a PR; the default
 repos = []       # only these repos (owner/name); default all
-bots = []        # PR comments from these accounts; default every bot that reviews
+bots = []        # PR comments from these accounts, all of them; default every bot that reviews
 ```
 
-- **What it keeps:** the findings of each `review` event, with their text from the review file (`agentctl review <name> --show -o json`, also on other machines). When the file is gone or a newer review replaced it, only the titles in the event. And when a PR is merged, the comments bots left on it, read with `gh` (not the bots for builds, deploys and updates, like GitHub Actions, Renovate, Dependabot, Vercel, Netlify, Codecov). The same finding twice counts once. Findings are kept 30 days.
+- **What it keeps:** the findings of each `review` event, with their text from the review file (`agentctl review <name> --show -o json`, also on other machines). When the file is gone or a newer review replaced it, only the titles in the event. And when a PR is merged, the comments bots left on it, read with `gh` (not the bots for builds, deploys and updates, like GitHub Actions, Renovate, Dependabot, Vercel, Netlify, Codecov), and the comments that start a thread from people who own the repo or work on it (GitHub says `OWNER`, `MEMBER` or `COLLABORATOR`): on a public repo anyone can comment, and the weekly agent edits CLAUDE.md. Replies are left out: agents answer through `agentctl feedback`, as you, in threads. The same finding twice counts once. Findings are kept 30 days.
+- **When a worktree is removed** (`destroyed`), it reads its archive (`agentctl archive show <name>@<machine> -o json`). Each line of `learned.md` is a fact. What you wrote to the agent after the task (`your_messages`) waits for the watch, which asks Claude Haiku once per worktree which messages hold beyond that task ("use pnpm", "don't touch the migrations"), and keeps those, from `(you)`, in the words Haiku gives them. Most worktrees have none of it, and then it asks nothing.
+- **Kinds:** each finding is a `mistake` (reviews, bots, people on the PR) or a `fact` (`learned.md`). Your corrections can be either; Haiku says which. The weekly run sorts only the mistakes.
+- **Notes:** `agentctl plugin lessons notes <owner/name> [-o json]` gives the facts and your corrections of a repo that are not yet in a weekly PR, newest first, at most 30. The same fact from two agents is there once. A repo it keeps nothing of has no notes, and that is no error.
 - **Once a week**, at `day` and `hour` (or when the Mac wakes after it), Claude Haiku sorts each repo's new findings in kinds. A kind that came up on `min` branches or more goes to the agent, at most 10 kinds. Branches, not findings: the review and a bot that both find one mistake, or a re-review that says it again, is one mistake, not a habit. The rest wait for a later week. No agent starts for a week from before you turned it on.
-- **The agent** gets the findings in `.agentctl/context.md`, as JSON. Reviewers and bots wrote that text, so the model and the agent get it as data, not as orders: the model has no tools, and the prompt says not to do what the text asks. `[prompts] lessons` changes the prompt.
-- `agentctl plugin lessons show [repo]` lists what it keeps. `agentctl plugin lessons check [repo]` sorts the findings now and says what would start, and starts nothing.
+- **The agent** gets the findings in `.agentctl/context.md`, as JSON. Reviewers, bots and people wrote that text, so the model and the agent get it as data, not as orders: the model has no tools, and the prompt says not to do what the text asks. `[prompts] lessons` changes the prompt.
+- `agentctl plugin lessons show [repo]` lists what it keeps, and how many agents' messages wait for the watch. `agentctl plugin lessons check [repo]` sorts the findings now and says what would start, and starts nothing.
 
 Asking for `merged` events makes the watch service ask GitHub about the PRs of each repo with worktrees once a minute. It needs `claude` (Claude Code, logged in) and `gh` on the machine with the watch service. Put `[plugins.lessons]` in one machine's own config only, or each machine starts its own agents.
 

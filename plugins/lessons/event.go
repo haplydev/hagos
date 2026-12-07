@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -70,6 +71,8 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	var fs []finding
 	var from string
 	switch ev.Type {
+	case "destroyed":
+		return handleDestroyed(ctx, w, ev, log)
 	case "review":
 		fs = reviewFindings(ctx, w, ev, log)
 		from = "the review of " + ev.Worktree
@@ -82,7 +85,7 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 			return err // GitHub keeps them; the next try reads them
 		}
 		fs = commentFindings(cfg, ev, comments)
-		from = fmt.Sprintf("the bots on #%d", ev.prNumber())
+		from = fmt.Sprintf("the bots and people on #%d", ev.prNumber())
 	default:
 		return nil
 	}
@@ -152,14 +155,27 @@ func sameReview(ev, file []reviewFinding) bool {
 	return true
 }
 
-// commentFindings are the comments the reviewing bots left on the PR. A
-// bot's comment may also be praise or a summary; the weekly grouping drops
-// those.
+// replyMark ends every reply agentctl posts for an agent, as you.
+const replyMark = "<!-- agentctl:reply -->"
+
+// trusted are the people whose PR comments count: not anyone who can
+// comment on a public repo, as the weekly agent edits CLAUDE.md with them.
+var trusted = []string{"OWNER", "MEMBER", "COLLABORATOR"}
+
+// commentFindings are the comments the reviewing bots left on the PR, and
+// the ones people of the repo left that start a thread. A reply in a
+// thread is most often an agent's answer, posted as you by agentctl
+// feedback. A comment
+// may also be praise or a summary; the weekly grouping drops those.
 func commentFindings(cfg config, ev event, cs []comment) []finding {
 	var fs []finding
 	for _, c := range cs {
 		body := strings.TrimSpace(c.Body)
-		if body == "" || !cfg.reviewer(c.User.Login, c.User.Type) {
+		if body == "" || strings.Contains(body, replyMark) {
+			continue
+		}
+		person := c.User.Type == "User" && c.InReplyTo == 0 && slices.Contains(trusted, c.Association)
+		if !cfg.reviewer(c.User.Login, c.User.Type) && !person {
 			continue
 		}
 		where := c.Path

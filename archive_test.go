@@ -298,3 +298,58 @@ func TestArchiveCmd(t *testing.T) {
 		t.Errorf("empty list -o json: %s", out)
 	}
 }
+
+// archive show -o json has the text of learned.md, which lessons reads
+// from any machine; at most learnedMax of it.
+func TestArchiveShowLearned(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := filepath.Join(archiveRoot(), "myapp", "eng-1-20261206-120000")
+	os.MkdirAll(filepath.Join(dir, archiveFilesDir), 0o700)
+	write := func(learned string, files ...string) {
+		data, _ := json.Marshal(archived{Name: "eng-1", Repo: "myapp", Files: files})
+		os.WriteFile(filepath.Join(dir, archiveRecord), data, 0o600)
+		os.WriteFile(filepath.Join(dir, archiveFilesDir, "learned.md"), []byte(learned), 0o600)
+	}
+	show := func() archivedShow {
+		t.Helper()
+		a := &app{o: options{output: "json"}}
+		out := captureStdout(t, func() {
+			if err := a.archiveCmd([]string{"show", "eng-1"}); err != nil {
+				t.Error(err)
+			}
+		})
+		var got archivedShow
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return got
+	}
+	write("- make check runs CI's checks\n", "learned.md")
+	if got := show(); got.Learned != "- make check runs CI's checks\n" || got.Name != "eng-1" {
+		t.Errorf("show -o json = %+v", got)
+	}
+	// Not in files: it was not archived (it came later, by hand).
+	write("- x\n")
+	if got := show(); got.Learned != "" {
+		t.Errorf("learned = %q, want none", got.Learned)
+	}
+	long := strings.Repeat("- a line of thirty characters\n", learnedMax/30+10)
+	write(long, "learned.md")
+	if got := show(); len(got.Learned) > learnedMax || !strings.HasSuffix(got.Learned, "characters\n") {
+		t.Errorf("long learned.md: %d bytes, ends %q", len(got.Learned), got.Learned[len(got.Learned)-20:])
+	}
+}
+
+// archive show eng-1@<this machine> is this machine's archive.
+func TestArchiveShowRoute(t *testing.T) {
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	a := &app{o: options{args: []string{"archive", "show", "eng-1@mac"}}, cfg: config.Default()}
+	a.cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "vm-1"}}
+	if routed, err := a.route([]string{"archive", "show", "eng-1@mac"}); routed || err != nil || a.o.args[2] != "eng-1" {
+		t.Errorf("route = %v, %v, args %v; want eng-1 here", routed, err, a.o.args)
+	}
+	a.o.args = []string{"archive", "show", "eng-1@nope"}
+	if routed, err := a.route(a.o.args); !routed || err == nil || !strings.Contains(err.Error(), "no machine called") {
+		t.Errorf("route = %v, %v; want no such machine", routed, err)
+	}
+}
