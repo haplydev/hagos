@@ -23,7 +23,7 @@ import (
 
 const usage = `agentctl-sentry: the agentctl plugin that starts work on new Sentry errors
 
-  agentctl-sentry check     show the new and regressed issues, and what the next round would start (starts nothing)
+  agentctl-sentry check     show the new and regressed issues, what the next round would start, and a count per project (starts nothing)
   agentctl-sentry doctor    check the Sentry CLI, the projects and the repos
   agentctl-sentry watch     look for new issues every poll seconds (the watch service runs it)
   agentctl-sentry describe  what this plugin can do

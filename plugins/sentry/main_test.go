@@ -631,3 +631,53 @@ func TestFirstLookCutAtLimit(t *testing.T) {
 		t.Errorf("starts = %q, want only the issue first seen after the first look", got)
 	}
 }
+
+func TestCheckSaysWhenNothingToStart(t *testing.T) {
+	cfg := setup(t, `{"projects": {"my-org/myapp-web": "myapp", "my-org/api": "api", "other/web": "myapp"}, "min_events": 5, "max_per_day": 2}`)
+	f := newFake()
+	runRound(t, f, cfg) // the first look, with no issues
+
+	check := func() string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := run(context.Background(), f.world(), []string{"check"}, &out, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.String()
+	}
+	out := check()
+	for _, want := range []string{
+		"my-org/api: 0 new or regressed issues\n",
+		"my-org/myapp-web: 0 new or regressed issues\n",
+		"other/web: 0 new or regressed issues\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("check does not say %q:\n%s", want, out)
+		}
+	}
+
+	// One that would start, one under min_events; an org that fails gets
+	// its error, not a count.
+	f.issues["my-org new"] = []issue{mkIssue("950", "API-9X", "api", 50), mkIssue("951", "API-9Y", "api", 1)}
+	f.errs["other"] = errors.New("sentry api: Not found")
+	out = check()
+	for _, want := range []string{
+		"my-org/api: 2 new or regressed issues, 1 would start\n",
+		"my-org/myapp-web: 0 new or regressed issues\n",
+		"other: sentry api: Not found\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("check does not say %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "other/web: 0") {
+		t.Errorf("a project whose org failed got a count:\n%s", out)
+	}
+
+	// The watch log stays quiet on an empty round.
+	delete(f.errs, "other")
+	f.issues = map[string][]issue{}
+	if _, log := runRound(t, f, cfg); log != "" {
+		t.Errorf("the watch logged an empty round: %q", log)
+	}
+}
