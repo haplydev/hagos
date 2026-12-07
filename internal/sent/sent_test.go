@@ -156,12 +156,12 @@ func TestLast(t *testing.T) {
 		t.Errorf("no list: %v", got)
 	}
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
-	lines := `{"at":"2026-12-01T10:00:00Z","sha256":"a"}` + "\nnot json\n" + `{"at":"2026-12-01T12:00:00Z","sha256":"b"}` + "\n" + `{"at":"2026-12-01T11:00:00Z","sha256":"c"}` + "\n"
+	lines := `{"at":"2026-12-01T10:00:00Z","sha256":"a"}` + "\nnot json\n" + `{"at":"2026-12-01T12:00:00Z","sha256":"b"}` + "\n" + `{"at":"2026-12-01T11:00:00Z","sha256":"c"}` + "\n" + `{"at":"2026-12-01T13:00:00Z","from":"reviewer","sha256":"d"}` + "\n"
 	os.WriteFile(filepath.Join(wt, File), []byte(lines), 0o644)
 	if got := Last(wt); !got.Equal(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)) {
-		t.Errorf("last: %v", got)
+		t.Errorf("last: %v, want the last one not to a reviewer", got)
 	}
-	if h := Hashes(wt); len(h) != 3 || !h["b"] {
+	if h := Hashes(wt); len(h) != 4 || !h["b"] || !h["d"] {
 		t.Errorf("hashes: %v", h)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/sent"
 )
@@ -135,8 +136,10 @@ func planWaits(kind, worktree, review string, at time.Time) bool {
 
 // planReady tells whether the agent of worktree stopped on a plan that
 // waits for an answer (see planWaits). It only stats a file when there is
-// no plan, so it is cheap for work without plan_gate.
-func planReady(kind, worktree, review string) bool {
+// no plan, so it is cheap for work without plan_gate. With a plan it reads
+// the repo's config, for its review prompt (as info does): the watch's
+// own config does not have the repo's [prompts].
+func planReady(kind, worktree string) bool {
 	var at time.Time
 	_ = git.InRoot(worktree, func(root *os.Root) error {
 		if info, err := root.Lstat(planFile); err == nil && info.Mode().IsRegular() {
@@ -144,5 +147,14 @@ func planReady(kind, worktree, review string) bool {
 		}
 		return nil
 	})
-	return !at.IsZero() && planWaits(kind, worktree, review, at)
+	if at.IsZero() {
+		return false
+	}
+	cfg := config.Default()
+	if r, err := git.Find(worktree); err == nil {
+		if c, err := config.Load(r); err == nil {
+			cfg = c
+		}
+	}
+	return planWaits(kind, worktree, reviewMark(cfg), at)
 }

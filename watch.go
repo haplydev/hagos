@@ -285,7 +285,7 @@ func (a *app) watch() error {
 					continue
 				}
 				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && fleet.AgentEventType(old.status, ag.AgentStatus) == "done" &&
-					planReady(ag.Kind, w.Worktree.CheckoutPath, reviewMark(a.cfg)) {
+					planReady(ag.Kind, w.Worktree.CheckoutPath) {
 					title = fleet.PlanReadyTitle
 				}
 				// Not for a reviewer: the event is about the agent that does the

@@ -528,7 +528,7 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 						key := ag.PaneID + "|" + ag.Kind
 						p, ok := plans[key]
 						if !ok || p.status != ag.AgentStatus {
-							p = planLook{ag.AgentStatus, planReady(ag.Kind, path, reviewMark(a.cfg))}
+							p = planLook{ag.AgentStatus, planReady(ag.Kind, path)}
 						}
 						seenPlans[key], ra.PlanReady = p, p.ready
 					}

@@ -103,7 +103,7 @@ func TestReadPlan(t *testing.T) {
 	if p := readPlan(wt); p != nil {
 		t.Errorf("a link was read: %+v", p)
 	}
-	if planReady("claude", wt, "") {
+	if planReady("claude", wt) {
 		t.Error("a link counts as a plan")
 	}
 }
@@ -113,18 +113,20 @@ func TestReadPlan(t *testing.T) {
 func TestPlanReady(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00+00:00")
-	_, wt, run := gitRepoWithOrigin(t)
-	review := reviewMark(config.Default())
+	primary, wt, run := gitRepoWithOrigin(t)
+	// The repo's own review prompt, which the watch's config does not have.
+	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("[prompts]\nreview = \"Look over the work on {branch}\"\n"), 0o644)
 
-	if planReady("claude", wt, review) {
+	if planReady("claude", wt) {
 		t.Error("no plan is ready")
 	}
 	planAt := time.Now().Add(-time.Hour).Truncate(time.Second)
 	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
 	os.WriteFile(filepath.Join(wt, planFile), []byte("Plan.\nconfidence: 4/5\n"), 0o644)
 	os.Chtimes(filepath.Join(wt, planFile), planAt, planAt)
-	if !planReady("claude", wt, review) {
+	if !planReady("claude", wt) {
 		t.Error("a new plan is not ready")
 	}
 
@@ -134,16 +136,22 @@ func TestPlanReady(t *testing.T) {
 		claudeUser(stamp(-time.Minute), "Your task is in .agentctl/prompt-feat-0a1b2c3d.md. Read it and do what it says."),
 		claudeUser(stamp(time.Minute), "<task-notification>\n<task-id>b1</task-id> done</task-notification>"))
 	writeLines(t, filepath.Join(logDir, "review.jsonl"),
-		claudeUser(stamp(time.Minute), "Review the changes on branch you/feat like a careful senior engineer."))
-	if !planReady("claude", wt, review) {
-		t.Error("the task before the plan, a harness note and a reviewer answered it")
+		claudeUser(stamp(time.Minute), "Look over the work on you/feat"),
+		claudeUser(stamp(2*time.Minute), "and the tests too"))
+	// A reviewer's start goes in sent.jsonl too, but went to the reviewer.
+	if err := sent.Record(wt, sent.FromReviewer, "Look over the work on you/feat"); err != nil {
+		t.Fatal(err)
 	}
+	if !planReady("claude", wt) {
+		t.Error("the task before the plan, a harness note or a reviewer answered it")
+	}
+	os.Remove(filepath.Join(wt, sent.File))
 
 	writeLines(t, filepath.Join(logDir, "s2.jsonl"), claudeUser(stamp(2*time.Minute), "go on, but leave the migration out"))
-	if planReady("claude", wt, review) {
+	if planReady("claude", wt) {
 		t.Error("your answer in the log does not count")
 	}
-	if !planReady("codex", wt, review) {
+	if !planReady("codex", wt) {
 		t.Error("codex: its logs are not read, so only sent.jsonl counts")
 	}
 	os.Remove(filepath.Join(logDir, "s2.jsonl"))
@@ -151,11 +159,11 @@ func TestPlanReady(t *testing.T) {
 	if err := sent.Record(wt, sent.FromPrompt, "Plan approved. Go on."); err != nil {
 		t.Fatal(err)
 	}
-	if planReady("codex", wt, review) {
+	if planReady("codex", wt) {
 		t.Error("a prompt agentctl sent does not count")
 	}
 	os.Remove(filepath.Join(wt, sent.File))
-	if !planReady("claude", wt, review) {
+	if !planReady("claude", wt) {
 		t.Error("not ready again without the answers")
 	}
 
@@ -163,7 +171,7 @@ func TestPlanReady(t *testing.T) {
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", "b.txt")
 	run(wt, "commit", "-qm", "Add b")
-	if planReady("claude", wt, review) {
+	if planReady("claude", wt) {
 		t.Error("a commit after the plan does not count")
 	}
 }

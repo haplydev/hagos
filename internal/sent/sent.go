@@ -100,11 +100,12 @@ func Record(worktree, from, text string) error {
 }
 
 // Last is when agentctl last sent a prompt to worktree's agent (to the
-// second), or zero when the list is missing or empty.
+// second), or zero when the list is missing or empty. A reviewer's start
+// prompt does not count: it went to another agent.
 func Last(worktree string) time.Time {
 	var last time.Time
 	each(worktree, func(e Entry) {
-		if e.At.After(last) {
+		if e.From != FromReviewer && e.At.After(last) {
 			last = e.At
 		}
 	})
