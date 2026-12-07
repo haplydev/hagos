@@ -29,7 +29,13 @@ Core: nothing required. `agentctl repos -o json` (from #81) gives the path per r
 
 ## 2. smoke: check the app after the merge ([#83](https://github.com/hanse/agentctl/issues/83))
 
-Not built yet.
+Built: `plugins/smoke/`, see the README. Where it went another way than below:
+
+- **It hears `deployed`, not `merged`**, so it does not guess when the deploy is done. It waits `wait` seconds (30) after it, for a CDN or a slow start.
+- **Chrome, not Playwright or Ladybird.** The plugin drives Chrome or Chromium itself with the DevTools protocol over a pipe (`--remote-debugging-pipe`), so it needs no Node, no Go module for a WebSocket and no open port. Playwright's own Chromium works as the browser. The main flow is `command`, which can run your Playwright tests with `SMOKE_URL`.
+- **Twice before it is broken**, a minute apart, and **one agent at a time** per repo, env and app: a fix that is not deployed yet does not start a second agent on the next deploy.
+- **No `revert`.** A flaky check that reverts is worse than a broken page for the few minutes the agent takes.
+- **Screenshots go to the phone app** (a page per check), and a broken check sends a notification.
 
 125 PRs merged in a week with nobody looking at the app. A broken page is found when you use it.
 

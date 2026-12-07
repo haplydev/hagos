@@ -112,4 +112,4 @@ The deploy tool calls the webhook when a deploy ends, with the GitHub owner/name
 1. `merged` with the merge commit, and the table of merged PRs.
 2. The webhook, the token and the `deployed` event.
 3. Your deploy tool calls it.
-4. smoke (#83) hears `deployed`.
+4. smoke (#83) hears `deployed`. Built: `plugins/smoke/`.
