@@ -350,7 +350,7 @@ func githubLink(gh, sha, path string, line, end int) string {
 
 // printAnswer prints the answer, where it was read, and the links.
 func printAnswer(out io.Writer, a *answer) {
-	fmt.Fprintln(out, a.Answer)
+	fmt.Fprintln(out, termSafe(a.Answer))
 	fmt.Fprintln(out)
 	var from []string
 	for _, r := range a.Repos {

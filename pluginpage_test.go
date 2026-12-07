@@ -288,3 +288,14 @@ esac
 		t.Errorf("the plugin's error: %q", w.Body.String())
 	}
 }
+
+// ask reads this machine's repos: --on does not send it to a machine,
+// whose older agentctl would start a task called "ask ...".
+func TestAskNotRouted(t *testing.T) {
+	t.Setenv("AGENTCTL_MACHINE", "mac")
+	a := &app{o: options{args: []string{"ask", "where?"}, on: "vm-1"}, cfg: config.Default()}
+	a.cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "vm-1"}}
+	if routed, err := a.route(a.o.args); routed || err != nil {
+		t.Errorf("route = %v, %v; want ask here", routed, err)
+	}
+}

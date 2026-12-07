@@ -124,7 +124,7 @@ func newFake(t *testing.T) *fake {
 			"/src/api": {"src/auth/session.ts": "check()\n", "README.md": "api"},
 			"/src/web": {"app/login.tsx": "<Login/>\n"},
 		},
-		help: "  --tools --restricted --add-dir --permission-mode --no-session-persistence",
+		help: "  --tools --restricted --add-dir --permission-mode --no-session-persistence --strict-mcp-config --safe-mode",
 		now:  time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC),
 	}
 }
@@ -355,9 +355,13 @@ func TestWatchMakesWikis(t *testing.T) {
 	var log bytes.Buffer
 	tick(context.Background(), w, cfg, repos, &log)
 	// One a tick, the first without a wiki, from a copy, without a fetch.
-	snap := filepath.Join(stateDir(), "snapshots", key("api"), shaA)
-	if want := []string{"extract /src/api", "wiki " + snap}; !slices.Equal(f.calls, want) {
-		t.Fatalf("calls = %q, want %q", f.calls, want)
+	// The copy is only for the wiki: it is gone after.
+	tmp := filepath.Join(stateDir(), "snapshots", key("api"), ".tmp-")
+	if len(f.calls) != 2 || f.calls[0] != "extract /src/api" || !strings.HasPrefix(f.calls[1], "wiki "+tmp) {
+		t.Fatalf("calls = %q", f.calls)
+	}
+	if _, err := os.Stat(strings.TrimPrefix(f.calls[1], "wiki ")); err == nil {
+		t.Error("the wiki's copy is kept")
 	}
 	if got := readWiki("api"); got != "# api\n\nThe backend.\n" {
 		t.Errorf("wiki = %q", got)
@@ -367,7 +371,7 @@ func TestWatchMakesWikis(t *testing.T) {
 	}
 	f.calls = nil
 	tick(context.Background(), w, cfg, repos, &log)
-	if len(f.calls) != 2 || f.calls[1] != "wiki "+filepath.Join(stateDir(), "snapshots", key("web"), shaB) {
+	if len(f.calls) != 2 || !strings.HasPrefix(f.calls[1], "wiki "+filepath.Join(stateDir(), "snapshots", key("web"), ".tmp-")) {
 		t.Fatalf("second tick: %q", f.calls)
 	}
 	// All made, nothing merged: nothing to do. notes is not in repos.
@@ -566,25 +570,53 @@ func readIndex(t *testing.T) []string {
 
 func TestAnswersKept(t *testing.T) {
 	f := newFake(t)
-	var first string
-	for i := range answersKeep + 2 {
-		f.now = f.now.Add(time.Second)
+	ask := func() string {
+		t.Helper()
 		var out bytes.Buffer
 		if err := phoneAsk(f.world(), strings.NewReader(`{"question":"q"}`), &out); err != nil {
 			t.Fatal(err)
 		}
+		var r struct{ ID string }
+		json.Unmarshal(out.Bytes(), &r)
+		return r.ID
+	}
+	// The first stays working: it is kept past answersKeep while it is.
+	running := ask()
+	var first string
+	for i := range answersKeep + 2 {
+		f.now = f.now.Add(time.Second)
+		id := ask()
+		saveAnswer(id, "q", &answer{Answer: "a"}, nil, f.now)
 		if i == 0 {
-			var r struct{ ID string }
-			json.Unmarshal(out.Bytes(), &r)
-			first = r.ID
+			first = id
 		}
 	}
 	ids := readIndex(t)
-	if len(ids) != answersKeep || slices.Contains(ids, first) {
-		t.Errorf("kept %d, first there: %v", len(ids), slices.Contains(ids, first))
+	if len(ids) != answersKeep || !slices.Contains(ids, running) || slices.Contains(ids, first) {
+		t.Errorf("kept %d, the running one %v, the first done one %v", len(ids), slices.Contains(ids, running), slices.Contains(ids, first))
 	}
 	if _, err := os.Stat(filepath.Join(answersDir(), first+".json")); err == nil {
 		t.Error("the oldest answer is still there")
+	}
+	// Two working: a third waits. One lost (20 minutes) does not count.
+	second := ask()
+	var out bytes.Buffer
+	if err := phoneAsk(f.world(), strings.NewReader(`{"question":"q"}`), &out); !errors.Is(err, errBusy) {
+		t.Errorf("a third at once: %v", err)
+	}
+	if len(f.spawned) != answersKeep+4 {
+		t.Errorf("spawned %d", len(f.spawned))
+	}
+	f.now = f.now.Add(lostAfter)
+	saveAnswer(second, "q", &answer{Answer: "a"}, nil, f.now)
+	ask()
+	// The lost one is pruned now like the others.
+	for range answersKeep {
+		f.now = f.now.Add(time.Second)
+		saveAnswer(ask(), "q", &answer{Answer: "a"}, nil, f.now)
+	}
+	if slices.Contains(readIndex(t), running) {
+		t.Error("a lost answer is kept for ever")
 	}
 }
 
@@ -629,5 +661,45 @@ func TestDoctorAndDescribe(t *testing.T) {
 	json.Unmarshal(out.Bytes(), &d)
 	if !slices.Equal(d.Events, []string{"merged"}) || !slices.Equal(d.Actions, []string{"phone"}) || d.Page != "Ask" || !slices.Contains(d.Hooks, "watch") {
 		t.Errorf("describe = %s", out.String())
+	}
+}
+
+func TestCopyDropsOutsideLinks(t *testing.T) {
+	f := newFake(t)
+	outside := t.TempDir()
+	os.WriteFile(filepath.Join(outside, "secret"), []byte("x"), 0o600)
+	w := f.world()
+	extract := w.extract
+	w.extract = func(ctx context.Context, path, sha, dir string) error {
+		if err := extract(ctx, path, sha, dir); err != nil {
+			return err
+		}
+		os.MkdirAll(filepath.Join(dir, "docs"), 0o755)
+		os.Symlink(filepath.Join(outside, "secret"), filepath.Join(dir, "abs"))
+		os.Symlink("../../../secret", filepath.Join(dir, "docs", "up"))
+		os.Symlink("up", filepath.Join(dir, "docs", "chain"))
+		os.Symlink("../README.md", filepath.Join(dir, "docs", "readme"))
+		return nil
+	}
+	dir, err := w.snapshot(context.Background(), repo{Name: "api", Path: "/src/api"}, shaA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, kept := range map[string]bool{"abs": false, "docs/up": false, "docs/chain": true, "docs/readme": true, "README.md": true} {
+		if _, err := os.Lstat(filepath.Join(dir, name)); (err == nil) != kept {
+			t.Errorf("%s: kept %v, want %v", name, err == nil, kept)
+		}
+	}
+	// chain points at up, which is gone: it leads nowhere now.
+	if _, err := os.Stat(filepath.Join(dir, "docs", "chain")); err == nil {
+		t.Error("docs/chain still leads somewhere")
+	}
+}
+
+func TestPrintAnswerTermSafe(t *testing.T) {
+	var out bytes.Buffer
+	printAnswer(&out, &answer{Answer: "red \x1b[31mtext\x1b]0;title\x07 ok\n\tnext", Repos: []askedRepo{{Name: "api", Ref: "origin/main", SHA: shaA}}})
+	if strings.ContainsAny(out.String(), "\x1b\x07") || !strings.HasPrefix(out.String(), "red [31mtext]0;title ok\n\tnext\n") {
+		t.Errorf("out = %q", out.String())
 	}
 }

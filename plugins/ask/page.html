@@ -40,7 +40,8 @@ code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
 const list = document.getElementById("answers");
 const shown = new Map(); // id → element
 // An answer still working after this is lost (the Mac slept or restarted
-// the plugin): the ask itself gives up after about 12 minutes.
+// the plugin): the ask itself gives up after about 12 minutes. lostAfter
+// in phone.go is the same.
 const lostAfter = 20 * 60 * 1000;
 const lost = a => a.status === "working" && a.at && Date.now() - new Date(a.at) > lostAfter;
 

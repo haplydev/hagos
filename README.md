@@ -373,7 +373,7 @@ agentctl ask -o json "..."          # for programs: the answer, the repos and th
 
 A cheap model (Claude Haiku) picks the repos that fit, from a short wiki of each repo (what it is, its main parts, how to run and test it, where to find things). Then a read-only Claude (Sonnet) looks in them, and the answer comes with links to the files on GitHub, at the commit it read (a repo not on GitHub gets the file in its checkout). Only places that are real files get a link. `--repo` skips the picking; so do `max_repos` repos or fewer.
 
-The agents read a copy of each repo's default branch (`origin/HEAD`, made with `git archive` in the plugin's state folder), not your checkout, which may be on another branch or behind. They have only Read, Grep and Glob, in those copies (`claude --restricted`): they cannot change or run anything. A copy no one has read for a day is removed.
+The agents read a copy of each repo's default branch (`origin/HEAD`, made with `git archive` in the plugin's state folder), not your checkout, which may be on another branch or behind. They have only Read, Grep and Glob, in those copies (`claude --restricted`): they cannot change or run anything. Links in a repo that lead out of its copy are left out. The copy a wiki is made from is removed right after; the copies questions read are kept, and removed when no one has read one for a day.
 
 It is a plugin (`agentctl-ask`, which `make install` builds); `agentctl ask ...` is short for `agentctl plugin ask ask ...`. Asking works without config, from the READMEs. For the wikis, turn it on in your home config:
 
@@ -388,7 +388,7 @@ It is a plugin (`agentctl-ask`, which `make install` builds); `agentctl ask ...`
 
 The watch service then makes a wiki for each repo, one at a time (about half a minute each with Haiku). When a PR is merged in a repo (the `merged` event), it fetches the repo and makes its wiki again, from the old one and the commits since, at most once in `every_hours`. `agentctl plugin ask wiki` lists the repos and their wikis, `wiki <repo>` prints one, and `wiki --make <repo>` makes it now. The wikis are in `~/.local/state/agentctl/plugins/ask/wikis/`.
 
-**From the phone.** The app gets an **Ask** button (a plugin page): type the question, and the repo if you like. The answer comes in a minute or so, with the links; the page keeps the last 30.
+**From the phone.** The app gets an **Ask** button (a plugin page): type the question, and the repo if you like. The answer comes in a minute or so, with the links; the page keeps the last 30. At most two questions are answered at a time.
 
 ## Prompt an agent
 
