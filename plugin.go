@@ -152,6 +152,9 @@ type pluginInfo struct {
 	URLs   []string `json:"urls"`   // regexps of the links resolve takes
 	Events []string `json:"events"` // the event types its event hook wants
 	Page   string   `json:"page"`   // the title of its link in the phone app, to pages/index.html
+	// Actions are the plugin's commands its page in the phone app may run
+	// (POST api/plugins/<name>/actions/<action>).
+	Actions []string `json:"actions"`
 
 	urls []*regexp.Regexp
 }
@@ -499,4 +502,18 @@ func (a *app) digestCmd(args []string) error {
 		args = append(args, "--dry-run")
 	}
 	return a.pluginCmd(append([]string{"digest"}, args...))
+}
+
+// askCmd is `agentctl ask <question>`, short for `agentctl plugin ask ask
+// <question>`: the ask plugin answers questions about the code of all your
+// repos. --repo and -o are agentctl's own flags, so they are passed on.
+func (a *app) askCmd(args []string) error {
+	var pass []string
+	if a.o.repo != "" {
+		pass = append(pass, "--repo", a.o.repo)
+	}
+	if a.o.output != "" {
+		pass = append(pass, "-o", a.o.output)
+	}
+	return a.pluginCmd(append(append([]string{"ask", "ask"}, pass...), append([]string{"--"}, args...)...))
 }

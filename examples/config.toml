@@ -71,6 +71,11 @@
 # repos = ["myapp"]               # default: every repo agentctl finds that has commits by you
 # model = "sonnet"                # the Claude model that writes it
 #
+# [plugins.ask]                   # agentctl ask: wikis of your repos for questions about the code (README: Ask)
+# model = "sonnet"                # the model that answers
+# wiki_model = "haiku"            # the model that writes the wikis and picks the repos
+# every_hours = 24                # a wiki is made again at most this often after a merge
+#
 # [plugins.sentry]                # new Sentry errors start work (README: Sentry)
 # projects = { "my-org/myapp-web" = "myapp" }   # Sentry org/project → repo
 # min_events = 10                 # events in the last 7 days before an issue starts

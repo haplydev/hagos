@@ -1,0 +1,370 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed pick-prompt.md
+var pickPrompt string
+
+//go:embed ask-prompt.md
+var askPrompt string
+
+const (
+	// askTimeout is how long the agent may look for an answer.
+	askTimeout = 10 * time.Minute
+	// pickTimeout is how long the cheap model may take to pick the repos.
+	pickTimeout = 2 * time.Minute
+	// questionMax keeps a question to what fits in a prompt.
+	questionMax = 4000
+	// aboutMax is how much of each wiki (or README) the picking model reads.
+	aboutMax = 1500
+)
+
+// askOpts are the arguments of ask.
+type askOpts struct {
+	question string
+	repos    []string // --repo: look here, pick none
+	json     bool     // -o json
+	save     string   // --save <id>: write the answer for the phone app
+}
+
+func parseAsk(args []string) (askOpts, error) {
+	var o askOpts
+	var words []string
+	value := func(i *int, flag string) (string, error) {
+		if *i+1 >= len(args) {
+			return "", fmt.Errorf("%s needs a value", flag)
+		}
+		*i++
+		return args[*i], nil
+	}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			words = append(words, args[i+1:]...)
+			i = len(args)
+		case a == "--repo" || a == "-r":
+			v, err := value(&i, a)
+			if err != nil {
+				return o, err
+			}
+			o.repos = append(o.repos, splitList(v)...)
+		case strings.HasPrefix(a, "--repo="):
+			o.repos = append(o.repos, splitList(strings.TrimPrefix(a, "--repo="))...)
+		case a == "-o" || a == "--output":
+			v, err := value(&i, a)
+			if err != nil {
+				return o, err
+			}
+			if v != "json" {
+				return o, fmt.Errorf("ask prints text, or JSON with -o json; not -o %s", v)
+			}
+			o.json = true
+		case a == "--save":
+			v, err := value(&i, a)
+			if err != nil {
+				return o, err
+			}
+			if !answerID.MatchString(v) {
+				return o, fmt.Errorf("--save: %q is no answer id", v)
+			}
+			o.save = v
+		case strings.HasPrefix(a, "-") && len(words) == 0:
+			return o, fmt.Errorf("unknown flag %s\n\nusage: agentctl ask [--repo a,b] [-o json] <question>", a)
+		default:
+			words = append(words, a)
+		}
+	}
+	o.question = strings.TrimSpace(strings.Join(words, " "))
+	switch {
+	case o.question == "":
+		return o, errors.New(`usage: agentctl ask [--repo a,b] [-o json] <question>, like agentctl ask "where do we check the session token?"`)
+	case len(o.question) > questionMax:
+		return o, fmt.Errorf("the question is %d bytes; at most %d", len(o.question), questionMax)
+	}
+	return o, nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for p := range strings.SplitSeq(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// answer is what ask gives, and what -o json prints.
+type answer struct {
+	Question string      `json:"question"`
+	Repos    []askedRepo `json:"repos"`
+	Picked   bool        `json:"picked"` // the model picked the repos (no --repo, and more than max_repos)
+	Answer   string      `json:"answer"`
+	Links    []link      `json:"links"`
+}
+
+// askedRepo is a repo the agent looked in, at which commit.
+type askedRepo struct {
+	Name   string `json:"name"`
+	GitHub string `json:"github,omitempty"`
+	SHA    string `json:"sha"`
+	Ref    string `json:"ref"` // like origin/main
+	Wiki   bool   `json:"wiki"`
+
+	path, dir string // the main checkout, and the copy the agent read
+}
+
+// link is a place in the code the answer cites, which is there.
+type link struct {
+	Ref  string `json:"ref"` // as the answer wrote it: api/src/auth.ts:42
+	Repo string `json:"repo"`
+	Path string `json:"path"`
+	Line int    `json:"line"`
+	End  int    `json:"end,omitempty"`
+	// URL is the file at that commit on GitHub; File is the file in the
+	// repo's main checkout, for a repo not on GitHub.
+	URL  string `json:"url,omitempty"`
+	File string `json:"file,omitempty"`
+}
+
+func askCmd(ctx context.Context, w *world, cfg config, args []string, stdout, stderr io.Writer) error {
+	o, err := parseAsk(args)
+	if err != nil {
+		return err
+	}
+	a, err := ask(ctx, w, cfg, o, stderr)
+	if o.save != "" {
+		if serr := saveAnswer(o.save, o.question, a, err, w.now()); serr != nil {
+			fmt.Fprintln(stderr, serr)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if o.json {
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(a)
+	}
+	printAnswer(stdout, a)
+	return nil
+}
+
+// ask picks the repos, copies them at their default branch, and lets a
+// read-only agent answer. What it does goes to log.
+func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*answer, error) {
+	all, err := w.repos(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a := &answer{Question: o.question, Links: []link{}}
+	var chosen []repo
+	switch {
+	case len(o.repos) > 0:
+		for _, name := range o.repos {
+			r, err := findRepo(all, name)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.ContainsFunc(chosen, func(c repo) bool { return c.Name == r.Name }) {
+				chosen = append(chosen, r)
+			}
+		}
+	default:
+		var wanted []repo
+		for _, r := range all {
+			if cfg.wants(r) {
+				wanted = append(wanted, r)
+			}
+		}
+		if len(wanted) == 0 {
+			return nil, errors.New("no repos to look in: agentctl repos finds none, or repos in [plugins.ask] names none of them")
+		}
+		chosen = wanted
+		if len(wanted) > cfg.MaxRepos {
+			if chosen, err = pick(ctx, w, cfg, o.question, wanted); err != nil {
+				return nil, err
+			}
+			a.Picked = true
+		}
+	}
+	names := make([]string, len(chosen))
+	for i, r := range chosen {
+		names[i] = r.Name
+	}
+	fmt.Fprintf(log, "Looking in %s…\n", strings.Join(names, ", "))
+
+	var dirs []string
+	var data []map[string]string
+	for _, r := range chosen {
+		sha, label, err := w.head(ctx, r.Path)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", r.Name, err)
+		}
+		dir, err := w.snapshot(ctx, r, sha)
+		if err != nil {
+			return nil, err
+		}
+		wiki := readWiki(r.Name)
+		a.Repos = append(a.Repos, askedRepo{Name: r.Name, GitHub: r.GitHub, SHA: sha, Ref: label, Wiki: wiki != "", path: r.Path, dir: dir})
+		dirs = append(dirs, dir)
+		data = append(data, map[string]string{"name": r.Name, "folder": dir, "commit": sha, "ref": label, "wiki": wiki})
+	}
+	text, err := w.agent(ctx, cfg.Model, dirs[0], dirs[1:], askPrompt, map[string]any{"question": o.question, "repos": data}, askTimeout)
+	if err != nil {
+		return nil, err
+	}
+	if text == "" {
+		return nil, errors.New("the agent gave no answer")
+	}
+	a.Answer = text
+	a.Links = findLinks(text, a.Repos)
+	return a, nil
+}
+
+// pick asks the cheap model which repos fit the question, from the start
+// of each wiki, or of the README when there is no wiki yet.
+func pick(ctx context.Context, w *world, cfg config, question string, repos []repo) ([]repo, error) {
+	type about struct {
+		Name  string `json:"name"`
+		About string `json:"about"`
+	}
+	var abouts []about
+	for _, r := range repos {
+		text := readWiki(r.Name)
+		if text == "" {
+			text = readme(r.Path)
+		}
+		abouts = append(abouts, about{Name: r.Name, About: cutBytes(text, aboutMax)})
+	}
+	said, err := w.model(ctx, cfg.WikiModel, pickPrompt, map[string]any{"question": question, "max_repos": cfg.MaxRepos, "repos": abouts}, pickTimeout)
+	if err != nil {
+		return nil, fmt.Errorf("picking the repos: %w (name them with --repo)", err)
+	}
+	var names []string
+	if i, j := strings.Index(said, "["), strings.LastIndex(said, "]"); i >= 0 && j > i {
+		_ = json.Unmarshal([]byte(said[i:j+1]), &names)
+	}
+	var chosen []repo
+	for _, n := range names {
+		i := slices.IndexFunc(repos, func(r repo) bool { return strings.EqualFold(r.Name, strings.TrimSpace(n)) })
+		if i >= 0 && !slices.ContainsFunc(chosen, func(c repo) bool { return c.Name == repos[i].Name }) {
+			chosen = append(chosen, repos[i])
+		}
+		if len(chosen) == cfg.MaxRepos {
+			break
+		}
+	}
+	if len(chosen) == 0 {
+		return nil, errors.New("no repo seems to fit the question; name one with --repo")
+	}
+	return chosen, nil
+}
+
+// readme is the start of the README in a repo's main checkout, or "".
+func readme(path string) string {
+	for _, name := range []string{"README.md", "README", "readme.md", "Readme.md", "README.markdown", "README.rst", "README.txt"} {
+		if text := readHead(filepath.Join(path, name), aboutMax); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+// citeRe is a place in the code as the prompt asks for it:
+// <repo>/<path>:<line> or :<from>-<to>.
+var citeRe = regexp.MustCompile(`([A-Za-z0-9._-]+)/([A-Za-z0-9._/@+~-]+):([0-9]+)(?:-([0-9]+))?`)
+
+// findLinks are the places text cites in the repos asked, that are files
+// in the copy the agent read. A path the model made up gets no link.
+func findLinks(text string, repos []askedRepo) []link {
+	links := []link{}
+	seen := map[string]bool{}
+	for _, m := range citeRe.FindAllStringSubmatchIndex(text, -1) {
+		if m[0] > 0 && isPathByte(text[m[0]-1]) {
+			continue // part of a longer path
+		}
+		name, path, ref := text[m[2]:m[3]], text[m[4]:m[5]], text[m[0]:m[1]]
+		i := slices.IndexFunc(repos, func(r askedRepo) bool { return r.Name == name })
+		if i < 0 || seen[ref] || !filepath.IsLocal(path) {
+			continue
+		}
+		r := repos[i]
+		if info, err := os.Stat(filepath.Join(r.dir, filepath.FromSlash(path))); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		l := link{Ref: ref, Repo: name, Path: path}
+		l.Line, _ = strconv.Atoi(text[m[6]:m[7]])
+		if m[8] >= 0 {
+			l.End, _ = strconv.Atoi(text[m[8]:m[9]])
+		}
+		if l.Line < 1 {
+			continue
+		}
+		if l.End <= l.Line {
+			l.End = 0
+		}
+		if r.GitHub != "" {
+			l.URL = githubLink(r.GitHub, r.SHA, path, l.Line, l.End)
+		} else {
+			l.File = filepath.Join(r.path, filepath.FromSlash(path))
+		}
+		seen[ref] = true
+		links = append(links, l)
+	}
+	return links
+}
+
+func isPathByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || strings.IndexByte("._/-", b) >= 0
+}
+
+// githubLink is the file at sha on GitHub, at the line or lines.
+func githubLink(gh, sha, path string, line, end int) string {
+	parts := strings.Split(path, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	u := fmt.Sprintf("https://github.com/%s/blob/%s/%s#L%d", gh, sha, strings.Join(parts, "/"), line)
+	if end > 0 {
+		u += fmt.Sprintf("-L%d", end)
+	}
+	return u
+}
+
+// printAnswer prints the answer, where it was read, and the links.
+func printAnswer(out io.Writer, a *answer) {
+	fmt.Fprintln(out, a.Answer)
+	fmt.Fprintln(out)
+	var from []string
+	for _, r := range a.Repos {
+		from = append(from, fmt.Sprintf("%s (%s at %s)", r.Name, r.Ref, short(r.SHA)))
+	}
+	fmt.Fprintf(out, "Read in %s.\n", strings.Join(from, ", "))
+	if len(a.Links) == 0 {
+		return
+	}
+	width := 0
+	for _, l := range a.Links {
+		width = max(width, len(l.Ref))
+	}
+	for _, l := range a.Links {
+		fmt.Fprintf(out, "  %-*s  %s\n", width, l.Ref, orElse(l.URL, l.File))
+	}
+}
