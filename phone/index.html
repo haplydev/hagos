@@ -401,6 +401,11 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .iss .lbl[style] { color: color-mix(in srgb, var(--c) 65%, var(--text)); border-color: color-mix(in srgb, var(--c) 55%, transparent); background: color-mix(in srgb, var(--c) 14%, transparent); }
 .iss .go { flex: none; height: 34px; padding: 0 12px; font-size: 14px; text-decoration: none; }
 .iss .go.on { color: var(--accent); }
+/* the overview: each repo with its number of open issues */
+.issRepo .t { -webkit-line-clamp: 1; }
+.issRepo .open { color: var(--text); }
+.issRepo.none .t { font-weight: 500; color: var(--dim); }
+#issuesLink .spin { align-self: center; margin-right: 8px; color: var(--faint); }
 .sheet p a { color: var(--accent); text-decoration: none; font-weight: 600; }
 
 /* an image of the PR on the full screen */
@@ -462,7 +467,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <button class="icon-btn theme" id="theme" type="button"></button>
   </header>
   <main>
-    <h2>New work<button class="icon-btn" id="issues" type="button" title="The repo's open GitHub issues, to start an agent on one" hidden>Issues</button><button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button><button class="icon-btn" id="newRepo" type="button" title="Make a new repo, and start an agent in it" hidden>New repo</button></h2>
+    <h2>New work<button class="icon-btn" id="issues" type="button" title="Which repos have open GitHub issues, to start an agent on one" hidden>Issues</button><button class="icon-btn" id="reuse" type="button" title="Start a task you started before" hidden>Reuse</button><button class="icon-btn" id="newRepo" type="button" title="Make a new repo, and start an agent in it" hidden>New repo</button></h2>
     <form class="card new" id="new">
       <textarea id="task" rows="3" placeholder="Describe the outcome or give an issue ID…" autocapitalize="sentences" aria-label="Task"></textarea>
       <div class="photos" id="taskPhotos" hidden></div>
@@ -553,6 +558,9 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
   <div class="prBody" id="issuesBody">
     <p class="prMsg" id="issuesMsg" hidden></p>
     <div class="card prs" id="issuesList" hidden></div>
+    <div class="card prs" id="issuesRepos" hidden></div>
+    <h2 id="issuesNoneTitle" hidden>No open issues</h2>
+    <div class="card prs" id="issuesNone" hidden></div>
   </div>
 </div>
 
@@ -1948,10 +1956,11 @@ function route() {
   // Keep the list's place: route scrolls back to it when the archive opens and closes.
   if (!current && location.hash === "#merged" && mergedView.hidden) homeScroll = scrollY;
   showMerged(!current && location.hash === "#merged");
-  const im = !current && location.hash.match(/^#issues\/(.+)$/);
+  // #issues is the overview of all repos, #issues/<owner/name> one repo's list.
+  const im = !current && location.hash.match(/^#issues(?:\/(.+))?$/);
   if (im && issuesView.hidden) homeScroll = scrollY;
   let imRepo = null;
-  try { imRepo = im ? decodeURIComponent(im[1]) : null; } catch {} // a broken link shows the list
+  try { imRepo = im ? decodeURIComponent(im[1] || "") : null; } catch {} // a broken link shows the list
   showIssues(imRepo);
   if (current && !was) homeScroll = scrollY;
   if (!current && document.activeElement === msg) msg.blur();
@@ -2286,44 +2295,110 @@ async function closeMerged(p = 0) {
   else { history.replaceState(null, "", location.pathname + location.search); route(); }
 }
 
-// Issues: a repo's open GitHub issues at #issues/<owner/name>. Start opens
-// the new work sheet with "#<number>" in the box, so you can add notes, and
-// the agent reads the issue with gh. An issue an agent works on links to it.
+// Issues: #issues is the overview, every repo with how many open GitHub
+// issues it has, so you see at once which have any. #issues/<owner/name> is
+// one repo's open issues. Start opens the new work sheet with "#<number>" in
+// the box, so you can add notes, and the agent reads the issue with gh. An
+// issue an agent works on links to it.
 const issuesView = $("#issuesView");
+// issuesRepo: null when the view is hidden, "" for the overview.
 // issuesPushed: the view was opened with a new history entry, so closing it
 // goes back. Its own flag, as an agent opened from the list hides the view
-// and Back from the agent shows it again.
-let issuesRepo = null, issuesSeq = 0, issuesErr = null, issuesPushed = false;
+// and Back from the agent shows it again. fromOverview: the repo's list was
+// opened from the overview, so Back goes to the overview.
+let issuesRepo = null, issuesSeq = 0, issuesErr = null, issuesPushed = false, fromOverview = false;
 const issuesBy = new Map(); // the last list of each repo, shown at once next time
+// The overview's counts, as the Mac last sent them. While it is still
+// counting (loading), the overview asks again for the rest.
+let counts = null, countsErr = null, countsSeq = 0, countsTimer = 0, overviewScroll = 0;
 
-$("#issues").addEventListener("click", async () => {
+$("#issues").addEventListener("click", () => {
   if (!state) return;
-  let repo = $("#repo").value || state.defaultRepo;
-  if (!state.repos.includes(repo)) {
-    const i = await sheet("Issues", "Which repo?", state.repos.map(r => [r]));
-    if (i < 0) return;
-    repo = state.repos[i];
-  }
   issuesPushed = true;
-  location.hash = "#issues/" + encodeURIComponent(repo);
+  location.hash = "#issues";
 });
 $("#issuesBack").addEventListener("click", () => closeIssues());
 // Back from an agent opened here comes back to the issues.
 $("#issuesList").addEventListener("click", e => { if (e.target.closest("a[href^='#a/']")) fromHome = slideIn = true; });
+for (const el of [$("#issuesRepos"), $("#issuesNone")]) el.addEventListener("click", e => {
+  if (!e.target.closest("a[href^='#issues/']")) return;
+  fromOverview = true;
+  overviewScroll = $("#issuesBody").scrollTop;
+});
 
 function showIssues(repo) {
-  if (!repo && issuesView.hidden) return;
+  if (repo === null && issuesView.hidden) return;
   if (repo === issuesRepo && !issuesView.hidden) return;
-  const was = !issuesView.hidden;
+  const was = !issuesView.hidden, prev = issuesRepo;
   issuesRepo = repo;
   for (const a of issuesView.getAnimations()) a.cancel();
-  if (!repo) { issuesView.hidden = true; if (!current) issuesPushed = false; return; }
+  clearTimeout(countsTimer);
+  countsSeq++; // an answer on its way is for a view that is gone
+  if (repo === null) {
+    issuesView.hidden = true;
+    if (!current) issuesPushed = fromOverview = false;
+    return;
+  }
   issuesView.hidden = false;
-  $("#issuesBody").scrollTop = 0;
-  if (!was && !calm()) issuesView.animate([{ transform: "translateX(100%)" }, { transform: "none" }], { duration: 380, easing: EASE });
+  const back = repo === "" && was && !!prev; // from a repo's list to the overview
+  if (repo === "") fromOverview = false;
+  if (!calm()) {
+    if (!was || (repo && prev === "")) issuesView.animate([{ transform: "translateX(100%)" }, { transform: "none" }], { duration: 380, easing: EASE });
+    else if (back) issuesView.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+  }
   issuesErr = null;
   renderIssues();
-  loadIssues();
+  $("#issuesBody").scrollTop = back ? overviewScroll : 0;
+  if (repo) loadIssues(); else loadCounts();
+}
+
+async function loadCounts() {
+  clearTimeout(countsTimer);
+  const seq = ++countsSeq;
+  try {
+    const page = await api("api/issues/counts");
+    if (seq !== countsSeq) return;
+    counts = page;
+    countsErr = null;
+  } catch (err) {
+    if (seq !== countsSeq) return;
+    countsErr = err;
+  }
+  renderIssues();
+  if (!countsErr && counts?.loading) countsTimer = setTimeout(loadCounts, 1500);
+}
+
+// countRow is a repo in the overview. A repo gh could not count (not on
+// GitHub, issues turned off) has no list to open.
+function countRow(c) {
+  if (c.error || c.off) {
+    return `<div class="mpr issRepo none"><span class="body"><span class="t">${esc(c.repo)}</span>
+      <span class="meta"><span class="repo">${esc(c.off ? "Issues are turned off on GitHub" : c.error === "not on GitHub" ? "Not on GitHub" : c.error)}</span></span></span></div>`;
+  }
+  const working = state?.agents.filter(a => !a.main && a.repo === c.repo && a.issue?.startsWith("#")).length || 0;
+  const meta = working ? `<span class="meta"><span class="repo">${working} agent${working === 1 ? "" : "s"} on them</span></span>` : "";
+  return `<a class="mpr issRepo${c.open ? "" : " none"}" href="#issues/${encodeURIComponent(c.repo)}">
+    <span class="body"><span class="t">${esc(c.repo)}</span>${meta}</span>${c.open ? `<span class="tag open">${c.open} open</span>` : ""}<span class="chev">›</span></a>`;
+}
+
+function renderCounts() {
+  const all = counts?.repos || [], some = all.filter(c => c.open > 0 && !c.error && !c.off);
+  // Then the repos with none, and last those gh could not count.
+  const none = [...all.filter(c => !some.includes(c) && !c.error && !c.off), ...all.filter(c => c.error || c.off)];
+  setHTML($("#issuesSub"), counts && all.length ? `${some.length} of ${all.length} repo${all.length === 1 ? "" : "s"} with open issues` : "");
+  setHTML($("#issuesLink"), counts?.loading && all.length ? `<span class="spin" title="Counting"></span>` : "");
+  const msg = $("#issuesMsg");
+  msg.textContent = countsErr ? countsErr.message
+    : !counts || (counts.loading && !all.length) ? "Counting…"
+    : !all.length ? "No repos found on your Mac."
+    : !some.length && !counts.loading ? "No open issues in any repo." : "";
+  msg.hidden = !msg.textContent;
+  msg.classList.toggle("bad", !!countsErr);
+  $("#issuesList").hidden = true;
+  $("#issuesRepos").hidden = !some.length;
+  setHTML($("#issuesRepos"), some.map(countRow).join(""));
+  $("#issuesNone").hidden = $("#issuesNoneTitle").hidden = !none.length;
+  setHTML($("#issuesNone"), none.map(countRow).join(""));
 }
 
 async function loadIssues() {
@@ -2367,7 +2442,10 @@ function issueRow(repo, is) {
 }
 
 function renderIssues() {
-  if (issuesView.hidden || !issuesRepo) return;
+  if (issuesView.hidden || issuesRepo === null) return;
+  $("#issuesBack").setAttribute("aria-label", fromOverview ? "Back to all repos" : "Back to agents");
+  if (issuesRepo === "") { renderCounts(); return; }
+  $("#issuesRepos").hidden = $("#issuesNone").hidden = $("#issuesNoneTitle").hidden = true;
   const repo = issuesRepo, page = issuesBy.get(repo), list = page?.issues || [];
   setHTML($("#issuesSub"), esc(repo) + (page ? ` · ${list.length}${page.more ? "+" : ""} open` : ""));
   setHTML($("#issuesLink"), page?.github ? `<a class="icon-btn" href="https://github.com/${esc(page.github)}/issues" target="_blank" rel="noopener">GitHub ↗</a>` : "");
@@ -2387,13 +2465,14 @@ $("#issuesList").addEventListener("click", e => {
 });
 
 // closeIssues slides the view out, from p (0 covers the screen, 1 is off
-// to the right), and goes back to the list.
+// to the right), and goes back: to the overview when the repo's list was
+// opened from it, else to the list of agents.
 async function closeIssues(p = 0) {
   if (issuesView.hidden || closeIssues.busy) return;
   closeIssues.busy = true;
   if (!calm()) await issuesView.animate([{ transform: `translateX(${p * 100}%)` }, { transform: "translateX(100%)" }], { duration: 300, easing: EASE, fill: "forwards" }).finished.catch(() => {});
   closeIssues.busy = false;
-  if (issuesPushed) history.back();
+  if (issuesPushed || fromOverview) history.back();
   else { history.replaceState(null, "", location.pathname + location.search); route(); }
 }
 

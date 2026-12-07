@@ -1,10 +1,14 @@
 package phone
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -110,5 +114,109 @@ func TestHandleIssuesRepo(t *testing.T) {
 	}
 	if p, ok := rm.repoPath("me/app"); !ok || p != filepath.Join(root, "me", "app") {
 		t.Errorf("repoPath(me/app) = %q, %v", p, ok)
+	}
+}
+
+func TestParseIssueCount(t *testing.T) {
+	for out, want := range map[string]struct {
+		open    int
+		off, ok bool
+	}{
+		`{"hasIssuesEnabled":true,"issues":{"totalCount":12}}`: {12, false, true},
+		`{"hasIssuesEnabled":true,"issues":{"totalCount":0}}`:  {0, false, true},
+		`{"hasIssuesEnabled":false,"issues":{"totalCount":0}}`: {0, true, true},
+		`{"issues":{"totalCount":3}}`:                          {ok: false}, // gh left out a field we asked for
+		`{"hasIssuesEnabled":true}`:                            {ok: false},
+		`not json`:                                             {ok: false},
+	} {
+		open, off, err := ParseIssueCount([]byte(out))
+		if (err == nil) != want.ok || open != want.open || off != want.off {
+			t.Errorf("%s: %d, %v, %v; want %d, %v, ok %v", out, open, off, err, want.open, want.off, want.ok)
+		}
+	}
+}
+
+// issueCountServer is a Server with the repos me/a, me/b and me/c, where
+// each gh call answers from counts, and waits for release when it is set.
+func issueCountServer(t *testing.T, calls *atomic.Int32, release chan struct{}) *Server {
+	t.Helper()
+	root := t.TempDir()
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.MkdirAll(filepath.Join(root, "me", name, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rm := New(Deps{Cfg: config.Config{ReposDirs: []string{root}}})
+	rm.issueCount = func(dir string) (int, bool, error) {
+		calls.Add(1)
+		if release != nil {
+			<-release
+		}
+		switch filepath.Base(dir) {
+		case "a":
+			return 3, false, nil
+		case "b":
+			return 0, true, nil
+		}
+		return 0, false, errors.New("none of the git remotes point to a known GitHub host")
+	}
+	return rm
+}
+
+func getIssueCounts(t *testing.T, rm *Server) IssueCounts {
+	t.Helper()
+	w := httptest.NewRecorder()
+	rm.Mux().ServeHTTP(w, httptest.NewRequest("GET", "/api/issues/counts", nil))
+	var page IssueCounts
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	return page
+}
+
+func TestHandleIssueCounts(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	rm := issueCountServer(t, &calls, release)
+
+	// The first ask starts the count and answers at once; a second ask
+	// while it runs does not start another.
+	for range 2 {
+		if page := getIssueCounts(t, rm); !page.Loading || len(page.Repos) != 0 {
+			t.Fatalf("while counting: %+v, want loading and no repos", page)
+		}
+	}
+	close(release)
+	var page IssueCounts
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if page = getIssueCounts(t, rm); !page.Loading {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("still counting")
+		}
+	}
+	want := []IssueCount{
+		{Repo: "me/a", Open: 3},
+		{Repo: "me/b", Off: true},
+		{Repo: "me/c", Error: "none of the git remotes point to a known GitHub host"},
+	}
+	if !slices.Equal(page.Repos, want) {
+		t.Errorf("counts = %+v, want %+v", page.Repos, want)
+	}
+	if n := calls.Load(); n != 3 {
+		t.Errorf("gh asked %d times, want once for each repo", n)
+	}
+
+	// Within issueCountTTL the counts come from the cache.
+	if page := getIssueCounts(t, rm); page.Loading || len(page.Repos) != 3 || calls.Load() != 3 {
+		t.Errorf("second ask: %+v after %d gh calls, want the cache", page, calls.Load())
+	}
+	// Once they are old, a new count starts, and the old counts show meanwhile.
+	rm.countsMu.Lock()
+	rm.countsAt = time.Now().Add(-issueCountTTL)
+	rm.countsMu.Unlock()
+	if page := getIssueCounts(t, rm); !page.Loading || len(page.Repos) != 3 {
+		t.Errorf("old counts: %+v, want them while a new count runs", page)
 	}
 }
