@@ -27,7 +27,9 @@ import (
 const usage = `agentctl-lessons: the agentctl plugin that turns review findings into checks and rules in CLAUDE.md
 
   agentctl-lessons show [repo]   the findings kept per repo, or the ones of one repo not yet used,
-                                 and if the rules of earlier weeks worked
+                                 if the rules of earlier weeks worked, and the rules suggested
+                                 for all repos (a kind with a rule in 3 repos or more)
+  agentctl-lessons no <id>       do not suggest that rule for all repos again
   agentctl-lessons notes <repo> [-o json]
                                  the facts and your corrections of a repo not yet in a weekly PR
   agentctl-lessons check [repo]  group the findings now and say what would start (starts nothing)
@@ -206,6 +208,11 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 		return show(cfg, args[1:], stdout)
 	case "notes":
 		return notes(args[1:], stdout)
+	case "no":
+		if len(args) != 2 {
+			return fmt.Errorf("usage: agentctl plugin lessons no <id>")
+		}
+		return sayNo(args[1], stdout)
 	case "check":
 		if len(args) > 2 {
 			return fmt.Errorf("usage: agentctl plugin lessons check [repo]")
