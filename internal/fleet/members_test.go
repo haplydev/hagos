@@ -3,6 +3,7 @@ package fleet
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -281,7 +282,9 @@ func TestJoinOverHTTP(t *testing.T) {
 		}
 		return Caller{NodeID: "nHUB", Node: "hub-1.tail.ts.net"}, nil
 	}
-	defer func() { whoIs = WhoIs }()
+	self := "nBOX"
+	selfID = func(context.Context) (string, error) { return self, nil }
+	defer func() { whoIs, selfID = WhoIs, TailscaleID }()
 	ctx := context.Background()
 
 	if _, _, err := JoinHub(ctx, addr, JoinRequest{Token: "wrong", Name: "box", User: "dev"}); err == nil || !strings.Contains(err.Error(), "agentctl machine invite") {
@@ -304,6 +307,25 @@ func TestJoinOverHTTP(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("GET /v1/info for a member = %d", resp.StatusCode)
+	}
+	// The hub cannot join itself.
+	self = "nHUB"
+	if _, _, err := JoinHub(ctx, addr, JoinRequest{Token: token, Name: "box", User: "dev"}); err == nil || !strings.Contains(err.Error(), "this machine") {
+		t.Errorf("the hub joins itself: %v", err)
+	}
+	self = "nBOX"
+	// A machine with another protocol hears that it is the one to update.
+	old, _ := http.NewRequest("POST", srv.URL+"/v1/join", strings.NewReader("{}"))
+	old.Header.Set("Content-Type", "application/json")
+	old.Header.Set(ProtocolHeader, "1")
+	if resp, err := http.DefaultClient.Do(old); err != nil {
+		t.Fatal(err)
+	} else {
+		msg, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusPreconditionFailed || !strings.Contains(string(msg), "it needs the agentctl build the hub has") {
+			t.Errorf("another protocol = %d %s", resp.StatusCode, msg)
+		}
 	}
 	// A hub that is not on the tailnet (as whois sees it) is not joined.
 	if _, _, err := JoinHub(ctx, "127.0.0.1:1", JoinRequest{Token: token, Name: "box", User: "dev"}); err == nil || !strings.Contains(err.Error(), "not a machine on this tailnet") {

@@ -35,6 +35,23 @@ func TestParseInviteArgs(t *testing.T) {
 	}
 }
 
+// A group called like a machine could never be picked with --on.
+func TestInviteGroupNamedLikeAMachine(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AGENTCTL_MACHINE", "hub-1")
+	t.Setenv("AGENTCTL_MACHINES", "[]")
+	a := &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"vm-1": {Target: "dev@vm-1"}}}}
+	for _, group := range []string{"hub-1", "vm-1"} {
+		if err := a.machineInvite([]string{"--group", group}); err == nil || !strings.Contains(err.Error(), "a machine is called that") {
+			t.Errorf("--group %s: %v", group, err)
+		}
+	}
+	if len(fleet.Invites()) != 0 {
+		t.Errorf("a refused invite was kept: %+v", fleet.Invites())
+	}
+}
+
 func TestForgetText(t *testing.T) {
 	for seconds, want := range map[int]string{0: "never", 600: "after 10m away", 3600: "after 1h away", 5400: "after 1h30m away", 90: "after 1m30s away"} {
 		if got := forgetText(seconds); got != want {

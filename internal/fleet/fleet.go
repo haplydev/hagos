@@ -174,8 +174,16 @@ func Machines(cfg config.Config) []Machine {
 	}
 	// The machines that joined by themselves. A name the config has is the
 	// config's.
-	for _, mb := range Members() {
-		if !slices.ContainsFunc(list, func(m Machine) bool { return m.Name == mb.Name }) {
+	members := Members()
+	if len(members) == 0 {
+		return list
+	}
+	have := map[string]bool{}
+	for _, m := range list {
+		have[m.Name] = true
+	}
+	for _, mb := range members {
+		if !have[mb.Name] {
 			list = append(list, mb.Machine())
 		}
 	}

@@ -164,6 +164,13 @@ func (a *app) machineInvite(args []string) error {
 	if err != nil {
 		return err
 	}
+	// --on <name> means the machine when there is one called that, so a
+	// group of that name could never be picked.
+	for _, m := range fleet.Machines(a.cfg) {
+		if o.invite.Group != "" && m.Is(o.invite.Group) {
+			return fmt.Errorf("--group %s: a machine is called that; pick another name for the group", o.invite.Group)
+		}
+	}
 	// Machines join over the tailnet: without an address here there is
 	// nothing to print.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -299,7 +306,7 @@ func nodeJoin(args []string) error {
 		if lerr := fleet.LeaveHub(ctx, hub.Addr); lerr != nil {
 			return fmt.Errorf("joined %s as %s, but could not keep that here: %w\nIt still lists this machine: run agentctl machine remove %s there", hub.Name, ans.Name, err, ans.Name)
 		}
-		return fmt.Errorf("could not keep the membership here, so it was taken back: %w", err)
+		return fmt.Errorf("could not keep the membership here, so it was taken back: %w\nThat used the invite once; make a new one on the hub if it was for one machine", err)
 	}
 	fmt.Printf("Joined %s as %s. It forgets this machine %s.\n", hub.Name, ans.Name, forgetText(ans.Forget))
 	if o.noWatch {

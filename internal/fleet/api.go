@@ -381,6 +381,12 @@ func (s *APIServer) guard(next http.Handler) http.Handler {
 				http.StatusForbidden)
 			return
 		}
+		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && isJoinPath(r.URL.Path) {
+			// Here the caller is the machine and this is the hub.
+			refuse(w, fmt.Sprintf("this hub (%s) speaks protocol %d and the machine %s: it needs the agentctl build the hub has", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none")),
+				http.StatusPreconditionFailed)
+			return
+		}
 		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) {
 			refuse(w, fmt.Sprintf("%s speaks protocol %d and the hub %s: run agentctl machine sync %s on the hub", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none"), LocalName()),
 				http.StatusPreconditionFailed)

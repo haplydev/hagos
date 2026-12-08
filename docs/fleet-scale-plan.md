@@ -103,6 +103,7 @@ When work waits in the queue and no machine has room, the queue runs `create` wi
 
 - Anything on a real VM (step 0).
 - Tailscale in a container without a network device (userspace mode): the node API listens on the tailnet address, which is then not an address of the machine. Step 6 may be the answer there.
+- ssh to a member goes to `user@<tailnet address>`. When a new machine gets the address an old one had, its host key is new and ssh refuses it (the error says how to clear it). Tailscale gives new nodes new addresses as a rule; check that it holds for machines that come and go fast.
 - The Tailscale ACL in `examples/cloud-init.yaml` stops VMs from opening connections to your Macs. Joining needs one hole: `tag:agent-vm` to the hub's `tcp:8401`. The join endpoints are the only ones open to a machine that is not a hub, and they need a valid invite.
 
 ## Not doing

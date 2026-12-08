@@ -284,7 +284,9 @@ func MemberName(name string) string {
 	return config.Slugify(name, 40)
 }
 
-var loginName = func(s string) bool {
+// loginName tells whether s can be the user of an ssh target: nothing ssh
+// or a shell would read as something else.
+func loginName(s string) bool {
 	if s == "" || len(s) > 64 || s[0] == '-' {
 		return false
 	}
@@ -463,6 +465,9 @@ func JoinHub(ctx context.Context, addr string, req JoinRequest) (JoinAnswer, Hub
 	if err != nil {
 		return JoinAnswer{}, Hub{}, err
 	}
+	if self, err := selfID(ctx); err == nil && self == hub.ID {
+		return JoinAnswer{}, Hub{}, errors.New("that is this machine: join from the machine that should run agents, with the hub's address")
+	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return JoinAnswer{}, Hub{}, err
@@ -487,9 +492,10 @@ func LeaveHub(ctx context.Context, addr string) error {
 	return postHub(ctx, base+"/v1/leave", []byte("{}"), nil)
 }
 
-// whoIs and lookupHost are swapped in tests.
+// whoIs, selfID and lookupHost are swapped in tests.
 var (
 	whoIs      = WhoIs
+	selfID     = TailscaleID
 	lookupHost = net.DefaultResolver.LookupHost
 )
 
