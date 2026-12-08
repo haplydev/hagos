@@ -134,6 +134,7 @@ func (a *app) nodeAPI(rm *phone.Server) *fleet.APIServer {
 		Claim: func(req fleet.ClaimRequest) (fleet.ClaimAnswer, error) {
 			return (&app{o: a.o, cfg: a.cfg, h: a.h}).answerClaim(req)
 		},
+		Setup: a.setupDeps(),
 	})
 }
 

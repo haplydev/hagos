@@ -47,8 +47,9 @@ type Invite struct {
 	MaxAgents  int       `json:"max_agents,omitempty"`
 	MaxWorking int       `json:"max_working,omitempty"`
 	Repos      []string  `json:"repos,omitempty"`
-	Uses       int       `json:"uses"`           // how many machines may still join; -1: no limit
-	Forget     int       `json:"forget_seconds"` // forget a member that was away this long; 0: never
+	Uses       int       `json:"uses"`             // how many machines may still join; -1: no limit
+	Forget     int       `json:"forget_seconds"`   // forget a member that was away this long; 0: never
+	Tokens     bool      `json:"tokens,omitempty"` // its members get the tokens of Account from the hub
 	Created    time.Time `json:"created"`
 	Expires    time.Time `json:"expires"`
 }
@@ -69,6 +70,7 @@ type Member struct {
 	MaxWorking int       `json:"max_working,omitempty"`
 	Repos      []string  `json:"repos,omitempty"`
 	Forget     int       `json:"forget_seconds"`
+	Tokens     bool      `json:"tokens,omitempty"` // it gets the tokens of Account from the hub
 	Joined     time.Time `json:"joined"`
 	Seen       time.Time `json:"seen"` // when it joined last (a machine may join on every boot)
 }
@@ -548,8 +550,8 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 }
 
 func (m *Member) setFrom(in Invite) {
-	m.Invite, m.Group, m.Account, m.MaxAgents, m.MaxWorking, m.Repos, m.Forget =
-		in.ID, in.Group, in.Account, in.MaxAgents, in.MaxWorking, in.Repos, in.Forget
+	m.Invite, m.Group, m.Account, m.MaxAgents, m.MaxWorking, m.Repos, m.Forget, m.Tokens =
+		in.ID, in.Group, in.Account, in.MaxAgents, in.MaxWorking, in.Repos, in.Forget, in.Tokens
 }
 
 // Leave takes the member that is tailnet node id out, and gives its name
@@ -572,7 +574,9 @@ func Leave(id string) (string, error) {
 
 // isJoinPath tells whether path is for machines that are not hubs of this
 // one: the invite lets them in, not hubs.json.
-func isJoinPath(path string) bool { return path == "/v1/join" || path == "/v1/leave" }
+func isJoinPath(path string) bool {
+	return path == "/v1/join" || path == "/v1/leave" || strings.HasPrefix(path, "/v1/join/")
+}
 
 func (s *APIServer) handleJoin(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
