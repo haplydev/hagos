@@ -248,6 +248,23 @@ func TestRemoteNotifierFastAgent(t *testing.T) {
 	if want := []string{"done:fast"}; !reflect.DeepEqual(events, want) {
 		t.Errorf("events = %q, want %q", events, want)
 	}
+
+	// A harness that is still starting shows idle: no done. One whose
+	// worktree the machine's list does not have yet is looked at again.
+	got, events = nil, nil
+	booting := RemoteWorktree{Name: "booting", Path: "/w/booting", Started: time.Now().Add(time.Second)}
+	late := RemoteAgent{Pane: "p4", Name: "late", Path: "/w/late", Kind: "claude", Status: "done"}
+	rn.Tick(state([]RemoteWorktree{old, fast, booting},
+		RemoteAgent{Pane: "p3", Name: "booting", Path: "/w/booting", Kind: "claude", Status: "idle"}, late))
+	if len(got) != 0 {
+		t.Fatalf("notifications = %q, want none", got)
+	}
+	lateWt := RemoteWorktree{Name: "late", Path: "/w/late", Started: time.Now().Add(time.Second)}
+	rn.Tick(state([]RemoteWorktree{old, fast, booting, lateWt},
+		RemoteAgent{Pane: "p3", Name: "booting", Path: "/w/booting", Kind: "claude", Status: "idle"}, late))
+	if want := []string{"late@vm-1 is done"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("notifications = %q, want %q", got, want)
+	}
 }
 
 // An agent that stopped on a plan (plan_gate) has a plan ready, not work

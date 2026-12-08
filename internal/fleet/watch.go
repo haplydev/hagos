@@ -583,14 +583,24 @@ type RemoteNotifier struct {
 	since map[string]time.Time // when it came: agents started later are news
 }
 
+// clockSlack is how far a machine's clock may be from the hub's: a task
+// that came this long before the watch started following the machine
+// still counts as new.
+const clockSlack = 30 * time.Second
+
 // startedSince tells whether ra's worktree got its task after the watch
-// started following its machine.
-func (rn *RemoteNotifier) startedSince(st MachineState, ra RemoteAgent) bool {
+// started following its machine. known is false when the machine's list of
+// worktrees does not have it yet (it is up to 15 seconds old): ask again
+// at the next look.
+func (rn *RemoteNotifier) startedSince(st MachineState, ra RemoteAgent) (started, known bool) {
 	if ra.Review || st.Event.Worktrees == nil {
-		return false
+		return false, true
 	}
 	wt, ok := WorktreeOf(*st.Event.Worktrees, ra.Path, ra.Name)
-	return ok && wt.Started.After(rn.since[st.Machine.Name])
+	if !ok {
+		return false, false
+	}
+	return wt.Started.After(rn.since[st.Machine.Name].Add(-clockSlack)), true
 }
 
 // NewRemoteNotifier creates a RemoteNotifier with explicit callbacks.
@@ -632,8 +642,17 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 			// or login prompt): worth telling. What a machine already had
 			// when the watch started is not news. One that got its task
 			// after that, and is done already, worked between two looks.
+			// Only done: a harness that is still starting shows idle.
 			if !first && !seen && ra.Status != "blocked" {
-				if !rn.startedSince(st, ra) {
+				if ra.Status != "done" {
+					continue
+				}
+				started, known := rn.startedSince(st, ra)
+				if !known {
+					delete(rn.prev, key) // not seen yet: look again next time
+					continue
+				}
+				if !started {
 					continue
 				}
 				old = "working"
