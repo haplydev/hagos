@@ -320,6 +320,7 @@ func nodeJoin(args []string) error {
 		if err := os.WriteFile(fleet.MachineNameFile(), []byte(ans.Name+"\n"), 0o644); err != nil {
 			return err
 		}
+		hub.Forget = ans.Forget
 		return fleet.AddHub(hub)
 	}
 	if err := keep(); err != nil {
@@ -364,6 +365,16 @@ func nodeLeave() error {
 	if len(joined) == 0 {
 		fmt.Println("This machine has not joined a hub.")
 		return nil
+	}
+	// Its work to origin first: the machine is likely to be deleted next.
+	if wipWanted() {
+		n, failed := pushWipAll(true)
+		if n > 0 {
+			fmt.Printf("Pushed the work of %d worktree(s) to origin; agentctl resume on the hub starts it again.\n", n)
+		}
+		for _, f := range failed {
+			fmt.Printf("! not pushed: %s\n", f)
+		}
 	}
 	failed := 0
 	for _, h := range joined {

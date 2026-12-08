@@ -147,6 +147,9 @@ type Hub struct {
 	Name  string    `json:"name"` // the hub's own name
 	Added time.Time `json:"added"`
 	Addr  string    `json:"addr,omitempty"` // where this machine joined it (node join); "" for a hub that added it
+	// Forget is how long the hub keeps this machine once it is away (from
+	// the invite): a machine that may be forgotten pushes its work to origin.
+	Forget int `json:"forget_seconds,omitempty"`
 }
 
 // HubsPath is the list of hubs that may use the node API here.
@@ -179,7 +182,7 @@ func AddHub(h Hub) error {
 	hubs := LoadHubs()
 	for _, o := range hubs {
 		if o.ID == h.ID && h.Addr == "" {
-			h.Addr = o.Addr // a hub this machine joined, synced by that hub later: still joined
+			h.Addr, h.Forget = o.Addr, o.Forget // a hub this machine joined, synced by that hub later: still joined
 		}
 	}
 	hubs = slices.DeleteFunc(hubs, func(o Hub) bool { return o.ID == h.ID || (h.Name != "" && o.Name == h.Name) })
