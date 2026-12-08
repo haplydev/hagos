@@ -63,6 +63,11 @@ type ClaimAnswer struct {
 // you to clone the repo there first, or send files.
 const claimTTL = 5 * time.Minute
 
+// claimMaxStart is the longest a claim a start took over counts: no start
+// takes that long, and the start's process ID may be another process's by
+// then.
+const claimMaxStart = 2 * time.Hour
+
 // claim is room a machine gave for a start.
 type claim struct {
 	ID  string    `json:"id"`
@@ -93,7 +98,8 @@ func liveClaims(now time.Time) []claim {
 			_ = os.Remove(path)
 			continue
 		}
-		if c.PID != 0 && processAlive(c.PID) || c.PID == 0 && now.Sub(c.At) < claimTTL {
+		age := now.Sub(c.At)
+		if c.PID != 0 && age < claimMaxStart && processAlive(c.PID) || c.PID == 0 && age < claimTTL {
 			live = append(live, c)
 			continue
 		}
@@ -193,7 +199,7 @@ func AdoptClaim(id string) (release func()) {
 	if data, err := os.ReadFile(path); err != nil || json.Unmarshal(data, &c) != nil || c.ID != id {
 		return func() {}
 	}
-	c.PID = os.Getpid()
+	c.PID, c.At = os.Getpid(), time.Now()
 	if saveClaim(c) != nil {
 		return func() {}
 	}

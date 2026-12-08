@@ -76,6 +76,16 @@ func TestClaimsRunOut(t *testing.T) {
 	if n := len(liveClaims(time.Now())); n != 2 {
 		t.Errorf("live claims with a running start = %d, want 2", n)
 	}
+	// No start runs for hours: by then the process ID is someone else's.
+	c.At = time.Now().Add(-claimMaxStart)
+	_ = saveClaim(c)
+	if n := len(liveClaims(time.Now())); n != 1 {
+		t.Errorf("live claims with a start of hours ago = %d, want 1", n)
+	}
+	release() // removed already: nothing happens
+	ans, _ = TakeRoom(Limits{MaxAgents: 3}, noLock, counts(0, 0))
+	release = AdoptClaim(ans.ID)
+	c = readClaim(t, ans.ID)
 	gone := exec.Command("true")
 	_ = gone.Run()
 	c.PID = gone.Process.Pid
