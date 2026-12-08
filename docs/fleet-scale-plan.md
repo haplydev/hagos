@@ -27,7 +27,7 @@ The fleet is not in use yet, so this is the cheap time to turn it around. Nothin
 | Nothing creates or deletes machines | by hand in a console | this is the whole point |
 | Needs Herdr and a systemd user service | fine | many containers have neither |
 
-Also: the phase 0 spikes in fleet-plan.md never ran. The fleet has only been tested as a fake fleet on one Mac. Step 0 below is still open.
+Also: the phase 0 spikes in fleet-plan.md ran on real VMs on 2026-12-08. See "Step 0 on a real VM" below.
 
 ## New rules
 
@@ -61,7 +61,7 @@ Tailscale stays the network and says who is who (`tailscale whois`). A short-liv
 
 Each step ships alone and is useful alone.
 
-**0. Run the fleet on a real VM.** The spikes from fleet-plan.md, plus one for step 1: a VM from `examples/cloud-init.yaml` that joins with `agentctl node join`. Needs a VM and your accounts, so an agent cannot do it alone.
+**0. Run the fleet on a real VM. Done (#164), see [Step 0 on a real VM](#step-0-on-a-real-vm).** The spikes from fleet-plan.md, plus one for step 1: a VM from `examples/cloud-init.yaml` that joins with `agentctl node join`. Needs a VM and your accounts, so an agent cannot do it alone.
 
 **1. Join. Built (#163).**
 - `agentctl machine invite [--group G] [--account A] [--max-agents N] [--uses N|any] [--ttl 1h] [--forget 10m]` prints a token once. Only its hash is kept.
@@ -96,6 +96,43 @@ When work waits in the queue and no machine has room, the queue runs `create` wi
 
 **7. Machines without Herdr.** A container that runs one agent needs no terminal multiplexer. Run the agent as a plain process behind the `mux` interface. Only when step 5 shows that installing Herdr in the image is a real cost.
 
+## Step 0 on a real VM
+
+Done 2026-12-08 with agentctl at #171. Hub: the MacBook Air (Norway). VMs: Hetzner, Ubuntu 26.04, from `examples/cloud-init.yaml`: `fleet-test-1` (cx33, Helsinki) set up with `machine add`, taken out with `machine remove`, then joined with an invite; `fleet-test-2` (cx23, Nuremberg) for the address and userspace tests. Both deleted.
+
+**Works**
+- Cloud-init on Ubuntu 26.04 as it is. Tailscale ssh as `dev` with no browser check.
+- The ACL hole: from a VM, the hub's port 22 times out and 8401 answers. A `tests` block in the policy checks it on every save. New tailnets use `grants`, not `acls`; the example should show both.
+- Invite and join: the hub listens on 8401 about 5 s after the invite. Join takes 0.4 s, and group, account and forget come from the invite. Join again with the same, used-up token works and keeps the name.
+- `--on`, `name@machine`, `list` (blocked, done, cost), the watch stream (started, blocked and done reach the hub's events within a second), local names (`https://<agent>.agentctl.local` to the VM's port, 90 to 190 ms).
+- Reboot: back on ssh in 20 s. The watch service starts by itself (linger) and starts the Herdr server. The hub sees it online at once. No join and no invite needed.
+- Delete: the hub drops the member 10 min 39 s after the delete, with `--forget 10m`, and leaves nothing of it behind.
+- The Claude token from `claude setup-token` works with no screen at the hub: open its URL on another machine (private window) and paste the code back.
+
+**Spikes from fleet-plan.md, phase 0**
+- *Herdr focus to another machine: no.* `herdr --machine m agent focus` focuses in the remote server (it answers `focused: true`), but the attached client does not move. With the VM saved as a Herdr machine on the hub, it shows up in the sidebar with its worktrees and agent status, and you can go there by hand.
+- *Latency (hub in Norway, VM in Helsinki, 28 ms ping):* node API `/v1/list` 81 ms, ssh with a warm ControlMaster 99 ms, cold ssh 368 ms. Both are under the 150 ms goal; the gain is not paying for a cold ssh per machine.
+- *`ssh -W` as the proxy dial: yes.* 300 requests, 30 at once, a new connection each: all 200, median 160 ms, p95 264 ms, no `ssh -W` left after. A Vite 8 HMR WebSocket through the local name opens in 173 ms, and updates come through at once, also after a minute idle.
+- *Herdr server under systemd with linger: yes.* It survives logout, reboot, and a crash of the watch service.
+- *Tokens in a pane: yes*, once `claude` is on PATH (below). Claude starts with no login prompt. It shows "Claude API", not the subscription: check which it bills.
+
+**Breaks**
+- A fresh Ubuntu has `~/.local/bin` in PATH only in login shells. The Herdr server started by `machine add` gets a PATH without it, and every pane inherits that: `claude: command not found`. `doctor` says ✓, as it checks in a login shell. A reboot hides it. (#172)
+- `node join` writes the systemd unit with the PATH of the shell it runs in. From plain ssh or cloud-init's `runcmd`, the watch then crash-loops ("herdr is not installed"), and join still says it worked. (#173)
+- A joined member has no Herdr machine on the hub: Herdr there does not show it, and `agentctl go x@member` focuses on the member, where nobody looks. The "Jump in with" line after a start leads nowhere. (#174)
+- Claude's trust question stops every agent in a repo agentctl did not clone itself (by hand, or in an image). (#175)
+- After a boot the node API waits a full minute: the first try comes before Tailscale has an address. With the hub's retry, the hub uses ssh for about 2.5 minutes. (#176)
+- Tailscale in userspace mode: the tailnet address is on no interface, so the node API cannot bind to it. The VM reaches the hub only through tailscaled's SOCKS proxy, which agentctl does not use, so join fails. Calls from the hub do arrive, on `127.0.0.1:8401`, but with 127.0.0.1 as the caller, so `tailscale whois` and the guard cannot work. Ways out: `tsnet` in agentctl, or step 6. (#177)
+- Old host keys stay in `~/.ssh/known_hosts` when a member is forgotten. The second VM got a new address (one try; addresses are random from about 4 million), so this is rare, but nothing stops it. `HostKeyAlias=<tailscale node ID>` would end it. (#178)
+- Vite 6 and newer answer 403 to a local name (`server.allowedHosts`). Not about the fleet: the same happens on the Mac. (#179)
+
+**Small things**
+- `machine add` ends with "some checks failed" when codex is missing, also when you only use Claude, and warns about every repo of the hub the VM does not have. (#180)
+- `destroy` and a new start with the same name right after: neither shows up as an event. (#181)
+- Notifications show on the hub's screen. With the hub a Mac you reach over Rex, you see none; ntfy or the phone app is needed.
+- Hetzner had no room in 4 of 6 tries (cx33 in Nuremberg, Falkenstein and later Helsinki, cx23 in Helsinki), and cpx31 can no longer be ordered in Nuremberg. A pool's `create` needs a list of types and places to try.
+- Ephemeral, reusable Tailscale keys work with the cloud-init. A reusable key in the cloud's metadata can add tagged machines until it runs out: a pool wants a short expiry, or one single-use key per machine made in `create` through the Tailscale API.
+
 ## What limits the scale then
 
 - **The hub:** one small file and one stream per member, and nothing per command. A thousand members is a thousand idle HTTP streams.
@@ -104,10 +141,10 @@ When work waits in the queue and no machine has room, the queue runs `create` wi
 
 ## Not verified yet
 
-- Anything on a real VM (step 0).
-- Tailscale in a container without a network device (userspace mode): the node API listens on the tailnet address, which is then not an address of the machine. Step 6 may be the answer there.
-- ssh to a member goes to `user@<tailnet address>`. When a new machine gets the address an old one had, its host key is new and ssh refuses it (the error says how to clear it). Tailscale gives new nodes new addresses as a rule; check that it holds for machines that come and go fast.
-- The Tailscale ACL in `examples/cloud-init.yaml` stops VMs from opening connections to your Macs. Joining needs one hole: `tag:agent-vm` to the hub's `tcp:8401`. The join endpoints are the only ones open to a machine that is not a hub, and they need a valid invite.
+Step 0 answered the rest of this list (userspace mode, reused addresses, the ACL hole). Left:
+
+- More than one member at a time, and a hub with many streams. (#168)
+- Whether a `claude setup-token` login on a VM bills the subscription or the API. (#185)
 
 ## Not doing
 
