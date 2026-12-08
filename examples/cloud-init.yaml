@@ -16,19 +16,34 @@
 #
 # In your Tailscale ACL: let yourself in without a browser check (or the
 # hub's background ssh calls stop working now and then), and do not let the
-# VMs open connections to your Macs:
+# VMs open connections to your Macs. A new tailnet's policy has "grants"
+# with an allow-all rule ({"src": ["*"], "dst": ["*"], "ip": ["*"]}):
+# replace that rule with the first one below.
 #
 #   "tagOwners": {"tag:agent-vm": ["autogroup:admin"]},
-#   "acls": [{"action": "accept", "src": ["autogroup:member"], "dst": ["*:*"]},
-#            {"action": "accept", "src": ["tag:agent-vm"], "dst": ["tag:agent-vm:*"]}],
+#   "grants": [
+#     {"src": ["autogroup:member"], "dst": ["*"], "ip": ["*"]},
+#     {"src": ["tag:agent-vm"], "dst": ["tag:agent-vm"], "ip": ["*"]},
+#   ],
 #   "ssh": [{"action": "accept", "src": ["autogroup:member"],
 #            "dst": ["tag:agent-vm"], "users": ["autogroup:nonroot"]}]
 #
+# (An older policy with "acls" instead: {"action": "accept", "src":
+# ["autogroup:member"], "dst": ["*:*"]} and {"action": "accept", "src":
+# ["tag:agent-vm"], "dst": ["tag:agent-vm:*"]}.)
+#
 # For VMs that join by themselves (agentctl machine invite on the hub, then
 # agentctl node join <hub> <token> on a VM that has agentctl: README,
-# Machines), the VMs must also reach the hub's port 8401, and only that:
+# Machines), the VMs must also reach the hub's port 8401, and only that.
+# The tests block makes Tailscale refuse a policy that lets them in further:
 #
-#   {"action": "accept", "src": ["tag:agent-vm"], "dst": ["<your hub>:8401"]}
+#   {"src": ["tag:agent-vm"], "dst": ["<hub's tailnet IP>"], "ip": ["tcp:8401"]},
+#   "tests": [{"src": "tag:agent-vm", "accept": ["<hub's tailnet IP>:8401"],
+#              "deny": ["<hub's tailnet IP>:22"]}]
+#
+# For VMs that come and go (pools), use an ephemeral auth key: Tailscale
+# then drops the node by itself when the VM is gone. A reusable key can add
+# machines until it expires, so give it a short expiry.
 #
 # Tools agents use (mise, nvm, pnpm ...) belong in ~/.bashrc as usual:
 # agentctl runs commands there in an interactive shell.
