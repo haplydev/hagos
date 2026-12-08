@@ -26,7 +26,8 @@ import (
 
 // The queue holds new work that found no room: every machine that may take
 // it is full (max_agents, or max_working agents at work). The watch service
-// starts it, oldest first, once a machine has room again.
+// starts it, oldest first, once a machine has room again. A pool
+// ([pools.<name>], pool.go) makes a machine for such work.
 //
 // Due loop runs wait in the same queue, so they take turns with other work.
 // The loop runner puts them in; when one's turn comes and this machine has
@@ -507,6 +508,9 @@ func (a *app) queueList() error {
 	if len(failed) > 0 {
 		fmt.Println("  agentctl queue start <n> tries again, rm <n> drops it.")
 	}
+	for _, line := range poolSummary(fleet.PoolMachines()) {
+		fmt.Println(line)
+	}
 	lm := fleet.LocalMachine(a.cfg)
 	if lm.Cfg.Limited() {
 		fmt.Printf("This machine: %s.\n", (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}).Describe())
@@ -588,7 +592,8 @@ type queueRunner struct {
 	lastFleet time.Time
 	lastStart time.Time
 	errMu     sync.Mutex
-	lastErr   string // the error logged last, so it is not logged every tick
+	lastErr   string      // the error logged last, so it is not logged every tick
+	pools     *poolRunner // makes machines for work that finds no room; nil: none
 }
 
 func (qr *queueRunner) tick() {
@@ -646,7 +651,11 @@ func (qr *queueRunner) startNext() {
 		return
 	}
 	localFull := (fleet.Candidate{Machine: lm, Info: &fleet.NodeInfo{Agents: len(agents), Working: fleet.CountWorking(agents)}}).Full()
-	if len(fleet.RemoteMachines(a.cfg)) > 0 {
+	var pools map[string]config.PoolConfig
+	if qr.pools != nil {
+		pools = qr.pools.pools()
+	}
+	if len(fleet.RemoteMachines(a.cfg)) > 0 || len(pools) > 0 {
 		// Asking every machine is slow; room does not come that often.
 		if time.Since(qr.lastFleet) < queueFleetCheck {
 			return
@@ -656,7 +665,10 @@ func (qr *queueRunner) startNext() {
 		return
 	}
 	now := time.Now()
-	noRoom := map[string]bool{} // repo and --on that found no room in this pass
+	noRoom := map[string]bool{}       // repo and --on that found no room in this pass
+	noRoomPool := map[string]string{} // and the pool that may make a machine for them
+	want := map[string]int{}          // by pool: the work that waits for it
+	waitsFor := map[int]string{}      // by item: the pool it waits for
 	st, err := qr.load()
 	if err != nil {
 		return
@@ -666,7 +678,14 @@ func (qr *queueRunner) startNext() {
 			qr.fail(it, "its start was cut off; look for it in agentctl list before you start it again", "")
 			continue
 		}
-		if !it.waiting() || noRoom[it.Repo+"|"+it.On] {
+		if !it.waiting() {
+			continue
+		}
+		if key := it.Repo + "|" + it.On; noRoom[key] {
+			if pool := noRoomPool[key]; pool != "" {
+				want[pool]++
+				waitsFor[it.ID] = pool
+			}
 			continue
 		}
 		if it.Loop != "" {
@@ -693,8 +712,15 @@ func (qr *queueRunner) startNext() {
 		var de *fleet.DownError
 		switch {
 		case errors.As(err, &nr):
-			qr.wait(it, "")
+			pool := poolFor(it, cfg, pools)
+			if pool != "" {
+				want[pool]++
+				waitsFor[it.ID] = pool
+			} else {
+				qr.wait(it, "")
+			}
 			noRoom[it.Repo+"|"+it.On] = true // the next may fit elsewhere
+			noRoomPool[it.Repo+"|"+it.On] = pool
 		case errors.As(err, &de):
 			qr.wait(it, de.Msg) // asleep or offline machines come back
 			noRoom[it.Repo+"|"+it.On] = true
@@ -704,6 +730,15 @@ func (qr *queueRunner) startNext() {
 			qr.start(it, p)
 			if p.Machine.Cfg.Limited() {
 				return
+			}
+		}
+	}
+	// Work no machine has room for: the pools make machines for it.
+	if len(want) > 0 {
+		status := qr.pools.grow(pools, want)
+		for _, it := range st.Items {
+			if pool := waitsFor[it.ID]; pool != "" {
+				qr.wait(it, status[pool])
 			}
 		}
 	}

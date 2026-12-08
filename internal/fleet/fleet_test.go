@@ -1,10 +1,12 @@
 package fleet
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -317,5 +319,80 @@ func TestRemoteNotifierPlanReady(t *testing.T) {
 	want := []string{"wt-p1@vm-1 has a plan ready", "wt-p2@vm-1 is done", "wt-p3@vm-1 review is done", "wt-p1@vm-1 needs your input"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("notifications = %q, want %q", got, want)
+	}
+}
+
+func TestPlaceOnPool(t *testing.T) {
+	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("AGENTCTL_PROTOCOL", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Pools = map[string]config.PoolConfig{"cloud": {Create: "c", Destroy: "d", Max: 2}}
+	// A pool with no machines yet is a group with none: no error.
+	if ms, err := MachinesFor(cfg, "cloud"); err != nil || len(ms) != 0 {
+		t.Errorf("MachinesFor(pool) = %v, %v; want none, no error", ms, err)
+	}
+	if _, err := MachinesFor(cfg, "nowhere"); err == nil {
+		t.Error("MachinesFor(unknown) gave no error")
+	}
+	// --on the pool: no room yet, so the work goes in the queue, where the
+	// pool makes a machine for it.
+	_, err := Place(cfg, PlaceOpts{Spec: "cloud", Repo: "myapp"})
+	var nr *NoRoomError
+	if !errors.As(err, &nr) || !strings.Contains(err.Error(), "pool cloud") {
+		t.Errorf("Place(--on pool) = %v, want a NoRoomError", err)
+	}
+	if !slices.Contains(TakenNames(cfg), "cloud") {
+		t.Error("a machine that joins can be called like the pool")
+	}
+}
+
+// A start on a pool's machine always takes a claim, also with no limits and
+// when --on names it: the pool deletes an idle machine only when it has
+// given no room, so the machine is not deleted under the start.
+func TestPlaceClaimsOnPoolMachine(t *testing.T) {
+	membersHome(t)
+	t.Setenv("AGENTCTL_PROTOCOL", "")
+	calls := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("AGENTCTL_SSH", writeScript(t, `#!/bin/sh
+echo "$*" >> `+calls+`
+case "$*" in
+*claim*) cat >/dev/null; echo '{"id":"0123456789abcdef","agents":0,"working":0}' ;;
+*) echo '{"protocol":`+strconv.Itoa(ProtocolVersion)+`,"agents":0,"cpus":2,"repos":[]}' ;;
+esac
+`))
+	if err := saveMember(Member{Name: "cloud-abc", ID: "n1", Target: "dev@100.64.0.5", Group: "cloud", Pool: "cloud"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Pools = map[string]config.PoolConfig{"cloud": {Create: "c", Destroy: "d", Max: 2}}
+	claims := func() int {
+		data, _ := os.ReadFile(calls)
+		return strings.Count(string(data), "claim")
+	}
+
+	// Named with --on: no room asked for, but a claim.
+	p, err := Place(cfg, PlaceOpts{Spec: "cloud-abc", Repo: "myapp"})
+	if err != nil || p.Claim != "0123456789abcdef" || p.Machine.Pool != "cloud" {
+		t.Fatalf("--on the pool's machine = %+v, %v; want it, with a claim", p, err)
+	}
+	// The pool's group, no limits, and the repo not there yet: picked,
+	// with a claim.
+	p, err = Place(cfg, PlaceOpts{Spec: "cloud", Repo: "myapp"})
+	if err != nil || p.Machine.Name != "cloud-abc" || p.Claim == "" {
+		t.Fatalf("--on the pool = %+v, %v; want cloud-abc, with a claim", p, err)
+	}
+	// A start from the queue has its claim already (--claim): no second
+	// one, which nobody would use, and which would fill the machine.
+	before := claims()
+	if p, err := Place(cfg, PlaceOpts{Spec: "cloud-abc", Repo: "myapp", Claimed: true}); err != nil || p.Claim != "" || claims() != before {
+		t.Errorf("--on with --claim = %+v, %v (%d claims asked); want no claim", p, err, claims()-before)
+	}
+	if p, err := Place(cfg, PlaceOpts{Spec: "cloud", Repo: "myapp", Claimed: true}); err != nil || p.Claim != "" || claims() != before {
+		t.Errorf("--on the pool with --claim = %+v, %v; want no claim", p, err)
+	}
+	// -n starts nothing, so it takes nothing.
+	if p, err := Place(cfg, PlaceOpts{Spec: "cloud-abc", Repo: "myapp", Look: true}); err != nil || p.Claim != "" || claims() != before {
+		t.Errorf("-n = %+v, %v; want no claim", p, err)
 	}
 }

@@ -53,6 +53,15 @@
 # sleeps = true                   # a laptop: picked last
 # repos = ["myapp"]               # the repos it takes (default: all it has)
 #
+# [pools.hetzner]                 # machines made when queued work finds no room (README: Machines, Pools)
+# create = "~/.config/agentctl/pools/hetzner.sh create"   # see examples/pools/
+# destroy = "~/.config/agentctl/pools/hetzner.sh destroy" # must also work when the machine is not there
+# max = 4                         # machines at once: what the account may run, not the cloud budget
+# max_agents = 2                  # per machine; max_working and repos work as for [machines.<label>]
+# idle = "15m"                    # no agents and no worktrees this long: destroy (default 15m)
+# boot = "15m"                    # not joined and online by then: destroy (default 15m)
+# account = "personal"            # its machines get this account's tokens
+#
 # [repos.myapp.loops.sentry]      # a prompt the watch service runs on a timer (README: Loops)
 # every = "2h"                    # or at = ["07:00", "14:00"]
 # days = ["sat"]                  # with at: the days it runs (mon, tue, wed, thu, fri, sat, sun; default: every day)

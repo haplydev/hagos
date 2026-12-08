@@ -385,10 +385,13 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 
 	loops := newLoopRunner(a)
 	queue := &queueRunner{a: a}
+	queue.pools = newPoolRunner(a, queue, fw)
 	every(ctx, "loops", slow, with(func(l *watchLook) {
 		loops.Tick(l.wss, l.agents)
 		queue.tick() // starts on its own goroutine
 	}))
+	// What the pools made: deleted when idle, or when it did not come up.
+	every(ctx, "pools", poolTick, queue.pools.tick)
 
 	every(ctx, "plugins", slow, plugins.tick)
 	every(ctx, "events", slow, func() { eventsWatch.tick(a.cfg, fw.Snapshot()) })

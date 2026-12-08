@@ -80,6 +80,8 @@ type Config struct {
 
 	Plugins map[string]map[string]any `toml:"plugins,omitempty"` // top level of this machine's own config.toml: programs that bring in work or hear what happened
 
+	Pools map[string]PoolConfig `toml:"pools,omitempty"` // top level of the hub's own config.toml: machines made and deleted for the queue (pool.go)
+
 	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	Sources   []string `toml:"-"` // the files (and sections) this config was read from
 	// Ignored are the keys of hub.toml this agentctl does not know, like
@@ -167,6 +169,9 @@ func Load(r *git.Repo) (Config, error) {
 	// every machine the hub's config went to, or every machine would start
 	// the same work (and send the same digest).
 	cfg.Plugins = nil
+	// The same for pools: only the hub makes machines, not the machines
+	// its config went to.
+	cfg.Pools = nil
 	cfg.layer = "own"
 	if err := cfg.applyHome(filepath.Join(ConfigHome(), "config.toml"), r); err != nil {
 		return cfg, err
@@ -225,6 +230,12 @@ func (cfg *Config) applyHome(global string, r *git.Repo) error {
 	if _, ok := raw["loops"]; ok {
 		return fmt.Errorf("%s: loops belong to a repo: [repos.<name>.loops.<loop>]", global)
 	}
+	if _, ok := raw["pools"]; ok && cfg.layer != "hub" && poolsOutsideTables(string(data)) {
+		// The config the hub gives its machines leaves pools out by their
+		// tables (RemovePools); a pool written another way would go along,
+		// commands and their secrets too.
+		return fmt.Errorf("%s: write each pool as a [pools.<name>] table, not as pools.<name>.key = ... or an inline table", global)
+	}
 	if err := cfg.apply(md, raw); err != nil {
 		return fmt.Errorf("%s: %w", global, err)
 	}
@@ -248,6 +259,9 @@ func (cfg *Config) applyHome(global string, r *git.Repo) error {
 	for _, name := range SortedKeys(repos) {
 		if _, ok := repos[name]["plugins"]; ok {
 			return fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
+		}
+		if _, ok := repos[name]["pools"]; ok {
+			return fmt.Errorf("%s: repos.%s: pools are for all repos: put [pools.<name>] at the top level (repos = [...] in it limits a pool to some repos)", global, name)
 		}
 	}
 	if rc, ok := repos[r.Name]; ok && r.Name != "" {
@@ -311,6 +325,9 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 		if key == "plugins" && c.layer == "local" {
 			return errors.New("plugins belong in the home config, not in .agentctl.toml: a repo must not make you run programs")
 		}
+		if key == "pools" && c.layer == "local" {
+			return errors.New("pools belong in the home config, not in .agentctl.toml: a repo must not make you run programs")
+		}
 		if key == "auto_ship" { // true / false, or "draft"
 			var s any
 			if err := md.PrimitiveDecode(p, &s); err != nil {
@@ -355,6 +372,16 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			}
 			if key == "ports" {
 				c.PortsSet = true
+			}
+			if key == "pools" && c.layer != "hub" { // a hub's pools are dropped
+				if err := unknownPoolKey(md, p); err != nil {
+					return err
+				}
+				for _, name := range SortedKeys(c.Pools) {
+					if err := checkPool(name, c.Pools[name]); err != nil {
+						return err
+					}
+				}
 			}
 			continue
 		}

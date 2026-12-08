@@ -361,13 +361,13 @@ const hubStamp = "# agentctl hub config from "
 
 // hubConfigFor is this hub's config for m: stamped with where it came from,
 // and without the [repos.<name>] sections m does not take (a work repo's
-// setup has no business on a personal machine).
+// setup has no business on a personal machine), and without its pools.
 func (a *app) hubConfigFor(m fleet.Machine) (string, error) {
 	data, err := os.ReadFile(filepath.Join(config.ConfigHome(), "config.toml"))
 	if err != nil {
 		return "", err
 	}
-	text := string(data)
+	text := config.RemovePools(string(data))
 	for _, name := range config.SectionNames(text) {
 		cfg, err := config.Load(&git.Repo{Name: name})
 		if err == nil && fleet.Accepts(m, name, cfg) != "" {

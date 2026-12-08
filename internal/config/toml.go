@@ -218,6 +218,33 @@ func RemoveTable(text, prefix string) string {
 	return before + "\n\n" + after
 }
 
+// RemovePools takes the [pools.<name>] tables out of text: only the hub
+// that has them makes machines, and their commands may hold secrets.
+func RemovePools(text string) string {
+	for again := true; again; {
+		again = false
+		for _, loc := range HeaderLocs(text) {
+			key := strings.ReplaceAll(text[loc[2]:loc[3]], `"`, "")
+			if key == "pools" || strings.HasPrefix(key, "pools.") {
+				text, again = RemoveTable(text, key), true
+				break
+			}
+		}
+	}
+	return text
+}
+
+// poolsOutsideTables tells whether text has pools that RemovePools does
+// not take out: dotted keys or an inline table.
+func poolsOutsideTables(text string) bool {
+	var raw map[string]any
+	if _, err := toml.Decode(RemovePools(text), &raw); err != nil {
+		return true // the tables were not all it had
+	}
+	_, ok := raw["pools"]
+	return ok
+}
+
 // SectionNames lists the repo names with [repos.<name>] sections in text.
 func SectionNames(text string) []string {
 	var names []string
