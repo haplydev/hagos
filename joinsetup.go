@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -62,13 +65,15 @@ func (a *app) setupDeps() fleet.SetupDeps {
 func (a *app) setupFor(m fleet.Member) (fleet.Setup, error) {
 	var s fleet.Setup
 	mach := m.Machine()
-	text, err := a.hubConfigFor(mach)
-	if err != nil {
+	// A hub without a config.toml gives none, as machine sync does.
+	if text, err := a.hubConfigFor(mach); err == nil {
+		s.Config = text
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return s, err
 	}
-	s.Config = text
 	id := identityFor(mach)
 	id.TailscaleID = "" // it joined: it has the hub already, with its address
+	var err error
 	if s.Identity, err = json.Marshal(id); err != nil {
 		return s, err
 	}
@@ -114,6 +119,11 @@ func applySetup(ctx context.Context, hub fleet.Hub, s fleet.Setup, atJoin bool) 
 		if changed {
 			if err := storeSecrets(cur); err != nil {
 				return false, err
+			}
+			// The watch and what it starts (git push, plugins) use the
+			// new ones now; loadSecrets keeps what is set already.
+			for k, v := range s.Tokens {
+				_ = os.Setenv(k, v)
 			}
 		}
 	}
@@ -207,21 +217,32 @@ func (h *hubSync) tick() {
 		h.lastErr[hub.ID] = msg
 	}
 	if newBuild {
-		restartSelf()
+		restartWatch()
 	}
 }
 
-// restartSelf runs this process again with the binary now at its path:
-// the same process ID, so the service manager sees nothing. Agents run
-// under the Herdr server, which is not this process, and keep running.
-func restartSelf() {
-	self, err := selfPath()
-	if err != nil {
-		fmt.Printf("%s  ! cannot start the new build: %v\n", time.Now().Format("15:04:05"), err)
-		return
-	}
+// restartWanted is set when the watch should start again with a new build
+// once it has stopped.
+var restartWanted atomic.Bool
+
+// restartWatch stops the watch as a signal would, so its plugins, ssh
+// connections and work in progress stop as they should; then the watch
+// runs the new build in this process (execSelf).
+func restartWatch() {
 	fmt.Printf("%s  starting again with the new build\n", time.Now().Format("15:04:05"))
-	if err := syscall.Exec(self, os.Args, os.Environ()); err != nil {
-		fmt.Printf("%s  ! cannot start the new build: %v\n", time.Now().Format("15:04:05"), err)
+	restartWanted.Store(true)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		fmt.Printf("%s  ! cannot stop to start the new build: %v\n", time.Now().Format("15:04:05"), err)
 	}
+}
+
+// execSelf runs this process again with the binary now at its path: the
+// same process ID, so the service manager sees nothing. Agents run under
+// the Herdr server, which is not this process, and keep running.
+func execSelf() {
+	self, err := selfPath()
+	if err == nil {
+		err = syscall.Exec(self, os.Args, os.Environ())
+	}
+	fmt.Printf("%s  ! cannot start the new build: %v\n", time.Now().Format("15:04:05"), err)
 }

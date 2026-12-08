@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hanse/agentctl/internal/config"
@@ -60,14 +61,18 @@ const (
 )
 
 // installPath and binaryPath need no protocol header: curl fetches them,
-// and they are how a machine gets the agentctl that speaks it.
+// and they are how a machine gets the agentctl that speaks it. Nor does
+// setupPath: it is how a member learns of a new build, also one with
+// another protocol, so its answer (Setup) only ever gets new fields.
 const (
 	installPath = "/v1/join/install"
 	binaryPath  = "/v1/join/agentctl"
 	setupPath   = "/v1/join/setup"
 )
 
-func bootstrapPath(path string) bool { return path == installPath || path == binaryPath }
+func bootstrapPath(path string) bool {
+	return path == installPath || path == binaryPath || path == setupPath
+}
 
 func (s *APIServer) setupRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET "+installPath, s.handleInstall)
@@ -81,11 +86,12 @@ func (s *APIServer) memberCalling(r *http.Request) (Member, bool) {
 	if err != nil {
 		return Member{}, false
 	}
-	i := slices.IndexFunc(Members(), func(m Member) bool { return m.ID == caller.NodeID })
+	members := Members()
+	i := slices.IndexFunc(members, func(m Member) bool { return m.ID == caller.NodeID })
 	if i < 0 {
 		return Member{}, false
 	}
-	return Members()[i], true
+	return members[i], true
 }
 
 // inviteCounts tells whether token is an invite that still lets a machine
@@ -123,7 +129,7 @@ func (s *APIServer) handleBinary(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
-	sum, err := FileSHA256(path)
+	sum, err := buildSums.of(path)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -156,7 +162,7 @@ func (s *APIServer) handleSetup(w http.ResponseWriter, r *http.Request) {
 	if validPlatform(goos, goarch) {
 		if path, ver, err := s.setup.Binary(goos, goarch); err == nil {
 			setup.Version = ver
-			setup.SHA256, _ = FileSHA256(path)
+			setup.SHA256, _ = buildSums.of(path)
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -165,6 +171,42 @@ func (s *APIServer) handleSetup(w http.ResponseWriter, r *http.Request) {
 
 func validPlatform(goos, goarch string) bool {
 	return (goos == "linux" || goos == "darwin") && (goarch == "amd64" || goarch == "arm64")
+}
+
+// buildSums keeps the sha256 of each build file while it does not change:
+// every member asks every few minutes, and a build is tens of MB.
+var buildSums = &sumCache{byPath: map[string]cachedSum{}}
+
+type sumCache struct {
+	mu     sync.Mutex
+	byPath map[string]cachedSum
+}
+
+type cachedSum struct {
+	size    int64
+	modTime time.Time
+	sum     string
+}
+
+func (c *sumCache) of(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	cached, ok := c.byPath[path]
+	c.mu.Unlock()
+	if ok && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
+		return cached.sum, nil
+	}
+	sum, err := FileSHA256(path)
+	if err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	c.byPath[path] = cachedSum{info.Size(), info.ModTime(), sum}
+	c.mu.Unlock()
+	return sum, nil
 }
 
 // FileSHA256 is the sha256 of the file at path, in hex.

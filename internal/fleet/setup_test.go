@@ -92,6 +92,11 @@ func TestJoinSetup(t *testing.T) {
 	if err != nil || setup.Config != "x = 1\n" || setup.Tokens["LINEAR_API_KEY"] != "k" || setup.SHA256 != sum || setup.Version != "20991231.2359-abc" {
 		t.Fatalf("setup = %+v, %v", setup, err)
 	}
+	// Without the protocol header too: a member with an older protocol
+	// must still learn of the new build.
+	if resp, body := get(setupPath+"?os=linux&arch=amd64", ""); resp.StatusCode != 200 || !strings.Contains(body, sum) {
+		t.Fatalf("setup without a protocol header: %d %s", resp.StatusCode, body)
+	}
 	if setup, err := FetchSetup(ctx, addr, "darwin", "arm64"); err != nil || setup.SHA256 != "" {
 		t.Fatalf("setup for a platform with no build = %+v, %v", setup, err)
 	}

@@ -205,6 +205,9 @@ func (a *app) watch() error {
 		if !children.wait(shutdownWait / 2) {
 			fmt.Printf("%s  plugins or ssh to other machines did not stop in time\n", time.Now().Format("15:04:05"))
 		}
+		if restartWanted.Load() {
+			execSelf() // a new build from the hub; returns only when it could not
+		}
 	}()
 
 	// The node API, for the hubs that set this machine up (none: off).
