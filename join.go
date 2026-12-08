@@ -1,0 +1,355 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/user"
+	"slices"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+)
+
+// Machines that join by themselves: `agentctl machine invite` on the hub,
+// `agentctl node join` on the machine. See internal/fleet/members.go and
+// docs/fleet-scale-plan.md.
+
+const inviteUsage = `usage:
+  agentctl machine invite [--group G] [--account A] [--max-agents N] [--max-working N]
+                          [--repos a,b] [--uses N|any] [--ttl 1h] [--forget 10m]
+                                              let machines join by themselves
+  agentctl machine invite list                the invites that still count
+  agentctl machine invite revoke <id|all>`
+
+const joinUsage = `usage:
+  agentctl node join <hub> [token] [--name NAME] [--no-watch]
+                                              join the hub that made the invite; the token can
+                                              also come from AGENTCTL_JOIN_TOKEN, or stdin with -
+  agentctl node leave                         take this machine out again`
+
+// longDuration reads 90s, 10m, 2h and also 7d.
+func longDuration(s string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 0 || n > 3650 {
+			return 0, fmt.Errorf("%q is not a time (10m, 2h, 7d)", s)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("%q is not a time (10m, 2h, 7d)", s)
+	}
+	return d, nil
+}
+
+type inviteOptions struct {
+	invite fleet.Invite
+	ttl    time.Duration
+}
+
+func parseInviteArgs(args []string) (inviteOptions, error) {
+	o := inviteOptions{invite: fleet.Invite{Uses: 1}, ttl: time.Hour}
+	for i := 0; i < len(args); i++ {
+		k, v, hasV := strings.Cut(args[i], "=")
+		switch k {
+		case "--group", "--account", "--max-agents", "--max-working", "--repos", "--uses", "--ttl", "--forget":
+		default:
+			return o, errors.New(inviteUsage)
+		}
+		if !hasV {
+			if i+1 >= len(args) {
+				return o, fmt.Errorf("%s needs a value", k)
+			}
+			i++
+			v = args[i]
+		}
+		count := func(min int) (int, error) {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < min || n > 1_000_000 {
+				return 0, fmt.Errorf("%s %s: not a number from %d up", k, v, min)
+			}
+			return n, nil
+		}
+		var err error
+		switch k {
+		case "--group":
+			if v == "any" || v == "local" || v == "all" {
+				return o, fmt.Errorf("a group cannot be called %q", v)
+			}
+			o.invite.Group = v
+		case "--account":
+			o.invite.Account = v
+		case "--max-agents":
+			o.invite.MaxAgents, err = count(0)
+		case "--max-working":
+			o.invite.MaxWorking, err = count(0)
+		case "--repos":
+			o.invite.Repos = slices.DeleteFunc(strings.Split(v, ","), func(s string) bool { return strings.TrimSpace(s) == "" })
+		case "--uses":
+			if v == "any" {
+				o.invite.Uses = -1
+			} else {
+				o.invite.Uses, err = count(1)
+			}
+		case "--ttl":
+			if o.ttl, err = longDuration(v); err == nil && o.ttl < time.Minute {
+				err = errors.New("--ttl: at least a minute")
+			}
+		case "--forget":
+			var d time.Duration
+			if d, err = longDuration(v); err == nil && d != 0 && d < 2*time.Minute {
+				err = errors.New("--forget: at least 2m (the watch service looks once a minute), or 0 for never")
+			}
+			o.invite.Forget = int(d / time.Second)
+		}
+		if err != nil {
+			return o, err
+		}
+	}
+	return o, nil
+}
+
+func usesText(n int) string {
+	switch n {
+	case -1:
+		return "any number of machines"
+	case 1:
+		return "1 machine"
+	}
+	return fmt.Sprintf("%d machines", n)
+}
+
+func forgetText(seconds int) string {
+	if seconds <= 0 {
+		return "never"
+	}
+	d := (time.Duration(seconds) * time.Second).String() // 10m0s, 1h0m0s
+	if strings.HasSuffix(d, "m0s") {
+		d = strings.TrimSuffix(d, "0s")
+	}
+	if strings.HasSuffix(d, "h0m") {
+		d = strings.TrimSuffix(d, "0m")
+	}
+	return "after " + d + " away"
+}
+
+func (a *app) machineInvite(args []string) error {
+	if len(args) > 0 && (args[0] == "list" || args[0] == "ls") {
+		return inviteList()
+	}
+	if len(args) > 0 && args[0] == "revoke" {
+		if len(args) != 2 {
+			return errors.New(inviteUsage)
+		}
+		n, err := fleet.RevokeInvites(args[1])
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("no invite called %q (see agentctl machine invite list)", args[1])
+		}
+		fmt.Printf("Revoked %d invite(s). Machines that already joined stay: agentctl machine remove <name>\n", n)
+		return nil
+	}
+	o, err := parseInviteArgs(args)
+	if err != nil {
+		return err
+	}
+	// --on <name> means the machine when there is one called that, so a
+	// group of that name could never be picked.
+	for _, m := range fleet.Machines(a.cfg) {
+		if o.invite.Group != "" && m.Is(o.invite.Group) {
+			return fmt.Errorf("--group %s: a machine is called that; pick another name for the group", o.invite.Group)
+		}
+	}
+	// Machines join over the tailnet: without an address here there is
+	// nothing to print.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ip, err := fleet.TailnetIP(ctx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w", err)
+	}
+	token, in, err := fleet.NewInvite(o.invite, o.ttl)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Invite %s: %s, until %s. A machine that joined is forgotten %s.\n", in.ID, usesText(in.Uses),
+		in.Expires.Format("2006-01-02 15:04"), forgetText(in.Forget))
+	fmt.Printf("\nOn the machine (it needs agentctl, its tokens, and to be on your tailnet):\n\n  agentctl node join %s:%d %s\n\n", ip, fleet.APIPort, token)
+	fmt.Println("The token is shown only now. Take it back with: agentctl machine invite revoke " + in.ID)
+	if !watchServiceRunning() {
+		fmt.Println("! The watch service does not run here, and it is what lets machines in: agentctl watch --install")
+	}
+	return nil
+}
+
+func inviteList() error {
+	list := fleet.Invites()
+	if len(list) == 0 {
+		fmt.Println("No invites. Make one with: agentctl machine invite")
+		return nil
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tGROUP\tACCOUNT\tUSES LEFT\tUNTIL\tFORGET")
+	for _, in := range list {
+		uses := strconv.Itoa(in.Uses)
+		if in.Uses < 0 {
+			uses = "any"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", in.ID, config.OrDash(in.Group), config.OrDash(in.Account), uses,
+			in.Expires.Format("2006-01-02 15:04"), forgetText(in.Forget))
+	}
+	return tw.Flush()
+}
+
+// takenNames are the names a machine that joins here cannot have, from the
+// config as it is now.
+func (a *app) takenNames() []string {
+	cfg := a.cfg
+	if fresh, err := config.Load(&git.Repo{}); err == nil {
+		cfg = fresh
+	}
+	return fleet.TakenNames(cfg)
+}
+
+type joinOptions struct {
+	hub, token, name string
+	noWatch          bool
+}
+
+func parseJoinArgs(args []string) (joinOptions, error) {
+	var o joinOptions
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		k, v, hasV := strings.Cut(args[i], "=")
+		switch {
+		case k == "--name":
+			if !hasV {
+				if i+1 >= len(args) {
+					return o, errors.New("--name needs a value")
+				}
+				i++
+				v = args[i]
+			}
+			if o.name = fleet.MemberName(v); o.name == "" {
+				return o, fmt.Errorf("--name %q: use letters, digits and -", v)
+			}
+		case args[i] == "--no-watch":
+			o.noWatch = true
+		case strings.HasPrefix(args[i], "--"):
+			return o, errors.New(joinUsage)
+		default:
+			rest = append(rest, args[i])
+		}
+	}
+	if len(rest) < 1 || len(rest) > 2 {
+		return o, errors.New(joinUsage)
+	}
+	o.hub = rest[0]
+	switch {
+	case len(rest) == 2 && rest[1] == "-":
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		o.token = strings.TrimSpace(line)
+	case len(rest) == 2:
+		o.token = rest[1]
+	default:
+		o.token = strings.TrimSpace(os.Getenv("AGENTCTL_JOIN_TOKEN"))
+	}
+	if o.token == "" {
+		return o, errors.New("no token: give it after the hub, in AGENTCTL_JOIN_TOKEN, or on stdin with -")
+	}
+	return o, nil
+}
+
+// nodeJoin makes this machine a member of the hub at args[0]. It is safe
+// to run on every boot: a machine that is a member already keeps its name.
+func nodeJoin(args []string) error {
+	o, err := parseJoinArgs(args)
+	if err != nil {
+		return err
+	}
+	login := os.Getenv("USER")
+	if u, err := user.Current(); err == nil && u.Username != "" {
+		login = u.Username
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ans, hub, err := fleet.JoinHub(ctx, o.hub, fleet.JoinRequest{
+		Token: o.token, Name: config.FirstNonEmpty(o.name, fleet.LocalName()), User: login, Version: version,
+	})
+	if err != nil {
+		return err
+	}
+	// What the hub needs here to use this machine: its name, and the hub
+	// among those the node API answers. Without them the hub would list a
+	// machine it cannot use, so take the membership back.
+	keep := func() error {
+		if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(fleet.MachineNameFile(), []byte(ans.Name+"\n"), 0o644); err != nil {
+			return err
+		}
+		return fleet.AddHub(hub)
+	}
+	if err := keep(); err != nil {
+		if lerr := fleet.LeaveHub(ctx, hub.Addr); lerr != nil {
+			return fmt.Errorf("joined %s as %s, but could not keep that here: %w\nIt still lists this machine: run agentctl machine remove %s there", hub.Name, ans.Name, err, ans.Name)
+		}
+		return fmt.Errorf("could not keep the membership here, so it was taken back: %w\nThat used the invite once; make a new one on the hub if it was for one machine", err)
+	}
+	fmt.Printf("Joined %s as %s. It forgets this machine %s.\n", hub.Name, ans.Name, forgetText(ans.Forget))
+	if o.noWatch {
+		fmt.Println("The watch service is what the hub talks to. Start it (again) now: agentctl watch")
+		return nil
+	}
+	if err := installWatch(); err != nil {
+		return fmt.Errorf("joined, but the watch service did not start: %w\nThe hub talks to it. Start it yourself (agentctl watch), or join with --no-watch where there is no service manager", err)
+	}
+	return nil
+}
+
+// nodeLeave takes this machine out of the hubs it joined.
+func nodeLeave() error {
+	var joined []fleet.Hub
+	for _, h := range fleet.LoadHubs() {
+		if h.Addr != "" {
+			joined = append(joined, h)
+		}
+	}
+	if len(joined) == 0 {
+		fmt.Println("This machine has not joined a hub.")
+		return nil
+	}
+	failed := 0
+	for _, h := range joined {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err := fleet.LeaveHub(ctx, h.Addr)
+		cancel()
+		if err != nil {
+			fmt.Printf("! %s: %v\n", h.Name, err)
+			failed++
+			continue
+		}
+		if err := fleet.RemoveHub(h.ID); err != nil {
+			fmt.Printf("! %s: left, but it is still in %s: %v\n", h.Name, config.Tilde(fleet.HubsPath()), err)
+			failed++
+			continue
+		}
+		fmt.Printf("Left %s.\n", h.Name)
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d hub(s) not left: run it again, or on the hub: agentctl machine remove %s", failed, fleet.LocalName())
+	}
+	return nil
+}

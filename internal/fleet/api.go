@@ -145,6 +145,7 @@ type Hub struct {
 	ID    string    `json:"id"`   // tailscale's stable node ID
 	Name  string    `json:"name"` // the hub's own name
 	Added time.Time `json:"added"`
+	Addr  string    `json:"addr,omitempty"` // where this machine joined it (node join); "" for a hub that added it
 }
 
 // HubsPath is the list of hubs that may use the node API here.
@@ -174,9 +175,41 @@ func AddHub(h Hub) error {
 		return err
 	}
 	defer unlock()
-	hubs := slices.DeleteFunc(LoadHubs(), func(o Hub) bool { return o.ID == h.ID || (h.Name != "" && o.Name == h.Name) })
+	hubs := LoadHubs()
+	for _, o := range hubs {
+		if o.ID == h.ID && h.Addr == "" {
+			h.Addr = o.Addr // a hub this machine joined, synced by that hub later: still joined
+		}
+	}
+	hubs = slices.DeleteFunc(hubs, func(o Hub) bool { return o.ID == h.ID || (h.Name != "" && o.Name == h.Name) })
 	hubs = append(hubs, h)
 	data, err := json.MarshalIndent(hubs, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(HubsPath(), append(data, '\n'), 0o600)
+}
+
+// RemoveHub takes the hub with tailnet node id off the list (node leave).
+func RemoveHub(id string) error {
+	unlock, err := lockFile(HubsPath() + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	hubs := LoadHubs()
+	keep := slices.DeleteFunc(slices.Clone(hubs), func(o Hub) bool { return o.ID == id })
+	if len(keep) == len(hubs) {
+		return nil
+	}
+	if len(keep) == 0 {
+		// No hub left: the same as no file (ServesAPI).
+		if err := os.Remove(HubsPath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.MarshalIndent(keep, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -207,10 +240,14 @@ func lockFile(path string) (func(), error) {
 	}, nil
 }
 
+// ServesAPI tells whether the watch service here has anyone to listen for:
+// a hub that set this machine up, or machines that join this one.
+func ServesAPI() bool { return len(LoadHubs()) > 0 || IsJoinHub() }
+
 // APIAddr is where this machine's watch service serves the node API: ""
-// while no hub has set it up, or Tailscale has no address.
+// while it has nobody to serve, or Tailscale has no address.
 func APIAddr(ctx context.Context) string {
-	if len(LoadHubs()) == 0 {
+	if !ServesAPI() {
 		return ""
 	}
 	ip, err := TailnetIP(ctx)
@@ -255,6 +292,9 @@ type APIDeps struct {
 	// their paths here.
 	Keep  func(files []AttachFile) ([]string, error)
 	Phone http.Handler // the phone app's API (without its Guard)
+	// Taken are the names a machine that joins cannot have: this
+	// machine's own, the machines and groups in its config.
+	Taken func() []string
 }
 
 // APIServer is the node API of this machine.
@@ -303,6 +343,8 @@ func (s *APIServer) Handler() http.Handler {
 	})
 	m.HandleFunc("GET /v1/events", s.handleEvents)
 	m.HandleFunc("POST /v1/attach", s.handleAttach)
+	m.HandleFunc("POST /v1/join", s.handleJoin)
+	m.HandleFunc("POST /v1/leave", s.handleLeave)
 	if s.deps.Phone != nil {
 		m.Handle("/v1/phone/", http.StripPrefix("/v1/phone", s.deps.Phone))
 	}
@@ -314,7 +356,8 @@ func refuse(w http.ResponseWriter, msg string, code int) {
 	http.Error(w, msg, code)
 }
 
-// guard lets in the hubs in hubs.json, and only them. The Host check stops
+// guard lets in the hubs in hubs.json, and only them; join and leave are
+// for any node on the tailnet (the invite decides). The Host check stops
 // DNS rebinding: a page in a browser on a hub cannot make the browser send
 // an IP address or a tailnet name as Host, so it cannot borrow the hub's
 // tailnet identity.
@@ -333,9 +376,15 @@ func (s *APIServer) guard(next http.Handler) http.Handler {
 			refuse(w, "who is calling? "+err.Error(), http.StatusForbidden)
 			return
 		}
-		if !slices.ContainsFunc(s.hubs(), func(h Hub) bool { return h.ID == caller.NodeID }) {
+		if !isJoinPath(r.URL.Path) && !slices.ContainsFunc(s.hubs(), func(h Hub) bool { return h.ID == caller.NodeID }) {
 			refuse(w, fmt.Sprintf("%s is not a hub of %s: run agentctl machine sync %s there", config.FirstNonEmpty(caller.Node, caller.NodeID), LocalName(), LocalName()),
 				http.StatusForbidden)
+			return
+		}
+		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && isJoinPath(r.URL.Path) {
+			// Here the caller is the machine and this is the hub.
+			refuse(w, fmt.Sprintf("this hub (%s) speaks protocol %d and the machine %s: it needs the agentctl build the hub has", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none")),
+				http.StatusPreconditionFailed)
 			return
 		}
 		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) {
@@ -423,10 +472,12 @@ func writeAPIJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// Serve keeps the API listening on this machine's tailnet address while a
-// hub has set it up, until ctx ends. It looks again every minute: Tailscale
-// may come up after the watch service, its address may change, and machine
-// sync may add the first hub.
+// Serve keeps the API listening on this machine's tailnet address while it
+// has someone to serve (a hub that set it up, machines that join it), until
+// ctx ends. It looks again every minute: Tailscale may come up after the
+// watch service and its address may change. Whether there is someone to
+// serve is two files to look at, so that is checked every few seconds: the
+// first invite or the first hub does not wait a minute.
 func (s *APIServer) Serve(ctx context.Context) {
 	var srv *http.Server
 	addr, lastErr := "", ""
@@ -456,7 +507,8 @@ func (s *APIServer) Serve(ctx context.Context) {
 		fmt.Printf("%s  node API on %s\n", time.Now().Format("15:04:05"), addr)
 	}
 	check()
-	t := time.NewTicker(time.Minute)
+	wanted, checked := ServesAPI(), time.Now()
+	t := time.NewTicker(serveLook)
 	defer t.Stop()
 	for {
 		select {
@@ -466,10 +518,16 @@ func (s *APIServer) Serve(ctx context.Context) {
 			}
 			return
 		case <-t.C:
-			check()
+			if w := ServesAPI(); w != wanted || time.Since(checked) >= time.Minute {
+				check()
+				wanted, checked = w, time.Now()
+			}
 		}
 	}
 }
+
+// serveLook is how often Serve looks for a first hub or invite.
+var serveLook = 5 * time.Second
 
 // --- the client, on a hub ---
 

@@ -31,7 +31,7 @@ import (
 // anything: a hub calls them without a terminal.
 func (a *app) node(args []string) error {
 	if len(args) == 0 {
-		return errors.New("agentctl node is run by a hub over ssh (see agentctl machine)")
+		return errors.New("agentctl node is run by a hub over ssh (see agentctl machine)\n" + joinUsage)
 	}
 	switch args[0] {
 	case "version":
@@ -59,6 +59,10 @@ func (a *app) node(args []string) error {
 		return a.nodeLostWork()
 	case "uninstall":
 		return nodeUninstall()
+	case "join":
+		return nodeJoin(args[1:])
+	case "leave":
+		return nodeLeave()
 	}
 	return fmt.Errorf("unknown node command %q", args[0])
 }

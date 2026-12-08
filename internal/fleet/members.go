@@ -1,0 +1,610 @@
+package fleet
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+)
+
+// Members: machines that joined this hub by themselves, with an invite
+// (agentctl machine invite here, agentctl node join there). Nobody adds them
+// by hand and they have no [machines.<label>] section, so any number of them
+// can come and go: VMs made from one image, short-lived cloud environments.
+// The hub keeps one small file per member and forgets a member that has been
+// away longer than its invite allows. See docs/fleet-scale-plan.md.
+//
+// POST /v1/join    a machine with an invite becomes a member (again: no change)
+// POST /v1/leave   a member takes itself out
+//
+// Both are served by the hub's watch service, next to the node API, to any
+// node on the tailnet: the invite is what lets a machine in, and tailscale
+// whois says which machine it is.
+
+// Invite lets machines join this hub. Only the hash of its token is kept.
+type Invite struct {
+	ID         string    `json:"id"`   // the first characters of Hash: what list and revoke use
+	Hash       string    `json:"hash"` // sha256 of the token
+	Group      string    `json:"group,omitempty"`
+	Account    string    `json:"account,omitempty"`
+	MaxAgents  int       `json:"max_agents,omitempty"`
+	MaxWorking int       `json:"max_working,omitempty"`
+	Repos      []string  `json:"repos,omitempty"`
+	Uses       int       `json:"uses"`           // how many machines may still join; -1: no limit
+	Forget     int       `json:"forget_seconds"` // forget a member that was away this long; 0: never
+	Created    time.Time `json:"created"`
+	Expires    time.Time `json:"expires"`
+}
+
+// Member is a machine that joined.
+type Member struct {
+	Name       string    `json:"name"`
+	ID         string    `json:"id"`             // tailscale's stable node ID
+	Node       string    `json:"node,omitempty"` // its name on the tailnet
+	Target     string    `json:"target"`         // ssh target: user@tailnet-ip
+	API        string    `json:"api"`            // its node API: tailnet-ip:port
+	Version    string    `json:"version,omitempty"`
+	Invite     string    `json:"invite,omitempty"` // the ID of the invite it came in with
+	Group      string    `json:"group,omitempty"`
+	Account    string    `json:"account,omitempty"`
+	MaxAgents  int       `json:"max_agents,omitempty"`
+	MaxWorking int       `json:"max_working,omitempty"`
+	Repos      []string  `json:"repos,omitempty"`
+	Forget     int       `json:"forget_seconds"`
+	Joined     time.Time `json:"joined"`
+	Seen       time.Time `json:"seen"` // when it joined last (a machine may join on every boot)
+}
+
+// Machine is m as the rest of the fleet code knows machines.
+func (m Member) Machine() Machine {
+	return Machine{Name: m.Name, Target: m.Target, Member: true, Cfg: config.MachineConfig{
+		Group: m.Group, Account: m.Account, MaxAgents: m.MaxAgents, MaxWorking: m.MaxWorking, Repos: m.Repos, Target: m.Target,
+	}}
+}
+
+func invitesPath() string { return filepath.Join(config.StateDir(), "fleet", "invites.json") }
+func membersDir() string  { return filepath.Join(config.StateDir(), "fleet", "members") }
+func memberPath(name string) string {
+	return filepath.Join(membersDir(), name+".json")
+}
+
+// lockMembers is held while invites or the set of members change, so two
+// joins at once cannot take the same name or the last use of an invite.
+func lockMembers() (func(), error) {
+	dir := filepath.Join(config.StateDir(), "fleet")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	return lockFile(filepath.Join(dir, "members.lock"))
+}
+
+func hashToken(token string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return hex.EncodeToString(sum[:])
+}
+
+// loadInvites reads the invites that still count: not expired, uses left.
+func loadInvites(now time.Time) []Invite {
+	var all []Invite
+	if data, err := os.ReadFile(invitesPath()); err == nil {
+		_ = json.Unmarshal(data, &all)
+	}
+	return slices.DeleteFunc(all, func(in Invite) bool { return !now.Before(in.Expires) || in.Uses == 0 })
+}
+
+func saveInvites(list []Invite) error {
+	if len(list) == 0 {
+		if err := os.Remove(invitesPath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(invitesPath(), append(data, '\n'), 0o600)
+}
+
+// Invites lists the invites machines can still join with.
+func Invites() []Invite { return loadInvites(time.Now()) }
+
+// NewInvite stores in and returns the token for it. The token is shown
+// once: only its hash is kept.
+func NewInvite(in Invite, ttl time.Duration) (token string, saved Invite, err error) {
+	if ttl <= 0 {
+		return "", in, errors.New("an invite needs a time limit")
+	}
+	if in.Uses == 0 || in.Uses < -1 {
+		return "", in, errors.New("an invite needs at least one use")
+	}
+	raw := make([]byte, 20)
+	if _, err := rand.Read(raw); err != nil {
+		return "", in, err
+	}
+	token = strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw))
+	in.Hash = hashToken(token)
+	in.ID = in.Hash[:8]
+	in.Created = time.Now()
+	in.Expires = in.Created.Add(ttl)
+	unlock, err := lockMembers()
+	if err != nil {
+		return "", in, err
+	}
+	defer unlock()
+	if err := saveInvites(append(loadInvites(in.Created), in)); err != nil {
+		return "", in, err
+	}
+	return token, in, nil
+}
+
+// RevokeInvites drops the invite called id ("all": every one) and tells how
+// many went. Machines that already joined stay.
+func RevokeInvites(id string) (int, error) {
+	unlock, err := lockMembers()
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
+	list := loadInvites(time.Now())
+	keep := slices.DeleteFunc(slices.Clone(list), func(in Invite) bool { return id == "all" || in.ID == id })
+	if len(keep) == len(list) {
+		return 0, nil
+	}
+	return len(list) - len(keep), saveInvites(keep)
+}
+
+// Members lists the machines that joined this hub, by name.
+func Members() []Member {
+	entries, err := os.ReadDir(membersDir())
+	if err != nil {
+		return nil
+	}
+	var out []Member
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(membersDir(), e.Name()))
+		if err != nil {
+			continue
+		}
+		var m Member
+		if json.Unmarshal(data, &m) == nil && m.Name != "" && m.Name+".json" == e.Name() {
+			out = append(out, m)
+		}
+	}
+	slices.SortFunc(out, func(a, b Member) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+func saveMember(m Member) error {
+	if err := os.MkdirAll(membersDir(), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(memberPath(m.Name), append(data, '\n'), 0o600)
+}
+
+// forgetMember removes what the hub keeps of a member; callers hold the lock.
+func forgetMember(name string) error {
+	if err := os.Remove(memberPath(name)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	_ = os.Remove(RowsCachePath(name))
+	_ = os.Remove(apiStatePath(name))
+	return nil
+}
+
+// RemoveMember takes the member called name out of the fleet, and tells
+// whether there was one.
+func RemoveMember(name string) (bool, error) {
+	unlock, err := lockMembers()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if _, err := os.Stat(memberPath(name)); err != nil {
+		return false, nil
+	}
+	return true, forgetMember(name)
+}
+
+// removeMemberSeen removes the member called name unless it joined again
+// since seen.
+func removeMemberSeen(name string, seen time.Time) bool {
+	unlock, err := lockMembers()
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	for _, m := range Members() {
+		if m.Name == name && m.Seen.Equal(seen) {
+			return forgetMember(name) == nil
+		}
+	}
+	return false
+}
+
+// IsJoinHub tells whether this machine has invites out or members, so its
+// watch service must listen for them.
+func IsJoinHub() bool {
+	// Invites that still count: the file stays after its last one ran out.
+	if len(loadInvites(time.Now())) > 0 {
+		return true
+	}
+	entries, _ := os.ReadDir(membersDir())
+	return len(entries) > 0
+}
+
+// JoinRequest is what a machine sends to join.
+type JoinRequest struct {
+	Token   string `json:"token"`
+	Name    string `json:"name"` // the name it would like
+	User    string `json:"user"` // who to ssh in as
+	Version string `json:"version,omitempty"`
+}
+
+// JoinAnswer is what the hub says to a machine that joined.
+type JoinAnswer struct {
+	Name   string `json:"name"` // its name in the fleet: what it asked for, or that with -2, -3, ...
+	Hub    string `json:"hub"`  // the hub's own name
+	Forget int    `json:"forget_seconds"`
+}
+
+// JoinError is a no to a join, with the HTTP status for it.
+type JoinError struct {
+	Code int
+	Msg  string
+}
+
+func (e *JoinError) Error() string { return e.Msg }
+
+// MemberName makes a name a machine asked for safe to use as a file name, in
+// name@machine and on a command line.
+func MemberName(name string) string {
+	return config.Slugify(name, 40)
+}
+
+// loginName tells whether s can be the user of an ssh target: nothing ssh
+// or a shell would read as something else.
+func loginName(s string) bool {
+	if s == "" || len(s) > 64 || s[0] == '-' {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// Join makes the tailnet node caller, calling from ip, a member. taken are
+// the names it cannot have (the hub's own, machines in the config, groups).
+// A node that is a member already keeps its name and uses up nothing, so a
+// machine can join on every boot.
+func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Time) (JoinAnswer, error) {
+	if caller.NodeID == "" || net.ParseIP(ip) == nil {
+		return JoinAnswer{}, &JoinError{http.StatusForbidden, "who is calling?"}
+	}
+	if !loginName(req.User) {
+		return JoinAnswer{}, &JoinError{http.StatusBadRequest, fmt.Sprintf("%q is not a user name to ssh in as", config.Truncate(req.User, 70))}
+	}
+	want := MemberName(req.Name)
+	if want == "" {
+		want = MemberName(strings.Split(caller.Node, ".")[0])
+	}
+	if want == "" {
+		return JoinAnswer{}, &JoinError{http.StatusBadRequest, "join with a name (--name)"}
+	}
+	unlock, err := lockMembers()
+	if err != nil {
+		return JoinAnswer{}, err
+	}
+	defer unlock()
+	invites := loadInvites(now)
+	hash := hashToken(req.Token)
+	at := slices.IndexFunc(invites, func(in Invite) bool { return in.Hash == hash })
+	members := Members()
+	var m Member
+	if i := slices.IndexFunc(members, func(o Member) bool { return o.ID == caller.NodeID }); i >= 0 {
+		// A member already. Its invite may be used up or gone by now; one
+		// that still counts brings the settings it has now.
+		m = members[i]
+		if at >= 0 {
+			m.setFrom(invites[at])
+		}
+	} else {
+		if at < 0 {
+			return JoinAnswer{}, &JoinError{http.StatusForbidden, "this invite is not known here, is used up, or has run out: make a new one on the hub with agentctl machine invite"}
+		}
+		used := func(name string) bool {
+			// A group of an invite too, also of this one: --on <name> means
+			// the machine before the group, so the group could not be picked.
+			return name == "local" || name == "any" || name == "all" || slices.Contains(taken, name) ||
+				slices.ContainsFunc(invites, func(in Invite) bool { return in.Group == name }) ||
+				slices.ContainsFunc(members, func(o Member) bool { return o.Name == name })
+		}
+		name := want
+		for n := 2; used(name); n++ {
+			name = want + "-" + strconv.Itoa(n)
+		}
+		m = Member{Name: name, ID: caller.NodeID, Joined: now}
+		m.setFrom(invites[at])
+		if invites[at].Uses > 0 {
+			invites[at].Uses--
+		}
+	}
+	m.Node, m.Version, m.Seen = caller.Node, config.Truncate(req.Version, 60), now
+	m.Target = req.User + "@" + ip
+	m.API = net.JoinHostPort(ip, strconv.Itoa(APIPort))
+	// The member first: an invite that loses a use for nobody is worse than
+	// one that gave a use too many.
+	if err := saveMember(m); err != nil {
+		return JoinAnswer{}, err
+	}
+	if at >= 0 {
+		if err := saveInvites(slices.DeleteFunc(invites, func(in Invite) bool { return in.Uses == 0 })); err != nil {
+			return JoinAnswer{}, err
+		}
+	}
+	SaveAPIAddr(m.Name, m.API)
+	return JoinAnswer{Name: m.Name, Hub: LocalName(), Forget: m.Forget}, nil
+}
+
+func (m *Member) setFrom(in Invite) {
+	m.Invite, m.Group, m.Account, m.MaxAgents, m.MaxWorking, m.Repos, m.Forget =
+		in.ID, in.Group, in.Account, in.MaxAgents, in.MaxWorking, in.Repos, in.Forget
+}
+
+// Leave takes the member that is tailnet node id out, and gives its name
+// ("" when it was no member).
+func Leave(id string) (string, error) {
+	unlock, err := lockMembers()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	for _, m := range Members() {
+		if m.ID == id && id != "" {
+			return m.Name, forgetMember(m.Name)
+		}
+	}
+	return "", nil
+}
+
+// --- the hub's side of join, in its watch service ---
+
+// isJoinPath tells whether path is for machines that are not hubs of this
+// one: the invite lets them in, not hubs.json.
+func isJoinPath(path string) bool { return path == "/v1/join" || path == "/v1/leave" }
+
+func (s *APIServer) handleJoin(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	var req JoinRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, `send {"token", "name", "user"}`, http.StatusBadRequest)
+		return
+	}
+	caller, err := s.caller(r.Context(), r.RemoteAddr)
+	if err != nil {
+		http.Error(w, "who is calling? "+err.Error(), http.StatusForbidden)
+		return
+	}
+	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+	var taken []string
+	if s.deps.Taken != nil {
+		taken = s.deps.Taken()
+	}
+	ans, err := Join(caller, ip, req, taken, time.Now())
+	if je := (*JoinError)(nil); errors.As(err, &je) {
+		http.Error(w, je.Msg, je.Code)
+		return
+	}
+	if err != nil {
+		http.Error(w, "could not keep the member: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	fmt.Printf("%s  %s joined (%s)\n", time.Now().Format("15:04:05"), ans.Name, config.FirstNonEmpty(caller.Node, caller.NodeID))
+	writeAPIJSON(w, ans)
+}
+
+func (s *APIServer) handleLeave(w http.ResponseWriter, r *http.Request) {
+	caller, err := s.caller(r.Context(), r.RemoteAddr)
+	if err != nil {
+		http.Error(w, "who is calling? "+err.Error(), http.StatusForbidden)
+		return
+	}
+	name, err := Leave(caller.NodeID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if name != "" {
+		fmt.Printf("%s  %s left\n", time.Now().Format("15:04:05"), name)
+	}
+	writeAPIJSON(w, map[string]string{"name": name})
+}
+
+// --- the machine's side of join ---
+
+// HubAddr reads where a hub is: host or host:port, with the node API's port
+// when none is given.
+func HubAddr(s string) (host, port string, err error) {
+	s = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s), "http://"), "/")
+	if s == "" || strings.ContainsAny(s, "/ \t") {
+		return "", "", fmt.Errorf("%q is not a hub address (its tailnet name or address, as agentctl machine invite printed it)", s)
+	}
+	if h, p, err := net.SplitHostPort(s); err == nil {
+		return h, p, nil
+	}
+	return strings.Trim(s, "[]"), strconv.Itoa(APIPort), nil
+}
+
+// JoinHub asks the hub at addr (host or host:port) to let this machine in,
+// and gives the answer with the hub's tailnet node: the one tailscale whois
+// names for that address, not what the answer claims.
+func JoinHub(ctx context.Context, addr string, req JoinRequest) (JoinAnswer, Hub, error) {
+	hub, base, err := hubAt(ctx, addr)
+	if err != nil {
+		return JoinAnswer{}, Hub{}, err
+	}
+	if self, err := selfID(ctx); err == nil && self == hub.ID {
+		return JoinAnswer{}, Hub{}, errors.New("that is this machine: join from the machine that should run agents, with the hub's address")
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return JoinAnswer{}, Hub{}, err
+	}
+	var ans JoinAnswer
+	if err := postHub(ctx, base+"/v1/join", body, &ans); err != nil {
+		return JoinAnswer{}, Hub{}, err
+	}
+	if ans.Name == "" || ans.Name != MemberName(ans.Name) {
+		return JoinAnswer{}, Hub{}, fmt.Errorf("the hub gave a name agentctl cannot use (%q): is it a newer agentctl?", config.Truncate(ans.Name, 60))
+	}
+	hub.Name, hub.Added = config.FirstNonEmpty(MemberName(ans.Hub), hub.Name), time.Now()
+	return ans, hub, nil
+}
+
+// LeaveHub tells the hub at addr that this machine is gone.
+func LeaveHub(ctx context.Context, addr string) error {
+	_, base, err := hubAt(ctx, addr)
+	if err != nil {
+		return err
+	}
+	return postHub(ctx, base+"/v1/leave", []byte("{}"), nil)
+}
+
+// whoIs, selfID and lookupHost are swapped in tests.
+var (
+	whoIs      = WhoIs
+	selfID     = TailscaleID
+	lookupHost = net.DefaultResolver.LookupHost
+)
+
+// hubAt finds the tailnet node at addr.
+func hubAt(ctx context.Context, addr string) (Hub, string, error) {
+	host, port, err := HubAddr(addr)
+	if err != nil {
+		return Hub{}, "", err
+	}
+	ip := host
+	if net.ParseIP(host) == nil {
+		ips, err := lookupHost(ctx, host)
+		if err != nil || len(ips) == 0 {
+			return Hub{}, "", fmt.Errorf("cannot find %s: is this machine on the hub's tailnet? (tailscale status)", host)
+		}
+		ip = ips[0]
+		for _, c := range ips { // the tailnet address, IPv4: where the hub listens
+			if p := net.ParseIP(c); p != nil && p.To4() != nil {
+				ip = c
+				break
+			}
+		}
+	}
+	hostPort := net.JoinHostPort(ip, port)
+	who, err := whoIs(ctx, hostPort)
+	if err != nil {
+		return Hub{}, "", fmt.Errorf("%s is not a machine on this tailnet: %w", host, err)
+	}
+	return Hub{ID: who.NodeID, Name: strings.Split(who.Node, ".")[0], Addr: hostPort}, "http://" + hostPort, nil
+}
+
+func postHub(ctx context.Context, url string, body []byte, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(ProtocolHeader, strconv.Itoa(ProtocolVersion))
+	resp, err := apiClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("the hub does not answer: %w (does its watch service run, and does the Tailscale ACL let this machine reach tcp port %d there?)", err, APIPort)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("the hub said no: %s", config.FirstNonEmpty(strings.TrimSpace(string(data)), resp.Status))
+	}
+	if v == nil {
+		return nil
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(v); err != nil {
+		return fmt.Errorf("unexpected answer from the hub: %w", err)
+	}
+	return nil
+}
+
+// --- forgetting members that went away ---
+
+// awayTimes is how long the watch has seen each member offline. It counts
+// only time the watch was looking: a hub that slept through the night (a
+// laptop) has not seen its members away for a night.
+type awayTimes struct {
+	last   time.Time                // the look before this one
+	away   map[string]time.Duration // by member
+	joined map[string]time.Time     // the Seen each count is for
+}
+
+// maxAwayStep is the longest time between two looks that still counts:
+// looks come once a minute.
+const maxAwayStep = 2 * time.Minute
+
+// forgetGone removes the members the watch has seen offline for longer than
+// their invite allows, and gives their names.
+func (a *awayTimes) forgetGone(online func(name string) bool, now time.Time) []string {
+	if a.away == nil {
+		a.away, a.joined = map[string]time.Duration{}, map[string]time.Time{}
+	}
+	step := now.Sub(a.last)
+	if a.last.IsZero() || step < 0 || step > maxAwayStep {
+		step = 0 // the first look, or the watch was not looking (the hub slept)
+	}
+	a.last = now
+	var gone []string
+	live := map[string]bool{}
+	for _, m := range Members() {
+		live[m.Name] = true
+		if online(m.Name) || !a.joined[m.Name].Equal(m.Seen) {
+			// Online, or it joined (again) since the last look: from zero.
+			a.away[m.Name], a.joined[m.Name] = 0, m.Seen
+			continue
+		}
+		a.away[m.Name] += step
+		if m.Forget <= 0 || a.away[m.Name] < time.Duration(m.Forget)*time.Second {
+			continue
+		}
+		if removeMemberSeen(m.Name, m.Seen) {
+			gone = append(gone, m.Name)
+			live[m.Name] = false
+		}
+	}
+	for name := range a.away {
+		if !live[name] {
+			delete(a.away, name)
+			delete(a.joined, name)
+		}
+	}
+	return gone
+}

@@ -25,6 +25,8 @@ const machineUsage = `usage:
   agentctl machine list                       the machines and how they are
   agentctl machine add <ssh-target> [--label NAME] [--group G] [--account A]
                                               set a machine up (again: repairs it)
+  agentctl machine invite [--group G] ...     let machines join by themselves (agentctl node join
+                                              there); invite list, invite revoke <id|all>
   agentctl machine sync [name|--all]          push this agentctl, config and tokens
   agentctl machine remove <name> [--force] [--purge]
   agentctl machine tokens <account> [--show]  store the tokens machines with
@@ -39,6 +41,8 @@ func (a *app) machineCmd(args []string) error {
 		return a.machineList()
 	case "add":
 		return a.machineAdd(args[1:])
+	case "invite":
+		return a.machineInvite(args[1:])
 	case "sync":
 		return a.machineSync(args[1:])
 	case "remove", "rm":
@@ -66,6 +70,9 @@ func (a *app) machineList() error {
 		name := m.Name
 		if m.Local {
 			name += " (this)"
+		}
+		if m.Member {
+			name += " (joined)"
 		}
 		status, via, agents, load, ver, repos := "online", "-", "-", "-", "-", "-"
 		if res.Err != nil {
@@ -107,7 +114,7 @@ func (a *app) machineList() error {
 		}
 	}
 	if len(ms) == 1 {
-		fmt.Println("\nNo other machines yet. Add one with: agentctl machine add <ssh-target>")
+		fmt.Println("\nNo other machines yet. Add one with: agentctl machine add <ssh-target>, or let them join: agentctl machine invite")
 	}
 	return nil
 }
@@ -680,6 +687,19 @@ func (a *app) machineRemove(args []string) error {
 		if err := m.Run("node", "uninstall"); err != nil {
 			fmt.Printf("! %v\n", err)
 		}
+	}
+	if m.Member {
+		// It joined by itself: no herdr machine and no config section,
+		// only the hub's note of it.
+		if _, err := fleet.RemoveMember(m.Name); err != nil {
+			return err
+		}
+		fmt.Printf("Removed %s from the fleet.", m.Name)
+		if !purge {
+			fmt.Print(" Its agents keep running there, and it can join again with an invite; --purge also stops its watch service and removes its tokens.")
+		}
+		fmt.Println()
+		return nil
 	}
 	if m.ID == "" {
 		hms, _ := fleet.HerdrMachines()

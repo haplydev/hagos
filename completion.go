@@ -306,7 +306,7 @@ _agentctl() {
         list|ls)
           _arguments $common '--all[worktrees of all repos]' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns" json\:"for scripts"))' ;;
         machine|machines)
-          _arguments '1:action:((list\:"the machines" add\:"set a machine up" sync\:"push agentctl, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account"))' '*:machine:_agentctl_machines' ;;
+          _arguments '1:action:((list\:"the machines" add\:"set a machine up" invite\:"let machines join by themselves" sync\:"push agentctl, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account"))' '*:machine:_agentctl_machines' ;;
         doctor)
           _arguments $common '--all[every machine]' ;;
         config)
