@@ -74,7 +74,7 @@ type Member struct {
 
 // Machine is m as the rest of the fleet code knows machines.
 func (m Member) Machine() Machine {
-	return Machine{Name: m.Name, Target: m.Target, Member: true, Cfg: config.MachineConfig{
+	return Machine{Name: m.Name, Target: m.Target, Member: true, NodeID: m.ID, Cfg: config.MachineConfig{
 		Group: m.Group, Account: m.Account, MaxAgents: m.MaxAgents, MaxWorking: m.MaxWorking, Repos: m.Repos, Target: m.Target,
 	}}
 }
@@ -208,10 +208,10 @@ func saveMember(m Member) error {
 
 // forgetMember removes what the hub keeps of a member; callers hold the lock.
 func forgetMember(name string) error {
-	var target string
+	var gone Member
 	for _, m := range Members() {
 		if m.Name == name {
-			target = m.Target
+			gone = m
 		}
 	}
 	if err := os.Remove(memberPath(name)); err != nil && !os.IsNotExist(err) {
@@ -219,10 +219,43 @@ func forgetMember(name string) error {
 	}
 	_ = os.Remove(RowsCachePath(name))
 	_ = os.Remove(apiStatePath(name))
-	if target != "" {
-		dropHerdrMachine(name, target)
+	if gone.Target != "" {
+		dropHerdrMachine(name, gone.Target)
+		dropHostKeys(gone)
 	}
 	return nil
+}
+
+// --- host keys of members ---
+
+// MembersKnownHosts is where agentctl keeps the ssh host keys of members,
+// by node ID (HostKeyAlias): a new machine at an old one's tailnet address
+// never meets the old key, and short-lived machines do not fill your
+// ~/.ssh/known_hosts.
+func MembersKnownHosts() string { return filepath.Join(config.StateDir(), "fleet", "known_hosts") }
+
+// hostKeyAlias is the name a member's host key is kept under.
+func hostKeyAlias(nodeID string) string { return "agentctl-node-" + nodeID }
+
+// dropHostKeys forgets the host keys of a member that is gone: agentctl's,
+// and the one in ~/.ssh/known_hosts for its address, which Herdr's ssh and
+// yours use (a new machine may get that address).
+func dropHostKeys(m Member) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if m.ID != "" {
+		if _, err := os.Stat(MembersKnownHosts()); err == nil {
+			_ = runTool(ctx, "ssh-keygen", "-R", hostKeyAlias(m.ID), "-f", MembersKnownHosts())
+		}
+	}
+	host, _ := SSHHost(m.Target)
+	host = host[strings.LastIndex(host, "@")+1:]
+	home, _ := os.UserHomeDir()
+	if known := filepath.Join(home, ".ssh", "known_hosts"); host != "" && home != "" {
+		if _, err := os.Stat(known); err == nil {
+			_ = runTool(ctx, "ssh-keygen", "-R", host, "-f", known)
+		}
+	}
 }
 
 // --- the member in the hub's Herdr ---
@@ -232,18 +265,19 @@ func forgetMember(name string) error {
 // and removes it when the member is forgotten or removed. A Herdr machine
 // you saved yourself under that name, for another target, is left alone.
 
-// herdrRun runs herdr with args. Tests replace it; while they fake herdr's
-// machine list (AGENTCTL_MACHINES), the real herdr never runs.
-var herdrRun = func(ctx context.Context, args ...string) error {
+// runTool runs herdr or ssh-keygen for the hub's notes of its members.
+// Tests replace it; while they fake herdr's machine list
+// (AGENTCTL_MACHINES), the real tools never run.
+var runTool = func(ctx context.Context, name string, args ...string) error {
 	if os.Getenv("AGENTCTL_MACHINES") != "" {
 		return nil
 	}
-	if _, err := exec.LookPath("herdr"); err != nil {
+	if _, err := exec.LookPath(name); err != nil {
 		return nil
 	}
-	out, err := exec.CommandContext(ctx, "herdr", args...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("herdr %s: %v: %s", strings.Join(args, " "), err, config.LastLine(strings.TrimSpace(string(out))))
+		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, config.LastLine(strings.TrimSpace(string(out))))
 	}
 	return nil
 }
@@ -275,7 +309,7 @@ func SaveHerdrMachine(name string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	return herdrRun(ctx, "machine", "add", m.Target, "--label", m.Name)
+	return runTool(ctx, "herdr", "machine", "add", m.Target, "--label", m.Name)
 }
 
 // dropHerdrMachine removes the Herdr machine saved for a member: the one
@@ -285,7 +319,7 @@ func dropHerdrMachine(name, target string) {
 	for _, hm := range hms {
 		if hm.Label == name && hm.Target == target {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			if err := herdrRun(ctx, "machine", "remove", hm.ID); err != nil {
+			if err := runTool(ctx, "herdr", "machine", "remove", hm.ID); err != nil {
 				fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
 			}
 			cancel()

@@ -20,6 +20,7 @@ func membersHome(t *testing.T) {
 	t.Helper()
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir()) // never your ~/.ssh
 	t.Setenv("AGENTCTL_MACHINE", "hub-1")
 	t.Setenv("AGENTCTL_MACHINES", "[]")
 }
@@ -297,12 +298,12 @@ func TestForgetGone(t *testing.T) {
 func TestMemberHerdrMachine(t *testing.T) {
 	membersHome(t)
 	var calls []string
-	real := herdrRun
-	herdrRun = func(_ context.Context, args ...string) error {
-		calls = append(calls, strings.Join(args, " "))
+	real := runTool
+	runTool = func(_ context.Context, name string, args ...string) error {
+		calls = append(calls, name+" "+strings.Join(args, " "))
 		return nil
 	}
-	t.Cleanup(func() { herdrRun = real })
+	t.Cleanup(func() { runTool = real })
 	token := mustInvite(t, Invite{Uses: -1}, time.Hour)
 	for i, name := range []string{"box", "mine"} {
 		if _, err := Join(Caller{NodeID: "n" + strconv.Itoa(i)}, "100.64.0."+strconv.Itoa(i+1), JoinRequest{Token: token, Name: name, User: "dev"}, nil, time.Now()); err != nil {
@@ -319,7 +320,7 @@ func TestMemberHerdrMachine(t *testing.T) {
 	if err := SaveHerdrMachine("mine"); err == nil {
 		t.Error("saved over your own Herdr machine")
 	}
-	if want := "machine add dev@100.64.0.1 --label box"; strings.Join(calls, "; ") != want {
+	if want := "herdr machine add dev@100.64.0.1 --label box"; strings.Join(calls, "; ") != want {
 		t.Fatalf("herdr calls %q, want %q", calls, want)
 	}
 
@@ -336,8 +337,52 @@ func TestMemberHerdrMachine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if want := "machine remove h1"; strings.Join(calls, "; ") != want {
+	if want := "herdr machine remove h1"; strings.Join(calls, "; ") != want {
 		t.Fatalf("herdr calls %q, want %q", calls, want)
+	}
+}
+
+// A member's host key goes by its node ID, so a new machine at a gone one's
+// address never meets the old key; when it is forgotten, its keys go (#178).
+func TestMemberHostKeys(t *testing.T) {
+	membersHome(t)
+	var calls []string
+	real := runTool
+	runTool = func(_ context.Context, name string, args ...string) error {
+		if name == "ssh-keygen" {
+			calls = append(calls, strings.Join(args, " "))
+		}
+		return nil
+	}
+	t.Cleanup(func() { runTool = real })
+	token := mustInvite(t, Invite{Uses: -1}, time.Hour)
+	if _, err := Join(Caller{NodeID: "nAbC"}, "100.64.0.7", JoinRequest{Token: token, Name: "box", User: "dev"}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m := Members()[0].Machine()
+	args := strings.Join(m.SSHArgs(false), " ")
+	if !strings.Contains(args, "HostKeyAlias=agentctl-node-nAbC") || !strings.Contains(args, "UserKnownHostsFile="+MembersKnownHosts()) {
+		t.Fatalf("ssh args do not key the host by node: %s", args)
+	}
+	if args := strings.Join((Machine{Name: "vm", Target: "dev@vm"}).SSHArgs(false), " "); strings.Contains(args, "HostKeyAlias") {
+		t.Errorf("a machine from machine add got a host key alias: %s", args)
+	}
+
+	home, _ := os.UserHomeDir()
+	for _, f := range []string{MembersKnownHosts(), home + "/.ssh/known_hosts"} {
+		if err := os.MkdirAll(f[:strings.LastIndex(f, "/")], 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := RemoveMember("box"); err != nil {
+		t.Fatal(err)
+	}
+	want := "-R agentctl-node-nAbC -f " + MembersKnownHosts() + "; -R 100.64.0.7 -f " + home + "/.ssh/known_hosts"
+	if got := strings.Join(calls, "; "); got != want {
+		t.Errorf("ssh-keygen calls:\n got  %s\n want %s", got, want)
 	}
 }
 

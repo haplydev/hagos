@@ -44,7 +44,8 @@ type Machine struct {
 	Target  string // ssh target
 	Session string // herdr session on the machine
 	Local   bool
-	Member  bool // it joined by itself (members.go): no config section, no herdr machine
+	Member  bool   // it joined by itself (members.go): no config section
+	NodeID  string // a member's tailscale node ID: its ssh host key is kept by it
 	Cfg     config.MachineConfig
 }
 
@@ -290,6 +291,12 @@ func (m Machine) SSHArgs(tty bool) []string {
 		// A new VM is trusted on first contact; a changed key still fails.
 		"-o", "StrictHostKeyChecking=accept-new",
 	}
+	if m.NodeID != "" {
+		// A member's host key goes by its node ID, not its address: a new
+		// machine may get the address of one that is gone.
+		_ = os.MkdirAll(filepath.Dir(MembersKnownHosts()), 0o755)
+		args = append(args, "-o", "HostKeyAlias="+hostKeyAlias(m.NodeID), "-o", "UserKnownHostsFile="+MembersKnownHosts())
+	}
 	if tty {
 		args = append(args, "-t")
 	} else {
@@ -362,6 +369,9 @@ func (m Machine) SSHError(err error, stderr string) error {
 		switch {
 		case strings.Contains(stderr, "IDENTIFICATION HAS CHANGED") || strings.Contains(stderr, "Host key verification failed"):
 			fix = fmt.Sprintf("a new machine with the same name? If so: ssh-keygen -R %s", bare)
+			if m.NodeID != "" {
+				fix = fmt.Sprintf("its host key changed, though the tailnet says it is the same node. If it was set up again: ssh-keygen -R %s -f %s", hostKeyAlias(m.NodeID), MembersKnownHosts())
+			}
 		case strings.Contains(stderr, "Permission denied"):
 			fix = fmt.Sprintf("your key is not accepted there; run `ssh %s true` in a terminal to see what it needs", host)
 		case strings.Contains(stderr, "Could not resolve") || strings.Contains(stderr, "timed out") || strings.Contains(stderr, "No route"):
