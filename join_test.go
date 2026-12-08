@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -149,5 +150,83 @@ func TestNodeJoinAndLeave(t *testing.T) {
 	}
 	if len(fleet.Members()) != 0 {
 		t.Errorf("a half join left a member: %+v", fleet.Members())
+	}
+}
+
+// A bare machine joins and takes the setup: the hub's config, the tokens
+// its invite carries, and the hub's build. Later the watch takes what
+// changed (#165).
+func TestNodeJoinTakesSetup(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AGENTCTL_MACHINE", "hub-1")
+	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("AGENTCTL_JOIN_TOKEN", "")
+	ts := filepath.Join(t.TempDir(), "tailscale")
+	script := "#!/bin/sh\ncase \"$1\" in whois) echo '{\"Node\":{\"StableID\":\"nBOX\",\"Name\":\"box.tail.ts.net.\"},\"UserProfile\":{\"LoginName\":\"you\"}}' ;; *) exit 1 ;; esac\n"
+	if err := os.WriteFile(ts, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTCTL_TAILSCALE", ts)
+
+	build := filepath.Join(t.TempDir(), "agentctl-build")
+	if err := os.WriteFile(build, []byte("the hub's build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	self := filepath.Join(t.TempDir(), "agentctl")
+	if err := os.WriteFile(self, []byte("an old build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	real := selfPath
+	selfPath = func() (string, error) { return self, nil }
+	t.Cleanup(func() { selfPath = real })
+
+	hubConfig := hubStamp + "hub-1, agentctl x, %s\n# Written by agentctl machine sync.\n\nharness = %q\n"
+	harness := "claude"
+	srv := httptest.NewServer(fleet.NewAPIServer(fleet.APIDeps{
+		Taken: func() []string { return []string{"hub-1"} },
+		Setup: fleet.SetupDeps{
+			Setup: func(m fleet.Member) (fleet.Setup, error) {
+				return fleet.Setup{
+					Config:   fmt.Sprintf(hubConfig, time.Now().Format(time.RFC3339Nano), harness),
+					Identity: []byte(`{}`),
+					Tokens:   map[string]string{"LINEAR_API_KEY": "lin-1"},
+				}, nil
+			},
+			Binary: func(goos, goarch string) (string, string, error) { return build, "20991231.2359-abc", nil },
+		},
+	}).Handler())
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	token, _, err := fleet.NewInvite(fleet.Invite{Account: "personal", Tokens: true, Uses: 1}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := nodeJoin([]string{addr, token, "--no-watch"}); err != nil {
+		t.Fatal(err)
+	}
+	hubToml := filepath.Join(config.ConfigHome(), config.HubConfigFile)
+	if data, _ := os.ReadFile(hubToml); !strings.Contains(string(data), `harness = "claude"`) {
+		t.Fatalf("hub.toml = %q", data)
+	}
+	if got := readSecrets()["LINEAR_API_KEY"]; got != "lin-1" {
+		t.Fatalf("token = %q", got)
+	}
+	if data, _ := os.ReadFile(self); string(data) != "the hub's build" {
+		t.Fatalf("agentctl = %q, want the hub's build", data)
+	}
+
+	// The watch: only the stamp changed, so hub.toml stays; then the config.
+	before, _ := os.ReadFile(hubToml)
+	(&hubSync{}).tick()
+	if after, _ := os.ReadFile(hubToml); string(after) != string(before) {
+		t.Fatal("hub.toml written again for a new stamp only")
+	}
+	harness = "codex"
+	(&hubSync{}).tick()
+	if data, _ := os.ReadFile(hubToml); !strings.Contains(string(data), `harness = "codex"`) {
+		t.Fatalf("hub.toml after a change on the hub = %q", data)
 	}
 }

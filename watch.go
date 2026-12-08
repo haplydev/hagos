@@ -395,6 +395,8 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	every(ctx, "auto gc", autoGCTick*watchInterval, func() {
 		a.autoGC(nil) // all of it, also what the fast path cannot see
 	})
+	// A member takes its hub's config, tokens and build by itself.
+	every(ctx, "hub setup", hubSetupTick, (&hubSync{}).tick)
 }
 
 // localAgentEvent sends the blocked or done event of an agent on this
