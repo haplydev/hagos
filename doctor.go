@@ -105,6 +105,13 @@ func (a *app) doctor() error {
 		d.tool("hunk", []string{"--version"}, false, "brew install hunk", "for the diff tab in new worktrees")
 	} else {
 		d.ok("not on Linux: local names and notifications (the hub has them)")
+		tools := append([]string{"agentctl"}, requiredKinds...)
+		if missing := shellMisses(tools); len(missing) > 0 {
+			d.fail("agents' shell does not find "+strings.Join(missing, ", ")+" (a new interactive shell with only the system PATH, as Herdr starts it)",
+				"agentctl machine sync on the hub (it puts ~/.local/bin in ~/.bashrc), or add their folder to PATH in ~/.bashrc")
+		} else {
+			d.ok("agents' shell finds " + strings.Join(tools, ", "))
+		}
 	}
 	if secrets := readSecrets(); len(secrets) > 0 {
 		d.section("Tokens from the hub (" + config.Tilde(secretsPath()) + ")")
@@ -356,6 +363,35 @@ func (d *doctorReport) agent(kind string) {
 		return
 	}
 	d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the "+harness.Name(kind)+" harness")
+}
+
+// systemPATH is the PATH a service or a plain `ssh host cmd` gets on Linux:
+// what the Herdr server, and so every pane, starts with.
+const systemPATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+// shellMisses says which of tools an agent's shell does not find: a new
+// interactive shell (it reads ~/.bashrc) with only the system PATH. Not
+// this process's PATH, which may come from a login shell and hide it.
+func shellMisses(tools []string) []string {
+	sh := config.FirstNonEmpty(os.Getenv("SHELL"), "bash")
+	home, _ := os.UserHomeDir()
+	var script strings.Builder
+	for _, t := range tools {
+		fmt.Fprintf(&script, "command -v %s >/dev/null 2>&1 || echo agentctl-missing:%s\n", config.ShellQuote(t), t)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, sh, "-ic", script.String())
+	cmd.Env = []string{"HOME=" + home, "USER=" + os.Getenv("USER"), "SHELL=" + sh, "TERM=dumb", "PATH=" + systemPATH}
+	cmd.Stdin = nil
+	out, _ := cmd.Output()
+	var missing []string
+	for line := range strings.Lines(string(out)) {
+		if t, ok := strings.CutPrefix(strings.TrimSpace(line), "agentctl-missing:"); ok {
+			missing = append(missing, t)
+		}
+	}
+	return missing
 }
 
 // tool checks that a command runs and shows its version. Required tools

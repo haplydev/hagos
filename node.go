@@ -191,33 +191,48 @@ func secretsRCLine() string {
 // shellLoadsSecrets makes your shell read the tokens: herdr starts agents
 // in a shell, so every agent, and you over ssh, gets them, while they never
 // show up in a command line.
-func shellLoadsSecrets() error {
-	home, _ := os.UserHomeDir()
-	var rcs []string
+func shellLoadsSecrets() error { return addRCLine(secretsRCLine(), "loads the tokens") }
+
+// localBinRCLine puts ~/.local/bin in PATH, where machine add installs
+// agentctl, herdr and claude. Ubuntu's ~/.profile adds it only in login
+// shells, and only when the folder was there at login; agents run in an
+// interactive shell under a Herdr server started over plain ssh, and would
+// find none of them.
+const localBinRCLine = `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac # agentctl: agentctl, herdr and claude for agents`
+
+// shellFindsLocalBin makes your shell find what machine add installs.
+func shellFindsLocalBin() error { return addRCLine(localBinRCLine, "finds ~/.local/bin") }
+
+// rcFiles are the rc files of your shell that agents' shells read.
+func rcFiles() []string {
 	switch filepath.Base(os.Getenv("SHELL")) {
 	case "zsh":
-		rcs = []string{".zshrc"}
+		return []string{".zshrc"}
 	case "bash":
-		rcs = []string{".bashrc"}
-	default:
-		rcs = []string{".bashrc", ".zshrc"}
+		return []string{".bashrc"}
 	}
-	for _, rc := range rcs {
+	return []string{".bashrc", ".zshrc"}
+}
+
+// addRCLine adds line to the end of your shell's rc files, once.
+func addRCLine(line, what string) error {
+	home, _ := os.UserHomeDir()
+	for _, rc := range rcFiles() {
 		path := filepath.Join(home, rc)
 		data, _ := os.ReadFile(path)
-		if strings.Contains(string(data), secretsRCLine()) {
+		if strings.Contains(string(data), line) {
 			continue
 		}
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(f, "\n%s\n", secretsRCLine())
+		_, err = fmt.Fprintf(f, "\n%s\n", line)
 		f.Close()
 		if err != nil {
 			return err
 		}
-		fmt.Printf("~/%s now loads the tokens\n", rc)
+		fmt.Printf("~/%s now %s\n", rc, what)
 	}
 	return nil
 }
@@ -379,6 +394,11 @@ func (a *app) nodeSetup() error {
 			if os.MkdirAll(filepath.Dir(path), 0o755) == nil && os.WriteFile(path, []byte(f.text), 0o644) == nil {
 				fmt.Println("copied ~/" + f.rel)
 			}
+		}
+	}
+	if runtime.GOOS == "linux" {
+		if err := shellFindsLocalBin(); err != nil {
+			fmt.Printf("! %v\n", err)
 		}
 	}
 	if _, err := ensureSkill(); err != nil {
