@@ -260,6 +260,19 @@ func AgentStarted(dir string) (t time.Time, ok bool) {
 	return t, ok
 }
 
+// WorktreeBorn is when git made the worktree at dir: git worktree add
+// writes its .git file once. A worktree removed and made again at the same
+// path has another. ok is false in a main checkout (.git is a folder).
+func WorktreeBorn(dir string) (t time.Time, ok bool) {
+	_ = InRoot(dir, func(root *os.Root) error {
+		if info, err := root.Lstat(".git"); err == nil && info.Mode().IsRegular() {
+			t, ok = info.ModTime(), true
+		}
+		return nil
+	})
+	return t, ok
+}
+
 func samePath(a, b string) bool {
 	if a == b {
 		return true

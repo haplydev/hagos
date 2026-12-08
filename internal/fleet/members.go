@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -55,10 +56,11 @@ type Invite struct {
 // Member is a machine that joined.
 type Member struct {
 	Name       string    `json:"name"`
-	ID         string    `json:"id"`             // tailscale's stable node ID
-	Node       string    `json:"node,omitempty"` // its name on the tailnet
-	Target     string    `json:"target"`         // ssh target: user@tailnet-ip
-	API        string    `json:"api"`            // its node API: tailnet-ip:port
+	ID         string    `json:"id"`                     // tailscale's stable node ID
+	Node       string    `json:"node,omitempty"`         // its name on the tailnet
+	Target     string    `json:"target"`                 // ssh target: user@tailnet-ip
+	Saved      string    `json:"herdr_target,omitempty"` // the target the hub saved in Herdr for it
+	API        string    `json:"api"`                    // its node API: tailnet-ip:port
 	Version    string    `json:"version,omitempty"`
 	Invite     string    `json:"invite,omitempty"` // the ID of the invite it came in with
 	Group      string    `json:"group,omitempty"`
@@ -73,7 +75,7 @@ type Member struct {
 
 // Machine is m as the rest of the fleet code knows machines.
 func (m Member) Machine() Machine {
-	return Machine{Name: m.Name, Target: m.Target, Member: true, Cfg: config.MachineConfig{
+	return Machine{Name: m.Name, Target: m.Target, Member: true, NodeID: m.ID, Cfg: config.MachineConfig{
 		Group: m.Group, Account: m.Account, MaxAgents: m.MaxAgents, MaxWorking: m.MaxWorking, Repos: m.Repos, Target: m.Target,
 	}}
 }
@@ -207,12 +209,185 @@ func saveMember(m Member) error {
 
 // forgetMember removes what the hub keeps of a member; callers hold the lock.
 func forgetMember(name string) error {
+	var gone Member
+	for _, m := range Members() {
+		if m.Name == name {
+			gone = m
+		}
+	}
 	if err := os.Remove(memberPath(name)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	_ = os.Remove(RowsCachePath(name))
 	_ = os.Remove(apiStatePath(name))
+	if gone.Target != "" {
+		dropHerdrMachine(name, config.FirstNonEmpty(gone.Saved, gone.Target))
+		dropHostKeys(gone)
+	}
 	return nil
+}
+
+// --- host keys of members ---
+
+// MembersKnownHosts is where agentctl keeps the ssh host keys of members,
+// by node ID (HostKeyAlias): a new machine at an old one's tailnet address
+// never meets the old key, and short-lived machines do not fill your
+// ~/.ssh/known_hosts.
+func MembersKnownHosts() string { return filepath.Join(config.StateDir(), "fleet", "known_hosts") }
+
+// hostKeyAlias is the name a member's host key is kept under. ssh writes
+// host names in lower case, so it is lower case already.
+func hostKeyAlias(nodeID string) string { return "agentctl-node-" + strings.ToLower(nodeID) }
+
+// dropHostKeys forgets the host keys of a member that is gone: agentctl's,
+// and the one in ~/.ssh/known_hosts for its address, which Herdr's ssh and
+// yours use (a new machine may get that address).
+func dropHostKeys(m Member) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if m.ID != "" {
+		if _, err := os.Stat(MembersKnownHosts()); err == nil {
+			_ = runTool(ctx, "ssh-keygen", "-R", hostKeyAlias(m.ID), "-f", MembersKnownHosts())
+		}
+	}
+	dropKnownHost(ctx, m.Target)
+	if m.Saved != m.Target {
+		dropKnownHost(ctx, m.Saved)
+	}
+}
+
+// dropKnownHost removes target's address from ~/.ssh/known_hosts, where
+// the hub's ssh for Herdr put it (SaveHerdrMachine).
+func dropKnownHost(ctx context.Context, target string) {
+	host, _ := SSHHost(target)
+	host = host[strings.LastIndex(host, "@")+1:]
+	home, _ := os.UserHomeDir()
+	if known := filepath.Join(home, ".ssh", "known_hosts"); host != "" && home != "" {
+		if _, err := os.Stat(known); err == nil {
+			_ = runTool(ctx, "ssh-keygen", "-R", host, "-f", known)
+		}
+	}
+}
+
+// --- the member in the hub's Herdr ---
+
+// A member is a Herdr machine on the hub too, so Herdr's sidebar shows its
+// workspaces and you can go there. The hub saves it when the member joins
+// and removes it when the member is forgotten or removed. A Herdr machine
+// you saved yourself under that name, for another target, is left alone;
+// one the hub saved for an old target (the member joined again as another
+// user or from another address) is replaced.
+
+// runTool runs herdr or ssh-keygen for the hub's notes of its members.
+// Tests replace it; while they fake herdr's machine list
+// (AGENTCTL_MACHINES), the real tools never run.
+var runTool = func(ctx context.Context, name string, args ...string) error {
+	if os.Getenv("AGENTCTL_MACHINES") != "" {
+		return nil
+	}
+	if _, err := exec.LookPath(name); err != nil {
+		return nil
+	}
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s %s: %v: %s", name, strings.Join(args, " "), err, config.LastLine(strings.TrimSpace(string(out))))
+	}
+	return nil
+}
+
+// SaveHerdrMachine saves the member called name as a Herdr machine here,
+// unless Herdr has one by that name. Herdr is installed and its server runs
+// there (the member's watch service starts it), so herdr asks nothing.
+func SaveHerdrMachine(name string) error {
+	var m Member
+	for _, mm := range Members() {
+		if mm.Name == name {
+			m = mm
+		}
+	}
+	if m.Target == "" || !herdrHere() {
+		return nil // no Herdr here: no host key to take for it either
+	}
+	hms, err := HerdrMachines()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, hm := range hms {
+		if hm.Label != m.Name {
+			continue
+		}
+		if hm.Target == m.Target {
+			return nil
+		}
+		if m.Saved == "" || hm.Target != m.Saved {
+			return fmt.Errorf("Herdr has a machine %s for %s already, so %s (%s) is not in Herdr", hm.Label, hm.Target, m.Name, m.Target)
+		}
+		// The hub saved it for where the member was before: replace it.
+		if err := runTool(ctx, "herdr", "machine", "remove", hm.ID); err != nil {
+			return err
+		}
+		dropKnownHost(ctx, m.Saved)
+	}
+	// Herdr's ssh checks host keys strictly, and a member is new to this
+	// hub's ~/.ssh/known_hosts. Take its key on first contact, as agentctl
+	// does: it just showed the tailnet who it is (join). Forgetting it
+	// removes the key again (dropHostKeys).
+	host, port := SSHHost(m.Target)
+	args := []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10"}
+	if port != "" {
+		args = append(args, "-p", port)
+	}
+	if err := runTool(ctx, SSHProgram(), append(args, host, "true")...); err != nil {
+		return fmt.Errorf("%s is not in Herdr: %w", m.Name, err)
+	}
+	if err := runTool(ctx, "herdr", "machine", "add", m.Target, "--label", m.Name); err != nil {
+		return err
+	}
+	return noteSaved(m.Name, m.Target)
+}
+
+// herdrHere tells whether this hub has Herdr to save members in. The tests
+// fake Herdr with AGENTCTL_MACHINES.
+func herdrHere() bool {
+	if os.Getenv("AGENTCTL_MACHINES") != "" {
+		return true
+	}
+	_, err := exec.LookPath("herdr")
+	return err == nil
+}
+
+// noteSaved writes down that the hub saved the member called name in
+// Herdr for target, so it knows the entry for its own later.
+func noteSaved(name, target string) error {
+	unlock, err := lockMembers()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	for _, m := range Members() {
+		if m.Name == name && m.Saved != target {
+			m.Saved = target
+			return saveMember(m)
+		}
+	}
+	return nil
+}
+
+// dropHerdrMachine removes the Herdr machine saved for a member: the one
+// with its name and target.
+func dropHerdrMachine(name, target string) {
+	hms, _ := HerdrMachines()
+	for _, hm := range hms {
+		if hm.Label == name && hm.Target == target {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if err := runTool(ctx, "herdr", "machine", "remove", hm.ID); err != nil {
+				fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
+			}
+			cancel()
+		}
+	}
 }
 
 // RemoveMember takes the member called name out of the fleet, and tells
@@ -427,6 +602,13 @@ func (s *APIServer) handleJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Printf("%s  %s joined (%s)\n", time.Now().Format("15:04:05"), ans.Name, config.FirstNonEmpty(caller.Node, caller.NodeID))
 	writeAPIJSON(w, ans)
+	// After the answer: herdr reaches the member over ssh, which takes a
+	// moment, and the member waits for nothing of it.
+	go func() {
+		if err := SaveHerdrMachine(ans.Name); err != nil {
+			fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
+		}
+	}()
 }
 
 func (s *APIServer) handleLeave(w http.ResponseWriter, r *http.Request) {

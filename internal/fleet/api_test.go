@@ -376,3 +376,17 @@ func TestSSHSwitchesToAPIWhenUsable(t *testing.T) {
 		t.Errorf("after the wait: end %d, want a switch to the API", end)
 	}
 }
+
+// At boot the watch service often starts before Tailscale has an address:
+// the node API looks again soon, not after a minute (#176).
+func TestServeRetry(t *testing.T) {
+	want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute, time.Minute, time.Minute}
+	for tries, w := range want {
+		if got := serveRetry(tries); got != w {
+			t.Errorf("serveRetry(%d) = %s, want %s", tries, got, w)
+		}
+	}
+	if got := serveRetry(-1); got != time.Minute {
+		t.Errorf("listening: serveRetry(-1) = %s, want a minute", got)
+	}
+}

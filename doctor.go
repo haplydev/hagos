@@ -72,27 +72,7 @@ func (a *app) doctor() error {
 	}
 	d.checkBackend(a.h)
 	d.tool("git", []string{"--version"}, true, "brew install git", "")
-	requiredKinds := uniq([]string{a.cfg.Kind(), harness.Kind(a.cfg.ReviewHarness)})
-	userHome, _ := os.UserHomeDir()
-	for _, kind := range requiredKinds {
-		d.agent(kind)
-		if h, ok := harness.For(kind); ok && h.SkillDir != "" && h.SkillPath(userHome) == "" {
-			d.warn(h.Name+" has not been set up yet, so it has no agentctl skill", "run "+h.Kind+" once and log in")
-		}
-	}
-	if a.cfg.ReviewHarness == "" && a.cfg.Kind() != "codex" {
-		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_harness chooses")
-	}
-	// The other harnesses that are installed, so you know you can use them.
-	for _, h := range harness.All() {
-		if !h.Installed() || slices.Contains(requiredKinds, h.Kind) || (h.Kind == "codex" && a.cfg.ReviewHarness == "") {
-			continue
-		}
-		d.tool(h.Kind, []string{"--version"}, false, "", "use it with --harness "+h.Name)
-		if h.SkillDir != "" && h.SkillPath(userHome) == "" {
-			d.warn(h.Name+" has not been set up yet, so it has no agentctl skill", "run "+h.Kind+" once and log in")
-		}
-	}
+	requiredKinds := d.checkHarnesses(a.cfg)
 	if d.tool("gh", []string{"--version"}, false, "brew install gh", "needed for ship and gc") {
 		if exec.Command("gh", "auth", "status").Run() != nil {
 			d.warn("gh is not logged in (ship and gc need it)", "gh auth login")
@@ -104,7 +84,16 @@ func (a *app) doctor() error {
 		d.tool("terminal-notifier", []string{"-version"}, false, "brew install terminal-notifier", "so clicking a notification jumps to the agent")
 		d.tool("hunk", []string{"--version"}, false, "brew install hunk", "for the diff tab in new worktrees")
 	} else {
-		d.ok("not on Linux: local names and notifications (the hub has them)")
+		d.ok("on Linux: no local names or notifications here (the hub has them)")
+		tools := append([]string{"agentctl"}, requiredKinds...)
+		if missing, err := shellMisses(tools); err != nil {
+			d.warn("could not check what agents' shell finds: "+err.Error(), "check that $SHELL runs and ~/.bashrc does not wait for input")
+		} else if len(missing) > 0 {
+			d.fail("agents' shell does not find "+strings.Join(missing, ", ")+" (a new interactive shell with only the system PATH, as Herdr starts it)",
+				"agentctl machine sync on the hub (it puts ~/.local/bin in ~/.bashrc), or add their folder to PATH in ~/.bashrc")
+		} else {
+			d.ok("agents' shell finds " + strings.Join(tools, ", "))
+		}
 	}
 	if secrets := readSecrets(); len(secrets) > 0 {
 		d.section("Tokens from the hub (" + config.Tilde(secretsPath()) + ")")
@@ -126,6 +115,7 @@ func (a *app) doctor() error {
 	var ignored []string // keys of hub.toml this agentctl skips
 	home := filepath.Join(config.ConfigHome(), "config.toml")
 	homeText, err := os.ReadFile(home)
+	ownSections := config.SectionNames(string(homeText))
 	hubText, hubErr := os.ReadFile(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if hubErr == nil {
 		first, _, _ := strings.Cut(string(hubText), "\n")
@@ -158,6 +148,7 @@ func (a *app) doctor() error {
 	for _, kr := range config.KnownRepos(a.cfg) {
 		known[kr.Name] = true
 	}
+	var notHere []string // repos of the hub's config this machine does not have
 	for _, name := range config.SectionNames(string(homeText)) {
 		r := &git.Repo{Name: name}
 		for _, kr := range config.KnownRepos(a.cfg) {
@@ -166,6 +157,10 @@ func (a *app) doctor() error {
 			}
 		}
 		if !known[name] {
+			if hubErr == nil && !slices.Contains(ownSections, name) {
+				notHere = append(notHere, name) // the hub's repo: one line below
+				continue
+			}
 			d.warn(fmt.Sprintf("[repos.%s] is configured, but no repo %s was found in %s", name, name, strings.Join(a.cfg.ReposDirs, ", ")),
 				"set path in [repos."+name+"] or repos_dirs")
 			continue
@@ -179,6 +174,9 @@ func (a *app) doctor() error {
 				d.checkAutonomy(name, cfg) // this repo's comes under "This repo"
 			}
 		}
+	}
+	if len(notHere) > 0 {
+		d.ok(fmt.Sprintf("%d of the hub's repos are not here (%s): machine add on the hub clones the ones you want", len(notHere), strings.Join(notHere, ", ")))
 	}
 	if slices.Sort(ignored); len(ignored) > 0 {
 		d.warn(ignoredKeys(slices.Compact(ignored)), updateNode)
@@ -356,6 +354,83 @@ func (d *doctorReport) agent(kind string) {
 		return
 	}
 	d.tool(kind, []string{"--version"}, true, "install the "+kind+" CLI", "the "+harness.Name(kind)+" harness")
+}
+
+// checkHarnesses checks the agent CLIs: the one agents run, the one that
+// reviews, and the others that are installed. It gives the ones agents need
+// here: the agent, and the reviewer when reviews start by themselves
+// (auto_review). Else only agentctl review needs the reviewer: a warning.
+func (d *doctorReport) checkHarnesses(cfg config.Config) []string {
+	reviewKind := harness.Kind(cfg.ReviewHarness)
+	requiredKinds := []string{cfg.Kind()}
+	if cfg.AutoReview {
+		requiredKinds = uniq(append(requiredKinds, reviewKind))
+	}
+	shown := slices.Clone(requiredKinds)
+	userHome, _ := os.UserHomeDir()
+	for _, kind := range requiredKinds {
+		d.agent(kind)
+		if h, ok := harness.For(kind); ok && h.SkillDir != "" && h.SkillPath(userHome) == "" {
+			d.warn(h.Name+" has not been set up yet, so it has no agentctl skill", "run "+h.Kind+" once and log in")
+		}
+	}
+	switch {
+	case cfg.ReviewHarness == "" && cfg.Kind() != "codex":
+		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_harness chooses")
+	case cfg.ReviewHarness != "" && !slices.Contains(shown, reviewKind):
+		d.tool(reviewKind, []string{"--version"}, false, "install the "+reviewKind+" CLI", "agentctl review uses it, as review_harness")
+		shown = append(shown, reviewKind)
+	}
+	// The other harnesses that are installed, so you know you can use them.
+	for _, h := range harness.All() {
+		if !h.Installed() || slices.Contains(shown, h.Kind) || (h.Kind == "codex" && cfg.ReviewHarness == "") {
+			continue
+		}
+		d.tool(h.Kind, []string{"--version"}, false, "", "use it with --harness "+h.Name)
+		if h.SkillDir != "" && h.SkillPath(userHome) == "" {
+			d.warn(h.Name+" has not been set up yet, so it has no agentctl skill", "run "+h.Kind+" once and log in")
+		}
+	}
+	return requiredKinds
+}
+
+// systemPATH is the PATH a service or a plain `ssh host cmd` gets on Linux:
+// what the Herdr server, and so every pane, starts with.
+const systemPATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+// shellMisses says which of tools an agent's shell does not find: a new
+// interactive shell (it reads ~/.bashrc) with only the system PATH. Not
+// this process's PATH, which may come from a login shell and hide it.
+func shellMisses(tools []string) ([]string, error) {
+	sh := config.FirstNonEmpty(os.Getenv("SHELL"), "bash")
+	home, _ := os.UserHomeDir()
+	var script strings.Builder
+	for _, t := range tools {
+		fmt.Fprintf(&script, "command -v %s >/dev/null 2>&1 || echo agentctl-missing:%s\n", config.ShellQuote(t), t)
+	}
+	script.WriteString("echo agentctl-shell-ok\n") // it ran to the end
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, sh, "-ic", script.String())
+	cmd.Env = []string{"HOME=" + home, "USER=" + os.Getenv("USER"), "SHELL=" + sh, "TERM=dumb", "PATH=" + systemPATH}
+	cmd.Stdin = nil
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("%s did not finish in 10s", sh)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s -ic: %w", sh, err)
+	}
+	if !strings.Contains(string(out), "agentctl-shell-ok") {
+		return nil, fmt.Errorf("%s -ic did not run the check", sh)
+	}
+	var missing []string
+	for line := range strings.Lines(string(out)) {
+		if t, ok := strings.CutPrefix(strings.TrimSpace(line), "agentctl-missing:"); ok {
+			missing = append(missing, t)
+		}
+	}
+	return missing, nil
 }
 
 // tool checks that a command runs and shows its version. Required tools

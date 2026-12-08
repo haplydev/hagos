@@ -115,6 +115,40 @@ func TestProxy(t *testing.T) {
 	}
 }
 
+// Vite 6 and newer refuse names they do not know: the proxy says what to
+// add instead of Vite's bare text, and leaves other 403s alone (#179).
+func TestProxyHostBlocked(t *testing.T) {
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusForbidden)
+		if r.URL.Path == "/vite" {
+			fmt.Fprintf(w, "Blocked request. This host (%q) is not allowed.\nTo allow this host, add %q to `server.allowedHosts` in vite.config.js.", r.Host, r.Host)
+			return
+		}
+		fmt.Fprint(w, "no entry")
+	}))
+	defer app.Close()
+	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
+	r := NewStaticRouter(map[string]Route{
+		"web-1.app.local": {Host: "web-1.app.local", Name: "web-1", Repo: "app", Port: port},
+	}, nil)
+	do := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "http://web-1.app.local"+path, nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	rec := do("/vite")
+	body := rec.Body.String()
+	if rec.Code != http.StatusForbidden || !strings.Contains(body, `allowedHosts: [".agentctl.local"]`) || !strings.Contains(body, "proxy_localhost") || !strings.Contains(body, "web-1.app.local") {
+		t.Errorf("vite's refusal: %d\n%s", rec.Code, body)
+	}
+	if rec := do("/other"); rec.Code != http.StatusForbidden || rec.Body.String() != "no entry" {
+		t.Errorf("another 403 was changed: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
 func TestProxyShared(t *testing.T) {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "host=%s proto=%s", r.Host, r.Header.Get("X-Forwarded-Proto"))

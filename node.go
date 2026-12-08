@@ -191,33 +191,48 @@ func secretsRCLine() string {
 // shellLoadsSecrets makes your shell read the tokens: herdr starts agents
 // in a shell, so every agent, and you over ssh, gets them, while they never
 // show up in a command line.
-func shellLoadsSecrets() error {
-	home, _ := os.UserHomeDir()
-	var rcs []string
+func shellLoadsSecrets() error { return addRCLine(secretsRCLine(), "loads the tokens") }
+
+// localBinRCLine puts ~/.local/bin in PATH, where machine add installs
+// agentctl, herdr and claude. Ubuntu's ~/.profile adds it only in login
+// shells, and only when the folder was there at login; agents run in an
+// interactive shell under a Herdr server started over plain ssh, and would
+// find none of them.
+const localBinRCLine = `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac # agentctl: agentctl, herdr and claude for agents`
+
+// shellFindsLocalBin makes your shell find what machine add installs.
+func shellFindsLocalBin() error { return addRCLine(localBinRCLine, "finds ~/.local/bin") }
+
+// rcFiles are the rc files of your shell that agents' shells read.
+func rcFiles() []string {
 	switch filepath.Base(os.Getenv("SHELL")) {
 	case "zsh":
-		rcs = []string{".zshrc"}
+		return []string{".zshrc"}
 	case "bash":
-		rcs = []string{".bashrc"}
-	default:
-		rcs = []string{".bashrc", ".zshrc"}
+		return []string{".bashrc"}
 	}
-	for _, rc := range rcs {
+	return []string{".bashrc", ".zshrc"}
+}
+
+// addRCLine adds line to the end of your shell's rc files, once.
+func addRCLine(line, what string) error {
+	home, _ := os.UserHomeDir()
+	for _, rc := range rcFiles() {
 		path := filepath.Join(home, rc)
 		data, _ := os.ReadFile(path)
-		if strings.Contains(string(data), secretsRCLine()) {
+		if strings.Contains(string(data), line) {
 			continue
 		}
 		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(f, "\n%s\n", secretsRCLine())
+		_, err = fmt.Fprintf(f, "\n%s\n", line)
 		f.Close()
 		if err != nil {
 			return err
 		}
-		fmt.Printf("~/%s now loads the tokens\n", rc)
+		fmt.Printf("~/%s now %s\n", rc, what)
 	}
 	return nil
 }
@@ -268,6 +283,39 @@ func claudeTrust(dir string) error {
 		}
 		p["hasTrustDialogAccepted"] = true
 	})
+}
+
+// claudeTrusted tells whether Claude trusts dir already. Only reads:
+// Claude Code writes ~/.claude.json itself, often.
+func claudeTrusted(dir string) bool {
+	home, _ := os.UserHomeDir()
+	data, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Projects map[string]struct {
+			Trusted bool `json:"hasTrustDialogAccepted"`
+		} `json:"projects"`
+	}
+	return json.Unmarshal(data, &doc) == nil && doc.Projects[dir].Trusted
+}
+
+// trustRepoForAgents trusts a repo for the agents that ask, so agents on a
+// machine run by a hub do not stop at a question nobody there answers.
+// node clone does it for the repos it clones; new worktrees do it for
+// repos that came another way (by hand, or in a machine image).
+func trustRepoForAgents(dir string) {
+	if !claudeTrusted(dir) {
+		if err := claudeTrust(dir); err != nil {
+			fmt.Printf("! could not trust %s for Claude: %v\n", config.Tilde(dir), err)
+		}
+	}
+	if _, err := exec.LookPath("agy"); err == nil || config.DirExists(usage.AgyDataDir()) {
+		if err := agyTrustDir(dir); err != nil {
+			fmt.Printf("! could not trust %s for Antigravity: %v\n", config.Tilde(dir), err)
+		}
+	}
 }
 
 // --- files a hub hands over ---
@@ -381,6 +429,11 @@ func (a *app) nodeSetup() error {
 			}
 		}
 	}
+	if runtime.GOOS == "linux" {
+		if err := shellFindsLocalBin(); err != nil {
+			fmt.Printf("! %v\n", err)
+		}
+	}
 	if _, err := ensureSkill(); err != nil {
 		return err
 	}
@@ -423,14 +476,7 @@ func (a *app) nodeClone(args []string) error {
 			return fmt.Errorf("git clone %s: %w", src, err)
 		}
 	}
-	if err := claudeTrust(dst); err != nil {
-		fmt.Printf("! could not trust %s for Claude: %v\n", config.Tilde(dst), err)
-	}
-	if _, err := exec.LookPath("agy"); err == nil || config.DirExists(usage.AgyDataDir()) {
-		if err := agyTrustDir(dst); err != nil {
-			fmt.Printf("! could not trust %s for Antigravity: %v\n", config.Tilde(dst), err)
-		}
-	}
+	trustRepoForAgents(dst)
 	return nil
 }
 

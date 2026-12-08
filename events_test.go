@@ -28,6 +28,10 @@ func TestDiffEvents(t *testing.T) {
 		return worktreeState{Machine: "mac", Name: name, Path: "/w/" + name, Branch: "you/" + name,
 			PR: pr, PRState: state}
 	}
+	born := func(w worktreeState, n int) worktreeState {
+		w.Born = time.Date(2026, 12, 8, 10, n, 0, 0, time.UTC)
+		return w
+	}
 	states := func(ws ...worktreeState) map[string]worktreeState {
 		m := map[string]worktreeState{}
 		for _, w := range ws {
@@ -53,6 +57,10 @@ func TestDiffEvents(t *testing.T) {
 		{"merged, no PR events", states(wt("a", 3, "OPEN")), states(wt("a", 3, "MERGED")), nil, false, ""},
 		{"destroyed", states(wt("a", 3, "MERGED")), states(), []worktreeState{wt("a", 3, "MERGED")}, true, "destroyed:a"},
 		{"merged, then destroyed", states(wt("a", 3, "OPEN")), states(), []worktreeState{wt("a", 3, "MERGED")}, true, "merged:a destroyed:a"},
+		// #181: destroyed and made again under the same name between two looks.
+		{"made again", states(born(wt("a", 0, ""), 1)), states(born(wt("a", 0, ""), 2)), nil, true, "destroyed:a started:a"},
+		{"same worktree, opened again", states(born(wt("a", 0, ""), 1)), states(born(wt("a", 0, ""), 1)), nil, true, ""},
+		{"from an agentctl without born", states(wt("a", 0, "")), states(born(wt("a", 0, ""), 2)), nil, true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -319,5 +327,21 @@ func TestStartTask(t *testing.T) {
 	}
 	if got := startTask("fix the flaky test", cfg); got == nil || got.Plugin != "" {
 		t.Errorf("prompt = %+v", got)
+	}
+}
+
+// Made again under the same name: destroyed is no later than the new
+// worktree, and so comes before its started in time too (#181).
+func TestDiffEventsMadeAgainInOrder(t *testing.T) {
+	born := time.Now().Add(-time.Minute).UTC()
+	o := worktreeState{Machine: "vm", Name: "a", Path: "/w/a", Born: born.Add(-time.Hour)}
+	c := o
+	c.Born, c.Started = born, born.Add(5*time.Second)
+	evs := diffEvents(map[string]worktreeState{o.key(): o}, map[string]worktreeState{c.key(): c}, nil, true, true)
+	if len(evs) != 2 || evs[0].Type != "destroyed" || evs[1].Type != "started" {
+		t.Fatalf("events: %+v", evs)
+	}
+	if !evs[0].At.Equal(born) || !evs[1].At.After(evs[0].At) {
+		t.Errorf("destroyed at %s, started at %s", evs[0].At, evs[1].At)
 	}
 }
