@@ -104,21 +104,16 @@ func (a *app) list() error {
 	default:
 		return fmt.Errorf("unknown output format %q (supported: wide, json)", a.o.output)
 	}
-	// Ask the other machines while this one looks at its own.
+	// The other machines' rows, from the watch service or from them, while
+	// this one looks at its own.
 	var remote []fleet.MachineResult[[]fleet.ListRow]
 	done := make(chan struct{})
 	others := []fleet.Machine{}
 	if !asJSON {
 		others = fleet.RemoteMachines(a.cfg)
 	}
-	up, down := fleet.Reachable(others, watchServiceRunning())
 	go func() {
-		remote = fleet.EachMachine(up, 6*time.Second, fleet.FetchRows)
-		for _, m := range others {
-			if why, ok := down[m.Name]; ok {
-				remote = append(remote, fleet.MachineResult[[]fleet.ListRow]{Machine: m, Err: errors.New(why + " (the watch service cannot reach it)")})
-			}
-		}
+		remote = fleet.RowsOf(others, 6*time.Second)
 		close(done)
 	}()
 	rows, err := a.listRows(a.o.all)

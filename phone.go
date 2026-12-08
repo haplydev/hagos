@@ -131,6 +131,9 @@ func (a *app) nodeAPI(rm *phone.Server) *fleet.APIServer {
 		Keep:  keepAttachments,
 		Phone: rm.Mux(),
 		Taken: a.takenNames,
+		Claim: func(req fleet.ClaimRequest) (fleet.ClaimAnswer, error) {
+			return (&app{o: a.o, cfg: a.cfg, h: a.h}).answerClaim(req)
+		},
 	})
 }
 

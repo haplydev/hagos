@@ -98,7 +98,7 @@ func (a *app) route(argv []string) (bool, error) {
 	if len(fleet.RemoteMachines(a.cfg)) == 0 || a.hasLocal(name) {
 		return false, nil
 	}
-	m, err := fleet.FindRemote(a.cfg, name, watchServiceRunning())
+	m, err := fleet.FindRemote(a.cfg, name)
 	if err != nil {
 		return true, err
 	}
@@ -242,8 +242,15 @@ func (a *app) hubBrowser(repo string, cfg config.Config) string {
 // startOn starts new work on m: it hands over the copy files (.env and the
 // like) from this checkout, makes sure m has the repo, and runs the same
 // command there.
-func (a *app) startOn(m fleet.Machine, argv []string) error {
-	repo := a.r.Name
+func (a *app) startOn(p fleet.Placement, argv []string) (err error) {
+	m, repo := p.Machine, a.r.Name
+	// The room m gave is given back when the start does not happen. When it
+	// started, the start there dropped it already.
+	defer func() {
+		if err != nil {
+			fleet.ReleaseClaim(m, p.Claim)
+		}
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	info, err := fleet.FetchInfo(ctx, m, version)
 	cancel()
@@ -269,11 +276,29 @@ func (a *app) startOn(m fleet.Machine, argv []string) error {
 		fmt.Fprint(os.Stderr, string(out))
 	}
 	a.sendResolved(m)
-	args := a.sendAttachments(m, fleet.ForwardArgs(argv, ""))
+	args := withClaim(a.sendAttachments(m, fleet.ForwardArgs(argv, "")), p.Claim)
 	if !slices.Contains(args, "-r") && !slices.Contains(args, "--repo") {
 		args = append([]string{"--repo", repo}, args...)
 	}
 	return m.Run(args...)
+}
+
+// withClaim puts --claim id in front of args (before a "--"), when there is
+// a claim.
+func withClaim(args []string, id string) []string {
+	if id == "" {
+		return args
+	}
+	return append([]string{"--claim", id}, args...)
+}
+
+// place picks the machine for new work in repo (fleet.Place).
+func (a *app) place(on, repo string, repoCfg config.Config) (fleet.Placement, error) {
+	return fleet.Place(a.cfg, fleet.PlaceOpts{
+		Spec: on, Repo: repo, RepoCfg: repoCfg, Now: a.o.now, Look: a.o.dryRun, Version: version,
+		LocalInfo: func() *fleet.NodeInfo { return fleet.LocalInfo(a.cfg, a.h, version) },
+		TakeLocal: a.takeRoom,
+	})
 }
 
 // sendAttachments hands the --attach files to m, which keeps them until the
@@ -337,7 +362,7 @@ func withoutAttach(args []string) []string {
 }
 
 // startElsewhere starts work in a repo this machine does not have.
-func (a *app) startElsewhere(argv []string, repo string) error {
+func (a *app) startElsewhere(argv []string, repo string) (err error) {
 	cfg, err := config.Load(&git.Repo{Name: repo})
 	if err != nil {
 		return err
@@ -345,20 +370,24 @@ func (a *app) startElsewhere(argv []string, repo string) error {
 	if err := a.o.applyTo(&cfg); err != nil {
 		return err
 	}
-	m, err := fleet.Place(a.cfg, a.o.on, repo, cfg, a.o.now, func() *fleet.NodeInfo {
-		return fleet.LocalInfo(a.cfg, a.h, version)
-	}, version)
+	p, err := a.place(a.o.on, repo, cfg)
 	if nr := (*fleet.NoRoomError)(nil); errors.As(err, &nr) && !a.o.dryRun {
 		return a.enqueue(argv, repo, "", nr)
 	}
 	if err != nil {
 		return err
 	}
+	m := p.Machine
+	defer func() {
+		if err != nil {
+			fleet.ReleaseClaim(m, p.Claim)
+		}
+	}()
 	if m.Local {
 		return fmt.Errorf("no repo called %q here (looked in %s)", repo, strings.Join(cfg.ReposDirs, ", "))
 	}
 	a.sendResolved(m)
-	args := a.sendAttachments(m, fleet.ForwardArgs(argv, ""))
+	args := withClaim(a.sendAttachments(m, fleet.ForwardArgs(argv, "")), p.Claim)
 	if !slices.Contains(args, "-r") && !slices.Contains(args, "--repo") {
 		args = append([]string{"--repo", repo}, args...) // it may come from the plugin
 	}

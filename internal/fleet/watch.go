@@ -8,9 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -96,6 +94,12 @@ type NodeEvent struct {
 	UnreadRepos []string          `json:"unreadRepos,omitempty"` // repos whose worktrees are unknown now (not gone)
 	Error       string            `json:"error,omitempty"`       // herdr does not answer; the rest is not news
 	API         string            `json:"api,omitempty"`         // where the machine serves the node API, when it does
+	// What list -o json --all prints there, and its room (node info without
+	// tools and secrets): a hub's list, name lookups and placement read them
+	// from the watch instead of asking (view.go). nil from an agentctl that
+	// does not send them.
+	Rows *[]ListRow `json:"rows,omitempty"`
+	Info *NodeInfo  `json:"info,omitempty"`
 }
 
 // WorktreeOf picks the worktree an agent is in from list: by path, or by
@@ -169,6 +173,9 @@ type MachineState struct {
 	HerdrDown bool   // the machine answers, its herdr does not: Event is the last good state
 	Via       string // how the stream comes: "api" or "ssh"
 	Err       string
+	At        time.Time // when Event came
+
+	rows string // Event.Rows as last saved for CachedRows
 }
 
 // NewWatch creates a fleet watcher.
@@ -240,7 +247,6 @@ func (fw *Watch) Sync(ms []Machine) {
 			delete(fw.via, name)
 		}
 	}
-	fw.saveStatus()
 }
 
 // Stop stops following every machine, and waits until their ssh
@@ -266,47 +272,15 @@ func (fw *Watch) isStopped() bool {
 	return fw.stopped
 }
 
-// FleetStatus is which machines the watch can reach, for list, next and
-// name lookups: they skip a machine the watch knows is down instead of
-// waiting for ssh to give up.
-type FleetStatus map[string]MachineStatus
-
-// MachineStatus records whether one machine is currently online.
-type MachineStatus struct {
-	Online bool   `json:"online"`
-	Err    string `json:"err,omitempty"`
-}
-
-// FleetStatusPath returns the status file path written by the watch service.
-func FleetStatusPath() string { return filepath.Join(config.StateDir(), "fleet", "status.json") }
-
-// saveStatus writes FleetStatus; callers hold fw.mu.
-func (fw *Watch) saveStatus() {
-	st := FleetStatus{}
-	for name, s := range fw.state {
-		st[name] = MachineStatus{Online: s.Online, Err: s.Err}
-	}
-	data, _ := json.Marshal(st)
-	if os.MkdirAll(filepath.Dir(FleetStatusPath()), 0o755) == nil {
-		_ = os.WriteFile(FleetStatusPath(), data, 0o644)
-	}
-}
-
-// Reachable splits machines into the ones worth asking and the ones a
-// running watch service knows are down, with why. The watch writes the file
-// at least every minute; an older one (from a watch that stopped, or an
-// older agentctl that does not write it) counts for nothing.
-func Reachable(ms []Machine, watchRunning bool) (up []Machine, down map[string]string) {
-	var st FleetStatus
-	if info, err := os.Stat(FleetStatusPath()); err == nil && time.Since(info.ModTime()) < 3*time.Minute && watchRunning {
-		if data, err := os.ReadFile(FleetStatusPath()); err == nil {
-			_ = json.Unmarshal(data, &st)
-		}
-	}
+// Reachable splits machines into the ones worth asking and the ones the
+// running watch service knows are down, with why. Without a watch service
+// that answers, every machine is worth asking.
+func Reachable(ms []Machine) (up []Machine, down map[string]string) {
+	view := LoadView()
 	down = map[string]string{}
 	for _, m := range ms {
-		if s, known := st[m.Name]; known && !s.Online {
-			down[m.Name] = config.FirstNonEmpty(s.Err, "offline")
+		if v, known := view[m.Name]; known && !v.Online {
+			down[m.Name] = config.FirstNonEmpty(v.Err, "offline")
 		} else {
 			up = append(up, m)
 		}
@@ -406,7 +380,6 @@ func (fw *Watch) update(m Machine, via string, ev NodeEvent) {
 		}
 		fmt.Printf("%s  %s is online (%s)\n", time.Now().Format("15:04:05"), m.Name, how)
 		st.Online, st.Via = true, via
-		fw.saveStatus()
 	}
 	if ev.Error != "" {
 		// Keep what it had: herdr restarting is not every agent gone.
@@ -414,8 +387,21 @@ func (fw *Watch) update(m Machine, via string, ev NodeEvent) {
 			fmt.Printf("%s  %s: herdr does not answer: %s\n", time.Now().Format("15:04:05"), m.Name, ev.Error)
 		}
 		st.HerdrDown, st.Err = true, ev.Error
-	} else {
-		st.Event, st.HerdrDown, st.Err = ev, false, ""
+		return
+	}
+	st.Event, st.HerdrDown, st.Err, st.At = ev, false, "", time.Now()
+	if ev.Rows != nil {
+		// Kept for when it is offline (list shows its last rows) and for
+		// completion; only when they changed, not on every line.
+		rows := make([]ListRow, len(*ev.Rows))
+		for i, r := range *ev.Rows {
+			r.Machine = m.Name
+			rows[i] = r
+		}
+		if data, err := json.Marshal(rows); err == nil && string(data) != st.rows {
+			st.rows = string(data)
+			SaveRows(m.Name, rows)
+		}
 	}
 }
 
@@ -527,11 +513,7 @@ func (fw *Watch) setOffline(name, why string) {
 	if st.Online || st.Err != why {
 		fmt.Printf("%s  %s is offline: %s\n", time.Now().Format("15:04:05"), name, why)
 	}
-	changed := st.Online
 	st.Online, st.Err = false, why
-	if changed {
-		fw.saveStatus()
-	}
 }
 
 // Snapshot copies the state of every machine.

@@ -716,16 +716,12 @@ func SplitAt(s string) (name, machine string) {
 }
 
 // FindRemote finds which other machine has the worktree or agent called
-// name. It asks every machine; a machine that does not answer is not
-// searched.
-func FindRemote(cfg config.Config, name string, watchRunning bool) (Machine, error) {
+// name: from what the watch service knows, else by asking every machine. A
+// machine that does not answer is not searched.
+func FindRemote(cfg config.Config, name string) (Machine, error) {
 	var found []Machine
 	var down []string
-	up, gone := Reachable(RemoteMachines(cfg), watchRunning)
-	for _, name := range config.SortedKeys(gone) {
-		down = append(down, name)
-	}
-	for _, res := range EachMachine(up, 6*time.Second, FetchRows) {
+	for _, res := range RowsOf(RemoteMachines(cfg), 6*time.Second) {
 		if res.Err != nil {
 			down = append(down, res.Machine.Name)
 			continue
@@ -848,49 +844,132 @@ func LocalInfo(cfg config.Config, h mux.Mux, version string) *NodeInfo {
 	return info
 }
 
-// Place picks the machine for new work in repo. spec is --on (or "" for
-// default_machine). The common case, work on this machine, asks no other
-// machine anything.
-func Place(cfg config.Config, spec, repo string, repoCfg config.Config, nowFlag bool, localInfo func() *NodeInfo, version string) (Machine, error) {
+// PlaceOpts is what Place needs besides the config.
+type PlaceOpts struct {
+	Spec    string        // --on, or "" for default_machine
+	Repo    string        // the repo the work is in
+	RepoCfg config.Config // its config (account, default_machine)
+	Now     bool          // --now: start even on a full machine
+	Look    bool          // -n: ask no machine for room, nothing starts
+	Version string        // this agentctl's
+	// LocalInfo is this machine's room now.
+	LocalInfo func() *NodeInfo
+	// TakeLocal asks this machine for room under its start lock (TakeRoom).
+	// nil: LocalInfo decides alone.
+	TakeLocal func(Limits) (ClaimAnswer, error)
+}
+
+// Placement is where new work goes: a machine, and the room it gave (a
+// claim, for a machine with limits) that the start names with --claim.
+type Placement struct {
+	Machine Machine
+	Claim   string
+}
+
+// Place picks the machine for new work. The common case, work on this
+// machine, asks no other machine anything. Other machines are picked from
+// what the watch service knows (else they are asked), and then asked for
+// room when they have limits: one that says it is full is skipped for the
+// next.
+func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
+	localInfo := o.LocalInfo
 	if localInfo == nil {
 		localInfo = func() *NodeInfo { return &NodeInfo{} }
 	}
-	pinned := spec != ""
-	spec = config.FirstNonEmpty(spec, repoCfg.DefaultMachine, "local")
+	repo := o.Repo
+	pinned := o.Spec != ""
+	spec := config.FirstNonEmpty(o.Spec, o.RepoCfg.DefaultMachine, "local")
+	anyFull, anyDown := false, false
+	var skipped []string
+	saidFull := map[string]bool{} // asked for room, and full
+
+	// claim asks c for room when it has limits; "" claim and no error when
+	// it needs none.
+	claim := func(m Machine) (string, error) {
+		if o.Now || o.Look || !m.Cfg.Limited() {
+			return "", nil
+		}
+		var ans ClaimAnswer
+		var err error
+		if m.Local {
+			if o.TakeLocal == nil {
+				return "", nil // localInfo said it has room
+			}
+			ans, err = o.TakeLocal(LimitsOf(m))
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ans, err = ClaimRoom(ctx, m, LimitsOf(m))
+			cancel()
+		}
+		if err != nil {
+			anyDown = true
+			return "", err
+		}
+		if ans.Full != "" {
+			anyFull, saidFull[m.Name] = true, true
+			return "", fmt.Errorf("%s is %s", m.Name, ans.Full)
+		}
+		return ans.ID, nil
+	}
+
 	if !pinned && (spec == "local" || spec == LocalName()) {
 		// The usual case asks no other machine anything.
 		lm := LocalMachine(cfg)
-		if Accepts(lm, repo, repoCfg) == "" && (!lm.Cfg.Limited() || nowFlag || !(Candidate{Machine: lm, Info: localInfo()}).Full()) {
-			return lm, nil
+		if Accepts(lm, repo, o.RepoCfg) == "" && (!lm.Cfg.Limited() || o.Now || !(Candidate{Machine: lm, Info: localInfo()}).Full()) {
+			id, err := claim(lm)
+			if err == nil {
+				return Placement{Machine: lm, Claim: id}, nil
+			}
+			skipped = append(skipped, err.Error())
 		}
 	}
 	ms, err := MachinesFor(cfg, spec)
 	if err != nil {
-		return Machine{}, err
+		return Placement{}, err
 	}
 	// One machine named with --on: that one, or a clear no.
 	if pinned && len(ms) == 1 {
-		if why := Accepts(ms[0], repo, repoCfg); why != "" {
-			return Machine{}, errors.New(why)
+		if why := Accepts(ms[0], repo, o.RepoCfg); why != "" {
+			return Placement{}, errors.New(why)
 		}
-		return ms[0], nil
+		return Placement{Machine: ms[0]}, nil
 	}
-	anyFull, anyDown := false, false
-	pick := func(ms []Machine) (best *Candidate, skipped []string) {
+	var view map[string]MachineView
+	viewRead := false
+	var chosen Candidate
+	pick := func(ms []Machine) (*Placement, []string) {
 		var ok []Candidate
 		var allowed []Machine
+		var skipped []string
 		for _, m := range ms {
-			if why := Accepts(m, repo, repoCfg); why != "" {
+			if why := Accepts(m, repo, o.RepoCfg); why != "" {
 				skipped = append(skipped, why)
 				continue
 			}
+			if saidFull[m.Name] {
+				continue // asked a moment ago
+			}
 			allowed = append(allowed, m)
+		}
+		if !viewRead && slices.ContainsFunc(allowed, func(m Machine) bool { return !m.Local }) {
+			view, viewRead = LoadView(), true
 		}
 		for _, res := range EachMachine(allowed, 8*time.Second, func(ctx context.Context, m Machine) (*NodeInfo, error) {
 			if m.Local {
 				return localInfo(), nil
 			}
-			return FetchInfo(ctx, m, version)
+			// What the watch knows, else ask.
+			if v, known := view[m.Name]; known {
+				switch {
+				case !v.Online:
+					return nil, fmt.Errorf("%s: %s (the watch service cannot reach it)", m.Name, config.FirstNonEmpty(v.Err, "offline"))
+				case v.Info != nil && !v.HerdrDown && (repo == "" || v.Info.HasRepo(repo)):
+					return v.Info, nil
+				}
+				// Not known, or the repo is not there as far as the view
+				// knows (its repos are up to 30 seconds old): ask.
+			}
+			return FetchInfo(ctx, m, o.Version)
 		}) {
 			c := Candidate{Machine: res.Machine, Info: res.Val, Err: res.Err}
 			switch {
@@ -899,42 +978,50 @@ func Place(cfg config.Config, spec, repo string, repoCfg config.Config, nowFlag 
 				skipped = append(skipped, res.Err.Error())
 			case repo != "" && !c.Info.HasRepo(repo):
 				skipped = append(skipped, fmt.Sprintf("%s does not have %s", c.Machine.Name, repo))
-			case c.Full() && !nowFlag: // --now: start anyway
+			case c.Full() && !o.Now: // --now: start anyway
 				anyFull = true
 				skipped = append(skipped, c.Describe()+" is full")
 			default:
 				ok = append(ok, c)
 			}
 		}
-		if len(ok) == 0 {
-			return nil, skipped
-		}
 		sort.SliceStable(ok, func(i, j int) bool { return BusyLess(ok[i], ok[j]) })
-		return &ok[0], skipped
+		// The least busy first; a machine that says it is full gives the
+		// turn to the next.
+		for i := range ok {
+			id, err := claim(ok[i].Machine)
+			if err != nil {
+				skipped = append(skipped, err.Error())
+				continue
+			}
+			chosen = ok[i]
+			return &Placement{Machine: ok[i].Machine, Claim: id}, skipped
+		}
+		return nil, skipped
 	}
 
-	best, skipped := pick(ms)
+	best, more := pick(ms)
+	skipped = append(skipped, more...)
 	if best == nil && !pinned && spec != "any" {
 		// Overflow: the default has no room; any machine that does.
-		var more []string
 		best, more = pick(Machines(cfg))
 		skipped = append(skipped, more...)
 	}
-	if best == nil {
-		msg := fmt.Sprintf("no machine can take this work:\n  %s", strings.Join(config.Uniq(skipped), "\n  "))
-		switch {
-		case anyFull:
-			return Machine{}, &NoRoomError{Msg: msg}
-		case anyDown:
-			return Machine{}, &DownError{Msg: msg}
+	if best != nil {
+		for _, s := range config.Uniq(skipped) {
+			fmt.Fprintf(os.Stderr, "  skip: %s\n", s)
 		}
-		return Machine{}, errors.New(msg)
+		fmt.Fprintf(os.Stderr, "→ %s\n", chosen.Describe())
+		return *best, nil
 	}
-	for _, s := range config.Uniq(skipped) {
-		fmt.Fprintf(os.Stderr, "  skip: %s\n", s)
+	msg := fmt.Sprintf("no machine can take this work:\n  %s", strings.Join(config.Uniq(skipped), "\n  "))
+	switch {
+	case anyFull:
+		return Placement{}, &NoRoomError{Msg: msg}
+	case anyDown:
+		return Placement{}, &DownError{Msg: msg}
 	}
-	fmt.Fprintf(os.Stderr, "→ %s\n", best.Describe())
-	return best.Machine, nil
+	return Placement{}, errors.New(msg)
 }
 
 // --- forwarding commands to a machine ---

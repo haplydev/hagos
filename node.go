@@ -45,6 +45,8 @@ func (a *app) node(args []string) error {
 		return a.nodePutFiles(args[1:])
 	case "put-attach":
 		return nodePutAttach()
+	case "claim":
+		return a.nodeClaim()
 	case "put-config":
 		return nodePutConfig()
 	case "put-resolved":
@@ -506,6 +508,15 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 		ready  bool
 	}
 	plans := map[string]planLook{}
+	// The rows of list and the room, for the hub's view (fleet/view.go).
+	// Rows take a few hundred ms (lsof, git), so they are made again when
+	// something changed, at most every rowsEvery, and else every rowsMax
+	// (costs and ports change on their own). The room's load and repos
+	// every infoEvery; its agent counts on every look.
+	var rows *[]fleet.ListRow
+	rowsSig, rowsAt := "", time.Time{}
+	var info *fleet.NodeInfo
+	infoAt := time.Time{}
 	for {
 		ev := fleet.NodeEvent{Protocol: fleet.ProtocolVersion, Agents: []fleet.RemoteAgent{}, Routes: []fleet.RemoteRoute{}}
 		look, err := looker.look()
@@ -551,6 +562,24 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 		}
 		wts, unread := localWorktrees(a.cfg)
 		ev.Worktrees, ev.UnreadRepos = &wts, unread
+		if ev.Error == "" {
+			sig, _ := json.Marshal(ev)
+			if since := time.Since(rowsAt); since >= rowsMax || string(sig) != rowsSig && since >= rowsEvery {
+				if r, err := a.listRows(true); err == nil {
+					if r == nil {
+						r = []fleet.ListRow{}
+					}
+					rows, rowsSig, rowsAt = &r, string(sig), time.Now()
+				}
+			}
+			if time.Since(infoAt) >= infoEvery {
+				info, infoAt = fleet.LocalInfo(a.cfg, a.h, version), time.Now()
+			}
+			// Counted from this look: placement needs them now, not a
+			// minute ago.
+			info.Agents, info.Working = len(agents), fleet.CountWorking(agents)
+			ev.Rows, ev.Info = rows, info
+		}
 		// Where the node API is, so a hub that follows over ssh moves to
 		// it. tailscale is asked once a minute, not on every look.
 		if time.Since(apiAt) > time.Minute {
@@ -573,6 +602,46 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 		case <-time.After(watchInterval):
 		}
 	}
+}
+
+// How often nodeEventLines makes its rows and room again.
+const (
+	rowsEvery = 3 * time.Second
+	rowsMax   = 30 * time.Second
+	infoEvery = 30 * time.Second
+)
+
+// nodeClaim answers a hub that asks for room for one start (fleet.TakeRoom):
+// stdin {"max_agents", "max_working"}, stdout {"id"} or {"full"}.
+func (a *app) nodeClaim() error {
+	var req fleet.ClaimRequest
+	if err := json.NewDecoder(io.LimitReader(os.Stdin, 4<<10)).Decode(&req); err != nil {
+		return fmt.Errorf("node claim: %w", err)
+	}
+	ans, err := a.answerClaim(req)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(ans)
+}
+
+// answerClaim gives room for one start, or says this machine is full,
+// under the start lock; or gives back a claim a start did not use.
+func (a *app) answerClaim(req fleet.ClaimRequest) (fleet.ClaimAnswer, error) {
+	return fleet.AnswerClaim(req, startLock, a.countAgents)
+}
+
+// takeRoom is answerClaim for a start on this machine.
+func (a *app) takeRoom(lim fleet.Limits) (fleet.ClaimAnswer, error) {
+	return fleet.TakeRoom(lim, startLock, a.countAgents)
+}
+
+func (a *app) countAgents() (agents, working int, err error) {
+	list, err := a.h.Agents()
+	if err != nil {
+		return 0, 0, fmt.Errorf("herdr: %w", err)
+	}
+	return len(list), fleet.CountWorking(list), nil
 }
 
 // --- files for new work: what --attach names on the hub ---

@@ -26,8 +26,12 @@ type agentsMux struct {
 
 func (m agentsMux) Agents() ([]mux.Agent, error) { return m.agents, nil }
 
+// testPlace places work, and gives back the room it got, as a start that
+// ended would.
 func testPlace(a *app, spec, repo string, repoCfg config.Config) (fleet.Machine, error) {
-	return fleet.Place(a.cfg, spec, repo, repoCfg, a.o.now, func() *fleet.NodeInfo { return fleet.LocalInfo(a.cfg, a.h, version) }, version)
+	p, err := a.place(spec, repo, repoCfg)
+	fleet.ReleaseClaim(p.Machine, p.Claim)
+	return p.Machine, err
 }
 
 func TestPlaceFullGoesToQueue(t *testing.T) {
@@ -52,6 +56,30 @@ func TestPlaceFullGoesToQueue(t *testing.T) {
 	if m, err := testPlace(a, "", "", cfg); err != nil || !m.Local {
 		t.Fatalf("place with room = %v, %v; want this machine", m.Name, err)
 	}
+
+	// Two starts at once with room for one: the first gets it, the second
+	// goes in the queue, until the first is done.
+	first, err := a.place("", "", cfg)
+	if err != nil || first.Claim == "" {
+		t.Fatalf("first place = %+v, %v; want a claim", first, err)
+	}
+	if _, err := a.place("", "", cfg); !errors.As(err, &nr) {
+		t.Fatalf("second place while the first starts = %v, want a NoRoomError", err)
+	}
+	release := fleet.AdoptClaim(first.Claim) // the start takes it over
+	if _, err := a.place("", "", cfg); !errors.As(err, &nr) {
+		t.Fatalf("place while the first start runs = %v, want a NoRoomError", err)
+	}
+	release()
+	if m, err := testPlace(a, "", "", cfg); err != nil || !m.Local {
+		t.Fatalf("place after the first start = %v, %v; want this machine", m.Name, err)
+	}
+	// -n starts nothing, so it takes no room.
+	a.o.dryRun = true
+	if p, err := a.place("", "", cfg); err != nil || p.Claim != "" {
+		t.Fatalf("place -n = %+v, %v; want no claim", p, err)
+	}
+	a.o.dryRun = false
 
 	// max_working counts only the agents at work.
 	cfg.Machines["local"] = config.MachineConfig{MaxWorking: 1}

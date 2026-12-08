@@ -688,9 +688,7 @@ func (qr *queueRunner) startNext() {
 			qr.wait(it, "the config does not load: "+err.Error())
 			continue
 		}
-		m, err := fleet.Place(a.cfg, it.On, it.Repo, cfg, a.o.now, func() *fleet.NodeInfo {
-			return fleet.LocalInfo(a.cfg, a.h, version)
-		}, version)
+		p, err := a.place(it.On, it.Repo, cfg)
 		var nr *fleet.NoRoomError
 		var de *fleet.DownError
 		switch {
@@ -703,8 +701,8 @@ func (qr *queueRunner) startNext() {
 		case err != nil:
 			qr.fail(it, err.Error(), "")
 		default:
-			qr.start(it, m)
-			if m.Cfg.Limited() {
+			qr.start(it, p)
+			if p.Machine.Cfg.Limited() {
 				return
 			}
 		}
@@ -768,7 +766,8 @@ func (qr *queueRunner) fail(it *queueItem, why, out string) {
 // start runs it on m like `agentctl <task>` in a terminal, through your
 // login shell, so prepare commands find your tools. --on names the machine,
 // so it does not wait for room again.
-func (qr *queueRunner) start(it *queueItem, m fleet.Machine) {
+func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
+	m := p.Machine
 	claimed := false
 	_ = updateQueue(func(st *queueState) {
 		// It may have been dropped or started by hand meanwhile.
@@ -777,6 +776,7 @@ func (qr *queueRunner) start(it *queueItem, m fleet.Machine) {
 		}
 	})
 	if !claimed {
+		fleet.ReleaseClaim(m, p.Claim)
 		return
 	}
 	on := m.Name
@@ -789,6 +789,9 @@ func (qr *queueRunner) start(it *queueItem, m fleet.Machine) {
 	}
 	if it.Job != "" {
 		args = append(args, "--job", it.Job)
+	}
+	if p.Claim != "" {
+		args = append(args, "--claim", p.Claim) // the room m gave
 	}
 	args = append(args, it.Args...)
 	// A new agent is not working yet, so it does not count for a limit:
@@ -805,6 +808,7 @@ func (qr *queueRunner) start(it *queueItem, m fleet.Machine) {
 		log := strings.TrimSpace(config.ZLENoise.ReplaceAllString(string(out), ""))
 		why, before := config.StartError(log)
 		fmt.Printf("%s  queue: #%d could not start: %v\n%s\n", time.Now().Format("15:04:05"), it.ID, err, log)
+		fleet.ReleaseClaim(m, p.Claim)
 		qr.fail(it, why, before)
 		return
 	}

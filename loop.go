@@ -381,7 +381,7 @@ func (a *app) loopList(defs []loop.Def) error {
 	if !fleet.IsNode() {
 		others = fleet.RemoteMachines(a.cfg)
 	}
-	up, down := fleet.Reachable(others, watchServiceRunning())
+	up, down := fleet.Reachable(others)
 	go func() {
 		remote = fleet.EachMachine(up, 8*time.Second, loop.FetchRows)
 		close(done)
