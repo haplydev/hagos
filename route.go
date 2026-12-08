@@ -303,7 +303,7 @@ func withClaim(args []string, id string) []string {
 // place picks the machine for new work in repo (fleet.Place).
 func (a *app) place(on, repo string, repoCfg config.Config) (fleet.Placement, error) {
 	return fleet.Place(a.cfg, fleet.PlaceOpts{
-		Spec: on, Repo: repo, RepoCfg: repoCfg, Now: a.o.now, Look: a.o.dryRun, Version: version,
+		Spec: on, Repo: repo, RepoCfg: repoCfg, Now: a.o.now, Look: a.o.dryRun, Claimed: a.o.claim != "", Version: version,
 		LocalInfo: func() *fleet.NodeInfo { return fleet.LocalInfo(a.cfg, a.h, version) },
 		TakeLocal: a.takeRoom,
 	})

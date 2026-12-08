@@ -865,6 +865,7 @@ type PlaceOpts struct {
 	RepoCfg config.Config // its config (account, default_machine)
 	Now     bool          // --now: start even on a full machine
 	Look    bool          // -n: ask no machine for room, nothing starts
+	Claimed bool          // --claim: the caller (the queue) has the room already; ask for none
 	Version string        // this agentctl's
 	// LocalInfo is this machine's room now.
 	LocalInfo func() *NodeInfo
@@ -902,7 +903,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	claim := func(m Machine) (string, error) {
 		lim := LimitsOf(m)
 		switch {
-		case o.Look:
+		case o.Look || o.Claimed:
 			return "", nil
 		case m.Pool != "" && (o.Now || !m.Cfg.Limited()):
 			// No room to ask for, but a claim all the same: the pool
@@ -957,7 +958,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 			return Placement{}, errors.New(why)
 		}
 		p := Placement{Machine: ms[0]}
-		if ms[0].Pool != "" && !o.Look {
+		if ms[0].Pool != "" && !o.Look && !o.Claimed {
 			// Named, so it starts without asking for room; the claim
 			// only keeps the pool from deleting the machine meanwhile.
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

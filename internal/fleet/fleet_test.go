@@ -382,8 +382,16 @@ esac
 	if err != nil || p.Machine.Name != "cloud-abc" || p.Claim == "" {
 		t.Fatalf("--on the pool = %+v, %v; want cloud-abc, with a claim", p, err)
 	}
-	// -n starts nothing, so it takes nothing.
+	// A start from the queue has its claim already (--claim): no second
+	// one, which nobody would use, and which would fill the machine.
 	before := claims()
+	if p, err := Place(cfg, PlaceOpts{Spec: "cloud-abc", Repo: "myapp", Claimed: true}); err != nil || p.Claim != "" || claims() != before {
+		t.Errorf("--on with --claim = %+v, %v (%d claims asked); want no claim", p, err, claims()-before)
+	}
+	if p, err := Place(cfg, PlaceOpts{Spec: "cloud", Repo: "myapp", Claimed: true}); err != nil || p.Claim != "" || claims() != before {
+		t.Errorf("--on the pool with --claim = %+v, %v; want no claim", p, err)
+	}
+	// -n starts nothing, so it takes nothing.
 	if p, err := Place(cfg, PlaceOpts{Spec: "cloud-abc", Repo: "myapp", Look: true}); err != nil || p.Claim != "" || claims() != before {
 		t.Errorf("-n = %+v, %v; want no claim", p, err)
 	}

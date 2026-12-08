@@ -28,6 +28,8 @@ type fakePool struct {
 	views []fleet.MachineView
 	told  []string
 	full  string        // what the machine says when asked for room ("": yes)
+	asked int           // how many times it was asked
+	askEr error         // the ask fails with this, when set
 	hold  chan struct{} // destroy waits for it to close, when set
 }
 
@@ -61,6 +63,10 @@ func newFakePool(t *testing.T, qr *queueRunner) *fakePool {
 	fp.ask = func(_ context.Context, m fleet.Machine, lim fleet.Limits) (fleet.ClaimAnswer, error) {
 		fp.mu.Lock()
 		defer fp.mu.Unlock()
+		fp.asked++
+		if fp.askEr != nil {
+			return fleet.ClaimAnswer{}, fp.askEr
+		}
 		if lim.MaxAgents != 1 {
 			return fleet.ClaimAnswer{}, errors.New("asked with other limits than max_agents 1")
 		}
@@ -394,5 +400,83 @@ func TestRunPoolCommand(t *testing.T) {
 	_, err = runPoolCommand(ctx, "sleep 30 & sleep 30", []string{"PATH=/bin:/usr/bin"})
 	if err == nil || !strings.Contains(err.Error(), "too long") || time.Since(start) > 10*time.Second {
 		t.Errorf("a command past its time: %v after %s, want it stopped", err, time.Since(start))
+	}
+}
+
+// The queue starts work on a pool machine with `--on <machine> --claim A`.
+// That start asks the machine for no second claim: one nobody uses would
+// count as room taken for 5 minutes, and the pool would make machines for
+// nothing.
+func TestQueueStartOnPoolMachineClaimsOnce(t *testing.T) {
+	fakeStarts(t)
+	dir := t.TempDir()
+	calls := filepath.Join(dir, "calls")
+	ssh := filepath.Join(dir, "ssh")
+	script := "#!/bin/sh\necho \"$*\" >> " + calls + "\ncat >/dev/null\necho '{\"id\":\"0123456789abcdef\",\"agents\":0,\"working\":0}'\n"
+	if err := os.WriteFile(ssh, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTCTL_SSH", ssh)
+	t.Setenv("AGENTCTL_PROTOCOL", "")
+	token, _, err := fleet.NewInvite(fleet.Invite{Uses: 1, Pool: "cloud", Group: "cloud"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fleet.Join(fleet.Caller{NodeID: "n1"}, "100.64.0.2", fleet.JoinRequest{Token: token, Name: "cloud-abc", User: "dev"}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	claims := func() int {
+		data, _ := os.ReadFile(calls)
+		return strings.Count(string(data), "claim")
+	}
+	a := &app{h: agentsMux{}}
+	a.o.claim = "aaaaaaaaaaaaaaaa" // the queue's
+	if p, err := a.place("cloud-abc", "myapp", config.Config{}); err != nil || p.Claim != "" || claims() != 0 {
+		t.Errorf("queue start: %+v, %v, %d claims asked; want none", p, err, claims())
+	}
+	a.o.claim = ""
+	if p, err := a.place("cloud-abc", "myapp", config.Config{}); err != nil || p.Claim == "" || claims() != 1 {
+		t.Errorf("your own --on start: %+v, %v, %d claims asked; want one", p, err, claims())
+	}
+}
+
+// An idle machine that does not answer the ask before its delete stays,
+// and after a while you are told, once.
+func TestPoolAskFails(t *testing.T) {
+	poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 3\n")
+	fp := newFakePool(t, nil)
+	token, in, err := fleet.NewInvite(fleet.Invite{Uses: 1, Pool: "cloud", Group: "cloud"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := fleet.PoolMachine{Pool: "cloud", Name: "cloud-abc", Invite: in.ID, Created: fp.now}
+	if err := fleet.UpdatePoolMachines(func(l []fleet.PoolMachine) []fleet.PoolMachine { return append(l, pm) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fleet.Join(fleet.Caller{NodeID: "n1"}, "100.64.0.2", fleet.JoinRequest{Token: token, Name: "cloud-abc", User: "dev"}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows := []fleet.ListRow{}
+	fp.views = []fleet.MachineView{{Name: "cloud-abc", Online: true, Info: &fleet.NodeInfo{}, Rows: &rows}}
+	fp.askEr = errors.New("ssh: connection refused")
+	fp.tick() // idle from now
+	fp.later(16 * time.Minute)
+	for range poolAskMax + 3 {
+		fp.tick()
+		fp.later(poolTick)
+	}
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 || fp.asked != poolAskMax+3 {
+		t.Errorf("ran %q after %d asks, want nothing deleted while it does not answer", ran, fp.asked)
+	}
+	if len(fp.told) != 1 {
+		t.Errorf("told %q, want one notification", fp.told)
+	}
+	// It answers again: deleted.
+	fp.askEr = nil
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 1 || ran[0] != "destroy cloud-abc" {
+		t.Errorf("once it answers: ran %q, want destroy", ran)
 	}
 }

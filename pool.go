@@ -32,7 +32,13 @@ const (
 	poolForget      = 10 * time.Minute // a pool machine away this long is forgotten, and then deleted
 	poolDestroyTime = 10 * time.Minute // a destroy that takes longer is cut off, and tried again
 	poolDestroyMax  = 5                // destroys that fail before it is left to you
+	poolAskMax      = 10               // asks of an idle machine that fail in a row before you are told
 )
+
+type askFail struct {
+	n   int
+	why string
+}
 
 type poolRunner struct {
 	qr *queueRunner // the queue's busy flag: no machine is deleted while it starts work
@@ -42,6 +48,7 @@ type poolRunner struct {
 	failed  map[string]time.Time // pool → when its create failed last
 	errs    map[string]string    // pool → why
 	idle    map[string]time.Time // member → since when it is idle
+	asks    map[string]askFail   // member → the asks before a delete that failed in a row
 	told    map[string]bool      // pools not in the config any more, logged once
 	last    map[string]config.PoolConfig
 
@@ -78,6 +85,7 @@ func (pr *poolRunner) now() time.Time {
 func (pr *poolRunner) init() {
 	if pr.running == nil {
 		pr.running, pr.failed, pr.errs, pr.idle, pr.told = map[string]bool{}, map[string]time.Time{}, map[string]string{}, map[string]time.Time{}, map[string]bool{}
+		pr.asks = map[string]askFail{}
 	}
 }
 
@@ -443,25 +451,57 @@ func (pr *poolRunner) tick() {
 	// The view can be seconds old, and does not know the room a machine
 	// gave for a start that runs (a clone, an agent on its way). So ask
 	// the machine: under its start lock it counts its agents and the room
-	// it gave, and says yes only when both are none. The claim it gives
-	// stops other starts until the member is out of the fleet, a moment
-	// later.
+	// it gave, and says yes only when both are none. Its claim then stops
+	// the starts that ask with limits; one that asks with none (a pool
+	// without limits, --now, --on the machine) is still said yes to. So
+	// the machine goes out of the fleet right after the yes, before the
+	// next one is asked.
 	for _, c := range idle {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		ans, err := pr.ask(ctx, c.m, fleet.Limits{MaxAgents: 1})
 		cancel()
 		switch {
 		case err != nil:
-			logf("pool %s: %s looks idle, but did not answer: %v", c.pm.Pool, c.m.Name, err)
+			pr.askFailed(c.pm, c.m.Name, err)
 		case ans.Full != "":
+			pr.askAnswered(c.m.Name)
 			pr.setIdle(c.m.Name, time.Time{}) // work is on its way
 		default:
-			gone = append(gone, c.goner)
+			pr.askAnswered(c.m.Name)
+			pr.destroy(c.pm, pools[c.pm.Pool], c.why)
 		}
 	}
 	for _, g := range gone {
 		pr.destroy(g.pm, pools[g.pm.Pool], g.why)
 	}
+}
+
+// askFailed notes that an idle machine did not answer the ask before its
+// delete. It is logged when the reason changes, and after poolAskMax in a
+// row you are told: a machine that looks idle and cannot be asked is never
+// deleted, and costs money.
+func (pr *poolRunner) askFailed(pm fleet.PoolMachine, name string, err error) {
+	pr.mu.Lock()
+	f := pr.asks[name]
+	f.n++
+	changed := f.why != err.Error()
+	f.why = err.Error()
+	pr.asks[name] = f
+	pr.mu.Unlock()
+	if changed {
+		logf("pool %s: %s looks idle, but does not answer when asked for room, so it is not deleted: %v", pm.Pool, name, err)
+	}
+	if f.n == poolAskMax {
+		pr.tell("Pool "+pm.Pool+": "+name+" cannot be deleted",
+			"It looks idle, but has not answered for "+config.ShortDuration(poolAskMax*poolTick)+". Look at it, or delete it by hand: agentctl machine remove "+name+", then destroy it")
+	}
+}
+
+// askAnswered forgets the failed asks of the machine called name.
+func (pr *poolRunner) askAnswered(name string) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	delete(pr.asks, name)
 }
 
 // setIdle notes that the member called name is idle (now), or not (zero),
@@ -472,6 +512,7 @@ func (pr *poolRunner) setIdle(name string, now time.Time) time.Time {
 	pr.init()
 	if now.IsZero() {
 		delete(pr.idle, name)
+		delete(pr.asks, name) // not idle: no ask
 		return now
 	}
 	if since, ok := pr.idle[name]; ok {
