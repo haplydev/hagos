@@ -9,6 +9,26 @@ import (
 	"testing"
 )
 
+// node join from plain ssh or cloud-init's runcmd has a PATH without
+// ~/.local/bin; the watch service must find herdr anyway (#173).
+func TestUnitPATH(t *testing.T) {
+	cases := []struct {
+		name, self, home, callers, want string
+	}{
+		{"plain ssh", "/home/dev/.local/bin/agentctl", "/home/dev", "/usr/local/bin:/usr/bin:/bin",
+			"/home/dev/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"},
+		{"login shell, keeps the caller's tools", "/home/dev/.local/bin/agentctl", "/home/dev", "/home/dev/.local/bin:/home/dev/.local/share/mise/shims:/usr/bin",
+			"/home/dev/.local/bin:/home/dev/.local/share/mise/shims:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/bin"},
+		{"agentctl elsewhere", "/opt/agentctl/agentctl", "/home/dev", "",
+			"/opt/agentctl:/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+	}
+	for _, c := range cases {
+		if got := unitPATH(c.self, c.home, c.callers); got != c.want {
+			t.Errorf("%s:\n got  %s\n want %s", c.name, got, c.want)
+		}
+	}
+}
+
 // A fresh Ubuntu VM: agentctl, herdr and claude are in ~/.local/bin, which
 // only login shells have in PATH. Agents' shells must find them (#172).
 func TestShellFindsLocalBin(t *testing.T) {

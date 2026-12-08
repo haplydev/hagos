@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -709,7 +710,8 @@ func installSystemd() error {
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
 	}
-	env := fmt.Sprintf("Environment=%s\n", systemdQuote("PATH="+os.Getenv("PATH")))
+	home, _ := os.UserHomeDir()
+	env := fmt.Sprintf("Environment=%s\n", systemdQuote("PATH="+unitPATH(self, home, os.Getenv("PATH"))))
 	if s := os.Getenv("AGENTCTL_HERDR_SESSION"); s != "" {
 		env += fmt.Sprintf("Environment=%s\n", systemdQuote("AGENTCTL_HERDR_SESSION="+s))
 	}
@@ -737,8 +739,56 @@ WantedBy=default.target
 			return fmt.Errorf("systemctl --user %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 		}
 	}
+	// A watch that stops at once (no herdr on its PATH, a broken config)
+	// is restarted every few seconds by systemd: say so now, not "it runs".
+	if err := waitRunning(3 * time.Second); err != nil {
+		return err
+	}
 	fmt.Printf("Installed %s. It runs now and at every boot.\nLog: journalctl --user -u %s\n", config.Tilde(systemdUnitPath()), systemdUnit)
 	return nil
+}
+
+// unitPATH is the PATH for the watch service. Not only the PATH of the
+// shell that installs it: from plain ssh or cloud-init's runcmd that has
+// no ~/.local/bin, and the watch would not find herdr. So agentctl's own
+// folder and ~/.local/bin first, then the caller's, then the system's.
+func unitPATH(self, home, callers string) string {
+	dirs := []string{filepath.Dir(self)}
+	if home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
+	}
+	dirs = append(dirs, filepath.SplitList(callers)...)
+	dirs = append(dirs, filepath.SplitList(systemPATH)...)
+	var out []string
+	for _, d := range dirs {
+		if d != "" && !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	return strings.Join(out, string(filepath.ListSeparator))
+}
+
+// waitRunning waits for the watch service to run, and says why when it
+// does not: systemd restarts one that stops, so "active" alone says little.
+func waitRunning(within time.Duration) error {
+	deadline := time.Now().Add(within)
+	for {
+		out, _ := systemctl("show", "-p", "SubState", "--value", systemdUnit).Output()
+		state := strings.TrimSpace(string(out))
+		if state == "running" {
+			// Still running a moment later: it did not stop right after it started.
+			time.Sleep(time.Second)
+			if out, _ := systemctl("show", "-p", "SubState", "--value", systemdUnit).Output(); strings.TrimSpace(string(out)) == "running" {
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			log, _ := exec.Command("journalctl", "--user", "-u", systemdUnit, "-n", "5", "--no-pager", "-o", "cat").Output()
+			return fmt.Errorf("the watch service does not run (%s). Its log:\n%s\nSee all of it with: journalctl --user -u %s",
+				config.FirstNonEmpty(state, "unknown"), strings.TrimSpace(string(log)), systemdUnit)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 }
 
 func uninstallSystemd() error {
