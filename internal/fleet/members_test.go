@@ -184,6 +184,41 @@ func TestJoinAtOnce(t *testing.T) {
 	}
 }
 
+// The first machine of a group cannot take the group's name: --on box
+// would then mean that one machine, and the others would never be picked.
+func TestJoinNameIsNotAGroup(t *testing.T) {
+	membersHome(t)
+	token := mustInvite(t, Invite{Group: "box", Uses: -1}, time.Hour)
+	mustInvite(t, Invite{Group: "other", Uses: 1}, time.Hour)
+	for i, c := range []struct{ ask, want string }{{"box", "box-2"}, {"box", "box-3"}, {"other", "other-2"}} {
+		ans, err := Join(Caller{NodeID: "n" + strconv.Itoa(i)}, "100.64.0."+strconv.Itoa(i+1),
+			JoinRequest{Token: token, Name: c.ask, User: "dev"}, nil, time.Now())
+		if err != nil || ans.Name != c.want {
+			t.Errorf("join as %q = %q, %v; want %q", c.ask, ans.Name, err, c.want)
+		}
+	}
+	if group, err := MachinesFor(config.Config{}, "box"); err != nil || len(group) != 3 {
+		t.Errorf("--on box = %+v, %v; want the three members", group, err)
+	}
+}
+
+// An invite that ran out is nothing to listen for, though its file stays.
+func TestIsJoinHubAfterInvitesRanOut(t *testing.T) {
+	membersHome(t)
+	mustInvite(t, Invite{Uses: 1}, time.Nanosecond)
+	time.Sleep(time.Millisecond)
+	if _, err := os.Stat(invitesPath()); err != nil {
+		t.Fatal(err)
+	}
+	if IsJoinHub() || ServesAPI() {
+		t.Error("still a join hub with only an invite that ran out")
+	}
+	mustInvite(t, Invite{Uses: 1}, time.Hour)
+	if !IsJoinHub() {
+		t.Error("no join hub with a fresh invite")
+	}
+}
+
 func TestRevokeInvites(t *testing.T) {
 	membersHome(t)
 	a := mustInvite(t, Invite{Uses: 1}, time.Hour)

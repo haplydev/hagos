@@ -248,7 +248,8 @@ func removeMemberSeen(name string, seen time.Time) bool {
 // IsJoinHub tells whether this machine has invites out or members, so its
 // watch service must listen for them.
 func IsJoinHub() bool {
-	if _, err := os.Stat(invitesPath()); err == nil {
+	// Invites that still count: the file stays after its last one ran out.
+	if len(loadInvites(time.Now())) > 0 {
 		return true
 	}
 	entries, _ := os.ReadDir(membersDir())
@@ -338,7 +339,10 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 			return JoinAnswer{}, &JoinError{http.StatusForbidden, "this invite is not known here, is used up, or has run out: make a new one on the hub with agentctl machine invite"}
 		}
 		used := func(name string) bool {
+			// A group of an invite too, also of this one: --on <name> means
+			// the machine before the group, so the group could not be picked.
 			return name == "local" || name == "any" || name == "all" || slices.Contains(taken, name) ||
+				slices.ContainsFunc(invites, func(in Invite) bool { return in.Group == name }) ||
 				slices.ContainsFunc(members, func(o Member) bool { return o.Name == name })
 		}
 		name := want
