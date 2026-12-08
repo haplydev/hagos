@@ -511,7 +511,10 @@ func (s *APIServer) Serve(ctx context.Context) {
 		fmt.Printf("%s  node API on %s\n", time.Now().Format("15:04:05"), addr)
 	}
 	check()
-	wanted, checked := ServesAPI(), time.Now()
+	wanted, checked, tries := ServesAPI(), time.Now(), 0
+	if !(wanted && addr == "") {
+		tries = -1
+	}
 	t := time.NewTicker(serveLook)
 	defer t.Stop()
 	for {
@@ -522,12 +525,28 @@ func (s *APIServer) Serve(ctx context.Context) {
 			}
 			return
 		case <-t.C:
-			if w := ServesAPI(); w != wanted || time.Since(checked) >= time.Minute {
+			if w := ServesAPI(); w != wanted || time.Since(checked) >= serveRetry(tries) {
 				check()
 				wanted, checked = w, time.Now()
+				if wanted && addr == "" {
+					tries++
+				} else {
+					tries = -1
+				}
 			}
 		}
 	}
+}
+
+// serveRetry is how long Serve waits before it looks again, after tries
+// looks that found no address to listen on (-1: it listens, or has nobody
+// to serve). At boot the watch service often starts before Tailscale has
+// an address, so soon: 5 s, then twice as long each time, up to a minute.
+func serveRetry(tries int) time.Duration {
+	if tries < 0 {
+		return time.Minute
+	}
+	return min(serveLook<<min(tries, 4), time.Minute)
 }
 
 // serveLook is how often Serve looks for a first hub or invite.
