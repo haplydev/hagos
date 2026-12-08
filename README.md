@@ -398,6 +398,17 @@ The watch service then makes a wiki for each repo, one at a time (about half a m
 
 `agentctl info eng-123` shows a worktree's path, branch, base, issue and agent. `-o json` adds the repo's `[prompts]` and the placeholders they take (`{branch}`, `{url}`, ...), the PR feedback and auto review settings, whether a reviewer runs or its findings wait, and the agent's last reply, for plugins and scripts.
 
+## Parent agents
+
+An agent can split a big task: start a few agents with `agentctl "<part of the task>"` from its own worktree, wait for them, and join the work. A start from inside an agent's tab is that agent's child:
+
+- It gets the label `parent=<the agent's worktree>`. `agentctl list` shows children under their parent (`└ name`), and `--label parent=<name>` on `list` and `events` gives only them.
+- `agentctl wait --label parent=<name>` waits until none of them works (each is done, waits for an answer, or is gone, and none is queued), then lists them with branch and PR (`-o json` for the rows of `list -o json`). It gives up after `--timeout` (2h by default). A child that waits for an answer ends the wait too, so the parent can look.
+- Limits: an agent has at most `max_children` children at once (5 by default; live worktrees and queued starts). Remove the ones that are done to start more. A child starts no children of its own. And a child never gets more autonomy than its parent: its start gets `-c autonomy=<the parent's level>`, which can only lower it.
+- Your own starts from the shell tab of a worktree are not children: only the agent's tab counts.
+
+The agentctl skill tells agents when to split: only parts that do not touch the same files, each a task of its own.
+
 ## Watch
 
 `agentctl watch` sends a macOS notification when an agent needs your input or finishes a turn. With `terminal-notifier`, clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. It also serves the local names below, runs auto reviews and handles destroy requests. When a pushed branch gets commits that are not on origin yet, the agent's tab shows it (`claude ⇡2`), so you do not merge the PR without them. Each of its parts (the local names, auto review, PR comments, loops, digests, plugins, auto gc) runs on its own: one that hangs or fails is logged and runs again later, and notifications and the local names go on. Herdr is asked once every 2 seconds (`herdr api snapshot`, or one call each on an older Herdr). On Ctrl-C or a stop it waits up to 10 seconds for work that runs, then stops its plugins, mDNS names and ssh connections. `--install` adds a LaunchAgent (`dev.agentctl.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/agentctl-watch.log`.
