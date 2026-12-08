@@ -147,6 +147,9 @@ type Hub struct {
 	Name  string    `json:"name"` // the hub's own name
 	Added time.Time `json:"added"`
 	Addr  string    `json:"addr,omitempty"` // where this machine joined it (node join); "" for a hub that added it
+	// Forget is how long the hub keeps this machine once it is away (from
+	// the invite): a machine that may be forgotten pushes its work to origin.
+	Forget int `json:"forget_seconds,omitempty"`
 }
 
 // HubsPath is the list of hubs that may use the node API here.

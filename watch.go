@@ -395,6 +395,8 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	every(ctx, "auto gc", autoGCTick*watchInterval, func() {
 		a.autoGC(nil) // all of it, also what the fast path cannot see
 	})
+	// A machine the hub forgets when it is away pushes its work to origin.
+	every(ctx, "wip", wipTick, (&wipWatch{}).tick)
 }
 
 // localAgentEvent sends the blocked or done event of an agent on this

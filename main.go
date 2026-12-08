@@ -33,7 +33,7 @@ var subcommands = map[string]bool{
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
-	"notify": true, "archive": true, "hooks": true,
+	"notify": true, "archive": true, "hooks": true, "resume": true,
 }
 
 const cliUsage = `agentctl - start coding agents in Herdr, one git worktree per task
@@ -57,6 +57,7 @@ Usage:
   agentctl upload <file>...        put screenshots or videos on GitHub as
                                    attachments; prints Markdown for a PR
   agentctl gc [--all]              remove worktrees whose PR merged or closed
+  agentctl resume [name]           work from machines that are gone, pushed to origin: list it, or start it again
                                    (auto_gc = true: by itself, right after
                                    a merge, and every hour)
   agentctl destroy [name]          stop the agent, run teardown, remove the
@@ -217,7 +218,7 @@ worktree (see README).
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew bool
-	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job, claim                                                                                   string
+	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job, claim, wip                                                                              string
 	args, attach                                                                                                                                                                          []string
 	labels                                                                                                                                                                                map[string]string
 	set                                                                                                                                                                                   map[string]any // -c
@@ -347,6 +348,8 @@ func parseArgs(argv []string) (options, error) {
 			o.branch, err = value()
 		case "--base":
 			o.base, err = value()
+		case "--wip": // agentctl resume: start from a wip ref on origin
+			o.wip, err = value()
 		case "-r", "--repo":
 			o.repo, err = value()
 		case "-H", "--harness", "-a", "--agent": // --agent is the old name
@@ -593,6 +596,8 @@ func run(argv []string) error {
 			return a.next()
 		case "gc":
 			return a.gc()
+		case "resume":
+			return a.resume(argv)
 		case "archive":
 			return a.archiveCmd(o.args[1:])
 		case "__complete":
@@ -807,6 +812,15 @@ func (a *app) launch(task Task) error {
 	// git makes the worktree, not herdr: herdr would open a shell in it right
 	// away, before env and prepare are done (a fresh shell can trip mise, for
 	// example, into making a venv in a loop).
+	// agentctl resume: the branch from the commits of the wip ref; its
+	// work that was not committed goes in once the worktree is there.
+	wipCommit := ""
+	if a.o.wip != "" {
+		if wipCommit, err = wipBranch(a.r.Primary, branch, a.o.wip); err != nil {
+			unlock()
+			return err
+		}
+	}
 	addArgs := []string{"worktree", "add"}
 	_, noBranch := git.Run(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
 	switch {
@@ -832,6 +846,12 @@ func (a *app) launch(task Task) error {
 	}
 	leftBehind := func(err error) error {
 		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, config.Tilde(path), fleet.HubName(slug))
+	}
+	if wipCommit != "" {
+		if err := git.ApplyWip(path, wipCommit); err != nil {
+			return leftBehind(fmt.Errorf("the work that was not committed: %w", err))
+		}
+		fmt.Println("Put back the work that was not committed")
 	}
 	err = config.ForgetSettings(path) // of an older worktree here
 	if err == nil {
@@ -946,7 +966,7 @@ func (a *app) launch(task Task) error {
 	}
 
 	saveTask(a.r, path, task)
-	name, err := a.startAgent(path, agentTab.RootPane.PaneID, slug, task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
+	name, err := a.startAgent(path, agentTab.RootPane.PaneID, slug, a.resumeNote()+task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
 	if err != nil {
 		return leftBehind(err)
 	}
