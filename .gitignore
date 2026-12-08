@@ -1,6 +1,16 @@
 bin/
 /agentctl
-# go build in a plugin folder writes the plugin binary there
-/plugins/*/*
-!/plugins/*/*.*
-!/plugins/*/*/
+# go build in a plugin folder writes the plugin binary there, named as the folder
+/plugins/ask/ask
+/plugins/autopilot/autopilot
+/plugins/budget/budget
+/plugins/digest/digest
+/plugins/inbox/inbox
+/plugins/lessons/lessons
+/plugins/ntfy/ntfy
+/plugins/renovate/renovate
+/plugins/ripple/ripple
+/plugins/sentry/sentry
+/plugins/slack/slack
+/plugins/smoke/smoke
+/plugins/whiteboard/whiteboard
