@@ -150,6 +150,7 @@ func (t *ticker) tick(ctx context.Context, now time.Time) error {
 		t.logf("%v", err)
 		return nil
 	}
+	defer t.suggestGlobal(ctx, slot, now) // after the repos' runs, with the rules they have
 	for _, rs := range repos {
 		if ctx.Err() != nil {
 			return nil
@@ -675,7 +676,7 @@ func show(cfg config, args []string, out io.Writer) error {
 				}
 			}
 		}
-		return nil
+		return showGlobal(out)
 	}
 	for _, rs := range repos {
 		fmt.Fprintf(tw, "%s: %d findings not used yet\n", rs.Repo, len(rs.unused()))

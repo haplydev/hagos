@@ -8,10 +8,6 @@ From "What moves out of core next" in [plugins-plan.md](plugins-plan.md):
 
 - **Remove old config names** ([#146](https://github.com/hanse/agentctl/issues/146)). Not before 2027-03-01.
 
-## Plugins
-
-- **lessons: suggest global rules when a kind comes up in 3+ repos** ([#145](https://github.com/hanse/agentctl/issues/145)). From [knowledge-plan.md](knowledge-plan.md).
-
 ## Later (from the Devin comparison, 2026-12-07)
 
 - **Warm worktree pool**: ready worktrees with deps installed, so starts take seconds ([#142](https://github.com/hanse/agentctl/issues/142)).
