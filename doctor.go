@@ -86,7 +86,9 @@ func (a *app) doctor() error {
 	} else {
 		d.ok("on Linux: no local names or notifications here (the hub has them)")
 		tools := append([]string{"agentctl"}, requiredKinds...)
-		if missing := shellMisses(tools); len(missing) > 0 {
+		if missing, err := shellMisses(tools); err != nil {
+			d.warn("could not check what agents' shell finds: "+err.Error(), "check that $SHELL runs and ~/.bashrc does not wait for input")
+		} else if len(missing) > 0 {
 			d.fail("agents' shell does not find "+strings.Join(missing, ", ")+" (a new interactive shell with only the system PATH, as Herdr starts it)",
 				"agentctl machine sync on the hub (it puts ~/.local/bin in ~/.bashrc), or add their folder to PATH in ~/.bashrc")
 		} else {
@@ -399,26 +401,36 @@ const systemPATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 // shellMisses says which of tools an agent's shell does not find: a new
 // interactive shell (it reads ~/.bashrc) with only the system PATH. Not
 // this process's PATH, which may come from a login shell and hide it.
-func shellMisses(tools []string) []string {
+func shellMisses(tools []string) ([]string, error) {
 	sh := config.FirstNonEmpty(os.Getenv("SHELL"), "bash")
 	home, _ := os.UserHomeDir()
 	var script strings.Builder
 	for _, t := range tools {
 		fmt.Fprintf(&script, "command -v %s >/dev/null 2>&1 || echo agentctl-missing:%s\n", config.ShellQuote(t), t)
 	}
+	script.WriteString("echo agentctl-shell-ok\n") // it ran to the end
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, sh, "-ic", script.String())
 	cmd.Env = []string{"HOME=" + home, "USER=" + os.Getenv("USER"), "SHELL=" + sh, "TERM=dumb", "PATH=" + systemPATH}
 	cmd.Stdin = nil
-	out, _ := cmd.Output()
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("%s did not finish in 10s", sh)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s -ic: %w", sh, err)
+	}
+	if !strings.Contains(string(out), "agentctl-shell-ok") {
+		return nil, fmt.Errorf("%s -ic did not run the check", sh)
+	}
 	var missing []string
 	for line := range strings.Lines(string(out)) {
 		if t, ok := strings.CutPrefix(strings.TrimSpace(line), "agentctl-missing:"); ok {
 			missing = append(missing, t)
 		}
 	}
-	return missing
+	return missing, nil
 }
 
 // tool checks that a command runs and shows its version. Required tools

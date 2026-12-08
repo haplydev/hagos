@@ -56,10 +56,11 @@ type Invite struct {
 // Member is a machine that joined.
 type Member struct {
 	Name       string    `json:"name"`
-	ID         string    `json:"id"`             // tailscale's stable node ID
-	Node       string    `json:"node,omitempty"` // its name on the tailnet
-	Target     string    `json:"target"`         // ssh target: user@tailnet-ip
-	API        string    `json:"api"`            // its node API: tailnet-ip:port
+	ID         string    `json:"id"`                     // tailscale's stable node ID
+	Node       string    `json:"node,omitempty"`         // its name on the tailnet
+	Target     string    `json:"target"`                 // ssh target: user@tailnet-ip
+	Saved      string    `json:"herdr_target,omitempty"` // the target the hub saved in Herdr for it
+	API        string    `json:"api"`                    // its node API: tailnet-ip:port
 	Version    string    `json:"version,omitempty"`
 	Invite     string    `json:"invite,omitempty"` // the ID of the invite it came in with
 	Group      string    `json:"group,omitempty"`
@@ -220,7 +221,7 @@ func forgetMember(name string) error {
 	_ = os.Remove(RowsCachePath(name))
 	_ = os.Remove(apiStatePath(name))
 	if gone.Target != "" {
-		dropHerdrMachine(name, gone.Target)
+		dropHerdrMachine(name, config.FirstNonEmpty(gone.Saved, gone.Target))
 		dropHostKeys(gone)
 	}
 	return nil
@@ -249,7 +250,16 @@ func dropHostKeys(m Member) {
 			_ = runTool(ctx, "ssh-keygen", "-R", hostKeyAlias(m.ID), "-f", MembersKnownHosts())
 		}
 	}
-	host, _ := SSHHost(m.Target)
+	dropKnownHost(ctx, m.Target)
+	if m.Saved != m.Target {
+		dropKnownHost(ctx, m.Saved)
+	}
+}
+
+// dropKnownHost removes target's address from ~/.ssh/known_hosts, where
+// the hub's ssh for Herdr put it (SaveHerdrMachine).
+func dropKnownHost(ctx context.Context, target string) {
+	host, _ := SSHHost(target)
 	host = host[strings.LastIndex(host, "@")+1:]
 	home, _ := os.UserHomeDir()
 	if known := filepath.Join(home, ".ssh", "known_hosts"); host != "" && home != "" {
@@ -264,7 +274,9 @@ func dropHostKeys(m Member) {
 // A member is a Herdr machine on the hub too, so Herdr's sidebar shows its
 // workspaces and you can go there. The hub saves it when the member joins
 // and removes it when the member is forgotten or removed. A Herdr machine
-// you saved yourself under that name, for another target, is left alone.
+// you saved yourself under that name, for another target, is left alone;
+// one the hub saved for an old target (the member joined again as another
+// user or from another address) is replaced.
 
 // runTool runs herdr or ssh-keygen for the hub's notes of its members.
 // Tests replace it; while they fake herdr's machine list
@@ -293,23 +305,31 @@ func SaveHerdrMachine(name string) error {
 			m = mm
 		}
 	}
-	if m.Target == "" {
-		return nil
+	if m.Target == "" || !herdrHere() {
+		return nil // no Herdr here: no host key to take for it either
 	}
 	hms, err := HerdrMachines()
 	if err != nil {
 		return err
 	}
-	for _, hm := range hms {
-		if hm.Label == m.Name {
-			if hm.Target != m.Target {
-				return fmt.Errorf("Herdr has a machine %s for %s already, so %s (%s) is not in Herdr", hm.Label, hm.Target, m.Name, m.Target)
-			}
-			return nil
-		}
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	for _, hm := range hms {
+		if hm.Label != m.Name {
+			continue
+		}
+		if hm.Target == m.Target {
+			return nil
+		}
+		if m.Saved == "" || hm.Target != m.Saved {
+			return fmt.Errorf("Herdr has a machine %s for %s already, so %s (%s) is not in Herdr", hm.Label, hm.Target, m.Name, m.Target)
+		}
+		// The hub saved it for where the member was before: replace it.
+		if err := runTool(ctx, "herdr", "machine", "remove", hm.ID); err != nil {
+			return err
+		}
+		dropKnownHost(ctx, m.Saved)
+	}
 	// Herdr's ssh checks host keys strictly, and a member is new to this
 	// hub's ~/.ssh/known_hosts. Take its key on first contact, as agentctl
 	// does: it just showed the tailnet who it is (join). Forgetting it
@@ -322,7 +342,37 @@ func SaveHerdrMachine(name string) error {
 	if err := runTool(ctx, SSHProgram(), append(args, host, "true")...); err != nil {
 		return fmt.Errorf("%s is not in Herdr: %w", m.Name, err)
 	}
-	return runTool(ctx, "herdr", "machine", "add", m.Target, "--label", m.Name)
+	if err := runTool(ctx, "herdr", "machine", "add", m.Target, "--label", m.Name); err != nil {
+		return err
+	}
+	return noteSaved(m.Name, m.Target)
+}
+
+// herdrHere tells whether this hub has Herdr to save members in. The tests
+// fake Herdr with AGENTCTL_MACHINES.
+func herdrHere() bool {
+	if os.Getenv("AGENTCTL_MACHINES") != "" {
+		return true
+	}
+	_, err := exec.LookPath("herdr")
+	return err == nil
+}
+
+// noteSaved writes down that the hub saved the member called name in
+// Herdr for target, so it knows the entry for its own later.
+func noteSaved(name, target string) error {
+	unlock, err := lockMembers()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	for _, m := range Members() {
+		if m.Name == name && m.Saved != target {
+			m.Saved = target
+			return saveMember(m)
+		}
+	}
+	return nil
 }
 
 // dropHerdrMachine removes the Herdr machine saved for a member: the one

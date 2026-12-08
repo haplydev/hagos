@@ -331,13 +331,26 @@ func TestMemberHerdrMachine(t *testing.T) {
 		t.Fatalf("saved it again: %v %v", calls, err)
 	}
 
+	// box joins again as another user: the hub replaces the entry it saved.
+	if _, err := Join(Caller{NodeID: "n0"}, "100.64.0.1", JoinRequest{Token: token, Name: "box", User: "root"}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveHerdrMachine("box"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "herdr machine remove h1; ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 root@100.64.0.1 true; herdr machine add root@100.64.0.1 --label box"; strings.Join(calls, "; ") != want {
+		t.Fatalf("herdr calls %q, want %q", calls, want)
+	}
+
 	// Removed or forgotten: its Herdr machine goes, yours stays.
+	calls = nil
+	t.Setenv("AGENTCTL_MACHINES", `[{"id":"h2","label":"box","target":"root@100.64.0.1","enabled":true},{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
 	for _, name := range []string{"box", "mine"} {
 		if _, err := RemoveMember(name); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if want := "herdr machine remove h1"; strings.Join(calls, "; ") != want {
+	if want := "herdr machine remove h2"; strings.Join(calls, "; ") != want {
 		t.Fatalf("herdr calls %q, want %q", calls, want)
 	}
 }

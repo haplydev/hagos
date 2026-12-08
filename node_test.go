@@ -82,8 +82,8 @@ func TestShellFindsLocalBin(t *testing.T) {
 	}
 	tools := []string{"sh", "agentctl-fake-agent"}
 
-	if got := shellMisses(tools); !slices.Equal(got, []string{"agentctl-fake-agent"}) {
-		t.Fatalf("before: shellMisses = %v, want only the one in ~/.local/bin", got)
+	if got, err := shellMisses(tools); err != nil || !slices.Equal(got, []string{"agentctl-fake-agent"}) {
+		t.Fatalf("before: shellMisses = %v, %v, want only the one in ~/.local/bin", got, err)
 	}
 
 	if err := shellFindsLocalBin(); err != nil {
@@ -96,9 +96,16 @@ func TestShellFindsLocalBin(t *testing.T) {
 	if n := strings.Count(string(rc), localBinRCLine); n != 1 {
 		t.Fatalf(".bashrc has the line %d times, want 1:\n%s", n, rc)
 	}
-	if got := shellMisses(tools); len(got) != 0 {
-		t.Fatalf("after: shellMisses = %v, want none", got)
+	if got, err := shellMisses(tools); err != nil || len(got) != 0 {
+		t.Fatalf("after: shellMisses = %v, %v, want none", got, err)
 	}
+
+	// A shell that does not run is no "finds everything" (review of #183).
+	t.Setenv("SHELL", filepath.Join(home, "no-such-shell"))
+	if got, err := shellMisses(tools); err == nil {
+		t.Fatalf("missing shell: shellMisses = %v and no error", got)
+	}
+	t.Setenv("SHELL", bash)
 
 	// The line does not add the folder again when PATH has it already.
 	out, err := exec.Command(bash, "-c", "PATH=\"$HOME/.local/bin:/usr/bin:/bin\"\n"+localBinRCLine+"\necho \"$PATH\"").Output()

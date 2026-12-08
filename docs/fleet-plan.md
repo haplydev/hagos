@@ -2,7 +2,7 @@
 
 Goal: start, watch and manage agents on many machines from one place, with the same commands as today. It should just work: no central database, no state to get out of sync, and a machine that drops off the network or goes to sleep never breaks the rest.
 
-**2026-12-08:** this plan is for a few machines you add by hand and keep. For many machines, and machines that live for one task, see [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves (`agentctl machine invite`, `agentctl node join`). The rules below still hold, except "the list of machines is `herdr machine list`": a machine that joined is no Herdr machine and has no config section.
+**2026-12-08:** this plan is for a few machines you add by hand and keep. For many machines, and machines that live for one task, see [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves (`agentctl machine invite`, `agentctl node join`). The rules below still hold, except "the list of machines is `herdr machine list`": a machine that joined has no config section. The hub saves it as a Herdr machine too, so Herdr shows it, but agentctl knows it from its own list of members.
 
 ## Status (2026-10-13)
 
