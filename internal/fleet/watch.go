@@ -581,7 +581,17 @@ type RemoteNotifier struct {
 	prev  map[string]string    // machine|pane|kind -> status
 	seen  map[string]bool      // machines whose first state came
 	since map[string]time.Time // when it came: agents started later are news
+	// New done agents in a worktree that looks old, and when the hub first
+	// saw them: a new agent in an old worktree (reuse) shows the old start
+	// until the machine's list of worktrees is new again.
+	unsure map[string]time.Time
 }
+
+// listAge is how old a machine's list of worktrees may be.
+const listAge = 20 * time.Second
+
+// now is the hub's clock, for tests.
+var now = time.Now
 
 // clockSlack is how far a machine's clock may be from the hub's: a task
 // that came this long before the watch started following the machine
@@ -606,10 +616,11 @@ func (rn *RemoteNotifier) startedSince(st MachineState, ra RemoteAgent) (started
 // NewRemoteNotifier creates a RemoteNotifier with explicit callbacks.
 func NewRemoteNotifier(cb NotifyCallbacks) *RemoteNotifier {
 	return &RemoteNotifier{
-		cb:    cb,
-		prev:  map[string]string{},
-		seen:  map[string]bool{},
-		since: map[string]time.Time{},
+		cb:     cb,
+		prev:   map[string]string{},
+		seen:   map[string]bool{},
+		since:  map[string]time.Time{},
+		unsure: map[string]time.Time{},
 	}
 }
 
@@ -653,8 +664,21 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 					continue
 				}
 				if !started {
+					// Maybe a new agent in an old worktree, and the list
+					// is not new yet: look again until it must be.
+					first, ok := rn.unsure[key]
+					if !ok {
+						first = now()
+						rn.unsure[key] = first
+					}
+					if now().Sub(first) < listAge {
+						delete(rn.prev, key)
+					} else {
+						delete(rn.unsure, key)
+					}
 					continue
 				}
+				delete(rn.unsure, key)
 				old = "working"
 			}
 			if first || ra.Destroying {
@@ -701,6 +725,11 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 		for key := range rn.prev {
 			if strings.HasPrefix(key, st.Machine.Name+"|") && !live[key] {
 				delete(rn.prev, key)
+			}
+		}
+		for key := range rn.unsure {
+			if strings.HasPrefix(key, st.Machine.Name+"|") && !live[key] {
+				delete(rn.unsure, key)
 			}
 		}
 	}

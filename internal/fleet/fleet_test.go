@@ -265,6 +265,35 @@ func TestRemoteNotifierFastAgent(t *testing.T) {
 	if want := []string{"late@vm-1 is done"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("notifications = %q, want %q", got, want)
 	}
+
+	// A new agent in an old worktree (reuse): the list still has the old
+	// start for a while. It is looked at again until the list is new.
+	clock := time.Now()
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = time.Now })
+	got = nil
+	reused := RemoteWorktree{Name: "reused", Path: "/w/reused", Started: time.Now().Add(-time.Hour)}
+	again := RemoteAgent{Pane: "p5", Name: "reused", Path: "/w/reused", Kind: "claude", Status: "done"}
+	base := []RemoteWorktree{old, fast, booting, lateWt}
+	rn.Tick(state(append(base, reused), again))
+	clock = clock.Add(5 * time.Second)
+	reused.Started = time.Now().Add(time.Second) // the list is new
+	rn.Tick(state(append(base, reused), again))
+	if want := []string{"reused@vm-1 is done"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("reuse: notifications = %q, want %q", got, want)
+	}
+
+	// An old agent opened again stays quiet once the list must be new.
+	got = nil
+	stale := RemoteWorktree{Name: "stale", Path: "/w/stale", Started: time.Now().Add(-time.Hour)}
+	opened := RemoteAgent{Pane: "p6", Name: "stale", Path: "/w/stale", Kind: "claude", Status: "done"}
+	for range 3 {
+		rn.Tick(state(append(base, reused, stale), again, opened))
+		clock = clock.Add(15 * time.Second)
+	}
+	if len(got) != 0 || len(rn.unsure) != 0 {
+		t.Errorf("old agent: notifications = %q, unsure = %v", got, rn.unsure)
+	}
 }
 
 // An agent that stopped on a plan (plan_gate) has a plan ready, not work
