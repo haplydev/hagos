@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanse/agentctl/internal/config"
 )
@@ -217,6 +218,81 @@ func TestRemoteNotifier(t *testing.T) {
 	want := []string{"wt-p2@vm-1 needs your input", "wt-p3@vm-1 is done"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("notifications = %q, want %q", got, want)
+	}
+}
+
+// An agent that starts and is done between two looks is first seen done.
+// It got its task after the watch started following the machine, so it is
+// news; one that was done before that is not (#184).
+func TestRemoteNotifierFastAgent(t *testing.T) {
+	var got, events []string
+	rn := NewRemoteNotifier(NotifyCallbacks{
+		Notify:     func(title, body, sound, agent string) { got = append(got, title) },
+		UserAway:   func() bool { return false },
+		AgentEvent: func(typ, machine string, wt RemoteWorktree, kind string) { events = append(events, typ+":"+wt.Name) },
+	})
+	vm := Machine{Name: "vm-1"}
+	old := RemoteWorktree{Name: "old", Path: "/w/old", Started: time.Now().Add(-time.Hour)}
+	state := func(wts []RemoteWorktree, agents ...RemoteAgent) []MachineState {
+		return []MachineState{{Machine: vm, Online: true, Event: NodeEvent{Agents: agents, Worktrees: &wts}}}
+	}
+	rn.Tick(state([]RemoteWorktree{old}))
+	fast := RemoteWorktree{Name: "fast", Path: "/w/fast", Started: time.Now().Add(time.Second)}
+	rn.Tick(state([]RemoteWorktree{old, fast},
+		RemoteAgent{Pane: "p1", Name: "old", Path: "/w/old", Kind: "claude", Status: "done"},   // opened again, done long ago
+		RemoteAgent{Pane: "p2", Name: "fast", Path: "/w/fast", Kind: "claude", Status: "done"}, // new and done already
+	))
+	if want := []string{"fast@vm-1 is done"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("notifications = %q, want %q", got, want)
+	}
+	if want := []string{"done:fast"}; !reflect.DeepEqual(events, want) {
+		t.Errorf("events = %q, want %q", events, want)
+	}
+
+	// A harness that is still starting shows idle: no done. One whose
+	// worktree the machine's list does not have yet is looked at again.
+	got, events = nil, nil
+	booting := RemoteWorktree{Name: "booting", Path: "/w/booting", Started: time.Now().Add(time.Second)}
+	late := RemoteAgent{Pane: "p4", Name: "late", Path: "/w/late", Kind: "claude", Status: "done"}
+	rn.Tick(state([]RemoteWorktree{old, fast, booting},
+		RemoteAgent{Pane: "p3", Name: "booting", Path: "/w/booting", Kind: "claude", Status: "idle"}, late))
+	if len(got) != 0 {
+		t.Fatalf("notifications = %q, want none", got)
+	}
+	lateWt := RemoteWorktree{Name: "late", Path: "/w/late", Started: time.Now().Add(time.Second)}
+	rn.Tick(state([]RemoteWorktree{old, fast, booting, lateWt},
+		RemoteAgent{Pane: "p3", Name: "booting", Path: "/w/booting", Kind: "claude", Status: "idle"}, late))
+	if want := []string{"late@vm-1 is done"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("notifications = %q, want %q", got, want)
+	}
+
+	// A new agent in an old worktree (reuse): the list still has the old
+	// start for a while. It is looked at again until the list is new.
+	clock := time.Now()
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = time.Now })
+	got = nil
+	reused := RemoteWorktree{Name: "reused", Path: "/w/reused", Started: time.Now().Add(-time.Hour)}
+	again := RemoteAgent{Pane: "p5", Name: "reused", Path: "/w/reused", Kind: "claude", Status: "done"}
+	base := []RemoteWorktree{old, fast, booting, lateWt}
+	rn.Tick(state(append(base, reused), again))
+	clock = clock.Add(5 * time.Second)
+	reused.Started = time.Now().Add(time.Second) // the list is new
+	rn.Tick(state(append(base, reused), again))
+	if want := []string{"reused@vm-1 is done"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("reuse: notifications = %q, want %q", got, want)
+	}
+
+	// An old agent opened again stays quiet once the list must be new.
+	got = nil
+	stale := RemoteWorktree{Name: "stale", Path: "/w/stale", Started: time.Now().Add(-time.Hour)}
+	opened := RemoteAgent{Pane: "p6", Name: "stale", Path: "/w/stale", Kind: "claude", Status: "done"}
+	for range 3 {
+		rn.Tick(state(append(base, reused, stale), again, opened))
+		clock = clock.Add(15 * time.Second)
+	}
+	if len(got) != 0 || len(rn.unsure) != 0 {
+		t.Errorf("old agent: notifications = %q, unsure = %v", got, rn.unsure)
 	}
 }
 
