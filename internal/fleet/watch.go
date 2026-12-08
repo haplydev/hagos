@@ -52,6 +52,7 @@ type RemoteWorktree struct {
 	// What an agentctl from before the review, blocked and done events
 	// does not send.
 	Started time.Time       `json:"started,omitzero"`   // when the agent got its task
+	Born    time.Time       `json:"born,omitzero"`      // when git made the worktree: a new one at the same path has another
 	CostUSD float64         `json:"cost_usd,omitempty"` // what its sessions cost so far
 	Review  *WorktreeReview `json:"review,omitempty"`   // the review file, once it is written
 }

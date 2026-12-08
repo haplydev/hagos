@@ -28,6 +28,10 @@ func TestDiffEvents(t *testing.T) {
 		return worktreeState{Machine: "mac", Name: name, Path: "/w/" + name, Branch: "you/" + name,
 			PR: pr, PRState: state}
 	}
+	born := func(w worktreeState, n int) worktreeState {
+		w.Born = time.Date(2026, 12, 8, 10, n, 0, 0, time.UTC)
+		return w
+	}
 	states := func(ws ...worktreeState) map[string]worktreeState {
 		m := map[string]worktreeState{}
 		for _, w := range ws {
@@ -53,6 +57,10 @@ func TestDiffEvents(t *testing.T) {
 		{"merged, no PR events", states(wt("a", 3, "OPEN")), states(wt("a", 3, "MERGED")), nil, false, ""},
 		{"destroyed", states(wt("a", 3, "MERGED")), states(), []worktreeState{wt("a", 3, "MERGED")}, true, "destroyed:a"},
 		{"merged, then destroyed", states(wt("a", 3, "OPEN")), states(), []worktreeState{wt("a", 3, "MERGED")}, true, "merged:a destroyed:a"},
+		// #181: destroyed and made again under the same name between two looks.
+		{"made again", states(born(wt("a", 0, ""), 1)), states(born(wt("a", 0, ""), 2)), nil, true, "destroyed:a started:a"},
+		{"same worktree, opened again", states(born(wt("a", 0, ""), 1)), states(born(wt("a", 0, ""), 1)), nil, true, ""},
+		{"from an agentctl without born", states(wt("a", 0, "")), states(born(wt("a", 0, ""), 2)), nil, true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

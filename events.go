@@ -197,6 +197,9 @@ func localWorktrees(cfg config.Config) (list []fleet.RemoteWorktree, unread []st
 			if t, ok := git.AgentStarted(wt.Path); ok {
 				rw.Started = t.UTC().Truncate(time.Second)
 			}
+			if t, ok := git.WorktreeBorn(wt.Path); ok {
+				rw.Born = t.UTC()
+			}
 			if usd, ok := costs.WorktreeCost(wt.Path); ok {
 				rw.CostUSD = config.RoundUSD(usd)
 			}
@@ -681,6 +684,12 @@ func diffEvents(old, cur map[string]worktreeState, gone []worktreeState, prEvent
 			// Only started: a worktree that comes with a PR already open
 			// (one we could not see for a while) has had its pr event.
 			out = append(out, c.event("started"))
+			continue
+		}
+		if !o.Born.IsZero() && !c.Born.IsZero() && !o.Born.Equal(c.Born) {
+			// Destroyed and made again under the same name between two
+			// looks: two worktrees, not one.
+			out = append(out, o.event("destroyed"), c.event("started"))
 			continue
 		}
 		if reviews && c.Review != nil && (o.Review == nil || !o.Review.At.Equal(c.Review.At)) {
