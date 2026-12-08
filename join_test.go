@@ -1,0 +1,136 @@
+package main
+
+import (
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+)
+
+func TestParseInviteArgs(t *testing.T) {
+	o, err := parseInviteArgs([]string{"--group", "pool", "--account=personal", "--max-agents", "2", "--repos", "app,,api", "--uses", "any", "--ttl", "7d", "--forget", "10m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := o.invite
+	if in.Group != "pool" || in.Account != "personal" || in.MaxAgents != 2 || strings.Join(in.Repos, " ") != "app api" ||
+		in.Uses != -1 || o.ttl != 7*24*time.Hour || in.Forget != 600 {
+		t.Errorf("invite = %+v, ttl %s", in, o.ttl)
+	}
+	if o, err := parseInviteArgs(nil); err != nil || o.invite.Uses != 1 || o.ttl != time.Hour || o.invite.Forget != 0 {
+		t.Errorf("defaults = %+v, %v", o, err)
+	}
+	for _, bad := range [][]string{
+		{"--uses", "0"}, {"--uses", "-3"}, {"--uses", "x"}, {"--ttl", "10s"}, {"--ttl", "soon"}, {"--forget", "30s"},
+		{"--group", "any"}, {"--group"}, {"--max-agents", "-1"}, {"vm-1"}, {"--nope", "1"},
+	} {
+		if _, err := parseInviteArgs(bad); err == nil {
+			t.Errorf("parseInviteArgs(%v) took it", bad)
+		}
+	}
+}
+
+func TestForgetText(t *testing.T) {
+	for seconds, want := range map[int]string{0: "never", 600: "after 10m away", 3600: "after 1h away", 5400: "after 1h30m away", 90: "after 1m30s away"} {
+		if got := forgetText(seconds); got != want {
+			t.Errorf("forgetText(%d) = %q, want %q", seconds, got, want)
+		}
+	}
+}
+
+func TestParseJoinArgs(t *testing.T) {
+	t.Setenv("AGENTCTL_JOIN_TOKEN", "")
+	o, err := parseJoinArgs([]string{"100.64.0.1:8401", "tok", "--name", "Box 1", "--no-watch"})
+	if err != nil || o.hub != "100.64.0.1:8401" || o.token != "tok" || o.name != "box-1" || !o.noWatch {
+		t.Errorf("join args = %+v, %v", o, err)
+	}
+	if _, err := parseJoinArgs([]string{"hub"}); err == nil || !strings.Contains(err.Error(), "AGENTCTL_JOIN_TOKEN") {
+		t.Errorf("no token: %v", err)
+	}
+	t.Setenv("AGENTCTL_JOIN_TOKEN", " fromenv\n")
+	if o, err := parseJoinArgs([]string{"hub"}); err != nil || o.token != "fromenv" {
+		t.Errorf("token from the environment = %+v, %v", o, err)
+	}
+	for _, bad := range [][]string{{}, {"hub", "tok", "more"}, {"hub", "tok", "--name"}, {"hub", "tok", "--name", "!!"}, {"hub", "tok", "--force"}} {
+		if _, err := parseJoinArgs(bad); err == nil {
+			t.Errorf("parseJoinArgs(%v) took it", bad)
+		}
+	}
+}
+
+// A machine joins a hub, is listed there, and leaves. Hub and machine are
+// this process: the hub's side is its API on localhost, and tailscale is a
+// script.
+func TestNodeJoinAndLeave(t *testing.T) {
+	state, cfgHome := t.TempDir(), t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_CONFIG_HOME", cfgHome)
+	t.Setenv("AGENTCTL_MACHINE", "hub-1")
+	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("AGENTCTL_JOIN_TOKEN", "")
+	ts := filepath.Join(t.TempDir(), "tailscale")
+	script := "#!/bin/sh\ncase \"$1\" in whois) echo '{\"Node\":{\"StableID\":\"nBOX\",\"Name\":\"box.tail.ts.net.\"},\"UserProfile\":{\"LoginName\":\"you\"}}' ;; *) exit 1 ;; esac\n"
+	if err := os.WriteFile(ts, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTCTL_TAILSCALE", ts)
+	srv := httptest.NewServer(fleet.NewAPIServer(fleet.APIDeps{Taken: func() []string { return []string{"hub-1"} }}).Handler())
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	token, _, err := fleet.NewInvite(fleet.Invite{Group: "pool", Uses: 1, Forget: 600}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := nodeJoin([]string{addr, "wrong", "--no-watch"}); err == nil || !strings.Contains(err.Error(), "agentctl machine invite") {
+		t.Fatalf("a wrong token: %v", err)
+	}
+	if hubs := fleet.LoadHubs(); len(hubs) != 0 {
+		t.Fatalf("a refused join left a hub: %+v", hubs)
+	}
+	for range 2 { // every boot
+		if err := nodeJoin([]string{addr, token, "--name", "box", "--no-watch"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	name, _ := os.ReadFile(fleet.MachineNameFile())
+	hubs := fleet.LoadHubs()
+	if strings.TrimSpace(string(name)) != "box" || len(hubs) != 1 || hubs[0].ID != "nBOX" || hubs[0].Addr != addr {
+		t.Fatalf("name %q, hubs %+v", name, hubs)
+	}
+	ms := fleet.Machines(config.Config{})
+	if len(ms) != 2 || ms[1].Name != "box" || !ms[1].Member || ms[1].Cfg.Group != "pool" {
+		t.Fatalf("machines = %+v", ms)
+	}
+	if err := nodeLeave(); err != nil {
+		t.Fatal(err)
+	}
+	if len(fleet.Members()) != 0 || len(fleet.LoadHubs()) != 0 {
+		t.Fatalf("after leave: members %+v, hubs %+v", fleet.Members(), fleet.LoadHubs())
+	}
+	if err := nodeLeave(); err != nil {
+		t.Errorf("leave twice: %v", err)
+	}
+
+	// The machine cannot keep what it needs: the hub does not keep it either.
+	token, _, err = fleet.NewInvite(fleet.Invite{Uses: 1}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", blocked)
+	if err := nodeJoin([]string{addr, token, "--no-watch"}); err == nil || !strings.Contains(err.Error(), "taken back") {
+		t.Fatalf("join without a config home: %v", err)
+	}
+	if len(fleet.Members()) != 0 {
+		t.Errorf("a half join left a member: %+v", fleet.Members())
+	}
+}

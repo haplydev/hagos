@@ -44,6 +44,7 @@ type Machine struct {
 	Target  string // ssh target
 	Session string // herdr session on the machine
 	Local   bool
+	Member  bool // it joined by itself (members.go): no config section, no herdr machine
 	Cfg     config.MachineConfig
 }
 
@@ -137,8 +138,9 @@ func HerdrMachines() ([]HerdrMachine, error) {
 
 // Machines lists the fleet: this machine first, then herdr's enabled saved
 // machines that have a [machines.<label>] section (agentctl machine add
-// writes it), so machines saved for herdr alone are left alone. A node (run
-// by a hub) only knows itself.
+// writes it), so machines saved for herdr alone are left alone, then the
+// machines that joined by themselves (members.go). A node (run by a hub)
+// only knows itself.
 func Machines(cfg config.Config) []Machine {
 	list := []Machine{LocalMachine(cfg)}
 	if IsNode() {
@@ -170,7 +172,27 @@ func Machines(cfg config.Config) []Machine {
 		}
 		list = append(list, m)
 	}
+	// The machines that joined by themselves. A name the config has is the
+	// config's.
+	for _, mb := range Members() {
+		if !slices.ContainsFunc(list, func(m Machine) bool { return m.Name == mb.Name }) {
+			list = append(list, mb.Machine())
+		}
+	}
 	return list
+}
+
+// TakenNames are the names a machine that joins cannot have: this machine's
+// own, and the machines and groups of the config.
+func TakenNames(cfg config.Config) []string {
+	names := []string{LocalName()}
+	for name, mc := range cfg.Machines {
+		names = append(names, name, mc.Group)
+	}
+	for _, mb := range Members() {
+		names = append(names, mb.Group)
+	}
+	return slices.DeleteFunc(names, func(n string) bool { return n == "" })
 }
 
 // RemoteMachines returns all fleet machines other than this host.

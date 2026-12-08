@@ -24,6 +24,12 @@
 #   "ssh": [{"action": "accept", "src": ["autogroup:member"],
 #            "dst": ["tag:agent-vm"], "users": ["autogroup:nonroot"]}]
 #
+# For VMs that join by themselves (agentctl machine invite on the hub, then
+# agentctl node join <hub> <token> on a VM that has agentctl: README,
+# Machines), the VMs must also reach the hub's port 8401, and only that:
+#
+#   {"action": "accept", "src": ["tag:agent-vm"], "dst": ["<your hub>:8401"]}
+#
 # Tools agents use (mise, nvm, pnpm ...) belong in ~/.bashrc as usual:
 # agentctl runs commands there in an interactive shell.
 

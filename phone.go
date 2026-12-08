@@ -130,6 +130,7 @@ func (a *app) nodeAPI(rm *phone.Server) *fleet.APIServer {
 		},
 		Keep:  keepAttachments,
 		Phone: rm.Mux(),
+		Taken: a.takenNames,
 	})
 }
 

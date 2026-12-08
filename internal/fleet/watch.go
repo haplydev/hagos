@@ -158,6 +158,7 @@ type Watch struct {
 	via     map[string]string // how each followed machine is reached
 	stopped bool              // Stop ran: follow nothing more
 	follows sync.WaitGroup    // the follow goroutines
+	away    awayTimes         // how long each member has been offline; only the Start loop uses it
 }
 
 // MachineState is the hub's last known state for one remote machine.
@@ -179,6 +180,13 @@ func NewWatch() *Watch {
 	}
 }
 
+func (fw *Watch) isOnline(name string) bool {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	st, ok := fw.state[name]
+	return ok && st.Online
+}
+
 // Start follows the machines. Every minute it reads the config again, so a
 // machine added (or changed, or removed) while the watch runs is picked up.
 func (fw *Watch) Start(cfg config.Config) {
@@ -186,6 +194,11 @@ func (fw *Watch) Start(cfg config.Config) {
 		for !fw.isStopped() {
 			if fresh, err := config.Load(&git.Repo{}); err == nil {
 				cfg = fresh
+			}
+			// Members that went away for good (a short-lived machine that
+			// was deleted) are forgotten; Sync below stops following them.
+			for _, name := range fw.away.forgetGone(fw.isOnline, time.Now()) {
+				fmt.Printf("%s  forgot %s: it joined by itself and has been away longer than its invite allows\n", time.Now().Format("15:04:05"), name)
 			}
 			// herdr failing for a moment must not drop the machines it fills in.
 			if _, err := HerdrMachines(); err == nil {
