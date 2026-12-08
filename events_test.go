@@ -329,3 +329,19 @@ func TestStartTask(t *testing.T) {
 		t.Errorf("prompt = %+v", got)
 	}
 }
+
+// Made again under the same name: destroyed is no later than the new
+// worktree, and so comes before its started in time too (#181).
+func TestDiffEventsMadeAgainInOrder(t *testing.T) {
+	born := time.Now().Add(-time.Minute).UTC()
+	o := worktreeState{Machine: "vm", Name: "a", Path: "/w/a", Born: born.Add(-time.Hour)}
+	c := o
+	c.Born, c.Started = born, born.Add(5*time.Second)
+	evs := diffEvents(map[string]worktreeState{o.key(): o}, map[string]worktreeState{c.key(): c}, nil, true, true)
+	if len(evs) != 2 || evs[0].Type != "destroyed" || evs[1].Type != "started" {
+		t.Fatalf("events: %+v", evs)
+	}
+	if !evs[0].At.Equal(born) || !evs[1].At.After(evs[0].At) {
+		t.Errorf("destroyed at %s, started at %s", evs[0].At, evs[1].At)
+	}
+}

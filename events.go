@@ -688,8 +688,13 @@ func diffEvents(old, cur map[string]worktreeState, gone []worktreeState, prEvent
 		}
 		if !o.Born.IsZero() && !c.Born.IsZero() && !o.Born.Equal(c.Born) {
 			// Destroyed and made again under the same name between two
-			// looks: two worktrees, not one.
-			out = append(out, o.event("destroyed"), c.event("started"))
+			// looks: two worktrees, not one. The old one went before the
+			// new one was made, so destroyed is no later than that.
+			gone := o.event("destroyed")
+			if gone.At.IsZero() || gone.At.After(c.Born) {
+				gone.At = c.Born
+			}
+			out = append(out, gone, c.event("started"))
 			continue
 		}
 		if reviews && c.Review != nil && (o.Review == nil || !o.Review.At.Equal(c.Review.At)) {

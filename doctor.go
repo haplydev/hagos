@@ -376,7 +376,7 @@ func (d *doctorReport) checkHarnesses(cfg config.Config) []string {
 	case cfg.ReviewHarness == "" && cfg.Kind() != "codex":
 		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_harness chooses")
 	case cfg.ReviewHarness != "" && !slices.Contains(shown, reviewKind):
-		d.tool(reviewKind, []string{"--version"}, false, "install the "+reviewKind+" CLI", "agentctl review uses it (review_harness)")
+		d.tool(reviewKind, []string{"--version"}, false, "install the "+reviewKind+" CLI", "agentctl review uses it, as review_harness")
 		shown = append(shown, reviewKind)
 	}
 	// The other harnesses that are installed, so you know you can use them.
