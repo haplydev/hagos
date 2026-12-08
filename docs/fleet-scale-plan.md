@@ -63,7 +63,7 @@ Each step ships alone and is useful alone.
 
 **0. Run the fleet on a real VM.** The spikes from fleet-plan.md, plus one for step 1: a VM from `examples/cloud-init.yaml` that joins with `agentctl node join`. Needs a VM and your accounts, so an agent cannot do it alone.
 
-**1. Join. Built (this PR).**
+**1. Join. Built (#163).**
 - `agentctl machine invite [--group G] [--account A] [--max-agents N] [--uses N|any] [--ttl 1h] [--forget 10m]` prints a token once. Only its hash is kept.
 - `agentctl node join <hub> <token>` on the machine: the hub's watch service lets it in (`POST /v1/join`, any tailnet node with a valid invite), gives it a free name, and from then on it is a machine like the others: `--on`, groups, `list`, the watch stream, local names.
 - Join again changes nothing and uses up nothing, so it can run on every boot. Two machines that want the same name get `box` and `box-2`.
