@@ -320,7 +320,7 @@ func TestMemberHerdrMachine(t *testing.T) {
 	if err := SaveHerdrMachine("mine"); err == nil {
 		t.Error("saved over your own Herdr machine")
 	}
-	if want := "herdr machine add dev@100.64.0.1 --label box"; strings.Join(calls, "; ") != want {
+	if want := "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 dev@100.64.0.1 true; herdr machine add dev@100.64.0.1 --label box"; strings.Join(calls, "; ") != want {
 		t.Fatalf("herdr calls %q, want %q", calls, want)
 	}
 
@@ -361,7 +361,7 @@ func TestMemberHostKeys(t *testing.T) {
 	}
 	m := Members()[0].Machine()
 	args := strings.Join(m.SSHArgs(false), " ")
-	if !strings.Contains(args, "HostKeyAlias=agentctl-node-nAbC") || !strings.Contains(args, "UserKnownHostsFile="+MembersKnownHosts()) {
+	if !strings.Contains(args, "HostKeyAlias=agentctl-node-nabc") || !strings.Contains(args, "UserKnownHostsFile="+MembersKnownHosts()) {
 		t.Fatalf("ssh args do not key the host by node: %s", args)
 	}
 	if args := strings.Join((Machine{Name: "vm", Target: "dev@vm"}).SSHArgs(false), " "); strings.Contains(args, "HostKeyAlias") {
@@ -380,7 +380,7 @@ func TestMemberHostKeys(t *testing.T) {
 	if _, err := RemoveMember("box"); err != nil {
 		t.Fatal(err)
 	}
-	want := "-R agentctl-node-nAbC -f " + MembersKnownHosts() + "; -R 100.64.0.7 -f " + home + "/.ssh/known_hosts"
+	want := "-R agentctl-node-nabc -f " + MembersKnownHosts() + "; -R 100.64.0.7 -f " + home + "/.ssh/known_hosts"
 	if got := strings.Join(calls, "; "); got != want {
 		t.Errorf("ssh-keygen calls:\n got  %s\n want %s", got, want)
 	}

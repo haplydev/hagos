@@ -234,8 +234,9 @@ func forgetMember(name string) error {
 // ~/.ssh/known_hosts.
 func MembersKnownHosts() string { return filepath.Join(config.StateDir(), "fleet", "known_hosts") }
 
-// hostKeyAlias is the name a member's host key is kept under.
-func hostKeyAlias(nodeID string) string { return "agentctl-node-" + nodeID }
+// hostKeyAlias is the name a member's host key is kept under. ssh writes
+// host names in lower case, so it is lower case already.
+func hostKeyAlias(nodeID string) string { return "agentctl-node-" + strings.ToLower(nodeID) }
 
 // dropHostKeys forgets the host keys of a member that is gone: agentctl's,
 // and the one in ~/.ssh/known_hosts for its address, which Herdr's ssh and
@@ -309,6 +310,18 @@ func SaveHerdrMachine(name string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	// Herdr's ssh checks host keys strictly, and a member is new to this
+	// hub's ~/.ssh/known_hosts. Take its key on first contact, as agentctl
+	// does: it just showed the tailnet who it is (join). Forgetting it
+	// removes the key again (dropHostKeys).
+	host, port := SSHHost(m.Target)
+	args := []string{"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10"}
+	if port != "" {
+		args = append(args, "-p", port)
+	}
+	if err := runTool(ctx, SSHProgram(), append(args, host, "true")...); err != nil {
+		return fmt.Errorf("%s is not in Herdr: %w", m.Name, err)
+	}
 	return runTool(ctx, "herdr", "machine", "add", m.Target, "--label", m.Name)
 }
 
