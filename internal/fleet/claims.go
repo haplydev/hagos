@@ -234,6 +234,10 @@ func sendClaim(ctx context.Context, m Machine, req ClaimRequest) (ClaimAnswer, e
 	var ans ClaimAnswer
 	resp, err := m.API(ctx, http.MethodPost, "/v1/claim", bytes.NewReader(body), JSONHeader())
 	if err == nil {
+		if resp.StatusCode == http.StatusNotFound {
+			resp.Body.Close()
+			return ClaimAnswer{}, olderClaimErr(m)
+		}
 		if resp.StatusCode != http.StatusOK {
 			return ClaimAnswer{}, fmt.Errorf("%s: %s", m.Name, apiError(resp))
 		}
@@ -249,7 +253,7 @@ func sendClaim(ctx context.Context, m Machine, req ClaimRequest) (ClaimAnswer, e
 	out, err := m.Output(ctx, bytes.NewReader(body), "node", "claim")
 	if err != nil {
 		if strings.Contains(err.Error(), "unknown node command") {
-			return ClaimAnswer{}, fmt.Errorf("%s runs an older agentctl, which cannot say if it has room: agentctl machine sync %s", m.Name, m.Name)
+			return ClaimAnswer{}, olderClaimErr(m)
 		}
 		return ClaimAnswer{}, err
 	}
@@ -276,4 +280,10 @@ func (s *APIServer) handleClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeAPIJSON(w, ans)
+}
+
+// olderClaimErr is what a hub says of a machine that does not know claims
+// (no /v1/claim, no node claim).
+func olderClaimErr(m Machine) error {
+	return fmt.Errorf("%s runs an older agentctl, which cannot say if it has room: agentctl machine sync %s", m.Name, m.Name)
 }

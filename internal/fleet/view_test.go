@@ -163,6 +163,12 @@ func TestHubAnswersFromView(t *testing.T) {
 		if after := vm1.claims.Load() + vm2.claims.Load(); after != before {
 			t.Errorf("--now or -n asked for room")
 		}
+		// A repo the view does not list there (cloned a moment ago): the
+		// machine is asked, and its answer counts.
+		infoBefore := vm1.info.Load()
+		if p, err := Place(cfg, PlaceOpts{Spec: "g", Repo: "newrepo", Look: true}); err == nil || vm1.info.Load() != infoBefore+1 {
+			t.Errorf("a repo not in the view: %+v %v, %d info asks", p, err, vm1.info.Load()-infoBefore)
+		}
 		// Offline in the view: not asked.
 		var de *DownError
 		if _, err := Place(cfg, PlaceOpts{Spec: "down", Repo: "myapp"}); !errors.As(err, &de) || vm3.info.Load() != 0 {
@@ -182,8 +188,9 @@ func TestHubAnswersFromView(t *testing.T) {
 		t.Errorf("without the watch: %+v (%d asks)", res[0], vm1.list.Load())
 	}
 	vm1.full = false
-	if p, err := Place(cfg, PlaceOpts{Spec: "g", Repo: "myapp", Version: "v"}); err != nil || p.Machine.Name != "vm-1" || vm1.info.Load() != 1 {
-		t.Errorf("place without the watch: %+v %v (%d info asks)", p, err, vm1.info.Load())
+	asked := vm1.info.Load()
+	if p, err := Place(cfg, PlaceOpts{Spec: "g", Repo: "myapp", Version: "v"}); err != nil || p.Machine.Name != "vm-1" || vm1.info.Load() != asked+1 {
+		t.Errorf("place without the watch: %+v %v (%d info asks)", p, err, vm1.info.Load()-asked)
 	}
 }
 

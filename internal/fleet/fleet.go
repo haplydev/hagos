@@ -963,9 +963,11 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 				switch {
 				case !v.Online:
 					return nil, fmt.Errorf("%s: %s (the watch service cannot reach it)", m.Name, config.FirstNonEmpty(v.Err, "offline"))
-				case v.Info != nil && !v.HerdrDown:
+				case v.Info != nil && !v.HerdrDown && (repo == "" || v.Info.HasRepo(repo)):
 					return v.Info, nil
 				}
+				// Not known, or the repo is not there as far as the view
+				// knows (its repos are up to 30 seconds old): ask.
 			}
 			return FetchInfo(ctx, m, o.Version)
 		}) {

@@ -165,6 +165,12 @@ func TestClaimOverAPI(t *testing.T) {
 	if sshCalls() != 0 {
 		t.Errorf("%d ssh calls", sshCalls())
 	}
+
+	// An older node: its API has no /v1/claim.
+	old := apiMachine(t, httptest.NewServer(http.NotFoundHandler()), "")
+	if _, err := ClaimRoom(t.Context(), old, Limits{MaxAgents: 2}); err == nil || !strings.Contains(err.Error(), "older agentctl") || !strings.Contains(err.Error(), "machine sync vm-1") {
+		t.Errorf("an older node over the API: %v", err)
+	}
 }
 
 func TestClaimOverSSH(t *testing.T) {
