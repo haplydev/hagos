@@ -1,5 +1,6 @@
 #cloud-config
-# An Ubuntu VM (Hetzner or any other) ready for `agentctl machine add`.
+# An Ubuntu VM (Hetzner or any other) ready for `agentctl machine add`, or
+# one that joins your hub by itself (the line at the end).
 # Paste it as "Cloud config" when you create the server, after changing the
 # three CHANGE values. Then, from your Mac:
 #
@@ -32,9 +33,9 @@
 # ["autogroup:member"], "dst": ["*:*"]} and {"action": "accept", "src":
 # ["tag:agent-vm"], "dst": ["tag:agent-vm:*"]}.)
 #
-# For VMs that join by themselves (agentctl machine invite on the hub, then
-# agentctl node join <hub> <token> on a VM that has agentctl: README,
-# Machines), the VMs must also reach the hub's port 8401, and only that.
+# For VMs that join by themselves (agentctl machine invite on the hub, and
+# the join line at the end of this file: README, Machines), the VMs must
+# also reach the hub's port 8401, and only that.
 # Add the first line below to "grants". The tests block makes Tailscale
 # refuse a policy that opens the hub's ssh port or the phone app's (443) to
 # them; add a deny for each other hub port you care about:
@@ -79,3 +80,9 @@ runcmd:
   # The user's services (agentctl watch, and through it the herdr server)
   # run without a login and start at boot.
   - loginctl enable-linger dev
+  # Or, instead of agentctl machine add from your Mac: let the VM join by
+  # itself. It installs Herdr, Claude Code and agentctl from the hub, takes
+  # the hub's config (and its tokens, with an invite made with --tokens) and
+  # starts the watch service. CHANGE: the hub's tailnet address and the
+  # token from agentctl machine invite on the hub, then remove the #.
+  # - su - dev -c 'curl -fsS http://HUB-IP:8401/v1/join/install | AGENTCTL_JOIN_TOKEN=CHANGE sh'

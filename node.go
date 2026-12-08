@@ -140,6 +140,16 @@ func nodeSecrets() error {
 	if err := sc.Err(); err != nil {
 		return err
 	}
+	return storeSecrets(cur)
+}
+
+// storeSecrets makes cur this machine's tokens, and sets up what uses them.
+func storeSecrets(cur map[string]string) error {
+	for k, v := range cur {
+		if strings.ContainsAny(v, "'\n") || !envName.MatchString(k) {
+			return fmt.Errorf("%s: not a token agentctl can store", k)
+		}
+	}
 	var b strings.Builder
 	b.WriteString("# Tokens for agents on this machine, written by agentctl machine add/sync.\n")
 	for _, k := range config.SortedKeys(cur) {
@@ -358,6 +368,12 @@ func nodePutConfig() error {
 	if err != nil {
 		return err
 	}
+	return writeHubConfig(data)
+}
+
+// writeHubConfig makes data this machine's hub.toml, and prints the first
+// line of the one it replaces.
+func writeHubConfig(data []byte) error {
 	if err := config.ValidTOML(string(data)); err != nil {
 		return fmt.Errorf("the hub's config is not valid TOML: %w", err)
 	}
@@ -385,6 +401,22 @@ func (a *app) nodeSetup() error {
 			return fmt.Errorf("node setup: %w", err)
 		}
 	}
+	if err := applyIdentity(id); err != nil {
+		return err
+	}
+	if err := installWatch(); err != nil {
+		return err
+	}
+	if _, err := exec.LookPath("claude"); err == nil && readSecrets()["CLAUDE_CODE_OAUTH_TOKEN"] != "" {
+		_ = claudeSkipOnboarding()
+	}
+	return nil
+}
+
+// applyIdentity takes what the hub gives besides config and tokens: the
+// machine's name, the hub, your git identity and agent instructions. It
+// also puts ~/.local/bin in PATH on Linux and installs the skill.
+func applyIdentity(id hubIdentity) error {
 	if id.Name != "" {
 		if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
 			return err
@@ -438,12 +470,6 @@ func (a *app) nodeSetup() error {
 		return err
 	}
 	fmt.Println("skill installed")
-	if err := installWatch(); err != nil {
-		return err
-	}
-	if _, err := exec.LookPath("claude"); err == nil && readSecrets()["CLAUDE_CODE_OAUTH_TOKEN"] != "" {
-		_ = claudeSkipOnboarding()
-	}
 	return nil
 }
 

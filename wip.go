@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,6 +141,7 @@ var publicRepos = struct {
 type publicAt struct {
 	public bool
 	at     time.Time
+	err    error // gh could not tell
 }
 
 // isPublic tells whether the repo at primary is a public GitHub repo. One
@@ -156,18 +158,25 @@ var isPublic = func(primary string) (bool, error) {
 	publicRepos.Lock()
 	c, ok := publicRepos.m[slug]
 	publicRepos.Unlock()
-	if ok && time.Since(c.at) < 24*time.Hour {
+	switch {
+	case ok && c.err != nil && time.Since(c.at) < 5*time.Minute:
+		return false, c.err // asked a moment ago: once per repo, not per worktree
+	case ok && c.err == nil && time.Since(c.at) < 24*time.Hour:
 		return c.public, nil
 	}
-	out, err := exec.Command("gh", "api", "repos/"+slug, "-q", ".private").Output()
+	// A short timeout: gh may hang (network, a login prompt), and the
+	// push matters most at node leave.
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "gh", "api", "repos/"+slug, "-q", ".private").Output()
+	c = publicAt{public: strings.TrimSpace(string(out)) == "false", at: time.Now()}
 	if err != nil {
-		return false, fmt.Errorf("cannot tell if %s is public, so its work is not pushed (gh: %v)", slug, err)
+		c.err = fmt.Errorf("cannot tell if %s is public, so its work is not pushed (gh: %v)", slug, err)
 	}
-	public := strings.TrimSpace(string(out)) == "false"
 	publicRepos.Lock()
-	publicRepos.m[slug] = publicAt{public, time.Now()}
+	publicRepos.m[slug] = c
 	publicRepos.Unlock()
-	return public, nil
+	return c.public, c.err
 }
 
 // wipWatch is the watch's part: it says what failed only when that

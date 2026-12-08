@@ -205,6 +205,9 @@ func (a *app) watch() error {
 		if !children.wait(shutdownWait / 2) {
 			fmt.Printf("%s  plugins or ssh to other machines did not stop in time\n", time.Now().Format("15:04:05"))
 		}
+		if restartWanted.Load() {
+			execSelf() // a new build from the hub; returns only when it could not
+		}
 	}()
 
 	// The node API, for the hubs that set this machine up (none: off).
@@ -395,6 +398,8 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	every(ctx, "auto gc", autoGCTick*watchInterval, func() {
 		a.autoGC(nil) // all of it, also what the fast path cannot see
 	})
+	// A member takes its hub's config, tokens and build by itself.
+	every(ctx, "hub setup", hubSetupTick, (&hubSync{}).tick)
 	// A machine the hub forgets when it is away pushes its work to origin.
 	every(ctx, "wip", wipTick, (&wipWatch{}).tick)
 }

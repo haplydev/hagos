@@ -301,11 +301,14 @@ type APIDeps struct {
 	Taken func() []string
 	// Claim gives room for one start, or says it is full (AnswerClaim).
 	Claim func(ClaimRequest) (ClaimAnswer, error)
+	// Setup is what a hub serves the machines that join it.
+	Setup SetupDeps
 }
 
 // APIServer is the node API of this machine.
 type APIServer struct {
 	deps  APIDeps
+	setup SetupDeps
 	whois func(ctx context.Context, addr string) (Caller, error)
 	hubs  func() []Hub
 
@@ -321,7 +324,7 @@ type callerCache struct {
 
 // NewAPIServer makes the node API with deps.
 func NewAPIServer(deps APIDeps) *APIServer {
-	return &APIServer{deps: deps, whois: WhoIs, hubs: LoadHubs, callers: map[string]callerCache{}}
+	return &APIServer{deps: deps, setup: deps.Setup, whois: WhoIs, hubs: LoadHubs, callers: map[string]callerCache{}}
 }
 
 // Handler is the API with its guard.
@@ -352,6 +355,7 @@ func (s *APIServer) Handler() http.Handler {
 	m.HandleFunc("POST /v1/claim", s.handleClaim)
 	m.HandleFunc("POST /v1/join", s.handleJoin)
 	m.HandleFunc("POST /v1/leave", s.handleLeave)
+	s.setupRoutes(m)
 	if s.deps.Phone != nil {
 		m.Handle("/v1/phone/", http.StripPrefix("/v1/phone", s.deps.Phone))
 	}
@@ -388,13 +392,13 @@ func (s *APIServer) guard(next http.Handler) http.Handler {
 				http.StatusForbidden)
 			return
 		}
-		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && isJoinPath(r.URL.Path) {
+		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && isJoinPath(r.URL.Path) && !bootstrapPath(r.URL.Path) {
 			// Here the caller is the machine and this is the hub.
 			refuse(w, fmt.Sprintf("this hub (%s) speaks protocol %d and the machine %s: it needs the agentctl build the hub has", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none")),
 				http.StatusPreconditionFailed)
 			return
 		}
-		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) {
+		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && !bootstrapPath(r.URL.Path) {
 			refuse(w, fmt.Sprintf("%s speaks protocol %d and the hub %s: run agentctl machine sync %s on the hub", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none"), LocalName()),
 				http.StatusPreconditionFailed)
 			return

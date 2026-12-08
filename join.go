@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/user"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,9 +24,10 @@ import (
 // docs/fleet-scale-plan.md.
 
 const inviteUsage = `usage:
-  agentctl machine invite [--group G] [--account A] [--max-agents N] [--max-working N]
+  agentctl machine invite [--group G] [--account A [--tokens]] [--max-agents N] [--max-working N]
                           [--repos a,b] [--uses N|any] [--ttl 1h] [--forget 10m]
-                                              let machines join by themselves
+                                              let machines join by themselves; --tokens
+                                              gives them the account's tokens
   agentctl machine invite list                the invites that still count
   agentctl machine invite revoke <id|all>`
 
@@ -61,6 +63,9 @@ func parseInviteArgs(args []string) (inviteOptions, error) {
 	for i := 0; i < len(args); i++ {
 		k, v, hasV := strings.Cut(args[i], "=")
 		switch k {
+		case "--tokens":
+			o.invite.Tokens = true
+			continue
 		case "--group", "--account", "--max-agents", "--max-working", "--repos", "--uses", "--ttl", "--forget":
 		default:
 			return o, errors.New(inviteUsage)
@@ -114,6 +119,9 @@ func parseInviteArgs(args []string) (inviteOptions, error) {
 		if err != nil {
 			return o, err
 		}
+	}
+	if o.invite.Tokens && o.invite.Account == "" {
+		return o, errors.New("--tokens gives the tokens of an account: add --account")
 	}
 	return o, nil
 }
@@ -179,13 +187,21 @@ func (a *app) machineInvite(args []string) error {
 	if err != nil {
 		return fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w", err)
 	}
+	if o.invite.Tokens && len(loadTokens(o.invite.Account)) == 0 {
+		return fmt.Errorf("--tokens: no tokens stored for account %q. Store them with: agentctl machine tokens %s", o.invite.Account, o.invite.Account)
+	}
 	token, in, err := fleet.NewInvite(o.invite, o.ttl)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Invite %s: %s, until %s. A machine that joined is forgotten %s.\n", in.ID, usesText(in.Uses),
 		in.Expires.Format("2006-01-02 15:04"), forgetText(in.Forget))
-	fmt.Printf("\nOn the machine (it needs agentctl, its tokens, and to be on your tailnet):\n\n  agentctl node join %s:%d %s\n\n", ip, fleet.APIPort, token)
+	if in.Tokens {
+		fmt.Printf("Machines that join get the tokens of %s, and new ones when they change here.\n", in.Account)
+	}
+	addr := fmt.Sprintf("%s:%d", ip, fleet.APIPort)
+	fmt.Printf("\nOn the machine (on your tailnet, as the user agents run as). It installs Herdr,\nClaude Code and agentctl when they are missing, then joins:\n\n  %s\n", fleet.InstallLine(addr, token))
+	fmt.Printf("\nOr, where agentctl is there already:\n\n  agentctl node join %s %s\n\n", addr, token)
 	fmt.Println("The token is shown only now. Take it back with: agentctl machine invite revoke " + in.ID)
 	if !watchServiceRunning() {
 		fmt.Println("! The watch service does not run here, and it is what lets machines in: agentctl watch --install")
@@ -200,13 +216,17 @@ func inviteList() error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tGROUP\tACCOUNT\tUSES LEFT\tUNTIL\tFORGET")
+	fmt.Fprintln(tw, "ID\tGROUP\tACCOUNT\tTOKENS\tUSES LEFT\tUNTIL\tFORGET")
 	for _, in := range list {
 		uses := strconv.Itoa(in.Uses)
 		if in.Uses < 0 {
 			uses = "any"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", in.ID, config.OrDash(in.Group), config.OrDash(in.Account), uses,
+		tokens := "-"
+		if in.Tokens {
+			tokens = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", in.ID, config.OrDash(in.Group), config.OrDash(in.Account), tokens, uses,
 			in.Expires.Format("2006-01-02 15:04"), forgetText(in.Forget))
 	}
 	return tw.Flush()
@@ -310,6 +330,20 @@ func nodeJoin(args []string) error {
 		return fmt.Errorf("could not keep the membership here, so it was taken back: %w\nThat used the invite once; make a new one on the hub if it was for one machine", err)
 	}
 	fmt.Printf("Joined %s as %s. It forgets this machine %s.\n", hub.Name, ans.Name, forgetText(ans.Forget))
+	// The setup: the hub's config, your git identity, the tokens when the
+	// invite carried them, and its build of agentctl. A hub from before
+	// step 2 has none; the machine then needs them from elsewhere.
+	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Minute) // a build to fetch
+	defer scancel()
+	if s, err := fleet.FetchSetup(sctx, hub.Addr, runtime.GOOS, runtime.GOARCH); err != nil {
+		fmt.Printf("! no setup from %s: %v\n  It needs the config and tokens another way (agentctl machine sync on the hub).\n", hub.Name, err)
+	} else if _, err := applySetup(sctx, hub, s, true); err != nil {
+		fmt.Printf("! the setup from %s: %v\n", hub.Name, err)
+	} else if len(s.Tokens) > 0 {
+		fmt.Printf("Took the config and tokens (%s) of %s.\n", strings.Join(config.SortedKeys(s.Tokens), ", "), hub.Name)
+	} else {
+		fmt.Printf("Took the config of %s.\n", hub.Name)
+	}
 	if o.noWatch {
 		fmt.Println("The watch service is what the hub talks to. Start it (again) now: agentctl watch")
 		return nil
