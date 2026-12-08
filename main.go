@@ -824,6 +824,12 @@ func (a *app) launch(task Task) error {
 	if addErr != nil {
 		return addErr
 	}
+	// On a machine a hub runs, nobody answers Claude's trust question, and
+	// the hub's user chose to run this repo here. On your own machine you
+	// answer it yourself.
+	if fleet.IsNode() || len(fleet.LoadHubs()) > 0 {
+		trustRepoForAgents(a.r.Primary)
+	}
 	leftBehind := func(err error) error {
 		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, config.Tilde(path), fleet.HubName(slug))
 	}

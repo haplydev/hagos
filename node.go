@@ -285,6 +285,39 @@ func claudeTrust(dir string) error {
 	})
 }
 
+// claudeTrusted tells whether Claude trusts dir already. Only reads:
+// Claude Code writes ~/.claude.json itself, often.
+func claudeTrusted(dir string) bool {
+	home, _ := os.UserHomeDir()
+	data, err := os.ReadFile(filepath.Join(home, ".claude.json"))
+	if err != nil {
+		return false
+	}
+	var doc struct {
+		Projects map[string]struct {
+			Trusted bool `json:"hasTrustDialogAccepted"`
+		} `json:"projects"`
+	}
+	return json.Unmarshal(data, &doc) == nil && doc.Projects[dir].Trusted
+}
+
+// trustRepoForAgents trusts a repo for the agents that ask, so agents on a
+// machine run by a hub do not stop at a question nobody there answers.
+// node clone does it for the repos it clones; new worktrees do it for
+// repos that came another way (by hand, or in a machine image).
+func trustRepoForAgents(dir string) {
+	if !claudeTrusted(dir) {
+		if err := claudeTrust(dir); err != nil {
+			fmt.Printf("! could not trust %s for Claude: %v\n", config.Tilde(dir), err)
+		}
+	}
+	if _, err := exec.LookPath("agy"); err == nil || config.DirExists(usage.AgyDataDir()) {
+		if err := agyTrustDir(dir); err != nil {
+			fmt.Printf("! could not trust %s for Antigravity: %v\n", config.Tilde(dir), err)
+		}
+	}
+}
+
 // --- files a hub hands over ---
 
 // nodePutFiles writes the copy files (.env and the like) a hub sends for
@@ -443,14 +476,7 @@ func (a *app) nodeClone(args []string) error {
 			return fmt.Errorf("git clone %s: %w", src, err)
 		}
 	}
-	if err := claudeTrust(dst); err != nil {
-		fmt.Printf("! could not trust %s for Claude: %v\n", config.Tilde(dst), err)
-	}
-	if _, err := exec.LookPath("agy"); err == nil || config.DirExists(usage.AgyDataDir()) {
-		if err := agyTrustDir(dst); err != nil {
-			fmt.Printf("! could not trust %s for Antigravity: %v\n", config.Tilde(dst), err)
-		}
-	}
+	trustRepoForAgents(dst)
 	return nil
 }
 

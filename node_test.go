@@ -7,7 +7,41 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
+
+// A repo that came to a machine another way than node clone: agents must
+// not stop at Claude's trust question (#175). And ~/.claude.json, which
+// Claude Code writes itself, is written only when something changes.
+func TestTrustRepoForAgents(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	path := filepath.Join(home, ".claude.json")
+	if err := os.WriteFile(path, []byte(`{"numStartups": 3, "projects": {"/other": {"hasTrustDialogAccepted": true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(home, "dev", "repo")
+	if claudeTrusted(repo) {
+		t.Fatal("trusted before")
+	}
+	trustRepoForAgents(repo)
+	if !claudeTrusted(repo) || !claudeTrusted("/other") {
+		t.Fatal("repo not trusted, or the other one lost")
+	}
+	data, _ := os.ReadFile(path)
+	if !strings.Contains(string(data), `"numStartups": 3`) {
+		t.Errorf("lost Claude's own keys:\n%s", data)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	trustRepoForAgents(repo)
+	if info, _ := os.Stat(path); !info.ModTime().Equal(old) {
+		t.Error("wrote ~/.claude.json again for a repo it trusts already")
+	}
+}
 
 // node join from plain ssh or cloud-init's runcmd has a PATH without
 // ~/.local/bin; the watch service must find herdr anyway (#173).
