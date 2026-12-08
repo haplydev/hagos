@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -207,12 +208,89 @@ func saveMember(m Member) error {
 
 // forgetMember removes what the hub keeps of a member; callers hold the lock.
 func forgetMember(name string) error {
+	var target string
+	for _, m := range Members() {
+		if m.Name == name {
+			target = m.Target
+		}
+	}
 	if err := os.Remove(memberPath(name)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	_ = os.Remove(RowsCachePath(name))
 	_ = os.Remove(apiStatePath(name))
+	if target != "" {
+		dropHerdrMachine(name, target)
+	}
 	return nil
+}
+
+// --- the member in the hub's Herdr ---
+
+// A member is a Herdr machine on the hub too, so Herdr's sidebar shows its
+// workspaces and you can go there. The hub saves it when the member joins
+// and removes it when the member is forgotten or removed. A Herdr machine
+// you saved yourself under that name, for another target, is left alone.
+
+// herdrRun runs herdr with args. Tests replace it; while they fake herdr's
+// machine list (AGENTCTL_MACHINES), the real herdr never runs.
+var herdrRun = func(ctx context.Context, args ...string) error {
+	if os.Getenv("AGENTCTL_MACHINES") != "" {
+		return nil
+	}
+	if _, err := exec.LookPath("herdr"); err != nil {
+		return nil
+	}
+	out, err := exec.CommandContext(ctx, "herdr", args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("herdr %s: %v: %s", strings.Join(args, " "), err, config.LastLine(strings.TrimSpace(string(out))))
+	}
+	return nil
+}
+
+// SaveHerdrMachine saves the member called name as a Herdr machine here,
+// unless Herdr has one by that name. Herdr is installed and its server runs
+// there (the member's watch service starts it), so herdr asks nothing.
+func SaveHerdrMachine(name string) error {
+	var m Member
+	for _, mm := range Members() {
+		if mm.Name == name {
+			m = mm
+		}
+	}
+	if m.Target == "" {
+		return nil
+	}
+	hms, err := HerdrMachines()
+	if err != nil {
+		return err
+	}
+	for _, hm := range hms {
+		if hm.Label == m.Name {
+			if hm.Target != m.Target {
+				return fmt.Errorf("Herdr has a machine %s for %s already, so %s (%s) is not in Herdr", hm.Label, hm.Target, m.Name, m.Target)
+			}
+			return nil
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	return herdrRun(ctx, "machine", "add", m.Target, "--label", m.Name)
+}
+
+// dropHerdrMachine removes the Herdr machine saved for a member: the one
+// with its name and target.
+func dropHerdrMachine(name, target string) {
+	hms, _ := HerdrMachines()
+	for _, hm := range hms {
+		if hm.Label == name && hm.Target == target {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if err := herdrRun(ctx, "machine", "remove", hm.ID); err != nil {
+				fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
+			}
+			cancel()
+		}
+	}
 }
 
 // RemoveMember takes the member called name out of the fleet, and tells
@@ -427,6 +505,13 @@ func (s *APIServer) handleJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	fmt.Printf("%s  %s joined (%s)\n", time.Now().Format("15:04:05"), ans.Name, config.FirstNonEmpty(caller.Node, caller.NodeID))
 	writeAPIJSON(w, ans)
+	// After the answer: herdr reaches the member over ssh, which takes a
+	// moment, and the member waits for nothing of it.
+	go func() {
+		if err := SaveHerdrMachine(ans.Name); err != nil {
+			fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
+		}
+	}()
 }
 
 func (s *APIServer) handleLeave(w http.ResponseWriter, r *http.Request) {

@@ -689,8 +689,8 @@ func (a *app) machineRemove(args []string) error {
 		}
 	}
 	if m.Member {
-		// It joined by itself: no herdr machine and no config section,
-		// only the hub's note of it.
+		// It joined by itself: no config section, only the hub's note of
+		// it (removing that also removes the Herdr machine saved for it).
 		if _, err := fleet.RemoveMember(m.Name); err != nil {
 			return err
 		}

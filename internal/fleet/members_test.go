@@ -292,6 +292,55 @@ func TestForgetGone(t *testing.T) {
 	}
 }
 
+// A member is a Herdr machine on the hub while it is a member, so Herdr's
+// sidebar shows it (#174). One you saved yourself is left alone.
+func TestMemberHerdrMachine(t *testing.T) {
+	membersHome(t)
+	var calls []string
+	real := herdrRun
+	herdrRun = func(_ context.Context, args ...string) error {
+		calls = append(calls, strings.Join(args, " "))
+		return nil
+	}
+	t.Cleanup(func() { herdrRun = real })
+	token := mustInvite(t, Invite{Uses: -1}, time.Hour)
+	for i, name := range []string{"box", "mine"} {
+		if _, err := Join(Caller{NodeID: "n" + strconv.Itoa(i)}, "100.64.0."+strconv.Itoa(i+1), JoinRequest{Token: token, Name: name, User: "dev"}, nil, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Herdr knows neither: box is added; "mine" is a Herdr machine of yours
+	// for another target.
+	t.Setenv("AGENTCTL_MACHINES", `[{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
+	if err := SaveHerdrMachine("box"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SaveHerdrMachine("mine"); err == nil {
+		t.Error("saved over your own Herdr machine")
+	}
+	if want := "machine add dev@100.64.0.1 --label box"; strings.Join(calls, "; ") != want {
+		t.Fatalf("herdr calls %q, want %q", calls, want)
+	}
+
+	// Once Herdr has it, a join again (every boot) adds nothing.
+	calls = nil
+	t.Setenv("AGENTCTL_MACHINES", `[{"id":"h1","label":"box","target":"dev@100.64.0.1","enabled":true},{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
+	if err := SaveHerdrMachine("box"); err != nil || len(calls) != 0 {
+		t.Fatalf("saved it again: %v %v", calls, err)
+	}
+
+	// Removed or forgotten: its Herdr machine goes, yours stays.
+	for _, name := range []string{"box", "mine"} {
+		if _, err := RemoveMember(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := "machine remove h1"; strings.Join(calls, "; ") != want {
+		t.Fatalf("herdr calls %q, want %q", calls, want)
+	}
+}
+
 // A machine joins over HTTP: the invite lets it in though it is no hub of
 // this machine, and nothing else of the API opens to it.
 func TestJoinOverHTTP(t *testing.T) {

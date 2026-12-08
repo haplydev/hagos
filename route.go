@@ -138,6 +138,14 @@ func (a *app) forward(m fleet.Machine, cmd string, argv []string, name string) e
 	args := fleet.ForwardArgs(argv, name)
 	switch cmd {
 	case "go", "open":
+		// A member is in Herdr's sidebar here only as the Herdr machine
+		// the hub saves when it joins: make sure it is there (it joined
+		// before that, or saving it failed).
+		if m.Member {
+			if err := fleet.SaveHerdrMachine(m.Name); err != nil {
+				fmt.Printf("! %v\n", err)
+			}
+		}
 		if err := m.Run(args...); err != nil {
 			return err
 		}
