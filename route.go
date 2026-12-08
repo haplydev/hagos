@@ -402,13 +402,18 @@ func (a *app) startElsewhere(argv []string, repo string) (err error) {
 	return m.Run(args...)
 }
 
-// cloneOn clones r on m, at the same place under home as here.
+// cloneOn clones r on m, at the same place under home as here. A machine a
+// pool made is there for the work, so it gets the repo without a question.
 func (a *app) cloneOn(m fleet.Machine, r *git.Repo) error {
 	origin, err := git.Run(r.Primary, "remote", "get-url", "origin")
 	if err != nil {
 		return fmt.Errorf("%s does not have %s, and it has no origin to clone from", m.Name, r.Name)
 	}
 	rel := fleet.CloneTarget(r.Primary)
+	if m.Pool != "" {
+		fmt.Fprintf(os.Stderr, "Cloning %s on %s (pool %s)\n", r.Name, m.Name, m.Pool)
+		return m.Run("node", "clone", origin, rel)
+	}
 	if !interactive() {
 		return fmt.Errorf("%s does not have %s. Clone it with: agentctl machine add %s", m.Name, r.Name, m.Name)
 	}

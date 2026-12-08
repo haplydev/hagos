@@ -1,0 +1,501 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/git"
+)
+
+// Pools ([pools.<name>] in the hub's config.toml): when queued work finds
+// no room, the watch service runs the pool's create with a one-use invite;
+// the machine joins, and the queue starts the work there. A pool machine
+// with no agents and no worktrees for idle is taken out of the fleet and
+// gets destroy. So does one that did not come up within boot, and one that
+// left the fleet (forgotten after 10 minutes away, or machine remove).
+// See internal/fleet/pools.go and docs/fleet-scale-plan.md, step 5.
+
+const (
+	poolTick        = 30 * time.Second
+	poolRetry       = 2 * time.Minute  // after a create failed, the next waits this long
+	poolForget      = 10 * time.Minute // a pool machine away this long is forgotten, and then deleted
+	poolDestroyTime = 10 * time.Minute // a destroy that takes longer is cut off, and tried again
+	poolDestroyMax  = 5                // destroys that fail before it is left to you
+)
+
+type poolRunner struct {
+	qr *queueRunner // the queue's busy flag: no machine is deleted while it starts work
+
+	mu      sync.Mutex
+	running map[string]bool      // machines whose create or destroy runs now, by AGENTCTL_NAME
+	failed  map[string]time.Time // pool → when its create failed last
+	errs    map[string]string    // pool → why
+	idle    map[string]time.Time // member → since when it is idle
+	told    map[string]bool      // pools not in the config any more, logged once
+	last    map[string]config.PoolConfig
+
+	// Swapped in tests.
+	clock func() time.Time                                                        // now
+	tell  func(title, body string)                                                // a notification
+	view  func() []fleet.MachineView                                              // what the watch knows of the machines
+	run   func(ctx context.Context, command string, env []string) (string, error) // runs a pool command
+	hub   func(ctx context.Context) (string, error)                               // where machines join: tailnet ip:port
+}
+
+func newPoolRunner(a *app, qr *queueRunner, fw *fleet.Watch) *poolRunner {
+	pr := &poolRunner{qr: qr, run: runPoolCommand, tell: func(title, body string) { a.tell(title, body, "Ping", "") }, hub: func(ctx context.Context) (string, error) {
+		ip, err := fleet.TailnetIP(ctx)
+		if err != nil {
+			return "", fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w", err)
+		}
+		return fmt.Sprintf("%s:%d", ip, fleet.APIPort), nil
+	}}
+	if fw != nil {
+		pr.view = fw.View
+	}
+	return pr
+}
+
+func (pr *poolRunner) now() time.Time {
+	if pr.clock != nil {
+		return pr.clock()
+	}
+	return time.Now()
+}
+
+func (pr *poolRunner) init() {
+	if pr.running == nil {
+		pr.running, pr.failed, pr.errs, pr.idle, pr.told = map[string]bool{}, map[string]time.Time{}, map[string]string{}, map[string]time.Time{}, map[string]bool{}
+	}
+}
+
+// pools reads the pools from the config as it is now. A config that does
+// not load (half edited) gives the pools it had last, so what they made is
+// still deleted.
+func (pr *poolRunner) pools() map[string]config.PoolConfig {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	pr.init()
+	if cfg, err := config.Load(&git.Repo{}); err == nil {
+		pr.last = cfg.Pools
+	}
+	return pr.last
+}
+
+// poolFor names the pool that may make a machine for it ("" for none): one
+// --on allows (none, any, or the pool), with the repo's account, that takes
+// the repo. Loop runs run here, so no pool is for them.
+func poolFor(it *queueItem, repoCfg config.Config, pools map[string]config.PoolConfig) string {
+	if it.Loop != "" {
+		return ""
+	}
+	for _, name := range config.SortedKeys(pools) {
+		p := pools[name]
+		switch {
+		case it.On != "" && it.On != "any" && it.On != name:
+		case repoCfg.Account != "" && p.Account != repoCfg.Account:
+		case len(p.Repos) > 0 && !config.ContainsFold(p.Repos, it.Repo):
+		default:
+			return name
+		}
+	}
+	return ""
+}
+
+// grow makes machines for the work that waits for each pool (want: how many
+// items), and says, by pool, what it does about it.
+func (pr *poolRunner) grow(pools map[string]config.PoolConfig, want map[string]int) map[string]string {
+	pr.mu.Lock()
+	pr.init()
+	pr.mu.Unlock()
+	status := map[string]string{}
+	for _, name := range config.SortedKeys(want) {
+		p, ok := pools[name]
+		if !ok || want[name] == 0 {
+			continue
+		}
+		have, starting := 0, 0
+		for _, pm := range fleet.PoolMachines() {
+			if pm.Pool == name {
+				have++
+				if !pm.Ready && pm.Gone == "" {
+					starting++
+				}
+			}
+		}
+		// How many machines the work needs: one per max_agents (or
+		// max_working) items; a machine with no limit takes all.
+		need := 1
+		if per := cmpOr(p.MaxAgents, p.MaxWorking); per > 0 {
+			need = (want[name] + per - 1) / per
+		}
+		n := min(need-starting, p.Max-have)
+		pr.mu.Lock()
+		failedAt, why := pr.failed[name], pr.errs[name]
+		pr.mu.Unlock()
+		switch {
+		case n > 0 && pr.now().Sub(failedAt) < poolRetry:
+			status[name] = fmt.Sprintf("pool %s could not make a machine (%s); it tries again at %s", name, why, failedAt.Add(poolRetry).Format("15:04"))
+			continue
+		case n <= 0 && starting == 0:
+			status[name] = fmt.Sprintf("pool %s has all its machines (max %d)", name, p.Max)
+			continue
+		}
+		for range n {
+			if err := pr.make(name, p); err != nil {
+				pr.fail(name, err.Error())
+				status[name] = fmt.Sprintf("pool %s could not make a machine: %v", name, err)
+				break
+			}
+			starting++
+		}
+		if status[name] == "" {
+			status[name] = fmt.Sprintf("pool %s: %s on the way", name, config.Plural(starting, "machine"))
+		}
+	}
+	return status
+}
+
+func cmpOr(a, b int) int {
+	if a > 0 {
+		return a
+	}
+	return b
+}
+
+// fail notes that a create of pool failed, and tells you when it is the
+// first time since one worked.
+func (pr *poolRunner) fail(pool, why string) {
+	pr.mu.Lock()
+	first := pr.errs[pool] == ""
+	pr.failed[pool], pr.errs[pool] = pr.now(), config.Truncate(config.LastLine(why), 200)
+	pr.mu.Unlock()
+	logf("pool %s: could not make a machine: %s", pool, why)
+	if first {
+		pr.tell("Pool "+pool+" could not make a machine", config.Truncate(config.LastLine(why), 200))
+	}
+}
+
+// make starts create for a new machine of pool. The machine is in
+// pools.json before create runs, so a watch that stops meanwhile deletes it
+// later (it never joins in time, or joins and is idle).
+func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	hub, err := pr.hub(ctx)
+	cancel()
+	if err != nil {
+		return err
+	}
+	tokens := p.Account != "" && len(loadTokens(p.Account)) > 0
+	token, in, err := fleet.NewInvite(fleet.Invite{
+		Uses: 1, Pool: pool, Group: pool, Account: p.Account, MaxAgents: p.MaxAgents, MaxWorking: p.MaxWorking,
+		Repos: p.Repos, Forget: int(poolForget / time.Second), Tokens: tokens,
+	}, p.BootTime())
+	if err != nil {
+		return err
+	}
+	pm := fleet.PoolMachine{Pool: pool, Name: fleet.PoolMachineName(pool), Invite: in.ID, Created: pr.now()}
+	if err := fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine { return append(list, pm) }); err != nil {
+		fleet.RevokeInvite(in.ID)
+		return err
+	}
+	pr.setRunning(pm.Name, true)
+	logf("pool %s: making %s", pool, pm.Name)
+	goSafe("pool create", func() {
+		defer pr.setRunning(pm.Name, false)
+		ctx, cancel := context.WithTimeout(context.Background(), p.BootTime())
+		defer cancel()
+		env := append(poolEnv(pm), "AGENTCTL_HUB="+hub, "AGENTCTL_JOIN_TOKEN="+token)
+		out, err := pr.run(ctx, p.Create, env)
+		if err == nil {
+			pr.mu.Lock()
+			delete(pr.errs, pool)
+			pr.mu.Unlock()
+			logf("pool %s: create made %s; it joins next", pool, pm.Name)
+			return
+		}
+		fleet.RevokeInvite(in.ID)
+		pr.fail(pool, fmt.Sprintf("create for %s: %v%s", pm.Name, err, outputTail(out)))
+		// It may be half made: destroy deletes what there is.
+		pr.setRunning(pm.Name, false)
+		pr.destroy(pm, p, "create failed")
+	})
+	return nil
+}
+
+func (pr *poolRunner) setRunning(name string, on bool) {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	pr.init()
+	if on {
+		pr.running[name] = true
+	} else {
+		delete(pr.running, name)
+	}
+}
+
+func (pr *poolRunner) isRunning(name string) bool {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	return pr.running[name]
+}
+
+// poolEnv is the environment of a pool's commands.
+func poolEnv(pm fleet.PoolMachine) []string {
+	return append(os.Environ(), "AGENTCTL_POOL="+pm.Pool, "AGENTCTL_NAME="+pm.Name)
+}
+
+// outputTail is the end of what a command printed, for the log.
+func outputTail(out string) string {
+	out = strings.TrimSpace(config.ZLENoise.ReplaceAllString(out, ""))
+	if out == "" {
+		return ""
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) > 10 {
+		lines = lines[len(lines)-10:]
+	}
+	return "\n  " + strings.Join(lines, "\n  ")
+}
+
+// destroy takes the machine out of the fleet and runs the pool's destroy
+// for it. One that fails is tried again on later ticks, a little later
+// each time, and left to you after a few.
+func (pr *poolRunner) destroy(pm fleet.PoolMachine, p config.PoolConfig, why string) {
+	if pr.isRunning(pm.Name) {
+		return
+	}
+	pr.setRunning(pm.Name, true)
+	_ = fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine {
+		for i := range list {
+			if list[i].Name == pm.Name && list[i].Gone == "" {
+				list[i].Gone = why
+			}
+		}
+		return list
+	})
+	if pm.Member != "" {
+		if _, err := fleet.RemoveMember(pm.Member); err != nil {
+			logf("pool %s: %s is still in the fleet: %v", pm.Pool, pm.Member, err)
+		}
+	}
+	logf("pool %s: deleting %s (%s)", pm.Pool, pm.Name, why)
+	goSafe("pool destroy", func() {
+		defer pr.setRunning(pm.Name, false)
+		ctx, cancel := context.WithTimeout(context.Background(), poolDestroyTime)
+		out, err := pr.run(ctx, p.Destroy, poolEnv(pm))
+		cancel()
+		pr.mu.Lock()
+		delete(pr.idle, pm.Member)
+		pr.mu.Unlock()
+		tries, left := 0, false
+		_ = fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine {
+			out := list[:0]
+			for _, o := range list {
+				if o.Name == pm.Name {
+					if err == nil {
+						continue
+					}
+					o.Tries++
+					o.Last, tries = pr.now(), o.Tries
+					if left = o.Tries >= poolDestroyMax; left {
+						continue
+					}
+				}
+				out = append(out, o)
+			}
+			return out
+		})
+		if err == nil {
+			logf("pool %s: deleted %s", pm.Pool, pm.Name)
+			return
+		}
+		logf("pool %s: destroy for %s failed (try %d of %d): %v%s", pm.Pool, pm.Name, tries, poolDestroyMax, err, outputTail(out))
+		if left {
+			pr.tell("Pool "+pm.Pool+" could not delete "+pm.Name,
+				"destroy failed "+strconv.Itoa(poolDestroyMax)+" times; delete it by hand. See the watch log")
+		}
+	})
+}
+
+// tick looks at what the pools made: it notes machines that joined and came
+// online, and deletes the ones that are idle, did not come up, or left the
+// fleet.
+func (pr *poolRunner) tick() {
+	if len(fleet.PoolMachines()) == 0 {
+		return
+	}
+	pools := pr.pools()
+	// No machine is found idle while the queue starts work: the start may
+	// be for it, and its agent is not there yet.
+	queueFree := pr.qr == nil || pr.qr.busy.CompareAndSwap(false, true)
+	if queueFree && pr.qr != nil {
+		defer pr.qr.busy.Store(false)
+	}
+	view := map[string]fleet.MachineView{}
+	if pr.view != nil {
+		for _, v := range pr.view() {
+			view[v.Name] = v
+		}
+	}
+	members := fleet.Members()
+	now := pr.now()
+	type goner struct {
+		pm  fleet.PoolMachine
+		why string
+	}
+	var gone []goner
+	_ = fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine {
+		for i := range list {
+			pm := &list[i]
+			p, ok := pools[pm.Pool]
+			if !ok {
+				pr.mu.Lock()
+				if !pr.told[pm.Pool] {
+					pr.told[pm.Pool] = true
+					logf("pool %s is not in the config any more: delete its machines by hand, or put it back (%s)", pm.Pool, pm.Name)
+				}
+				pr.mu.Unlock()
+				continue
+			}
+			if pr.isRunning(pm.Name) {
+				continue
+			}
+			if pm.Gone != "" {
+				// A destroy that failed: again, a minute later per try.
+				if now.Sub(pm.Last) >= time.Duration(pm.Tries)*time.Minute {
+					gone = append(gone, goner{*pm, pm.Gone})
+				}
+				continue
+			}
+			m, joined := fleet.MemberOf(members, pm.Invite)
+			switch {
+			case joined:
+				pm.Member = m.Name
+				v := view[m.Name]
+				if v.Online && v.Info != nil {
+					pm.Ready = true
+				}
+				if !pm.Ready {
+					if now.Sub(pm.Created) > p.BootTime() {
+						gone = append(gone, goner{*pm, "it joined, but the hub could not reach it within " + p.BootTime().String()})
+					}
+					continue
+				}
+				if !poolIdle(v) {
+					pr.setIdle(m.Name, time.Time{})
+					continue
+				}
+				since := pr.setIdle(m.Name, now)
+				if queueFree && now.Sub(since) >= p.IdleTime() {
+					gone = append(gone, goner{*pm, "idle for " + config.ShortDuration(now.Sub(since))})
+				}
+			case pm.Member != "":
+				gone = append(gone, goner{*pm, "it left the fleet"})
+			case now.Sub(pm.Created) > p.BootTime():
+				gone = append(gone, goner{*pm, "it did not join within " + p.BootTime().String()})
+			}
+		}
+		return list
+	})
+	for _, g := range gone {
+		pr.destroy(g.pm, pools[g.pm.Pool], g.why)
+	}
+}
+
+// setIdle notes that the member called name is idle (now), or not (zero),
+// and gives since when it is.
+func (pr *poolRunner) setIdle(name string, now time.Time) time.Time {
+	pr.mu.Lock()
+	defer pr.mu.Unlock()
+	pr.init()
+	if now.IsZero() {
+		delete(pr.idle, name)
+		return now
+	}
+	if since, ok := pr.idle[name]; ok {
+		return since
+	}
+	pr.idle[name] = now
+	return now
+}
+
+// poolIdle tells whether a machine has nothing to lose: online, no agents,
+// and no worktrees (work lives in worktrees; one there keeps the machine
+// until you destroy it, or gc does).
+func poolIdle(v fleet.MachineView) bool {
+	if !v.Online || v.HerdrDown || v.Info == nil || v.Rows == nil || v.Info.Agents > 0 {
+		return false
+	}
+	return !slices.ContainsFunc(*v.Rows, func(r fleet.ListRow) bool { return r.IsWorktree })
+}
+
+// runPoolCommand runs a pool's create or destroy through your login shell,
+// as a terminal would, so it finds hcloud, fly or docker. The timeout stops
+// all it started.
+func runPoolCommand(ctx context.Context, command string, env []string) (string, error) {
+	shell := config.FirstNonEmpty(os.Getenv("SHELL"), "/bin/sh")
+	// Your shell sets up PATH, then makes way for a plain sh: an
+	// interactive shell puts what it starts in groups of their own (job
+	// control), which a timeout would then not stop.
+	cmd := exec.CommandContext(ctx, shell, "-i", "-l", "-c", `exec /bin/sh -c "$0"`, command)
+	cmd.Dir, _ = os.UserHomeDir()
+	cmd.Env = env
+	cmd.Stdin = nil
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		err = errors.New("it took too long, and was stopped")
+	}
+	return string(out), err
+}
+
+// poolSummary says, per pool, what it has made: a line for agentctl queue.
+func poolSummary(list []fleet.PoolMachine) []string {
+	type count struct{ all, coming, going int }
+	by := map[string]*count{}
+	for _, pm := range list {
+		c := by[pm.Pool]
+		if c == nil {
+			c = &count{}
+			by[pm.Pool] = c
+		}
+		c.all++
+		switch {
+		case pm.Gone != "":
+			c.going++
+		case !pm.Ready:
+			c.coming++
+		}
+	}
+	var out []string
+	for _, name := range config.SortedKeys(by) {
+		c := by[name]
+		line := fmt.Sprintf("Pool %s: %s", name, config.Plural(c.all, "machine"))
+		var parts []string
+		if c.coming > 0 {
+			parts = append(parts, fmt.Sprintf("%d on the way", c.coming))
+		}
+		if c.going > 0 {
+			parts = append(parts, fmt.Sprintf("%d being deleted", c.going))
+		}
+		if len(parts) > 0 {
+			line += " (" + strings.Join(parts, ", ") + ")"
+		}
+		out = append(out, line+".")
+	}
+	return out
+}

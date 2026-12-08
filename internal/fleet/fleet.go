@@ -46,6 +46,7 @@ type Machine struct {
 	Local   bool
 	Member  bool   // it joined by itself (members.go): no config section
 	NodeID  string // a member's tailscale node ID: its ssh host key is kept by it
+	Pool    string // the pool that made it: it may not have a repo yet, and gets it without a question
 	Cfg     config.MachineConfig
 }
 
@@ -192,7 +193,7 @@ func Machines(cfg config.Config) []Machine {
 }
 
 // TakenNames are the names a machine that joins cannot have: this machine's
-// own, and the machines and groups of the config.
+// own, and the machines, groups and pools of the config.
 func TakenNames(cfg config.Config) []string {
 	names := []string{LocalName()}
 	for name, mc := range cfg.Machines {
@@ -200,6 +201,9 @@ func TakenNames(cfg config.Config) []string {
 	}
 	for _, mb := range Members() {
 		names = append(names, mb.Group)
+	}
+	for name := range cfg.Pools {
+		names = append(names, name)
 	}
 	return slices.DeleteFunc(names, func(n string) bool { return n == "" })
 }
@@ -224,8 +228,8 @@ func FindMachine(cfg config.Config, name string) (Machine, error) {
 	return Machine{}, fmt.Errorf("no machine called %q (machines: %s; add one with agentctl machine add)", name, strings.Join(names, ", "))
 }
 
-// MachinesFor is what --on and default_machine mean: one machine, a group,
-// or "any".
+// MachinesFor is what --on and default_machine mean: one machine, a group
+// (a pool is one), or "any".
 func MachinesFor(cfg config.Config, spec string) ([]Machine, error) {
 	all := Machines(cfg)
 	if spec == "any" {
@@ -242,8 +246,8 @@ func MachinesFor(cfg config.Config, spec string) ([]Machine, error) {
 			group = append(group, m)
 		}
 	}
-	if len(group) > 0 {
-		return group, nil
+	if _, ok := cfg.Pools[spec]; len(group) > 0 || ok {
+		return group, nil // a pool with no machines yet: they come
 	}
 	_, err := FindMachine(cfg, spec)
 	return nil, err
@@ -937,8 +941,9 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	if err != nil {
 		return Placement{}, err
 	}
-	// One machine named with --on: that one, or a clear no.
-	if pinned && len(ms) == 1 {
+	// One machine named with --on: that one, or a clear no. A group of one
+	// machine is still a group, and waits for room.
+	if pinned && len(ms) == 1 && ms[0].Is(spec) {
 		if why := Accepts(ms[0], repo, o.RepoCfg); why != "" {
 			return Placement{}, errors.New(why)
 		}
@@ -986,7 +991,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 			case c.Err != nil:
 				anyDown = true
 				skipped = append(skipped, res.Err.Error())
-			case repo != "" && !c.Info.HasRepo(repo):
+			case repo != "" && !c.Info.HasRepo(repo) && c.Machine.Pool == "": // a pool's machine gets it
 				skipped = append(skipped, fmt.Sprintf("%s does not have %s", c.Machine.Name, repo))
 			case c.Full() && !o.Now: // --now: start anyway
 				anyFull = true
@@ -1023,6 +1028,12 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 		}
 		fmt.Fprintf(os.Stderr, "→ %s\n", chosen.Describe())
 		return *best, nil
+	}
+	if _, isPool := cfg.Pools[spec]; isPool && pinned {
+		// Its machines are full, down or not made yet: the queue makes
+		// them.
+		skipped = append(skipped, fmt.Sprintf("pool %s has no machine with room yet", spec))
+		anyFull = true
 	}
 	msg := fmt.Sprintf("no machine can take this work:\n  %s", strings.Join(config.Uniq(skipped), "\n  "))
 	switch {

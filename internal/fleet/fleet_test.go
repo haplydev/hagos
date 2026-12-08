@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -317,5 +318,30 @@ func TestRemoteNotifierPlanReady(t *testing.T) {
 	want := []string{"wt-p1@vm-1 has a plan ready", "wt-p2@vm-1 is done", "wt-p3@vm-1 review is done", "wt-p1@vm-1 needs your input"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("notifications = %q, want %q", got, want)
+	}
+}
+
+func TestPlaceOnPool(t *testing.T) {
+	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("AGENTCTL_PROTOCOL", "")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.Pools = map[string]config.PoolConfig{"cloud": {Create: "c", Destroy: "d", Max: 2}}
+	// A pool with no machines yet is a group with none: no error.
+	if ms, err := MachinesFor(cfg, "cloud"); err != nil || len(ms) != 0 {
+		t.Errorf("MachinesFor(pool) = %v, %v; want none, no error", ms, err)
+	}
+	if _, err := MachinesFor(cfg, "nowhere"); err == nil {
+		t.Error("MachinesFor(unknown) gave no error")
+	}
+	// --on the pool: no room yet, so the work goes in the queue, where the
+	// pool makes a machine for it.
+	_, err := Place(cfg, PlaceOpts{Spec: "cloud", Repo: "myapp"})
+	var nr *NoRoomError
+	if !errors.As(err, &nr) || !strings.Contains(err.Error(), "pool cloud") {
+		t.Errorf("Place(--on pool) = %v, want a NoRoomError", err)
+	}
+	if !slices.Contains(TakenNames(cfg), "cloud") {
+		t.Error("a machine that joins can be called like the pool")
 	}
 }

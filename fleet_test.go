@@ -547,7 +547,8 @@ func TestHubConfigForLeavesOutOtherAccounts(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	_ = os.MkdirAll(filepath.Join(dir, "agentctl"), 0o755)
-	text := "harness = \"claude\"\n\n[repos.camino]\naccount = \"work\"\ndev = \"secret work setup\"\n\n[repos.hobby]\ndev = \"npm run dev\"\n"
+	text := "harness = \"claude\"\n\n[repos.camino]\naccount = \"work\"\ndev = \"secret work setup\"\n\n[repos.hobby]\ndev = \"npm run dev\"\n\n" +
+		"[pools.cloud]\ncreate = \"HCLOUD_TOKEN=secret hcloud server create\"\ndestroy = \"d\"\nmax = 1\n"
 	if err := os.WriteFile(filepath.Join(dir, "agentctl", "config.toml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +556,7 @@ func TestHubConfigForLeavesOutOtherAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(got, "camino") || !strings.Contains(got, "[repos.hobby]") || !strings.HasPrefix(got, hubStamp) {
+	if strings.Contains(got, "camino") || strings.Contains(got, "pools") || !strings.Contains(got, "[repos.hobby]") || !strings.HasPrefix(got, hubStamp) {
 		t.Errorf("hub config for a personal machine:\n%s", got)
 	}
 	if err := config.ValidTOML(got); err != nil {
@@ -626,5 +627,32 @@ func TestPushBinary(t *testing.T) {
 	writeExe(target, []byte("#!/bin/sh\necho 20261013.1500-new\n"))
 	if msg, err := pushBinary(vm1, "linux", goarch, false); err != nil || !strings.Contains(msg, "already") {
 		t.Errorf("same build: %q %v", msg, err)
+	}
+}
+
+// A pool's machine gets the repo without a question: the queue that starts
+// work there has no terminal. Another machine still asks, so without a
+// terminal it says how.
+func TestCloneOnPoolMachine(t *testing.T) {
+	root := fakeFleet(t, "cloud-abc", "vm-1")
+	origin := fakeRepo(t, t.TempDir(), "myapp", "")
+	primary := fakeRepo(t, t.TempDir(), "myapp", "")
+	cmd := exec.Command("git", "remote", "add", "origin", origin)
+	cmd.Dir = primary
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	a := &app{}
+	r := &git.Repo{Name: "myapp", Primary: primary}
+	rel := fleet.CloneTarget(primary)
+
+	if err := a.cloneOn(fleet.Machine{Name: "vm-1", Target: "vm-1"}, r); err == nil || !strings.Contains(err.Error(), "machine add") {
+		t.Errorf("clone on a machine of yours, without a terminal: %v, want how to do it", err)
+	}
+	if err := a.cloneOn(fleet.Machine{Name: "cloud-abc", Target: "cloud-abc", Pool: "cloud"}, r); err != nil {
+		t.Fatalf("clone on a pool's machine: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "cloud-abc", rel, ".git")); err != nil {
+		t.Errorf("not cloned to ~/%s on the pool's machine: %v", rel, err)
 	}
 }

@@ -50,6 +50,7 @@ type Invite struct {
 	Uses       int       `json:"uses"`             // how many machines may still join; -1: no limit
 	Forget     int       `json:"forget_seconds"`   // forget a member that was away this long; 0: never
 	Tokens     bool      `json:"tokens,omitempty"` // its members get the tokens of Account from the hub
+	Pool       string    `json:"pool,omitempty"`   // a pool made it for one of its machines (pools.go)
 	Created    time.Time `json:"created"`
 	Expires    time.Time `json:"expires"`
 }
@@ -71,13 +72,14 @@ type Member struct {
 	Repos      []string  `json:"repos,omitempty"`
 	Forget     int       `json:"forget_seconds"`
 	Tokens     bool      `json:"tokens,omitempty"` // it gets the tokens of Account from the hub
+	Pool       string    `json:"pool,omitempty"`   // a pool made it: the hub deletes it when it is idle
 	Joined     time.Time `json:"joined"`
 	Seen       time.Time `json:"seen"` // when it joined last (a machine may join on every boot)
 }
 
 // Machine is m as the rest of the fleet code knows machines.
 func (m Member) Machine() Machine {
-	return Machine{Name: m.Name, Target: m.Target, Member: true, NodeID: m.ID, Cfg: config.MachineConfig{
+	return Machine{Name: m.Name, Target: m.Target, Member: true, NodeID: m.ID, Pool: m.Pool, Cfg: config.MachineConfig{
 		Group: m.Group, Account: m.Account, MaxAgents: m.MaxAgents, MaxWorking: m.MaxWorking, Repos: m.Repos, Target: m.Target,
 	}}
 }
@@ -550,8 +552,8 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 }
 
 func (m *Member) setFrom(in Invite) {
-	m.Invite, m.Group, m.Account, m.MaxAgents, m.MaxWorking, m.Repos, m.Forget, m.Tokens =
-		in.ID, in.Group, in.Account, in.MaxAgents, in.MaxWorking, in.Repos, in.Forget, in.Tokens
+	m.Invite, m.Group, m.Account, m.MaxAgents, m.MaxWorking, m.Repos, m.Forget, m.Tokens, m.Pool =
+		in.ID, in.Group, in.Account, in.MaxAgents, in.MaxWorking, in.Repos, in.Forget, in.Tokens, in.Pool
 }
 
 // Leave takes the member that is tailnet node id out, and gives its name

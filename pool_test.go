@@ -1,0 +1,350 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/hanse/agentctl/internal/config"
+	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/hanse/agentctl/internal/mux"
+)
+
+// fakePool is a pool runner whose commands, clock, view and notifications
+// are the test's.
+type fakePool struct {
+	*poolRunner
+	mu    sync.Mutex
+	now   time.Time
+	ran   []string            // "create name" and "destroy name", in order
+	env   map[string][]string // the env of the last create, by AGENTCTL_NAME
+	fails map[string]error    // "create" or "destroy": what the command gives
+	views []fleet.MachineView
+	told  []string
+}
+
+func newFakePool(t *testing.T, qr *queueRunner) *fakePool {
+	t.Helper()
+	fp := &fakePool{now: time.Now(), env: map[string][]string{}, fails: map[string]error{}}
+	fp.poolRunner = newPoolRunner(nil, qr, nil)
+	fp.clock = func() time.Time { fp.mu.Lock(); defer fp.mu.Unlock(); return fp.now }
+	fp.tell = func(title, body string) { fp.mu.Lock(); fp.told = append(fp.told, title); fp.mu.Unlock() }
+	fp.view = func() []fleet.MachineView { fp.mu.Lock(); defer fp.mu.Unlock(); return slices.Clone(fp.views) }
+	fp.hub = func(context.Context) (string, error) { return "100.64.0.1:8401", nil }
+	fp.run = func(_ context.Context, command string, env []string) (string, error) {
+		name := ""
+		for _, e := range env {
+			if v, ok := strings.CutPrefix(e, "AGENTCTL_NAME="); ok {
+				name = v
+			}
+		}
+		fp.mu.Lock()
+		defer fp.mu.Unlock()
+		fp.ran = append(fp.ran, command+" "+name)
+		if command == "create" {
+			fp.env[name] = env
+		}
+		return "it said no\n", fp.fails[command]
+	}
+	if qr != nil {
+		qr.pools = fp.poolRunner
+	}
+	return fp
+}
+
+// settle waits for the creates and destroys that run.
+func (fp *fakePool) settle(t *testing.T) {
+	t.Helper()
+	if !background.wait(5 * time.Second) {
+		t.Fatal("pool commands still run")
+	}
+}
+
+func (fp *fakePool) later(d time.Duration) {
+	fp.mu.Lock()
+	fp.now = fp.now.Add(d)
+	fp.mu.Unlock()
+}
+
+func (fp *fakePool) commands() []string {
+	fp.mu.Lock()
+	defer fp.mu.Unlock()
+	out := slices.Clone(fp.ran)
+	fp.ran = nil
+	return out
+}
+
+func envOf(env []string, key string) string {
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, key+"="); ok {
+			return v
+		}
+	}
+	return ""
+}
+
+// poolHome is a hub whose own machine is full (max_agents 1, one agent),
+// with the pool cloud in its config.
+func poolHome(t *testing.T, pool string) *app {
+	t.Helper()
+	fakeStarts(t)
+	t.Setenv("AGENTCTL_MACHINE", "hub")
+	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	text := "[machines.local]\nmax_agents = 1\n\n" + pool
+	if err := os.WriteFile(filepath.Join(config.ConfigHome(), "config.toml"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The hub has the repo, as it has the work it queues.
+	repos := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repos, "myapp", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"local": {MaxAgents: 1}}, ReposDirs: []string{repos}},
+		h: agentsMux{agents: []mux.Agent{{Name: "a"}}}}
+}
+
+func queueWork(t *testing.T, n int, on string) {
+	t.Helper()
+	if err := updateQueue(func(st *queueState) {
+		for range n {
+			st.Last++
+			st.Items = append(st.Items, &queueItem{ID: st.Last, Repo: "myapp", On: on, Task: "fix it", Args: []string{"--", "fix it"}})
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPoolMakesMachinesForTheQueue(t *testing.T) {
+	a := poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 2\nmax_agents = 1\naccount = \"work\"\n")
+	qr := &queueRunner{a: a}
+	fp := newFakePool(t, qr)
+	queueWork(t, 3, "")
+
+	qr.startNext()
+	fp.settle(t)
+	pms := fleet.PoolMachines()
+	if len(pms) != 2 {
+		t.Fatalf("3 items for a pool of max 2 made %d machines, want 2: %+v", len(pms), pms)
+	}
+	ran := fp.commands()
+	if len(ran) != 2 || !strings.HasPrefix(ran[0], "create cloud-") {
+		t.Fatalf("ran %q, want two creates", ran)
+	}
+	env := fp.env[pms[0].Name]
+	if envOf(env, "AGENTCTL_HUB") != "100.64.0.1:8401" || envOf(env, "AGENTCTL_JOIN_TOKEN") == "" || envOf(env, "AGENTCTL_POOL") != "cloud" {
+		t.Errorf("create's env has no hub, token or pool: %q", env)
+	}
+	// One-use invites with the pool's settings, so the machine that joins
+	// is in the pool's group with its limits.
+	invites := fleet.Invites()
+	if len(invites) != 2 || invites[0].Uses != 1 || invites[0].Pool != "cloud" || invites[0].Group != "cloud" || invites[0].MaxAgents != 1 || invites[0].Account != "work" || invites[0].Forget == 0 {
+		t.Errorf("invites = %+v, want one use each, for pool cloud", invites)
+	}
+	for _, it := range testQueue(t).Items {
+		if it.Waits != "pool cloud: 2 machines on the way" {
+			t.Errorf("#%d waits: %q", it.ID, it.Waits)
+		}
+	}
+
+	// The next pass makes no more: they are on the way, and max is 2.
+	qr.lastFleet = time.Time{}
+	qr.startNext()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 || len(fleet.PoolMachines()) != 2 {
+		t.Errorf("second pass ran %q, has %d machines; want nothing more", ran, len(fleet.PoolMachines()))
+	}
+
+	// One joins and comes online, the other never joins.
+	ans, err := fleet.Join(fleet.Caller{NodeID: "n1", Node: "x"}, "100.64.0.2", fleet.JoinRequest{
+		Token: envOf(fp.env[pms[0].Name], "AGENTCTL_JOIN_TOKEN"), Name: pms[0].Name, User: "dev",
+	}, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ms, _ := fleet.MachinesFor(config.Config{}, "cloud"); len(ms) != 1 || ms[0].Pool != "cloud" {
+		t.Fatalf("--on cloud = %+v, want the machine that joined, of pool cloud", ms)
+	}
+	rows := []fleet.ListRow{{Name: "myapp", IsWorktree: false}}
+	fp.views = []fleet.MachineView{{Name: ans.Name, Online: true, Info: &fleet.NodeInfo{Agents: 1}, Rows: &rows}}
+	fp.tick()
+	fp.settle(t)
+	if pm := fleet.PoolMachines()[0]; !pm.Ready || pm.Member != ans.Name {
+		t.Fatalf("after it came online: %+v, want ready, member %s", pm, ans.Name)
+	}
+
+	// With an agent it is not idle; without, it is after idle (15m).
+	fp.later(20 * time.Minute)
+	fp.tick()
+	fp.settle(t)
+	ran = fp.commands()
+	if len(ran) != 1 || ran[0] != "destroy "+pms[1].Name {
+		t.Fatalf("after 20m: ran %q, want only destroy of %s, which never joined", ran, pms[1].Name)
+	}
+	fp.views[0].Info = &fleet.NodeInfo{Agents: 0}
+	fp.tick()
+	fp.later(14 * time.Minute)
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 {
+		t.Fatalf("idle for 14m: ran %q, want nothing", ran)
+	}
+	// The queue starts work: nothing is found idle meanwhile.
+	qr.busy.Store(true)
+	fp.later(2 * time.Minute)
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 {
+		t.Fatalf("while the queue starts work: ran %q, want nothing", ran)
+	}
+	qr.busy.Store(false)
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 1 || ran[0] != "destroy "+pms[0].Name {
+		t.Fatalf("idle for 16m: ran %q, want destroy of %s", ran, pms[0].Name)
+	}
+	if len(fleet.Members()) != 0 || len(fleet.PoolMachines()) != 0 {
+		t.Errorf("after destroy: members %+v, pool machines %+v; want none", fleet.Members(), fleet.PoolMachines())
+	}
+}
+
+func TestPoolKeepsMachinesWithWork(t *testing.T) {
+	rows := func(rs ...fleet.ListRow) *[]fleet.ListRow { return &rs }
+	info := &fleet.NodeInfo{}
+	for _, c := range []struct {
+		v    fleet.MachineView
+		idle bool
+	}{
+		{fleet.MachineView{Online: true, Info: info, Rows: rows(fleet.ListRow{Name: "myapp"})}, true},
+		{fleet.MachineView{Online: true, Info: info, Rows: rows(fleet.ListRow{Name: "fix", IsWorktree: true})}, false}, // work, maybe unpushed
+		{fleet.MachineView{Online: true, Info: &fleet.NodeInfo{Agents: 1}, Rows: rows()}, false},
+		{fleet.MachineView{Online: true, Info: info}, false},                // rows not known yet
+		{fleet.MachineView{Online: false, Info: info, Rows: rows()}, false}, // offline: forget deletes it
+		{fleet.MachineView{Online: true, HerdrDown: true, Info: info, Rows: rows()}, false},
+	} {
+		if got := poolIdle(c.v); got != c.idle {
+			t.Errorf("poolIdle(%+v) = %v, want %v", c.v, got, c.idle)
+		}
+	}
+}
+
+func TestPoolCreateFails(t *testing.T) {
+	a := poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 3\n")
+	qr := &queueRunner{a: a}
+	fp := newFakePool(t, qr)
+	fp.fails["create"] = errors.New("exit status 1")
+	queueWork(t, 1, "")
+
+	qr.startNext()
+	fp.settle(t)
+	// It may be half made: destroy runs, and nothing is left.
+	if ran := fp.commands(); len(ran) != 2 || !strings.HasPrefix(ran[0], "create ") || !strings.HasPrefix(ran[1], "destroy ") {
+		t.Fatalf("ran %q, want create, then destroy", ran)
+	}
+	if len(fleet.PoolMachines()) != 0 || len(fleet.Invites()) != 0 {
+		t.Errorf("left %+v and invites %+v, want nothing", fleet.PoolMachines(), fleet.Invites())
+	}
+	if len(fp.told) != 1 {
+		t.Errorf("told %q, want one notification", fp.told)
+	}
+	// It waits before the next try, and says so.
+	qr.lastFleet = time.Time{}
+	qr.startNext()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 {
+		t.Errorf("right after a failed create: ran %q, want nothing", ran)
+	}
+	if w := testQueue(t).Items[0].Waits; !strings.Contains(w, "could not make a machine") || !strings.Contains(w, "it said no") {
+		t.Errorf("waits %q, want why", w)
+	}
+	fp.later(poolRetry)
+	qr.lastFleet = time.Time{}
+	qr.startNext()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 2 {
+		t.Errorf("after %s: ran %q, want another try", poolRetry, ran)
+	}
+	if len(fp.told) != 1 {
+		t.Errorf("told %q, want no second notification while it keeps failing", fp.told)
+	}
+}
+
+func TestPoolDestroyFails(t *testing.T) {
+	poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 3\n")
+	fp := newFakePool(t, nil)
+	fp.fails["destroy"] = errors.New("exit status 1")
+	pm := fleet.PoolMachine{Pool: "cloud", Name: "cloud-abc", Invite: "x", Created: fp.now}
+	if err := fleet.UpdatePoolMachines(func(l []fleet.PoolMachine) []fleet.PoolMachine { return append(l, pm) }); err != nil {
+		t.Fatal(err)
+	}
+	fp.later(16 * time.Minute) // never joined
+	for range poolDestroyMax {
+		fp.tick()
+		fp.settle(t)
+		fp.tick() // too soon for the next try
+		fp.settle(t)
+		fp.later(poolDestroyMax * time.Minute)
+	}
+	if ran := fp.commands(); len(ran) != poolDestroyMax {
+		t.Errorf("ran %q, want %d destroys", ran, poolDestroyMax)
+	}
+	if len(fleet.PoolMachines()) != 0 || len(fp.told) != 1 {
+		t.Errorf("after %d failed destroys: left %+v, told %q; want it left to you, and told", poolDestroyMax, fleet.PoolMachines(), fp.told)
+	}
+}
+
+func TestPoolFor(t *testing.T) {
+	pools := map[string]config.PoolConfig{
+		"cloud": {Account: "work"},
+		"home":  {Repos: []string{"site"}},
+	}
+	for _, c := range []struct {
+		on, repo, account, loop, want string
+	}{
+		{"", "myapp", "work", "", "cloud"},
+		{"any", "myapp", "", "", "cloud"},
+		{"home", "site", "", "", "home"},
+		{"home", "myapp", "", "", ""}, // home takes only site
+		{"vm-1", "myapp", "", "", ""}, // --on another machine
+		{"", "myapp", "play", "", ""}, // the repo needs another account
+		{"", "site", "play", "", ""},  // home has no account
+		{"", "myapp", "", "a/b", ""},  // loops run on the hub
+		{"", "site", "", "", "cloud"}, // the first, by name
+	} {
+		it := &queueItem{On: c.on, Repo: c.repo, Loop: c.loop}
+		if got := poolFor(it, config.Config{Account: c.account}, pools); got != c.want {
+			t.Errorf("poolFor(on %q, %s, account %q) = %q, want %q", c.on, c.repo, c.account, got, c.want)
+		}
+	}
+}
+
+func TestPoolSummary(t *testing.T) {
+	got := poolSummary([]fleet.PoolMachine{{Pool: "b", Ready: true}, {Pool: "a"}, {Pool: "a", Ready: true, Gone: "idle"}, {Pool: "a", Ready: true}})
+	want := []string{"Pool a: 3 machines (1 on the way, 1 being deleted).", "Pool b: 1 machine."}
+	if !slices.Equal(got, want) {
+		t.Errorf("poolSummary = %q, want %q", got, want)
+	}
+}
+
+func TestRunPoolCommand(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	out, err := runPoolCommand(context.Background(), `echo "$AGENTCTL_NAME"`, []string{"AGENTCTL_NAME=cloud-x", "PATH=/bin:/usr/bin"})
+	if err != nil || !strings.Contains(out, "cloud-x") {
+		t.Errorf("runPoolCommand = %q, %v; want the name", out, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err = runPoolCommand(ctx, "sleep 30 & sleep 30", []string{"PATH=/bin:/usr/bin"})
+	if err == nil || !strings.Contains(err.Error(), "too long") || time.Since(start) > 10*time.Second {
+		t.Errorf("a command past its time: %v after %s, want it stopped", err, time.Since(start))
+	}
+}
