@@ -143,8 +143,8 @@ Done 2026-12-08 with agentctl at #171. Hub: the MacBook Air (Norway). VMs: Hetzn
 
 Step 0 answered the rest of this list (userspace mode, reused addresses, the ACL hole). Left:
 
-- More than one member at a time, and a hub with many streams.
-- Whether a `claude setup-token` login on a VM bills the subscription or the API.
+- More than one member at a time, and a hub with many streams. (#168)
+- Whether a `claude setup-token` login on a VM bills the subscription or the API. (#185)
 
 ## Not doing
 
