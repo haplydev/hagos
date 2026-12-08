@@ -11,7 +11,6 @@ From "What moves out of core next" in [plugins-plan.md](plugins-plan.md):
 ## Later (from the Devin comparison, 2026-12-07)
 
 - **Warm worktree pool**: ready worktrees with deps installed, so starts take seconds ([#142](https://github.com/hanse/agentctl/issues/142)).
-- **Parent agents**: a parent starts children with `--label parent=<id>`, waits for their events, and joins the work ([#144](https://github.com/hanse/agentctl/issues/144)).
 
 ## Fleet that scales
 

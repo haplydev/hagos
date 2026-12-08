@@ -398,6 +398,21 @@ The watch service then makes a wiki for each repo, one at a time (about half a m
 
 `agentctl info eng-123` shows a worktree's path, branch, base, issue and agent. `-o json` adds the repo's `[prompts]` and the placeholders they take (`{branch}`, `{url}`, ...), the PR feedback and auto review settings, whether a reviewer runs or its findings wait, and the agent's last reply, for plugins and scripts.
 
+## Parent agents
+
+An agent can split a big task: start a few agents with `agentctl "<part of the task>"` from its own worktree, wait for them, and join the work. A start from inside an agent's tab is that agent's child:
+
+- It gets the label `parent=<the agent's worktree>`. `agentctl list` shows children under their parent (`└ name`), and `--label parent=<name>` on `list` and `events` gives only them.
+- `agentctl wait --label parent=<name>` waits until none of them works (each is done, waits for an answer, or is gone, and none is queued), then lists them with branch and PR (`-o json` for the rows of `list -o json`). A child that started less than 2 minutes ago and has not worked yet counts as working: it may still be starting. A machine that does not answer is waited for when it had some of them (in this wait, or in the rows the hub last got from it); for another one it prints a warning and goes on. It gives up after `--timeout` (2h by default); run it again to go on. A child that waits for an answer ends the wait too, so the parent can look.
+- Limits, against an agent that starts without end (guards, not a sandbox):
+  - `max_children` (5 by default, 0 for none) children at once, live worktrees and queued starts. Remove the ones that are done to start more. The parent's limit is the one from its start: its worktree's config or `-c` cannot raise it. Two starts at the same moment both see the same count, so it can be passed by one or two.
+  - A child starts no children of its own.
+  - A child never gets more autonomy than its parent: its start gets `-c autonomy=<the parent's level>`, and a higher `-c autonomy` of its own is refused.
+- A bare `agentctl`, `--help` and `version` in an agent's tab are what they always were.
+- Your own starts from the shell tab of a worktree are not children: only the agent's tab counts.
+
+The agentctl skill tells agents when to split: only parts that do not touch the same files, each a task of its own.
+
 ## Watch
 
 `agentctl watch` sends a macOS notification when an agent needs your input or finishes a turn. With `terminal-notifier`, clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. It also serves the local names below, runs auto reviews and handles destroy requests. When a pushed branch gets commits that are not on origin yet, the agent's tab shows it (`claude ⇡2`), so you do not merge the PR without them. Each of its parts (the local names, auto review, PR comments, loops, digests, plugins, auto gc) runs on its own: one that hangs or fails is logged and runs again later, and notifications and the local names go on. Herdr is asked once every 2 seconds (`herdr api snapshot`, or one call each on an older Herdr). On Ctrl-C or a stop it waits up to 10 seconds for work that runs, then stops its plugins, mDNS names and ssh connections. `--install` adds a LaunchAgent (`dev.agentctl.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/agentctl-watch.log`.

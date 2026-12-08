@@ -116,10 +116,11 @@ func (a *app) list() error {
 		remote = fleet.RowsOf(others, 6*time.Second)
 		close(done)
 	}()
-	rows, err := a.listRows(a.o.all)
+	rows, err := a.listRows(a.o.all || len(a.o.labels) > 0)
 	if err != nil {
 		return err
 	}
+	rows = withLabels(rows, a.o.labels)
 	if asJSON {
 		if rows == nil {
 			rows = []fleet.ListRow{}
@@ -147,8 +148,9 @@ func (a *app) list() error {
 			}
 			continue
 		}
-		rows = append(rows, res.Val...)
+		rows = append(rows, withLabels(res.Val, a.o.labels)...)
 	}
+	rows = treeOrder(rows)
 
 	fleetMode := len(others) > 0
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)

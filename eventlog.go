@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -135,11 +136,17 @@ type eventsOutput struct {
 	Cursor string        `json:"cursor"` // --since for the next call
 }
 
+func printEvents(out eventsOutput) error {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
 // eventsCmd is `agentctl events [--since <cursor>] [-o json]`: what happened
 // to the work, as the watch service wrote it down.
 func (a *app) eventsCmd(args []string) error {
 	if len(args) > 0 {
-		return errors.New("usage: agentctl events [--since <cursor | time | 24h>] [-o json]")
+		return errors.New("usage: agentctl events [--since <cursor | time | 24h>] [--label key=value] [-o json]")
 	}
 	if a.o.output != "" && a.o.output != "json" {
 		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
@@ -153,11 +160,17 @@ func (a *app) eventsCmd(args []string) error {
 	if err != nil {
 		return err
 	}
+	// The cursor is the last event read, also one --label left out.
+	lastRead := ""
+	if len(evs) > 0 {
+		lastRead = evs[len(evs)-1].ID
+	}
+	evs = slices.DeleteFunc(evs, func(e pluginEvent) bool { return !hasLabels(e.Task, a.o.labels) })
 	if a.o.output == "json" {
 		out := eventsOutput{Events: evs, Cursor: a.o.since}
 		switch {
-		case len(evs) > 0:
-			out.Cursor = evs[len(evs)-1].ID
+		case lastRead != "":
+			out.Cursor = lastRead
 		case !eventCursorRe.MatchString(a.o.since):
 			// Nothing yet: the next call asks from here, not for it all.
 			if after == 0 {
@@ -168,9 +181,7 @@ func (a *app) eventsCmd(args []string) error {
 		if out.Events == nil {
 			out.Events = []pluginEvent{}
 		}
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(out)
+		return printEvents(out)
 	}
 	if len(evs) == 0 {
 		fmt.Println("No events. The watch service writes them down as they happen (agentctl watch --install).")

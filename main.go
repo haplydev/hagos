@@ -33,7 +33,7 @@ var subcommands = map[string]bool{
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
-	"notify": true, "archive": true, "hooks": true, "resume": true,
+	"notify": true, "archive": true, "hooks": true, "resume": true, "wait": true,
 }
 
 const cliUsage = `agentctl - start coding agents in Herdr, one git worktree per task
@@ -115,7 +115,11 @@ Usage:
                                    done, review, pr, merged, closed, destroyed,
                                    failed, loop_run, deployed, deploy_failed
                                    (--since <cursor>: only what came after;
-                                   -o json)
+                                   --label key=value: only that work; -o json)
+  agentctl wait --label key=value  wait until no agent with the label works
+                                   (each is done, waits, or is gone), then
+                                   list them; for an agent that started
+                                   children (--timeout 2h; -o json)
   agentctl hooks token             the token a deploy tool sends to the watch
                                    service's POST /hooks/deploy; made the
                                    first time (--new: a new one)
@@ -219,7 +223,7 @@ worktree (see README).
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew bool
-	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job, claim, wip                                                                              string
+	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job, claim, wip, timeout                                                                     string
 	args, attach                                                                                                                                                                          []string
 	labels                                                                                                                                                                                map[string]string
 	set                                                                                                                                                                                   map[string]any // -c
@@ -303,6 +307,8 @@ func parseArgs(argv []string) (options, error) {
 			o.renew = true
 		case "--since":
 			o.since, err = value()
+		case "--timeout": // agentctl wait
+			o.timeout, err = value()
 		case "--job": // set by the queue, for work started with --detach
 			o.job, err = value()
 		case "--claim": // set by a hub: the room this machine gave for the start (fleet.TakeRoom)
@@ -433,6 +439,15 @@ func run(argv []string) error {
 	if err != nil {
 		return err
 	}
+	// A start inside an agent's worktree is that agent's child.
+	if child, err := childArgs(argv, o); err != nil {
+		return err
+	} else if len(child) != len(argv) {
+		argv = child
+		if o, err = parseArgs(argv); err != nil {
+			return err
+		}
+	}
 	loadSecrets()
 	if err := fleet.CheckProtocol(version); err != nil {
 		return err
@@ -539,6 +554,9 @@ func run(argv []string) error {
 	if routed, err := a.route(argv); routed {
 		return err
 	}
+	if err := a.checkChildren(argv); err != nil {
+		return err
+	}
 
 	// These work from anywhere, not only inside a repo.
 	if len(o.args) > 0 {
@@ -547,6 +565,8 @@ func run(argv []string) error {
 			return a.machineCmd(o.args[1:])
 		case "list", "ls":
 			return a.list()
+		case "wait":
+			return a.waitCmd(o.args[1:])
 		case "repos":
 			return a.reposCmd()
 		case "go", "open":
@@ -940,6 +960,7 @@ func (a *app) launch(task Task) error {
 	ws := opened.Workspace.WorkspaceID
 
 	env["AGENTCTL_WORKTREE"] = slug // lets the agentctl skill know where it runs, and turns on /destroy
+	a.childEnv(env, task)
 	_, _ = ensureSkill()
 
 	// The root tab herdr made has no port env. Replace it with our own tabs.
@@ -1065,6 +1086,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		}
 	}
 	env["AGENTCTL_WORKTREE"] = filepath.Base(path)
+	a.childEnv(env, task)
 	_, _ = ensureSkill()
 	tab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), agentEnv(env))
 	if err != nil {

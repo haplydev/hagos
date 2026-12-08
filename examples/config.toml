@@ -20,6 +20,7 @@
 # auto_merge = true              # the watch merges a new PR once it is settled: checks pass, comments handled
 # autonomy = "pr"                 # the most unattended work may do: local, draft, pr or automerge (the default);
 #                                 # auto_ship, auto_merge, auto_pr_feedback, loops and plugins stay under it
+# max_children = 5               # child agents one agent may start and have at once (README: Parent agents); 0: none
 # plan_gate = "unattended"        # the agent writes .agentctl/plan.md first and waits: off (the default),
 #                                 # unattended (loop and plugin work) or all; .agentctl.toml can only make it stricter
 # auto_pr_feedback = true         # the watch service hands new PR comments to the agent
