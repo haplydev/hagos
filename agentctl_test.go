@@ -1846,3 +1846,27 @@ func TestIgnoredKeysQuotesControlCharacters(t *testing.T) {
 		t.Errorf("ignoredKeys = %q", got)
 	}
 }
+
+// A missing reviewer fails doctor only when reviews start by themselves;
+// else agentctl review is all that needs it, a warning (#180).
+func TestDoctorReviewHarness(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "claude"), []byte("#!/bin/sh\necho '2.1.0 (Claude Code)'\n"), 0o755)
+	t.Setenv("PATH", dir)
+	t.Setenv("HOME", t.TempDir())
+	cfg := config.Config{Harness: "claude-code", ReviewHarness: "codex"}
+
+	d := &doctorReport{}
+	var kinds []string
+	out := captureStdout(t, func() { kinds = d.checkHarnesses(cfg) })
+	if d.fails != 0 || !strings.Contains(out, "agentctl review uses it") || !slices.Equal(kinds, []string{"claude"}) {
+		t.Errorf("auto_review off: fails %d, kinds %v\n%s", d.fails, kinds, out)
+	}
+
+	cfg.AutoReview = true
+	d = &doctorReport{}
+	out = captureStdout(t, func() { kinds = d.checkHarnesses(cfg) })
+	if d.fails != 1 || !slices.Equal(kinds, []string{"claude", "codex"}) {
+		t.Errorf("auto_review on: fails %d, kinds %v\n%s", d.fails, kinds, out)
+	}
+}
