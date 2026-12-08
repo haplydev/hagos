@@ -205,17 +205,12 @@ func (rm *Server) onMachine(h http.HandlerFunc, rest func(r *http.Request) strin
 		// talk to your agents. So it never runs scripts here, whatever the
 		// other machine says it is (an SVG from a PR, HTML named as a
 		// picture): the headers are ours, not the ones it sent or left out.
-		w.Header().Set("Content-Security-Policy", remoteCSP)
+		w.Header().Set("Content-Security-Policy", fileCSP)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
 	}
 }
-
-// remoteCSP goes on all that comes from another machine. sandbox gives a
-// file opened on its own an origin of its own, with no scripts; img-src
-// and media-src 'self' let a picture opened on its own still show.
-const remoteCSP = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox"
 
 var paneSuffix = regexp.MustCompile(`^@[A-Za-z0-9._-]{1,64}$`)
 

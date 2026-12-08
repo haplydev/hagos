@@ -127,8 +127,8 @@ func TestRemoteAnswerRunsNoScripts(t *testing.T) {
 			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
 		}
 		csp := rec.Header().Values("Content-Security-Policy")
-		if len(csp) != 1 || csp[0] != remoteCSP || !strings.Contains(csp[0], "sandbox") || !strings.Contains(csp[0], "default-src 'none'") {
-			t.Errorf("%s: Content-Security-Policy = %q, want only %q", path, csp, remoteCSP)
+		if len(csp) != 1 || csp[0] != fileCSP || !strings.Contains(csp[0], "sandbox") || !strings.Contains(csp[0], "default-src 'none'") {
+			t.Errorf("%s: Content-Security-Policy = %q, want only %q", path, csp, fileCSP)
 		}
 		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 			t.Errorf("%s: X-Content-Type-Options = %q, want nosniff", path, got)
