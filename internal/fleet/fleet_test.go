@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanse/agentctl/internal/config"
 )
@@ -217,6 +218,35 @@ func TestRemoteNotifier(t *testing.T) {
 	want := []string{"wt-p2@vm-1 needs your input", "wt-p3@vm-1 is done"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("notifications = %q, want %q", got, want)
+	}
+}
+
+// An agent that starts and is done between two looks is first seen done.
+// It got its task after the watch started following the machine, so it is
+// news; one that was done before that is not (#184).
+func TestRemoteNotifierFastAgent(t *testing.T) {
+	var got, events []string
+	rn := NewRemoteNotifier(NotifyCallbacks{
+		Notify:     func(title, body, sound, agent string) { got = append(got, title) },
+		UserAway:   func() bool { return false },
+		AgentEvent: func(typ, machine string, wt RemoteWorktree, kind string) { events = append(events, typ+":"+wt.Name) },
+	})
+	vm := Machine{Name: "vm-1"}
+	old := RemoteWorktree{Name: "old", Path: "/w/old", Started: time.Now().Add(-time.Hour)}
+	state := func(wts []RemoteWorktree, agents ...RemoteAgent) []MachineState {
+		return []MachineState{{Machine: vm, Online: true, Event: NodeEvent{Agents: agents, Worktrees: &wts}}}
+	}
+	rn.Tick(state([]RemoteWorktree{old}))
+	fast := RemoteWorktree{Name: "fast", Path: "/w/fast", Started: time.Now().Add(time.Second)}
+	rn.Tick(state([]RemoteWorktree{old, fast},
+		RemoteAgent{Pane: "p1", Name: "old", Path: "/w/old", Kind: "claude", Status: "done"},   // opened again, done long ago
+		RemoteAgent{Pane: "p2", Name: "fast", Path: "/w/fast", Kind: "claude", Status: "done"}, // new and done already
+	))
+	if want := []string{"fast@vm-1 is done"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("notifications = %q, want %q", got, want)
+	}
+	if want := []string{"done:fast"}; !reflect.DeepEqual(events, want) {
+		t.Errorf("events = %q, want %q", events, want)
 	}
 }
 

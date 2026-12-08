@@ -577,24 +577,36 @@ type NotifyCallbacks struct {
 // RemoteNotifier remembers the status of agents on other machines between
 // ticks, like the watch loop does for this machine's.
 type RemoteNotifier struct {
-	cb   NotifyCallbacks
-	prev map[string]string // machine|pane|kind -> status
-	seen map[string]bool   // machines whose first state came
+	cb    NotifyCallbacks
+	prev  map[string]string    // machine|pane|kind -> status
+	seen  map[string]bool      // machines whose first state came
+	since map[string]time.Time // when it came: agents started later are news
+}
+
+// startedSince tells whether ra's worktree got its task after the watch
+// started following its machine.
+func (rn *RemoteNotifier) startedSince(st MachineState, ra RemoteAgent) bool {
+	if ra.Review || st.Event.Worktrees == nil {
+		return false
+	}
+	wt, ok := WorktreeOf(*st.Event.Worktrees, ra.Path, ra.Name)
+	return ok && wt.Started.After(rn.since[st.Machine.Name])
 }
 
 // NewRemoteNotifier creates a RemoteNotifier with explicit callbacks.
 func NewRemoteNotifier(cb NotifyCallbacks) *RemoteNotifier {
 	return &RemoteNotifier{
-		cb:   cb,
-		prev: map[string]string{},
-		seen: map[string]bool{},
+		cb:    cb,
+		prev:  map[string]string{},
+		seen:  map[string]bool{},
+		since: map[string]time.Time{},
 	}
 }
 
 // Tick processes the latest fleet snapshot and fires notifications for changes.
 func (rn *RemoteNotifier) Tick(states []MachineState) {
 	if rn.prev == nil {
-		rn.prev, rn.seen = map[string]string{}, map[string]bool{}
+		rn.prev, rn.seen, rn.since = map[string]string{}, map[string]bool{}, map[string]time.Time{}
 	}
 	userAway := rn.cb.UserAway
 	if userAway == nil {
@@ -606,6 +618,9 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 			continue // keep what it had: a reconnect must not notify again
 		}
 		first := !rn.seen[st.Machine.Name]
+		if first {
+			rn.since[st.Machine.Name] = time.Now()
+		}
 		rn.seen[st.Machine.Name] = true
 		live := map[string]bool{}
 		for _, ra := range st.Event.Agents {
@@ -615,8 +630,15 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 			rn.prev[key] = ra.Status
 			// A new agent that waits right away is stuck at startup (a trust
 			// or login prompt): worth telling. What a machine already had
-			// when the watch started is not news.
-			if first || ra.Destroying || (!seen && ra.Status != "blocked") {
+			// when the watch started is not news. One that got its task
+			// after that, and is done already, worked between two looks.
+			if !first && !seen && ra.Status != "blocked" {
+				if !rn.startedSince(st, ra) {
+					continue
+				}
+				old = "working"
+			}
+			if first || ra.Destroying {
 				continue
 			}
 			name := ra.Name + "@" + st.Machine.Name
