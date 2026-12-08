@@ -125,8 +125,8 @@ func (t *ticker) suggestGlobal(ctx context.Context, slot, now time.Time) {
 		t.logf("rules for all repos: %v", cmpErr(err, rerr))
 		return
 	}
-	if !gs.LastRun.Before(slot) {
-		return
+	if !gs.LastRun.Before(slot) || ctx.Err() != nil {
+		return // done this week, or the watch stops: next time
 	}
 	var kinds []repoKind
 	withRules := map[string]bool{}
@@ -139,6 +139,9 @@ func (t *ticker) suggestGlobal(ctx context.Context, slot, now time.Time) {
 	var fresh []suggestion
 	if len(withRules) >= globalMin {
 		if fresh, err = t.groupKinds(ctx, kinds, gs.Suggestions); err != nil {
+			if ctx.Err() != nil {
+				return // the watch stops: this week again when it starts
+			}
 			t.logf("rules for all repos: %v; again next week", err)
 		}
 	}
@@ -220,11 +223,12 @@ func (t *ticker) groupKinds(ctx context.Context, kinds []repoKind, known []sugge
 	}
 	var groups []suggestion
 	for _, g := range out.Groups {
-		g.Name, g.Line = strings.TrimSpace(g.Name), strings.TrimSpace(g.Line)
+		// From the model, from findings: no escape codes to the terminal.
+		g.Name, g.Line = truncate(oneLine(printable(g.Name)), 80), oneLine(printable(g.Line))
 		// Only kinds that came: the model cannot add repos.
 		g.Kinds = slices.DeleteFunc(g.Kinds, func(k repoKind) bool { return !slices.Contains(kinds, k) })
 		if g.Name != "" && g.Line != "" && len(g.repos()) >= globalMin {
-			g.Line = truncate(strings.Join(strings.Fields(g.Line), " "), 200)
+			g.Line = truncate(g.Line, 200)
 			groups = append(groups, g)
 		}
 	}

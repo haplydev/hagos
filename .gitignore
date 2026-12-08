@@ -1,2 +1,6 @@
 bin/
 /agentctl
+# go build in a plugin folder writes the plugin binary there
+/plugins/*/*
+!/plugins/*/*.*
+!/plugins/*/*/

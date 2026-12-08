@@ -235,9 +235,6 @@ func githubName(url string) string {
 	return ""
 }
 
-// ask gives the model prompt with data on stdin, and its answer. No tools,
-// no MCP servers, no CLAUDE.md, hooks or plugins, and no session left
-// behind: it only reads the data.
 // notify shows a notification here and on the phone, with agentctl notify.
 func (w *world) notify(ctx context.Context, title, body string) error {
 	data, _ := json.Marshal(map[string]string{"title": title, "body": body})
@@ -245,6 +242,9 @@ func (w *world) notify(ctx context.Context, title, body string) error {
 	return err
 }
 
+// ask gives the model prompt with data on stdin, and its answer. No tools,
+// no MCP servers, no CLAUDE.md, hooks or plugins, and no session left
+// behind: it only reads the data.
 func (w *world) ask(ctx context.Context, model, prompt, data string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

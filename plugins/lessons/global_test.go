@@ -96,3 +96,23 @@ func TestSuggestGlobalNeedsThreeRepos(t *testing.T) {
 		t.Fatalf("asked %d, notified %d", len(f.asked), len(f.notified))
 	}
 }
+
+// The watch stops during the weekly run: the week is not used up.
+func TestSuggestGlobalStopped(t *testing.T) {
+	cfg := setup(t, "")
+	t.Setenv("HOME", t.TempDir())
+	now := time.Date(2026, 12, 7, 10, 0, 0, 0, time.Local)
+	for _, repo := range []string{"o/a", "o/b", "o/c"} {
+		rs, _ := loadRepo(repo)
+		rs.Rules = []rule{{Kind: "x", Landed: now}}
+		rs.save(now)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	f := &fake{}
+	tk := &ticker{w: f.world(), cfg: cfg, log: &bytes.Buffer{}, failed: map[string]time.Time{}}
+	tk.suggestGlobal(ctx, lastSlot(now, time.Monday, 9), now)
+	if gs, _ := loadGlobal(); !gs.LastRun.IsZero() {
+		t.Errorf("last run = %v, want none", gs.LastRun)
+	}
+}
