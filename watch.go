@@ -400,6 +400,8 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	})
 	// A member takes its hub's config, tokens and build by itself.
 	every(ctx, "hub setup", hubSetupTick, (&hubSync{}).tick)
+	// A machine the hub forgets when it is away pushes its work to origin.
+	every(ctx, "wip", wipTick, (&wipWatch{}).tick)
 }
 
 // localAgentEvent sends the blocked or done event of an agent on this

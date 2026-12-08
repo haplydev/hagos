@@ -26,8 +26,9 @@ type fake struct {
 	archive    string            // agentctl archive show -o json
 	archiveErr error
 
-	calls []string
-	asked []string // stdin claude got
+	calls    []string
+	asked    []string // stdin claude got
+	notified []string // stdin agentctl notify got
 }
 
 func (f *fake) world() *world {
@@ -58,6 +59,9 @@ func (f *fake) world() *world {
 				return u + "\n", nil
 			}
 			return "", errors.New("no origin")
+		case args[0] == "notify":
+			f.notified = append(f.notified, stdin)
+			return "", nil
 		case args[0] == "review":
 			f.calls = append(f.calls, "agentctl review "+strings.Join(args[1:], " "))
 			return f.review, f.reviewErr

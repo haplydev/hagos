@@ -195,6 +195,20 @@ func (fw *Watch) isOnline(name string) bool {
 	return ok && st.Online
 }
 
+// worktreesOf names the worktrees the machine called name had when the
+// watch saw it last.
+func (fw *Watch) worktreesOf(name string) []string {
+	var out []string
+	for _, st := range fw.Snapshot() {
+		if st.Machine.Name == name && st.Event.Worktrees != nil {
+			for _, wt := range *st.Event.Worktrees {
+				out = append(out, wt.Name+" ("+wt.Repo+")")
+			}
+		}
+	}
+	return out
+}
+
 // Start follows the machines. Every minute it reads the config again, so a
 // machine added (or changed, or removed) while the watch runs is picked up.
 func (fw *Watch) Start(cfg config.Config) {
@@ -207,6 +221,9 @@ func (fw *Watch) Start(cfg config.Config) {
 			// was deleted) are forgotten; Sync below stops following them.
 			for _, name := range fw.away.forgetGone(fw.isOnline, time.Now()) {
 				fmt.Printf("%s  forgot %s: it joined by itself and has been away longer than its invite allows\n", time.Now().Format("15:04:05"), name)
+				if work := fw.worktreesOf(name); len(work) > 0 {
+					fmt.Printf("%s  %s had %s: agentctl resume in the repo starts it again from origin\n", time.Now().Format("15:04:05"), name, strings.Join(work, ", "))
+				}
 			}
 			// herdr failing for a moment must not drop the machines it fills in.
 			if _, err := HerdrMachines(); err == nil {
