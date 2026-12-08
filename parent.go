@@ -207,6 +207,8 @@ func (a *app) waitCmd(args []string) error {
 	end := time.Now().Add(timeout)
 	last := ""
 	sawWorking := map[string]bool{}
+	hadSome := map[string]bool{} // machines this wait saw some of them on
+	warned := map[string]bool{}
 	for {
 		rows, silent, err := rowsOf(a)
 		if err != nil {
@@ -217,6 +219,7 @@ func (a *app) waitCmd(args []string) error {
 		for _, r := range rows {
 			if r.IsWorktree && hasLabels(r.Task, a.o.labels) {
 				mine = append(mine, r)
+				hadSome[r.Machine] = true
 				key := r.Machine + "|" + r.Name
 				if r.Status == "working" {
 					sawWorking[key] = true
@@ -226,9 +229,18 @@ func (a *app) waitCmd(args []string) error {
 				}
 			}
 		}
-		// A machine that does not answer may have some of them.
+		// A machine that does not answer is waited for only when it had
+		// some of them: in this wait, or in the rows the hub last got from
+		// it. Work is placed on machines that answer, so others have none,
+		// unless they went away after the start.
 		for _, m := range silent {
-			working = append(working, m+" (did not answer)")
+			switch {
+			case hadSome[m] || cachedWorking(m, a.o.labels):
+				working = append(working, m+" (did not answer, and had some of them)")
+			case !warned[m]:
+				fmt.Fprintf(os.Stderr, "warning: %s did not answer; work there is not shown\n", m)
+				warned[m] = true
+			}
 		}
 		if q, err := loadQueue(); err == nil {
 			for _, it := range q.Items {
@@ -255,6 +267,17 @@ func (a *app) waitCmd(args []string) error {
 }
 
 var waitEvery = 15 * time.Second
+
+// cachedWorking tells whether the rows the hub last got from machine have
+// an agent with labels that still worked then.
+func cachedWorking(machine string, labels map[string]string) bool {
+	for _, r := range fleet.CachedRows(machine) {
+		if r.IsWorktree && hasLabels(r.Task, labels) && stillWorking(r, false, time.Now()) {
+			return true
+		}
+	}
+	return false
+}
 
 // queuedWith tells whether queued args have all of labels.
 func queuedWith(args []string, labels map[string]string) bool {

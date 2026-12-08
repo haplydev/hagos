@@ -104,22 +104,24 @@ func TestStillWorking(t *testing.T) {
 	}
 }
 
-// fakeRows gives rows in turn, one list per look.
-func fakeRows(t *testing.T, looks ...[]fleet.ListRow) {
+// look is what rowsOf gives once: rows, and machines that did not answer.
+type look struct {
+	rows   []fleet.ListRow
+	silent []string
+}
+
+// fakeRows gives the looks in turn; the last one again and again.
+func fakeRows(t *testing.T, looks ...look) {
 	t.Helper()
 	old, oldEvery := rowsOf, waitEvery
 	t.Cleanup(func() { rowsOf, waitEvery = old, oldEvery })
 	waitEvery = 0
 	rowsOf = func(*app) ([]fleet.ListRow, []string, error) {
-		rows := looks[0]
+		l := looks[0]
 		if len(looks) > 1 {
 			looks = looks[1:]
 		}
-		var silent []string
-		if rows == nil {
-			silent = []string{"vm-1"}
-		}
-		return rows, silent, nil
+		return l.rows, l.silent, nil
 	}
 }
 
@@ -133,12 +135,13 @@ func child(name, status string, started time.Time) fleet.ListRow {
 func TestWaitCmd(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir()) // not the real queue
 	now := time.Now()
+	onVM := child("c", "working", now)
+	onVM.Machine = "vm-1"
 	fakeRows(t,
-		[]fleet.ListRow{child("a", "idle", now), child("b", "no agent", now)},
-		nil, // vm-1 did not answer
-		[]fleet.ListRow{child("a", "working", now), child("b", "done", now)},
-		[]fleet.ListRow{child("a", "idle", now), child("b", "done", now)},
-		[]fleet.ListRow{child("a", "idle", now), child("b", "done", now), child("c", "working", now)},
+		look{rows: []fleet.ListRow{child("a", "idle", now), child("b", "no agent", now), onVM}},
+		look{rows: []fleet.ListRow{child("a", "idle", now), child("b", "no agent", now)}, silent: []string{"vm-1"}}, // had c: waited for
+		look{rows: []fleet.ListRow{child("a", "working", now), child("b", "done", now)}, silent: []string{"vm-1"}},
+		look{rows: []fleet.ListRow{child("a", "idle", now), child("b", "done", now), {Name: "c", Machine: "vm-1", Status: "done", IsWorktree: true, Task: onVM.Task}}},
 	)
 	o, _ := parseArgs([]string{"wait", "--label", "parent=big"})
 	a := &app{o: o}
@@ -148,7 +151,14 @@ func TestWaitCmd(t *testing.T) {
 		t.Fatalf("wait: %v\n%s", err, out)
 	}
 
-	fakeRows(t, []fleet.ListRow{child("x", "done", now)})
+	// A machine that never had any of them and never answers: not waited for.
+	fakeRows(t, look{rows: []fleet.ListRow{child("a", "done", now)}, silent: []string{"mac-asleep"}})
+	o, _ = parseArgs([]string{"wait", "--label", "parent=big", "--timeout", "1s"})
+	if err := (&app{o: o}).waitCmd(nil); err != nil {
+		t.Errorf("silent machine with none of them: %v", err)
+	}
+
+	fakeRows(t, look{rows: []fleet.ListRow{child("x", "done", now)}})
 	o, _ = parseArgs([]string{"wait", "--label", "parent=other"})
 	if err := (&app{o: o}).waitCmd(nil); err == nil || !strings.Contains(err.Error(), "no work with parent=other") {
 		t.Errorf("no such work: %v", err)
@@ -160,7 +170,7 @@ func TestCheckChildren(t *testing.T) {
 	t.Setenv("AGENTCTL_WORKTREE", "big")
 	t.Setenv(agentEnvVar, "1")
 	now := time.Now()
-	fakeRows(t, []fleet.ListRow{child("a", "working", now), child("b", "done", now)})
+	fakeRows(t, look{rows: []fleet.ListRow{child("a", "working", now), child("b", "done", now)}})
 	argv := []string{"part three"}
 	o, _ := parseArgs(argv)
 	a := &app{o: o, cfg: config.Config{MaxChildren: 3}}
