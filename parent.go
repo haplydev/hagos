@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -21,12 +22,15 @@ import (
 // without end.
 
 const (
-	parentLabel        = "parent"
-	defaultMaxChildren = 5
+	parentLabel = "parent"
 	// The agent's env: its own parent, and its autonomy, for the starts
 	// it makes.
-	parentEnv   = "AGENTCTL_PARENT"
-	autonomyEnv = "AGENTCTL_AUTONOMY"
+	parentEnv      = "AGENTCTL_PARENT"
+	autonomyEnv    = "AGENTCTL_AUTONOMY"
+	maxChildrenEnv = "AGENTCTL_MAX_CHILDREN"
+	// A child that started this long ago may still be starting: its row
+	// shows no agent or idle until its first turn.
+	childSettle = 2 * time.Minute
 )
 
 // parentName is the worktree of the agent this runs in, or "": the agent's
@@ -48,8 +52,7 @@ func isStart(o options) bool {
 // autonomy than the agent has. A child cannot start children. argv is as
 // it was outside an agent.
 func childArgs(argv []string, o options) ([]string, error) {
-	me := parentName()
-	if me == "" || !isStart(o) {
+	if !childStart(argv, o) {
 		return argv, nil
 	}
 	if p := os.Getenv(parentEnv); p != "" {
@@ -57,12 +60,25 @@ func childArgs(argv []string, o options) ([]string, error) {
 	}
 	var extra []string
 	if o.labels[parentLabel] == "" {
-		extra = append(extra, "--label="+parentLabel+"="+me)
+		extra = append(extra, "--label="+parentLabel+"="+parentName())
 	}
 	if level := os.Getenv(autonomyEnv); level != "" && !o.here {
-		extra = append(extra, "-c", "autonomy="+level) // -c only lowers it
+		own, _ := o.set["autonomy"].(string)
+		switch {
+		case own == "":
+			extra = append(extra, "-c", "autonomy="+level) // -c only lowers it
+		case config.AutonomyRank(own) > config.AutonomyRank(level):
+			return nil, fmt.Errorf("-c autonomy=%s: a child gets no more autonomy than its parent (%s)", own, level)
+		}
 	}
 	return append(extra, argv...), nil
+}
+
+// childStart tells whether argv, run in an agent's tab, starts a child:
+// new work, not a command, the usage or the version.
+func childStart(argv []string, o options) bool {
+	return parentName() != "" && len(argv) > 0 && !o.help && !o.version && isStart(o) &&
+		!(len(o.args) > 0 && o.args[0] == "version")
 }
 
 // childEnv is what an agent gets for the starts it makes.
@@ -71,29 +87,38 @@ func (a *app) childEnv(env map[string]string, task Task) {
 		env[parentEnv] = p
 	}
 	env[autonomyEnv] = a.cfg.AutonomyLevel()
+	env[maxChildrenEnv] = strconv.Itoa(a.cfg.MaxChildren)
 }
 
 // checkChildren refuses a start from inside an agent that has
-// max_children children already: live worktrees and queued starts.
-func (a *app) checkChildren() error {
-	me := parentName()
-	if me == "" || !isStart(a.o) {
+// max_children children already: live worktrees and queued starts. It is a
+// guard against an agent that starts without end, not a hard limit: two
+// starts at the same moment both see the same count.
+func (a *app) checkChildren(argv []string) error {
+	if !childStart(argv, a.o) {
 		return nil
 	}
+	me := parentName()
+	// The parent's limit, from when it started: its worktree's own config
+	// or -c cannot raise it.
 	limit := a.cfg.MaxChildren
-	if limit <= 0 {
-		limit = defaultMaxChildren
+	if n, err := strconv.Atoi(os.Getenv(maxChildrenEnv)); err == nil && n < limit {
+		limit = n
 	}
-	rows, _ := a.allRows()
+	if limit <= 0 {
+		return fmt.Errorf("%s may start no child agents (max_children = 0)", me)
+	}
+	rows, _, _ := rowsOf(a)
+	mine := map[string]string{parentLabel: me}
 	var kids []string
 	for _, r := range rows {
-		if r.Task != nil && r.Task.Labels[parentLabel] == me {
+		if r.IsWorktree && hasLabels(r.Task, mine) {
 			kids = append(kids, r.Name)
 		}
 	}
 	if q, err := loadQueue(); err == nil {
 		for _, it := range q.Items {
-			if it.Failed == "" && slices.Contains(it.Args, "--label="+parentLabel+"="+me) {
+			if it.Failed == "" && queuedWith(it.Args, mine) {
 				kids = append(kids, "queued "+it.Task)
 			}
 		}
@@ -105,21 +130,25 @@ func (a *app) checkChildren() error {
 	return nil
 }
 
-// allRows are the rows of list --all, of this machine and the others.
-func (a *app) allRows() ([]fleet.ListRow, error) {
+// rowsOf are the rows of list --all, of this machine and the others, and
+// the machines that did not answer.
+var rowsOf = func(a *app) ([]fleet.ListRow, []string, error) {
 	others := fleet.RemoteMachines(a.cfg)
 	done := make(chan []fleet.MachineResult[[]fleet.ListRow], 1)
 	go func() { done <- fleet.RowsOf(others, 6*time.Second) }()
 	rows, err := a.listRows(true)
+	var silent []string
 	for _, res := range <-done {
-		if res.Err == nil {
-			for _, r := range res.Val {
-				r.Machine = res.Machine.Name
-				rows = append(rows, r)
-			}
+		if res.Err != nil {
+			silent = append(silent, res.Machine.Name)
+			continue
+		}
+		for _, r := range res.Val {
+			r.Machine = res.Machine.Name
+			rows = append(rows, r)
 		}
 	}
-	return rows, err
+	return rows, silent, err
 }
 
 // withLabels are the rows started with all of labels.
@@ -140,8 +169,20 @@ func hasLabels(task *fleet.EventTask, labels map[string]string) bool {
 	return true
 }
 
-// busy is a status of an agent that still works on its own.
-func busy(status string) bool { return status == "working" || status == "starting" }
+// stillWorking tells whether the agent of r still works on its own: it
+// works, or it started a moment ago and has not had its first turn, or
+// this wait has not seen it work yet and it is young. Done and blocked
+// (waits for an answer) end it.
+func stillWorking(r fleet.ListRow, sawWorking bool, now time.Time) bool {
+	switch r.Status {
+	case "working", "starting":
+		return true
+	case "done", "blocked":
+		return false
+	}
+	young := r.StartedAt != nil && now.Sub(*r.StartedAt) < childSettle
+	return young && !sawWorking
+}
 
 const waitUsage = "usage: agentctl wait --label key=value [--label ...] [--timeout 2h] [-o json]"
 
@@ -165,8 +206,9 @@ func (a *app) waitCmd(args []string) error {
 	}
 	end := time.Now().Add(timeout)
 	last := ""
+	sawWorking := map[string]bool{}
 	for {
-		rows, err := a.allRows()
+		rows, silent, err := rowsOf(a)
 		if err != nil {
 			return err
 		}
@@ -175,10 +217,18 @@ func (a *app) waitCmd(args []string) error {
 		for _, r := range rows {
 			if r.IsWorktree && hasLabels(r.Task, a.o.labels) {
 				mine = append(mine, r)
-				if busy(r.Status) {
+				key := r.Machine + "|" + r.Name
+				if r.Status == "working" {
+					sawWorking[key] = true
+				}
+				if stillWorking(r, sawWorking[key], time.Now()) {
 					working = append(working, r.Name)
 				}
 			}
+		}
+		// A machine that does not answer may have some of them.
+		for _, m := range silent {
+			working = append(working, m+" (did not answer)")
 		}
 		if q, err := loadQueue(); err == nil {
 			for _, it := range q.Items {
@@ -198,7 +248,7 @@ func (a *app) waitCmd(args []string) error {
 			last = now
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("still working after %s: %s", timeout, last)
+			return fmt.Errorf("still working after %s: %s (run agentctl wait again to go on waiting)", timeout, last)
 		}
 		time.Sleep(waitEvery)
 	}

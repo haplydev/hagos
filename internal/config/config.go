@@ -43,7 +43,7 @@ type Config struct {
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs agentctl ship when done: true, draft or false
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // the watch merges a new PR once it is settled (merge.go)
-	MaxChildren    int               `toml:"max_children,omitempty"`     // child agents one agent may have at once (#144); 0: 5
+	MaxChildren    int               `toml:"max_children,omitempty"`     // child agents one agent may have at once (#144); 0: none
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent (old name: pr_feedback)
 	Autonomy       string            `toml:"autonomy,omitempty"`         // the most unattended work may do: local, draft, pr or automerge (see autonomy.go)
@@ -120,6 +120,7 @@ func Default() Config {
 		AutoRounds:    2,
 		PRDescription: "agent",
 		SelfReview:    true,
+		MaxChildren:   5,
 		Files:         map[string]string{},
 		Ports:         map[string]int{},
 		Env:           map[string]string{},

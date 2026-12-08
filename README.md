@@ -403,8 +403,12 @@ The watch service then makes a wiki for each repo, one at a time (about half a m
 An agent can split a big task: start a few agents with `agentctl "<part of the task>"` from its own worktree, wait for them, and join the work. A start from inside an agent's tab is that agent's child:
 
 - It gets the label `parent=<the agent's worktree>`. `agentctl list` shows children under their parent (`└ name`), and `--label parent=<name>` on `list` and `events` gives only them.
-- `agentctl wait --label parent=<name>` waits until none of them works (each is done, waits for an answer, or is gone, and none is queued), then lists them with branch and PR (`-o json` for the rows of `list -o json`). It gives up after `--timeout` (2h by default). A child that waits for an answer ends the wait too, so the parent can look.
-- Limits: an agent has at most `max_children` children at once (5 by default; live worktrees and queued starts). Remove the ones that are done to start more. A child starts no children of its own. And a child never gets more autonomy than its parent: its start gets `-c autonomy=<the parent's level>`, which can only lower it.
+- `agentctl wait --label parent=<name>` waits until none of them works (each is done, waits for an answer, or is gone, and none is queued), then lists them with branch and PR (`-o json` for the rows of `list -o json`). A child that started less than 2 minutes ago and has not worked yet counts as working: it may still be starting. A machine that does not answer is waited for. It gives up after `--timeout` (2h by default); run it again to go on. A child that waits for an answer ends the wait too, so the parent can look.
+- Limits, against an agent that starts without end (guards, not a sandbox):
+  - `max_children` (5 by default, 0 for none) children at once, live worktrees and queued starts. Remove the ones that are done to start more. The parent's limit is the one from its start: its worktree's config or `-c` cannot raise it. Two starts at the same moment both see the same count, so it can be passed by one or two.
+  - A child starts no children of its own.
+  - A child never gets more autonomy than its parent: its start gets `-c autonomy=<the parent's level>`, and a higher `-c autonomy` of its own is refused.
+- A bare `agentctl`, `--help` and `version` in an agent's tab are what they always were.
 - Your own starts from the shell tab of a worktree are not children: only the agent's tab counts.
 
 The agentctl skill tells agents when to split: only parts that do not touch the same files, each a task of its own.

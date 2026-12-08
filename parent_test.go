@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/fleet"
@@ -52,10 +53,127 @@ func TestChildArgs(t *testing.T) {
 		t.Errorf("list: %q", got)
 	}
 
-	// A child starts no children.
+	// Bare agentctl, --help and version stay what they were.
+	for _, cmd := range [][]string{{}, {"--help"}, {"version"}, {"--version"}} {
+		if got, err := childArgs(cmd, parse(cmd...)); err != nil || !slices.Equal(got, cmd) {
+			t.Errorf("%q: %q %v", cmd, got, err)
+		}
+	}
+
+	// The child's own -c autonomy: lower is kept, higher is refused.
+	lower := []string{"-c", "autonomy=local", "x"}
+	if got, err := childArgs(lower, parse(lower...)); err != nil || strings.Count(strings.Join(got, " "), "autonomy=") != 1 {
+		t.Errorf("lower: %q %v", got, err)
+	}
+	higher := []string{"-c", "autonomy=automerge", "x"}
+	if _, err := childArgs(higher, parse(higher...)); err == nil || !strings.Contains(err.Error(), "no more autonomy") {
+		t.Errorf("higher: %v", err)
+	}
+
+	// A child starts no children; it can still ask for the usage.
 	t.Setenv(parentEnv, "big-task")
 	if _, err := childArgs(argv, parse(argv...)); err == nil || !strings.Contains(err.Error(), "started by big-task") {
 		t.Errorf("grandchild: %v", err)
+	}
+	if _, err := childArgs([]string{"--help"}, parse("--help")); err != nil {
+		t.Errorf("grandchild --help: %v", err)
+	}
+}
+
+func TestStillWorking(t *testing.T) {
+	now := time.Now()
+	young, old := now.Add(-30*time.Second), now.Add(-time.Hour)
+	for _, c := range []struct {
+		status string
+		start  time.Time
+		saw    bool
+		want   bool
+	}{
+		{"working", old, true, true},
+		{"done", young, false, false},
+		{"blocked", young, false, false},
+		{"idle", young, false, true}, // starting: no first turn yet
+		{"no agent", young, false, true},
+		{"idle", young, true, false}, // worked, and is idle now
+		{"idle", old, false, false},
+	} {
+		r := fleet.ListRow{Status: c.status, StartedAt: &c.start}
+		if got := stillWorking(r, c.saw, now); got != c.want {
+			t.Errorf("%s (saw %v): %v, want %v", c.status, c.saw, got, c.want)
+		}
+	}
+}
+
+// fakeRows gives rows in turn, one list per look.
+func fakeRows(t *testing.T, looks ...[]fleet.ListRow) {
+	t.Helper()
+	old, oldEvery := rowsOf, waitEvery
+	t.Cleanup(func() { rowsOf, waitEvery = old, oldEvery })
+	waitEvery = 0
+	rowsOf = func(*app) ([]fleet.ListRow, []string, error) {
+		rows := looks[0]
+		if len(looks) > 1 {
+			looks = looks[1:]
+		}
+		var silent []string
+		if rows == nil {
+			silent = []string{"vm-1"}
+		}
+		return rows, silent, nil
+	}
+}
+
+func child(name, status string, started time.Time) fleet.ListRow {
+	return fleet.ListRow{Name: name, Status: status, IsWorktree: true, StartedAt: &started,
+		Task: &fleet.EventTask{Labels: map[string]string{parentLabel: "big"}}}
+}
+
+// wait right after the starts: the children show idle while they start,
+// and a machine that does not answer is waited for.
+func TestWaitCmd(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // not the real queue
+	now := time.Now()
+	fakeRows(t,
+		[]fleet.ListRow{child("a", "idle", now), child("b", "no agent", now)},
+		nil, // vm-1 did not answer
+		[]fleet.ListRow{child("a", "working", now), child("b", "done", now)},
+		[]fleet.ListRow{child("a", "idle", now), child("b", "done", now)},
+		[]fleet.ListRow{child("a", "idle", now), child("b", "done", now), child("c", "working", now)},
+	)
+	o, _ := parseArgs([]string{"wait", "--label", "parent=big"})
+	a := &app{o: o}
+	var err error
+	out := captureStdout(t, func() { err = a.waitCmd(nil) })
+	if err != nil || !strings.Contains(out, "a ") || !strings.Contains(out, "b ") {
+		t.Fatalf("wait: %v\n%s", err, out)
+	}
+
+	fakeRows(t, []fleet.ListRow{child("x", "done", now)})
+	o, _ = parseArgs([]string{"wait", "--label", "parent=other"})
+	if err := (&app{o: o}).waitCmd(nil); err == nil || !strings.Contains(err.Error(), "no work with parent=other") {
+		t.Errorf("no such work: %v", err)
+	}
+}
+
+func TestCheckChildren(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir()) // not the real queue
+	t.Setenv("AGENTCTL_WORKTREE", "big")
+	t.Setenv(agentEnvVar, "1")
+	now := time.Now()
+	fakeRows(t, []fleet.ListRow{child("a", "working", now), child("b", "done", now)})
+	argv := []string{"part three"}
+	o, _ := parseArgs(argv)
+	a := &app{o: o, cfg: config.Config{MaxChildren: 3}}
+	if err := a.checkChildren(argv); err != nil {
+		t.Errorf("2 of 3: %v", err)
+	}
+	t.Setenv(maxChildrenEnv, "2") // the parent's limit; its worktree cannot raise it
+	if err := a.checkChildren(argv); err == nil || !strings.Contains(err.Error(), "2 child agents") {
+		t.Errorf("2 of 2: %v", err)
+	}
+	lo, _ := parseArgs([]string{"list"})
+	if err := (&app{o: lo, cfg: a.cfg}).checkChildren([]string{"list"}); err != nil {
+		t.Errorf("a command: %v", err)
 	}
 }
 

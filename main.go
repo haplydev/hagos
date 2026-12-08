@@ -550,7 +550,7 @@ func run(argv []string) error {
 	if routed, err := a.route(argv); routed {
 		return err
 	}
-	if err := a.checkChildren(); err != nil {
+	if err := a.checkChildren(argv); err != nil {
 		return err
 	}
 

@@ -202,6 +202,7 @@ _agentctl() {
     'digest:the morning summary of what changed (the digest plugin)'
     'ask:answer a question about your code (the ask plugin)'
     'events:what happened to the work'
+    'wait:wait for agents with a label (children)'
     'hooks:the token for the deploy hook'
     'plugin:plugins (Slack, ntfy, Whiteboard, digest, ask)'
     'notify:show a notification, from JSON on stdin (for plugins)'
@@ -281,7 +282,9 @@ _agentctl() {
         archive)
           _arguments $common '--all[every repo]' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list show)' '2:name:' ;;
         events)
-          _arguments $common '--since[only what came after]:cursor, time or how long ago:' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
+          _arguments $common '--since[only what came after]:cursor, time or how long ago:' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
+        wait)
+          _arguments $common '*--label[the work to wait for]:key=value:' '--timeout[give up after]:duration (8m, 2h):' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
         plugin|plugins)
           _arguments $common '1:plugin:' '*:argument:' ;;
         queue)
@@ -304,7 +307,7 @@ _agentctl() {
             '--keep-branch[keep the git branch]' \
             '1:worktree:_agentctl_names' ;;
         list|ls)
-          _arguments $common '--all[worktrees of all repos]' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns" json\:"for scripts"))' ;;
+          _arguments $common '--all[worktrees of all repos]' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns" json\:"for scripts"))' ;;
         machine|machines)
           _arguments '1:action:((list\:"the machines" add\:"set a machine up" invite\:"let machines join by themselves" sync\:"push agentctl, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account"))' '*:machine:_agentctl_machines' ;;
         doctor)
