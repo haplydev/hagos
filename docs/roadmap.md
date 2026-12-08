@@ -19,13 +19,13 @@ From "What moves out of core next" in [plugins-plan.md](plugins-plan.md):
 
 ## Fleet that scales
 
-From [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves, so any number can come and go. Steps 1 (join with an invite) and 3 (the hub answers from what it knows) are built. No issues yet: they come when the plan is agreed.
+From [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves, so any number can come and go. Steps 1 (join with an invite) and 3 (the hub answers from what it knows, [#166](https://github.com/hanse/agentctl/issues/166)) are built.
 
-- **Step 0: run the fleet on a real VM.** Needs a VM and your accounts.
-- **Step 2: join brings the setup** (binary, config, tokens fetched from the hub).
-- **Step 4: work outlives the machine** (wip refs on origin, `resume`).
-- **Step 5: pools** (`create` and `destroy` commands, started by the queue).
-- **Step 6 and 7: machines the hub cannot reach, machines without Herdr.** Only when needed.
+- **Step 0: run the fleet on a real VM** ([#164](https://github.com/hanse/agentctl/issues/164)). Needs a VM and your accounts.
+- **Step 2: join brings the setup** (binary, config, tokens fetched from the hub) ([#165](https://github.com/hanse/agentctl/issues/165)).
+- **Step 4: work outlives the machine** (wip refs on origin, `resume`) ([#167](https://github.com/hanse/agentctl/issues/167)).
+- **Step 5: pools** (`create` and `destroy` commands, started by the queue) ([#168](https://github.com/hanse/agentctl/issues/168)).
+- **Step 6 and 7: machines the hub cannot reach, machines without Herdr** ([#169](https://github.com/hanse/agentctl/issues/169)). Only when needed.
 
 ## No issue, on purpose
 
