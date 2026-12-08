@@ -24,6 +24,15 @@ func fakeNode(t *testing.T) (*httptest.Server, *[]string) {
 		switch {
 		case r.URL.Path == "/v1/phone/api/state":
 			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","status":"blocked"},{"pane":"w9:p9","name":"far","machine":"vm-2"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/pr/file"):
+			// As a node whose answer lacks the headers (an older build, or
+			// one that was taken over): an SVG with a script.
+			w.Header().Set("Content-Type", "image/svg+xml")
+			fmt.Fprint(w, `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`)
+		case strings.Contains(r.URL.Path, "/upload/evil"):
+			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("Content-Security-Policy", "script-src 'unsafe-inline'")
+			fmt.Fprint(w, `<script>alert(1)</script>`)
 		case strings.HasSuffix(r.URL.Path, "/destroy"):
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
@@ -99,6 +108,31 @@ func TestRemoteAgentRequests(t *testing.T) {
 	// A pane of this machine stays here (no herdr in this test: gone).
 	if rec := call("GET", "/api/agents/w1:p1/screen", ""); rec.Code != 404 || !strings.Contains(rec.Body.String(), "agent is gone") || len(*asked) != 3 {
 		t.Errorf("a local pane: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// What another machine sends is served under the app's own address. It
+// must not run scripts there, whatever headers the machine sent.
+func TestRemoteAnswerRunsNoScripts(t *testing.T) {
+	fakeNode(t)
+	rm := New(Deps{Remotes: func() []fleet.Machine { return []fleet.Machine{{Name: "vm-1", Target: "vm-1"}} }})
+	for _, path := range []string{
+		"/api/agents/w1:p1@vm-1/pr/file?ref=main&path=a.svg",
+		"/api/agents/w1:p1@vm-1/upload/evil.png",
+		"/api/agents/w1:p1@vm-1/screen",
+	} {
+		rec := httptest.NewRecorder()
+		rm.Mux().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+		csp := rec.Header().Values("Content-Security-Policy")
+		if len(csp) != 1 || csp[0] != fileCSP || !strings.Contains(csp[0], "sandbox") || !strings.Contains(csp[0], "default-src 'none'") {
+			t.Errorf("%s: Content-Security-Policy = %q, want only %q", path, csp, fileCSP)
+		}
+		if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options = %q, want nosniff", path, got)
+		}
 	}
 }
 

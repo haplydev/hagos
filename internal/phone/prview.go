@@ -190,6 +190,12 @@ func IsImage(path string) bool {
 // EscapePath URL-escapes a repository file path.
 func EscapePath(p string) string { return (&url.URL{Path: p}).EscapedPath() }
 
+// fileCSP goes on files that may be other people's: an image from a PR,
+// and all that comes from another machine (remote.go). sandbox gives a
+// file opened on its own an origin of its own, with no scripts; img-src
+// and media-src 'self' let a picture opened on its own still show.
+const fileCSP = "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox"
+
 var commitRef = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // handlePRFile sends an image from the agent's repo, ?ref=&path=, as
@@ -223,7 +229,7 @@ func (rm *Server) handlePRFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", config.FirstNonEmpty(mime.TypeByExtension(strings.ToLower(filepath.Ext(path))), "application/octet-stream"))
 	// An SVG opened on its own must not run scripts as the app.
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+	w.Header().Set("Content-Security-Policy", fileCSP)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if commitRef.MatchString(ref) {
 		w.Header().Set("Cache-Control", "private, max-age=604800, immutable") // a commit never changes

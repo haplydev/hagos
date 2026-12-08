@@ -196,11 +196,17 @@ func (rm *Server) onMachine(h http.HandlerFunc, rest func(r *http.Request) strin
 			return
 		}
 		defer resp.Body.Close()
-		for _, k := range []string{"Content-Type", "Cache-Control", "X-Content-Type-Options"} {
+		for _, k := range []string{"Content-Type", "Cache-Control"} {
 			if v := resp.Header.Get(k); v != "" {
 				w.Header().Set(k, v)
 			}
 		}
+		// The answer is shown under this app's address, and a page there can
+		// talk to your agents. So it never runs scripts here, whatever the
+		// other machine says it is (an SVG from a PR, HTML named as a
+		// picture): the headers are ours, not the ones it sent or left out.
+		w.Header().Set("Content-Security-Policy", fileCSP)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
 	}
