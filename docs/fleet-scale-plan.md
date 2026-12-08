@@ -27,7 +27,7 @@ The fleet is not in use yet, so this is the cheap time to turn it around. Nothin
 | Nothing creates or deletes machines | by hand in a console | this is the whole point |
 | Needs Herdr and a systemd user service | fine | many containers have neither |
 
-Also: the phase 0 spikes in fleet-plan.md never ran. The fleet has only been tested as a fake fleet on one Mac. Step 0 below is still open.
+Also: the phase 0 spikes in fleet-plan.md ran on real VMs on 2026-12-08. See "Step 0 on a real VM" below.
 
 ## New rules
 

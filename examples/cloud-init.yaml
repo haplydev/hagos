@@ -35,15 +35,18 @@
 # For VMs that join by themselves (agentctl machine invite on the hub, then
 # agentctl node join <hub> <token> on a VM that has agentctl: README,
 # Machines), the VMs must also reach the hub's port 8401, and only that.
-# The tests block makes Tailscale refuse a policy that lets them in further:
+# Add the first line below to "grants". The tests block makes Tailscale
+# refuse a policy that opens the hub's ssh port or the phone app's (443) to
+# them; add a deny for each other hub port you care about:
 #
 #   {"src": ["tag:agent-vm"], "dst": ["<hub's tailnet IP>"], "ip": ["tcp:8401"]},
 #   "tests": [{"src": "tag:agent-vm", "accept": ["<hub's tailnet IP>:8401"],
-#              "deny": ["<hub's tailnet IP>:22"]}]
+#              "deny": ["<hub's tailnet IP>:22", "<hub's tailnet IP>:443"]}]
 #
-# For VMs that come and go (pools), use an ephemeral auth key: Tailscale
-# then drops the node by itself when the VM is gone. A reusable key can add
-# machines until it expires, so give it a short expiry.
+# For VMs that come and go (pools), make the key ephemeral too: Tailscale
+# then drops the node by itself when the VM is gone. Best is still one
+# single-use key per VM. If a pool must share one reusable key, give it a
+# short expiry: anyone who reads it can add machines until then.
 #
 # Tools agents use (mise, nvm, pnpm ...) belong in ~/.bashrc as usual:
 # agentctl runs commands there in an interactive shell.
