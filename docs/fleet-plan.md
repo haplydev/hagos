@@ -19,7 +19,7 @@ Where the build differs from the plan below:
 - **Tokens reach agents through the shell**, not the command line: `~/.config/agentctl/secrets.env`, loaded from `~/.bashrc`/`~/.zshrc`. Herdr starts agents in a shell, so all of them get the tokens, and so do you over ssh.
 - **The node's watch starts the Herdr server** when it is not running (after a reboot nothing else would). The systemd unit uses `KillMode=process`, so restarting the watch never stops the server and its agents.
 - **The hub's config goes to machines as `hub.toml`**, read before the machine's own `config.toml`. Repos are cloned to the same place under home as on the hub, so `[repos.<name>] path` fits there too.
-- **`push_url` from `hub.toml` is ignored**: only a machine's own `config.toml` turns push on, so a laptop's setting does not make every VM push its own agents too.
+- **Plugins from `hub.toml` are ignored** (push is the ntfy plugin now): only a machine's own `config.toml` turns push on, so a laptop's setting does not make every VM push its own agents too.
 - **A herdr machine is in the fleet only with a `[machines.<label>]` section** (`machine add` writes it, `machine remove` takes it out). Machines saved for herdr alone are not asked anything.
 - **Second review (2026-10-13)** added:
   - `[machines.<label>]` holds the ssh `target`, so herdr failing hides nothing.

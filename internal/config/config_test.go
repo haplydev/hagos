@@ -36,7 +36,6 @@ func TestConfigLayers(t *testing.T) {
 	write(HubConfigFile, "default_machine = \"hetzner\"\npush_url = \"https://ntfy.sh/hub\"\n[machines.vm-1]\ngroup = \"hetzner\"\naccount = \"personal\"\nmax_agents = 6\n[repos.myrepo]\naccount = \"work\"\n")
 	write("config.toml", `
 branch_prefix = "you/"
-push_url = "https://ntfy.sh/mine"
 [ports]
 GLOBAL_PORT = 1
 [repos.myrepo]
@@ -53,7 +52,7 @@ PORT = 3000
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.BranchPrefix != "you/" || cfg.DefaultMachine != "hetzner" || cfg.Account != "work" || cfg.OldPushURL != "https://ntfy.sh/mine" {
+	if cfg.BranchPrefix != "you/" || cfg.DefaultMachine != "hetzner" || cfg.Account != "work" {
 		t.Errorf("layering: %+v", cfg)
 	}
 	if cfg.PortStride != 1 || cfg.AutoShip != "draft" || cfg.ShipCommand() != "agentctl ship --draft" {
@@ -82,6 +81,60 @@ func TestConfigValidationErrors(t *testing.T) {
 		if _, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"}); err == nil {
 			t.Errorf("expected error for %q", bad)
 		}
+	}
+}
+
+// The old names went in #146: each is an unknown key, and the error says
+// what it is now. hub.toml skips them like any key it does not know.
+func TestRemovedNames(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own, hub := filepath.Join(home, "agentctl", "config.toml"), filepath.Join(home, "agentctl", HubConfigFile)
+	repo := t.TempDir()
+	local := filepath.Join(repo, ".agentctl.toml")
+	r := &git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"}
+	for _, tc := range []struct{ file, text, want string }{
+		{own, "agent = \"codex\"\n", `unknown key "agent" (it is harness now)`},
+		{own, "review_agent = \"codex\"\n", `unknown key "review_agent" (it is review_harness now)`},
+		{own, "pr_feedback = true\n", `unknown key "pr_feedback" (it is auto_pr_feedback now)`},
+		{own, "push_url = \"https://ntfy.sh/x\"\n", `unknown key "push_url" (it is topic_url in [plugins.ntfy] now)`},
+		{own, "[digest]\nat = [\"07:00\"]\n", `unknown key "digest" (it is [plugins.digest] now)`},
+		{own, "[repos.myrepo]\npr_feedback = true\n", `repos.myrepo: unknown key "pr_feedback"`},
+		{own, "[repos.myrepo.loops.x]\nprompt = \"x\"\nagent = \"codex\"\n", `unknown key "agent" (it is harness now)`},
+		{local, "pr_feedback = true\n", `unknown key "pr_feedback" (it is auto_pr_feedback now)`},
+		{local, "[digest]\n", `unknown key "digest"`},
+	} {
+		write(own, "")
+		write(local, "")
+		write(tc.file, tc.text)
+		if _, err := Load(r); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s %q: err = %v, want %q", filepath.Base(tc.file), tc.text, err, tc.want)
+		}
+	}
+	// A loop's prompt file with agent in its defaults.
+	write(local, "")
+	write(filepath.Join(repo, "x.md"), "+++\nagent = \"codex\"\n+++\nlook\n")
+	write(own, "[repos.myrepo.loops.x]\nprompt_file = "+TOMLString(filepath.Join(repo, "x.md"))+"\n")
+	if cfg, err := Load(r); err != nil || !strings.Contains(cfg.Loops["x"].Problem(), `unknown key "agent" (it is harness now)`) {
+		t.Errorf("agent in a prompt file: %v, problem %q", err, cfg.Loops["x"].Problem())
+	}
+
+	write(own, "")
+	write(hub, "agent = \"codex\"\npush_url = \"x\"\n[digest]\n[repos.myrepo]\npr_feedback = true\n")
+	cfg, err := Load(r)
+	if err != nil {
+		t.Fatalf("hub.toml with old names: %v", err)
+	}
+	if want := []string{"agent", "digest", "push_url", "repos.myrepo.pr_feedback"}; !reflect.DeepEqual(cfg.Ignored, want) || cfg.Harness != "claude-code" || cfg.AutoPRFeedback || cfg.Plugins != nil {
+		t.Errorf("hub.toml: Ignored %q, harness %q, feedback %v, plugins %v", cfg.Ignored, cfg.Harness, cfg.AutoPRFeedback, cfg.Plugins)
 	}
 }
 

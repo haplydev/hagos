@@ -117,7 +117,7 @@ Tier 1 is what agentctl promises: tests with sample logs in each format, and `ag
 
 The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
 
-The names from before still work: `agent` and `review_agent` in the config (until 2027-03-01; `agentctl doctor` says so), `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names.
+The names from before still work: `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names. In the config, `agent` and `review_agent` are gone: write `harness` and `review_harness`.
 
 ## Issue IDs
 
@@ -285,7 +285,7 @@ agentctl installs a small `agentctl` skill for Claude Code (`~/.claude/skills/ag
 
 **The agents look by themselves.** The agentctl skill tells an agent to run `agentctl feedback` each time it comes back to work on a branch with a PR, and the first prompt says the same when the agent ships by itself. Run by the agent, `feedback` prints the comments and merge conflicts, and what to do with them. `ship` to an open PR also says when the PR has comments the agent has not had, or merge conflicts. An agent that sits idle sees nothing, so:
 
-With `auto_pr_feedback = true` for a repo, the watch service does this by itself: every minute it checks the open PRs of that repo's worktrees and hands new comments and merge conflicts to the agent as soon as it has been idle for 30 seconds (after a running review round). It skips PRs another person opened (a review agent on a colleague's branch): their comments are for the author. `agentctl feedback` from an agent refuses them too; you, in a terminal, can still send them, and `--show` lists them. With no agent in the worktree it notifies you once. The old name, `pr_feedback`, still works. On a fleet, an agentctl from before 2026-12 stops at a key it does not know in the synced config, so update agentctl on every machine before you write `auto_pr_feedback` there.
+With `auto_pr_feedback = true` for a repo, the watch service does this by itself: every minute it checks the open PRs of that repo's worktrees and hands new comments and merge conflicts to the agent as soon as it has been idle for 30 seconds (after a running review round). It skips PRs another person opened (a review agent on a colleague's branch): their comments are for the author. `agentctl feedback` from an agent refuses them too; you, in a terminal, can still send them, and `--show` lists them. With no agent in the worktree it notifies you once. The old name, `pr_feedback`, is gone: an unknown key now. On a fleet, an agentctl from before 2026-12 stops at a key it does not know in the synced config, so update agentctl on every machine before you write `auto_pr_feedback` there.
 
 ## Loops
 
@@ -361,7 +361,7 @@ agentctl digest send             # make and send one now (--dry-run: only print 
 agentctl digest open             # the last one's page, with the pictures from the PRs
 ```
 
-`agentctl digest ...` is short for `agentctl plugin digest ...`. The last 30 are in `~/.local/state/agentctl/plugins/digest/pages/`, each with its page and pictures. Like every plugin, `[plugins.digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to. It used to be `[digest]` in core: that still turns the plugin on, and `agentctl doctor` says to rename it. The first run of the plugin moves the old digests from `~/.local/state/agentctl/digests/`, so the next one goes on from the last.
+`agentctl digest ...` is short for `agentctl plugin digest ...`. The last 30 are in `~/.local/state/agentctl/plugins/digest/pages/`, each with its page and pictures. Like every plugin, `[plugins.digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to. It used to be `[digest]` in core: that is an unknown key now, so rename it to `[plugins.digest]`. The first run of the plugin moves the old digests from `~/.local/state/agentctl/digests/`, so the next one goes on from the last.
 
 ## Ask
 
@@ -557,7 +557,7 @@ topic_url = "https://ntfy.sh/<topic>"   # anyone who knows the topic can read it
 only_when_away = true                   # the default: from a Mac only when nobody has used it for 10 minutes
 ```
 
-On Linux it always sends. A notification it could not send for 15 minutes is no news, and is dropped. It used to be `push_url` in core; `agentctl doctor` tells you what to write instead.
+On Linux it always sends. A notification it could not send for 15 minutes is no news, and is dropped. It used to be `push_url` in core: that is an unknown key now, so write the lines above instead.
 
 **Whiteboard.** `make install` builds `agentctl-whiteboard`. `agentctl plugin whiteboard board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked. It needs no config to run; add an empty `[plugins.whiteboard]` to your home config to have `agentctl doctor` check Whiteboard. It only works for worktrees on the Mac (Whiteboard is a Mac app). It was `agentctl board` before.
 
@@ -817,7 +817,7 @@ agentctl -c auto_pr_feedback=false -c auto_review=false -b renovate/foo "Review 
 
 The value is TOML: `false`, `2`, `["coderabbitai"]`. A single word needs no quotes (`-c auto_ship=draft`), and `-c env.TENANT=acme` sets one key of a table. agentctl saves them, and they win over the config files, so the watch service (`auto_pr_feedback`, `auto_review`, `auto_merge`, ...) and every command for that worktree follow them. `--ship` and `--no-ship` are saved too, as `auto_ship`. They go when agentctl removes the worktree, and a new worktree agentctl makes starts without old ones. After a `git worktree remove` by hand they stay, and a worktree you make by hand at the same path gets them. To change them, start in the same branch again with another `-c`, or edit the file: it is in `~/.local/state/agentctl/worktrees`, and `agentctl config` in the worktree lists it. It is not in the worktree itself, as some options are commands that run outside an agent's sandbox, and neither the agent nor the branch may set those. New work you start from inside the worktree does not take them over. They also follow work in the queue (`--detach`) and on another machine (`--on`). `-c` does not go with `--here`, which makes no worktree.
 
-These keys are for the machine or the whole repo, so `-c` refuses them: `digest`, `plugins`, `machines`, `repos_dirs`, `default_repo`, `new_repos_dir`, `worktree_dir`, `loops`, `proxy_port`, `https_port`, `account`, `default_machine`, `backend`, `env_file`, and `repos`, `path` and the old `push_url`.
+These keys are for the machine or the whole repo, so `-c` refuses them: `plugins`, `machines`, `repos_dirs`, `default_repo`, `new_repos_dir`, `worktree_dir`, `loops`, `proxy_port`, `https_port`, `account`, `default_machine`, `backend`, `env_file`, and `repos` and `path`.
 
 Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{url}` (`https://eng-123.myapp.local`, or `http://` without `https = true`, or the tailnet address while shared), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's env files, and in prompts `{id}` and `{notes}`.
 

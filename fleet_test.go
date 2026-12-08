@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,7 +25,6 @@ import (
 	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/loop"
 	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/phone"
 	"github.com/hanse/agentctl/internal/proxy"
 )
 
@@ -43,22 +41,16 @@ func TestMachineConfigLoads(t *testing.T) {
 		}
 	}
 	write(config.HubConfigFile, "default_machine = \"hetzner\"\npush_url = \"https://ntfy.sh/hub\"\n[machines.vm-1]\ngroup = \"hetzner\"\naccount = \"personal\"\nmax_agents = 6\n[repos.work]\naccount = \"work\"\n")
-	write("config.toml", "push_url = \"https://ntfy.sh/mine\"\n")
+	write("config.toml", "branch_prefix = \"me/\"\n")
 	cfg, err := config.Load(&git.Repo{Name: "work"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// push_url moved to [plugins.ntfy]: an old config still loads, and
-	// doctor says what to write instead.
-	if cfg.OldPushURL != "https://ntfy.sh/mine" || cfg.DefaultMachine != "hetzner" || cfg.Account != "work" {
-		t.Errorf("config: push %q default %q account %q", cfg.OldPushURL, cfg.DefaultMachine, cfg.Account)
+	if cfg.BranchPrefix != "me/" || cfg.DefaultMachine != "hetzner" || cfg.Account != "work" {
+		t.Errorf("config: prefix %q default %q account %q", cfg.BranchPrefix, cfg.DefaultMachine, cfg.Account)
 	}
 	if mc := cfg.Machines["vm-1"]; mc.Group != "hetzner" || mc.MaxAgents != 6 || mc.Account != "personal" {
 		t.Errorf("machines.vm-1 = %+v", mc)
-	}
-	write("config.toml", "")
-	if cfg, _ := config.Load(&git.Repo{}); cfg.OldPushURL != "" {
-		t.Errorf("push_url from the hub's config: %q", cfg.OldPushURL)
 	}
 }
 
@@ -67,7 +59,7 @@ func TestSaveMachineConfig(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	path := filepath.Join(dir, "agentctl", "config.toml")
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	start := "agent = \"claude\"\n\n[machines.vm-1]\nmax_agents = 4\n\n[machines.\"10.0.0.1\"]\n\n[repos.myapp]\ndev = \"npm run dev\"\n"
+	start := "harness = \"claude\"\n\n[machines.vm-1]\nmax_agents = 4\n\n[machines.\"10.0.0.1\"]\n\n[repos.myapp]\ndev = \"npm run dev\"\n"
 	if err := os.WriteFile(path, []byte(start), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -555,7 +547,7 @@ func TestHubConfigForLeavesOutOtherAccounts(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	_ = os.MkdirAll(filepath.Join(dir, "agentctl"), 0o755)
-	text := "agent = \"claude\"\n\n[repos.camino]\naccount = \"work\"\ndev = \"secret work setup\"\n\n[repos.hobby]\ndev = \"npm run dev\"\n"
+	text := "harness = \"claude\"\n\n[repos.camino]\naccount = \"work\"\ndev = \"secret work setup\"\n\n[repos.hobby]\ndev = \"npm run dev\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "agentctl", "config.toml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -568,41 +560,6 @@ func TestHubConfigForLeavesOutOtherAccounts(t *testing.T) {
 	}
 	if err := config.ValidTOML(got); err != nil {
 		t.Error(err)
-	}
-}
-
-// TestNoPushURL: notifications no longer go to push_url from core; the
-// ntfy plugin sends them (plugins/ntfy).
-func TestNoPushURL(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1) }))
-	defer srv.Close()
-	dir := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := os.MkdirAll(filepath.Join(dir, "agentctl"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "agentctl", "config.toml"), []byte("push_url = \""+srv.URL+"\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := config.Load(&git.Repo{}); err != nil {
-		t.Fatalf("a config with push_url: %v", err)
-	}
-
-	// Nobody at this Mac: this is where core used to send to push_url.
-	vm := fleet.Machine{Name: "vm-1"}
-	state := func(status string) []fleet.MachineState {
-		return []fleet.MachineState{{Machine: vm, Online: true, Event: fleet.NodeEvent{Agents: []fleet.RemoteAgent{{Pane: "p1", Name: "wt", Kind: "claude", Status: status}}}}}
-	}
-	rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
-		UserAway: func() bool { return true },
-		Notify:   func(string, string, string, string) {},
-	})
-	rn.Tick(state("working"))
-	rn.Tick(state("done"))
-	phone.WaitForPushes(5 * time.Second)
-	if n := hits.Load(); n != 0 {
-		t.Errorf("core sent %d notification(s) to push_url", n)
 	}
 }
 
