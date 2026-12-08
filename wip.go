@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -91,6 +93,16 @@ func pushWipAll(force bool) (pushed int, failed []string) {
 			continue
 		}
 		live[wt.Path] = true
+		// What goes there is more than the code (the task, prompts,
+		// files not committed), and anyone can fetch it from a public
+		// repo: no wip there.
+		if public, err := isPublic(wt.Primary); err != nil || public {
+			if err == nil {
+				err = errors.New("its repo is public, so its work is not pushed")
+			}
+			failed = append(failed, wt.Name+": "+err.Error())
+			continue
+		}
 		w, err := git.WipCommit(wt.Path, "agentctl wip: "+wt.Branch+" on "+machine, wipExtra(wt.Path), wipNever)
 		if err != nil {
 			failed = append(failed, wt.Name+": "+err.Error())
@@ -117,6 +129,45 @@ func pushWipAll(force bool) (pushed int, failed []string) {
 	}
 	saveWipState(st)
 	return pushed, failed
+}
+
+// publicRepos keeps, per GitHub repo, whether it is public, for a day.
+var publicRepos = struct {
+	sync.Mutex
+	m map[string]publicAt
+}{m: map[string]publicAt{}}
+
+type publicAt struct {
+	public bool
+	at     time.Time
+}
+
+// isPublic tells whether the repo at primary is a public GitHub repo. One
+// not on GitHub is not.
+var isPublic = func(primary string) (bool, error) {
+	remote, err := git.Run(primary, "remote", "get-url", "origin")
+	if err != nil {
+		return false, err
+	}
+	slug := git.GitHubSlug(remote)
+	if slug == "" {
+		return false, nil
+	}
+	publicRepos.Lock()
+	c, ok := publicRepos.m[slug]
+	publicRepos.Unlock()
+	if ok && time.Since(c.at) < 24*time.Hour {
+		return c.public, nil
+	}
+	out, err := exec.Command("gh", "api", "repos/"+slug, "-q", ".private").Output()
+	if err != nil {
+		return false, fmt.Errorf("cannot tell if %s is public, so its work is not pushed (gh: %v)", slug, err)
+	}
+	public := strings.TrimSpace(string(out)) == "false"
+	publicRepos.Lock()
+	publicRepos.m[slug] = publicAt{public, time.Now()}
+	publicRepos.Unlock()
+	return public, nil
 }
 
 // wipWatch is the watch's part: it says what failed only when that
@@ -259,14 +310,9 @@ func (a *app) resume(argv []string) error {
 	fmt.Printf("The work on %s from %s, pushed %s\n", w.Branch, w.Machine, when.Local().Format("2006-01-02 15:04"))
 	start := append([]string{"-b", w.Branch, "--wip", w.Ref}, resumeFlags(argv, args[0])...)
 	start = append(start, wipTaskArgs(r.Primary, commit)...)
-	if err := run(start); err != nil {
-		return err
-	}
-	// The machine it runs on now pushes its own.
-	if err := git.DeleteWip(r.Primary, w.Ref); err != nil {
-		fmt.Fprintf(os.Stderr, "warning: the old work is still on origin at %s: %v\n", w.Ref, err)
-	}
-	return nil
+	// The start deletes the old ref once the agent runs: a start that is
+	// queued, only shown (-n) or fails keeps it.
+	return run(start)
 }
 
 // resumeFlags are the flags given to resume, for the start: argv without
@@ -301,20 +347,23 @@ func wipTaskArgs(primary, commit string) []string {
 	if json.Unmarshal([]byte(data), &t) != nil {
 		return nil
 	}
+	// Values in the = form, and the task after --: anyone who can push to
+	// origin can write task.json, and text that starts with - must stay
+	// text, not become an option.
 	var args []string
 	for _, k := range config.SortedKeys(t.Labels) {
-		args = append(args, "--label", k+"="+t.Labels[k])
+		args = append(args, "--label="+k+"="+t.Labels[k])
 	}
 	switch t.Kind {
 	case "linear", "sentry", "github":
-		return append(args, "--"+t.Kind, t.ID)
+		return append(args, "--"+t.Kind+"="+t.ID)
 	case "issue":
-		return append(args, t.ID)
+		return append(args, "--", t.ID)
 	case "link", "plugin":
-		return append(args, config.FirstNonEmpty(t.Link, t.ID))
+		return append(args, "--", config.FirstNonEmpty(t.Link, t.ID))
 	case "prompt", "":
 		if t.Text != "" {
-			return append(args, t.Text)
+			return append(args, "--", t.Text)
 		}
 	}
 	return args

@@ -48,7 +48,7 @@ func TestResumeFromWip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := wipTaskArgs(r.Primary, commit); !slices.Equal(got, []string{"--label", "team=web", "fix the login"}) {
+	if got := wipTaskArgs(r.Primary, commit); !slices.Equal(got, []string{"--label=team=web", "--", "fix the login"}) {
 		t.Errorf("task args = %q", got)
 	}
 
@@ -79,9 +79,51 @@ func TestResumeFromWip(t *testing.T) {
 		t.Errorf("note = %q", note)
 	}
 
+	// The start failed (at herdr): the work is still on origin.
+	if found, err := git.ListWip(r.Primary); err != nil || len(found) != 1 {
+		t.Fatalf("after a failed start, on origin: %v %v", found, err)
+	}
+	// The branch has a worktree here now: --wip is refused, not ignored.
+	captureStdout(t, func() { err = a.launch(Task{}) })
+	if err == nil || !strings.Contains(err.Error(), "has a worktree here already") {
+		t.Errorf("launch into a worktree that is there: %v", err)
+	}
+
 	// The branch is there now, at the same commits: it is taken as it is.
 	if _, err := wipBranch(r.Primary, "you/feat", ref); err != nil {
 		t.Errorf("again: %v", err)
+	}
+}
+
+// -n only shows what would happen: the work stays on origin.
+func TestResumeDryRunKeepsWip(t *testing.T) {
+	_, wt, run := worktreeConfigEnv(t)
+	run(wt, "checkout", "-q", "-b", "you/dry")
+	os.WriteFile(filepath.Join(wt, "d.txt"), []byte("d\n"), 0o644)
+	w, err := git.WipCommit(wt, "wip", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := git.WipRef("box", "you/dry")
+	if err := git.PushWip(wt, w.Commit, ref); err != nil {
+		t.Fatal(err)
+	}
+	r, err := git.Find(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := startOptions(t, "-n", "-b", "you/dry2", "--wip", ref)
+	cfg, err := o.startConfig(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{o: o, r: r, cfg: cfg, h: openMux{err: errors.New("no herdr")}}
+	captureStdout(t, func() { err = a.launch(Task{}) })
+	if err != nil {
+		t.Fatalf("launch -n: %v", err)
+	}
+	if found, err := git.ListWip(r.Primary); err != nil || len(found) != 1 {
+		t.Fatalf("after -n, on origin: %v %v", found, err)
 	}
 }
 
@@ -89,5 +131,13 @@ func TestResumeFlags(t *testing.T) {
 	got := resumeFlags([]string{"--on", "vm", "resume", "eng-1", "-H", "codex", "--force"}, "eng-1")
 	if want := []string{"--on", "vm", "-H", "codex"}; !slices.Equal(got, want) {
 		t.Errorf("resumeFlags = %q, want %q", got, want)
+	}
+}
+
+// A repo not on GitHub is not public, and gh is not asked.
+func TestIsPublicNotGitHub(t *testing.T) {
+	_, wt, _ := worktreeConfigEnv(t)
+	if public, err := isPublic(wt); err != nil || public {
+		t.Errorf("isPublic = %v, %v", public, err)
 	}
 }

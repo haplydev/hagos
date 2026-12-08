@@ -57,9 +57,10 @@ Usage:
   agentctl upload <file>...        put screenshots or videos on GitHub as
                                    attachments; prints Markdown for a PR
   agentctl gc [--all]              remove worktrees whose PR merged or closed
-  agentctl resume [name]           work from machines that are gone, pushed to origin: list it, or start it again
                                    (auto_gc = true: by itself, right after
                                    a merge, and every hour)
+  agentctl resume [name]           work from machines that are gone, pushed
+                                   to origin: list it, or start it again
   agentctl destroy [name]          stop the agent, run teardown, remove the
                                    worktree and its branch
   agentctl archive [--all]         what removed worktrees did: task, commits,
@@ -741,6 +742,9 @@ func (a *app) launch(task Task) error {
 		if wt.Path == a.r.Primary {
 			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
 		}
+		if a.o.wip != "" {
+			return fmt.Errorf("branch %s has a worktree here already (%s): the work from the old machine is not put in it. Remove it first (agentctl destroy), or start it under another name", branch, config.Tilde(wt.Path))
+		}
 		return a.reuse(task, branch, label, wt.Path)
 	}
 
@@ -796,6 +800,9 @@ func (a *app) launch(task Task) error {
 		unlock()
 		if wt.Path == a.r.Primary {
 			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
+		}
+		if a.o.wip != "" {
+			return fmt.Errorf("branch %s has a worktree here already (%s): the work from the old machine is not put in it. Remove it first (agentctl destroy), or start it under another name", branch, config.Tilde(wt.Path))
 		}
 		return a.reuse(task, branch, label, wt.Path)
 	}
@@ -969,6 +976,13 @@ func (a *app) launch(task Task) error {
 	name, err := a.startAgent(path, agentTab.RootPane.PaneID, slug, a.resumeNote()+task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
 	if err != nil {
 		return leftBehind(err)
+	}
+	if a.o.wip != "" {
+		// It runs here now, and this machine pushes its own. Only now: a
+		// start that is queued, waits or fails still needs the old one.
+		if err := git.DeleteWip(a.r.Primary, a.o.wip); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: the old work is still on origin at %s: %v\n", a.o.wip, err)
+		}
 	}
 	if a.o.focus {
 		_ = a.h.Focus(ws, agentTab.Tab.TabID)

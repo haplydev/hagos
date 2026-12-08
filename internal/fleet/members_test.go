@@ -502,7 +502,7 @@ func TestHubAddr(t *testing.T) {
 
 func TestRemoveHub(t *testing.T) {
 	membersHome(t)
-	if err := AddHub(Hub{ID: "n1", Name: "a", Addr: "100.64.0.1:8401"}); err != nil {
+	if err := AddHub(Hub{ID: "n1", Name: "a", Addr: "100.64.0.1:8401", Forget: 600}); err != nil {
 		t.Fatal(err)
 	}
 	if err := AddHub(Hub{ID: "n2", Name: "b"}); err != nil {
@@ -512,7 +512,7 @@ func TestRemoveHub(t *testing.T) {
 	if err := AddHub(Hub{ID: "n1", Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if hubs := LoadHubs(); len(hubs) != 2 || hubs[1].Addr != "100.64.0.1:8401" {
+	if hubs := LoadHubs(); len(hubs) != 2 || hubs[1].Addr != "100.64.0.1:8401" || hubs[1].Forget != 600 {
 		t.Fatalf("hubs = %+v", hubs)
 	}
 	if err := RemoveHub("n1"); err != nil || len(LoadHubs()) != 1 || !ServesAPI() {

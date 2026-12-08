@@ -63,8 +63,13 @@ func WipCommit(dir, message string, extra, never []string) (Wip, error) {
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	if _, err := withIndex("read-tree", "HEAD"); err != nil {
-		return Wip{}, err
+	// Start from a copy of the worktree's own index: it has the stat data,
+	// so add -A only reads the files that changed. add -A then makes it
+	// match the worktree, as from HEAD. The real index is not touched.
+	if !copyIndex(dir, index) {
+		if _, err := withIndex("read-tree", "HEAD"); err != nil {
+			return Wip{}, err
+		}
 	}
 	if _, err := withIndex("add", "-A", "--", "."); err != nil {
 		return Wip{}, err
@@ -168,4 +173,21 @@ func ApplyWip(dir, commit string) error {
 		return fmt.Errorf("git apply: %s", strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// copyIndex copies the index of the worktree at dir to dst, and tells
+// whether it could.
+func copyIndex(dir, dst string) bool {
+	src, err := Run(dir, "rev-parse", "--git-path", "index")
+	if err != nil {
+		return false
+	}
+	if !filepath.IsAbs(src) {
+		src = filepath.Join(dir, src)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return false
+	}
+	return os.WriteFile(dst, data, 0o600) == nil
 }

@@ -182,7 +182,7 @@ func AddHub(h Hub) error {
 	hubs := LoadHubs()
 	for _, o := range hubs {
 		if o.ID == h.ID && h.Addr == "" {
-			h.Addr = o.Addr // a hub this machine joined, synced by that hub later: still joined
+			h.Addr, h.Forget = o.Addr, o.Forget // a hub this machine joined, synced by that hub later: still joined
 		}
 	}
 	hubs = slices.DeleteFunc(hubs, func(o Hub) bool { return o.ID == h.ID || (h.Name != "" && o.Name == h.Name) })
