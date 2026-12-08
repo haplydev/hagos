@@ -1,10 +1,12 @@
 package proxy
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -284,6 +286,17 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				pr.Out.Header.Set("X-Forwarded-Proto", "https") // tailscale serve ends the TLS
 			}
 		},
+		ModifyResponse: func(resp *http.Response) error {
+			if host, ok := hostBlocked(resp); ok {
+				body := fmt.Sprintf(`<p>The dev server of %s refuses the name <code>%s</code>: Vite 6 and newer only answer names they know.</p>
+<p>Add it in <code>vite.config</code>, for every worktree at once:</p>
+<pre>server: { allowedHosts: [".agentctl.local"] }</pre>
+<p>Or set <code>proxy_localhost = true</code> in <code>.agentctl.toml</code>: the proxy then sends <code>localhost</code> as the name.</p>`,
+					html.EscapeString(rt.Name+where), html.EscapeString(host))
+				replaceWithPage(resp, http.StatusForbidden, rt.Name+"."+rt.Repo+": the dev server refuses this name", body)
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			start := fmt.Sprintf("<pre>agentctl dev %s</pre>", html.EscapeString(rt.Name+where))
 			if rt.Name == "main" {
@@ -341,13 +354,52 @@ func (r *Router) table(repo, scheme string) string {
 func page(w http.ResponseWriter, status int, title, body string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
+	_, _ = io.WriteString(w, pageHTML(status, title, body))
+}
+
+func pageHTML(status int, title, body string) string {
 	refresh := ""
 	if status == http.StatusBadGateway {
 		refresh = `<meta http-equiv="refresh" content="2">`
 	}
-	fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8">%s<title>%s</title>
+	return fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8">%s<title>%s</title>
 <style>body{font-family:system-ui,sans-serif;max-width:56rem;margin:4rem auto;padding:0 1rem;color:#222}pre,code{background:#f3f3f3;padding:.1rem .3rem}pre{padding:.6rem}table{border-collapse:collapse;width:100%%}td,th{text-align:left;padding:.45rem .6rem;border-bottom:1px solid #e5e5e5}.on{color:#1a7f37}.off{color:#888}</style>
 </head><body><h1>%s</h1>%s</body></html>`, refresh, html.EscapeString(title), html.EscapeString(title), body)
+}
+
+// replaceWithPage makes resp one of the proxy's own pages.
+func replaceWithPage(resp *http.Response, status int, title, body string) {
+	text := pageHTML(status, title, body)
+	_ = resp.Body.Close()
+	resp.StatusCode, resp.Status = status, http.StatusText(status)
+	resp.Body, resp.ContentLength = io.NopCloser(strings.NewReader(text)), int64(len(text))
+	resp.Header.Del("Content-Encoding")
+	resp.Header.Set("Content-Type", "text/html; charset=utf-8")
+	resp.Header.Set("Content-Length", strconv.Itoa(len(text)))
+}
+
+// viteBlocked starts the answer of Vite 6 and newer to a name that is not in
+// its server.allowedHosts.
+const viteBlocked = `Blocked request. This host ("`
+
+// hostBlocked tells whether resp is a dev server refusing the name it was
+// asked by, and which name. It reads only small, plain 403 answers, and
+// leaves the body as it was when it is not that.
+func hostBlocked(resp *http.Response) (string, bool) {
+	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Content-Encoding") != "" || resp.ContentLength > 4096 {
+		return "", false
+	}
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 4097))
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), resp.Body), resp.Body}
+	rest, ok := strings.CutPrefix(string(head), viteBlocked)
+	if !ok {
+		return "", false
+	}
+	host, _, _ := strings.Cut(rest, `"`)
+	return host, true
 }
 
 // ServeTLS listens for HTTPS proxy requests on port. Failure is not fatal.
