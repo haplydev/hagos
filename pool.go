@@ -198,6 +198,9 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
 		return err
 	}
 	tokens := p.Account != "" && len(loadTokens(p.Account)) > 0
+	if p.Account != "" && !tokens {
+		logf("pool %s: no tokens stored for account %s, so its machines get none from here (agentctl machine tokens %s)", pool, p.Account, p.Account)
+	}
 	token, in, err := fleet.NewInvite(fleet.Invite{
 		Uses: 1, Pool: pool, Group: pool, Account: p.Account, MaxAgents: p.MaxAgents, MaxWorking: p.MaxWorking,
 		Repos: p.Repos, Forget: int(poolForget / time.Second), Tokens: tokens,
