@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
 	"github.com/hanse/agentctl/internal/phone"
 )
 
@@ -131,52 +130,6 @@ func TestPluginPages(t *testing.T) {
 		t.Errorf("a plugin that is not on: %d", w.Code)
 	}
 	pluginPages.at = time.Time{}
-}
-
-func TestOldDigestConfig(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", home)
-	dir := filepath.Join(home, "agentctl")
-	os.MkdirAll(dir, 0o755)
-	write := func(name, text string) { os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644) }
-
-	// [digest] turns the digest plugin on, with its keys.
-	write("config.toml", "[digest]\nat = [\"06:30\"]\nrepos = [\"myapp\"]\n")
-	cfg, err := config.Load(&git.Repo{})
-	if err != nil || cfg.OldDigest == nil {
-		t.Fatalf("load: %v, %+v", err, cfg.OldDigest)
-	}
-	if d := cfg.Plugins["digest"]; d == nil || d["at"].([]any)[0] != "06:30" {
-		t.Errorf("plugins.digest = %+v", d)
-	}
-	// [plugins.digest] wins over [digest].
-	write("config.toml", "[digest]\nat = [\"06:30\"]\n[plugins.digest]\nat = [\"08:00\"]\n")
-	if cfg, err := config.Load(&git.Repo{}); err != nil || cfg.Plugins["digest"]["at"].([]any)[0] != "08:00" {
-		t.Errorf("both: %+v, %v", cfg.Plugins["digest"], err)
-	}
-	// The hub's [digest] is the hub's: it does not run on the machines it syncs to.
-	write("config.toml", "")
-	write(config.HubConfigFile, "[digest]\n")
-	if cfg, err := config.Load(&git.Repo{}); err != nil || cfg.Plugins["digest"] != nil || cfg.OldDigest != nil {
-		t.Errorf("hub digest = %+v, %v", cfg.Plugins, err)
-	}
-	write("config.toml", "[repos.myapp.digest]\nat = [\"07:00\"]\n")
-	if _, err := config.Load(&git.Repo{}); err == nil || !strings.Contains(err.Error(), "plugins.digest") {
-		t.Errorf("digest in a repo: %v", err)
-	}
-	// Old names in this machine's own config.toml: doctor names them.
-	write(config.HubConfigFile, "pr_feedback = true\n")
-	write("config.toml", "agent = \"codex\"\nreview_agent = \"claude\"\n")
-	if cfg, err := config.Load(&git.Repo{}); err != nil || strings.Join(cfg.OldNames, ",") != "agent,review_agent" || cfg.Harness != "codex" {
-		t.Errorf("old names = %v (harness %q), %v", cfg.OldNames, cfg.Harness, err)
-	}
-	write(config.HubConfigFile, "")
-	write("config.toml", "")
-	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[digest]\n"), 0o644)
-	if _, err := config.Load(&git.Repo{Primary: repo, Name: "x"}); err == nil || !strings.Contains(err.Error(), "home config") {
-		t.Errorf("digest in .agentctl.toml: %v", err)
-	}
 }
 
 func TestDigestCmd(t *testing.T) {

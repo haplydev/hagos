@@ -564,14 +564,14 @@ func TestLoopAddRemove(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
 	path := filepath.Join(home, "agentctl", "config.toml")
-	orig := `agent = "claude"
+	orig := `harness = "claude"
 
 [repos.myrepo]
-agent = "codex"
+harness = "codex"
 
 # other
 [repos.other]
-agent = "claude"
+harness = "claude"
 `
 	os.WriteFile(path, []byte(orig), 0o644)
 	repo := t.TempDir()
@@ -593,7 +593,7 @@ prompt = "Improve the UX."
 	if _, err := Turn(r, "ux", true, false); err != nil {
 		t.Fatal(err)
 	}
-	if !isOn() || !strings.Contains(read(), "agent = \"codex\"\n\n[repos.myrepo.loops.ux]\non = true\n\n# other\n[repos.other]") {
+	if !isOn() || !strings.Contains(read(), "harness = \"codex\"\n\n[repos.myrepo.loops.ux]\non = true\n\n# other\n[repos.other]") {
 		t.Errorf("add:\n%s", read())
 	}
 	if _, err := Turn(r, "ux", true, false); err != nil { // already on: no change
@@ -678,9 +678,9 @@ prompt_file = "loops/bad.md"
 	}
 }
 
-// agent is the old name of harness: a layer with one name and a layer with
-// the other follow the same rules as two layers with the same name.
-func TestLoopHarnessOldName(t *testing.T) {
+// harness in a loop: the config wins over the template, home over the repo
+// file.
+func TestLoopHarnessLayers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
 	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
@@ -689,18 +689,12 @@ func TestLoopHarnessOldName(t *testing.T) {
 	write("config.toml", `
 [repos.myrepo.loops.ux]
 prompt_file = "loops/ux.md"
-agent = "claude"
+harness = "claude"
 
 [repos.myrepo.loops.home]
 every = "1h"
 prompt = "x"
-agent = "pi"
-
-[repos.myrepo.loops.both]
-every = "1h"
-prompt = "x"
-agent = "pi"
-harness = "codex"
+harness = "pi"
 `)
 	repo := t.TempDir()
 	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.home]\nharness = \"codex\"\n"), 0o644)
@@ -708,8 +702,7 @@ harness = "codex"
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The config wins over the template, home over the repo file, harness over agent.
-	for name, want := range map[string]string{"ux": "claude-code", "home": "pi-coding-agent", "both": "codex"} {
+	for name, want := range map[string]string{"ux": "claude-code", "home": "pi-coding-agent"} {
 		if got := cfg.Loops[name].HarnessName(); got != want {
 			t.Errorf("%s: harness %q, want %q", name, got, want)
 		}
@@ -772,7 +765,7 @@ func TestLoopAddTemplate(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
 	path := filepath.Join(home, "agentctl", "config.toml")
 	os.WriteFile(filepath.Join(home, "agentctl", "loops", "deps.md"), []byte("+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n"), 0o644)
-	orig := "[repos.myrepo]\nagent = \"codex\"\n"
+	orig := "[repos.myrepo]\nharness = \"codex\"\n"
 	os.WriteFile(path, []byte(orig), 0o644)
 	r := &git.Repo{Primary: t.TempDir(), Name: "myrepo"}
 	read := func() string { b, _ := os.ReadFile(path); return string(b) }

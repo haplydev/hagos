@@ -1014,8 +1014,7 @@ func TestCountFindings(t *testing.T) {
 	}
 }
 
-// harness has the old names agent and review_agent, and the harnesses the
-// old names claude, pi and agy.
+// The harnesses have the old names claude, pi and agy.
 func TestHarnessOldNames(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
@@ -1024,11 +1023,10 @@ func TestHarnessOldNames(t *testing.T) {
 	os.MkdirAll(filepath.Dir(file), 0o755)
 	for text, want := range map[string][2]string{
 		"": {"claude-code", ""},
-		"agent = \"pi\"\nreview_agent = \"claude\"\n":                       {"pi-coding-agent", "claude-code"},
-		"harness = \"codex\"\nagent = \"pi\"\n":                             {"codex", ""},
+		"harness = \"pi\"\nreview_harness = \"claude\"\n":                   {"pi-coding-agent", "claude-code"},
 		"harness = \"pi-coding-agent\"\nreview_harness = \"antigravity\"\n": {"pi-coding-agent", "antigravity"},
-		"agent = \"pi\"\n[repos.myrepo]\nharness = \"cursor\"\n":            {"cursor", ""},
-		"harness = \"codex\"\n[repos.myrepo]\nagent = \"agy\"\n":            {"antigravity", ""},
+		"harness = \"pi\"\n[repos.myrepo]\nharness = \"cursor\"\n":          {"cursor", ""},
+		"harness = \"codex\"\n[repos.myrepo]\nharness = \"agy\"\n":          {"antigravity", ""},
 	} {
 		os.WriteFile(file, []byte(text), 0o644)
 		cfg, err := config.Load(&git.Repo{Primary: t.TempDir(), Name: "myrepo"})
@@ -1717,29 +1715,6 @@ func TestAgentBaseNameSuffix(t *testing.T) {
 		if !agentNameRe.MatchString(name) {
 			t.Errorf("invalid agent name: %q", name)
 		}
-	}
-}
-
-func TestAutoPRFeedbackOldName(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
-	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[repos.myrepo]\npr_feedback = true\n"), 0o644)
-	repo := t.TempDir()
-	cfg, err := config.Load(&git.Repo{Primary: repo, Name: "myrepo"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg.AutoPRFeedback || !strings.Contains(config.Format(cfg), "auto_pr_feedback = true\n") {
-		t.Errorf("pr_feedback (the old name) not read:\n%s", config.Format(cfg))
-	}
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("pr_feedback = true\nauto_pr_feedback = false\n"), 0o644)
-	cfg, err = config.Load(&git.Repo{Primary: repo, Name: "myrepo"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.AutoPRFeedback {
-		t.Error("auto_pr_feedback = false did not win over pr_feedback = true")
 	}
 }
 

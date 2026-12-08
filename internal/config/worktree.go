@@ -29,10 +29,10 @@ func WorktreeConfigFile(worktree string) string {
 // notPerWorktree are the keys that are about the machine, the fleet or the
 // whole repo. They are read where no worktree is known.
 var notPerWorktree = map[string]bool{
-	"digest": true, "plugins": true, "machines": true, "repos_dirs": true, "default_repo": true, "new_repos_dir": true,
+	"plugins": true, "machines": true, "repos_dirs": true, "default_repo": true, "new_repos_dir": true,
 	"worktree_dir": true, "loops": true, "proxy_port": true, "https_port": true, "account": true, "default_machine": true,
 	// Not options of a repo, or (backend) one for all that agentctl watch looks at.
-	"repos": true, "path": true, "push_url": true, "backend": true,
+	"repos": true, "path": true, "backend": true,
 	// Other starts look for taken slots and ports in this file (allocatePorts).
 	"env_file": true,
 }
@@ -78,13 +78,6 @@ func ParseSetting(arg string, vals map[string]any) error {
 			return fmt.Errorf("-c %s: give one key and one value", key)
 		}
 		v = m[p]
-	}
-	// The old names. Saved next to a new one, the new one would win.
-	for old, name := range map[string]string{"agent": "harness", "review_agent": "review_harness", "pr_feedback": "auto_pr_feedback"} {
-		if x, ok := doc[old]; ok {
-			delete(doc, old)
-			doc[name] = x
-		}
 	}
 	MergeSettings(vals, doc)
 	return nil

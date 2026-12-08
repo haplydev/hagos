@@ -62,11 +62,6 @@ func TestParseSetting(t *testing.T) {
 	if !reflect.DeepEqual(o.set, want) {
 		t.Errorf("set = %#v\nwant  %#v", o.set, want)
 	}
-	// The old names give the new ones, so the last one given wins.
-	o = startOptions(t, "-c", "auto_pr_feedback=true", "-c", "pr_feedback=false", "-c", "agent=codex")
-	if want := map[string]any{"auto_pr_feedback": false, "harness": "codex"}; !reflect.DeepEqual(o.set, want) {
-		t.Errorf("old names: %v, want %v", o.set, want)
-	}
 	for _, bad := range []string{"auto_review", "=x", "Auto=1", "copy=[", "env.A=two words", "base=",
 		"auto_review=false\nplugins.x.on=true", "env.A=1\nB=2"} {
 		if o, err := parseArgs([]string{"-c", bad}); err == nil {
@@ -78,9 +73,9 @@ func TestParseSetting(t *testing.T) {
 func TestSettingsRefused(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
 	r, _ := git.Find(wt)
-	for _, kv := range []string{"digest.at=[]", "plugins.slack.on=true", "machines.vm-1.max_agents=1", `repos_dirs=["~/x"]`, "default_repo=x",
+	for _, kv := range []string{"plugins.slack.on=true", "machines.vm-1.max_agents=1", `repos_dirs=["~/x"]`, "default_repo=x",
 		"new_repos_dir=x", "worktree_dir=x", "loops.ux.on=true", "proxy_port=1", "https_port=1", "account=work", "default_machine=vm-1",
-		"repos.x.auto_review=true", "path=x", "backend=rex", "push_url=x", "env_file=x"} {
+		"repos.x.auto_review=true", "path=x", "backend=rex", "env_file=x"} {
 		key, _, _ := strings.Cut(kv, "=")
 		key, _, _ = strings.Cut(key, ".")
 		o := startOptions(t, "-c", kv)
@@ -94,7 +89,8 @@ func TestSettingsRefused(t *testing.T) {
 			t.Errorf("the saved file with %s: %v", kv, err)
 		}
 	}
-	for _, kv := range []string{"nope=1", "auto_review=fales", "auto_ship=maybe"} {
+	// The names removed in #146 are unknown keys too.
+	for _, kv := range []string{"nope=1", "auto_review=fales", "auto_ship=maybe", "agent=codex", "review_agent=codex", "pr_feedback=true", "push_url=x", "digest.at=[]"} {
 		if _, err := startOptions(t, "-c", kv).startConfig(r); err == nil || !strings.HasPrefix(err.Error(), "-c: ") {
 			t.Errorf("-c %s: %v", kv, err)
 		}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -27,7 +26,7 @@ import (
 //  3. <primary checkout>/.agentctl.toml
 //  4. the options of the linked worktree (agentctl -c, see worktree.go)
 type Config struct {
-	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity (old name: agent)
+	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity
 	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default) or "rex" (a proof of concept)
 	AgentArgs      []string          `toml:"agent_args,omitempty"`
 	BranchPrefix   string            `toml:"branch_prefix,omitempty"`
@@ -38,14 +37,14 @@ type Config struct {
 	PortStride     int               `toml:"port_stride,omitempty"`
 	Ports          map[string]int    `toml:"ports,omitempty"`
 	Env            map[string]string `toml:"env,omitempty"`
-	ReviewHarness  string            `toml:"review_harness,omitempty"` // old name: review_agent
+	ReviewHarness  string            `toml:"review_harness,omitempty"`
 	AutoReview     bool              `toml:"auto_review,omitempty"`
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
 	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs agentctl ship when done: true, draft or false
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // the watch merges a new PR once it is settled (merge.go)
 	MaxChildren    int               `toml:"max_children,omitempty"`     // child agents one agent may have at once (#144); 0: none
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
-	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent (old name: pr_feedback)
+	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent
 	Autonomy       string            `toml:"autonomy,omitempty"`         // the most unattended work may do: local, draft, pr or automerge (see autonomy.go)
 	PlanGate       string            `toml:"plan_gate,omitempty"`        // which work writes a plan first and waits: off, unattended or all (see plangate.go)
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
@@ -81,16 +80,8 @@ type Config struct {
 
 	Plugins map[string]map[string]any `toml:"plugins,omitempty"` // top level of this machine's own config.toml: programs that bring in work or hear what happened
 
-	RepoPaths  []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
-	OldPushURL string   `toml:"-"` // push_url, which moved to [plugins.ntfy]: doctor says so
-	// OldDigest is [digest], which moved to [plugins.digest]. It still
-	// turns the digest plugin on when that has no table of its own;
-	// doctor says to move it.
-	OldDigest map[string]any `toml:"-"`
-	// OldNames are the keys of the OldNames map this machine's own
-	// config.toml uses at the top level; doctor says to rename them.
-	OldNames []string `toml:"-"`
-	Sources  []string `toml:"-"` // the files (and sections) this config was read from
+	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
+	Sources   []string `toml:"-"` // the files (and sections) this config was read from
 	// Ignored are the keys of hub.toml this agentctl does not know, like
 	// "repos.app.new_key". A hub with a newer agentctl may write them; they
 	// are skipped so this machine keeps working. Warn about them.
@@ -176,17 +167,9 @@ func Load(r *git.Repo) (Config, error) {
 	// every machine the hub's config went to, or every machine would start
 	// the same work (and send the same digest).
 	cfg.Plugins = nil
-	cfg.OldDigest = nil
-	cfg.OldPushURL = "" // it only counted in a machine's own config
 	cfg.layer = "own"
 	if err := cfg.applyHome(filepath.Join(ConfigHome(), "config.toml"), r); err != nil {
 		return cfg, err
-	}
-	if cfg.OldDigest != nil && cfg.Plugins["digest"] == nil {
-		if cfg.Plugins == nil {
-			cfg.Plugins = map[string]map[string]any{}
-		}
-		cfg.Plugins["digest"] = maps.Clone(cfg.OldDigest)
 	}
 	if r.Primary == "" {
 		cfg.loopTemplates()
@@ -263,9 +246,6 @@ func (cfg *Config) applyHome(global string, r *git.Repo) error {
 		}
 	}
 	for _, name := range SortedKeys(repos) {
-		if _, ok := repos[name]["digest"]; ok {
-			return fmt.Errorf("%s: repos.%s: digest is for all repos: put [plugins.digest] at the top level", global, name)
-		}
 		if _, ok := repos[name]["plugins"]; ok {
 			return fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
 		}
@@ -282,10 +262,23 @@ func (cfg *Config) applyHome(global string, r *git.Repo) error {
 	return nil
 }
 
-// OldNames are the old names of keys that still work, and their new
-// names. agentctl doctor warns about them; they go after 2027-03-01
-// (docs/plugins-plan.md).
-var OldNames = map[string]string{"agent": "harness", "review_agent": "review_harness", "pr_feedback": "auto_pr_feedback"}
+// removed are keys that went in 2026-12 (#146), and what to write
+// instead. They are unknown keys; the error says what they are now.
+var removed = map[string]string{
+	"agent":        "harness",
+	"review_agent": "review_harness",
+	"pr_feedback":  "auto_pr_feedback",
+	"digest":       "[plugins.digest]",
+	"push_url":     "topic_url in [plugins.ntfy]",
+}
+
+// unknownKey is the error for a key no setting has.
+func unknownKey(key string) error {
+	if now, ok := removed[key]; ok {
+		return fmt.Errorf("unknown key %q (it is %s now)", key, now)
+	}
+	return fmt.Errorf("unknown key %q", key)
+}
 
 // apply overwrites only the keys a layer defines. Tables ([ports], [env],
 // [prompts]) are merged key by key.
@@ -297,42 +290,7 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 	}
 	v := reflect.ValueOf(c).Elem()
 	t := v.Type()
-	known := map[string]bool{"repos": true, "pr_feedback": true, "push_url": true, "digest": true, "agent": true, "review_agent": true}
-	// The old names of harness and review_harness; the new names win.
-	for old, to := range map[string]*string{"agent": &c.Harness, "review_agent": &c.ReviewHarness} {
-		if p, ok := raw[old]; ok {
-			if err := md.PrimitiveDecode(p, to); err != nil {
-				return fmt.Errorf("%s: %w", old, err)
-			}
-		}
-	}
-	if c.layer == "own" {
-		for _, old := range SortedKeys(OldNames) {
-			if _, ok := raw[old]; ok && !slices.Contains(c.OldNames, old) {
-				c.OldNames = append(c.OldNames, old)
-			}
-		}
-	}
-	if p, ok := raw["push_url"]; ok { // moved to [plugins.ntfy]; doctor says how
-		if err := md.PrimitiveDecode(p, &c.OldPushURL); err != nil {
-			return fmt.Errorf("push_url: %w", err)
-		}
-	}
-	if p, ok := raw["digest"]; ok { // moved to [plugins.digest]; still turns it on, and doctor says how
-		if c.layer == "local" || c.layer == "worktree" {
-			return errors.New("digest belongs in the home config, not in .agentctl.toml")
-		}
-		d := map[string]any{}
-		if err := md.PrimitiveDecode(p, &d); err != nil {
-			return fmt.Errorf("digest: %w", err)
-		}
-		c.OldDigest = d
-	}
-	if p, ok := raw["pr_feedback"]; ok { // the old name of auto_pr_feedback; auto_pr_feedback wins
-		if err := md.PrimitiveDecode(p, &c.AutoPRFeedback); err != nil {
-			return fmt.Errorf("pr_feedback: %w", err)
-		}
-	}
+	known := map[string]bool{"repos": true}
 	for i := 0; i < t.NumField(); i++ {
 		key, _, _ := strings.Cut(t.Field(i).Tag.Get("toml"), ",")
 		if key == "" || key == "-" {
@@ -406,7 +364,7 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 	}
 	for _, k := range SortedKeys(raw) {
 		if !known[k] && !c.skipUnknown(k) {
-			return fmt.Errorf("unknown key %q", k)
+			return unknownKey(k)
 		}
 	}
 	// "claude", "pi" and "agy" were the names before.

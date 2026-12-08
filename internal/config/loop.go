@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -25,7 +24,7 @@ type LoopConfig struct {
 	Days       []string `toml:"days,omitempty"`        // with at: the days it runs: ["sat"] (default: every day)
 	Prompt     string   `toml:"prompt,omitempty"`      // what each run does
 	PromptFile string   `toml:"prompt_file,omitempty"` // or the prompt from a file (relative to the config folder), which may hold the defaults (see ApplyTemplate)
-	Harness    string   `toml:"harness,omitempty"`     // default: the repo's harness (old name: agent)
+	Harness    string   `toml:"harness,omitempty"`     // default: the repo's harness
 	Model      string   `toml:"model,omitempty"`       // provider/model, like --model (default: the harness's own)
 	Effort     string   `toml:"effort,omitempty"`      // how hard it thinks, like --effort
 	Machine    string   `toml:"machine,omitempty"`     // the machine or group that runs it (default: default_machine)
@@ -87,15 +86,7 @@ func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 // key is skipped instead of an error.
 func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repoFile bool, skip func(key string) bool) error {
 	v := reflect.ValueOf(l).Elem()
-	known := map[string]bool{"agent": true}
-	// agent is the old name of harness. It is read as harness, so set and
-	// mine keep track of one key; harness wins.
-	if p, ok := raw["agent"]; ok {
-		if _, both := raw["harness"]; !both {
-			raw = maps.Clone(raw)
-			raw["harness"] = p
-		}
-	}
+	known := map[string]bool{}
 	for i := 0; i < v.NumField(); i++ {
 		key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("toml"), ",")
 		if key == "" {
@@ -132,7 +123,7 @@ func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repo
 	}
 	for _, k := range SortedKeys(raw) {
 		if !known[k] && (skip == nil || !skip(k)) {
-			return fmt.Errorf("unknown key %q", k)
+			return unknownKey(k)
 		}
 	}
 	return l.Check()

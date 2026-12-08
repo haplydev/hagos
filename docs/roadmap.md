@@ -2,12 +2,6 @@
 
 The plans in this folder are mostly built. This is what is left, with one issue each. Updated 2026-12-08.
 
-## Out of core
-
-From "What moves out of core next" in [plugins-plan.md](plugins-plan.md):
-
-- **Remove old config names** ([#146](https://github.com/hanse/agentctl/issues/146)). Not before 2027-03-01.
-
 ## Later (from the Devin comparison, 2026-12-07)
 
 - **Warm worktree pool**: ready worktrees with deps installed, so starts take seconds ([#142](https://github.com/hanse/agentctl/issues/142)).
