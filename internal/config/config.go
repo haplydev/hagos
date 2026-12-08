@@ -230,6 +230,12 @@ func (cfg *Config) applyHome(global string, r *git.Repo) error {
 	if _, ok := raw["loops"]; ok {
 		return fmt.Errorf("%s: loops belong to a repo: [repos.<name>.loops.<loop>]", global)
 	}
+	if _, ok := raw["pools"]; ok && cfg.layer != "hub" && poolsOutsideTables(string(data)) {
+		// The config the hub gives its machines leaves pools out by their
+		// tables (RemovePools); a pool written another way would go along,
+		// commands and their secrets too.
+		return fmt.Errorf("%s: write each pool as a [pools.<name>] table, not as pools.<name>.key = ... or an inline table", global)
+	}
 	if err := cfg.apply(md, raw); err != nil {
 		return fmt.Errorf("%s: %w", global, err)
 	}

@@ -900,7 +900,16 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	// claim asks c for room when it has limits; "" claim and no error when
 	// it needs none.
 	claim := func(m Machine) (string, error) {
-		if o.Now || o.Look || !m.Cfg.Limited() {
+		lim := LimitsOf(m)
+		switch {
+		case o.Look:
+			return "", nil
+		case m.Pool != "" && (o.Now || !m.Cfg.Limited()):
+			// No room to ask for, but a claim all the same: the pool
+			// deletes a machine only when it has given none, so the
+			// machine is not deleted under this start.
+			lim = Limits{}
+		case o.Now || !m.Cfg.Limited():
 			return "", nil
 		}
 		var ans ClaimAnswer
@@ -909,10 +918,10 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 			if o.TakeLocal == nil {
 				return "", nil // localInfo said it has room
 			}
-			ans, err = o.TakeLocal(LimitsOf(m))
+			ans, err = o.TakeLocal(lim)
 		} else {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			ans, err = ClaimRoom(ctx, m, LimitsOf(m))
+			ans, err = ClaimRoom(ctx, m, lim)
 			cancel()
 		}
 		if err != nil {
@@ -947,7 +956,19 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 		if why := Accepts(ms[0], repo, o.RepoCfg); why != "" {
 			return Placement{}, errors.New(why)
 		}
-		return Placement{Machine: ms[0]}, nil
+		p := Placement{Machine: ms[0]}
+		if ms[0].Pool != "" && !o.Look {
+			// Named, so it starts without asking for room; the claim
+			// only keeps the pool from deleting the machine meanwhile.
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ans, err := ClaimRoom(ctx, ms[0], Limits{})
+			cancel()
+			if err != nil {
+				return Placement{}, err
+			}
+			p.Claim = ans.ID
+		}
+		return p, nil
 	}
 	var view map[string]MachineView
 	viewRead := false

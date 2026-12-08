@@ -46,15 +46,16 @@ type poolRunner struct {
 	last    map[string]config.PoolConfig
 
 	// Swapped in tests.
-	clock func() time.Time                                                        // now
-	tell  func(title, body string)                                                // a notification
-	view  func() []fleet.MachineView                                              // what the watch knows of the machines
-	run   func(ctx context.Context, command string, env []string) (string, error) // runs a pool command
-	hub   func(ctx context.Context) (string, error)                               // where machines join: tailnet ip:port
+	clock func() time.Time                                                                        // now
+	tell  func(title, body string)                                                                // a notification
+	view  func() []fleet.MachineView                                                              // what the watch knows of the machines
+	run   func(ctx context.Context, command string, env []string) (string, error)                 // runs a pool command
+	hub   func(ctx context.Context) (string, error)                                               // where machines join: tailnet ip:port
+	ask   func(ctx context.Context, m fleet.Machine, lim fleet.Limits) (fleet.ClaimAnswer, error) // asks a machine for room
 }
 
 func newPoolRunner(a *app, qr *queueRunner, fw *fleet.Watch) *poolRunner {
-	pr := &poolRunner{qr: qr, run: runPoolCommand, tell: func(title, body string) { a.tell(title, body, "Ping", "") }, hub: func(ctx context.Context) (string, error) {
+	pr := &poolRunner{qr: qr, run: runPoolCommand, ask: fleet.ClaimRoom, tell: func(title, body string) { a.tell(title, body, "Ping", "") }, hub: func(ctx context.Context) (string, error) {
 		ip, err := fleet.TailnetIP(ctx)
 		if err != nil {
 			return "", fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w", err)
@@ -216,7 +217,14 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
 	pr.setRunning(pm.Name, true)
 	logf("pool %s: making %s", pool, pm.Name)
 	goSafe("pool create", func() {
-		defer pr.setRunning(pm.Name, false)
+		// destroy takes the machine over below, running flag and all; this
+		// clears it only when that did not happen (a panic).
+		handedOver := false
+		defer func() {
+			if !handedOver {
+				pr.setRunning(pm.Name, false)
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), p.BootTime())
 		defer cancel()
 		env := append(poolEnv(pm), "AGENTCTL_HUB="+hub, "AGENTCTL_JOIN_TOKEN="+token)
@@ -230,9 +238,14 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
 		}
 		fleet.RevokeInvite(in.ID)
 		pr.fail(pool, fmt.Sprintf("create for %s: %v%s", pm.Name, err, outputTail(out)))
-		// It may be half made: destroy deletes what there is.
-		pr.setRunning(pm.Name, false)
-		pr.destroy(pm, p, "create failed")
+		// It may be half made, or even joined (create ran out of time
+		// after the machine was up): destroy deletes what there is, and
+		// takes the member out.
+		if m, joined := fleet.MemberOf(fleet.Members(), in.ID); joined {
+			pm.Member = m.Name
+		}
+		handedOver = true
+		pr.destroyRunning(pm, p, "create failed")
 	})
 	return nil
 }
@@ -276,10 +289,20 @@ func outputTail(out string) string {
 // for it. One that fails is tried again on later ticks, a little later
 // each time, and left to you after a few.
 func (pr *poolRunner) destroy(pm fleet.PoolMachine, p config.PoolConfig, why string) {
-	if pr.isRunning(pm.Name) {
-		return
+	pr.mu.Lock()
+	pr.init()
+	busy := pr.running[pm.Name]
+	pr.running[pm.Name] = true
+	pr.mu.Unlock()
+	if busy {
+		return // a create or destroy runs for it
 	}
-	pr.setRunning(pm.Name, true)
+	pr.destroyRunning(pm, p, why)
+}
+
+// destroyRunning is destroy for a machine the caller marked running; the
+// mark goes when destroy is done.
+func (pr *poolRunner) destroyRunning(pm fleet.PoolMachine, p config.PoolConfig, why string) {
 	_ = fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine {
 		for i := range list {
 			if list[i].Name == pm.Name && list[i].Gone == "" {
@@ -358,7 +381,12 @@ func (pr *poolRunner) tick() {
 		pm  fleet.PoolMachine
 		why string
 	}
+	type idler struct {
+		goner
+		m fleet.Machine
+	}
 	var gone []goner
+	var idle []idler // to ask first
 	_ = fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine {
 		for i := range list {
 			pm := &list[i]
@@ -402,7 +430,7 @@ func (pr *poolRunner) tick() {
 				}
 				since := pr.setIdle(m.Name, now)
 				if queueFree && now.Sub(since) >= p.IdleTime() {
-					gone = append(gone, goner{*pm, "idle for " + config.ShortDuration(now.Sub(since))})
+					idle = append(idle, idler{goner{*pm, "idle for " + config.ShortDuration(now.Sub(since))}, m.Machine()})
 				}
 			case pm.Member != "":
 				gone = append(gone, goner{*pm, "it left the fleet"})
@@ -412,6 +440,25 @@ func (pr *poolRunner) tick() {
 		}
 		return list
 	})
+	// The view can be seconds old, and does not know the room a machine
+	// gave for a start that runs (a clone, an agent on its way). So ask
+	// the machine: under its start lock it counts its agents and the room
+	// it gave, and says yes only when both are none. The claim it gives
+	// stops other starts until the member is out of the fleet, a moment
+	// later.
+	for _, c := range idle {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		ans, err := pr.ask(ctx, c.m, fleet.Limits{MaxAgents: 1})
+		cancel()
+		switch {
+		case err != nil:
+			logf("pool %s: %s looks idle, but did not answer: %v", c.pm.Pool, c.m.Name, err)
+		case ans.Full != "":
+			pr.setIdle(c.m.Name, time.Time{}) // work is on its way
+		default:
+			gone = append(gone, c.goner)
+		}
+	}
 	for _, g := range gone {
 		pr.destroy(g.pm, pools[g.pm.Pool], g.why)
 	}

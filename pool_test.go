@@ -27,6 +27,8 @@ type fakePool struct {
 	fails map[string]error    // "create" or "destroy": what the command gives
 	views []fleet.MachineView
 	told  []string
+	full  string        // what the machine says when asked for room ("": yes)
+	hold  chan struct{} // destroy waits for it to close, when set
 }
 
 func newFakePool(t *testing.T, qr *queueRunner) *fakePool {
@@ -45,12 +47,27 @@ func newFakePool(t *testing.T, qr *queueRunner) *fakePool {
 			}
 		}
 		fp.mu.Lock()
-		defer fp.mu.Unlock()
 		fp.ran = append(fp.ran, command+" "+name)
 		if command == "create" {
 			fp.env[name] = env
 		}
-		return "it said no\n", fp.fails[command]
+		hold, err := fp.hold, fp.fails[command]
+		fp.mu.Unlock()
+		if hold != nil && command == "destroy" {
+			<-hold
+		}
+		return "it said no\n", err
+	}
+	fp.ask = func(_ context.Context, m fleet.Machine, lim fleet.Limits) (fleet.ClaimAnswer, error) {
+		fp.mu.Lock()
+		defer fp.mu.Unlock()
+		if lim.MaxAgents != 1 {
+			return fleet.ClaimAnswer{}, errors.New("asked with other limits than max_agents 1")
+		}
+		if fp.full != "" {
+			return fleet.ClaimAnswer{Full: fp.full}, nil
+		}
+		return fleet.ClaimAnswer{ID: "c1"}, nil
 	}
 	if qr != nil {
 		qr.pools = fp.poolRunner
@@ -206,6 +223,23 @@ func TestPoolMakesMachinesForTheQueue(t *testing.T) {
 		t.Fatalf("while the queue starts work: ran %q, want nothing", ran)
 	}
 	qr.busy.Store(false)
+	// The view says idle, but the machine gave room for a start (a direct
+	// one, cloning): it stays, and counts idle from zero.
+	fp.full = "full (1/1 agents)"
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 {
+		t.Fatalf("while the machine has a claim out: ran %q, want nothing", ran)
+	}
+	fp.full = ""
+	fp.tick()
+	fp.later(14 * time.Minute)
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 {
+		t.Fatalf("idle again for 14m: ran %q, want nothing", ran)
+	}
+	fp.later(2 * time.Minute)
 	fp.tick()
 	fp.settle(t)
 	if ran := fp.commands(); len(ran) != 1 || ran[0] != "destroy "+pms[0].Name {
@@ -243,7 +277,21 @@ func TestPoolCreateFails(t *testing.T) {
 	fp.fails["create"] = errors.New("exit status 1")
 	queueWork(t, 1, "")
 
+	// A slow destroy after the failed create: the ticks meanwhile start no
+	// second one.
+	fp.hold = make(chan struct{})
 	qr.startNext()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(fleet.PoolMachines()) == 0 || fleet.PoolMachines()[0].Gone == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("no destroy after the failed create")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	fp.later(time.Minute)
+	fp.tick()
+	fp.tick()
+	close(fp.hold)
 	fp.settle(t)
 	// It may be half made: destroy runs, and nothing is left.
 	if ran := fp.commands(); len(ran) != 2 || !strings.HasPrefix(ran[0], "create ") || !strings.HasPrefix(ran[1], "destroy ") {

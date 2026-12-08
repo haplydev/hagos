@@ -96,7 +96,7 @@ Built (#168), as the README's Pools paragraph says. As built:
 - `AGENTCTL_NAME` is a new name per machine (`hetzner-k3x9a2`), so a machine never meets an old one's host key or wip refs. The invite ties the member to the machine, not the name.
 - One machine per `max_agents` (or `max_working`) waiting items, up to `max`. Machines that have not come online yet count as room, so the next pass does not make more.
 - "Nothing unpushed" is: no worktrees. A worktree keeps the machine until it is destroyed (by you, gc or auto gc). Simpler than asking the machine what is pushed, and step 4 covers a machine that dies anyway.
-- No machine is found idle while the queue starts work, as the start may be for it.
+- No machine is found idle while the queue starts work, as the start may be for it. Before it is deleted, the machine itself is asked for room (`max_agents` 1): under its start lock it counts its agents and the claims it gave. Every start on a pool machine takes a claim (with no limits when the pool has none, or `--on` names the machine), so a start from anywhere keeps it. Only `-n` takes none, and starts nothing.
 - A pool machine has `--forget 10m`, and a member that is forgotten or removed gets `destroy` too. So does a `create` that failed (it may be half made), so `destroy` must work for a machine that is not there.
 - A pool machine may take work for a repo it does not have: the start clones it there without asking.
 - The Tailscale key is the `create` command's business: `examples/pools/hetzner.sh` makes a single-use, ephemeral key per VM through the Tailscale API, and tries a list of types and places.

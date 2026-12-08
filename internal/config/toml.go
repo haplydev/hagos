@@ -234,6 +234,17 @@ func RemovePools(text string) string {
 	return text
 }
 
+// poolsOutsideTables tells whether text has pools that RemovePools does
+// not take out: dotted keys or an inline table.
+func poolsOutsideTables(text string) bool {
+	var raw map[string]any
+	if _, err := toml.Decode(RemovePools(text), &raw); err != nil {
+		return true // the tables were not all it had
+	}
+	_, ok := raw["pools"]
+	return ok
+}
+
 // SectionNames lists the repo names with [repos.<name>] sections in text.
 func SectionNames(text string) []string {
 	var names []string

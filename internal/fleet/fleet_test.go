@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -343,5 +344,47 @@ func TestPlaceOnPool(t *testing.T) {
 	}
 	if !slices.Contains(TakenNames(cfg), "cloud") {
 		t.Error("a machine that joins can be called like the pool")
+	}
+}
+
+// A start on a pool's machine always takes a claim, also with no limits and
+// when --on names it: the pool deletes an idle machine only when it has
+// given no room, so the machine is not deleted under the start.
+func TestPlaceClaimsOnPoolMachine(t *testing.T) {
+	membersHome(t)
+	t.Setenv("AGENTCTL_PROTOCOL", "")
+	calls := filepath.Join(t.TempDir(), "calls")
+	t.Setenv("AGENTCTL_SSH", writeScript(t, `#!/bin/sh
+echo "$*" >> `+calls+`
+case "$*" in
+*claim*) cat >/dev/null; echo '{"id":"0123456789abcdef","agents":0,"working":0}' ;;
+*) echo '{"protocol":`+strconv.Itoa(ProtocolVersion)+`,"agents":0,"cpus":2,"repos":[]}' ;;
+esac
+`))
+	if err := saveMember(Member{Name: "cloud-abc", ID: "n1", Target: "dev@100.64.0.5", Group: "cloud", Pool: "cloud"}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Pools = map[string]config.PoolConfig{"cloud": {Create: "c", Destroy: "d", Max: 2}}
+	claims := func() int {
+		data, _ := os.ReadFile(calls)
+		return strings.Count(string(data), "claim")
+	}
+
+	// Named with --on: no room asked for, but a claim.
+	p, err := Place(cfg, PlaceOpts{Spec: "cloud-abc", Repo: "myapp"})
+	if err != nil || p.Claim != "0123456789abcdef" || p.Machine.Pool != "cloud" {
+		t.Fatalf("--on the pool's machine = %+v, %v; want it, with a claim", p, err)
+	}
+	// The pool's group, no limits, and the repo not there yet: picked,
+	// with a claim.
+	p, err = Place(cfg, PlaceOpts{Spec: "cloud", Repo: "myapp"})
+	if err != nil || p.Machine.Name != "cloud-abc" || p.Claim == "" {
+		t.Fatalf("--on the pool = %+v, %v; want cloud-abc, with a claim", p, err)
+	}
+	// -n starts nothing, so it takes nothing.
+	before := claims()
+	if p, err := Place(cfg, PlaceOpts{Spec: "cloud-abc", Repo: "myapp", Look: true}); err != nil || p.Claim != "" || claims() != before {
+		t.Errorf("-n = %+v, %v; want no claim", p, err)
 	}
 }

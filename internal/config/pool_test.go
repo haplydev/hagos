@@ -50,6 +50,8 @@ func TestPoolConfig(t *testing.T) {
 		{"[pools.any]\ncreate = \"c\"\ndestroy = \"d\"\nmax = 1\n", "not local, any or all"},
 		{"[pools.x]\ncreate = \"c\"\ndestroy = \"d\"\nmax = 1\ncolour = 1\n", "colour"},
 		{"[repos.myrepo.pools.x]\ncreate = \"c\"\n", "top level"},
+		{"pools.x.create = \"c\"\npools.x.destroy = \"d\"\npools.x.max = 1\n", "[pools.<name>] table"},
+		{"pools = { x = { create = \"c\", destroy = \"d\", max = 1 } }\n", "[pools.<name>] table"},
 	} {
 		write("config.toml", c.text)
 		if _, err := Load(&git.Repo{}); err == nil || !strings.Contains(err.Error(), c.want) {
@@ -70,6 +72,7 @@ func TestPoolConfig(t *testing.T) {
 
 func TestRemovePools(t *testing.T) {
 	text := "harness = \"claude-code\"\n\n# the cloud\n[pools.hetzner]\ncreate = \"x\"\n\n[repos.app]\ndev = \"make\"\n\n[pools.fly]\ncreate = \"[pools.not-a-header]\"\n[pools.fly.extra]\na = 1\n"
+	text += "\n[pools]\ndocker = { create = \"c\" }\n"
 	got := RemovePools(text)
 	want := "harness = \"claude-code\"\n\n[repos.app]\ndev = \"make\"\n"
 	if got != want {
