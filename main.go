@@ -217,7 +217,7 @@ worktree (see README).
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew bool
-	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job                                                                                          string
+	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job, claim                                                                                   string
 	args, attach                                                                                                                                                                          []string
 	labels                                                                                                                                                                                map[string]string
 	set                                                                                                                                                                                   map[string]any // -c
@@ -303,6 +303,8 @@ func parseArgs(argv []string) (options, error) {
 			o.since, err = value()
 		case "--job": // set by the queue, for work started with --detach
 			o.job, err = value()
+		case "--claim": // set by a hub: the room this machine gave for the start (fleet.TakeRoom)
+			o.claim, err = value()
 		case "--label":
 			var kv string
 			if kv, err = value(); err == nil {
@@ -647,21 +649,27 @@ func run(argv []string) error {
 	}
 	// --here is this checkout, so this machine.
 	if !fleet.IsNode() && (!o.here || o.on != "") {
-		m, err := fleet.Place(a.cfg, o.on, a.r.Name, a.cfg, a.o.now, func() *fleet.NodeInfo {
-			return fleet.LocalInfo(a.cfg, a.h, version)
-		}, version)
+		p, err := a.place(o.on, a.r.Name, a.cfg)
 		if nr := (*fleet.NoRoomError)(nil); errors.As(err, &nr) && !o.dryRun {
 			return a.enqueue(argv, a.r.Name, a.r.Primary, nr)
 		}
 		if err != nil {
 			return err
 		}
-		if !m.Local {
+		if !p.Machine.Local {
 			if o.here {
+				fleet.ReleaseClaim(p.Machine, p.Claim)
 				return errors.New("--here works on this machine only")
 			}
-			return a.startOn(m, argv)
+			return a.startOn(p, argv)
 		}
+		if p.Claim != "" {
+			o.claim = p.Claim
+		}
+	}
+	// The room this machine gave the start counts until the start is done.
+	if o.claim != "" {
+		defer fleet.AdoptClaim(o.claim)()
 	}
 	if o.here {
 		if err := o.checkModel(a.cfg); err != nil {

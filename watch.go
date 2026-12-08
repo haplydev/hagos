@@ -208,6 +208,13 @@ func (a *app) watch() error {
 
 	// The node API, for the hubs that set this machine up (none: off).
 	goSafe("node API", func() { a.nodeAPI(rm).Serve(ctx) })
+	// What the watch knows of the other machines, for list, name lookups
+	// and placement here.
+	goSafe("fleet view", func() {
+		if err := fw.ServeView(ctx); err != nil {
+			fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
+		}
+	})
 	deploys.start(ctx)
 
 	eventsWatch := newEventWatcher()

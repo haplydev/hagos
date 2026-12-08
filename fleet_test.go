@@ -239,11 +239,11 @@ func TestFakeFleet(t *testing.T) {
 		if cached := fleet.CachedRows("vm-1"); len(cached) != 1 {
 			t.Errorf("cached rows = %+v", cached)
 		}
-		m, err := fleet.FindRemote(cfg, "eng-1", watchServiceRunning())
+		m, err := fleet.FindRemote(cfg, "eng-1")
 		if err != nil || m.Name != "vm-1" {
 			t.Errorf("findRemote = %v, %v", m.Name, err)
 		}
-		if _, err := fleet.FindRemote(cfg, "nope", watchServiceRunning()); err == nil || !strings.Contains(err.Error(), "no agent or worktree") {
+		if _, err := fleet.FindRemote(cfg, "nope"); err == nil || !strings.Contains(err.Error(), "no agent or worktree") {
 			t.Errorf("findRemote(nope) = %v", err)
 		}
 	})
@@ -445,6 +445,14 @@ func TestFakeFleet(t *testing.T) {
 			}
 		}
 		waitFor("working", status("working"))
+		// The stream brings the rows of list and the room, for the view.
+		waitFor("rows", func(states []fleet.MachineState) bool {
+			ev := states[0].Event
+			// (A second row of eng-1 can come too: the fake herdr's path has
+			// /var where git has /private/var.)
+			return ev.Rows != nil && len(*ev.Rows) > 0 && (*ev.Rows)[0].Name == "eng-1" && (*ev.Rows)[0].Status == "working" &&
+				ev.Info != nil && ev.Info.Agents == 1 && ev.Info.Working == 1 && ev.Info.HasRepo("myapp")
+		})
 		setStatus("blocked")
 		waitFor("blocked", status("blocked"))
 		mu.Lock()
@@ -487,6 +495,27 @@ func TestFakeFleet(t *testing.T) {
 		rt.ServeHTTP(rec, req)
 		if body := rec.Body.String(); rec.Code != 200 || body != "hello from vm-1, host eng-1.myapp.local" {
 			t.Errorf("proxy through ssh: %d %q", rec.Code, body)
+		}
+	})
+
+	t.Run("claim", func(t *testing.T) {
+		// vm-1 counts its agents and the room it gave, and says no when
+		// that is its max_agents.
+		agents := filepath.Join(root, "vm-1", "agents.json")
+		_ = os.WriteFile(agents, []byte(`{"result":{"agents":[{"name":"x","agent_status":"working"}]}}`), 0o644)
+		defer os.Remove(agents)
+		first, err := fleet.ClaimRoom(ctx, vm1, fleet.Limits{MaxAgents: 2})
+		if err != nil || first.ID == "" {
+			t.Fatalf("room for one: %+v %v", first, err)
+		}
+		if ans, err := fleet.ClaimRoom(ctx, vm1, fleet.Limits{MaxAgents: 2}); err != nil || ans.Full != "full (2/2 agents)" {
+			t.Errorf("full: %+v %v", ans, err)
+		}
+		fleet.ReleaseClaim(vm1, first.ID)
+		if ans, err := fleet.ClaimRoom(ctx, vm1, fleet.Limits{MaxAgents: 2}); err != nil || ans.ID == "" {
+			t.Errorf("after the release: %+v %v", ans, err)
+		} else {
+			fleet.ReleaseClaim(vm1, ans.ID)
 		}
 	})
 

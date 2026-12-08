@@ -31,9 +31,8 @@ type waiting struct {
 // Running it again moves on to the one after, so you can work through them
 // like an inbox.
 func (a *app) next() error {
-	others, _ := fleet.Reachable(fleet.RemoteMachines(a.cfg), watchServiceRunning())
 	remoteCh := make(chan []fleet.MachineResult[[]fleet.ListRow], 1)
-	go func() { remoteCh <- fleet.EachMachine(others, 6*time.Second, fleet.FetchRows) }()
+	go func() { remoteCh <- fleet.RowsOf(fleet.RemoteMachines(a.cfg), 6*time.Second) }()
 
 	agents, err := a.h.Agents()
 	if err != nil {

@@ -36,6 +36,7 @@ import (
 // GET  /v1/list     what `agentctl list -o json --all` prints
 // GET  /v1/events   the lines of `agentctl node events`, as server-sent events
 // POST /v1/attach   files for work that starts there (--attach, phone photos)
+// POST /v1/claim    room for one start (claims.go)
 // /v1/phone/...     the phone app's API, for a hub's phone app
 
 const (
@@ -295,6 +296,8 @@ type APIDeps struct {
 	// Taken are the names a machine that joins cannot have: this
 	// machine's own, the machines and groups in its config.
 	Taken func() []string
+	// Claim gives room for one start, or says it is full (AnswerClaim).
+	Claim func(ClaimRequest) (ClaimAnswer, error)
 }
 
 // APIServer is the node API of this machine.
@@ -343,6 +346,7 @@ func (s *APIServer) Handler() http.Handler {
 	})
 	m.HandleFunc("GET /v1/events", s.handleEvents)
 	m.HandleFunc("POST /v1/attach", s.handleAttach)
+	m.HandleFunc("POST /v1/claim", s.handleClaim)
 	m.HandleFunc("POST /v1/join", s.handleJoin)
 	m.HandleFunc("POST /v1/leave", s.handleLeave)
 	if s.deps.Phone != nil {
