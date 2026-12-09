@@ -1,8 +1,8 @@
-# Plan: agentctl on a fleet of machines
+# Plan: Hagos on a fleet of machines
 
 Goal: start, watch and manage agents on many machines from one place, with the same commands as today. It should just work: no central database, no state to get out of sync, and a machine that drops off the network or goes to sleep never breaks the rest.
 
-**2026-12-08:** this plan is for a few machines you add by hand and keep. For many machines, and machines that live for one task, see [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves (`agentctl machine invite`, `agentctl node join`). The rules below still hold, except "the list of machines is `herdr machine list`": a machine that joined has no config section. The hub saves it as a Herdr machine too, so Herdr shows it, but agentctl knows it from its own list of members.
+**2026-12-08:** this plan is for a few machines you add by hand and keep. For many machines, and machines that live for one task, see [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves (`hagos machine invite`, `hagos node join`). The rules below still hold, except "the list of machines is `herdr machine list`": a machine that joined has no config section. The hub saves it as a Herdr machine too, so Herdr shows it, but Hagos knows it from its own list of members.
 
 ## Status (2026-10-13)
 
@@ -13,10 +13,10 @@ Phases 1–5 are built (branch `hanse/fleet`). How to use it: README, "Machines"
 
 Where the build differs from the plan below:
 
-- **No `node do`.** A hub runs the same command on the machine: `agentctl ship eng-123@vm-1` runs `agentctl ship eng-123` there. Less code, and output and questions work as on the Mac. `node` only has what a hub needs that the CLI has not: `info`, `events`, `put-files`, `put-attach`, `claim`, `put-config`, `secrets`, `setup`, `clone`, `lost-work`, `uninstall`. The snapshot is `agentctl list -o json --all`.
+- **No `node do`.** A hub runs the same command on the machine: `hagos ship eng-123@vm-1` runs `hagos ship eng-123` there. Less code, and output and questions work as on the Mac. `node` only has what a hub needs that the CLI has not: `info`, `events`, `put-files`, `put-attach`, `claim`, `put-config`, `secrets`, `setup`, `clone`, `lost-work`, `uninstall`. The snapshot is `hagos list -o json --all`.
 - **No request ID.** For issues, links and `-b`, a retried start finds the branch it made and reuses the worktree. Free-text prompts and taskless runs start a fresh `-2`, `-3`, … branch instead, so retrying one after a partial failure leaves the earlier worktree behind.
-- **Accounts.** Tokens are stored per account (`agentctl machine tokens personal`), and a machine gets the tokens of its `account`. A repo with `account = "work"` only goes to machines with that account.
-- **Tokens reach agents through the shell**, not the command line: `~/.config/agentctl/secrets.env`, loaded from `~/.bashrc`/`~/.zshrc`. Herdr starts agents in a shell, so all of them get the tokens, and so do you over ssh.
+- **Accounts.** Tokens are stored per account (`hagos machine tokens personal`), and a machine gets the tokens of its `account`. A repo with `account = "work"` only goes to machines with that account.
+- **Tokens reach agents through the shell**, not the command line: `~/.config/hagos/secrets.env`, loaded from `~/.bashrc`/`~/.zshrc`. Herdr starts agents in a shell, so all of them get the tokens, and so do you over ssh.
 - **The node's watch starts the Herdr server** when it is not running (after a reboot nothing else would). The systemd unit uses `KillMode=process`, so restarting the watch never stops the server and its agents.
 - **The hub's config goes to machines as `hub.toml`**, read before the machine's own `config.toml`. Repos are cloned to the same place under home as on the hub, so `[repos.<name>] path` fits there too.
 - **Plugins from `hub.toml` are ignored** (push is the ntfy plugin now): only a machine's own `config.toml` turns push on, so a laptop's setting does not make every VM push its own agents too.
@@ -34,7 +34,7 @@ Where the build differs from the plan below:
   - Agents stuck at startup on another machine notify.
   - Push only when away from a Mac.
 - **Round 3** (checked by me; the reviewer agent ran out of usage credits): `list`/`next` ignore a watch status file older than 3 minutes and show why a machine is down; zsh's no-terminal noise is filtered too; `pushBinary` has its own test (broken build kept out, older build refused, same build skipped).
-- **The node knows its name** (`AGENTCTL_MACHINE`) and gets your branch prefix (`AGENTCTL_BRANCH_PREFIX`), so branches are `you/eng-123`, not `dev/eng-123`.
+- **The node knows its name** (`HAGOS_MACHINE`) and gets your branch prefix (`HAGOS_BRANCH_PREFIX`), so branches are `you/eng-123`, not `dev/eng-123`.
 - **A node API next to ssh (#104, 2026-12).** The watch service of a machine serves HTTP on its tailnet address (port 8401) to the hubs that set it up: `node setup` stores the hub's tailnet node ID in `hubs.json`, and `tailscale whois` checks each caller against it. `GET /v1/info`, `/v1/list`, `/v1/events` (the `node events` lines as server-sent events), `POST /v1/attach` (files for new work) and `/v1/phone/...` (the phone app's API). A hub uses it for `FetchInfo`, `FetchRows`, the watch's event stream and attachments, and falls back to ssh when a machine has none or it fails (then ssh for 30 seconds when nothing listened there, else 10 minutes). Commands with a terminal still go over ssh. No protocol bump: an older node just has no API.
 - **Phase 6, the phone app across machines:** a hub's phone app lists the agents of every machine its watch reaches (from their node API, pane IDs `pane@machine`), sends their screen, replies, keys and destroy there, and starts work on a machine (`--on`). `--attach` files and phone photos go to the machine before the work starts there.
 
@@ -55,7 +55,7 @@ account = "work"
 ```
 
 - On a laptop you log in to Claude as usual. The `account` there only tells placement which work it takes.
-- VMs get tokens: `agentctl machine tokens personal` stores `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`, run while logged in to the personal account), `GH_TOKEN` and others in the keychain of the Mac you run it on. Each hub that adds or syncs a VM needs them. Run it on the Air.
+- VMs get tokens: `hagos machine tokens personal` stores `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`, run while logged in to the personal account), `GH_TOKEN` and others in the keychain of the Mac you run it on. Each hub that adds or syncs a VM needs them. Run it on the Air.
 - A work repo started on the Pro with `default_machine = "hetzner"` is not sent to a personal VM: placement skips machines with another account, and with `--on vm-1` it refuses.
 
 ## The fleet we build for
@@ -72,9 +72,9 @@ account = "work"
 
 ## Design rules
 
-1. **Every machine is self-sufficient.** Each machine runs its own agentctl, Herdr server and watch service. It owns its worktrees, port slots, auto reviews, destroys and gc. It keeps working when your laptop sleeps.
+1. **Every machine is self-sufficient.** Each machine runs its own Hagos, Herdr server and watch service. It owns its worktrees, port slots, auto reviews, destroys and gc. It keeps working when your laptop sleeps.
 2. **No central state.** Like today, all state comes from git and Herdr on the machine itself. A hub only asks and combines. Nothing to migrate, back up or repair, and several hubs can run at once.
-3. **One way in.** A hub only talks to a machine through `ssh <machine> agentctl node ...`, or the node API that the machine's agentctl serves (the same answers). It never runs git, Herdr or files on a machine directly. Only exception: focusing a pane in your Herdr TUI.
+3. **One way in.** A hub only talks to a machine through `ssh <machine> hagos node ...`, or the node API that the machine's Hagos serves (the same answers). It never runs git, Herdr or files on a machine directly. Only exception: focusing a pane in your Herdr TUI.
 4. **Local is just another machine.** The local machine uses the same node code, run without SSH. The fleet code path then gets used every day, not only when VMs are attached.
 5. **Fail loud and fast, never half.** Every remote call has a timeout. A machine that is offline or asleep shows as such. Starting new work is safe to retry. Removing a machine never loses work silently.
 
@@ -93,12 +93,12 @@ account = "work"
                                             │  one event stream per machine
                 ┌──────────────┬────────────┴─┐
           ┌─────▼────┐   ┌─────▼────┐   ┌─────▼────┐
-          │ vm-1     │   │ vm-2     │   │ vm-n     │  each: agentctl watch (node),
+          │ vm-1     │   │ vm-2     │   │ vm-n     │  each: hagos watch (node),
           │ node     │   │ node     │   │ node     │  Herdr server, repos, worktrees,
           └──────────┘   └──────────┘   └──────────┘  port slots, auto review, destroy, gc
 ```
 
-Every machine runs the same binary and the same `agentctl watch`. A machine is a **node** always. It is also a **hub** when it has other machines set up. Hubs keep no state, so the two MacBooks and the hub VM can all be hubs at once.
+Every machine runs the same binary and the same `hagos watch`. A machine is a **node** always. It is also a **hub** when it has other machines set up. Hubs keep no state, so the two MacBooks and the hub VM can all be hubs at once.
 
 ## Machines and names
 
@@ -106,7 +106,7 @@ Every machine runs the same binary and the same `agentctl watch`. A machine is a
 - **The name is the Herdr machine label.** By default it is the SSH host or Tailscale name (`vm-1`), shown without `user@`. `--label` picks another. A named Herdr session shows as `vm-1/agents`.
 - **Unique within one hub, not globally.** Herdr refuses a label that is taken. Two hubs may call the same VM different names; nodes do not store a name, the hub adds it when it shows agents.
 - **The local machine** is named by its short hostname (`hanse-mbp`). `local` always works as an alias.
-- agentctl settings for a machine go in the config, keyed by label:
+- Hagos settings for a machine go in the config, keyed by label:
 
   ```toml
   [machines.vm-1]
@@ -124,10 +124,10 @@ Every machine runs the same binary and the same `agentctl watch`. A machine is a
 
 ## Deciding where work goes
 
-The machine is picked without asking. The choice is always printed, and you change it with a flag or config. An fzf picker on every start would slow down the most common command; a picker only shows up for `agentctl --on` with no value.
+The machine is picked without asking. The choice is always printed, and you change it with a flag or config. An fzf picker on every start would slow down the most common command; a picker only shows up for `hagos --on` with no value.
 
 ```sh
-agentctl ENG-123
+hagos ENG-123
 → vm-2 (3/8 agents, load 1.2)
 ```
 
@@ -163,14 +163,14 @@ In the Tailscale ACL, use `accept` (not `check`) for `tag:agent-vm`. `check` ask
 ### 2. Add it
 
 ```sh
-agentctl machine add vm-3 --group hetzner
+hagos machine add vm-3 --group hetzner
 ```
 
 ```
 ✓ ssh vm-3 (Ubuntu 24.04, x86_64)
 ✓ herdr: not installed → install 0.9.3? [y/N] y
 ✓ herdr machine add vm-3 (shows up in your Herdr TUI)
-✓ agentctl 1.4.0 → ~/.local/bin/agentctl
+✓ Hagos 1.4.0 → ~/.local/bin/hagos
 ✓ skills for claude, codex
 ✓ node watch service (systemd user unit)
 ✓ tokens: claude, gh, codex
@@ -184,19 +184,19 @@ agentctl machine add vm-3 --group hetzner
   - Claude: `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`)
   - gh and git push: `GH_TOKEN` (fine-grained), plus `gh auth setup-git`
   - Codex: `OPENAI_API_KEY` or `~/.codex/auth.json`
-  - `agentctl machine tokens` sets or rotates them; `machine sync` pushes new ones.
+  - `hagos machine tokens` sets or rotates them; `machine sync` pushes new ones.
 - **Linear and Sentry** are the hard part: the MCP servers log in with OAuth in a browser. On VMs, use API keys for them, or let the agent look up the issue with a tool that takes a token. Without either, issue lookups fail on VMs and `doctor` says so.
 - `.env` and other `copy` files are not copied here. The hub sends them when work starts.
 
 ### 3. Check
 
 ```sh
-agentctl doctor --on vm-3     # or --all: one table, one row per machine
+hagos doctor --on vm-3     # or --all: one table, one row per machine
 ```
 
 It checks:
 
-- Herdr and agentctl versions, and that the watch service runs and survives a reboot.
+- Herdr and Hagos versions, and that the watch service runs and survives a reboot.
 - The agent and gh tokens work.
 - Each repo is cloned and `git fetch` works.
 - The programs your `prepare`/`setup`/`dev` commands start (mise, npm, docker, ...) are on PATH.
@@ -206,8 +206,8 @@ Each failed check comes with the command that fixes it.
 
 ### Later
 
-- `make install` (or `agentctl machine sync`) pushes the new binary and tokens to all machines and restarts their watch service.
-- `agentctl machine remove vm-3` takes it out of the fleet. It **refuses** when a worktree on it has uncommitted changes or commits that are not pushed, the same check `destroy` does. `--force` skips the check. `--purge` also stops the agents and removes agentctl. Without `--purge`, running agents keep running, as with Herdr.
+- `make install` (or `hagos machine sync`) pushes the new binary and tokens to all machines and restarts their watch service.
+- `hagos machine remove vm-3` takes it out of the fleet. It **refuses** when a worktree on it has uncommitted changes or commits that are not pushed, the same check `destroy` does. `--force` skips the check. `--purge` also stops the agents and removes Hagos. Without `--purge`, running agents keep running, as with Herdr.
 - Before deleting a VM in the console, run `machine remove` first so the check runs.
 
 ## How it works
@@ -223,18 +223,18 @@ New hidden commands. All of them print JSON and carry `"protocol": N`:
 
 | Command | Does |
 |---|---|
-| `agentctl node info` | version, protocol, OS, repos, agent count, `max_agents`, load |
-| `agentctl node snapshot` | everything `list -o wide` knows: worktrees, agents, status, ports, review state, cost, unpushed |
-| `agentctl node events` | long-lived JSON lines: first a full snapshot, then changes. Heartbeat every 15 s |
-| `agentctl node start` | start work. Request (task, repo, agent, branch, copy files) on stdin. Takes a request ID |
-| `agentctl node do <cmd> <name> ...` | ship, destroy, review, dev, gc, prompt, keys: the existing code, with JSON output |
+| `hagos node info` | version, protocol, OS, repos, agent count, `max_agents`, load |
+| `hagos node snapshot` | everything `list -o wide` knows: worktrees, agents, status, ports, review state, cost, unpushed |
+| `hagos node events` | long-lived JSON lines: first a full snapshot, then changes. Heartbeat every 15 s |
+| `hagos node start` | start work. Request (task, repo, agent, branch, copy files) on stdin. Takes a request ID |
+| `hagos node do <cmd> <name> ...` | ship, destroy, review, dev, gc, prompt, keys: the existing code, with JSON output |
 
 Rules that keep it reliable:
 
 - **Snapshot first, then changes.** On every (re)connect the hub gets the full state. It never misses an event and never has to replay anything.
-- **Start is idempotent.** The request ID is saved in `<worktree>/.agentctl/request`. A start with the same ID (after a timeout, say) returns the worktree that already exists instead of making a second one.
+- **Start is idempotent.** The request ID is saved in `<worktree>/.hagos/request`. A start with the same ID (after a timeout, say) returns the worktree that already exists instead of making a second one.
 - **Lock starts per machine with a file lock**, not the in-process `startMu` used today. The CLI, the phone app and hubs can then start work on the same node at once without taking the same port slot. This race exists today even on one Mac (CLI and phone app), so the fix is worth doing first.
-- **Version check.** A hub refuses a node with another protocol version and says `agentctl machine sync vm-1`.
+- **Version check.** A hub refuses a node with another protocol version and says `hagos machine sync vm-1`.
 
 ### Copy files and secrets
 
@@ -242,7 +242,7 @@ The hub sends the `copy` files (`.env` and similar) from its own primary checkou
 
 ### Watch on the hubs
 
-- One `agentctl node events` stream per machine. Reconnect with backoff (1 s → 60 s), as Herdr does.
+- One `hagos node events` stream per machine. Reconnect with backoff (1 s → 60 s), as Herdr does.
 - Notifications, the "needs you" order for `next`, and the `⇡2` unpushed mark come from the combined state.
 - **Laptop hubs** send macOS notifications as today. To avoid the same notification on both MacBooks, a hub stays quiet when nobody has used that Mac for a few minutes (macOS idle time).
 - **The hub VM** sends push notifications (ntfy or Pushover) so the phone gets them when both laptops are closed.
@@ -279,7 +279,7 @@ Each phase ships on its own and is useful alone.
 
 **Phase 0: spikes (1–2 days).**
 - Does `herdr --machine m agent focus` move the attached TUI to that machine?
-- Latency of `ssh vm-1 agentctl node snapshot` with a warm ControlMaster over Tailscale (goal: under 150 ms to a Hetzner VM).
+- Latency of `ssh vm-1 hagos node snapshot` with a warm ControlMaster over Tailscale (goal: under 150 ms to a Hetzner VM).
 - `ssh -W` through ControlMaster as the proxy dial: many short connections, HMR WebSocket.
 - Herdr headless server on Ubuntu under systemd with linger, surviving logout and reboot.
 - `CLAUDE_CODE_OAUTH_TOKEN` and `GH_TOKEN` in a Herdr pane env: agents start with no login prompt.
@@ -288,7 +288,7 @@ Each phase ships on its own and is useful alone.
 - File lock around port slot allocation and start (also fixes today's race).
 - Build tags, systemd unit.
 - `--json` for `list`, then `node info|snapshot`.
-- Result: agentctl runs on a VM the way it runs on the Mac today.
+- Result: Hagos runs on a VM the way it runs on the Mac today.
 
 **Phase 2: setting up VMs.**
 - `examples/cloud-init.yaml`.
@@ -313,21 +313,21 @@ Each phase ships on its own and is useful alone.
 
 ## Testing
 
-- **A fake fleet on one Mac.** Set `AGENTCTL_SSH` to a script that runs the command locally with another `HOME` and `AGENTCTL_HERDR_SESSION`. Two "machines" are then two Herdr sessions on one laptop, and integration tests can cover start, list, focus, destroy and offline (kill the session) without VMs.
+- **A fake fleet on one Mac.** Set `HAGOS_SSH` to a script that runs the command locally with another `HOME` and `HAGOS_HERDR_SESSION`. Two "machines" are then two Herdr sessions on one laptop, and integration tests can cover start, list, focus, destroy and offline (kill the session) without VMs.
 - A throwaway Hetzner VM from the cloud-init file for the Linux and setup paths.
 - Protocol tests: golden JSON for `snapshot` and `events`, so hub and node cannot drift without a test failing.
 - Retry test: start the same request ID twice, get exactly one worktree.
 
 ## Future improvements
 
-- **`agentctl machine create` / `delete` for Hetzner.** Wraps `hcloud`: creates the VM with the cloud-init file, waits for it on the tailnet, runs `machine add`. `delete` runs `machine remove` (with its lost-work check) before deleting the VM. Later: delete VMs that have had no agents for a while, since idle VMs cost money.
+- **`hagos machine create` / `delete` for Hetzner.** Wraps `hcloud`: creates the VM with the cloud-init file, waits for it on the tailnet, runs `machine add`. `delete` runs `machine remove` (with its lost-work check) before deleting the VM. Later: delete VMs that have had no agents for a while, since idle VMs cost money.
 - **A Mac as a remote node** (for example the Air driven from the Pro, or a future Mac mini). On macOS, Claude Code and `gh` keep their logins in the keychain, which programs started from an SSH login often cannot read. The likely fix: start the Herdr server and node watch with a LaunchAgent in the logged-in user's session, with auto-login on. Test before relying on it.
 - **Herdr Cloud** as a second transport behind `Machine`, when it ships.
 - When Herdr's agent CLI can see other machines, `node events` may shrink to Herdr's own events for agent status. Keep the protocol small so this is easy.
 
 ## Not doing (for now)
 
-- Creating and deleting VMs from agentctl (see Future improvements).
+- Creating and deleting VMs from Hagos (see Future improvements).
 - Moving a running agent between machines. Herdr lists this as a long-term goal; wait for it.
 - A central server or database.
 - Cross-machine review (reviewer on another machine than the author). The reviewer runs where the code is.

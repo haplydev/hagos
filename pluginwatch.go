@@ -18,10 +18,10 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/phone"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 // pluginStart is one line a plugin's watch prints: what to start, like the
@@ -35,7 +35,7 @@ type pluginStart struct {
 	Effort  string `json:"effort"`
 	Ship    bool   `json:"ship"`
 	// Work on this branch (like -b), from base when it is new (like
-	// --base). agentctl fetches the branch from origin first, so a branch
+	// --base). Hagos fetches the branch from origin first, so a branch
 	// someone else pushed works.
 	Branch string `json:"branch"`
 	Base   string `json:"base"`
@@ -294,7 +294,7 @@ func (pr *pluginRunner) startWork(rm *phone.Server, p plugin, s pluginStart) {
 	})
 }
 
-// pluginStartArgs is the agentctl command line for s, which the plugin
+// pluginStartArgs is the Hagos command line for s, which the plugin
 // called name printed. The work gets the label plugin=<name>, so
 // task.labels tells it from your own (the autopilot plugin needs that),
 // and the plugin's own labels.
@@ -314,7 +314,7 @@ func pluginStartArgs(name string, s pluginStart, hName string) ([]string, error)
 		case !labelKeyRe.MatchString(k):
 			return nil, fmt.Errorf("label %q: a key is letters, digits, dots, dashes and underscores", k)
 		case k == "plugin":
-			return nil, fmt.Errorf("label plugin=%s: agentctl sets plugin=%s itself", v, name)
+			return nil, fmt.Errorf("label plugin=%s: Hagos sets plugin=%s itself", v, name)
 		case len(v) > 200 || strings.ContainsFunc(v, unicode.IsControl):
 			// list and the phone show it on one line.
 			return nil, fmt.Errorf("label %s: the value must be one line of at most 200 bytes", k)
@@ -335,8 +335,8 @@ func pluginStartArgs(name string, s pluginStart, hName string) ([]string, error)
 	return append(pre, args...), nil
 }
 
-// pluginStartError is why a plugin's start failed, from agentctl's output.
-// With no repo from the plugin and no default_repo, agentctl says to pass
+// pluginStartError is why a plugin's start failed, from Hagos' output.
+// With no repo from the plugin and no default_repo, Hagos says to pass
 // --repo, which you cannot do here, so it says what to set instead.
 func pluginStartError(p plugin, s pluginStart, log string) string {
 	why := phone.JobError(log)

@@ -168,7 +168,7 @@ func TestClaimOverAPI(t *testing.T) {
 
 	// An older node: its API has no /v1/claim.
 	old := apiMachine(t, httptest.NewServer(http.NotFoundHandler()), "")
-	if _, err := ClaimRoom(t.Context(), old, Limits{MaxAgents: 2}); err == nil || !strings.Contains(err.Error(), "older agentctl") || !strings.Contains(err.Error(), "machine sync vm-1") {
+	if _, err := ClaimRoom(t.Context(), old, Limits{MaxAgents: 2}); err == nil || !strings.Contains(err.Error(), "older Hagos") || !strings.Contains(err.Error(), "machine sync vm-1") {
 		t.Errorf("an older node over the API: %v", err)
 	}
 }
@@ -180,9 +180,9 @@ func TestClaimOverSSH(t *testing.T) {
 		t.Errorf("over ssh: %+v %v (%d ssh calls)", ans, err, sshCalls())
 	}
 	old := apiMachine(t, nil, "")
-	t.Setenv("AGENTCTL_SSH", writeScript(t, "#!/bin/sh\ncat >/dev/null; echo 'agentctl: unknown node command \"claim\"' >&2; exit 1\n"))
-	if _, err := ClaimRoom(t.Context(), old, Limits{MaxAgents: 2}); err == nil || !strings.Contains(err.Error(), "older agentctl") {
-		t.Errorf("an older agentctl: %v", err)
+	t.Setenv("HAGOS_SSH", writeScript(t, "#!/bin/sh\ncat >/dev/null; echo 'hagos: unknown node command \"claim\"' >&2; exit 1\n"))
+	if _, err := ClaimRoom(t.Context(), old, Limits{MaxAgents: 2}); err == nil || !strings.Contains(err.Error(), "older Hagos") {
+		t.Errorf("an older Hagos: %v", err)
 	}
 }
 

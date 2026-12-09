@@ -13,7 +13,7 @@ import (
 )
 
 // The fix-renovate-pr skill is what a fix agent follows. The watch keeps it
-// installed and up to date with this build, as agentctl does its own.
+// installed and up to date with this build, as Hagos does its own.
 
 //go:embed SKILL.md
 var skillText string
@@ -132,7 +132,7 @@ func doctor(ctx context.Context, w *world, cfg config, out io.Writer) error {
 			}
 		}
 		if len(missing) > 0 {
-			if err := say(false, "no repo called "+strings.Join(missing, ", "), "use names from agentctl repos"); err != nil {
+			if err := say(false, "no repo called "+strings.Join(missing, ", "), "use names from hagos repos"); err != nil {
 				return err
 			}
 		} else if err := say(true, "repos: "+strings.Join(cfg.Repos, ", "), ""); err != nil {
@@ -152,7 +152,7 @@ func doctor(ctx context.Context, w *world, cfg config, out io.Writer) error {
 		}
 	}
 	if !skillInstalled() {
-		return say(false, fmt.Sprintf("the %s skill is missing or old", skillName), "agentctl plugin renovate setup")
+		return say(false, fmt.Sprintf("the %s skill is missing or old", skillName), "hagos plugin renovate setup")
 	}
 	return nil
 }

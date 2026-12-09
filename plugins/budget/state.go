@@ -18,7 +18,7 @@ type state struct {
 	// leaves them alone until the limits are under pause_at again.
 	Spared []string `json:"spared,omitempty"`
 	// Pending is the loops it saved as paused but has not heard back
-	// about from agentctl loop pause. One that runs after a crash is
+	// about from hagos loop pause. One that runs after a crash is
 	// paused again, not taken as one you resumed.
 	Pending []string `json:"pending,omitempty"`
 	// Notified is the worktrees that cost more than max_worktree_usd and
@@ -35,11 +35,11 @@ type state struct {
 const goneAfter = 30 * 24 * time.Hour
 
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "budget")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "budget")
 }
 
 func stateFile() string { return filepath.Join(stateDir(), "state.json") }
@@ -55,7 +55,7 @@ func loadState() (*state, error) {
 		return nil, err
 	default:
 		if err := json.Unmarshal(data, st); err != nil {
-			return nil, fmt.Errorf("%s: %w (fix it, or resume the loops it paused with agentctl loop resume and remove it)", stateFile(), err)
+			return nil, fmt.Errorf("%s: %w (fix it, or resume the loops it paused with hagos loop resume and remove it)", stateFile(), err)
 		}
 	}
 	if st.Paused == nil {
@@ -107,7 +107,7 @@ func (st *state) pruneNotified(now time.Time) bool {
 	return len(st.Notified) != n
 }
 
-// lock keeps the watch and agentctl plugin budget resume from writing the
+// lock keeps the watch and hagos plugin budget resume from writing the
 // state at once.
 func lock() (unlock func(), err error) {
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {

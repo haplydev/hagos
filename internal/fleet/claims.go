@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Claims: ask-then-confirm for new work. Placement picks a machine from
@@ -30,7 +30,7 @@ import (
 //
 // POST /v1/claim    {"max_agents", "max_working"} → {"id"} or {"full"};
 //                   {"release": id} drops a claim a start did not use
-// agentctl node claim, the same over ssh
+// hagos node claim, the same over ssh
 
 // Limits are a machine's max_agents and max_working, as the hub that asks
 // knows them (0: no limit).
@@ -258,7 +258,7 @@ func sendClaim(ctx context.Context, m Machine, req ClaimRequest) (ClaimAnswer, e
 		return ClaimAnswer{}, err
 	}
 	if err := json.Unmarshal(out, &ans); err != nil {
-		return ClaimAnswer{}, fmt.Errorf("%s: unexpected answer from agentctl node claim: %w", m.Name, err)
+		return ClaimAnswer{}, fmt.Errorf("%s: unexpected answer from hagos node claim: %w", m.Name, err)
 	}
 	return ans, nil
 }
@@ -285,5 +285,5 @@ func (s *APIServer) handleClaim(w http.ResponseWriter, r *http.Request) {
 // olderClaimErr is what a hub says of a machine that does not know claims
 // (no /v1/claim, no node claim).
 func olderClaimErr(m Machine) error {
-	return fmt.Errorf("%s runs an older agentctl, which cannot say if it has room: agentctl machine sync %s", m.Name, m.Name)
+	return fmt.Errorf("%s runs an older Hagos, which cannot say if it has room: hagos machine sync %s", m.Name, m.Name)
 }

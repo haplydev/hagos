@@ -17,7 +17,7 @@ import (
 const Timeout = 2 * time.Minute
 
 // TaskFile is the plain-text task summary written into a worktree on start.
-const TaskFile = ".agentctl/task"
+const TaskFile = ".hagos/task"
 
 // Run runs git in dir and returns its trimmed combined output.
 func Run(dir string, args ...string) (string, error) {
@@ -164,7 +164,7 @@ func (r *Repo) ExcludePath(checkout, rel string) error {
 		return err
 	}
 	defer f.Close()
-	_, err = fmt.Fprintf(f, "\n# added by agentctl\n/%s\n", filepath.ToSlash(rel))
+	_, err = fmt.Fprintf(f, "\n# added by Hagos\n/%s\n", filepath.ToSlash(rel))
 	return err
 }
 
@@ -191,7 +191,7 @@ func (r *Repo) ExcludeDir(dir string) error {
 		return err
 	}
 	defer f.Close()
-	_, err = fmt.Fprintf(f, "\n# added by agentctl\n/%s/\n", filepath.ToSlash(rel))
+	_, err = fmt.Fprintf(f, "\n# added by Hagos\n/%s/\n", filepath.ToSlash(rel))
 	return err
 }
 
@@ -241,8 +241,8 @@ func GHError(err error) string {
 	return err.Error()
 }
 
-// AgentStarted is when the agent in the worktree dir started. agentctl
-// writes .agentctl/task each time it starts an agent, also in a worktree
+// AgentStarted is when the agent in the worktree dir started. Hagos
+// writes .hagos/task each time it starts an agent, also in a worktree
 // it opens again. Without it (an empty task), it is when git made the
 // worktree: git worktree add writes the .git file once. ok is false when
 // it has neither, as in a main checkout, where .git is a folder.

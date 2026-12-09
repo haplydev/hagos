@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/sent"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/sent"
 )
 
 // ship pushes a worktree's branch and opens a PR for it (a draft with --draft) (or pushes to
@@ -60,7 +60,7 @@ func (a *app) ship(args []string) error {
 
 	pr := findPR(t.path, t.branch)
 	if pr != nil && pr.State == "MERGED" {
-		return fmt.Errorf("%s was already merged in PR #%d; clean it up with: agentctl gc", name, pr.Number)
+		return fmt.Errorf("%s was already merged in PR #%d; clean it up with: hagos gc", name, pr.Number)
 	}
 	newPR := pr == nil || pr.State != "OPEN"
 	if err := a.capShip(t, pr, newPR); err != nil {
@@ -77,9 +77,9 @@ func (a *app) ship(args []string) error {
 	switch state := reviewState(t, false); {
 	case strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings"):
 		findings = state
-		fmt.Printf("Note: the last review of %s found %s and the code has not changed since (agentctl review %s --show).\n", name, state, name)
+		fmt.Printf("Note: the last review of %s found %s and the code has not changed since (hagos review %s --show).\n", name, state, name)
 	case state == "needed" || state == "outdated":
-		fmt.Printf("Note: %s has no up-to-date review (agentctl review %s).\n", name, name)
+		fmt.Printf("Note: %s has no up-to-date review (hagos review %s).\n", name, name)
 	}
 	if newPR && !a.o.dryRun && t.cfg.PRDescription != "commits" {
 		if err := a.writePRText(t, base); err != nil {
@@ -146,9 +146,9 @@ func (a *app) ship(args []string) error {
 	return nil
 }
 
-// agentEnvVar marks the tab of an agent agentctl started, so ship knows the
+// agentEnvVar marks the tab of an agent Hagos started, so ship knows the
 // agent runs it, also when its harness gives the command a terminal.
-const agentEnvVar = "AGENTCTL_AGENT"
+const agentEnvVar = "HAGOS_AGENT"
 
 // agentEnv is env for the agent's own tab: env and agentEnvVar.
 func agentEnv(env map[string]string) map[string]string {
@@ -162,7 +162,7 @@ func agentEnv(env map[string]string) map[string]string {
 
 // attended tells whether a person runs this: at a terminal, and not in an
 // agent's tab.
-func attended() bool { return interactive() && os.Getenv(agentEnvVar) == "" }
+func attended() bool { return interactive() && config.Getenv(agentEnvVar) == "" }
 
 // capShip holds a ship nobody watches (an agent, a loop, a script) to the
 // repo's autonomy level. Under draft it makes a new PR a draft. You, in a
@@ -175,9 +175,9 @@ func (a *app) capShip(t *target, pr *pullRequest, newPR bool) error {
 	if !attended() && !newPR {
 		if other, err := someoneElses(t.path, pr.Author); other {
 			if err != nil {
-				return fmt.Errorf("cannot tell whose PR %s is (%v), so an agent does not push to it. Run agentctl ship yourself in a terminal (not the agent's tab)", pr.URL, err)
+				return fmt.Errorf("cannot tell whose PR %s is (%v), so an agent does not push to it. Run hagos ship yourself in a terminal (not the agent's tab)", pr.URL, err)
 			}
-			return fmt.Errorf("%s is @%s's PR, not yours: agents do not push to other people's PRs. Run agentctl ship yourself in a terminal (not the agent's tab) if you mean to", pr.URL, pr.Author.Login)
+			return fmt.Errorf("%s is @%s's PR, not yours: agents do not push to other people's PRs. Run hagos ship yourself in a terminal (not the agent's tab) if you mean to", pr.URL, pr.Author.Login)
 		}
 	}
 	if attended() || t.cfg.Allows(config.AutonomyPR) {
@@ -186,9 +186,9 @@ func (a *app) capShip(t *target, pr *pullRequest, newPR bool) error {
 	level := t.cfg.AutonomyLevel()
 	switch {
 	case !t.cfg.Allows(config.AutonomyDraft):
-		return fmt.Errorf("autonomy = %s for %s: agents do not push or open PRs there. Run agentctl ship yourself in a terminal (not the agent's tab), or raise autonomy in config.toml", level, t.repo.Name)
+		return fmt.Errorf("autonomy = %s for %s: agents do not push or open PRs there. Run hagos ship yourself in a terminal (not the agent's tab), or raise autonomy in config.toml", level, t.repo.Name)
 	case !newPR && !pr.IsDraft:
-		return fmt.Errorf("autonomy = %s for %s: agents only push to draft PRs, and %s is ready for review. Run agentctl ship yourself in a terminal (not the agent's tab), or raise autonomy in config.toml", level, t.repo.Name, pr.URL)
+		return fmt.Errorf("autonomy = %s for %s: agents only push to draft PRs, and %s is ready for review. Run hagos ship yourself in a terminal (not the agent's tab), or raise autonomy in config.toml", level, t.repo.Name, pr.URL)
 	case newPR && !a.o.draft:
 		fmt.Printf("autonomy = %s for %s: this opens a draft PR.\n", level, t.repo.Name)
 		a.o.draft = true
@@ -346,7 +346,7 @@ func defaultBranch(t *target) string {
 	return "main"
 }
 
-const prFile = ".agentctl/pr.md"
+const prFile = ".hagos/pr.md"
 
 var defaultPRPrompt = `Write the pull request text for branch {branch}, for the person who will review it. It covers the commits since {base} (git diff {base}...HEAD).{issue}
 
@@ -377,7 +377,7 @@ Evidence: show that the change works. Name the exact test that failed before and
 
 Merge Danger: a two-way door is cheap to roll back; data migrations, deletes and other changes that are hard to undo are one-way doors. The blast radius is what could break: other callers, users, layout, mobile and so on.
 
-Skip preambles and keep the text short. Use the words from this repo's GLOSSARY.md if it has one. Do not write "Fixes" lines; agentctl adds the issue link. Do not change code, do not commit {pr_file}, do not push and do not open the PR: agentctl ship does that.`
+Skip preambles and keep the text short. Use the words from this repo's GLOSSARY.md if it has one. Do not write "Fixes" lines; Hagos adds the issue link. Do not change code, do not commit {pr_file}, do not push and do not open the PR: hagos ship does that.`
 
 // writePRText asks the agent that wrote the code to write the PR text into
 // prFile, and waits for it. With no agent, the text comes from the commits.

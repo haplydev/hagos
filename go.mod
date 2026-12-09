@@ -1,4 +1,4 @@
-module github.com/hanse/agentctl
+module github.com/haplydev/hagos
 
 go 1.27.1
 

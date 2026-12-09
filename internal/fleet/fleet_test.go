@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "agentctl-fleet-test-*")
+	dir, err := os.MkdirTemp("", "hagos-fleet-test-*")
 	if err != nil {
 		panic(err)
 	}
@@ -136,11 +136,11 @@ func TestBusyLess(t *testing.T) {
 }
 
 func TestMachinesFor(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINES", `[{"id":"a1","label":"vm-1","target":"vm-1","session":"default","enabled":true},
+	t.Setenv("HAGOS_MACHINES", `[{"id":"a1","label":"vm-1","target":"vm-1","session":"default","enabled":true},
 		{"id":"a2","label":"vm-2","target":"vm-2","session":"default","enabled":true},
 		{"id":"a3","label":"old","target":"old","session":"default","enabled":false},
 		{"id":"a4","label":"herdr-only","target":"x","session":"default","enabled":true}]`)
-	t.Setenv("AGENTCTL_PROTOCOL", "")
+	t.Setenv("HAGOS_PROTOCOL", "")
 	cfg := config.Default()
 	cfg.Machines = map[string]config.MachineConfig{"vm-1": {Group: "hetzner"}, "vm-2": {Group: "hetzner"}}
 	names := func(ms []Machine) []string {
@@ -172,8 +172,8 @@ func TestMachinesFor(t *testing.T) {
 }
 
 func TestMachinesFromConfigWithoutHerdr(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINES", "[]") // herdr knows nothing
-	t.Setenv("AGENTCTL_PROTOCOL", "")
+	t.Setenv("HAGOS_MACHINES", "[]") // herdr knows nothing
+	t.Setenv("HAGOS_PROTOCOL", "")
 	cfg := config.Default()
 	cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "dev@vm-1"}, "hand-written": {}, "local": {Account: "work"}}
 	ms := Machines(cfg)
@@ -323,8 +323,8 @@ func TestRemoteNotifierPlanReady(t *testing.T) {
 }
 
 func TestPlaceOnPool(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINES", "[]")
-	t.Setenv("AGENTCTL_PROTOCOL", "")
+	t.Setenv("HAGOS_MACHINES", "[]")
+	t.Setenv("HAGOS_PROTOCOL", "")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	cfg := config.Default()
 	cfg.Pools = map[string]config.PoolConfig{"cloud": {Create: "c", Destroy: "d", Max: 2}}
@@ -352,9 +352,9 @@ func TestPlaceOnPool(t *testing.T) {
 // given no room, so the machine is not deleted under the start.
 func TestPlaceClaimsOnPoolMachine(t *testing.T) {
 	membersHome(t)
-	t.Setenv("AGENTCTL_PROTOCOL", "")
+	t.Setenv("HAGOS_PROTOCOL", "")
 	calls := filepath.Join(t.TempDir(), "calls")
-	t.Setenv("AGENTCTL_SSH", writeScript(t, `#!/bin/sh
+	t.Setenv("HAGOS_SSH", writeScript(t, `#!/bin/sh
 echo "$*" >> `+calls+`
 case "$*" in
 *claim*) cat >/dev/null; echo '{"id":"0123456789abcdef","agents":0,"working":0}' ;;

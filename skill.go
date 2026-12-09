@@ -5,21 +5,21 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/hanse/agentctl/internal/harness"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
-// The agentctl skill tells Claude inside agentctl worktrees what it can do
-// for you (destroy itself, ship, review, dev). agentctl keeps it installed
-// in ~/.claude/skills/agentctl and up to date with this build.
+// The Hagos skill tells Claude inside Hagos worktrees what it can do
+// for you (destroy itself, ship, review, dev). Hagos keeps it installed
+// in ~/.claude/skills/hagos and up to date with this build.
 
 //go:embed skill/SKILL.md
 var skillText string
 
-// The agentctl extension gives harnesses that take one (pi) a /destroy
-// command that runs agentctl destroy without asking the model. Claude Code
-// gets its /destroy from the agentctl-destroy mod (make plugin).
+// The Hagos extension gives harnesses that take one (pi) a /destroy
+// command that runs hagos destroy without asking the model. Claude Code
+// gets its /destroy from the hagos-destroy mod (make plugin).
 //
-//go:embed pi-extension/agentctl.ts
+//go:embed pi-extension/hagos.ts
 var extensionText string
 
 // skillPaths are where the harnesses look for user skills (all take the
@@ -35,7 +35,7 @@ func skillPaths() []string {
 	return paths
 }
 
-// extensionPaths are where the agentctl extension goes, for the harnesses
+// extensionPaths are where the Hagos extension goes, for the harnesses
 // that take it and are set up.
 func extensionPaths() []string {
 	home, _ := os.UserHomeDir()
@@ -48,7 +48,7 @@ func extensionPaths() []string {
 	return paths
 }
 
-// agentFile is a file agentctl keeps up to date for a harness: the skill or
+// agentFile is a file Hagos keeps up to date for a harness: the skill or
 // the extension.
 type agentFile struct{ path, text string }
 

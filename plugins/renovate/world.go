@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// world is what the plugin reads and changes outside itself: agentctl, git,
+// world is what the plugin reads and changes outside itself: Hagos, git,
 // gh and claude. Tests replace run.
 type world struct {
 	run   func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
@@ -51,21 +51,21 @@ func firstWord(args []string) string {
 	return args[0]
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// Hagos is the Hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// repo is one repo agentctl knows: its checkout and its autonomy level.
+// repo is one repo Hagos knows: its checkout and its autonomy level.
 type repo struct {
 	Path     string
-	Autonomy string // local, draft, pr, automerge; "" from an agentctl before autonomy, which has no ceiling
+	Autonomy string // local, draft, pr, automerge; "" from a Hagos before autonomy, which has no ceiling
 }
 
-// autonomyLevels are agentctl's autonomy levels, from least to most.
+// autonomyLevels are Hagos' autonomy levels, from least to most.
 var autonomyLevels = []string{"local", "draft", "pr", "automerge"}
 
 // allows tells whether the repo's autonomy level is level or more. An
@@ -78,9 +78,9 @@ func (r repo) allows(level string) bool {
 	return have >= 0 && have >= slices.Index(autonomyLevels, level)
 }
 
-// repoPaths is each repo agentctl knows, by name.
+// repoPaths is each repo Hagos knows, by name.
 func (w *world) repoPaths(ctx context.Context) (map[string]repo, error) {
-	out, err := w.run(ctx, "", "", agentctl(), "repos", "-o", "json")
+	out, err := w.run(ctx, "", "", hagos(), "repos", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +92,7 @@ func (w *world) repoPaths(ctx context.Context) (map[string]repo, error) {
 		} `json:"repos"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("agentctl repos -o json: %w (is agentctl older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? make install)", err)
 	}
 	repos := map[string]repo{}
 	for _, x := range r.Repos {

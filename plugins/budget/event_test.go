@@ -107,11 +107,11 @@ func TestNotifyOff(t *testing.T) {
 	}
 }
 
-// A notification that fails is an error, so agentctl sends the event
+// A notification that fails is an error, so Hagos sends the event
 // again, and it is not kept as sent.
 func TestNotifyFailsTriesAgain(t *testing.T) {
 	setup(t)
-	f := &fake{notifyErr: errors.New("agentctl notify: no")}
+	f := &fake{notifyErr: errors.New("hagos notify: no")}
 	if _, err := sendEvent(t, f, cfgMax(30), doneOver); err == nil {
 		t.Fatal("no error")
 	}

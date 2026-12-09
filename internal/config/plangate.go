@@ -7,7 +7,7 @@ import (
 )
 
 // The plan_gate levels, from least to most. Work the gate is on for
-// writes its plan to .agentctl/plan.md first and waits for a go-ahead
+// writes its plan to .hagos/plan.md first and waits for a go-ahead
 // (docs/knowledge-plan.md).
 const (
 	PlanGateOff        = "off"        // no work writes a plan first
@@ -48,14 +48,14 @@ func (c Config) PlanGateLine() string {
 }
 
 // setPlanGate applies plan_gate from the layer being applied. The repo's
-// own .agentctl.toml and a worktree's options (-c) can only make it
+// own .hagos.toml and a worktree's options (-c) can only make it
 // stricter: the repo and the agent can write those, and must not take the
 // gate off their own work.
 func (c *Config) setPlanGate(level string) error {
 	if !slices.Contains(PlanGateLevels, level) {
 		return fmt.Errorf("plan_gate: %q is not %s", level, strings.Join(PlanGateLevels, ", "))
 	}
-	from := map[string]string{"hub": HubConfigFile, "own": "config.toml", "local": ".agentctl.toml", "worktree": "-c"}[c.layer]
+	from := map[string]string{"hub": HubConfigFile, "own": "config.toml", "local": ".hagos.toml", "worktree": "-c"}[c.layer]
 	if c.table != "" {
 		from += " [" + c.table + "]"
 	}

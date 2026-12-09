@@ -108,7 +108,7 @@ func TestParseLink(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	c := (&fakeSlack{}).serve(t)
 	cfg := config{Channels: map[string]string{"team-checkout": "myapp"}}
 
@@ -143,7 +143,7 @@ func TestResolve(t *testing.T) {
 }
 
 func TestWatch(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	f := &fakeSlack{}
 	c := f.serve(t)
 	cfg := config{Emoji: "eyes", Channels: map[string]string{"C123": "myapp"}}
@@ -196,7 +196,7 @@ func TestWatch(t *testing.T) {
 }
 
 func TestDoctor(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	c := (&fakeSlack{}).serve(t)
 	var out bytes.Buffer
 	if err := doctorWith(c, json.NewEncoder(&out), config{}); err != nil {
@@ -214,7 +214,7 @@ func TestDoctor(t *testing.T) {
 }
 
 func TestConfig(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"emoji":":robot_face:","poll":2,"channels":{"#general":"web"}}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"emoji":":robot_face:","poll":2,"channels":{"#general":"web"}}`)
 	c, err := loadConfig()
 	if err != nil || c.Emoji != "robot_face" || c.Poll != 10 {
 		t.Errorf("config = %+v, %v", c, err)
@@ -222,14 +222,14 @@ func TestConfig(t *testing.T) {
 	if r := c.repoFor(channel{ID: "C1", Name: "general"}); r != "web" {
 		t.Errorf("repo = %q", r)
 	}
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
+	t.Setenv("HAGOS_PLUGIN_CONFIG", "")
 	if c, _ := loadConfig(); c.Emoji != "eyes" || c.Poll != 30 {
 		t.Errorf("defaults = %+v", c)
 	}
 }
 
 func TestEvent(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	f := &fakeSlack{}
 	c := f.serve(t)
 	ev := func(id, typ, plugin, link string) *strings.Reader {
@@ -294,7 +294,7 @@ func TestEvent(t *testing.T) {
 		t.Errorf("postMessage = %v", p)
 	}
 
-	// The same event again (agentctl was unsure it went), or a new pr event
+	// The same event again (Hagos was unsure it went), or a new pr event
 	// for the same PR: not posted twice.
 	_ = handleEvent(c, cfg, ev("2", "pr", "slack", reply))
 	_ = handleEvent(c, cfg, ev("2b", "pr", "slack", root))

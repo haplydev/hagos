@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// world is what the plugin reads and changes outside itself: agentctl and
+// world is what the plugin reads and changes outside itself: Hagos and
 // claude. Tests replace run.
 type world struct {
 	run func(ctx context.Context, stdin, name string, args ...string) (string, error)
@@ -45,12 +45,12 @@ func firstWord(args []string) string {
 	return args[0]
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// Hagos is the Hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
 // task is what a worktree was started with, as events and info give it.
@@ -86,7 +86,7 @@ type pr struct {
 	Title  string `json:"title,omitempty"`
 }
 
-// info is the part of `agentctl info -o json` we use.
+// info is the part of `hagos info -o json` we use.
 type info struct {
 	Name    string     `json:"name"`
 	Machine string     `json:"machine"`
@@ -95,7 +95,7 @@ type info struct {
 	Started *time.Time `json:"started_at"` // when the worktree got its task
 	Task    *task      `json:"task"`
 	// Autonomy is the worktree's level: local, draft, pr or automerge.
-	// "" is an agentctl from before it, which has no ceiling.
+	// "" is a Hagos from before it, which has no ceiling.
 	Autonomy string `json:"autonomy"`
 	Agent    *struct {
 		Kind   string `json:"kind"`
@@ -106,9 +106,9 @@ type info struct {
 		Truncated bool       `json:"truncated"`
 		At        *time.Time `json:"at"`
 	} `json:"last_reply"`
-	// PlanGate is off, unattended or all; "" is an agentctl from before it.
+	// PlanGate is off, unattended or all; "" is a Hagos from before it.
 	PlanGate string `json:"plan_gate"`
-	Plan     *plan  `json:"plan"` // what the agent wrote to .agentctl/plan.md
+	Plan     *plan  `json:"plan"` // what the agent wrote to .hagos/plan.md
 }
 
 // plan is info's plan.
@@ -130,13 +130,13 @@ func (in *info) waitsOnPlan() bool {
 }
 
 func (w *world) info(ctx context.Context, name string) (*info, error) {
-	out, err := w.run(ctx, "", agentctl(), "info", name, "-o", "json")
+	out, err := w.run(ctx, "", hagos(), "info", name, "-o", "json")
 	if err != nil {
 		return nil, err
 	}
 	var in info
 	if err := json.Unmarshal([]byte(out), &in); err != nil {
-		return nil, fmt.Errorf("agentctl info -o json: %w (is agentctl older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos info -o json: %w (is Hagos older than this plugin? make install)", err)
 	}
 	return &in, nil
 }
@@ -144,14 +144,14 @@ func (w *world) info(ctx context.Context, name string) (*info, error) {
 // prompt sends text to the agent in the worktree, and does not wait: the
 // event hook has 30 seconds.
 func (w *world) prompt(ctx context.Context, name, text string) error {
-	_, err := w.run(ctx, "", agentctl(), "prompt", name, text)
+	_, err := w.run(ctx, "", hagos(), "prompt", name, text)
 	return err
 }
 
-// notify shows a notification here and on the phone, with agentctl notify.
+// notify shows a notification here and on the phone, with hagos notify.
 func (w *world) notify(ctx context.Context, title, body string) error {
 	data, _ := json.Marshal(map[string]string{"title": title, "body": body})
-	_, err := w.run(ctx, string(data), agentctl(), "notify")
+	_, err := w.run(ctx, string(data), hagos(), "notify")
 	return err
 }
 
@@ -175,7 +175,7 @@ func (w *world) notes(ctx context.Context, repo string) ([]note, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, notesTimeout)
 	defer cancel()
-	out, err := w.run(ctx, "", agentctl(), "plugin", "lessons", "notes", repo, "-o", "json")
+	out, err := w.run(ctx, "", hagos(), "plugin", "lessons", "notes", repo, "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +183,7 @@ func (w *world) notes(ctx context.Context, repo string) ([]note, error) {
 		Notes []note `json:"notes"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("agentctl plugin lessons notes -o json: %w", err)
+		return nil, fmt.Errorf("hagos plugin lessons notes -o json: %w", err)
 	}
 	return r.Notes, nil
 }
@@ -195,7 +195,7 @@ var decidePrompt string
 var planPrompt string
 
 // askTimeout is how long the model may take. The event hook has 30
-// seconds in all, and agentctl info takes a few of them.
+// seconds in all, and hagos info takes a few of them.
 const askTimeout = 20 * time.Second
 
 // question is what the model judges. It goes as JSON, so text in it cannot

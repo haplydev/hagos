@@ -17,15 +17,15 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // The archive keeps what a worktree's agent did after the worktree is gone
 // (destroy, gc, auto gc, the phone): a record of the work and a copy of the
-// .agentctl folder (task, prompts, reviews, PR text, PR comments and
+// .hagos folder (task, prompts, reviews, PR text, PR comments and
 // replies, uploads). One folder per removed worktree, in
 // <state>/archive/<repo>/<name>-<time>/, kept archiveDays days.
 
@@ -34,14 +34,14 @@ const (
 	archiveRecord   = "record.json"
 	archiveFilesDir = "files"
 
-	// Limits on what is copied from .agentctl, which anything in the
+	// Limits on what is copied from .hagos, which anything in the
 	// worktree can write to.
 	archiveFileMax  = 5 << 20
 	archiveTotalMax = 25 << 20
 	archiveFilesMax = 1000
 )
 
-// archiveSkip are files in .agentctl that say nothing about the work.
+// archiveSkip are files in .hagos that say nothing about the work.
 var archiveSkip = map[string]bool{"destroy": true, "share.json": true}
 
 // archived is what the archive keeps about a removed worktree.
@@ -67,12 +67,12 @@ type archived struct {
 	Work      workSummary      `json:"work"`
 	LastReply *infoReply       `json:"last_reply,omitempty"`
 	// YourMessages is what you wrote to the agent after its first prompt,
-	// from its session logs: the prompts agentctl sent (sent.jsonl) are
+	// from its session logs: the prompts Hagos sent (sent.jsonl) are
 	// left out. Left out when you wrote nothing, or its harness has no log
-	// agentctl reads (Codex).
+	// Hagos reads (Codex).
 	YourMessages []yourMessage `json:"your_messages,omitempty"`
 	Sessions     []string      `json:"sessions,omitempty"` // the agent's session logs; the harness may delete them later
-	Files        []string      `json:"files"`              // copied from .agentctl, into files/
+	Files        []string      `json:"files"`              // copied from .hagos, into files/
 	Reviews      []string      `json:"reviews"`            // of Files: review.md, self-review.md and the earlier ones
 	Skipped      []string      `json:"skipped,omitempty"`  // left out, with why
 
@@ -88,7 +88,7 @@ type archivedPR struct {
 
 func archiveRoot() string { return filepath.Join(config.StateDir(), "archive") }
 
-// archiveWorktree saves t's record and .agentctl files in the archive and
+// archiveWorktree saves t's record and .hagos files in the archive and
 // returns the folder. kind is the agent's Herdr kind and issue its issue,
 // both found while its workspace was open. Run it before the worktree is
 // removed; nothing in the worktree changes.
@@ -134,7 +134,7 @@ func archiveWorktree(t *target, kind string, issue Task, why string) (string, er
 		return "", err
 	}
 	defer os.RemoveAll(tmp) // gone after the rename; left only on failure
-	rec.Files, rec.Skipped = copyAgentctlFiles(t.path, filepath.Join(tmp, archiveFilesDir))
+	rec.Files, rec.Skipped = copyHagosFiles(t.path, filepath.Join(tmp, archiveFilesDir))
 	if more > 0 {
 		rec.Skipped = append(rec.Skipped, fmt.Sprintf("%d more of your messages (more than %d)", more, yourMessagesMax))
 	}
@@ -170,22 +170,22 @@ func archiveSafe(s string) string {
 	return s
 }
 
-// copyAgentctlFiles copies the regular files in the worktree's .agentctl
+// copyHagosFiles copies the regular files in the worktree's .hagos
 // folder into dst. Anything in the worktree may have written them, so it
 // reads through os.Root (a link can not lead outside the worktree), skips
 // links, and stops at the size and count limits. Reviews go first, so big
 // uploads can not push them out. It returns the files it copied and the
 // ones it left out, with why.
-func copyAgentctlFiles(worktree, dst string) (copied, skipped []string) {
+func copyHagosFiles(worktree, dst string) (copied, skipped []string) {
 	copied = []string{}
 	root, err := os.OpenRoot(worktree)
 	if err != nil {
 		return copied, nil
 	}
 	defer root.Close()
-	sub, err := root.OpenRoot(".agentctl")
+	sub, err := root.OpenRoot(".hagos")
 	if err != nil {
-		return copied, nil // no .agentctl folder
+		return copied, nil // no .hagos folder
 	}
 	defer sub.Close()
 	type file struct {
@@ -237,7 +237,7 @@ func copyAgentctlFiles(worktree, dst string) (copied, skipped []string) {
 	return copied, skipped
 }
 
-// isReviewFile: the reviews and self-reviews in .agentctl, now and earlier.
+// isReviewFile: the reviews and self-reviews in .hagos, now and earlier.
 func isReviewFile(p string) bool {
 	return p == "review.md" || p == "self-review.md" ||
 		strings.HasPrefix(p, "reviews/") || strings.HasPrefix(p, "self-reviews/")
@@ -372,7 +372,7 @@ func findArchived(all []archived, q string) (archived, bool) {
 	return archived{}, false
 }
 
-// archiveCmd is `agentctl archive [list|show <name>] [--all] [-o json]`.
+// archiveCmd is `hagos archive [list|show <name>] [--all] [-o json]`.
 func (a *app) archiveCmd(args []string) error {
 	sub := "list"
 	if len(args) > 0 {
@@ -388,7 +388,7 @@ func (a *app) archiveCmd(args []string) error {
 	switch sub {
 	case "list", "ls":
 		if len(args) > 0 {
-			return errors.New("usage: agentctl archive [list] [--all] [-o json]")
+			return errors.New("usage: hagos archive [list] [--all] [-o json]")
 		}
 		recs := loadArchive(repo)
 		if a.o.output == "json" {
@@ -401,7 +401,7 @@ func (a *app) archiveCmd(args []string) error {
 		return nil
 	case "show":
 		if len(args) != 1 {
-			return errors.New("usage: agentctl archive show <name>[@machine] [-o json] (a name from agentctl archive)")
+			return errors.New("usage: hagos archive show <name>[@machine] [-o json] (a name from hagos archive)")
 		}
 		// This repo's first: another repo may have a worktree by that name.
 		rec, ok := findArchived(loadArchive(repo), args[0])
@@ -409,7 +409,7 @@ func (a *app) archiveCmd(args []string) error {
 			rec, ok = findArchived(loadArchive(""), args[0])
 		}
 		if !ok {
-			return fmt.Errorf("nothing in the archive is called %s (agentctl archive --all lists it)", args[0])
+			return fmt.Errorf("nothing in the archive is called %s (hagos archive --all lists it)", args[0])
 		}
 		if a.o.output == "json" {
 			return printJSON(archivedShow{archived: rec, Learned: archivedLearned(rec)})

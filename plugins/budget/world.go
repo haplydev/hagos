@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// world is what the plugin reads and changes outside itself: agentctl.
+// world is what the plugin reads and changes outside itself: Hagos.
 // Tests replace run.
 type world struct {
 	run func(ctx context.Context, stdin, name string, args ...string) (string, error)
@@ -36,15 +36,15 @@ func execRun(ctx context.Context, stdin, name string, args ...string) (string, e
 	return out.String(), nil
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// Hagos is the Hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// planLimits is one tool's plan limits, as agentctl usage -o json gives
+// planLimits is one tool's plan limits, as hagos usage -o json gives
 // them.
 type planLimits struct {
 	Tool    string       `json:"tool"`
@@ -59,7 +59,7 @@ type planWindow struct {
 }
 
 func (w *world) limits(ctx context.Context) ([]planLimits, error) {
-	out, err := w.run(ctx, "", agentctl(), "usage", "-o", "json")
+	out, err := w.run(ctx, "", hagos(), "usage", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -67,12 +67,12 @@ func (w *world) limits(ctx context.Context) ([]planLimits, error) {
 		Limits []planLimits `json:"limits"`
 	}
 	if err := json.Unmarshal([]byte(out), &u); err != nil {
-		return nil, fmt.Errorf("agentctl usage -o json: %w", err)
+		return nil, fmt.Errorf("hagos usage -o json: %w", err)
 	}
 	return u.Limits, nil
 }
 
-// loop is a loop as agentctl loop list -o json gives it.
+// loop is a loop as hagos loop list -o json gives it.
 type loop struct {
 	Key    string `json:"key"` // repo/name
 	Paused bool   `json:"paused"`
@@ -83,13 +83,13 @@ type loop struct {
 // loops is the loops this machine's config knows. A hub's list has the
 // loops other machines run too, but their paused state lives there.
 func (w *world) loops(ctx context.Context) ([]loop, error) {
-	out, err := w.run(ctx, "", agentctl(), "loop", "list", "-o", "json")
+	out, err := w.run(ctx, "", hagos(), "loop", "list", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
 	var loops []loop
 	if err := json.Unmarshal([]byte(out), &loops); err != nil {
-		return nil, fmt.Errorf("agentctl loop list -o json: %w", err)
+		return nil, fmt.Errorf("hagos loop list -o json: %w", err)
 	}
 	return loops, nil
 }
@@ -103,13 +103,13 @@ func (w *world) pause(ctx context.Context, key string, pause bool) error {
 	if pause {
 		sub = "pause"
 	}
-	_, err := w.run(ctx, "", agentctl(), "loop", sub, key)
+	_, err := w.run(ctx, "", hagos(), "loop", sub, key)
 	return err
 }
 
-// notify shows a notification here and on the phone, with agentctl notify.
+// notify shows a notification here and on the phone, with hagos notify.
 func (w *world) notify(ctx context.Context, title, body string) error {
 	data, _ := json.Marshal(map[string]string{"title": title, "body": body})
-	_, err := w.run(ctx, string(data), agentctl(), "notify")
+	_, err := w.run(ctx, string(data), hagos(), "notify")
 	return err
 }

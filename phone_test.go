@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 func TestToPhoneGCItemsUsesOwnerName(t *testing.T) {
@@ -16,10 +16,10 @@ func TestToPhoneGCItemsUsesOwnerName(t *testing.T) {
 		{
 			t: &target{
 				repo: &git.Repo{
-					Primary: "/Users/me/dev/github.com/hanse/agentctl",
-					Name:    "agentctl",
+					Primary: "/Users/me/dev/github.com/haplydev/hagos",
+					Name:    "hagos",
 				},
-				path: "/Users/me/dev/github.com/hanse/agentctl/.worktrees/fix-bug",
+				path: "/Users/me/dev/github.com/haplydev/hagos/.worktrees/fix-bug",
 			},
 			reason: "PR #101 merged",
 		},
@@ -28,8 +28,8 @@ func TestToPhoneGCItemsUsesOwnerName(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("len = %d, want 1", len(got))
 	}
-	if got[0].Name != "fix-bug" || got[0].Repo != "hanse/agentctl" || got[0].Why != "PR #101 merged" {
-		t.Errorf("got %+v, want Name=fix-bug Repo=hanse/agentctl", got[0])
+	if got[0].Name != "fix-bug" || got[0].Repo != "haplydev/hagos" || got[0].Why != "PR #101 merged" {
+		t.Errorf("got %+v, want Name=fix-bug Repo=haplydev/hagos", got[0])
 	}
 }
 
@@ -42,7 +42,7 @@ func TestNewPhoneServerServesEmbeddedApp(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET / status = %d, want 200", rec.Code)
 	}
-	if !strings.Contains(rec.Body.String(), "agentctl") {
+	if !strings.Contains(rec.Body.String(), "hagos") {
 		t.Errorf("GET / body missing expected app content")
 	}
 }

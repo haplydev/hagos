@@ -1,12 +1,12 @@
-// Command agentctl-ask is the agentctl plugin that answers questions about
-// your code across all your repos: `agentctl ask "where do we check the
+// Command hagos-ask is the hagos plugin that answers questions about
+// your code across all your repos: `hagos ask "where do we check the
 // session token?"`. It keeps a short wiki per repo (what it is, its main
 // parts, how to run and test it), written by a read-only agent and made
 // again when a PR is merged. A question goes to the repos whose wikis fit,
 // where a read-only agent looks, and the answer comes with links to the
 // files. No worktree is made: the agents read a copy of the default branch
-// (git archive) in the plugin's state folder. It talks to agentctl as
-// docs/plugins-plan.md says, and does not import agentctl.
+// (git archive) in the plugin's state folder. It talks to Hagos as
+// docs/plugins-plan.md says, and does not import Hagos.
 package main
 
 import (
@@ -21,23 +21,23 @@ import (
 	"syscall"
 )
 
-const usage = `agentctl-ask: the agentctl plugin that answers questions about your code across all your repos
+const usage = `hagos-ask: the hagos plugin that answers questions about your code across all your repos
 
-  agentctl-ask ask [--repo a,b] [-o json] <question>
+  hagos-ask ask [--repo a,b] [-o json] <question>
                                pick the repos that fit from the wikis, let a read-only agent
                                look in them, and print the answer with links to the files
-  agentctl-ask wiki [repo]     the repos and their wikis, or the wiki of one repo
-  agentctl-ask wiki --make <repo>
+  hagos-ask wiki [repo]     the repos and their wikis, or the wiki of one repo
+  hagos-ask wiki --make <repo>
                                make the wiki of a repo now
-  agentctl-ask doctor          check claude, git and the config
-  agentctl-ask event           mark the wiki of a repo with a merged PR as old (the watch service runs it)
-  agentctl-ask watch           make the wikis that are missing or old (the watch service runs it)
-  agentctl-ask phone           start a question from the phone app (agentctl runs it)
-  agentctl-ask describe        what this plugin can do
+  hagos-ask doctor          check claude, git and the config
+  hagos-ask event           mark the wiki of a repo with a merged PR as old (the watch service runs it)
+  hagos-ask watch           make the wikis that are missing or old (the watch service runs it)
+  hagos-ask phone           start a question from the phone app (Hagos runs it)
+  hagos-ask describe        what this plugin can do
 
-Run them as agentctl plugin ask <command>; agentctl ask <question> is short for
-agentctl plugin ask ask <question>. Asking works without the config, from the
-READMEs. Turn it on in ~/.config/agentctl/config.toml to get the wikis:
+Run them as hagos plugin ask <command>; hagos ask <question> is short for
+hagos plugin ask ask <question>. Asking works without the config, from the
+READMEs. Turn it on in ~/.config/hagos/config.toml to get the wikis:
 
   [plugins.ask]
   model = "sonnet"       # the model that answers; default sonnet
@@ -47,7 +47,7 @@ READMEs. Turn it on in ~/.config/agentctl/config.toml to get the wikis:
   every_hours = 24       # a wiki is made again at most this often after a merge; default 24
 `
 
-// config is [plugins.ask], which agentctl gives as JSON.
+// config is [plugins.ask], which Hagos gives as JSON.
 type config struct {
 	Model      string   `json:"model"`
 	WikiModel  string   `json:"wiki_model"`
@@ -56,13 +56,13 @@ type config struct {
 	EveryHours int      `json:"every_hours"`
 
 	// on is false when the config does not turn the plugin on (you run
-	// agentctl ask without [plugins.ask]): no watch makes wikis then.
+	// hagos ask without [plugins.ask]): no watch makes wikis then.
 	on bool
 }
 
 func loadConfig() (config, error) {
-	c := config{on: os.Getenv("AGENTCTL_PLUGIN_ON") != "false"}
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	c := config{on: os.Getenv("HAGOS_PLUGIN_ON") != "false"}
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.ask] config: %w", err)
 		}
@@ -164,7 +164,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`

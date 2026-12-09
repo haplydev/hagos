@@ -7,16 +7,16 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
-// configCmd prints the config agentctl uses here (defaults merged with every
+// configCmd prints the config Hagos uses here (defaults merged with every
 // file that applies), or opens the home config in an editor.
 //
-//	agentctl config            the current repo (or the home config outside one),
+//	hagos config            the current repo (or the home config outside one),
 //	                           in a worktree with its own options (-c)
-//	agentctl config -r myapp   another repo
-//	agentctl config edit       open ~/.config/agentctl/config.toml
+//	hagos config -r myapp   another repo
+//	hagos config edit       open ~/.config/hagos/config.toml
 func (a *app) configCmd(args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
@@ -25,7 +25,7 @@ func (a *app) configCmd(args []string) error {
 		case "init":
 			return a.configInit()
 		}
-		return errors.New("usage: agentctl config [edit | init [--local] [--yes]] [--repo NAME]")
+		return errors.New("usage: hagos config [edit | init [--local] [--yes]] [--repo NAME]")
 	}
 
 	cfg, where := a.cfg, "outside a repo"
@@ -42,7 +42,7 @@ func (a *app) configCmd(args []string) error {
 		where = a.r.Name
 	}
 
-	fmt.Printf("# agentctl config for %s\n", where)
+	fmt.Printf("# hagos config for %s\n", where)
 	if len(cfg.Sources) == 0 {
 		fmt.Println("# read from: (only defaults)")
 	} else {
@@ -76,7 +76,7 @@ func editConfig() error {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		starter := "# agentctl config. All keys: examples/config.toml in the agentctl repo.\n\n# [repos.myapp]\n# dev = \"npm run dev\"\n"
+		starter := "# hagos config. All keys: examples/config.toml in the Hagos repo.\n\n# [repos.myapp]\n# dev = \"npm run dev\"\n"
 		if err := os.WriteFile(path, []byte(starter), 0o644); err != nil {
 			return err
 		}

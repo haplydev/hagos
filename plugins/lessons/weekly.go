@@ -18,12 +18,12 @@ import (
 )
 
 // lessonRun is one weekly agent: what it gets. It is kept on disk, so
-// resolve can give it to the agent when agentctl starts it, and the merged
+// resolve can give it to the agent when Hagos starts it, and the merged
 // event of its PR can tell which kinds got a rule.
 type lessonRun struct {
 	ID     string    `json:"id"`
 	Repo   string    `json:"repo"`  // as events name it: owner/name
-	Local  string    `json:"local"` // as agentctl repos names it
+	Local  string    `json:"local"` // as hagos repos names it
 	Slot   time.Time `json:"slot"`  // the week's day and hour
 	Made   time.Time `json:"made"`
 	Groups []group   `json:"groups"`           // kinds of mistakes
@@ -51,7 +51,7 @@ type effect struct {
 }
 
 const (
-	runURLPrefix = "https://agentctl.invalid/lessons/"
+	runURLPrefix = "https://hagos.invalid/lessons/"
 	watchEvery   = 10 * time.Minute
 	retryAfter   = time.Hour // a repo the model failed on waits this long
 	groupTimeout = 3 * time.Minute
@@ -62,7 +62,7 @@ const (
 	effectMax    = 20  // rows of the table "Did the rules work?"
 )
 
-var errOutput = errors.New("agentctl stopped reading")
+var errOutput = errors.New("Hagos stopped reading")
 
 // lastSlot is the last time it was day at hour, now included.
 func lastSlot(now time.Time, day time.Weekday, hour int) time.Time {
@@ -74,7 +74,7 @@ func lastSlot(now time.Time, day time.Weekday, hour int) time.Time {
 }
 
 // runID names a repo's run for a week. The same week gives the same ID, so
-// agentctl, which remembers the key, starts it once.
+// Hagos, which remembers the key, starts it once.
 func runID(repo string, slot time.Time) string {
 	slug := strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(repo), "-"), "-")
 	return truncate(slug, 60) + "-" + hash(strings.ToLower(repo))[:6] + "-" + slot.Format("2006-01-02")
@@ -84,7 +84,7 @@ var runIDRe = regexp.MustCompile(`^[a-z0-9-]+$`)
 
 func runFile(id string) string { return filepath.Join(stateDir(), "runs", id+".json") }
 
-// start is one line for agentctl's watch service.
+// start is one line for Hagos' watch service.
 type start struct {
 	Start string `json:"start"`
 	Key   string `json:"key"`
@@ -131,7 +131,7 @@ type ticker struct {
 func (t *ticker) logf(format string, args ...any) { fmt.Fprintf(t.log, format+"\n", args...) }
 
 // tick starts this week's agents that have not started. It only returns an
-// error when agentctl stopped reading.
+// error when Hagos stopped reading.
 func (t *ticker) tick(ctx context.Context, now time.Time) error {
 	t.readPending(ctx, now)
 	slot := lastSlot(now, t.cfg.weekday, t.cfg.hour)
@@ -227,7 +227,7 @@ func (t *ticker) runRepo(ctx context.Context, rs *repoState, slot, now time.Time
 	var run *lessonRun
 	var all []group
 	// A run made before a crash, and maybe started: start the same one, so
-	// agentctl sees the same key and the findings are not grouped twice.
+	// Hagos sees the same key and the findings are not grouped twice.
 	if data, err := os.ReadFile(runFile(id)); err == nil {
 		run = &lessonRun{}
 		if err := json.Unmarshal(data, run); err != nil {
@@ -329,7 +329,7 @@ func effects(rs *repoState) []effect {
 	return out
 }
 
-// dropOldRuns removes the runs agentctl has long since started.
+// dropOldRuns removes the runs Hagos has long since started.
 func dropOldRuns(now time.Time) {
 	files, _ := filepath.Glob(filepath.Join(stateDir(), "runs", "*.json"))
 	for _, f := range files {
@@ -458,7 +458,7 @@ func choose(groups []group, min int) []group {
 //go:embed agent-prompt.md
 var agentPrompt string
 
-// resolved is what resolve gives agentctl for a weekly agent.
+// resolved is what resolve gives Hagos for a weekly agent.
 type resolved struct {
 	Title   string `json:"title"`
 	Repo    string `json:"repo,omitempty"`
@@ -466,7 +466,7 @@ type resolved struct {
 	Prompt  string `json:"prompt"`
 }
 
-// resolve gives agentctl what a weekly run found, as the agent's context
+// resolve gives Hagos what a weekly run found, as the agent's context
 // file, and the prompt that says what to do with it.
 func resolve(url string) (*resolved, error) {
 	id, ok := strings.CutPrefix(url, runURLPrefix)
@@ -631,7 +631,7 @@ func matchRepos(repos []*repoState, args []string) ([]*repoState, error) {
 	return out, nil
 }
 
-// show is `agentctl-lessons show [repo]`: the findings per repo, or the
+// show is `hagos-lessons show [repo]`: the findings per repo, or the
 // unused findings of one.
 func show(cfg config, args []string, out io.Writer) error {
 	unlock, err := lock()
@@ -715,7 +715,7 @@ func showEffect(rs *repoState, out io.Writer) error {
 	return tw.Flush()
 }
 
-// check is `agentctl-lessons check [repo]`: it groups the unused findings
+// check is `hagos-lessons check [repo]`: it groups the unused findings
 // now, and says what the weekly run would start. It starts and marks
 // nothing.
 func check(ctx context.Context, w *world, cfg config, args []string, out io.Writer) error {

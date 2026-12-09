@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // A loop's check is a cheap shell command that runs when the timer fires,

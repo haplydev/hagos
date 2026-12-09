@@ -20,7 +20,7 @@ const (
 // its learned.md are kept as facts at once, and what you wrote to its
 // agent waits for the watch, which asks the model which of it holds beyond
 // that task. It only returns an error when asking again can help (the
-// machine is away), as agentctl holds the plugin's next events until then.
+// machine is away), as Hagos holds the plugin's next events until then.
 func handleDestroyed(ctx context.Context, w *world, ev event, log io.Writer) error {
 	name, err := ev.target()
 	if err != nil {

@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 )
 
-// start is one line for agentctl's watch service: an agent on an issue.
+// start is one line for Hagos' watch service: an agent on an issue.
 type start struct {
 	Start  string            `json:"start"`
 	Key    string            `json:"key"`
@@ -24,7 +24,7 @@ type start struct {
 	Labels map[string]string `json:"labels"`
 }
 
-var errOutput = errors.New("agentctl stopped reading")
+var errOutput = errors.New("Hagos stopped reading")
 
 // kinds is what Sentry calls the issues that are news.
 var kinds = []string{"new", "regressed"}
@@ -190,7 +190,7 @@ func (r *round) run(ctx context.Context) error {
 	for _, f := range news {
 		text, ok := startText(f.is)
 		if !ok {
-			r.tellf(f.key+" bad", "%s: Sentry gave no short ID or link agentctl can start; skipped", f.name())
+			r.tellf(f.key+" bad", "%s: Sentry gave no short ID or link Hagos can start; skipped", f.name())
 			continue
 		}
 		if room <= 0 {
@@ -306,13 +306,13 @@ func (r *round) start(f found, text string, now time.Time) error {
 
 var (
 	numericRe = regexp.MustCompile(`^[0-9]{1,20}$`)
-	// shortIDRe is a Sentry short ID that agentctl reads as one: the
+	// shortIDRe is a Sentry short ID that Hagos reads as one: the
 	// project in capitals, then a suffix (MYAPP-WEB-3A).
 	shortIDRe = regexp.MustCompile(`^[A-Z][A-Z0-9_]*(-[A-Z0-9_]+)*-[A-Z0-9]+$`)
-	// linearLikeRe is a short ID agentctl may also take for a Linear
+	// linearLikeRe is a short ID Hagos may also take for a Linear
 	// issue (MYAPP-12): the agent would look in Linear first.
 	linearLikeRe = regexp.MustCompile(`^[A-Z][A-Z0-9]{0,9}-[0-9]+$`)
-	// permalinkRe is the link to an issue, which agentctl takes as Sentry
+	// permalinkRe is the link to an issue, which Hagos takes as Sentry
 	// when the host has "sentry" in it.
 	permalinkRe = regexp.MustCompile(`^https://[a-z0-9.-]*sentry[a-z0-9.-]*(:[0-9]+)?/(organizations/[a-z0-9_-]+/)?issues/([0-9]+)/?$`)
 )
@@ -333,8 +333,8 @@ func cleanShortID(s string) string {
 }
 
 // startText is what to start: the short ID, as you would type it, or the
-// issue's link when agentctl could read the ID as a Linear issue. Both come
-// from Sentry, and are checked, as they go on agentctl's command line.
+// issue's link when Hagos could read the ID as a Linear issue. Both come
+// from Sentry, and are checked, as they go on Hagos' command line.
 func startText(is issue) (string, bool) {
 	if id := cleanShortID(is.ShortID); id != "" && !linearLikeRe.MatchString(id) {
 		return id, true

@@ -19,20 +19,24 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
-// HTTPS for the local names. agentctl keeps its own certificate authority
-// in ~/.local/state/agentctl/ca, made the first time it is needed. It is
+// HTTPS for the local names. Hagos keeps its own certificate authority
+// in ~/.local/state/hagos/ca, made the first time it is needed. It is
 // name-constrained to .local: browsers reject anything it signs for another
-// domain, so trusting it (agentctl watch --trust) cannot be abused for real
+// domain, so trusting it (hagos watch --trust) cannot be abused for real
 // sites even if the key leaked. Leaf certificates are made in memory per repo
 // (*.camino.local + camino.local) the first time a name is asked for.
 
 func caDir() string        { return filepath.Join(config.StateDir(), "ca") }
 func caCertPath() string   { return filepath.Join(caDir(), "ca.pem") }
 func caKeyPath() string    { return filepath.Join(caDir(), "ca-key.pem") }
-func caCommonName() string { return "agentctl local CA (" + whoAmI() + ")" }
+func caCommonName() string { return "Hagos local CA (" + whoAmI() + ")" }
+
+// oldCACommonName is the CA's name from before the rename (agentctl). A CA
+// made then keeps that name, so untrust removes both.
+func oldCACommonName() string { return "agentctl local CA (" + whoAmI() + ")" }
 
 func whoAmI() string {
 	name := os.Getenv("USER")
@@ -92,7 +96,7 @@ func createCA() error {
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	tmpl := &x509.Certificate{
 		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: caCommonName(), Organization: []string{"agentctl"}},
+		Subject:               pkix.Name{CommonName: caCommonName(), Organization: []string{"Hagos"}},
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().AddDate(10, 0, 0),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
@@ -125,7 +129,7 @@ func createCA() error {
 func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
 	name = strings.ToLower(strings.TrimSuffix(name, "."))
 	if !strings.HasSuffix(name, ".local") {
-		return nil, fmt.Errorf("agentctl only serves .local names, not %q", name)
+		return nil, fmt.Errorf("Hagos only serves .local names, not %q", name)
 	}
 	labels := strings.Split(strings.TrimSuffix(name, ".local"), ".")
 	repo := labels[len(labels)-1]
@@ -141,7 +145,7 @@ func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: repo + ".local", Organization: []string{"agentctl"}},
+		Subject:      pkix.Name{CommonName: repo + ".local", Organization: []string{"Hagos"}},
 		DNSNames:     []string{repo + ".local", "*." + repo + ".local"},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().AddDate(0, 0, 397), // within browsers' 398-day limit
@@ -171,7 +175,7 @@ func (ca *LocalCA) TLSConfig() *tls.Config {
 // CABundlePath returns the path to the combined system roots + local CA PEM bundle.
 func CABundlePath() string { return filepath.Join(caDir(), "bundle.pem") }
 
-// WriteCABundle writes macOS's root certificates plus agentctl's CA to one
+// WriteCABundle writes macOS's root certificates plus Hagos' CA to one
 // file, for tools that do not read the keychain and whose setting replaces
 // their list instead of adding to it (Python's requests/HTTPie, OpenSSL).
 func WriteCABundle() error {
@@ -211,7 +215,7 @@ func TrustCA() error {
 	}
 	home, _ := os.UserHomeDir()
 	keychain := filepath.Join(home, "Library", "Keychains", "login.keychain-db")
-	fmt.Println("Adding agentctl's local CA to your login keychain. macOS asks for your password.")
+	fmt.Println("Adding Hagos' local CA to your login keychain. macOS asks for your password.")
 	cmd := exec.Command("security", "add-trusted-cert", "-r", "trustRoot", "-p", "ssl", "-k", keychain, caCertPath())
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := cmd.Run(); err != nil {
@@ -227,7 +231,10 @@ func TrustCA() error {
 	return nil
 }
 
-const firefoxPref = `user_pref("security.enterprise_roots.enabled", true); // added by agentctl: trust the macOS keychain`
+const firefoxPref = `user_pref("security.enterprise_roots.enabled", true); // added by Hagos: trust the macOS keychain`
+
+// oldFirefoxPref is firefoxPref as written before the rename (agentctl).
+const oldFirefoxPref = `user_pref("security.enterprise_roots.enabled", true); // added by agentctl: trust the macOS keychain`
 
 func firefoxProfiles() []string {
 	home, _ := os.UserHomeDir()
@@ -247,7 +254,7 @@ func firefoxUseKeychain(on bool) int {
 		path := filepath.Join(dir, "user.js")
 		data, _ := os.ReadFile(path)
 		text := string(data)
-		has := strings.Contains(text, firefoxPref)
+		has := strings.Contains(text, firefoxPref) || strings.Contains(text, oldFirefoxPref)
 		switch {
 		case on && !has:
 			if text != "" && !strings.HasSuffix(text, "\n") {
@@ -257,7 +264,7 @@ func firefoxUseKeychain(on bool) int {
 				n++
 			}
 		case !on && has:
-			if os.WriteFile(path, []byte(strings.ReplaceAll(text, firefoxPref+"\n", "")), 0o644) == nil {
+			if os.WriteFile(path, []byte(strings.NewReplacer(firefoxPref+"\n", "", oldFirefoxPref+"\n", "").Replace(text)), 0o644) == nil {
 				n++
 			}
 		case on && has:
@@ -280,14 +287,15 @@ func FirefoxMissingKeychain() []string {
 	return missing
 }
 
-// UntrustCA removes agentctl's local CA from the macOS login keychain.
+// UntrustCA removes Hagos' local CA from the macOS login keychain.
 func UntrustCA() error {
 	cmd := exec.Command("security", "remove-trusted-cert", caCertPath())
 	cmd.Stdout, cmd.Stderr, cmd.Stdin = os.Stdout, os.Stderr, os.Stdin
 	_ = cmd.Run()
 	_ = exec.Command("security", "delete-certificate", "-c", caCommonName()).Run()
+	_ = exec.Command("security", "delete-certificate", "-c", oldCACommonName()).Run()
 	firefoxUseKeychain(false)
-	fmt.Println("Removed agentctl's local CA from your keychain. The CA files stay in", config.Tilde(caDir()))
+	fmt.Println("Removed Hagos' local CA from your keychain. The CA files stay in", config.Tilde(caDir()))
 	return nil
 }
 
@@ -297,16 +305,16 @@ func CATrusted() bool {
 	if err != nil {
 		return false
 	}
-	c, err := ca.CertFor("agentctl-check.local")
+	c, err := ca.CertFor("hagos-check.local")
 	if err != nil {
 		return false
 	}
-	f, err := os.CreateTemp("", "agentctl-leaf-*.pem")
+	f, err := os.CreateTemp("", "hagos-leaf-*.pem")
 	if err != nil {
 		return false
 	}
 	defer os.Remove(f.Name())
 	_ = pem.Encode(f, &pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate[0]})
 	f.Close()
-	return exec.Command("security", "verify-cert", "-c", f.Name(), "-p", "ssl", "-s", "x.agentctl-check.local", "-q").Run() == nil
+	return exec.Command("security", "verify-cert", "-c", f.Name(), "-p", "ssl", "-s", "x.hagos-check.local", "-q").Run() == nil
 }

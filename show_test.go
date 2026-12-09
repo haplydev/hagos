@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 func TestFit(t *testing.T) {
@@ -92,12 +92,12 @@ func TestShowPhotos(t *testing.T) {
 	if len(m.did) != 0 {
 		t.Fatalf("no photos, but did %v", m.did)
 	}
-	showPhotos(m, mux.Agent{WorkspaceID: "w1", Cwd: "/wt"}, []string{".agentctl/uploads/a.jpg", ".agentctl/uploads/it's.png"})
+	showPhotos(m, mux.Agent{WorkspaceID: "w1", Cwd: "/wt"}, []string{".hagos/uploads/a.jpg", ".hagos/uploads/it's.png"})
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"close t2", "tab photos in w1 /wt", "p9: " + config.ShellQuote(self) + ` show '.agentctl/uploads/a.jpg' '.agentctl/uploads/it'\''s.png'`}
+	want := []string{"close t2", "tab photos in w1 /wt", "p9: " + config.ShellQuote(self) + ` show '.hagos/uploads/a.jpg' '.hagos/uploads/it'\''s.png'`}
 	if !slices.Equal(m.did, want) {
 		t.Errorf("got %q\nwant %q", m.did, want)
 	}

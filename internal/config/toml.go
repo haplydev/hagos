@@ -20,7 +20,7 @@ func ValidTOML(text string) error {
 // and writes text to path.
 func WriteTOML(path, text string) error {
 	if err := ValidTOML(text); err != nil {
-		return fmt.Errorf("not written: the result for %s would not be valid TOML (%v). This is a bug in agentctl", Tilde(path), err)
+		return fmt.Errorf("not written: the result for %s would not be valid TOML (%v). This is a bug in Hagos", Tilde(path), err)
 	}
 	if old, err := os.ReadFile(path); err == nil && len(old) > 0 {
 		if err := os.WriteFile(path+".bak", old, 0o644); err != nil {
@@ -259,14 +259,14 @@ func SectionNames(text string) []string {
 	return names
 }
 
-// ToLocal turns a [repos.<name>] section into a stand-alone .agentctl.toml.
+// ToLocal turns a [repos.<name>] section into a stand-alone .hagos.toml.
 func ToLocal(section, name string) string {
 	prefix := "repos." + name
 	return ReplaceHeaders(section, func(h, key string) string {
 		key = strings.Trim(key, `"`)
 		switch {
 		case key == prefix:
-			return keepSpace(h, "# agentctl config for "+name)
+			return keepSpace(h, "# hagos config for "+name)
 		case strings.HasPrefix(key, prefix+"."):
 			return keepSpace(h, "["+strings.TrimPrefix(key, prefix+".")+"]")
 		}
@@ -274,10 +274,10 @@ func ToLocal(section, name string) string {
 	})
 }
 
-// FromLocal turns a stand-alone .agentctl.toml into a [repos.<name>] section.
+// FromLocal turns a stand-alone .hagos.toml into a [repos.<name>] section.
 func FromLocal(text, name string) string {
 	prefix := "repos." + name
-	text = strings.Replace(text, "# agentctl config for "+name+"\n", "", 1)
+	text = strings.Replace(text, "# hagos config for "+name+"\n", "", 1)
 	text = ReplaceHeaders(text, func(h, key string) string {
 		return strings.Replace(h, key, prefix+"."+key, 1)
 	})

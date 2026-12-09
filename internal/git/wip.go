@@ -11,11 +11,11 @@ import (
 
 // Work in progress on origin (step 4 of docs/fleet-scale-plan.md): a
 // machine that may be deleted any time pushes each worktree to
-// refs/agentctl/wip/<machine>/<branch> now and then, so the work can start
-// again on another machine (agentctl resume).
+// refs/hagos/wip/<machine>/<branch> now and then, so the work can start
+// again on another machine (hagos resume).
 
 // WipPrefix is where the wip refs are on origin.
-const WipPrefix = "refs/agentctl/wip/"
+const WipPrefix = "refs/hagos/wip/"
 
 // WipRef is the ref for branch's work on machine.
 func WipRef(machine, branch string) string { return WipPrefix + machine + "/" + branch }
@@ -46,7 +46,7 @@ func WipCommit(dir, message string, extra, never []string) (Wip, error) {
 	if err != nil {
 		return Wip{}, err
 	}
-	tmp, err := os.CreateTemp("", "agentctl-wip-index-*")
+	tmp, err := os.CreateTemp("", "hagos-wip-index-*")
 	if err != nil {
 		return Wip{}, err
 	}

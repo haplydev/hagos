@@ -1,7 +1,7 @@
-# ~/.config/agentctl/config.toml
+# ~/.config/hagos/config.toml
 #
 # Top level keys apply to all repos. [repos.<dir name>] overrides them for one
-# repo, and <repo>/.agentctl.toml overrides both. agentctl -c key=value sets one
+# repo, and <repo>/.hagos.toml overrides both. hagos -c key=value sets one
 # for a single worktree. Everything is optional.
 
 # repos_dirs = ["~/dev", "~/src", "~/code", "~/projects"]  # where to find repos from anywhere
@@ -12,31 +12,31 @@
 # branch_prefix = "you/"          # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
 # base = "origin/main"            # default: fresh fetch of origin's default branch
-# review_harness = "codex"        # harness for `agentctl review` (default: codex if installed, else claude-code)
+# review_harness = "codex"        # harness for `hagos review` (default: codex if installed, else claude-code)
 # review_args = []                # extra args for the review agent
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
 # auto_review_rounds = 2          # max automatic rounds per branch
-# auto_ship = true                # tell the agent to run agentctl ship when done ("draft": a draft PR); --ship / --no-ship per task
+# auto_ship = true                # tell the agent to run hagos ship when done ("draft": a draft PR); --ship / --no-ship per task
 # auto_merge = true              # the watch merges a new PR once it is settled: checks pass, comments handled
 # autonomy = "pr"                 # the most unattended work may do: local, draft, pr or automerge (the default);
 #                                 # auto_ship, auto_merge, auto_pr_feedback, loops and plugins stay under it
 # max_children = 5               # child agents one agent may start and have at once (README: Parent agents); 0: none
-# plan_gate = "unattended"        # the agent writes .agentctl/plan.md first and waits: off (the default),
-#                                 # unattended (loop and plugin work) or all; .agentctl.toml can only make it stricter
+# plan_gate = "unattended"        # the agent writes .hagos/plan.md first and waits: off (the default),
+#                                 # unattended (loop and plugin work) or all; .hagos.toml can only make it stricter
 # auto_pr_feedback = true         # the watch service hands new PR comments to the agent
 # pr_feedback_bots = ["coderabbitai"]  # only these bots' PR comments go to the agent (not set: all bots)
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
 # self_review = false             # ship does not ask the agent to review its own change before a new PR (default true)
-# dev = "npm run dev"             # `agentctl dev` runs this in a "dev" tab
+# dev = "npm run dev"             # `hagos dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
-# browser = "ladybird"            # `agentctl dev` opens the app in a Ladybird pane in Rex (docs/ladybird.md); "none" opens nothing
-# proxy_port = 80                 # port of the local-name proxy in `agentctl watch`
+# browser = "ladybird"            # `hagos dev` opens the app in a Ladybird pane in Rex (docs/ladybird.md); "none" opens nothing
+# proxy_port = 80                 # port of the local-name proxy in `hagos watch`
 # proxy_localhost = true          # send the app Host: localhost:<port>, for apps that only accept localhost (Storybook)
-# https = true                    # open the names over https ({url} becomes https://...); trust the CA with agentctl watch --trust
+# https = true                    # open the names over https ({url} becomes https://...); trust the CA with hagos watch --trust
 # https_port = 443                # port of the https proxy
 # prepare = []                    # commands run before herdr opens the worktree (blocking)
 # setup = []                      # commands run in the "shell" tab
-# teardown = []                   # commands run by agentctl destroy
+# teardown = []                   # commands run by hagos destroy
 # env_file = ".env"               # gets the port vars in each worktree
 # copy = [".env", ".env.local"]   # copied from the primary checkout before ports are set
 # port_stride = 10                # slot N gets base + N * stride
@@ -54,8 +54,8 @@
 # repos = ["myapp"]               # the repos it takes (default: all it has)
 #
 # [pools.hetzner]                 # machines made when queued work finds no room (README: Machines, Pools)
-# create = "~/.config/agentctl/pools/hetzner.sh create"   # see examples/pools/
-# destroy = "~/.config/agentctl/pools/hetzner.sh destroy" # must also work when the machine is not there
+# create = "~/.config/hagos/pools/hetzner.sh create"   # see examples/pools/
+# destroy = "~/.config/hagos/pools/hetzner.sh destroy" # must also work when the machine is not there
 # max = 4                         # machines at once: what the account may run, not the cloud budget
 # max_agents = 2                  # per machine; max_working and repos work as for [machines.<label>]
 # idle = "15m"                    # no agents and no worktrees this long: destroy (default 15m)
@@ -65,7 +65,7 @@
 # [repos.myapp.loops.sentry]      # a prompt the watch service runs on a timer (README: Loops)
 # every = "2h"                    # or at = ["07:00", "14:00"]
 # days = ["sat"]                  # with at: the days it runs (mon, tue, wed, thu, fri, sat, sun; default: every day)
-# prompt = "Fix the top Sentry issue."  # or prompt_file = "loops/sentry.md" (relative to ~/.config/agentctl)
+# prompt = "Fix the top Sentry issue."  # or prompt_file = "loops/sentry.md" (relative to ~/.config/hagos)
 # harness = "pi-coding-agent"     # default: the repo's harness
 # model = "anthropic/opus"        # provider/model (default: the harness's own)
 # machine = "vm-1"                # or a group; default: default_machine, else the machine whose own config.toml has the loop
@@ -75,14 +75,14 @@
 # ship = "draft"                  # true (default: a ready PR), draft, or false (a report, no PR)
 # backoff = true                  # run less often while runs find nothing
 # check = "gh issue list --label bug --json number --jq length | grep -qv '^0$'"  # before each run, in the primary checkout: not exit 0 (or over 1m) skips it
-# on = true                       # turns on a loop from <repo>/.agentctl.toml; false turns one off
+# on = true                       # turns on a loop from <repo>/.hagos.toml; false turns one off
 #
 # [plugins.digest]                # a summary each morning of what changed in your repos (README: Digest)
 # at = ["07:00"]                  # when it is sent (default 07:00); days = ["mon", ...] like loops
-# repos = ["myapp"]               # default: every repo agentctl finds that has commits by you
+# repos = ["myapp"]               # default: every repo Hagos finds that has commits by you
 # model = "sonnet"                # the Claude model that writes it
 #
-# [plugins.ask]                   # agentctl ask: wikis of your repos for questions about the code (README: Ask)
+# [plugins.ask]                   # hagos ask: wikis of your repos for questions about the code (README: Ask)
 # model = "sonnet"                # the model that answers
 # wiki_model = "haiku"            # the model that writes the wikis and picks the repos
 # every_hours = 24                # a wiki is made again at most this often after a merge

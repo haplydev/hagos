@@ -16,15 +16,15 @@ import (
 	"unicode"
 
 	"github.com/BurntSushi/toml"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // Config is merged from four layers, later wins:
-//  1. ~/.config/agentctl/config.toml (top level)
-//  2. ~/.config/agentctl/config.toml [repos.<repo name>]
-//  3. <primary checkout>/.agentctl.toml
-//  4. the options of the linked worktree (agentctl -c, see worktree.go)
+//  1. ~/.config/hagos/config.toml (top level)
+//  2. ~/.config/hagos/config.toml [repos.<repo name>]
+//  3. <primary checkout>/.hagos.toml
+//  4. the options of the linked worktree (hagos -c, see worktree.go)
 type Config struct {
 	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity
 	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default) or "rex" (a proof of concept)
@@ -40,7 +40,7 @@ type Config struct {
 	ReviewHarness  string            `toml:"review_harness,omitempty"`
 	AutoReview     bool              `toml:"auto_review,omitempty"`
 	AutoRounds     int               `toml:"auto_review_rounds,omitempty"`
-	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs agentctl ship when done: true, draft or false
+	AutoShip       string            `toml:"auto_ship,omitempty"`        // the agent runs hagos ship when done: true, draft or false
 	AutoMerge      bool              `toml:"auto_merge,omitempty"`       // the watch merges a new PR once it is settled (merge.go)
 	MaxChildren    int               `toml:"max_children,omitempty"`     // child agents one agent may have at once (#144); 0: none
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
@@ -54,7 +54,7 @@ type Config struct {
 	ReviewArgs     []string          `toml:"review_args,omitempty"`
 	Dev            string            `toml:"dev,omitempty"`
 	WebPort        string            `toml:"web_port,omitempty"`
-	Browser        string            `toml:"browser,omitempty"` // where agentctl dev opens the app: "" (the Mac's browser), "ladybird" (a pane in Rex) or "none" (nowhere, like --no-open)
+	Browser        string            `toml:"browser,omitempty"` // where hagos dev opens the app: "" (the Mac's browser), "ladybird" (a pane in Rex) or "none" (nowhere, like --no-open)
 	ProxyPort      int               `toml:"proxy_port,omitempty"`
 	ProxyLocalhost bool              `toml:"proxy_localhost,omitempty"`
 	HTTPS          bool              `toml:"https,omitempty"`
@@ -84,18 +84,18 @@ type Config struct {
 
 	RepoPaths []string `toml:"-"` // every [repos.<name>] path, for finding repos from anywhere
 	Sources   []string `toml:"-"` // the files (and sections) this config was read from
-	// Ignored are the keys of hub.toml this agentctl does not know, like
-	// "repos.app.new_key". A hub with a newer agentctl may write them; they
+	// Ignored are the keys of hub.toml this Hagos does not know, like
+	// "repos.app.new_key". A hub with a newer Hagos may write them; they
 	// are skipped so this machine keeps working. Warn about them.
 	Ignored []string `toml:"-"`
 
 	AutonomyFrom  string   `toml:"-"` // the file (and section) autonomy came from; "" for the default
-	AutonomyRaise []string `toml:"-"` // .agentctl.toml or -c asked for more autonomy, which they cannot give
+	AutonomyRaise []string `toml:"-"` // .hagos.toml or -c asked for more autonomy, which they cannot give
 	PlanGateFrom  string   `toml:"-"` // the file (and section) plan_gate came from; "" for the default
-	PlanGateLower []string `toml:"-"` // .agentctl.toml or -c asked for less plan_gate, which they cannot give
+	PlanGateLower []string `toml:"-"` // .hagos.toml or -c asked for less plan_gate, which they cannot give
 
 	PortsSet bool   `toml:"-"` // true when some layer defined [ports], which turns off auto-detection
-	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.agentctl.toml) or "worktree" (-c)
+	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.hagos.toml) or "worktree" (-c)
 	table    string // the section being applied, like "repos.app" ("" for the top level)
 }
 
@@ -126,8 +126,8 @@ func Default() Config {
 
 // UserPrefix is "<login name>/", the default start of every branch name.
 func UserPrefix() string {
-	if p, ok := os.LookupEnv("AGENTCTL_BRANCH_PREFIX"); ok {
-		return p // a hub's: see fleet.Machine.AgentctlCommand
+	if p, ok := LookupEnv("HAGOS_BRANCH_PREFIX"); ok {
+		return p // a hub's: see fleet.Machine.HagosCommand
 	}
 	name := os.Getenv("USER")
 	if u, err := user.Current(); err == nil && u.Username != "" {
@@ -139,16 +139,16 @@ func UserPrefix() string {
 	return name + "/"
 }
 
-// ConfigHome is ~/.config/agentctl (or $XDG_CONFIG_HOME/agentctl).
+// ConfigHome is ~/.config/hagos (or $XDG_CONFIG_HOME/hagos).
 func ConfigHome() string {
 	if d := os.Getenv("XDG_CONFIG_HOME"); d != "" {
-		return filepath.Join(d, "agentctl")
+		return filepath.Join(d, "hagos")
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".config", "agentctl")
+	return filepath.Join(home, ".config", "hagos")
 }
 
-// HubConfigFile is the config a hub pushed to this machine (agentctl
+// HubConfigFile is the config a hub pushed to this machine (Hagos
 // machine sync). It is read before config.toml, so the machine's own config
 // wins.
 const HubConfigFile = "hub.toml"
@@ -181,7 +181,7 @@ func Load(r *git.Repo) (Config, error) {
 		return cfg, nil // outside a repo: only the home config applies
 	}
 	cfg.layer = "local"
-	local := filepath.Join(r.Primary, ".agentctl.toml")
+	local := RepoConfigPath(r.Primary)
 	if data, err := os.ReadFile(local); err == nil {
 		var raw map[string]toml.Primitive
 		md, err := toml.Decode(string(data), &raw)
@@ -323,10 +323,10 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			continue
 		}
 		if key == "plugins" && c.layer == "local" {
-			return errors.New("plugins belong in the home config, not in .agentctl.toml: a repo must not make you run programs")
+			return errors.New("plugins belong in the home config, not in .hagos.toml: a repo must not make you run programs")
 		}
 		if key == "pools" && c.layer == "local" {
-			return errors.New("pools belong in the home config, not in .agentctl.toml: a repo must not make you run programs")
+			return errors.New("pools belong in the home config, not in .hagos.toml: a repo must not make you run programs")
 		}
 		if key == "auto_ship" { // true / false, or "draft"
 			var s any
@@ -401,7 +401,7 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 
 // skipUnknown tells whether key, which no setting has, is skipped instead of
 // an error. Only hub.toml's are: it comes from the hub, which may have a
-// newer agentctl, and a new key there must not stop this machine. In your
+// newer Hagos, and a new key there must not stop this machine. In your
 // own files an unknown key is a typo. key is relative to the section being
 // applied ("loops.nightly.x" in [repos.app] is "repos.app.loops.nightly.x").
 func (c *Config) skipUnknown(key string) bool {
@@ -437,9 +437,9 @@ func (c Config) Kind() string { return harness.Kind(c.Harness) }
 func (c Config) ShipCommand() string {
 	switch c.CapShip(c.AutoShip) {
 	case "true":
-		return "agentctl ship"
+		return "hagos ship"
 	case "draft":
-		return "agentctl ship --draft"
+		return "hagos ship --draft"
 	}
 	return ""
 }
@@ -461,8 +461,8 @@ func Expand(s string, vars map[string]string) string {
 	return s
 }
 
-// ShareFile is where agentctl share stores the active tailnet address of a worktree.
-const ShareFile = ".agentctl/share.json"
+// ShareFile is where hagos share stores the active tailnet address of a worktree.
+const ShareFile = ".hagos/share.json"
 
 // ShareState describes a worktree's active tailscale serve share.
 type ShareState struct {
@@ -545,7 +545,7 @@ func WriteFiles(r *git.Repo, cfg Config, worktree string, vars map[string]string
 	return nil
 }
 
-// KnownRepo is a primary checkout agentctl can start agents in.
+// KnownRepo is a primary checkout Hagos can start agents in.
 type KnownRepo struct {
 	Name string
 	Path string

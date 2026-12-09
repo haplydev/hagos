@@ -20,19 +20,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/sent"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/sent"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // The phone app: a small web app and API in the watch service. It lists the
 // agents, shows what one is doing, sends it a reply or a key press, starts
-// new work and cleans up finished worktrees. It listens on 127.0.0.1 only; `agentctl phone` puts it on
+// new work and cleans up finished worktrees. It listens on 127.0.0.1 only; `hagos phone` puts it on
 // your tailnet with tailscale serve, which also tells us who is calling. Only
 // the tailnet user that owns this Mac gets in, and it can only do these
 // fixed things, never run a shell.
@@ -102,7 +102,7 @@ type Server struct {
 	deps Deps
 	// One start from the phone at a time, so several do not run their
 	// prepare commands at once. Branch, worktree and port slot need no lock
-	// here: agentctl takes start.lock for those, which holds across
+	// here: Hagos takes start.lock for those, which holds across
 	// processes (the CLI, the queue, other phone starts).
 	startMu sync.Mutex
 
@@ -156,7 +156,7 @@ type Job struct {
 	Text     string    `json:"text"`
 	Repo     string    `json:"repo"`
 	Harness  string    `json:"harness"`
-	Status   string    `json:"status"` // waiting, running, done, queued (no room: agentctl queue), failed
+	Status   string    `json:"status"` // waiting, running, done, queued (no room: hagos queue), failed
 	Log      string    `json:"log"`
 	Name     string    `json:"name,omitempty"`     // the worktree, once known
 	Warn     []string  `json:"warnings,omitempty"` // "!!" lines from prepare and the like
@@ -638,7 +638,7 @@ func (rm *Server) AddDraft(j *Job) error {
 }
 
 // handleLoopSave writes the draft of a new loop job to
-// ~/.config/agentctl/loops. Turning it on or running it once are the
+// ~/.config/hagos/loops. Turning it on or running it once are the
 // usual loop calls after.
 func (rm *Server) handleLoopSave(w http.ResponseWriter, r *http.Request) {
 	var j *Job
@@ -690,7 +690,7 @@ func sortGCItems(items []GCItem) []GCItem {
 	return out
 }
 
-// handleGCPlan is what agentctl gc --all -n shows: the worktrees it would
+// handleGCPlan is what hagos gc --all -n shows: the worktrees it would
 // remove, and the ones it keeps.
 func (rm *Server) handleGCPlan(w http.ResponseWriter, r *http.Request) {
 	if rm.deps.TryLockGC != nil && !rm.deps.TryLockGC() {
@@ -759,7 +759,7 @@ func (rm *Server) handleGC(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"message": msg})
 }
 
-// agents is what agentctl list shows, without the slow columns.
+// agents is what hagos list shows, without the slow columns.
 func (rm *Server) agents() ([]Agent, error) {
 	if rm.deps.Mux == nil {
 		return []Agent{}, nil
@@ -1229,7 +1229,7 @@ func (rm *Server) handleKeys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"ok": "sent"})
 }
 
-// handleDestroy runs agentctl destroy for an agent's worktree. Work that
+// handleDestroy runs hagos destroy for an agent's worktree. Work that
 // would be lost comes back as 409 with the list, so the phone can ask first;
 // {"force": true} destroys anyway.
 func (rm *Server) handleDestroy(w http.ResponseWriter, r *http.Request) {
@@ -1254,7 +1254,7 @@ func (rm *Server) handleDestroy(w http.ResponseWriter, r *http.Request) {
 	}
 	repo, err := git.Find(path)
 	if err != nil {
-		http.Error(w, "this agent is not in a worktree agentctl knows", http.StatusBadRequest)
+		http.Error(w, "this agent is not in a worktree Hagos knows", http.StatusBadRequest)
 		return
 	}
 	if repo.Checkout == repo.Primary {
@@ -1304,7 +1304,7 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		harnessBody
 		Model   string  `json:"model"`   // provider/model; "" for the harness's default
 		Effort  string  `json:"effort"`  // "" for the harness's default
-		Ship    bool    `json:"ship"`    // the agent runs agentctl ship when done
+		Ship    bool    `json:"ship"`    // the agent runs hagos ship when done
 		DryRun  bool    `json:"dry_run"` // only show what would happen
 		Photos  []Photo `json:"photos"`
 		Machine string  `json:"machine"` // "" for where placement puts it
@@ -1376,7 +1376,7 @@ type harnessBody struct {
 
 func (b harnessBody) harness() string { return harness.Name(config.FirstNonEmpty(b.Harness, b.Agent)) }
 
-// StartJob runs agentctl with args, as a job the phone can follow.
+// StartJob runs Hagos with args, as a job the phone can follow.
 func (rm *Server) StartJob(text, repo, harnessArg string, args []string) *Job {
 	return rm.StartJobThen(text, repo, harnessArg, args, nil)
 }
@@ -1401,7 +1401,7 @@ func (rm *Server) StartJobThen(text, repo, harnessArg string, args []string, the
 	return j
 }
 
-// JobError is why a start failed: agentctl's error line, not the
+// JobError is why a start failed: Hagos' error line, not the
 // "exit status 1" run adds after it.
 func JobError(log string) string {
 	why, _ := config.StartError(log)
@@ -1418,7 +1418,7 @@ func (rm *Server) addJob(j *Job) {
 	}
 }
 
-// StartArgs turns what you typed on the phone into agentctl's arguments: an
+// StartArgs turns what you typed on the phone into Hagos' arguments: an
 // issue ID or URL first, with anything after it as notes, or else the whole
 // text as one prompt.
 func StartArgs(text, repo, harnessArg, model, effort string, ship bool, isNonPrompt func(string) bool, subcommands map[string]bool) ([]string, error) {
@@ -1452,7 +1452,7 @@ func StartArgs(text, repo, harnessArg, model, effort string, ship bool, isNonPro
 		return args, nil
 	}
 	if len(words) == 1 && subcommands[strings.ToLower(words[0])] {
-		return nil, fmt.Errorf("%q is an agentctl command; say a bit more about the task", words[0])
+		return nil, fmt.Errorf("%q is a Hagos command; say a bit more about the task", words[0])
 	}
 	return append(args, strings.Join(words, " ")), nil
 }
@@ -1461,7 +1461,7 @@ var worktreeLine = regexp.MustCompile(`(?m)^\s*worktree\s+(\S+)`)
 
 var queuedLine = regexp.MustCompile(`(?m)^Queued as #[0-9]+`)
 
-// run starts the work like `agentctl ...` in a terminal tab would: through
+// run starts the work like `hagos ...` in a terminal tab would: through
 // an interactive login shell, so prepare commands get what your shell setup
 // gives a terminal (mise activate and the like usually live in .zshrc, which
 // a login shell alone does not read).
@@ -1470,7 +1470,7 @@ func (rm *Server) run(j *Job, args []string) {
 	defer rm.startMu.Unlock()
 	rm.update(func() { j.Status = "running" })
 
-	cmd := config.AgentctlInShell(args)
+	cmd := config.HagosInShell(args)
 	cmd.Stdout = jobWriter{rm, j}
 	cmd.Stderr = cmd.Stdout
 	err := cmd.Run()

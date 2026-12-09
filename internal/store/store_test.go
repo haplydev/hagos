@@ -77,7 +77,7 @@ func TestOpenMigrates(t *testing.T) {
 }
 
 func TestNewerSchema(t *testing.T) {
-	// A newer agentctl migrated further; this one uses the database as it is.
+	// A newer Hagos migrated further; this one uses the database as it is.
 	path := filepath.Join(t.TempDir(), FileName)
 	db, err := open(path)
 	if err != nil {
@@ -94,7 +94,7 @@ func TestNewerSchema(t *testing.T) {
 	defer db.Close()
 	var version int
 	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations)+3 {
-		t.Errorf("user_version = %d, %v; an older agentctl must not change it", version, err)
+		t.Errorf("user_version = %d, %v; an older Hagos must not change it", version, err)
 	}
 }
 

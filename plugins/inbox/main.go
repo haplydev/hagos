@@ -1,11 +1,11 @@
-// Command agentctl-inbox is the agentctl plugin that starts work on GitHub
+// Command hagos-inbox is the hagos plugin that starts work on GitHub
 // issues by itself. Once a minute it asks GitHub, in one GraphQL call, for
 // the issues in your repos that changed: a new label agent, or one assigned
 // to you, starts an agent on owner/name#N. A label agent:split starts an
 // agent that splits the issue into smaller ones instead. Only what happens
 // after it starts watching counts, so the issues you have now stay for you
-// (and the pick-random-issue loops). It talks to agentctl as
-// docs/plugins-plan.md says, and does not import agentctl.
+// (and the pick-random-issue loops). It talks to Hagos as
+// docs/plugins-plan.md says, and does not import Hagos.
 package main
 
 import (
@@ -21,15 +21,15 @@ import (
 	"syscall"
 )
 
-const usage = `agentctl-inbox: the agentctl plugin that starts work on GitHub issues by itself
+const usage = `hagos-inbox: the hagos plugin that starts work on GitHub issues by itself
 
-  agentctl-inbox check     show what the issues of the last 24 hours would start, and why (starts nothing)
-  agentctl-inbox doctor    check gh, agentctl and the config
-  agentctl-inbox watch     look at GitHub every poll seconds (the watch service runs it)
-  agentctl-inbox describe  what this plugin can do
+  hagos-inbox check     show what the issues of the last 24 hours would start, and why (starts nothing)
+  hagos-inbox doctor    check gh, Hagos and the config
+  hagos-inbox watch     look at GitHub every poll seconds (the watch service runs it)
+  hagos-inbox describe  what this plugin can do
 
-Run them as agentctl plugin inbox <command>. Turn it on in
-~/.config/agentctl/config.toml:
+Run them as hagos plugin inbox <command>. Turn it on in
+~/.config/hagos/config.toml:
 
   [plugins.inbox]
   label = "agent"              # an issue that gets this label starts; the default
@@ -38,11 +38,11 @@ Run them as agentctl plugin inbox <command>. Turn it on in
   mine = false                 # every issue you open starts (also the ones your agents open as you)
   others = false               # also labels and assignments other people make (and issue templates)
   ship = true                  # like --ship; the default
-  repos = []                   # only these repos: names as agentctl repos shows them, or owner/name on GitHub; default all
+  repos = []                   # only these repos: names as hagos repos shows them, or owner/name on GitHub; default all
   poll = 60                    # seconds between looks; the default
 `
 
-// config is [plugins.inbox], which agentctl gives as JSON.
+// config is [plugins.inbox], which Hagos gives as JSON.
 type config struct {
 	Label      string   `json:"label"`
 	SplitLabel string   `json:"split_label"`
@@ -50,13 +50,13 @@ type config struct {
 	Mine       bool     `json:"mine"`
 	Others     bool     `json:"others"` // also labels and assignments other people make
 	Ship       *bool    `json:"ship"`
-	Repos      []string `json:"repos"` // agentctl names or GitHub owner/name; empty is all
+	Repos      []string `json:"repos"` // Hagos names or GitHub owner/name; empty is all
 	Poll       int      `json:"poll"`
 }
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.inbox] config: %w", err)
 		}
@@ -93,7 +93,7 @@ func loadConfig() (config, error) {
 }
 
 // watches says if the plugin may start work in x. An entry in repos is
-// an agentctl name, or owner/name on GitHub (any case). gh gives x's
+// a Hagos name, or owner/name on GitHub (any case). gh gives x's
 // owner/name ("" for none); it is asked only for an owner/name entry.
 func (c config) watches(x repo, gh func() string) bool {
 	if len(c.Repos) == 0 || slices.Contains(c.Repos, x.Name) {
@@ -107,10 +107,10 @@ func (c config) watches(x repo, gh func() string) bool {
 }
 
 // isOwnerName says if a repos entry is owner/name on GitHub, not an
-// agentctl name.
+// Hagos name.
 func isOwnerName(e string) bool { return strings.Contains(e, "/") }
 
-// unknownRepos is the repos entries that match no repo agentctl knows.
+// unknownRepos is the repos entries that match no repo Hagos knows.
 func (c config) unknownRepos(repos []repo, gh func(repo) string) []string {
 	var unknown []string
 	for _, e := range c.Repos {
@@ -126,18 +126,18 @@ func (c config) unknownRepos(repos []repo, gh func(repo) string) []string {
 // knowsNo says what is wrong with an entry unknownRepos gave.
 func knowsNo(e string) string {
 	if isOwnerName(e) {
-		return fmt.Sprintf("agentctl knows no repo with origin github.com/%s", e)
+		return fmt.Sprintf("Hagos knows no repo with origin github.com/%s", e)
 	}
-	return fmt.Sprintf("agentctl knows no repo %q", e)
+	return fmt.Sprintf("Hagos knows no repo %q", e)
 }
 
 // stateDir is where the plugin keeps what it started.
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "inbox")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "inbox")
 }
 
 func main() {
@@ -185,7 +185,7 @@ func run(ctx context.Context, w *world, args []string, stdout, stderr io.Writer)
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`
@@ -206,7 +206,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	}
 	gh := func(r repo) string { return w.github(ctx, r.Path) }
 	for _, e := range cfg.unknownRepos(repos, gh) {
-		lines = append(lines, doctorLine{Text: "repos: " + knowsNo(e), Fix: "agentctl repos lists them"})
+		lines = append(lines, doctorLine{Text: "repos: " + knowsNo(e), Fix: "hagos repos lists them"})
 	}
 	watched := map[string]bool{} // by lower-case owner/name: two checkouts of one repo are one
 	for _, r := range repos {
@@ -216,7 +216,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	}
 	n := len(watched)
 	if n == 0 {
-		return append(lines, doctorLine{Text: "no repos on GitHub to watch", Fix: "agentctl repos lists the repos; inbox needs ones with a GitHub origin"})
+		return append(lines, doctorLine{Text: "no repos on GitHub to watch", Fix: "hagos repos lists the repos; inbox needs ones with a GitHub origin"})
 	}
 	return append(lines, doctorLine{OK: true, Text: fmt.Sprintf("watches the issues of %d repos on GitHub", n)})
 }

@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // The watch service serves each worktree's app on a local name:
@@ -34,7 +34,7 @@ import (
 //   - Port 80: macOS lets normal users listen on low ports only on the
 //     wildcard address, so the proxy refuses anything not from this machine.
 
-const mdnsServicePrefix = "agentctl-"
+const mdnsServicePrefix = "hagos-"
 
 // Route is one local name: a worktree's app, or (Index) the list of all
 // worktrees of a repo on <repo>.local.
@@ -49,7 +49,7 @@ type Route struct {
 	HTTPSPort        int
 	Machine          string                                                // the app runs on another machine ("" when local)
 	DialRemote       func(ctx context.Context, port int) (net.Conn, error) // dials Machine when Machine != ""
-	Shared           bool                                                  // reached through tailscale serve (agentctl share)
+	Shared           bool                                                  // reached through tailscale serve (hagos share)
 }
 
 // Router serves local HTTP/HTTPS reverse-proxy requests and manages mDNS
@@ -132,7 +132,7 @@ func unpublish(ps []*publisher) {
 }
 
 // SharedRoutes are the shared apps that only accept localhost. tailscale
-// serve keeps the tailnet name in Host and cannot change it, so agentctl
+// serve keeps the tailnet name in Host and cannot change it, so Hagos
 // share sends these apps through this proxy, which can. They are kept apart
 // from the routes: their names are not published or listed.
 func SharedRoutes(routes map[string]Route) map[string]Route {
@@ -234,7 +234,7 @@ func (r *Router) remoteTransport(rt Route) *http.Transport {
 
 func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if ip, _, err := net.SplitHostPort(req.RemoteAddr); err != nil || !net.ParseIP(ip).IsLoopback() {
-		http.Error(w, "agentctl only serves this machine", http.StatusForbidden)
+		http.Error(w, "Hagos only serves this machine", http.StatusForbidden)
 		return
 	}
 	host := strings.ToLower(req.Host)
@@ -290,15 +290,15 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			if host, ok := hostBlocked(resp); ok {
 				body := fmt.Sprintf(`<p>The dev server of %s refuses the name <code>%s</code>: Vite 6 and newer only answer names they know.</p>
 <p>Add it in <code>vite.config</code>, for every worktree at once:</p>
-<pre>server: { allowedHosts: [".agentctl.local"] }</pre>
-<p>Or set <code>proxy_localhost = true</code> in <code>.agentctl.toml</code>: the proxy then sends <code>localhost</code> as the name.</p>`,
+<pre>server: { allowedHosts: [".hagos.local"] }</pre>
+<p>Or set <code>proxy_localhost = true</code> in <code>.hagos.toml</code>: the proxy then sends <code>localhost</code> as the name.</p>`,
 					html.EscapeString(rt.Name+where), html.EscapeString(host))
 				replaceWithPage(resp, http.StatusForbidden, rt.Name+"."+rt.Repo+": the dev server refuses this name", body)
 			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			start := fmt.Sprintf("<pre>agentctl dev %s</pre>", html.EscapeString(rt.Name+where))
+			start := fmt.Sprintf("<pre>hagos dev %s</pre>", html.EscapeString(rt.Name+where))
 			if rt.Name == "main" {
 				start = "<p>its dev server in the main checkout (" + html.EscapeString(config.Tilde(rt.Path)) + "), the way you usually do.</p>"
 			}
@@ -331,7 +331,7 @@ func (r *Router) table(repo, scheme string) string {
 				branch = b
 			}
 		}
-		app := `<span class="off">stopped</span> <code>agentctl dev ` + html.EscapeString(rt.Name) + `</code>`
+		app := `<span class="off">stopped</span> <code>hagos dev ` + html.EscapeString(rt.Name) + `</code>`
 		if rt.Machine != "" {
 			app = `on ` + html.EscapeString(rt.Machine)
 		} else if c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", rt.Port), 200*time.Millisecond); err == nil {
@@ -346,7 +346,7 @@ func (r *Router) table(repo, scheme string) string {
 			html.EscapeString(rt.Host), html.EscapeString(branch), agent, app, rt.Port, scheme))
 	}
 	if len(rows) == 0 {
-		return "<p>No worktrees yet. Start one with <code>agentctl ENG-123</code>.</p>"
+		return "<p>No worktrees yet. Start one with <code>hagos ENG-123</code>.</p>"
 	}
 	return `<table><tr><th>Worktree</th><th>Branch</th><th>Agent</th><th>App</th><th>Port</th></tr>` + strings.Join(rows, "") + `</table>`
 }

@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // Pools ([pools.<name>] in the hub's config.toml): when queued work finds
@@ -42,7 +42,7 @@ type poolRunner struct {
 	qr *queueRunner // the queue's busy flag: no machine is deleted while it starts work
 
 	mu      sync.Mutex
-	running map[string]bool      // machines whose create or destroy runs now, by AGENTCTL_NAME
+	running map[string]bool      // machines whose create or destroy runs now, by HAGOS_NAME
 	failed  map[string]time.Time // pool → when its create failed last
 	errs    map[string]string    // pool → why
 	idle    map[string]time.Time // member → since when it is idle
@@ -212,7 +212,7 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
 	}
 	tokens := p.Account != "" && len(loadTokens(p.Account)) > 0
 	if p.Account != "" && !tokens {
-		logf("pool %s: no tokens stored for account %s, so its machines get none from here (agentctl machine tokens %s)", pool, p.Account, p.Account)
+		logf("pool %s: no tokens stored for account %s, so its machines get none from here (hagos machine tokens %s)", pool, p.Account, p.Account)
 	}
 	token, in, err := fleet.NewInvite(fleet.Invite{
 		Uses: 1, Pool: pool, Group: pool, Account: p.Account, MaxAgents: p.MaxAgents, MaxWorking: p.MaxWorking,
@@ -239,7 +239,7 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), p.BootTime())
 		defer cancel()
-		env := append(poolEnv(pm), "AGENTCTL_HUB="+hub, "AGENTCTL_JOIN_TOKEN="+token)
+		env := append(poolEnv(pm), withOldNames("HAGOS_HUB="+hub, "HAGOS_JOIN_TOKEN="+token)...)
 		out, err := pr.run(ctx, p.Create, env)
 		if err == nil {
 			pr.mu.Lock()
@@ -281,7 +281,21 @@ func (pr *poolRunner) isRunning(name string) bool {
 
 // poolEnv is the environment of a pool's commands.
 func poolEnv(pm fleet.PoolMachine) []string {
-	return append(os.Environ(), "AGENTCTL_POOL="+pm.Pool, "AGENTCTL_NAME="+pm.Name)
+	return append(os.Environ(), withOldNames("HAGOS_POOL="+pm.Pool, "HAGOS_NAME="+pm.Name)...)
+}
+
+// withOldNames gives each HAGOS_ variable also under its old AGENTCTL_
+// name: a pool's commands are your own scripts, and the ones written before
+// the rename read those.
+func withOldNames(vars ...string) []string {
+	out := slices.Clone(vars)
+	for _, v := range vars {
+		k, val, _ := strings.Cut(v, "=")
+		if old := config.OldEnvName(k); old != "" {
+			out = append(out, old+"="+val)
+		}
+	}
+	return out
 }
 
 // outputTail is the end of what a command printed, for the log.
@@ -497,7 +511,7 @@ func (pr *poolRunner) askFailed(pm fleet.PoolMachine, name string, err error) {
 	}
 	if f.n == poolAskMax {
 		pr.tell("Pool "+pm.Pool+": "+name+" cannot be deleted",
-			"It looks idle, but has not answered for "+config.ShortDuration(poolAskMax*poolTick)+". Look at it, or delete it by hand: agentctl machine remove "+name+", then destroy it")
+			"It looks idle, but has not answered for "+config.ShortDuration(poolAskMax*poolTick)+". Look at it, or delete it by hand: hagos machine remove "+name+", then destroy it")
 	}
 }
 
@@ -549,7 +563,7 @@ func runPoolCommand(ctx context.Context, command string, env []string) (string, 
 	return string(out), err
 }
 
-// poolSummary says, per pool, what it has made: a line for agentctl queue.
+// poolSummary says, per pool, what it has made: a line for hagos queue.
 func poolSummary(list []fleet.PoolMachine) []string {
 	type count struct{ all, coming, going int }
 	by := map[string]*count{}

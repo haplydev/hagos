@@ -135,10 +135,10 @@ func TestPromptDetails(t *testing.T) {
 		{Hash: "abc1234", Author: "Kari", Subject: "Queue new work (#41)", Body: "Why.",
 			Files: []fileChange{{Path: "queue.go", Added: 120, Deleted: 3}, {Path: "logo.png", Binary: true}, {Path: "old.go", Deleted: 9}}},
 	}}}, PRs: []digestPR{{Repo: "myapp", Number: 41,
-		Body: "Adds `agentctl queue`.\n\n<!-- template -->\n![shot](https://github.com/user-attachments/assets/x)\n\n\nIt waits for a free machine."}}}
+		Body: "Adds `hagos queue`.\n\n<!-- template -->\n![shot](https://github.com/user-attachments/assets/x)\n\n\nIt waits for a free machine."}}}
 	p := digestPrompt(d, "Kari", true)
 	for _, want := range []string{"  Files: queue.go +120 -3, logo.png (binary), old.go -9\n", "  Why.\n",
-		"  PR description:\n  Adds `agentctl queue`.\n  \n  It waits for a free machine.\n"} {
+		"  PR description:\n  Adds `hagos queue`.\n  \n  It waits for a free machine.\n"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt has no %q:\n%s", want, p)
 		}
@@ -152,8 +152,8 @@ func TestPromptDetails(t *testing.T) {
 }
 
 func TestPlainText(t *testing.T) {
-	md := "**Two changes.**\n\n## myapp\n\n- **Queue**: `agentctl queue` waits, see [docs](https://x.y/z). (#41)"
-	want := "Two changes.\n\nmyapp\n\n- Queue: agentctl queue waits, see docs. (#41)"
+	md := "**Two changes.**\n\n## myapp\n\n- **Queue**: `hagos queue` waits, see [docs](https://x.y/z). (#41)"
+	want := "Two changes.\n\nmyapp\n\n- Queue: hagos queue waits, see docs. (#41)"
 	if got := plainText(md); got != want {
 		t.Errorf("plainText = %q", got)
 	}
@@ -164,7 +164,7 @@ func TestSummaryHTML(t *testing.T) {
 
 ## myapp
 
-- **Queue**: ` + "`agentctl <queue>`" + ` waits for a machine. (#41, #9)
+- **Queue**: ` + "`hagos <queue>`" + ` waits for a machine. (#41, #9)
   - nested & more
     on two lines
 - **Login** fix by Ola (#40)
@@ -183,7 +183,7 @@ it&#39;s abc#41`
 	for _, want := range []string{
 		"<p><strong>Two changes in two repos.</strong></p>",
 		"<h2>myapp</h2>",
-		"<ul>\n<li><strong>Queue</strong>: <code>agentctl &lt;queue&gt;</code> waits for a machine. (<a href=\"https://github.com/o/myapp/pull/41\">#41</a>, #9)<ul>\n<li>nested &amp; more on two lines</li></ul>\n</li>\n<li><strong>Login</strong> fix by Ola (#40)</li></ul>",
+		"<ul>\n<li><strong>Queue</strong>: <code>hagos &lt;queue&gt;</code> waits for a machine. (<a href=\"https://github.com/o/myapp/pull/41\">#41</a>, #9)<ul>\n<li>nested &amp; more on two lines</li></ul>\n</li>\n<li><strong>Login</strong> fix by Ola (#40)</li></ul>",
 		"<h2>api (1 commit)</h2>",
 		"New &lt;b&gt;endpoint&lt;/b&gt; (<a href=\"https://github.com/o/api/pull/41\">#41</a>)",
 		`<a href="https://example.com/a?b=1&amp;c=2">docs</a> [bad](javascript:alert(1))`,
@@ -198,7 +198,7 @@ it&#39;s abc#41`
 func TestShorten(t *testing.T) {
 	text := strings.Repeat("a line of text\n", 10)
 	got := shorten(text, 40)
-	if !strings.HasPrefix(got, "a line of text\na line of text\n…") || len(got) > 40+len("\n… (agentctl digest shows all of it)") {
+	if !strings.HasPrefix(got, "a line of text\na line of text\n…") || len(got) > 40+len("\n… (hagos digest shows all of it)") {
 		t.Errorf("shorten = %q", got)
 	}
 	if shorten("short", 40) != "short" {
@@ -334,13 +334,13 @@ func TestDownloadFile(t *testing.T) {
 }
 
 func TestDigestPageAndFiles(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	now := time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local)
-	d := digest{Since: now.Add(-24 * time.Hour), Text: "agentctl\n- <Queue> work",
-		Changes: []repoChanges{{Name: "agentctl", Commits: []digestCommit{{Subject: "Queue (#41)"}}}},
+	d := digest{Since: now.Add(-24 * time.Hour), Text: "Hagos\n- <Queue> work",
+		Changes: []repoChanges{{Name: "hagos", Commits: []digestCommit{{Subject: "Queue (#41)"}}}},
 		PRs: []digestPR{
-			{Repo: "agentctl", Number: 41, Title: "Queue & wait", URL: "https://github.com/o/r/pull/41"},
-			{Repo: "agentctl", Number: 40, Title: "No pictures"},
+			{Repo: "hagos", Number: 41, Title: "Queue & wait", URL: "https://github.com/o/r/pull/41"},
+			{Repo: "hagos", Number: 40, Title: "No pictures"},
 		}}
 	page, err := saveDigest(now, &d)
 	if err != nil {
@@ -348,16 +348,16 @@ func TestDigestPageAndFiles(t *testing.T) {
 	}
 	// Pretend the downloads worked.
 	dir := filepath.Dir(page)
-	os.WriteFile(filepath.Join(dir, "agentctl-41-1.png"), []byte("png"), 0o644)
-	d.PRs[0].Files = []string{"agentctl-41-1.png", "agentctl-41-2.mp4"}
+	os.WriteFile(filepath.Join(dir, "hagos-41-1.png"), []byte("png"), 0o644)
+	d.PRs[0].Files = []string{"hagos-41-1.png", "hagos-41-2.mp4"}
 	html := digestPage(d.head(now), d.body(), d.PRs)
-	for _, want := range []string{"&lt;Queue&gt; work", "#41 Queue &amp; wait", `<img src="agentctl-41-1.png"`, `<video src="agentctl-41-2.mp4"`,
+	for _, want := range []string{"&lt;Queue&gt; work", "#41 Queue &amp; wait", `<img src="hagos-41-1.png"`, `<video src="hagos-41-2.mp4"`,
 		`href="../../../../" hidden`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("page has no %q", want)
 		}
 	}
-	if got := d.attachments("agentctl digest open"); got != "\n2 attachments from 1 PR: agentctl digest open\n" {
+	if got := d.attachments("hagos digest open"); got != "\n2 attachments from 1 PR: hagos digest open\n" {
 		t.Errorf("attachments = %q", got)
 	}
 	if strings.Contains(html, "No pictures") || strings.Contains(html, "digest open") {
@@ -390,19 +390,19 @@ func TestDigestPageAndFiles(t *testing.T) {
 }
 
 func TestConfig(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"at": ["06:30"], "repos": ["myapp"]}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"at": ["06:30"], "repos": ["myapp"]}`)
 	c, err := loadConfig()
 	if err != nil || c.At[0] != "06:30" || c.Repos[0] != "myapp" || c.Model != "sonnet" {
 		t.Errorf("config = %+v, %v", c, err)
 	}
 	// Without at it comes at 07:00, on the days asked for.
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"days": ["mon"]}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"days": ["mon"]}`)
 	c, _ = loadConfig()
 	thu := time.Date(2026, 11, 12, 8, 0, 0, 0, time.Local)
 	if got := c.nextAt(thu); got != time.Date(2026, 11, 16, 7, 0, 0, 0, time.Local) {
 		t.Errorf("next = %v", got)
 	}
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
+	t.Setenv("HAGOS_PLUGIN_CONFIG", "")
 	c, _ = loadConfig()
 	if got := c.nextAt(thu); got != time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local) {
 		t.Errorf("next = %v", got)
@@ -413,7 +413,7 @@ func TestConfig(t *testing.T) {
 		`{"model": "--dangerous"}`: "plugins.digest.model",
 		`{"at": "07:00"}`:          "[plugins.digest]",
 	} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", conf)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", conf)
 		if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v", conf, err)
 		}
@@ -434,7 +434,7 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
-// fakeWorld is the world without claude, gh or agentctl.
+// fakeWorld is the world without claude, gh or Hagos.
 func fakeWorld(repos []repo, notes *[]notice) *world {
 	return &world{
 		repos: func(context.Context) ([]repo, error) { return repos, nil },
@@ -450,7 +450,7 @@ func fakeWorld(repos []repo, notes *[]notice) *world {
 }
 
 func TestWatchSendsWhenDue(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	primary, _, run := gitRepoWithOrigin(t)
 	run(primary, "config", "user.name", "t") // the commits are yours
 	var notes []notice
@@ -492,7 +492,7 @@ func TestWatchSendsWhenDue(t *testing.T) {
 }
 
 func TestSendWaitsForAnother(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	unlock, err := lock()
 	if err != nil || unlock == nil {
 		t.Fatalf("lock: %v", err)
@@ -529,10 +529,10 @@ func TestWatchNotifiesOnStdout(t *testing.T) {
 
 func TestMigrate(t *testing.T) {
 	core := t.TempDir()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", filepath.Join(core, "plugins", "digest"))
+	t.Setenv("HAGOS_PLUGIN_STATE", filepath.Join(core, "plugins", "digest"))
 	os.MkdirAll(filepath.Join(core, "digests", "2026-11-13-0700"), 0o755)
 	os.WriteFile(filepath.Join(core, "digests", "2026-11-13-0700.md"), []byte("Fri 13 Nov 07:00, 1 change in 1 repo\n\n**Hi.**\n"), 0o644)
-	os.WriteFile(filepath.Join(core, "digests", "2026-11-13-0700", "index.html"), []byte(oldBackLink+"← agentctl</a><p>hi</p>"), 0o644)
+	os.WriteFile(filepath.Join(core, "digests", "2026-11-13-0700", "index.html"), []byte(oldBackLink+"← Hagos</a><p>hi</p>"), 0o644)
 	os.WriteFile(filepath.Join(core, "digest.json"), []byte(`{"last":"2026-11-13T07:00:00Z","heads":{"/r":"abc"}}`), 0o644)
 	if err := migrate(); err != nil {
 		t.Fatal(err)
@@ -558,8 +558,8 @@ func TestMigrate(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL_PLUGIN_ON", "false")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_ON", "false")
 	ctx := context.Background()
 	var out bytes.Buffer
 	if err := run(ctx, nil, &out, &out); err != nil || !strings.Contains(out.String(), "Add [plugins.digest]") {
@@ -594,7 +594,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestReadDigest(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	os.MkdirAll(pagesDir(), 0o755)
 	// A digest from before digest.json: the name and the first line say it.
 	os.WriteFile(filepath.Join(pagesDir(), "2026-11-19-0700.md"),
@@ -627,7 +627,7 @@ func TestReadDigest(t *testing.T) {
 }
 
 func TestRemoveUnfinished(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	now := time.Date(2026, 11, 13, 7, 0, 0, 0, time.Local)
 	d := digest{Since: now, Text: "x", Changes: []repoChanges{{Name: "a", Commits: []digestCommit{{Subject: "x"}}}}}
 	if _, err := saveDigest(now, &d); err != nil {
@@ -649,7 +649,7 @@ func TestRemoveUnfinished(t *testing.T) {
 // A digest stopped halfway (the watch service stops) saves nothing, so the
 // next run makes it whole.
 func TestSendStopped(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
 	primary, _, run := gitRepoWithOrigin(t)
 	run(primary, "config", "user.name", "t")
 	var notes []notice

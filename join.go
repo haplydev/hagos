@@ -14,28 +14,28 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 )
 
-// Machines that join by themselves: `agentctl machine invite` on the hub,
-// `agentctl node join` on the machine. See internal/fleet/members.go and
+// Machines that join by themselves: `hagos machine invite` on the hub,
+// `hagos node join` on the machine. See internal/fleet/members.go and
 // docs/fleet-scale-plan.md.
 
 const inviteUsage = `usage:
-  agentctl machine invite [--group G] [--account A [--tokens]] [--max-agents N] [--max-working N]
+  hagos machine invite [--group G] [--account A [--tokens]] [--max-agents N] [--max-working N]
                           [--repos a,b] [--uses N|any] [--ttl 1h] [--forget 10m]
                                               let machines join by themselves; --tokens
                                               gives them the account's tokens
-  agentctl machine invite list                the invites that still count
-  agentctl machine invite revoke <id|all>`
+  hagos machine invite list                the invites that still count
+  hagos machine invite revoke <id|all>`
 
 const joinUsage = `usage:
-  agentctl node join <hub> [token] [--name NAME] [--no-watch]
+  hagos node join <hub> [token] [--name NAME] [--no-watch]
                                               join the hub that made the invite; the token can
-                                              also come from AGENTCTL_JOIN_TOKEN, or stdin with -
-  agentctl node leave                         take this machine out again`
+                                              also come from HAGOS_JOIN_TOKEN, or stdin with -
+  hagos node leave                         take this machine out again`
 
 // longDuration reads 90s, 10m, 2h and also 7d.
 func longDuration(s string) (time.Duration, error) {
@@ -163,9 +163,9 @@ func (a *app) machineInvite(args []string) error {
 			return err
 		}
 		if n == 0 {
-			return fmt.Errorf("no invite called %q (see agentctl machine invite list)", args[1])
+			return fmt.Errorf("no invite called %q (see hagos machine invite list)", args[1])
 		}
-		fmt.Printf("Revoked %d invite(s). Machines that already joined stay: agentctl machine remove <name>\n", n)
+		fmt.Printf("Revoked %d invite(s). Machines that already joined stay: hagos machine remove <name>\n", n)
 		return nil
 	}
 	o, err := parseInviteArgs(args)
@@ -188,7 +188,7 @@ func (a *app) machineInvite(args []string) error {
 		return fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w", err)
 	}
 	if o.invite.Tokens && len(loadTokens(o.invite.Account)) == 0 {
-		return fmt.Errorf("--tokens: no tokens stored for account %q. Store them with: agentctl machine tokens %s", o.invite.Account, o.invite.Account)
+		return fmt.Errorf("--tokens: no tokens stored for account %q. Store them with: hagos machine tokens %s", o.invite.Account, o.invite.Account)
 	}
 	token, in, err := fleet.NewInvite(o.invite, o.ttl)
 	if err != nil {
@@ -200,11 +200,11 @@ func (a *app) machineInvite(args []string) error {
 		fmt.Printf("Machines that join get the tokens of %s, and new ones when they change here.\n", in.Account)
 	}
 	addr := fmt.Sprintf("%s:%d", ip, fleet.APIPort)
-	fmt.Printf("\nOn the machine (on your tailnet, as the user agents run as). It installs Herdr,\nClaude Code and agentctl when they are missing, then joins:\n\n  %s\n", fleet.InstallLine(addr, token))
-	fmt.Printf("\nOr, where agentctl is there already:\n\n  agentctl node join %s %s\n\n", addr, token)
-	fmt.Println("The token is shown only now. Take it back with: agentctl machine invite revoke " + in.ID)
+	fmt.Printf("\nOn the machine (on your tailnet, as the user agents run as). It installs Herdr,\nClaude Code and Hagos when they are missing, then joins:\n\n  %s\n", fleet.InstallLine(addr, token))
+	fmt.Printf("\nOr, where Hagos is there already:\n\n  hagos node join %s %s\n\n", addr, token)
+	fmt.Println("The token is shown only now. Take it back with: hagos machine invite revoke " + in.ID)
 	if !watchServiceRunning() {
-		fmt.Println("! The watch service does not run here, and it is what lets machines in: agentctl watch --install")
+		fmt.Println("! The watch service does not run here, and it is what lets machines in: hagos watch --install")
 	}
 	return nil
 }
@@ -212,7 +212,7 @@ func (a *app) machineInvite(args []string) error {
 func inviteList() error {
 	list := fleet.Invites()
 	if len(list) == 0 {
-		fmt.Println("No invites. Make one with: agentctl machine invite")
+		fmt.Println("No invites. Make one with: hagos machine invite")
 		return nil
 	}
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
@@ -283,10 +283,10 @@ func parseJoinArgs(args []string) (joinOptions, error) {
 	case len(rest) == 2:
 		o.token = rest[1]
 	default:
-		o.token = strings.TrimSpace(os.Getenv("AGENTCTL_JOIN_TOKEN"))
+		o.token = strings.TrimSpace(config.Getenv("HAGOS_JOIN_TOKEN"))
 	}
 	if o.token == "" {
-		return o, errors.New("no token: give it after the hub, in AGENTCTL_JOIN_TOKEN, or on stdin with -")
+		return o, errors.New("no token: give it after the hub, in HAGOS_JOIN_TOKEN, or on stdin with -")
 	}
 	return o, nil
 }
@@ -325,18 +325,18 @@ func nodeJoin(args []string) error {
 	}
 	if err := keep(); err != nil {
 		if lerr := fleet.LeaveHub(ctx, hub.Addr); lerr != nil {
-			return fmt.Errorf("joined %s as %s, but could not keep that here: %w\nIt still lists this machine: run agentctl machine remove %s there", hub.Name, ans.Name, err, ans.Name)
+			return fmt.Errorf("joined %s as %s, but could not keep that here: %w\nIt still lists this machine: run hagos machine remove %s there", hub.Name, ans.Name, err, ans.Name)
 		}
 		return fmt.Errorf("could not keep the membership here, so it was taken back: %w\nThat used the invite once; make a new one on the hub if it was for one machine", err)
 	}
 	fmt.Printf("Joined %s as %s. It forgets this machine %s.\n", hub.Name, ans.Name, forgetText(ans.Forget))
 	// The setup: the hub's config, your git identity, the tokens when the
-	// invite carried them, and its build of agentctl. A hub from before
+	// invite carried them, and its build of Hagos. A hub from before
 	// step 2 has none; the machine then needs them from elsewhere.
 	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Minute) // a build to fetch
 	defer scancel()
 	if s, err := fleet.FetchSetup(sctx, hub.Addr, runtime.GOOS, runtime.GOARCH); err != nil {
-		fmt.Printf("! no setup from %s: %v\n  It needs the config and tokens another way (agentctl machine sync on the hub).\n", hub.Name, err)
+		fmt.Printf("! no setup from %s: %v\n  It needs the config and tokens another way (hagos machine sync on the hub).\n", hub.Name, err)
 	} else if _, err := applySetup(sctx, hub, s, true); err != nil {
 		fmt.Printf("! the setup from %s: %v\n", hub.Name, err)
 	} else if len(s.Tokens) > 0 {
@@ -345,11 +345,11 @@ func nodeJoin(args []string) error {
 		fmt.Printf("Took the config of %s.\n", hub.Name)
 	}
 	if o.noWatch {
-		fmt.Println("The watch service is what the hub talks to. Start it (again) now: agentctl watch")
+		fmt.Println("The watch service is what the hub talks to. Start it (again) now: hagos watch")
 		return nil
 	}
 	if err := installWatch(); err != nil {
-		return fmt.Errorf("joined, but the watch service did not start: %w\nThe hub talks to it. Start it yourself (agentctl watch), or join with --no-watch where there is no service manager", err)
+		return fmt.Errorf("joined, but the watch service did not start: %w\nThe hub talks to it. Start it yourself (hagos watch), or join with --no-watch where there is no service manager", err)
 	}
 	return nil
 }
@@ -370,7 +370,7 @@ func nodeLeave() error {
 	if wipWanted() {
 		n, failed := pushWipAll(true)
 		if n > 0 {
-			fmt.Printf("Pushed the work of %d worktree(s) to origin; agentctl resume on the hub starts it again.\n", n)
+			fmt.Printf("Pushed the work of %d worktree(s) to origin; hagos resume on the hub starts it again.\n", n)
 		}
 		for _, f := range failed {
 			fmt.Printf("! not pushed: %s\n", f)
@@ -394,7 +394,7 @@ func nodeLeave() error {
 		fmt.Printf("Left %s.\n", h.Name)
 	}
 	if failed > 0 {
-		return fmt.Errorf("%d hub(s) not left: run it again, or on the hub: agentctl machine remove %s", failed, fleet.LocalName())
+		return fmt.Errorf("%d hub(s) not left: run it again, or on the hub: hagos machine remove %s", failed, fleet.LocalName())
 	}
 	return nil
 }

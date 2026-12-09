@@ -1,4 +1,4 @@
-// Command agentctl-lessons is the agentctl plugin that turns review findings
+// Command hagos-lessons is the hagos plugin that turns review findings
 // into checks and rules in CLAUDE.md. It keeps what the reviews of agents'
 // branches found, what bots and people said on their PRs, what you told the
 // agents and what they had to find out (learned.md), per repo. The facts and
@@ -7,8 +7,8 @@
 // of mistakes that came up most, the facts several agents found and your
 // corrections: "Add a check, or else a rule in CLAUDE.md". When that PR is
 // merged it keeps when each kind's rule landed, and the next weeks show if
-// the kind still comes up. It talks to agentctl as docs/plugins-plan.md
-// says, and does not import agentctl.
+// the kind still comes up. It talks to Hagos as docs/plugins-plan.md
+// says, and does not import Hagos.
 package main
 
 import (
@@ -24,23 +24,23 @@ import (
 	"time"
 )
 
-const usage = `agentctl-lessons: the agentctl plugin that turns review findings into checks and rules in CLAUDE.md
+const usage = `hagos-lessons: the hagos plugin that turns review findings into checks and rules in CLAUDE.md
 
-  agentctl-lessons show [repo]   the findings kept per repo, or the ones of one repo not yet used,
+  hagos-lessons show [repo]   the findings kept per repo, or the ones of one repo not yet used,
                                  if the rules of earlier weeks worked, and the rules suggested
                                  for all repos (a kind with a rule in 3 repos or more)
-  agentctl-lessons no <id>       do not suggest that rule for all repos again
-  agentctl-lessons notes <repo> [-o json]
+  hagos-lessons no <id>       do not suggest that rule for all repos again
+  hagos-lessons notes <repo> [-o json]
                                  the facts and your corrections of a repo not yet in a weekly PR
-  agentctl-lessons check [repo]  group the findings now and say what would start (starts nothing)
-  agentctl-lessons doctor        check claude, gh and the config
-  agentctl-lessons event         keep the findings of an agentctl event on stdin (the watch service runs it)
-  agentctl-lessons watch         start the weekly agents (the watch service runs it)
-  agentctl-lessons resolve <url> the findings for a weekly agent (agentctl runs it)
-  agentctl-lessons describe      what this plugin can do
+  hagos-lessons check [repo]  group the findings now and say what would start (starts nothing)
+  hagos-lessons doctor        check claude, gh and the config
+  hagos-lessons event         keep the findings of a Hagos event on stdin (the watch service runs it)
+  hagos-lessons watch         start the weekly agents (the watch service runs it)
+  hagos-lessons resolve <url> the findings for a weekly agent (Hagos runs it)
+  hagos-lessons describe      what this plugin can do
 
-Run them as agentctl plugin lessons <command>. Turn it on in
-~/.config/agentctl/config.toml:
+Run them as hagos plugin lessons <command>. Turn it on in
+~/.config/hagos/config.toml:
 
   [plugins.lessons]
   day = "monday"     # the day the agents start; default monday
@@ -53,7 +53,7 @@ Run them as agentctl plugin lessons <command>. Turn it on in
                      # (comments that start a thread by the repo's owner, members and collaborators count either way)
 `
 
-// config is [plugins.lessons], which agentctl gives as JSON.
+// config is [plugins.lessons], which Hagos gives as JSON.
 type config struct {
 	Day   string   `json:"day"`
 	Hour  *int     `json:"hour"`
@@ -75,7 +75,7 @@ var weekdays = map[string]time.Weekday{
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.lessons] config: %w", err)
 		}
@@ -194,7 +194,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 		return watch(ctx, w, cfg, stdout, stderr)
 	case "resolve":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: agentctl-lessons resolve <url>")
+			return fmt.Errorf("usage: hagos-lessons resolve <url>")
 		}
 		res, err := resolve(args[1])
 		if err != nil {
@@ -203,19 +203,19 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 		return enc.Encode(res)
 	case "show":
 		if len(args) > 2 {
-			return fmt.Errorf("usage: agentctl plugin lessons show [repo]")
+			return fmt.Errorf("usage: hagos plugin lessons show [repo]")
 		}
 		return show(cfg, args[1:], stdout)
 	case "notes":
 		return notes(args[1:], stdout)
 	case "no":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: agentctl plugin lessons no <id>")
+			return fmt.Errorf("usage: hagos plugin lessons no <id>")
 		}
 		return sayNo(args[1], stdout)
 	case "check":
 		if len(args) > 2 {
-			return fmt.Errorf("usage: agentctl plugin lessons check [repo]")
+			return fmt.Errorf("usage: hagos plugin lessons check [repo]")
 		}
 		return check(ctx, w, cfg, args[1:], stdout)
 	case "doctor":
@@ -232,7 +232,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`

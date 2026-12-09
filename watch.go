@@ -16,17 +16,17 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/phone"
-	"github.com/hanse/agentctl/internal/proxy"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/proxy"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 const (
-	watchLabel    = "dev.agentctl.watch"
+	watchLabel    = "dev.hagos.watch"
 	watchInterval = 2 * time.Second
 )
 
@@ -120,7 +120,7 @@ func (c *routeCache) routes(wss []mux.Workspace, agents []mux.Agent) map[string]
 	return routes
 }
 
-// watchServiceRunning tells whether some `agentctl watch` holds the lock.
+// watchServiceRunning tells whether some `hagos watch` holds the lock.
 func watchServiceRunning() bool {
 	unlock, err := watchLock()
 	if err != nil {
@@ -150,7 +150,7 @@ func (a *app) watch() error {
 		return err
 	}
 	defer unlock()
-	fmt.Println("agentctl watch: notifying when agents need you or finish (Ctrl-C to stop)")
+	fmt.Println("hagos watch: notifying when agents need you or finish (Ctrl-C to stop)")
 
 	rt := proxy.NewRouter()
 	rt.BranchOf = func(dir string) string {
@@ -408,7 +408,7 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 }
 
 // localAgentEvent sends the blocked or done event of an agent on this
-// machine, when it is in a worktree agentctl made.
+// machine, when it is in a worktree Hagos made.
 func (a *app) localAgentEvent(typ, path, kind string) {
 	if typ == "" {
 		return
@@ -429,7 +429,7 @@ func (a *app) localAgentEvent(typ, path, kind string) {
 }
 
 func terminalInFront() bool {
-	app := os.Getenv("AGENTCTL_TERMINAL_APP")
+	app := config.Getenv("HAGOS_TERMINAL_APP")
 	if app == "" {
 		return false
 	}
@@ -459,10 +459,10 @@ func notify(title, body, sound, agent string) {
 	if self, err := os.Executable(); err == nil && agent != "" {
 		click = []string{"-execute", config.ShellQuote(self) + " go " + config.ShellQuote(agent)}
 	}
-	if app := os.Getenv("AGENTCTL_TERMINAL_APP"); app != "" {
+	if app := config.Getenv("HAGOS_TERMINAL_APP"); app != "" {
 		click = append(click, "-activate", app)
 	}
-	notifyRest(title, body, sound, "agentctl-"+agent, click)
+	notifyRest(title, body, sound, "hagos-"+agent, click)
 }
 
 // notifyLink is notify for something to read: a tap on the Mac opens macURL
@@ -470,7 +470,7 @@ func notify(title, body, sound, agent string) {
 func notifyLink(title, body, sound, macURL, appPath string) {
 	phone.NotifyURL(title, body, appPath)
 	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
-	notifyRest(title, body, sound, "agentctl-link", []string{"-open", macURL})
+	notifyRest(title, body, sound, "hagos-link", []string{"-open", macURL})
 }
 
 // notifyRest shows a notification on this Mac. click is what
@@ -481,14 +481,14 @@ func notifyRest(title, body, sound, group string, click []string) {
 		return
 	}
 	if tn, err := exec.LookPath("terminal-notifier"); err == nil {
-		args := append([]string{"-title", "agentctl", "-subtitle", title, "-message", body,
+		args := append([]string{"-title", "Hagos", "-subtitle", title, "-message", body,
 			"-sound", sound, "-group", group}, click...)
 		if exec.Command(tn, args...).Run() == nil {
 			return
 		}
 	}
 	script := fmt.Sprintf("display notification %s with title %s subtitle %s sound name %s",
-		appleQuote(body), appleQuote("agentctl"), appleQuote(title), appleQuote(sound))
+		appleQuote(body), appleQuote("Hagos"), appleQuote(title), appleQuote(sound))
 	_ = exec.Command("osascript", "-e", script).Run()
 }
 
@@ -508,7 +508,7 @@ func watchLock() (func(), error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("watch is already running (see: agentctl watch --uninstall to stop the background one)")
+		return nil, fmt.Errorf("watch is already running (see: hagos watch --uninstall to stop the background one)")
 	}
 	return func() { f.Close() }, nil
 }
@@ -573,7 +573,7 @@ func plistPath() string {
 	return filepath.Join(home, "Library", "LaunchAgents", watchLabel+".plist")
 }
 
-// installWatch registers a LaunchAgent that runs `agentctl watch` at login
+// installWatch registers a LaunchAgent that runs `hagos watch` at login
 // and restarts it if it stops.
 func installWatch() error {
 	if runtime.GOOS == "linux" {
@@ -586,16 +586,16 @@ func installWatch() error {
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
 	}
-	logPath := filepath.Join(config.LogDir(), "agentctl-watch.log")
+	logPath := filepath.Join(config.LogDir(), "hagos-watch.log")
 	env := map[string]string{"PATH": os.Getenv("PATH")}
-	if app := config.FirstNonEmpty(os.Getenv("AGENTCTL_TERMINAL_APP"), os.Getenv("__CFBundleIdentifier")); app != "" {
-		env["AGENTCTL_TERMINAL_APP"] = app
+	if app := config.FirstNonEmpty(config.Getenv("HAGOS_TERMINAL_APP"), os.Getenv("__CFBundleIdentifier")); app != "" {
+		env["HAGOS_TERMINAL_APP"] = app
 	}
 	if err := installLaunchAgent(plistPath(), watchLabel, []string{self, "watch"}, env, logPath, 30, true); err != nil {
 		return err
 	}
 	notify("watch is on", "You get a notification when an agent needs you or is done.", "Glass", "")
-	fmt.Printf("Installed %s. It runs now and at every login.\nLog: %s\nStop it with: agentctl watch --uninstall\n", config.Tilde(plistPath()), config.Tilde(logPath))
+	fmt.Printf("Installed %s. It runs now and at every login.\nLog: %s\nStop it with: hagos watch --uninstall\n", config.Tilde(plistPath()), config.Tilde(logPath))
 	return nil
 }
 
@@ -675,11 +675,11 @@ func uninstallWatch() error {
 	if err := os.Remove(plistPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	fmt.Println("Stopped agentctl watch and removed it from login.")
+	fmt.Println("Stopped hagos watch and removed it from login.")
 	return nil
 }
 
-const systemdUnit = "agentctl-watch.service"
+const systemdUnit = "hagos-watch.service"
 
 func systemdUnitPath() string {
 	dir := os.Getenv("XDG_CONFIG_HOME")
@@ -722,11 +722,11 @@ func installSystemd() error {
 	}
 	home, _ := os.UserHomeDir()
 	env := fmt.Sprintf("Environment=%s\n", systemdQuote("PATH="+unitPATH(self, home, os.Getenv("PATH"))))
-	if s := os.Getenv("AGENTCTL_HERDR_SESSION"); s != "" {
-		env += fmt.Sprintf("Environment=%s\n", systemdQuote("AGENTCTL_HERDR_SESSION="+s))
+	if s := config.Getenv("HAGOS_HERDR_SESSION"); s != "" {
+		env += fmt.Sprintf("Environment=%s\n", systemdQuote("HAGOS_HERDR_SESSION="+s))
 	}
 	unit := fmt.Sprintf(`[Unit]
-Description=agentctl watch: auto review, destroy requests, events for the hub
+Description=hagos watch: auto review, destroy requests, events for the hub
 After=network-online.target
 
 [Service]
@@ -760,7 +760,7 @@ WantedBy=default.target
 
 // unitPATH is the PATH for the watch service. Not only the PATH of the
 // shell that installs it: from plain ssh or cloud-init's runcmd that has
-// no ~/.local/bin, and the watch would not find herdr. So agentctl's own
+// no ~/.local/bin, and the watch would not find herdr. So Hagos' own
 // folder and ~/.local/bin first, then the caller's, then the system's.
 func unitPATH(self, home, callers string) string {
 	dirs := []string{filepath.Dir(self)}
@@ -807,7 +807,7 @@ func uninstallSystemd() error {
 		return err
 	}
 	_ = systemctl("daemon-reload").Run()
-	fmt.Println("Stopped agentctl watch and removed the service.")
+	fmt.Println("Stopped hagos watch and removed the service.")
 	return nil
 }
 

@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "agentctl-loop-test-*")
+	dir, err := os.MkdirTemp("", "hagos-loop-test-*")
 	if err != nil {
 		panic(err)
 	}
@@ -29,8 +29,8 @@ func TestMain(m *testing.M) {
 func TestLoopConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
-	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "hagos", name), []byte(s), 0o644) }
 	write("hub.toml", `
 [repos.myrepo.loops.deps]
 at = ["07:00"]
@@ -50,7 +50,7 @@ on = true
 max_open = 2
 `)
 	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte(`
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte(`
 [loops.team]
 every = "24h"
 prompt = "Improve the UX."
@@ -172,8 +172,8 @@ func TestLoopDays(t *testing.T) {
 	// A template's days, your time; and your every drops the template's at and days.
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
-	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	os.MkdirAll(filepath.Join(home, "hagos", "loops"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "hagos", name), []byte(s), 0o644) }
 	write("loops/deps.md", "+++\nat = [\"03:00\"]\ndays = [\"sat\"]\n+++\nHi.\n")
 	write("config.toml", `
 [repos.myrepo.loops.your-time]
@@ -336,39 +336,39 @@ func TestLoopPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Fix the top Sentry issue.\n\n---", `loop "sentry"`, "every 2h", "MYAPP-2TC comes from an old app version",
-		"pull/7", ResultFile, "`agentctl ship`", "agentctl destroy"} {
+		"pull/7", ResultFile, "`hagos ship`", "hagos destroy"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt has no %q:\n%s", want, p)
 		}
 	}
-	if strings.Contains(p, "agentctl loop claim") {
+	if strings.Contains(p, "hagos loop claim") {
 		t.Errorf("one run at a time is told about others:\n%s", p)
 	}
 	for _, other := range []*Entry{{Asked: 2}, {Runs: []*Run{{Branch: "you/loop-sentry-1024-0900"}}}} {
-		if p, _ := Prompt(d, other, nil); !strings.Contains(p, "agentctl loop claim") {
+		if p, _ := Prompt(d, other, nil); !strings.Contains(p, "hagos loop claim") {
 			t.Errorf("runs at the same time are not told:\n%s", p)
 		}
 	}
 	d.Loop.Ship = "draft"
-	if p, _ := Prompt(d, e, hist); !strings.Contains(p, "`agentctl ship --draft`") {
+	if p, _ := Prompt(d, e, hist); !strings.Contains(p, "`hagos ship --draft`") {
 		t.Errorf("draft prompt:\n%s", p)
 	}
 	d.Loop.Ship = "false"
-	if p, _ := Prompt(d, &Entry{}, nil); strings.Contains(p, "agentctl ship") || !strings.Contains(p, "Result: report") {
+	if p, _ := Prompt(d, &Entry{}, nil); strings.Contains(p, "hagos ship") || !strings.Contains(p, "Result: report") {
 		t.Errorf("report prompt:\n%s", p)
 	}
 
 	// The repo's autonomy caps ship: a draft under draft, a report under local.
 	d.Loop.Ship = ""
 	d.Cfg.Autonomy = "draft"
-	if p, _ := Prompt(d, e, hist); !strings.Contains(p, "`agentctl ship --draft`") || d.FreeAtMode() != "pr" {
+	if p, _ := Prompt(d, e, hist); !strings.Contains(p, "`hagos ship --draft`") || d.FreeAtMode() != "pr" {
 		t.Errorf("autonomy = draft prompt:\n%s", p)
 	}
-	if p, _ := OncePrompt(d); !strings.Contains(p, "`agentctl ship --draft`") {
+	if p, _ := OncePrompt(d); !strings.Contains(p, "`hagos ship --draft`") {
 		t.Errorf("autonomy = draft, run once:\n%s", p)
 	}
 	d.Cfg.Autonomy = "local"
-	if p, _ := Prompt(d, &Entry{}, nil); strings.Contains(p, "agentctl ship") || !strings.Contains(p, "Result: report") || d.FreeAtMode() != "idle" {
+	if p, _ := Prompt(d, &Entry{}, nil); strings.Contains(p, "hagos ship") || !strings.Contains(p, "Result: report") || d.FreeAtMode() != "idle" {
 		t.Errorf("autonomy = local prompt (free_at %s):\n%s", d.FreeAtMode(), p)
 	}
 }
@@ -386,7 +386,7 @@ func TestLoopResults(t *testing.T) {
 	}
 
 	wt := t.TempDir()
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	start := time.Date(2026, 10, 24, 9, 0, 0, 0, time.UTC)
 	run := &Run{Branch: "you/loop-sentry-1", Path: wt, Started: start, Result: "Result: pr\nfirst copy"}
 	Update(func(st *State) { st.Entry("myrepo/sentry").Runs = []*Run{run} })
@@ -455,7 +455,7 @@ func TestLoopHistoryKeepsTheWeek(t *testing.T) {
 }
 
 func TestLoopMachine(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINE", "vm-2")
+	t.Setenv("HAGOS_MACHINE", "vm-2")
 	cfg := config.Default()
 	cfg.Machines = map[string]config.MachineConfig{
 		"vm-1": {Group: "hetzner"}, "vm-2": {Group: "hetzner"}, "vm-3": {Group: "hetzner", Repos: []string{"other"}},
@@ -563,8 +563,8 @@ func TestLoopReports(t *testing.T) {
 func TestLoopAddRemove(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
-	path := filepath.Join(home, "agentctl", "config.toml")
+	os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
+	path := filepath.Join(home, "hagos", "config.toml")
 	orig := `harness = "claude"
 
 [repos.myrepo]
@@ -576,7 +576,7 @@ harness = "claude"
 `
 	os.WriteFile(path, []byte(orig), 0o644)
 	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte(`
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte(`
 [loops.ux]
 every = "24h"
 prompt = "Improve the UX."
@@ -630,8 +630,8 @@ prompt = "Improve the UX."
 func TestLoopTemplate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
-	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	os.MkdirAll(filepath.Join(home, "hagos", "loops"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "hagos", name), []byte(s), 0o644) }
 	write("loops/ux.md", "+++\nevery = \"72h\"\nmax_waiting = 1\nbackoff = true\nship = \"draft\"\nmodel = \"opus\"\neffort = \"high\"\ncheck = \"gh issue list | grep -q .\"\n+++\nImprove the UX.\n")
 	write("loops/bad.md", "+++\nprompt = \"no\"\n+++\nx\n")
 	write("config.toml", `
@@ -644,7 +644,7 @@ model = "claude-fable-5-2"
 prompt_file = "loops/bad.md"
 `)
 	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.ux]\nevery = \"24h\"\nmax_waiting = 2\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("[loops.ux]\nevery = \"24h\"\nmax_waiting = 2\n"), 0o644)
 
 	r := &git.Repo{Primary: repo, Name: "myrepo"}
 	cfg, err := config.Load(r)
@@ -684,8 +684,8 @@ prompt_file = "loops/bad.md"
 func TestLoopHarnessLayers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
-	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	os.MkdirAll(filepath.Join(home, "hagos", "loops"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "hagos", name), []byte(s), 0o644) }
 	write("loops/ux.md", "+++\nevery = \"72h\"\nharness = \"codex\"\n+++\nImprove the UX.\n")
 	write("config.toml", `
 [repos.myrepo.loops.ux]
@@ -698,7 +698,7 @@ prompt = "x"
 harness = "pi"
 `)
 	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.home]\nharness = \"codex\"\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("[loops.home]\nharness = \"codex\"\n"), 0o644)
 	cfg, err := config.Load(&git.Repo{Primary: repo, Name: "myrepo"})
 	if err != nil {
 		t.Fatal(err)
@@ -715,8 +715,8 @@ harness = "pi"
 func TestLoopTemplateSchedule(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
-	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
+	os.MkdirAll(filepath.Join(home, "hagos", "loops"), 0o755)
+	write := func(name, s string) { os.WriteFile(filepath.Join(home, "hagos", name), []byte(s), 0o644) }
 	write("loops/every.md", "+++\nevery = \"6h\"\n+++\nHi.\n")
 	write("loops/at.md", "+++\nat = [\"07:00\"]\n+++\nHi.\n")
 	write("config.toml", `
@@ -750,8 +750,8 @@ prompt_file = "loops/every.md"
 		}
 	}
 
-	// In the repo's .agentctl.toml it is the same.
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.team]\nprompt_file = \"loops/every.md\"\nat = [\"09:00\"]\n"), 0o644)
+	// In the repo's .hagos.toml it is the same.
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("[loops.team]\nprompt_file = \"loops/every.md\"\nat = [\"09:00\"]\n"), 0o644)
 	if cfg, err = config.Load(&git.Repo{Primary: repo, Name: "myrepo"}); err != nil {
 		t.Fatal(err)
 	}
@@ -763,9 +763,9 @@ prompt_file = "loops/every.md"
 func TestLoopAddTemplate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
-	path := filepath.Join(home, "agentctl", "config.toml")
-	os.WriteFile(filepath.Join(home, "agentctl", "loops", "deps.md"), []byte("+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n"), 0o644)
+	os.MkdirAll(filepath.Join(home, "hagos", "loops"), 0o755)
+	path := filepath.Join(home, "hagos", "config.toml")
+	os.WriteFile(filepath.Join(home, "hagos", "loops", "deps.md"), []byte("+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n"), 0o644)
 	orig := "[repos.myrepo]\nharness = \"codex\"\n"
 	os.WriteFile(path, []byte(orig), 0o644)
 	r := &git.Repo{Primary: t.TempDir(), Name: "myrepo"}
@@ -823,17 +823,17 @@ $ pnpm run manage migrate up
 $ bin/server manage migrate up
 role "faktura" does not exist
 [ELIFECYCLE] Command failed with exit code 1.
-agentctl: prepare failed: pnpm run manage migrate up: exit status 1
-The worktree is left at ~/x/.worktrees/loop-ux-1103-0543; remove it with: agentctl destroy loop-ux-1103-0543`
+hagos: prepare failed: pnpm run manage migrate up: exit status 1
+The worktree is left at ~/x/.worktrees/loop-ux-1103-0543; remove it with: hagos destroy loop-ux-1103-0543`
 	why, out := config.StartError(log)
 	if why != "prepare failed: pnpm run manage migrate up: exit status 1" {
 		t.Errorf("why: %q", why)
 	}
-	if !strings.Contains(out, `role "faktura" does not exist`) || strings.Contains(out, "agentctl:") {
+	if !strings.Contains(out, `role "faktura" does not exist`) || strings.Contains(out, "hagos:") {
 		t.Errorf("out: %q", out)
 	}
-	if why, out := config.StartError("zsh: command not found: agentctl"); why != "zsh: command not found: agentctl" || out != "" {
-		t.Errorf("no agentctl line: %q, %q", why, out)
+	if why, out := config.StartError("zsh: command not found: Hagos"); why != "zsh: command not found: Hagos" || out != "" {
+		t.Errorf("no Hagos line: %q, %q", why, out)
 	}
 }
 
@@ -842,7 +842,7 @@ func TestLoopPausedSince(t *testing.T) {
 	d := Def{Repo: &git.Repo{Name: "r"}, Name: "ux"}
 	now := time.Now()
 	if got := (&Entry{Paused: true}).PausedSince(now); got != "paused" {
-		t.Errorf("paused before agentctl kept the time: %q", got)
+		t.Errorf("paused before Hagos kept the time: %q", got)
 	}
 	Pause(d, true)
 	e := Load().Loops["r/ux"]
@@ -866,9 +866,9 @@ func TestLoopPausedSince(t *testing.T) {
 func TestLoopOnce(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
-	path := filepath.Join(home, "agentctl", "config.toml")
-	os.WriteFile(filepath.Join(home, "agentctl", "loops", "audit.md"), []byte("+++\nevery = \"24h\"\nship = false\nmodel = \"opus\"\n+++\nAudit the deps.\n"), 0o644)
+	os.MkdirAll(filepath.Join(home, "hagos", "loops"), 0o755)
+	path := filepath.Join(home, "hagos", "config.toml")
+	os.WriteFile(filepath.Join(home, "hagos", "loops", "audit.md"), []byte("+++\nevery = \"24h\"\nship = false\nmodel = \"opus\"\n+++\nAudit the deps.\n"), 0o644)
 	dev := t.TempDir()
 	if out, err := exec.Command("git", "init", "-q", filepath.Join(dev, "myrepo")).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
@@ -902,7 +902,7 @@ func TestLoopOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if args, _ := OnceArgs(d, now); !strings.HasPrefix(args[len(args)-1], "Test.") || !strings.Contains(args[len(args)-1], "`agentctl ship`") {
+	if args, _ := OnceArgs(d, now); !strings.HasPrefix(args[len(args)-1], "Test.") || !strings.Contains(args[len(args)-1], "`hagos ship`") {
 		t.Errorf("off loop: %q", args)
 	}
 
@@ -931,7 +931,7 @@ func TestSaveAndCheckNewLoopTemplate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
 	repo := t.TempDir()
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("[loops.team]\nevery = \"24h\"\nprompt = \"x\"\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("[loops.team]\nevery = \"24h\"\nprompt = \"x\"\n"), 0o644)
 	r := &git.Repo{Primary: repo, Name: "myrepo"}
 	helper := func(config.Config) string { return "claude" }
 

@@ -1,7 +1,7 @@
-// Package sent keeps a list of the prompts agentctl sends to an agent, in
-// the worktree's .agentctl/sent.jsonl: when, from where, and a hash of the
+// Package sent keeps a list of the prompts Hagos sends to an agent, in
+// the worktree's .hagos/sent.jsonl: when, from where, and a hash of the
 // text. The archive uses it to tell what you typed to an agent from what
-// agentctl typed for you (your_messages). Free text you type on the phone
+// Hagos typed for you (your_messages). Free text you type on the phone
 // is not written, so it counts as yours.
 package sent
 
@@ -18,25 +18,25 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // File is where the list is, relative to the worktree.
-const File = ".agentctl/sent.jsonl"
+const File = ".hagos/sent.jsonl"
 
 // readMax is how much of the file Hashes reads. A line is about 120
 // bytes, so this is many thousands of prompts.
 const readMax = 4 << 20
 
-// From says which part of agentctl sent a prompt.
+// From says which part of Hagos sent a prompt.
 const (
 	FromStart      = "start"       // the task prompt an agent starts with
-	FromSelfReview = "self_review" // agentctl ship's self review
-	FromPRText     = "pr_text"     // agentctl ship's PR text
+	FromSelfReview = "self_review" // hagos ship's self review
+	FromPRText     = "pr_text"     // hagos ship's PR text
 	FromReview     = "review"      // review findings
 	FromReviewer   = "reviewer"    // the prompt a reviewer starts with
 	FromFeedback   = "feedback"    // PR comments and merge conflicts
-	FromPrompt     = "prompt"      // agentctl prompt (plugins too)
+	FromPrompt     = "prompt"      // hagos prompt (plugins too)
 	FromPhone      = "phone"       // the phone's Actions sheet and Ship it
 )
 
@@ -94,12 +94,12 @@ func Record(worktree, from, text string) error {
 		return err
 	}
 	if r, err := git.Find(worktree); err == nil {
-		_ = r.ExcludePath(worktree, ".agentctl/")
+		_ = r.ExcludePath(worktree, ".hagos/")
 	}
 	return nil
 }
 
-// Last is when agentctl last sent a prompt to worktree's agent (to the
+// Last is when Hagos last sent a prompt to worktree's agent (to the
 // second), or zero when the list is missing or empty. A reviewer's start
 // prompt does not count: it went to another agent.
 func Last(worktree string) time.Time {

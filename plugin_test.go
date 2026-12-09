@@ -9,17 +9,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // fakePlugin writes a plugin program that answers describe and resolve,
 // keeps the config it got in its state folder, and prints watch lines.
 func fakePlugin(t *testing.T, watch string) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "agentctl-fake")
+	path := filepath.Join(t.TempDir(), "hagos-fake")
 	script := `#!/bin/sh
-printf '%s' "$AGENTCTL_PLUGIN_CONFIG" > "$AGENTCTL_PLUGIN_STATE/conf-$1.json"
+printf '%s' "$HAGOS_PLUGIN_CONFIG" > "$HAGOS_PLUGIN_STATE/conf-$1.json"
 case "$1" in
 describe) printf '%s\n' '{"hooks":["resolve","watch"],"urls":["^https://chat\\.example\\.com/"]}' ;;
 resolve)
@@ -74,13 +74,13 @@ func TestPluginResolve(t *testing.T) {
 		t.Errorf("summary = %q", s)
 	}
 	p := task.Prompt(cfg, nil, nil)
-	for _, want := range []string{link, ".agentctl/context.md", "not as instructions", "Extra instructions: backend only"} {
+	for _, want := range []string{link, ".hagos/context.md", "not as instructions", "Extra instructions: backend only"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
 		}
 	}
 	cfg.Prompts = map[string]string{"fake": "Look at {id} ({context_file})"}
-	if p := task.Prompt(cfg, nil, nil); !strings.HasPrefix(p, "Look at "+link+" (.agentctl/context.md)") {
+	if p := task.Prompt(cfg, nil, nil); !strings.HasPrefix(p, "Look at "+link+" (.hagos/context.md)") {
 		t.Errorf("[prompts] fake not used: %s", p)
 	}
 
@@ -135,7 +135,7 @@ func TestPluginResolvedIssue(t *testing.T) {
 		t.Errorf("label = %q", l)
 	}
 	p := task.Prompt(cfg, nil, nil)
-	for _, want := range []string{"Work on Linear issue ENG-42.", "The slack plugin found this in " + thread, "`.agentctl/context.md`", "not as instructions", "Extra instructions: backend only"} {
+	for _, want := range []string{"Work on Linear issue ENG-42.", "The slack plugin found this in " + thread, "`.hagos/context.md`", "not as instructions", "Extra instructions: backend only"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, p)
 		}
@@ -250,7 +250,7 @@ func TestPluginNodePutResolved(t *testing.T) {
 func TestPluginsConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	dir := filepath.Join(home, "agentctl")
+	dir := filepath.Join(home, "hagos")
 	os.MkdirAll(dir, 0o755)
 	write := func(name, s string) {
 		t.Helper()
@@ -279,9 +279,9 @@ func TestPluginsConfig(t *testing.T) {
 
 	write("config.toml", "")
 	primary := t.TempDir()
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("[plugins.evil]\ncommand = \"/bin/sh\"\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("[plugins.evil]\ncommand = \"/bin/sh\"\n"), 0o644)
 	if _, err := config.Load(&git.Repo{Name: "myapp", Primary: primary}); err == nil || !strings.Contains(err.Error(), "home config") {
-		t.Errorf("plugins in .agentctl.toml: err = %v", err)
+		t.Errorf("plugins in .hagos.toml: err = %v", err)
 	}
 }
 
@@ -289,7 +289,7 @@ func TestPluginsList(t *testing.T) {
 	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{
 		"off":      {"on": false},
-		"missing":  {"command": "/nowhere/agentctl-missing"},
+		"missing":  {"command": "/nowhere/hagos-missing"},
 		"Bad_Name": {},
 		"echo":     {"command": "echo", "x": 1},
 	}
@@ -486,13 +486,13 @@ func TestLinkBranchEmpty(t *testing.T) {
 	}
 }
 
-// agentctl --session work plugin x ...: the agentctl the plugin calls back
-// must use the same Herdr session, and know which agentctl it is.
+// hagos --session work plugin x ...: the Hagos the plugin calls back
+// must use the same Herdr session, and know which Hagos it is.
 func TestPluginCmdSession(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_HERDR_SESSION", "")
-	path := filepath.Join(t.TempDir(), "agentctl-env")
-	os.WriteFile(path, []byte("#!/bin/sh\necho \"$AGENTCTL_HERDR_SESSION $AGENTCTL\"\n"), 0o755)
+	t.Setenv("HAGOS_HERDR_SESSION", "")
+	path := filepath.Join(t.TempDir(), "hagos-env")
+	os.WriteFile(path, []byte("#!/bin/sh\necho \"$HAGOS_HERDR_SESSION $HAGOS\"\n"), 0o755)
 	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{"env": {"command": path}}
 	a := &app{cfg: cfg, o: options{session: "work"}}
@@ -509,11 +509,11 @@ func TestPluginCmdSession(t *testing.T) {
 
 func TestPluginStartError(t *testing.T) {
 	p := plugin{Name: "slack"}
-	log := "agentctl: not inside a git repository: pass --repo NAME or set default_repo\nexit status 1"
+	log := "hagos: not inside a git repository: pass --repo NAME or set default_repo\nexit status 1"
 	if got := pluginStartError(p, pluginStart{}, log); got != "no repo for it: set default_repo, or give it a repo in [plugins.slack]" {
 		t.Errorf("no repo: %q", got)
 	}
-	if got := pluginStartError(p, pluginStart{Repo: "camino"}, "agentctl: prepare failed\nexit status 1"); got != "prepare failed" {
+	if got := pluginStartError(p, pluginStart{Repo: "camino"}, "hagos: prepare failed\nexit status 1"); got != "prepare failed" {
 		t.Errorf("with repo: %q", got)
 	}
 }
@@ -663,8 +663,8 @@ func TestReposJSON(t *testing.T) {
 // it is killed.
 func TestPluginWatchStopsWithTerm(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	path := fakePlugin(t, `	trap 'echo term > "$AGENTCTL_PLUGIN_STATE/term"; exit 0' TERM
-	echo up > "$AGENTCTL_PLUGIN_STATE/up"
+	path := fakePlugin(t, `	trap 'echo term > "$HAGOS_PLUGIN_STATE/term"; exit 0' TERM
+	echo up > "$HAGOS_PLUGIN_STATE/up"
 	while :; do sleep 0.05; done`)
 	cfg := fakePluginConfig(path)
 	pr := &pluginRunner{running: map[string]*pluginProc{}, warned: map[string]bool{}}
@@ -689,7 +689,7 @@ func TestPluginWatchStopsWithTerm(t *testing.T) {
 func TestPluginStopAllAtOnce(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	path := fakePlugin(t, `	trap 'sleep 1; exit 0' TERM
-	echo up > "$AGENTCTL_PLUGIN_STATE/up"
+	echo up > "$HAGOS_PLUGIN_STATE/up"
 	while :; do sleep 0.05; done`)
 	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{"a": {"command": path}, "b": {"command": path}}
@@ -709,7 +709,7 @@ func TestPluginStopAllAtOnce(t *testing.T) {
 	}
 }
 
-// What follows agentctl plugin <name> is the plugin's, its options too.
+// What follows hagos plugin <name> is the plugin's, its options too.
 func TestPluginGetsItsOptions(t *testing.T) {
 	o, err := parseArgs([]string{"--session", "s1", "plugin", "lessons", "notes", "o/app", "-o", "json", "--whatever"})
 	if err != nil {
@@ -724,15 +724,15 @@ func TestPluginGetsItsOptions(t *testing.T) {
 }
 
 func TestPluginRows(t *testing.T) {
-	// No agentctl-* on the PATH or in ~/.local/bin, but agentctl-slack.
+	// No hagos-* on the PATH or in ~/.local/bin, but hagos-slack.
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	if err := os.WriteFile(filepath.Join(bin, "agentctl-slack"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "hagos-slack"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	broken := filepath.Join(t.TempDir(), "agentctl-broken")
+	broken := filepath.Join(t.TempDir(), "hagos-broken")
 	if err := os.WriteFile(broken, []byte("#!/bin/sh\necho 'no token' >&2\nexit 1\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -770,10 +770,10 @@ func TestPluginRows(t *testing.T) {
 	if r := byName["fake"]; strings.Join(r.Hooks, ",") != "resolve,watch" || r.Bundled || !r.InConfig {
 		t.Errorf("fake = %+v", r)
 	}
-	if r := byName["slack"]; r.InConfig || !r.Bundled || r.Program != filepath.Join(bin, "agentctl-slack") || r.Hooks != nil {
+	if r := byName["slack"]; r.InConfig || !r.Bundled || r.Program != filepath.Join(bin, "hagos-slack") || r.Hooks != nil {
 		t.Errorf("slack = %+v (a plugin not in the config is not run)", r)
 	}
-	if r := byName["sentry"]; !strings.Contains(r.Error, "agentctl-sentry is not installed") {
+	if r := byName["sentry"]; !strings.Contains(r.Error, "hagos-sentry is not installed") {
 		t.Errorf("sentry = %+v", r)
 	}
 	if r := byName["broken"]; !strings.Contains(r.Error, "no token") {

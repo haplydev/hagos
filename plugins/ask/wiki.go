@@ -77,7 +77,7 @@ func cutWiki(text string) string {
 // again.
 const retryAfter = 6 * time.Hour
 
-// reposEvery is how often the watch asks agentctl for the repos.
+// reposEvery is how often the watch asks Hagos for the repos.
 const reposEvery = 10 * time.Minute
 
 // watchEvery is how often the watch looks for a wiki to make. It makes one
@@ -142,7 +142,7 @@ func refresh(ctx context.Context, w *world, cfg config, r repo, fetch bool, log 
 }
 
 // watch makes the missing and old wikis, one at a time. It only returns
-// when agentctl stops it.
+// when Hagos stops it.
 func watch(ctx context.Context, w *world, cfg config, log io.Writer) error {
 	which := "all repos"
 	if len(cfg.Repos) > 0 {
@@ -196,7 +196,7 @@ func tick(ctx context.Context, w *world, cfg config, repos []repo, log io.Writer
 	}
 }
 
-// event is what agentctl's event hook sends on stdin (the fields we use).
+// event is what Hagos' event hook sends on stdin (the fields we use).
 type event struct {
 	Type string    `json:"type"`
 	At   time.Time `json:"at"`
@@ -242,13 +242,13 @@ func wikiCmd(ctx context.Context, w *world, cfg config, args []string, stdout, s
 		case a == "--make":
 			makeNow = true
 		case strings.HasPrefix(a, "-"):
-			return fmt.Errorf("unknown flag %s\n\nusage: agentctl plugin ask wiki [--make] [repo]", a)
+			return fmt.Errorf("unknown flag %s\n\nusage: hagos plugin ask wiki [--make] [repo]", a)
 		default:
 			names = append(names, a)
 		}
 	}
 	if len(names) > 1 || (makeNow && len(names) == 0) {
-		return errors.New("usage: agentctl plugin ask wiki [--make] [repo]")
+		return errors.New("usage: hagos plugin ask wiki [--make] [repo]")
 	}
 	repos, err := w.repos(ctx)
 	if err != nil {
@@ -264,7 +264,7 @@ func wikiCmd(ctx context.Context, w *world, cfg config, args []string, stdout, s
 	if !makeNow {
 		text := readWiki(r.Name)
 		if text == "" {
-			return fmt.Errorf("%s has no wiki yet: agentctl plugin ask wiki --make %s", r.Name, r.Name)
+			return fmt.Errorf("%s has no wiki yet: hagos plugin ask wiki --make %s", r.Name, r.Name)
 		}
 		fmt.Fprint(stdout, text)
 		return nil
@@ -289,7 +289,7 @@ func findRepo(repos []repo, name string) (repo, error) {
 		names = append(names, r.Name)
 	}
 	slices.Sort(names)
-	return repo{}, fmt.Errorf("no repo called %q; agentctl knows: %s", name, strings.Join(names, ", "))
+	return repo{}, fmt.Errorf("no repo called %q; Hagos knows: %s", name, strings.Join(names, ", "))
 }
 
 // listWikis prints each repo and its wiki: from which commit and when,

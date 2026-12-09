@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 func TestEventLog(t *testing.T) {
@@ -133,7 +133,7 @@ func TestReviewEvents(t *testing.T) {
 
 	// A review file is news only once it has been left alone for a while.
 	dir := t.TempDir()
-	os.MkdirAll(filepath.Join(dir, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(dir, ".hagos"), 0o755)
 	path := filepath.Join(dir, reviewFile)
 	os.WriteFile(path, []byte("# Review\n\n## 1. One\n\n**Severity:** low · **Where:** `x.go:1`\n\nText.\n"), 0o644)
 	if rv := readWorktreeReview(dir); rv != nil {
@@ -160,7 +160,7 @@ func TestAgentEvents(t *testing.T) {
 	if wt, ok := fleet.WorktreeOf(list, "/r/two/.worktrees/a", "a"); !ok || wt.Path != "/r/two/.worktrees/a" {
 		t.Errorf("by path = %+v, %v", wt, ok)
 	}
-	// An older agentctl sends no path: the name must be of one worktree.
+	// An older Hagos sends no path: the name must be of one worktree.
 	if _, ok := fleet.WorktreeOf(list, "", "a"); ok {
 		t.Error("a name of two worktrees matched")
 	}
@@ -206,7 +206,7 @@ func TestLoopResultForOutput(t *testing.T) {
 
 	// While the worktree is there, the event has its task and labels.
 	wt := t.TempDir()
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	os.WriteFile(filepath.Join(wt, taskJSONFile), []byte(`{"kind":"prompt","labels":{"loop":"myapp/ux"}}`), 0o644)
 	ev = loopRunToPluginEvent(loop.BuildRunEvent(d, &loop.Run{Branch: "you/loop-ux-1025-1415", Path: wt}, "Result: nothing", readTaskJSON))
 	if ev.Task == nil || ev.Task.Labels[loop.LabelKey] != "myapp/ux" {

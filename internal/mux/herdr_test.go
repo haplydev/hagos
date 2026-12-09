@@ -40,7 +40,7 @@ esac
 	if !reflect.DeepEqual(steps, want) {
 		t.Errorf("calls = %q, want %q", steps, want)
 	}
-	if !strings.Contains(string(data), `agentctl""-ready`) || !strings.Contains(string(data), "ctrl+c") {
+	if !strings.Contains(string(data), `hagos""-ready`) || !strings.Contains(string(data), "ctrl+c") {
 		t.Errorf("calls:\n%s", data)
 	}
 }

@@ -75,9 +75,9 @@ func TestStartArgs(t *testing.T) {
 func TestPhoneLoopTurn(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
-	path := filepath.Join(home, "agentctl", "config.toml")
-	os.WriteFile(filepath.Join(home, "agentctl", "loops", "deps.md"), []byte("+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n"), 0o644)
+	os.MkdirAll(filepath.Join(home, "hagos", "loops"), 0o755)
+	path := filepath.Join(home, "hagos", "config.toml")
+	os.WriteFile(filepath.Join(home, "hagos", "loops", "deps.md"), []byte("+++\nevery = \"24h\"\n+++\nUpgrade the deps.\n"), 0o644)
 	orig := "[repos.myrepo.loops.test]\nevery = \"1h\"\nprompt = \"Test.\"\n"
 	os.WriteFile(path, []byte(orig), 0o644)
 	rm := New(Deps{})

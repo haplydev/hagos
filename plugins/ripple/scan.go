@@ -119,7 +119,7 @@ func (w *world) manifests(ctx context.Context, dir string) []manifest {
 		out, err = w.run(ctx, dir, "", "git", "ls-files", "-z")
 	}
 	if err != nil {
-		return nil // not a git repo: agentctl knows none of those
+		return nil // not a git repo: Hagos knows none of those
 	}
 	for p := range strings.SplitSeq(out, "\x00") {
 		if (path.Base(p) == "package.json" && !slices.Contains(strings.Split(p, "/"), "node_modules")) || p == "pnpm-workspace.yaml" {

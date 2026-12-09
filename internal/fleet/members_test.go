@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 func membersHome(t *testing.T) {
@@ -21,8 +21,8 @@ func membersHome(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir()) // never your ~/.ssh
-	t.Setenv("AGENTCTL_MACHINE", "hub-1")
-	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("HAGOS_MACHINE", "hub-1")
+	t.Setenv("HAGOS_MACHINES", "[]")
 }
 
 func mustInvite(t *testing.T, in Invite, ttl time.Duration) string {
@@ -313,7 +313,7 @@ func TestMemberHerdrMachine(t *testing.T) {
 
 	// Herdr knows neither: box is added; "mine" is a Herdr machine of yours
 	// for another target.
-	t.Setenv("AGENTCTL_MACHINES", `[{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
+	t.Setenv("HAGOS_MACHINES", `[{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
 	if err := SaveHerdrMachine("box"); err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestMemberHerdrMachine(t *testing.T) {
 
 	// Once Herdr has it, a join again (every boot) adds nothing.
 	calls = nil
-	t.Setenv("AGENTCTL_MACHINES", `[{"id":"h1","label":"box","target":"dev@100.64.0.1","enabled":true},{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
+	t.Setenv("HAGOS_MACHINES", `[{"id":"h1","label":"box","target":"dev@100.64.0.1","enabled":true},{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
 	if err := SaveHerdrMachine("box"); err != nil || len(calls) != 0 {
 		t.Fatalf("saved it again: %v %v", calls, err)
 	}
@@ -344,7 +344,7 @@ func TestMemberHerdrMachine(t *testing.T) {
 
 	// Removed or forgotten: its Herdr machine goes, yours stays.
 	calls = nil
-	t.Setenv("AGENTCTL_MACHINES", `[{"id":"h2","label":"box","target":"root@100.64.0.1","enabled":true},{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
+	t.Setenv("HAGOS_MACHINES", `[{"id":"h2","label":"box","target":"root@100.64.0.1","enabled":true},{"id":"h9","label":"mine","target":"me@laptop","enabled":true}]`)
 	for _, name := range []string{"box", "mine"} {
 		if _, err := RemoveMember(name); err != nil {
 			t.Fatal(err)
@@ -374,7 +374,7 @@ func TestMemberHostKeys(t *testing.T) {
 	}
 	m := Members()[0].Machine()
 	args := strings.Join(m.SSHArgs(false), " ")
-	if !strings.Contains(args, "HostKeyAlias=agentctl-node-nabc") || !strings.Contains(args, "UserKnownHostsFile="+MembersKnownHosts()) {
+	if !strings.Contains(args, "HostKeyAlias=hagos-node-nabc") || !strings.Contains(args, "UserKnownHostsFile="+MembersKnownHosts()) {
 		t.Fatalf("ssh args do not key the host by node: %s", args)
 	}
 	if args := strings.Join((Machine{Name: "vm", Target: "dev@vm"}).SSHArgs(false), " "); strings.Contains(args, "HostKeyAlias") {
@@ -393,7 +393,7 @@ func TestMemberHostKeys(t *testing.T) {
 	if _, err := RemoveMember("box"); err != nil {
 		t.Fatal(err)
 	}
-	want := "-R agentctl-node-nabc -f " + MembersKnownHosts() + "; -R 100.64.0.7 -f " + home + "/.ssh/known_hosts"
+	want := "-R hagos-node-nabc -f " + MembersKnownHosts() + "; -R 100.64.0.7 -f " + home + "/.ssh/known_hosts"
 	if got := strings.Join(calls, "; "); got != want {
 		t.Errorf("ssh-keygen calls:\n got  %s\n want %s", got, want)
 	}
@@ -429,7 +429,7 @@ func TestJoinOverHTTP(t *testing.T) {
 	defer func() { whoIs, selfID = WhoIs, TailscaleID }()
 	ctx := context.Background()
 
-	if _, _, err := JoinHub(ctx, addr, JoinRequest{Token: "wrong", Name: "box", User: "dev"}); err == nil || !strings.Contains(err.Error(), "agentctl machine invite") {
+	if _, _, err := JoinHub(ctx, addr, JoinRequest{Token: "wrong", Name: "box", User: "dev"}); err == nil || !strings.Contains(err.Error(), "hagos machine invite") {
 		t.Fatalf("a wrong token: %v", err)
 	}
 	ans, hub, err := JoinHub(ctx, addr, JoinRequest{Token: token, Name: "hub-1", User: "dev"})
@@ -465,7 +465,7 @@ func TestJoinOverHTTP(t *testing.T) {
 	} else {
 		msg, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusPreconditionFailed || !strings.Contains(string(msg), "it needs the agentctl build the hub has") {
+		if resp.StatusCode != http.StatusPreconditionFailed || !strings.Contains(string(msg), "it needs the Hagos build the hub has") {
 			t.Errorf("another protocol = %d %s", resp.StatusCode, msg)
 		}
 	}

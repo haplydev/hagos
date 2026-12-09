@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 func TestParseMerged(t *testing.T) {

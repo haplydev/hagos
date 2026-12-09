@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // The smallest files DetectContentType knows as a png and a jpeg.
@@ -52,7 +52,7 @@ func TestWriteUploadKeepsBoth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a != ".agentctl/uploads/shot.png" || b != ".agentctl/uploads/shot-2.png" {
+	if a != ".hagos/uploads/shot.png" || b != ".hagos/uploads/shot-2.png" {
 		t.Errorf("got %q and %q", a, b)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, a)); string(data) != "one" {
@@ -67,7 +67,7 @@ func TestAttachFilesSkipsMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	rels := AttachFiles(dir, []string{filepath.Join(src, "gone.jpg"), f})
-	if len(rels) != 1 || rels[0] != ".agentctl/uploads/a.jpg" {
+	if len(rels) != 1 || rels[0] != ".hagos/uploads/a.jpg" {
 		t.Errorf("got %v", rels)
 	}
 }
@@ -125,9 +125,9 @@ func TestScreenShowsUploads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	text := "> Photo from the phone, look at it: .agentctl/uploads/a.png\n" +
-		"Read(.agentctl/uploads/a.png)\n" +
-		"gone: .agentctl/uploads/b.jpg"
+	text := "> Photo from the phone, look at it: .hagos/uploads/a.png\n" +
+		"Read(.hagos/uploads/a.png)\n" +
+		"gone: .hagos/uploads/b.jpg"
 	got := ScreenHTML(ForPhone(text), func(name string) string {
 		if !HasUpload(dir, name) {
 			return ""

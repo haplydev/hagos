@@ -1,15 +1,15 @@
-// Command agentctl-autopilot is the agentctl plugin that answers the easy
+// Command hagos-autopilot is the hagos plugin that answers the easy
 // stops. An agent on a loop's or a plugin's work stops with "Want me to open
 // a PR?" or "Tests pass, done", and someone has to type "yes". This plugin
 // hears the done event, asks a cheap model if a yes is what the task
-// already says, and if so sends the answer with agentctl prompt, at most a
+// already says, and if so sends the answer with hagos prompt, at most a
 // few times per worktree. Everything else stays a normal notification.
 //
 // It is also the plan gate (plan_gate, docs/knowledge-plan.md): when the
 // agent stopped on its plan, the model judges the plan with the repo's notes
 // from the lessons plugin, and it sends a go-ahead with the notes that fit,
-// or asks you. It talks to agentctl as docs/plugins-plan.md says, and does
-// not import agentctl.
+// or asks you. It talks to Hagos as docs/plugins-plan.md says, and does
+// not import Hagos.
 package main
 
 import (
@@ -23,15 +23,15 @@ import (
 	"syscall"
 )
 
-const usage = `agentctl-autopilot: the agentctl plugin that answers the easy stops
+const usage = `hagos-autopilot: the hagos plugin that answers the easy stops
 
-  agentctl-autopilot check <name>  ask the model about the agent's last reply or plan now (sends nothing)
-  agentctl-autopilot doctor        check claude and the config
-  agentctl-autopilot event         handle an agentctl event on stdin (the watch service runs it)
-  agentctl-autopilot describe      what this plugin can do
+  hagos-autopilot check <name>  ask the model about the agent's last reply or plan now (sends nothing)
+  hagos-autopilot doctor        check claude and the config
+  hagos-autopilot event         handle a Hagos event on stdin (the watch service runs it)
+  hagos-autopilot describe      what this plugin can do
 
-Run them as agentctl plugin autopilot <command>. Turn it on in
-~/.config/agentctl/config.toml:
+Run them as hagos plugin autopilot <command>. Turn it on in
+~/.config/hagos/config.toml:
 
   [plugins.autopilot]
   max = 3                              # answers per start of a worktree; default 3
@@ -44,7 +44,7 @@ Run them as agentctl plugin autopilot <command>. Turn it on in
 It never answers in a repo with autonomy = "local".
 `
 
-// config is [plugins.autopilot], which agentctl gives as JSON.
+// config is [plugins.autopilot], which Hagos gives as JSON.
 type config struct {
 	Max    int    `json:"max"`    // answers per start of a worktree; default 3
 	Model  string `json:"model"`  // default haiku
@@ -63,7 +63,7 @@ const defaultAnswer = "Yes, go on and ship it."
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.autopilot] config: %w", err)
 		}
@@ -82,7 +82,7 @@ func loadConfig() (config, error) {
 	if c.Answer == "" {
 		c.Answer = defaultAnswer
 	}
-	// agentctl would read a leading dash as a flag, and "-" as "read stdin".
+	// Hagos would read a leading dash as a flag, and "-" as "read stdin".
 	if strings.HasPrefix(c.Answer, "-") {
 		return c, fmt.Errorf("answer: %q may not start with a dash", c.Answer)
 	}
@@ -121,7 +121,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 		return handleEvent(ctx, w, cfg, stdin, stderr)
 	case "check":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: agentctl plugin autopilot check <name>")
+			return fmt.Errorf("usage: hagos plugin autopilot check <name>")
 		}
 		return check(ctx, w, cfg, args[1], stdout)
 	case "doctor":
@@ -138,7 +138,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`

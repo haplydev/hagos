@@ -10,9 +10,9 @@ import (
 	"testing"
 )
 
-// fakeTools puts fake agentctl, whiteboard, claude and git on the PATH.
-// Each writes what it was asked to calls.log. agentctl info answers info;
-// whiteboard lists no reviews until agentctl prompt ran, then one.
+// fakeTools puts fake Hagos, whiteboard, claude and git on the PATH.
+// Each writes what it was asked to calls.log. hagos info answers info;
+// whiteboard lists no reviews until hagos prompt ran, then one.
 func fakeTools(t *testing.T, info string) (dir, wt string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -23,7 +23,7 @@ func fakeTools(t *testing.T, info string) (dir, wt string) {
 	info = strings.ReplaceAll(info, "WT", wt)
 	os.WriteFile(filepath.Join(dir, "info.json"), []byte(info), 0o644)
 	scripts := map[string]string{
-		"agentctl": `echo "agentctl $*" >> "$D/calls.log"
+		"hagos": `echo "hagos $*" >> "$D/calls.log"
 case "$1" in
 info) cat "$D/info.json" ;;
 prompt) printf '%s' "$5" > "$D/prompt.txt"; touch "$D/prompted"; echo "Review: Checkout" ;;
@@ -44,7 +44,7 @@ esac`,
 		}
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("AGENTCTL", filepath.Join(dir, "agentctl"))
+	t.Setenv("HAGOS", filepath.Join(dir, "hagos"))
 	return dir, wt
 }
 
@@ -57,14 +57,14 @@ func calls(dir string) string {
 	return string(data)
 }
 
-// board asks the author with agentctl prompt --wait, then opens the new review.
+// board asks the author with hagos prompt --wait, then opens the new review.
 func TestBoard(t *testing.T) {
 	dir, wt := fakeTools(t, infoJSON)
 	if err := board("eng-1"); err != nil {
 		t.Fatal(err)
 	}
 	log := calls(dir)
-	for _, want := range []string{"agentctl info -o json eng-1", "agentctl prompt --wait -- " + wt + " Explain", "whiteboard app launch --json", "whiteboard app pick --session r1 --focus"} {
+	for _, want := range []string{"hagos info -o json eng-1", "hagos prompt --wait -- " + wt + " Explain", "whiteboard app launch --json", "whiteboard app pick --session r1 --focus"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("no %q in:\n%s", want, log)
 		}
@@ -83,7 +83,7 @@ func TestBoardOwnPrompt(t *testing.T) {
 	if err := board(""); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(calls(dir), "agentctl info -o json\n") {
+	if !strings.Contains(calls(dir), "hagos info -o json\n") {
 		t.Errorf("with no name, info gets none:\n%s", calls(dir))
 	}
 	if prompt, _ := os.ReadFile(filepath.Join(dir, "prompt.txt")); string(prompt) != "- Draw myapp on you/eng-1 since abc1234." {
@@ -103,7 +103,7 @@ func TestBoardRefuses(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("err = %v, want %q", err, c.want)
 		}
-		if log := calls(dir); strings.Contains(log, "whiteboard app") || strings.Contains(log, "agentctl prompt") {
+		if log := calls(dir); strings.Contains(log, "whiteboard app") || strings.Contains(log, "hagos prompt") {
 			t.Errorf("started anyway:\n%s", log)
 		}
 	}
@@ -137,7 +137,7 @@ func TestDescribeAndDoctor(t *testing.T) {
 	if len(lines) != 2 || !lines[0].OK || lines[0].Text != "whiteboard 1.2.3" || !lines[1].OK {
 		t.Errorf("doctor = %+v", lines)
 	}
-	os.WriteFile(filepath.Join(filepath.Dir(os.Getenv("AGENTCTL")), "claude"), []byte("#!/bin/sh\necho other@x\n"), 0o755)
+	os.WriteFile(filepath.Join(filepath.Dir(os.Getenv("HAGOS")), "claude"), []byte("#!/bin/sh\necho other@x\n"), 0o755)
 	buf.Reset()
 	doctor(&buf)
 	if !strings.Contains(buf.String(), `"fix":"whiteboard connect claude"`) {
@@ -146,7 +146,7 @@ func TestDescribeAndDoctor(t *testing.T) {
 	if !hasWhiteboardPlugin("agy") {
 		t.Error("expected agy whiteboard plugin to be detected")
 	}
-	os.WriteFile(filepath.Join(filepath.Dir(os.Getenv("AGENTCTL")), "agy"), []byte("#!/bin/sh\necho No plugins installed.\n"), 0o755)
+	os.WriteFile(filepath.Join(filepath.Dir(os.Getenv("HAGOS")), "agy"), []byte("#!/bin/sh\necho No plugins installed.\n"), 0o755)
 	if hasWhiteboardPlugin("agy") {
 		t.Error("expected missing agy whiteboard plugin to be reported")
 	}

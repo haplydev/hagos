@@ -1,7 +1,7 @@
-// Command agentctl-slack is the agentctl plugin for Slack. React with 👀 on
-// a post and an agent starts on its thread; `agentctl <Slack link>` does the
-// same by hand. It talks to agentctl as docs/plugins-plan.md says, and does
-// not import agentctl.
+// Command hagos-slack is the hagos plugin for Slack. React with 👀 on
+// a post and an agent starts on its thread; `hagos <Slack link>` does the
+// same by hand. It talks to Hagos as docs/plugins-plan.md says, and does
+// not import Hagos.
 package main
 
 import (
@@ -12,16 +12,16 @@ import (
 	"strings"
 )
 
-const usage = `agentctl-slack: the agentctl plugin for Slack
+const usage = `hagos-slack: the hagos plugin for Slack
 
-  agentctl-slack setup       make the Slack app and store its token
-  agentctl-slack doctor      check the token
-  agentctl-slack resolve URL print a Slack thread as agentctl's context
-  agentctl-slack watch       print work for each new reaction (the watch service runs it)
-  agentctl-slack event       answer in Slack for an agentctl event on stdin (the watch service runs it)
-  agentctl-slack describe    what this plugin can do
+  hagos-slack setup       make the Slack app and store its token
+  hagos-slack doctor      check the token
+  hagos-slack resolve URL print a Slack thread as Hagos' context
+  hagos-slack watch       print work for each new reaction (the watch service runs it)
+  hagos-slack event       answer in Slack for a Hagos event on stdin (the watch service runs it)
+  hagos-slack describe    what this plugin can do
 
-Turn it on in ~/.config/agentctl/config.toml:
+Turn it on in ~/.config/hagos/config.toml:
 
   [plugins.slack]
   emoji = "eyes"                          # the reaction that starts an agent
@@ -30,7 +30,7 @@ Turn it on in ~/.config/agentctl/config.toml:
   merged_emoji = "white_check_mark"       # react on the message when the PR is merged
 `
 
-// config is [plugins.slack], which agentctl gives as JSON.
+// config is [plugins.slack], which Hagos gives as JSON.
 type config struct {
 	Emoji    string            `json:"emoji"`    // without colons; default eyes
 	Channels map[string]string `json:"channels"` // channel name or ID → repo
@@ -45,7 +45,7 @@ type config struct {
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.slack] config: %w", err)
 		}
@@ -74,11 +74,11 @@ func (c config) repoFor(ch channel) string {
 
 // stateDir is where the plugin keeps what it has seen and the user names.
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "slack")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "slack")
 }
 
 func main() {
@@ -116,7 +116,7 @@ func run(args []string) error {
 		return handleEvent(c, cfg, os.Stdin)
 	case "resolve":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: agentctl-slack resolve <Slack link>")
+			return fmt.Errorf("usage: hagos-slack resolve <Slack link>")
 		}
 		c, err := newClient()
 		if err != nil {

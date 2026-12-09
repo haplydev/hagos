@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // New repos, made from the phone: a folder with git init, a README.md and

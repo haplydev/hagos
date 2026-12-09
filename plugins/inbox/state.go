@@ -25,7 +25,7 @@ type state struct {
 	Told []string `json:"told,omitempty"`
 }
 
-// doneKept is how many issues the state remembers. agentctl remembers the
+// doneKept is how many issues the state remembers. Hagos remembers the
 // last 1000 keys too, so an issue starts once even after a restart.
 const doneKept = 2000
 

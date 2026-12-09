@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// start is one line for agentctl's watch service.
+// start is one line for Hagos' watch service.
 type start struct {
 	Start string `json:"start"`
 	Key   string `json:"key"`
@@ -89,7 +89,7 @@ func watch(c *client, cfg config, out io.Writer) error {
 	}
 }
 
-var errOutput = errors.New("agentctl stopped reading")
+var errOutput = errors.New("Hagos stopped reading")
 
 // poll checks once.
 func poll(c *client, cfg config, me string, out io.Writer) error {

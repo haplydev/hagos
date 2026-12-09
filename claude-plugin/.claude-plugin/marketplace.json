@@ -1,8 +1,8 @@
 {
-  "name": "agentctl",
+  "name": "hagos",
   "owner": { "name": "Hans-Kristian Koren" },
-  "plugins": [{ "name": "agentctl-review", "source": "./agentctl-review" },
-    { "name": "agentctl-photos", "source": "./agentctl-photos" },
-    { "name": "agentctl-destroy", "source": "./agentctl-destroy" }
+  "plugins": [{ "name": "hagos-review", "source": "./hagos-review" },
+    { "name": "hagos-photos", "source": "./hagos-photos" },
+    { "name": "hagos-destroy", "source": "./hagos-destroy" }
   ]
 }

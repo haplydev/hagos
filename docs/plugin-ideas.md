@@ -4,7 +4,7 @@ Plugins we could make, best first. Each one uses the hooks we have (`watch`, `re
 
 ## What the numbers say (2026-11-23 to 2026-11-30)
 
-From `~/.local/state/agentctl/events.jsonl`:
+From `~/.local/state/hagos/events.jsonl`:
 
 - 146 worktrees started, 127 PRs, 125 merged. With `auto_merge`, almost nothing is stopped by a person.
 - 124 of 146 starts were prompts, most of them loops (`pick-random-issue`, `ux`, `security`, `feature-hunt`). 4 loop runs found nothing to do: "No open issues".
@@ -14,7 +14,7 @@ From `~/.local/state/agentctl/events.jsonl`:
 
 So the work is not slow to start. What costs you time is what happens after the merge, the work between your own repos, and agents that make the same mistakes again.
 
-## 1. ripple: a library change reaches the apps that use it ([#82](https://github.com/hanse/agentctl/issues/82))
+## 1. ripple: a library change reaches the apps that use it ([#82](https://github.com/haplydev/hagos/issues/82))
 
 Built: `plugins/ripple/`, see the README. It hears a new npm version, not `merged`: the apps can only upgrade to a version that is published, and a merge in a library is often not a release. The label is `ripple=<package>@<version>`, as one version can hold many PRs; the prompt links the PR and the commits. Core: a watch line has `labels`. The line in the skill is there too.
 
@@ -25,9 +25,9 @@ The devmoods libraries (`ui`, `fetch`, `express-extras`, `forms`) are used by yo
 - **Starts** one agent per app: "Upgrade `@devmoods/ui` to 2.4.0. Read the PR. Fix what breaks, use the new things where they help." `--label ripple=devmoods/ui#88`, so the chain shows in `list` and the feed.
 - The other way: an agent in an app that finds a bug in a library starts work in the library, not a local workaround. That is a line in the skill, not a plugin.
 
-Core: nothing required. `agentctl repos -o json` (from #81) gives the path per repo, so the plugin does not scan `~/dev` itself. It has no GitHub name yet: the plugin reads `origin` per path, or core adds a `github` field.
+Core: nothing required. `hagos repos -o json` (from #81) gives the path per repo, so the plugin does not scan `~/dev` itself. It has no GitHub name yet: the plugin reads `origin` per path, or core adds a `github` field.
 
-## 2. smoke: check the app after the merge ([#83](https://github.com/hanse/agentctl/issues/83))
+## 2. smoke: check the app after the merge ([#83](https://github.com/haplydev/hagos/issues/83))
 
 Built: `plugins/smoke/`, see the README. Where it went another way than below:
 
@@ -46,9 +46,9 @@ Built: `plugins/smoke/`, see the README. Where it went another way than below:
 
 Core has it: the merge commit on `merged`, and the `deployed` event, from [deploy-plan.md](deploy-plan.md). Config per repo: `url`, `pages`.
 
-## 3. lessons: review findings become rules ([#84](https://github.com/hanse/agentctl/issues/84))
+## 3. lessons: review findings become rules ([#84](https://github.com/haplydev/hagos/issues/84))
 
-Built: `plugins/lessons/`, see the README. The findings are sorted in kinds once a week, by Claude Haiku, not as they come: it sees them all at once, and it costs one call per repo and week (two when facts from several agents came in). The agent gets them through the plugin's own `resolve`, so they land in `.agentctl/context.md` as JSON, not in the prompt.
+Built: `plugins/lessons/`, see the README. The findings are sorted in kinds once a week, by Claude Haiku, not as they come: it sees them all at once, and it costs one call per repo and week (two when facts from several agents came in). The agent gets them through the plugin's own `resolve`, so they land in `.hagos/context.md` as JSON, not in the prompt.
 
 You said it yourself: the review bots find too much that the agent should have got right. The checklist at the top of each prompt is the start. This makes it grow by itself, per repo.
 
@@ -58,7 +58,7 @@ You said it yourself: the review bots find too much that the agent should have g
 
 Core: nothing. The `review` event has the finding titles (at most 20); the full text is in the worktree's review file. Read it when the event comes: the next review replaces it, and gc removes the worktree after the merge. The file is text an agent wrote, so the weekly prompt treats it as data, not as orders. The bot comments on the PR come from `gh`, not from an event.
 
-## 4. inbox: issues start themselves ([#85](https://github.com/hanse/agentctl/issues/85))
+## 4. inbox: issues start themselves ([#85](https://github.com/haplydev/hagos/issues/85))
 
 Built: `plugins/inbox/`, see the README. Only what happens after it first sees a repo counts (the issue's timeline says when a label or assignment came), so it does not empty the issue list. "One you open yourself" is off by default (`mine`): agents open issues as you too, and each of those would start at once. A split needs `autonomy = "pr"`, since it opens issues. Only labels and assignments you make count (`others` for the rest): anyone with triage rights, or an issue template, can set a label.
 
@@ -70,30 +70,30 @@ Built: `plugins/inbox/`, see the README. Only what happens after it first sees a
 
 Core: nothing. GitHub issue starts are core already.
 
-## 5. autopilot: answer the easy stops ([#86](https://github.com/hanse/agentctl/issues/86))
+## 5. autopilot: answer the easy stops ([#86](https://github.com/haplydev/hagos/issues/86))
 
-Built: `plugins/autopilot/`, see the README. It hears only `done`: an agent that is `blocked` waits in a dialog (a permission, a question with choices), and `agentctl prompt` refuses to type into that. It is also the plan gate (`plan_gate`, [docs/knowledge-plan.md](knowledge-plan.md)): it judges a plan with the repo's notes from lessons, and sends a go-ahead with the notes that fit, or asks you.
+Built: `plugins/autopilot/`, see the README. It hears only `done`: an agent that is `blocked` waits in a dialog (a permission, a question with choices), and `hagos prompt` refuses to type into that. It is also the plan gate (`plan_gate`, [docs/knowledge-plan.md](knowledge-plan.md)): it judges a plan with the repo's notes from lessons, and sends a go-ahead with the notes that fit, or asks you.
 
 An agent stops for things like "Should I go on?", "Want me to open a PR?" or "Tests pass, done". You read it and type "yes".
 
 - **Hears** `done` and `blocked` for work started by a loop or a plugin (not your own prompts, unless you turn that on).
-- **Reads** the last reply (`agentctl prompt` has it from the session log) and asks a cheap model: is this a yes/no that the task already answers?
-- **Answers** with `agentctl prompt <name> "Yes, go on and ship it."`, at most 3 times per worktree. Everything else is a normal notification.
+- **Reads** the last reply (`hagos prompt` has it from the session log) and asks a cheap model: is this a yes/no that the task already answers?
+- **Answers** with `hagos prompt <name> "Yes, go on and ship it."`, at most 3 times per worktree. Everything else is a normal notification.
 
-Core: every loop run has the label `loop=<repo>/<name>` in `task.labels` ([#89](https://github.com/hanse/agentctl/issues/89)), so an event tells it from your own work, also from a manual `-b loop-x`. Work a plugin's `watch` starts has `plugin=<name>`. And `agentctl info -o json` carries the last reply in `last_reply` ([#90](https://github.com/hanse/agentctl/issues/90)), so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
+Core: every loop run has the label `loop=<repo>/<name>` in `task.labels` ([#89](https://github.com/haplydev/hagos/issues/89)), so an event tells it from your own work, also from a manual `-b loop-x`. Work a plugin's `watch` starts has `plugin=<name>`. And `hagos info -o json` carries the last reply in `last_reply` ([#90](https://github.com/haplydev/hagos/issues/90)), so the plugin does not need its own log reader. `done` also comes when you look at the agent, so the plugin must skip replies it has already seen.
 
-## 6. budget: keep room for your own work ([#87](https://github.com/hanse/agentctl/issues/87))
+## 6. budget: keep room for your own work ([#87](https://github.com/haplydev/hagos/issues/87))
 
 Loops and plugins use the same plan limits as you.
 
 - **Hears** `done` (it has `cost_usd`) and reads plan limits.
-- **Pauses** the loops (`agentctl loop pause`) when the 5 hour or the week limit is near 80%, and resumes them when it resets. A worktree over a set cost (say $30) gets a notification.
+- **Pauses** the loops (`hagos loop pause`) when the 5 hour or the week limit is near 80%, and resumes them when it resets. A worktree over a set cost (say $30) gets a notification.
 
-Core: nothing. `agentctl usage -o json` already has the plan limits.
+Core: nothing. `hagos usage -o json` already has the plan limits.
 
-Built: `plugins/budget/`, see the README. It looks at the limits every 2 minutes (a `watch` that prints no work), not on `done`: while the loops are paused, no `done` may come to say the limit reset. It pauses only the loops this machine runs; a hub's `loop list -o json` does not say if a loop on another machine is paused. The notification when a worktree costs more than `max_worktree_usd` comes on `done` and `blocked`, once per worktree, with `agentctl notify` ([#138](https://github.com/hanse/agentctl/issues/138)).
+Built: `plugins/budget/`, see the README. It looks at the limits every 2 minutes (a `watch` that prints no work), not on `done`: while the loops are paused, no `done` may come to say the limit reset. It pauses only the loops this machine runs; a hub's `loop list -o json` does not say if a loop on another machine is paused. The notification when a worktree costs more than `max_worktree_usd` comes on `done` and `blocked`, once per worktree, with `hagos notify` ([#138](https://github.com/haplydev/hagos/issues/138)).
 
-## 7. sentry: new errors start work ([#88](https://github.com/hanse/agentctl/issues/88))
+## 7. sentry: new errors start work ([#88](https://github.com/haplydev/hagos/issues/88))
 
 Sentry issue IDs work already, but only when you type them.
 

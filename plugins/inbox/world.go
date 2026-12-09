@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// world is what the plugin reads outside itself: agentctl, git and gh.
+// world is what the plugin reads outside itself: Hagos, git and gh.
 // Tests replace run and now.
 type world struct {
 	run     func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
@@ -23,7 +23,7 @@ type world struct {
 
 func newWorld() *world { return &world{run: execRun, now: time.Now} }
 
-// callTimeout is how long one gh or agentctl call may take.
+// callTimeout is how long one gh or Hagos call may take.
 const callTimeout = 60 * time.Second
 
 // execRun runs a program and gives its stdout, or an error with its stderr.
@@ -60,22 +60,22 @@ func firstLine(s string) string {
 	return line
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// Hagos is the Hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// repo is one repo agentctl knows.
+// repo is one repo Hagos knows.
 type repo struct {
 	Name     string `json:"name"`
 	Path     string `json:"path"`
-	Autonomy string `json:"autonomy"` // local, draft, pr, automerge; "" from an agentctl before autonomy, which has no ceiling
+	Autonomy string `json:"autonomy"` // local, draft, pr, automerge; "" from a Hagos before autonomy, which has no ceiling
 }
 
-// autonomyLevels are agentctl's autonomy levels, from least to most.
+// autonomyLevels are Hagos' autonomy levels, from least to most.
 var autonomyLevels = []string{"local", "draft", "pr", "automerge"}
 
 // allows tells whether the repo's autonomy level is level or more. An
@@ -88,9 +88,9 @@ func (r repo) allows(level string) bool {
 	return have >= 0 && have >= slices.Index(autonomyLevels, level)
 }
 
-// repos is the repos agentctl knows, each name once.
+// repos is the repos Hagos knows, each name once.
 func (w *world) repos(ctx context.Context) ([]repo, error) {
-	out, err := w.run(ctx, "", "", agentctl(), "repos", "-o", "json")
+	out, err := w.run(ctx, "", "", hagos(), "repos", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func (w *world) repos(ctx context.Context) ([]repo, error) {
 		Repos []repo `json:"repos"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("agentctl repos -o json: %w (is agentctl older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? make install)", err)
 	}
 	seen := map[string]bool{}
 	var repos []repo
@@ -247,7 +247,7 @@ func (w *world) search(ctx context.Context, queries []string) (string, []page, e
 // worktree whose PR is not merged or closed: work you started by hand,
 // from the phone, or a loop.
 func (w *world) busyIssues(ctx context.Context) (map[string]string, error) {
-	out, err := w.run(ctx, "", "", agentctl(), "list", "-o", "json", "--all")
+	out, err := w.run(ctx, "", "", hagos(), "list", "-o", "json", "--all")
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +264,7 @@ func (w *world) busyIssues(ctx context.Context) (map[string]string, error) {
 		} `json:"pr"`
 	}
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
-		return nil, fmt.Errorf("agentctl list -o json: %w", err)
+		return nil, fmt.Errorf("hagos list -o json: %w", err)
 	}
 	busy := map[string]string{}
 	for _, r := range rows {

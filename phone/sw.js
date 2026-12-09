@@ -4,7 +4,7 @@
 self.addEventListener("push", e => {
   let d = {};
   try { d = e.data?.json() ?? {}; } catch {}
-  e.waitUntil(self.registration.showNotification(d.title || "agentctl", {
+  e.waitUntil(self.registration.showNotification(d.title || "Hagos", {
     body: d.body || "", icon: "icon-180.png", data: { url: d.url || "" },
   }));
 });

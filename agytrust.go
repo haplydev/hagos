@@ -6,13 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // Antigravity (agy) asks "Do you trust the contents of this project?" for
 // every folder, and a worktree does not inherit its repo's trust. When you
-// already trust the repo in agy, agentctl trusts its worktrees too (and
+// already trust the repo in agy, Hagos trusts its worktrees too (and
 // takes them out of the list again on destroy). It never trusts a repo you
 // have not trusted yourself.
 
@@ -70,7 +70,7 @@ func agyTrust(primary, worktree string, on bool) {
 }
 
 // agyTrustDir marks a folder as trusted in agy's settings, creating the file
-// if needed. Used by `agentctl node clone` on remote machines.
+// if needed. Used by `hagos node clone` on remote machines.
 func agyTrustDir(dir string) error {
 	path := agySettingsPath()
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {

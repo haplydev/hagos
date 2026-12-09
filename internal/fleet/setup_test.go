@@ -19,7 +19,7 @@ import (
 // and tokens only for a member whose invite carried them (#165).
 func TestJoinSetup(t *testing.T) {
 	membersHome(t)
-	build := filepath.Join(t.TempDir(), "agentctl-linux-amd64")
+	build := filepath.Join(t.TempDir(), "hagos-linux-amd64")
 	if err := os.WriteFile(build, []byte("the build"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestJoinSetup(t *testing.T) {
 	if resp, _ := get(binaryPath+"?os=linux&arch=amd64", ""); resp.StatusCode != 200 {
 		t.Fatalf("a build for a member: %d", resp.StatusCode)
 	}
-	dst := filepath.Join(t.TempDir(), "agentctl")
+	dst := filepath.Join(t.TempDir(), "hagos")
 	if err := FetchBinary(ctx, addr, "linux", "amd64", "0000", dst); err == nil {
 		t.Fatal("took a build with another sha256")
 	}
@@ -146,7 +146,7 @@ func TestInstallScriptParses(t *testing.T) {
 	if !strings.Contains(script, "hub='100.64.0.1:8401'") || !strings.Contains(script, `main "$@"`) {
 		t.Fatalf("script:\n%s", script)
 	}
-	if line := InstallLine("100.64.0.1:8401", "tok"); line != "curl -fsS http://100.64.0.1:8401/v1/join/install | AGENTCTL_JOIN_TOKEN=tok sh" {
+	if line := InstallLine("100.64.0.1:8401", "tok"); line != "curl -fsS http://100.64.0.1:8401/v1/join/install | HAGOS_JOIN_TOKEN=tok sh" {
 		t.Fatalf("install line = %s", line)
 	}
 }

@@ -1,14 +1,14 @@
 #!/bin/sh
-# A pool of Hetzner Cloud VMs for agentctl (README: Machines, Pools). In the hub's
-# ~/.config/agentctl/config.toml:
+# A pool of Hetzner Cloud VMs for Hagos (README: Machines, Pools). In the hub's
+# ~/.config/hagos/config.toml:
 #
 #   [pools.hetzner]
-#   create  = "~/.config/agentctl/pools/hetzner.sh create"
-#   destroy = "~/.config/agentctl/pools/hetzner.sh destroy"
+#   create  = "~/.config/hagos/pools/hetzner.sh create"
+#   destroy = "~/.config/hagos/pools/hetzner.sh destroy"
 #   max     = 4             # what the account may run at once, not the budget
 #   max_agents = 2          # per VM
 #   idle    = "15m"
-#   account = "personal"    # its tokens go to the VM (agentctl machine tokens personal)
+#   account = "personal"    # its tokens go to the VM (hagos machine tokens personal)
 #
 # Needs hcloud (with a context: hcloud context create), jq, and
 # tailscale-key.sh next to this script, which makes each VM its own
@@ -22,15 +22,15 @@
 #
 # In a team, each person has their own hub and pools (README: Machines, In a
 # team). Set in your env:
-#   AGENTCTL_TAG=tag:agent-alice  your own tag, so others cannot reach your VMs
-#   AGENTCTL_OWNER=alice          when people share a Hetzner project: the VMs
-#                                 get the label agentctl-owner=alice, and
+#   HAGOS_TAG=tag:agent-alice  your own tag, so others cannot reach your VMs
+#   HAGOS_OWNER=alice          when people share a Hetzner project: the VMs
+#                                 get the label hagos-owner=alice, and
 #                                 destroy refuses a VM without your label
-# A Hetzner project per person needs no AGENTCTL_OWNER: its hcloud token sees
+# A Hetzner project per person needs no HAGOS_OWNER: its hcloud token sees
 # only your VMs, and the bill is yours.
 #
-# agentctl runs it with AGENTCTL_NAME (the VM's name), and for create also
-# AGENTCTL_HUB (the hub's tailnet address and port) and AGENTCTL_JOIN_TOKEN
+# Hagos runs it with HAGOS_NAME (the VM's name), and for create also
+# HAGOS_HUB (the hub's tailnet address and port) and HAGOS_JOIN_TOKEN
 # (a one-use invite). destroy must also work for a VM that is not there:
 # create may have failed halfway.
 set -eu
@@ -41,27 +41,27 @@ TYPES="cx33 cx23 cpx32"
 LOCATIONS="hel1 nbg1 fsn1"
 IMAGE="ubuntu-24.04"
 FIREWALL="agent-vm-no-inbound" # no inbound rules: Tailscale needs none
-TAG="${AGENTCTL_TAG:-tag:agent-vm}"
-OWNER="${AGENTCTL_OWNER:-}"
+TAG="${HAGOS_TAG:-tag:agent-vm}"
+OWNER="${HAGOS_OWNER:-}"
 
 # A Hetzner label value: up to 63 letters, digits, - _ and ., starting and
 # ending with a letter or digit.
 case "$OWNER" in
 *[!A-Za-z0-9._-]* | [._-]* | *[._-])
-	echo "AGENTCTL_OWNER must be letters, digits, - _ and . (like alice), not \"$OWNER\"" >&2
+	echo "HAGOS_OWNER must be letters, digits, - _ and . (like alice), not \"$OWNER\"" >&2
 	exit 2
 	;;
 esac
 if [ ${#OWNER} -gt 63 ]; then
-	echo "AGENTCTL_OWNER is longer than 63 characters" >&2
+	echo "HAGOS_OWNER is longer than 63 characters" >&2
 	exit 2
 fi
 
 create() {
 	key=$("$here/tailscale-key.sh")
-	set -- --label agentctl-pool="${AGENTCTL_POOL:-hetzner}"
+	set -- --label hagos-pool="${HAGOS_POOL:-hetzner}"
 	if [ -n "$OWNER" ]; then
-		set -- "$@" --label agentctl-owner="$OWNER"
+		set -- "$@" --label hagos-owner="$OWNER"
 	fi
 	userdata=$(mktemp)
 	trap 'rm -f "$userdata"' EXIT
@@ -76,13 +76,13 @@ package_update: true
 packages: [git, gh, curl, jq, ripgrep, build-essential, unzip]
 runcmd:
   - curl -fsSL https://tailscale.com/install.sh | sh
-  - tailscale up --auth-key=$key --ssh --advertise-tags=$TAG --hostname=$AGENTCTL_NAME
+  - tailscale up --auth-key=$key --ssh --advertise-tags=$TAG --hostname=$HAGOS_NAME
   - loginctl enable-linger dev
-  - su - dev -c 'curl -fsS http://$AGENTCTL_HUB/v1/join/install | AGENTCTL_JOIN_TOKEN=$AGENTCTL_JOIN_TOKEN sh -s -- --name $AGENTCTL_NAME'
+  - su - dev -c 'curl -fsS http://$HAGOS_HUB/v1/join/install | HAGOS_JOIN_TOKEN=$HAGOS_JOIN_TOKEN sh -s -- --name $HAGOS_NAME'
 EOF
 	for location in $LOCATIONS; do
 		for type in $TYPES; do
-			if hcloud server create --name "$AGENTCTL_NAME" --type "$type" --location "$location" --image "$IMAGE" \
+			if hcloud server create --name "$HAGOS_NAME" --type "$type" --location "$location" --image "$IMAGE" \
 				--firewall "$FIREWALL" "$@" --user-data-from-file "$userdata"; then
 				return 0
 			fi
@@ -94,13 +94,13 @@ EOF
 }
 
 destroy() {
-	target=$AGENTCTL_NAME
+	target=$HAGOS_NAME
 	if [ -n "$OWNER" ]; then
 		# Only your own VM: a name is no proof in a shared project. Delete it
 		# by ID, so it is the VM that was checked.
 		# stderr apart: a warning there must not end up in the JSON.
 		errfile=$(mktemp)
-		if ! info=$(hcloud server describe "$AGENTCTL_NAME" -o json 2>"$errfile"); then
+		if ! info=$(hcloud server describe "$HAGOS_NAME" -o json 2>"$errfile"); then
 			err=$(cat "$errfile")
 			rm -f "$errfile"
 			case "$err" in
@@ -110,9 +110,9 @@ destroy() {
 			return 1
 		fi
 		rm -f "$errfile"
-		owner=$(printf '%s' "$info" | jq -r '.labels["agentctl-owner"] // ""')
+		owner=$(printf '%s' "$info" | jq -r '.labels["hagos-owner"] // ""')
 		if [ "$owner" != "$OWNER" ]; then
-			echo "$AGENTCTL_NAME is not yours (agentctl-owner=\"$owner\", you are $OWNER): not deleting it" >&2
+			echo "$HAGOS_NAME is not yours (hagos-owner=\"$owner\", you are $OWNER): not deleting it" >&2
 			return 1
 		fi
 		target=$(printf '%s' "$info" | jq -r .id)
@@ -131,7 +131,7 @@ case "${1:-}" in
 create) create ;;
 destroy) destroy ;;
 *)
-	echo "usage: $0 create|destroy (agentctl runs it, with AGENTCTL_NAME set)" >&2
+	echo "usage: $0 create|destroy (Hagos runs it, with HAGOS_NAME set)" >&2
 	exit 2
 	;;
 esac

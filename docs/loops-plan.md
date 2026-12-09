@@ -15,13 +15,13 @@ Where the build differs from the plan below:
 - **The watch service removes a read report a day after you read it**, not a day after the run, and only while its agent is not busy. Destroy still refuses when work would be lost.
 - **`loop show` prints the unread reports**, else the newest result.
 - **PRs are ready by default** (`ship = true`), not drafts: a loop's PR is done work to review. `ship = "draft"` still makes drafts.
-- **The first run comes one `every` after the watch service first sees the loop** (or at the next `at` time), not right away. `agentctl loop run` starts one now.
+- **The first run comes one `every` after the watch service first sees the loop** (or at the next `at` time), not right away. `hagos loop run` starts one now.
 - **`days` limits `at` to some weekdays**, so a job once a week can run at night: `at = ["01:15"]`, `days = ["sat"]`. It does not go with `every`.
 - **A run whose agent is gone** (workspace closed, crashed) is free after 2 minutes, except with `free_at = gone`.
 - **Cost comes from the runs' worktree paths.** Claude and Pi keep their logs after the worktree is gone, so the history keeps each run's path, and all runs of the last 7 days (not only the last 20).
 - **The phone app shows only this machine's loops**, like its agents.
 - **`check` skips runs with nothing to do** (#194): a shell command that runs when the timer fires, in the primary checkout through your login shell, with a 1 minute limit. Not exit 0 (or too slow) skips the run, counts as `nothing` for backoff, and shows as `skipped <time>: <why>` in `loop list` and the phone. It runs outside the state lock; the next tick takes its answer. `loop run` does not check.
-- **For loops, the home config wins over `.agentctl.toml`**, key by key, the other way around from other keys: the repo file only suggests a loop, and you decide how it runs for you.
+- **For loops, the home config wins over `.hagos.toml`**, key by key, the other way around from other keys: the repo file only suggests a loop, and you decide how it runs for you.
 
 
 
@@ -47,26 +47,26 @@ max_waiting = 1             # never a second deps PR while one is open
 
 `every` and `at` (with `days`) are enough. No cron syntax.
 
-Loops are per repo, since a run is a worktree of that repo. They live in the home config, `~/.config/agentctl/config.toml` (`agentctl config edit`), as `[repos.<name>.loops.<loop>]`. A long prompt can go in a file: `prompt_file = "~/.config/agentctl/loops/sentry.md"`.
+Loops are per repo, since a run is a worktree of that repo. They live in the home config, `~/.config/hagos/config.toml` (`hagos config edit`), as `[repos.<name>.loops.<loop>]`. A long prompt can go in a file: `prompt_file = "~/.config/hagos/loops/sentry.md"`.
 
-In `<repo>/.agentctl.toml` a loop is only a template: it is shared with the team, and if it ran for everyone, each person's machine would open the same PR. It runs for you only after you turn it on in the home config: `[repos.myapp.loops.sentry] on = true` (the other keys come from the repo file, and you can override them).
+In `<repo>/.hagos.toml` a loop is only a template: it is shared with the team, and if it ran for everyone, each person's machine would open the same PR. It runs for you only after you turn it on in the home config: `[repos.myapp.loops.sentry] on = true` (the other keys come from the repo file, and you can override them).
 
 ## One run
 
 1. The timer fires. If the loop is full (see below), the run is marked *due*, and nothing more happens.
-2. Otherwise the watch service starts it like `agentctl "<prompt>"`: a fresh worktree from a fresh `origin/<default>`, branch `you/loop-sentry-1024-0900`. Ports, env, auto review, notifications and the phone app work as for any worktree.
-3. agentctl adds to the prompt:
+2. Otherwise the watch service starts it like `hagos "<prompt>"`: a fresh worktree from a fresh `origin/<default>`, branch `you/loop-sentry-1024-0900`. Ports, env, auto review, notifications and the phone app work as for any worktree.
+3. Hagos adds to the prompt:
    - the results of the last 5 runs (see Results), so the agent builds on them;
    - the open PRs from earlier runs, so it does not do the same work twice (the same Sentry issue, the same upgrade);
    - how earlier PRs ended (see Results): merged ones to build on, and ones closed without merge, with why, not to do again;
-   - "When you are done, write your result to `.agentctl/loop-result.md`";
+   - "When you are done, write your result to `.hagos/loop-result.md`";
    - with `ship` on: "If you changed code, commit and ship it" (as a draft for `ship = "draft"`); "if there is nothing to do, write that and destroy yourself";
    - with `ship = false`: "Write your report as the result. Change no code."
 4. The agent works, writes the result, and ships or stops.
 
 ## Results
 
-Each run ends with `.agentctl/loop-result.md`. The first line says what came of it, the rest is a few lines in the agent's own words:
+Each run ends with `.hagos/loop-result.md`. The first line says what came of it, the rest is a few lines in the agent's own words:
 
 ```markdown
 Result: pr
@@ -76,11 +76,11 @@ an old app version, nothing to fix. MYAPP-2TD needs a product decision.
 
 `Result:` is `pr`, `report` or `nothing`.
 
-The watch service copies the result into the loop's history, `~/.local/state/agentctl/loops/<repo>/<loop>.md` (newest first, the last 20 runs, with date, branch and PR). It copies it as soon as the file shows up, and again before a destroy or gc removes the worktree, since those run through the watch service anyway. A run that ends without a result is written as `Result: none (the run wrote no result)`, so the next run knows something went wrong.
+The watch service copies the result into the loop's history, `~/.local/state/hagos/loops/<repo>/<loop>.md` (newest first, the last 20 runs, with date, branch and PR). It copies it as soon as the file shows up, and again before a destroy or gc removes the worktree, since those run through the watch service anyway. A run that ends without a result is written as `Result: none (the run wrote no result)`, so the next run knows something went wrong.
 
 The next run gets the last 5. This is how "MYAPP-2TC: nothing to fix" carries over, and the Sentry loop does not look at it again every two hours.
 
-**How PRs ended.** While a run's worktree is there, the watch service follows its PR. Once the worktree is gone (auto gc removes it soon after a merge or close), or its PR is no longer open, the watch service runs `gh pr view` once for the run's result and keeps the PR's state and title in the history. For a closed PR it also keeps the last comment or review by the owner, a member or a collaborator (not agentctl's own replies): mostly the reason it was closed. A PR still open after its run is gone is looked at again each hour. A closed PR is looked at once more a day later, and within the hour when its run sees it open again, so a PR that was reopened (and maybe merged) is not called closed. At most 5 `gh` calls go out every 5 minutes.
+**How PRs ended.** While a run's worktree is there, the watch service follows its PR. Once the worktree is gone (auto gc removes it soon after a merge or close), or its PR is no longer open, the watch service runs `gh pr view` once for the run's result and keeps the PR's state and title in the history. For a closed PR it also keeps the last comment or review by the owner, a member or a collaborator (not Hagos' own replies): mostly the reason it was closed. A PR still open after its run is gone is looked at again each hour. A closed PR is looked at once more a day later, and within the hour when its run sees it open again, so a PR that was reopened (and maybe merged) is not called closed. At most 5 `gh` calls go out every 5 minutes.
 
 Results with a closed PR stay in the history for 90 days, past the last 20. Each run's prompt lists the last 10 merged PRs and the closed ones from the last 90 days (at most 20):
 
@@ -98,9 +98,9 @@ Titles and comments are text from others, so they are quoted on one line, and th
 A `ship = false` run makes a report, not a PR. Its worktree stays until you have read the report, since you may want to ask the agent more about it.
 
 You have read it when you:
-- focus its agent in Herdr (with the terminal in front, the same check notifications use) or with `agentctl go`,
+- focus its agent in Herdr (with the terminal in front, the same check notifications use) or with `hagos go`,
 - open it in the phone app, or
-- run `agentctl loop show <loop>`, which prints the newest report (rendered with Glow when installed).
+- run `hagos loop show <loop>`, which prints the newest report (rendered with Glow when installed).
 
 The notification when the run is done has the report's first line in it.
 
@@ -126,7 +126,7 @@ An agent stuck at a permission prompt is not free, so it blocks new runs, and yo
 
 In the watch service, next to `prFeedback`: the loop check runs every 10 s (start runs, copy results, mark free), and the PR check every 5 min (`gh`, the same as `auto_pr_feedback`). The watch service knows when a PR is out by looking for it with `findPR`. It does not wait for `ship` to tell it, because ship may run in Codex's sandbox, which cannot write outside the worktree.
 
-State goes in `~/.local/state/agentctl/loops.json`: per loop the last start, the next start (after backoff), if a run is due, if it is paused, and its runs (branch, worktree, free or not, PR URL, read or not). It does not go in the worktree, because the worktree goes away. A loop's runs are found by branch, so a run is still counted after the watch service restarts.
+State goes in `~/.local/state/hagos/loops.json`: per loop the last start, the next start (after backoff), if a run is due, if it is paused, and its runs (branch, worktree, free or not, PR URL, read or not). It does not go in the worktree, because the worktree goes away. A loop's runs are found by branch, so a run is still counted after the watch service restarts.
 
 ## Fleet
 
@@ -137,12 +137,12 @@ A loop on a Mac does not run while the Mac sleeps. Loops that should run at nigh
 ## Commands
 
 ```sh
-agentctl loop list             # per loop: next run, open runs, PRs and reports, due, paused, cost
-agentctl loop show sentry      # the newest result (report), marks it read; --all for the history
-agentctl loop run sentry       # start now (still keeps max_open and max_waiting)
-agentctl loop run sentry 3     # 3 runs now, also past max_open and max_waiting
-agentctl loop run myapp/ux     # a loop that is off, or a template: one run, the loop stays off
-agentctl loop pause sentry     # and resume
+hagos loop list             # per loop: next run, open runs, PRs and reports, due, paused, cost
+hagos loop show sentry      # the newest result (report), marks it read; --all for the history
+hagos loop run sentry       # start now (still keeps max_open and max_waiting)
+hagos loop run sentry 3     # 3 runs now, also past max_open and max_waiting
+hagos loop run myapp/ux     # a loop that is off, or a template: one run, the loop stays off
+hagos loop pause sentry     # and resume
 ```
 
 From the hub, these go to the loop's machine. `list` shows `loop:sentry` in DESCRIPTION for runs a loop started. The phone app lists the loops, with their last result, run now and pause.

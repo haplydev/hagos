@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/phone"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 // Upload puts files (screenshots, videos) where a PR's text can show them:
@@ -30,10 +30,10 @@ var uploadTypes = map[string]string{
 
 func (a *app) upload(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: agentctl upload <file>...")
+		return errors.New("usage: hagos upload <file>...")
 	}
 	if a.r == nil {
-		return errors.New("run agentctl upload inside the repo the files are for")
+		return errors.New("run hagos upload inside the repo the files are for")
 	}
 	for _, f := range args {
 		if info, err := os.Stat(f); err != nil || !info.Mode().IsRegular() {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // How the PRs of a loop's runs ended. While a run's worktree is there, Tick
@@ -28,9 +28,11 @@ const (
 	loopClosedAgain = 24 * time.Hour      // a closed PR is looked at once more after this, in case it was reopened
 	loopPRLooks     = 5                   // gh calls per PR check, so many old PRs at once do not hold up the watch service
 	loopWhyMax      = 300                 // runes of a closed PR's last comment kept
-	// replyMark ends the replies agentctl posts on a PR (feedback.go): those
+	// replyMark ends the replies Hagos posts on a PR (feedback.go): those
 	// say what the agent did, not why the PR was closed.
-	replyMark = "<!-- agentctl:reply -->"
+	replyMark = "<!-- hagos:reply -->"
+	// oldReplyMark ends the replies posted before the rename (agentctl).
+	oldReplyMark = "<!-- agentctl:reply -->"
 )
 
 // PREnded tells whether the result's PR was merged or closed.
@@ -53,7 +55,7 @@ const PRViewFields = "state,title,comments,reviews"
 
 // ParsePRView reads gh's JSON. For a closed PR, Why is the newest comment
 // or review by the owner, a member or a collaborator: people who may
-// close it. Others' comments and agentctl's own replies are left out.
+// close it. Others' comments and Hagos' own replies are left out.
 func ParsePRView(data []byte) (PRView, error) {
 	type note struct {
 		AuthorAssociation string    `json:"authorAssociation"`
@@ -84,7 +86,7 @@ func ParsePRView(data []byte) (PRView, error) {
 			at = n.SubmittedAt
 		}
 		body := oneLine(n.Body, loopWhyMax)
-		if body == "" || strings.Contains(n.Body, replyMark) || at.Before(last) ||
+		if body == "" || strings.Contains(n.Body, replyMark) || strings.Contains(n.Body, oldReplyMark) || at.Before(last) ||
 			!slices.Contains([]string{"OWNER", "MEMBER", "COLLABORATOR"}, n.AuthorAssociation) {
 			continue
 		}

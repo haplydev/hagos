@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // The phone app's list of a repo's open GitHub issues, so you can start an

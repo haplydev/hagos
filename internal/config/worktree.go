@@ -15,10 +15,10 @@ import (
 )
 
 // WorktreeConfigFile holds the options of one worktree: what its agent was
-// started with (agentctl -c key=value). Load reads it last, so the
+// started with (hagos -c key=value). Load reads it last, so the
 // watch service and every command for the worktree follow it.
 //
-// It is not in the worktree, as some options are commands that agentctl runs
+// It is not in the worktree, as some options are commands that Hagos runs
 // outside the agent's sandbox, and the agent and the branch can write there.
 func WorktreeConfigFile(worktree string) string {
 	path := CanonicalPath(worktree)
@@ -31,7 +31,7 @@ func WorktreeConfigFile(worktree string) string {
 var notPerWorktree = map[string]bool{
 	"plugins": true, "pools": true, "machines": true, "repos_dirs": true, "default_repo": true, "new_repos_dir": true,
 	"worktree_dir": true, "loops": true, "proxy_port": true, "https_port": true, "account": true, "default_machine": true,
-	// Not options of a repo, or (backend) one for all that agentctl watch looks at.
+	// Not options of a repo, or (backend) one for all that hagos watch looks at.
 	"repos": true, "path": true, "backend": true,
 	// Other starts look for taken slots and ports in this file (allocatePorts).
 	"env_file": true,

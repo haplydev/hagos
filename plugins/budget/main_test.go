@@ -12,15 +12,15 @@ import (
 	"time"
 )
 
-// fake is agentctl: its plan limits and its loops. pause and resume change
-// the loops, as agentctl does.
+// fake is Hagos: its plan limits and its loops. pause and resume change
+// the loops, as Hagos does.
 type fake struct {
 	limits    []planLimits
 	loops     []loop
 	pauseErr  map[string]error // by loop key, for pause and resume
 	limitsErr error
 	calls     []string // "pause app/a", "resume app/a"
-	notified  []string // the JSON agentctl notify got
+	notified  []string // the JSON hagos notify got
 	notifyErr error
 }
 
@@ -61,8 +61,8 @@ func (f *fake) world() *world {
 
 func setup(t *testing.T) {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_CONFIG", "")
 }
 
 var now = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -170,7 +170,7 @@ func TestOnlyToolsCount(t *testing.T) {
 	if len(f.calls) != 0 {
 		t.Fatalf("calls = %v", f.calls)
 	}
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"tools":["claude-code", " codex ", "codex"]}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"tools":["claude-code", " codex ", "codex"]}`)
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -193,7 +193,7 @@ func TestYourResumeWins(t *testing.T) {
 	setup(t)
 	f := &fake{limits: claude(90, 10), loops: someLoops()}
 	roundAt(t, f, cfg80(), now)
-	f.loops[0].Paused = false // agentctl loop resume app/sentry
+	f.loops[0].Paused = false // hagos loop resume app/sentry
 	f.calls = nil
 	log := roundAt(t, f, cfg80(), now.Add(time.Minute))
 	if len(f.calls) != 0 {
@@ -264,7 +264,7 @@ func TestMissingLoop(t *testing.T) {
 		t.Errorf("log = %q, want nothing each round", log)
 	}
 	var out bytes.Buffer
-	if err := check(context.Background(), f.world(), cfg80(), &out, now.Add(time.Hour)); err != nil || !strings.Contains(out.String(), "app/sentry: not in agentctl loop list") {
+	if err := check(context.Background(), f.world(), cfg80(), &out, now.Add(time.Hour)); err != nil || !strings.Contains(out.String(), "app/sentry: not in hagos loop list") {
 		t.Errorf("check = %q, %v", out.String(), err)
 	}
 	f.loops = saved
@@ -302,7 +302,7 @@ func TestBadState(t *testing.T) {
 
 func TestUsageFails(t *testing.T) {
 	setup(t)
-	f := &fake{limitsErr: errors.New("agentctl usage: boom"), loops: someLoops()}
+	f := &fake{limitsErr: errors.New("hagos usage: boom"), loops: someLoops()}
 	r := &round{w: f.world(), cfg: cfg80(), log: &bytes.Buffer{}}
 	if err := r.run(context.Background(), now); err == nil {
 		t.Fatal("no error")
@@ -375,7 +375,7 @@ func TestResumeAllGoneLoop(t *testing.T) {
 	if err := run(context.Background(), f.world(), []string{"resume"}, &out, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	if len(f.calls) != 0 || !strings.Contains(out.String(), "app/sentry: not in agentctl loop list any more; forgot it") {
+	if len(f.calls) != 0 || !strings.Contains(out.String(), "app/sentry: not in hagos loop list any more; forgot it") {
 		t.Fatalf("calls = %v, out = %q", f.calls, out.String())
 	}
 	st, _ := loadState()
@@ -421,7 +421,7 @@ func TestPauseDidNotFinish(t *testing.T) {
 	}
 }
 
-// The watch is stopped while agentctl loop pause runs, after agentctl
+// The watch is stopped while hagos loop pause runs, after Hagos
 // paused the loop. It stays its own, so the next round can resume it.
 func TestStoppedMidPause(t *testing.T) {
 	setup(t)
@@ -432,7 +432,7 @@ func TestStoppedMidPause(t *testing.T) {
 	w.run = func(c context.Context, stdin, name string, args ...string) (string, error) {
 		out, err := inner(c, stdin, name, args...)
 		if args[0] == "loop" && args[1] == "pause" {
-			cancel() // SIGTERM: exec kills agentctl after it wrote the state
+			cancel() // SIGTERM: exec kills Hagos after it wrote the state
 			return out, errors.New("signal: killed")
 		}
 		return out, err
@@ -483,7 +483,7 @@ func TestConfig(t *testing.T) {
 		{json: `{"max_worktree_usd":-5}`, err: "max_worktree_usd"},
 		{json: `{"max_worktree_usd":"30"}`, err: "[plugins.budget]"},
 	} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", tc.json)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", tc.json)
 		c, err := loadConfig()
 		if tc.err != "" {
 			if err == nil || !strings.Contains(err.Error(), tc.err) {

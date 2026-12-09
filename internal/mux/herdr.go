@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Herdr is a thin wrapper around the herdr CLI. Every control command prints
@@ -104,7 +104,7 @@ func (Herdr) AttachHint() string {
 	return "Run `herdr` to see it."
 }
 
-// Here is the herdr workspace agentctl runs in, or "" outside herdr or when
+// Here is the herdr workspace Hagos runs in, or "" outside herdr or when
 // --session points at another session.
 func (h Herdr) Here() string {
 	if os.Getenv("HERDR_ENV") == "1" && h.Session == "" {
@@ -113,7 +113,7 @@ func (h Herdr) Here() string {
 	return ""
 }
 
-// PaneHere is the herdr pane agentctl runs in. Pane IDs are only unique in
+// PaneHere is the herdr pane Hagos runs in. Pane IDs are only unique in
 // one session, so with --session it is "", like Here.
 func (h Herdr) PaneHere() string {
 	if os.Getenv("HERDR_ENV") == "1" && h.Session == "" {
@@ -284,10 +284,10 @@ func (h Herdr) AgentStart(name, kind, paneID string, agentArgs []string) (blocke
 }
 
 // readyProbe is typed into a new shell before the agent. It prints
-// "agentctl-ready", which its typed form (agentctl""-ready, echoed by the
+// "hagos-ready", which its typed form (hagos""-ready, echoed by the
 // terminal as you type) does not contain: seeing it means the shell has run
 // it. The leading space keeps it out of the shell history.
-const readyProbe = ` clear; echo agentctl""-ready`
+const readyProbe = ` clear; echo hagos""-ready`
 
 // waitShellPrompt waits until the shell in pane has finished starting and
 // reads its own input.
@@ -299,7 +299,7 @@ func (h Herdr) waitShellPrompt(pane string) bool {
 		if h.PaneRun(pane, readyProbe) != nil {
 			return false
 		}
-		if h.call(nil, "pane", "wait-output", pane, "--regex", `(?m)^agentctl-ready\s*$`, "--timeout", "5000") == nil {
+		if h.call(nil, "pane", "wait-output", pane, "--regex", `(?m)^hagos-ready\s*$`, "--timeout", "5000") == nil {
 			return true
 		}
 	}

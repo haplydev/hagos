@@ -17,7 +17,7 @@ The fleet is not in use yet, so this is the cheap time to turn it around. Nothin
 
 | Today | With N machines | With short-lived machines |
 |---|---|---|
-| `agentctl machine add` per machine, in a terminal, with questions | N times by hand | nobody is there to run it |
+| `hagos machine add` per machine, in a terminal, with questions | N times by hand | nobody is there to run it |
 | A `[machines.<label>]` section and a Herdr machine per machine | N sections in each hub's config | config that changes every hour |
 | `machine sync` pushes binary, config and tokens, one machine after the other | slow, and one failure stops the rest for that machine | the machine is gone before the next sync |
 | `list`, name lookups and placement ask every machine each time | every command waits for the slowest one | most of them are just gone |
@@ -38,7 +38,7 @@ Also: the phase 0 spikes in fleet-plan.md ran on real VMs on 2026-12-08. See "St
 5. **Commands read what the hub already knows.** The watch service follows every machine anyway. `list` and placement read from it instead of asking around.
 6. **The machine says yes or no to work.** The hub picks from what it knows; the machine takes the work or says it is full. Then two hubs cannot overfill it.
 7. **Work never lives only on a short-lived machine.** It is pushed to a ref on origin as it goes.
-8. **agentctl creates no machines itself.** A pool has a `create` and a `destroy` command you write (hcloud, fly, docker). agentctl stays generic.
+8. **Hagos creates no machines itself.** A pool has a `create` and a `destroy` command you write (hcloud, fly, docker). Hagos stays generic.
 
 ## Shape
 
@@ -52,48 +52,48 @@ Also: the phase 0 spikes in fleet-plan.md ran on real VMs on 2026-12-08. See "St
    │  - forgets the gone      │──────────────────►│ pool-8   │
    └────────────┬─────────────┘                   └────┬─────┘
                 │ list, place: read here               │ wip refs
-          agentctl, phone app                     origin (GitHub)
+          Hagos, phone app                     origin (GitHub)
 ```
 
-Tailscale stays the network and says who is who (`tailscale whois`). A short-lived machine joins the tailnet with an ephemeral, tagged auth key. That keeps TLS, NAT and logins out of agentctl.
+Tailscale stays the network and says who is who (`tailscale whois`). A short-lived machine joins the tailnet with an ephemeral, tagged auth key. That keeps TLS, NAT and logins out of Hagos.
 
 ## Steps
 
 Each step ships alone and is useful alone.
 
-**0. Run the fleet on a real VM. Done (#164), see [Step 0 on a real VM](#step-0-on-a-real-vm).** The spikes from fleet-plan.md, plus one for step 1: a VM from `examples/cloud-init.yaml` that joins with `agentctl node join`. Needs a VM and your accounts, so an agent cannot do it alone.
+**0. Run the fleet on a real VM. Done (#164), see [Step 0 on a real VM](#step-0-on-a-real-vm).** The spikes from fleet-plan.md, plus one for step 1: a VM from `examples/cloud-init.yaml` that joins with `hagos node join`. Needs a VM and your accounts, so an agent cannot do it alone.
 
 **1. Join. Built (#163).**
-- `agentctl machine invite [--group G] [--account A] [--max-agents N] [--uses N|any] [--ttl 1h] [--forget 10m]` prints a token once. Only its hash is kept.
-- `agentctl node join <hub> <token>` on the machine: the hub's watch service lets it in (`POST /v1/join`, any tailnet node with a valid invite), gives it a free name, and from then on it is a machine like the others: `--on`, groups, `list`, the watch stream, local names.
+- `hagos machine invite [--group G] [--account A] [--max-agents N] [--uses N|any] [--ttl 1h] [--forget 10m]` prints a token once. Only its hash is kept.
+- `hagos node join <hub> <token>` on the machine: the hub's watch service lets it in (`POST /v1/join`, any tailnet node with a valid invite), gives it a free name, and from then on it is a machine like the others: `--on`, groups, `list`, the watch stream, local names.
 - Join again changes nothing and uses up nothing, so it can run on every boot. Two machines that want the same name get `box` and `box-2`.
-- `agentctl node leave`, and `machine remove` on the hub. With `--forget`, the hub drops a member it has seen offline that long. It counts only time it was looking, so a laptop hub that slept does not forget its machines.
-- What it does not do yet: the machine must already have agentctl and its tokens (an image, or a VM set up once with `machine add` and then copied).
+- `hagos node leave`, and `machine remove` on the hub. With `--forget`, the hub drops a member it has seen offline that long. It counts only time it was looking, so a laptop hub that slept does not forget its machines.
+- What it does not do yet: the machine must already have Hagos and its tokens (an image, or a VM set up once with `machine add` and then copied).
 
-**2. Join brings the setup. Built (#165).** The hub serves its Linux builds, the machine's `hub.toml` and (when the invite says so) the tokens of its account to a machine with a valid invite. A bare VM then needs one line: fetch agentctl from the hub, join. A member fetches a new binary and config when the hub's build changes, so `machine sync` for N machines goes away. Tokens over the wire need a look first: who may make an invite that carries them, and for how long. Decided 2026-12-08: tokens go out only for an invite made with `--tokens` (and `--account`), and a member keeps getting them, new ones too, until it is forgotten or removed. Members take a new build by themselves: the watch asks every 3 minutes, compares sha256 (not the version name), swaps the binary and starts itself again; agents keep running under the Herdr server. The one line is `curl -fsS http://<hub>:8401/v1/join/install | AGENTCTL_JOIN_TOKEN=<token> sh`, which also installs Herdr and Claude Code with their own installers.
+**2. Join brings the setup. Built (#165).** The hub serves its Linux builds, the machine's `hub.toml` and (when the invite says so) the tokens of its account to a machine with a valid invite. A bare VM then needs one line: fetch Hagos from the hub, join. A member fetches a new binary and config when the hub's build changes, so `machine sync` for N machines goes away. Tokens over the wire need a look first: who may make an invite that carries them, and for how long. Decided 2026-12-08: tokens go out only for an invite made with `--tokens` (and `--account`), and a member keeps getting them, new ones too, until it is forgotten or removed. Members take a new build by themselves: the watch asks every 3 minutes, compares sha256 (not the version name), swaps the binary and starts itself again; agents keep running under the Herdr server. The one line is `curl -fsS http://<hub>:8401/v1/join/install | HAGOS_JOIN_TOKEN=<token> sh`, which also installs Herdr and Claude Code with their own installers.
 
 **3. The hub answers from what it knows. Built.**
 - A machine's event stream also carries its `list -o json --all` rows (made again when something changed, at most every 3 seconds, else every 30) and its room (agents, working, load, CPUs, repos). The watch keeps them, and writes the rows to the cache `list` shows for an offline machine.
 - The watch serves what it knows on a Unix socket in the state dir (`fleet/watch.sock`, only for you). `list`, `next`, name lookups and `Place` read it. A machine it does not know yet, or every machine when the watch does not run, is asked as before.
-- Ask-then-confirm: before work starts on a machine with `max_agents` or `max_working`, the hub asks it for room (`POST /v1/claim`, or `agentctl node claim` over ssh) with the limits the hub has for it. Under its start lock the machine counts its agents and the claims it gave, and gives a claim or says it is full; the hub then asks the next one. The start names the claim (`--claim`), which counts until that start ends. The hub gives back a claim when its start fails before it runs there; one nobody gives back runs out after 5 minutes. `--now` and `-n` ask for no room.
+- Ask-then-confirm: before work starts on a machine with `max_agents` or `max_working`, the hub asks it for room (`POST /v1/claim`, or `hagos node claim` over ssh) with the limits the hub has for it. Under its start lock the machine counts its agents and the claims it gave, and gives a claim or says it is full; the hub then asks the next one. The start names the claim (`--claim`), which counts until that start ends. The hub gives back a claim when its start fails before it runs there; one nobody gives back runs out after 5 minutes. `--now` and `-n` ask for no room.
 
-**4. Work outlives the machine. Built (#167).** On a member with `--forget`, the watch pushes each worktree to `refs/agentctl/wip/<machine>/<branch>` on origin every few minutes (commits, and uncommitted work as a `git stash create` commit) and at `node leave`. The hub keeps the task and the events of a forgotten machine. `agentctl resume <name>` starts the work again on another machine from that ref. As built: the wip commit is HEAD plus the work that is not committed and `.agentctl/` task files (never `context.md`), made with a separate index, so the worktree is not touched; it is pushed only when its tree or HEAD changed. The task lives in that commit, and the hub's events log keeps the events. The hub's watch log names the work of a machine it forgets. `resume` refuses while the machine is still in the fleet, and removes the old ref once the work runs again.
+**4. Work outlives the machine. Built (#167).** On a member with `--forget`, the watch pushes each worktree to `refs/hagos/wip/<machine>/<branch>` on origin every few minutes (commits, and uncommitted work as a `git stash create` commit) and at `node leave`. The hub keeps the task and the events of a forgotten machine. `hagos resume <name>` starts the work again on another machine from that ref. As built: the wip commit is HEAD plus the work that is not committed and `.hagos/` task files (never `context.md`), made with a separate index, so the worktree is not touched; it is pushed only when its tree or HEAD changed. The task lives in that commit, and the hub's events log keeps the events. The hub's watch log names the work of a machine it forgets. `resume` refuses while the machine is still in the fleet, and removes the old ref once the work runs again.
 
 **5. Pools. Built (#168).**
 
 ```toml
 [pools.hetzner]
-create  = "hcloud server create --name $AGENTCTL_NAME --image agent-vm --user-data-from-file join.yaml"
-destroy = "hcloud server delete $AGENTCTL_NAME"
+create  = "hcloud server create --name $HAGOS_NAME --image agent-vm --user-data-from-file join.yaml"
+destroy = "hcloud server delete $HAGOS_NAME"
 max     = 20
 idle    = "15m"
 account = "personal"
 ```
 
-When work waits in the queue and no machine has room, the queue runs `create` with a one-use invite in the environment (`AGENTCTL_HUB`, `AGENTCTL_JOIN_TOKEN`). The machine boots, joins, and the queue starts the work there. A pool machine with no agents for `idle` and nothing unpushed gets `destroy`. Examples for Hetzner, Fly and Docker go in `examples/`.
+When work waits in the queue and no machine has room, the queue runs `create` with a one-use invite in the environment (`HAGOS_HUB`, `HAGOS_JOIN_TOKEN`). The machine boots, joins, and the queue starts the work there. A pool machine with no agents for `idle` and nothing unpushed gets `destroy`. Examples for Hetzner, Fly and Docker go in `examples/`.
 
 Built (#168), as the README's Pools paragraph says. As built:
-- `AGENTCTL_NAME` is a new name per machine (`hetzner-k3x9a2`), so a machine never meets an old one's host key or wip refs. The invite ties the member to the machine, not the name.
+- `HAGOS_NAME` is a new name per machine (`hetzner-k3x9a2`), so a machine never meets an old one's host key or wip refs. The invite ties the member to the machine, not the name.
 - One machine per `max_agents` (or `max_working`) waiting items, up to `max`. Machines that have not come online yet count as room, so the next pass does not make more.
 - "Nothing unpushed" is: no worktrees. A worktree keeps the machine until it is destroyed (by you, gc or auto gc). Simpler than asking the machine what is pushed, and step 4 covers a machine that dies anyway.
 - No machine is found idle while the queue starts work, as the start may be for it. Before it is deleted, the machine itself is asked for room (`max_agents` 1): under its start lock it counts its agents and the claims it gave. Every start on a pool machine takes a claim (with no limits when the pool has none, or `--on` names the machine), so a start from anywhere keeps it. Only `-n` takes none, and starts nothing.
@@ -108,13 +108,13 @@ Built (#168), as the README's Pools paragraph says. As built:
 
 ## Step 0 on a real VM
 
-Done 2026-12-08 with agentctl at #171. Hub: the MacBook Air (Norway). VMs: Hetzner, Ubuntu 26.04, from `examples/cloud-init.yaml`: `fleet-test-1` (cx33, Helsinki) set up with `machine add`, taken out with `machine remove`, then joined with an invite; `fleet-test-2` (cx23, Nuremberg) for the address and userspace tests. Both deleted.
+Done 2026-12-08 with Hagos at #171. Hub: the MacBook Air (Norway). VMs: Hetzner, Ubuntu 26.04, from `examples/cloud-init.yaml`: `fleet-test-1` (cx33, Helsinki) set up with `machine add`, taken out with `machine remove`, then joined with an invite; `fleet-test-2` (cx23, Nuremberg) for the address and userspace tests. Both deleted.
 
 **Works**
 - Cloud-init on Ubuntu 26.04 as it is. Tailscale ssh as `dev` with no browser check.
 - The ACL hole: from a VM, the hub's port 22 times out and 8401 answers. A `tests` block in the policy checks it on every save. New tailnets use `grants`, not `acls`; the example should show both.
 - Invite and join: the hub listens on 8401 about 5 s after the invite. Join takes 0.4 s, and group, account and forget come from the invite. Join again with the same, used-up token works and keeps the name.
-- `--on`, `name@machine`, `list` (blocked, done, cost), the watch stream (started, blocked and done reach the hub's events within a second), local names (`https://<agent>.agentctl.local` to the VM's port, 90 to 190 ms).
+- `--on`, `name@machine`, `list` (blocked, done, cost), the watch stream (started, blocked and done reach the hub's events within a second), local names (`https://<agent>.hagos.local` to the VM's port, 90 to 190 ms).
 - Reboot: back on ssh in 20 s. The watch service starts by itself (linger) and starts the Herdr server. The hub sees it online at once. No join and no invite needed.
 - Delete: the hub drops the member 10 min 39 s after the delete, with `--forget 10m`, and leaves nothing of it behind.
 - The Claude token from `claude setup-token` works with no screen at the hub: open its URL on another machine (private window) and paste the code back.
@@ -129,10 +129,10 @@ Done 2026-12-08 with agentctl at #171. Hub: the MacBook Air (Norway). VMs: Hetzn
 **Breaks**
 - A fresh Ubuntu has `~/.local/bin` in PATH only in login shells. The Herdr server started by `machine add` gets a PATH without it, and every pane inherits that: `claude: command not found`. `doctor` says ✓, as it checks in a login shell. A reboot hides it. (#172)
 - `node join` writes the systemd unit with the PATH of the shell it runs in. From plain ssh or cloud-init's `runcmd`, the watch then crash-loops ("herdr is not installed"), and join still says it worked. (#173)
-- A joined member has no Herdr machine on the hub: Herdr there does not show it, and `agentctl go x@member` focuses on the member, where nobody looks. The "Jump in with" line after a start leads nowhere. (#174)
-- Claude's trust question stops every agent in a repo agentctl did not clone itself (by hand, or in an image). (#175)
+- A joined member has no Herdr machine on the hub: Herdr there does not show it, and `hagos go x@member` focuses on the member, where nobody looks. The "Jump in with" line after a start leads nowhere. (#174)
+- Claude's trust question stops every agent in a repo Hagos did not clone itself (by hand, or in an image). (#175)
 - After a boot the node API waits a full minute: the first try comes before Tailscale has an address. With the hub's retry, the hub uses ssh for about 2.5 minutes. (#176)
-- Tailscale in userspace mode: the tailnet address is on no interface, so the node API cannot bind to it. The VM reaches the hub only through tailscaled's SOCKS proxy, which agentctl does not use, so join fails. Calls from the hub do arrive, on `127.0.0.1:8401`, but with 127.0.0.1 as the caller, so `tailscale whois` and the guard cannot work. Ways out: `tsnet` in agentctl, or step 6. (#177)
+- Tailscale in userspace mode: the tailnet address is on no interface, so the node API cannot bind to it. The VM reaches the hub only through tailscaled's SOCKS proxy, which Hagos does not use, so join fails. Calls from the hub do arrive, on `127.0.0.1:8401`, but with 127.0.0.1 as the caller, so `tailscale whois` and the guard cannot work. Ways out: `tsnet` in Hagos, or step 6. (#177)
 - Old host keys stay in `~/.ssh/known_hosts` when a member is forgotten. The second VM got a new address (one try; addresses are random from about 4 million), so this is rare, but nothing stops it. `HostKeyAlias=<tailscale node ID>` would end it. (#178)
 - Vite 6 and newer answer 403 to a local name (`server.allowedHosts`). Not about the fleet: the same happens on the Mac. (#179)
 
@@ -145,12 +145,12 @@ Done 2026-12-08 with agentctl at #171. Hub: the MacBook Air (Norway). VMs: Hetzn
 
 ## Pools on a real VM
 
-Done 2026-12-09 with agentctl at #200 and this fix. Hub: the MacBook Air. Pool: `examples/pools/hetzner.sh` as it is, `max = 1`, `max_agents = 1`, `idle = "5m"`, account `personal`, one key per VM from `tailscale-key.sh` with an API key. Work: `agentctl --on hetzner` in a small repo, a prompt that only prints `uname -a`. Fly and Docker were not run.
+Done 2026-12-09 with Hagos at #200 and this fix. Hub: the MacBook Air. Pool: `examples/pools/hetzner.sh` as it is, `max = 1`, `max_agents = 1`, `idle = "5m"`, account `personal`, one key per VM from `tailscale-key.sh` with an API key. Work: `hagos --on hetzner` in a small repo, a prompt that only prints `uname -a`. Fly and Docker were not run.
 
 **Found and fixed**
 - The queue placed work with the config the watch service started with. A pool put in the config later made `--on <pool>` fail at once with `no machine called "hetzner"`. The queue now reads the config as it is now, as the pools did.
-- `node join --name` and `--no-watch` never got past agentctl's own option parser (`unknown option --name`). So no pool machine could join, and no machine could ask for a name. `node` now takes its options raw, like `machine`.
-- Ubuntu printed its "how to use sudo" banner in what the hub reads over ssh: in `agentctl info` on the machine, and before the JSON of `archive show -o json`, which the lessons plugin then could not read. `node join` and `node setup` now make `~/.sudo_as_admin_successful` on Linux, so every machine that joins or is added gets it.
+- `node join --name` and `--no-watch` never got past Hagos' own option parser (`unknown option --name`). So no pool machine could join, and no machine could ask for a name. `node` now takes its options raw, like `machine`.
+- Ubuntu printed its "how to use sudo" banner in what the hub reads over ssh: in `hagos info` on the machine, and before the JSON of `archive show -o json`, which the lessons plugin then could not read. `node join` and `node setup` now make `~/.sudo_as_admin_successful` on Linux, so every machine that joins or is added gets it.
 
 **Works**
 - The queue to a running agent in 3 min 20 s: create 55 s (Hetzner had room in Helsinki, the first place in the list), cloud-init and join 2 min, the start 25 s later. The VM cloned the repo, and Claude ran with the account's token ($0.08).
@@ -175,6 +175,6 @@ Step 0 answered the rest of this list (userspace mode, reused addresses, the ACL
 ## Not doing
 
 - A central server or database. The hub's notes of its members can be lost at any time.
-- Provider SDKs in agentctl. Pools run your commands.
+- Provider SDKs in Hagos. Pools run your commands.
 - Moving a running agent between machines. Step 4 starts the work again from what was pushed; it does not move a live session.
 - Sharing a fleet between several people. In a team each person runs their own fleet on a shared tailnet, with their own tag (README: Machines, In a team; 2026-12-09).

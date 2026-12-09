@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prints a new Tailscale auth key for one pool machine (hetzner.sh, docker.sh,
-# fly.sh): single-use, ephemeral, pre-approved, with the tag AGENTCTL_TAG
+# fly.sh): single-use, ephemeral, pre-approved, with the tag HAGOS_TAG
 # (default tag:agent-vm), good for one hour. An agent that reads the
 # machine's metadata or env then finds a key that is used up, and Tailscale
 # drops the node by itself when the machine is gone.
@@ -15,11 +15,11 @@
 # - TAILSCALE_API_KEY: an API key, when the tailnet is yours alone. It can do
 #   all that you can do in the tailnet.
 set -eu
-TAG="${AGENTCTL_TAG:-tag:agent-vm}"
+TAG="${HAGOS_TAG:-tag:agent-vm}"
 case "$TAG" in
 tag:*) ;;
 *)
-	echo "AGENTCTL_TAG must be a Tailscale tag, like tag:agent-alice (it is \"$TAG\")" >&2
+	echo "HAGOS_TAG must be a Tailscale tag, like tag:agent-alice (it is \"$TAG\")" >&2
 	exit 1
 	;;
 esac
@@ -46,7 +46,7 @@ else
 	exit 1
 fi
 
-body=$(jq -cn --arg tag "$TAG" --arg desc "agentctl ${AGENTCTL_NAME:-pool}" \
+body=$(jq -cn --arg tag "$TAG" --arg desc "hagos ${HAGOS_NAME:-pool}" \
 	'{capabilities: {devices: {create: {reusable: false, ephemeral: true, preauthorized: true, tags: [$tag]}}},
 	  expirySeconds: 3600, description: $desc}')
 if ! out=$(printf '%s\n' "$header" | curl -sS -H @- -H 'Content-Type: application/json' -d "$body" \

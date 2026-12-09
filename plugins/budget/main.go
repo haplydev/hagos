@@ -1,10 +1,10 @@
-// Command agentctl-budget is the agentctl plugin that keeps room in the
+// Command hagos-budget is the hagos plugin that keeps room in the
 // plan limits for your own work. Loops use the same plan as you. When a
 // plan limit (5 hours, a week) gets near full, it pauses the loops this
 // machine runs, and resumes them when the limit resets. It only resumes the
 // loops it paused itself. With max_worktree_usd, it sends a notification
-// when one worktree costs more than that. It talks to agentctl as
-// docs/plugins-plan.md says, and does not import agentctl.
+// when one worktree costs more than that. It talks to Hagos as
+// docs/plugins-plan.md says, and does not import Hagos.
 package main
 
 import (
@@ -20,26 +20,26 @@ import (
 	"time"
 )
 
-const usage = `agentctl-budget: the agentctl plugin that keeps room in the plan limits for your own work
+const usage = `hagos-budget: the hagos plugin that keeps room in the plan limits for your own work
 
-  agentctl-budget check     show the plan limits, the loops it holds, and what the next round would do (changes nothing)
-  agentctl-budget resume    resume the loops it paused now, and forget them (before you turn it off)
-  agentctl-budget doctor    check agentctl and the config
-  agentctl-budget watch     look at the plan limits every poll seconds (the watch service runs it)
-  agentctl-budget event     a notification when a worktree costs more than max_worktree_usd (agentctl runs it)
-  agentctl-budget describe  what this plugin can do
+  hagos-budget check     show the plan limits, the loops it holds, and what the next round would do (changes nothing)
+  hagos-budget resume    resume the loops it paused now, and forget them (before you turn it off)
+  hagos-budget doctor    check Hagos and the config
+  hagos-budget watch     look at the plan limits every poll seconds (the watch service runs it)
+  hagos-budget event     a notification when a worktree costs more than max_worktree_usd (Hagos runs it)
+  hagos-budget describe  what this plugin can do
 
-Run them as agentctl plugin budget <command>. Turn it on in
-~/.config/agentctl/config.toml:
+Run them as hagos plugin budget <command>. Turn it on in
+~/.config/hagos/config.toml:
 
   [plugins.budget]
   pause_at = 80              # percent of a plan limit; default 80
-  tools = ["claude-code"]    # whose plan limits count, as agentctl usage names them; the default
+  tools = ["claude-code"]    # whose plan limits count, as hagos usage names them; the default
   poll = 120                 # seconds between looks; default 120
   max_worktree_usd = 30      # a notification when one worktree costs more (API prices); default 0, off
 `
 
-// config is [plugins.budget], which agentctl gives as JSON.
+// config is [plugins.budget], which Hagos gives as JSON.
 type config struct {
 	PauseAt float64  `json:"pause_at"` // percent
 	Tools   []string `json:"tools"`    // default claude-code
@@ -51,7 +51,7 @@ type config struct {
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.budget] config: %w", err)
 		}
@@ -77,7 +77,7 @@ func loadConfig() (config, error) {
 	if c.Poll <= 0 {
 		c.Poll = 120
 	}
-	c.Poll = max(c.Poll, 30) // agentctl usage reads the session files each round
+	c.Poll = max(c.Poll, 30) // hagos usage reads the session files each round
 	if c.MaxWorktreeUSD < 0 {
 		return c, fmt.Errorf("max_worktree_usd: %v is less than 0 (0 turns it off)", c.MaxWorktreeUSD)
 	}
@@ -108,7 +108,7 @@ func run(ctx context.Context, w *world, args []string, stdout, stderr io.Writer)
 	enc := json.NewEncoder(stdout)
 	switch args[0] {
 	case "describe":
-		// agentctl keeps this answer while the program stays the same, so
+		// Hagos keeps this answer while the program stays the same, so
 		// it does not depend on the config: without max_worktree_usd the
 		// event hook only forgets destroyed worktrees.
 		return enc.Encode(map[string]any{"hooks": []string{"watch", "event", "doctor"}, "events": []string{"done", "blocked", "destroyed"}})
@@ -134,7 +134,7 @@ func run(ctx context.Context, w *world, args []string, stdout, stderr io.Writer)
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`
@@ -150,9 +150,9 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	limits, err := w.limits(ctx)
 	switch {
 	case err != nil:
-		lines = append(lines, doctorLine{Text: err.Error(), Fix: "make install (agentctl and its plugins from the same build)"})
+		lines = append(lines, doctorLine{Text: err.Error(), Fix: "make install (Hagos and its plugins from the same build)"})
 	case len(windows(cfg, limits)) == 0:
-		lines = append(lines, doctorLine{Text: "no plan limits seen for " + tools, Fix: "agentctl usage --install, then use the agent once; agentctl usage shows them"})
+		lines = append(lines, doctorLine{Text: "no plan limits seen for " + tools, Fix: "hagos usage --install, then use the agent once; hagos usage shows them"})
 	default:
 		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("%d plan limits to watch", len(windows(cfg, limits)))})
 	}

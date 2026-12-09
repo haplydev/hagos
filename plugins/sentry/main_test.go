@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// fake plays the Sentry CLI and agentctl.
+// fake plays the Sentry CLI and Hagos.
 type fake struct {
 	repos  []string
 	issues map[string][]issue // "org kind" → what the search gives
@@ -27,7 +27,7 @@ type fake struct {
 func (f *fake) run(ctx context.Context, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	switch {
-	case name == "agentctl":
+	case name == "hagos":
 		var rows []map[string]string
 		for _, r := range f.repos {
 			rows = append(rows, map[string]string{"name": r})
@@ -81,9 +81,9 @@ func mkIssue(id, short, slug string, count int) issue {
 // setup gives the plugin a config and a state folder of its own.
 func setup(t *testing.T, cfg string) config {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", cfg)
-	t.Setenv("AGENTCTL", "agentctl")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_CONFIG", cfg)
+	t.Setenv("HAGOS", "hagos")
 	c, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -150,7 +150,7 @@ func TestConfig(t *testing.T) {
 		`{"projects": {"o/p": "r"}, "max_per_day": -1}`,
 		`{"projects": ["o/p"]}`,
 	} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", bad)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", bad)
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("%s: no error", bad)
 		}
@@ -517,7 +517,7 @@ func TestDoctor(t *testing.T) {
 		text = append(text, l.Text)
 	}
 	got := strings.Join(text, "\n")
-	if !strings.Contains(got, "other: sentry api: Invalid query") || !strings.Contains(got, `agentctl knows no repo "gone"`) {
+	if !strings.Contains(got, "other: sentry api: Invalid query") || !strings.Contains(got, `Hagos knows no repo "gone"`) {
 		t.Errorf("doctor:\n%s", got)
 	}
 
@@ -585,7 +585,7 @@ func TestWhy(t *testing.T) {
 
 func TestStateFolder(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", filepath.Join(dir, "x"))
+	t.Setenv("HAGOS_PLUGIN_STATE", filepath.Join(dir, "x"))
 	st, err := loadState()
 	if err != nil {
 		t.Fatal(err)

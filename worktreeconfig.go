@@ -7,10 +7,10 @@ import (
 	"sync"
 
 	"github.com/BurntSushi/toml"
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // applyTo lays the options of this run over the config: -c, then --harness,

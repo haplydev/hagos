@@ -1,8 +1,8 @@
 # Investigation: Rex instead of Herdr
 
-Can agentctl run on [Rex](https://www.superlogical.com/rex/docs/installation) (Superlogical's terminal and multiplexer) instead of [Herdr](https://herdr.dev)?
+Can hagos run on [Rex](https://www.superlogical.com/rex/docs/installation) (Superlogical's terminal and multiplexer) instead of [Herdr](https://herdr.dev)?
 
-Tested 2026-11-06 on macOS with Rex server 0.0.1793645657 (app 0.1.0 build 1758), Herdr 0.9.4, Claude Code 2.1.318 and Codex 0.162.1, in a throwaway Rex session. No agentctl code was changed.
+Tested 2026-11-06 on macOS with Rex server 0.0.1793645657 (app 0.1.0 build 1758), Herdr 0.9.4, Claude Code 2.1.318 and Codex 0.162.1, in a throwaway Rex session. No Hagos code was changed.
 
 Looked at again 2026-11-10 with Codex 0.167.0 on the same Rex server. See [What changed since the first look](#what-changed-since-the-first-look).
 
@@ -10,7 +10,7 @@ Looked at a third time 2026-12-06, for layouts, with Rex 0.1.0-preview.27 (API r
 
 ## Answer
 
-**Possible, but do not switch yet.** Rex fits agentctl's model well, and for Claude Code and Codex it is better than Herdr in some ways. Two things stop a full switch today:
+**Possible, but do not switch yet.** Rex fits Hagos' model well, and for Claude Code and Codex it is better than Herdr in some ways. Two things stop a full switch today:
 
 - **Rex has no stable API promise.** Since 2026-12-03 anyone can install it, free, with no waitlist. It still states no license, and the docs promise no stable API. Before that it was an invite-only beta.
 - **Rex cannot give Herdr's layout.** It has one level less, so we lose either Herdr's tab row or its project level (see the third look). The proof of concept works without the tab row, so this is a loss, not a hard stop.
@@ -44,7 +44,7 @@ kill -9                      done stays
 Build 1853 was then run as a second server on its own socket and state folder, next to the running one:
 
 - `rex new` and `rex run` have `--interactive`, which reads `~/.zshrc`. It worked.
-- After a server stop and start, sessions, windows, labels and folders came back as new shells. The programs in them were gone, and so was the scrollback. So agents do not survive a Rex restart. agentctl would have to start them again, for example with `claude --continue`.
+- After a server stop and start, sessions, windows, labels and folders came back as new shells. The programs in them were gone, and so was the scrollback. So agents do not survive a Rex restart. Hagos would have to start them again, for example with `claude --continue`.
 - `rex hosts` and `rex -S HOST ...` run commands on other machines. This could replace part of `herdr machine`. Not tested, it needs a second machine.
 - Still no env option, no attach command and no way to set a status from outside.
 
@@ -93,20 +93,20 @@ The snapshot Lua script in `rex.go` still works on API revision 31.
 
 ## Proof of concept
 
-agentctl can now run on Rex: set `backend = "rex"` in the config, or `AGENTCTL_BACKEND=rex`. Herdr is still the default and works as before. The code is `mux.go` (the interface both backends fill) and `rex.go`.
+hagos can now run on Rex: set `backend = "rex"` in the config, or `HAGOS_BACKEND=rex`. Herdr is still the default and works as before. The code is `mux.go` (the interface both backends fill) and `rex.go`.
 
 Tested on the running Rex server with a real Claude Code agent in a throwaway repo:
 
 ```
-agentctl "prompt"    session with claude, shell and diff tabs, env set, agent started
+hagos "prompt"    session with claude, shell and diff tabs, env set, agent started
 trust dialog         list shows unknown; the start job reports it after 15 s with no record
-agentctl list        working, then done
+hagos list        working, then done
 prompt to the agent  two lines pasted as one prompt, then enter
 wait for the agent   working, then done
 read the screen      plain and with colors (what the phone app shows)
 rename a tab         works
-agentctl go          the tab becomes active; the app says "Turn on Remote Control"
-agentctl destroy     window closed, worktree removed
+hagos go          the tab becomes active; the app says "Turn on Remote Control"
+hagos destroy     window closed, worktree removed
 ```
 
 How it works:
@@ -115,7 +115,7 @@ How it works:
 - The layout follows Herdr's sidebar: a project is a Rex session, a worktree is a window in it (the app calls it a tab), and claude, shell and diff are terminals side by side in that window. The agent gets the left 60%. Rex has no tabs inside a window, so there is no tab row.
 - A new session starts with a `main` window in the project's own folder.
 - Rex does not know worktrees, so the folder of each window is kept in `rex-windows.json` in the state folder. The agent's name is kept in `rex-agents/`, because the terminal's label is the tab label (`claude`, `review`).
-- Terminals are started as `/usr/bin/env K=V $SHELL -l`, also with `AGENTCTL_BACKEND=rex`, so plain `agentctl` inside them talks to Rex.
+- Terminals are started as `/usr/bin/env K=V $SHELL -l`, also with `HAGOS_BACKEND=rex`, so plain `hagos` inside them talks to Rex.
 - The agent is typed into the shell like with Herdr, so the same prompt limits apply. Starting it directly is the next step.
 
 Not done yet:
@@ -126,7 +126,7 @@ Not done yet:
 - **Pi and Antigravity:** if they report no status, they are reported as blocked after 15 s.
 - **PR state:** not shown in Rex yet.
 - **Machines, the watch service starting the server:** still Herdr only. `doctor` checks Rex: that it is installed and answers. Herdr need not be installed to use Rex.
-- **Codex through agentctl:** not tested, the installed Codex is 0.162.1.
+- **Codex through Hagos:** not tested, the installed Codex is 0.162.1.
 
 ## What is better in Rex
 
@@ -154,8 +154,8 @@ Not done yet:
 
 - **Codex: status only from 0.163.0, and less detail.** Codex 0.162.1 reported nothing. Codex 0.167.0 reports `idle`, `working`, `blocked` and `done`, but `blocked` has no `msg`, so we cannot show what it asks for. Claude Code gives the text.
 - **Pi and Antigravity: unknown.** Neither is installed here. Herdr has integrations for many more agents.
-- **Nothing knows what an agent is.** Herdr gives name, kind, title, status, pane, tab and workspace in `agent list`. In Rex, agentctl must build this from blocks, status records and the foreground process.
-- **Nothing knows what a worktree is.** Herdr's `worktree open` and `workspace.worktree` have no match. agentctl must link session to worktree by itself, for example by session label or `pwd`.
+- **Nothing knows what an agent is.** Herdr gives name, kind, title, status, pane, tab and workspace in `agent list`. In Rex, Hagos must build this from blocks, status records and the foreground process.
+- **Nothing knows what a worktree is.** Herdr's `worktree open` and `workspace.worktree` have no match. Hagos must link session to worktree by itself, for example by session label or `pwd`.
 - **No status during startup dialogs.** Claude's and Codex's trust dialogs report nothing. To find them: the agent is the foreground process, there is no record after some seconds, then read the screen. Herdr returns `agent_not_ready`.
 - **Env for new terminals: only from preview.27, and not on `window new`.** New terminals do not get the caller's env. `split`, `run` and `new` now take `--env`, which Rex saves with the terminal. Before that, `env` as a wrapper worked (above), with the ports visible in `ps`. The proof of concept still uses the wrapper.
 - **Capture is not a big win for Claude.** `rex capture` gives up to 64 MiB of scrollback, also while an agent works. But Claude runs on the alternate screen here, which has no scrollback, so we get one screen. `scrollback.go` stays. Codex runs on the main screen, so it would gain.
@@ -167,7 +167,7 @@ Not done yet:
 
 ## How Herdr maps to Rex
 
-| agentctl needs | Herdr | Rex | Tested |
+| Hagos needs | Herdr | Rex | Tested |
 |---|---|---|---|
 | Workspace per worktree | `workspace`, `worktree open` | session: `rex new`, `ls`, `kill` | yes |
 | Tabs | `tab create/list/rename/close` | window: `rex window new/ls/rename/close` | `new` only |
@@ -178,10 +178,10 @@ Not done yet:
 | Prompt | `agent prompt` | `rex send` or paste, then `send-key enter` | yes |
 | Read screen | `agent read`, `pane read` | `rex capture --format vt` | yes |
 | Keys from the phone | `agent send-keys` | `rex send-key` | yes |
-| Focus (`agentctl go`) | `workspace focus`, `tab focus` | `rex -C CLIENT do session.select` | **no**, it would move your view; needs Remote Control on |
+| Focus (`hagos go`) | `workspace focus`, `tab focus` | `rex -C CLIENT do session.select` | **no**, it would move your view; needs Remote Control on |
 | Focused pane (mute notifications) | `focused` | `focused_block_id`; the session a client shows is unknown | **no** |
 | `done` becomes `idle` when seen | yes | unknown, needs the app. Codex itself sends `idle` when the next prompt is typed | **no** |
-| Machines | `machine add/list/remove` | agentctl keeps the list, install script on Linux | **no** |
+| Machines | `machine add/list/remove` | Hagos keeps the list, install script on Linux | **no** |
 | Start server from watch | `herdr server` | `rex server start`, systemd on Linux | **no** |
 | PR state in sidebar | `tab_bar_right`, tokens | a status record from a small program, or a label (see below) | data yes, the look in the app **no** |
 
@@ -189,9 +189,9 @@ PR state has no direct match, but two ways work on the data side:
 
 - **A status record.** A small program in its own tab reports the PR as a program status. Rex shows these as dots, progress pies and attention marks on tabs, in the Activity popup and on the Dock icon. Tested with a script:
   ```
-  working  app=agentctl  progress=40  title="PR #32"  msg="checks 2/5"
-  error    app=agentctl               title="PR #32"  msg="checks failed: make check"
-  done     app=agentctl               title="PR #32"  msg="checks passed, ready to merge"
+  working  app=Hagos  progress=40  title="PR #32"  msg="checks 2/5"
+  error    app=Hagos               title="PR #32"  msg="checks failed: make check"
+  done     app=Hagos               title="PR #32"  msg="checks passed, ready to merge"
   ```
 - **A label.** `rex window rename` and `rex session rename` took `claude · PR #32 ✓`.
 

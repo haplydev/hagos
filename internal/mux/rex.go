@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/harness"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // Rex runs agents in Rex (superlogical.com/rex) instead of Herdr. It is a
@@ -46,10 +46,10 @@ func (Rex) Installed() error {
 	return nil
 }
 
-// PaneHere is the Rex terminal agentctl runs in.
+// PaneHere is the Rex terminal Hagos runs in.
 func (Rex) PaneHere() string { return os.Getenv("REX_BLOCK") }
 
-// Here is the Rex window agentctl runs in.
+// Here is the Rex window Hagos runs in.
 func (x Rex) Here() string {
 	b := os.Getenv("REX_BLOCK")
 	if b == "" {
@@ -245,7 +245,7 @@ func saveRexFolders(m map[string]rexFolder) {
 }
 
 // rexLock holds rex-windows.json for one read, change and save, so two
-// agentctl runs at the same time (the CLI and the phone app, say) do not
+// Hagos runs at the same time (the CLI and the phone app, say) do not
 // drop each other's windows or make two sessions for one project. Call the
 // result to let go.
 func rexLock() (func(), error) {
@@ -702,7 +702,7 @@ func (x Rex) state(pane string) (status, fg string, err error) {
 	return rexStatus(st.Records[0].State), p.Foreground.Name, nil
 }
 
-var rexReadyRe = regexp.MustCompile(`(?m)^agentctl-ready\s*$`)
+var rexReadyRe = regexp.MustCompile(`(?m)^hagos-ready\s*$`)
 
 // waitShellPrompt is Herdr.waitShellPrompt for Rex.
 func (x Rex) waitShellPrompt(pane string) bool {

@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/sent"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/sent"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // worktreeArg is the worktree a command is for: name, else the worktree we
@@ -37,7 +37,7 @@ func (a *app) worktreeArg(name, action string) (*target, error) {
 	return a.resolve(picked)
 }
 
-// promptCmd is `agentctl prompt [name] "<text>" [--wait]`: it sends text
+// promptCmd is `hagos prompt [name] "<text>" [--wait]`: it sends text
 // to the agent that works in a worktree (not a reviewer), and with --wait
 // waits until it is done and prints its last reply. "-" reads the text
 // from stdin.
@@ -45,7 +45,7 @@ func (a *app) promptCmd(args []string) error {
 	var name, text string
 	switch len(args) {
 	case 0:
-		return errors.New(`usage: agentctl prompt [name] "<text>" [--wait]`)
+		return errors.New(`usage: hagos prompt [name] "<text>" [--wait]`)
 	case 1:
 		text = args[0]
 	default:
@@ -76,7 +76,7 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 	author := a.authorAgent(t, "")
 	switch {
 	case author == nil:
-		return fmt.Errorf("no agent runs in %s; start one with: agentctl %s", name, t.branch)
+		return fmt.Errorf("no agent runs in %s; start one with: Hagos %s", name, t.branch)
 	case a.isCaller(author):
 		return fmt.Errorf("you are the agent in %s; a prompt to yourself would only wait for you", name)
 	case author.AgentStatus == "working":
@@ -108,7 +108,7 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 // lastReply is the text of the agent's answer to sent, from a session log
 // of the worktree written since `since`. A reviewer of the same harness
 // logs to the same folder, so only a log with our prompt in it counts.
-// Only harnesses whose logs agentctl reads (Claude Code, Pi, Antigravity)
+// Only harnesses whose logs Hagos reads (Claude Code, Pi, Antigravity)
 // have one; else "".
 func lastReply(kind, worktree, sent string, since time.Time) string {
 	if promptMark(sent) == "" {
@@ -157,7 +157,7 @@ type logTurn struct {
 // where an agent asks what it wants to know.
 const replyMax = 4000
 
-// infoReply is the agent's last reply in `agentctl info -o json`.
+// infoReply is the agent's last reply in `hagos info -o json`.
 type infoReply struct {
 	Text      string     `json:"text"`
 	Truncated bool       `json:"truncated,omitempty"` // Text is only the last replyMax characters
@@ -166,7 +166,7 @@ type infoReply struct {
 
 // latestReply is the agent's answer to the last prompt in the newest
 // session log of the worktree, skipping the logs of reviewers
-// (isReviewerSession). nil when the harness has no log agentctl reads,
+// (isReviewerSession). nil when the harness has no log Hagos reads,
 // or the agent has not answered the last prompt yet. While the agent works,
 // it is what it has said so far.
 func latestReply(kind, worktree, review string) *infoReply {
@@ -313,7 +313,7 @@ func contentText(raw json.RawMessage) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// worktreeInfo is `agentctl info -o json`: what a plugin needs to know about
+// worktreeInfo is `hagos info -o json`: what a plugin needs to know about
 // a worktree to work on it from outside core.
 type worktreeInfo struct {
 	Name    string            `json:"name"`
@@ -336,7 +336,7 @@ type worktreeInfo struct {
 	Autonomy string `json:"autonomy"`
 	// PlanGate is which work writes a plan first: off, unattended or all.
 	PlanGate string `json:"plan_gate"`
-	// Plan is what the agent wrote to .agentctl/plan.md; left out when it
+	// Plan is what the agent wrote to .hagos/plan.md; left out when it
 	// has not.
 	Plan *infoPlan `json:"plan,omitempty"`
 
@@ -347,7 +347,7 @@ type worktreeInfo struct {
 	AutoReview       bool     `json:"auto_review"`
 	AutoReviewRounds int      `json:"auto_review_rounds"` // the most automatic rounds per branch
 	// Reviewing is true while a reviewer works in the worktree, or waits
-	// for input in its review tab. agentctl feedback refuses then.
+	// for input in its review tab. hagos feedback refuses then.
 	Reviewing bool `json:"reviewing"`
 	// ReviewWaiting is true while an auto review's findings wait to go to
 	// the author (auto_review on): they go first, and feedback refuses.
@@ -355,7 +355,7 @@ type worktreeInfo struct {
 
 	// LastReply is what the author agent answered its last prompt, from its
 	// session log. Left out when it has not answered yet, or its harness
-	// has no log agentctl reads (Codex, and harnesses agentctl does not know).
+	// has no log Hagos reads (Codex, and harnesses Hagos does not know).
 	LastReply *infoReply `json:"last_reply,omitempty"`
 }
 
@@ -425,10 +425,10 @@ type infoAgent struct {
 	Pane   string `json:"pane"`
 }
 
-// info is `agentctl info [name] [-o json]`.
+// info is `hagos info [name] [-o json]`.
 func (a *app) info(args []string) error {
 	if len(args) > 1 {
-		return errors.New("usage: agentctl info [name] [-o json]")
+		return errors.New("usage: hagos info [name] [-o json]")
 	}
 	if a.o.output != "" && a.o.output != "json" {
 		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)

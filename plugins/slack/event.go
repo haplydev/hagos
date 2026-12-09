@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-// event is what agentctl's event hook sends on stdin (the fields we use).
+// event is what Hagos' event hook sends on stdin (the fields we use).
 type event struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
@@ -67,7 +67,7 @@ func handleEvent(c *client, cfg config, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	// agentctl sends again when unsure, and a worktree it could not see for
+	// Hagos sends again when unsure, and a worktree it could not see for
 	// a while comes back with new events: one answer per PR and type.
 	doneKey := ev.Type + " " + ev.PR.URL
 	if slices.Contains(done, ev.ID) || slices.Contains(done, doneKey) {

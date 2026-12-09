@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // The view: what the watch service on a hub knows of every machine it
 // follows, from their streams: online or not, their list rows and their
 // room. list, name lookups and placement read it over a local socket, so a
 // command waits for no machine. A machine the view does not know yet (just
-// added, no first line yet, an agentctl that does not send rows) is asked as
+// added, no first line yet, a Hagos that does not send rows) is asked as
 // before, and so is every machine when the watch does not run.
 //
 // GET /v1/machines   []MachineView
@@ -96,7 +96,7 @@ func (fw *Watch) ServeView(ctx context.Context) error {
 }
 
 // LoadView asks the watch service here what it knows, by machine name. nil
-// when it does not answer (not running, or an older agentctl).
+// when it does not answer (not running, or an older Hagos).
 func LoadView() map[string]MachineView {
 	path := ViewSocket()
 	if _, err := os.Stat(path); err != nil {

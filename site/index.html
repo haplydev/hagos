@@ -3,27 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agentctl · herd your coding agents</title>
+<title>Hagos · herd your coding agents</title>
 <meta name="description" content="Start coding agents in Herdr, one git worktree per task, each with its own ports, env and local URL. Answer them from your phone.">
 <meta name="theme-color" content="#26302b">
 <link rel="canonical" href="https://agentctl.haply.no/">
 <!-- Share previews. Crawlers need absolute URLs. The image is made from assets/og-image.html (make og-image). -->
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="agentctl">
+<meta property="og:site_name" content="Hagos">
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://agentctl.haply.no/">
-<meta property="og:title" content="agentctl · herd your coding agents">
+<meta property="og:title" content="Hagos · herd your coding agents">
 <meta property="og:description" content="One git worktree per task, each with its own ports, env and URL. Start agents in the terminal, answer them from your phone.">
 <meta property="og:image" content="https://agentctl.haply.no/og-image.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="agentctl: Every agent on its own track. A track diagram with a branch off main for each agent.">
+<meta property="og:image:alt" content="hagos: Every agent on its own track. A track diagram with a branch off main for each agent.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="agentctl · herd your coding agents">
+<meta name="twitter:title" content="Hagos · herd your coding agents">
 <meta name="twitter:description" content="One git worktree per task, each with its own ports, env and URL. Start agents in the terminal, answer them from your phone.">
 <meta name="twitter:image" content="https://agentctl.haply.no/og-image.png">
-<meta name="twitter:image:alt" content="agentctl: Every agent on its own track. A track diagram with a branch off main for each agent.">
+<meta name="twitter:image:alt" content="hagos: Every agent on its own track. A track diagram with a branch off main for each agent.">
 <link rel="icon" href="favicon.ico" sizes="48x48">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -457,7 +457,7 @@ body.on-route .train { opacity: 1; }
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="#"><img src="icon.svg" alt="">agentctl</a>
+    <a class="brand" href="#"><img src="icon.svg" alt="">Hagos</a>
     <nav>
       <a href="#how">How it works</a>
       <a href="#features">Features</a>
@@ -472,7 +472,7 @@ body.on-route .train { opacity: 1; }
   <div class="wrap">
     <div class="hero-grid">
       <div>
-        <span class="plate">agentctl · control for coding agents</span>
+        <span class="plate">Hagos · control for coding agents</span>
         <h1>Every agent on <em>its own track.</em></h1>
       </div>
       <div>
@@ -562,7 +562,7 @@ body.on-route .train { opacity: 1; }
     <i class="stop"></i>
     <span class="plate">Two screens</span>
     <h2>Start in the terminal. Answer from the couch.</h2>
-    <p class="sub">agentctl opens each task in <a href="https://herdr.dev">Herdr</a> with its own tabs. The same agents show up on your phone a second after they start.</p>
+    <p class="sub">Hagos opens each task in <a href="https://herdr.dev">Herdr</a> with its own tabs. The same agents show up on your phone a second after they start.</p>
     <div class="stage">
       <div class="win">
         <div class="bar"><i></i><i></i><i></i><span class="t">herdr — myapp</span></div>
@@ -576,7 +576,7 @@ body.on-route .train { opacity: 1; }
           </div>
           <div class="mainpane">
             <div class="tabs"><span class="on">shell</span><span>claude</span><span>diff</span><span>dev</span><span class="path">~/dev/myapp</span></div>
-            <div class="term" id="heroTerm" aria-label="agentctl starting an agent"></div>
+            <div class="term" id="heroTerm" aria-label="Hagos starting an agent"></div>
           </div>
         </div>
       </div>
@@ -612,7 +612,7 @@ body.on-route .train { opacity: 1; }
         <i class="stop"></i>
         <span class="plate">How it works</span>
         <h2>From an issue to a running agent</h2>
-        <p class="sub">Give it an issue ID, a link or plain words. agentctl lays the track you would lay by hand.</p>
+        <p class="sub">Give it an issue ID, a link or plain words. Hagos lays the track you would lay by hand.</p>
         <ol class="steps" id="steps">
           <li><span><b>Branch</b> from a fresh <code>origin/main</code>, named after the task.</span></li>
           <li><span><b>Worktree</b> in <code>.worktrees/eng-123</code>, so folder trust carries over.</span></li>
@@ -642,7 +642,7 @@ body.on-route .train { opacity: 1; }
         <button role="tab" aria-selected="false" data-t="share">share</button>
       </div>
       <div class="panel">
-        <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t" id="showTitle">agentctl list</span></div><div class="term" id="showTerm" role="tabpanel"></div></div>
+        <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t" id="showTitle">hagos list</span></div><div class="term" id="showTerm" role="tabpanel"></div></div>
         <div class="why" id="showWhy"></div>
       </div>
     </div>
@@ -670,7 +670,7 @@ body.on-route .train { opacity: 1; }
       <div class="card">
         <div class="cbar"><span>Ports</span><i class="lamp green"></i></div>
 <div class="demo"><div><span class="dim"># .worktrees/eng-123/.env</span>
-AGENTCTL_SLOT=<span class="blue">1</span>
+HAGOS_SLOT=<span class="blue">1</span>
 PORT=<span class="blue">3010</span>
 VITE_PORT=<span class="blue">5183</span>
 DATABASE_URL=postgres://…/myapp  <span class="dim">shared</span>
@@ -704,7 +704,7 @@ PORT=<span class="blue">3020</span>  VITE_PORT=<span class="blue">5193</span></d
       <div class="card">
         <div class="cbar"><span>Notifications</span><i class="lamp blue"></i></div>
         <div class="demo"><div class="mac"><img src="apple-touch-icon.png" alt=""><div><b>fix-auth needs you</b><br>Bash command: pnpm test src/auth</div></div><div class="mac"><img src="apple-touch-icon.png" alt=""><div><b>eng-123 is done</b><br>Fixed both review findings.</div></div></div>
-        <div class="cap"><b>Knows when you are needed</b><span>Click the notification to jump to the agent. <code>agentctl next</code> works like an inbox.</span></div>
+        <div class="cap"><b>Knows when you are needed</b><span>Click the notification to jump to the agent. <code>hagos next</code> works like an inbox.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Cost</span><i class="lamp green"></i></div>
@@ -718,18 +718,18 @@ gh-30      -           $0.88
       </div>
       <div class="card">
         <div class="cbar"><span>Destroy</span><i class="lamp red"></i></div>
-<div class="demo dark"><div><span class="c-g">$</span> agentctl destroy --force
+<div class="demo dark"><div><span class="c-g">$</span> hagos destroy --force
 <span class="c-y">2 commits exist only on this branch</span>
 Saved them to
-  <span class="c-p">refs/agentctl/destroyed/eng-123-1030</span>
+  <span class="c-p">refs/hagos/destroyed/eng-123-1030</span>
 Get them back with:
   <span class="c-g">git branch eng-123 &lt;ref&gt;</span></div></div>
         <div class="cap"><b>Never loses work</b><span>A forced destroy saves the work first. <code>gc</code> only removes merged and empty worktrees.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Skill</span><i class="lamp green"></i></div>
-        <div class="demo"><div class="chat"><span class="me">ship it</span><span class="it">Wrote the PR text and ran <code>agentctl ship</code>. PR #412 is open.</span><span class="me">destroy yourself</span></div></div>
-        <div class="cap"><b>Just ask the agent</b><span>Every agent gets a skill for agentctl: ship, review, start the dev server, share, destroy.</span></div>
+        <div class="demo"><div class="chat"><span class="me">ship it</span><span class="it">Wrote the PR text and ran <code>hagos ship</code>. PR #412 is open.</span><span class="me">destroy yourself</span></div></div>
+        <div class="cap"><b>Just ask the agent</b><span>Every agent gets a skill for Hagos: ship, review, start the dev server, share, destroy.</span></div>
       </div>
     </div>
   </div>
@@ -772,7 +772,7 @@ Get them back with:
         </ul>
       </div>
       <div>
-<pre class="code"><span class="c"># ~/.config/agentctl/config.toml</span>
+<pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
 <span class="k">[repos.myapp]</span>
 prepare = [
   <span class="s">"npm ci"</span>,
@@ -790,7 +790,7 @@ PORT = <span class="n">3000</span>
 VITE_PORT = <span class="n">5173</span></pre>
         <div class="win">
           <div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
-<div class="term"><span class="c-g">$</span> agentctl ENG-123
+<div class="term"><span class="c-g">$</span> hagos ENG-123
 Creating worktree <span class="c-d">.worktrees/eng-123</span>  <span class="c-d">slot</span> 1
 <span class="c-g">$</span> <span class="c-d">npm ci</span>
 <span class="c-g">$</span> <span class="c-d">psql -d postgres -c 'CREATE DATABASE myapp_wt1 TEMPLATE myapp_dev'</span>
@@ -798,7 +798,7 @@ CREATE DATABASE
 <span class="bold">claude</span> is starting on <span class="c-o">ENG-123</span>
   <span class="c-d">env</span>   DATABASE_URL=postgresql://localhost/<span class="c-y">myapp_wt1</span>
 
-<span class="c-g">$</span> agentctl destroy eng-123
+<span class="c-g">$</span> hagos destroy eng-123
 <span class="c-g">$</span> <span class="c-d">dropdb --if-exists myapp_wt1</span>
 Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p">haplydev/eng-123</span></div>
         </div>
@@ -810,7 +810,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
 <section id="phone" class="board band-board">
   <div class="wrap">
     <i class="stop"></i>
-    <span class="plate">agentctl phone</span>
+    <span class="plate">hagos phone</span>
     <h2>The control room fits in your pocket</h2>
     <p class="sub">Start work from the couch, answer a permission prompt in the queue, and get a push when an agent is done. It is a small web app on your own tailnet.</p>
 
@@ -879,9 +879,9 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
           <div class="status"><span></span><span class="ic"><i style="width:15px;height:9px"></i><i style="width:20px;height:10px;border-radius:3px"></i></span></div>
           <div class="time"><div class="dt">Thursday 30 October</div><div class="tm">9:41</div></div>
           <div class="notes" id="notes">
-            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>agentctl <small>now</small></b>fix-auth needs you<br><span>Bash command: pnpm test src/auth</span></div></div>
-            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>agentctl <small>4m ago</small></b>eng-123 is done<br><span>Fixed both review findings and committed.</span></div></div>
-            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>agentctl <small>2h ago</small></b>12 changes in 3 repos<br><span>Checkout totals are right with discounts again.</span></div></div>
+            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>hagos <small>now</small></b>fix-auth needs you<br><span>Bash command: pnpm test src/auth</span></div></div>
+            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>hagos <small>4m ago</small></b>eng-123 is done<br><span>Fixed both review findings and committed.</span></div></div>
+            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>hagos <small>2h ago</small></b>12 changes in 3 repos<br><span>Checkout totals are right with discounts again.</span></div></div>
           </div>
           <div class="bars"><i></i><i></i></div>
           <div class="home"></div>
@@ -891,7 +891,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
     </div>
 
     <dl class="dl">
-      <div><dt><span class="lamp amber"></span>New work</dt><dd>An issue ID, a Linear or Sentry link, or what to do. The Mac runs it like <code>agentctl</code> in a terminal.</dd></div>
+      <div><dt><span class="lamp amber"></span>New work</dt><dd>An issue ID, a Linear or Sentry link, or what to do. The Mac runs it like <code>Hagos</code> in a terminal.</dd></div>
       <div><dt><span class="lamp blue"></span>Keys for prompts</dt><dd>Enter, Esc, 1–3, arrows, y/n. Enough for every question an agent asks.</dd></div>
       <div><dt><span class="lamp green"></span>Actions</dt><dd>Ask an agent to ship, rebase, share or merge. Or destroy it.</dd></div>
       <div><dt><span class="lamp amber"></span>Loops</dt><dd>Last result, cost and next run. Run now, pause, or add one.</dd></div>
@@ -905,7 +905,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
     <div class="alert"><span class="lamp green"></span><div><b>Only on your tailnet, only for you.</b> The app runs behind <code>tailscale serve</code>, never on the public internet. Only your own Tailscale user gets in, and it can only do the things above. Never a shell.</div></div>
     <div class="qr-wrap">
       <svg class="qr" id="qr" viewBox="-1 -1 31 31" shape-rendering="crispEdges" aria-hidden="true"></svg>
-      <p><code>agentctl phone</code> puts the app on your tailnet and prints a QR code. Scan it, then Share → Add to Home Screen. No App Store, no account.</p>
+      <p><code>hagos phone</code> puts the app on your tailnet and prints a QR code. Scan it, then Share → Add to Home Screen. No App Store, no account.</p>
     </div>
   </div>
 </section>
@@ -921,7 +921,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
         <span class="plate" style="align-self:flex-start">Loops</span>
         <h3>A prompt on a timetable</h3>
         <p>Each run is a new worktree. It knows what earlier runs found, opens a PR or a report, and destroys itself when there is nothing to do. Pick the days, the model and the effort.</p>
-<pre class="code"><span class="c"># ~/.config/agentctl/config.toml</span>
+<pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
 <span class="k">[repos.myapp.loops.sentry]</span>
 every   = <span class="s">"2h"</span>
 prompt  = <span class="s">"Fix the most common Sentry issue."</span>
@@ -933,7 +933,7 @@ days        = [<span class="s">"sat"</span>]   <span class="c"># once a week</sp
 model       = <span class="s">"sonnet"</span>
 prompt_file = <span class="s">"loops/deps.md"</span>
 max_waiting = <span class="n">1</span>   <span class="c"># never two deps PRs</span></pre>
-<pre class="code"><span class="p">$</span> agentctl loop list
+<pre class="code"><span class="p">$</span> hagos loop list
 <span class="c">LOOP    SCHEDULE         NEXT     TODAY  LAST RESULT</span>
 sentry  every 2h         in 42m   $1.20  <span class="s">pr</span>: TypeError, #415
 deps    at 01:15 on sat  in 2d    -      <span class="n">nothing</span>: up to date</pre>
@@ -942,17 +942,17 @@ deps    at 01:15 on sat  in 2d    -      <span class="n">nothing</span>: up to d
         <span class="plate" style="align-self:flex-start">Machines and queue</span>
         <h3>More than one station</h3>
         <p>Add a Linux VM and work goes where there is room. Every machine keeps its own worktrees. Your Mac only talks to them over ssh. When all are full, new work waits in a queue and starts by itself.</p>
-<pre class="code"><span class="p">$</span> agentctl machine add dev@vm-1 --group hetzner
-<span class="p">$</span> agentctl --on hetzner ENG-123
+<pre class="code"><span class="p">$</span> hagos machine add dev@vm-1 --group hetzner
+<span class="p">$</span> hagos --on hetzner ENG-123
 <span class="c">→ vm-2 (3/8 agents, load 1.2)</span></pre>
-<pre class="code"><span class="p">$</span> agentctl list
+<pre class="code"><span class="p">$</span> hagos list
 <span class="c">MACHINE  NAME       STATUS   REVIEW      COST</span>
 local    fix-auth   blocked  needed      $3.10
 vm-1     eng-123    working  2 findings  $0.42
 vm-2     eng-131    working  -           $0.18
 vm-2     sentry-4x  done     clean       $1.75</pre>
 <pre class="code"><span class="c"># [machines.local] max_working = 3</span>
-<span class="p">$</span> agentctl <span class="s">"add dark mode"</span>
+<span class="p">$</span> hagos <span class="s">"add dark mode"</span>
 No room for new work:
   my-mac (7 agents, 3/3 working, load 2.1) is full
 Queued as #4 (3 ahead of it). The watch service
@@ -962,15 +962,15 @@ starts it when there is room.</pre>
         <span class="plate" style="align-self:flex-start">Digest</span>
         <h3>What changed, by morning</h3>
         <p>Each morning the watch service sends a short summary of what changed in your repos since the last one, written by Claude. Tap it to see the screenshots from the merged PRs. On the Mac, and on your phone.</p>
-<pre class="code"><span class="c"># ~/.config/agentctl/config.toml</span>
+<pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
 <span class="k">[plugins.digest]</span>
 at   = [<span class="s">"07:00"</span>]
 days = [<span class="s">"mon"</span>, <span class="s">"tue"</span>, <span class="s">"wed"</span>, <span class="s">"thu"</span>, <span class="s">"fri"</span>]
 
-<span class="p">$</span> agentctl digest
+<span class="p">$</span> hagos digest
 Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
 <span class="c">…</span>
-<span class="p">$</span> agentctl digest open   <span class="c"># the page, with the pictures from the PRs</span></pre>
+<span class="p">$</span> hagos digest open   <span class="c"># the page, with the pictures from the PRs</span></pre>
       </div>
     </div>
   </div>
@@ -983,24 +983,24 @@ Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
     <h2>The commands</h2>
     <p class="sub">Inside a worktree, leave out the name. Outside, you get a picker with a live preview of each agent.</p>
     <div class="cmds">
-      <div><code>agentctl ENG-123</code><span>New worktree and agent for an issue</span></div>
-      <div><code>agentctl -H codex #30</code><span>Another harness, a GitHub issue</span></div>
-      <div><code>agentctl list</code><span>All agents, all repos, with cost</span></div>
-      <div><code>agentctl next</code><span>Go to the next agent that needs you</span></div>
-      <div><code>agentctl go eng-123</code><span>Focus it in Herdr</span></div>
-      <div><code>agentctl dev</code><span>Start the dev server, open its URL</span></div>
-      <div><code>agentctl review --fix</code><span>Second agent reviews, author fixes</span></div>
-      <div><code>agentctl feedback</code><span>Agent acts on comments and conflicts</span></div>
-      <div><code>agentctl ship</code><span>Push and open a PR the agent wrote</span></div>
-      <div><code>agentctl upload shot.png</code><span>Screenshot into the PR</span></div>
-      <div><code>agentctl share</code><span>Open the app on your tailnet, with a QR</span></div>
-      <div><code>agentctl board</code><span>The agent explains its change on Whiteboard</span></div>
-      <div><code>agentctl queue</code><span>Work that waits until there is room</span></div>
-      <div><code>agentctl digest</code><span>The morning summary of what changed</span></div>
-      <div><code>agentctl gc</code><span>Remove worktrees whose PR merged</span></div>
-      <div><code>agentctl destroy</code><span>Stop, tear down, remove. Safely.</span></div>
-      <div><code>agentctl config init</code><span>Claude studies your repo and writes the config</span></div>
-      <div><code>agentctl doctor</code><span>Check the setup, with a fix for each problem</span></div>
+      <div><code>hagos ENG-123</code><span>New worktree and agent for an issue</span></div>
+      <div><code>hagos -H codex #30</code><span>Another harness, a GitHub issue</span></div>
+      <div><code>hagos list</code><span>All agents, all repos, with cost</span></div>
+      <div><code>hagos next</code><span>Go to the next agent that needs you</span></div>
+      <div><code>hagos go eng-123</code><span>Focus it in Herdr</span></div>
+      <div><code>hagos dev</code><span>Start the dev server, open its URL</span></div>
+      <div><code>hagos review --fix</code><span>Second agent reviews, author fixes</span></div>
+      <div><code>hagos feedback</code><span>Agent acts on comments and conflicts</span></div>
+      <div><code>hagos ship</code><span>Push and open a PR the agent wrote</span></div>
+      <div><code>hagos upload shot.png</code><span>Screenshot into the PR</span></div>
+      <div><code>hagos share</code><span>Open the app on your tailnet, with a QR</span></div>
+      <div><code>hagos board</code><span>The agent explains its change on Whiteboard</span></div>
+      <div><code>hagos queue</code><span>Work that waits until there is room</span></div>
+      <div><code>hagos digest</code><span>The morning summary of what changed</span></div>
+      <div><code>hagos gc</code><span>Remove worktrees whose PR merged</span></div>
+      <div><code>hagos destroy</code><span>Stop, tear down, remove. Safely.</span></div>
+      <div><code>hagos config init</code><span>Claude studies your repo and writes the config</span></div>
+      <div><code>hagos doctor</code><span>Check the setup, with a fix for each problem</span></div>
     </div>
   </div>
 </section>
@@ -1010,7 +1010,7 @@ Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
     <i class="stop"></i>
     <span class="plate">Build your own</span>
     <h2>Lay your own track</h2>
-    <p class="sub">agentctl is not public. Use it as inspiration: give your agent this prompt, and let it build one that fits your repo and your tools.</p>
+    <p class="sub">Hagos is not public. Use it as inspiration: give your agent this prompt, and let it build one that fits your repo and your tools.</p>
 <pre class="code prompt" id="buildPrompt"><button class="copy" data-copy="#buildPrompt">Copy</button>Build me a small CLI on top of Herdr (https://herdr.dev) that gives each coding agent its own git worktree. Each worktree gets its own branch, ports, .env and local URL, so many agents can run this app side by side. Start with new, list and destroy. Then ask me what to add next: notifications when an agent needs me, a database copy per worktree, or a way to answer agents from my phone.</pre>
     <p class="needs">Ours runs on macOS with Go, git, <a href="https://herdr.dev">Herdr</a> and an agent CLI. Yours can use whatever you already have.</p>
   </div>
@@ -1022,7 +1022,7 @@ Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
 <div class="hazard"></div>
 <footer class="board">
   <div class="wrap">
-    <a class="brand" href="#" style="font-size:20px"><img src="icon.svg" alt="" style="width:24px;height:24px">agentctl</a>
+    <a class="brand" href="#" style="font-size:20px"><img src="icon.svg" alt="" style="width:24px;height:24px">Hagos</a>
     <span>Every agent on its own track.</span>
     <div class="r"><a href="https://herdr.dev">Herdr</a><a href="#build">Build your own</a></div>
   </div>
@@ -1106,7 +1106,7 @@ function onView(el, fn, threshold = .3) {
 onView($("#screens .stage"), async () => {
   const term = $("#heroTerm");
   const lines = [
-    ["$ agentctl ENG-123", 200],
+    ["$ hagos ENG-123", 200],
     [`Creating worktree <span class="c-d">~/dev/myapp/.worktrees/eng-123</span> on branch <span class="c-p">haplydev/eng-123</span>`, 260],
     [`<span class="c-g">$</span> <span class="c-d">pnpm install --frozen-lockfile</span>`, 500],
     [`<span class="c-f">  Done in 2.1s</span>`, 260],
@@ -1117,7 +1117,7 @@ onView($("#screens .stage"), async () => {
     [`  <span class="c-d">url</span>        <span class="c-b">https://eng-123.myapp.local</span>`, 90],
     [`  <span class="c-d">herdr</span>      workspace w5 "eng-123": claude, shell, diff`, 220],
     ["", 60],
-    [`Jump in with: <span class="c-g">agentctl go eng-123</span>`, 200],
+    [`Jump in with: <span class="c-g">hagos go eng-123</span>`, 200],
   ];
   const side = $("#heroSide"), list = $("#heroList");
   for (;;) {
@@ -1161,7 +1161,7 @@ async function runSteps(i) {
   const step = n => () => mark(n);
   mark(-1);
   await play($("#stepTerm"), [
-    [`$ agentctl ${t.id}`, 250],
+    [`$ hagos ${t.id}`, 250],
     step(0), [`<span class="c-d">fetching origin…</span> branch <span class="c-p">${t.branch}</span> from origin/main`, 500],
     step(1), [`Creating worktree <span class="c-d">.worktrees/${t.slug}</span>`, 500],
     step(2), [`<span class="c-d">copied</span> .env  <span class="c-d">slot</span> ${t.slot}  <span class="c-d">ports</span> PORT=${p} VITE_PORT=${v}`, 600],
@@ -1199,14 +1199,14 @@ $("#qr").innerHTML = qrSvg(42, "#1a211d");
 const SHOW = {
   list: {
     lines: [
-      ["$ agentctl list", 200],
+      ["$ hagos list", 200],
       [`<span class="c-f">NAME       STATUS   REVIEW      COST   PORTS      REPO   DESCRIPTION</span>`, 60],
       [`fix-auth   <span class="c-b">blocked</span>  <span class="c-y">needed</span>      $3.10  3020 5193  myapp  Refresh tokens before they expire`, 60],
       [`eng-123    <span class="c-y">working</span>  <span class="c-y">2 findings</span>  $0.42  3010 5183  myapp  Fix checkout totals with discounts`, 60],
       [`sentry-4x  <span class="c-g">done</span>     <span class="c-g">clean</span>       $1.75  3030       myapp  TypeError in the cart drawer`, 60],
       [`gh-30      <span class="c-y">working</span>  -           $0.88  8010       api    Login fails on Safari`, 60],
       [`<span class="c-f">                         total</span> $6.15`, 300],
-      ["$ agentctl next", 200],
+      ["$ hagos next", 200],
       [`→ fix-auth <span class="c-b">needs you</span>: Bash command: pnpm test src/auth`, 100],
     ],
     h: "Every agent, every repo",
@@ -1215,9 +1215,9 @@ const SHOW = {
   },
   review: {
     lines: [
-      ["$ agentctl review eng-123 --fix", 200],
+      ["$ hagos review eng-123 --fix", 200],
       [`Reviewing <span class="c-p">haplydev/eng-123</span> with <span class="bold">codex</span> in the review tab…`, 900],
-      [`Review done: <span class="c-y">2 findings</span> <span class="c-f">(.agentctl/review.md)</span>`, 200],
+      [`Review done: <span class="c-y">2 findings</span> <span class="c-f">(.hagos/review.md)</span>`, 200],
       ["", 40],
       [`<span class="c-pk bold">## 1. Discount applied twice on refunds</span>  <span class="c-r">high</span>`, 60],
       [`   <span class="c-d">src/cart/totals.ts:48</span>`, 60],
@@ -1233,7 +1233,7 @@ const SHOW = {
   },
   dev: {
     lines: [
-      ["$ agentctl dev", 200],
+      ["$ hagos dev", 200],
       [`Starting <span class="c-d">pnpm dev</span> in the dev tab <span class="c-f">(PORT=3010)</span>`, 500],
       [`Opening <span class="c-b">https://eng-123.myapp.local</span>`, 400],
       ["", 40],
@@ -1250,8 +1250,8 @@ const SHOW = {
   },
   ship: {
     lines: [
-      ["$ agentctl ship", 200],
-      [`Waiting for <span class="bold">claude</span> to write .agentctl/pr.md…`, 900],
+      ["$ hagos ship", 200],
+      [`Waiting for <span class="bold">claude</span> to write .hagos/pr.md…`, 900],
       [`<span class="c-f">  Summary · Evidence · Merge Danger</span>`, 200],
       [`Pushing <span class="c-p">haplydev/eng-123</span>`, 500],
       [`Opened ready PR: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 200],
@@ -1259,7 +1259,7 @@ const SHOW = {
       [`<span class="c-d">  Posted 3 replies to review comments</span>`, 60],
       [`The watch service merges it once it is settled: the checks pass, every PR comment is handled and the agent is done.`, 300],
       ["", 40],
-      ["$ agentctl gc", 200],
+      ["$ hagos gc", 200],
       [`sentry-4x  <span class="c-g">PR #411 merged</span>     remove`, 60],
       [`fix-auth   <span class="c-y">uncommitted work</span>   keep`, 60],
       [`Remove 1 worktree? [y/N] y`, 60],
@@ -1270,7 +1270,7 @@ const SHOW = {
   },
   share: {
     lines: [
-      ["$ agentctl share", 200],
+      ["$ hagos share", 200],
       [`Shared <span class="bold">eng-123</span> on your tailnet:`, 100],
       [`  <span class="c-b">https://mac.tail1234.ts.net:8443</span>`, 200],
       ["", 20],
@@ -1288,7 +1288,7 @@ async function show(key) {
   const token = showToken = {}, s = SHOW[key];
   $$(".seg button").forEach(b => b.setAttribute("aria-selected", b.dataset.t === key));
   $("#showTitle").textContent = s.lines[0][0].slice(2);
-  $("#showWhy").innerHTML = `<span class="plate">agentctl ${key}</span><h3>${s.h}</h3><p>${s.p}</p><ul>${s.li.map(l => `<li>${l}</li>`).join("")}</ul>`;
+  $("#showWhy").innerHTML = `<span class="plate">hagos ${key}</span><h3>${s.h}</h3><p>${s.p}</p><ul>${s.li.map(l => `<li>${l}</li>`).join("")}</ul>`;
   await play($("#showTerm"), s.lines, token);
 }
 new MutationObserver(() => {

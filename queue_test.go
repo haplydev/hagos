@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // agentsMux is a Mux with a fixed list of agents.
@@ -35,8 +35,8 @@ func testPlace(a *app, spec, repo string, repoCfg config.Config) (fleet.Machine,
 }
 
 func TestPlaceFullGoesToQueue(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINE", "mac")
-	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("HAGOS_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINES", "[]")
 	cfg := config.Config{Machines: map[string]config.MachineConfig{"local": {MaxAgents: 2}}, ReposDirs: []string{t.TempDir()}}
 	a := &app{cfg: cfg, h: agentsMux{agents: []mux.Agent{{Name: "a"}, {Name: "b"}}}}
 
@@ -197,7 +197,7 @@ func TestLoopRunsInQueue(t *testing.T) {
 func TestLoopRunsWithoutLimit(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // the queue reads the config: not yours
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	wants := map[string]loop.Def{
 		"myapp/a": {Repo: &git.Repo{Name: "myapp"}, Name: "a"},
 		"myapp/b": {Repo: &git.Repo{Name: "myapp"}, Name: "b"},
@@ -261,8 +261,8 @@ func fakeStarts(t *testing.T) (log string) {
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
-	t.Setenv("AGENTCTL_MACHINE", "mac")
-	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("HAGOS_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINES", "[]")
 	return log
 }
 
@@ -363,7 +363,7 @@ func TestQueueImportsJSON(t *testing.T) {
 		t.Errorf("new item got #%d, want #8", st.Items[2].ID)
 	}
 
-	// Once only: an old agentctl writing queue.json again does not bring
+	// Once only: an old Hagos writing queue.json again does not bring
 	// back what was taken in, even in a new process.
 	if err := os.WriteFile(file, []byte(old), 0o644); err != nil {
 		t.Fatal(err)

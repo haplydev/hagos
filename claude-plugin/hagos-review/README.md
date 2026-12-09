@@ -1,0 +1,5 @@
+# hagos-review
+
+A Claude Code mod. When an agent reads the review Hagos' reviewer wrote (`.hagos/review.md`, or an earlier one in `.hagos/reviews/`), the transcript shows it as a card in its own colour, so you can tell the reviewer's words from the agent's: a `REVIEWER` header with the number of findings, then each finding with its severity, place and fix. Hagos' "A reviewer looked at your changes" prompt shows the review it hands over (a copy, `.hagos/review-<hash>.md`, so the row keeps showing that round's review). When Hagos hands a long task over in a file ("Your task is in .hagos/prompt-<agent>-<hash>.md"), the prompt row shows the task itself in a `TASK` card. Hagos' "People left comments on your pull request" prompt shows the comments it hands over in a `PR COMMENTS` card, one block per comment (from a copy, `.hagos/pr-feedback-<hash>.md`, so the row keeps showing that round's comments). ctrl+o shows the plain rows.
+
+`make install` (or `make plugin`) installs it for your user, so every Claude Code session has it. Run its tests with `claude plugin test claude-plugin/hagos-review`.

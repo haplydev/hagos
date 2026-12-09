@@ -49,12 +49,12 @@ func TestUnitPATH(t *testing.T) {
 	cases := []struct {
 		name, self, home, callers, want string
 	}{
-		{"plain ssh", "/home/dev/.local/bin/agentctl", "/home/dev", "/usr/local/bin:/usr/bin:/bin",
+		{"plain ssh", "/home/dev/.local/bin/hagos", "/home/dev", "/usr/local/bin:/usr/bin:/bin",
 			"/home/dev/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"},
-		{"login shell, keeps the caller's tools", "/home/dev/.local/bin/agentctl", "/home/dev", "/home/dev/.local/bin:/home/dev/.local/share/mise/shims:/usr/bin",
+		{"login shell, keeps the caller's tools", "/home/dev/.local/bin/hagos", "/home/dev", "/home/dev/.local/bin:/home/dev/.local/share/mise/shims:/usr/bin",
 			"/home/dev/.local/bin:/home/dev/.local/share/mise/shims:/usr/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/bin"},
-		{"agentctl elsewhere", "/opt/agentctl/agentctl", "/home/dev", "",
-			"/opt/agentctl:/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+		{"Hagos elsewhere", "/opt/hagos/hagos", "/home/dev", "",
+			"/opt/hagos:/home/dev/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
 	}
 	for _, c := range cases {
 		if got := unitPATH(c.self, c.home, c.callers); got != c.want {
@@ -63,7 +63,7 @@ func TestUnitPATH(t *testing.T) {
 	}
 }
 
-// A fresh Ubuntu VM: agentctl, herdr and claude are in ~/.local/bin, which
+// A fresh Ubuntu VM: Hagos, herdr and claude are in ~/.local/bin, which
 // only login shells have in PATH. Agents' shells must find them (#172).
 func TestShellFindsLocalBin(t *testing.T) {
 	bash, err := exec.LookPath("bash")
@@ -77,12 +77,12 @@ func TestShellFindsLocalBin(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(bin, "agentctl-fake-agent"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "hagos-fake-agent"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	tools := []string{"sh", "agentctl-fake-agent"}
+	tools := []string{"sh", "hagos-fake-agent"}
 
-	if got, err := shellMisses(tools); err != nil || !slices.Equal(got, []string{"agentctl-fake-agent"}) {
+	if got, err := shellMisses(tools); err != nil || !slices.Equal(got, []string{"hagos-fake-agent"}) {
 		t.Fatalf("before: shellMisses = %v, %v, want only the one in ~/.local/bin", got, err)
 	}
 

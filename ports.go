@@ -12,11 +12,15 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
-const slotVar = "AGENTCTL_SLOT"
+const slotVar = "HAGOS_SLOT"
+
+// oldSlotVar is slotVar's name before the rename. Worktrees made then have
+// it in their env file, and keep their slot.
+const oldSlotVar = "AGENTCTL_SLOT"
 
 // The env file of a worktree is in the worktree, where the agent or the branch
 // can change it, and its values end up in shell commands. setNumber only takes
@@ -44,6 +48,11 @@ func readEnv(path string) map[string]string {
 			continue
 		}
 		env[m[2]] = strings.Trim(strings.TrimSpace(m[3]), `"'`)
+	}
+	if _, ok := env[slotVar]; !ok {
+		if n, ok := env[oldSlotVar]; ok {
+			env[slotVar] = n
+		}
 	}
 	return env
 }
@@ -135,7 +144,7 @@ func allocatePorts(r *git.Repo, cfg config.Config, bases map[string]int, skip st
 
 // writeEnv sets vars in the dotenv file name in a worktree: existing lines
 // are updated in place (keeping "export"), new ones are appended in an
-// agentctl block.
+// Hagos block.
 func writeEnv(worktree, name string, vars map[string]string) error {
 	data, err := git.ReadIn(worktree, name)
 	if err != nil && !os.IsNotExist(err) {
@@ -175,7 +184,7 @@ func writeEnv(worktree, name string, vars map[string]string) error {
 		if len(lines) > 0 {
 			lines = append(lines, "")
 		}
-		lines = append(lines, "# Set by agentctl for this worktree")
+		lines = append(lines, "# Set by Hagos for this worktree")
 		lines = append(lines, added...)
 	}
 	return git.WriteIn(worktree, name, []byte(strings.Join(lines, "\n")+"\n"), 0o644)

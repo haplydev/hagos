@@ -66,7 +66,7 @@ type check struct {
 	// says nothing about the app, so it starts no agent.
 	Problem string    `json:"problem,omitempty"`
 	Checked time.Time `json:"checked,omitzero"`
-	// Agent is set when it started an agent; Local is the repo as agentctl
+	// Agent is set when it started an agent; Local is the repo as Hagos
 	// names it, for the start.
 	Agent bool   `json:"agent,omitempty"`
 	Local string `json:"local,omitempty"`

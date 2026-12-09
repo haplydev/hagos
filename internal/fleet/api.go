@@ -21,7 +21,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // The node API: what a hub asks a machine over HTTP instead of ssh. The
@@ -29,12 +29,12 @@ import (
 // once a hub has set the machine up (machine add/sync over ssh), and only
 // to those hubs: tailscale whois says which tailnet node calls, and that
 // node must be one of the hubs in hubs.json. ssh stays the way in for
-// everything else, and for machines with an older agentctl: a hub uses the
+// everything else, and for machines with an older Hagos: a hub uses the
 // API when the machine has one and it answers, and ssh when not.
 //
-// GET  /v1/info     what `agentctl node info` prints
-// GET  /v1/list     what `agentctl list -o json --all` prints
-// GET  /v1/events   the lines of `agentctl node events`, as server-sent events
+// GET  /v1/info     what `hagos node info` prints
+// GET  /v1/list     what `hagos list -o json --all` prints
+// GET  /v1/events   the lines of `hagos node events`, as server-sent events
 // POST /v1/attach   files for work that starts there (--attach, phone photos)
 // POST /v1/claim    room for one start (claims.go)
 // /v1/phone/...     the phone app's API, for a hub's phone app
@@ -43,13 +43,13 @@ const (
 	// APIPort is where the node API listens, on the tailnet address only.
 	APIPort = 8401
 	// ProtocolHeader carries the hub's ProtocolVersion.
-	ProtocolHeader = "X-Agentctl-Protocol"
+	ProtocolHeader = "X-Hagos-Protocol"
 	// PaneSuffixHeader is what a hub's phone app adds to pane IDs
 	// (p1@vm-1), so links in what the node sends lead back to it.
-	PaneSuffixHeader = "X-Agentctl-Pane-Suffix"
+	PaneSuffixHeader = "X-Hagos-Pane-Suffix"
 	// refusedHeader marks an answer of the API itself (not of a handler):
 	// this hub may not use it, or speaks another protocol.
-	refusedHeader = "X-Agentctl-Refused"
+	refusedHeader = "X-Hagos-Refused"
 	// MaxAttachBody is the largest POST /v1/attach: base64 makes files a
 	// third bigger.
 	MaxAttachBody = 64 << 20
@@ -57,9 +57,9 @@ const (
 
 // --- tailscale ---
 
-// TailscaleProgram is the tailscale CLI (AGENTCTL_TAILSCALE in tests).
+// TailscaleProgram is the tailscale CLI (HAGOS_TAILSCALE in tests).
 func TailscaleProgram() string {
-	return config.FirstNonEmpty(os.Getenv("AGENTCTL_TAILSCALE"), "tailscale")
+	return config.FirstNonEmpty(config.Getenv("HAGOS_TAILSCALE"), "tailscale")
 }
 
 func tailscale(ctx context.Context, args ...string) ([]byte, error) {
@@ -289,7 +289,7 @@ func AttachName(name string) string {
 type APIDeps struct {
 	Info func() NodeInfo
 	Rows func() ([]ListRow, error)
-	// Events calls emit with each line `agentctl node events` would print,
+	// Events calls emit with each line `hagos node events` would print,
 	// until ctx ends or emit fails.
 	Events func(ctx context.Context, emit func(line []byte) error) error
 	// Keep stores files for work that has not started yet, and returns
@@ -388,18 +388,18 @@ func (s *APIServer) guard(next http.Handler) http.Handler {
 			return
 		}
 		if !isJoinPath(r.URL.Path) && !slices.ContainsFunc(s.hubs(), func(h Hub) bool { return h.ID == caller.NodeID }) {
-			refuse(w, fmt.Sprintf("%s is not a hub of %s: run agentctl machine sync %s there", config.FirstNonEmpty(caller.Node, caller.NodeID), LocalName(), LocalName()),
+			refuse(w, fmt.Sprintf("%s is not a hub of %s: run hagos machine sync %s there", config.FirstNonEmpty(caller.Node, caller.NodeID), LocalName(), LocalName()),
 				http.StatusForbidden)
 			return
 		}
 		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && isJoinPath(r.URL.Path) && !bootstrapPath(r.URL.Path) {
 			// Here the caller is the machine and this is the hub.
-			refuse(w, fmt.Sprintf("this hub (%s) speaks protocol %d and the machine %s: it needs the agentctl build the hub has", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none")),
+			refuse(w, fmt.Sprintf("this hub (%s) speaks protocol %d and the machine %s: it needs the Hagos build the hub has", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none")),
 				http.StatusPreconditionFailed)
 			return
 		}
 		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && !bootstrapPath(r.URL.Path) {
-			refuse(w, fmt.Sprintf("%s speaks protocol %d and the hub %s: run agentctl machine sync %s on the hub", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none"), LocalName()),
+			refuse(w, fmt.Sprintf("%s speaks protocol %d and the hub %s: run hagos machine sync %s on the hub", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none"), LocalName()),
 				http.StatusPreconditionFailed)
 			return
 		}
@@ -575,7 +575,7 @@ const (
 )
 
 // apiState is what a hub knows of a machine's API, kept in the state dir
-// so every agentctl command on the hub knows it.
+// so every Hagos command on the hub knows it.
 type apiState struct {
 	Addr     string    `json:"addr"`
 	FailedAt time.Time `json:"failed_at,omitzero"`
@@ -608,7 +608,7 @@ func saveAPIState(machine string, st apiState) {
 }
 
 // SaveAPIAddr keeps where m's API is, as m said (node info, node events).
-// "" forgets it: m has none (an older agentctl, or no hub set it up).
+// "" forgets it: m has none (an older Hagos, or no hub set it up).
 func SaveAPIAddr(machine, addr string) {
 	st := loadAPIState(machine)
 	if st.Addr == addr {
@@ -633,7 +633,7 @@ func (m Machine) APIStatus() (via, why string) {
 	case m.Local:
 		return "", ""
 	case st.Addr == "":
-		return "ssh", "no node API (an older agentctl, or not synced since)"
+		return "ssh", "no node API (an older Hagos, or not synced since)"
 	case time.Now().Before(st.RetryAt):
 		return "ssh", st.Why
 	}
@@ -747,7 +747,7 @@ func ProbeAPI(ctx context.Context, m Machine) (string, error) {
 
 // SendAttachments hands files for new work to m, which keeps them until
 // the work starts there, and returns their paths on m. Over the API, or
-// ssh (`agentctl node put-attach`).
+// ssh (`hagos node put-attach`).
 func SendAttachments(ctx context.Context, m Machine, files []AttachFile) ([]string, error) {
 	body, err := json.Marshal(map[string]any{"files": files})
 	if err != nil {
@@ -769,12 +769,12 @@ func SendAttachments(ctx context.Context, m Machine, files []AttachFile) ([]stri
 		data, err := m.Output(ctx, bytes.NewReader(body), "node", "put-attach")
 		if err != nil {
 			if strings.Contains(err.Error(), "unknown node command") {
-				return nil, fmt.Errorf("%s runs an older agentctl, which cannot take attached files: agentctl machine sync %s", m.Name, m.Name)
+				return nil, fmt.Errorf("%s runs an older Hagos, which cannot take attached files: hagos machine sync %s", m.Name, m.Name)
 			}
 			return nil, err
 		}
 		if err := json.Unmarshal(data, &out); err != nil {
-			return nil, fmt.Errorf("%s: unexpected answer from agentctl node put-attach: %w", m.Name, err)
+			return nil, fmt.Errorf("%s: unexpected answer from hagos node put-attach: %w", m.Name, err)
 		}
 	}
 	if len(out.Paths) != len(files) {

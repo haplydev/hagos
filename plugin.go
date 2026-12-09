@@ -1,6 +1,6 @@
 package main
 
-// Plugins are programs called agentctl-<name> that bring in work from other
+// Plugins are programs called hagos-<name> that bring in work from other
 // places (Slack, ...), so core does not have to know those places. Core
 // sends a plugin its config table as JSON on stdin and reads JSON from its
 // stdout. See docs/plugins-plan.md.
@@ -25,9 +25,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 var pluginNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -79,7 +79,7 @@ func newPlugin(name, path string, table map[string]any) plugin {
 }
 
 // pluginProgram finds a plugin's program: command when set, else
-// agentctl-<name> on the PATH or in ~/.local/bin (the watch service's PATH
+// hagos-<name> on the PATH or in ~/.local/bin (the watch service's PATH
 // may not have it).
 func pluginProgram(name, command string) (string, error) {
 	if command != "" {
@@ -95,7 +95,7 @@ func pluginProgram(name, command string) (string, error) {
 		}
 		return "", fmt.Errorf("plugins.%s: %s is not a program", name, config.Tilde(command))
 	}
-	prog := "agentctl-" + name
+	prog := "hagos-" + name
 	if p, err := exec.LookPath(prog); err == nil {
 		return p, nil
 	}
@@ -126,11 +126,11 @@ func (p plugin) command(ctx context.Context, args ...string) *exec.Cmd {
 func (p plugin) env() []string {
 	conf, _ := json.Marshal(p.Conf)
 	_ = os.MkdirAll(p.stateDir(), 0o700)
-	env := append(os.Environ(), "AGENTCTL_PLUGIN="+p.Name, "AGENTCTL_PLUGIN_CONFIG="+string(conf),
-		"AGENTCTL_PLUGIN_STATE="+p.stateDir(), "AGENTCTL_PLUGIN_ON="+strconv.FormatBool(!p.off))
-	// The agentctl to call back, which may not be the one on the PATH.
+	env := append(os.Environ(), "HAGOS_PLUGIN="+p.Name, "HAGOS_PLUGIN_CONFIG="+string(conf),
+		"HAGOS_PLUGIN_STATE="+p.stateDir(), "HAGOS_PLUGIN_ON="+strconv.FormatBool(!p.off))
+	// The Hagos to call back, which may not be the one on the PATH.
 	if self, err := os.Executable(); err == nil {
-		env = append(env, "AGENTCTL="+self)
+		env = append(env, "HAGOS="+self)
 	}
 	return env
 }
@@ -207,9 +207,9 @@ type resolved struct {
 	URL     string    `json:"url"`
 	Plugin  string    `json:"plugin"`
 	At      time.Time `json:"at"`
-	Title   string    `json:"title"`   // for the branch name and agentctl list
-	Repo    string    `json:"repo"`    // a hint, where agentctl would otherwise pick the repo
-	Context string    `json:"context"` // Markdown, written to .agentctl/context.md
+	Title   string    `json:"title"`   // for the branch name and hagos list
+	Repo    string    `json:"repo"`    // a hint, where Hagos would otherwise pick the repo
+	Context string    `json:"context"` // Markdown, written to .hagos/context.md
 	Prompt  string    `json:"prompt"`  // optional; else core's own
 	// Task is optional: an issue core knows (ENG-123, owner/repo#12, a
 	// Linear, Sentry or GitHub issue link) the plugin found in what it
@@ -359,7 +359,7 @@ func resolveLink(args []string, force string, cfg config.Config) (*resolved, err
 }
 
 // sendResolved gives m what a plugin made of the link, so m starts the
-// work without the plugin. An older agentctl there does not know it, and
+// work without the plugin. An older Hagos there does not know it, and
 // then starts the link as a plain prompt.
 func (a *app) sendResolved(m fleet.Machine) {
 	if a.resolved == nil || a.o.dryRun {
@@ -383,8 +383,8 @@ func nodePutResolved() error {
 	return saveResolved(r)
 }
 
-// pluginCmd is `agentctl plugin`: list the plugins, or run one's own
-// command (`agentctl plugin slack setup`) with the terminal.
+// pluginCmd is `hagos plugin`: list the plugins, or run one's own
+// command (`hagos plugin slack setup`) with the terminal.
 func (a *app) pluginCmd(args []string) error {
 	if len(args) == 0 || args[0] == "list" || args[0] == "ls" {
 		return a.pluginList()
@@ -404,8 +404,8 @@ func (a *app) pluginCmd(args []string) error {
 	cmd := exec.Command(p.Path, args[1:]...)
 	cmd.Env = p.env()
 	if a.o.session != "" {
-		// So the agentctl it calls back uses the same Herdr session.
-		cmd.Env = append(cmd.Env, "AGENTCTL_HERDR_SESSION="+a.o.session)
+		// So the Hagos it calls back uses the same Herdr session.
+		cmd.Env = append(cmd.Env, "HAGOS_HERDR_SESSION="+a.o.session)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
@@ -418,13 +418,13 @@ func (a *app) pluginCmd(args []string) error {
 }
 
 // bundledPlugins are the plugins in plugins/, which make install builds,
-// with a line on what each does. agentctl plugin list shows them also when
+// with a line on what each does. hagos plugin list shows them also when
 // they are not installed or not in the config, so you can find them.
 var bundledPlugins = map[string]string{
-	"ask":        "answers questions about the code of all your repos (agentctl ask)",
+	"ask":        "answers questions about the code of all your repos (hagos ask)",
 	"autopilot":  "answers the easy stops of loop and plugin work, and judges plans",
 	"budget":     "pauses loops when a plan limit is near full",
-	"digest":     "a morning summary of what changed in your repos (agentctl digest)",
+	"digest":     "a morning summary of what changed in your repos (hagos digest)",
 	"inbox":      "starts work on GitHub issues labelled agent or assigned to you",
 	"lessons":    "turns review findings and PR comments into checks and CLAUDE.md rules",
 	"ntfy":       "sends the notifications to an ntfy topic",
@@ -436,7 +436,7 @@ var bundledPlugins = map[string]string{
 	"whiteboard": "the agent explains its change on Whiteboard",
 }
 
-// pluginRow is one line of agentctl plugin list.
+// pluginRow is one line of hagos plugin list.
 type pluginRow struct {
 	Name string `json:"name"`
 	// State is on, off, broken (on, but describe failed), not installed
@@ -444,14 +444,14 @@ type pluginRow struct {
 	// config) or available (neither).
 	State    string   `json:"state"`
 	InConfig bool     `json:"in_config"`
-	Bundled  bool     `json:"bundled"` // it comes with agentctl
+	Bundled  bool     `json:"bundled"` // it comes with Hagos
 	Program  string   `json:"program,omitempty"`
 	Hooks    []string `json:"hooks,omitempty"` // only for the ones that are on
 	About    string   `json:"about,omitempty"`
 	Error    string   `json:"error,omitempty"`
 }
 
-// pluginRows lists the plugins agentctl comes with and the ones in the
+// pluginRows lists the plugins Hagos comes with and the ones in the
 // config. Only the ones the config turns on are run (describe): a program
 // the config does not name is not run.
 func pluginRows(cfg config.Config) []pluginRow {
@@ -554,7 +554,7 @@ func printPluginRows(w io.Writer, rows []pluginRow) {
 		fmt.Fprintln(w, "\nTo turn one on, add [plugins.<name>] to "+config.Tilde(filepath.Join(config.ConfigHome(), "config.toml"))+" (README, Plugins).")
 	}
 	if missing {
-		fmt.Fprintln(w, "make install in the agentctl checkout builds the ones that come with agentctl.")
+		fmt.Fprintln(w, "make install in the Hagos checkout builds the ones that come with Hagos.")
 	}
 }
 
@@ -570,7 +570,7 @@ func (d *doctorReport) checkPlugins(cfg config.Config) {
 	if len(cfg.Plugins) == 0 {
 		return
 	}
-	d.section("Plugins (agentctl plugin)")
+	d.section("Plugins (hagos plugin)")
 	plugins, errs := pluginsOf(cfg)
 	for _, err := range errs {
 		d.fail(err.Error(), "install it, or set command in [plugins.<name>]")
@@ -606,8 +606,8 @@ func (d *doctorReport) checkPlugins(cfg config.Config) {
 	}
 }
 
-// digestCmd is `agentctl digest`, which runs the digest plugin's own
-// commands (agentctl plugin digest ...): the digest was part of core before.
+// digestCmd is `hagos digest`, which runs the digest plugin's own
+// commands (hagos plugin digest ...): the digest was part of core before.
 // -o and --dry-run go along.
 func (a *app) digestCmd(args []string) error {
 	if len(args) == 0 {
@@ -622,9 +622,9 @@ func (a *app) digestCmd(args []string) error {
 	return a.pluginCmd(append([]string{"digest"}, args...))
 }
 
-// askCmd is `agentctl ask <question>`, short for `agentctl plugin ask ask
+// askCmd is `hagos ask <question>`, short for `hagos plugin ask ask
 // <question>`: the ask plugin answers questions about the code of all your
-// repos. --repo and -o are agentctl's own flags, so they are passed on.
+// repos. --repo and -o are Hagos' own flags, so they are passed on.
 func (a *app) askCmd(args []string) error {
 	var pass []string
 	if a.o.repo != "" {

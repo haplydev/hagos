@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // TemplateDeps provides the AI helper callbacks used to draft loop templates.
@@ -25,7 +25,7 @@ type TemplateDeps struct {
 // MakeTemplate is loop add for a loop that does not exist yet: when r
 // has no loop called name and there is no template for it, it asks what
 // the loop should do, and Claude or Antigravity writes the template in
-// ~/.config/agentctl/loops. Without either CLI it does nothing, and
+// ~/.config/hagos/loops. Without either CLI it does nothing, and
 // Turn says how to write one by hand.
 func MakeTemplate(r *git.Repo, name string, deps TemplateDeps) error {
 	cfg, err := config.Load(r)
@@ -64,7 +64,7 @@ func MakeTemplate(r *git.Repo, name string, deps TemplateDeps) error {
 	return err
 }
 
-// TemplatePath returns ~/.config/agentctl/loops/<name>.md.
+// TemplatePath returns ~/.config/hagos/loops/<name>.md.
 func TemplatePath(name string) string {
 	return filepath.Join(config.ConfigHome(), "loops", name+".md")
 }
@@ -204,13 +204,13 @@ func TemplatePrompt(r *git.Repo, name, want string) string {
 	if len(examples) > 0 {
 		others = "\n\nTemplates this user already has (follow their style where it fits):\n\n" + strings.Join(examples, "\n\n")
 	}
-	return fmt.Sprintf(`You are writing a loop template for agentctl. The user wants a loop called %[1]q. In their words, it should:
+	return fmt.Sprintf(`You are writing a loop template for Hagos. The user wants a loop called %[1]q. In their words, it should:
 
 %[2]s
 
-How loops work: the agentctl watch service runs a loop on a timer. Each run is a coding agent in a new git worktree of the repo, which gets the template's prompt. agentctl adds to the prompt by itself, so do not repeat it: the results of the last runs and the loop's open PRs (so a run does not do the same work again), and how to finish (write the result to %[3]s, then open a PR with agentctl ship, or remove the worktree when there was nothing to do).
+How loops work: the hagos watch service runs a loop on a timer. Each run is a coding agent in a new git worktree of the repo, which gets the template's prompt. Hagos adds to the prompt by itself, so do not repeat it: the results of the last runs and the loop's open PRs (so a run does not do the same work again), and how to finish (write the result to %[3]s, then open a PR with hagos ship, or remove the worktree when there was nothing to do).
 
-The template is ~/.config/agentctl/loops/%[1]s.md. It starts with the loop's settings as TOML between +++ lines, then the prompt:
+The template is ~/.config/hagos/loops/%[1]s.md. It starts with the loop's settings as TOML between +++ lines, then the prompt:
 
 +++
 every = "72h"

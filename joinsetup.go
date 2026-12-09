@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 )
 
 // Join brings the setup: what the hub serves its members, and how a member
@@ -95,7 +95,7 @@ func configBody(text string) string {
 }
 
 // applySetup takes the setup a hub gave this member. At join it takes all
-// of it; later only what changed. It tells whether a new build of agentctl
+// of it; later only what changed. It tells whether a new build of Hagos
 // is in place.
 func applySetup(ctx context.Context, hub fleet.Hub, s fleet.Setup, atJoin bool) (bool, error) {
 	if s.Config != "" {
@@ -140,7 +140,7 @@ func applySetup(ctx context.Context, hub fleet.Hub, s fleet.Setup, atJoin bool) 
 	return takeBuild(ctx, hub, s)
 }
 
-// takeBuild puts the hub's build of agentctl in place of this one, when it
+// takeBuild puts the hub's build of Hagos in place of this one, when it
 // is another and not older. A build is told by its sha256, so a hub whose
 // version string and file do not match cannot make members fetch forever.
 func takeBuild(ctx context.Context, hub fleet.Hub, s fleet.Setup) (bool, error) {
@@ -157,11 +157,11 @@ func takeBuild(ctx context.Context, hub fleet.Hub, s fleet.Setup) (bool, error) 
 	if err := fleet.FetchBinary(ctx, hub.Addr, runtime.GOOS, runtime.GOARCH, s.SHA256, self); err != nil {
 		return false, fmt.Errorf("the build of %s: %w", hub.Name, err)
 	}
-	fmt.Printf("%s  agentctl %s from %s → %s\n", time.Now().Format("15:04:05"), s.Version, hub.Name, config.Tilde(self))
+	fmt.Printf("%s  Hagos %s from %s → %s\n", time.Now().Format("15:04:05"), s.Version, hub.Name, config.Tilde(self))
 	return true, nil
 }
 
-// selfPath is where this agentctl is; tests point it elsewhere.
+// selfPath is where this Hagos is; tests point it elsewhere.
 var selfPath = func() (string, error) {
 	self, err := os.Executable()
 	if err != nil {

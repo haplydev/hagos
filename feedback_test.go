@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 const pullJSON = `{
@@ -72,7 +72,7 @@ func TestFeedbackItems(t *testing.T) {
 	}
 }
 
-// Your own comments on the PR go to the agent; the replies agentctl posted
+// Your own comments on the PR go to the agent; the replies Hagos posted
 // for the agent (as you) do not.
 func TestFeedbackItemsOwn(t *testing.T) {
 	var pull ghPullFeedback
@@ -93,10 +93,10 @@ func TestFeedbackItemsOwn(t *testing.T) {
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("items = %q, want %q", got, want)
 	}
-	// A reply posted before agentctl marked them is known from the worktree.
+	// A reply posted before Hagos marked them is known from the worktree.
 	wt := t.TempDir()
-	_ = os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
-	_ = os.WriteFile(filepath.Join(wt, ".agentctl", "pr-replies-posted-20261110-183135.json"), []byte(`[{"reply_to": 11, "body": "Fixed."}, {"reply_to": 51, "body": "Docs updated."}, {"reply_to": 41, "body": "Added a test.\n\nAnd one more."}]`), 0o644)
+	_ = os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
+	_ = os.WriteFile(filepath.Join(wt, ".hagos", "pr-replies-posted-20261110-183135.json"), []byte(`[{"reply_to": 11, "body": "Fixed."}, {"reply_to": 51, "body": "Docs updated."}, {"reply_to": 41, "body": "Added a test.\n\nAnd one more."}]`), 0o644)
 	pull.ReviewThreads.Nodes[0].Comments.Nodes = append(pull.ReviewThreads.Nodes[0].Comments.Nodes,
 		ghNote{ID: 15, Author: you, Body: "Fixed."}, ghNote{ID: 16, Author: you, Body: "Fixed. But why not a guard clause?"})
 	pull.Comments.Nodes = append(pull.Comments.Nodes,
@@ -142,7 +142,7 @@ func TestPostReplies(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	wt := filepath.Join(dir, "wt")
-	_ = os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	_ = os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	saveFeedback(wt, feedbackState{Sent: []int64{11, 41, 51}, Items: map[string]sentTo{
 		"11": {Kind: "thread", Author: "alice"}, "41": {Kind: "review", Author: "bob"}, "51": {Kind: "comment", Author: "carol"}}})
 	replies := `[{"reply_to": 11, "body": "Checked for None now."}, {"reply_to": 41, "body": "Added a test."}, {"reply_to": 51, "body": "Docs updated."}]`
@@ -163,7 +163,7 @@ func TestPostReplies(t *testing.T) {
 	}
 }
 
-// An agent that runs agentctl feedback itself gets the comments printed,
+// An agent that runs hagos feedback itself gets the comments printed,
 // not typed into its own pane.
 // A comment line that looks like an item heading does not start an item.
 func TestRenderFeedbackEscapesHeadings(t *testing.T) {
@@ -248,7 +248,7 @@ func TestHandOverConflict(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	for _, s := range []string{"https://github.com/o/r/pull/7 has merge conflicts with main", "git merge origin/main", "agentctl ship"} {
+	for _, s := range []string{"https://github.com/o/r/pull/7 has merge conflicts with main", "git merge origin/main", "hagos ship"} {
 		if !strings.Contains(out, s) {
 			t.Errorf("output lacks %q:\n%s", s, out)
 		}
@@ -272,7 +272,7 @@ func TestHandOverConflict(t *testing.T) {
 	}
 }
 
-// agentctl feedback refuses while a reviewer works or waits for input, so
+// hagos feedback refuses while a reviewer works or waits for input, so
 // the author does not fix comments under it. --show still lists them.
 func TestFeedbackRefusesWhileReviewing(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -293,7 +293,7 @@ func TestFeedbackRefusesWhileReviewing(t *testing.T) {
 		show   bool
 		want   string
 	}{
-		{"working", false, "a reviewer is running in feat; run agentctl feedback feat again when the review is done"},
+		{"working", false, "a reviewer is running in feat; run hagos feedback feat again when the review is done"},
 		{"blocked", false, "a reviewer is running in feat"},
 		{"working", true, "feedback needs the GitHub CLI"},
 		{"idle", false, "feedback needs the GitHub CLI"},
@@ -328,7 +328,7 @@ func TestFeedbackRefusesWhileFindingsWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	saveAuto(wt, autoState{SendWaiting: true})
 	feedback := func(show bool) error {
 		h := newPromptMux("idle")
@@ -339,8 +339,8 @@ func TestFeedbackRefusesWhileFindingsWait(t *testing.T) {
 	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "feedback needs the GitHub CLI") {
 		t.Errorf("auto_review off: err = %v, want it to go on", err)
 	}
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("auto_review = true\n"), 0o644)
-	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "agentctl review feat --send hands them over now") {
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("auto_review = true\n"), 0o644)
+	if err := feedback(false); err == nil || !strings.Contains(err.Error(), "hagos review feat --send hands them over now") {
 		t.Errorf("findings wait: err = %v", err)
 	}
 	if err := feedback(true); err == nil || !strings.Contains(err.Error(), "feedback needs the GitHub CLI") {
@@ -380,7 +380,7 @@ func captureStdout(t *testing.T, f func()) string {
 	return string(out)
 }
 
-// Another person's PR: agentctl feedback from an agent sends its comments to
+// Another person's PR: hagos feedback from an agent sends its comments to
 // no agent, and the watch skips it. A gh error shows in the watch output.
 func TestOthersPRFeedback(t *testing.T) {
 	old := interactive
@@ -414,5 +414,18 @@ func TestOthersPRFeedback(t *testing.T) {
 	out := captureStdout(t, func() { skip = watchSkips("/x/wt", mine) })
 	if !skip || !strings.Contains(out, "wt: whose PR: not logged in") {
 		t.Errorf("gh fails: skip = %v, output %q", skip, out)
+	}
+}
+
+// Replies posted before the rename end with agentctl's mark.
+func TestIsOwnReply(t *testing.T) {
+	for body, want := range map[string]bool{
+		"Fixed.\n\n<!-- hagos:reply -->":    true,
+		"Fixed.\n\n<!-- agentctl:reply -->": true,
+		"Please fix this.":                  false,
+	} {
+		if got := isOwnReply(body); got != want {
+			t.Errorf("isOwnReply(%q) = %v", body, got)
+		}
 	}
 }

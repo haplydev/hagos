@@ -1,9 +1,9 @@
 package main
 
-// Deploys: a deploy tool (a CI job, a script, your own tool) tells agentctl
+// Deploys: a deploy tool (a CI job, a script, your own tool) tells Hagos
 // that a repo was deployed, with POST /hooks/deploy on the watch service.
-// agentctl then sends a deployed event with the PRs that went live, which
-// it finds in its own table of merged PRs. agentctl knows no deploy tool.
+// Hagos then sends a deployed event with the PRs that went live, which
+// it finds in its own table of merged PRs. Hagos knows no deploy tool.
 // See docs/deploy-plan.md and the README, "Deploys".
 
 import (
@@ -29,10 +29,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/store"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/store"
 )
 
 const (
@@ -171,7 +171,7 @@ func hookToken(renew bool) (token string, made bool, err error) {
 	if errors.Is(err, fs.ErrExist) {
 		t, err := readHookToken()
 		if err == nil && t == "" {
-			err = fmt.Errorf("%s is empty; agentctl hooks token --new makes a new token", config.Tilde(path))
+			err = fmt.Errorf("%s is empty; hagos hooks token --new makes a new token", config.Tilde(path))
 		}
 		return t, false, err
 	}
@@ -181,10 +181,10 @@ func hookToken(renew bool) (token string, made bool, err error) {
 	return token, true, nil
 }
 
-// hooksCmd is `agentctl hooks token [--new]`.
+// hooksCmd is `hagos hooks token [--new]`.
 func hooksCmd(args []string, renew bool) error {
 	if len(args) != 1 || args[0] != "token" {
-		return errors.New("usage: agentctl hooks token [--new]")
+		return errors.New("usage: hagos hooks token [--new]")
 	}
 	t, made, err := hookToken(renew)
 	if err != nil {
@@ -207,14 +207,14 @@ func hookAuth(r *http.Request) (ok bool, msg string) {
 		return false, "the token on this machine cannot be read: " + err.Error()
 	}
 	if want == "" {
-		return false, "no token on this machine yet: run agentctl hooks token there, and send it as Authorization: Bearer <token>"
+		return false, "no token on this machine yet: run hagos hooks token there, and send it as Authorization: Bearer <token>"
 	}
 	got, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !found || got == "" {
-		return false, "send the token as Authorization: Bearer <token> (agentctl hooks token prints it)"
+		return false, "send the token as Authorization: Bearer <token> (hagos hooks token prints it)"
 	}
 	if subtle.ConstantTimeCompare([]byte(strings.TrimSpace(got)), []byte(want)) != 1 {
-		return false, "wrong token (agentctl hooks token prints the right one)"
+		return false, "wrong token (hagos hooks token prints the right one)"
 	}
 	return true, ""
 }
@@ -253,7 +253,7 @@ type deployRow struct {
 
 // eventDeploy is the deploy in a deployed or deploy_failed event.
 type eventDeploy struct {
-	Number   int64  `json:"number"` // agentctl's number for it, as the hook answered
+	Number   int64  `json:"number"` // Hagos' number for it, as the hook answered
 	ID       string `json:"id,omitempty"`
 	Commit   string `json:"commit"`
 	Previous string `json:"previous,omitempty"` // none on the first deploy
@@ -282,7 +282,7 @@ func newDeployHook(cfg config.Config, run *deployRunner) *deployHook {
 	return h
 }
 
-// knownRepo finds the repo among the ones agentctl knows. The list is kept
+// knownRepo finds the repo among the ones Hagos knows. The list is kept
 // a minute; a name it does not have makes a new list, at most every 10
 // seconds.
 func (h *deployHook) knownRepo(slug string) (string, string, bool) {
@@ -379,7 +379,7 @@ func (h *deployHook) check(req deployRequest) (deployRow, error) {
 	}
 	name, path, ok := h.findRepo(req.Repo)
 	if !ok {
-		return d, fmt.Errorf("agentctl finds no repo %s on this machine (agentctl repos lists the ones it finds)", req.Repo)
+		return d, fmt.Errorf("Hagos finds no repo %s on this machine (hagos repos lists the ones it finds)", req.Repo)
 	}
 	d.Repo, d.Path = name, path
 	switch {

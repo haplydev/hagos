@@ -1,11 +1,11 @@
-// Command agentctl-whiteboard is the agentctl plugin for Whiteboard
+// Command hagos-whiteboard is the hagos plugin for Whiteboard
 // (https://github.com/devdotfast/whiteboard): the agent that wrote the code
 // explains its change there, and the review opens. The author is the one
 // to ask: it has the context and knows which decisions it made on its own.
 //
-// It works from outside agentctl, as docs/plugins-plan.md says, and does
-// not import it: `agentctl info -o json` tells it about the worktree, and
-// `agentctl prompt --wait` asks the agent.
+// It works from outside Hagos, as docs/plugins-plan.md says, and does
+// not import it: `hagos info -o json` tells it about the worktree, and
+// `hagos prompt --wait` asks the agent.
 package main
 
 import (
@@ -20,16 +20,16 @@ import (
 	"strings"
 )
 
-const usage = `agentctl-whiteboard: the agentctl plugin for Whiteboard (dev.fast)
+const usage = `hagos-whiteboard: the hagos plugin for Whiteboard (dev.fast)
 
-  agentctl plugin whiteboard board [name]   the agent explains its change on
+  hagos plugin whiteboard board [name]   the agent explains its change on
                                             Whiteboard, which then opens it
-  agentctl-whiteboard doctor                check Whiteboard and the agent's plugin
-  agentctl-whiteboard describe              what this plugin can do
+  hagos-whiteboard doctor                check Whiteboard and the agent's plugin
+  hagos-whiteboard describe              what this plugin can do
 
 Inside a worktree, [name] can be left out. Set [prompts] board in the
-agentctl config to change what the agent is asked. For doctor, add an
-empty [plugins.whiteboard] table to ~/.config/agentctl/config.toml.
+hagos config to change what the agent is asked. For doctor, add an
+empty [plugins.whiteboard] table to ~/.config/hagos/config.toml.
 `
 
 var defaultBoardPrompt = `Explain your work on branch {branch} in Whiteboard, for the person who will review it. Use the Whiteboard tools (call session_get_instructions first).
@@ -42,7 +42,7 @@ var errShown = errors.New("")
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		if err != errShown {
-			fmt.Fprintln(os.Stderr, "agentctl-whiteboard:", err)
+			fmt.Fprintln(os.Stderr, "hagos-whiteboard:", err)
 		}
 		os.Exit(1)
 	}
@@ -60,7 +60,7 @@ func run(args []string) error {
 		return doctor(os.Stdout)
 	case "board":
 		if len(args) > 2 {
-			return errors.New("usage: agentctl plugin whiteboard board [name]")
+			return errors.New("usage: hagos plugin whiteboard board [name]")
 		}
 		return board(strings.Join(args[1:], ""))
 	case "help", "-h", "--help":
@@ -70,13 +70,13 @@ func run(args []string) error {
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// agentctl is the agentctl that runs this plugin (it says so in AGENTCTL),
+// Hagos is the Hagos that runs this plugin (it says so in HAGOS),
 // else the one on the PATH.
-func agentctl(args ...string) *exec.Cmd {
-	return exec.Command(firstNonEmpty(os.Getenv("AGENTCTL"), "agentctl"), args...)
+func Hagos(args ...string) *exec.Cmd {
+	return exec.Command(firstNonEmpty(os.Getenv("HAGOS"), "hagos"), args...)
 }
 
-// worktree is what `agentctl info -o json` says. Only what board uses.
+// worktree is what `hagos info -o json` says. Only what board uses.
 type worktree struct {
 	Name    string `json:"name"`
 	Machine string `json:"machine"`
@@ -94,15 +94,15 @@ type worktree struct {
 	Prompts map[string]string `json:"prompts"`
 }
 
-// info asks agentctl about a worktree. With no name it is the one we are
-// in, or agentctl lets you pick one (on the terminal, so stdin and stderr
+// info asks Hagos about a worktree. With no name it is the one we are
+// in, or Hagos lets you pick one (on the terminal, so stdin and stderr
 // stay ours).
 func info(name string) (*worktree, error) {
 	args := []string{"info", "-o", "json"}
 	if name != "" {
 		args = append(args, name)
 	}
-	cmd := agentctl(args...)
+	cmd := Hagos(args...)
 	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -113,7 +113,7 @@ func info(name string) (*worktree, error) {
 	}
 	var wt worktree
 	if err := json.Unmarshal(out, &wt); err != nil {
-		return nil, fmt.Errorf("agentctl info did not answer with JSON (is agentctl older than this plugin?): %w", err)
+		return nil, fmt.Errorf("hagos info did not answer with JSON (is Hagos older than this plugin?): %w", err)
 	}
 	return &wt, nil
 }
@@ -129,7 +129,7 @@ func board(name string) error {
 	if _, err := os.Stat(wt.Path); err != nil {
 		return fmt.Errorf("%s is on %s; board works for worktrees on this Mac only (Whiteboard is a Mac app)", wt.Name, wt.Machine)
 	}
-	// agentctl prompt refuses these too, but we would have started the app.
+	// hagos prompt refuses these too, but we would have started the app.
 	switch {
 	case wt.Agent == nil:
 		return fmt.Errorf("no agent runs in %s to explain the work", wt.Name)
@@ -165,7 +165,7 @@ func board(name string) error {
 	// It says on stderr that it waits; its reply on stdout is the title,
 	// which we find in Whiteboard anyway.
 	// After --: [prompts] board may start with a dash.
-	cmd := agentctl("prompt", "--wait", "--", wt.Path, prompt)
+	cmd := Hagos("prompt", "--wait", "--", wt.Path, prompt)
 	cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {

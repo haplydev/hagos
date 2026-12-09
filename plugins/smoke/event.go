@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// event is what agentctl's event hook sends on stdin (the fields we use).
+// event is what Hagos' event hook sends on stdin (the fields we use).
 type event struct {
 	ID    string    `json:"id"`
 	Type  string    `json:"type"`
@@ -157,7 +157,7 @@ const prsMax = 50
 
 var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
-// checkID names a check: the repo and the deploy's number, which agentctl
+// checkID names a check: the repo and the deploy's number, which Hagos
 // gives each deploy once. It goes in a URL and a folder name.
 func checkID(repo string, number int64, eventID string) string {
 	_, name, _ := strings.Cut(repo, "/")

@@ -1,4 +1,4 @@
-# Herdr settings for agentctl-pr-status.sh. Add them to ~/.config/herdr/config.toml
+# Herdr settings for hagos-pr-status.sh. Add them to ~/.config/herdr/config.toml
 # (merge with your own [ui] and [ui.sidebar.spaces] if you have them), then
 # run: herdr server reload-config
 
@@ -6,7 +6,7 @@
 # The focused pane's PR URL at the right of the tab bar. This entry also
 # keeps the sidebar rows below up to date.
 tab_bar_right = [
-  { type = "command", command = "~/.config/herdr/agentctl-pr-status.sh", interval_seconds = 1, timeout_seconds = 10 },
+  { type = "command", command = "~/.config/herdr/hagos-pr-status.sh", interval_seconds = 1, timeout_seconds = 10 },
 ]
 
 # PR state per workspace. The row is hidden when the branch has no PR.
@@ -30,13 +30,13 @@ type = "shell"
 command = "PATH=/opt/homebrew/bin:$PATH gh pr view --web"
 description = "open PR in browser"
 
-# Destroy the focused pane's worktree (agentctl destroy). It shows what will
+# Destroy the focused pane's worktree (hagos destroy). It shows what will
 # happen and asks first. Herdr's right-click menus can't get new items, so
 # this is a key; prefix+? lists it.
 [[keys.command]]
 key = "prefix+shift+k"
 type = "popup"
-command = "~/.config/herdr/agentctl-destroy.sh"
-description = "destroy this worktree (agentctl)"
+command = "~/.config/herdr/hagos-destroy.sh"
+description = "destroy this worktree (Hagos)"
 width = "80%"
 height = 20

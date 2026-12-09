@@ -290,4 +290,4 @@ func firstNonEmpty(s ...string) string {
 	return ""
 }
 
-var errNoToken = errors.New("no Slack token: run agentctl-slack setup")
+var errNoToken = errors.New("no Slack token: run hagos-slack setup")

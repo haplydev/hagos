@@ -69,12 +69,12 @@ func TestEvent(t *testing.T) {
 		t.Errorf("a pr event: %v, sent %d", err, len(f.got))
 	}
 
-	// An old event (agentctl tried for hours) is no news: not sent.
+	// An old event (Hagos tried for hours) is no news: not sent.
 	if err := handleEvent(cfg, notifyEventAt("t", "b", time.Now().Add(-time.Hour))); err != nil || len(f.got) != 1 {
 		t.Errorf("an hour old: %v, sent %d", err, len(f.got))
 	}
 
-	// ntfy fails: an error, so agentctl tries again. Also when it says
+	// ntfy fails: an error, so Hagos tries again. Also when it says
 	// slow down.
 	for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests} {
 		f.status = status
@@ -105,7 +105,7 @@ func TestOnlyWhenAway(t *testing.T) {
 	if err := handleEvent(config{TopicURL: u}, notifyEvent("t", "b")); err != nil || len(f.got) != 0 {
 		t.Errorf("sent while in use (the default): %v, sent %d", err, len(f.got))
 	}
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"topic_url":"`+u+`","only_when_away":false}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"topic_url":"`+u+`","only_when_away":false}`)
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)

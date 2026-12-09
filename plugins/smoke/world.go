@@ -18,7 +18,7 @@ import (
 	"unicode/utf8"
 )
 
-// world is what the plugin reads and runs outside itself: agentctl, git,
+// world is what the plugin reads and runs outside itself: Hagos, git,
 // the browser and the repo's command. Tests replace the funcs.
 type world struct {
 	run func(ctx context.Context, dir, name string, args ...string) (string, error)
@@ -40,7 +40,7 @@ func newWorld() *world {
 	return &world{run: execRun, now: time.Now, browse: browse, command: runCommand, home: home, lookPath: exec.LookPath}
 }
 
-// callTimeout is how long one call to agentctl or git may take.
+// callTimeout is how long one call to Hagos or git may take.
 const callTimeout = 60 * time.Second
 
 func execRun(ctx context.Context, dir, name string, args ...string) (string, error) {
@@ -60,24 +60,24 @@ func execRun(ctx context.Context, dir, name string, args ...string) (string, err
 	return out.String(), nil
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// Hagos is the Hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// repo is one repo agentctl knows.
+// repo is one repo Hagos knows.
 type repo struct {
 	Name   string `json:"name"` // the folder name
 	Path   string `json:"path"` // its main checkout
 	GitHub string `json:"-"`    // owner/name, or "" when origin is not on GitHub
 }
 
-// repos are the repos agentctl finds, with their GitHub names.
+// repos are the repos Hagos finds, with their GitHub names.
 func (w *world) repos(ctx context.Context) ([]repo, error) {
-	out, err := w.run(ctx, "", agentctl(), "repos", "-o", "json")
+	out, err := w.run(ctx, "", hagos(), "repos", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func (w *world) repos(ctx context.Context) ([]repo, error) {
 		Repos []repo `json:"repos"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("agentctl repos -o json: %w", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w", err)
 	}
 	var repos []repo
 	for _, rp := range r.Repos {

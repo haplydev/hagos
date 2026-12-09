@@ -11,7 +11,7 @@ import (
 // The files in testdata are session logs in each harness's own format, as
 // they write them now, with made-up content. When a harness changes its
 // format, copy the new shape of its lines in here (with made-up content):
-// these tests then say what agentctl no longer reads.
+// these tests then say what Hagos no longer reads.
 
 func agyFixture() string {
 	return filepath.Join("testdata", "antigravity", "conv-1", ".system_generated", "logs", "transcript.jsonl")
@@ -61,7 +61,7 @@ func TestLogFormats(t *testing.T) {
 			}
 			if c.cost != nil {
 				if got := c.cost(c.path); !near(got, total) {
-					t.Errorf("worktree cost $%v, want $%v, as agentctl usage counts it", got, total)
+					t.Errorf("worktree cost $%v, want $%v, as hagos usage counts it", got, total)
 				}
 			}
 		})
@@ -90,7 +90,7 @@ func TestCheckLogs(t *testing.T) {
 		}
 	}
 
-	// A format agentctl no longer reads: Claude Code renamed usage.
+	// A format Hagos no longer reads: Claude Code renamed usage.
 	dir := t.TempDir()
 	data, err := os.ReadFile(filepath.Join("testdata", "claude-code.jsonl"))
 	if err != nil {

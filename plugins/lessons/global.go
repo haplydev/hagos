@@ -19,7 +19,7 @@ import (
 // line for the agents' global instructions, in a notification. It never
 // writes the file: which file is yours to pick (~/.claude/CLAUDE.md,
 // ~/.codex/AGENTS.md, ...), as you may use more than one harness.
-// Each suggestion comes once; agentctl plugin lessons no <id> marks one
+// Each suggestion comes once; hagos plugin lessons no <id> marks one
 // you do not want, and one whose line is in a global file is done.
 
 const globalMin = 3
@@ -193,7 +193,7 @@ func notifyBody(s suggestion) string {
 	if files := instructionFiles(); len(files) > 0 {
 		where = strings.Join(files, " or ")
 	}
-	return fmt.Sprintf("%q got a rule in %d repos (%s). Add it to %s? agentctl plugin lessons show", s.Line, len(s.repos()), strings.Join(s.repos(), ", "), where)
+	return fmt.Sprintf("%q got a rule in %d repos (%s). Add it to %s? hagos plugin lessons show", s.Line, len(s.repos()), strings.Join(s.repos(), ", "), where)
 }
 
 // groupKinds asks the model which kinds are the same mistake across repos,
@@ -241,7 +241,7 @@ func showGlobal(out io.Writer) error {
 	if err != nil || len(gs.Suggestions) == 0 {
 		return err
 	}
-	fmt.Fprintln(out, "\nRules for all repos (suggested once; agentctl plugin lessons no <id> if you do not want one):")
+	fmt.Fprintln(out, "\nRules for all repos (suggested once; hagos plugin lessons no <id> if you do not want one):")
 	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "  ID\tSTATE\tREPOS\tLINE")
 	for _, s := range gs.Suggestions {
@@ -263,7 +263,7 @@ func sayNo(id string, out io.Writer) error {
 	}
 	i := slices.IndexFunc(gs.Suggestions, func(s suggestion) bool { return s.ID == id })
 	if i < 0 {
-		return fmt.Errorf("no suggestion %s (agentctl plugin lessons show lists them)", id)
+		return fmt.Errorf("no suggestion %s (hagos plugin lessons show lists them)", id)
 	}
 	gs.Suggestions[i].State = "no"
 	if err := writeJSON(globalFile(), gs); err != nil {

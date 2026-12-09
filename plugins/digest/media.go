@@ -304,7 +304,7 @@ img, video { display: block; max-width: 100%%; height: auto; margin: 0 0 12px; b
 </style></head><body><main>
 `)
 	// From the phone app (api/plugins/digest/<stamp>/) back to it; not for the file on the Mac.
-	b.WriteString(`<a class="back" href="../../../../" hidden>← agentctl</a>
+	b.WriteString(`<a class="back" href="../../../../" hidden>← Hagos</a>
 <script>if (location.protocol !== "file:") document.querySelector(".back").hidden = false;</script>
 `)
 	links := map[string]string{}

@@ -43,11 +43,11 @@ type failure struct {
 }
 
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "ask")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "ask")
 }
 
 // lock keeps the event hook, the watch and the commands from writing

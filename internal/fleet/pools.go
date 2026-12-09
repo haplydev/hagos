@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Pools: machines the hub's watch service makes when queued work finds no
@@ -25,7 +25,7 @@ import (
 // PoolMachine is a machine a pool made, or is making.
 type PoolMachine struct {
 	Pool    string    `json:"pool"`
-	Name    string    `json:"name"`             // AGENTCTL_NAME: what create and destroy got
+	Name    string    `json:"name"`             // HAGOS_NAME: what create and destroy got
 	Invite  string    `json:"invite"`           // the ID of its one-use invite
 	Created time.Time `json:"created"`          // when create ran
 	Member  string    `json:"member,omitempty"` // its name in the fleet, once it joined

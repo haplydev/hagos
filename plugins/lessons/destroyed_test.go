@@ -38,7 +38,7 @@ func TestDestroyedKeepsLearnedAndYourMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The archive is on the machine that removed the worktree.
-	if len(f.calls) != 1 || f.calls[0] != "agentctl archive show eng-1@vm-1 --all -o json" {
+	if len(f.calls) != 1 || f.calls[0] != "hagos archive show eng-1@vm-1 --all -o json" {
 		t.Errorf("calls = %v", f.calls)
 	}
 	fs := kept(t, "o/myapp")
@@ -118,12 +118,12 @@ func TestDestroyedKeepsLearnedAndYourMessages(t *testing.T) {
 
 func TestDestroyedWithNothingToLearn(t *testing.T) {
 	for name, f := range map[string]*fake{
-		"nothing written":   {archive: archiveJSON("")},
-		"removed by hand":   {archiveErr: errors.New("agentctl archive: nothing in the archive is called eng-1 (agentctl archive --all lists it)")},
-		"machine gone":      {archiveErr: errors.New(`agentctl archive: no machine called "vm-1" (machines: mac)`)},
-		"an older one":      {archive: strings.Replace(archiveJSON("- x", "y"), "you/eng-1", "you/eng-1-old", 1)},
-		"another repo's":    {archive: strings.Replace(archiveJSON("- x", "y"), `"github":"o/myapp"`, `"github":"o/other"`, 1)},
-		"an older agentctl": {archive: `{"id": "", "branch": "you/eng-1"}`},
+		"nothing written": {archive: archiveJSON("")},
+		"removed by hand": {archiveErr: errors.New("hagos archive: nothing in the archive is called eng-1 (hagos archive --all lists it)")},
+		"machine gone":    {archiveErr: errors.New(`hagos archive: no machine called "vm-1" (machines: mac)`)},
+		"an older one":    {archive: strings.Replace(archiveJSON("- x", "y"), "you/eng-1", "you/eng-1-old", 1)},
+		"another repo's":  {archive: strings.Replace(archiveJSON("- x", "y"), `"github":"o/myapp"`, `"github":"o/other"`, 1)},
+		"an older Hagos":  {archive: `{"id": "", "branch": "you/eng-1"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := setup(t, "")
@@ -135,10 +135,10 @@ func TestDestroyedWithNothingToLearn(t *testing.T) {
 			}
 		})
 	}
-	// The machine is away: agentctl sends the event again later.
+	// The machine is away: Hagos sends the event again later.
 	cfg := setup(t, "")
-	if _, err := handle(t, &fake{archiveErr: errors.New("agentctl archive: ssh: connect to host vm-1: timed out")}, cfg, destroyedEvent()); err == nil {
-		t.Error("want an error, so agentctl tries again")
+	if _, err := handle(t, &fake{archiveErr: errors.New("hagos archive: ssh: connect to host vm-1: timed out")}, cfg, destroyedEvent()); err == nil {
+		t.Error("want an error, so Hagos tries again")
 	}
 	// A repo not in repos is not read.
 	cfg = setup(t, `{"repos":["other"]}`)

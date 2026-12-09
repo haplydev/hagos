@@ -7,16 +7,17 @@ import (
 	"os/exec"
 	"syscall"
 
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // herdr's `agent start` returns once the agent is ready for input, which
 // takes Claude about 4 seconds, and a shorter --timeout loses the agent's
-// name. So a detached agentctl waits for it instead, and agentctl itself
+// name. So a detached Hagos waits for it instead, and Hagos itself
 // returns right away. You get a notification when the agent does not start
 // or waits for input (a trust or login prompt).
 
-const startJobEnv = "AGENTCTL_START_JOB"
+const startJobEnv = "HAGOS_START_JOB"
 
 type startJob struct {
 	Name    string   `json:"name"`
@@ -40,18 +41,18 @@ func (a *app) startInBackground(name, kind, pane string, args []string) error {
 	cmd.Dir, _ = os.UserHomeDir()
 	cmd.Env = append(os.Environ(), startJobEnv+"="+string(job))
 	// No stdout or stderr: whoever reads ours (the phone app) would wait for it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // survives agentctl exiting
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // survives Hagos exiting
 	if err := cmd.Start(); err != nil {
 		return err
 	}
 	return cmd.Process.Release()
 }
 
-// startAgentJob is the detached part: `agentctl __start-agent`.
+// startAgentJob is the detached part: `hagos __start-agent`.
 func (a *app) startAgentJob() error {
 	var job startJob
-	if err := json.Unmarshal([]byte(os.Getenv(startJobEnv)), &job); err != nil || job.Name == "" {
-		return errors.New("__start-agent is run by agentctl itself")
+	if err := json.Unmarshal([]byte(config.Getenv(startJobEnv)), &job); err != nil || job.Name == "" {
+		return errors.New("__start-agent is run by Hagos itself")
 	}
 	h := mux.New(job.Backend, job.Session)
 	blocked, err := h.AgentStart(job.Name, job.Kind, job.Pane, job.Args)

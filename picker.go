@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // pickWorktree lets you choose a worktree with fzf, with a live preview of
@@ -17,11 +17,11 @@ import (
 func (a *app) pickWorktree(action string) (string, error) {
 	fzf, err := exec.LookPath("fzf")
 	if err != nil || !interactive() {
-		return "", fmt.Errorf("usage: agentctl %s <name> (see agentctl list)", action)
+		return "", fmt.Errorf("usage: Hagos %s <name> (see hagos list)", action)
 	}
 	lines := a.completeNames()
 	if len(lines) == 0 {
-		return "", errors.New("no worktrees yet (start one with: agentctl ENG-123)")
+		return "", errors.New("no worktrees yet (start one with: hagos ENG-123)")
 	}
 	var in strings.Builder
 	for _, line := range lines {
@@ -30,7 +30,7 @@ func (a *app) pickWorktree(action string) (string, error) {
 	}
 	self, err := os.Executable()
 	if err != nil {
-		self = "agentctl"
+		self = "hagos"
 	}
 	cmd := exec.Command(fzf,
 		"--height=60%", "--reverse", "--delimiter=\t", "--tabstop=28",

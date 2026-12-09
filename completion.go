@@ -7,15 +7,15 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/harness"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
-// completion prints the shell completion script: agentctl completion zsh.
+// completion prints the shell completion script: hagos completion zsh.
 func completion(args []string) error {
 	if len(args) != 1 || args[0] != "zsh" {
-		return errors.New("usage: agentctl completion zsh")
+		return errors.New("usage: hagos completion zsh")
 	}
 	fmt.Print(zshCompletion)
 	return nil
@@ -139,51 +139,51 @@ func (a *app) completeNames() []string {
 	return lines
 }
 
-const zshCompletion = `#compdef agentctl
-# zsh completion for agentctl. Install: agentctl completion zsh > <dir in $fpath>/_agentctl
+const zshCompletion = `#compdef Hagos
+# zsh completion for Hagos. Install: hagos completion zsh > <dir in $fpath>/_hagos
 
-_agentctl_names() {
+_hag_names() {
   local -a names
-  names=(${(f)"$(agentctl __complete names 2>/dev/null)"})
+  names=(${(f)"$(hagos __complete names 2>/dev/null)"})
   _describe -t worktrees 'worktree' names
 }
 
-_agentctl_machines() {
+_hag_machines() {
   local -a machines
-  machines=(${(f)"$(agentctl __complete machines 2>/dev/null)"})
+  machines=(${(f)"$(hagos __complete machines 2>/dev/null)"})
   _describe -t machines 'machine' machines
 }
 
 # Models and efforts depend on the harness: -H if given, else the config's.
-_agentctl_choices() {
+_hag_choices() {
   local -a kind list
   local k=${opt_args[-H]:-${opt_args[--harness]:-${opt_args[-a]:-${opt_args[--agent]}}}}
   [[ -n $k ]] && kind=(--harness $k)
-  list=(${(f)"$(agentctl $kind __complete $1 2>/dev/null)"})
+  list=(${(f)"$(hagos $kind __complete $1 2>/dev/null)"})
   _describe -t $1 $1 list
 }
 
-_agentctl_harnesses() {
+_hag_harnesses() {
   local -a harnesses
-  harnesses=(${(f)"$(agentctl __complete harnesses 2>/dev/null)"})
+  harnesses=(${(f)"$(hagos __complete harnesses 2>/dev/null)"})
   _describe -t harnesses 'harness' harnesses
 }
 
-_agentctl_repos() {
+_hag_repos() {
   local -a repos
-  repos=(${(f)"$(agentctl __complete repos 2>/dev/null)"})
+  repos=(${(f)"$(hagos __complete repos 2>/dev/null)"})
   _describe -t repos 'repo' repos
 }
 
-_agentctl() {
+_hagos() {
   # Tab opens a menu right away: arrow keys pick, Enter takes the choice.
-  zstyle ':completion:*:*:agentctl:*:*' menu yes select
+  zstyle ':completion:*:*:hagos:*:*' menu yes select
   local curcontext="$curcontext" state line
   typeset -A opt_args
   local -a commands
   commands=(
     'list:running agents and worktrees'
-    'repos:the repos agentctl finds'
+    'repos:the repos Hagos finds'
     'go:focus a worktree in Herdr'
     'show:draw pictures in the terminal'
     'next:focus the next agent that needs you'
@@ -215,19 +215,19 @@ _agentctl() {
     'watch:notifications and local names'
     'doctor:check the setup'
     'completion:print the shell completion script'
-    'version:print the agentctl version'
+    'version:print the hagos version'
     'help:show help'
   )
   local -a common
   common=(
-    '(-r --repo)'{-r,--repo}'[repo to use]:repo:_agentctl_repos'
-    '(-H --harness -a --agent)'{-H,--harness,-a,--agent}'[agent CLI to run]:harness:_agentctl_harnesses'
-    '(-m --model)'{-m,--model}'[model the harness runs, as provider/model]:model:{_agentctl_choices models}'
-    '(-e --effort)'{-e,--effort}'[how hard the agent thinks]:effort:{_agentctl_choices efforts}'
+    '(-r --repo)'{-r,--repo}'[repo to use]:repo:_hag_repos'
+    '(-H --harness -a --agent)'{-H,--harness,-a,--agent}'[agent CLI to run]:harness:_hag_harnesses'
+    '(-m --model)'{-m,--model}'[model the harness runs, as provider/model]:model:{_hag_choices models}'
+    '(-e --effort)'{-e,--effort}'[how hard the agent thinks]:effort:{_hag_choices efforts}'
     '(-f --focus)'{-f,--focus}'[focus the tab in Herdr]'
     '(-n --dry-run)'{-n,--dry-run}'[show what would happen]'
     '--session[herdr session]:session:'
-    '--on[run on another machine]:machine:_agentctl_machines'
+    '--on[run on another machine]:machine:_hag_machines'
     '(-h --help)'{-h,--help}'[show help]'
   )
 
@@ -257,20 +257,20 @@ _agentctl() {
     args)
       case $words[1] in
         go|open)
-          _arguments $common '1:worktree:_agentctl_names' ;;
+          _arguments $common '1:worktree:_hag_names' ;;
         show)
           _arguments $common '--blocks[draw with colored blocks]' '*:picture:_files' ;;
         dev)
-          _arguments $common '--no-open[do not open the browser]' '1:worktree:_agentctl_names' ;;
+          _arguments $common '--no-open[do not open the browser]' '1:worktree:_hag_names' ;;
         review)
           _arguments $common \
             '--fix[wait, then send the findings to the author]' \
             '--send[send an existing review to the author]' \
             '--show[print the review]' \
             '(-o --output)'{-o,--output}'[output format, with --show]:format:((json\:"for scripts"))' \
-            '1:worktree:_agentctl_names' ;;
+            '1:worktree:_hag_names' ;;
         feedback)
-          _arguments $common '--show[only print the comments]' '--all[also the ones it had]' '1:worktree:_agentctl_names' ;;
+          _arguments $common '--show[only print the comments]' '--all[also the ones it had]' '1:worktree:_hag_names' ;;
         upload)
           _arguments $common '*:file:_files' ;;
         loop|loops)
@@ -290,13 +290,13 @@ _agentctl() {
         queue)
           _arguments $common '--all[(rm) the whole queue]' '(-o --output)'{-o,--output}'[output format, with list]:format:((json\:"for scripts"))' '1:action:(list start rm)' '*:number:' ;;
         share|unshare)
-          _arguments $common '1:worktree:_agentctl_names' ;;
+          _arguments $common '1:worktree:_hag_names' ;;
         info)
-          _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:worktree:_agentctl_names' ;;
+          _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:worktree:_hag_names' ;;
         prompt)
-          _arguments $common '--wait[wait until the agent is done and print its reply]' '1:worktree:_agentctl_names' '*:text:' ;;
+          _arguments $common '--wait[wait until the agent is done and print its reply]' '1:worktree:_hag_names' '*:text:' ;;
         ship)
-          _arguments $common '--draft[open as a draft]' '1:worktree:_agentctl_names' ;;
+          _arguments $common '--draft[open as a draft]' '1:worktree:_hag_names' ;;
         usage)
           _arguments $common '--install[set it up for the installed agents]' '--uninstall[turn off plan-limit tracking]' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"each of 30 days" json\:"for scripts"))' ;;
         gc)
@@ -305,16 +305,16 @@ _agentctl() {
           _arguments $common \
             '--force[also with uncommitted or unpushed work]' \
             '--keep-branch[keep the git branch]' \
-            '1:worktree:_agentctl_names' ;;
+            '1:worktree:_hag_names' ;;
         list|ls)
           _arguments $common '--all[worktrees of all repos]' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns" json\:"for scripts"))' ;;
         machine|machines)
-          _arguments '1:action:((list\:"the machines" add\:"set a machine up" invite\:"let machines join by themselves" sync\:"push agentctl, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account"))' '*:machine:_agentctl_machines' ;;
+          _arguments '1:action:((list\:"the machines" add\:"set a machine up" invite\:"let machines join by themselves" sync\:"push Hagos, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account"))' '*:machine:_hag_machines' ;;
         doctor)
           _arguments $common '--all[every machine]' ;;
         config)
           _arguments $common \
-            '--local[write <repo>/.agentctl.toml]' \
+            '--local[write <repo>/.hagos.toml]' \
             '(-y --yes)'{-y,--yes}'[write without asking]' \
             '1:action:((edit\:"open the home config" init\:"let Claude draft the config"))' ;;
         watch)
@@ -330,5 +330,5 @@ _agentctl() {
   esac
 }
 
-_agentctl "$@"
+_hagos "$@"
 `

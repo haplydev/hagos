@@ -79,20 +79,20 @@ func TestRecordNothing(t *testing.T) {
 	}
 }
 
-// A worktree that is gone, an .agentctl that is a file or a link out of
+// A worktree that is gone, an .hagos that is a file or a link out of
 // the worktree: an error, and nothing written outside.
 func TestRecordFails(t *testing.T) {
 	if err := Record(filepath.Join(t.TempDir(), "gone"), FromPrompt, "text"); err == nil {
 		t.Error("no error for a worktree that is gone")
 	}
 	wt := t.TempDir()
-	os.WriteFile(filepath.Join(wt, ".agentctl"), []byte("a file"), 0o644)
+	os.WriteFile(filepath.Join(wt, ".hagos"), []byte("a file"), 0o644)
 	if err := Record(wt, FromPrompt, "text"); err == nil {
-		t.Error("no error when .agentctl is a file")
+		t.Error("no error when .hagos is a file")
 	}
 
 	wt, outside := t.TempDir(), t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(wt, ".agentctl")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(wt, ".hagos")); err != nil {
 		t.Fatal(err)
 	}
 	if err := Record(wt, FromPrompt, "text"); err == nil {
@@ -155,7 +155,7 @@ func TestLast(t *testing.T) {
 	if got := Last(wt); !got.IsZero() {
 		t.Errorf("no list: %v", got)
 	}
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	lines := `{"at":"2026-12-01T10:00:00Z","sha256":"a"}` + "\nnot json\n" + `{"at":"2026-12-01T12:00:00Z","sha256":"b"}` + "\n" + `{"at":"2026-12-01T11:00:00Z","sha256":"c"}` + "\n" + `{"at":"2026-12-01T13:00:00Z","from":"reviewer","sha256":"d"}` + "\n"
 	os.WriteFile(filepath.Join(wt, File), []byte(lines), 0o644)
 	if got := Last(wt); !got.Equal(time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)) {

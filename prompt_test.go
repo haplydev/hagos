@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // promptMux is a Mux with one workspace: an author agent and a reviewer in
@@ -184,7 +184,7 @@ func (m *promptMux) Workspaces() ([]mux.Workspace, error) {
 // info -o json is what the Whiteboard plugin knows a worktree by.
 func TestInfoJSON(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	primary, wt, run := gitRepoWithOrigin(t)
 	t.Setenv("HOME", t.TempDir())
 	real, _ := filepath.EvalSymlinks(wt)
@@ -193,7 +193,7 @@ func TestInfoJSON(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(`{"type":"user","message":{"role":"user","content":"go"}}`+"\n"+
 			`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":"Done. Open a PR?"}]}}`+"\n"), 0o644)
 	}
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"draft\"\nplan_gate = \"unattended\"\nauto_pr_feedback = true\nauto_review = true\n[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("autonomy = \"draft\"\nplan_gate = \"unattended\"\nauto_pr_feedback = true\nauto_review = true\n[prompts]\nboard = \"Draw {branch}\"\n"), 0o644)
 	// What the agent was started with (-c) wins over the repo.
 	if _, err := config.SaveWorktreeSettings(wt, map[string]any{"auto_review_rounds": 5, "pr_feedback_bots": []string{"coderabbitai"}}); err != nil {
 		t.Fatal(err)
@@ -201,7 +201,7 @@ func TestInfoJSON(t *testing.T) {
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", ".")
 	run(wt, "commit", "-qm", "work")
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	os.WriteFile(filepath.Join(wt, planFile), []byte("Change b.txt.\nconfidence: 3/5\n"), 0o644)
 	saveAuto(wt, autoState{SendWaiting: true})                  // auto_review is on: they go first
 	planAt := time.Now().Add(time.Minute).Truncate(time.Second) // after the commit
@@ -258,8 +258,8 @@ func TestInfoJSONReviewing(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	primary, wt, _ := gitRepoWithOrigin(t)
 	t.Setenv("HOME", t.TempDir())
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("autonomy = \"pr\"\nauto_pr_feedback = true\n"), 0o644)
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("autonomy = \"pr\"\nauto_pr_feedback = true\n"), 0o644)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	saveAuto(wt, autoState{SendWaiting: true}) // with auto_review off, the watch never sends them
 	for _, c := range []struct {
 		status string
@@ -321,7 +321,7 @@ func TestLatestReply(t *testing.T) {
 		t.Errorf("no logs: %+v, want nil", got)
 	}
 	if got := latestReply("codex", wt, review); got != nil {
-		t.Errorf("codex, whose logs agentctl does not read: %+v, want nil", got)
+		t.Errorf("codex, whose logs Hagos does not read: %+v, want nil", got)
 	}
 
 	write("old.jsonl", time.Hour,
@@ -346,7 +346,7 @@ func TestLatestReply(t *testing.T) {
 
 	// A reviewer with the default prompt, too long to type: the short line.
 	write("review-long.jsonl", 0,
-		`{"type":"user","message":{"role":"user","content":"Your task is in .agentctl/prompt-review-eng-1-0a1b2c3d.md. Read it and do what it says."}}`,
+		`{"type":"user","message":{"role":"user","content":"Your task is in .hagos/prompt-review-eng-1-0a1b2c3d.md. Read it and do what it says."}}`,
 		`{"type":"assistant","message":{"id":"r2","role":"assistant","content":[{"type":"text","text":"Findings in review.md."}]}}`)
 
 	got := latestReply("claude", wt, review)

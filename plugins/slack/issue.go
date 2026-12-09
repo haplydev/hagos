@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// Issue links agentctl knows, as Slack writes them in a message
+// Issue links Hagos knows, as Slack writes them in a message
 // (<https://...|label>) or in an app's attachment. The match is the link
 // without ?query or #anchor.
 var issueLinks = []struct {

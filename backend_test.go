@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
-// agentctl asks for the program of the backend it uses, not always herdr:
+// Hagos asks for the program of the backend it uses, not always herdr:
 // with Rex, herdr need not be installed.
 func TestRunNeedsTheBackendInUse(t *testing.T) {
 	home := t.TempDir()

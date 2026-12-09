@@ -3,8 +3,8 @@ package main
 import (
 	"os/exec"
 
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // The "diff" tab runs hunk on everything the branch changed: commits,
@@ -13,7 +13,7 @@ import (
 // service moves the ref when the branch gets a new base (a rebase).
 
 // diffBaseRef is per worktree: refs/worktree/* are not shared between them.
-const diffBaseRef = "refs/worktree/agentctl-base"
+const diffBaseRef = "refs/worktree/hagos-base"
 
 const diffCommand = "hunk diff " + diffBaseRef + " --watch"
 

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // eventually waits until ok, 5 seconds at most.

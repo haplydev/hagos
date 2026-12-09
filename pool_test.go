@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // fakePool is a pool runner whose commands, clock, view and notifications
@@ -24,7 +24,7 @@ type fakePool struct {
 	mu    sync.Mutex
 	now   time.Time
 	ran   []string            // "create name" and "destroy name", in order
-	env   map[string][]string // the env of the last create, by AGENTCTL_NAME
+	env   map[string][]string // the env of the last create, by HAGOS_NAME
 	fails map[string]error    // "create" or "destroy": what the command gives
 	views []fleet.MachineView
 	told  []string
@@ -45,7 +45,7 @@ func newFakePool(t *testing.T, qr *queueRunner) *fakePool {
 	fp.run = func(_ context.Context, command string, env []string) (string, error) {
 		name := ""
 		for _, e := range env {
-			if v, ok := strings.CutPrefix(e, "AGENTCTL_NAME="); ok {
+			if v, ok := strings.CutPrefix(e, "HAGOS_NAME="); ok {
 				name = v
 			}
 		}
@@ -118,7 +118,7 @@ func envOf(env []string, key string) string {
 func poolHome(t *testing.T, pool string) *app {
 	t.Helper()
 	fakeStarts(t)
-	t.Setenv("AGENTCTL_MACHINE", "hub")
+	t.Setenv("HAGOS_MACHINE", "hub")
 	// The hub has the repo, as it has the work it queues.
 	repos := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repos, "myapp", ".git"), 0o755); err != nil {
@@ -158,7 +158,7 @@ func TestPoolMakesMachinesForTheQueue(t *testing.T) {
 		t.Fatalf("ran %q, want two creates", ran)
 	}
 	env := fp.env[pms[0].Name]
-	if envOf(env, "AGENTCTL_HUB") != "100.64.0.1:8401" || envOf(env, "AGENTCTL_JOIN_TOKEN") == "" || envOf(env, "AGENTCTL_POOL") != "cloud" {
+	if envOf(env, "HAGOS_HUB") != "100.64.0.1:8401" || envOf(env, "HAGOS_JOIN_TOKEN") == "" || envOf(env, "HAGOS_POOL") != "cloud" {
 		t.Errorf("create's env has no hub, token or pool: %q", env)
 	}
 	// One-use invites with the pool's settings, so the machine that joins
@@ -183,7 +183,7 @@ func TestPoolMakesMachinesForTheQueue(t *testing.T) {
 
 	// One joins and comes online, the other never joins.
 	ans, err := fleet.Join(fleet.Caller{NodeID: "n1", Node: "x"}, "100.64.0.2", fleet.JoinRequest{
-		Token: envOf(fp.env[pms[0].Name], "AGENTCTL_JOIN_TOKEN"), Name: pms[0].Name, User: "dev",
+		Token: envOf(fp.env[pms[0].Name], "HAGOS_JOIN_TOKEN"), Name: pms[0].Name, User: "dev",
 	}, nil, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -421,7 +421,7 @@ func TestPoolSummary(t *testing.T) {
 
 func TestRunPoolCommand(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	out, err := runPoolCommand(context.Background(), `echo "$AGENTCTL_NAME"`, []string{"AGENTCTL_NAME=cloud-x", "PATH=/bin:/usr/bin"})
+	out, err := runPoolCommand(context.Background(), `echo "$HAGOS_NAME"`, []string{"HAGOS_NAME=cloud-x", "PATH=/bin:/usr/bin"})
 	if err != nil || !strings.Contains(out, "cloud-x") {
 		t.Errorf("runPoolCommand = %q, %v; want the name", out, err)
 	}
@@ -447,8 +447,8 @@ func TestQueueStartOnPoolMachineClaimsOnce(t *testing.T) {
 	if err := os.WriteFile(ssh, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENTCTL_SSH", ssh)
-	t.Setenv("AGENTCTL_PROTOCOL", "")
+	t.Setenv("HAGOS_SSH", ssh)
+	t.Setenv("HAGOS_PROTOCOL", "")
 	token, _, err := fleet.NewInvite(fleet.Invite{Uses: 1, Pool: "cloud", Group: "cloud"}, time.Hour)
 	if err != nil {
 		t.Fatal(err)

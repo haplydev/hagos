@@ -13,11 +13,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 func loopTemplateDeps() loop.TemplateDeps {
@@ -150,7 +150,7 @@ func syncLoopQueue(wants map[string]loop.Def, started []string) {
 	})
 }
 
-// loopCmd is `agentctl loop [list | show | run | pause | resume] [loop]`.
+// loopCmd is `hagos loop [list | show | run | pause | resume] [loop]`.
 func (a *app) loopCmd(args []string) error {
 	sub := "list"
 	if len(args) > 0 {
@@ -174,16 +174,16 @@ func (a *app) loopCmd(args []string) error {
 		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
 	case "add", "remove", "rm":
 		if len(args) != 1 {
-			return fmt.Errorf("usage: agentctl loop %s <loop> (or <repo>/<loop>)", sub)
+			return fmt.Errorf("usage: hagos loop %s <loop> (or <repo>/<loop>)", sub)
 		}
 		return a.loopTurn(args[0], sub == "add")
 	case "claim": // from a run's agent, in its worktree
 		what := strings.Join(strings.Fields(strings.Join(args, " ")), " ")
 		if what == "" {
-			return errors.New(`usage: agentctl loop claim "<what this run works on>"`)
+			return errors.New(`usage: hagos loop claim "<what this run works on>"`)
 		}
 		if a.r == nil {
-			return errors.New("agentctl loop claim runs in the worktree of a loop run")
+			return errors.New("hagos loop claim runs in the worktree of a loop run")
 		}
 		key, others, err := loop.ClaimWork(a.r.Checkout, what)
 		if err != nil {
@@ -204,7 +204,7 @@ func (a *app) loopCmd(args []string) error {
 		return nil
 	case "show", "run", "pause", "resume":
 	default:
-		return errors.New("usage: agentctl loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] | pause <loop> | resume <loop> | claim <what>]")
+		return errors.New("usage: hagos loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] | pause <loop> | resume <loop> | claim <what>]")
 	}
 	count := 0 // loop run <loop> <n>
 	if sub == "run" && len(args) == 2 {
@@ -216,9 +216,9 @@ func (a *app) loopCmd(args []string) error {
 	}
 	if len(args) != 1 {
 		if sub == "run" {
-			return errors.New("usage: agentctl loop run <loop> [n]")
+			return errors.New("usage: hagos loop run <loop> [n]")
 		}
-		return fmt.Errorf("usage: agentctl loop %s <loop>", sub)
+		return fmt.Errorf("usage: hagos loop %s <loop>", sub)
 	}
 	if a.o.output != "" && (a.o.output != "json" || sub != "show") {
 		return fmt.Errorf("unknown output format %q (supported: json, with list and show)", a.o.output)
@@ -237,7 +237,7 @@ func (a *app) loopCmd(args []string) error {
 			return err
 		}
 		if count > 1 {
-			return fmt.Errorf("%s is not on, so it runs once; turn it on with agentctl loop add %s to start %d runs", d.Key(), d.Key(), count)
+			return fmt.Errorf("%s is not on, so it runs once; turn it on with hagos loop add %s to start %d runs", d.Key(), d.Key(), count)
 		}
 		return a.runLoopOnce(d)
 	}
@@ -263,7 +263,7 @@ func (a *app) loopCmd(args []string) error {
 		}
 		err = m.Run(args...)
 		if err != nil && count > 0 {
-			err = fmt.Errorf("%w\n(an agentctl on %s older than loop run <loop> <n> says usage: update it there)", err, name)
+			err = fmt.Errorf("%w\n(a Hagos on %s older than loop run <loop> <n> says usage: update it there)", err, name)
 		}
 		return err
 	}
@@ -300,7 +300,7 @@ func (a *app) runLoopOnce(d loop.Def) error {
 	}
 	self, err := os.Executable()
 	if err != nil {
-		self = "agentctl"
+		self = "hagos"
 	}
 	fmt.Printf("%s is not on for %s, so this is one run of it; the loop stays off.\n", d.Name, d.Repo.Name)
 	cmd := exec.Command(self, args...)
@@ -308,7 +308,7 @@ func (a *app) runLoopOnce(d loop.Def) error {
 	return cmd.Run()
 }
 
-// loopTurn turns a loop of <repo>/.agentctl.toml on (add) or off (remove)
+// loopTurn turns a loop of <repo>/.hagos.toml on (add) or off (remove)
 // in the home config.toml: add writes [repos.<repo>.loops.<loop>] on = true,
 // remove takes that table out again.
 func (a *app) loopTurn(arg string, on bool) error {
@@ -358,7 +358,7 @@ func (a *app) loopTarget(arg, verb string) (*git.Repo, string, error) {
 		}
 	}
 	if r == nil {
-		return nil, "", fmt.Errorf("run it in the repo, or say which: agentctl loop %s myapp/%s", verb, name)
+		return nil, "", fmt.Errorf("run it in the repo, or say which: hagos loop %s myapp/%s", verb, name)
 	}
 	return r, name, nil
 }
@@ -384,7 +384,7 @@ func (a *app) findLoop(defs []loop.Def, arg string) (loop.Def, error) {
 	}
 	switch len(found) {
 	case 0:
-		return loop.Def{}, fmt.Errorf("no loop called %s (agentctl loop list)", arg)
+		return loop.Def{}, fmt.Errorf("no loop called %s (hagos loop list)", arg)
 	case 1:
 		return found[0], nil
 	}

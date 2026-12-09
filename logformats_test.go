@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // The sample logs of each harness are in internal/usage/testdata. last_reply
-// and agentctl prompt read the agent's answer from them.
+// and hagos prompt read the agent's answer from them.
 func fixture(name ...string) string {
 	return filepath.Join(append([]string{"internal", "usage", "testdata"}, name...)...)
 }

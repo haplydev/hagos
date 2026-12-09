@@ -1,9 +1,9 @@
-// Command agentctl-renovate is the agentctl plugin for Renovate PRs, in the
+// Command hagos-renovate is the hagos plugin for Renovate PRs, in the
 // repos you name. When a check fails, an agent fixes it on the Renovate
 // branch. It can also approve green Renovate-only PRs, comment on what the
 // release notes of minor and major updates mean for the code, and start a
-// review agent when someone asks you for a review. It talks to agentctl as
-// docs/plugins-plan.md says, and does not import agentctl.
+// review agent when someone asks you for a review. It talks to Hagos as
+// docs/plugins-plan.md says, and does not import Hagos.
 package main
 
 import (
@@ -19,19 +19,19 @@ import (
 	"syscall"
 )
 
-const usage = `agentctl-renovate: the agentctl plugin for Renovate PRs
+const usage = `hagos-renovate: the hagos plugin for Renovate PRs
 
-  agentctl-renovate check     show what the next round would do, and why (does nothing)
-  agentctl-renovate doctor    check gh, the repos and the skill
-  agentctl-renovate setup     install the fix-renovate-pr skill (the watch does it too)
-  agentctl-renovate watch     handle the PRs every poll seconds (the watch service runs it)
-  agentctl-renovate describe  what this plugin can do
+  hagos-renovate check     show what the next round would do, and why (does nothing)
+  hagos-renovate doctor    check gh, the repos and the skill
+  hagos-renovate setup     install the fix-renovate-pr skill (the watch does it too)
+  hagos-renovate watch     handle the PRs every poll seconds (the watch service runs it)
+  hagos-renovate describe  what this plugin can do
 
-Run them as agentctl plugin renovate <command>. Turn it on in
-~/.config/agentctl/config.toml:
+Run them as hagos plugin renovate <command>. Turn it on in
+~/.config/hagos/config.toml:
 
   [plugins.renovate]
-  repos = ["myapp", "api"]   # names as agentctl repos shows them; only these
+  repos = ["myapp", "api"]   # names as hagos repos shows them; only these
   approve = true             # approve green PRs only Renovate wrote (not majors)
   release_notes = true       # comment on what minor and major updates mean for us
   review_requests = true     # a review agent for each PR that asks you for a review
@@ -40,9 +40,9 @@ The repo's autonomy caps it: release_notes and approve need autonomy
 draft, fix agents need pr.
 `
 
-// config is [plugins.renovate], which agentctl gives as JSON.
+// config is [plugins.renovate], which Hagos gives as JSON.
 type config struct {
-	Repos  []string `json:"repos"`  // agentctl repo names; nothing runs without them
+	Repos  []string `json:"repos"`  // Hagos repo names; nothing runs without them
 	Author string   `json:"author"` // Renovate's user; default app/renovate
 	Poll   int      `json:"poll"`   // seconds between rounds; default 120
 
@@ -63,7 +63,7 @@ type config struct {
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.renovate] config: %w", err)
 		}
@@ -127,11 +127,11 @@ func (c config) login() string {
 
 // stateDir is where the plugin keeps what it started and read.
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "renovate")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "renovate")
 }
 
 func main() {

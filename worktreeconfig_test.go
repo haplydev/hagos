@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // worktreeConfigEnv is a repo with a worktree and auto_pr_feedback = true in
@@ -22,8 +22,8 @@ func worktreeConfigEnv(t *testing.T) (primary, wt string, run func(dir string, a
 	gitTestEnv(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	home := os.Getenv("XDG_CONFIG_HOME")
-	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
-	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("auto_pr_feedback = true\nauto_review_rounds = 1\n[env]\nA = \"home\"\nB = \"home\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
+	os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("auto_pr_feedback = true\nauto_review_rounds = 1\n[env]\nA = \"home\"\nB = \"home\"\n"), 0o644)
 	primary, wt, run = gitRepoWithOrigin(t)
 	// As git names them: a temp folder is behind a link on macOS.
 	primary, _ = filepath.EvalSymlinks(primary)
@@ -112,7 +112,7 @@ func TestWorktreeLayer(t *testing.T) {
 	primary, wt, run := worktreeConfigEnv(t)
 	other := filepath.Join(primary, ".worktrees", "other")
 	run(primary, "worktree", "add", "-q", "-b", "you/other", other)
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("auto_review_rounds = 2\nauto_review = true\n[env]\nB = \"repo\"\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("auto_review_rounds = 2\nauto_review = true\n[env]\nB = \"repo\"\n"), 0o644)
 	r, _ := git.Find(wt)
 
 	o := startOptions(t, "-c", "auto_pr_feedback=false", "-c", "auto_review_rounds=3", "-c", "env.C=wt", "-b", "you/feat")
@@ -153,7 +153,7 @@ func TestWorktreeLayer(t *testing.T) {
 		}
 	}
 
-	// agentctl config in the worktree lists the file.
+	// hagos config in the worktree lists the file.
 	a = &app{r: r, cfg: got}
 	if out := captureStdout(t, func() { _ = a.configCmd(nil) }); !strings.Contains(out, config.Tilde(config.WorktreeConfigFile(wt))+"\n") ||
 		!strings.Contains(out, "auto_review_rounds = 3\n") {
@@ -205,7 +205,7 @@ func TestNoOptionsFromTheWorktree(t *testing.T) {
 			t.Errorf("%s set teardown %v, review_args %v, auto_merge %v", what, c.Teardown, c.ReviewArgs, c.AutoMerge)
 		}
 	}
-	for _, name := range []string{".agentctl/config.toml", ".agentctl.toml", filepath.Base(config.WorktreeConfigFile(wt)), "worktrees/" + filepath.Base(config.WorktreeConfigFile(wt))} {
+	for _, name := range []string{".hagos/config.toml", ".hagos.toml", filepath.Base(config.WorktreeConfigFile(wt)), "worktrees/" + filepath.Base(config.WorktreeConfigFile(wt))} {
 		git.WriteIn(wt, name, []byte(bad), 0o644)
 	}
 	check("a file the agent wrote")
@@ -227,7 +227,7 @@ func TestNoOptionsFromTheWorktree(t *testing.T) {
 func TestBrokenWorktreeOptions(t *testing.T) {
 	primary, wt, _ := worktreeConfigEnv(t)
 	t.Setenv("PATH", gitOnlyPath(t))
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("teardown = [\"true\"]\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("teardown = [\"true\"]\n"), 0o644)
 	r, _ := git.Find(wt)
 	for _, text := range []string{"auto_review = \n", "teardown = [\"false\"]\nnope = 1\n"} {
 		writeSettings(t, wt, text)
@@ -332,8 +332,8 @@ func TestReuseChecksModel(t *testing.T) {
 // work gets.
 func TestDetachChecksModel(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
-	t.Setenv("AGENTCTL_MACHINE", "mac")
-	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("HAGOS_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINES", "[]")
 	r, _ := git.Find(wt)
 	check := func(vm, ok bool, argv ...string) {
 		t.Helper()

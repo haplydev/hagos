@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 func TestParsePRView(t *testing.T) {
@@ -24,7 +24,7 @@ func TestParsePRView(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The newest by someone who may close it: not the stranger, not
-	// agentctl's reply, not the empty review.
+	// Hagos' reply, not the empty review.
 	if v.State != "CLOSED" || v.Title != "Move settings to a modal" || v.Why != "We keep settings as a page." {
 		t.Errorf("closed = %+v", v)
 	}

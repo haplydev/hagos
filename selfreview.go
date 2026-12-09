@@ -7,27 +7,27 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/sent"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/sent"
 )
 
 // The self review: before ship opens a PR, the agent that wrote the code
 // reads its whole diff again against reviewChecklist, fixes what it finds
-// and commits. Reviewers (agentctl review, and bots on GitHub) kept finding
+// and commits. Reviewers (hagos review, and bots on GitHub) kept finding
 // the same kinds of problems in agents' PRs; the author can find most of
 // them first, when they are cheap to fix. The task prompt gives the same
 // list, so the agent works to it from the start, and so does the reviewer.
 
-const selfReviewFile = ".agentctl/self-review.md"
+const selfReviewFile = ".hagos/self-review.md"
 
 // selfReviewsDir keeps the earlier self reviews, for the archive.
-const selfReviewsDir = ".agentctl/self-reviews"
+const selfReviewsDir = ".hagos/self-reviews"
 
 // learnedFile is where the self review asks the agent to note what it had
 // to find out about the repo, for the next agents. Not committed; the
 // archive keeps it.
-const learnedFile = ".agentctl/learned.md"
+const learnedFile = ".hagos/learned.md"
 
 // reviewChecklist is what reviewers found most often in agents' PRs, and
 // what an author misses when it only checks that its own case works.
@@ -47,7 +47,7 @@ Read the whole diff (git diff {base}...HEAD), not only the parts you remember. T
 
 {checklist}
 
-Fix what you find, add the tests that are missing, run the repo's checks (see CLAUDE.md / AGENTS.md) and commit. Do not push and do not open the PR: agentctl ship does that.
+Fix what you find, add the tests that are missing, run the repo's checks (see CLAUDE.md / AGENTS.md) and commit. Do not push and do not open the PR: hagos ship does that.
 
 Last, after your last commit, write {self_review_file}: one short line per point above, with what you checked and what you fixed, or "n/a". Do not commit it.
 
@@ -55,11 +55,11 @@ Also add to {learned_file} what you had to find out about this repo that the nex
 
 // selfReviewTaskNote goes at the end of the task prompt: the bar to work
 // to, not only to check at the end. ship tells whether the agent is told
-// to run agentctl ship, which asks for the self review.
+// to run hagos ship, which asks for the self review.
 func selfReviewTaskNote(ship bool) string {
 	note := "\n\nReviewers often find these problems in agents' changes. Work to this list from the start, not only at the end"
 	if ship {
-		note += "; before the PR opens, agentctl ship asks you to check your change against it again"
+		note += "; before the PR opens, hagos ship asks you to check your change against it again"
 	}
 	return note + ":\n\n" + reviewChecklist
 }
@@ -97,7 +97,7 @@ func (a *app) selfReview(t *target, base string) error {
 		if len(files) > 5 {
 			files = append(files[:5], "...")
 		}
-		return fmt.Errorf("the self review left uncommitted changes in %s (%s). Commit them, then run agentctl ship again", filepath.Base(t.path), strings.Join(files, ", "))
+		return fmt.Errorf("the self review left uncommitted changes in %s (%s). Commit them, then run hagos ship again", filepath.Base(t.path), strings.Join(files, ", "))
 	}
 	return nil
 }
@@ -119,10 +119,10 @@ type authorStep struct {
 // tested. asked is false when no agent runs in the worktree.
 func (a *app) askAuthor(t *target, s authorStep) (asked bool, err error) {
 	name := filepath.Base(t.path)
-	if err := git.MkdirIn(t.path, ".agentctl"); err != nil {
+	if err := git.MkdirIn(t.path, ".hagos"); err != nil {
 		return false, err
 	}
-	_ = t.repo.ExcludePath(t.path, ".agentctl/")
+	_ = t.repo.ExcludePath(t.path, ".hagos/")
 	// An old one, for earlier commits.
 	if s.keep == "" || keepOld(t.path, s.file, s.keep, "") != nil {
 		_ = os.Remove(filepath.Join(t.path, s.file))
@@ -137,7 +137,7 @@ func (a *app) askAuthor(t *target, s authorStep) (asked bool, err error) {
 	case author.AgentStatus == "working":
 		// Most often the agent runs ship itself ("ship it"), so this
 		// tells it what to do.
-		return false, fmt.Errorf("the %s is not done yet, and the agent in %s is busy.\n\nIf you are that agent, do this, then run agentctl ship again:\n\n%s\n\nIf not: run agentctl ship when the agent is done, or set %s", s.what, name, s.prompt, s.off)
+		return false, fmt.Errorf("the %s is not done yet, and the agent in %s is busy.\n\nIf you are that agent, do this, then run hagos ship again:\n\n%s\n\nIf not: run hagos ship when the agent is done, or set %s", s.what, name, s.prompt, s.off)
 	}
 	_ = sent.Record(t.path, s.from, s.prompt)
 	if err := a.h.AgentPrompt(author.PaneID, s.prompt); err != nil {

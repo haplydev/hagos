@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "agentctl-config-test-state")
+	dir, err := os.MkdirTemp("", "hagos-config-test-state")
 	if err != nil {
 		panic(err)
 	}
@@ -25,11 +25,11 @@ func TestMain(m *testing.M) {
 func TestConfigLayers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "hagos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write := func(name, text string) {
-		if err := os.WriteFile(filepath.Join(home, "agentctl", name), []byte(text), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(home, "hagos", name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -45,7 +45,7 @@ setup = ["make setup"]
 PORT = 3000
 `)
 	repo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("auto_ship = \"draft\"\n[ports]\nEXTRA = 4000\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("auto_ship = \"draft\"\n[ports]\nEXTRA = 4000\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"})
@@ -55,7 +55,7 @@ PORT = 3000
 	if cfg.BranchPrefix != "you/" || cfg.DefaultMachine != "hetzner" || cfg.Account != "work" {
 		t.Errorf("layering: %+v", cfg)
 	}
-	if cfg.PortStride != 1 || cfg.AutoShip != "draft" || cfg.ShipCommand() != "agentctl ship --draft" {
+	if cfg.PortStride != 1 || cfg.AutoShip != "draft" || cfg.ShipCommand() != "hagos ship --draft" {
 		t.Errorf("repo/local layer: stride=%d ship=%q", cfg.PortStride, cfg.AutoShip)
 	}
 	if cfg.Ports["GLOBAL_PORT"] != 1 || cfg.Ports["PORT"] != 3000 || cfg.Ports["EXTRA"] != 4000 || !cfg.PortsSet {
@@ -69,7 +69,7 @@ PORT = 3000
 func TestConfigValidationErrors(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	_ = os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	_ = os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
 	repo := t.TempDir()
 	for _, bad := range []string{
 		"unknown_key = 1\n",
@@ -77,7 +77,7 @@ func TestConfigValidationErrors(t *testing.T) {
 		"[digest]\nat = [\"07:00\"]\n",
 		"[plugins.slack]\non = true\n",
 	} {
-		_ = os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte(bad), 0o644)
+		_ = os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte(bad), 0o644)
 		if _, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"}); err == nil {
 			t.Errorf("expected error for %q", bad)
 		}
@@ -89,7 +89,7 @@ func TestConfigValidationErrors(t *testing.T) {
 func TestRemovedNames(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "hagos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write := func(path, text string) {
@@ -97,9 +97,9 @@ func TestRemovedNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	own, hub := filepath.Join(home, "agentctl", "config.toml"), filepath.Join(home, "agentctl", HubConfigFile)
+	own, hub := filepath.Join(home, "hagos", "config.toml"), filepath.Join(home, "hagos", HubConfigFile)
 	repo := t.TempDir()
-	local := filepath.Join(repo, ".agentctl.toml")
+	local := filepath.Join(repo, ".hagos.toml")
 	r := &git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"}
 	for _, tc := range []struct{ file, text, want string }{
 		{own, "agent = \"codex\"\n", `unknown key "agent" (it is harness now)`},
@@ -138,17 +138,17 @@ func TestRemovedNames(t *testing.T) {
 	}
 }
 
-// A hub with a newer agentctl may write keys this one does not know into
+// A hub with a newer Hagos may write keys this one does not know into
 // hub.toml. They are skipped and listed, so the machine keeps working. In the
 // machine's own files they are still an error.
 func TestHubConfigSkipsUnknownKeys(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "hagos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write := func(name, text string) {
-		if err := os.WriteFile(filepath.Join(home, "agentctl", name), []byte(text), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(home, "hagos", name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -209,11 +209,11 @@ other_key = 1
 func TestSkippedLoopKeyIsQuoted(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "hagos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	text := "[repos.myrepo.loops.nightly]\nevery = \"24h\"\nprompt = \"x\"\n\"evil\\u001b[2J\" = 1\n"
-	if err := os.WriteFile(filepath.Join(home, "agentctl", HubConfigFile), []byte(text), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "hagos", HubConfigFile), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(&git.Repo{Name: "myrepo"})
@@ -339,18 +339,18 @@ func TestTOMLTableEditing(t *testing.T) {
 }
 
 // autonomy: the home config sets it, a repo's section can raise it, and the
-// repo's own .agentctl.toml and -c can only lower it.
+// repo's own .hagos.toml and -c can only lower it.
 func TestAutonomyLayers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	_ = os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
+	_ = os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
 	write := func(path, text string) {
 		t.Helper()
 		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(home, "agentctl", "config.toml"), "autonomy = \"draft\"\n[repos.app]\nautonomy = \"pr\"\n")
+	write(filepath.Join(home, "hagos", "config.toml"), "autonomy = \"draft\"\n[repos.app]\nautonomy = \"pr\"\n")
 	repo := t.TempDir()
 	load := func(name string) Config {
 		t.Helper()
@@ -367,17 +367,17 @@ func TestAutonomyLayers(t *testing.T) {
 		t.Errorf("repo section: %q from %q", cfg.AutonomyLevel(), cfg.AutonomyFrom)
 	}
 
-	write(filepath.Join(repo, ".agentctl.toml"), "autonomy = \"automerge\"\n")
+	write(filepath.Join(repo, ".hagos.toml"), "autonomy = \"automerge\"\n")
 	cfg := load("app")
-	if cfg.AutonomyLevel() != "pr" || len(cfg.AutonomyRaise) != 1 || !strings.Contains(cfg.AutonomyLine(), ".agentctl.toml asks for automerge") {
-		t.Errorf(".agentctl.toml raised it: %q %v", cfg.AutonomyLevel(), cfg.AutonomyRaise)
+	if cfg.AutonomyLevel() != "pr" || len(cfg.AutonomyRaise) != 1 || !strings.Contains(cfg.AutonomyLine(), ".hagos.toml asks for automerge") {
+		t.Errorf(".hagos.toml raised it: %q %v", cfg.AutonomyLevel(), cfg.AutonomyRaise)
 	}
-	write(filepath.Join(repo, ".agentctl.toml"), "autonomy = \"local\"\n")
-	if cfg := load("app"); cfg.AutonomyLevel() != "local" || cfg.AutonomyFrom != ".agentctl.toml" {
-		t.Errorf(".agentctl.toml did not lower it: %q from %q", cfg.AutonomyLevel(), cfg.AutonomyFrom)
+	write(filepath.Join(repo, ".hagos.toml"), "autonomy = \"local\"\n")
+	if cfg := load("app"); cfg.AutonomyLevel() != "local" || cfg.AutonomyFrom != ".hagos.toml" {
+		t.Errorf(".hagos.toml did not lower it: %q from %q", cfg.AutonomyLevel(), cfg.AutonomyFrom)
 	}
 
-	os.Remove(filepath.Join(repo, ".agentctl.toml"))
+	os.Remove(filepath.Join(repo, ".hagos.toml"))
 	cfg = load("app")
 	if err := cfg.ApplyWorktree("autonomy = \"automerge\"\n"); err != nil || cfg.AutonomyLevel() != "pr" {
 		t.Errorf("-c raised it: %q, %v", cfg.AutonomyLevel(), err)
@@ -387,12 +387,12 @@ func TestAutonomyLayers(t *testing.T) {
 	}
 
 	// Without autonomy, nothing changes: the default is the top.
-	os.Remove(filepath.Join(home, "agentctl", "config.toml"))
+	os.Remove(filepath.Join(home, "hagos", "config.toml"))
 	if cfg := load("app"); cfg.AutonomyLevel() != "automerge" || cfg.Autonomy != "" || !strings.HasPrefix(cfg.AutonomyLine(), "automerge (from the default)") {
 		t.Errorf("default: %q, line %q", cfg.AutonomyLevel(), cfg.AutonomyLine())
 	}
 	for _, bad := range []string{"autonomy = \"yolo\"\n", "autonomy = \"\"\n", "autonomy = 3\n"} {
-		write(filepath.Join(repo, ".agentctl.toml"), bad)
+		write(filepath.Join(repo, ".hagos.toml"), bad)
 		if _, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "app"}); err == nil || !strings.Contains(err.Error(), "autonomy") {
 			t.Errorf("%q: %v", bad, err)
 		}
@@ -404,10 +404,10 @@ func TestAutonomyLayers(t *testing.T) {
 func TestAutonomyCaps(t *testing.T) {
 	type want struct{ ship, draftShip, merge, feedback string }
 	cases := map[string]want{
-		"":          {"agentctl ship", "agentctl ship --draft", "on", "on"},
-		"automerge": {"agentctl ship", "agentctl ship --draft", "on", "on"},
-		"pr":        {"agentctl ship", "agentctl ship --draft", "off", "on"},
-		"draft":     {"agentctl ship --draft", "agentctl ship --draft", "off", "off"},
+		"":          {"hagos ship", "hagos ship --draft", "on", "on"},
+		"automerge": {"hagos ship", "hagos ship --draft", "on", "on"},
+		"pr":        {"hagos ship", "hagos ship --draft", "off", "on"},
+		"draft":     {"hagos ship --draft", "hagos ship --draft", "off", "off"},
 		"local":     {"", "", "off", "off"},
 	}
 	onOff := func(b bool) string {

@@ -1,5 +1,5 @@
-// Package store is agentctl's state database: one SQLite file (WAL mode)
-// that every agentctl process on a machine shares, the CLI, the watch
+// Package store is Hagos' state database: one SQLite file (WAL mode)
+// that every Hagos process on a machine shares, the CLI, the watch
 // service and the phone server alike. A change is one transaction, so two
 // processes that change the same state at once cannot lose each other's
 // change or see it half written, and no lock files are needed.
@@ -19,21 +19,21 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 
 	_ "modernc.org/sqlite" // the "sqlite" driver
 )
 
-// FileName is the database's name in agentctl's state folder.
+// FileName is the database's name in Hagos' state folder.
 const FileName = "state.db"
 
 // migrations make the schema, in order. Migration i brings the database to
 // version i+1 (PRAGMA user_version). Only add to the end, and never change
 // one that has shipped: databases out there have run it already.
 //
-// An older agentctl finds a newer version and uses it as it is, so a
+// An older Hagos finds a newer version and uses it as it is, so a
 // migration may only add (tables, columns with a default), never take away
-// or rename what an older agentctl uses.
+// or rename what an older Hagos uses.
 var migrations = []string{
 	// 1: the queue (queue.go). An item is its JSON, so a new field needs
 	// no migration. meta holds single values, like the last queue number.
@@ -88,10 +88,10 @@ var (
 	dbs = map[string]*sql.DB{} // one handle per file for the whole process
 )
 
-// Path is the database in agentctl's state folder.
+// Path is the database in Hagos' state folder.
 func Path() string { return filepath.Join(config.StateDir(), FileName) }
 
-// Default opens the database in agentctl's state folder.
+// Default opens the database in Hagos' state folder.
 func Default() (*sql.DB, error) { return Open(Path()) }
 
 // Open opens the database at path, makes it if it is not there, and brings
@@ -144,7 +144,7 @@ func open(path string) (*sql.DB, error) {
 	}
 	if err != nil {
 		db.Close()
-		return nil, fmt.Errorf("agentctl's state database %s: %w", config.Tilde(path), err)
+		return nil, fmt.Errorf("Hagos' state database %s: %w", config.Tilde(path), err)
 	}
 	return db, nil
 }

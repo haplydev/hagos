@@ -14,12 +14,12 @@ import (
 	"sync"
 	"text/tabwriter"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
-// pickRepo decides which repo to use when agentctl runs outside one:
+// pickRepo decides which repo to use when Hagos runs outside one:
 //  1. --repo NAME|PATH
 //  2. the issue ID belongs to exactly one repo
 //  3. a picker (fzf, or a numbered list) with default_repo first
@@ -182,11 +182,11 @@ func choose(repos []config.KnownRepo, task Task) (config.KnownRepo, error) {
 	return repos[n-1], nil
 }
 
-// reposCmd lists the repos agentctl knows: how many agents run in each, its
+// reposCmd lists the repos Hagos knows: how many agents run in each, its
 // worktrees, and which config files set it up.
 func (a *app) reposCmd() error {
 	if a.o.output != "" && a.o.output != "json" {
-		return fmt.Errorf("agentctl repos prints a table, or JSON with -o json; not -o %s", a.o.output)
+		return fmt.Errorf("hagos repos prints a table, or JSON with -o json; not -o %s", a.o.output)
 	}
 	repos := config.KnownRepos(a.cfg)
 	if a.o.output == "json" {
@@ -272,7 +272,7 @@ func (a *app) reposCmd() error {
 	return nil
 }
 
-// repoJSON is one repo in `agentctl repos -o json`, for programs (plugins)
+// repoJSON is one repo in `hagos repos -o json`, for programs (plugins)
 // that need a repo's checkout, and what they may do there unattended.
 type repoJSON struct {
 	Name    string `json:"name"`
@@ -303,14 +303,14 @@ func reposJSON(w io.Writer, repos []config.KnownRepo, defaultRepo string) error 
 }
 
 // configWhere says which config files set up a repo: its section in the home
-// config, its own .agentctl.toml, both, or none.
+// config, its own .hagos.toml, both, or none.
 func configWhere(sources []string) string {
 	var home, local bool
 	for _, s := range sources {
 		switch {
 		case strings.HasSuffix(s, "]"):
 			home = true
-		case filepath.Base(s) == ".agentctl.toml":
+		case filepath.Base(s) == config.RepoConfigFile, filepath.Base(s) == config.OldRepoConfigFile:
 			local = true
 		}
 	}

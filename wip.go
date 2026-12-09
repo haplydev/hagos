@@ -15,29 +15,29 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // Work outlives the machine (step 4 of docs/fleet-scale-plan.md). A
 // machine that joined a hub with --forget may be deleted any time, so its
-// watch pushes each worktree to refs/agentctl/wip/<machine>/<branch> on
+// watch pushes each worktree to refs/hagos/wip/<machine>/<branch> on
 // origin every few minutes: the commits, and on top of them the work that
-// is not committed and the task. agentctl resume on the hub starts the
+// is not committed and the task. hagos resume on the hub starts the
 // work again from there, on any machine. The ref goes when the worktree is
 // destroyed, or when the work was resumed.
 
 // wipTick is how often such a machine pushes its work.
 const wipTick = 5 * time.Minute
 
-// wipExtra are the files of agentctl's own that go along: what the work was
-// started with. Not .agentctl/context, which may hold private messages.
+// wipExtra are the files of Hagos' own that go along: what the work was
+// started with. Not .hagos/context, which may hold private messages.
 func wipExtra(dir string) []string {
 	extra := []string{taskFile, taskJSONFile}
-	prompts, _ := filepath.Glob(filepath.Join(dir, ".agentctl", "prompt-*.md"))
+	prompts, _ := filepath.Glob(filepath.Join(dir, ".hagos", "prompt-*.md"))
 	for _, p := range prompts {
-		extra = append(extra, filepath.Join(".agentctl", filepath.Base(p)))
+		extra = append(extra, filepath.Join(".hagos", filepath.Base(p)))
 	}
 	return extra
 }
@@ -76,7 +76,7 @@ func wipWanted() bool {
 	return slices.ContainsFunc(fleet.LoadHubs(), func(h fleet.Hub) bool { return h.Addr != "" && h.Forget > 0 })
 }
 
-// pushWipAll pushes the work of every worktree agentctl made here that
+// pushWipAll pushes the work of every worktree Hagos made here that
 // changed since it was pushed last (or all, with force). It removes the
 // refs of worktrees that are gone. It gives how many it pushed, and what
 // failed.
@@ -104,7 +104,7 @@ func pushWipAll(force bool) (pushed int, failed []string) {
 			failed = append(failed, wt.Name+": "+err.Error())
 			continue
 		}
-		w, err := git.WipCommit(wt.Path, "agentctl wip: "+wt.Branch+" on "+machine, wipExtra(wt.Path), wipNever)
+		w, err := git.WipCommit(wt.Path, "hagos wip: "+wt.Branch+" on "+machine, wipExtra(wt.Path), wipNever)
 		if err != nil {
 			failed = append(failed, wt.Name+": "+err.Error())
 			continue
@@ -234,18 +234,18 @@ func wipBranch(primary, branch, ref string) (string, error) {
 	return commit, nil
 }
 
-// resumeNote goes before the task of work that agentctl resume started.
+// resumeNote goes before the task of work that hagos resume started.
 func (a *app) resumeNote() string {
 	if a.o.wip == "" {
 		return ""
 	}
 	machine, _, _ := git.SplitWipRef(a.o.wip)
-	return fmt.Sprintf("This work was started on %s, which is gone. Its commits are on this branch, and the work it had not committed is here, not committed (git status, git log). What it was started with is in .agentctl/. Look at all of that first, then go on with the task.\n\n", machine)
+	return fmt.Sprintf("This work was started on %s, which is gone. Its commits are on this branch, and the work it had not committed is here, not committed (git status, git log). What it was started with is in .hagos/. Look at all of that first, then go on with the task.\n\n", machine)
 }
 
 const resumeUsage = `usage:
-  agentctl resume                  work on origin from machines that may be gone
-  agentctl resume <name>[@machine] [--on M] [-H harness] [--force]
+  hagos resume                  work on origin from machines that may be gone
+  hagos resume <name>[@machine] [--on M] [-H harness] [--force]
                                    start that work again, here or on another machine`
 
 // resume lists the work on origin that machines pushed, or starts one again.
@@ -287,7 +287,7 @@ func (a *app) resume(argv []string) error {
 			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", path.Base(w.Branch), w.Machine, w.Branch, state)
 		}
 		_ = tw.Flush()
-		fmt.Println("\nStart one again with: agentctl resume <name> (--on a machine)")
+		fmt.Println("\nStart one again with: hagos resume <name> (--on a machine)")
 		return nil
 	}
 	name, machine, _ := strings.Cut(args[0], "@")
@@ -299,7 +299,7 @@ func (a *app) resume(argv []string) error {
 	}
 	switch {
 	case len(found) == 0:
-		return fmt.Errorf("no work called %s on origin (agentctl resume lists it)", args[0])
+		return fmt.Errorf("no work called %s on origin (hagos resume lists it)", args[0])
 	case len(found) > 1:
 		var names []string
 		for _, w := range found {
@@ -309,7 +309,7 @@ func (a *app) resume(argv []string) error {
 	}
 	w := found[0]
 	if inFleet[w.Machine] && !a.o.force {
-		return fmt.Errorf("%s is still in the fleet, and the work is there: agentctl go %s@%s. If the machine is gone, remove it first (agentctl machine remove %s), or pass --force",
+		return fmt.Errorf("%s is still in the fleet, and the work is there: hagos go %s@%s. If the machine is gone, remove it first (hagos machine remove %s), or pass --force",
 			w.Machine, path.Base(w.Branch), w.Machine, w.Machine)
 	}
 	commit, when, err := git.FetchWip(r.Primary, w.Ref)

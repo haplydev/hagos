@@ -43,7 +43,7 @@ func saveState(st state) error {
 	return writeFileAtomic(stateFile(), data, 0o644)
 }
 
-// repo is one repo agentctl knows, as agentctl repos -o json gives it.
+// repo is one repo Hagos knows, as hagos repos -o json gives it.
 type repo struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
@@ -539,12 +539,12 @@ func shorten(text string, n int) string {
 	if cut <= 0 {
 		cut = n
 	}
-	return strings.TrimSpace(text[:cut]) + "\n… (agentctl digest shows all of it)"
+	return strings.TrimSpace(text[:cut]) + "\n… (hagos digest shows all of it)"
 }
 
 // fullText is the saved digest: the summary, then any repo that could not be read.
 func (d digest) fullText(now time.Time) string {
-	return d.head(now) + "\n\n" + d.body() + d.attachments("agentctl digest open")
+	return d.head(now) + "\n\n" + d.body() + d.attachments("hagos digest open")
 }
 
 // attachments says how many pictures and videos from the PRs the page has,

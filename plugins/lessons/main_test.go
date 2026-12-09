@@ -12,23 +12,23 @@ import (
 	"time"
 )
 
-// fake is agentctl, gh, git and claude.
+// fake is Hagos, gh, git and claude.
 type fake struct {
-	review     string // what agentctl review --show -o json prints
+	review     string // what hagos review --show -o json prints
 	reviewErr  error
 	gh         map[string]string // gh api path → output
 	ghErr      error
 	model      string
 	models     []string // answers in turn, before model
 	modelErr   error
-	repos      string            // agentctl repos -o json
+	repos      string            // hagos repos -o json
 	origins    map[string]string // checkout → origin URL
-	archive    string            // agentctl archive show -o json
+	archive    string            // hagos archive show -o json
 	archiveErr error
 
 	calls    []string
 	asked    []string // stdin claude got
-	notified []string // stdin agentctl notify got
+	notified []string // stdin hagos notify got
 }
 
 func (f *fake) world() *world {
@@ -63,12 +63,12 @@ func (f *fake) world() *world {
 			f.notified = append(f.notified, stdin)
 			return "", nil
 		case args[0] == "review":
-			f.calls = append(f.calls, "agentctl review "+strings.Join(args[1:], " "))
+			f.calls = append(f.calls, "hagos review "+strings.Join(args[1:], " "))
 			return f.review, f.reviewErr
 		case args[0] == "repos":
 			return f.repos, nil
 		case args[0] == "archive":
-			f.calls = append(f.calls, "agentctl "+strings.Join(args, " "))
+			f.calls = append(f.calls, "hagos "+strings.Join(args, " "))
 			return f.archive, f.archiveErr
 		}
 		return "", errors.New("unexpected " + name + " " + strings.Join(args, " "))
@@ -77,8 +77,8 @@ func (f *fake) world() *world {
 
 func setup(t *testing.T, conf string) config {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", conf)
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_CONFIG", conf)
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -130,8 +130,8 @@ func TestReviewEventKeepsTheFindingsWithTheirText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The worktree may be on another machine: agentctl finds it there.
-	if len(f.calls) != 1 || f.calls[0] != "agentctl review eng-1@vm-1 --show -o json" {
+	// The worktree may be on another machine: Hagos finds it there.
+	if len(f.calls) != 1 || f.calls[0] != "hagos review eng-1@vm-1 --show -o json" {
 		t.Errorf("calls = %v", f.calls)
 	}
 	fs := kept(t, "o/myapp")
@@ -142,7 +142,7 @@ func TestReviewEventKeepsTheFindingsWithTheirText(t *testing.T) {
 		t.Errorf("log = %q", log)
 	}
 
-	// The same event again (agentctl delivers at least once), or a
+	// The same event again (Hagos delivers at least once), or a
 	// re-review that finds the same, counts once.
 	if _, err := handle(t, f, cfg, reviewEvent("README not updated", "No test for the failure path")); err != nil {
 		t.Fatal(err)
@@ -254,7 +254,7 @@ func TestMergedKeepsTheBotsComments(t *testing.T) {
 		t.Errorf("line comment = %+v", fs[1])
 	}
 	// A person's comment that starts a thread; not the reply in it, and
-	// not the agent's answer agentctl posted as you.
+	// not the agent's answer Hagos posted as you.
 	if fs[2].From != "kari" || fs[2].Title != "Use the logger here, not fmt.Println." || fs[2].Kind != kindMistake {
 		t.Errorf("person's comment = %+v", fs[2])
 	}
@@ -283,7 +283,7 @@ func TestMergedKeepsTheBotsComments(t *testing.T) {
 	cfg = setup(t, "")
 	f.ghErr = errors.New("gh api: HTTP 502")
 	if _, err := handle(t, f, cfg, ev); err == nil {
-		t.Error("want an error, so agentctl tries again")
+		t.Error("want an error, so Hagos tries again")
 	}
 }
 
@@ -551,9 +551,9 @@ type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
 
-// When agentctl stops reading, the watch stops, and the findings stay
+// When Hagos stops reading, the watch stops, and the findings stay
 // unused for the next start.
-func TestWeeklyRunWhenAgentctlStopsReading(t *testing.T) {
+func TestWeeklyRunWhenHagosStopsReading(t *testing.T) {
 	cfg := setup(t, "")
 	fs := addFindings(t, "o/myapp", "a", "b")
 	f := &fake{model: groupsJSON(map[string][]finding{"x": fs})}
@@ -620,7 +620,7 @@ func TestConfig(t *testing.T) {
 		t.Errorf("defaults = %+v", cfg)
 	}
 	for _, bad := range []string{`{"day":"mo"}`, `{"day":"someday"}`, `{"hour":24}`, `{"hour":-1}`, `{"model":"--x"}`, `{"min":"x"}`} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", bad)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", bad)
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("%s: want an error", bad)
 		}
@@ -655,7 +655,7 @@ func TestDescribe(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &d); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.URLs) != 1 || d.URLs[0] != `^https://agentctl\.invalid/lessons/` || strings.Join(d.Events, ",") != "started,review,merged,destroyed" {
+	if len(d.URLs) != 1 || d.URLs[0] != `^https://hagos\.invalid/lessons/` || strings.Join(d.Events, ",") != "started,review,merged,destroyed" {
 		t.Errorf("describe = %s", out.String())
 	}
 }

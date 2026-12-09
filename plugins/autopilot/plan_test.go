@@ -13,7 +13,7 @@ import (
 
 // planAgent is an agent on eng-1 that waits on its plan, under plan_gate.
 func planAgent(text string, confidence int) info {
-	in := stoppedAgent("My plan is in .agentctl/plan.md. I wait for a go-ahead.")
+	in := stoppedAgent("My plan is in .hagos/plan.md. I wait for a go-ahead.")
 	in.GitHub, in.PlanGate = "o/myapp", "unattended"
 	in.Plan = &plan{Text: text, At: time.Now().Add(-time.Minute).UTC(), Confidence: confidence, Ready: true}
 	return in
@@ -50,7 +50,7 @@ func TestPlanGo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agentctl info eng-1@mac", "agentctl plugin lessons notes o/myapp -o json", "claude", "agentctl prompt eng-1@mac"}
+	want := []string{"hagos info eng-1@mac", "hagos plugin lessons notes o/myapp -o json", "claude", "hagos prompt eng-1@mac"}
 	if !slices.Equal(f.calls, want) {
 		t.Fatalf("calls = %q, want %q", f.calls, want)
 	}
@@ -75,7 +75,7 @@ func TestPlanGo(t *testing.T) {
 
 	// done again when you look: the plan is judged once.
 	f.calls = nil
-	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil || !slices.Equal(f.calls, []string{"agentctl info eng-1@mac"}) {
+	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil || !slices.Equal(f.calls, []string{"hagos info eng-1@mac"}) {
 		t.Errorf("the same plan again: %v, calls %q", err, f.calls)
 	}
 
@@ -137,7 +137,7 @@ func TestPlanLowConfidence(t *testing.T) {
 		if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(f.calls, []string{"agentctl info eng-1@mac", "agentctl notify"}) || !strings.Contains(f.notices[0], why) {
+		if !slices.Equal(f.calls, []string{"hagos info eng-1@mac", "hagos notify"}) || !strings.Contains(f.notices[0], why) {
 			t.Errorf("confidence %d: calls %q, notices %q", conf, f.calls, f.notices)
 		}
 	}
@@ -159,7 +159,7 @@ func TestPlanTruncated(t *testing.T) {
 	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.calls, []string{"agentctl info eng-1@mac", "agentctl notify"}) || !strings.Contains(f.notices[0], "longer than agentctl gives") {
+	if !slices.Equal(f.calls, []string{"hagos info eng-1@mac", "hagos notify"}) || !strings.Contains(f.notices[0], "longer than Hagos gives") {
 		t.Errorf("calls %q, notices %q", f.calls, f.notices)
 	}
 	var out bytes.Buffer
@@ -171,7 +171,7 @@ func TestPlanTruncated(t *testing.T) {
 // Without lessons there are no notes, and the gate works without them.
 func TestPlanWithoutNotes(t *testing.T) {
 	for name, f := range map[string]*fake{
-		"no lessons":   {notesErr: errors.New(`agentctl plugin: "agentctl-lessons" not found`)},
+		"no lessons":   {notesErr: errors.New(`hagos plugin: "hagos-lessons" not found`)},
 		"bad JSON":     {notes: "Usage: ..."},
 		"no notes yet": {notes: `{"repo":"o/myapp","notes":[]}`},
 	} {
@@ -205,7 +205,7 @@ func TestPlanOrShip(t *testing.T) {
 
 	for name, change := range map[string]func(*info){
 		"gate off":        func(in *info) { in.PlanGate = "off" },
-		"older agentctl":  func(in *info) { in.PlanGate = "" },
+		"older Hagos":     func(in *info) { in.PlanGate = "" },
 		"plan answered":   func(in *info) { in.Plan.Ready = false },
 		"no plan written": func(in *info) { in.Plan = nil },
 	} {
@@ -234,16 +234,16 @@ func TestPlanOrShip(t *testing.T) {
 	}
 }
 
-// A step that fails leaves nothing marked, and the error makes agentctl
+// A step that fails leaves nothing marked, and the error makes Hagos
 // try the event again.
 func TestPlanFailures(t *testing.T) {
 	cfg := setup(t)
-	// The notification is best effort: agentctl notify may have shown it
+	// The notification is best effort: hagos notify may have shown it
 	// before it failed, and the watch says "has a plan ready" anyway. A
 	// try again would ask the model and show it twice.
-	f := &fake{info: planAgent("Fix it.\nconfidence: 5/5", 5), notes: repoNotes, model: `{"go": false, "why": "unsure"}`, notifyErr: errors.New("agentctl notify: signal: killed")}
+	f := &fake{info: planAgent("Fix it.\nconfidence: 5/5", 5), notes: repoNotes, model: `{"go": false, "why": "unsure"}`, notifyErr: errors.New("hagos notify: signal: killed")}
 	log, err := handle(t, f, cfg, doneEvent(loopLabels))
-	if err != nil || !strings.Contains(log, "but the notification: agentctl notify: signal: killed") {
+	if err != nil || !strings.Contains(log, "but the notification: hagos notify: signal: killed") {
 		t.Fatalf("a failed notification: %v, log %q", err, log)
 	}
 	if wt := planState(t); len(wt.Plans) != 1 || wt.PlanGo {
@@ -338,17 +338,17 @@ func TestParseVerdict(t *testing.T) {
 }
 
 func TestPlanConfigAndCheck(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"plan":false,"min_confidence":5}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"plan":false,"min_confidence":5}`)
 	cfg, err := loadConfig()
 	if err != nil || cfg.plans() || cfg.MinConfidence != 5 {
 		t.Errorf("%+v, %v", cfg, err)
 	}
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{}`)
 	if cfg, err := loadConfig(); err != nil || !cfg.plans() || cfg.MinConfidence != 4 {
 		t.Errorf("defaults: %+v, %v", cfg, err)
 	}
 	for _, bad := range []string{`{"min_confidence":6}`, `{"min_confidence":-1}`, `{"plan":"yes"}`} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", bad)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", bad)
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("%s: no error", bad)
 		}

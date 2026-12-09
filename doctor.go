@@ -18,17 +18,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/phone"
-	"github.com/hanse/agentctl/internal/proxy"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/proxy"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
-// doctor checks everything agentctl relies on and says how to fix what is
+// doctor checks everything Hagos relies on and says how to fix what is
 // missing. It changes nothing.
 type doctorReport struct {
 	fails, warns int
@@ -59,16 +59,23 @@ func (d *doctorReport) Fail(msg, fix string) { d.fail(msg, fix) }
 
 func (a *app) doctor() error {
 	d := &doctorReport{}
-	fmt.Println("agentctl doctor")
+	fmt.Println("hagos doctor")
 
 	d.section("Tools")
 	self, _ := os.Executable()
-	if onPath, err := exec.LookPath("agentctl"); err != nil {
-		d.warn("agentctl is not on your PATH", "add ~/.local/bin to PATH, or run make install")
+	if onPath, err := exec.LookPath("hagos"); err != nil {
+		d.warn("hagos is not on your PATH", "add ~/.local/bin to PATH, or run make install")
 	} else if !config.SamePath(onPath, self) {
-		d.warn("agentctl on your PATH is "+config.Tilde(onPath)+", not this build ("+config.Tilde(self)+")", "run make install")
+		d.warn("hagos on your PATH is "+config.Tilde(onPath)+", not this build ("+config.Tilde(self)+")", "run make install")
 	} else {
-		d.ok("agentctl " + config.Tilde(self))
+		d.ok("hagos " + config.Tilde(self))
+	}
+	if home, _ := os.UserHomeDir(); runtime.GOOS == "darwin" {
+		for _, label := range []string{oldWatchLabel, oldUsageLabel} {
+			if p := filepath.Join(home, "Library", "LaunchAgents", label+".plist"); fileExists(p) {
+				d.warn(config.Tilde(p)+" is from before Hagos", "make install moves it (hagos __migrate)")
+			}
+		}
 	}
 	d.checkBackend(a.h)
 	d.tool("git", []string{"--version"}, true, "brew install git", "")
@@ -85,12 +92,12 @@ func (a *app) doctor() error {
 		d.tool("hunk", []string{"--version"}, false, "brew install hunk", "for the diff tab in new worktrees")
 	} else {
 		d.ok("on Linux: no local names or notifications here (the hub has them)")
-		tools := append([]string{"agentctl"}, requiredKinds...)
+		tools := append([]string{"hagos"}, requiredKinds...)
 		if missing, err := shellMisses(tools); err != nil {
 			d.warn("could not check what agents' shell finds: "+err.Error(), "check that $SHELL runs and ~/.bashrc does not wait for input")
 		} else if len(missing) > 0 {
 			d.fail("agents' shell does not find "+strings.Join(missing, ", ")+" (a new interactive shell with only the system PATH, as Herdr starts it)",
-				"agentctl machine sync on the hub (it puts ~/.local/bin in ~/.bashrc), or add their folder to PATH in ~/.bashrc")
+				"hagos machine sync on the hub (it puts ~/.local/bin in ~/.bashrc), or add their folder to PATH in ~/.bashrc")
 		} else {
 			d.ok("agents' shell finds " + strings.Join(tools, ", "))
 		}
@@ -101,7 +108,7 @@ func (a *app) doctor() error {
 			d.ok(k)
 		}
 		if secrets["CLAUDE_CODE_OAUTH_TOKEN"] == "" {
-			d.warn("no CLAUDE_CODE_OAUTH_TOKEN: Claude asks to log in", "on the hub: agentctl machine tokens <account>, then agentctl machine sync")
+			d.warn("no CLAUDE_CODE_OAUTH_TOKEN: Claude asks to log in", "on the hub: hagos machine tokens <account>, then hagos machine sync")
 		}
 		home, _ := os.UserHomeDir()
 		for _, rc := range []string{".bashrc", ".zshrc"} {
@@ -112,20 +119,20 @@ func (a *app) doctor() error {
 	}
 
 	d.section("Config")
-	var ignored []string // keys of hub.toml this agentctl skips
+	var ignored []string // keys of hub.toml this Hagos skips
 	home := filepath.Join(config.ConfigHome(), "config.toml")
 	homeText, err := os.ReadFile(home)
 	ownSections := config.SectionNames(string(homeText))
 	hubText, hubErr := os.ReadFile(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if hubErr == nil {
 		first, _, _ := strings.Cut(string(hubText), "\n")
-		d.ok(config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)) + ": " + config.FirstNonEmpty(strings.TrimPrefix(first, "# agentctl "), "the hub's config"))
+		d.ok(config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)) + ": " + config.FirstNonEmpty(strings.TrimPrefix(first, "# Hagos "), "the hub's config"))
 		homeText = append(append(homeText, '\n'), hubText...)
 	}
 	if os.IsNotExist(err) && hubErr != nil {
-		d.warn("no "+config.Tilde(home)+" (defaults only)", "agentctl config init, in a repo you use")
+		d.warn("no "+config.Tilde(home)+" (defaults only)", "hagos config init, in a repo you use")
 	} else if cfg, loadErr := config.Load(&git.Repo{}); loadErr != nil {
-		d.fail("config does not load: "+loadErr.Error(), "agentctl config edit")
+		d.fail("config does not load: "+loadErr.Error(), "hagos config edit")
 	} else {
 		if !os.IsNotExist(err) {
 			d.ok(config.Tilde(home) + " loads")
@@ -154,7 +161,7 @@ func (a *app) doctor() error {
 			continue
 		}
 		if cfg, err := config.Load(r); err != nil {
-			d.fail(fmt.Sprintf("[repos.%s] does not load: %v", name, err), "agentctl config edit")
+			d.fail(fmt.Sprintf("[repos.%s] does not load: %v", name, err), "hagos config edit")
 		} else {
 			d.ok(fmt.Sprintf("[repos.%s] → %s", name, config.Tilde(r.Primary)))
 			ignored = append(ignored, cfg.Ignored...)
@@ -175,10 +182,10 @@ func (a *app) doctor() error {
 	if !mac {
 		d.checkSystemd()
 	} else if _, err := os.Stat(plist); err != nil {
-		d.warn("not set up to start at login", "agentctl watch --install")
+		d.warn("not set up to start at login", "hagos watch --install")
 	} else if out, err := exec.Command("plutil", "-extract", "ProgramArguments.0", "raw", plist).Output(); err == nil {
 		if bin := strings.TrimSpace(string(out)); !config.SamePath(bin, self) {
-			d.warn("the LaunchAgent runs "+config.Tilde(bin)+", not this build", "agentctl watch --install")
+			d.warn("the LaunchAgent runs "+config.Tilde(bin)+", not this build", "hagos watch --install")
 		} else {
 			d.ok("starts at login (" + watchLabel + ")")
 		}
@@ -190,9 +197,9 @@ func (a *app) doctor() error {
 			d.checkHTTPS(a.cfg.HTTPSPort)
 		}
 	} else if !mac {
-		d.fail("not running: no auto reviews, and the hub sees no changes from here", "agentctl watch --install (log: journalctl --user -u "+systemdUnit+")")
+		d.fail("not running: no auto reviews, and the hub sees no changes from here", "hagos watch --install (log: journalctl --user -u "+systemdUnit+")")
 	} else {
-		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "agentctl watch --install (or check ~/Library/Logs/agentctl-watch.log)")
+		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "hagos watch --install (or check ~/Library/Logs/hagos-watch.log)")
 	}
 
 	if mac {
@@ -205,17 +212,17 @@ func (a *app) doctor() error {
 	d.section("Agent skill and extension (destroy, ship, review from inside a worktree)")
 	for _, f := range agentFiles() {
 		if data, err := os.ReadFile(f.path); err != nil {
-			d.warn("not installed at "+config.Tilde(f.path), "start any agent with agentctl, or run make install")
+			d.warn("not installed at "+config.Tilde(f.path), "start any agent with Hagos, or run make install")
 		} else if string(data) != f.text {
-			d.warn("out of date at "+config.Tilde(f.path), "start any agent with agentctl, or run make install")
+			d.warn("out of date at "+config.Tilde(f.path), "start any agent with Hagos, or run make install")
 		} else {
 			d.ok("installed at " + config.Tilde(f.path))
 		}
 	}
 
-	d.section("Tailscale (agentctl share)")
+	d.section("Tailscale (hagos share)")
 	if _, err := exec.LookPath("tailscale"); err != nil {
-		d.warn("tailscale not found, so agentctl share does not work", "brew install tailscale, or the Tailscale app")
+		d.warn("tailscale not found, so hagos share does not work", "brew install tailscale, or the Tailscale app")
 	} else if name, err := tailnetName(); err != nil {
 		d.warn(err.Error(), "")
 	} else {
@@ -223,7 +230,7 @@ func (a *app) doctor() error {
 		if served := servedPorts(); served[phone.TailPort] {
 			d.ok(fmt.Sprintf("phone app: https://%s:%d", name, phone.TailPort))
 		} else {
-			d.ok("phone app is off (agentctl phone turns it on)")
+			d.ok("phone app is off (hagos phone turns it on)")
 		}
 	}
 
@@ -233,9 +240,9 @@ func (a *app) doctor() error {
 
 	if mac {
 		d.section("Shell completion")
-		comp := filepath.Join(os.Getenv("HOME"), ".local", "share", "zsh", "site-functions", "_agentctl")
+		comp := filepath.Join(os.Getenv("HOME"), ".local", "share", "zsh", "site-functions", "_hagos")
 		if data, err := os.ReadFile(comp); err != nil {
-			d.warn("zsh completion is not installed", "make install, or agentctl completion zsh > <dir in $fpath>/_agentctl")
+			d.warn("zsh completion is not installed", "make install, or hagos completion zsh > <dir in $fpath>/_hagos")
 		} else if string(data) != zshCompletion {
 			d.warn("zsh completion is out of date", "make install")
 		} else {
@@ -246,6 +253,9 @@ func (a *app) doctor() error {
 	if a.r != nil {
 		d.section("This repo: " + a.r.Name)
 		d.checkRepo(a.r, a.cfg)
+		if filepath.Base(config.RepoConfigPath(a.r.Primary)) == config.OldRepoConfigFile {
+			d.warn(config.OldRepoConfigFile+" is the name from before Hagos; it is still read", "git mv "+config.OldRepoConfigFile+" "+config.RepoConfigFile+", and commit it")
+		}
 		if _, err := config.Load(a.r); config.IsWorktreeConfigError(err) {
 			d.fail("the options of this worktree do not load: "+err.Error(), "fix or delete that file")
 		}
@@ -276,13 +286,13 @@ func (d *doctorReport) checkLogs(checks []usage.LogCheck) {
 	if len(checks) == 0 {
 		return
 	}
-	d.section("Session logs (cost, last_reply, agentctl usage)")
+	d.section("Session logs (cost, last_reply, hagos usage)")
 	for _, c := range checks {
 		h, _ := harness.For(c.Tool)
 		name := fmt.Sprintf("%s (%s)", h.Name, h.Tier)
-		fix := "update agentctl (make install); if it is current, " + h.Name + " changed its log format: open an issue in agentctl"
+		fix := "update Hagos (make install); if it is current, " + h.Name + " changed its log format: open an issue in Hagos"
 		if len(c.Parsed) == 0 {
-			d.warn(fmt.Sprintf("%s: none of its %d newest logs has replies agentctl can read, so it shows no cost for them", name, c.Logs), fix)
+			d.warn(fmt.Sprintf("%s: none of its %d newest logs has replies Hagos can read, so it shows no cost for them", name, c.Logs), fix)
 			continue
 		}
 		reply := hooksFor(h.Kind).reply
@@ -291,14 +301,14 @@ func (d *doctorReport) checkLogs(checks []usage.LogCheck) {
 			continue
 		}
 		if !slices.ContainsFunc(c.Parsed, func(path string) bool { return readsReply(reply, replyLog(path)) }) {
-			d.warn(fmt.Sprintf("%s: its newest logs have cost, but no reply agentctl can read, so info has no last_reply", name), fix)
+			d.warn(fmt.Sprintf("%s: its newest logs have cost, but no reply Hagos can read, so info has no last_reply", name), fix)
 			continue
 		}
 		d.ok(fmt.Sprintf("%s: %d of its %d newest logs parse, with replies", name, len(c.Parsed), c.Logs))
 	}
 }
 
-// readsReply tells whether a log has an answer agentctl can read: to the
+// readsReply tells whether a log has an answer Hagos can read: to the
 // last prompt, or to the first, as a session often ends with a prompt that
 // got no answer before it was closed.
 func readsReply(reply func(path, sent string) (logTurn, bool), path string) bool {
@@ -334,10 +344,10 @@ func replyLog(path string) string {
 
 // agent checks the CLI of a harness, by its herdr kind. The repo's config
 // may name any program, like ./probe in the checkout, so only harnesses
-// agentctl knows are run.
+// Hagos knows are run.
 func (d *doctorReport) agent(kind string) {
 	if !harness.Has(kind) {
-		d.warn(fmt.Sprintf("harness %q is not one agentctl knows (%s), so doctor does not run it", kind, strings.Join(harness.Names(), ", ")),
+		d.warn(fmt.Sprintf("harness %q is not one Hagos knows (%s), so doctor does not run it", kind, strings.Join(harness.Names(), ", ")),
 			"set harness or review_harness to one of them")
 		return
 	}
@@ -347,7 +357,7 @@ func (d *doctorReport) agent(kind string) {
 // checkHarnesses checks the agent CLIs: the one agents run, the one that
 // reviews, and the others that are installed. It gives the ones agents need
 // here: the agent, and the reviewer when reviews start by themselves
-// (auto_review). Else only agentctl review needs the reviewer: a warning.
+// (auto_review). Else only hagos review needs the reviewer: a warning.
 func (d *doctorReport) checkHarnesses(cfg config.Config) []string {
 	reviewKind := harness.Kind(cfg.ReviewHarness)
 	requiredKinds := []string{cfg.Kind()}
@@ -359,14 +369,14 @@ func (d *doctorReport) checkHarnesses(cfg config.Config) []string {
 	for _, kind := range requiredKinds {
 		d.agent(kind)
 		if h, ok := harness.For(kind); ok && h.SkillDir != "" && h.SkillPath(userHome) == "" {
-			d.warn(h.Name+" has not been set up yet, so it has no agentctl skill", "run "+h.Kind+" once and log in")
+			d.warn(h.Name+" has not been set up yet, so it has no Hagos skill", "run "+h.Kind+" once and log in")
 		}
 	}
 	switch {
 	case cfg.ReviewHarness == "" && cfg.Kind() != "codex":
 		d.tool("codex", []string{"--version"}, false, "", "reviews use it when installed; review_harness chooses")
 	case cfg.ReviewHarness != "" && !slices.Contains(shown, reviewKind):
-		d.tool(reviewKind, []string{"--version"}, false, "install the "+reviewKind+" CLI", "agentctl review uses it, as review_harness")
+		d.tool(reviewKind, []string{"--version"}, false, "install the "+reviewKind+" CLI", "hagos review uses it, as review_harness")
 		shown = append(shown, reviewKind)
 	}
 	// The other harnesses that are installed, so you know you can use them.
@@ -376,7 +386,7 @@ func (d *doctorReport) checkHarnesses(cfg config.Config) []string {
 		}
 		d.tool(h.Kind, []string{"--version"}, false, "", "use it with --harness "+h.Name)
 		if h.SkillDir != "" && h.SkillPath(userHome) == "" {
-			d.warn(h.Name+" has not been set up yet, so it has no agentctl skill", "run "+h.Kind+" once and log in")
+			d.warn(h.Name+" has not been set up yet, so it has no Hagos skill", "run "+h.Kind+" once and log in")
 		}
 	}
 	return requiredKinds
@@ -394,9 +404,9 @@ func shellMisses(tools []string) ([]string, error) {
 	home, _ := os.UserHomeDir()
 	var script strings.Builder
 	for _, t := range tools {
-		fmt.Fprintf(&script, "command -v %s >/dev/null 2>&1 || echo agentctl-missing:%s\n", config.ShellQuote(t), t)
+		fmt.Fprintf(&script, "command -v %s >/dev/null 2>&1 || echo hagos-missing:%s\n", config.ShellQuote(t), t)
 	}
-	script.WriteString("echo agentctl-shell-ok\n") // it ran to the end
+	script.WriteString("echo hagos-shell-ok\n") // it ran to the end
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, sh, "-ic", script.String())
@@ -409,12 +419,12 @@ func shellMisses(tools []string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s -ic: %w", sh, err)
 	}
-	if !strings.Contains(string(out), "agentctl-shell-ok") {
+	if !strings.Contains(string(out), "hagos-shell-ok") {
 		return nil, fmt.Errorf("%s -ic did not run the check", sh)
 	}
 	var missing []string
 	for line := range strings.Lines(string(out)) {
-		if t, ok := strings.CutPrefix(strings.TrimSpace(line), "agentctl-missing:"); ok {
+		if t, ok := strings.CutPrefix(strings.TrimSpace(line), "hagos-missing:"); ok {
 			missing = append(missing, t)
 		}
 	}
@@ -481,7 +491,7 @@ func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
 	case err != nil:
 		d.warn("auto_merge is on, but doctor could not read the required checks of "+branch+": "+err.Error(), "")
 	case n == 0:
-		d.warn("auto_merge is on, but "+branch+" has no required checks: agentctl cannot tell that CI ran, so it merges nothing",
+		d.warn("auto_merge is on, but "+branch+" has no required checks: Hagos cannot tell that CI ran, so it merges nothing",
 			"add required status checks to "+branch+" (Settings → Rules or Branches), or set autonomy = \"pr\"")
 	default:
 		d.ok(fmt.Sprintf("auto_merge waits for %s on %s", config.Plural(n, "required check"), branch))
@@ -520,11 +530,11 @@ func lines(s string) []string {
 // checkSystemd checks the watch service on Linux.
 func (d *doctorReport) checkSystemd() {
 	if _, err := os.Stat(systemdUnitPath()); err != nil {
-		d.warn("not set up to start at boot", "agentctl watch --install")
+		d.warn("not set up to start at boot", "hagos watch --install")
 		return
 	}
 	if out, _ := systemctl("is-enabled", systemdUnit).Output(); strings.TrimSpace(string(out)) != "enabled" {
-		d.warn(systemdUnit+" is not enabled", "agentctl watch --install")
+		d.warn(systemdUnit+" is not enabled", "hagos watch --install")
 	} else {
 		d.ok("starts at boot (" + systemdUnit + ")")
 	}
@@ -539,17 +549,17 @@ func (d *doctorReport) checkFleet(cfg config.Config) {
 	if len(others) == 0 {
 		return
 	}
-	d.section("Other machines (agentctl machine list)")
+	d.section("Other machines (hagos machine list)")
 	for _, res := range fleet.EachMachine(others, 10*time.Second, func(ctx context.Context, m fleet.Machine) (*fleet.NodeInfo, error) {
 		return fleet.FetchInfo(ctx, m, version)
 	}) {
 		switch {
 		case res.Err != nil:
-			d.warn(res.Err.Error(), "agentctl doctor --on "+res.Machine.Name)
+			d.warn(res.Err.Error(), "hagos doctor --on "+res.Machine.Name)
 		case !res.Val.Watch:
-			d.warn(res.Machine.Name+": its watch service is not running", "agentctl machine sync "+res.Machine.Name)
+			d.warn(res.Machine.Name+": its watch service is not running", "hagos machine sync "+res.Machine.Name)
 		default:
-			d.ok(fmt.Sprintf("%s: agentctl %s, %d agents", res.Machine.Name, res.Val.Version, res.Val.Agents))
+			d.ok(fmt.Sprintf("%s: Hagos %s, %d agents", res.Machine.Name, res.Val.Version, res.Val.Agents))
 		}
 	}
 	for name := range cfg.Machines {
@@ -581,8 +591,8 @@ func (a *app) doctorAll() error {
 	return nil
 }
 
-// checkBackend checks the backend agentctl uses here (the config's, or
-// AGENTCTL_BACKEND). Herdr tells more about its server than the others.
+// checkBackend checks the backend Hagos uses here (the config's, or
+// HAGOS_BACKEND). Herdr tells more about its server than the others.
 func (d *doctorReport) checkBackend(h mux.Mux) {
 	if hd, ok := h.(mux.Herdr); ok {
 		d.checkHerdr(hd)
@@ -624,14 +634,14 @@ func (d *doctorReport) checkHerdr(h mux.Herdr) {
 	}
 }
 
-// checkProxy asks the proxy for a name that does not exist: agentctl's own
+// checkProxy asks the proxy for a name that does not exist: Hagos' own
 // 404 page proves it answers on the port.
 func (d *doctorReport) checkProxy(port int) {
 	req, _ := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
-	req.Host = "agentctl-doctor.invalid"
+	req.Host = "hagos-doctor.invalid"
 	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
 	if err != nil {
-		d.fail(fmt.Sprintf("the proxy does not answer on port %d", port), "check ~/Library/Logs/agentctl-watch.log (is something else on the port?)")
+		d.fail(fmt.Sprintf("the proxy does not answer on port %d", port), "check ~/Library/Logs/hagos-watch.log (is something else on the port?)")
 		return
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -655,9 +665,9 @@ func (d *doctorReport) checkProxy(port int) {
 		cancel()
 		switch {
 		case err != nil || len(addrs) == 0:
-			d.fail(host+" does not resolve", "restart the watch service: agentctl watch --install")
+			d.fail(host+" does not resolve", "restart the watch service: hagos watch --install")
 		case time.Since(start) > time.Second:
-			d.warn(fmt.Sprintf("%s resolves, but slowly (%s)", host, time.Since(start).Round(time.Millisecond)), "restart the watch service: agentctl watch --install")
+			d.warn(fmt.Sprintf("%s resolves, but slowly (%s)", host, time.Since(start).Round(time.Millisecond)), "restart the watch service: hagos watch --install")
 		default:
 			d.ok(host + " resolves")
 		}
@@ -676,7 +686,7 @@ func (d *doctorReport) checkRepo(r *git.Repo, cfg config.Config) {
 		d.ok("new branches start from origin/" + defaultBranch(&target{repo: r}))
 	}
 	if len(cfg.Sources) < 2 {
-		d.warn("no config for this repo: only ports in .env files are detected", "agentctl config init")
+		d.warn("no config for this repo: only ports in .env files are detected", "hagos config init")
 	}
 	d.ok("autonomy: " + cfg.AutonomyLine())
 	d.ok("plan_gate: " + cfg.PlanGateLine())
@@ -695,9 +705,9 @@ func (d *doctorReport) checkRepo(r *git.Repo, cfg config.Config) {
 	}
 	switch {
 	case cfg.Dev == "":
-		d.warn("no dev command: agentctl dev does not work here", "set dev in the config")
+		d.warn("no dev command: hagos dev does not work here", "set dev in the config")
 	case cfg.WebPort == "":
-		d.warn("no web_port: agentctl dev works, but without a local name", "set web_port in the config")
+		d.warn("no web_port: hagos dev works, but without a local name", "set web_port in the config")
 	default:
 		d.ok(fmt.Sprintf("dev: %s, served at %s", cfg.Dev, cfg.WebURL(config.HostName(r.Name, "<name>"))))
 	}
@@ -727,7 +737,7 @@ func uniq(list []string) []string {
 	return out
 }
 
-// checkHTTPS makes sure the https proxy answers with agentctl's certificate
+// checkHTTPS makes sure the https proxy answers with Hagos' certificate
 // and that macOS trusts it.
 func (d *doctorReport) checkHTTPS(port int) {
 	ca, err := proxy.LoadOrCreateCA()
@@ -738,9 +748,9 @@ func (d *doctorReport) checkHTTPS(port int) {
 	pool := x509.NewCertPool()
 	pool.AddCert(ca.Cert)
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", fmt.Sprintf("127.0.0.1:%d", port),
-		&tls.Config{RootCAs: pool, ServerName: "agentctl-doctor.local"})
+		&tls.Config{RootCAs: pool, ServerName: "hagos-doctor.local"})
 	if err != nil {
-		d.fail(fmt.Sprintf("https does not answer on port %d: %v", port, err), "agentctl watch --install (check ~/Library/Logs/agentctl-watch.log)")
+		d.fail(fmt.Sprintf("https does not answer on port %d: %v", port, err), "hagos watch --install (check ~/Library/Logs/hagos-watch.log)")
 		return
 	}
 	conn.Close()
@@ -751,9 +761,9 @@ func (d *doctorReport) checkHTTPS(port int) {
 			d.warn("command line tools (Node, Python, HTTPie) do not trust it yet", "add to your shell profile:\n      "+strings.ReplaceAll(proxy.ShellTrustLines(), "\n", "\n      "))
 		}
 		if missing := proxy.FirefoxMissingKeychain(); len(missing) > 0 {
-			d.warn("Firefox does not trust the macOS keychain in profile(s) "+strings.Join(missing, ", "), "agentctl watch --trust, then restart Firefox")
+			d.warn("Firefox does not trust the macOS keychain in profile(s) "+strings.Join(missing, ", "), "hagos watch --trust, then restart Firefox")
 		}
 	} else {
-		d.warn("macOS does not trust agentctl's CA yet, so browsers warn on https://…local", "agentctl watch --trust")
+		d.warn("macOS does not trust Hagos' CA yet, so browsers warn on https://…local", "hagos watch --trust")
 	}
 }

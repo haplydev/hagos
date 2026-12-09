@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // An agent's ship (no terminal) keeps to the repo's autonomy: no push under
@@ -24,7 +24,7 @@ func TestCapShip(t *testing.T) {
 	cases := []struct {
 		level     string
 		terminal  bool
-		agentTab  bool // AGENTCTL_AGENT is set: the harness gave the agent a terminal
+		agentTab  bool // HAGOS_AGENT is set: the harness gave the agent a terminal
 		pr        *pullRequest
 		wantErr   string
 		wantDraft bool
@@ -77,10 +77,10 @@ func TestAgentEnv(t *testing.T) {
 func TestReposJSONAutonomy(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
-	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[repos.a]\nautonomy = \"pr\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
+	os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("[repos.a]\nautonomy = \"pr\"\n"), 0o644)
 	dirs := map[string]string{"a": t.TempDir(), "b": t.TempDir(), "broken": t.TempDir()}
-	os.WriteFile(filepath.Join(dirs["broken"], ".agentctl.toml"), []byte("autonomy = \"yolo\"\n"), 0o644)
+	os.WriteFile(filepath.Join(dirs["broken"], ".hagos.toml"), []byte("autonomy = \"yolo\"\n"), 0o644)
 	var b strings.Builder
 	if err := reposJSON(&b, []config.KnownRepo{{Name: "a", Path: dirs["a"]}, {Name: "b", Path: dirs["b"]}, {Name: "broken", Path: dirs["broken"]}}, ""); err != nil {
 		t.Fatal(err)

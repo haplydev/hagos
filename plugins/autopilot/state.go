@@ -34,11 +34,11 @@ const (
 )
 
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "autopilot")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "autopilot")
 }
 
 func stateFile() string { return filepath.Join(stateDir(), stateName) }

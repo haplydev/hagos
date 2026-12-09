@@ -20,15 +20,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
-// The fleet: agentctl on more than one machine. Every machine runs its own
-// agentctl, herdr server and watch service, and owns its worktrees, ports,
+// The fleet: Hagos on more than one machine. Every machine runs its own
+// Hagos, herdr server and watch service, and owns its worktrees, ports,
 // reviews and destroys. The machine you type on (the hub) talks to the others
-// through `ssh <machine> agentctl ...`, or the node API their agentctl
+// through `ssh <machine> hagos ...`, or the node API their Hagos
 // serves (api.go), so nothing has to be kept in sync. The machines are
 // herdr's saved machines (herdr machine add); config for them goes in
 // [machines.<label>]. See docs/fleet-plan.md.
@@ -53,7 +53,7 @@ type Machine struct {
 // LocalName is this machine's name in the fleet: its short host name, or
 // on a machine a hub runs, the name the hub knows it by.
 func LocalName() string {
-	if n := os.Getenv("AGENTCTL_MACHINE"); n != "" {
+	if n := config.Getenv("HAGOS_MACHINE"); n != "" {
 		return n
 	}
 	localNameOnce.Do(func() {
@@ -120,7 +120,7 @@ type HerdrMachine struct {
 
 // HerdrMachines queries herdr for its saved remote machines.
 func HerdrMachines() ([]HerdrMachine, error) {
-	if fake := os.Getenv("AGENTCTL_MACHINES"); fake != "" { // tests
+	if fake := config.Getenv("HAGOS_MACHINES"); fake != "" { // tests
 		var list []HerdrMachine
 		return list, json.Unmarshal([]byte(fake), &list)
 	}
@@ -139,7 +139,7 @@ func HerdrMachines() ([]HerdrMachine, error) {
 }
 
 // Machines lists the fleet: this machine first, then herdr's enabled saved
-// machines that have a [machines.<label>] section (agentctl machine add
+// machines that have a [machines.<label>] section (hagos machine add
 // writes it), so machines saved for herdr alone are left alone, then the
 // machines that joined by themselves (members.go). A node (run by a hub)
 // only knows itself.
@@ -225,7 +225,7 @@ func FindMachine(cfg config.Config, name string) (Machine, error) {
 	for _, m := range all {
 		names = append(names, m.Name)
 	}
-	return Machine{}, fmt.Errorf("no machine called %q (machines: %s; add one with agentctl machine add)", name, strings.Join(names, ", "))
+	return Machine{}, fmt.Errorf("no machine called %q (machines: %s; add one with hagos machine add)", name, strings.Join(names, ", "))
 }
 
 // MachinesFor is what --on and default_machine mean: one machine, a group
@@ -253,8 +253,8 @@ func MachinesFor(cfg config.Config, spec string) ([]Machine, error) {
 	return nil, err
 }
 
-// IsNode tells whether a hub runs this agentctl.
-func IsNode() bool { return os.Getenv("AGENTCTL_PROTOCOL") != "" }
+// IsNode tells whether a hub runs this Hagos.
+func IsNode() bool { return config.Getenv("HAGOS_PROTOCOL") != "" }
 
 // HubName is how the hub names a worktree on this machine.
 func HubName(name string) string {
@@ -266,18 +266,18 @@ func HubName(name string) string {
 
 // CheckProtocol stops a node from acting on a hub it would misread.
 func CheckProtocol(version string) error {
-	p := os.Getenv("AGENTCTL_PROTOCOL")
+	p := config.Getenv("HAGOS_PROTOCOL")
 	if p == "" || p == strconv.Itoa(ProtocolVersion) {
 		return nil
 	}
-	return fmt.Errorf("agentctl on %s (%s) speaks protocol %d and the hub %s: run agentctl machine sync %s on the hub",
+	return fmt.Errorf("Hagos on %s (%s) speaks protocol %d and the hub %s: run hagos machine sync %s on the hub",
 		LocalName(), version, ProtocolVersion, p, LocalName())
 }
 
 // --- ssh ---
 
-// SSHProgram returns the ssh executable to invoke (overridable via AGENTCTL_SSH).
-func SSHProgram() string { return config.FirstNonEmpty(os.Getenv("AGENTCTL_SSH"), "ssh") }
+// SSHProgram returns the ssh executable to invoke (overridable via HAGOS_SSH).
+func SSHProgram() string { return config.FirstNonEmpty(config.Getenv("HAGOS_SSH"), "ssh") }
 
 // SSHArgs are the options for every connection: one shared connection per
 // machine (fast after the first call), short timeouts, and never a password
@@ -330,11 +330,11 @@ func SSHHost(target string) (host, port string) {
 	return host, u.Port()
 }
 
-// AgentctlCommand is the remote command that runs agentctl with args. It
+// HagosCommand is the remote command that runs Hagos with args. It
 // goes through the user's login shell, so PATH has ~/.local/bin and the
 // tools prepare commands use. interactive adds -i for what lives in
 // .zshrc/.bashrc (mise activate and the like); only with a terminal.
-func (m Machine) AgentctlCommand(interactive bool, args []string) string {
+func (m Machine) HagosCommand(interactive bool, args []string) string {
 	flags := "-l"
 	if interactive {
 		flags = "-i -l"
@@ -345,13 +345,13 @@ func (m Machine) AgentctlCommand(interactive bool, args []string) string {
 	}
 	// A login shell that is not sh-like (fish) cannot run "$@"; use sh then.
 	inner := `s=${SHELL:-/bin/sh}; case ${s##*/} in sh|bash|zsh|dash|ksh) ;; *) s=/bin/sh ;; esac; ` +
-		`exec "$s" ` + flags + ` -c 'exec "$HOME/.local/bin/agentctl" "$@"' agentctl ` + strings.Join(quoted, " ")
+		`exec "$s" ` + flags + ` -c 'exec "$HOME/.local/bin/hagos" "$@"' hagos ` + strings.Join(quoted, " ")
 	// The node learns its name in the fleet, and your branch prefix: branches
 	// are yours, not the login on that machine (ubuntu/eng-123).
-	env := "AGENTCTL_PROTOCOL=" + strconv.Itoa(ProtocolVersion) + " AGENTCTL_MACHINE=" + config.ShellQuote(m.Name) +
-		" AGENTCTL_BRANCH_PREFIX=" + config.ShellQuote(config.UserPrefix())
+	env := "HAGOS_PROTOCOL=" + strconv.Itoa(ProtocolVersion) + " HAGOS_MACHINE=" + config.ShellQuote(m.Name) +
+		" HAGOS_BRANCH_PREFIX=" + config.ShellQuote(config.UserPrefix())
 	if m.Session != "" && m.Session != "default" {
-		env += " AGENTCTL_HERDR_SESSION=" + config.ShellQuote(m.Session)
+		env += " HAGOS_HERDR_SESSION=" + config.ShellQuote(m.Session)
 	}
 	return "env " + env + " sh -c " + config.ShellQuote(inner)
 }
@@ -387,12 +387,12 @@ func (m Machine) SSHError(err error, stderr string) error {
 		return fmt.Errorf("%s did not answer in time", m.Name)
 	}
 	if stderr != "" {
-		return fmt.Errorf("%s: %s", m.Name, strings.TrimPrefix(stderr, "agentctl: "))
+		return fmt.Errorf("%s: %s", m.Name, strings.TrimPrefix(stderr, "hagos: "))
 	}
 	return fmt.Errorf("%s: %w", m.Name, err)
 }
 
-// Run runs agentctl on m with your terminal attached. This machine runs it
+// Run runs Hagos on m with your terminal attached. This machine runs it
 // directly.
 func (m Machine) Run(args ...string) error {
 	var cmd *exec.Cmd
@@ -407,7 +407,7 @@ func (m Machine) Run(args ...string) error {
 		// your .bashrc sets up (mise, nvm), with a terminal or without (the
 		// phone app, scripts).
 		tty := config.Interactive()
-		cmd = m.Cmd(context.Background(), tty, m.AgentctlCommand(true, args))
+		cmd = m.Cmd(context.Background(), tty, m.HagosCommand(true, args))
 		if !tty {
 			cmd.Stderr = noJobControl{os.Stderr}
 		}
@@ -421,7 +421,7 @@ func (m Machine) Run(args ...string) error {
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) && ee.ExitCode() != 255 {
-		return ErrAlreadyShown // the remote agentctl printed its own error
+		return ErrAlreadyShown // the remote Hagos printed its own error
 	}
 	return m.SSHError(err, stderr.String())
 }
@@ -449,7 +449,7 @@ func firstWriter(ws ...io.Writer) io.Writer {
 // ErrAlreadyShown is an error whose message the user has already seen.
 var ErrAlreadyShown = errors.New("")
 
-// Output runs agentctl on m and returns what it prints.
+// Output runs Hagos on m and returns what it prints.
 func (m Machine) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
 	var cmd *exec.Cmd
 	if m.Local {
@@ -459,12 +459,12 @@ func (m Machine) Output(ctx context.Context, stdin io.Reader, args ...string) ([
 		}
 		cmd = exec.CommandContext(ctx, self, args...)
 	} else {
-		cmd = m.Cmd(ctx, false, m.AgentctlCommand(false, args))
+		cmd = m.Cmd(ctx, false, m.HagosCommand(false, args))
 	}
 	return runCapture(m, cmd, stdin)
 }
 
-// Sh runs a plain shell script on m, for setup before agentctl is there.
+// Sh runs a plain shell script on m, for setup before Hagos is there.
 func (m Machine) Sh(ctx context.Context, stdin io.Reader, script string) ([]byte, error) {
 	if m.Local {
 		return runCapture(m, exec.CommandContext(ctx, "sh", "-c", script), stdin)
@@ -504,7 +504,7 @@ type NodeRepo struct {
 	Origin string `json:"origin,omitempty"`
 }
 
-// NodeInfo is the JSON response of `agentctl node info`.
+// NodeInfo is the JSON response of `hagos node info`.
 type NodeInfo struct {
 	Protocol int        `json:"protocol"`
 	Version  string     `json:"version"`
@@ -555,7 +555,7 @@ func FetchInfo(ctx context.Context, m Machine, version string) (*NodeInfo, error
 		}
 		info = NodeInfo{}
 		if err := json.Unmarshal(out, &info); err != nil {
-			return nil, fmt.Errorf("%s: unexpected answer from agentctl node info (an old agentctl? run agentctl machine sync %s)", m.Name, m.Name)
+			return nil, fmt.Errorf("%s: unexpected answer from hagos node info (an old Hagos? run hagos machine sync %s)", m.Name, m.Name)
 		}
 		info.Via = "ssh"
 	}
@@ -563,7 +563,7 @@ func FetchInfo(ctx context.Context, m Machine, version string) (*NodeInfo, error
 		SaveAPIAddr(m.Name, info.API)
 	}
 	if info.Protocol != ProtocolVersion {
-		return nil, fmt.Errorf("%s runs agentctl %s (protocol %d), this one is %s (protocol %d): run agentctl machine sync %s",
+		return nil, fmt.Errorf("%s runs Hagos %s (protocol %d), this one is %s (protocol %d): run hagos machine sync %s",
 			m.Name, info.Version, info.Protocol, version, ProtocolVersion, m.Name)
 	}
 	return &info, nil
@@ -593,7 +593,7 @@ func EachMachine[T any](ms []Machine, timeout time.Duration, f func(context.Cont
 	return out
 }
 
-// EventTask is what a worktree was started with, as .agentctl/task.json
+// EventTask is what a worktree was started with, as .hagos/task.json
 // keeps it.
 type EventTask struct {
 	Kind   string            `json:"kind"`
@@ -614,7 +614,7 @@ type ListPR struct {
 	Title  string `json:"title,omitempty"`
 }
 
-// ListRow is one line of agentctl list. -o json prints these; a hub reads
+// ListRow is one line of hagos list. -o json prints these; a hub reads
 // them from its other machines.
 type ListRow struct {
 	Machine     string  `json:"machine,omitempty"`
@@ -661,7 +661,7 @@ func (r ListRow) Matches(name string) bool {
 	return r.Name == name || r.Agent == name || r.Branch == name
 }
 
-// FetchRows fetches `agentctl list -o json --all` from m (over the node API
+// FetchRows fetches `hagos list -o json --all` from m (over the node API
 // when it has one) and caches the snapshot.
 func FetchRows(ctx context.Context, m Machine) ([]ListRow, error) {
 	var rows []ListRow
@@ -675,7 +675,7 @@ func FetchRows(ctx context.Context, m Machine) ([]ListRow, error) {
 		}
 		rows = nil
 		if err := json.Unmarshal(out, &rows); err != nil {
-			return nil, fmt.Errorf("%s: unexpected answer from agentctl list (run agentctl machine sync %s)", m.Name, m.Name)
+			return nil, fmt.Errorf("%s: unexpected answer from hagos list (run hagos machine sync %s)", m.Name, m.Name)
 		}
 	}
 	for i := range rows {
@@ -744,7 +744,7 @@ func FindRemote(cfg config.Config, name string) (Machine, error) {
 	case 1:
 		return found[0], nil
 	case 0:
-		msg := fmt.Sprintf("no agent or worktree matches %q (see agentctl list)", name)
+		msg := fmt.Sprintf("no agent or worktree matches %q (see hagos list)", name)
 		if len(down) > 0 {
 			msg += "; not checked, did not answer: " + strings.Join(down, ", ")
 		}
@@ -859,7 +859,7 @@ type PlaceOpts struct {
 	Now     bool          // --now: start even on a full machine
 	Look    bool          // -n: ask no machine for room, nothing starts
 	Claimed bool          // --claim: the caller (the queue) has the room already; ask for none
-	Version string        // this agentctl's
+	Version string        // this Hagos'
 	// LocalInfo is this machine's room now.
 	LocalInfo func() *NodeInfo
 	// TakeLocal asks this machine for room under its start lock (TakeRoom).

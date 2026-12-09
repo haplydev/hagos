@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// The session logs agentctl reads are the harnesses' own files, with no
+// The session logs Hagos reads are the harnesses' own files, with no
 // promise that they stay the same. When an update changes them, cost and
 // replies are not wrong with an error: they are $0 and missing. So doctor
 // reads the newest logs of each tool and says when none of them parse.
@@ -24,7 +24,7 @@ func isSubagentLog(path string) bool {
 type LogCheck struct {
 	Tool   string   // ToolClaude, ...
 	Logs   int      // logs read: the newest ones, at most n
-	Parsed []string // of them, those with replies agentctl reads, newest first
+	Parsed []string // of them, those with replies Hagos reads, newest first
 }
 
 // CheckLogs reads the n newest logs of each tool in sources, not counting

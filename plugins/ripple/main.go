@@ -1,9 +1,9 @@
-// Command agentctl-ripple is the agentctl plugin that carries a library
+// Command hagos-ripple is the hagos plugin that carries a library
 // change over to the apps that use it. It looks for new versions of the npm
 // packages you name, finds the repos whose package.json uses them, and
 // starts one agent per app to upgrade, read what changed, and fix what
-// breaks. It talks to agentctl as docs/plugins-plan.md says, and does not
-// import agentctl.
+// breaks. It talks to Hagos as docs/plugins-plan.md says, and does not
+// import Hagos.
 package main
 
 import (
@@ -20,24 +20,24 @@ import (
 	"syscall"
 )
 
-const usage = `agentctl-ripple: the agentctl plugin that carries a library change over to the apps that use it
+const usage = `hagos-ripple: the hagos plugin that carries a library change over to the apps that use it
 
-  agentctl-ripple check     show the packages, their versions and the apps that use them (starts nothing)
-  agentctl-ripple doctor    check npm, agentctl and the config
-  agentctl-ripple watch     look for new versions every poll seconds (the watch service runs it)
-  agentctl-ripple describe  what this plugin can do
+  hagos-ripple check     show the packages, their versions and the apps that use them (starts nothing)
+  hagos-ripple doctor    check npm, Hagos and the config
+  hagos-ripple watch     look for new versions every poll seconds (the watch service runs it)
+  hagos-ripple describe  what this plugin can do
 
-Run them as agentctl plugin ripple <command>. Turn it on in
-~/.config/agentctl/config.toml:
+Run them as hagos plugin ripple <command>. Turn it on in
+~/.config/hagos/config.toml:
 
   [plugins.ripple]
   packages = ["@devmoods/*"]   # npm packages to follow; @scope/* is each one of the scope your apps use
-  repos = []                   # only these apps (names as agentctl repos shows them); default all
+  repos = []                   # only these apps (names as hagos repos shows them); default all
   poll = 600                   # seconds between looks at npm; default 600
   ship = false                 # like --ship
 `
 
-// config is [plugins.ripple], which agentctl gives as JSON.
+// config is [plugins.ripple], which Hagos gives as JSON.
 type config struct {
 	Packages []string `json:"packages"` // names, or @scope/*
 	Repos    []string `json:"repos"`    // only these apps; empty is all
@@ -54,7 +54,7 @@ var (
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.ripple] config: %w", err)
 		}
@@ -105,11 +105,11 @@ func (c config) app(repo string) bool {
 
 // stateDir is where the plugin keeps the versions it has seen.
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "ripple")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "ripple")
 }
 
 func main() {
@@ -162,7 +162,7 @@ func run(ctx context.Context, w *world, args []string, stdout, stderr io.Writer)
 
 var errNoPackages = fmt.Errorf(`no packages: set packages = ["@devmoods/*"] in [plugins.ripple]; it follows none until then`)
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`
@@ -187,7 +187,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	}
 	for _, name := range cfg.Repos {
 		if !slices.ContainsFunc(repos, func(r repo) bool { return r.Name == name }) {
-			lines = append(lines, doctorLine{Text: fmt.Sprintf("repos: agentctl knows no repo %q", name), Fix: "agentctl repos lists them"})
+			lines = append(lines, doctorLine{Text: fmt.Sprintf("repos: Hagos knows no repo %q", name), Fix: "hagos repos lists them"})
 		}
 	}
 	if len(cfg.Packages) > 0 {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // Work pushed by a machine that is gone starts again in another clone:
@@ -21,7 +21,7 @@ func TestResumeFromWip(t *testing.T) {
 	run(wt, "commit", "-qm", "on the branch")
 	os.WriteFile(filepath.Join(wt, "a.txt"), []byte("a, changed\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, "c.txt"), []byte("c\n"), 0o644)
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	os.WriteFile(filepath.Join(wt, taskJSONFile), []byte(`{"kind":"prompt","text":"fix the login","labels":{"team":"web"}}`+"\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, contextFile), []byte("private\n"), 0o600)
 	w, err := git.WipCommit(wt, "wip", wipExtra(wt), wipNever)

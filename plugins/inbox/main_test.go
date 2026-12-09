@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-// fake plays agentctl, git and gh.
+// fake plays Hagos, git and gh.
 type fake struct {
 	repos   []repo
 	origins map[string]string // path → origin URL
-	list    string            // agentctl list -o json --all
+	list    string            // hagos list -o json --all
 	viewer  string
 	issues  []issue // what every search finds, filtered by updated:>=
 	count   int     // issueCount; default len(issues)
@@ -35,7 +35,7 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 			return u + "\n", nil
 		}
 		return "", errors.New("git remote: no such remote 'origin'")
-	case "agentctl":
+	case "hagos":
 		switch args[0] {
 		case "list":
 			if f.listErr != nil {
@@ -92,9 +92,9 @@ var t0 = time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 
 func newFake(t *testing.T) *fake {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
-	t.Setenv("AGENTCTL", "agentctl")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_CONFIG", "")
+	t.Setenv("HAGOS", "hagos")
 	return &fake{
 		repos: []repo{
 			{Name: "app", Path: "/r/app", Autonomy: "automerge"},
@@ -148,7 +148,7 @@ func (f *fake) round(t *testing.T, cfgJSON string) ([]start, string) {
 // roundAll also gives the notifications it printed.
 func (f *fake) roundAll(t *testing.T, cfgJSON string) ([]start, []notification, string) {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", cfgJSON)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", cfgJSON)
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -308,7 +308,7 @@ func TestAssignedAndMine(t *testing.T) {
 		issueAt("hanse/app", 10, t0.Add(-time.Hour), "someone").assigned("hanse", t0.Add(10*time.Second)),
 		issueAt("hanse/app", 11, t0.Add(-time.Hour), "someone").assigned("other", t0.Add(10*time.Second)),
 		issueAt("hanse/app", 12, t0.Add(20*time.Second), "hanse"),
-		issueAt("hanse/elsewhere", 1, t0.Add(20*time.Second), "someone").labeled("agent", t0.Add(20*time.Second)), // agentctl does not know it
+		issueAt("hanse/elsewhere", 1, t0.Add(20*time.Second), "someone").labeled("agent", t0.Add(20*time.Second)), // Hagos does not know it
 	}
 	starts, log := f.round(t, "")
 	if len(starts) != 1 || starts[0].Key != "hanse/app#10" {
@@ -330,7 +330,7 @@ func TestReposFilter(t *testing.T) {
 	if len(starts) != 0 {
 		t.Errorf("app is not in repos, but started %v", starts)
 	}
-	if !strings.Contains(log, "gone: agentctl knows no repo") {
+	if !strings.Contains(log, "gone: Hagos knows no repo") {
 		t.Errorf("log does not name the unknown repo:\n%s", log)
 	}
 	for _, q := range f.queries[len(f.queries)-1:] {
@@ -355,10 +355,10 @@ func TestReposByOwnerName(t *testing.T) {
 	if len(starts) != 1 || starts[0].Key != "devmoods/lib#2" || starts[0].Repo != "lib" {
 		t.Fatalf("starts = %v, want devmoods/lib#2 in lib (owner/name, any case)\n%s", starts, log)
 	}
-	if !strings.Contains(log, "hanse/gone: agentctl knows no repo with origin github.com/hanse/gone") {
+	if !strings.Contains(log, "hanse/gone: Hagos knows no repo with origin github.com/hanse/gone") {
 		t.Errorf("log does not name the unknown owner/name:\n%s", log)
 	}
-	if strings.Contains(log, "notes: agentctl knows no") || strings.Contains(log, "DevMoods/Lib: agentctl knows no") {
+	if strings.Contains(log, "notes: Hagos knows no") || strings.Contains(log, "DevMoods/Lib: Hagos knows no") {
 		t.Errorf("log calls a known repo unknown:\n%s", log)
 	}
 	if q := f.queries[len(f.queries)-1]; strings.Contains(q, "user:hanse") || !strings.Contains(q, "user:devmoods") {
@@ -380,15 +380,15 @@ func TestDoctorRepos(t *testing.T) {
 	f := newFake(t)
 	f.repos = append(f.repos, repo{Name: "app-2", Path: "/r/app-2"}) // a second checkout of hanse/app: still one repo
 	f.origins["/r/app-2"] = "https://github.com/Hanse/App.git"
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"repos": ["hanse/app", "devmoods/gone", "nope"]}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"repos": ["hanse/app", "devmoods/gone", "nope"]}`)
 	var out bytes.Buffer
 	if err := run(context.Background(), f.world(), []string{"doctor"}, &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	got := out.String()
 	for _, want := range []string{
-		`agentctl knows no repo with origin github.com/devmoods/gone`,
-		`agentctl knows no repo \"nope\"`,
+		`Hagos knows no repo with origin github.com/devmoods/gone`,
+		`Hagos knows no repo \"nope\"`,
 		`watches the issues of 1 repos on GitHub`,
 	} {
 		if !strings.Contains(got, want) {
@@ -432,7 +432,7 @@ func TestFailuresKeepTheState(t *testing.T) {
 
 	for name, set := range map[string]func(){
 		"gh fails":   func() { f.ghErr = errors.New("gh api: HTTP 502") },
-		"list fails": func() { f.listErr = errors.New("agentctl list: boom") },
+		"list fails": func() { f.listErr = errors.New("hagos list: boom") },
 	} {
 		f.ghErr, f.listErr = nil, nil
 		set()
@@ -546,23 +546,23 @@ func TestGitHubRemote(t *testing.T) {
 }
 
 func TestConfig(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
+	t.Setenv("HAGOS_PLUGIN_CONFIG", "")
 	c, err := loadConfig()
 	if err != nil || c.Label != "agent" || c.SplitLabel != "agent:split" || !*c.Assigned || c.Mine || !*c.Ship || c.Poll != 60 {
 		t.Errorf("defaults: %+v, %v", c, err)
 	}
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"label": "go", "split_label": "Go"}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"label": "go", "split_label": "Go"}`)
 	if _, err := loadConfig(); err == nil {
 		t.Error("the same label twice: no error")
 	}
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"poll": 5}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"poll": 5}`)
 	if c, _ := loadConfig(); c.Poll != 30 {
 		t.Errorf("poll = %d, want at least 30", c.Poll)
 	}
 }
 
 func TestDescribe(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
+	t.Setenv("HAGOS_PLUGIN_CONFIG", "")
 	var out bytes.Buffer
 	if err := run(context.Background(), newWorld(), []string{"describe"}, &out, &out); err != nil {
 		t.Fatal(err)

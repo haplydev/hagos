@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The plan gate. Under plan_gate the agent writes .agentctl/plan.md and
+// The plan gate. Under plan_gate the agent writes .hagos/plan.md and
 // waits. On its done event the model judges the plan with the repo's notes
 // (from the lessons plugin), and autopilot sends a go-ahead with the notes
 // that fit, or asks you with a notification. What you answer the agent is a
@@ -70,7 +70,7 @@ func decidePlan(ctx context.Context, w *world, cfg config, task, repo string, p 
 	if p.Truncated {
 		// The model would see only the start, but confidence is from
 		// the end: a go would be for work it never read.
-		return planDecision{Why: "the plan is longer than agentctl gives (64 KB), so a person reads it all"}, nil
+		return planDecision{Why: "the plan is longer than Hagos gives (64 KB), so a person reads it all"}, nil
 	}
 	notes, err := w.notes(ctx, repo)
 	if err != nil {
@@ -161,7 +161,7 @@ func handlePlan(ctx context.Context, w *world, cfg config, st *state, wt *worktr
 		return err
 	}
 	if time.Until(deadline) < promptReserve {
-		// No time left to send it: mark nothing, so agentctl's next try
+		// No time left to send it: mark nothing, so Hagos' next try
 		// of this event judges it again.
 		return fmt.Errorf("%s: the model took too long to leave time for the answer; trying again later", ev.Worktree)
 	}
@@ -173,7 +173,7 @@ func handlePlan(ctx context.Context, w *world, cfg config, st *state, wt *worktr
 		return err
 	}
 	if !d.Go {
-		// Best effort: agentctl notify shows it at once, then waits for
+		// Best effort: hagos notify shows it at once, then waits for
 		// the phone pushes, and may be stopped then. A try again would
 		// show it twice, and the watch's "has a plan ready" is there too.
 		if err := w.notify(ctx, "Plan for "+ev.Worktree+" needs you", d.Why); err != nil {

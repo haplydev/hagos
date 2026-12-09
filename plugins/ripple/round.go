@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// start is one line for agentctl's watch service: an agent in an app.
+// start is one line for Hagos' watch service: an agent in an app.
 type start struct {
 	Start  string            `json:"start"`
 	Key    string            `json:"key"`
@@ -21,7 +21,7 @@ type start struct {
 	Labels map[string]string `json:"labels"`
 }
 
-var errOutput = errors.New("agentctl stopped reading")
+var errOutput = errors.New("Hagos stopped reading")
 
 // watch runs a round every cfg.Poll seconds until ctx ends.
 func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error {
@@ -88,7 +88,7 @@ func (r *round) run(ctx context.Context) error {
 	}
 	for _, name := range r.cfg.Repos {
 		if !slices.ContainsFunc(repos, func(x repo) bool { return x.Name == name }) {
-			r.logf("%s: agentctl knows no repo by that name (agentctl repos lists them)", name)
+			r.logf("%s: Hagos knows no repo by that name (hagos repos lists them)", name)
 		}
 	}
 	uses := r.w.scanRepos(ctx, repos, r.cfg)
@@ -152,7 +152,7 @@ func (r *round) run(ctx context.Context) error {
 		return nil
 	}
 	// Only now: a crash before this starts the same work again next time,
-	// and agentctl skips what it started already (the key).
+	// and Hagos skips what it started already (the key).
 	for pkg, n := range found {
 		r.st.Versions[pkg] = n.Version
 	}
@@ -257,7 +257,7 @@ func watched(uses []use, cfg config) map[string]bool {
 	return pkgs
 }
 
-// labelMax is how long a label may be (agentctl takes 200 bytes).
+// labelMax is how long a label may be (Hagos takes 200 bytes).
 const labelMax = 200
 
 // start prints the start of one agent in app, for all its upgrades.
@@ -306,7 +306,7 @@ func (r *round) prompt(ctx context.Context, ups []upgrade) string {
 		libs = append(libs, up.pkg)
 	}
 	parts = append(parts, "Read what changed. Fix what breaks, and use the new things where they help.",
-		fmt.Sprintf("If you find a bug in %s, fix it in the library: start work in its repo with agentctl, and do not work around it here.", strings.Join(libs, " or ")))
+		fmt.Sprintf("If you find a bug in %s, fix it in the library: start work in its repo with Hagos, and do not work around it here.", strings.Join(libs, " or ")))
 	return strings.Join(parts, " ")
 }
 
