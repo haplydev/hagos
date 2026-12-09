@@ -26,6 +26,7 @@ func TestNoOldNames(t *testing.T) {
 		{regexp.MustCompile(`\bhag\b`), "the command is hagos, not hag"},
 		{regexp.MustCompile(`\bhanse/(agentctl|hagos)\b|github\.com/[\w-]+/agentctl\b`), "the repo is haplydev/hagos"},
 		{regexp.MustCompile(`\bagentctl\.(dev|io|com|sh|app)\b|\bhagos\.(io|com|app|org|net)\b`), "the site is hagos.dev"},
+		{regexp.MustCompile(`agent<span[^>]*>ctl<`), "the app is called Hagos, not agentctl (a span split the old name)"},
 	}
 	out, err := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
