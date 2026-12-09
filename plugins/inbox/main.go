@@ -208,12 +208,13 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	for _, e := range cfg.unknownRepos(repos, gh) {
 		lines = append(lines, doctorLine{Text: "repos: " + knowsNo(e), Fix: "agentctl repos lists them"})
 	}
-	n := 0
+	watched := map[string]bool{} // by lower-case owner/name: two checkouts of one repo are one
 	for _, r := range repos {
-		if cfg.watches(r, func() string { return gh(r) }) && gh(r) != "" {
-			n++
+		if g := gh(r); g != "" && cfg.watches(r, func() string { return g }) {
+			watched[strings.ToLower(g)] = true
 		}
 	}
+	n := len(watched)
 	if n == 0 {
 		return append(lines, doctorLine{Text: "no repos on GitHub to watch", Fix: "agentctl repos lists the repos; inbox needs ones with a GitHub origin"})
 	}

@@ -378,6 +378,8 @@ func TestReposByOwnerName(t *testing.T) {
 
 func TestDoctorRepos(t *testing.T) {
 	f := newFake(t)
+	f.repos = append(f.repos, repo{Name: "app-2", Path: "/r/app-2"}) // a second checkout of hanse/app: still one repo
+	f.origins["/r/app-2"] = "https://github.com/Hanse/App.git"
 	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"repos": ["hanse/app", "devmoods/gone", "nope"]}`)
 	var out bytes.Buffer
 	if err := run(context.Background(), f.world(), []string{"doctor"}, &out, &out); err != nil {
