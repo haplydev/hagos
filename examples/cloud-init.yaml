@@ -34,7 +34,8 @@
 # ["tag:agent-vm"], "dst": ["tag:agent-vm:*"]}.)
 #
 # For VMs that join by themselves (hagos machine invite on the hub, and
-# the join line at the end of this file: docs/machines.md), the VMs must
+# the join line at the end of this file; see
+# https://github.com/haplydev/hagos/blob/main/docs/machines.md), the VMs must
 # also reach the hub's port 8401, and only that.
 # Add the first line below to "grants". The tests block makes Tailscale
 # refuse a policy that opens the hub's ssh port or the phone app's (443) to
@@ -49,7 +50,8 @@
 # single-use key per VM. If a pool must share one reusable key, give it a
 # short expiry: anyone who reads it can add machines until then.
 #
-# In a team (docs/machines.md#in-a-team), each person has their own hub and
+# In a team (https://github.com/haplydev/hagos/blob/main/docs/machines.md#in-a-team),
+# each person has their own hub and
 # their own tag, and nobody else may reach that tag: the VMs hold that
 # person's tokens. The rules above are for a tailnet that is yours alone; in
 # a team, no grant may give all members "*", or Bob reaches Alice's VMs.
@@ -104,7 +106,8 @@ runcmd:
   # On the tailnet, with Tailscale ssh. CHANGE: a tagged auth key from
   # https://login.tailscale.com/admin/settings/keys
   # With your own Tailscale ACL, let your hubs reach tcp:8401 on
-  # tag:agent-vm too: the node API (docs/machines.md). Without it they use ssh.
+  # tag:agent-vm too: the node API
+  # (https://github.com/haplydev/hagos/blob/main/docs/machines.md). Without it they use ssh.
   - curl -fsSL https://tailscale.com/install.sh | sh
   - tailscale up --auth-key=tskey-auth-CHANGE --ssh --advertise-tags=tag:agent-vm
   # The user's services (hagos watch, and through it the herdr server)
