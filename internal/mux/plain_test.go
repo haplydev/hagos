@@ -180,13 +180,32 @@ func TestPlainAgentArgs(t *testing.T) {
 	if got := strings.Join(plainAgentArgs("pi", []string{"hi"}), " "); got != "-p hi" {
 		t.Errorf("pi: %q", got)
 	}
-	if got := strings.Join(plainPromptArgs("claude", "more"), " "); got != "-p -c more" {
-		t.Errorf("claude prompt: %q", got)
+	if got := strings.Join(plainAgentArgs("agy", []string{"--model", "gemini", "-i", "hi"}), " "); got != "--model gemini -p hi" {
+		t.Errorf("agy: %q", got)
 	}
-	if got := strings.Join(plainPromptArgs("codex", "more"), " "); got != "exec resume --last more" {
-		t.Errorf("codex prompt: %q", got)
+
+	flags := plainKeepFlags("claude", []string{"--permission-mode", "acceptEdits", "--model", "opus", "first prompt"})
+	if got := strings.Join(plainPromptArgs("claude", flags, "more"), " "); got != "-p -c --permission-mode acceptEdits --model opus more" {
+		t.Errorf("claude prompt with flags: %q", got)
 	}
-	if got := strings.Join(plainPromptArgs("pi", "more"), " "); got != "-p -c more" {
-		t.Errorf("pi prompt: %q", got)
+	cFlags := plainKeepFlags("codex", []string{"-c", "model_reasoning_effort=high", "first"})
+	if got := strings.Join(plainPromptArgs("codex", cFlags, "more"), " "); got != "exec resume --last -c model_reasoning_effort=high more" {
+		t.Errorf("codex prompt with flags: %q", got)
+	}
+	pFlags := plainKeepFlags("pi", []string{"--model", "sonnet", "first"})
+	if got := strings.Join(plainPromptArgs("pi", pFlags, "more"), " "); got != "-p -c --model sonnet more" {
+		t.Errorf("pi prompt with flags: %q", got)
+	}
+	aFlags := plainKeepFlags("agy", []string{"--model", "gemini", "-i", "first"})
+	if got := strings.Join(plainPromptArgs("agy", aFlags, "more"), " "); got != "-p -c --model gemini more" {
+		t.Errorf("agy prompt with flags: %q", got)
+	}
+
+	// PID reuse guard: our own PID is alive, so a mismatched start time must return false.
+	if pidMatches(os.Getpid(), "Mon Jan  1 00:00:00 1990") {
+		t.Errorf("expected pidMatches to reject mismatched start time for live PID")
+	}
+	if !pidMatches(os.Getpid(), procStartTime(os.Getpid())) {
+		t.Errorf("expected pidMatches to accept matching start time for live PID")
 	}
 }

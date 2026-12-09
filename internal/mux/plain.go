@@ -62,8 +62,10 @@ type plainTab struct {
 	Env         map[string]string `json:"env,omitempty"`
 	PID         int               `json:"pid,omitempty"`
 	PGID        int               `json:"pgid,omitempty"`
+	PIDStart    string            `json:"pid_start,omitempty"`
 	AgentName   string            `json:"agent_name,omitempty"`
 	AgentKind   string            `json:"agent_kind,omitempty"`
+	AgentFlags  []string          `json:"agent_flags,omitempty"`
 	Done        bool              `json:"done,omitempty"`
 }
 
@@ -122,6 +124,43 @@ func pidAlive(pid int) bool {
 	}
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// procStartTime returns an OS-provided start timestamp for pid so we can tell
+// whether pid still refers to the same process (guarding against PID reuse
+// after container restarts).
+func procStartTime(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	// On Linux, /proc/<pid>/stat field 22 is starttime in clock ticks (fast,
+	// no subprocess).
+	if data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil {
+		if i := bytes.LastIndexByte(data, ')'); i >= 0 && i+2 < len(data) {
+			fields := strings.Fields(string(data[i+2:]))
+			if len(fields) > 19 {
+				return "linux:" + fields[19]
+			}
+		}
+	}
+	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "lstart=").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// pidMatches reports whether pid is alive and (when recorded) still has the
+// same start time as when we launched it.
+func pidMatches(pid int, started string) bool {
+	if !pidAlive(pid) {
+		return false
+	}
+	if started == "" {
+		return true
+	}
+	cur := procStartTime(pid)
+	return cur != "" && cur == started
 }
 
 func killPGID(pgid int) {
@@ -259,7 +298,7 @@ func (Plain) WorkspaceClose(workspaceID string) error {
 	var keepTabs []plainTab
 	for _, t := range st.Tabs {
 		if t.WorkspaceID == workspaceID {
-			if t.PGID > 0 && pidAlive(t.PID) {
+			if t.PGID > 0 && !t.Done && pidMatches(t.PID, t.PIDStart) {
 				killPGID(t.PGID)
 			}
 			_ = os.Remove(plainLogPath(t.PaneID))
@@ -293,7 +332,7 @@ func (Plain) Look() (Look, error) {
 			continue
 		}
 		status := "done"
-		if !t.Done && pidAlive(t.PID) {
+		if !t.Done && pidMatches(t.PID, t.PIDStart) {
 			status = "working"
 		} else if !t.Done {
 			t.Done = true
@@ -404,7 +443,7 @@ func (Plain) TabClose(tabID string) error {
 		return &HerdrError{Code: "not_found", Message: "tab not found: " + tabID}
 	}
 	t := st.Tabs[idx]
-	if t.PGID > 0 && pidAlive(t.PID) {
+	if t.PGID > 0 && !t.Done && pidMatches(t.PID, t.PIDStart) {
 		killPGID(t.PGID)
 	}
 	_ = os.Remove(plainLogPath(t.PaneID))
@@ -482,6 +521,7 @@ func (Plain) PaneRun(paneID, command string) error {
 	}
 	st.Tabs[idx].PID = pid
 	st.Tabs[idx].PGID = pid
+	st.Tabs[idx].PIDStart = procStartTime(pid)
 	st.Tabs[idx].Done = false
 	if err := savePlainState(st); err != nil {
 		killPGID(pid)
@@ -539,7 +579,7 @@ func (Plain) SendKeys(pane string, keys ...string) error {
 	}
 	t := st.Tabs[idx]
 	if slices.Contains(keys, "ctrl+c") {
-		if t.PGID > 0 && pidAlive(t.PID) && t.PGID != syscall.Getpgrp() {
+		if t.PGID > 0 && !t.Done && pidMatches(t.PID, t.PIDStart) && t.PGID != syscall.Getpgrp() {
 			return syscall.Kill(-t.PGID, syscall.SIGINT)
 		}
 		return nil
@@ -565,18 +605,68 @@ func plainAgentArgs(kind string, agentArgs []string) []string {
 		if len(args) == 0 || args[0] != "exec" {
 			args = append([]string{"exec"}, args...)
 		}
+	case "agy":
+		// Hagos passes -i <prompt> for interactive agy; switch to -p for
+		// non-interactive plain execution.
+		replaced := false
+		for i, a := range args {
+			if a == "-i" || a == "--prompt-interactive" {
+				args[i] = "-p"
+				replaced = true
+			}
+		}
+		if !replaced && !slices.Contains(args, "-p") && !slices.Contains(args, "--print") {
+			args = append([]string{"-p"}, args...)
+		}
 	}
 	return args
 }
 
-// plainPromptArgs builds the arguments for a follow-up prompt on a finished
-// plain-process agent.
-func plainPromptArgs(kind, text string) []string {
+// plainKeepFlags extracts reusable CLI flags (such as --model, --effort,
+// --permission-mode, --dangerously-skip-permissions) from the initial
+// agentArgs, stripping the initial prompt so follow-up AgentPrompt calls keep
+// the same configuration.
+func plainKeepFlags(kind string, agentArgs []string) []string {
+	args := slices.Clone(agentArgs)
 	switch kind {
 	case "claude", "pi":
-		return []string{"-p", "-c", text}
+		if len(args) > 0 && !strings.HasPrefix(args[len(args)-1], "-") {
+			args = args[:len(args)-1]
+		}
+		return slices.DeleteFunc(args, func(a string) bool { return a == "-p" || a == "--print" || a == "-c" || a == "--continue" })
 	case "codex":
-		return []string{"exec", "resume", "--last", text}
+		if len(args) > 0 && args[0] == "exec" {
+			args = args[1:]
+		}
+		if len(args) > 0 && !strings.HasPrefix(args[len(args)-1], "-") {
+			args = args[:len(args)-1]
+		}
+		return args
+	case "agy":
+		// Strip trailing "-i <prompt>" / "-p <prompt>" / "--print <prompt>".
+		if len(args) >= 2 && (args[len(args)-2] == "-i" || args[len(args)-2] == "--prompt-interactive" || args[len(args)-2] == "-p" || args[len(args)-2] == "--print") {
+			args = args[:len(args)-2]
+		} else if len(args) > 0 && !strings.HasPrefix(args[len(args)-1], "-") {
+			args = args[:len(args)-1]
+		}
+		return slices.DeleteFunc(args, func(a string) bool {
+			return a == "-p" || a == "--print" || a == "-i" || a == "--prompt-interactive" || a == "-c" || a == "--continue"
+		})
+	default:
+		return nil
+	}
+}
+
+// plainPromptArgs builds the arguments for a follow-up prompt on a finished
+// plain-process agent, preserving the start flags.
+func plainPromptArgs(kind string, flags []string, text string) []string {
+	switch kind {
+	case "claude", "pi", "agy":
+		out := append([]string{"-p", "-c"}, flags...)
+		return append(out, text)
+	case "codex":
+		out := append([]string{"exec", "resume", "--last"}, flags...)
+		return append(out, text)
 	default:
 		return []string{text}
 	}
@@ -603,8 +693,10 @@ func (Plain) AgentStart(name, kind, paneID string, agentArgs []string) (blocked 
 	}
 	st.Tabs[idx].PID = pid
 	st.Tabs[idx].PGID = pid
+	st.Tabs[idx].PIDStart = procStartTime(pid)
 	st.Tabs[idx].AgentName = name
 	st.Tabs[idx].AgentKind = kind
+	st.Tabs[idx].AgentFlags = plainKeepFlags(kind, agentArgs)
 	st.Tabs[idx].Done = false
 	if err := savePlainState(st); err != nil {
 		killPGID(pid)
@@ -656,18 +748,19 @@ func (Plain) AgentPrompt(target, text string) error {
 		return &HerdrError{Code: "not_found", Message: "agent not found: " + target}
 	}
 	t := st.Tabs[idx]
-	if !t.Done && pidAlive(t.PID) {
+	if !t.Done && pidMatches(t.PID, t.PIDStart) {
 		return fmt.Errorf("agent %s is still working", t.AgentName)
 	}
 	if _, err := exec.LookPath(t.AgentKind); err != nil {
 		return fmt.Errorf("%s is not installed: %w", t.AgentKind, err)
 	}
-	pid, err := plainStartProcess(t, t.AgentKind, plainPromptArgs(t.AgentKind, text)...)
+	pid, err := plainStartProcess(t, t.AgentKind, plainPromptArgs(t.AgentKind, t.AgentFlags, text)...)
 	if err != nil {
 		return err
 	}
 	st.Tabs[idx].PID = pid
 	st.Tabs[idx].PGID = pid
+	st.Tabs[idx].PIDStart = procStartTime(pid)
 	st.Tabs[idx].Done = false
 	if err := savePlainState(st); err != nil {
 		killPGID(pid)

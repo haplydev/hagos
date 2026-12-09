@@ -405,23 +405,31 @@ func refuse(w http.ResponseWriter, msg string, code int) {
 	http.Error(w, msg, code)
 }
 
+func isTailnetHost(hostPort string) bool {
+	host := hostPort
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return net.ParseIP(strings.Trim(host, "[]")) != nil || strings.HasSuffix(host, ".ts.net")
+}
+
+func hasBearerToken(r *http.Request) bool {
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	return ok && strings.TrimSpace(tok) != ""
+}
+
 // guard lets in the hubs in hubs.json, and only them; join, leave and tunnel
 // are for any node on the tailnet, or (for machines without a tailnet) a
 // caller with an invite or member bearer token. The Host check stops DNS
-// rebinding on node API endpoints: a page in a browser on a hub cannot make
-// the browser send an IP address or a tailnet name as Host.
+// rebinding on every route that trusts tailscale whois: a page in a browser
+// cannot forge an IP/`.ts.net` Host or a Bearer token.
 func (s *APIServer) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		joinOrTunnel := isJoinPath(r.URL.Path) || r.URL.Path == tunnelPath
-		if !joinOrTunnel {
-			host := r.Host
-			if h, _, err := net.SplitHostPort(host); err == nil {
-				host = h
-			}
-			if net.ParseIP(strings.Trim(host, "[]")) == nil && !strings.HasSuffix(host, ".ts.net") {
-				refuse(w, "forbidden", http.StatusForbidden)
-				return
-			}
+		tokenAuthed := joinOrTunnel && (r.URL.Path == installPath || r.URL.Path == "/v1/join" || hasBearerToken(r))
+		if !tokenAuthed && !isTailnetHost(r.Host) {
+			refuse(w, "forbidden", http.StatusForbidden)
+			return
 		}
 		caller, err := s.caller(r.Context(), r.RemoteAddr)
 		if !joinOrTunnel {
@@ -532,44 +540,76 @@ func writeAPIJSON(w http.ResponseWriter, v any) {
 // watch service and its address may change. Whether there is someone to
 // serve is two files to look at, so that is checked every few seconds: the
 // first invite or the first hub does not wait a minute.
+// wantListenAddrs returns the TCP addresses APIServer.Serve should bind.
+// When s.deps.Listen is set (e.g. "127.0.0.1:8401" behind a reverse proxy),
+// the tailnet address is also kept so tailnet members are not cut off,
+// unless s.deps.Listen is already a wildcard binding the same port.
+func (s *APIServer) wantListenAddrs(ctx context.Context) []string {
+	if !ServesAPI() {
+		return nil
+	}
+	var addrs []string
+	tailAddr := APIAddr(ctx)
+	if s.deps.Listen != "" {
+		addrs = append(addrs, s.deps.Listen)
+		if tailAddr != "" && tailAddr != s.deps.Listen {
+			lh, lp, lerr := net.SplitHostPort(s.deps.Listen)
+			_, tp, terr := net.SplitHostPort(tailAddr)
+			wildcardSamePort := lerr == nil && terr == nil && lp == tp && (lh == "" || lh == "0.0.0.0" || lh == "::")
+			if !wildcardSamePort {
+				addrs = append(addrs, tailAddr)
+			}
+		}
+	} else if tailAddr != "" {
+		addrs = append(addrs, tailAddr)
+	}
+	return addrs
+}
+
 func (s *APIServer) Serve(ctx context.Context) {
-	var srv *http.Server
-	addr, lastErr := "", ""
-	check := func() {
-		want := ""
-		if ServesAPI() {
-			if s.deps.Listen != "" {
-				want = s.deps.Listen
-			} else {
-				want = APIAddr(ctx)
-			}
-		}
-		if want == addr {
-			return
-		}
-		if srv != nil {
+	srvs := map[string]*http.Server{}
+	lastErr := map[string]string{}
+	closeAll := func() {
+		for a, srv := range srvs {
 			_ = srv.Close()
-			srv, addr = nil, ""
+			delete(srvs, a)
 		}
-		if want == "" {
-			return
+	}
+	check := func() {
+		want := s.wantListenAddrs(ctx)
+		wantSet := map[string]bool{}
+		for _, a := range want {
+			wantSet[a] = true
 		}
-		ln, err := net.Listen("tcp", want)
-		if err != nil {
-			if err.Error() != lastErr {
-				fmt.Printf("%s  node API: %v (hubs use ssh)\n", time.Now().Format("15:04:05"), err)
-				lastErr = err.Error()
+		for a, srv := range srvs {
+			if !wantSet[a] {
+				_ = srv.Close()
+				delete(srvs, a)
+				delete(lastErr, a)
 			}
-			return
 		}
-		srv = &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
-		go func(srv *http.Server) { _ = srv.Serve(ln) }(srv)
-		addr, lastErr = want, ""
-		fmt.Printf("%s  node API on %s\n", time.Now().Format("15:04:05"), addr)
+		for _, a := range want {
+			if _, ok := srvs[a]; ok {
+				continue
+			}
+			ln, err := net.Listen("tcp", a)
+			if err != nil {
+				if err.Error() != lastErr[a] {
+					fmt.Printf("%s  node API (%s): %v (hubs use ssh)\n", time.Now().Format("15:04:05"), a, err)
+					lastErr[a] = err.Error()
+				}
+				continue
+			}
+			srv := &http.Server{Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
+			go func(srv *http.Server) { _ = srv.Serve(ln) }(srv)
+			srvs[a] = srv
+			delete(lastErr, a)
+			fmt.Printf("%s  node API on %s\n", time.Now().Format("15:04:05"), a)
+		}
 	}
 	check()
 	wanted, checked, tries := ServesAPI(), time.Now(), 0
-	if !(wanted && addr == "") {
+	if !(wanted && len(srvs) == 0) {
 		tries = -1
 	}
 	t := time.NewTicker(serveLook)
@@ -577,15 +617,13 @@ func (s *APIServer) Serve(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			if srv != nil {
-				_ = srv.Close()
-			}
+			closeAll()
 			return
 		case <-t.C:
 			if w := ServesAPI(); w != wanted || time.Since(checked) >= serveRetry(tries) {
 				check()
 				wanted, checked = w, time.Now()
-				if wanted && addr == "" {
+				if wanted && len(srvs) == 0 {
 					tries++
 				} else {
 					tries = -1

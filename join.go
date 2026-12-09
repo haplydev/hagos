@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/user"
 	"runtime"
@@ -190,6 +191,9 @@ func (a *app) machineInvite(args []string) error {
 		addr = fmt.Sprintf("%s:%d", ip, fleet.APIPort)
 	} else if a.cfg.APIListen != "" {
 		addr = a.cfg.APIListen
+		if h, p, splitErr := net.SplitHostPort(addr); splitErr == nil && (h == "" || h == "0.0.0.0" || h == "::") {
+			addr = "https://<your-hub-host>:" + p
+		}
 	} else {
 		return fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w (or set api_listen in config.toml)", err)
 	}

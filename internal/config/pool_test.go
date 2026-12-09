@@ -82,3 +82,12 @@ func TestRemovePools(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestRemoveTopKey(t *testing.T) {
+	text := "harness = \"claude-code\"\napi_listen = \"127.0.0.1:8401\"\n\n[repos.app]\napi_listen = \"keep-in-table\"\n"
+	got := RemoveTopKey(text, "api_listen")
+	want := "harness = \"claude-code\"\n\n[repos.app]\napi_listen = \"keep-in-table\"\n"
+	if got != want {
+		t.Errorf("RemoveTopKey =\n%s\nwant\n%s", got, want)
+	}
+}

@@ -765,6 +765,9 @@ func JoinHub(ctx context.Context, addr string, req JoinRequest) (JoinAnswer, Hub
 	}
 	hub.Name, hub.Added = config.FirstNonEmpty(MemberName(ans.Hub), hub.Name), time.Now()
 	if req.Tunnel {
+		if ans.Token == "" {
+			return JoinAnswer{}, Hub{}, errors.New("this hub does not support --tunnel yet: update Hagos on the hub")
+		}
 		hub.Tunnel = true
 		hub.Token = ans.Token
 	}
@@ -793,6 +796,14 @@ func LeaveHubWithToken(ctx context.Context, addr, token string) error {
 	return postHub(ctx, base+"/v1/leave", "", []byte("{}"), nil)
 }
 
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
 func hubAtTunnel(ctx context.Context, addr string) (Hub, string, error) {
 	if hub, base, err := hubAt(ctx, addr); err == nil {
 		hub.Tunnel = true
@@ -803,6 +814,9 @@ func hubAtTunnel(ctx context.Context, addr string) (Hub, string, error) {
 		return Hub{}, "", err
 	}
 	host, _, _ := net.SplitHostPort(hostPort)
+	if scheme != "https" && !isLoopbackHost(host) {
+		return Hub{}, "", fmt.Errorf("joining %s without Tailscale requires https:// (or a tailnet or localhost address) so tokens and commands are encrypted", host)
+	}
 	storedAddr := hostPort
 	if scheme == "https" {
 		storedAddr = base

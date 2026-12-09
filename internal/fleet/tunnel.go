@@ -120,12 +120,56 @@ func readLineLimited(br *bufio.Reader, limit int) ([]byte, error) {
 
 // --- Hub side ---
 
+// tunnelWaiter is a lossless, non-blocking FIFO for frames routed to one
+// in-flight command or HTTP request. Closing peer.done wakes waiters without
+// ever closing a channel that deliver writes to.
+type tunnelWaiter struct {
+	mu    sync.Mutex
+	queue []tunnelMsg
+	ready chan struct{}
+}
+
+func newTunnelWaiter() *tunnelWaiter {
+	return &tunnelWaiter{ready: make(chan struct{}, 1)}
+}
+
+func (w *tunnelWaiter) push(msg tunnelMsg) {
+	w.mu.Lock()
+	w.queue = append(w.queue, msg)
+	w.mu.Unlock()
+	select {
+	case w.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (w *tunnelWaiter) pop(ctx context.Context, done <-chan struct{}) (tunnelMsg, bool, error) {
+	for {
+		w.mu.Lock()
+		if len(w.queue) > 0 {
+			msg := w.queue[0]
+			w.queue = w.queue[1:]
+			w.mu.Unlock()
+			return msg, true, nil
+		}
+		w.mu.Unlock()
+		select {
+		case <-w.ready:
+		case <-done:
+			return tunnelMsg{}, false, nil
+		case <-ctx.Done():
+			return tunnelMsg{}, false, ctx.Err()
+		}
+	}
+}
+
 type tunnelPeer struct {
 	member Member
 	tc     *tunnelConn
+	done   chan struct{}
 
 	mu      sync.Mutex
-	waiters map[string]chan tunnelMsg
+	waiters map[string]*tunnelWaiter
 	closed  bool
 }
 
@@ -133,19 +177,20 @@ func newTunnelPeer(m Member, tc *tunnelConn) *tunnelPeer {
 	return &tunnelPeer{
 		member:  m,
 		tc:      tc,
-		waiters: map[string]chan tunnelMsg{},
+		done:    make(chan struct{}),
+		waiters: map[string]*tunnelWaiter{},
 	}
 }
 
-func (p *tunnelPeer) register(id string) (chan tunnelMsg, error) {
+func (p *tunnelPeer) register(id string) (*tunnelWaiter, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return nil, errors.New("tunnel disconnected")
 	}
-	ch := make(chan tunnelMsg, 32)
-	p.waiters[id] = ch
-	return ch, nil
+	w := newTunnelWaiter()
+	p.waiters[id] = w
+	return w, nil
 }
 
 func (p *tunnelPeer) unregister(id string) {
@@ -156,15 +201,10 @@ func (p *tunnelPeer) unregister(id string) {
 
 func (p *tunnelPeer) deliver(msg tunnelMsg) {
 	p.mu.Lock()
-	ch := p.waiters[msg.ID]
+	w := p.waiters[msg.ID]
 	p.mu.Unlock()
-	if ch != nil {
-		// Non-blocking send with small fallback so a slow caller cannot stall
-		// the tunnel reader forever.
-		select {
-		case ch <- msg:
-		case <-time.After(5 * time.Second):
-		}
+	if w != nil {
+		w.push(msg)
 	}
 }
 
@@ -172,10 +212,8 @@ func (p *tunnelPeer) closeAll() {
 	p.mu.Lock()
 	if !p.closed {
 		p.closed = true
-		for id, ch := range p.waiters {
-			close(ch)
-			delete(p.waiters, id)
-		}
+		clear(p.waiters)
+		close(p.done)
 	}
 	p.mu.Unlock()
 	_ = p.tc.close()
@@ -286,6 +324,24 @@ func (h *TunnelHub) Handle(w http.ResponseWriter, r *http.Request, m Member) {
 		h.onState(m, true, "")
 	}
 
+	// Send periodic pings so the machine's read deadline (and any intermediate
+	// proxy idle timeout) sees hub-to-machine traffic even when idle.
+	go func() {
+		t := time.NewTicker(EventsHeartbeat)
+		defer t.Stop()
+		for {
+			select {
+			case <-p.done:
+				return
+			case <-t.C:
+				if tc.send(tunnelMsg{Type: "ping"}) != nil {
+					p.closeAll()
+					return
+				}
+			}
+		}
+	}()
+
 	var readErr error
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(3 * EventsHeartbeat))
@@ -302,6 +358,8 @@ func (h *TunnelHub) Handle(w http.ResponseWriter, r *http.Request, m Member) {
 			}
 		case "ping":
 			_ = tc.send(tunnelMsg{Type: "pong", ID: msg.ID})
+		case "pong":
+			// Keeps read deadline refreshed.
 		case "cmd_out", "cmd_done", "http_resp":
 			p.deliver(msg)
 		}
@@ -332,7 +390,7 @@ func (h *TunnelHub) Exec(ctx context.Context, name string, args []string, env ma
 		return -1, err
 	}
 	id := h.nextID("cmd")
-	ch, err := p.register(id)
+	w, err := p.register(id)
 	if err != nil {
 		return -1, err
 	}
@@ -349,28 +407,27 @@ func (h *TunnelHub) Exec(ctx context.Context, name string, args []string, env ma
 	}
 
 	for {
-		select {
-		case <-ctx.Done():
+		msg, ok, err := w.pop(ctx, p.done)
+		if err != nil {
 			_ = p.tc.send(tunnelMsg{Type: "cmd_cancel", ID: id})
-			return -1, ctx.Err()
-		case msg, ok := <-ch:
-			if !ok {
-				return -1, fmt.Errorf("%s disconnected while running command", name)
+			return -1, err
+		}
+		if !ok {
+			return -1, fmt.Errorf("%s disconnected while running command", name)
+		}
+		switch msg.Type {
+		case "cmd_out":
+			if len(msg.Stdout) > 0 && stdout != nil {
+				_, _ = stdout.Write(msg.Stdout)
 			}
-			switch msg.Type {
-			case "cmd_out":
-				if len(msg.Stdout) > 0 && stdout != nil {
-					_, _ = stdout.Write(msg.Stdout)
-				}
-				if len(msg.Stderr) > 0 && stderr != nil {
-					_, _ = stderr.Write(msg.Stderr)
-				}
-			case "cmd_done":
-				if msg.Err != "" {
-					return msg.ExitCode, errors.New(msg.Err)
-				}
-				return msg.ExitCode, nil
+			if len(msg.Stderr) > 0 && stderr != nil {
+				_, _ = stderr.Write(msg.Stderr)
 			}
+		case "cmd_done":
+			if msg.Err != "" {
+				return msg.ExitCode, errors.New(msg.Err)
+			}
+			return msg.ExitCode, nil
 		}
 	}
 }
@@ -382,7 +439,7 @@ func (h *TunnelHub) RoundTrip(ctx context.Context, name, method, path string, he
 		return 0, nil, nil, err
 	}
 	id := h.nextID("http")
-	ch, err := p.register(id)
+	w, err := p.register(id)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -401,20 +458,19 @@ func (h *TunnelHub) RoundTrip(ctx context.Context, name, method, path string, he
 		return 0, nil, nil, fmt.Errorf("cannot reach %s: %w", name, err)
 	}
 
-	select {
-	case <-ctx.Done():
-		return 0, nil, nil, ctx.Err()
-	case msg, ok := <-ch:
-		if !ok {
-			return 0, nil, nil, fmt.Errorf("%s disconnected", name)
-		}
-		if msg.Err != "" {
-			return 0, nil, nil, errors.New(msg.Err)
-		}
-		rh := http.Header{}
-		maps.Copy(rh, msg.Headers)
-		return msg.Status, rh, msg.Body, nil
+	msg, ok, err := w.pop(ctx, p.done)
+	if err != nil {
+		return 0, nil, nil, err
 	}
+	if !ok {
+		return 0, nil, nil, fmt.Errorf("%s disconnected", name)
+	}
+	if msg.Err != "" {
+		return 0, nil, nil, errors.New(msg.Err)
+	}
+	rh := http.Header{}
+	maps.Copy(rh, msg.Headers)
+	return msg.Status, rh, msg.Body, nil
 }
 
 // --- Machine (client) side ---
@@ -563,9 +619,11 @@ func ServeTunnelConn(ctx context.Context, tc *tunnelConn, deps TunnelClientDeps)
 		})
 	}
 
-	// Read commands and HTTP requests from the hub.
+	// Read commands and HTTP requests from the hub. The hub pings every
+	// EventsHeartbeat, so 3*EventsHeartbeat detects a dead hub or NAT drop.
 	var readErr error
 	for {
+		_ = tc.conn.SetReadDeadline(time.Now().Add(3 * EventsHeartbeat))
 		msg, err := tc.recv()
 		if err != nil {
 			readErr = err
@@ -574,6 +632,7 @@ func ServeTunnelConn(ctx context.Context, tc *tunnelConn, deps TunnelClientDeps)
 		switch msg.Type {
 		case "ping":
 			_ = tc.send(tunnelMsg{Type: "pong", ID: msg.ID})
+		case "pong":
 		case "cmd":
 			if deps.Exec == nil {
 				_ = tc.send(tunnelMsg{Type: "cmd_done", ID: msg.ID, ExitCode: 1, Err: "commands not enabled on this node"})

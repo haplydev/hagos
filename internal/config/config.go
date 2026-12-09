@@ -170,9 +170,10 @@ func Load(r *git.Repo) (Config, error) {
 	// every machine the hub's config went to, or every machine would start
 	// the same work (and send the same digest).
 	cfg.Plugins = nil
-	// The same for pools: only the hub makes machines, not the machines
-	// its config went to.
+	// The same for pools and api_listen: only the hub uses them, not the
+	// machines its config went to.
 	cfg.Pools = nil
+	cfg.APIListen = ""
 	cfg.layer = "own"
 	if err := cfg.applyHome(filepath.Join(ConfigHome(), "config.toml"), r); err != nil {
 		return cfg, err

@@ -81,13 +81,16 @@ func (s *APIServer) setupRoutes(m *http.ServeMux) {
 }
 
 // memberCalling is the member the caller of r is, if it is one: either by
-// tailscale whois (tailnet node ID) or by its member bearer token (for
-// tunneled machines without a tailnet).
+// tailscale whois (only when Host is an IP or *.ts.net, preventing DNS
+// rebinding) or by its member bearer token (for tunneled machines without a
+// tailnet).
 func (s *APIServer) memberCalling(r *http.Request) (Member, bool) {
 	members := Members()
-	if caller, err := s.caller(r.Context(), r.RemoteAddr); err == nil && caller.NodeID != "" {
-		if i := slices.IndexFunc(members, func(m Member) bool { return m.ID == caller.NodeID }); i >= 0 {
-			return members[i], true
+	if isTailnetHost(r.Host) {
+		if caller, err := s.caller(r.Context(), r.RemoteAddr); err == nil && caller.NodeID != "" {
+			if i := slices.IndexFunc(members, func(m Member) bool { return m.ID == caller.NodeID }); i >= 0 {
+				return members[i], true
+			}
 		}
 	}
 	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {

@@ -156,6 +156,15 @@ func (a *app) tunnelClientDeps(apiSrv *fleet.APIServer) fleet.TunnelClientDeps {
 	}
 }
 
+// allowedTunnelEnv are the only environment variables a hub may set when
+// running a command over a tunnel (never PATH, LD_PRELOAD, etc.).
+var allowedTunnelEnv = map[string]bool{
+	"HAGOS_PROTOCOL":      true,
+	"HAGOS_MACHINE":       true,
+	"HAGOS_BRANCH_PREFIX": true,
+	"HAGOS_HERDR_SESSION": true,
+}
+
 func execTunnelHagos(ctx context.Context, args []string, env map[string]string, stdin []byte, stdout, stderr io.Writer) (int, error) {
 	self, err := selfPath()
 	if err != nil {
@@ -164,7 +173,12 @@ func execTunnelHagos(ctx context.Context, args []string, env map[string]string, 
 	cmd := exec.CommandContext(ctx, self, args...)
 	cmdEnv := slices.Clone(os.Environ())
 	for k, v := range env {
-		cmdEnv = append(cmdEnv, k+"="+v)
+		if !allowedTunnelEnv[k] {
+			continue
+		}
+		prefix := k + "="
+		cmdEnv = slices.DeleteFunc(cmdEnv, func(kv string) bool { return strings.HasPrefix(kv, prefix) })
+		cmdEnv = append(cmdEnv, prefix+v)
 	}
 	cmd.Env = cmdEnv
 	if len(stdin) > 0 {

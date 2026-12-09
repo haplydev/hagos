@@ -310,6 +310,65 @@ func TestTunnelAuthFailures(t *testing.T) {
 	if resp2.StatusCode != http.StatusUpgradeRequired {
 		t.Errorf("expected 426 without Upgrade header, got %d", resp2.StatusCode)
 	}
+
+	// Plain http:// non-tailnet, non-loopback --tunnel join must be refused.
+	if _, _, err := JoinHub(context.Background(), "http://hub.example.com:8401", JoinRequest{Token: tok, Name: "m2", Tunnel: true}); err == nil || !strings.Contains(err.Error(), "https://") {
+		t.Errorf("expected https:// requirement for non-tailnet http:// tunnel, got %v", err)
+	}
+}
+
+func TestDNSRebindingBlockedOnJoinRoutes(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	// Even when tailscale whois identifies the caller as a real member, a
+	// non-IP / non-.ts.net Host header without a Bearer token must be refused
+	// (stops browser DNS rebinding against /v1/join/setup and /v1/leave).
+	memberCaller := Caller{NodeID: "node-member-1", Node: "box.tail.ts.net"}
+	tok, _, err := NewInvite(Invite{Uses: 1, Account: "personal", Tokens: true}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Join(memberCaller, "100.64.0.2", JoinRequest{Token: tok, Name: "box", User: "dev"}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+
+	api := NewAPIServer(APIDeps{
+		Setup: SetupDeps{
+			Setup:  func(m Member) (Setup, error) { return Setup{Tokens: map[string]string{"GH_TOKEN": "secret"}}, nil },
+			Binary: func(goos, goarch string) (string, string, error) { return "", "dev", errors.New("none") },
+		},
+	})
+	api.whois = func(context.Context, string) (Caller, error) { return memberCaller, nil }
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/v1/join/setup?os=linux&arch=amd64", nil)
+	req.Host = "evil.example.com"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("expected 403 for DNS-rebound GET /v1/join/setup, got %d", resp.StatusCode)
+	}
+
+	reqLeave, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/leave", strings.NewReader("{}"))
+	reqLeave.Host = "evil.example.com"
+	reqLeave.Header.Set("Content-Type", "application/json")
+	reqLeave.Header.Set(ProtocolHeader, "7")
+	respLeave, err := http.DefaultClient.Do(reqLeave)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respLeave.Body.Close()
+	if respLeave.StatusCode != http.StatusForbidden {
+		t.Errorf("expected 403 for DNS-rebound POST /v1/leave, got %d", respLeave.StatusCode)
+	}
+	if len(Members()) != 1 {
+		t.Errorf("member should still exist after refused DNS-rebound leave")
+	}
 }
 
 func TestHubBaseURL(t *testing.T) {
