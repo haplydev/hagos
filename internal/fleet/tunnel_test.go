@@ -369,6 +369,27 @@ func TestDNSRebindingBlockedOnJoinRoutes(t *testing.T) {
 	if len(Members()) != 1 {
 		t.Errorf("member should still exist after refused DNS-rebound leave")
 	}
+
+	// DNS-rebound POST /v1/join (both tunnel and non-tunnel) must not match
+	// the existing member via whois or mint a token.
+	for _, body := range []string{`{"tunnel":true,"name":"box"}`, `{"name":"box","user":"evil"}`} {
+		reqJoin, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/join", strings.NewReader(body))
+		reqJoin.Host = "evil.example.com"
+		reqJoin.Header.Set("Content-Type", "application/json")
+		reqJoin.Header.Set(ProtocolHeader, "7")
+		respJoin, err := http.DefaultClient.Do(reqJoin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		respJoin.Body.Close()
+		if respJoin.StatusCode != http.StatusForbidden {
+			t.Errorf("expected 403 for DNS-rebound POST /v1/join (%s), got %d", body, respJoin.StatusCode)
+		}
+	}
+	ms := Members()
+	if len(ms) != 1 || ms[0].Tunnel || ms[0].Target != "dev@100.64.0.2" {
+		t.Errorf("member was modified by DNS-rebound POST /v1/join: %+v", ms)
+	}
 }
 
 func TestHubBaseURL(t *testing.T) {

@@ -622,6 +622,29 @@ func plainAgentArgs(kind string, agentArgs []string) []string {
 	return args
 }
 
+// valueFlag reports whether flag takes a separate following argument so
+// plainKeepFlags does not mistake a flag value (e.g. "--model opus" with no
+// prompt) for a trailing positional prompt.
+func valueFlag(flag string) bool {
+	switch flag {
+	case "--model", "-m", "--effort", "--thinking", "--permission-mode", "--mode",
+		"--agent", "--project", "--settings", "--add-dir", "--output-format",
+		"--input-format", "--config", "-c", "--profile", "-C":
+		return true
+	}
+	return false
+}
+
+func stripTrailingPrompt(args []string) []string {
+	if len(args) == 0 || strings.HasPrefix(args[len(args)-1], "-") {
+		return args
+	}
+	if len(args) >= 2 && valueFlag(args[len(args)-2]) {
+		return args
+	}
+	return args[:len(args)-1]
+}
+
 // plainKeepFlags extracts reusable CLI flags (such as --model, --effort,
 // --permission-mode, --dangerously-skip-permissions) from the initial
 // agentArgs, stripping the initial prompt so follow-up AgentPrompt calls keep
@@ -630,24 +653,19 @@ func plainKeepFlags(kind string, agentArgs []string) []string {
 	args := slices.Clone(agentArgs)
 	switch kind {
 	case "claude", "pi":
-		if len(args) > 0 && !strings.HasPrefix(args[len(args)-1], "-") {
-			args = args[:len(args)-1]
-		}
+		args = stripTrailingPrompt(args)
 		return slices.DeleteFunc(args, func(a string) bool { return a == "-p" || a == "--print" || a == "-c" || a == "--continue" })
 	case "codex":
 		if len(args) > 0 && args[0] == "exec" {
 			args = args[1:]
 		}
-		if len(args) > 0 && !strings.HasPrefix(args[len(args)-1], "-") {
-			args = args[:len(args)-1]
-		}
-		return args
+		return stripTrailingPrompt(args)
 	case "agy":
 		// Strip trailing "-i <prompt>" / "-p <prompt>" / "--print <prompt>".
 		if len(args) >= 2 && (args[len(args)-2] == "-i" || args[len(args)-2] == "--prompt-interactive" || args[len(args)-2] == "-p" || args[len(args)-2] == "--print") {
 			args = args[:len(args)-2]
-		} else if len(args) > 0 && !strings.HasPrefix(args[len(args)-1], "-") {
-			args = args[:len(args)-1]
+		} else {
+			args = stripTrailingPrompt(args)
 		}
 		return slices.DeleteFunc(args, func(a string) bool {
 			return a == "-p" || a == "--print" || a == "-i" || a == "--prompt-interactive" || a == "-c" || a == "--continue"

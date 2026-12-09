@@ -29,9 +29,10 @@ import (
 // and receives commands (hagos <args...>) and node API HTTP requests down it.
 
 const (
-	tunnelPath     = "/v1/tunnel"
-	tunnelUpgrade  = "hagos-tunnel"
-	maxTunnelFrame = 96 << 20 // 96 MiB: fits MaxAttachBody (64 MiB) base64-encoded
+	tunnelPath           = "/v1/tunnel"
+	tunnelUpgrade        = "hagos-tunnel"
+	maxTunnelFrame       = 96 << 20  // 96 MiB: fits MaxAttachBody (64 MiB) base64-encoded
+	maxTunnelWaiterBytes = 128 << 20 // 128 MiB cap per in-flight waiter
 )
 
 // tunnelMsg is one NDJSON frame on a tunnel connection.
@@ -121,21 +122,37 @@ func readLineLimited(br *bufio.Reader, limit int) ([]byte, error) {
 // --- Hub side ---
 
 // tunnelWaiter is a lossless, non-blocking FIFO for frames routed to one
-// in-flight command or HTTP request. Closing peer.done wakes waiters without
-// ever closing a channel that deliver writes to.
+// in-flight command or HTTP request, capped at maxTunnelWaiterBytes. Closing
+// peer.done wakes waiters without ever closing a channel that deliver writes to.
 type tunnelWaiter struct {
-	mu    sync.Mutex
-	queue []tunnelMsg
-	ready chan struct{}
+	mu       sync.Mutex
+	queue    []tunnelMsg
+	buffered int
+	overflow bool
+	ready    chan struct{}
 }
 
 func newTunnelWaiter() *tunnelWaiter {
 	return &tunnelWaiter{ready: make(chan struct{}, 1)}
 }
 
+func tunnelMsgSize(msg tunnelMsg) int {
+	return len(msg.Stdout) + len(msg.Stderr) + len(msg.Body) + len(msg.Event) + 64
+}
+
 func (w *tunnelWaiter) push(msg tunnelMsg) {
+	sz := tunnelMsgSize(msg)
 	w.mu.Lock()
-	w.queue = append(w.queue, msg)
+	if !w.overflow {
+		if w.buffered+sz > maxTunnelWaiterBytes {
+			w.overflow = true
+			w.queue = nil
+			w.buffered = 0
+		} else {
+			w.queue = append(w.queue, msg)
+			w.buffered += sz
+		}
+	}
 	w.mu.Unlock()
 	select {
 	case w.ready <- struct{}{}:
@@ -146,9 +163,14 @@ func (w *tunnelWaiter) push(msg tunnelMsg) {
 func (w *tunnelWaiter) pop(ctx context.Context, done <-chan struct{}) (tunnelMsg, bool, error) {
 	for {
 		w.mu.Lock()
+		if w.overflow {
+			w.mu.Unlock()
+			return tunnelMsg{}, false, errors.New("tunnel output buffer limit exceeded")
+		}
 		if len(w.queue) > 0 {
 			msg := w.queue[0]
 			w.queue = w.queue[1:]
+			w.buffered -= tunnelMsgSize(msg)
 			w.mu.Unlock()
 			return msg, true, nil
 		}

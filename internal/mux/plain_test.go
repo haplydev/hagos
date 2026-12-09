@@ -188,6 +188,10 @@ func TestPlainAgentArgs(t *testing.T) {
 	if got := strings.Join(plainPromptArgs("claude", flags, "more"), " "); got != "-p -c --permission-mode acceptEdits --model opus more" {
 		t.Errorf("claude prompt with flags: %q", got)
 	}
+	noPromptFlags := plainKeepFlags("claude", []string{"--model", "opus"})
+	if got := strings.Join(noPromptFlags, " "); got != "--model opus" {
+		t.Errorf("claude flags without prompt lost flag value: %q", got)
+	}
 	cFlags := plainKeepFlags("codex", []string{"-c", "model_reasoning_effort=high", "first"})
 	if got := strings.Join(plainPromptArgs("codex", cFlags, "more"), " "); got != "exec resume --last -c model_reasoning_effort=high more" {
 		t.Errorf("codex prompt with flags: %q", got)

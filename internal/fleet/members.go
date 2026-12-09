@@ -645,10 +645,20 @@ func (s *APIServer) handleJoin(w http.ResponseWriter, r *http.Request) {
 			req.MemberToken = strings.TrimSpace(tok)
 		}
 	}
-	caller, err := s.caller(r.Context(), r.RemoteAddr)
-	if err != nil && !req.Tunnel {
-		http.Error(w, "who is calling? "+err.Error(), http.StatusForbidden)
-		return
+	var caller Caller
+	var err error
+	if isTailnetHost(r.Host) {
+		caller, err = s.caller(r.Context(), r.RemoteAddr)
+	}
+	if !req.Tunnel {
+		if !isTailnetHost(r.Host) {
+			refuse(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if err != nil {
+			http.Error(w, "who is calling? "+err.Error(), http.StatusForbidden)
+			return
+		}
 	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	var taken []string
