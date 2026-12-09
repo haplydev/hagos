@@ -49,6 +49,36 @@
 # single-use key per VM. If a pool must share one reusable key, give it a
 # short expiry: anyone who reads it can add machines until then.
 #
+# In a team (README: Machines, In a team), each person has their own hub and
+# their own tag, and nobody else may reach that tag: the VMs hold that
+# person's tokens. The rules above are for a tailnet that is yours alone; in
+# a team, no grant may give all members "*", or Bob reaches Alice's VMs.
+# Per person, here Alice with the hub <Alice's hub IP>:
+#
+#   "tagOwners": {"tag:agent-alice": ["alice@example.com"]},
+#   "grants": [
+#     {"src": ["alice@example.com"], "dst": ["tag:agent-alice"], "ip": ["*"]},
+#     {"src": ["tag:agent-alice"], "dst": ["tag:agent-alice"], "ip": ["*"]},
+#     {"src": ["tag:agent-alice"], "dst": ["<Alice's hub IP>"], "ip": ["tcp:8401"]},
+#   ],
+#   "ssh": [{"action": "accept", "src": ["alice@example.com"],
+#            "dst": ["tag:agent-alice"], "users": ["autogroup:nonroot"]}],
+#   "tests": [
+#     {"src": "bob@example.com", "deny": ["tag:agent-alice:22", "tag:agent-alice:8401"]},
+#     {"src": "tag:agent-bob", "deny": ["tag:agent-alice:22", "<Alice's hub IP>:8401"]},
+#     {"src": "tag:agent-alice", "accept": ["<Alice's hub IP>:8401"],
+#      "deny": ["<Alice's hub IP>:22"]},
+#   ],
+#   "sshTests": [{"src": "bob@example.com", "dst": ["tag:agent-alice"], "deny": ["dev"]}]
+#
+# If Tailscale refuses a test while a tag has no machines yet, add the test
+# once the first one is up. A hub that is a VM has a tag too
+# (tag:hub-alice): put it next to alice@example.com in her grant and ssh rule.
+# Only admins may make auth keys, so an admin gives Alice an OAuth client
+# with the auth_keys scope and tag:agent-alice only, for her pools
+# (examples/pools/tailscale-key.sh), and makes the keys for VMs she adds by
+# hand.
+#
 # Tools agents use (mise, nvm, pnpm ...) belong in ~/.bashrc as usual:
 # agentctl runs commands there in an interactive shell.
 

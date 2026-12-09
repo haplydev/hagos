@@ -331,4 +331,4 @@ Each phase ships on its own and is useful alone.
 - Moving a running agent between machines. Herdr lists this as a long-term goal; wait for it.
 - A central server or database.
 - Cross-machine review (reviewer on another machine than the author). The reviewer runs where the code is.
-- Sharing a fleet between several people. That changes the auth story; leave it out until someone needs it.
+- Sharing a fleet between several people. That changes the auth story; leave it out until someone needs it. A team runs one fleet per person instead (README: Machines, In a team).
