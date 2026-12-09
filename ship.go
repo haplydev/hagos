@@ -134,11 +134,11 @@ func (a *app) ship(args []string) error {
 	}
 	url := strings.TrimSpace(string(out))
 	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.draft), url)
-	var used *[2]string
+	sent := prSent{URL: url, Text: textHash(title, body)}
 	if ft, fb, ok := readPRFile(t); ok && t.cfg.PRDescription != "commits" {
-		used = &[2]string{ft, fb}
+		sent.File = textHash(ft, fb)
 	}
-	recordPRSent(t, url, title, body, used)
+	recordPRSent(t, sent)
 	mark, note := mergePlan(t.cfg, t.repo.Name, a.o.draft, findings)
 	if mark {
 		// The PR is open, so a failure here is a note, not an error: ship

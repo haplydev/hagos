@@ -48,13 +48,9 @@ func readPRSent(t *target, url string) (prSent, bool) {
 	return s, true
 }
 
-// recordPRSent notes the text ship wrote to the PR at url. file is the
-// prFile text it used, if any. A failure only warns: the PR is written.
-func recordPRSent(t *target, url, title, body string, file *[2]string) {
-	s := prSent{URL: url, Text: textHash(title, body)}
-	if file != nil {
-		s.File = textHash(file[0], file[1])
-	}
+// recordPRSent notes what ship wrote to a PR. A failure only warns: the
+// PR is written.
+func recordPRSent(t *target, s prSent) {
 	data, _ := json.Marshal(s)
 	err := git.MkdirIn(t.path, ".hagos")
 	if err == nil {
@@ -114,11 +110,11 @@ func (a *app) updatePRText(t *target, base string, pr *pullRequest) {
 		return
 	}
 	now := textHash(ghTitle, ghBody)
-	file := &[2]string{fileTitle, fileBody}
+	sent := prSent{URL: pr.URL, File: textHash(fileTitle, fileBody), Text: textHash(title, body)}
 	switch {
-	case now == textHash(title, body):
+	case now == sent.Text:
 		if !a.o.dryRun {
-			recordPRSent(t, pr.URL, title, body, file) // it says this already
+			recordPRSent(t, sent) // it says this already
 		}
 		return
 	case a.o.force:
@@ -139,6 +135,6 @@ func (a *app) updatePRText(t *target, base string, pr *pullRequest) {
 		fmt.Printf("Could not update the PR text (gh pr edit: %s). Run hagos ship again to retry.\n", strings.TrimSpace(string(out)))
 		return
 	}
-	recordPRSent(t, pr.URL, title, body, file)
+	recordPRSent(t, sent)
 	fmt.Printf("Updated the PR title and body from %s.\n", prFile)
 }

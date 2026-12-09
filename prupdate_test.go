@@ -52,7 +52,7 @@ func TestUpdatePRText(t *testing.T) {
 	a := &app{cfg: config.Default()}
 	writePR("# Prune every hour\n\n## Summary\n\npruning runs every hour\n")
 	title, body := a.buildPRText(tg, base, "Prune every hour", "## Summary\n\npruning runs every hour", true)
-	recordPRSent(tg, url, title, body, &[2]string{"Prune every hour", "## Summary\n\npruning runs every hour"})
+	recordPRSent(tg, prSent{URL: url, File: textHash("Prune every hour", "## Summary\n\npruning runs every hour"), Text: textHash(title, body)})
 	onGitHub(title, body)
 	if out := captureStdout(t, func() { a.updatePRText(tg, base, pr) }); out != "" || editCount() != 0 {
 		t.Fatalf("pr.md did not change, yet: %q, %d edits", out, editCount())
@@ -66,6 +66,13 @@ func TestUpdatePRText(t *testing.T) {
 		t.Errorf("dry run: %d edits\n%s", editCount(), out)
 	}
 	a.o.dryRun = false
+	// gh pr edit fails: nothing noted, so the next ship tries again.
+	os.WriteFile(filepath.Join(bin, "gh"), []byte("#!/bin/sh\ncase \"$2\" in\n  view) cat '"+view+"' ;;\n  edit) echo 'no access' >&2; exit 1 ;;\nesac\n"), 0o755)
+	out = captureStdout(t, func() { a.updatePRText(tg, base, pr) })
+	if !strings.Contains(out, "Could not update the PR text (gh pr edit: no access)") {
+		t.Errorf("failed edit: %s", out)
+	}
+	os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755)
 	out = captureStdout(t, func() { a.updatePRText(tg, base, pr) })
 	data, _ := os.ReadFile(edits)
 	if editCount() != 1 || !strings.Contains(string(data), "ENG-42: Keep old runs\n--body\nFixes ENG-42\n\n## Summary\n\npruning is gone") || !strings.Contains(out, "Updated the PR") {
