@@ -662,7 +662,6 @@ func (qr *queueRunner) startNext() {
 	if qr.pools != nil {
 		pools = qr.pools.poolsIn(global, loaded)
 	}
-	global.Pools = pools // place and grow see the same pools
 	if len(fleet.RemoteMachines(global)) > 0 || len(pools) > 0 {
 		// Asking every machine is slow; room does not come that often.
 		if time.Since(qr.lastFleet) < queueFleetCheck {

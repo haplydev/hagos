@@ -30,7 +30,7 @@ import (
 // subcommand prints JSON or plain status lines, and none of them asks
 // anything: a hub calls them without a terminal.
 func (a *app) node(args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		return errors.New("agentctl node is run by a hub over ssh (see agentctl machine)\n" + joinUsage)
 	}
 	switch args[0] {

@@ -347,6 +347,19 @@ func TestPoolAddedWhileWatchRuns(t *testing.T) {
 	if it.Failed != "" || it.Waits != "pool cloud: 1 machine on the way" {
 		t.Errorf("#1 failed %q, waits %q; want it to wait for the machine", it.Failed, it.Waits)
 	}
+
+	// Half edited, the config does not load: the work waits for it, and
+	// does not fail.
+	writeHomeConfig(t, "[pools.cloud\n")
+	queueWork(t, 1, "cloud")
+	qr.lastFleet = time.Time{}
+	qr.startNext()
+	fp.settle(t)
+	for _, it := range testQueue(t).Items {
+		if it.Failed != "" || !strings.Contains(it.Waits, "does not load") {
+			t.Errorf("with a config that does not load: #%d failed %q, waits %q; want it to wait for the config", it.ID, it.Failed, it.Waits)
+		}
+	}
 }
 
 func TestPoolDestroyFails(t *testing.T) {
