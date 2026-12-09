@@ -147,4 +147,8 @@ og-image:
 		--window-size=1200,630 --virtual-time-budget=5000 \
 		--screenshot="$(CURDIR)/site/og-image.png" "file://$(CURDIR)/assets/og-image.html"
 
-.PHONY: install plugin dist sync test check fmt og-image
+# Every icon file (site/ and phone/), drawn from assets/icon.svg.
+icons:
+	CHROME="$(CHROME)" assets/icons.sh
+
+.PHONY: install plugin dist sync test check fmt og-image icons
