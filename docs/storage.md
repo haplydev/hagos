@@ -45,7 +45,7 @@ That is all. Everything else is files.
 Also files, and they should stay files:
 
 - `~/.config/hagos/` (config TOML, loop prompts, `hubs.json`, `secrets.env`): people edit them.
-- A worktree's `.hagos/` (task, prompts, reviews, PR comments, `auto.json`, `pr-feedback.json`): the agent reads and writes them, and they go with the worktree.
+- A worktree's `.hagos/` (task, prompts, reviews, PR comments, `auto.json`, `pr-feedback.json`, `pr-sent.json`): the agent reads and writes them, and they go with the worktree.
 
 ## Should more go into SQLite?
 

@@ -296,7 +296,7 @@ _hagos() {
         prompt)
           _arguments $common '--wait[wait until the agent is done and print its reply]' '1:worktree:_hag_names' '*:text:' ;;
         ship)
-          _arguments $common '--draft[open as a draft]' '1:worktree:_hag_names' ;;
+          _arguments $common '--draft[open as a draft]' '--force[replace a PR text edited on GitHub with .hagos/pr.md]' '1:worktree:_hag_names' ;;
         usage)
           _arguments $common '--install[set it up for the installed agents]' '--uninstall[turn off plan-limit tracking]' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"each of 30 days" json\:"for scripts"))' ;;
         gc)

@@ -42,7 +42,7 @@ const (
 )
 
 // archiveSkip are files in .hagos that say nothing about the work.
-var archiveSkip = map[string]bool{"destroy": true, "share.json": true}
+var archiveSkip = map[string]bool{"destroy": true, "share.json": true, "pr-sent.json": true}
 
 // archived is what the archive keeps about a removed worktree.
 type archived struct {

@@ -1549,6 +1549,9 @@ func TestSnapshotReviewKeepsTheSentReview(t *testing.T) {
 	if p := defaultFixPrompt(first); !strings.Contains(p, "The findings are in "+first+".") {
 		t.Errorf("the fix prompt does not name the copy: %q", p)
 	}
+	if !strings.Contains(defaultFixPrompt(first), "update "+prFile) || !strings.Contains(defaultFeedbackPrompt, "update "+prFile) {
+		t.Error("the fix and feedback prompts do not ask for a PR text that matches the change")
+	}
 	os.WriteFile(filepath.Join(wt, reviewFile), []byte("# Review of b\n\nNo findings.\n"), 0o644)
 	if second, _ := snapshotReview(wt); second == first {
 		t.Errorf("a new review got the old copy's name %q", first)
