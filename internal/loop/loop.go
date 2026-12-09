@@ -770,7 +770,14 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 					continue
 				}
 				if pr := prs[run.Branch]; pr != nil {
+					newPR := run.PR != pr.URL
 					run.PR, run.PROpen = pr.URL, pr.State == "OPEN"
+					if newPR && run.Result != "" {
+						// The result was written before the PR was out: the
+						// history gets the PR, so a PR closed while the
+						// worktree stays is looked at (lookPRs).
+						SaveResult(key, run, run.Result)
+					}
 				}
 				if text := ReadResult(run.Path); text != "" && text != run.Result {
 					first := run.Result == ""
