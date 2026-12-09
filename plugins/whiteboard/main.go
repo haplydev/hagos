@@ -70,9 +70,9 @@ func run(args []string) error {
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// Hagos is the Hagos that runs this plugin (it says so in HAGOS),
+// hagosCmd runs the hagos that runs this plugin (it says so in HAGOS),
 // else the one on the PATH.
-func Hagos(args ...string) *exec.Cmd {
+func hagosCmd(args ...string) *exec.Cmd {
 	return exec.Command(firstNonEmpty(os.Getenv("HAGOS"), "hagos"), args...)
 }
 
@@ -102,7 +102,7 @@ func info(name string) (*worktree, error) {
 	if name != "" {
 		args = append(args, name)
 	}
-	cmd := Hagos(args...)
+	cmd := hagosCmd(args...)
 	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
@@ -165,7 +165,7 @@ func board(name string) error {
 	// It says on stderr that it waits; its reply on stdout is the title,
 	// which we find in Whiteboard anyway.
 	// After --: [prompts] board may start with a dash.
-	cmd := Hagos("prompt", "--wait", "--", wt.Path, prompt)
+	cmd := hagosCmd("prompt", "--wait", "--", wt.Path, prompt)
 	cmd.Stdout, cmd.Stderr = io.Discard, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {

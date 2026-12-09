@@ -149,7 +149,7 @@ func newWorld(stdout io.Writer, watching bool) *world {
 	return w
 }
 
-// Hagos is the Hagos that runs this plugin.
+// hagos is the hagos that runs this plugin.
 func hagos() string {
 	if a := os.Getenv("HAGOS"); a != "" {
 		return a

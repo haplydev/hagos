@@ -33,7 +33,7 @@ export const register: Register = on => {
     }
     let text: string
     try {
-      const out = await $.process.run(['Hagos', 'destroy', ...args], {
+      const out = await $.process.run(['hagos', 'destroy', ...args], {
         cwd: await $.session.cwd(), // destroy finds its worktree from here
         timeoutMs: 60_000,
       })
@@ -43,7 +43,7 @@ export const register: Register = on => {
       }
       if (!text) text = out.exitCode === 0 ? 'Done.' : `hagos destroy failed (exit ${out.exitCode}).`
     } catch (err) {
-      text = `Could not run hagos destroy: ${err instanceof Error ? err.message : String(err)}. Is Hagos on PATH?`
+      text = `Could not run hagos destroy: ${err instanceof Error ? err.message : String(err)}. Is hagos on PATH?`
     }
     return { text, isTextDisplayOnly: true }
   })

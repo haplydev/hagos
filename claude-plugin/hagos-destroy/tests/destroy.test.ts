@@ -31,7 +31,7 @@ test('in a Hagos worktree /destroy runs hagos destroy', async ($, on) => {
   expect(registered).toEqual(['destroy'])
 
   const out = await $.command.run(typed(' --keep-branch '))
-  expect(argvs).toEqual([['Hagos', 'destroy', '--keep-branch']])
+  expect(argvs).toEqual([['hagos', 'destroy', '--keep-branch']])
   expect(cwds).toEqual(['/w'])
   expect(out.text).toBe('task will be destroyed in about 8 seconds')
   expect(out.isTextDisplayOnly).toBe(true)
@@ -70,12 +70,12 @@ test('another argument runs nothing', async ($, on) => {
   expect(out.text).toContain('Unknown: other-task')
 })
 
-test('Hagos missing: it says so', async ($, on) => {
+test('hagos missing: it says so', async ($, on) => {
   on('session.cwd', () => ({ value: '/w' }))
   on('process.run', () => {
-    throw new Error('spawn Hagos ENOENT')
+    throw new Error('spawn hagos ENOENT')
   })
 
   const out = await $.command.run(typed())
-  expect(out.text).toContain('Is Hagos on PATH?')
+  expect(out.text).toContain('Is hagos on PATH?')
 })

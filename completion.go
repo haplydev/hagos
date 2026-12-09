@@ -140,7 +140,7 @@ func (a *app) completeNames() []string {
 }
 
 const zshCompletion = `#compdef Hagos
-# zsh completion for Hagos. Install: hagos completion zsh > <dir in $fpath>/_hagos
+# zsh completion for hagos. Install: hagos completion zsh > <dir in $fpath>/_hagos
 
 _hag_names() {
   local -a names

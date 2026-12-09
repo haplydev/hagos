@@ -45,7 +45,7 @@ func firstWord(args []string) string {
 	return args[0]
 }
 
-// Hagos is the Hagos that runs this plugin.
+// hagos is the hagos that runs this plugin.
 func hagos() string {
 	if a := os.Getenv("HAGOS"); a != "" {
 		return a

@@ -36,7 +36,7 @@ func execRun(ctx context.Context, stdin, name string, args ...string) (string, e
 	return out.String(), nil
 }
 
-// Hagos is the Hagos that runs this plugin.
+// hagos is the hagos that runs this plugin.
 func hagos() string {
 	if a := os.Getenv("HAGOS"); a != "" {
 		return a
