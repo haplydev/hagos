@@ -21,7 +21,7 @@ import (
 // A new harness is a new entry here and nothing more: it is Tier2. It
 // starts, gets its first prompt, the Hagos skill and --model/--effort,
 // and herdr tells its status. Reading its logs (cost, last_reply) or giving
-// it /destroy is code Hagos must keep up with each release of the CLI,
+// it a destroy command is code Hagos must keep up with each release of the CLI,
 // so only Tier1 harnesses get that promise.
 type Harness struct {
 	Name string // in the config and -H: claude-code
@@ -45,7 +45,7 @@ type Harness struct {
 	SkillDir, SetupDir string
 
 	// ExtensionDir is where it loads extensions (TypeScript) from home: the
-	// Hagos one gives it /destroy, which runs without the model. The
+	// Hagos one gives it /destroy, which runs without the model (Pi). The
 	// same SetupDir rule holds. "": it has no such extensions.
 	ExtensionDir string
 
@@ -61,7 +61,8 @@ const (
 	// with the prompt as its last argument, and that is all.
 	TierOther Tier = iota
 	// Tier1 harnesses get all Hagos has: cost and last_reply from their
-	// session logs, /destroy without the model, and fixture tests and
+	// session logs, destroy without the model (/hagos destroy in Claude
+	// Code, /destroy in Pi), and fixture tests and
 	// doctor checks that catch it when an update changes their log format.
 	Tier1
 	// Tier2 harnesses start with a prompt, the skill and --model/--effort,

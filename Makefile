@@ -91,7 +91,7 @@ install: dist plugin
 
 # The Claude Code mods, for the user: every session draws reviews as a card (hagos-review)
 # and uploaded photos under the prompt that names them (hagos-photos), and in a worktree
-# /destroy runs hagos destroy without the model (hagos-destroy).
+# /hagos destroy runs hagos destroy without the model (hagos-destroy).
 # The marketplace is a folder, so Claude reads the copy here; /reload-plugins picks up a change.
 PLUGIN := $(HOME)/.local/share/hagos/claude-plugin
 plugin:
