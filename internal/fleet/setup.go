@@ -114,7 +114,11 @@ func inviteCounts(token string) bool {
 
 func (s *APIServer) handleInstall(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	_, _ = io.WriteString(w, InstallScript(r.Host))
+	hubAddr := r.Host
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		hubAddr = "https://" + hubAddr
+	}
+	_, _ = io.WriteString(w, InstallScript(hubAddr))
 }
 
 func (s *APIServer) handleBinary(w http.ResponseWriter, r *http.Request) {

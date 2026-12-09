@@ -483,7 +483,11 @@ func (Plain) PaneRun(paneID, command string) error {
 	st.Tabs[idx].PID = pid
 	st.Tabs[idx].PGID = pid
 	st.Tabs[idx].Done = false
-	return savePlainState(st)
+	if err := savePlainState(st); err != nil {
+		killPGID(pid)
+		return err
+	}
+	return nil
 }
 
 var plainANSIRe = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
