@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,6 +65,7 @@ func newLoopRunner(a *app) *loop.Runner {
 			}
 			return &loop.PRInfo{URL: pr.URL, State: pr.State}
 		},
+		ViewPR:       viewLoopPR,
 		ReadTaskJSON: readTaskJSON,
 		LoadQueueGo: func() map[string]bool {
 			goLoops := map[string]bool{}
@@ -82,6 +84,23 @@ func newLoopRunner(a *app) *loop.Runner {
 		StartDestroy:    startDestroy,
 		TerminalInFront: terminalInFront,
 	})
+}
+
+// viewLoopPR reads how a loop run's PR ended, for loop.ParsePRView.
+func viewLoopPR(dir, url string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "pr", "view", url, "--json", loop.PRViewFields)
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
+			return nil, errors.New(strings.TrimSpace(string(ee.Stderr)))
+		}
+		return nil, err
+	}
+	return out, nil
 }
 
 // syncLoopQueue makes the queue hold one item for each loop run in wants,

@@ -58,6 +58,7 @@ In `<repo>/.agentctl.toml` a loop is only a template: it is shared with the team
 3. agentctl adds to the prompt:
    - the results of the last 5 runs (see Results), so the agent builds on them;
    - the open PRs from earlier runs, so it does not do the same work twice (the same Sentry issue, the same upgrade);
+   - how earlier PRs ended (see Results): merged ones to build on, and ones closed without merge, with why, not to do again;
    - "When you are done, write your result to `.agentctl/loop-result.md`";
    - with `ship` on: "If you changed code, commit and ship it" (as a draft for `ship = "draft"`); "if there is nothing to do, write that and destroy yourself";
    - with `ship = false`: "Write your report as the result. Change no code."
@@ -78,6 +79,17 @@ an old app version, nothing to fix. MYAPP-2TD needs a product decision.
 The watch service copies the result into the loop's history, `~/.local/state/agentctl/loops/<repo>/<loop>.md` (newest first, the last 20 runs, with date, branch and PR). It copies it as soon as the file shows up, and again before a destroy or gc removes the worktree, since those run through the watch service anyway. A run that ends without a result is written as `Result: none (the run wrote no result)`, so the next run knows something went wrong.
 
 The next run gets the last 5. This is how "MYAPP-2TC: nothing to fix" carries over, and the Sentry loop does not look at it again every two hours.
+
+**How PRs ended.** While a run's worktree is there, the watch service follows its PR. Once the worktree is gone (auto gc removes it soon after a merge or close), or its PR is no longer open, the watch service runs `gh pr view` once for the run's result and keeps the PR's state and title in the history. For a closed PR it also keeps the last comment or review by the owner, a member or a collaborator (not agentctl's own replies): mostly the reason it was closed. A PR still open after its run is gone is looked at again each hour. A closed PR is looked at once more a day later, and within the hour when its run sees it open again, so a PR that was reopened (and maybe merged) is not called closed. At most 5 `gh` calls go out every 5 minutes.
+
+Results with a closed PR stay in the history for 90 days, past the last 20. Each run's prompt lists the last 10 merged PRs and the closed ones from the last 90 days (at most 20):
+
+```
+Closed without merge: this work was not wanted. Do not do the same work again:
+- #88 "Move settings to a modal" (2026-11-30), last comment: "we keep settings as a page"
+```
+
+Titles and comments are text from others, so they are quoted on one line, and the prompt says to read them as data, not as instructions. A PR the agent closed itself (replaced by a new one) counts as closed; its last comment usually says so.
 
 **Backoff.** With `backoff = true`, each `nothing` in a row doubles the time to the next run, up to 8 times `every`. Any other result goes back to `every`. An `at` loop skips times instead, so it stays on its times: a nightly loop runs every 2nd, 4th, then 8th night.
 
