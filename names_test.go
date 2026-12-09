@@ -29,7 +29,7 @@ func TestNoOldNames(t *testing.T) {
 	}
 	out, err := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
-		t.Fatalf("git ls-files: %v", err)
+		t.Skipf("not a git checkout: %v", err)
 	}
 	found := map[string][]string{}
 	for name := range strings.SplitSeq(strings.TrimRight(string(out), "\x00"), "\x00") {
