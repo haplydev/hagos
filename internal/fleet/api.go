@@ -421,8 +421,10 @@ func hasBearerToken(r *http.Request) bool {
 // guard lets in the hubs in hubs.json, and only them; join, leave and tunnel
 // are for any node on the tailnet, or (for machines without a tailnet) a
 // caller with an invite or member bearer token. The Host check stops DNS
-// rebinding on every route that trusts tailscale whois: a page in a browser
-// cannot forge an IP/`.ts.net` Host or a Bearer token.
+// rebinding on every route that trusts tailscale whois: after rebinding, a
+// page in a browser can send any Authorization header (just not a valid
+// token), so handlers behind this bypass (memberCalling, handleJoin) must
+// never trust whois unless isTailnetHost(r.Host) is true.
 func (s *APIServer) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		joinOrTunnel := isJoinPath(r.URL.Path) || r.URL.Path == tunnelPath
