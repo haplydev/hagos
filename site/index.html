@@ -508,7 +508,7 @@ body.on-route .train { opacity: 1; }
         <h1>Every agent on <em>its own track.</em></h1>
       </div>
       <div>
-        <p class="lead">One git worktree per task, with its own ports, env and HTTPS URL, so ten agents can run the same app side by side. Start them from the terminal, Slack, GitHub or your phone—and let them review, ship and merge while you sleep.</p>
+        <p class="lead">One git worktree per task, with its own ports, env and HTTPS URL, so ten agents can run the same app side by side. Start them from the terminal, Slack, GitHub or your phone, and let them review, ship and merge while you sleep.</p>
         <div class="cta">
           <a class="btn" href="#build">Build your own</a><a class="btn out" href="#how">How it works</a>
         </div>
@@ -715,7 +715,7 @@ body.on-route .train { opacity: 1; }
    src/cart/totals.ts:48
 ## 2. No test for quantity 0  <span class="ylw">low</span></div>
 <span class="dim">→ sent to claude, who fixes and commits</span></div>
-        <div class="cap"><b>Self &amp; second-agent review</b><span>Before opening a PR, the author reviews its own diff and simplifies. Then a second model reviews the branch—on demand or on every commit with <code>auto_review</code>.</span></div>
+        <div class="cap"><b>Self &amp; second-agent review</b><span>Before opening a PR, the author reviews its own diff and simplifies. Then a second model reviews the branch, on demand or on every commit with <code>auto_review</code>.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>PR comments &amp; merge</span><i class="lamp amber"></i></div>
@@ -730,7 +730,7 @@ body.on-route .train { opacity: 1; }
 <span class="c-g">confidence: 5/5</span>
 
 <span class="c-y">→ autopilot:</span> Plan approved. Go on.</div></div>
-        <div class="cap"><b>Plan before code</b><span><code>plan_gate</code> pauses agents for a plan before editing files. Autopilot approves confident, safe plans and answers routine "open a PR?" stops, escalating anything uncertain to you.</span></div>
+        <div class="cap"><b>Plan before code</b><span><code>plan_gate</code> pauses agents for a plan before editing files. Autopilot approves confident, safe plans and answers routine "open a PR?" stops, and hands anything uncertain to you.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Parent agents</span><i class="lamp amber"></i></div>
@@ -739,7 +739,7 @@ checkout-v2   working  -
 ├─ api-rates  <span class="blue">done</span>     #418
 ├─ ui-cart    working  -
 └─ e2e-tests  <span class="blue">done</span>     #419</div></div>
-        <div class="cap"><b>Split big tasks</b><span>An agent can spin up parallel child worktrees for independent parts, wait for them with <code>hagos wait</code>, and join the work—capped by <code>max_children</code> and its own autonomy level.</span></div>
+        <div class="cap"><b>Split big tasks</b><span>An agent can spin up parallel child worktrees for independent parts, wait for them with <code>hagos wait</code>, and join the work. Capped by <code>max_children</code> and its own autonomy level.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Notifications</span><i class="lamp blue"></i></div>
@@ -749,7 +749,7 @@ checkout-v2   working  -
       <div class="card">
         <div class="cbar"><span>Ask &amp; Whiteboard</span><i class="lamp green"></i></div>
         <div class="demo"><div class="chat"><span class="me">hagos ask "where do we round prices?"</span><span class="it">Once, in <code>roundCents()</code> in myapp's src/cart/money.ts. The api repo trusts the cart's totals.</span></div></div>
-        <div class="cap"><b>Ask your code</b><span>A read-only agent picks the right repos from auto-updated wikis and answers with GitHub file links—no worktree. Or run <code>whiteboard board</code> to diagram a branch's changes.</span></div>
+        <div class="cap"><b>Ask your code</b><span>A read-only agent picks the right repos from auto-updated wikis and answers with GitHub file links. No worktree. Or run <code>hagos plugin whiteboard board</code> to diagram a branch's changes.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Usage &amp; budget</span><i class="lamp amber"></i></div>
@@ -769,7 +769,7 @@ Codex          $1.10   $4.30</div></div>
   → added lint + test check
 • Corrected: "use pnpm, not npm"
   → added to CLAUDE.md</div></div>
-        <div class="cap"><b>Agents learn over time</b><span>Every removed worktree is archived with its reviews, <code>learned.md</code> notes and your corrections. Weekly Lessons PRs turn repeated mistakes into real checks and rules—and track whether they worked.</span></div>
+        <div class="cap"><b>Agents learn over time</b><span>Every removed worktree is archived with its reviews, <code>learned.md</code> notes and your corrections. Weekly Lessons PRs turn repeated mistakes into real checks and rules, and track whether they worked.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Safe destroy</span><i class="lamp red"></i></div>
@@ -784,11 +784,12 @@ Saved the work in
       <div class="card">
         <div class="cbar"><span>JSON &amp; events</span><i class="lamp green"></i></div>
 <div class="demo dark"><div><span class="c-g">$</span> hagos events --since 24h -o json
-<span class="c-f">{"type":"started","worktree":"eng-123"}</span>
-<span class="c-f">{"type":"review","findings":2}</span>
-<span class="c-f">{"type":"merged","pr":412}</span>
-<span class="c-f">{"type":"deployed","env":"production"}</span></div></div>
-        <div class="cap"><b>Built for scripts and plugins</b><span><code>-o json</code> on every read command, a durable SQLite event log, <code>--detach --label</code> for async starts, and <code>hagos config init</code> to draft a repo's config with Claude.</span></div>
+<span class="c-f">{"events":[</span>
+<span class="c-f">  {"type":"review","review":{"count":2}},</span>
+<span class="c-f">  {"type":"merged","pr":{"number":412}},</span>
+<span class="c-f">  {"type":"deployed","deploy":{"env":"prod"}}</span>
+<span class="c-f">],"cursor":"1796832000-4"}</span></div></div>
+        <div class="cap"><b>Built for scripts and plugins</b><span><code>-o json</code> on every read command, an SQLite event log, <code>--detach --label</code> for async starts, and <code>hagos config init</code> to draft a repo's config with Claude.</span></div>
       </div>
     </div>
   </div>
@@ -826,7 +827,8 @@ Saved the work in
           <li><span class="lamp amber"></span><span><b><code>{n}</code> is the worktree's port slot</b>, so every worktree gets a unique database name: <code>myapp_wt1</code>, <code>myapp_wt2</code>, and so on.</span></li>
           <li><span class="lamp green"></span><span><b><code>prepare</code> runs before any shell opens</b>, so the copy is ready when the agent starts.</span></li>
           <li><span class="lamp green"></span><span><b><code>teardown</code> runs on <code>destroy</code> and <code>gc</code></b>, so old copies are dropped automatically.</span></li>
-          <li><span class="lamp green"></span><span><b>Instant copy-on-write with Postgres 18</b> and <code>file_copy_method = clone</code> on APFS, btrfs or XFS—even for large databases.</span></li>
+          <li><span class="lamp green"></span><span><b>Keep <code>myapp_template</code> only for copying.</b> Postgres copies a database nobody is connected to, so a dedicated template always copies cleanly.</span></li>
+          <li><span class="lamp green"></span><span><b>Instant copy-on-write with Postgres 18</b> and <code>file_copy_method = clone</code> on APFS, btrfs or XFS, even for large databases.</span></li>
         </ul>
       </div>
       <div>
@@ -952,7 +954,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
       <div><dt><span class="lamp amber"></span>New work &amp; photos</dt><dd>Type or dictate an issue ID, link or prompt, or attach screenshots and camera photos. Pick the repo, harness, model, effort and <code>--ship</code>.</dd></div>
       <div><dt><span class="lamp blue"></span>Issues &amp; new repos</dt><dd>Browse open GitHub issues across all repos and start an agent in one tap, or create a fresh git and GitHub repo straight from your phone.</dd></div>
       <div><dt><span class="lamp blue"></span>Keys, replies &amp; slash</dt><dd>Enter, Esc, 1–3, arrows, y/n for permission prompts, photo replies, and a <code>/</code> picker for the agent's slash commands and skills.</dd></div>
-      <div><dt><span class="lamp green"></span>Actions &amp; PR viewer</dt><dd>Ask an agent to ship, rebase, share, merge or destroy. Read the PR as GitHub renders it, with zoomable images—even on private repos.</dd></div>
+      <div><dt><span class="lamp green"></span>Actions &amp; PR viewer</dt><dd>Ask an agent to ship, rebase, share, merge or destroy. Read the PR as GitHub renders it, with zoomable images, also on private repos.</dd></div>
       <div><dt><span class="lamp amber"></span>Loops &amp; cleanup</dt><dd>Last result, cost and next run. Run now, pause, or draft a new loop with Claude. Clean up merged worktrees across all repos.</dd></div>
       <div><dt><span class="lamp green"></span>Merged PRs feed</dt><dd>See your newest merged PRs across every repo, so work that auto-merged while you were away is always easy to find.</dd></div>
       <div><dt><span class="lamp green"></span>Share sheet &amp; Siri</dt><dd>A Shortcut starts work right from the Linear, Sentry or GitHub app on your phone.</dd></div>
@@ -978,7 +980,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
       <div class="box">
         <span class="plate" style="align-self:flex-start">Loops</span>
         <h3>A prompt on a timetable</h3>
-        <p>Each run gets a fresh worktree, remembers earlier runs and merged or closed PRs, and destroys itself when there is nothing to do. Add a <code>check</code> command to skip idle runs at zero token cost, share templates with <code>hagos loop add</code>, or run several in parallel with <code>hagos loop claim</code>.</p>
+        <p>Each run gets a fresh worktree, remembers earlier runs and merged or closed PRs, and destroys itself when there is nothing to do. Add a <code>check</code> command to skip idle runs at zero token cost, share templates with <code>hagos loop add</code>, or start several runs with <code>hagos loop run sentry 3</code>; each claims its own work so two runs never take the same issue.</p>
 <pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
 <span class="k">[repos.myapp.loops.sentry]</span>
 every   = <span class="s">"2h"</span>
@@ -999,7 +1001,7 @@ deps    at 01:15 on sat  in 2d   -          -      <span class="n">nothing</span
       <div class="box">
         <span class="plate" style="align-self:flex-start">Fleet, pools &amp; queue</span>
         <h3>More than one station</h3>
-        <p>Add Linux VMs with <code>machine add</code>, or let ephemeral nodes join themselves with <code>machine invite</code>. When every machine is full, work queues up and auto-scaling pools (Hetzner, Fly, Docker) boot new machines and tear them down when idle. Work is backed up to origin so <code>hagos resume</code> picks up even if a VM disappears, and <code>account</code> keeps work repos on work machines.</p>
+        <p>Add Linux VMs with <code>machine add</code>, or let short-lived machines join themselves with <code>machine invite</code>. When every machine is full, work queues up and auto-scaling pools (Hetzner, Fly, Docker) boot new machines and tear them down when idle. Work is backed up to origin so <code>hagos resume</code> picks up even if a VM disappears, and <code>account</code> keeps work repos on work machines.</p>
 <pre class="code"><span class="p">$</span> hagos machine add dev@vm-1 --group hetzner
 <span class="p">$</span> hagos --on hetzner ENG-123
 <span class="c">→ vm-2 (3/8 agents, load 1.2)</span></pre>
@@ -1020,22 +1022,22 @@ starts it when there is room.</pre>
         <h3>Triggers from everywhere, checks after deploy</h3>
         <p>Turn on any plugin with a section in <code>config.toml</code>. Each one listens for work, reacts to lifecycle events, or adds its own page to the phone app.</p>
         <div class="wf-grid">
-          <div class="wf-item"><span class="lamp green"></span><span><b>Slack</b> (<code>[plugins.slack]</code>) — React with 👀 on a thread to start an agent, reply in-thread with the PR, and react ✅ once it merges.</span></div>
-          <div class="wf-item"><span class="lamp green"></span><span><b>GitHub Inbox</b> (<code>[plugins.inbox]</code>) — Label an issue <code>agent</code> or assign it to yourself to start work; label <code>agent:split</code> to break big issues into smaller ones.</span></div>
-          <div class="wf-item"><span class="lamp amber"></span><span><b>Sentry</b> (<code>[plugins.sentry]</code>) — New or regressed errors start a fix agent automatically once they hit your event threshold.</span></div>
-          <div class="wf-item"><span class="lamp amber"></span><span><b>Renovate</b> (<code>[plugins.renovate]</code>) — Fixes failing Renovate PRs, approves green minor/patch updates, comments on breaking release notes, and reviews PRs assigned to you.</span></div>
-          <div class="wf-item"><span class="lamp green"></span><span><b>Ripple</b> (<code>[plugins.ripple]</code>) — When one of your npm packages publishes a new version, starts an upgrade agent in every app that uses it.</span></div>
-          <div class="wf-item"><span class="lamp blue"></span><span><b>Deploys &amp; Smoke</b> (<code>[plugins.smoke]</code>) — Your deploy tool posts to <code>/hooks/deploy</code>; Smoke checks pages in headless Chrome and Playwright, and starts a fix agent with screenshots if a deploy breaks.</span></div>
-          <div class="wf-item"><span class="lamp blue"></span><span><b>Autopilot</b> (<code>[plugins.autopilot]</code>) — Approves confident <code>plan_gate</code> plans using repo notes and answers routine "open a PR?" stops on unattended work.</span></div>
-          <div class="wf-item"><span class="lamp green"></span><span><b>Lessons</b> (<code>[plugins.lessons]</code>) — Collects review findings, bot comments, <code>learned.md</code> notes and your corrections into weekly PRs that add lint rules, tests and <code>CLAUDE.md</code> rules.</span></div>
-          <div class="wf-item"><span class="lamp amber"></span><span><b>Budget</b> (<code>[plugins.budget]</code>) — Pauses loops before you hit your 5-hour or weekly plan limit, resumes on reset, and alerts on costly worktrees.</span></div>
-          <div class="wf-item"><span class="lamp green"></span><span><b>Digest, Ask, Whiteboard &amp; ntfy</b> — Morning summaries with PR screenshots, read-only codebase Q&amp;A, architecture diagrams, and away-mode push alerts.</span></div>
+          <div class="wf-item"><span class="lamp green"></span><span><b>Slack</b> (<code>[plugins.slack]</code>). React with 👀 on a thread to start an agent, reply in-thread with the PR, and react ✅ once it merges.</span></div>
+          <div class="wf-item"><span class="lamp green"></span><span><b>GitHub Inbox</b> (<code>[plugins.inbox]</code>). Label an issue <code>agent</code> or assign it to yourself to start work; label <code>agent:split</code> to break big issues into smaller ones.</span></div>
+          <div class="wf-item"><span class="lamp amber"></span><span><b>Sentry</b> (<code>[plugins.sentry]</code>). New or regressed errors start a fix agent automatically once they hit your event threshold.</span></div>
+          <div class="wf-item"><span class="lamp amber"></span><span><b>Renovate</b> (<code>[plugins.renovate]</code>). Fixes failing Renovate PRs, approves green minor/patch updates, comments on breaking release notes, and reviews PRs assigned to you.</span></div>
+          <div class="wf-item"><span class="lamp green"></span><span><b>Ripple</b> (<code>[plugins.ripple]</code>). When one of your npm packages publishes a new version, starts an upgrade agent in every app that uses it.</span></div>
+          <div class="wf-item"><span class="lamp blue"></span><span><b>Deploys &amp; Smoke</b> (<code>[plugins.smoke]</code>). Your deploy tool posts to <code>/hooks/deploy</code>; Smoke checks pages in headless Chrome and Playwright, and starts a fix agent with screenshots if a deploy breaks.</span></div>
+          <div class="wf-item"><span class="lamp blue"></span><span><b>Autopilot</b> (<code>[plugins.autopilot]</code>). Approves confident <code>plan_gate</code> plans using repo notes and answers routine "open a PR?" stops on unattended work.</span></div>
+          <div class="wf-item"><span class="lamp green"></span><span><b>Lessons</b> (<code>[plugins.lessons]</code>). Collects review findings, bot comments, <code>learned.md</code> notes and your corrections into weekly PRs that add lint rules, tests and <code>CLAUDE.md</code> rules.</span></div>
+          <div class="wf-item"><span class="lamp amber"></span><span><b>Budget</b> (<code>[plugins.budget]</code>). Pauses loops before you hit your 5-hour or weekly plan limit, resumes on reset, and alerts on costly worktrees.</span></div>
+          <div class="wf-item"><span class="lamp green"></span><span><b>Digest, Ask, Whiteboard &amp; ntfy.</b> Morning summaries with PR screenshots, read-only codebase Q&amp;A, architecture diagrams, and away-mode push alerts.</span></div>
         </div>
       </div>
       <div class="box wide">
         <span class="plate" style="align-self:flex-start">Digest</span>
         <h3>What changed, by morning</h3>
-        <p>Each morning the watch service sends a concise summary of what merged across your repos since the last one, written by Claude. Tap it to open the page with every screenshot and video attached to those PRs—on your Mac and on your phone.</p>
+        <p>Each morning the watch service sends a short summary of what merged across your repos since the last one, written by Claude. Tap it to open the page with every screenshot and video attached to those PRs, on your Mac and on your phone.</p>
 <pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
 <span class="k">[plugins.digest]</span>
 at   = [<span class="s">"07:00"</span>]
@@ -1086,6 +1088,7 @@ auto_merge       = <span class="n">true</span></pre>
       <li><span class="lamp green"></span><span><b>Plan before code.</b> Turn on <code>plan_gate</code> for unattended work or all tasks so agents write a plan with a confidence score and wait for approval before editing files.</span></li>
       <li><span class="lamp green"></span><span><b>Never someone else's PR.</b> At any level, an agent only pushes to your PRs and bots' PRs.</span></li>
       <li><span class="lamp blue"></span><span><b><code>hagos doctor</code> checks it.</b> Warns when settings ask for more than the level allows, or when <code>auto_merge</code> is on without required branch checks.</span></li>
+      <li><span class="lamp red"></span><span><b>A limit, not a sandbox.</b> An agent with a shell can still call <code>git push</code> or <code>gh</code> itself. You, in a terminal, can still ship past it.</span></li>
     </ul>
   </div>
 </section>
@@ -1112,11 +1115,11 @@ auto_merge       = <span class="n">true</span></pre>
       <div><code>hagos ask "…"</code><span>Read-only Q&amp;A across all repos with file links</span></div>
       <div><code>hagos loop list</code><span>Scheduled prompts, costs, and last results</span></div>
       <div><code>hagos queue</code><span>Work waiting for room or a pool machine</span></div>
-      <div><code>hagos machine add / invite</code><span>Add VMs or let ephemeral nodes join your fleet</span></div>
+      <div><code>hagos machine add / invite</code><span>Add VMs or let new machines join your fleet</span></div>
       <div><code>hagos resume</code><span>Pick up work backed up from a vanished machine</span></div>
       <div><code>hagos digest</code><span>Morning summary of merged PRs with screenshots</span></div>
       <div><code>hagos plugin list</code><span>Inspect built-in and custom plugins</span></div>
-      <div><code>hagos events</code><span>Stream or query every lifecycle event as JSON</span></div>
+      <div><code>hagos events</code><span>Read lifecycle events from a cursor as JSON</span></div>
       <div><code>hagos gc</code><span>Remove worktrees whose PR merged or closed</span></div>
       <div><code>hagos destroy</code><span>Stop, tear down, archive, and remove safely</span></div>
       <div><code>hagos usage</code><span>Tokens, cost and plan limits across all 4 CLIs</span></div>
@@ -1416,8 +1419,11 @@ const SHOW = {
   ship: {
     lines: [
       ["$ hagos ship", 200],
-      [`Asked claude in eng-123 for a self review and PR text. Waiting…`, 900],
+      [`Asked claude in eng-123 for the self review. Waiting (Ctrl-C stops waiting,
+the agent keeps going)...`, 900],
       [`<span class="c-f">  .hagos/self-review.md: callers, failure paths, edge cases, simplified</span>`, 200],
+      [`Asked claude in eng-123 for the PR text. Waiting (Ctrl-C stops waiting,
+the agent keeps going)...`, 600],
       [`<span class="c-f">  .hagos/pr.md: Summary · Evidence · Merge Danger</span>`, 200],
       [`Opened a PR: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 200],
       [`The watch service merges it once it is settled: checks pass, every PR
@@ -1425,7 +1431,8 @@ comment is handled and the agent is done.`, 300],
       ["", 40],
       [`<span class="c-f"># after fixing PR comments</span>`, 200],
       ["$ hagos ship", 200],
-      [`Pushed. Updated the PR title and body from .hagos/pr.md.`, 120],
+      [`Pushed. The PR is already open: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 200],
+      [`Updated the PR title and body from .hagos/pr.md.`, 100],
       [`Posted 1 reply on <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 100],
     ],
     h: "A PR worth reading",
@@ -1435,17 +1442,17 @@ comment is handled and the agent is done.`, 300],
   feedback: {
     lines: [
       ["$ hagos feedback eng-123", 200],
-      [`Found 2 unresolved review threads on <span class="c-b">PR #412</span>`, 260],
-      [`Wrote <span class="c-d">.hagos/pr-feedback.md</span> and handed it to <span class="bold">claude</span>.`, 400],
+      [`Sent 2 comments from <span class="c-b">https://github.com/acme/myapp/pull/412</span> to <span class="bold">claude</span>.
+It fixes, commits and runs hagos ship, which pushes and posts its replies.`, 400],
       ["", 40],
       [`<span class="c-f"># claude fixes what is right, commits, writes .hagos/pr-replies.json</span>`, 260],
       [`<span class="c-f"># and runs hagos ship</span>`, 260],
       ["$ hagos ship", 200],
-      [`Pushed <span class="c-p">a3f9c1e</span> to <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 140],
+      [`Pushed. The PR is already open: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 140],
       [`Posted 2 replies on <span class="c-b">https://github.com/acme/myapp/pull/412</span>`, 100],
     ],
     h: "Comments and conflicts, handled",
-    p: "Hands unresolved review threads, PR comments and merge conflicts to the agent that wrote the code—or does it automatically with <code>auto_pr_feedback</code>.",
+    p: "Hands unresolved review threads, PR comments and merge conflicts to the agent that wrote the code, or does it automatically with <code>auto_pr_feedback</code>.",
     li: ["Picks up your comments, teammates' and review bots'", "Resolves merge conflicts with <code>git merge origin/main</code>", "Replies are posted only after the fix is pushed"],
   },
   share: {
