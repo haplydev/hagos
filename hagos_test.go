@@ -43,6 +43,15 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	// Run inside a Hagos agent, the shell has HAGOS_WORKTREE,
+	// HAGOS_PARENT and so on (or AGENTCTL_ from before the rename). Tests
+	// must not see them, or they act as a child agent would.
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "HAGOS_") || strings.HasPrefix(name, "AGENTCTL_") {
+			os.Unsetenv(name)
+		}
+	}
 	os.Setenv("XDG_STATE_HOME", dir)
 	os.Setenv("HOME", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
