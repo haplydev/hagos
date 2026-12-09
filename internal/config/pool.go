@@ -11,12 +11,12 @@ import (
 
 // PoolConfig is one [pools.<name>] section: machines the hub's watch service
 // makes when queued work finds no room, and deletes when they have been idle.
-// agentctl knows no cloud: it runs your create and destroy commands, with
-// AGENTCTL_NAME (and for create AGENTCTL_HUB and AGENTCTL_JOIN_TOKEN) in
+// Hagos knows no cloud: it runs your create and destroy commands, with
+// HAGOS_NAME (and for create HAGOS_HUB and HAGOS_JOIN_TOKEN) in
 // their environment. See docs/fleet-scale-plan.md, step 5.
 type PoolConfig struct {
-	Create     string   `toml:"create"`                // makes the machine AGENTCTL_NAME, which joins with the invite
-	Destroy    string   `toml:"destroy"`               // deletes the machine AGENTCTL_NAME
+	Create     string   `toml:"create"`                // makes the machine HAGOS_NAME, which joins with the invite
+	Destroy    string   `toml:"destroy"`               // deletes the machine HAGOS_NAME
 	Max        int      `toml:"max"`                   // machines at once; follow what the account may run, not the cloud budget
 	Idle       string   `toml:"idle,omitempty"`        // a machine with no agents and no worktrees this long is deleted (default 15m)
 	Boot       string   `toml:"boot,omitempty"`        // how long create and join may take before the machine is deleted (default 15m)

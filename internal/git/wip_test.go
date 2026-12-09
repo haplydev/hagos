@@ -53,8 +53,8 @@ func TestWipRoundTrip(t *testing.T) {
 	// ignored task file, and something staged.
 	write(filepath.Join(a, "keep.txt"), "keep, committed, and more\n")
 	write(filepath.Join(a, "new.txt"), "new\n")
-	write(filepath.Join(a, ".agentctl", "task"), "the task\n")
-	write(filepath.Join(a, ".git", "info", "exclude"), ".agentctl/\n")
+	write(filepath.Join(a, ".hagos", "task"), "the task\n")
+	write(filepath.Join(a, ".git", "info", "exclude"), ".hagos/\n")
 	if err := os.Remove(filepath.Join(a, "gone.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -62,14 +62,14 @@ func TestWipRoundTrip(t *testing.T) {
 	run(a, "add", "staged.txt")
 	status := run(a, "status", "--porcelain")
 
-	wip, err := WipCommit(a, "wip", []string{".agentctl/task"}, nil)
+	wip, err := WipCommit(a, "wip", []string{".hagos/task"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := run(a, "status", "--porcelain"); got != status {
 		t.Fatalf("WipCommit changed the worktree or index:\n%s\nwas\n%s", got, status)
 	}
-	if again, _ := WipCommit(a, "wip", []string{".agentctl/task"}, nil); again.Tree != wip.Tree {
+	if again, _ := WipCommit(a, "wip", []string{".hagos/task"}, nil); again.Tree != wip.Tree {
 		t.Fatal("the same work gave another tree")
 	}
 	ref := WipRef("box", "you/eng-1")
@@ -91,7 +91,7 @@ func TestWipRoundTrip(t *testing.T) {
 	if err := ApplyWip(b, commit); err != nil {
 		t.Fatal(err)
 	}
-	for f, want := range map[string]string{"keep.txt": "keep, committed, and more\n", "new.txt": "new\n", "staged.txt": "staged\n", ".agentctl/task": "the task\n"} {
+	for f, want := range map[string]string{"keep.txt": "keep, committed, and more\n", "new.txt": "new\n", "staged.txt": "staged\n", ".hagos/task": "the task\n"} {
 		if data, _ := os.ReadFile(filepath.Join(b, f)); string(data) != want {
 			t.Errorf("%s = %q, want %q", f, data, want)
 		}
@@ -111,5 +111,22 @@ func TestWipRoundTrip(t *testing.T) {
 	}
 	if list, _ := ListWip(a); len(list) != 0 {
 		t.Fatalf("after delete: %+v", list)
+	}
+
+	// Work pushed before the rename, by a machine that may be gone: still
+	// listed, and it can be deleted.
+	old := OldWipPrefix + "vm-1/you/eng-1"
+	if err := PushWip(a, wip.Commit, old); err != nil {
+		t.Fatal(err)
+	}
+	list, err = ListWip(a)
+	if err != nil || len(list) != 1 || list[0].Ref != old || list[0].Machine != "vm-1" || list[0].Branch != "you/eng-1" {
+		t.Fatalf("old ref: ListWip = %+v, %v", list, err)
+	}
+	if err := DeleteWip(a, old); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := ListWip(a); len(list) != 0 {
+		t.Fatalf("after deleting the old ref: %+v", list)
 	}
 }

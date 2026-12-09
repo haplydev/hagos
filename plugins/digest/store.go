@@ -23,11 +23,11 @@ import (
 //	pages/<stamp>/digest.json its facts, for list and show -o json
 
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "digest")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "digest")
 }
 
 func pagesDir() string { return filepath.Join(stateDir(), "pages") }
@@ -137,12 +137,12 @@ func digestIDs() []string {
 // readDigest is the saved digest with the id, with its text when asked.
 func readDigest(id string, text bool) (digestInfo, error) {
 	if !digestStampRe.MatchString(id) {
-		return digestInfo{}, fmt.Errorf("%q is not a digest (agentctl digest list)", id)
+		return digestInfo{}, fmt.Errorf("%q is not a digest (hagos digest list)", id)
 	}
 	dir := filepath.Join(pagesDir(), id)
 	md, err := os.ReadFile(dir + ".md")
 	if err != nil {
-		return digestInfo{}, fmt.Errorf("no digest %s (agentctl digest list)", id)
+		return digestInfo{}, fmt.Errorf("no digest %s (hagos digest list)", id)
 	}
 	head, body, _ := strings.Cut(strings.TrimSpace(string(md)), "\n")
 	body = strings.TrimSpace(body)
@@ -245,8 +245,8 @@ func lock() (func(), error) {
 	return func() { f.Close() }, nil
 }
 
-// migrate moves the digests and their state from where agentctl kept them
-// before the digest was a plugin (~/.local/state/agentctl/digest.json and
+// migrate moves the digests and their state from where Hagos kept them
+// before the digest was a plugin (~/.local/state/hagos/digest.json and
 // digests/), so the next digest goes on from the last one. It only runs
 // when the plugin has no state of its own yet.
 func migrate() error {

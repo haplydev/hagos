@@ -7,17 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 func TestPoolConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "hagos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write := func(name, text string) {
-		if err := os.WriteFile(filepath.Join(home, "agentctl", name), []byte(text), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(home, "hagos", name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -33,7 +33,7 @@ func TestPoolConfig(t *testing.T) {
 	}
 
 	// A hub's pools stay on the hub: in hub.toml they are dropped, also
-	// ones this agentctl would not take.
+	// ones this Hagos would not take.
 	write("config.toml", "")
 	write(HubConfigFile, good+"[pools.broken]\nmax = 0\n")
 	if cfg, err := Load(&git.Repo{}); err != nil || len(cfg.Pools) != 0 {
@@ -62,11 +62,11 @@ func TestPoolConfig(t *testing.T) {
 	// A repo must not make you run programs.
 	write("config.toml", "")
 	repo := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte(good), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte(good), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "r"}); err == nil || !strings.Contains(err.Error(), "home config") {
-		t.Errorf(".agentctl.toml with pools: %v, want an error", err)
+		t.Errorf(".hagos.toml with pools: %v, want an error", err)
 	}
 }
 

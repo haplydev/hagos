@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // harnessHooks holds runtime callbacks owned by package main (session log

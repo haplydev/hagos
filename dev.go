@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/proxy"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/proxy"
 )
 
 // dev starts the repo's dev command in a "dev" tab of the worktree's herdr
@@ -151,12 +151,12 @@ func (a *app) dev(args []string) error {
 	case url != local:
 		fmt.Printf("\n  %s   (also %s)\n\n", url, local)
 	default:
-		fmt.Printf("\n  %s\n\n  For http://%s run: agentctl watch --install\n\n", url, vars["host"])
+		fmt.Printf("\n  %s\n\n  For http://%s run: hagos watch --install\n\n", url, vars["host"])
 	}
 	return a.openWhenUp(t, browser, port, url, local)
 }
 
-// opensApp tells if agentctl dev opens the app: not with --no-open, and
+// opensApp tells if hagos dev opens the app: not with --no-open, and
 // not when the browser setting is "none".
 func opensApp(noOpen bool, browser string) bool {
 	return !noOpen && browser != mux.BrowserNone

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 func gitTestEnv(t *testing.T) {
@@ -20,13 +20,13 @@ func gitTestEnv(t *testing.T) {
 	}
 }
 
-// hereMux is a mux that runs agentctl in a pane of workspace w1.
+// hereMux is a mux that runs Hagos in a pane of workspace w1.
 type hereMux struct{ mux.Mux }
 
 func (hereMux) Here() string                         { return "w1" }
 func (hereMux) Workspaces() ([]mux.Workspace, error) { return nil, nil }
 
-// With --repo, --here must not take the workspace agentctl runs in: it
+// With --repo, --here must not take the workspace Hagos runs in: it
 // shows another checkout.
 func TestLaunchHereWithRepo(t *testing.T) {
 	r := &git.Repo{Checkout: "/x/app", Primary: "/x/app", Name: "app", Branch: "main"}

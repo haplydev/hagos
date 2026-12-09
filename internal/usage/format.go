@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 )
 
-// The terminal output of agentctl usage: tables with the numbers right
+// The terminal output of hagos usage: tables with the numbers right
 // aligned, tokens and cost in groups of their own, so you read a column
 // down, and a bar for each plan limit.
 
@@ -189,7 +189,7 @@ func limitsTable(limits []PlanLimits, wantAgy bool, now time.Time) *table {
 		for range windows {
 			r = append(r, num("-"), c(""))
 		}
-		return append(r, num("-"), cell{"not seen yet: agentctl usage --install", sgrYellow})
+		return append(r, num("-"), cell{"not seen yet: hagos usage --install", sgrYellow})
 	}
 	if !slices.ContainsFunc(limits, func(l PlanLimits) bool { return l.Tool == ToolClaude }) {
 		t.rows = append(t.rows, missingRow(ToolClaude))

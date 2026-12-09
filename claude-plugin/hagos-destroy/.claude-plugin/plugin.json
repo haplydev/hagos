@@ -1,0 +1,1 @@
+{ "name": "hagos-destroy", "version": "0.1.0", "description": "/destroy in a Hagos worktree runs hagos destroy, without asking the model" }

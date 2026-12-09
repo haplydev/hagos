@@ -13,9 +13,9 @@ import (
 	"time"
 )
 
-// fake is agentctl, git and claude, and a clock.
+// fake is Hagos, git and claude, and a clock.
 type fake struct {
-	repos   []repo                       // what agentctl repos -o json gives (name, path)
+	repos   []repo                       // what hagos repos -o json gives (name, path)
 	origins map[string]string            // checkout → origin URL
 	heads   map[string]string            // checkout → the sha of origin/HEAD
 	files   map[string]map[string]string // checkout → its files, for git archive
@@ -39,7 +39,7 @@ func (f *fake) world() *world {
 		now: func() time.Time { return f.now },
 		run: func(ctx context.Context, dir, stdin, name string, args ...string) (string, error) {
 			switch {
-			case name == agentctl() && args[0] == "repos":
+			case name == hagos() && args[0] == "repos":
 				data, _ := json.Marshal(map[string]any{"repos": f.repos})
 				return string(data), nil
 			case name == "git" && args[0] == "remote":
@@ -109,10 +109,10 @@ const (
 // notes not.
 func newFake(t *testing.T) *fake {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
-	t.Setenv("AGENTCTL_PLUGIN_ON", "true")
-	t.Setenv("AGENTCTL", "agentctl")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_CONFIG", "")
+	t.Setenv("HAGOS_PLUGIN_ON", "true")
+	t.Setenv("HAGOS", "hagos")
 	return &fake{
 		repos: []repo{{Name: "api", Path: "/src/api"}, {Name: "web", Path: "/src/web"}, {Name: "notes", Path: "/src/notes"}},
 		origins: map[string]string{
@@ -131,7 +131,7 @@ func newFake(t *testing.T) *fake {
 
 func cfgOf(t *testing.T, conf string) config {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", conf)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", conf)
 	c, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +140,7 @@ func cfgOf(t *testing.T, conf string) config {
 }
 
 func TestConfig(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_ON", "")
+	t.Setenv("HAGOS_PLUGIN_ON", "")
 	c := cfgOf(t, "")
 	if c.Model != "sonnet" || c.WikiModel != "haiku" || c.MaxRepos != 3 || c.EveryHours != 24 || !c.on {
 		t.Errorf("defaults = %+v", c)
@@ -153,12 +153,12 @@ func TestConfig(t *testing.T) {
 		t.Error("wants by name or owner/name")
 	}
 	for _, bad := range []string{`{"model":"--tools Bash"}`, `{"wiki_model":"a b"}`, `{"max_repos":"x"}`} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", bad)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", bad)
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("%s: no error", bad)
 		}
 	}
-	t.Setenv("AGENTCTL_PLUGIN_ON", "false")
+	t.Setenv("HAGOS_PLUGIN_ON", "false")
 	if c := cfgOf(t, ""); c.on {
 		t.Error("off in the config, but on")
 	}
@@ -300,7 +300,7 @@ func TestAskFails(t *testing.T) {
 	}{
 		{"no repo fits", func(f *fake) { f.pick = "[]" }, []string{"q"}, `{"max_repos":1}`, "no repo seems to fit"},
 		{"pick fails", func(f *fake) { f.pickErr = errors.New("claude -p: not logged in") }, []string{"q"}, `{"max_repos":1}`, "not logged in (name them with --repo)"},
-		{"unknown repo", func(f *fake) {}, []string{"--repo", "nope", "q"}, "", `no repo called "nope"; agentctl knows: api, notes, web`},
+		{"unknown repo", func(f *fake) {}, []string{"--repo", "nope", "q"}, "", `no repo called "nope"; Hagos knows: api, notes, web`},
 		{"no repos", func(f *fake) {}, []string{"q"}, `{"repos":["other"]}`, "no repos to look in"},
 		{"empty repo", func(f *fake) { delete(f.heads, "/src/api") }, []string{"--repo", "api", "q"}, "", "api: no commit to read"},
 		{"copy fails", func(f *fake) { f.extractErr = errors.New("disk full") }, []string{"--repo", "api", "q"}, "", "copying api at aaaaaaa: disk full"},

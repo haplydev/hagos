@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // fakeOpen records what openURL would open.
@@ -57,7 +57,7 @@ func TestOpenWhenUp(t *testing.T) {
 	}
 }
 
-// With browser = "none" agentctl dev returns at once, even when nothing
+// With browser = "none" hagos dev returns at once, even when nothing
 // answers on the port; it does not wait 2 minutes for the app.
 func TestOpenWhenUpNoneDoesNotWait(t *testing.T) {
 	opened := fakeOpen(t)
@@ -70,10 +70,10 @@ func TestOpenWhenUpNoneDoesNotWait(t *testing.T) {
 func TestHubBrowser(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	if err := os.MkdirAll(filepath.Join(home, "agentctl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(home, "hagos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[repos.other]\nbrowser = \"none\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("[repos.other]\nbrowser = \"none\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -81,12 +81,12 @@ func TestHubBrowser(t *testing.T) {
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v %s", err, out)
 	}
-	if err := os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("browser = \"None\"\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("browser = \"None\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a := &app{cfg: config.Config{RepoPaths: []string{repo}}}
 
-	// A clone here: its .agentctl.toml counts.
+	// A clone here: its .hagos.toml counts.
 	if got := a.hubBrowser("myapp", config.Config{}); got != "None" {
 		t.Errorf("myapp: got %q, want None", got)
 	}

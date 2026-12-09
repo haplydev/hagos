@@ -1,20 +1,21 @@
 package mux
 
 import (
-	"os"
 	"time"
+
+	"github.com/haplydev/hagos/internal/config"
 )
 
-// Mux is the terminal multiplexer agentctl runs agents in: workspaces (one
+// Mux is the terminal multiplexer Hagos runs agents in: workspaces (one
 // per worktree), tabs in them, and agents in the tabs. Herdr is the default.
 // Rex is a proof of concept, picked with backend = "rex" in the config or
-// AGENTCTL_BACKEND=rex.
+// HAGOS_BACKEND=rex.
 type Mux interface {
 	// Name is "herdr" or "rex".
 	Name() string
-	// Here is the workspace agentctl itself runs in, or "" outside the mux.
+	// Here is the workspace Hagos itself runs in, or "" outside the mux.
 	Here() string
-	// PaneHere is the pane agentctl itself runs in, as Agent.PaneID names
+	// PaneHere is the pane Hagos itself runs in, as Agent.PaneID names
 	// it, or "" outside the mux.
 	PaneHere() string
 	// Installed is nil when the backend's program is there, else an error
@@ -46,11 +47,11 @@ type Mux interface {
 }
 
 // BackendEnv is the environment variable that selects the mux backend.
-const BackendEnv = "AGENTCTL_BACKEND"
+const BackendEnv = "HAGOS_BACKEND"
 
-// New gives the backend to use: AGENTCTL_BACKEND wins over the config.
+// New gives the backend to use: HAGOS_BACKEND wins over the config.
 func New(backend, session string) Mux {
-	if b := os.Getenv(BackendEnv); b != "" {
+	if b := config.Getenv(BackendEnv); b != "" {
 		backend = b
 	}
 	return Backend(backend, session)
@@ -79,7 +80,7 @@ type SeenTeller interface {
 }
 
 // Attacher is a backend you see by running a program in a terminal.
-// AttachHint says how, or "" when agentctl already runs in it.
+// AttachHint says how, or "" when Hagos already runs in it.
 type Attacher interface {
 	AttachHint() string
 }

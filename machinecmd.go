@@ -16,20 +16,20 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 const machineUsage = `usage:
-  agentctl machine list                       the machines and how they are
-  agentctl machine add <ssh-target> [--label NAME] [--group G] [--account A]
+  hagos machine list                       the machines and how they are
+  hagos machine add <ssh-target> [--label NAME] [--group G] [--account A]
                                               set a machine up (again: repairs it)
-  agentctl machine invite [--group G] ...     let machines join by themselves (agentctl node join
+  hagos machine invite [--group G] ...     let machines join by themselves (hagos node join
                                               there); invite list, invite revoke <id|all>
-  agentctl machine sync [name|--all]          push this agentctl, config and tokens
-  agentctl machine remove <name> [--force] [--purge]
-  agentctl machine tokens <account> [--show]  store the tokens machines with
+  hagos machine sync [name|--all]          push this Hagos, config and tokens
+  hagos machine remove <name> [--force] [--purge]
+  hagos machine tokens <account> [--show]  store the tokens machines with
                                               this account get`
 
 func (a *app) machineCmd(args []string) error {
@@ -114,7 +114,7 @@ func (a *app) machineList() error {
 		}
 	}
 	if len(ms) == 1 {
-		fmt.Println("\nNo other machines yet. Add one with: agentctl machine add <ssh-target>, or let them join: agentctl machine invite")
+		fmt.Println("\nNo other machines yet. Add one with: hagos machine add <ssh-target>, or let them join: hagos machine invite")
 	}
 	return nil
 }
@@ -167,7 +167,7 @@ func (a *app) machineAdd(args []string) error {
 		return err
 	}
 	if !interactive() {
-		return errors.New("agentctl machine add asks before it installs anything: run it in a terminal")
+		return errors.New("hagos machine add asks before it installs anything: run it in a terminal")
 	}
 
 	// 1. herdr: the machine in your herdr, with herdr installed on it.
@@ -196,7 +196,7 @@ func (a *app) machineAdd(args []string) error {
 		step("[machines.%s] in %s", m.Name, config.Tilde(filepath.Join(config.ConfigHome(), "config.toml")))
 	}
 
-	// 2. agentctl.
+	// 2. Hagos.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	uname, err := m.Sh(ctx, nil, "uname -sm")
 	cancel()
@@ -250,10 +250,10 @@ func (a *app) machineAdd(args []string) error {
 	// 6. a last look.
 	fmt.Printf("\nChecking %s:\n", m.Name)
 	if err := m.Run("doctor"); err != nil {
-		fmt.Printf("\nFix the problems above, then run agentctl machine add %s again.\n", m.Name)
+		fmt.Printf("\nFix the problems above, then run hagos machine add %s again.\n", m.Name)
 		return nil
 	}
-	fmt.Printf("\n%s is ready. Start work there with: agentctl --on %s ENG-123\n", m.Name, m.Name)
+	fmt.Printf("\n%s is ready. Start work there with: hagos --on %s ENG-123\n", m.Name, m.Name)
 	return nil
 }
 
@@ -295,24 +295,24 @@ func (a *app) herdrMachine(opt addOptions) (fleet.Machine, error) {
 	return fleet.Machine{}, errors.New("herdr machine add did not save the machine")
 }
 
-// distDir holds agentctl built for other machines (make install).
+// distDir holds Hagos built for other machines (make install).
 func distDir() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "agentctl", "dist")
+	return filepath.Join(home, ".local", "share", "hagos", "dist")
 }
 
 func binaryFor(goos, goarch string) (string, error) {
 	if goos == runtime.GOOS && goarch == runtime.GOARCH {
 		return os.Executable()
 	}
-	p := filepath.Join(distDir(), "agentctl-"+goos+"-"+goarch)
+	p := filepath.Join(distDir(), "hagos-"+goos+"-"+goarch)
 	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no agentctl built for %s/%s: run make install in the agentctl repo (it builds them into %s)", goos, goarch, config.Tilde(distDir()))
+		return "", fmt.Errorf("no Hagos built for %s/%s: run make install in the Hagos repo (it builds them into %s)", goos, goarch, config.Tilde(distDir()))
 	}
 	return p, nil
 }
 
-// pushBinary puts this agentctl on m, unless m has it already. It never
+// pushBinary puts this Hagos on m, unless m has it already. It never
 // goes back to an older build (another hub synced a newer one) unless
 // force. The new file only replaces the old one when it arrived whole and
 // runs there.
@@ -322,14 +322,14 @@ func pushBinary(m fleet.Machine, goos, goarch string, force bool) (string, error
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	out, _ := m.Sh(ctx, nil, `"$HOME/.local/bin/agentctl" node version 2>/dev/null`)
+	out, _ := m.Sh(ctx, nil, `"$HOME/.local/bin/hagos" node version 2>/dev/null`)
 	cancel()
 	cur := strings.TrimSpace(string(out))
 	switch {
 	case cur == version && !strings.HasSuffix(version, "-dirty"):
-		return "agentctl " + version + " is there already", nil
+		return "Hagos " + version + " is there already", nil
 	case !force && fleet.OlderBuild(version, cur):
-		return "", fmt.Errorf("%s runs agentctl %s, newer than this one (%s); another hub synced it. Update here (git pull, make install), or: agentctl machine sync %s --force",
+		return "", fmt.Errorf("%s runs Hagos %s, newer than this one (%s); another hub synced it. Update here (git pull, make install), or: hagos machine sync %s --force",
 			m.Name, cur, version, m.Name)
 	}
 	f, err := os.Open(bin)
@@ -345,19 +345,19 @@ func pushBinary(m fleet.Machine, goos, goarch string, force bool) (string, error
 	defer cancel()
 	// A temp file next to the target, then a move: replacing a running
 	// binary in place breaks it, and a cut connection must leave the old one.
-	_, err = m.Sh(ctx, f, fmt.Sprintf(`mkdir -p "$HOME/.local/bin" && t=$(mktemp "$HOME/.local/bin/.agentctl.XXXXXX") || exit 1
+	_, err = m.Sh(ctx, f, fmt.Sprintf(`mkdir -p "$HOME/.local/bin" && t=$(mktemp "$HOME/.local/bin/.hagos.XXXXXX") || exit 1
 if cat > "$t" && [ "$(wc -c < "$t" | tr -d ' ')" -eq %d ] && chmod 755 "$t" && "$t" node version >/dev/null; then
-	mv -f "$t" "$HOME/.local/bin/agentctl"
+	mv -f "$t" "$HOME/.local/bin/hagos"
 else
 	rm -f "$t"; echo "the copy did not arrive whole, or does not run there" >&2; exit 1
 fi`, info.Size()))
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("agentctl %s → ~/.local/bin/agentctl (%s/%s)", version, goos, goarch), nil
+	return fmt.Sprintf("Hagos %s → ~/.local/bin/hagos (%s/%s)", version, goos, goarch), nil
 }
 
-const hubStamp = "# agentctl hub config from "
+const hubStamp = "# Hagos hub config from "
 
 // hubConfigFor is this hub's config for m: stamped with where it came from,
 // and without the [repos.<name>] sections m does not take (a work repo's
@@ -374,7 +374,7 @@ func (a *app) hubConfigFor(m fleet.Machine) (string, error) {
 			text = config.RemoveSection(text, name)
 		}
 	}
-	return fmt.Sprintf("%s%s, agentctl %s, %s\n# Written by agentctl machine sync. Change config.toml on that machine instead.\n\n%s",
+	return fmt.Sprintf("%s%s, Hagos %s, %s\n# Written by hagos machine sync. Change config.toml on that machine instead.\n\n%s",
 		hubStamp, fleet.LocalName(), version, time.Now().Format(time.RFC3339), text), nil
 }
 
@@ -429,12 +429,12 @@ func (a *app) syncMachine(m fleet.Machine) error {
 				fmt.Printf("! %s had the config of %s; it now has this one. The last hub to sync wins.\n", m.Name, from)
 			}
 		}
-		step("this config → ~/.config/agentctl/hub.toml")
+		step("this config → ~/.config/hagos/hub.toml")
 	}
 	if acct := m.Cfg.Account; acct != "" {
 		tokens := loadTokens(acct)
 		if len(tokens) == 0 {
-			fmt.Printf("! no tokens stored for account %q. Store them with: agentctl machine tokens %s\n", acct, acct)
+			fmt.Printf("! no tokens stored for account %q. Store them with: hagos machine tokens %s\n", acct, acct)
 		} else {
 			var in strings.Builder
 			for _, k := range config.SortedKeys(tokens) {
@@ -446,7 +446,7 @@ func (a *app) syncMachine(m fleet.Machine) error {
 			step("tokens of %s: %s", acct, strings.Join(config.SortedKeys(tokens), ", "))
 		}
 	} else {
-		fmt.Printf("! %s has no account, so it gets no tokens. Set one: agentctl machine add %s --account personal\n", m.Name, m.Name)
+		fmt.Printf("! %s has no account, so it gets no tokens. Set one: hagos machine add %s --account personal\n", m.Name, m.Name)
 	}
 	id := identityFor(m)
 	idJSON, _ := json.Marshal(id)
@@ -466,7 +466,7 @@ func (a *app) syncMachine(m fleet.Machine) error {
 	}
 	step("skill and watch service")
 	if id.TailscaleID == "" {
-		fmt.Printf("! Tailscale does not answer here, so %s does not know this hub: it uses ssh. Start Tailscale and run agentctl machine sync %s\n", m.Name, m.Name)
+		fmt.Printf("! Tailscale does not answer here, so %s does not know this hub: it uses ssh. Start Tailscale and run hagos machine sync %s\n", m.Name, m.Name)
 		return nil
 	}
 	if addr, err := probeAPI(m); err != nil {
@@ -677,7 +677,7 @@ func (a *app) machineRemove(args []string) error {
 				lines = append(lines, fmt.Sprintf("%s/%s: %s", l.Repo, l.Name, strings.Join(l.Problems, "; ")))
 			}
 			if !force {
-				return fmt.Errorf("%s has work that exists nowhere else:\n  %s\nPush it (agentctl ship <name>@%s), or run again with --force",
+				return fmt.Errorf("%s has work that exists nowhere else:\n  %s\nPush it (hagos ship <name>@%s), or run again with --force",
 					m.Name, strings.Join(lines, "\n  "), m.Name)
 			}
 			fmt.Printf("! removing %s with work that exists nowhere else:\n  %s\n", m.Name, strings.Join(lines, "\n  "))
@@ -740,7 +740,11 @@ func tokensFile(account string) string {
 	return filepath.Join(config.ConfigHome(), "accounts", config.Slugify(account, 40)+".env")
 }
 
-func keychainService(account string) string { return "agentctl account " + account }
+func keychainService(account string) string { return "Hagos account " + account }
+
+// oldKeychainService is keychainService from before the rename: tokens
+// stored then are read from there until they are set again.
+func oldKeychainService(account string) string { return "agentctl account " + account }
 
 func loadTokens(account string) map[string]string {
 	if runtime.GOOS != "darwin" {
@@ -748,9 +752,12 @@ func loadTokens(account string) map[string]string {
 	}
 	out := map[string]string{}
 	for _, k := range secretNames {
-		v, err := exec.Command("security", "find-generic-password", "-s", keychainService(account), "-a", k, "-w").Output()
-		if err == nil && strings.TrimSpace(string(v)) != "" {
-			out[k] = strings.TrimSpace(string(v))
+		for _, service := range []string{keychainService(account), oldKeychainService(account)} {
+			v, err := exec.Command("security", "find-generic-password", "-s", service, "-a", k, "-w").Output()
+			if err == nil && strings.TrimSpace(string(v)) != "" {
+				out[k] = strings.TrimSpace(string(v))
+				break
+			}
 		}
 	}
 	return out
@@ -773,8 +780,15 @@ func storeToken(account, name, value string) error {
 		}
 		return os.WriteFile(tokensFile(account), []byte(b.String()), 0o600)
 	}
+	// The old name's token goes when this one is set or removed, or it
+	// would be read again. Only after a new one is stored, so a failed
+	// store loses nothing.
+	deleteOld := func() {
+		_ = exec.Command("security", "delete-generic-password", "-s", oldKeychainService(account), "-a", name).Run()
+	}
 	if value == "" {
 		_ = exec.Command("security", "delete-generic-password", "-s", keychainService(account), "-a", name).Run()
+		deleteOld()
 		return nil
 	}
 	// Through security's own prompt reader, so the token is never in a
@@ -785,6 +799,7 @@ func storeToken(account, name, value string) error {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("keychain: %v: %s", err, strings.TrimSpace(string(out)))
 	}
+	deleteOld()
 	return nil
 }
 
@@ -813,7 +828,7 @@ func (a *app) machineTokens(args []string) error {
 		return nil
 	}
 	if !interactive() {
-		return errors.New("agentctl machine tokens asks for the tokens: run it in a terminal")
+		return errors.New("hagos machine tokens asks for the tokens: run it in a terminal")
 	}
 	where := "your login keychain"
 	if runtime.GOOS != "darwin" {
@@ -841,7 +856,7 @@ func (a *app) machineTokens(args []string) error {
 			return err
 		}
 	}
-	fmt.Printf("\nMachines with account = %q get them on the next agentctl machine sync.\n", account)
+	fmt.Printf("\nMachines with account = %q get them on the next hagos machine sync.\n", account)
 	return nil
 }
 

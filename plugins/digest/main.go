@@ -1,9 +1,9 @@
-// Command agentctl-digest is the agentctl plugin that sends you a morning
+// Command hagos-digest is the hagos plugin that sends you a morning
 // summary of what changed in your repos. At the times in its config it
 // fetches each repo, reads the new commits on origin's default branch,
 // asks Claude to sum them up, saves a page with the pictures and videos from
-// the merged PRs, and notifies you. It talks to agentctl as
-// docs/plugins-plan.md says, and does not import agentctl.
+// the merged PRs, and notifies you. It talks to Hagos as
+// docs/plugins-plan.md says, and does not import Hagos.
 package main
 
 import (
@@ -28,18 +28,18 @@ import (
 	"unsafe"
 )
 
-const usage = `agentctl-digest: the agentctl plugin that sends you a morning summary of what changed in your repos
+const usage = `hagos-digest: the hagos plugin that sends you a morning summary of what changed in your repos
 
-  agentctl-digest [show] [id]   the last digest, or one by its id, and when the next comes (-o json)
-  agentctl-digest list          the saved digests, newest first (-o json)
-  agentctl-digest send          make and send one now (--dry-run: only print it)
-  agentctl-digest open          the last digest's page, with the pictures from the PRs
-  agentctl-digest doctor        check the config, claude and gh
-  agentctl-digest watch         send the digest when it is due (the watch service runs it)
-  agentctl-digest describe      what this plugin can do
+  hagos-digest [show] [id]   the last digest, or one by its id, and when the next comes (-o json)
+  hagos-digest list          the saved digests, newest first (-o json)
+  hagos-digest send          make and send one now (--dry-run: only print it)
+  hagos-digest open          the last digest's page, with the pictures from the PRs
+  hagos-digest doctor        check the config, claude and gh
+  hagos-digest watch         send the digest when it is due (the watch service runs it)
+  hagos-digest describe      what this plugin can do
 
-Run them as agentctl digest <command> (or agentctl plugin digest <command>).
-Turn it on in ~/.config/agentctl/config.toml:
+Run them as hagos digest <command> (or hagos plugin digest <command>).
+Turn it on in ~/.config/hagos/config.toml:
 
   [plugins.digest]
   at = ["07:00"]        # times of day; default 07:00
@@ -48,7 +48,7 @@ Turn it on in ~/.config/agentctl/config.toml:
   model = "sonnet"      # the Claude model that writes it; default sonnet
 `
 
-// config is [plugins.digest], which agentctl gives as JSON.
+// config is [plugins.digest], which Hagos gives as JSON.
 type config struct {
 	At    []string `json:"at"`
 	Days  []string `json:"days"`
@@ -60,7 +60,7 @@ var weekdays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.digest] config: %w", err)
 		}
@@ -109,12 +109,12 @@ func (c config) nextAt(from time.Time) time.Time {
 	return best
 }
 
-// on says if the config turns the plugin on. agentctl tells it in
-// AGENTCTL_PLUGIN_ON; an older agentctl only runs it when it is on.
-func on() bool { return os.Getenv("AGENTCTL_PLUGIN_ON") != "false" }
+// on says if the config turns the plugin on. Hagos tells it in
+// HAGOS_PLUGIN_ON; an older Hagos only runs it when it is on.
+func on() bool { return os.Getenv("HAGOS_PLUGIN_ON") != "false" }
 
-// notice is a notification, as agentctl takes it: on a line of the watch
-// hook, or on the stdin of agentctl notify.
+// notice is a notification, as Hagos takes it: on a line of the watch
+// hook, or on the stdin of hagos notify.
 type notice struct {
 	Title string `json:"title"`
 	Body  string `json:"body,omitempty"`
@@ -133,10 +133,10 @@ type world struct {
 
 // newWorld is the real world. A watch hook notifies with a line on stdout,
 // so the watch service sends it (the phone, this Mac, and the plugins
-// that want notify events); a command run from a terminal asks agentctl
+// that want notify events); a command run from a terminal asks Hagos
 // notify.
 func newWorld(stdout io.Writer, watching bool) *world {
-	w := &world{repos: agentctlRepos, summarize: claudeDigest, prs: digestPRs, notify: agentctlNotify}
+	w := &world{repos: hagosRepos, summarize: claudeDigest, prs: digestPRs, notify: hagosNotify}
 	if watching {
 		var mu sync.Mutex
 		enc := json.NewEncoder(stdout)
@@ -149,46 +149,46 @@ func newWorld(stdout io.Writer, watching bool) *world {
 	return w
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// hagos is the hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// agentctlRepos are the repos agentctl knows.
-func agentctlRepos(ctx context.Context) ([]repo, error) {
+// hagosRepos are the repos Hagos knows.
+func hagosRepos(ctx context.Context) ([]repo, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, agentctl(), "repos", "-o", "json")
+	cmd := exec.CommandContext(ctx, hagos(), "repos", "-o", "json")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("agentctl repos: %s", firstNonEmpty(firstLine(stderr.String()), err.Error()))
+		return nil, fmt.Errorf("hagos repos: %s", firstNonEmpty(firstLine(stderr.String()), err.Error()))
 	}
 	var r struct {
 		Repos []repo `json:"repos"`
 	}
 	if err := json.Unmarshal(out, &r); err != nil {
-		return nil, fmt.Errorf("agentctl repos -o json: %w (is agentctl older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? make install)", err)
 	}
 	return r.Repos, nil
 }
 
-// agentctlNotify sends a notification with agentctl notify.
-func agentctlNotify(n notice) error {
+// hagosNotify sends a notification with hagos notify.
+func hagosNotify(n notice) error {
 	data, err := json.Marshal(n)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, agentctl(), "notify")
+	cmd := exec.CommandContext(ctx, hagos(), "notify")
 	cmd.Stdin = bytes.NewReader(data)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("agentctl notify: %s", firstNonEmpty(firstLine(string(out)), err.Error()))
+		return fmt.Errorf("hagos notify: %s", firstNonEmpty(firstLine(string(out)), err.Error()))
 	}
 	return nil
 }
@@ -202,7 +202,7 @@ func main() {
 	}
 }
 
-// opts are the flags of the plugin's own commands: agentctl digest passes
+// opts are the flags of the plugin's own commands: hagos digest passes
 // on -o and --dry-run.
 type opts struct {
 	output string
@@ -275,7 +275,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	case "open":
 		page := latestDigestPage()
 		if page == "" {
-			return errors.New("no digest page yet (agentctl digest send makes one)")
+			return errors.New("no digest page yet (hagos digest send makes one)")
 		}
 		if runtime.GOOS != "darwin" {
 			fmt.Fprintln(stdout, page)
@@ -466,7 +466,7 @@ func show(cfg config, o opts, out io.Writer) error {
 	files := digestFiles()
 	if len(files) == 0 {
 		if !on() {
-			fmt.Fprintln(out, "No digest yet. Add [plugins.digest] to ~/.config/agentctl/config.toml (agentctl config edit) to get one each morning.")
+			fmt.Fprintln(out, "No digest yet. Add [plugins.digest] to ~/.config/hagos/config.toml (hagos config edit) to get one each morning.")
 		} else {
 			fmt.Fprintf(out, "No digest yet. The first comes %s.\n", nextDigest(cfg, time.Now()))
 		}
@@ -499,7 +499,7 @@ func nextDigest(cfg config, now time.Time) string {
 	return next.Format("Mon 2 Jan 15:04")
 }
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`
@@ -509,7 +509,7 @@ type doctorLine struct {
 func doctor(ctx context.Context, cfg config, cfgErr error, out io.Writer) error {
 	var lines []doctorLine
 	if cfgErr != nil {
-		lines = append(lines, doctorLine{Text: cfgErr.Error(), Fix: "agentctl config edit"})
+		lines = append(lines, doctorLine{Text: cfgErr.Error(), Fix: "hagos config edit"})
 	} else {
 		lines = append(lines, doctorLine{OK: true, Text: "next digest: " + nextDigest(cfg, time.Now())})
 	}
@@ -519,8 +519,8 @@ func doctor(ctx context.Context, cfg config, cfgErr error, out io.Writer) error 
 	if _, err := exec.LookPath("gh"); err != nil {
 		lines = append(lines, doctorLine{Text: "gh is not on the PATH, so the digest has no pictures from the PRs", Fix: "brew install gh"})
 	}
-	if repos, err := agentctlRepos(ctx); err != nil {
-		lines = append(lines, doctorLine{Text: err.Error(), Fix: "make install (agentctl and its plugins from the same build)"})
+	if repos, err := hagosRepos(ctx); err != nil {
+		lines = append(lines, doctorLine{Text: err.Error(), Fix: "make install (Hagos and its plugins from the same build)"})
 	} else {
 		n := len(digestRepos(cfg, repos))
 		lines = append(lines, doctorLine{OK: n > 0, Text: plural(n, "repo") + " to read", Fix: "check repos in [plugins.digest], or repos_dirs"})
@@ -541,7 +541,7 @@ func printMarkdown(out io.Writer, path string, data []byte) {
 	width := terminalWidth()
 	if glow, err := exec.LookPath("glow"); err == nil && width > 0 && out == os.Stdout {
 		if path == "" {
-			tmp, err := os.CreateTemp("", "agentctl-digest-*.md")
+			tmp, err := os.CreateTemp("", "hagos-digest-*.md")
 			if err == nil {
 				defer os.Remove(tmp.Name())
 				_, _ = tmp.Write(data)

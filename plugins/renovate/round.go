@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// start is one line for agentctl's watch service: an agent on the PR's own
+// start is one line for Hagos' watch service: an agent on the PR's own
 // branch.
 type start struct {
 	Start  string `json:"start"`
@@ -22,7 +22,7 @@ type start struct {
 	Base   string `json:"base,omitempty"`
 }
 
-var errOutput = errors.New("agentctl stopped reading")
+var errOutput = errors.New("Hagos stopped reading")
 
 // watch runs a round every cfg.Poll seconds until ctx ends.
 func watch(ctx context.Context, w *world, cfg config, out io.Writer) error {
@@ -85,7 +85,7 @@ func (r *round) run(ctx context.Context) error {
 	for _, name := range r.cfg.Repos {
 		rp, ok := repos[name]
 		if !ok {
-			r.logf("%s: agentctl knows no repo by that name (agentctl repos lists them)", name)
+			r.logf("%s: Hagos knows no repo by that name (hagos repos lists them)", name)
 			continue
 		}
 		if err := r.repo(ctx, name, rp); err != nil {
@@ -360,7 +360,7 @@ func (r *round) emit(s start) error {
 	return nil
 }
 
-// save keeps the state after each start or comment. When it fails, agentctl
+// save keeps the state after each start or comment. When it fails, Hagos
 // still starts nothing twice (it keeps the keys), but a comment may come
 // again, so it says so.
 func (r *round) save() {

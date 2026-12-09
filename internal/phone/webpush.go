@@ -25,7 +25,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Web Push sends notifications to the phone app once it is on the home
@@ -302,7 +302,7 @@ func webPushKeys(shared, auth, salt, uaPub, asPub []byte) (cek, nonce []byte, er
 // vapidJWT signs the claim that this Mac sends to aud (RFC 8292).
 func vapidJWT(k *ecdsa.PrivateKey, aud string, exp time.Time) (string, error) {
 	header := b64([]byte(`{"typ":"JWT","alg":"ES256"}`))
-	claims, _ := json.Marshal(map[string]any{"aud": aud, "exp": exp.Unix(), "sub": "https://github.com/hanse/agentctl"})
+	claims, _ := json.Marshal(map[string]any{"aud": aud, "exp": exp.Unix(), "sub": "https://github.com/haplydev/hagos"})
 	signed := header + "." + b64(claims)
 	sum := sha256.Sum256([]byte(signed))
 	r, s, err := ecdsa.Sign(rand.Reader, k, sum[:])

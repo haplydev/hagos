@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/phone"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 func TestCleanNotice(t *testing.T) {
@@ -87,10 +87,10 @@ func TestPluginPages(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", state)
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	path := filepath.Join(t.TempDir(), "agentctl-pager")
+	path := filepath.Join(t.TempDir(), "hagos-pager")
 	os.WriteFile(path, []byte("#!/bin/sh\n[ \"$1\" = describe ] && echo '{\"hooks\":[],\"page\":\"Summary\"}'\n"), 0o755)
-	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
-	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[plugins.pager]\ncommand = \""+path+"\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
+	os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("[plugins.pager]\ncommand = \""+path+"\"\n"), 0o644)
 
 	pluginPages.at = time.Time{} // the first look waits for the list
 	if pages := listPluginPages(); len(pages) != 0 {
@@ -134,8 +134,8 @@ func TestPluginPages(t *testing.T) {
 
 func TestDigestCmd(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	path := filepath.Join(t.TempDir(), "agentctl-digest")
-	os.WriteFile(path, []byte("#!/bin/sh\necho \"$AGENTCTL_PLUGIN $AGENTCTL_PLUGIN_ON $*\"\n"), 0o755)
+	path := filepath.Join(t.TempDir(), "hagos-digest")
+	os.WriteFile(path, []byte("#!/bin/sh\necho \"$HAGOS_PLUGIN $HAGOS_PLUGIN_ON $*\"\n"), 0o755)
 	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{"digest": {"command": path}}
 	run := func(a *app, args ...string) string {
@@ -163,8 +163,8 @@ func TestDigestCmd(t *testing.T) {
 
 func TestAskCmd(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	path := filepath.Join(t.TempDir(), "agentctl-ask")
-	os.WriteFile(path, []byte("#!/bin/sh\necho \"$AGENTCTL_PLUGIN $AGENTCTL_PLUGIN_ON $*\"\n"), 0o755)
+	path := filepath.Join(t.TempDir(), "hagos-ask")
+	os.WriteFile(path, []byte("#!/bin/sh\necho \"$HAGOS_PLUGIN $HAGOS_PLUGIN_ON $*\"\n"), 0o755)
 	cfg := config.Default()
 	cfg.Plugins = map[string]map[string]any{"ask": {"command": path}}
 	run := func(a *app, args ...string) string {
@@ -177,7 +177,7 @@ func TestAskCmd(t *testing.T) {
 	if out := run(&app{cfg: cfg}, "where", "is", "it?"); out != "ask true ask -- where is it?\n" {
 		t.Errorf("ask = %q", out)
 	}
-	// --repo and -o are agentctl's flags, so it passes them on; the words
+	// --repo and -o are Hagos' flags, so it passes them on; the words
 	// after -- are the question, also one that starts with a dash.
 	if out := run(&app{cfg: cfg, o: options{repo: "api", output: "json"}}, "-v?"); out != "ask true ask --repo api -o json -- -v?\n" {
 		t.Errorf("ask --repo -o = %q", out)
@@ -194,7 +194,7 @@ func TestPluginAction(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
-	path := filepath.Join(t.TempDir(), "agentctl-asker")
+	path := filepath.Join(t.TempDir(), "hagos-asker")
 	os.WriteFile(path, []byte(`#!/bin/sh
 case "$1" in
 describe) echo '{"hooks":["watch"],"page":"Ask","actions":["phone","broken","text","watch"]}' ;;
@@ -205,8 +205,8 @@ watch) echo '{"ran":"watch"}' ;;
 *) echo '{"ran":"other"}' ;;
 esac
 `), 0o755)
-	os.MkdirAll(filepath.Join(home, "agentctl"), 0o755)
-	os.WriteFile(filepath.Join(home, "agentctl", "config.toml"), []byte("[plugins.asker]\ncommand = \""+path+"\"\n[plugins.offed]\non = false\ncommand = \""+path+"\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
+	os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("[plugins.asker]\ncommand = \""+path+"\"\n[plugins.offed]\non = false\ncommand = \""+path+"\"\n"), 0o644)
 
 	post := func(plugin, action, body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -243,9 +243,9 @@ esac
 }
 
 // ask reads this machine's repos: --on does not send it to a machine,
-// whose older agentctl would start a task called "ask ...".
+// whose older Hagos would start a task called "ask ...".
 func TestAskNotRouted(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	a := &app{o: options{args: []string{"ask", "where?"}, on: "vm-1"}, cfg: config.Default()}
 	a.cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "vm-1"}}
 	if routed, err := a.route(a.o.args); routed || err != nil {

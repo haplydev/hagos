@@ -1,9 +1,9 @@
-// Command agentctl-sentry is the agentctl plugin that starts work on new
+// Command hagos-sentry is the hagos plugin that starts work on new
 // Sentry errors. It asks Sentry for issues that are new (first seen in the
 // last 7 days) or regressed in the projects you name, and starts an agent on
 // each one with enough events, once per issue and at most a few a day. It
-// talks to agentctl as docs/plugins-plan.md says, and does not import
-// agentctl.
+// talks to Hagos as docs/plugins-plan.md says, and does not import
+// Hagos.
 package main
 
 import (
@@ -21,18 +21,18 @@ import (
 	"syscall"
 )
 
-const usage = `agentctl-sentry: the agentctl plugin that starts work on new Sentry errors
+const usage = `hagos-sentry: the hagos plugin that starts work on new Sentry errors
 
-  agentctl-sentry check     show the new and regressed issues, what the next round would start, and a count per project (starts nothing)
-  agentctl-sentry doctor    check the Sentry CLI, the projects and the repos
-  agentctl-sentry watch     look for new issues every poll seconds (the watch service runs it)
-  agentctl-sentry describe  what this plugin can do
+  hagos-sentry check     show the new and regressed issues, what the next round would start, and a count per project (starts nothing)
+  hagos-sentry doctor    check the Sentry CLI, the projects and the repos
+  hagos-sentry watch     look for new issues every poll seconds (the watch service runs it)
+  hagos-sentry describe  what this plugin can do
 
-Run them as agentctl plugin sentry <command>. Turn it on in
-~/.config/agentctl/config.toml:
+Run them as hagos plugin sentry <command>. Turn it on in
+~/.config/hagos/config.toml:
 
   [plugins.sentry]
-  projects = { "my-org/myapp-web" = "myapp" }  # Sentry org/project → repo, as agentctl repos names it
+  projects = { "my-org/myapp-web" = "myapp" }  # Sentry org/project → repo, as hagos repos names it
   min_events = 10      # events in the last 7 days before an issue starts work; default 10
   max_per_day = 3      # starts in 24 hours, all projects together; default 3
   poll = 300           # seconds between looks; default 300
@@ -40,7 +40,7 @@ Run them as agentctl plugin sentry <command>. Turn it on in
   cli = "sentry"       # the Sentry CLI (sentry api); default sentry
 `
 
-// rawConfig is [plugins.sentry], which agentctl gives as JSON.
+// rawConfig is [plugins.sentry], which Hagos gives as JSON.
 type rawConfig struct {
 	Projects  map[string]string `json:"projects"`
 	MinEvents int               `json:"min_events"`
@@ -76,7 +76,7 @@ var (
 
 func loadConfig() (config, error) {
 	var raw rawConfig
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &raw); err != nil {
 			return config{}, fmt.Errorf("the [plugins.sentry] config: %w", err)
 		}
@@ -89,7 +89,7 @@ func loadConfig() (config, error) {
 		}
 		repo = strings.TrimSpace(repo)
 		if !repoRe.MatchString(repo) {
-			return c, fmt.Errorf("projects: %q needs a repo, as agentctl repos names it, not %q", name, repo)
+			return c, fmt.Errorf("projects: %q needs a repo, as hagos repos names it, not %q", name, repo)
 		}
 		c.Projects = append(c.Projects, project{Org: org, Slug: slug, Repo: repo})
 	}
@@ -135,11 +135,11 @@ func (c config) orgs() map[string][]project {
 
 // stateDir is where the plugin keeps the issues it has started.
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "sentry")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "sentry")
 }
 
 func main() {
@@ -193,7 +193,7 @@ func run(ctx context.Context, w *world, args []string, stdout, stderr io.Writer)
 
 var errNoProjects = fmt.Errorf(`no projects: set projects = { "my-org/myapp-web" = "myapp" } in [plugins.sentry]; it watches none until then`)
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`
@@ -201,7 +201,7 @@ type doctorLine struct {
 }
 
 // doctor checks the Sentry CLI, that each org answers for its projects,
-// and that agentctl knows the repos.
+// and that Hagos knows the repos.
 func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if len(cfg.Projects) == 0 {
 		return []doctorLine{{Text: "no projects to watch", Fix: `set projects = { "my-org/myapp-web" = "myapp" } in [plugins.sentry]`}}
@@ -225,7 +225,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	for _, p := range cfg.Projects {
 		if !slices.Contains(repos, p.Repo) {
 			ok = false
-			lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: agentctl knows no repo %q", p.name(), p.Repo), Fix: "agentctl repos lists them"})
+			lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: Hagos knows no repo %q", p.name(), p.Repo), Fix: "hagos repos lists them"})
 		}
 	}
 	if ok {
@@ -234,7 +234,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	return lines
 }
 
-// warnRepos says which repos in the config agentctl does not know: work
+// warnRepos says which repos in the config Hagos does not know: work
 // for them cannot start.
 func warnRepos(ctx context.Context, w *world, cfg config, log io.Writer) {
 	repos, err := w.repos(ctx)
@@ -244,7 +244,7 @@ func warnRepos(ctx context.Context, w *world, cfg config, log io.Writer) {
 	}
 	for _, p := range cfg.Projects {
 		if !slices.Contains(repos, p.Repo) {
-			fmt.Fprintf(log, "%s: agentctl knows no repo %q (agentctl repos lists them); its work will not start\n", p.name(), p.Repo)
+			fmt.Fprintf(log, "%s: Hagos knows no repo %q (hagos repos lists them); its work will not start\n", p.name(), p.Repo)
 		}
 	}
 }

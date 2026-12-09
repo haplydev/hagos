@@ -18,15 +18,15 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // Loops are prompts the watch service runs on a timer, each run in a fresh
-// worktree, like `agentctl "<prompt>"`. Runs never pile up:
+// worktree, like `hagos "<prompt>"`. Runs never pile up:
 //
 //  1. A run is busy until it reaches free_at: its first turn ended (idle),
 //     its PR is out (pr), or its worktree is gone (gone).
@@ -35,13 +35,13 @@ import (
 //     one waiting run, so a Mac that slept all night runs the loop once, not
 //     eight times.
 //
-// Each run writes what it found to .agentctl/loop-result.md. The watch
+// Each run writes what it found to .hagos/loop-result.md. The watch
 // service keeps the last results per loop, and the next runs get them in
 // their prompt. A report stays, worktree and all, until you have read it.
 // See docs/loops-plan.md.
 
 const (
-	ResultFile     = ".agentctl/loop-result.md"
+	ResultFile     = ".hagos/loop-result.md"
 	loopHistoryMax = 20 // results kept per loop, and all of the last 7 days (for cost)
 	loopPromptRuns = 5  // results of earlier runs in a run's prompt
 	loopPRCheck    = 5 * time.Minute
@@ -78,14 +78,14 @@ type Run struct {
 	Branch   string    `json:"branch"`
 	Path     string    `json:"path"`
 	Started  time.Time `json:"started"`
-	Starting bool      `json:"starting,omitempty"` // agentctl is still making the worktree
+	Starting bool      `json:"starting,omitempty"` // Hagos is still making the worktree
 	Worked   bool      `json:"worked,omitempty"`   // its agent has been seen working
 	Free     bool      `json:"free,omitempty"`     // reached free_at: no longer blocks the next run
 	PR       string    `json:"pr,omitempty"`
 	PROpen   bool      `json:"pr_open,omitempty"`
 	Result   string    `json:"result,omitempty"` // the result file, as last copied
 	Read     time.Time `json:"read,omitzero"`    // when you read its report
-	Claim    string    `json:"claim,omitempty"`  // what it works on (agentctl loop claim), for the runs at the same time
+	Claim    string    `json:"claim,omitempty"`  // what it works on (hagos loop claim), for the runs at the same time
 	Claimed  time.Time `json:"claimed,omitzero"`
 }
 
@@ -119,7 +119,7 @@ func Load() *State {
 }
 
 // Update changes loops.json under a lock: the watch service, destroys
-// and `agentctl loop` all write it.
+// and `hagos loop` all write it.
 func Update(f func(st *State)) error {
 	if err := os.MkdirAll(config.StateDir(), 0o755); err != nil {
 		return err
@@ -311,7 +311,7 @@ func ResultSummary(text string) string {
 	return strings.Join(strings.Fields(text), " ")
 }
 
-// ReadResult reads .agentctl/loop-result.md inside worktree.
+// ReadResult reads .hagos/loop-result.md inside worktree.
 func ReadResult(worktree string) string {
 	data, err := git.ReadIn(worktree, ResultFile)
 	if err != nil {
@@ -526,7 +526,7 @@ func RepoNames() []string {
 }
 
 // Defs lists every loop of the repos the home config has loops for, plus
-// those of extra (the repo you are in, for its .agentctl.toml loops).
+// those of extra (the repo you are in, for its .hagos.toml loops).
 func (lf *Finder) Defs(extra *git.Repo) ([]Def, []error) {
 	names := RepoNames()
 	if len(names) == 0 && extra == nil {
@@ -766,7 +766,7 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 					continue
 				}
 				if !config.DirExists(run.Path) {
-					// Removed without agentctl, which keeps the result itself.
+					// Removed without Hagos, which keeps the result itself.
 					SaveResult(key, run, config.FirstNonEmpty(run.Result, NoResult))
 					continue
 				}
@@ -945,7 +945,7 @@ func RunName(root, base string, runs []*Run) (string, string) {
 	return "", path
 }
 
-// start makes the run's worktree and starts its agent, like `agentctl
+// start makes the run's worktree and starts its agent, like `hagos
 // "<prompt>"` in a terminal: through your login shell, so prepare commands
 // find your tools.
 func (lr *Runner) start(s Start) {
@@ -953,7 +953,7 @@ func (lr *Runner) start(s Start) {
 	args := s.Args(lr.deps.Session)
 	fmt.Printf("%s  loop %s: starting %s\n", time.Now().Format("15:04:05"), s.Def.Key(), short)
 	var buf bytes.Buffer
-	cmd := config.AgentctlInShell(args)
+	cmd := config.HagosInShell(args)
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	err := cmd.Run()
 	log := strings.TrimSpace(config.ShellNoise.ReplaceAllString(buf.String(), ""))
@@ -1005,7 +1005,7 @@ func (lr *Runner) start(s Start) {
 	}
 }
 
-// Args are the agentctl arguments that start the run: here, on its branch,
+// Args are the Hagos arguments that start the run: here, on its branch,
 // with the loop's label, harness, model and effort.
 func (s Start) Args(session string) []string {
 	args := []string{"--repo", s.Def.Repo.Primary, "--on", "local", "-b", RunID(s.Run.Branch), "--no-ship"} // the loop's prompt says how to end
@@ -1017,7 +1017,7 @@ func (s Start) Args(session string) []string {
 	return append(args, "--", s.Prompt)
 }
 
-// Prompt is the loop's prompt plus what agentctl tells every run: what
+// Prompt is the loop's prompt plus what Hagos tells every run: what
 // earlier runs found, their open PRs, and how to end.
 func Prompt(d Def, e *Entry, history []Result) (string, error) {
 	prompt := d.Loop.Prompt
@@ -1030,7 +1030,7 @@ func Prompt(d Def, e *Entry, history []Result) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(prompt))
-	fmt.Fprintf(&b, "\n\n---\n\nThis is a run of the loop %q, which agentctl starts %s.", d.Name, d.Loop.Schedule())
+	fmt.Fprintf(&b, "\n\n---\n\nThis is a run of the loop %q, which Hagos starts %s.", d.Name, d.Loop.Schedule())
 	if len(history) > 0 {
 		b.WriteString(" What earlier runs found, newest first:\n")
 		for _, r := range history[:min(len(history), loopPromptRuns)] {
@@ -1060,18 +1060,18 @@ func Prompt(d Def, e *Entry, history []Result) (string, error) {
 	}
 	b.WriteString(endedPRs(history, time.Now()))
 	if Together(d, e) {
-		b.WriteString("\n\nOther runs of this loop may work at the same time as you, each in its own worktree. As soon as you know what you will work on, and before you change anything, claim it in one line: `agentctl loop claim \"Issue #12: fix the login\"`. It prints what the other runs took before you. If one of them took the same thing, pick something else and claim that.")
+		b.WriteString("\n\nOther runs of this loop may work at the same time as you, each in its own worktree. As soon as you know what you will work on, and before you change anything, claim it in one line: `hagos loop claim \"Issue #12: fix the login\"`. It prints what the other runs took before you. If one of them took the same thing, pick something else and claim that.")
 	}
 	fmt.Fprintf(&b, "\n\nWhen you are done, write the result of this run to %s. The first line is `Result: pr` (you opened a PR), `Result: report` or `Result: nothing` (there was nothing to do). Then a few short lines: what you did, and what you looked at and left alone, and why. The next runs read it, so they do not look at the same things again.", ResultFile)
 	switch d.ShipMode() {
 	case "false":
 		b.WriteString("\n\nThis run is a report: change no code and open no PR. Write the report as the result (`Result: report`), and stop.")
 	default:
-		ship := "agentctl ship"
+		ship := "hagos ship"
 		if d.ShipMode() == "draft" {
 			ship += " --draft"
 		}
-		fmt.Fprintf(&b, "\n\nIf you changed code: commit it, write the result, then open the PR with `%s`. If there is nothing to do: write the result, then run `agentctl destroy` to remove this worktree.", ship)
+		fmt.Fprintf(&b, "\n\nIf you changed code: commit it, write the result, then open the PR with `%s`. If there is nothing to do: write the result, then run `hagos destroy` to remove this worktree.", ship)
 	}
 	return b.String(), nil
 }
@@ -1090,13 +1090,13 @@ func Together(d Def, e *Entry) bool {
 // full (max_open, max_waiting). It says what happens next.
 func RunNow(d Def, count int) (string, error) {
 	if !d.Loop.IsOn() {
-		return "", fmt.Errorf("%s is off; turn it on with agentctl loop add %s", d.Key(), d.Key())
+		return "", fmt.Errorf("%s is off; turn it on with hagos loop add %s", d.Key(), d.Key())
 	}
 	if p := d.Problem(); p != "" {
 		return "", fmt.Errorf("%s: %s", d.Key(), p)
 	}
 	if name, here, _ := d.Machine(); !here {
-		return "", fmt.Errorf("%s runs on %s, not here: agentctl --on %s loop run %s", d.Key(), config.FirstNonEmpty(name, "the machine whose config.toml has it"), config.FirstNonEmpty(name, "<machine>"), d.Name)
+		return "", fmt.Errorf("%s runs on %s, not here: hagos --on %s loop run %s", d.Key(), config.FirstNonEmpty(name, "the machine whose config.toml has it"), config.FirstNonEmpty(name, "<machine>"), d.Name)
 	}
 	var room bool
 	err := Update(func(st *State) {
@@ -1109,18 +1109,18 @@ func RunNow(d Def, count int) (string, error) {
 	case err != nil:
 		return "", err
 	case count == 1:
-		return d.Key() + " goes in the queue and starts when this machine has room, also when the loop is full (agentctl queue).", nil
+		return d.Key() + " goes in the queue and starts when this machine has room, also when the loop is full (hagos queue).", nil
 	case count > 1:
-		return fmt.Sprintf("%d runs of %s go in the queue, one after another, and start when this machine has room, also when the loop is full (agentctl queue).", count, d.Key()), nil
+		return fmt.Sprintf("%d runs of %s go in the queue, one after another, and start when this machine has room, also when the loop is full (hagos queue).", count, d.Key()), nil
 	case room:
-		return d.Key() + " goes in the queue and starts when this machine has room (agentctl queue).", nil
+		return d.Key() + " goes in the queue and starts when this machine has room (hagos queue).", nil
 	}
 	return d.Key() + " is full, so it starts as soon as there is room.", nil
 }
 
 // OnceLoop is the loop name of r for one run that is not part of the
 // loop: a loop of r, also when it is off, or else the template
-// ~/.config/agentctl/loops/<name>.md. Nothing is added to the config.
+// ~/.config/hagos/loops/<name>.md. Nothing is added to the config.
 func OnceLoop(r *git.Repo, name string) (Def, error) {
 	if config.Slugify(name, 30) != name {
 		return Def{}, fmt.Errorf("%q is not a loop name: lowercase letters, digits and dashes", name)
@@ -1151,7 +1151,7 @@ func OnceLoop(r *git.Repo, name string) (Def, error) {
 	return Def{Repo: r, Cfg: cfg, Name: name, Loop: l}, nil
 }
 
-// OnceArgs are the agentctl arguments for one run of d that the loop does
+// OnceArgs are the Hagos arguments for one run of d that the loop does
 // not keep track of: a new worktree with the loop's prompt, harness, model
 // and effort, on the loop's machine, else where new work goes. It has no
 // results of earlier runs, and writes none.
@@ -1189,12 +1189,12 @@ func OncePrompt(d Def) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(strings.TrimSpace(prompt))
-	fmt.Fprintf(&b, "\n\n---\n\nThis is one run of the loop %q, started by hand. agentctl does not run it again.", d.Name)
+	fmt.Fprintf(&b, "\n\n---\n\nThis is one run of the loop %q, started by hand. Hagos does not run it again.", d.Name)
 	switch d.ShipMode() {
 	case "false":
 		b.WriteString("\n\nThis run is a report: change no code and open no PR. Write the report as your answer, and stop.")
 	default:
-		ship := "agentctl ship"
+		ship := "hagos ship"
 		if d.ShipMode() == "draft" {
 			ship += " --draft"
 		}
@@ -1218,7 +1218,7 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 	}
 	key := r.Name + "/" + name
 	l, ok := cfg.Loops[name]
-	// Not a loop of the repo yet: a template in ~/.config/agentctl/loops
+	// Not a loop of the repo yet: a template in ~/.config/hagos/loops
 	// makes one.
 	templateFile := filepath.Join("loops", name+".md")
 	_, noTemplate := os.Stat(filepath.Join(config.ConfigHome(), templateFile))
@@ -1272,7 +1272,7 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 	l, ok = cfg.Loops[name]
 	switch {
 	case on && !l.IsOn():
-		return "", fmt.Errorf("wrote %s, but %s is still off: check it with agentctl config", config.Tilde(path), key)
+		return "", fmt.Errorf("wrote %s, but %s is still off: check it with hagos config", config.Tilde(path), key)
 	case !on && l.IsOn():
 		return "", fmt.Errorf("took %s out of %s, but it is still on (from %s?)", key, config.Tilde(path), config.HubConfigFile)
 	case !on && ok:
@@ -1285,7 +1285,7 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 	if p := d.Problem(); p != "" {
 		msg += "\nIt cannot run yet: " + p
 	} else if m, here, _ := d.Machine(); !here && m != "" {
-		msg += fmt.Sprintf("\nIt runs on %s: agentctl machine sync sends it there", m)
+		msg += fmt.Sprintf("\nIt runs on %s: hagos machine sync sends it there", m)
 	}
 	return msg, nil
 }
@@ -1294,7 +1294,7 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 type Choice struct {
 	Name     string `json:"name"`
 	Schedule string `json:"schedule"`
-	Template bool   `json:"template"` // from ~/.config/agentctl/loops, not the repo's .agentctl.toml
+	Template bool   `json:"template"` // from ~/.config/hagos/loops, not the repo's .hagos.toml
 }
 
 // Choices lists the loops of r that are off, and the templates it has
@@ -1352,7 +1352,7 @@ func addTable(text, table, parent, body string) string {
 	return config.ReplaceTable(text, table, section)
 }
 
-// TemplateNames lists the templates in ~/.config/agentctl/loops.
+// TemplateNames lists the templates in ~/.config/hagos/loops.
 func TemplateNames() []string {
 	files, _ := filepath.Glob(filepath.Join(config.ConfigHome(), "loops", "*.md"))
 	var names []string
@@ -1374,7 +1374,7 @@ func loopKeys(section, repo, name string) []string {
 		} `toml:"repos"`
 	}
 	if _, err := toml.Decode(section, &raw); err != nil {
-		return []string{"keys agentctl cannot read"}
+		return []string{"keys Hagos cannot read"}
 	}
 	var keys []string
 	t := raw.Repos[repo].Loops[name]
@@ -1400,7 +1400,7 @@ func Pause(d Def, pause bool) error {
 }
 
 // PausedSince says when a loop was paused: "paused since 14:05" today,
-// else "paused since Oct 31". Loops paused before agentctl kept the time
+// else "paused since Oct 31". Loops paused before Hagos kept the time
 // are just "paused".
 func (e *Entry) PausedSince(now time.Time) string {
 	switch {
@@ -1412,7 +1412,7 @@ func (e *Entry) PausedSince(now time.Time) string {
 	return "paused since " + e.PausedAt.Format("Jan 2")
 }
 
-// FetchRows is `agentctl loop list` on m.
+// FetchRows is `hagos loop list` on m.
 func FetchRows(ctx context.Context, m fleet.Machine) ([]Row, error) {
 	out, err := m.Output(ctx, nil, "loop", "list", "-o", "json")
 	if err != nil {
@@ -1420,7 +1420,7 @@ func FetchRows(ctx context.Context, m fleet.Machine) ([]Row, error) {
 	}
 	var rows []Row
 	if err := json.Unmarshal(out, &rows); err != nil {
-		return nil, fmt.Errorf("%s: unexpected answer from agentctl loop list (run agentctl machine sync %s)", m.Name, m.Name)
+		return nil, fmt.Errorf("%s: unexpected answer from hagos loop list (run hagos machine sync %s)", m.Name, m.Name)
 	}
 	return rows, nil
 }
@@ -1482,7 +1482,7 @@ func Rows(defs []Def, costs *usage.CostCache) []Row {
 		case e.Paused:
 			r.Next = e.PausedSince(now)
 		case e.Due && e.HasRoom(d.Loop):
-			r.Next = "in the queue" // agentctl queue
+			r.Next = "in the queue" // hagos queue
 		case e.Due:
 			r.Next = "waits for room"
 		default:
@@ -1550,7 +1550,7 @@ func Cost(e *Entry, history []Result, costs *usage.CostCache, now time.Time) (to
 	return today, week, ok
 }
 
-// HistoryOutput is `agentctl loop show <loop> -o json`.
+// HistoryOutput is `hagos loop show <loop> -o json`.
 type HistoryOutput struct {
 	Key    string   `json:"key"`
 	Name   string   `json:"name"`
@@ -1617,7 +1617,7 @@ func Show(d Def, all bool, printMarkdown func(path string, data []byte)) error {
 		}
 		fmt.Fprintf(&b, "\n\n%s\n", strings.TrimSpace(r.Text))
 	}
-	tmp, err := os.CreateTemp("", "agentctl-loop-*.md")
+	tmp, err := os.CreateTemp("", "hagos-loop-*.md")
 	if err != nil {
 		fmt.Print(b.String())
 		return nil

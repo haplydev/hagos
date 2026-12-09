@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// world is what the plugin reads outside itself: agentctl, npm, gh and
+// world is what the plugin reads outside itself: Hagos, npm, gh and
 // git. Tests replace run.
 type world struct {
 	run   func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
@@ -59,23 +59,23 @@ func firstLine(s string) string {
 	return line
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// hagos is the hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// repo is one repo agentctl knows.
+// repo is one repo Hagos knows.
 type repo struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 }
 
-// repos is the repos agentctl knows, each name once.
+// repos is the repos Hagos knows, each name once.
 func (w *world) repos(ctx context.Context) ([]repo, error) {
-	out, err := w.run(ctx, "", "", agentctl(), "repos", "-o", "json")
+	out, err := w.run(ctx, "", "", hagos(), "repos", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func (w *world) repos(ctx context.Context) ([]repo, error) {
 		Repos []repo `json:"repos"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("agentctl repos -o json: %w (is agentctl older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? make install)", err)
 	}
 	seen := map[string]bool{}
 	var repos []repo
@@ -218,7 +218,7 @@ func (w *world) ripples(ctx context.Context) (map[string]map[string]string, erro
 			busy[app][item[:i]] = who
 		}
 	}
-	out, err := w.run(ctx, "", "", agentctl(), "list", "-o", "json", "--all")
+	out, err := w.run(ctx, "", "", hagos(), "list", "-o", "json", "--all")
 	if err != nil {
 		return nil, err
 	}
@@ -234,7 +234,7 @@ func (w *world) ripples(ctx context.Context) (map[string]map[string]string, erro
 		} `json:"pr"`
 	}
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
-		return nil, fmt.Errorf("agentctl list -o json: %w", err)
+		return nil, fmt.Errorf("hagos list -o json: %w", err)
 	}
 	for _, r := range rows {
 		if !r.IsWorktree || r.Task == nil || (r.PR != nil && (strings.EqualFold(r.PR.State, "merged") || strings.EqualFold(r.PR.State, "closed"))) {
@@ -242,7 +242,7 @@ func (w *world) ripples(ctx context.Context) (map[string]map[string]string, erro
 		}
 		add(r.Repo, r.Task.Labels["ripple"], r.Name)
 	}
-	out, err = w.run(ctx, "", "", agentctl(), "queue", "list", "-o", "json")
+	out, err = w.run(ctx, "", "", hagos(), "queue", "list", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +254,7 @@ func (w *world) ripples(ctx context.Context) (map[string]map[string]string, erro
 		Status string            `json:"status"`
 	}
 	if err := json.Unmarshal([]byte(out), &queue); err != nil {
-		return nil, fmt.Errorf("agentctl queue list -o json: %w", err)
+		return nil, fmt.Errorf("hagos queue list -o json: %w", err)
 	}
 	for _, q := range queue {
 		if q.Status == "failed" {

@@ -1,10 +1,10 @@
 #cloud-config
-# An Ubuntu VM (Hetzner or any other) ready for `agentctl machine add`, or
+# An Ubuntu VM (Hetzner or any other) ready for `hagos machine add`, or
 # one that joins your hub by itself (the line at the end).
 # Paste it as "Cloud config" when you create the server, after changing the
 # three CHANGE values. Then, from your Mac:
 #
-#   agentctl machine add dev@<server name> --group hetzner --account personal
+#   hagos machine add dev@<server name> --group hetzner --account personal
 #
 # Security, before you create it:
 # - Give the server a Hetzner Cloud Firewall with no inbound rules. Tailscale
@@ -33,7 +33,7 @@
 # ["autogroup:member"], "dst": ["*:*"]} and {"action": "accept", "src":
 # ["tag:agent-vm"], "dst": ["tag:agent-vm:*"]}.)
 #
-# For VMs that join by themselves (agentctl machine invite on the hub, and
+# For VMs that join by themselves (hagos machine invite on the hub, and
 # the join line at the end of this file: README, Machines), the VMs must
 # also reach the hub's port 8401, and only that.
 # Add the first line below to "grants". The tests block makes Tailscale
@@ -80,7 +80,7 @@
 # hand.
 #
 # Tools agents use (mise, nvm, pnpm ...) belong in ~/.bashrc as usual:
-# agentctl runs commands there in an interactive shell.
+# Hagos runs commands there in an interactive shell.
 
 users:
   - name: dev                       # CHANGE if you like; agents run as this user
@@ -107,12 +107,12 @@ runcmd:
   # tag:agent-vm too: the node API (README, Machines). Without it they use ssh.
   - curl -fsSL https://tailscale.com/install.sh | sh
   - tailscale up --auth-key=tskey-auth-CHANGE --ssh --advertise-tags=tag:agent-vm
-  # The user's services (agentctl watch, and through it the herdr server)
+  # The user's services (hagos watch, and through it the herdr server)
   # run without a login and start at boot.
   - loginctl enable-linger dev
-  # Or, instead of agentctl machine add from your Mac: let the VM join by
-  # itself. It installs Herdr, Claude Code and agentctl from the hub, takes
+  # Or, instead of hagos machine add from your Mac: let the VM join by
+  # itself. It installs Herdr, Claude Code and Hagos from the hub, takes
   # the hub's config (and its tokens, with an invite made with --tokens) and
   # starts the watch service. CHANGE: the hub's tailnet address and the
-  # token from agentctl machine invite on the hub, then remove the #.
-  # - su - dev -c 'curl -fsS http://HUB-IP:8401/v1/join/install | AGENTCTL_JOIN_TOKEN=CHANGE sh'
+  # token from hagos machine invite on the hub, then remove the #.
+  # - su - dev -c 'curl -fsS http://HUB-IP:8401/v1/join/install | HAGOS_JOIN_TOKEN=CHANGE sh'

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 func eventTypes(evs []pluginEvent) string {
@@ -60,7 +60,7 @@ func TestDiffEvents(t *testing.T) {
 		// #181: destroyed and made again under the same name between two looks.
 		{"made again", states(born(wt("a", 0, ""), 1)), states(born(wt("a", 0, ""), 2)), nil, true, "destroyed:a started:a"},
 		{"same worktree, opened again", states(born(wt("a", 0, ""), 1)), states(born(wt("a", 0, ""), 1)), nil, true, ""},
-		{"from an agentctl without born", states(wt("a", 0, "")), states(born(wt("a", 0, ""), 2)), nil, true, ""},
+		{"from a Hagos without born", states(wt("a", 0, "")), states(born(wt("a", 0, ""), 2)), nil, true, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -73,7 +73,7 @@ func TestDiffEvents(t *testing.T) {
 
 func TestEventWatcher(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{"fake": {"started", "pr", "merged", "destroyed"}})
 	t.Cleanup(func() { events.set(map[string][]string{}) })
 	prs := map[string]ghPR{}
@@ -135,7 +135,7 @@ func TestEventWatcher(t *testing.T) {
 		t.Error("GitHub asked again within a minute")
 	}
 
-	// The VM goes offline, or runs an old agentctl: its worktrees are kept,
+	// The VM goes offline, or runs an old Hagos: its worktrees are kept,
 	// not destroyed.
 	ew.check(vm(false), []fleet.RemoteWorktree{a}, nil)
 	ew.check(vm(true), []fleet.RemoteWorktree{a}, nil)
@@ -143,7 +143,7 @@ func TestEventWatcher(t *testing.T) {
 		t.Errorf("events from a machine we cannot see: %q", got)
 	}
 
-	// The repo cannot be read for a while (a config key this agentctl does
+	// The repo cannot be read for a while (a config key this Hagos does
 	// not know): a is unknown, not gone, and its PR is not news again later.
 	ew.check(vm(true, b, c), nil, []string{"/r/myapp"})
 	ew.check(vm(true, b, c), []fleet.RemoteWorktree{a}, nil)
@@ -168,7 +168,7 @@ func TestEventWatcher(t *testing.T) {
 
 func TestEventWatcherStaleState(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{"fake": {"started"}})
 	t.Cleanup(func() { events.set(map[string][]string{}) })
 
@@ -199,7 +199,7 @@ func TestEmitOnlyToPluginsThatAsked(t *testing.T) {
 func fakeEventPlugin(t *testing.T) (path, dir string) {
 	t.Helper()
 	dir = t.TempDir()
-	path = filepath.Join(dir, "agentctl-fake")
+	path = filepath.Join(dir, "hagos-fake")
 	script := `#!/bin/sh
 case "$1" in
 describe) printf '%s\n' '{"hooks":["event"],"events":["pr","notify"]}' ;;
@@ -311,7 +311,7 @@ func TestTaskJSONAndLocalWorktrees(t *testing.T) {
 	}
 
 	// A config it cannot read: the repo is unread, its worktrees not gone.
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("no_such_key = 1\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("no_such_key = 1\n"), 0o644)
 	worktreeCache.at = time.Time{}
 	if wts, unread := localWorktrees(cfg); len(wts) != 0 || len(unread) != 1 || unread[0] != r.Primary {
 		t.Errorf("bad config: worktrees %+v, unread %v", wts, unread)

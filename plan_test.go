@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/sent"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/sent"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // The task prompt ends with the plan note only for the work plan_gate is
@@ -40,7 +40,7 @@ func TestPlanGatePrompt(t *testing.T) {
 			t.Errorf("plan_gate %q, %+v: gated %v, want %v:\n%s", tc.gate, tc.task.Labels, got, tc.gated, p)
 		}
 	}
-	if !strings.Contains(planGateNote, "`.agentctl/plan.md`") || !strings.Contains(planGateNote, "`confidence: N/5`") {
+	if !strings.Contains(planGateNote, "`.hagos/plan.md`") || !strings.Contains(planGateNote, "`confidence: N/5`") {
 		t.Errorf("note: %s", planGateNote)
 	}
 	if p := (Task{}).Prompt(config.Config{PlanGate: "all"}, nil, nil); p != "" {
@@ -72,7 +72,7 @@ func TestReadPlan(t *testing.T) {
 	if p := readPlan(wt); p != nil {
 		t.Errorf("no plan: %+v", p)
 	}
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	write := func(name, text string) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(wt, name), []byte(text), 0o644); err != nil {
@@ -108,7 +108,7 @@ func TestReadPlan(t *testing.T) {
 	}
 }
 
-// A plan waits until a commit, a prompt agentctl sent, or a prompt in the
+// A plan waits until a commit, a prompt Hagos sent, or a prompt in the
 // agent's session log comes after it.
 func TestPlanReady(t *testing.T) {
 	home := t.TempDir()
@@ -117,13 +117,13 @@ func TestPlanReady(t *testing.T) {
 	t.Setenv("GIT_COMMITTER_DATE", "2026-01-01T00:00:00+00:00")
 	primary, wt, run := gitRepoWithOrigin(t)
 	// The repo's own review prompt, which the watch's config does not have.
-	os.WriteFile(filepath.Join(primary, ".agentctl.toml"), []byte("[prompts]\nreview = \"Look over the work on {branch}\"\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("[prompts]\nreview = \"Look over the work on {branch}\"\n"), 0o644)
 
 	if planReady("claude", wt) {
 		t.Error("no plan is ready")
 	}
 	planAt := time.Now().Add(-time.Hour).Truncate(time.Second)
-	os.MkdirAll(filepath.Join(wt, ".agentctl"), 0o755)
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	os.WriteFile(filepath.Join(wt, planFile), []byte("Plan.\nconfidence: 4/5\n"), 0o644)
 	os.Chtimes(filepath.Join(wt, planFile), planAt, planAt)
 	if !planReady("claude", wt) {
@@ -133,7 +133,7 @@ func TestPlanReady(t *testing.T) {
 	stamp := func(d time.Duration) string { return planAt.Add(d).UTC().Format(time.RFC3339) }
 	logDir := usage.ClaudeLogDir(wt)
 	writeLines(t, filepath.Join(logDir, "s1.jsonl"),
-		claudeUser(stamp(-time.Minute), "Your task is in .agentctl/prompt-feat-0a1b2c3d.md. Read it and do what it says."),
+		claudeUser(stamp(-time.Minute), "Your task is in .hagos/prompt-feat-0a1b2c3d.md. Read it and do what it says."),
 		claudeUser(stamp(time.Minute), "<task-notification>\n<task-id>b1</task-id> done</task-notification>"))
 	writeLines(t, filepath.Join(logDir, "review.jsonl"),
 		claudeUser(stamp(time.Minute), "Look over the work on you/feat"),
@@ -160,7 +160,7 @@ func TestPlanReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	if planReady("codex", wt) {
-		t.Error("a prompt agentctl sent does not count")
+		t.Error("a prompt Hagos sent does not count")
 	}
 	os.Remove(filepath.Join(wt, sent.File))
 	if !planReady("claude", wt) {

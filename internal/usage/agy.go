@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Antigravity (agy) keeps its session logs in
@@ -252,7 +252,7 @@ func agyConvID(path string) string {
 	return ""
 }
 
-// AgyUsage reads an Antigravity transcript.jsonl for `agentctl usage`.
+// AgyUsage reads an Antigravity transcript.jsonl for `hagos usage`.
 func AgyUsage(path string) FileUsage {
 	convID := agyConvID(path)
 	byStep := map[int]AgyStep{}

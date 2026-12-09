@@ -23,13 +23,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
-const taskJSONFile = ".agentctl/task.json"
+const taskJSONFile = ".hagos/task.json"
 
 // taskTextMax is how much of a prompt task.json and the events keep.
 const taskTextMax = 2000
@@ -77,7 +77,7 @@ type eventLoop struct {
 }
 
 // pluginEvent is what a plugin's event hook gets on stdin, and one line of
-// the event log (agentctl events).
+// the event log (hagos events).
 type pluginEvent struct {
 	ID       string           `json:"id"`
 	Type     string           `json:"type"` // started, blocked, done, review, failed, pr, merged, closed, destroyed, loop_run, deployed, deploy_failed, notify
@@ -149,7 +149,7 @@ var worktreeCache struct {
 	unread []string
 }
 
-// localWorktrees lists the worktrees agentctl made on this machine, in
+// localWorktrees lists the worktrees Hagos made on this machine, in
 // every repo it knows, and the repos (main checkouts) it could not read:
 // their worktrees are not gone, only unknown. The list is kept for 15
 // seconds: node events asks every 2.
@@ -170,7 +170,7 @@ func localWorktrees(cfg config.Config) (list []fleet.RemoteWorktree, unread []st
 			unread = append(unread, config.FirstNonEmpty(p, kr.Path))
 			continue
 		}
-		// A config this agentctl cannot read (a newer key, a typo while
+		// A config this Hagos cannot read (a newer key, a typo while
 		// you edit it) must not make the worktrees look gone.
 		rc, err := config.Load(r)
 		if err != nil {
@@ -188,7 +188,7 @@ func localWorktrees(cfg config.Config) (list []fleet.RemoteWorktree, unread []st
 			slug = git.GitHubSlug(origin)
 		}
 		for _, wt := range wts {
-			// Only worktrees agentctl made, as gc.
+			// Only worktrees Hagos made, as gc.
 			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
 				continue
 			}
@@ -459,7 +459,7 @@ func (w worktreeState) event(typ string) pluginEvent {
 	return ev
 }
 
-// agentEvent says that the agent in a worktree agentctl made now waits for
+// agentEvent says that the agent in a worktree Hagos made now waits for
 // you (blocked), or is done with its turn (done). kind is the agent's.
 func agentEvent(typ, machine string, wt fleet.RemoteWorktree, kind string) {
 	ev := worktreeState{Machine: machine, RemoteWorktree: wt}.event(typ)
@@ -578,7 +578,7 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	followed := map[string]bool{}
 	for _, st := range states {
 		followed[st.Machine.Name] = true
-		// An old agentctl there does not send its worktrees.
+		// An old Hagos there does not send its worktrees.
 		if st.Online && !st.HerdrDown && st.Event.Worktrees != nil {
 			seen[st.Machine.Name] = true
 			add(st.Machine.Name, *st.Event.Worktrees)

@@ -18,10 +18,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
-// agentctl usage: tokens, cost and plan limits of the coding agents on this
+// hagos usage: tokens, cost and plan limits of the coding agents on this
 // machine, from their own session logs.
 
 // usageVersion goes up when the parsers change, so cached results are read again.
@@ -552,14 +552,14 @@ func Collect(sources []Source, cachePath string) ([]Row, []PlanLimits) {
 	return all.rows(), limits
 }
 
-// CommandOptions are the CLI options relevant to `agentctl usage`.
+// CommandOptions are the CLI options relevant to `hagos usage`.
 type CommandOptions struct {
 	Install   bool
 	Uninstall bool
 	Output    string
 }
 
-// RunCommand executes `agentctl usage`.
+// RunCommand executes `hagos usage`.
 func RunCommand(o CommandOptions, args []string, la LaunchAgent) error {
 	switch {
 	case len(args) > 0 && args[0] == "proxy":
@@ -567,7 +567,7 @@ func RunCommand(o CommandOptions, args []string, la LaunchAgent) error {
 	case len(args) > 0 && args[0] == AgyStatusLineArg:
 		return RunAgyStatusLine(os.Stdin, time.Now()) // what Antigravity's statusLine runs
 	case len(args) > 0:
-		return fmt.Errorf("unknown usage command %q (agentctl usage [--install|--uninstall])", args[0])
+		return fmt.Errorf("unknown usage command %q (hagos usage [--install|--uninstall])", args[0])
 	case o.Install:
 		return Install(false, la)
 	case o.Uninstall:

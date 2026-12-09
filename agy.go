@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // agyLogReply reads what Antigravity answered after the last USER_INPUT with
@@ -54,7 +54,7 @@ func agyLogReply(path, sent string) (turn logTurn, ok bool) {
 	return turn, ok
 }
 
-// helperHarness picks the CLI agentctl uses for read-only repo helper tasks
+// helperHarness picks the CLI Hagos uses for read-only repo helper tasks
 // (config init, drafting loop templates): the configured harness when it is
 // Claude Code or Antigravity and installed, else whichever of the two is on
 // PATH. The digest plugin stays on Claude only, since agy has no flag that

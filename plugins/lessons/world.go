@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// world is what the plugin reads outside itself: agentctl, git, gh and
+// world is what the plugin reads outside itself: Hagos, git, gh and
 // claude. Tests replace run.
 type world struct {
 	run func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
@@ -51,15 +51,15 @@ func firstWord(args []string) string {
 	return args[0]
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// hagos is the hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// reviewFinding is one finding, as agentctl review --show -o json and the
+// reviewFinding is one finding, as hagos review --show -o json and the
 // review event give it.
 type reviewFinding struct {
 	N        int    `json:"n"`
@@ -70,9 +70,9 @@ type reviewFinding struct {
 }
 
 // review reads the worktree's review file, with the text of each finding,
-// through agentctl: the worktree may be on another machine.
+// through Hagos: the worktree may be on another machine.
 func (w *world) review(ctx context.Context, name string) ([]reviewFinding, error) {
-	out, err := w.run(ctx, "", "", agentctl(), "review", name, "--show", "-o", "json")
+	out, err := w.run(ctx, "", "", hagos(), "review", name, "--show", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +80,12 @@ func (w *world) review(ctx context.Context, name string) ([]reviewFinding, error
 		Findings []reviewFinding `json:"findings"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("agentctl review --show -o json: %w", err)
+		return nil, fmt.Errorf("hagos review --show -o json: %w", err)
 	}
 	return r.Findings, nil
 }
 
-// archived is what agentctl archive show -o json gives of a removed
+// archived is what hagos archive show -o json gives of a removed
 // worktree (the fields we use).
 type archived struct {
 	ID     string `json:"id"` // <repo>/<folder>: one per removal
@@ -110,12 +110,12 @@ type archived struct {
 var errNotArchived = errors.New("not in the archive")
 
 // archive reads the archive of a removed worktree (name@machine), through
-// agentctl: each machine keeps the archive of what it removed. --all, so
+// Hagos: each machine keeps the archive of what it removed. --all, so
 // the repo the watch runs in is not looked in first.
 func (w *world) archive(ctx context.Context, name string) (*archived, error) {
-	out, err := w.run(ctx, "", "", agentctl(), "archive", "show", name, "--all", "-o", "json")
+	out, err := w.run(ctx, "", "", hagos(), "archive", "show", name, "--all", "-o", "json")
 	if err != nil {
-		// What agentctl says when it has no such record, or no longer
+		// What Hagos says when it has no such record, or no longer
 		// knows the machine.
 		if msg := err.Error(); strings.Contains(msg, "nothing in the archive") || strings.Contains(msg, "no machine called") {
 			return nil, fmt.Errorf("%w: %v", errNotArchived, err)
@@ -124,7 +124,7 @@ func (w *world) archive(ctx context.Context, name string) (*archived, error) {
 	}
 	var a archived
 	if err := json.Unmarshal([]byte(out), &a); err != nil {
-		return nil, fmt.Errorf("agentctl archive show -o json: %w", err)
+		return nil, fmt.Errorf("hagos archive show -o json: %w", err)
 	}
 	return &a, nil
 }
@@ -189,15 +189,15 @@ type knownRepo struct {
 	Path string `json:"path"`
 }
 
-// localRepo is the name agentctl knows repo by (owner/name on GitHub) on
+// localRepo is the name Hagos knows repo by (owner/name on GitHub) on
 // this machine, from the origin of each checkout. A repo not found here
-// keeps its last part: agentctl looks for it on the other machines.
+// keeps its last part: Hagos looks for it on the other machines.
 func (w *world) localRepo(ctx context.Context, repo string) string {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok {
 		return repo
 	}
-	out, err := w.run(ctx, "", "", agentctl(), "repos", "-o", "json")
+	out, err := w.run(ctx, "", "", hagos(), "repos", "-o", "json")
 	if err == nil {
 		var r struct {
 			Repos []knownRepo `json:"repos"`
@@ -235,10 +235,10 @@ func githubName(url string) string {
 	return ""
 }
 
-// notify shows a notification here and on the phone, with agentctl notify.
+// notify shows a notification here and on the phone, with hagos notify.
 func (w *world) notify(ctx context.Context, title, body string) error {
 	data, _ := json.Marshal(map[string]string{"title": title, "body": body})
-	_, err := w.run(ctx, "", string(data), agentctl(), "notify")
+	_, err := w.run(ctx, "", string(data), hagos(), "notify")
 	return err
 }
 

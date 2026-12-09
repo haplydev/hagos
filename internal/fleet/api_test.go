@@ -144,7 +144,7 @@ func apiMachine(t *testing.T, srv *httptest.Server, sshOut string) Machine {
 	if err := os.WriteFile(ssh, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENTCTL_SSH", ssh)
+	t.Setenv("HAGOS_SSH", ssh)
 	m := Machine{Name: "vm-1", Target: "vm-1"}
 	if srv != nil {
 		SaveAPIAddr(m.Name, strings.TrimPrefix(srv.URL, "http://"))
@@ -153,7 +153,7 @@ func apiMachine(t *testing.T, srv *httptest.Server, sshOut string) Machine {
 }
 
 func sshCalls() int {
-	data, _ := os.ReadFile(filepath.Join(filepath.Dir(os.Getenv("AGENTCTL_SSH")), "calls"))
+	data, _ := os.ReadFile(filepath.Join(filepath.Dir(os.Getenv("HAGOS_SSH")), "calls"))
 	return strings.Count(string(data), "ssh")
 }
 
@@ -186,7 +186,7 @@ func TestAPIFallsBackToSSH(t *testing.T) {
 		var calls atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
-			refuse(w, "hub-2 is not a hub of vm-1: run agentctl machine sync vm-1 there", http.StatusForbidden)
+			refuse(w, "hub-2 is not a hub of vm-1: run hagos machine sync vm-1 there", http.StatusForbidden)
 		}))
 		defer srv.Close()
 		m := apiMachine(t, srv, ssh)
@@ -256,11 +256,11 @@ func TestSendAttachments(t *testing.T) {
 		t.Fatalf("paths %v, %v; got %+v", paths, err, got)
 	}
 
-	// An older agentctl over ssh says so, with what to do.
+	// An older Hagos over ssh says so, with what to do.
 	m = apiMachine(t, nil, "")
-	t.Setenv("AGENTCTL_SSH", writeScript(t, "#!/bin/sh\ncat >/dev/null; echo 'agentctl: unknown node command \"put-attach\"' >&2; exit 1\n"))
+	t.Setenv("HAGOS_SSH", writeScript(t, "#!/bin/sh\ncat >/dev/null; echo 'hagos: unknown node command \"put-attach\"' >&2; exit 1\n"))
 	if _, err := SendAttachments(context.Background(), m, []AttachFile{{Name: "a", Data: []byte("a")}}); err == nil || !strings.Contains(err.Error(), "machine sync vm-1") {
-		t.Errorf("older agentctl: %v", err)
+		t.Errorf("older Hagos: %v", err)
 	}
 }
 

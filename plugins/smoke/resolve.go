@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// resolved is what resolve gives agentctl.
+// resolved is what resolve gives Hagos.
 type resolved struct {
 	Title   string `json:"title"`
 	Repo    string `json:"repo,omitempty"`

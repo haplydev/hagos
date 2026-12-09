@@ -14,7 +14,7 @@ const (
 	AutonomyLocal     = "local"     // work in the worktree; no push, no PR, no GitHub comments
 	AutonomyDraft     = "draft"     // also push to and open draft PRs, comment and approve bots' PRs
 	AutonomyPR        = "pr"        // also open ready PRs and answer PR comments
-	AutonomyAutomerge = "automerge" // also let agentctl merge the PR
+	AutonomyAutomerge = "automerge" // also let hagos merge the PR
 )
 
 // AutonomyLevels are the levels, from least to most.
@@ -25,7 +25,7 @@ var autonomyText = map[string]string{
 	AutonomyLocal:     "works in its worktree; never pushes, opens a PR or comments on GitHub",
 	AutonomyDraft:     "may push and open draft PRs, comment on and approve bots' PRs (an approval can let the bot's own automerge merge); no ready PRs, no auto-merge",
 	AutonomyPR:        "may open ready PRs and answer PR comments; no auto-merge",
-	AutonomyAutomerge: "may open PRs, and agentctl merges them when settled",
+	AutonomyAutomerge: "may open PRs, and Hagos merges them when settled",
 }
 
 // AutonomyRank is the place of level in AutonomyLevels, or -1. Unset ("")
@@ -63,7 +63,7 @@ func (c Config) CapShip(mode string) string {
 	return mode
 }
 
-// AutoMergeOn tells whether agentctl merges a new PR: auto_merge, and the
+// AutoMergeOn tells whether Hagos merges a new PR: auto_merge, and the
 // level allows it.
 func (c Config) AutoMergeOn() bool { return c.AutoMerge && c.Allows(AutonomyAutomerge) }
 
@@ -72,7 +72,7 @@ func (c Config) AutoMergeOn() bool { return c.AutoMerge && c.Allows(AutonomyAuto
 func (c Config) PRFeedbackOn() bool { return c.AutoPRFeedback && c.Allows(AutonomyPR) }
 
 // OverAutonomy lists the settings of the repo that ask for more than its
-// autonomy level, and what they do instead. agentctl config and doctor
+// autonomy level, and what they do instead. hagos config and doctor
 // show them.
 func (c Config) OverAutonomy() []string {
 	var out []string
@@ -96,13 +96,13 @@ func (c Config) OverAutonomy() []string {
 }
 
 // setAutonomy applies autonomy from the layer being applied. The repo's
-// own .agentctl.toml and a worktree's options (-c) can only lower it: the
+// own .hagos.toml and a worktree's options (-c) can only lower it: the
 // repo and the agent can write those, and must not give themselves more.
 func (c *Config) setAutonomy(level string) error {
 	if AutonomyRank(level) < 0 || level == "" {
 		return fmt.Errorf("autonomy: %q is not %s", level, strings.Join(AutonomyLevels, ", "))
 	}
-	from := map[string]string{"hub": HubConfigFile, "own": "config.toml", "local": ".agentctl.toml", "worktree": "-c"}[c.layer]
+	from := map[string]string{"hub": HubConfigFile, "own": "config.toml", "local": ".hagos.toml", "worktree": "-c"}[c.layer]
 	if c.table != "" {
 		from += " [" + c.table + "]"
 	}

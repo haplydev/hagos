@@ -12,11 +12,11 @@ import (
 	"testing"
 )
 
-// fake plays agentctl, npm and gh. git is the real one.
+// fake plays Hagos, npm and gh. git is the real one.
 type fake struct {
 	repos   []repo
-	list    string // agentctl list -o json --all
-	queue   string // agentctl queue list -o json
+	list    string // hagos list -o json --all
+	queue   string // hagos queue list -o json
 	listErr error
 	npm     map[string]string // "pkg@version" → npm view --json output
 	npmErr  map[string]error
@@ -30,7 +30,7 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 	switch name {
 	case "git":
 		return execRun(ctx, dir, stdin, name, args...)
-	case "agentctl":
+	case "hagos":
 		switch args[0] {
 		case "list":
 			return firstNonEmpty(f.list, "[]"), f.listErr
@@ -122,7 +122,7 @@ func writeFiles(t *testing.T, dir string, files map[string]string) {
 }
 
 // writeRepo makes a repo with files on its origin, and the checkout of it
-// that agentctl knows, as a clone does.
+// that Hagos knows, as a clone does.
 func writeRepo(t *testing.T, root, name string, files map[string]string) repo {
 	t.Helper()
 	gitEnv(t)
@@ -147,8 +147,8 @@ func merge(t *testing.T, r repo, files map[string]string) {
 // world sets up the devmoods case: ui is a library, the apps use it.
 func setup(t *testing.T) *fake {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL", "")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS", "")
 	root := t.TempDir()
 	return &fake{
 		repos: []repo{
@@ -189,7 +189,7 @@ func setup(t *testing.T) *fake {
 
 func cfg(t *testing.T, js string) config {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", js)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", js)
 	c, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -304,7 +304,7 @@ func TestReposLimitsApps(t *testing.T) {
 	if len(starts) != 1 || starts[0].Repo != "delemarked" || !starts[0].Ship {
 		t.Fatalf("starts = %+v", starts)
 	}
-	if !strings.Contains(log, `gone: agentctl knows no repo`) {
+	if !strings.Contains(log, `gone: Hagos knows no repo`) {
 		t.Errorf("log: %s", log)
 	}
 }
@@ -372,8 +372,8 @@ type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
 
-// When agentctl stops reading, the state keeps the old version, so the
-// next run prints the work again (agentctl skips a key it started).
+// When Hagos stops reading, the state keeps the old version, so the
+// next run prints the work again (Hagos skips a key it started).
 func TestOutputErrorKeepsState(t *testing.T) {
 	f := setup(t)
 	saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
@@ -392,7 +392,7 @@ func TestOutputErrorKeepsState(t *testing.T) {
 func TestCheckStartsNothing(t *testing.T) {
 	f := setup(t)
 	saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"packages":["@devmoods/*"]}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"packages":["@devmoods/*"]}`)
 	var out bytes.Buffer
 	if err := run(context.Background(), f.world(), []string{"check"}, &out, &out); err != nil {
 		t.Fatal(err)
@@ -443,7 +443,7 @@ func TestLoadConfig(t *testing.T) {
 		t.Errorf("defaults = %+v", c)
 	}
 	for _, bad := range []string{`{"packages":["*"]}`, `{"packages":["--registry=evil"]}`, `{"packages":["@devmoods/ui; rm"]}`, `{"packages":["React"]}`, `{"packages":"ui"}`} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", bad)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", bad)
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("%s: want an error", bad)
 		}
@@ -457,7 +457,7 @@ func TestLoadConfig(t *testing.T) {
 }
 
 func TestWatchNeedsPackages(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{}`)
 	err := run(context.Background(), (&fake{}).world(), []string{"watch"}, &bytes.Buffer{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "no packages") {
 		t.Errorf("err = %v", err)
@@ -472,7 +472,7 @@ func TestDoctor(t *testing.T) {
 		texts = append(texts, l.Text)
 	}
 	got := strings.Join(texts, "\n")
-	for _, want := range []string{"npm 11.0.0", `agentctl knows no repo "gone"`, "follows 0 packages, used by 0 apps"} {
+	for _, want := range []string{"npm 11.0.0", `Hagos knows no repo "gone"`, "follows 0 packages, used by 0 apps"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("doctor has no %q:\n%s", want, got)
 		}
@@ -730,12 +730,12 @@ func TestWaitsForOpenRipple(t *testing.T) {
 	}
 }
 
-// When agentctl cannot say what is open, nothing starts and nothing is
+// When Hagos cannot say what is open, nothing starts and nothing is
 // saved: the next round tries again.
 func TestListFailureStartsNothing(t *testing.T) {
 	f := setup(t)
 	saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
-	f.listErr = errors.New("agentctl list: herdr is not running")
+	f.listErr = errors.New("hagos list: herdr is not running")
 	starts, _, err := runRound(t, f, cfg(t, `{"packages":["@devmoods/ui"]}`))
 	if err == nil || len(starts) != 0 {
 		t.Fatalf("starts = %v, err = %v", starts, err)

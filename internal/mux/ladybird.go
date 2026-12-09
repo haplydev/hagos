@@ -11,7 +11,7 @@ import (
 
 // Ladybird (ladybird.org) has a terminal mode: --headless=terminal draws the
 // page in the terminal it runs in, with the Kitty graphics protocol. Rex
-// draws those images, so with browser = "ladybird" agentctl dev opens the app
+// draws those images, so with browser = "ladybird" hagos dev opens the app
 // in a Ladybird pane in Rex instead of in the Mac's browser.
 //
 // Terminal mode is in the app from ladybird.org/download (2026.47.8 has it).
@@ -29,11 +29,11 @@ var ladybirdBuilds = []string{
 // ladybirdApps are where the downloaded app usually is.
 var ladybirdApps = []string{"/Applications/Ladybird.app", "~/Applications/Ladybird.app"}
 
-// BrowserNone is the browser setting that makes agentctl dev open nothing,
+// BrowserNone is the browser setting that makes hagos dev open nothing,
 // as if --no-open was given every time.
 const BrowserNone = "none"
 
-// BrowserName checks the browser setting, so a typo stops agentctl dev
+// BrowserName checks the browser setting, so a typo stops hagos dev
 // before it starts anything. Case does not matter.
 func BrowserName(browser string) (string, error) {
 	switch b := strings.ToLower(browser); b {
@@ -104,7 +104,7 @@ func isLadybird(fg string) bool {
 }
 
 // LadybirdURL gives the URL and certificate file to open the app with. An
-// https name needs agentctl's CA, which Ladybird does not read from the
+// https name needs Hagos' CA, which Ladybird does not read from the
 // keychain. ensureBundle creates/updates the CA bundle and returns its path.
 // Without a bundle it falls back to local.
 func LadybirdURL(url, local string, ensureBundle func() (string, error)) (string, string) {

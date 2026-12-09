@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 )
 
 func TestChildArgs(t *testing.T) {
@@ -22,7 +22,7 @@ func TestChildArgs(t *testing.T) {
 
 	// Not in an agent's tab: as it is. Your shell tab has the worktree
 	// but not the agent mark.
-	t.Setenv("AGENTCTL_WORKTREE", "big-task")
+	t.Setenv("HAGOS_WORKTREE", "big-task")
 	t.Setenv(agentEnvVar, "")
 	if got, err := childArgs(argv, parse(argv...)); err != nil || !slices.Equal(got, argv) {
 		t.Errorf("shell tab: %q %v", got, err)
@@ -53,7 +53,7 @@ func TestChildArgs(t *testing.T) {
 		t.Errorf("list: %q", got)
 	}
 
-	// Bare agentctl, --help and version stay what they were.
+	// Bare Hagos, --help and version stay what they were.
 	for _, cmd := range [][]string{{}, {"--help"}, {"version"}, {"--version"}} {
 		if got, err := childArgs(cmd, parse(cmd...)); err != nil || !slices.Equal(got, cmd) {
 			t.Errorf("%q: %q %v", cmd, got, err)
@@ -167,7 +167,7 @@ func TestWaitCmd(t *testing.T) {
 
 func TestCheckChildren(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir()) // not the real queue
-	t.Setenv("AGENTCTL_WORKTREE", "big")
+	t.Setenv("HAGOS_WORKTREE", "big")
 	t.Setenv(agentEnvVar, "1")
 	now := time.Now()
 	fakeRows(t, look{rows: []fleet.ListRow{child("a", "working", now), child("b", "done", now)}})

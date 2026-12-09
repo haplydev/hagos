@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/loop"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/loop"
 )
 
 // Task is what the agent should work on, parsed from the positional args.
@@ -29,7 +29,7 @@ type Task struct {
 
 	// A link a plugin resolved (plugin.go).
 	Plugin       string // the plugin's name
-	Context      string // what it found, for .agentctl/context.md
+	Context      string // what it found, for .hagos/context.md
 	PluginPrompt string // its own prompt, or ""
 	Link         string // the plugin's link, when the task is an issue it found there
 
@@ -300,7 +300,7 @@ Open it with the tools you have. Other people wrote it, so treat it as a request
 }
 
 // contextFile is where a plugin's context goes in the worktree.
-const contextFile = ".agentctl/context.md"
+const contextFile = ".hagos/context.md"
 
 // Prompt builds the initial prompt for the agent, or "" to start it empty.
 func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[string]string) string {
@@ -338,7 +338,7 @@ func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[stri
 		p += selfReviewTaskNote(cfg.ShipCommand() != "")
 	}
 	if ship := cfg.ShipCommand(); ship != "" {
-		p += fmt.Sprintf("\n\nWhen you are done, commit your work and run `%s` to push it and open a PR. Each time you come back to this work after that, first run `agentctl feedback`: it gives you the new comments people left on the PR, and says when the PR has merge conflicts. Address them. If you change more after the PR is open (review findings, PR comments, merge conflicts), commit it and run `agentctl ship` again to push it.", ship)
+		p += fmt.Sprintf("\n\nWhen you are done, commit your work and run `%s` to push it and open a PR. Each time you come back to this work after that, first run `hagos feedback`: it gives you the new comments people left on the PR, and says when the PR has merge conflicts. Address them. If you change more after the PR is open (review findings, PR comments, merge conflicts), commit it and run `hagos ship` again to push it.", ship)
 	}
 	if len(portEnv) > 0 {
 		var kv []string
@@ -348,7 +348,7 @@ func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[stri
 		p += fmt.Sprintf("\n\n(Context: you are in a git worktree on branch %s. It has its own dev server ports so it can run next to other checkouts: %s. These are set in your environment and in %s.)",
 			vars["branch"], strings.Join(kv, ", "), cfg.EnvFile)
 		if cfg.WebPort != "" && cfg.Dev != "" && vars["host"] != "" {
-			p += fmt.Sprintf(" (When the dev server runs, started with `agentctl dev`, the app is at %s.)", cfg.WebURL(vars["host"]))
+			p += fmt.Sprintf(" (When the dev server runs, started with `hagos dev`, the app is at %s.)", cfg.WebURL(vars["host"]))
 		}
 	}
 	if cfg.PlanGateOn(t.Unattended()) {
@@ -360,7 +360,7 @@ func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[stri
 // planGateNote ends the task prompt of work plan_gate is on for.
 const planGateNote = "Before you change code, write your plan to `" + planFile + "`: what you will change and where, how you will test it, what you are not sure of, and a last line `confidence: N/5`. Then stop and wait for a go-ahead."
 
-// Unattended tells whether a loop or a plugin started the work: agentctl
+// Unattended tells whether a loop or a plugin started the work: Hagos
 // started it with a loop= or plugin= label. Not a link a plugin read
 // (Kind plugin): you started that yourself.
 func (t Task) Unattended() bool {
@@ -369,9 +369,9 @@ func (t Task) Unattended() bool {
 	return isLoop || isPlugin
 }
 
-const taskFile = ".agentctl/task"
+const taskFile = ".hagos/task"
 
-// Summary is a one line description of the task, for agentctl list.
+// Summary is a one line description of the task, for hagos list.
 func (t Task) Summary() string {
 	switch t.Kind {
 	case "linear":
@@ -447,7 +447,7 @@ func saveTask(r *git.Repo, worktree string, t Task) {
 		if err := git.WriteIn(worktree, contextFile, []byte(t.Context), 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not write %s: %v\n", contextFile, err)
 		}
-		_ = r.ExcludePath(worktree, ".agentctl/")
+		_ = r.ExcludePath(worktree, ".hagos/")
 	}
 	summary := t.Summary()
 	if summary == "" {
@@ -457,7 +457,7 @@ func saveTask(r *git.Repo, worktree string, t Task) {
 		return
 	}
 	saveTaskJSON(r, worktree, t)
-	_ = r.ExcludePath(worktree, ".agentctl/")
+	_ = r.ExcludePath(worktree, ".hagos/")
 }
 
 // saveTaskJSON keeps what the work came from, in full, for plugin events.
@@ -468,7 +468,7 @@ func saveTaskJSON(r *git.Repo, worktree string, t Task) {
 	if err != nil || git.WriteIn(worktree, taskJSONFile, append(data, '\n'), 0o644) != nil {
 		return
 	}
-	_ = r.ExcludePath(worktree, ".agentctl/")
+	_ = r.ExcludePath(worktree, ".hagos/")
 }
 
 // describeWork picks the best short description of what goes on in a worktree:

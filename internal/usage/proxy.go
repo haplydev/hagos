@@ -18,25 +18,25 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/harness"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // The usage proxy: Claude Code sends its API requests to 127.0.0.1:8401
 // (ANTHROPIC_BASE_URL in ~/.claude/settings.json), and the proxy passes
 // them on to api.anthropic.com unchanged, streams included. Every reply
 // carries the plan limits as headers (anthropic-ratelimit-unified-5h-
-// utilization and so on), which the proxy saves for `agentctl usage`.
+// utilization and so on), which the proxy saves for `hagos usage`.
 //
 // It sees the sign-in token on each request, as it must to pass it on, but
 // never stores or logs it, and listens on 127.0.0.1 only. When it is down,
 // Claude Code cannot reach the API, so launchd keeps it running and
-// `agentctl doctor` checks it.
+// `hagos doctor` checks it.
 
 const (
 	ProxyPort    = 8401
-	ProxyLabel   = "dev.agentctl.usage"
-	HealthPath   = "/.agentctl/health"
+	ProxyLabel   = "dev.hagos.usage"
+	HealthPath   = "/.hagos/health"
 	anthropicAPI = "https://api.anthropic.com"
 )
 
@@ -46,7 +46,7 @@ type LaunchAgent interface {
 	Bootout(label string)
 }
 
-// DoctorReporter receives health-check findings for `agentctl doctor`.
+// DoctorReporter receives health-check findings for `hagos doctor`.
 type DoctorReporter interface {
 	Section(title string)
 	OK(msg string)
@@ -138,7 +138,7 @@ func NewProxy(upstream *url.URL, save func(PlanLimits)) http.Handler {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(HealthPath, func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "agentctl usage proxy")
+		fmt.Fprintln(w, "hagos usage proxy")
 	})
 	mux.Handle("/", rp)
 	return mux
@@ -185,7 +185,7 @@ func ProxyWarning() string {
 	if base, _ := claudeSettingsEnv("ANTHROPIC_BASE_URL"); base != ProxyURL() || ProxyUp() {
 		return ""
 	}
-	return "the usage proxy is not running, so Claude Code cannot reach the API: agentctl usage --install (or --uninstall to go direct)"
+	return "the usage proxy is not running, so Claude Code cannot reach the API: hagos usage --install (or --uninstall to go direct)"
 }
 
 func usageProxyPlist() string {
@@ -197,7 +197,7 @@ func usageProxyPlist() string {
 // install does not turn it on again.
 func usageOffPath() string { return filepath.Join(config.StateDir(), "usage-off") }
 
-// Install sets up `agentctl usage` for every agent CLI on the PATH and
+// Install sets up `hagos usage` for every agent CLI on the PATH and
 // says how each is counted. Claude Code gets the usage proxy and Antigravity
 // gets its statusLine hook, for their plan limits. auto is make install's run,
 // which leaves tracking off after usage --uninstall.
@@ -209,12 +209,12 @@ func Install(auto bool, la LaunchAgent) error {
 		_ = os.Remove(usageOffPath())
 	}
 	var firstErr error
-	fmt.Println("agentctl usage counts:")
+	fmt.Println("hagos usage counts:")
 	for _, h := range harness.All() {
 		if !h.Installed() {
 			continue
 		}
-		title, how := h.Name, "not counted: agentctl cannot read its usage yet"
+		title, how := h.Name, "not counted: Hagos cannot read its usage yet"
 		switch h.Kind {
 		case "claude":
 			title = ToolTitles[ToolClaude]
@@ -264,7 +264,7 @@ func installClaudeTracking(la LaunchAgent) (string, error) {
 	if resolved, err := filepath.EvalSymlinks(self); err == nil {
 		self = resolved
 	}
-	logPath := filepath.Join(config.LogDir(), "agentctl-usage.log")
+	logPath := filepath.Join(config.LogDir(), "hagos-usage.log")
 	if la == nil {
 		return "", errors.New("launch agent manager is not configured")
 	}
@@ -315,8 +315,8 @@ func Uninstall(la LaunchAgent) error {
 		return err
 	}
 	fmt.Println("Stopped plan-limit tracking: new Claude Code sessions go direct to the API,\n" +
-		"Antigravity's statusLine hook is removed, and agentctl usage stops updating\n" +
-		"their limits. make install leaves it off; agentctl usage --install turns it on again.")
+		"Antigravity's statusLine hook is removed, and hagos usage stops updating\n" +
+		"their limits. make install leaves it off; hagos usage --install turns it on again.")
 	return nil
 }
 
@@ -464,11 +464,11 @@ func CheckProxy(d DoctorReporter) {
 	if base, _ := claudeSettingsEnv("ANTHROPIC_BASE_URL"); base != ProxyURL() {
 		return
 	}
-	d.Section("Usage proxy (Claude plan limits, agentctl usage)")
+	d.Section("Usage proxy (Claude plan limits, hagos usage)")
 	if ProxyUp() {
 		d.OK("Claude Code goes through it on " + ProxyURL())
 	} else {
 		d.Fail("not running, so Claude Code cannot reach the API",
-			"agentctl usage --install, or --uninstall to go direct (log: ~/Library/Logs/agentctl-usage.log)")
+			"hagos usage --install, or --uninstall to go direct (log: ~/Library/Logs/hagos-usage.log)")
 	}
 }

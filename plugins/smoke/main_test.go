@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-// fake is a world with no browser, agentctl or git: pages answer what
+// fake is a world with no browser, Hagos or git: pages answer what
 // pages says, by URL.
 type fake struct {
 	w         *world
@@ -30,13 +30,13 @@ type fake struct {
 	duringBrowse func()
 	commands     []string
 	cmdRes       commandResult
-	repos        string // agentctl repos -o json
+	repos        string // hagos repos -o json
 }
 
 func newFake(t *testing.T) *fake {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL", "agentctl")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS", "hagos")
 	f := &fake{
 		now:   time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC),
 		pages: map[string]pageResult{},
@@ -48,7 +48,7 @@ func newFake(t *testing.T) *fake {
 		lookPath: func(string) (string, error) { return "/bin/chrome", nil },
 		run: func(ctx context.Context, dir, name string, args ...string) (string, error) {
 			switch {
-			case name == "agentctl" && args[0] == "repos":
+			case name == "hagos" && args[0] == "repos":
 				return f.repos, nil
 			case name == "git" && dir == "/src/faktura":
 				return "git@github.com:hanse/faktura.git\n", nil
@@ -86,7 +86,7 @@ func newFake(t *testing.T) *fake {
 
 func setConfig(t *testing.T, cfg string) config {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", cfg)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", cfg)
 	c, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func sendEvent(t *testing.T, f *fake, cfg config, ev string) {
 }
 
 // tickAt runs one watch tick at the given time, and gives the lines it
-// printed for agentctl.
+// printed for Hagos.
 func tickAt(t *testing.T, f *fake, cfg config, at time.Time) []line {
 	t.Helper()
 	f.now = at
@@ -178,7 +178,7 @@ func TestConfig(t *testing.T) {
 		`{"wait":-1}`,
 		`{"wait":99999}`,
 	} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", bad)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", bad)
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("%s: no error", bad)
 		}

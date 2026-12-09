@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // selfReviewSetup is a worktree with one commit, for an author agent in
@@ -83,7 +83,7 @@ func TestSelfReviewRefuses(t *testing.T) {
 		write  string // what the agent leaves: "" nothing, "file", "dirty"
 		want   string
 	}{
-		{"working", "", "If you are that agent, do this, then run agentctl ship again"},
+		{"working", "", "If you are that agent, do this, then run hagos ship again"},
 		{"blocked", "", "self_review = false"},
 		{"idle", "", "wrote no self review to " + selfReviewFile},
 		{"idle", "dirty", "the self review left uncommitted changes"},
@@ -114,7 +114,7 @@ func TestSelfReviewRefuses(t *testing.T) {
 }
 
 // The task prompt and the reviewer get the same list; self_review = false
-// turns it off and shows in agentctl config.
+// turns it off and shows in hagos config.
 func TestSelfReviewConfig(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
@@ -139,7 +139,7 @@ func TestSelfReviewConfig(t *testing.T) {
 		t.Error("the reviewer does not get the checklist")
 	}
 
-	os.WriteFile(filepath.Join(repo, ".agentctl.toml"), []byte("self_review = false\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("self_review = false\n"), 0o644)
 	cfg = load()
 	if cfg.SelfReview {
 		t.Error("self_review = false is still on")

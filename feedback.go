@@ -17,45 +17,52 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/sent"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/sent"
 )
 
 // PR feedback: what other people write on a pull request goes to the agent
 // that wrote the code.
 //
-//  1. agentctl feedback (or the watch service, for repos with auto_pr_feedback)
+//  1. hagos feedback (or the watch service, for repos with auto_pr_feedback)
 //     fetches the PR's unresolved review threads, reviews and comments that
-//     the agent has not had yet: yours too, but not the replies agentctl
+//     the agent has not had yet: yours too, but not the replies Hagos
 //     posted for the agent (bots only when in pr_feedback_bots, or all bots
 //     when that list is empty).
-//  2. They go into .agentctl/pr-feedback.md, and the agent is asked to act
+//  2. They go into .hagos/pr-feedback.md, and the agent is asked to act
 //     on them: fix, commit, and write one reply per item into
-//     .agentctl/pr-replies.json. It posts nothing on GitHub itself; it
-//     runs agentctl ship when it is done.
-//  3. agentctl ship pushes, then posts those replies, so reviewers only read
+//     .hagos/pr-replies.json. It posts nothing on GitHub itself; it
+//     runs hagos ship when it is done.
+//  3. hagos ship pushes, then posts those replies, so reviewers only read
 //     "fixed" once the fix is on GitHub.
 //
 // A PR that has merge conflicts with its base goes the same way: the agent
 // is asked to merge the base in and ship, once for each pushed commit.
 
 const (
-	feedbackFile      = ".agentctl/pr-feedback.md"
-	feedbackStateFile = ".agentctl/pr-feedback.json"
-	repliesFile       = ".agentctl/pr-replies.json"
+	feedbackFile      = ".hagos/pr-feedback.md"
+	feedbackStateFile = ".hagos/pr-feedback.json"
+	repliesFile       = ".hagos/pr-replies.json"
 	feedbackTick      = 5           // watch loops (of watchInterval) between looks at the agents: 10 seconds
 	feedbackEvery     = time.Minute // between fetches of one worktree's PR from GitHub
 
-	// replyMark ends every reply agentctl posts. The agent's replies are
+	// replyMark ends every reply Hagos posts. The agent's replies are
 	// posted as you, so this is what tells them from your own comments.
-	replyMark = "<!-- agentctl:reply -->"
+	replyMark = "<!-- hagos:reply -->"
+	// oldReplyMark ends the replies posted before the rename (agentctl).
+	oldReplyMark = "<!-- agentctl:reply -->"
 )
 
-var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}. They are in {file}. For each one: fix it when it is right; when you disagree, or it needs me to decide, say so instead of changing code. A comment that asks for nothing (thanks, a note) needs no change and no reply. Run the relevant tests and commit the fixes. Then write one short reply per item into ` + repliesFile + `, as a JSON list of {"reply_to": <the number after "reply to" in the item's heading>, "body": "<what you changed, or why not>"}. Do not commit .agentctl files, and do not post on GitHub yourself. Then run agentctl ship: it pushes and posts your replies.`
+// isOwnReply tells whether a PR comment is a reply Hagos posted.
+func isOwnReply(body string) bool {
+	return strings.Contains(body, replyMark) || strings.Contains(body, oldReplyMark)
+}
 
-var defaultConflictPrompt = `Your pull request {pr_url} has merge conflicts with {base}. Fix them now: run git fetch origin, then git merge origin/{base} (do not rebase, the branch is pushed). Resolve the conflicts so that both sides still work, run the relevant tests and commit the merge. Then run agentctl ship to push it. If you cannot tell which side is right, ask me instead of guessing.`
+var defaultFeedbackPrompt = `People left comments on your pull request {pr_url}. They are in {file}. For each one: fix it when it is right; when you disagree, or it needs me to decide, say so instead of changing code. A comment that asks for nothing (thanks, a note) needs no change and no reply. Run the relevant tests and commit the fixes. Then write one short reply per item into ` + repliesFile + `, as a JSON list of {"reply_to": <the number after "reply to" in the item's heading>, "body": "<what you changed, or why not>"}. Do not commit .hagos files, and do not post on GitHub yourself. Then run hagos ship: it pushes and posts your replies.`
+
+var defaultConflictPrompt = `Your pull request {pr_url} has merge conflicts with {base}. Fix them now: run git fetch origin, then git merge origin/{base} (do not rebase, the branch is pushed). Resolve the conflicts so that both sides still work, run the relevant tests and commit the merge. Then run hagos ship to push it. If you cannot tell which side is right, ask me instead of guessing.`
 
 // feedbackItem is one thing to act on: a review thread, a review's summary
 // or a PR comment.
@@ -195,13 +202,13 @@ func fetchPullFeedback(dir, prURL string) (*ghPullFeedback, error) {
 
 // feedbackItems picks what needs the agent: unresolved threads with a
 // comment that counts, and reviews and comments that say something. Your
-// own count too; the replies agentctl posted (replyMark) do not. With bots
+// own count too; the replies Hagos posted (replyMark) do not. With bots
 // set, only those bots count; with none, all do. sent leaves out what the
 // agent already had (nil: all).
 func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackItem {
 	counts := func(n ghNote) bool {
 		a := n.Author
-		if a == nil || strings.Contains(n.Body, replyMark) {
+		if a == nil || isOwnReply(n.Body) {
 			return false
 		}
 		login := strings.TrimSuffix(a.Login, "[bot]")
@@ -229,7 +236,7 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 		}
 		fresh := false
 		for _, c := range th.Comments.Nodes {
-			it.Lines = append(it.Lines, "@"+login(c.Author)+": "+strings.TrimSpace(strings.ReplaceAll(c.Body, replyMark, "")))
+			it.Lines = append(it.Lines, "@"+login(c.Author)+": "+strings.TrimSpace(strings.NewReplacer(replyMark, "", oldReplyMark, "").Replace(c.Body)))
 			if counts(c) {
 				it.IDs = append(it.IDs, c.ID)
 				fresh = fresh || isNew(c.ID)
@@ -255,17 +262,17 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 	return items
 }
 
-// postedBefore finds the replies agentctl posted before it marked them
+// postedBefore finds the replies Hagos posted before it marked them
 // (replyMark): your notes on the PR that are a reply this worktree posted.
 // A thread reply was posted as the body alone, the others as "@who body"
 // paragraphs of one comment; a note that only has the same words in it is
 // yours. Without this every open PR's agent would get its old replies once.
 func postedBefore(worktree string, pr *ghPullFeedback) []int64 {
-	files, _ := filepath.Glob(filepath.Join(worktree, ".agentctl", "pr-replies-posted-*.json"))
+	files, _ := filepath.Glob(filepath.Join(worktree, ".hagos", "pr-replies-posted-*.json"))
 	var bodies []*regexp.Regexp
 	for _, f := range files {
 		var replies []prReply
-		if data, err := git.ReadIn(worktree, filepath.Join(".agentctl", filepath.Base(f))); err == nil && json.Unmarshal(data, &replies) == nil {
+		if data, err := git.ReadIn(worktree, filepath.Join(".hagos", filepath.Base(f))); err == nil && json.Unmarshal(data, &replies) == nil {
 			for _, r := range replies {
 				if b := strings.TrimSpace(r.Body); b != "" {
 					bodies = append(bodies, regexp.MustCompile(`(^|\n\n)(@\S+ )?`+regexp.QuoteMeta(b)+`($|\n\n)`))
@@ -362,10 +369,10 @@ func noHeadings(text string) string {
 }
 
 // feedbackCopy is where a copy of the feedback file goes:
-// .agentctl/pr-feedback-<hash>.md, named by its content.
+// .hagos/pr-feedback-<hash>.md, named by its content.
 func feedbackCopy(shown string) string {
 	sum := sha256.Sum256([]byte(shown))
-	return ".agentctl/pr-feedback-" + hex.EncodeToString(sum[:4]) + ".md"
+	return ".hagos/pr-feedback-" + hex.EncodeToString(sum[:4]) + ".md"
 }
 
 // isCaller says whether this command was run by the agent itself, in its pane.
@@ -397,7 +404,7 @@ func (a *app) handOver(t *target, author *mux.Agent, pull *ghPullFeedback, prURL
 		if err := git.WriteIn(t.path, file, []byte(shown), 0o644); err != nil {
 			return err
 		}
-		_ = t.repo.ExcludePath(t.path, ".agentctl/")
+		_ = t.repo.ExcludePath(t.path, ".hagos/")
 		prompts = append(prompts, config.Expand(config.FirstNonEmpty(t.cfg.Prompts["feedback"], defaultFeedbackPrompt), map[string]string{"pr_url": prURL, "file": file}))
 	}
 	prompt := strings.Join(prompts, "\n\n")
@@ -425,7 +432,7 @@ func (a *app) handOver(t *target, author *mux.Agent, pull *ghPullFeedback, prURL
 	return nil
 }
 
-// feedback is `agentctl feedback [name] [--all] [--show]`.
+// feedback is `hagos feedback [name] [--all] [--show]`.
 func (a *app) feedback(args []string) error {
 	var t *target
 	var err error
@@ -448,10 +455,10 @@ func (a *app) feedback(args []string) error {
 	if !a.o.show && !a.o.dryRun && a.reviewerRunning(t) {
 		// As in the watch: a review round goes first, so the author does not
 		// fix comments while the reviewer reads the code.
-		return fmt.Errorf("a reviewer is running in %s; run agentctl feedback %s again when the review is done (--show lists the comments now)", name, name)
+		return fmt.Errorf("a reviewer is running in %s; run hagos feedback %s again when the review is done (--show lists the comments now)", name, name)
 	}
 	if !a.o.show && !a.o.dryRun && reviewWaiting(t) {
-		return fmt.Errorf("the findings of the review in %s wait for the agent, and go first; agentctl review %s --send hands them over now, then run agentctl feedback %s again (--show lists the comments now)", name, name, name)
+		return fmt.Errorf("the findings of the review in %s wait for the agent, and go first; hagos review %s --send hands them over now, then run hagos feedback %s again (--show lists the comments now)", name, name, name)
 	}
 	if _, err := exec.LookPath("gh"); err != nil {
 		return errors.New("feedback needs the GitHub CLI (gh)")
@@ -493,9 +500,9 @@ func (a *app) feedback(args []string) error {
 	switch {
 	case author == nil:
 		show()
-		return fmt.Errorf("no agent runs in %s to send them to; start one with: agentctl %s", name, t.branch)
+		return fmt.Errorf("no agent runs in %s to send them to; start one with: hagos %s", name, t.branch)
 	case author.AgentStatus == "blocked" && !a.isCaller(author):
-		return fmt.Errorf("the agent in %s is waiting for input; answer it first, then run agentctl feedback %s", name, name)
+		return fmt.Errorf("the agent in %s is waiting for input; answer it first, then run hagos feedback %s", name, name)
 	}
 	if err := a.handOver(t, author, pull, pr.URL, items, conflict); err != nil {
 		return err
@@ -503,7 +510,7 @@ func (a *app) feedback(args []string) error {
 	if a.isCaller(author) {
 		return nil
 	}
-	fmt.Printf("Sent %s from %s to %s. It fixes, commits and runs agentctl ship, which pushes and posts its replies.\n",
+	fmt.Printf("Sent %s from %s to %s. It fixes, commits and runs hagos ship, which pushes and posts its replies.\n",
 		feedbackWhat(len(items), "comment", conflict), pr.URL, config.FirstNonEmpty(author.Name, author.PaneID))
 	return nil
 }
@@ -523,7 +530,7 @@ type prCheck struct {
 // under feedbackRunning.
 var feedbackChecks = map[string]*prCheck{}
 
-// othersFeedback says why agentctl feedback sends a PR's comments to no
+// othersFeedback says why hagos feedback sends a PR's comments to no
 // agent: another person opened it (a review agent sits on their branch), so
 // the comments are for them. You, in a terminal, may still send them.
 func othersFeedback(dir string, pr *pullRequest) error {
@@ -536,7 +543,7 @@ func othersFeedback(dir string, pr *pullRequest) error {
 	case err != nil:
 		return fmt.Errorf("cannot tell whose PR %s is: %v", pr.URL, err)
 	default:
-		return fmt.Errorf("%s is @%s's PR, not yours: its comments are for its author, so agentctl sends them to no agent (--show lists them)", pr.URL, pr.Author.Login)
+		return fmt.Errorf("%s is @%s's PR, not yours: its comments are for its author, so Hagos sends them to no agent (--show lists them)", pr.URL, pr.Author.Login)
 	}
 }
 
@@ -657,12 +664,12 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			}
 			if settled {
 				if err := a.handOver(t, author, c.pull, c.url, items, conflict); err == nil {
-					a.tell(label+": "+feedbackWhat(len(items), "PR comment", conflict)+" sent to the agent", "It fixes, commits and runs agentctl ship.", "Glass", name)
+					a.tell(label+": "+feedbackWhat(len(items), "PR comment", conflict)+" sent to the agent", "It fixes, commits and runs hagos ship.", "Glass", name)
 				}
 				continue
 			}
 			if author == nil {
-				// Tell once; agentctl feedback sends them when you start an agent.
+				// Tell once; hagos feedback sends them when you start an agent.
 				var fresh []int64
 				for _, it := range items {
 					for _, id := range it.IDs {
@@ -684,7 +691,7 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 					if len(fresh) == 0 {
 						what = "merge conflicts with " + conflict
 					}
-					a.tell(label+": "+what, "No agent runs there. agentctl feedback "+name+" sends them to one.", "Ping", name)
+					a.tell(label+": "+what, "No agent runs there. hagos feedback "+name+" sends them to one.", "Ping", name)
 				}
 			}
 			// A busy agent gets them on a later check.
@@ -754,7 +761,7 @@ func (a *app) postReplies(t *target, prURL string) {
 	}
 	if failed == 0 {
 		_ = os.Rename(filepath.Join(t.path, repliesFile),
-			filepath.Join(t.path, ".agentctl", "pr-replies-posted-"+time.Now().Format("20060102-150405")+".json"))
+			filepath.Join(t.path, ".hagos", "pr-replies-posted-"+time.Now().Format("20060102-150405")+".json"))
 	}
 	switch {
 	case posted == 1:
@@ -767,7 +774,7 @@ func (a *app) postReplies(t *target, prURL string) {
 // newCommentsNote says, after ship pushed to an open PR, that the PR has
 // comments the agent has not had or merge conflicts, so nobody has to
 // remember to look. GitHub often has not looked for conflicts yet right
-// after a push; the next agentctl feedback finds them then.
+// after a push; the next hagos feedback finds them then.
 func newCommentsNote(t *target, prURL string) {
 	pull, err := fetchPullFeedback(t.path, prURL)
 	if err != nil {
@@ -777,7 +784,7 @@ func newCommentsNote(t *target, prURL string) {
 	n := len(feedbackItems(pull, slices.Concat(st.Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots))
 	if what := feedbackWhat(n, "new comment", conflictBase(pull, st.Conflict)); what != "" {
 		name := filepath.Base(t.path)
-		fmt.Printf("The PR has %s. If you are the agent in %s: run agentctl feedback and address them. If not: agentctl feedback %s sends them to it.\n",
+		fmt.Printf("The PR has %s. If you are the agent in %s: run hagos feedback and address them. If not: hagos feedback %s sends them to it.\n",
 			what, name, name)
 	}
 }

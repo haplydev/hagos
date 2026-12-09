@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 )
 
 func TestParseInviteArgs(t *testing.T) {
@@ -41,8 +41,8 @@ func TestParseInviteArgs(t *testing.T) {
 func TestInviteGroupNamedLikeAMachine(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "hub-1")
-	t.Setenv("AGENTCTL_MACHINES", "[]")
+	t.Setenv("HAGOS_MACHINE", "hub-1")
+	t.Setenv("HAGOS_MACHINES", "[]")
 	a := &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"vm-1": {Target: "dev@vm-1"}}}}
 	for _, group := range []string{"hub-1", "vm-1"} {
 		if err := a.machineInvite([]string{"--group", group}); err == nil || !strings.Contains(err.Error(), "a machine is called that") {
@@ -63,22 +63,22 @@ func TestForgetText(t *testing.T) {
 }
 
 func TestParseJoinArgs(t *testing.T) {
-	t.Setenv("AGENTCTL_JOIN_TOKEN", "")
+	t.Setenv("HAGOS_JOIN_TOKEN", "")
 	o, err := parseJoinArgs([]string{"100.64.0.1:8401", "tok", "--name", "Box 1", "--no-watch"})
 	if err != nil || o.hub != "100.64.0.1:8401" || o.token != "tok" || o.name != "box-1" || !o.noWatch {
 		t.Errorf("join args = %+v, %v", o, err)
 	}
-	if _, err := parseJoinArgs([]string{"hub"}); err == nil || !strings.Contains(err.Error(), "AGENTCTL_JOIN_TOKEN") {
+	if _, err := parseJoinArgs([]string{"hub"}); err == nil || !strings.Contains(err.Error(), "HAGOS_JOIN_TOKEN") {
 		t.Errorf("no token: %v", err)
 	}
-	t.Setenv("AGENTCTL_JOIN_TOKEN", " fromenv\n")
+	t.Setenv("HAGOS_JOIN_TOKEN", " fromenv\n")
 	if o, err := parseJoinArgs([]string{"hub"}); err != nil || o.token != "fromenv" {
 		t.Errorf("token from the environment = %+v, %v", o, err)
 	}
 	// The whole command line, as the install script runs it: node join's
-	// options get past agentctl's own.
+	// options get past Hagos' own.
 	if o, err := parseArgs([]string{"node", "join", "100.64.0.1:8401", "--name", "box", "--no-watch"}); err != nil || !slices.Equal(o.args, []string{"node", "join", "100.64.0.1:8401", "--name", "box", "--no-watch"}) {
-		t.Errorf("agentctl node join --name box --no-watch: args %q, %v", o.args, err)
+		t.Errorf("hagos node join --name box --no-watch: args %q, %v", o.args, err)
 	}
 	for _, bad := range [][]string{{}, {"hub", "tok", "more"}, {"hub", "tok", "--name"}, {"hub", "tok", "--name", "!!"}, {"hub", "tok", "--force"}} {
 		if _, err := parseJoinArgs(bad); err == nil {
@@ -94,15 +94,15 @@ func TestNodeJoinAndLeave(t *testing.T) {
 	state, cfgHome := t.TempDir(), t.TempDir()
 	t.Setenv("XDG_STATE_HOME", state)
 	t.Setenv("XDG_CONFIG_HOME", cfgHome)
-	t.Setenv("AGENTCTL_MACHINE", "hub-1")
-	t.Setenv("AGENTCTL_MACHINES", "[]")
-	t.Setenv("AGENTCTL_JOIN_TOKEN", "")
+	t.Setenv("HAGOS_MACHINE", "hub-1")
+	t.Setenv("HAGOS_MACHINES", "[]")
+	t.Setenv("HAGOS_JOIN_TOKEN", "")
 	ts := filepath.Join(t.TempDir(), "tailscale")
 	script := "#!/bin/sh\ncase \"$1\" in whois) echo '{\"Node\":{\"StableID\":\"nBOX\",\"Name\":\"box.tail.ts.net.\"},\"UserProfile\":{\"LoginName\":\"you\"}}' ;; *) exit 1 ;; esac\n"
 	if err := os.WriteFile(ts, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENTCTL_TAILSCALE", ts)
+	t.Setenv("HAGOS_TAILSCALE", ts)
 	srv := httptest.NewServer(fleet.NewAPIServer(fleet.APIDeps{Taken: func() []string { return []string{"hub-1"} }}).Handler())
 	defer srv.Close()
 	addr := strings.TrimPrefix(srv.URL, "http://")
@@ -111,7 +111,7 @@ func TestNodeJoinAndLeave(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := nodeJoin([]string{addr, "wrong", "--no-watch"}); err == nil || !strings.Contains(err.Error(), "agentctl machine invite") {
+	if err := nodeJoin([]string{addr, "wrong", "--no-watch"}); err == nil || !strings.Contains(err.Error(), "hagos machine invite") {
 		t.Fatalf("a wrong token: %v", err)
 	}
 	if hubs := fleet.LoadHubs(); len(hubs) != 0 {
@@ -166,21 +166,21 @@ func TestNodeJoinTakesSetup(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "hub-1")
-	t.Setenv("AGENTCTL_MACHINES", "[]")
-	t.Setenv("AGENTCTL_JOIN_TOKEN", "")
+	t.Setenv("HAGOS_MACHINE", "hub-1")
+	t.Setenv("HAGOS_MACHINES", "[]")
+	t.Setenv("HAGOS_JOIN_TOKEN", "")
 	ts := filepath.Join(t.TempDir(), "tailscale")
 	script := "#!/bin/sh\ncase \"$1\" in whois) echo '{\"Node\":{\"StableID\":\"nBOX\",\"Name\":\"box.tail.ts.net.\"},\"UserProfile\":{\"LoginName\":\"you\"}}' ;; *) exit 1 ;; esac\n"
 	if err := os.WriteFile(ts, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("AGENTCTL_TAILSCALE", ts)
+	t.Setenv("HAGOS_TAILSCALE", ts)
 
-	build := filepath.Join(t.TempDir(), "agentctl-build")
+	build := filepath.Join(t.TempDir(), "hagos-build")
 	if err := os.WriteFile(build, []byte("the hub's build"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	self := filepath.Join(t.TempDir(), "agentctl")
+	self := filepath.Join(t.TempDir(), "hagos")
 	if err := os.WriteFile(self, []byte("an old build"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestNodeJoinTakesSetup(t *testing.T) {
 	selfPath = func() (string, error) { return self, nil }
 	t.Cleanup(func() { selfPath = real })
 
-	hubConfig := hubStamp + "hub-1, agentctl x, %s\n# Written by agentctl machine sync.\n\nharness = %q\n"
+	hubConfig := hubStamp + "hub-1, Hagos x, %s\n# Written by hagos machine sync.\n\nharness = %q\n"
 	harness := "claude"
 	srv := httptest.NewServer(fleet.NewAPIServer(fleet.APIDeps{
 		Taken: func() []string { return []string{"hub-1"} },
@@ -221,7 +221,7 @@ func TestNodeJoinTakesSetup(t *testing.T) {
 		t.Fatalf("token = %q", got)
 	}
 	if data, _ := os.ReadFile(self); string(data) != "the hub's build" {
-		t.Fatalf("agentctl = %q, want the hub's build", data)
+		t.Fatalf("Hagos = %q, want the hub's build", data)
 	}
 
 	// The watch: only the stamp changed, so hub.toml stays; then the config.

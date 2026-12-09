@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Antigravity plan limits: agy does not write quota to transcript.jsonl, but
 // its custom statusLine hook receives the live quota buckets (gemini-5h,
 // gemini-weekly, 3p-5h, 3p-weekly) on stdin as JSON.
 
-// AgyStatusLineArg is the subcommand arg for `agentctl usage agy-statusline`.
+// AgyStatusLineArg is the subcommand arg for `hagos usage agy-statusline`.
 const AgyStatusLineArg = "agy-statusline"
 
 func agyLimitsPath() string { return filepath.Join(config.StateDir(), "agy-limits.json") }
@@ -315,7 +315,7 @@ func setJSONTopField(data []byte, key string, value json.RawMessage) ([]byte, er
 }
 
 // InstallAgyTracking configures Antigravity's statusLine hook to save quota
-// snapshots for `agentctl usage`, leaving any user-configured statusLine alone.
+// snapshots for `hagos usage`, leaving any user-configured statusLine alone.
 func InstallAgyTracking() (string, error) {
 	const how = "tokens and cost from its logs, plan limits through its statusLine"
 	info, err := readAgyStatusLine()
@@ -351,7 +351,7 @@ func InstallAgyTracking() (string, error) {
 	return how + " (new sessions; running ones start reporting after restart)", nil
 }
 
-// UninstallAgyTracking removes agentctl's statusLine hook from Antigravity settings.
+// UninstallAgyTracking removes Hagos' statusLine hook from Antigravity settings.
 func UninstallAgyTracking() error {
 	info, err := readAgyStatusLine()
 	if err != nil {
@@ -363,15 +363,15 @@ func UninstallAgyTracking() error {
 	return setAgyStatusLine(nil)
 }
 
-// CheckAgyStatusLine checks Antigravity's statusLine hook when agentctl installed it.
+// CheckAgyStatusLine checks Antigravity's statusLine hook when Hagos installed it.
 func CheckAgyStatusLine(d DoctorReporter) {
 	info, err := readAgyStatusLine()
 	if err != nil || !info.ours {
 		return
 	}
-	d.Section("Antigravity usage (plan limits, agentctl usage)")
+	d.Section("Antigravity usage (plan limits, hagos usage)")
 	if !info.enabled {
-		d.Warn("statusLine is disabled in "+config.Tilde(AgySettingsPath()), "agentctl usage --install, or --uninstall to remove it")
+		d.Warn("statusLine is disabled in "+config.Tilde(AgySettingsPath()), "hagos usage --install, or --uninstall to remove it")
 		return
 	}
 	bin := agyStatusLineBinary(info.command)
@@ -380,9 +380,9 @@ func CheckAgyStatusLine(d DoctorReporter) {
 		self = resolved
 	}
 	if _, err := os.Stat(bin); err != nil {
-		d.Fail("statusLine runs "+config.Tilde(bin)+", which does not exist", "agentctl usage --install, or --uninstall to remove it")
+		d.Fail("statusLine runs "+config.Tilde(bin)+", which does not exist", "hagos usage --install, or --uninstall to remove it")
 	} else if self != "" && !config.SamePath(bin, self) {
-		d.Warn("statusLine runs "+config.Tilde(bin)+", not this build ("+config.Tilde(self)+")", "agentctl usage --install")
+		d.Warn("statusLine runs "+config.Tilde(bin)+", not this build ("+config.Tilde(self)+")", "hagos usage --install")
 	} else {
 		d.OK("Antigravity reports plan limits through its statusLine")
 	}

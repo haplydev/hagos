@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // write makes the files, each path relative to root, with their parent
@@ -108,17 +108,17 @@ func TestPiCommands(t *testing.T) {
 		".pi/skills/check/SKILL.md":          "---\nname: check\ndescription: A skill, not the prompt\n---\n",
 	})
 	write(t, home, map[string]string{
-		".pi/agent/prompts/check.md":         "The user's, which the project's hides\n",
-		".pi/agent/skills/agentctl/SKILL.md": "---\nname: agentctl\ndescription: Manage it\n---\n",
+		".pi/agent/prompts/check.md":      "The user's, which the project's hides\n",
+		".pi/agent/skills/hagos/SKILL.md": "---\nname: Hagos\ndescription: Manage it\n---\n",
 	})
-	want := "check skill:check skill:deep skill:agentctl compact session new"
+	want := "check skill:check skill:deep skill:Hagos compact session new"
 	if got := names(Commands("pi", cwd, home, "")); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
 func TestCommandsNone(t *testing.T) {
-	// A harness agentctl does not know the commands of, and folders that
+	// A harness Hagos does not know the commands of, and folders that
 	// are not there: no commands, and no error.
 	if got := Commands("codex", t.TempDir(), t.TempDir(), t.TempDir()); len(got) != 0 {
 		t.Errorf("codex: %v", got)

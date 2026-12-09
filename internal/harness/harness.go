@@ -13,15 +13,15 @@ import (
 // harness can run another provider's model (pi or Antigravity with a Claude
 // model).
 //
-// Everything agentctl knows about a harness's identity, flags, skills and
+// Everything Hagos knows about a harness's identity, flags, skills and
 // model choices is in its entry in harnesses. herdr must know the kind
 // (herdr agent start --help lists them), since it starts the agent and tells
 // when it waits.
 //
 // A new harness is a new entry here and nothing more: it is Tier2. It
-// starts, gets its first prompt, the agentctl skill and --model/--effort,
+// starts, gets its first prompt, the Hagos skill and --model/--effort,
 // and herdr tells its status. Reading its logs (cost, last_reply) or giving
-// it /destroy is code agentctl must keep up with each release of the CLI,
+// it /destroy is code Hagos must keep up with each release of the CLI,
 // so only Tier1 harnesses get that promise.
 type Harness struct {
 	Name string // in the config and -H: claude-code
@@ -33,7 +33,7 @@ type Harness struct {
 	// takes provider/model as it is.
 	Providers []string
 	Model     bool                  // it takes --model
-	Efforts   func() []string       // what --effort takes; nil: agentctl cannot set it
+	Efforts   func() []string       // what --effort takes; nil: Hagos cannot set it
 	Effort    func(string) []string // the CLI arguments for an effort
 	Models    func() []string       // the models the phone suggests, as provider/model
 
@@ -45,7 +45,7 @@ type Harness struct {
 	SkillDir, SetupDir string
 
 	// ExtensionDir is where it loads extensions (TypeScript) from home: the
-	// agentctl one gives it /destroy, which runs without the model. The
+	// Hagos one gives it /destroy, which runs without the model. The
 	// same SetupDir rule holds. "": it has no such extensions.
 	ExtensionDir string
 
@@ -53,21 +53,21 @@ type Harness struct {
 	RexApp      string // what it calls itself in Rex's status records
 }
 
-// Tier is how much agentctl promises for a harness.
+// Tier is how much Hagos promises for a harness.
 type Tier int
 
 const (
-	// TierOther is a herdr agent kind agentctl does not know: it starts,
+	// TierOther is a herdr agent kind Hagos does not know: it starts,
 	// with the prompt as its last argument, and that is all.
 	TierOther Tier = iota
-	// Tier1 harnesses get all agentctl has: cost and last_reply from their
+	// Tier1 harnesses get all Hagos has: cost and last_reply from their
 	// session logs, /destroy without the model, and fixture tests and
 	// doctor checks that catch it when an update changes their log format.
 	Tier1
 	// Tier2 harnesses start with a prompt, the skill and --model/--effort,
-	// and herdr tells their status. Anything more agentctl reads from them
+	// and herdr tells their status. Anything more Hagos reads from them
 	// (logs, model lists, plan limits) is best effort: it may stop working
-	// when the CLI changes, and agentctl doctor says so when it notices.
+	// when the CLI changes, and hagos doctor says so when it notices.
 	Tier2
 )
 
@@ -134,8 +134,8 @@ func All() []Harness {
 }
 
 // For finds a harness by its name or its herdr kind. ok is false for
-// one agentctl does not know: then Name and Kind are s, its Tier is
-// TierOther, and it has nothing else (herdr starts more kinds than agentctl
+// one Hagos does not know: then Name and Kind are s, its Tier is
+// TierOther, and it has nothing else (herdr starts more kinds than Hagos
 // knows).
 func For(s string) (h Harness, ok bool) {
 	for _, h := range harnesses {
@@ -162,7 +162,7 @@ func Names() []string {
 	return names
 }
 
-// Kinds are the programs of the harnesses agentctl knows.
+// Kinds are the programs of the harnesses Hagos knows.
 func Kinds() []string {
 	var kinds []string
 	for _, h := range harnesses {
@@ -192,22 +192,22 @@ func (h Harness) PromptArgs(prompt string) []string {
 	return []string{prompt}
 }
 
-// SkillPath is where the agentctl skill goes for it, "" when it needs none
+// SkillPath is where the Hagos skill goes for it, "" when it needs none
 // or is not set up yet.
 func (h Harness) SkillPath(home string) string {
 	if h.SkillDir == "" || !h.SetUp(home) {
 		return ""
 	}
-	return filepath.Join(home, h.SkillDir, "agentctl", "SKILL.md")
+	return filepath.Join(home, h.SkillDir, "hagos", "SKILL.md")
 }
 
-// ExtensionPath is where the agentctl extension goes for it, "" when it
+// ExtensionPath is where the Hagos extension goes for it, "" when it
 // takes none or is not set up yet.
 func (h Harness) ExtensionPath(home string) string {
 	if h.ExtensionDir == "" || !h.SetUp(home) {
 		return ""
 	}
-	return filepath.Join(home, h.ExtensionDir, "agentctl.ts")
+	return filepath.Join(home, h.ExtensionDir, "hagos.ts")
 }
 
 // SetUp tells whether its SetupDir is there, when it has one.

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// event is what agentctl's event hook sends on stdin (the fields we use).
+// event is what Hagos' event hook sends on stdin (the fields we use).
 type event struct {
 	ID       string    `json:"id"`
 	Type     string    `json:"type"`
@@ -25,12 +25,12 @@ type event struct {
 	PR       *pr       `json:"pr"`
 }
 
-// maxAge is how old a done event may be and still be answered. agentctl
+// maxAge is how old a done event may be and still be answered. Hagos
 // tries a failed event again for a day; by then someone has looked, or the
 // stop is no longer the agent's last word.
 const maxAge = 15 * time.Minute
 
-// target is how agentctl finds the worktree: name@machine, on any machine.
+// target is how Hagos finds the worktree: name@machine, on any machine.
 func (ev event) target() (string, error) {
 	name := ev.Worktree
 	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\n@") {
@@ -55,7 +55,7 @@ func (ev event) key(started *time.Time) string {
 }
 
 // The watch kills the event hook after 30 seconds. hookBudget is what we
-// take of that, and promptReserve what agentctl prompt (ssh to another
+// take of that, and promptReserve what hagos prompt (ssh to another
 // machine, maybe) needs of it at the end. Variables for tests.
 var (
 	hookBudget    = 25 * time.Second
@@ -63,9 +63,9 @@ var (
 )
 
 // handleEvent answers a done event's stop when it is an easy one. What it
-// skips, and why, goes to log (the watch log). An error makes agentctl try
+// skips, and why, goes to log (the watch log). An error makes Hagos try
 // the event again later, so it only returns one when that can help.
-// agentctl sends a plugin one event at a time, so two of these never run
+// Hagos sends a plugin one event at a time, so two of these never run
 // at once.
 func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.Writer) error {
 	// One deadline for the whole hook: a kill by the watch between counting
@@ -120,8 +120,8 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	case wt.Answers >= cfg.Max:
 		return skip("answered %d times already (max = %d)", wt.Answers, cfg.Max)
 	case in.LastReply == nil || strings.TrimSpace(in.LastReply.Text) == "":
-		// Also what an agentctl from before last_reply gives.
-		return skip("no reply from the %s agent (one agentctl cannot read the log of, or agentctl is older than this plugin: make install)", in.Agent.Kind)
+		// Also what a Hagos from before last_reply gives.
+		return skip("no reply from the %s agent (one Hagos cannot read the log of, or Hagos is older than this plugin: make install)", in.Agent.Kind)
 	}
 	// done also comes when you look at the agent: a reply we judged is no
 	// new stop.
@@ -139,8 +139,8 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	}
 	if yes && time.Until(deadline) < promptReserve {
 		// No time left to send it: count nothing and mark nothing, so
-		// agentctl's next try of this event asks again.
-		return fmt.Errorf("%s: the model took too long to leave time for agentctl prompt; trying again later", ev.Worktree)
+		// Hagos' next try of this event asks again.
+		return fmt.Errorf("%s: the model took too long to leave time for hagos prompt; trying again later", ev.Worktree)
 	}
 	wt.Seen, wt.At = append(wt.Seen, seen), time.Now()
 	if !yes {
@@ -176,7 +176,7 @@ func answersIn(level string) bool {
 	return slices.Contains([]string{"", "draft", "pr", "automerge"}, level)
 }
 
-// check is `agentctl-autopilot check <name>`: what the model says about the
+// check is `hagos-autopilot check <name>`: what the model says about the
 // agent's last reply now. It sends nothing, and does not count.
 func check(ctx context.Context, w *world, cfg config, name string, out io.Writer) error {
 	in, err := w.info(ctx, name)

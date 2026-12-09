@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// fake is agentctl and claude. info is what agentctl info answers; model
+// fake is Hagos and claude. info is what hagos info answers; model
 // what claude prints.
 type fake struct {
 	info       info
@@ -27,7 +27,7 @@ type fake struct {
 	notesErr   error
 	notifyErr  error
 
-	calls   []string // "agentctl info eng-1@mac", "claude", "agentctl prompt ..."
+	calls   []string // "hagos info eng-1@mac", "claude", "hagos prompt ..."
 	asked   []string // stdin claude got
 	args    [][]string
 	prompts []string // the text of each prompt sent
@@ -50,24 +50,24 @@ func (f *fake) world() *world {
 			}
 			return f.model, f.modelErr
 		case args[0] == "info":
-			f.calls = append(f.calls, "agentctl info "+args[1])
+			f.calls = append(f.calls, "hagos info "+args[1])
 			if f.infoErr != nil {
 				return "", f.infoErr
 			}
 			data, _ := json.Marshal(f.info)
 			return string(data), nil
 		case args[0] == "plugin":
-			f.calls = append(f.calls, "agentctl "+strings.Join(args, " "))
+			f.calls = append(f.calls, "hagos "+strings.Join(args, " "))
 			return f.notes, f.notesErr
 		case args[0] == "notify":
-			f.calls = append(f.calls, "agentctl notify")
+			f.calls = append(f.calls, "hagos notify")
 			if f.notifyErr != nil {
 				return "", f.notifyErr
 			}
 			f.notices = append(f.notices, stdin)
 			return "", nil
 		case args[0] == "prompt":
-			f.calls = append(f.calls, "agentctl prompt "+args[1])
+			f.calls = append(f.calls, "hagos prompt "+args[1])
 			if f.promptErr != nil {
 				return "", f.promptErr
 			}
@@ -104,8 +104,8 @@ var loopLabels = map[string]string{"loop": "o/myapp/ux"}
 
 func setup(t *testing.T) config {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", "")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS_PLUGIN_CONFIG", "")
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +136,7 @@ func TestAnswersAnEasyStop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"agentctl info eng-1@mac", "claude", "agentctl prompt eng-1@mac"}
+	want := []string{"hagos info eng-1@mac", "claude", "hagos prompt eng-1@mac"}
 	if !slices.Equal(f.calls, want) {
 		t.Fatalf("calls = %q, want %q", f.calls, want)
 	}
@@ -156,7 +156,7 @@ func TestAnswersAnEasyStop(t *testing.T) {
 	if _, err := handle(t, f, cfg, doneEvent(loopLabels)); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(f.calls, []string{"agentctl info eng-1@mac"}) {
+	if !slices.Equal(f.calls, []string{"hagos info eng-1@mac"}) {
 		t.Errorf("the same reply again: calls = %q", f.calls)
 	}
 
@@ -184,7 +184,7 @@ func TestAtMostMax(t *testing.T) {
 		t.Errorf("sent %d, want 2", len(f.prompts))
 	}
 	// The third does not ask the model.
-	if f.calls[len(f.calls)-1] != "agentctl info eng-1@mac" {
+	if f.calls[len(f.calls)-1] != "hagos info eng-1@mac" {
 		t.Errorf("calls = %q", f.calls)
 	}
 
@@ -314,7 +314,7 @@ func TestSkips(t *testing.T) {
 	}
 }
 
-// A step that fails leaves nothing counted, and the error makes agentctl
+// A step that fails leaves nothing counted, and the error makes Hagos
 // try the event again.
 func TestFailures(t *testing.T) {
 	cfg := setup(t)
@@ -387,13 +387,13 @@ func TestReplyIsData(t *testing.T) {
 }
 
 func TestConfig(t *testing.T) {
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"max":5,"model":"sonnet","answer":"  Go on.  ","own":true}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"max":5,"model":"sonnet","answer":"  Go on.  ","own":true}`)
 	cfg, err := loadConfig()
 	if err != nil || cfg.Max != 5 || cfg.Model != "sonnet" || cfg.Answer != "Go on." || !cfg.Own {
 		t.Errorf("%+v, %v", cfg, err)
 	}
 	for _, bad := range []string{`{"answer":"--wait"}`, `{"model":"--dangerously-skip-permissions"}`, `{"model":"a b"}`, `{"max":"3"}`} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", bad)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", bad)
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("%s: no error", bad)
 		}

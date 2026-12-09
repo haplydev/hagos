@@ -12,7 +12,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/haplydev/hagos/internal/fleet"
 )
 
 // The agents of the other machines. The watch service follows the machines
@@ -20,7 +20,7 @@ import (
 // for its agents, and shows them with the machine in the pane ID:
 // "w1:p2@vm-1". What the phone does with such an agent (its screen, a
 // reply, keys, destroy) goes to that machine's node API, which runs its
-// own phone app's handlers. A machine with an older agentctl has no node
+// own phone app's handlers. A machine with an older Hagos has no node
 // API: its agents are not shown here.
 
 // remoteTTL is how old the agents of another machine may be when the
@@ -144,8 +144,8 @@ func (rm *Server) machineNames() []string {
 	return append([]string{fleet.LocalName()}, names...)
 }
 
-// onArgs puts the work on machine ("" for where agentctl places it), when
-// the phone was shown that machine: agentctl starts it there (--on) and
+// onArgs puts the work on machine ("" for where Hagos places it), when
+// the phone was shown that machine: Hagos starts it there (--on) and
 // sends it the photos.
 func (rm *Server) onArgs(machine string, args []string) ([]string, error) {
 	if machine == "" {
@@ -190,7 +190,7 @@ func (rm *Server) onMachine(h http.HandlerFunc, rest func(r *http.Request) strin
 		if err != nil {
 			msg := err.Error()
 			if errors.Is(err, fleet.ErrNoAPI) {
-				msg = machine + " has no node API: run agentctl machine sync " + machine + " on the Mac"
+				msg = machine + " has no node API: run hagos machine sync " + machine + " on the Mac"
 			}
 			http.Error(w, msg, http.StatusBadGateway)
 			return

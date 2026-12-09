@@ -4,19 +4,19 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 ## Later (from the Devin comparison, 2026-12-07)
 
-- **Warm worktree pool**: ready worktrees with deps installed, so starts take seconds ([#142](https://github.com/hanse/agentctl/issues/142)).
+- **Warm worktree pool**: ready worktrees with deps installed, so starts take seconds ([#142](https://github.com/haplydev/hagos/issues/142)).
 
 ## Fleet that scales
 
-From [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves, so any number can come and go. Steps 1 (join with an invite), 2 (join brings the setup, [#165](https://github.com/hanse/agentctl/issues/165)), 3 (the hub answers from what it knows, [#166](https://github.com/hanse/agentctl/issues/166)) and 4 (work outlives the machine, [#167](https://github.com/hanse/agentctl/issues/167)) are built. Step 0 ran on real VMs ([#164](https://github.com/hanse/agentctl/issues/164)); what broke is fixed in [#183](https://github.com/hanse/agentctl/pull/183), except the items below.
+From [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves, so any number can come and go. Steps 1 (join with an invite), 2 (join brings the setup, [#165](https://github.com/haplydev/hagos/issues/165)), 3 (the hub answers from what it knows, [#166](https://github.com/haplydev/hagos/issues/166)) and 4 (work outlives the machine, [#167](https://github.com/haplydev/hagos/issues/167)) are built. Step 0 ran on real VMs ([#164](https://github.com/haplydev/hagos/issues/164)); what broke is fixed in [#183](https://github.com/haplydev/hagos/pull/183), except the items below.
 
-- **Does a `setup-token` login on a VM bill the subscription or the API?** ([#185](https://github.com/hanse/agentctl/issues/185)). Answer before pools.
-- **Step 5: pools** (`create` and `destroy` commands, started by the queue) ([#168](https://github.com/hanse/agentctl/issues/168)). Built; the Hetzner pool ran on a real VM 2026-12-09 (fleet-scale-plan.md, Pools on a real VM). Fly and Docker not run yet.
-- **Step 6 and 7: machines the hub cannot reach, machines without Herdr** ([#169](https://github.com/hanse/agentctl/issues/169)). Only when needed. Also solves Tailscale in userspace mode ([#177](https://github.com/hanse/agentctl/issues/177)).
+- **Does a `setup-token` login on a VM bill the subscription or the API?** ([#185](https://github.com/haplydev/hagos/issues/185)). Answer before pools.
+- **Step 5: pools** (`create` and `destroy` commands, started by the queue) ([#168](https://github.com/haplydev/hagos/issues/168)). Built; the Hetzner pool ran on a real VM 2026-12-09 (fleet-scale-plan.md, Pools on a real VM). Fly and Docker not run yet.
+- **Step 6 and 7: machines the hub cannot reach, machines without Herdr** ([#169](https://github.com/haplydev/hagos/issues/169)). Only when needed. Also solves Tailscale in userspace mode ([#177](https://github.com/haplydev/hagos/issues/177)).
 
 ## No issue, on purpose
 
-- **PR feedback and auto review as a plugin**: it adds more code than it takes out of core. See step 6 and 7 in [plugins-plan.md](plugins-plan.md) ([#140](https://github.com/hanse/agentctl/issues/140), closed).
+- **PR feedback and auto review as a plugin**: it adds more code than it takes out of core. See step 6 and 7 in [plugins-plan.md](plugins-plan.md) ([#140](https://github.com/haplydev/hagos/issues/140), closed).
 - **Fleet**: a Mac as a remote node, Herdr Cloud. See [fleet-plan.md](fleet-plan.md). No other machines in use yet. (`machine create/delete` became pools, above.)
 - **Best-of-N across harnesses**: too many tokens for now.
 - **Before/after video in PRs**: the screenshots are enough.

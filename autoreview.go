@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // Automatic review, run by the watch service for repos with auto_review:
@@ -21,10 +21,10 @@ import (
 //     commits, which starts the next round.
 //
 // At most auto_review_rounds rounds per branch, so reviewer and author cannot
-// loop forever. A manual `agentctl review` starts the count again.
+// loop forever. A manual `hagos review` starts the count again.
 
 const (
-	autoStateFile  = ".agentctl/auto.json"
+	autoStateFile  = ".hagos/auto.json"
 	authorSettle   = 30 * time.Second
 	autoReviewTick = 5 // watch loops (of watchInterval) between auto-review checks
 )
@@ -99,7 +99,7 @@ func (a *app) reviewFinished(w mux.Workspace, label string) {
 	case n == 0:
 		a.tell(label+" review is clean", "No findings.", "Glass", name)
 	case !auto:
-		a.tell(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "Read them with: agentctl review "+name+" --show", "Glass", name)
+		a.tell(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "Read them with: hagos review "+name+" --show", "Glass", name)
 	default:
 		author := a.authorAgent(t, "")
 		if author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") {
@@ -174,7 +174,7 @@ func (a *app) autoReview(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			if !st.LimitNotified {
 				st.LimitNotified = true
 				saveAuto(t.path, st)
-				a.tell(label+" auto review paused", fmt.Sprintf("After %d rounds. Run agentctl review %s yourself.", st.Rounds, filepath.Base(t.path)), "Ping", filepath.Base(t.path))
+				a.tell(label+" auto review paused", fmt.Sprintf("After %d rounds. Run hagos review %s yourself.", st.Rounds, filepath.Base(t.path)), "Ping", filepath.Base(t.path))
 			}
 			continue
 		}
@@ -200,7 +200,7 @@ func (a *app) tell(title, body, sound, target string) {
 }
 
 // destroyRequested carries out destroy requests that agents left in their
-// worktree (agentctl destroy run inside it, possibly in a sandbox).
+// worktree (hagos destroy run inside it, possibly in a sandbox).
 func (a *app) destroyRequested(wss []mux.Workspace) {
 	self, err := os.Executable()
 	if err != nil {

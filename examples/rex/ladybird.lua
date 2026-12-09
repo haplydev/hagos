@@ -25,7 +25,7 @@ local function exists(path)
 end
 
 -- LADYBIRD_BINARY, a source build in one of the usual folders, the
--- downloaded app, then PATH. The same places agentctl looks.
+-- downloaded app, then PATH. The same places Hagos looks.
 local function binary()
   local env = os.getenv("LADYBIRD_BINARY")
   if env and env ~= "" then return env end
@@ -44,7 +44,7 @@ local function binary()
   error("found no Ladybird: download it from https://ladybird.org/download/ or set LADYBIRD_BINARY", 0)
 end
 
--- The profile keeps cookies and history. agentctl uses the same one.
+-- The profile keeps cookies and history. Hagos uses the same one.
 local function profile()
   local data = os.getenv("XDG_DATA_HOME")
   if not data or data == "" then data = HOME .. "/.local/share" end

@@ -17,11 +17,11 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
-// agentctl show draws pictures in the terminal. A terminal that knows the
+// hagos show draws pictures in the terminal. A terminal that knows the
 // Kitty graphics protocol (Ghostty, Kitty, WezTerm; Herdr passes it on) gets
 // the real picture. Any other gets it in half blocks, two pixels a letter.
 
@@ -54,12 +54,12 @@ func showPhotos(h mux.Mux, ag mux.Agent, rels []string) {
 	_ = h.PaneRun(tab.RootPane.PaneID, showCommand(rels))
 }
 
-// showCommand runs this agentctl, as the shell of the tab may find another
+// showCommand runs this Hagos, as the shell of the tab may find another
 // one on its PATH, or none.
 func showCommand(files []string) string {
 	self, err := os.Executable()
 	if err != nil {
-		self = "agentctl"
+		self = "hagos"
 	}
 	var cmd strings.Builder
 	cmd.WriteString(config.ShellQuote(self))
@@ -71,10 +71,10 @@ func showCommand(files []string) string {
 	return cmd.String()
 }
 
-// show is agentctl show [--blocks] <picture>...
+// show is hagos show [--blocks] <picture>...
 func show(files []string, blocks bool) error {
 	if len(files) == 0 {
-		return errors.New("usage: agentctl show [--blocks] <picture>...")
+		return errors.New("usage: hagos show [--blocks] <picture>...")
 	}
 	cols, rows := termSize()
 	kitty := !blocks && kittyGraphics()
@@ -110,7 +110,7 @@ func readPicture(path string) (image.Image, error) {
 	if err == nil {
 		return img, nil
 	}
-	tmp, terr := os.CreateTemp("", "agentctl-show-*.png")
+	tmp, terr := os.CreateTemp("", "hagos-show-*.png")
 	if terr != nil {
 		return nil, err
 	}

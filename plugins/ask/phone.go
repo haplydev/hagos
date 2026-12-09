@@ -76,7 +76,7 @@ type phoneQuestion struct {
 var repoArg = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]*$`)
 
 // phoneAsk starts a question from the phone app in the background, and
-// prints its id. agentctl gives it 30 seconds; an answer takes minutes.
+// prints its id. Hagos gives it 30 seconds; an answer takes minutes.
 func phoneAsk(w *world, stdin io.Reader, stdout io.Writer) error {
 	var q phoneQuestion
 	if err := json.NewDecoder(io.LimitReader(stdin, 64<<10)).Decode(&q); err != nil {
@@ -178,7 +178,7 @@ func addToIndex(a savedAnswer) error {
 }
 
 // spawnSelf runs this plugin with args in the background, in its own
-// session, so it lives on when agentctl stops waiting for the action.
+// session, so it lives on when Hagos stops waiting for the action.
 // Its environment (the config, the state folder) is ours.
 func spawnSelf(args []string) error {
 	self, err := os.Executable()

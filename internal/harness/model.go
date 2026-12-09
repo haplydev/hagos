@@ -24,7 +24,7 @@ type AgentChoices struct {
 	Efforts []string `json:"efforts"`
 }
 
-// ChoicesFor takes the herdr kind of a harness. ok is false when agentctl
+// ChoicesFor takes the herdr kind of a harness. ok is false when Hagos
 // can pick neither its model nor its effort.
 func ChoicesFor(kind string) (c AgentChoices, ok bool) {
 	h, _ := For(kind)
@@ -77,7 +77,7 @@ func ModelArgs(kind, model, effort string) ([]string, error) {
 	var args []string
 	if model != "" {
 		if !h.Model {
-			return nil, fmt.Errorf("agentctl does not know how %s picks a model; put its flags in agent_args", h.Name)
+			return nil, fmt.Errorf("Hagos does not know how %s picks a model; put its flags in agent_args", h.Name)
 		}
 		name, err := HarnessModel(kind, model)
 		if err != nil {
@@ -88,7 +88,7 @@ func ModelArgs(kind, model, effort string) ([]string, error) {
 	if effort != "" {
 		efforts, ok := EffortsFor(kind)
 		if !ok {
-			return nil, fmt.Errorf("agentctl does not know how %s picks an effort; put its flags in agent_args", h.Name)
+			return nil, fmt.Errorf("Hagos does not know how %s picks an effort; put its flags in agent_args", h.Name)
 		}
 		if !slices.Contains(efforts, effort) {
 			return nil, fmt.Errorf("%s has no effort %q (it has %s)", h.Name, effort, strings.Join(efforts, ", "))

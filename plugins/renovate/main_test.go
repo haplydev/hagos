@@ -11,10 +11,10 @@ import (
 	"testing"
 )
 
-// fake plays agentctl, gh, git and claude.
+// fake plays Hagos, gh, git and claude.
 type fake struct {
-	repos     map[string]string // agentctl repo name → path
-	autonomy  map[string]string // agentctl repo name → its autonomy level; none: an agentctl before autonomy
+	repos     map[string]string // Hagos repo name → path
+	autonomy  map[string]string // Hagos repo name → its autonomy level; none: a Hagos before autonomy
 	prs       map[string][]pr   // by path
 	reviews   map[string][]reviewPR
 	worktrees map[string][]string // branches, by path
@@ -35,7 +35,7 @@ func (f *fake) run(_ context.Context, dir, stdin, name string, args ...string) (
 	f.calls = append(f.calls, dir+": "+call)
 	js := func(v any) (string, error) { b, err := json.Marshal(v); return string(b), err }
 	switch {
-	case name == "agentctl":
+	case name == "hagos":
 		out := struct {
 			Repos []map[string]string `json:"repos"`
 		}{}
@@ -91,8 +91,8 @@ func setup(t *testing.T) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_PLUGIN_STATE", t.TempDir())
-	t.Setenv("AGENTCTL", "agentctl")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	t.Setenv("HAGOS", "hagos")
 }
 
 func green(names ...string) []check {
@@ -111,7 +111,7 @@ func renovatePR(n int, sha string, checks ...check) pr {
 	return p
 }
 
-// runRound runs one round and gives what it printed for agentctl.
+// runRound runs one round and gives what it printed for Hagos.
 func runRound(t *testing.T, f *fake, cfg config) ([]start, string) {
 	t.Helper()
 	st, err := loadState()
@@ -139,7 +139,7 @@ func runRound(t *testing.T, f *fake, cfg config) ([]start, string) {
 
 func testConfig(t *testing.T, js string) config {
 	t.Helper()
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", js)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", js)
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -222,7 +222,7 @@ func TestRoundFixes(t *testing.T) {
 	if s.Repo != "app" || s.Branch != "renovate/dep-s1" || s.Base != "origin/renovate/dep-s1" || s.Key != "fix o/app#7 s1" || !strings.Contains(s.Start, "https://github.com/o/app/pull/s1") {
 		t.Errorf("start = %+v", s)
 	}
-	if !strings.Contains(log, "gone: agentctl knows no repo") {
+	if !strings.Contains(log, "gone: Hagos knows no repo") {
 		t.Errorf("no word on the missing repo: %s", log)
 	}
 	for _, c := range f.calls {
@@ -437,7 +437,7 @@ func TestRoundReviews(t *testing.T) {
 	}
 }
 
-// When agentctl stops reading, the round stops, and the PR is not marked
+// When Hagos stops reading, the round stops, and the PR is not marked
 // as started.
 func TestRoundOutputGone(t *testing.T) {
 	setup(t)
@@ -607,12 +607,12 @@ func TestConfigDefaults(t *testing.T) {
 		t.Errorf("fetch_domains = %q", c.FetchDomains)
 	}
 	for _, bad := range []string{`"x) WebFetch"`, `"localhost"`, `""`} {
-		t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"fetch_domains":[`+bad+`]}`)
+		t.Setenv("HAGOS_PLUGIN_CONFIG", `{"fetch_domains":[`+bad+`]}`)
 		if _, err := loadConfig(); err == nil {
 			t.Errorf("fetch_domains %s: no error", bad)
 		}
 	}
-	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"repos":"app"}`)
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"repos":"app"}`)
 	if _, err := loadConfig(); err == nil {
 		t.Error("repos as a string: no error")
 	}

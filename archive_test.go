@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/sent"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/sent"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
-// archiveEnv is a worktree with a commit and an .agentctl folder, and a
+// archiveEnv is a worktree with a commit and an .hagos folder, and a
 // target for it.
 func archiveEnv(t *testing.T) (*target, string) {
 	t.Helper()
@@ -27,15 +27,15 @@ func archiveEnv(t *testing.T) (*target, string) {
 	run(wt, "add", "b.txt")
 	run(wt, "commit", "-qm", "add b")
 	files := map[string]string{
-		".agentctl/task.json":         `{"kind":"prompt","text":"add b"}`,
-		".agentctl/pr.md":             "# Add b\n",
-		".agentctl/reviews/old.md":    "old review\n",
-		".agentctl/review.md":         "## 1. a finding\n",
-		".agentctl/self-review.md":    "- Callers: ok\n",
-		".agentctl/self-reviews/1.md": "- Callers: first\n",
-		".agentctl/destroy":           `{"not_before":1}`,
-		".agentctl/uploads/big.png":   strings.Repeat("x", archiveFileMax+1),
-		".agentctl/review.md.123.tmp": "half written",
+		".hagos/task.json":         `{"kind":"prompt","text":"add b"}`,
+		".hagos/pr.md":             "# Add b\n",
+		".hagos/reviews/old.md":    "old review\n",
+		".hagos/review.md":         "## 1. a finding\n",
+		".hagos/self-review.md":    "- Callers: ok\n",
+		".hagos/self-reviews/1.md": "- Callers: first\n",
+		".hagos/destroy":           `{"not_before":1}`,
+		".hagos/uploads/big.png":   strings.Repeat("x", archiveFileMax+1),
+		".hagos/review.md.123.tmp": "half written",
 	}
 	for name, text := range files {
 		if err := git.WriteIn(wt, name, []byte(text), 0o644); err != nil {
@@ -44,7 +44,7 @@ func archiveEnv(t *testing.T) (*target, string) {
 	}
 	secret := filepath.Join(t.TempDir(), "secret")
 	os.WriteFile(secret, []byte("secret"), 0o600)
-	if err := os.Symlink(secret, filepath.Join(wt, ".agentctl", "link.md")); err != nil {
+	if err := os.Symlink(secret, filepath.Join(wt, ".hagos", "link.md")); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := git.Find(wt)
@@ -53,7 +53,7 @@ func archiveEnv(t *testing.T) (*target, string) {
 
 func TestRemoveWorktreeArchives(t *testing.T) {
 	tg, wt := archiveEnv(t)
-	tg.savedWork = "refs/agentctl/destroyed/feat-1"
+	tg.savedWork = "refs/hagos/destroyed/feat-1"
 	git.WriteIn(wt, learnedFile, []byte("- make check runs the same checks as CI\n"), 0o644)
 	sent.Record(wt, sent.FromFeedback, "People left comments on your pull request")
 	writeLines(t, filepath.Join(usage.ClaudeLogDir(wt), "s.jsonl"),
@@ -74,7 +74,7 @@ func TestRemoveWorktreeArchives(t *testing.T) {
 		t.Fatalf("%d archived, want 1", len(recs))
 	}
 	rec := recs[0]
-	if rec.Name != "feat" || rec.Branch != "you/feat" || rec.Why != "destroy --force" || rec.SavedWork != "refs/agentctl/destroyed/feat-1" {
+	if rec.Name != "feat" || rec.Branch != "you/feat" || rec.Why != "destroy --force" || rec.SavedWork != "refs/hagos/destroyed/feat-1" {
 		t.Errorf("record: %+v", rec)
 	}
 	if rec.Work.CommitCount != 1 || len(rec.Work.Commits) != 1 || rec.Work.Commits[0].Subject != "add b" {
@@ -159,11 +159,11 @@ func TestArchiveKeepsReviewsWhenFull(t *testing.T) {
 	wt := t.TempDir()
 	chunk := strings.Repeat("x", archiveFileMax)
 	for i := range archiveTotalMax/archiveFileMax + 1 {
-		git.WriteIn(wt, fmt.Sprintf(".agentctl/a-upload-%d.png", i), []byte(chunk), 0o644)
+		git.WriteIn(wt, fmt.Sprintf(".hagos/a-upload-%d.png", i), []byte(chunk), 0o644)
 	}
-	git.WriteIn(wt, ".agentctl/self-review.md", []byte("- Callers: ok\n"), 0o644)
-	git.WriteIn(wt, ".agentctl/reviews/old.md", []byte("old\n"), 0o644)
-	copied, skipped := copyAgentctlFiles(wt, filepath.Join(t.TempDir(), "files"))
+	git.WriteIn(wt, ".hagos/self-review.md", []byte("- Callers: ok\n"), 0o644)
+	git.WriteIn(wt, ".hagos/reviews/old.md", []byte("old\n"), 0o644)
+	copied, skipped := copyHagosFiles(wt, filepath.Join(t.TempDir(), "files"))
 	for _, f := range []string{"self-review.md", "reviews/old.md"} {
 		if !slices.Contains(copied, f) {
 			t.Errorf("%s left out; copied %v", f, copied)
@@ -342,7 +342,7 @@ func TestArchiveShowLearned(t *testing.T) {
 
 // archive show eng-1@<this machine> is this machine's archive.
 func TestArchiveShowRoute(t *testing.T) {
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	a := &app{o: options{args: []string{"archive", "show", "eng-1@mac"}}, cfg: config.Default()}
 	a.cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "vm-1"}}
 	if routed, err := a.route([]string{"archive", "show", "eng-1@mac"}); routed || err != nil || a.o.args[2] != "eng-1" {

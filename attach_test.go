@@ -15,10 +15,10 @@ func TestAttachNote(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{o: options{attach: []string{filepath.Join(src, "gone.jpg"), f}}}
-	if note := a.attachNote(dir); !strings.Contains(note, ".agentctl/uploads/a.jpg") {
+	if note := a.attachNote(dir); !strings.Contains(note, ".hagos/uploads/a.jpg") {
 		t.Errorf("note: %q", note)
 	}
-	if note := a.attachNote(dir); !strings.Contains(note, ".agentctl/uploads/a-2.jpg") {
+	if note := a.attachNote(dir); !strings.Contains(note, ".hagos/uploads/a-2.jpg") {
 		t.Errorf("second note: %q", note)
 	}
 	if note := (&app{}).attachNote(dir); note != "" {

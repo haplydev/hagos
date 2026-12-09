@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/sent"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/sent"
 )
 
 // Under plan_gate (config.PlanGateOn) the task prompt asks the agent to
@@ -20,14 +20,14 @@ import (
 // a plan ready" instead of "is done" when the agent waits on it.
 
 // planFile is where the agent writes its plan, relative to the worktree.
-const planFile = ".agentctl/plan.md"
+const planFile = ".hagos/plan.md"
 
 const (
 	planTextMax = 64 << 10 // bytes of the plan info -o json gives
 	planTailMax = 512      // bytes read from the end of a longer plan, for its last line
 )
 
-// infoPlan is the plan in `agentctl info -o json`.
+// infoPlan is the plan in `hagos info -o json`.
 type infoPlan struct {
 	Text      string    `json:"text"`
 	Truncated bool      `json:"truncated,omitempty"` // Text is only the first planTextMax bytes
@@ -102,8 +102,8 @@ func readPlan(worktree string) *infoPlan {
 
 // planWaits tells whether the agent of worktree waits for an answer to
 // the plan it wrote at `at`: no commit since, and no prompt since, neither
-// one agentctl sent (sent.jsonl) nor one in the agent's session logs. A
-// harness whose logs agentctl does not read (Codex) only has sent.jsonl,
+// one Hagos sent (sent.jsonl) nor one in the agent's session logs. A
+// harness whose logs Hagos does not read (Codex) only has sent.jsonl,
 // so what you type there is not seen. review is reviewMark: a reviewer's
 // session in the same folder does not count.
 func planWaits(kind, worktree, review string, at time.Time) bool {

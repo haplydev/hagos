@@ -212,7 +212,7 @@ func (r *round) release(ctx context.Context, st *state, loops []loop, now time.T
 			changed = true
 		case !ok:
 			if r.dryRun { // not each round in the watch log
-				r.logf("%s: not in agentctl loop list; it resumes it when it is back", key)
+				r.logf("%s: not in hagos loop list; it resumes it when it is back", key)
 			}
 		case !l.Paused: // you resumed it, or a pause that did not finish
 			st.forget(key)
@@ -260,7 +260,7 @@ func check(ctx context.Context, w *world, cfg config, out io.Writer, now time.Ti
 	}
 	ws := windows(cfg, limits)
 	if len(ws) == 0 {
-		fmt.Fprintln(out, "No plan limits seen. agentctl usage --install, then use the agent once.")
+		fmt.Fprintln(out, "No plan limits seen. hagos usage --install, then use the agent once.")
 	}
 	for _, win := range ws {
 		line := fmt.Sprintf("%s: %.0f%%", win, win.usedNow(now))
@@ -321,7 +321,7 @@ func resumeAll(ctx context.Context, w *world, out io.Writer) error {
 	for _, key := range sortedKeys(st.Paused) {
 		if !known[key] {
 			st.forget(key)
-			fmt.Fprintf(out, "%s: not in agentctl loop list any more; forgot it\n", key)
+			fmt.Fprintf(out, "%s: not in hagos loop list any more; forgot it\n", key)
 			continue
 		}
 		if err := w.pause(ctx, key, false); err != nil {
@@ -336,7 +336,7 @@ func resumeAll(ctx context.Context, w *world, out io.Writer) error {
 		return err
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("could not resume %s; run it again, or agentctl loop resume <loop>", strings.Join(failed, ", "))
+		return fmt.Errorf("could not resume %s; run it again, or hagos loop resume <loop>", strings.Join(failed, ", "))
 	}
 	return nil
 }

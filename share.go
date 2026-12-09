@@ -12,22 +12,22 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
-// agentctl share <name> makes a worktree's app reachable from the devices on
+// hagos share <name> makes a worktree's app reachable from the devices on
 // your tailnet (never the public internet) with `tailscale serve`: its own
 // HTTPS port on this Mac's tailnet name, with a real certificate from
 // Tailscale. The app's {url} becomes that address and its dev server restarts,
-// so logins, CSRF and scripts work there. agentctl unshare (and destroy)
+// so logins, CSRF and scripts work there. hagos unshare (and destroy)
 // turns it off and puts the local name back.
 //
 // The main checkout (on any branch) can be shared too, but it keeps its own
-// setup: agentctl only serves its port, and never rewrites its env or files
+// setup: Hagos only serves its port, and never rewrites its env or files
 // or restarts its dev server.
 
-const shareFile = ".agentctl/share.json"
+const shareFile = ".hagos/share.json"
 
 type shareState struct {
 	URL  string `json:"url"`
@@ -168,7 +168,7 @@ func (a *app) share(args []string, on bool) error {
 	upstream := fmt.Sprintf("http://127.0.0.1:%d", webPort)
 	if t.cfg.ProxyLocalhost {
 		if !watchServiceRunning() {
-			return errors.New("proxy_localhost is on, so share needs the watch service to change the Host header; start it with: agentctl watch --install")
+			return errors.New("proxy_localhost is on, so share needs the watch service to change the Host header; start it with: hagos watch --install")
 		}
 		upstream = fmt.Sprintf("http://127.0.0.1:%d", t.cfg.ProxyPort)
 	}
@@ -195,19 +195,19 @@ func (a *app) share(args []string, on bool) error {
 		unserve(port)
 		return err
 	}
-	_ = t.repo.ExcludePath(t.path, ".agentctl/")
+	_ = t.repo.ExcludePath(t.path, ".hagos/")
 	if isMain && t.cfg.ProxyLocalhost {
-		fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. The app sees Host: localhost (proxy_localhost). Stop with: agentctl unshare %s\n", name, url, terminalQR(url), name)
+		fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. The app sees Host: localhost (proxy_localhost). Stop with: hagos unshare %s\n", name, url, terminalQR(url), name)
 		return nil
 	}
 	if isMain {
-		fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. This is the main checkout, so agentctl leaves its settings alone: if the app checks the host name (allowed hosts, CSRF, login callbacks), allow %s there. Stop with: agentctl unshare %s\n", name, url, terminalQR(url), host, name)
+		fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. This is the main checkout, so Hagos leaves its settings alone: if the app checks the host name (allowed hosts, CSRF, login callbacks), allow %s there. Stop with: hagos unshare %s\n", name, url, terminalQR(url), host, name)
 		return nil
 	}
 	if err := applyURL(t, url); err != nil {
 		return err
 	}
-	fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. The app now uses that address, also on this Mac. Stop with: agentctl unshare %s\n", name, url, terminalQR(url), name)
+	fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. The app now uses that address, also on this Mac. Stop with: hagos unshare %s\n", name, url, terminalQR(url), name)
 	return a.restartDev(t)
 }
 
@@ -277,7 +277,7 @@ func (a *app) restartDev(t *target) error {
 		}
 	}
 	if !running {
-		fmt.Printf("Start its dev server with: agentctl dev %s\n", filepath.Base(t.path))
+		fmt.Printf("Start its dev server with: hagos dev %s\n", filepath.Base(t.path))
 		return nil
 	}
 	time.Sleep(time.Second)

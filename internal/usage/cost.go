@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Cost per worktree, estimated from session logs at API list prices.
@@ -26,7 +26,7 @@ type Price struct {
 
 // Longest matching prefix wins. Cache writes are 1.25x input (5 minutes) or
 // 2x input (1 hour); cache reads are listed per model. The OpenAI models are
-// for Codex (agentctl usage); their cache writes are 1.25x input too.
+// for Codex (hagos usage); their cache writes are 1.25x input too.
 var prices = map[string]Price{
 	"claude-fable-5-2":  {8, 40, 0.20},
 	"claude-mythos-5-2": {8, 40, 0.20},
@@ -193,7 +193,7 @@ var costReaders = []costReader{
 }
 
 // WorktreeCost adds up all sessions (author, reviewers, subagents) that ran
-// in the worktree, of every harness whose logs agentctl can read. ok is
+// in the worktree, of every harness whose logs Hagos can read. ok is
 // false when there are no logs.
 func (c *CostCache) WorktreeCost(dir string) (usd float64, ok bool) {
 	for _, r := range costReaders {

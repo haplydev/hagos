@@ -1,6 +1,6 @@
 package main
 
-// What plugins can show you: notifications (agentctl notify, or a notify
+// What plugins can show you: notifications (hagos notify, or a notify
 // line from their watch hook) and pages, which the phone app links to and
 // serves from the plugin's pages folder. The digest plugin uses both for
 // its morning summary. See docs/plugins-plan.md.
@@ -22,9 +22,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/phone"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 // pluginNotice is a notification from a plugin.
@@ -89,7 +89,7 @@ func pluginNotify(name string, n pluginNotice) error {
 		return nil
 	}
 	if name == "" || !pluginNameRe.MatchString(name) {
-		return errors.New("a notification with a page comes from a plugin: run it as agentctl plugin <name> ...")
+		return errors.New("a notification with a page comes from a plugin: run it as hagos plugin <name> ...")
 	}
 	file := filepath.Join(pagesDir(name), filepath.FromSlash(strings.TrimSuffix(n.Page, "/")))
 	if info, err := os.Stat(file); err != nil {
@@ -103,23 +103,23 @@ func pluginNotify(name string, n pluginNotice) error {
 	return nil
 }
 
-// notifyCmd is `agentctl notify`: a plugin's notification, as JSON on
+// notifyCmd is `hagos notify`: a plugin's notification, as JSON on
 // stdin. A plugin's watch hook prints a notify line instead, so the watch
 // service sends it, with the notify event the other plugins hear.
 func (a *app) notifyCmd(args []string) error {
 	if len(args) > 0 {
-		return errors.New(`agentctl notify takes the notification as JSON on stdin: {"title": "...", "body": "...", "page": "..."}`)
+		return errors.New(`hagos notify takes the notification as JSON on stdin: {"title": "...", "body": "...", "page": "..."}`)
 	}
 	if info, err := os.Stdin.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-		return errors.New(`agentctl notify reads JSON on stdin: echo '{"title": "Hi"}' | agentctl notify`)
+		return errors.New(`hagos notify reads JSON on stdin: echo '{"title": "Hi"}' | hagos notify`)
 	}
 	var n pluginNotice
 	dec := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&n); err != nil {
-		return fmt.Errorf("agentctl notify: the JSON on stdin: %w", err)
+		return fmt.Errorf("hagos notify: the JSON on stdin: %w", err)
 	}
-	if err := pluginNotify(os.Getenv("AGENTCTL_PLUGIN"), n); err != nil {
+	if err := pluginNotify(config.Getenv("HAGOS_PLUGIN"), n); err != nil {
 		return err
 	}
 	phone.WaitForPushes(15 * time.Second) // they go in the background, and we exit

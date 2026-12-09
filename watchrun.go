@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // The watch service runs each of its parts on its own goroutine, so one

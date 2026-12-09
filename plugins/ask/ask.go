@@ -85,7 +85,7 @@ func parseAsk(args []string) (askOpts, error) {
 			}
 			o.save = v
 		case strings.HasPrefix(a, "-") && len(words) == 0:
-			return o, fmt.Errorf("unknown flag %s\n\nusage: agentctl ask [--repo a,b] [-o json] <question>", a)
+			return o, fmt.Errorf("unknown flag %s\n\nusage: hagos ask [--repo a,b] [-o json] <question>", a)
 		default:
 			words = append(words, a)
 		}
@@ -93,7 +93,7 @@ func parseAsk(args []string) (askOpts, error) {
 	o.question = strings.TrimSpace(strings.Join(words, " "))
 	switch {
 	case o.question == "":
-		return o, errors.New(`usage: agentctl ask [--repo a,b] [-o json] <question>, like agentctl ask "where do we check the session token?"`)
+		return o, errors.New(`usage: hagos ask [--repo a,b] [-o json] <question>, like hagos ask "where do we check the session token?"`)
 	case len(o.question) > questionMax:
 		return o, fmt.Errorf("the question is %d bytes; at most %d", len(o.question), questionMax)
 	}
@@ -194,7 +194,7 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 			}
 		}
 		if len(wanted) == 0 {
-			return nil, errors.New("no repos to look in: agentctl repos finds none, or repos in [plugins.ask] names none of them")
+			return nil, errors.New("no repos to look in: hagos repos finds none, or repos in [plugins.ask] names none of them")
 		}
 		chosen = wanted
 		if len(wanted) > cfg.MaxRepos {

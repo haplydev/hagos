@@ -19,7 +19,7 @@ import (
 // TestMain keeps the tests away from this Mac's state, so a test that
 // notifies never pushes to a real phone.
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "agentctl-phone-test-state-*")
+	dir, err := os.MkdirTemp("", "hagos-phone-test-state-*")
 	if err != nil {
 		panic(err)
 	}

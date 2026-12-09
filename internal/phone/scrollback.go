@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // herdr reads an agent's history only while it is idle. While it works we

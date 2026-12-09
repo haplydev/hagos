@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="agentctl">
+<meta name="apple-mobile-web-app-title" content="Hagos">
 <meta name="color-scheme" content="light dark">
 <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0d1117" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<title>agentctl</title>
+<title>Hagos</title>
 <script>
 // Set before the page paints, so a forced theme does not flash.
 try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
@@ -832,7 +832,7 @@ function renderHome() {
   setHTML($("#pages"), (state.pages || []).map(p =>
     `<a class="icon-btn" href="${esc(p.href)}" title="${esc(p.plugin)} plugin">${esc(p.title)}</a>`).join(""));
   renderList(agents, state.loops || []);
-  document.title = waiting ? `(${waiting}) agentctl` : "agentctl";
+  document.title = waiting ? `(${waiting}) Hagos` : "Hagos";
 }
 
 // The list has a group for each repo, in alphabetical order: its agents,
@@ -853,7 +853,7 @@ function renderList(agents, loops) {
   const box = $("#agents");
   if (!agents.length && !loops.length) {
     cards.clear(); loopCards.clear(); groups.clear();
-    setHTML(box, `<div class="card empty"><b>No agents running</b>Start one above, or with agentctl on your Mac.</div>`);
+    setHTML(box, `<div class="card empty"><b>No agents running</b>Start one above, or with Hagos on your Mac.</div>`);
     return;
   }
   if (box._html) { box.textContent = ""; box._html = null; }
@@ -1030,7 +1030,7 @@ $("#agents").addEventListener("click", async e => {
   }
 });
 
-// turnLoop is agentctl loop add (on) or loop remove. Remove asks again
+// turnLoop is hagos loop add (on) or loop remove. Remove asks again
 // when the loop's table has more of your settings in it.
 async function turnLoop(repo, name, on, btn, force = false) {
   if (btn) btn.disabled = true;
@@ -1169,7 +1169,7 @@ async function runOnce(repo, name, btn) {
   }
 }
 
-// Clean up runs agentctl gc on the Mac: it shows what it would remove (PR
+// Clean up runs hagos gc on the Mac: it shows what it would remove (PR
 // merged or closed, branch gone, nothing done) and asks first.
 $("#gc").addEventListener("click", async () => {
   const btn = $("#gc");
@@ -1732,7 +1732,7 @@ $("#more").addEventListener("click", async () => {
 // / lists the agent's slash commands: its skills, its commands and its
 // plugins', read on the Mac each time. Picking one puts it in the reply box,
 // so you can add to it before you send it. "Type one" is there also when the
-// Mac cannot list them (a machine with an older agentctl, or a harness it
+// Mac cannot list them (a machine with an older Hagos, or a harness it
 // does not know).
 let slashBusy = false;
 $("#slash").addEventListener("click", async () => {
@@ -1776,7 +1776,7 @@ async function send({ keys, text, action }) {
   finally { keyBusy = false; }
 }
 
-// destroyAgent runs agentctl destroy on the Mac: the agent stops, teardown
+// destroyAgent runs hagos destroy on the Mac: the agent stops, teardown
 // runs, and the worktree and its branch are removed. When work would be lost,
 // it says what and asks again.
 async function destroyAgent() {
@@ -2180,7 +2180,7 @@ zoom.addEventListener("click", e => {
 }
 
 // Merged PRs: the newest under the agents, all of them at #merged. With
-// auto_merge, agentctl merges an agent's PR on its own and the agent goes
+// auto_merge, Hagos merges an agent's PR on its own and the agent goes
 // away; this is where you find the PR again.
 const mergedView = $("#mergedView");
 let merged = null, mergedNext = "", mergedPages = 0, mergedErr = null, mergedBusy = false, fromList = false;

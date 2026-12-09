@@ -18,16 +18,16 @@ import (
 	"time"
 )
 
-// StateDir is ~/.local/state/agentctl (or $XDG_STATE_HOME/agentctl).
+// StateDir is ~/.local/state/hagos (or $XDG_STATE_HOME/hagos).
 func StateDir() string {
 	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, "agentctl")
+		return filepath.Join(d, "hagos")
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl")
+	return filepath.Join(home, ".local", "state", "hagos")
 }
 
-// LogDir is where agentctl's background parts write their logs.
+// LogDir is where Hagos' background parts write their logs.
 func LogDir() string {
 	if runtime.GOOS == "darwin" {
 		home, _ := os.UserHomeDir()
@@ -273,12 +273,12 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 // control, and dash's "can't access tty".
 var ShellNoise = regexp.MustCompile(`(?m)^.*(can't change option: zle|cannot set terminal process group|no job control in this shell|can't access tty; job control turned off).*(\n|$)`)
 
-// AgentctlInShell builds `agentctl <args>` through an interactive login shell,
+// HagosInShell builds `hagos <args>` through an interactive login shell,
 // as a terminal tab would run it, so prepare commands get shell setup (mise, nvm).
-func AgentctlInShell(args []string) *exec.Cmd {
+func HagosInShell(args []string) *exec.Cmd {
 	self, err := os.Executable()
 	if err != nil {
-		self = "agentctl"
+		self = "hagos"
 	}
 	shell := FirstNonEmpty(os.Getenv("SHELL"), "/bin/zsh")
 	cmd := exec.Command(shell, append([]string{"-i", "-l", "-c", `exec "$0" "$@"`, self}, args...)...)
@@ -311,13 +311,13 @@ func LastLine(s string) string {
 	return s[strings.LastIndex(s, "\n")+1:]
 }
 
-// StartError picks out why agentctl could not start a run: its error line
-// (the last "agentctl: " line), and the few lines of output before it,
+// StartError picks out why Hagos could not start a run: its error line
+// (the last "hagos: " line), and the few lines of output before it,
 // where a failed prepare command says what went wrong.
 func StartError(log string) (why, out string) {
 	lines := strings.Split(log, "\n")
 	for i, line := range slices.Backward(lines) {
-		if msg, ok := strings.CutPrefix(line, "agentctl: "); ok {
+		if msg, ok := strings.CutPrefix(line, "hagos: "); ok {
 			before := lines[max(i-8, 0):i]
 			return strings.TrimSpace(msg), strings.TrimSpace(strings.Join(before, "\n"))
 		}

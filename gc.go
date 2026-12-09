@@ -12,10 +12,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // gcItem is a worktree gc found, with why it can go (or why it stays).
@@ -135,7 +135,7 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 		wts, _ := r.Worktrees()
 		fetched := false
 		for _, wt := range wts {
-			// Only worktrees agentctl made.
+			// Only worktrees Hagos made.
 			if !strings.HasPrefix(wt.Path, root+string(os.PathSeparator)) {
 				continue
 			}
@@ -178,7 +178,7 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 			}
 			if run := loops.RunAt(t.path); run != nil && run.Report() {
 				if run.Unread() {
-					keep = append(keep, gcItem{t, "a loop report you have not read (agentctl loop show)"})
+					keep = append(keep, gcItem{t, "a loop report you have not read (hagos loop show)"})
 					continue
 				}
 				reason = "a loop report you have read"
@@ -221,7 +221,7 @@ func anyUnder(paths map[string]endedPR, dir string) bool {
 }
 
 // unattended says if a worktree is a loop run or work a plugin started
-// (agentctl started it with a loop= or plugin= label).
+// (Hagos started it with a loop= or plugin= label).
 func unattended(path string, loops *loop.State) bool {
 	if loops.RunAt(path) != nil {
 		return true
@@ -259,7 +259,7 @@ func seesUnseen(h mux.Mux) bool {
 }
 
 // attachHint says how to see the backend, or "" when there is nothing to
-// run (agentctl runs in it, or it is an app).
+// run (Hagos runs in it, or it is an app).
 func attachHint(h mux.Mux) string {
 	if at, ok := h.(mux.Attacher); ok {
 		return at.AttachHint()
@@ -360,7 +360,7 @@ var cleanedUp = func(gone []string) {
 }
 
 // autoGCWorktrees are the worktrees on this machine that auto gc may
-// remove: agentctl made them, and their options have auto_gc.
+// remove: Hagos made them, and their options have auto_gc.
 func autoGCWorktrees(cfg config.Config) map[string]bool {
 	out := map[string]bool{}
 	for _, kr := range config.KnownRepos(cfg) {

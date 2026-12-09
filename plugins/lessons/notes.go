@@ -51,7 +51,7 @@ func notesOf(rs *repoState) []note {
 	return out
 }
 
-// notes is `agentctl-lessons notes <owner/name> [-o json]`. A repo it
+// notes is `hagos-lessons notes <owner/name> [-o json]`. A repo it
 // keeps nothing of has no notes; that is no error, so a program can ask
 // for any repo.
 func notes(args []string, out io.Writer) error {
@@ -69,15 +69,15 @@ func notes(args []string, out io.Writer) error {
 		case strings.HasPrefix(a, "-o") && len(a) > 2 && !strings.HasPrefix(a, "--"):
 			output = a[2:]
 		case strings.HasPrefix(a, "-"):
-			return fmt.Errorf("unknown flag %s\n\nusage: agentctl plugin lessons notes <owner/name> [-o json]", a)
+			return fmt.Errorf("unknown flag %s\n\nusage: hagos plugin lessons notes <owner/name> [-o json]", a)
 		case repo == "":
 			repo = a
 		default:
-			return fmt.Errorf("usage: agentctl plugin lessons notes <owner/name> [-o json]")
+			return fmt.Errorf("usage: hagos plugin lessons notes <owner/name> [-o json]")
 		}
 	}
 	if repo == "" {
-		return fmt.Errorf("usage: agentctl plugin lessons notes <owner/name> [-o json]")
+		return fmt.Errorf("usage: hagos plugin lessons notes <owner/name> [-o json]")
 	}
 	if output != "" && output != "json" {
 		return fmt.Errorf("unknown output format %q (supported: json)", output)

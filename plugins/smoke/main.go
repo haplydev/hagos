@@ -1,10 +1,10 @@
-// Command agentctl-smoke is the agentctl plugin that checks the app after a
-// deploy. It hears agentctl's deployed event, waits a little, opens the
+// Command hagos-smoke is the hagos plugin that checks the app after a
+// deploy. It hears Hagos' deployed event, waits a little, opens the
 // pages you list for the repo in a Chrome without a window, and looks at
 // what each answers, the console errors and a screenshot. A page that fails
 // twice starts an agent that fixes it, with what it saw as context. It
-// talks to agentctl as docs/plugins-plan.md says, and does not import
-// agentctl.
+// talks to Hagos as docs/plugins-plan.md says, and does not import
+// Hagos.
 package main
 
 import (
@@ -23,19 +23,19 @@ import (
 	"time"
 )
 
-const usage = `agentctl-smoke: the agentctl plugin that checks the app after a deploy
+const usage = `hagos-smoke: the hagos plugin that checks the app after a deploy
 
-  agentctl-smoke check <repo>   check the repo's pages now and print what it saw (starts nothing)
-  agentctl-smoke list           the last checks
-  agentctl-smoke doctor         check the browser and the config
-  agentctl-smoke event          note a deploy to check (the watch service runs it)
-  agentctl-smoke watch          check the deploys when they are due (the watch service runs it)
-  agentctl-smoke resolve <url>  what a check saw, for the agent that fixes it (agentctl runs it)
-  agentctl-smoke describe       what this plugin can do
+  hagos-smoke check <repo>   check the repo's pages now and print what it saw (starts nothing)
+  hagos-smoke list           the last checks
+  hagos-smoke doctor         check the browser and the config
+  hagos-smoke event          note a deploy to check (the watch service runs it)
+  hagos-smoke watch          check the deploys when they are due (the watch service runs it)
+  hagos-smoke resolve <url>  what a check saw, for the agent that fixes it (Hagos runs it)
+  hagos-smoke describe       what this plugin can do
 
-Run them as agentctl plugin smoke <command>. It needs agentctl's deployed
+Run them as hagos plugin smoke <command>. It needs Hagos' deployed
 event (README, "Deploys"), and Chrome or Chromium. Turn it on in
-~/.config/agentctl/config.toml:
+~/.config/hagos/config.toml:
 
   [plugins.smoke]
   wait = 30            # seconds after the deploy before the check; default 30
@@ -53,7 +53,7 @@ event (README, "Deploys"), and Chrome or Chromium. Turn it on in
                                           # with SMOKE_URL; a non-zero exit fails the check
 `
 
-// rawConfig is [plugins.smoke], which agentctl gives as JSON.
+// rawConfig is [plugins.smoke], which Hagos gives as JSON.
 type rawConfig struct {
 	Repos    map[string]rawRepo `json:"repos"`
 	Wait     *int               `json:"wait"`
@@ -103,7 +103,7 @@ const waitMax = time.Hour
 
 func loadConfig() (config, error) {
 	var raw rawConfig
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &raw); err != nil {
 			return config{}, fmt.Errorf("the [plugins.smoke] config: %w", err)
 		}
@@ -192,11 +192,11 @@ func expandHome(p string) string {
 
 // stateDir is where the plugin keeps its checks and their pages.
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "smoke")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "smoke")
 }
 
 func main() {
@@ -232,7 +232,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 		return watch(ctx, w, cfg, stdout, stderr)
 	case "resolve":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: agentctl-smoke resolve <url>")
+			return fmt.Errorf("usage: hagos-smoke resolve <url>")
 		}
 		res, err := resolve(args[1])
 		if err != nil {
@@ -241,7 +241,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 		return enc.Encode(res)
 	case "check":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: agentctl plugin smoke check <owner/name>")
+			return fmt.Errorf("usage: hagos plugin smoke check <owner/name>")
 		}
 		return checkNow(ctx, w, cfg, args[1], stdout)
 	case "list":
@@ -260,14 +260,14 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`
 	Fix  string `json:"fix,omitempty"`
 }
 
-// doctor checks that a browser starts, and that agentctl knows the repos.
+// doctor checks that a browser starts, and that Hagos knows the repos.
 func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if len(cfg.Repos) == 0 {
 		return []doctorLine{{Text: "no repos to check", Fix: `add [plugins.smoke.repos."owner/name"] with url and pages`}}
@@ -288,7 +288,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	}
 	for _, r := range cfg.Repos {
 		if _, ok := localRepo(repos, r.Name); !ok {
-			lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: agentctl has no checkout of it, so a broken page starts no agent (and command cannot run)", r.Name), Fix: "agentctl repos lists them; the name is GitHub's owner/name"})
+			lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: Hagos has no checkout of it, so a broken page starts no agent (and command cannot run)", r.Name), Fix: "hagos repos lists them; the name is GitHub's owner/name"})
 			continue
 		}
 		what := fmt.Sprintf("%s: %d pages on %s after %s deploys", r.Name, len(r.Pages), r.URL, r.Env)

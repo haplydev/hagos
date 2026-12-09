@@ -21,7 +21,7 @@ var agentPrompt string
 
 // runURLPrefix starts the link of a broken check, which the plugin's own
 // resolve turns into the agent's context.
-const runURLPrefix = "https://agentctl.invalid/smoke/"
+const runURLPrefix = "https://hagos.invalid/smoke/"
 
 // retryAfter is how long a failed check waits before it checks again: one
 // failure may be a page that was still starting.
@@ -30,9 +30,9 @@ var retryAfter = time.Minute
 // watchEvery is how often the watch looks for a check that is due.
 var watchEvery = 5 * time.Second
 
-var errOutput = errors.New("agentctl stopped reading")
+var errOutput = errors.New("Hagos stopped reading")
 
-// line is one line for agentctl's watch service.
+// line is one line for Hagos' watch service.
 type line struct {
 	Start  string            `json:"start,omitempty"`
 	Key    string            `json:"key,omitempty"`
@@ -157,7 +157,7 @@ func settle(s *state, c *check, cfg config, local repo, haveLocal bool, out *jso
 	case c.Problem != "":
 		c.State = stateError
 		fmt.Fprintf(log, "%s: could not check: %s\n", c.ID, c.Problem)
-		return emit(out, line{Notify: &notification{Title: "Smoke could not check " + c.Repo, Body: c.Problem + "\nagentctl plugin smoke doctor says more.", Page: c.ID + "/"}})
+		return emit(out, line{Notify: &notification{Title: "Smoke could not check " + c.Repo, Body: c.Problem + "\nhagos plugin smoke doctor says more.", Page: c.ID + "/"}})
 	case !c.failed():
 		c.State = stateOK
 		fmt.Fprintf(log, "%s: all %d pages fine\n", c.ID, len(c.Pages))
@@ -175,7 +175,7 @@ func settle(s *state, c *check, cfg config, local repo, haveLocal bool, out *jso
 		c.Waits = a.Check
 		body += "\nThe agent from " + a.Check + " still works on it."
 	} else if !haveLocal {
-		body += "\nagentctl has no checkout of " + c.Repo + ", so no agent starts."
+		body += "\nHagos has no checkout of " + c.Repo + ", so no agent starts."
 	} else {
 		if err := emit(out, line{Start: runURLPrefix + c.ID, Key: "smoke " + c.ID, Repo: local.Name, Ship: cfg.Ship, Labels: map[string]string{"smoke": c.ID}}); err != nil {
 			return err
@@ -247,7 +247,7 @@ func runCheck(ctx context.Context, w *world, cfg config, rc repoConfig, id, comm
 			res.Command = &commandResult{Command: rc.Command, Output: "not run: " + err.Error()}
 			return res
 		case !ok:
-			res.Command = &commandResult{Command: rc.Command, Output: "not run: agentctl has no checkout of " + rc.Name + " to run it in"}
+			res.Command = &commandResult{Command: rc.Command, Output: "not run: Hagos has no checkout of " + rc.Name + " to run it in"}
 			return res
 		}
 		cr := w.command(ctx, local.Path, rc.Command, []string{"SMOKE_URL=" + rc.URL, "SMOKE_COMMIT=" + commit, "SMOKE_ENV=" + rc.Env, "SMOKE_REPO=" + rc.Name})

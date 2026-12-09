@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 )
 
-// Files agentctl writes in a worktree go through os.Root, so symlinks there
-// can not lead outside it. A branch may check in a link where agentctl
+// Files Hagos writes in a worktree go through os.Root, so symlinks there
+// can not lead outside it. A branch may check in a link where Hagos
 // writes, like .env -> ../../main/.env, and the write would change that file.
 
 // WriteIn writes name (relative to dir), making its parent folders.

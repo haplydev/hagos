@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/haplydev/hagos/internal/fleet"
 )
 
 // fakeNode is the node API of vm-1: it answers the phone app's API the way

@@ -7,9 +7,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // waiting is an agent that needs you, here or on another machine.
@@ -118,7 +118,7 @@ func (a *app) next() error {
 	}
 	fmt.Println()
 	if len(list) > 1 {
-		fmt.Printf("%d more waiting. Run agentctl next again for the next one.\n", len(list)-1)
+		fmt.Printf("%d more waiting. Run hagos next again for the next one.\n", len(list)-1)
 	}
 	if hint := attachHint(a.h); hint != "" {
 		fmt.Println(hint)

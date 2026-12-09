@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// event is what agentctl's event hook sends on stdin (the fields we use).
+// event is what Hagos' event hook sends on stdin (the fields we use).
 type event struct {
 	ID       string    `json:"id"`
 	Type     string    `json:"type"`
@@ -36,7 +36,7 @@ type event struct {
 	} `json:"review"`
 }
 
-// target is how agentctl finds the worktree: name@machine, on any machine.
+// target is how Hagos finds the worktree: name@machine, on any machine.
 func (ev event) target() (string, error) {
 	name := ev.Worktree
 	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\n@") {
@@ -61,7 +61,7 @@ var hookBudget = 25 * time.Second
 
 // handleEvent keeps the findings of a review event, and the bots' comments
 // on a PR that was merged. What it does goes to log (the watch log). An
-// error makes agentctl try the event again later, so it only returns one
+// error makes Hagos try the event again later, so it only returns one
 // when that can help. Each finding has an ID from what it is, so an event
 // that comes twice, or a review that finds the same again, counts once.
 func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.Writer) error {
@@ -275,8 +275,11 @@ func sameReview(ev, file []reviewFinding) bool {
 	return true
 }
 
-// replyMark ends every reply agentctl posts for an agent, as you.
-const replyMark = "<!-- agentctl:reply -->"
+// replyMark ends every reply Hagos posts for an agent, as you.
+const replyMark = "<!-- hagos:reply -->"
+
+// oldReplyMark ends the replies posted before the rename (agentctl).
+const oldReplyMark = "<!-- agentctl:reply -->"
 
 // trusted are the people whose PR comments count: not anyone who can
 // comment on a public repo, as the weekly agent edits CLAUDE.md with them.
@@ -284,14 +287,14 @@ var trusted = []string{"OWNER", "MEMBER", "COLLABORATOR"}
 
 // commentFindings are the comments the reviewing bots left on the PR, and
 // the ones people of the repo left that start a thread. A reply in a
-// thread is most often an agent's answer, posted as you by agentctl
+// thread is most often an agent's answer, posted as you by Hagos
 // feedback. A comment
 // may also be praise or a summary; the weekly grouping drops those.
 func commentFindings(cfg config, ev event, cs []comment) []finding {
 	var fs []finding
 	for _, c := range cs {
 		body := strings.TrimSpace(c.Body)
-		if body == "" || strings.Contains(body, replyMark) {
+		if body == "" || strings.Contains(body, replyMark) || strings.Contains(body, oldReplyMark) {
 			continue
 		}
 		person := c.User.Type == "User" && c.InReplyTo == 0 && slices.Contains(trusted, c.Association)

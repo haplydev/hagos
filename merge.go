@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // Auto merge (auto_merge = true): ship marks a new PR, and the watch service
@@ -22,7 +22,7 @@ import (
 // fixing them, and the agent then pushes to a merged PR. The watch merges
 // only when it sees nothing more coming: see mergeFacts.blocker.
 
-const mergeFile = ".agentctl/merge.json"
+const mergeFile = ".hagos/merge.json"
 
 type mergeMark struct {
 	PR string `json:"pr"` // the PR ship opened
@@ -34,7 +34,7 @@ func markForMerge(t *target, url string) error {
 	if err := git.WriteIn(t.path, mergeFile, append(data, '\n'), 0o644); err != nil {
 		return err
 	}
-	_ = t.repo.ExcludePath(t.path, ".agentctl/")
+	_ = t.repo.ExcludePath(t.path, ".hagos/")
 	return nil
 }
 
@@ -54,11 +54,11 @@ func mergePlan(cfg config.Config, repo string, draft bool, findings string) (mar
 	case !cfg.AutoMerge:
 		return false, ""
 	case !cfg.AutoMergeOn():
-		return false, fmt.Sprintf("auto_merge is on, but autonomy = %s for %s, so agentctl does not merge it (it needs autonomy = automerge).", cfg.AutonomyLevel(), repo)
+		return false, fmt.Sprintf("auto_merge is on, but autonomy = %s for %s, so Hagos does not merge it (it needs autonomy = automerge).", cfg.AutonomyLevel(), repo)
 	case draft:
-		return false, "auto_merge is on, but agentctl does not merge a draft."
+		return false, "auto_merge is on, but Hagos does not merge a draft."
 	case findings != "":
-		return false, fmt.Sprintf("agentctl does not merge this PR: the last review found %s. Fix them, or merge it yourself.", findings)
+		return false, fmt.Sprintf("Hagos does not merge this PR: the last review found %s. Fix them, or merge it yourself.", findings)
 	}
 	return true, "The watch service merges it once it is settled: the checks pass, every PR comment is handled and the agent is done."
 }

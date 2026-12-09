@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// world is what the plugin reads outside itself: agentctl, git, tar and
+// world is what the plugin reads outside itself: Hagos, git, tar and
 // claude. Tests replace them.
 type world struct {
 	run func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
@@ -90,24 +90,24 @@ func orElse(a, b string) string {
 	return b
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// hagos is the hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// repo is one repo agentctl knows.
+// repo is one repo Hagos knows.
 type repo struct {
 	Name   string `json:"name"`             // the folder name
 	Path   string `json:"path"`             // its main checkout
 	GitHub string `json:"github,omitempty"` // owner/name, or "" when origin is not on GitHub
 }
 
-// repos are the repos agentctl finds, with their GitHub names.
+// repos are the repos Hagos finds, with their GitHub names.
 func (w *world) repos(ctx context.Context) ([]repo, error) {
-	out, err := w.run(ctx, "", "", agentctl(), "repos", "-o", "json")
+	out, err := w.run(ctx, "", "", hagos(), "repos", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (w *world) repos(ctx context.Context) ([]repo, error) {
 		Repos []repo `json:"repos"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("agentctl repos -o json: %w", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w", err)
 	}
 	var repos []repo
 	for _, rp := range r.Repos {

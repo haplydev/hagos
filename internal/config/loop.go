@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"github.com/hanse/agentctl/internal/harness"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // LoopWeekdays are the names days takes, in the order of time.Weekday.
@@ -34,18 +34,18 @@ type LoopConfig struct {
 	Ship       string   `toml:"ship,omitempty"`        // true (default): a ready PR, draft, or false: a report, no PR
 	Backoff    bool     `toml:"backoff,omitempty"`     // run less often while it finds nothing
 	Check      string   `toml:"check,omitempty"`       // a shell command before each timed run: not exit 0 skips the run
-	On         *bool    `toml:"on,omitempty"`          // false turns it off; true turns on a loop of <repo>/.agentctl.toml
+	On         *bool    `toml:"on,omitempty"`          // false turns it off; true turns on a loop of <repo>/.hagos.toml
 
 	home    bool            // a home config (hub.toml or config.toml) has it, so it may run
 	own     bool            // this machine's own config.toml has it
-	mine    map[string]bool // keys a home config set: the repo's .agentctl.toml does not change them
+	mine    map[string]bool // keys a home config set: the repo's .hagos.toml does not change them
 	set     map[string]bool // keys any config file set: the prompt file's defaults do not change them
 	tmplErr string          // the prompt file's defaults cannot be read
-	skipped []string        // keys of hub.toml this agentctl does not know: the loop does not run
+	skipped []string        // keys of hub.toml this Hagos does not know: the loop does not run
 }
 
 // applyLoops merges [loops.<loop>] key by key, so the home config can turn
-// on (and change) a loop the repo's .agentctl.toml defines. Unlike other
+// on (and change) a loop the repo's .hagos.toml defines. Unlike other
 // keys, yours win over the repo's: the repo file only suggests the loop.
 func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 	var loops map[string]map[string]toml.Primitive
@@ -208,7 +208,7 @@ func ParseLoopTemplate(front string) (LoopConfig, error) {
 }
 
 // Validate finds values that cannot work. What is missing (a prompt, when to
-// run) is for Problem: a loop in .agentctl.toml may leave that to you.
+// run) is for Problem: a loop in .hagos.toml may leave that to you.
 func (l LoopConfig) Validate() error {
 	if l.Every != "" {
 		if d, err := time.ParseDuration(l.Every); err != nil || d < time.Minute {
@@ -246,7 +246,7 @@ func (l LoopConfig) Validate() error {
 // HarnessName is the loop's normalized harness, "" for the repo's.
 func (l LoopConfig) HarnessName() string { return harness.Name(l.Harness) }
 
-// AgentArgs are the agentctl arguments for the loop's harness, model and effort.
+// AgentArgs are the Hagos arguments for the loop's harness, model and effort.
 func (l LoopConfig) AgentArgs() []string {
 	var args []string
 	if h := l.HarnessName(); h != "" {
@@ -285,7 +285,7 @@ func (l *LoopConfig) SetHome(home bool) { l.home = home }
 func (l LoopConfig) Problem() string {
 	switch {
 	case len(l.skipped) > 0:
-		return fmt.Sprintf("%s has keys for it that this agentctl does not know (%s); update agentctl here: agentctl machine sync, on the hub",
+		return fmt.Sprintf("%s has keys for it that this Hagos does not know (%s); update Hagos here: hagos machine sync, on the hub",
 			HubConfigFile, ShowKeys(l.skipped))
 	case l.tmplErr != "":
 		return l.tmplErr

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Another process on the IPv4 port (puma-dev on 80) must make the proxy
@@ -100,7 +100,7 @@ func TestProxy(t *testing.T) {
 	if rec := do("eng-1.myapp.local", "192.168.1.20:5000"); rec.Code != http.StatusForbidden {
 		t.Errorf("remote client: got %d, want 403", rec.Code)
 	}
-	if rec := do("eng-2.myapp.local", "127.0.0.1:5000"); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "agentctl dev eng-2") {
+	if rec := do("eng-2.myapp.local", "127.0.0.1:5000"); rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "hagos dev eng-2") {
 		t.Errorf("not running: %d %q", rec.Code, rec.Body.String())
 	}
 	if rec := do("nope.myapp.local", "[::1]:5000"); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "eng-1.myapp.local") {
@@ -141,7 +141,7 @@ func TestProxyHostBlocked(t *testing.T) {
 	}
 	rec := do("/vite")
 	body := rec.Body.String()
-	if rec.Code != http.StatusForbidden || !strings.Contains(body, `allowedHosts: [".agentctl.local"]`) || !strings.Contains(body, "proxy_localhost") || !strings.Contains(body, "web-1.app.local") {
+	if rec.Code != http.StatusForbidden || !strings.Contains(body, `allowedHosts: [".hagos.local"]`) || !strings.Contains(body, "proxy_localhost") || !strings.Contains(body, "web-1.app.local") {
 		t.Errorf("vite's refusal: %d\n%s", rec.Code, body)
 	}
 	if rec := do("/other"); rec.Code != http.StatusForbidden || rec.Body.String() != "no entry" {
@@ -158,7 +158,7 @@ func TestProxyShared(t *testing.T) {
 
 	wt, other := t.TempDir(), t.TempDir()
 	for _, dir := range []string{wt, other} {
-		_ = os.MkdirAll(filepath.Join(dir, ".agentctl"), 0o755)
+		_ = os.MkdirAll(filepath.Join(dir, ".hagos"), 0o755)
 		_ = os.WriteFile(filepath.Join(dir, config.ShareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
 	}
 	shares := SharedRoutes(map[string]Route{

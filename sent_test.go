@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/sent"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/sent"
 )
 
 // sentEntries are the lines of wt's sent.jsonl.
@@ -40,19 +40,19 @@ func sentPrompt(t *testing.T, wt, from, prompt string) bool {
 	return false
 }
 
-// Each prompt agentctl sends goes in sent.jsonl first, so the archive
+// Each prompt Hagos sends goes in sent.jsonl first, so the archive
 // does not count it as yours.
 func TestPromptsAreRecorded(t *testing.T) {
 	tg, _ := selfReviewSetup(t)
 	wt := tg.path
 
-	// agentctl prompt (and plugins through it).
+	// hagos prompt (and plugins through it).
 	h := newPromptMux("idle")
 	if err := (&app{h: h}).promptAgent(tg, "add a test for the empty cart", false); err != nil {
 		t.Fatal(err)
 	}
 	if !sentPrompt(t, wt, sent.FromPrompt, "add a test for the empty cart") {
-		t.Errorf("agentctl prompt is not recorded: %+v", sentEntries(t, wt))
+		t.Errorf("hagos prompt is not recorded: %+v", sentEntries(t, wt))
 	}
 
 	// The self review, which also asks for learned.md.
@@ -76,12 +76,12 @@ func TestPromptsAreRecorded(t *testing.T) {
 	}
 
 	// Review findings.
-	tg.cfg.Prompts = map[string]string{"fix": "Fix the findings in .agentctl/review.md."}
+	tg.cfg.Prompts = map[string]string{"fix": "Fix the findings in .hagos/review.md."}
 	h = newPromptMux("idle")
 	if err := (&app{h: h}).sendFindings(tg, &h.author); err != nil {
 		t.Fatal(err)
 	}
-	if !sentPrompt(t, wt, sent.FromReview, "Fix the findings in .agentctl/review.md.") {
+	if !sentPrompt(t, wt, sent.FromReview, "Fix the findings in .hagos/review.md.") {
 		t.Errorf("review findings are not recorded")
 	}
 
@@ -94,7 +94,7 @@ func TestPromptsAreRecorded(t *testing.T) {
 	if len(h.prompts) != 1 || !sentPrompt(t, wt, sent.FromFeedback, strings.TrimPrefix(h.prompts[0], "w1:p1: ")) {
 		t.Errorf("PR feedback is not recorded: %v", h.prompts)
 	}
-	// The agent ran agentctl feedback itself: printed, not typed, so not
+	// The agent ran hagos feedback itself: printed, not typed, so not
 	// a message in its log either.
 	n := len(sentEntries(t, wt))
 	h = newPromptMux("idle")
@@ -121,8 +121,8 @@ func TestPromptsAreRecorded(t *testing.T) {
 // A sent.jsonl that can not be written does not stop the prompt.
 func TestPromptSentWithoutRecord(t *testing.T) {
 	tg, _ := selfReviewSetup(t)
-	os.RemoveAll(filepath.Join(tg.path, ".agentctl"))
-	os.WriteFile(filepath.Join(tg.path, ".agentctl"), []byte("a file"), 0o644)
+	os.RemoveAll(filepath.Join(tg.path, ".hagos"))
+	os.WriteFile(filepath.Join(tg.path, ".hagos"), []byte("a file"), 0o644)
 	h := newPromptMux("idle")
 	if err := (&app{h: h}).promptAgent(tg, "go on", false); err != nil {
 		t.Fatal(err)
@@ -178,7 +178,7 @@ func TestReviewerStartIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	typed := h.args[len(h.args)-1]
-	if !strings.HasPrefix(typed, "Your task is in .agentctl/prompt-review-") {
+	if !strings.HasPrefix(typed, "Your task is in .hagos/prompt-review-") {
 		t.Fatalf("typed %q, want the short line", typed)
 	}
 	if !sentPrompt(t, wt, sent.FromReviewer, typed) {
@@ -198,13 +198,13 @@ func TestIsReviewerSession(t *testing.T) {
 		want            bool
 	}{
 		{"/wt/eng-1", "Review the changes on branch you/eng-1 like a careful senior engineer.", true},
-		{"/wt/eng-1", "Your task is in .agentctl/prompt-review-eng-1-0a1b2c3d.md. Read it and do what it says.", true},
-		{"/wt/eng-1", "Your task is in .agentctl/prompt-review-eng-1-2-0a1b2c3d.md. Read it and do what it says.", true}, // the name was taken
-		{"/wt/eng-1", "Your task is in .agentctl/prompt-eng-1-0a1b2c3d.md. Read it and do what it says.", false},
-		{"/wt/review-login", "Your task is in .agentctl/prompt-review-login-0a1b2c3d.md. Read it and do what it says.", false},
-		{"/wt/review-login", "Your task is in .agentctl/prompt-review-review-login-0a1b2c3d.md. Read it and do what it says.", true},
-		{"/wt/build-step-1-of-the-attached", "Your task is in .agentctl/prompt-build-step-1-of-the-attached-0a1b2c3d.md. Read it and do what it says.", false},
-		{"/wt/build-step-1-of-the-attached", "Your task is in .agentctl/prompt-" + agentBaseName("review-build-step-1-of-the-attached") + "-0a1b2c3d.md. Read it and do what it says.", true},
+		{"/wt/eng-1", "Your task is in .hagos/prompt-review-eng-1-0a1b2c3d.md. Read it and do what it says.", true},
+		{"/wt/eng-1", "Your task is in .hagos/prompt-review-eng-1-2-0a1b2c3d.md. Read it and do what it says.", true}, // the name was taken
+		{"/wt/eng-1", "Your task is in .hagos/prompt-eng-1-0a1b2c3d.md. Read it and do what it says.", false},
+		{"/wt/review-login", "Your task is in .hagos/prompt-review-login-0a1b2c3d.md. Read it and do what it says.", false},
+		{"/wt/review-login", "Your task is in .hagos/prompt-review-review-login-0a1b2c3d.md. Read it and do what it says.", true},
+		{"/wt/build-step-1-of-the-attached", "Your task is in .hagos/prompt-build-step-1-of-the-attached-0a1b2c3d.md. Read it and do what it says.", false},
+		{"/wt/build-step-1-of-the-attached", "Your task is in .hagos/prompt-" + agentBaseName("review-build-step-1-of-the-attached") + "-0a1b2c3d.md. Read it and do what it says.", true},
 		{"/wt/eng-1", "fix the login", false},
 	} {
 		if got := isReviewerSession(c.first, review, c.worktree); got != c.want {

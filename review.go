@@ -19,15 +19,15 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/sent"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/sent"
 )
 
-const reviewFile = ".agentctl/review.md"
+const reviewFile = ".hagos/review.md"
 
 var defaultReviewPrompt = `Review the changes on branch {branch} like a careful senior engineer.
 
@@ -58,7 +58,7 @@ What is wrong and why it matters. Code in fenced blocks with a language tag.
 Severity is high (a bug or security problem users will hit), medium (likely trouble, a missing test) or low (worth fixing, not urgent). If nothing important is wrong, write only the heading and "No findings." under it. Then reply with a two line summary.`
 
 // defaultFixPrompt points the author at file, a copy of the review that
-// stays as it is when the next review replaces review.md (the agentctl-review
+// stays as it is when the next review replaces review.md (the hagos-review
 // mod shows that file where this prompt is).
 func defaultFixPrompt(file string) string {
 	return `A reviewer looked at your changes. The findings are in ` + file + `. Read them, fix the ones you agree with, and explain briefly why for any you skip. Run the relevant tests. Do not commit ` + file + `.`
@@ -110,7 +110,7 @@ func (a *app) review(args []string) error {
 		path := filepath.Join(t.path, reviewFile)
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return fmt.Errorf("no review yet for %s (start one with: agentctl review %s)", filepath.Base(t.path), filepath.Base(t.path))
+			return fmt.Errorf("no review yet for %s (start one with: hagos review %s)", filepath.Base(t.path), filepath.Base(t.path))
 		}
 		fmt.Printf("%s  (%s)\n\n", config.Tilde(path), reviewState(t, false))
 		printMarkdown(path, data)
@@ -145,7 +145,7 @@ func (a *app) review(args []string) error {
 		_ = a.h.Focus(t.ws, tab.Tab.TabID)
 	}
 	if !a.o.fix {
-		fmt.Printf("Findings go to %s\nRead them with:  agentctl review %s --show\nSend them with:  agentctl review %s --send\n",
+		fmt.Printf("Findings go to %s\nRead them with:  hagos review %s --show\nSend them with:  hagos review %s --send\n",
 			config.Tilde(filepath.Join(t.path, reviewFile)), filepath.Base(t.path), filepath.Base(t.path))
 		return nil
 	}
@@ -181,11 +181,11 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 		_ = a.h.TabClose(tab.TabID)
 	}
 
-	if err := git.MkdirIn(t.path, ".agentctl"); err != nil {
+	if err := git.MkdirIn(t.path, ".hagos"); err != nil {
 		return nil, err
 	}
 	earlier := archiveReview(t)
-	if err := t.repo.ExcludePath(t.path, ".agentctl/"); err != nil {
+	if err := t.repo.ExcludePath(t.path, ".hagos/"); err != nil {
 		return nil, err
 	}
 
@@ -233,13 +233,13 @@ func reviewerBase(worktree string) string { return "review-" + filepath.Base(wor
 // isReviewerSession tells a reviewer's session log of worktree by its first
 // prompt: the review prompt itself (review is its reviewMark), or, when that
 // was too long to type, the line that names the reviewer's prompt file
-// (.agentctl/prompt-review-<name>-<hash>.md). The author's prompt file has
+// (.hagos/prompt-review-<name>-<hash>.md). The author's prompt file has
 // the author's name, which never starts with the reviewer's.
 func isReviewerSession(first, review, worktree string) bool {
 	if review != "" && strings.Contains(first, review) {
 		return true
 	}
-	return strings.Contains(first, ".agentctl/prompt-"+agentBaseName(reviewerBase(worktree))+"-")
+	return strings.Contains(first, ".hagos/prompt-"+agentBaseName(reviewerBase(worktree))+"-")
 }
 
 // reviewMark is the start of the review prompt, up to its first
@@ -306,7 +306,7 @@ func (a *app) sendReview(t *target, reviewer string) error {
 	case author == nil:
 		return fmt.Errorf("no author agent runs in %s; the findings are in %s", filepath.Base(t.path), config.Tilde(filepath.Join(t.path, reviewFile)))
 	case author.AgentStatus == "blocked":
-		return fmt.Errorf("the author agent is waiting for input; answer it first, then run: agentctl review %s --send", filepath.Base(t.path))
+		return fmt.Errorf("the author agent is waiting for input; answer it first, then run: hagos review %s --send", filepath.Base(t.path))
 	}
 	if err := a.sendFindings(t, author); err != nil {
 		return err
@@ -385,7 +385,7 @@ func (a *app) sendFindings(t *target, author *mux.Agent) error {
 	return a.h.AgentPrompt(author.PaneID, prompt)
 }
 
-// snapshotReview copies the review to .agentctl/review-<hash>.md, named by
+// snapshotReview copies the review to .hagos/review-<hash>.md, named by
 // its content, and returns that path relative to the worktree.
 func snapshotReview(worktree string) (string, error) {
 	data, err := git.ReadIn(worktree, reviewFile)
@@ -393,7 +393,7 @@ func snapshotReview(worktree string) (string, error) {
 		return "", err
 	}
 	sum := sha256.Sum256(data)
-	rel := ".agentctl/review-" + hex.EncodeToString(sum[:4]) + ".md"
+	rel := ".hagos/review-" + hex.EncodeToString(sum[:4]) + ".md"
 	return rel, git.WriteIn(worktree, rel, data, 0o644)
 }
 
@@ -485,7 +485,7 @@ func severityName(s string) string {
 	return ""
 }
 
-// reviewOutput is `agentctl review --show -o json`.
+// reviewOutput is `hagos review --show -o json`.
 type reviewOutput struct {
 	Name     string                `json:"name"`
 	State    string                `json:"state"` // as review_state in list -o json
@@ -615,9 +615,9 @@ func workspaceLabel(h mux.Mux, ws string) string {
 	return ""
 }
 
-const reviewsDir = ".agentctl/reviews"
+const reviewsDir = ".hagos/reviews"
 
-// archiveReview moves the current review into .agentctl/reviews/, named by
+// archiveReview moves the current review into .hagos/reviews/, named by
 // when it was written and the commit it looked at, so a new review does not
 // wipe it. It returns how many earlier reviews there are now.
 func archiveReview(t *target) int {

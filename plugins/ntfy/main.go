@@ -1,7 +1,7 @@
-// Command agentctl-ntfy is the agentctl plugin for ntfy (https://ntfy.sh):
-// agentctl's notifications also go to an ntfy topic, so they reach your
+// Command hagos-ntfy is the hagos plugin for ntfy (https://ntfy.sh):
+// Hagos' notifications also go to an ntfy topic, so they reach your
 // phone. It is small on purpose, as an example to copy: describe, doctor
-// and event, as docs/plugins-plan.md says. It does not import agentctl.
+// and event, as docs/plugins-plan.md says. It does not import Hagos.
 package main
 
 import (
@@ -18,20 +18,20 @@ import (
 	"time"
 )
 
-const usage = `agentctl-ntfy: the agentctl plugin for ntfy
+const usage = `hagos-ntfy: the hagos plugin for ntfy
 
-  agentctl-ntfy doctor     check the config
-  agentctl-ntfy event      send an agentctl event on stdin to ntfy (the watch service runs it)
-  agentctl-ntfy describe   what this plugin can do
+  hagos-ntfy doctor     check the config
+  hagos-ntfy event      send a Hagos event on stdin to ntfy (the watch service runs it)
+  hagos-ntfy describe   what this plugin can do
 
-Turn it on in ~/.config/agentctl/config.toml:
+Turn it on in ~/.config/hagos/config.toml:
 
   [plugins.ntfy]
   topic_url = "https://ntfy.sh/<topic>"
   only_when_away = true   # default: from a Mac only when nobody has used it for 10 minutes
 `
 
-// config is [plugins.ntfy], which agentctl gives as JSON.
+// config is [plugins.ntfy], which Hagos gives as JSON.
 type config struct {
 	TopicURL     string `json:"topic_url"`
 	OnlyWhenAway *bool  `json:"only_when_away"` // default true
@@ -41,7 +41,7 @@ func (c config) onlyWhenAway() bool { return c.OnlyWhenAway == nil || *c.OnlyWhe
 
 func loadConfig() (config, error) {
 	var c config
-	if s := os.Getenv("AGENTCTL_PLUGIN_CONFIG"); s != "" {
+	if s := os.Getenv("HAGOS_PLUGIN_CONFIG"); s != "" {
 		if err := json.Unmarshal([]byte(s), &c); err != nil {
 			return c, fmt.Errorf("the [plugins.ntfy] config: %w", err)
 		}
@@ -80,7 +80,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer) error {
 	return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 }
 
-// event is what agentctl's event hook sends on stdin (the fields we use).
+// event is what Hagos' event hook sends on stdin (the fields we use).
 type event struct {
 	Type  string    `json:"type"`
 	At    time.Time `json:"at"`
@@ -88,13 +88,13 @@ type event struct {
 	Body  string    `json:"body"`
 }
 
-// maxAge is how old a notification may be and still go out. agentctl tries
+// maxAge is how old a notification may be and still go out. Hagos tries
 // a failed event again for a day; "eng-1 is done" from this morning is no
 // news.
 const maxAge = 15 * time.Minute
 
 // handleEvent posts a notify event to the topic, ntfy style: the body is
-// the message, the title a header. An error makes agentctl try again later,
+// the message, the title a header. An error makes Hagos try again later,
 // so it only returns one when trying again can help. What it skips, it
 // says on stderr, which goes to the watch log.
 func handleEvent(cfg config, r io.Reader) error {
@@ -161,7 +161,7 @@ var away = func() bool {
 	return false
 }
 
-// doctorLine is one line of `doctor`, as agentctl doctor reads it.
+// doctorLine is one line of `doctor`, as hagos doctor reads it.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`

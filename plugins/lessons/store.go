@@ -102,16 +102,16 @@ const (
 )
 
 func stateDir() string {
-	if d := os.Getenv("AGENTCTL_PLUGIN_STATE"); d != "" {
+	if d := os.Getenv("HAGOS_PLUGIN_STATE"); d != "" {
 		return d
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "agentctl", "plugins", "lessons")
+	return filepath.Join(home, ".local", "state", "hagos", "plugins", "lessons")
 }
 
 // lock keeps the event hook, the watch and check from writing the state at
 // the same time: they are separate processes. Hold it only while reading
-// and writing files, never while asking gh, agentctl or the model.
+// and writing files, never while asking gh, Hagos or the model.
 func lock() (unlock func(), err error) {
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
 		return nil, err

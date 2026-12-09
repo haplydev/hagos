@@ -17,11 +17,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "agentctl-usage-test-*")
+	dir, err := os.MkdirTemp("", "hagos-usage-test-*")
 	if err != nil {
 		panic(err)
 	}
@@ -319,7 +319,7 @@ func TestFormatUsage(t *testing.T) {
 		return ""
 	}
 	for prefix, want := range map[string]string{
-		"Claude Code  ":   "Claude Code - - - not seen yet: agentctl usage --install",
+		"Claude Code  ":   "Claude Code - - - not seen yet: hagos usage --install",
 		"Codex (plus)":    "Codex (plus) ░░░░░░░░░░ 0% reset since ██░░░░░░░░ 17% 14:00 11:00",
 		"Total":           "Total 1.5k 2.0M 2.0M $3.00 $3.00 $3.00",
 		"gpt-x":           "gpt-x Codex 1 - 2.0M - - no price",
@@ -595,7 +595,7 @@ func TestFormatUsageAntigravityLimits(t *testing.T) {
 
 	// With Antigravity usage but no limits yet, the top table hints how to enable them.
 	out := Format(rows, nil, now, 7, false)
-	if !strings.Contains(out, "Antigravity") || strings.Count(out, "not seen yet: agentctl usage --install") != 2 {
+	if !strings.Contains(out, "Antigravity") || strings.Count(out, "not seen yet: hagos usage --install") != 2 {
 		t.Errorf("expected Antigravity hint row:\n%s", out)
 	}
 
@@ -616,7 +616,7 @@ func TestFormatUsageAntigravityLimits(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if strings.Count(out, "not seen yet: agentctl usage --install") != 1 {
+	if strings.Count(out, "not seen yet: hagos usage --install") != 1 {
 		t.Errorf("only Claude Code should still be missing:\n%s", out)
 	}
 }

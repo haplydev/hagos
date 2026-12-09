@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// start is one line for agentctl's watch service.
+// start is one line for Hagos' watch service.
 type start struct {
 	Start  string            `json:"start"`
 	Key    string            `json:"key"`
@@ -21,7 +21,7 @@ type start struct {
 	Labels map[string]string `json:"labels"`
 }
 
-var errOutput = errors.New("agentctl stopped reading")
+var errOutput = errors.New("Hagos stopped reading")
 
 // watch runs a round every cfg.Poll seconds until ctx ends.
 func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error {
@@ -94,7 +94,7 @@ func (r *round) run(ctx context.Context) error {
 	}
 	ghOf := func(x repo) string { return r.w.github(ctx, x.Path) }
 	for _, e := range r.cfg.unknownRepos(repos, ghOf) {
-		r.logf("%s: %s (agentctl repos lists them)", e, knowsNo(e))
+		r.logf("%s: %s (hagos repos lists them)", e, knowsNo(e))
 	}
 	known := map[string]repo{} // by lower-case owner/name
 	for _, x := range repos {
@@ -117,7 +117,7 @@ func (r *round) run(ctx context.Context) error {
 		}
 	}
 	if len(known) == 0 {
-		r.logf("no repos with a GitHub origin to watch (agentctl repos lists them)")
+		r.logf("no repos with a GitHub origin to watch (hagos repos lists them)")
 		return r.save()
 	}
 
@@ -230,7 +230,7 @@ func (r *round) refuse(c candidate, reason string) error {
 	return nil
 }
 
-// notice is a notification line for agentctl's watch service.
+// notice is a notification line for Hagos' watch service.
 type notice struct {
 	Notify notification `json:"notify"`
 }
@@ -266,7 +266,7 @@ func (r *round) start(c candidate) error {
 	return nil
 }
 
-// doneKey is how the state and agentctl know the start. A split and the
+// doneKey is how the state and Hagos know the start. A split and the
 // work on the issue are two starts.
 func doneKey(key string, split bool) string {
 	key = strings.ToLower(key)

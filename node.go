@@ -16,22 +16,22 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/phone"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
-// `agentctl node ...` is what a hub runs on a machine over ssh (the node API
+// `hagos node ...` is what a hub runs on a machine over ssh (the node API
 // serves the same answers, see fleet.APIServer). Every
 // subcommand prints JSON or plain status lines, and none of them asks
 // anything: a hub calls them without a terminal.
 func (a *app) node(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
-		return errors.New("agentctl node is run by a hub over ssh (see agentctl machine)\n" + joinUsage)
+		return errors.New("hagos node is run by a hub over ssh (see hagos machine)\n" + joinUsage)
 	}
 	switch args[0] {
 	case "version":
@@ -94,7 +94,7 @@ func (a *app) nodeInfo() fleet.NodeInfo {
 
 func secretsPath() string { return filepath.Join(config.ConfigHome(), "secrets.env") }
 
-// secretNames are the tokens agentctl knows how to use on a machine that
+// secretNames are the tokens Hagos knows how to use on a machine that
 // nobody logs in to by hand.
 var secretNames = []string{
 	"CLAUDE_CODE_OAUTH_TOKEN", // claude setup-token
@@ -108,7 +108,7 @@ func readSecrets() map[string]string {
 	return readEnv(secretsPath())
 }
 
-// loadSecrets puts this machine's tokens in agentctl's own environment, so
+// loadSecrets puts this machine's tokens in Hagos' own environment, so
 // git push, gh and prepare commands have them. Variables already set win.
 func loadSecrets() {
 	for k, v := range readSecrets() {
@@ -132,7 +132,7 @@ func nodeSecrets() error {
 		case v == "":
 			delete(cur, k)
 		case strings.ContainsAny(v, "'\n") || !envName.MatchString(k):
-			return fmt.Errorf("%s: not a token agentctl can store", k)
+			return fmt.Errorf("%s: not a token Hagos can store", k)
 		default:
 			cur[k] = v
 		}
@@ -147,11 +147,11 @@ func nodeSecrets() error {
 func storeSecrets(cur map[string]string) error {
 	for k, v := range cur {
 		if strings.ContainsAny(v, "'\n") || !envName.MatchString(k) {
-			return fmt.Errorf("%s: not a token agentctl can store", k)
+			return fmt.Errorf("%s: not a token Hagos can store", k)
 		}
 	}
 	var b strings.Builder
-	b.WriteString("# Tokens for agents on this machine, written by agentctl machine add/sync.\n")
+	b.WriteString("# Tokens for agents on this machine, written by hagos machine add/sync.\n")
 	for _, k := range config.SortedKeys(cur) {
 		fmt.Fprintf(&b, "export %s=%s\n", k, config.ShellQuote(cur[k]))
 	}
@@ -195,7 +195,7 @@ func secretsRCLine() string {
 	} else {
 		p = config.ShellQuote(p)
 	}
-	return fmt.Sprintf("[ -f %s ] && . %s # agentctl: tokens for agents", p, p)
+	return fmt.Sprintf("[ -f %s ] && . %s # Hagos: tokens for agents", p, p)
 }
 
 // shellLoadsSecrets makes your shell read the tokens: herdr starts agents
@@ -204,11 +204,11 @@ func secretsRCLine() string {
 func shellLoadsSecrets() error { return addRCLine(secretsRCLine(), "loads the tokens") }
 
 // localBinRCLine puts ~/.local/bin in PATH, where machine add installs
-// agentctl, herdr and claude. Ubuntu's ~/.profile adds it only in login
+// Hagos, herdr and claude. Ubuntu's ~/.profile adds it only in login
 // shells, and only when the folder was there at login; agents run in an
 // interactive shell under a Herdr server started over plain ssh, and would
 // find none of them.
-const localBinRCLine = `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac # agentctl: agentctl, herdr and claude for agents`
+const localBinRCLine = `case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac # Hagos: Hagos, herdr and claude for agents`
 
 // shellFindsLocalBin makes your shell find what machine add installs.
 func shellFindsLocalBin() error { return addRCLine(localBinRCLine, "finds ~/.local/bin") }
@@ -262,7 +262,7 @@ func claudeJSON(edit func(map[string]any)) error {
 	if err != nil {
 		return err
 	}
-	tmp := path + ".agentctl"
+	tmp := path + ".hagos"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
@@ -335,7 +335,7 @@ func trustRepoForAgents(dir string) {
 // current ones. Stdin: {"name": base64 content}.
 func (a *app) nodePutFiles(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: agentctl node put-files <repo>")
+		return errors.New("usage: hagos node put-files <repo>")
 	}
 	r, err := pickRepo(a.cfg, args[0], Task{})
 	if err != nil {
@@ -404,6 +404,7 @@ func (a *app) nodeSetup() error {
 	if err := applyIdentity(id); err != nil {
 		return err
 	}
+	migrateOnNode()
 	if err := installWatch(); err != nil {
 		return err
 	}
@@ -493,7 +494,7 @@ func quietSudoBanner(home string) error {
 // the machine has no ssh key for GitHub.
 func (a *app) nodeClone(args []string) error {
 	if len(args) != 2 {
-		return errors.New("usage: agentctl node clone <url> <path>")
+		return errors.New("usage: hagos node clone <url> <path>")
 	}
 	src, rel := args[0], args[1]
 	home, _ := os.UserHomeDir()
@@ -581,7 +582,7 @@ func (a *app) nodeEvents() error {
 	return nil // emit failed: the hub is gone
 }
 
-// nodeEventLines calls emit with each line `agentctl node events` prints,
+// nodeEventLines calls emit with each line `hagos node events` prints,
 // until ctx ends or emit fails. The node API sends the same lines.
 func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) error {
 	cache := &routeCache{global: a.cfg}

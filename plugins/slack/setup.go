@@ -15,18 +15,29 @@ import (
 	"time"
 )
 
-const keychainService = "agentctl-slack"
+const keychainService = "hagos-slack"
 
-// loadToken finds your Slack user token: AGENTCTL_SLACK_TOKEN, else the
+// The names from before the rename (agentctl), read when the new ones have
+// no token.
+const (
+	oldKeychainService = "agentctl-slack"
+	oldTokenEnv        = "AGENTCTL_SLACK_TOKEN"
+)
+
+// loadToken finds your Slack user token: HAGOS_SLACK_TOKEN, else the
 // keychain (macOS), else a file only you can read (Linux).
 func loadToken() (string, error) {
-	if t := strings.TrimSpace(os.Getenv("AGENTCTL_SLACK_TOKEN")); t != "" {
-		return t, nil
+	for _, k := range []string{"HAGOS_SLACK_TOKEN", oldTokenEnv} {
+		if t := strings.TrimSpace(os.Getenv(k)); t != "" {
+			return t, nil
+		}
 	}
 	if runtime.GOOS == "darwin" {
-		out, err := exec.Command("security", "find-generic-password", "-s", keychainService, "-a", os.Getenv("USER"), "-w").Output()
-		if err == nil && strings.TrimSpace(string(out)) != "" {
-			return strings.TrimSpace(string(out)), nil
+		for _, service := range []string{keychainService, oldKeychainService} {
+			out, err := exec.Command("security", "find-generic-password", "-s", service, "-a", os.Getenv("USER"), "-w").Output()
+			if err == nil && strings.TrimSpace(string(out)) != "" {
+				return strings.TrimSpace(string(out)), nil
+			}
 		}
 	}
 	if data, err := os.ReadFile(tokenFile()); err == nil && strings.TrimSpace(string(data)) != "" {
@@ -56,7 +67,7 @@ func saveToken(token string) (where string, err error) {
 func manifest() string {
 	m := map[string]any{
 		"display_information": map[string]any{
-			"name":        "agentctl",
+			"name":        "Hagos",
 			"description": "Starts a coding agent on a thread when you react with 👀",
 		},
 		"oauth_config": map[string]any{"scopes": map[string]any{"user": append(slices.Clone(scopes), writeScopes...)}},
@@ -72,7 +83,7 @@ func manifest() string {
 
 // setup walks you through making the Slack app, and stores its token.
 func setup() error {
-	fmt.Printf(`Make a Slack app for agentctl (once):
+	fmt.Printf(`Make a Slack app for Hagos (once):
 
 1. Open https://api.slack.com/apps?new_app=1, pick "From a manifest" and
    your workspace, and paste this:
@@ -106,7 +117,7 @@ func setup() error {
 		return err
 	}
 	fmt.Printf("The token works for %s. It is in %s.\n\n", team, where)
-	fmt.Print(`Turn the plugin on in ~/.config/agentctl/config.toml (agentctl config edit):
+	fmt.Print(`Turn the plugin on in ~/.config/hagos/config.toml (hagos config edit):
 
   [plugins.slack]
   channels = { "team-checkout" = "myapp" }   # channel → repo; else default_repo
@@ -144,7 +155,7 @@ func missingScopes(granted, need []string) []string {
 	return missing
 }
 
-// doctorLine is one check for agentctl doctor.
+// doctorLine is one check for hagos doctor.
 type doctorLine struct {
 	OK   bool   `json:"ok"`
 	Text string `json:"text"`
@@ -155,7 +166,7 @@ func doctor(w io.Writer, cfg config) error {
 	enc := json.NewEncoder(w)
 	c, err := newClient()
 	if err != nil {
-		return enc.Encode(doctorLine{Text: "no Slack token", Fix: "agentctl plugin slack setup"})
+		return enc.Encode(doctorLine{Text: "no Slack token", Fix: "hagos plugin slack setup"})
 	}
 	return doctorWith(c, enc, cfg)
 }
@@ -163,14 +174,14 @@ func doctor(w io.Writer, cfg config) error {
 func doctorWith(c *client, enc *json.Encoder, cfg config) error {
 	user, team, granted, err := c.me()
 	if err != nil {
-		return enc.Encode(doctorLine{Text: "the Slack token does not work: " + err.Error(), Fix: "agentctl plugin slack setup"})
+		return enc.Encode(doctorLine{Text: "the Slack token does not work: " + err.Error(), Fix: "hagos plugin slack setup"})
 	}
 	if err := enc.Encode(doctorLine{OK: true, Text: fmt.Sprintf("Slack token works (%s in %s)", c.userName(user), team)}); err != nil {
 		return err
 	}
 	if missing := missingScopes(granted, cfg.needScopes()); len(missing) > 0 {
 		return enc.Encode(doctorLine{Text: "the Slack app lacks " + strings.Join(missing, ", "),
-			Fix: "add them under User Token Scopes on api.slack.com/apps, install it again, then agentctl plugin slack setup"})
+			Fix: "add them under User Token Scopes on api.slack.com/apps, install it again, then hagos plugin slack setup"})
 	}
 	return nil
 }

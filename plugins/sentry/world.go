@@ -15,7 +15,7 @@ import (
 )
 
 // world is what the plugin reads outside itself: the Sentry CLI and
-// agentctl. Tests replace run and now.
+// Hagos. Tests replace run and now.
 type world struct {
 	run func(ctx context.Context, name string, args ...string) (string, error)
 	now func() time.Time
@@ -79,17 +79,17 @@ func firstWord(args []string) string {
 	return args[0]
 }
 
-// agentctl is the agentctl that runs this plugin.
-func agentctl() string {
-	if a := os.Getenv("AGENTCTL"); a != "" {
+// hagos is the hagos that runs this plugin.
+func hagos() string {
+	if a := os.Getenv("HAGOS"); a != "" {
 		return a
 	}
-	return "agentctl"
+	return "hagos"
 }
 
-// repos is the names of the repos agentctl knows.
+// repos is the names of the repos Hagos knows.
 func (w *world) repos(ctx context.Context) ([]string, error) {
-	out, err := w.run(ctx, agentctl(), "repos", "-o", "json")
+	out, err := w.run(ctx, hagos(), "repos", "-o", "json")
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (w *world) repos(ctx context.Context) ([]string, error) {
 		} `json:"repos"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("agentctl repos -o json: %w (is agentctl older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? make install)", err)
 	}
 	var names []string
 	for _, x := range r.Repos {

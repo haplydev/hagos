@@ -17,13 +17,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Join brings the setup (step 2 of docs/fleet-scale-plan.md). A machine
 // with nothing but Tailscale and an invite runs one line: it fetches the
 // install script from the hub, which installs what is missing, fetches the
-// hub's agentctl and joins. Join then fetches the setup: the hub's config,
+// hub's Hagos and joins. Join then fetches the setup: the hub's config,
 // your git identity and agent instructions, and, when the invite says so,
 // the tokens of its account. A member's watch asks again every few minutes
 // and takes a new build of the hub by itself, so machine sync is not needed
@@ -36,7 +36,7 @@ import (
 
 // Setup is what a member gets from its hub.
 type Setup struct {
-	Version string `json:"version"` // the hub's agentctl build
+	Version string `json:"version"` // the hub's Hagos build
 	// SHA256 of the hub's build for the member's OS and architecture, as
 	// it asked; "" when the hub has none for it.
 	SHA256   string            `json:"sha256,omitempty"`
@@ -49,24 +49,24 @@ type Setup struct {
 type SetupDeps struct {
 	// Setup is the setup of member m, without Version and SHA256.
 	Setup func(m Member) (Setup, error)
-	// Binary is the path of this hub's agentctl for goos/goarch, and its
+	// Binary is the path of this hub's Hagos for goos/goarch, and its
 	// build.
 	Binary func(goos, goarch string) (path, version string, err error)
 }
 
 // VersionHeader and SHA256Header come with a build from the hub.
 const (
-	VersionHeader = "X-Agentctl-Version"
-	SHA256Header  = "X-Agentctl-Sha256"
+	VersionHeader = "X-Hagos-Version"
+	SHA256Header  = "X-Hagos-Sha256"
 )
 
 // installPath and binaryPath need no protocol header: curl fetches them,
-// and they are how a machine gets the agentctl that speaks it. Nor does
+// and they are how a machine gets the Hagos that speaks it. Nor does
 // setupPath: it is how a member learns of a new build, also one with
 // another protocol, so its answer (Setup) only ever gets new fields.
 const (
 	installPath = "/v1/join/install"
-	binaryPath  = "/v1/join/agentctl"
+	binaryPath  = "/v1/join/hagos"
 	setupPath   = "/v1/join/setup"
 )
 
@@ -112,7 +112,7 @@ func (s *APIServer) handleInstall(w http.ResponseWriter, r *http.Request) {
 func (s *APIServer) handleBinary(w http.ResponseWriter, r *http.Request) {
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if _, member := s.memberCalling(r); !member && !inviteCounts(strings.TrimSpace(token)) {
-		refuse(w, "no invite that counts, and not a member: make an invite on the hub with agentctl machine invite", http.StatusForbidden)
+		refuse(w, "no invite that counts, and not a member: make an invite on the hub with hagos machine invite", http.StatusForbidden)
 		return
 	}
 	if s.setup.Binary == nil {
@@ -143,7 +143,7 @@ func (s *APIServer) handleBinary(w http.ResponseWriter, r *http.Request) {
 func (s *APIServer) handleSetup(w http.ResponseWriter, r *http.Request) {
 	m, ok := s.memberCalling(r)
 	if !ok {
-		refuse(w, "not a member of this hub: join it first (agentctl node join)", http.StatusForbidden)
+		refuse(w, "not a member of this hub: join it first (hagos node join)", http.StatusForbidden)
 		return
 	}
 	if s.setup.Setup == nil || s.setup.Binary == nil {
@@ -223,38 +223,38 @@ func FileSHA256(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// InstallLine is what a machine runs to install agentctl from the hub at
+// InstallLine is what a machine runs to install Hagos from the hub at
 // addr (tailnet ip:port) and join it with the invite token.
 func InstallLine(addr, token string) string {
-	return fmt.Sprintf("curl -fsS http://%s%s | AGENTCTL_JOIN_TOKEN=%s sh", addr, installPath, token)
+	return fmt.Sprintf("curl -fsS http://%s%s | HAGOS_JOIN_TOKEN=%s sh", addr, installPath, token)
 }
 
 // InstallScript is the script InstallLine runs. It installs Herdr and
 // Claude Code with their own installers when they are missing, puts the
-// hub's agentctl in ~/.local/bin, and joins. Arguments after `sh -s --` go
+// hub's Hagos in ~/.local/bin, and joins. Arguments after `sh -s --` go
 // to node join (--name, --no-watch).
 func InstallScript(hubAddr string) string {
 	return `#!/bin/sh
-# agentctl: install agentctl from its hub and join it. Run it as the user
-# agents run as, with the invite token in AGENTCTL_JOIN_TOKEN.
+# Hagos: install Hagos from its hub and join it. Run it as the user
+# agents run as, with the invite token in HAGOS_JOIN_TOKEN.
 set -eu
 # All of it in a function: sh reads it whole before it runs, so nothing in
 # it can read the rest of this script from the pipe.
 main() {
 hub=` + config.ShellQuote(hubAddr) + `
-if [ -z "${AGENTCTL_JOIN_TOKEN:-}" ]; then
-	echo "agentctl: put the invite token in AGENTCTL_JOIN_TOKEN (agentctl machine invite on the hub)" >&2
+if [ -z "${HAGOS_JOIN_TOKEN:-}" ]; then
+	echo "hagos: put the invite token in HAGOS_JOIN_TOKEN (hagos machine invite on the hub)" >&2
 	exit 1
 fi
 case "$(uname -s)" in
 	Linux) os=linux ;;
 	Darwin) os=darwin ;;
-	*) echo "agentctl: no build for $(uname -s)" >&2; exit 1 ;;
+	*) echo "hagos: no build for $(uname -s)" >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
 	x86_64|amd64) arch=amd64 ;;
 	aarch64|arm64) arch=arm64 ;;
-	*) echo "agentctl: no build for $(uname -m)" >&2; exit 1 ;;
+	*) echo "hagos: no build for $(uname -m)" >&2; exit 1 ;;
 esac
 bin="$HOME/.local/bin"
 mkdir -p "$bin"
@@ -262,14 +262,14 @@ PATH="$bin:$PATH"
 export PATH
 command -v herdr >/dev/null 2>&1 || curl -fsSL https://herdr.dev/install.sh | sh
 command -v claude >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash
-t=$(mktemp "$bin/.agentctl.XXXXXX")
+t=$(mktemp "$bin/.hagos.XXXXXX")
 trap 'rm -f "$t"' EXIT
-curl -fsS -H "Authorization: Bearer $AGENTCTL_JOIN_TOKEN" "http://$hub` + binaryPath + `?os=$os&arch=$arch" -o "$t"
+curl -fsS -H "Authorization: Bearer $HAGOS_JOIN_TOKEN" "http://$hub` + binaryPath + `?os=$os&arch=$arch" -o "$t"
 chmod 755 "$t"
 "$t" node version >/dev/null
-mv -f "$t" "$bin/agentctl"
+mv -f "$t" "$bin/hagos"
 trap - EXIT
-"$bin/agentctl" node join "$hub" "$@" </dev/null
+"$bin/hagos" node join "$hub" "$@" </dev/null
 }
 main "$@"
 `
@@ -317,7 +317,7 @@ func FetchBinary(ctx context.Context, addr, goos, goarch, sum, dst string) error
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return fmt.Errorf("the hub said no: %s", config.FirstNonEmpty(strings.TrimSpace(string(data)), resp.Status))
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(dst), ".agentctl.*")
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".hagos.*")
 	if err != nil {
 		return err
 	}

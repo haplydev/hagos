@@ -15,16 +15,16 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 //go:embed examples/config.toml
 var exampleConfig string
 
-// configInit asks Claude to study a repo and draft its agentctl config, checks
+// configInit asks Claude to study a repo and draft its hagos config, checks
 // the draft, shows it and (after a yes) writes it: as [repos.<name>] in the
-// home config, or with --local as <repo>/.agentctl.toml.
+// home config, or with --local as <repo>/.hagos.toml.
 func (a *app) configInit() error {
 	r := a.r
 	if a.o.repo != "" || r == nil {
@@ -42,17 +42,17 @@ func (a *app) configInit() error {
 	homeText, _ := os.ReadFile(home)
 	dest := home
 	if a.o.local {
-		dest = filepath.Join(r.Primary, ".agentctl.toml")
+		dest = config.RepoConfigPath(r.Primary)
 	}
 	if err := config.ValidTOML(string(homeText)); err != nil {
-		return fmt.Errorf("%s is not valid TOML: %v\nFix it first: agentctl config edit", config.Tilde(home), err)
+		return fmt.Errorf("%s is not valid TOML: %v\nFix it first: hagos config edit", config.Tilde(home), err)
 	}
 	existing := config.RepoSection(string(homeText), r.Name)
-	localPath := filepath.Join(r.Primary, ".agentctl.toml")
+	localPath := config.RepoConfigPath(r.Primary)
 	localText, _ := os.ReadFile(localPath)
 	if err := config.ValidTOML(string(localText)); err != nil {
 		if !a.o.local {
-			return fmt.Errorf("%s is not valid TOML: %v\nFix it, or replace it with: agentctl config init --local", config.Tilde(localPath), err)
+			return fmt.Errorf("%s is not valid TOML: %v\nFix it, or replace it with: hagos config init --local", config.Tilde(localPath), err)
 		}
 		fmt.Printf("%s is not valid TOML (%v). The new config replaces it.\n\n", config.Tilde(localPath), err)
 	}
@@ -145,17 +145,17 @@ func (a *app) configInit() error {
 			return err
 		}
 	}
-	fmt.Printf("Wrote %s. Check the result with: agentctl config -r %s\n", config.Tilde(dest), r.Name)
+	fmt.Printf("Wrote %s. Check the result with: hagos config -r %s\n", config.Tilde(dest), r.Name)
 	return nil
 }
 
 // copyToLocal offers to copy the repo's section from the home config to
-// <repo>/.agentctl.toml as it is, without asking Claude. The home config is
+// <repo>/.hagos.toml as it is, without asking Claude. The home config is
 // not changed. It reports whether it is done; false means go on and ask
 // Claude for a new draft.
 func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
-	dest := filepath.Join(r.Primary, ".agentctl.toml")
-	// path only means something in the home config, where agentctl finds repos.
+	dest := config.RepoConfigPath(r.Primary)
+	// path only means something in the home config, where Hagos finds repos.
 	rest, _ := splitPath(section)
 	text := config.ToLocal(strings.TrimRight(rest, "\n")+"\n", r.Name)
 	fmt.Printf("%s already has [repos.%s]. Copied to %s it becomes:\n\n%s\n\n", config.Tilde(home), r.Name, config.Tilde(dest), config.Indent(text))
@@ -177,15 +177,15 @@ func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
 		return true, err
 	}
 	fmt.Printf("Copied to %s. [repos.%s] in %s is not changed; the local file wins where both set a key.\n", config.Tilde(dest), r.Name, config.Tilde(home))
-	fmt.Printf("Check the result with: agentctl config -r %s\n", r.Name)
+	fmt.Printf("Check the result with: hagos config -r %s\n", r.Name)
 	return true, nil
 }
 
-// copyToHome offers to copy <repo>/.agentctl.toml to [repos.<name>] in the
+// copyToHome offers to copy <repo>/.hagos.toml to [repos.<name>] in the
 // home config as it is, without asking Claude. The local file is not changed.
 // It reports whether it is done; false means go on and ask Claude.
 func (a *app) copyToHome(r *git.Repo, home, homeText, existing, localText string) (bool, error) {
-	local := filepath.Join(r.Primary, ".agentctl.toml")
+	local := config.RepoConfigPath(r.Primary)
 	section := config.FromLocal(localText, r.Name)
 	if _, path := splitPath(existing); path != "" {
 		header := "[repos." + r.Name + "]\n"
@@ -217,14 +217,14 @@ func (a *app) copyToHome(r *git.Repo, home, homeText, existing, localText string
 		return true, err
 	}
 	fmt.Printf("Copied to %s. %s is not changed and still wins where both set a key; delete it if the home config should apply.\n", config.Tilde(home), config.Tilde(local))
-	fmt.Printf("Check the result with: agentctl config -r %s\n", r.Name)
+	fmt.Printf("Check the result with: hagos config -r %s\n", r.Name)
 	return true, nil
 }
 
 var pathLine = regexp.MustCompile(`(?m)^[ \t]*path[ \t]*=.*\n?`)
 
 // splitPath takes the path key out of a [repos.<name>] section. It belongs in
-// the home config: that is how agentctl finds repos outside repos_dirs.
+// the home config: that is how Hagos finds repos outside repos_dirs.
 func splitPath(section string) (rest, path string) {
 	top := section
 	if locs := config.HeaderLocs(section); len(locs) >= 2 {
@@ -253,17 +253,17 @@ func initPrompt(r *git.Repo, homeText, localText string) string {
 		current = append(current, "From the home config:\n\n"+s)
 	}
 	if s := strings.TrimSpace(localText); s != "" {
-		current = append(current, "From .agentctl.toml in the repo (same keys without the [repos."+r.Name+"] prefix; it wins over the home config):\n\n"+s)
+		current = append(current, "From .hagos.toml in the repo (same keys without the [repos."+r.Name+"] prefix; it wins over the home config):\n\n"+s)
 	}
 	start := ""
 	if len(current) > 0 {
 		start = "\n\nThis repo already has config. Use it as the starting point: the user may have written or fixed parts of it by hand, so keep what is there and keep its comments, unless the repo shows it is wrong. Then fill in what is missing. Keep a path key if there is one.\n\n" + strings.Join(current, "\n\n")
 	}
-	return fmt.Sprintf(`You are setting up agentctl for the repo in the current directory (%[1]s, at %[2]s).
+	return fmt.Sprintf(`You are setting up Hagos for the repo in the current directory (%[1]s, at %[2]s).
 
-How agentctl works: every task gets its own git worktree at <repo>/.worktrees/<name> on its own branch, with a coding agent in it. Many worktrees run at the same time next to the primary checkout, so each gets a slot number N (1, 2, 3, ...) and its own ports: base + N * port_stride. The ports are written to the worktree's env_file and set in its shells. "prepare" runs before any shell opens in the new worktree (install dependencies, create a database copy: Postgres' CREATE DATABASE ... TEMPLATE fails when anything is connected to the source, like the dev server on main or TimescaleDB's workers, which connect to the template during the copy when timescaledb is in shared_preload_libraries; then use createdb and pg_dump | psql); "setup" runs in a shell tab while the agent starts; "teardown" runs on destroy (drop the database). "dev" starts the dev server; "web_port" names the port var the browser should use, which agentctl serves at http://{host} (like eng-12.%[1]s.local) through a local proxy that keeps the Host header. If the app builds absolute URLs or checks CSRF/allowed hosts from settings, use [env] or [files] so each worktree uses http://{host}.
+How Hagos works: every task gets its own git worktree at <repo>/.worktrees/<name> on its own branch, with a coding agent in it. Many worktrees run at the same time next to the primary checkout, so each gets a slot number N (1, 2, 3, ...) and its own ports: base + N * port_stride. The ports are written to the worktree's env_file and set in its shells. "prepare" runs before any shell opens in the new worktree (install dependencies, create a database copy: Postgres' CREATE DATABASE ... TEMPLATE fails when anything is connected to the source, like the dev server on main or TimescaleDB's workers, which connect to the template during the copy when timescaledb is in shared_preload_libraries; then use createdb and pg_dump | psql); "setup" runs in a shell tab while the agent starts; "teardown" runs on destroy (drop the database). "dev" starts the dev server; "web_port" names the port var the browser should use, which Hagos serves at http://{host} (like eng-12.%[1]s.local) through a local proxy that keeps the Host header. If the app builds absolute URLs or checks CSRF/allowed hosts from settings, use [env] or [files] so each worktree uses http://{host}.
 
-agentctl already does these by itself, so do not add config or comments for them: it adds .worktrees/ (and files it writes) to .git/info/exclude; it only picks a slot whose ports are all free, so clashes with other running apps are handled; the primary checkout keeps its normal ports.
+hagos already does these by itself, so do not add config or comments for them: it adds .worktrees/ (and files it writes) to .git/info/exclude; it only picks a slot whose ports are all free, so clashes with other running apps are handled; the primary checkout keeps its normal ports.
 
 All config keys and placeholders are documented here:
 
@@ -387,7 +387,7 @@ func extractTOML(out string) string {
 }
 
 // checkSection makes sure the draft parses, only has [repos.<name>] and only
-// uses known keys, by loading it the way agentctl will.
+// uses known keys, by loading it the way Hagos will.
 func checkSection(r *git.Repo, section string) error {
 	var raw map[string]any
 	if _, err := toml.Decode(section, &raw); err != nil {
@@ -397,15 +397,15 @@ func checkSection(r *git.Repo, section string) error {
 	if len(raw) != 1 || !ok || len(repos) != 1 || repos[r.Name] == nil {
 		return fmt.Errorf("it must contain only [repos.%s] and its sub-tables", r.Name)
 	}
-	dir, err := os.MkdirTemp("", "agentctl-init")
+	dir, err := os.MkdirTemp("", "hagos-init")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	if err := os.MkdirAll(filepath.Join(dir, "agentctl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "hagos"), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "agentctl", "config.toml"), []byte(section), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "hagos", "config.toml"), []byte(section), 0o644); err != nil {
 		return err
 	}
 	old, had := os.LookupEnv("XDG_CONFIG_HOME")

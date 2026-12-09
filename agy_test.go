@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 func writeAgyConv(t *testing.T, home, id, ws, title string, updatedAt time.Time, compact, full []string) string {
@@ -92,7 +92,7 @@ func TestAgyCostTitleAndReply(t *testing.T) {
 		t.Errorf("worktreeCost = %.4f, %v; want 8.75", usd, ok)
 	}
 
-	// Title falls back to newest Antigravity conversation when there is no .agentctl/task.
+	// Title falls back to newest Antigravity conversation when there is no .hagos/task.
 	if got := describeWork("agy", "agy -i", wt); got != "Fix checkout totals" {
 		t.Errorf("describeWork = %q, want %q", got, "Fix checkout totals")
 	}

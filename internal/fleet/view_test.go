@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // shortState is a state dir with a path short enough for a Unix socket.
@@ -60,9 +60,9 @@ func (n *fakeNode) serve(t *testing.T) *httptest.Server {
 
 func TestHubAnswersFromView(t *testing.T) {
 	shortState(t)
-	t.Setenv("AGENTCTL_MACHINE", "hub")
-	t.Setenv("AGENTCTL_MACHINES", "[]")
-	t.Setenv("AGENTCTL_SSH", writeScript(t, "#!/bin/sh\necho 'ssh: Could not resolve hostname' >&2; exit 255\n"))
+	t.Setenv("HAGOS_MACHINE", "hub")
+	t.Setenv("HAGOS_MACHINES", "[]")
+	t.Setenv("HAGOS_SSH", writeScript(t, "#!/bin/sh\necho 'ssh: Could not resolve hostname' >&2; exit 255\n"))
 	vm1, vm2, vm3 := &fakeNode{full: true}, &fakeNode{agents: 1}, &fakeNode{}
 	cfg := config.Config{Machines: map[string]config.MachineConfig{
 		"vm-1": {Group: "g", MaxAgents: 2, Target: "vm-1"},
@@ -194,7 +194,7 @@ func TestHubAnswersFromView(t *testing.T) {
 	}
 }
 
-// A stream line carries rows and room; one from an older agentctl does not,
+// A stream line carries rows and room; one from an older Hagos does not,
 // and then the machine is asked.
 func TestViewWithoutRows(t *testing.T) {
 	shortState(t)

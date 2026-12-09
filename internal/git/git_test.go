@@ -21,12 +21,12 @@ func TestGitHubHTTPS(t *testing.T) {
 
 func TestGitHubSlug(t *testing.T) {
 	for in, want := range map[string]string{
-		"git@github.com:hanse/agentctl.git":            "hanse/agentctl",
-		"https://github.com/hanse/agentctl.git":        "hanse/agentctl",
-		"https://github.com/hanse/agentctl/":           "hanse/agentctl",
-		"ssh://git@github.com/hanse/agentctl":          "hanse/agentctl",
-		"git@gitlab.com:hanse/agentctl.git":            "",
-		"https://github.com/hanse/agentctl/extra/path": "",
+		"git@github.com:haplydev/hagos.git":            "haplydev/hagos",
+		"https://github.com/haplydev/hagos.git":        "haplydev/hagos",
+		"https://github.com/haplydev/hagos/":           "haplydev/hagos",
+		"ssh://git@github.com/haplydev/hagos":          "haplydev/hagos",
+		"git@gitlab.com:haplydev/hagos.git":            "",
+		"https://github.com/haplydev/hagos/extra/path": "",
 	} {
 		if got := GitHubSlug(in); got != want {
 			t.Errorf("GitHubSlug(%q) = %q, want %q", in, got, want)
@@ -35,7 +35,7 @@ func TestGitHubSlug(t *testing.T) {
 }
 
 func TestOwnerName(t *testing.T) {
-	if got := OwnerName("/Users/me/dev/github.com/hanse/agentctl"); got != "hanse/agentctl" {
+	if got := OwnerName("/Users/me/dev/github.com/haplydev/hagos"); got != "haplydev/hagos" {
 		t.Errorf("OwnerName = %q", got)
 	}
 }

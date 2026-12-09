@@ -4,14 +4,14 @@
 
 You get two things here:
 
-- `browser = "ladybird"` in the agentctl config: `agentctl dev` opens the app in a Ladybird pane in Rex, not in the Mac's browser.
+- `browser = "ladybird"` in the hagos config: `hagos dev` opens the app in a Ladybird pane in Rex, not in the Mac's browser.
 - [`examples/rex/ladybird.lua`](../examples/rex/ladybird.lua): actions for the Rex command palette, like in the post.
 
 ## 1. Get Ladybird
 
 Download the app from [ladybird.org/download](https://ladybird.org/download/) and drag it to Applications. Terminal mode is in it from 2026.47.8 on.
 
-agentctl and the Rex actions look for Ladybird in this order: `LADYBIRD_BINARY`, a source build (`Build/release/bin/Ladybird.app` in `~/ladybird`, `~/src/ladybird`, `~/projects/ladybird`, `~/dev/ladybird` or `~/dev/github.com/LadybirdBrowser/ladybird`), `/Applications/Ladybird.app`, `~/Applications/Ladybird.app`, then `ladybird` on `PATH`.
+hagos and the Rex actions look for Ladybird in this order: `LADYBIRD_BINARY`, a source build (`Build/release/bin/Ladybird.app` in `~/ladybird`, `~/src/ladybird`, `~/projects/ladybird`, `~/dev/ladybird` or `~/dev/github.com/LadybirdBrowser/ladybird`), `/Applications/Ladybird.app`, `~/Applications/Ladybird.app`, then `ladybird` on `PATH`.
 
 Try it in a Rex terminal:
 
@@ -24,18 +24,18 @@ Keys: `ctrl-l` address, `ctrl-r` reload, `alt-←`/`alt-→` back and forward, `
 ## 2. The app of a worktree
 
 ```toml
-# ~/.config/agentctl/config.toml, top level or in [repos.<name>]
+# ~/.config/hagos/config.toml, top level or in [repos.<name>]
 browser = "ladybird"
 ```
 
-`agentctl dev` then opens the app in a pane labeled `ladybird`:
+`hagos dev` then opens the app in a pane labeled `ladybird`:
 
-- With Herdr in a Rex terminal, the pane opens to the right of that terminal and gets 40% of the width. All worktrees share it; `agentctl dev` loads its own app there.
+- With Herdr in a Rex terminal, the pane opens to the right of that terminal and gets 40% of the width. All worktrees share it; `hagos dev` loads its own app there.
 - With `backend = "rex"`, each worktree's window gets its own pane, right of the agent.
 
-Run `agentctl dev` again to load the app again. Outside Rex (the phone app, say), it opens the Mac's browser as before.
+Run `hagos dev` again to load the app again. Outside Rex (the phone app, say), it opens the Mac's browser as before.
 
-Ladybird keeps cookies and history in `~/.local/share/ladybird-terminal-profile`, so a login stays. The Rex actions below use the same profile. With `https = true`, agentctl gives Ladybird its CA (`--certificate`), as Ladybird does not read the keychain.
+Ladybird keeps cookies and history in `~/.local/share/ladybird-terminal-profile`, so a login stays. The Rex actions below use the same profile. With `https = true`, Hagos gives Ladybird its CA (`--certificate`), as Ladybird does not read the keychain.
 
 ## 3. Rex palette actions
 
@@ -61,6 +61,6 @@ For more, such as tab pickers, link pickers and a CLI that reads the page throug
 
 ## How it works
 
-Ladybird reads commands on its input as an escape sequence: `ESC _ ladybird;open;<url> ESC \` loads a URL. agentctl and the Rex actions send it with `rex send` or the terminal's `write` method. Nothing types into the page.
+Ladybird reads commands on its input as an escape sequence: `ESC _ ladybird;open;<url> ESC \` loads a URL. Hagos and the Rex actions send it with `rex send` or the terminal's `write` method. Nothing types into the page.
 
 In the app, `Ladybird` starts `Hub`, which is the program that runs in the pane, so that is the name Rex shows for it.

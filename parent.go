@@ -11,12 +11,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 )
 
 // Parent agents (#144): an agent splits a big task, starts children with
-// agentctl, waits for them with agentctl wait, and joins the work. A start
+// Hagos, waits for them with hagos wait, and joins the work. A start
 // from inside an agent's worktree is a child of that agent: it gets the
 // label parent=<the worktree>, and limits keep a parent from starting
 // without end.
@@ -25,9 +25,9 @@ const (
 	parentLabel = "parent"
 	// The agent's env: its own parent, and its autonomy, for the starts
 	// it makes.
-	parentEnv      = "AGENTCTL_PARENT"
-	autonomyEnv    = "AGENTCTL_AUTONOMY"
-	maxChildrenEnv = "AGENTCTL_MAX_CHILDREN"
+	parentEnv      = "HAGOS_PARENT"
+	autonomyEnv    = "HAGOS_AUTONOMY"
+	maxChildrenEnv = "HAGOS_MAX_CHILDREN"
 	// A child that started this long ago may still be starting: its row
 	// shows no agent or idle until its first turn.
 	childSettle = 2 * time.Minute
@@ -36,10 +36,10 @@ const (
 // parentName is the worktree of the agent this runs in, or "": the agent's
 // tab only, not the shell tab next to it, where you work.
 func parentName() string {
-	if os.Getenv(agentEnvVar) == "" {
+	if config.Getenv(agentEnvVar) == "" {
 		return ""
 	}
-	return os.Getenv("AGENTCTL_WORKTREE")
+	return config.Getenv("HAGOS_WORKTREE")
 }
 
 // isStart tells whether args start new work, not a command.
@@ -55,14 +55,14 @@ func childArgs(argv []string, o options) ([]string, error) {
 	if !childStart(argv, o) {
 		return argv, nil
 	}
-	if p := os.Getenv(parentEnv); p != "" {
+	if p := config.Getenv(parentEnv); p != "" {
 		return nil, fmt.Errorf("this agent was started by %s, and a child agent starts no agents of its own: do the work here, or tell %s what to split", p, p)
 	}
 	var extra []string
 	if o.labels[parentLabel] == "" {
 		extra = append(extra, "--label="+parentLabel+"="+parentName())
 	}
-	if level := os.Getenv(autonomyEnv); level != "" && !o.here {
+	if level := config.Getenv(autonomyEnv); level != "" && !o.here {
 		own, _ := o.set["autonomy"].(string)
 		switch {
 		case own == "":
@@ -102,7 +102,7 @@ func (a *app) checkChildren(argv []string) error {
 	// The parent's limit, from when it started: its worktree's own config
 	// or -c cannot raise it.
 	limit := a.cfg.MaxChildren
-	if n, err := strconv.Atoi(os.Getenv(maxChildrenEnv)); err == nil && n < limit {
+	if n, err := strconv.Atoi(config.Getenv(maxChildrenEnv)); err == nil && n < limit {
 		limit = n
 	}
 	if limit <= 0 {
@@ -124,7 +124,7 @@ func (a *app) checkChildren(argv []string) error {
 		}
 	}
 	if len(kids) >= limit {
-		return fmt.Errorf("%s has %d child agents already (max_children = %d): %s. Wait for them (agentctl wait --label %s=%s) and remove the ones that are done first",
+		return fmt.Errorf("%s has %d child agents already (max_children = %d): %s. Wait for them (hagos wait --label %s=%s) and remove the ones that are done first",
 			me, len(kids), limit, strings.Join(kids, ", "), parentLabel, me)
 	}
 	return nil
@@ -184,9 +184,9 @@ func stillWorking(r fleet.ListRow, sawWorking bool, now time.Time) bool {
 	return young && !sawWorking
 }
 
-const waitUsage = "usage: agentctl wait --label key=value [--label ...] [--timeout 2h] [-o json]"
+const waitUsage = "usage: hagos wait --label key=value [--label ...] [--timeout 2h] [-o json]"
 
-// waitCmd is agentctl wait: until no agent with the labels works any
+// waitCmd is hagos wait: until no agent with the labels works any
 // more (each is done, waits for an answer, or is gone), and none is
 // queued. Then it lists them.
 func (a *app) waitCmd(args []string) error {
@@ -250,7 +250,7 @@ func (a *app) waitCmd(args []string) error {
 			}
 		}
 		if len(mine) == 0 && len(working) == 0 {
-			return fmt.Errorf("no work with %s (agentctl list -o json shows the labels)", labelText(a.o.labels))
+			return fmt.Errorf("no work with %s (hagos list -o json shows the labels)", labelText(a.o.labels))
 		}
 		if len(working) == 0 {
 			return printWaited(mine, a.o.output == "json")
@@ -260,7 +260,7 @@ func (a *app) waitCmd(args []string) error {
 			last = now
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("still working after %s: %s (run agentctl wait again to go on waiting)", timeout, last)
+			return fmt.Errorf("still working after %s: %s (run hagos wait again to go on waiting)", timeout, last)
 		}
 		time.Sleep(waitEvery)
 	}

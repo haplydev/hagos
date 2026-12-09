@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/sent"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/sent"
 )
 
 // promptsMux takes prompts for its agents.

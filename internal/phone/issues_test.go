@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 func TestParseIssues(t *testing.T) {

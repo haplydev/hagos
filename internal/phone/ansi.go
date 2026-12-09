@@ -298,8 +298,8 @@ func linked(text string) string {
 // list number or a code line number.
 var hangRe = regexp.MustCompile(`^ *(?:[●⏺•*❯›>⎿└-] +|\d+[.)] +|\d+ [-+]? ?)?`)
 
-// UploadRe finds the pictures of .agentctl/uploads that a line talks about.
-var UploadRe = regexp.MustCompile(`\.agentctl/uploads/([\w.-]+\.(?:jpe?g|png|gif|webp))`)
+// UploadRe finds the pictures of .hagos/uploads that a line talks about.
+var UploadRe = regexp.MustCompile(`\.hagos/uploads/([\w.-]+\.(?:jpe?g|png|gif|webp))`)
 
 // ScreenHTML renders lines for the phone's screen. Each line is a block, and
 // a line that wraps goes on under where its text starts. A line that names a

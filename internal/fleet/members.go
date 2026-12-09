@@ -21,11 +21,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
+	"github.com/haplydev/hagos/internal/config"
 )
 
 // Members: machines that joined this hub by themselves, with an invite
-// (agentctl machine invite here, agentctl node join there). Nobody adds them
+// (hagos machine invite here, hagos node join there). Nobody adds them
 // by hand and they have no [machines.<label>] section, so any number of them
 // can come and go: VMs made from one image, short-lived cloud environments.
 // The hub keeps one small file per member and forgets a member that has been
@@ -233,7 +233,7 @@ func forgetMember(name string) error {
 
 // --- host keys of members ---
 
-// MembersKnownHosts is where agentctl keeps the ssh host keys of members,
+// MembersKnownHosts is where Hagos keeps the ssh host keys of members,
 // by node ID (HostKeyAlias): a new machine at an old one's tailnet address
 // never meets the old key, and short-lived machines do not fill your
 // ~/.ssh/known_hosts.
@@ -241,9 +241,9 @@ func MembersKnownHosts() string { return filepath.Join(config.StateDir(), "fleet
 
 // hostKeyAlias is the name a member's host key is kept under. ssh writes
 // host names in lower case, so it is lower case already.
-func hostKeyAlias(nodeID string) string { return "agentctl-node-" + strings.ToLower(nodeID) }
+func hostKeyAlias(nodeID string) string { return "hagos-node-" + strings.ToLower(nodeID) }
 
-// dropHostKeys forgets the host keys of a member that is gone: agentctl's,
+// dropHostKeys forgets the host keys of a member that is gone: Hagos',
 // and the one in ~/.ssh/known_hosts for its address, which Herdr's ssh and
 // yours use (a new machine may get that address).
 func dropHostKeys(m Member) {
@@ -284,9 +284,9 @@ func dropKnownHost(ctx context.Context, target string) {
 
 // runTool runs herdr or ssh-keygen for the hub's notes of its members.
 // Tests replace it; while they fake herdr's machine list
-// (AGENTCTL_MACHINES), the real tools never run.
+// (HAGOS_MACHINES), the real tools never run.
 var runTool = func(ctx context.Context, name string, args ...string) error {
-	if os.Getenv("AGENTCTL_MACHINES") != "" {
+	if config.Getenv("HAGOS_MACHINES") != "" {
 		return nil
 	}
 	if _, err := exec.LookPath(name); err != nil {
@@ -335,7 +335,7 @@ func SaveHerdrMachine(name string) error {
 		dropKnownHost(ctx, m.Saved)
 	}
 	// Herdr's ssh checks host keys strictly, and a member is new to this
-	// hub's ~/.ssh/known_hosts. Take its key on first contact, as agentctl
+	// hub's ~/.ssh/known_hosts. Take its key on first contact, as Hagos
 	// does: it just showed the tailnet who it is (join). Forgetting it
 	// removes the key again (dropHostKeys).
 	host, port := SSHHost(m.Target)
@@ -353,9 +353,9 @@ func SaveHerdrMachine(name string) error {
 }
 
 // herdrHere tells whether this hub has Herdr to save members in. The tests
-// fake Herdr with AGENTCTL_MACHINES.
+// fake Herdr with HAGOS_MACHINES.
 func herdrHere() bool {
-	if os.Getenv("AGENTCTL_MACHINES") != "" {
+	if config.Getenv("HAGOS_MACHINES") != "" {
 		return true
 	}
 	_, err := exec.LookPath("herdr")
@@ -515,7 +515,7 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 		}
 	} else {
 		if at < 0 {
-			return JoinAnswer{}, &JoinError{http.StatusForbidden, "this invite is not known here, is used up, or has run out: make a new one on the hub with agentctl machine invite"}
+			return JoinAnswer{}, &JoinError{http.StatusForbidden, "this invite is not known here, is used up, or has run out: make a new one on the hub with hagos machine invite"}
 		}
 		used := func(name string) bool {
 			// A group of an invite too, also of this one: --on <name> means
@@ -641,7 +641,7 @@ func (s *APIServer) handleLeave(w http.ResponseWriter, r *http.Request) {
 func HubAddr(s string) (host, port string, err error) {
 	s = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(s), "http://"), "/")
 	if s == "" || strings.ContainsAny(s, "/ \t") {
-		return "", "", fmt.Errorf("%q is not a hub address (its tailnet name or address, as agentctl machine invite printed it)", s)
+		return "", "", fmt.Errorf("%q is not a hub address (its tailnet name or address, as hagos machine invite printed it)", s)
 	}
 	if h, p, err := net.SplitHostPort(s); err == nil {
 		return h, p, nil
@@ -669,7 +669,7 @@ func JoinHub(ctx context.Context, addr string, req JoinRequest) (JoinAnswer, Hub
 		return JoinAnswer{}, Hub{}, err
 	}
 	if ans.Name == "" || ans.Name != MemberName(ans.Name) {
-		return JoinAnswer{}, Hub{}, fmt.Errorf("the hub gave a name agentctl cannot use (%q): is it a newer agentctl?", config.Truncate(ans.Name, 60))
+		return JoinAnswer{}, Hub{}, fmt.Errorf("the hub gave a name Hagos cannot use (%q): is it a newer Hagos?", config.Truncate(ans.Name, 60))
 	}
 	hub.Name, hub.Added = config.FirstNonEmpty(MemberName(ans.Hub), hub.Name), time.Now()
 	return ans, hub, nil

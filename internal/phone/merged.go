@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // The phone app's list of merged PRs: yours, in the repos this Mac knows
-// (as in agentctl repos), newest first. So a work Mac shows work PRs and a
-// home Mac home PRs. With auto_merge, agentctl merges the agents' PRs on its
+// (as in hagos repos), newest first. So a work Mac shows work PRs and a
+// home Mac home PRs. With auto_merge, Hagos merges the agents' PRs on its
 // own, and the agent is gone from the list. This is where you find them again.
 
 // MergedPR is one merged pull request.

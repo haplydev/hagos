@@ -16,12 +16,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/proxy"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/proxy"
 )
 
-// EventsHeartbeat is how often `agentctl node events` emits a keep-alive line.
+// EventsHeartbeat is how often `hagos node events` emits a keep-alive line.
 const EventsHeartbeat = 15 * time.Second
 
 // ReviewFinding is one finding of a review.
@@ -40,7 +40,7 @@ type WorktreeReview struct {
 	Findings []ReviewFinding `json:"findings,omitempty"`
 }
 
-// RemoteWorktree is a worktree agentctl made, as `node events` sends it.
+// RemoteWorktree is a worktree Hagos made, as `node events` sends it.
 type RemoteWorktree struct {
 	Name    string     `json:"name"`
 	Path    string     `json:"path"`
@@ -49,7 +49,7 @@ type RemoteWorktree struct {
 	GitHub  string     `json:"github,omitempty"` // owner/name on GitHub
 	Branch  string     `json:"branch"`
 	Task    *EventTask `json:"task,omitempty"`
-	// What an agentctl from before the review, blocked and done events
+	// What a Hagos from before the review, blocked and done events
 	// does not send.
 	Started time.Time       `json:"started,omitzero"`   // when the agent got its task
 	Born    time.Time       `json:"born,omitzero"`      // when git made the worktree: a new one at the same path has another
@@ -57,7 +57,7 @@ type RemoteWorktree struct {
 	Review  *WorktreeReview `json:"review,omitempty"`   // the review file, once it is written
 }
 
-// RemoteAgent is one running agent reported by `agentctl node events`.
+// RemoteAgent is one running agent reported by `hagos node events`.
 type RemoteAgent struct {
 	Pane       string `json:"pane"`
 	Name       string `json:"name"` // the worktree (what go takes)
@@ -73,7 +73,7 @@ type RemoteAgent struct {
 	PlanReady bool `json:"plan_ready,omitempty"`
 }
 
-// RemoteRoute is one dev-server route reported by `agentctl node events`.
+// RemoteRoute is one dev-server route reported by `hagos node events`.
 type RemoteRoute struct {
 	Host      string `json:"host"`
 	Name      string `json:"name"`
@@ -84,27 +84,27 @@ type RemoteRoute struct {
 	HTTPS     bool   `json:"https,omitempty"`
 }
 
-// NodeEvent is one line of `agentctl node events` output.
+// NodeEvent is one line of `hagos node events` output.
 type NodeEvent struct {
 	Protocol int           `json:"protocol"`
 	Agents   []RemoteAgent `json:"agents"`
 	Routes   []RemoteRoute `json:"routes"`
-	// The worktrees agentctl made here, for plugin events. nil from an
-	// agentctl that does not send them.
+	// The worktrees Hagos made here, for plugin events. nil from an
+	// Hagos that does not send them.
 	Worktrees   *[]RemoteWorktree `json:"worktrees,omitempty"`
 	UnreadRepos []string          `json:"unreadRepos,omitempty"` // repos whose worktrees are unknown now (not gone)
 	Error       string            `json:"error,omitempty"`       // herdr does not answer; the rest is not news
 	API         string            `json:"api,omitempty"`         // where the machine serves the node API, when it does
 	// What list -o json --all prints there, and its room (node info without
 	// tools and secrets): a hub's list, name lookups and placement read them
-	// from the watch instead of asking (view.go). nil from an agentctl that
+	// from the watch instead of asking (view.go). nil from a Hagos that
 	// does not send them.
 	Rows *[]ListRow `json:"rows,omitempty"`
 	Info *NodeInfo  `json:"info,omitempty"`
 }
 
 // WorktreeOf picks the worktree an agent is in from list: by path, or by
-// name when the machine's agentctl sends no path and the name is of one.
+// name when the machine's Hagos sends no path and the name is of one.
 func WorktreeOf(list []RemoteWorktree, path, name string) (RemoteWorktree, bool) {
 	var found []RemoteWorktree
 	for _, wt := range list {
@@ -151,7 +151,7 @@ func AgentEventType(old, cur string) string {
 	return ""
 }
 
-// Watch is the hub side of the watch service: it follows `agentctl node
+// Watch is the hub side of the watch service: it follows `hagos node
 // events` on every other machine, one stream each, and keeps the last state
 // of each. The stream comes from the machine's node API when it has one, else
 // over ssh. A machine that drops off is retried with backoff; on reconnect
@@ -222,7 +222,7 @@ func (fw *Watch) Start(cfg config.Config) {
 			for _, name := range fw.away.forgetGone(fw.isOnline, time.Now()) {
 				fmt.Printf("%s  forgot %s: it joined by itself and has been away longer than its invite allows\n", time.Now().Format("15:04:05"), name)
 				if work := fw.worktreesOf(name); len(work) > 0 {
-					fmt.Printf("%s  %s had %s: agentctl resume in the repo starts it again from origin\n", time.Now().Format("15:04:05"), name, strings.Join(work, ", "))
+					fmt.Printf("%s  %s had %s: hagos resume in the repo starts it again from origin\n", time.Now().Format("15:04:05"), name, strings.Join(work, ", "))
 				}
 			}
 			// herdr failing for a moment must not drop the machines it fills in.
@@ -361,7 +361,7 @@ func (fw *Watch) readLines(ctx context.Context, m Machine, via string, lines <-c
 				continue
 			}
 			if ev.Protocol != ProtocolVersion {
-				fw.setOffline(m.Name, fmt.Sprintf("speaks protocol %d, this hub %d: agentctl machine sync %s", ev.Protocol, ProtocolVersion, m.Name))
+				fw.setOffline(m.Name, fmt.Sprintf("speaks protocol %d, this hub %d: hagos machine sync %s", ev.Protocol, ProtocolVersion, m.Name))
 				return got, endProtocol
 			}
 			got = true
@@ -461,11 +461,11 @@ func (fw *Watch) followAPI(parent context.Context, m Machine) (bool, error) {
 	return got, nil
 }
 
-// followSSH reads the events of m from `agentctl node events` over ssh.
+// followSSH reads the events of m from `hagos node events` over ssh.
 func (fw *Watch) followSSH(parent context.Context, m Machine) bool {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	cmd := m.Cmd(ctx, false, m.AgentctlCommand(false, []string{"node", "events"}))
+	cmd := m.Cmd(ctx, false, m.HagosCommand(false, []string{"node", "events"}))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return false

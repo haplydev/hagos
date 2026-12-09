@@ -1,6 +1,6 @@
 {
-  "name": "agentctl",
-  "short_name": "agentctl",
+  "name": "Hagos",
+  "short_name": "Hagos",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0d1117",

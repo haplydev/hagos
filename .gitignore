@@ -1,5 +1,5 @@
 bin/
-/agentctl
+/hagos
 # go build in a plugin folder writes the plugin binary there, named as the folder
 /plugins/ask/ask
 /plugins/autopilot/autopilot

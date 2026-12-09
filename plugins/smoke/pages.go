@@ -45,7 +45,7 @@ section { border-top: 1px solid var(--line); margin-top: 16px; }
 var listPage = template.Must(template.New("list").Parse(`<!doctype html>
 <html lang="en"><head>` + style + `
 <title>Smoke</title></head><body><main>
-<p class="faint"><a href="../../../">agentctl</a></p>
+<p class="faint"><a href="../../../">Hagos</a></p>
 <h1>Smoke checks</h1>
 {{if not .}}<p>No checks yet. They come after a deploy (README, "Deploys").</p>{{end}}
 <ul>{{range .}}

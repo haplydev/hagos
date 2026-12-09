@@ -14,12 +14,12 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // target is one worktree we manage, found by agent name, branch or dir.
@@ -44,7 +44,7 @@ func (a *app) findWorktree(name string) (*git.Worktree, error) {
 			return &wt, nil
 		}
 	}
-	return nil, fmt.Errorf("no worktree matches %q (see agentctl list)", name)
+	return nil, fmt.Errorf("no worktree matches %q (see hagos list)", name)
 }
 
 // resolve finds a worktree by live agent name or workspace label (works from
@@ -204,10 +204,10 @@ func (a *app) list() error {
 		}
 	}
 	if waiting > 0 {
-		notes = append(notes, fmt.Sprintf("%d queued, waiting for room (agentctl queue)", waiting))
+		notes = append(notes, fmt.Sprintf("%d queued, waiting for room (hagos queue)", waiting))
 	}
 	if failed > 0 {
-		notes = append(notes, fmt.Sprintf("%d queued could not start (agentctl queue)", failed))
+		notes = append(notes, fmt.Sprintf("%d queued could not start (hagos queue)", failed))
 	}
 	if len(notes) > 0 {
 		fmt.Println()
@@ -404,7 +404,7 @@ func (a *app) goTo(args []string) error {
 		args = []string{name}
 	}
 	if len(args) != 1 {
-		return errors.New("usage: agentctl go <agent|branch>")
+		return errors.New("usage: hagos go <agent|branch>")
 	}
 	t, err := a.resolve(args[0])
 	if err != nil {
@@ -443,7 +443,7 @@ func (a *app) goTo(args []string) error {
 // when work would be lost; with it, it saves that work in a ref first.
 func (a *app) destroy(args []string) error {
 	// Run by destroyLater: give the agent that asked a moment to answer.
-	if d, err := time.ParseDuration(os.Getenv("AGENTCTL_DESTROY_DELAY")); err == nil {
+	if d, err := time.ParseDuration(config.Getenv("HAGOS_DESTROY_DELAY")); err == nil {
 		time.Sleep(d)
 	}
 	if len(args) == 0 && a.r != nil && a.r.Checkout != a.r.Primary {
@@ -457,7 +457,7 @@ func (a *app) destroy(args []string) error {
 		args = []string{name}
 	}
 	if len(args) != 1 {
-		return errors.New("usage: agentctl destroy <agent|branch> [--force] [--keep-branch]")
+		return errors.New("usage: hagos destroy <agent|branch> [--force] [--keep-branch]")
 	}
 	a.anyOptions = true
 	t, err := a.resolve(args[0])
@@ -472,7 +472,7 @@ func (a *app) destroy(args []string) error {
 
 	problems := lostWork(t, a.o.keepBranch)
 	if len(problems) > 0 && !a.o.force {
-		if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
+		if config.Getenv("HAGOS_DESTROY_DELAY") != "" { // nobody is left to read the output
 			notify(filepath.Base(t.path)+" was not destroyed", "It has work that would be lost: "+strings.Join(problems, "; "), "Ping", "")
 		}
 		return fmt.Errorf("%s has work that would be lost:\n  %s\nCommit and push it, or run again with --force (it saves the work in a ref first)",
@@ -499,7 +499,7 @@ func (a *app) destroy(args []string) error {
 		ref, err := saveWork(t)
 		if err != nil {
 			err = fmt.Errorf("could not save the work that would be lost, so %s stays: %w", filepath.Base(t.path), err)
-			if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" {
+			if config.Getenv("HAGOS_DESTROY_DELAY") != "" {
 				notify(filepath.Base(t.path)+" was not destroyed", err.Error(), "Ping", "")
 			}
 			return err
@@ -514,7 +514,7 @@ func (a *app) destroy(args []string) error {
 		why = "destroy --force"
 	}
 	err = a.removeWorktree(t, a.o.keepBranch, why)
-	if os.Getenv("AGENTCTL_DESTROY_DELAY") != "" { // nobody is left to read the output
+	if config.Getenv("HAGOS_DESTROY_DELAY") != "" { // nobody is left to read the output
 		if err != nil {
 			notify(filepath.Base(t.path)+" was not destroyed", err.Error(), "Ping", "")
 		} else {
@@ -534,7 +534,7 @@ func orName(branch, name string) string {
 // savedWorkRefs holds the work a forced destroy would have lost: one commit
 // per destroy, with the worktree's files (also uncommitted and untracked, not
 // ignored ones) on top of its HEAD, so unpushed commits are kept too.
-const savedWorkRefs = "refs/agentctl/destroyed"
+const savedWorkRefs = "refs/hagos/destroyed"
 
 // savedWorkDays: saveWork deletes saved work older than this.
 const savedWorkDays = 30
@@ -543,14 +543,14 @@ const savedWorkDays = 30
 // savedWorkRefs in the repo, without touching the worktree, and returns the
 // ref.
 func saveWork(t *target) (string, error) {
-	index := filepath.Join(os.TempDir(), fmt.Sprintf("agentctl-save-%d.index", os.Getpid()))
+	index := filepath.Join(os.TempDir(), fmt.Sprintf("hagos-save-%d.index", os.Getpid()))
 	defer os.Remove(index)
 	gitIndex := func(args ...string) (string, error) {
 		cmd := exec.Command("git", append([]string{"-C", t.path}, args...)...)
-		// agentctl makes the commit, and git may not know the user (a VM, CI).
+		// Hagos makes the commit, and git may not know the user (a VM, CI).
 		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+index,
-			"GIT_AUTHOR_NAME=agentctl", "GIT_AUTHOR_EMAIL=agentctl@localhost",
-			"GIT_COMMITTER_NAME=agentctl", "GIT_COMMITTER_EMAIL=agentctl@localhost")
+			"GIT_AUTHOR_NAME=Hagos", "GIT_AUTHOR_EMAIL=Hagos@localhost",
+			"GIT_COMMITTER_NAME=Hagos", "GIT_COMMITTER_EMAIL=Hagos@localhost")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), strings.TrimSpace(string(out)))
@@ -560,12 +560,12 @@ func saveWork(t *target) (string, error) {
 	if _, err := gitIndex("read-tree", "HEAD"); err != nil {
 		return "", err
 	}
-	// Not with ":!/.agentctl" in add: git refuses that when .agentctl is
+	// Not with ":!/.hagos" in add: git refuses that when .hagos is
 	// ignored (in a global gitignore, say), so it is taken out after.
 	if _, err := gitIndex("add", "-A", "--", ":/"); err != nil {
 		return "", err
 	}
-	if _, err := gitIndex("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ":/.agentctl"); err != nil {
+	if _, err := gitIndex("rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", ":/.hagos"); err != nil {
 		return "", err
 	}
 	tree, err := gitIndex("write-tree")
@@ -574,7 +574,7 @@ func saveWork(t *target) (string, error) {
 	}
 	name := filepath.Base(t.path)
 	commit, err := gitIndex("commit-tree", tree, "-p", "HEAD", "-m",
-		fmt.Sprintf("agentctl: work in %s (%s) when it was destroyed", name, config.OrDash(t.branch)))
+		fmt.Sprintf("hagos: work in %s (%s) when it was destroyed", name, config.OrDash(t.branch)))
 	if err != nil {
 		return "", err
 	}
@@ -586,9 +586,13 @@ func saveWork(t *target) (string, error) {
 	return ref, nil
 }
 
-// pruneSavedWork deletes saved work older than savedWorkDays.
+// oldSavedWorkRefs is savedWorkRefs from before the rename (agentctl).
+const oldSavedWorkRefs = "refs/agentctl/destroyed"
+
+// pruneSavedWork deletes saved work older than savedWorkDays, also what was
+// saved under the old name.
 func pruneSavedWork(primary string) {
-	out, _ := git.Run(primary, "for-each-ref", "--format=%(refname) %(committerdate:unix)", savedWorkRefs)
+	out, _ := git.Run(primary, "for-each-ref", "--format=%(refname) %(committerdate:unix)", savedWorkRefs, oldSavedWorkRefs)
 	old := time.Now().AddDate(0, 0, -savedWorkDays).Unix()
 	for line := range strings.Lines(out) {
 		ref, at, _ := strings.Cut(strings.TrimSpace(line), " ")
@@ -600,10 +604,10 @@ func pruneSavedWork(primary string) {
 
 func destroyLogPath() string {
 	_ = os.MkdirAll(config.LogDir(), 0o755)
-	return filepath.Join(config.LogDir(), "agentctl-destroy.log")
+	return filepath.Join(config.LogDir(), "hagos-destroy.log")
 }
 
-const destroyRequestFile = ".agentctl/destroy"
+const destroyRequestFile = ".hagos/destroy"
 
 // destroyRequestTTL (seconds): the watch service drops requests whose time is
 // further off than this, like old ones checked in to a branch.
@@ -627,7 +631,7 @@ func (a *app) destroyLater(t *target) error {
 	// worktree is something even a sandboxed agent may write. The service
 	// checks for lost work again, and a forced destroy saves it first.
 	// The service has the backend of the config. When this workspace is in
-	// another one (AGENTCTL_BACKEND), the service would not see it, so it is
+	// another one (HAGOS_BACKEND), the service would not see it, so it is
 	// not asked then.
 	if a.h.Name() == mux.Backend(a.cfg.Backend, "").Name() && watchServiceRunning() {
 		req, _ := json.Marshal(destroyRequest{NotBefore: time.Now().Add(8 * time.Second).Unix(), KeepBranch: a.o.keepBranch, Force: a.o.force})
@@ -652,13 +656,13 @@ func (a *app) destroyLater(t *target) error {
 		args = append(args, "--session", a.o.session)
 	}
 	if err := startDestroy(self, t.repo.Primary, args, "8s"); err != nil {
-		return fmt.Errorf("could not start the removal (a sandbox?): %w. Start the watch service (agentctl watch --install) or run agentctl destroy %s outside the sandbox", err, name)
+		return fmt.Errorf("could not start the removal (a sandbox?): %w. Start the watch service (hagos watch --install) or run hagos destroy %s outside the sandbox", err, name)
 	}
 	fmt.Print(done)
 	return nil
 }
 
-// startDestroy runs `agentctl destroy ...` detached, from dir, after delay.
+// startDestroy runs `hagos destroy ...` detached, from dir, after delay.
 func startDestroy(self, dir string, args []string, delay string) error {
 	log, err := os.OpenFile(destroyLogPath(), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
@@ -668,7 +672,7 @@ func startDestroy(self, dir string, args []string, delay string) error {
 	fmt.Fprintf(log, "\n%s  destroy %s\n", time.Now().Format("2006-01-02 15:04:05"), strings.Join(args[1:], " "))
 	cmd := exec.Command(self, args...)
 	cmd.Dir = dir // outside the worktree, so nothing there holds it
-	cmd.Env = append(os.Environ(), "AGENTCTL_DESTROY_DELAY="+delay)
+	cmd.Env = append(os.Environ(), "HAGOS_DESTROY_DELAY="+delay)
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // survives the workspace closing
 	if err := cmd.Start(); err != nil {
@@ -790,7 +794,7 @@ func teardownVars(t *target) map[string]string {
 }
 
 // lostWork lists uncommitted changes and commits that exist nowhere else.
-// Files agentctl wrote itself (env file, copied files) do not count.
+// Files Hagos wrote itself (env file, copied files) do not count.
 func lostWork(t *target, keepBranch bool) []string {
 	var problems []string
 	dirty := changedFiles(t)
@@ -883,8 +887,8 @@ func stopProcessesIn(dir string) int {
 	return stopped
 }
 
-// changedFiles lists uncommitted changes, leaving out files agentctl wrote
-// itself (env file, copied files, [files], .agentctl/).
+// changedFiles lists uncommitted changes, leaving out files Hagos wrote
+// itself (env file, copied files, [files], .hagos/).
 func changedFiles(t *target) []string {
 	ours := map[string]bool{t.cfg.EnvFile: true}
 	for _, f := range t.cfg.Copy {
@@ -906,7 +910,7 @@ func changedFiles(t *target) []string {
 			i++ // renames and copies are followed by the old path
 		}
 		path := e[3:]
-		if ours[path] || strings.HasPrefix(path, ".agentctl/") {
+		if ours[path] || strings.HasPrefix(path, ".hagos/") {
 			continue
 		}
 		files = append(files, path)
@@ -1041,7 +1045,7 @@ func (a *app) resolvePath(name string, wss []mux.Workspace, agents []mux.Agent, 
 	}
 	switch len(found) {
 	case 0:
-		return "", noMatchError(fmt.Sprintf("no agent or worktree matches %q (see agentctl list)", name))
+		return "", noMatchError(fmt.Sprintf("no agent or worktree matches %q (see hagos list)", name))
 	case 1:
 		return found[0], nil
 	}

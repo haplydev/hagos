@@ -1,7 +1,7 @@
 package main
 
 // The event log: every event the watch service finds, one JSON line each in
-// events.jsonl, also when no plugin asked for it. `agentctl events` reads
+// events.jsonl, also when no plugin asked for it. `hagos events` reads
 // it, so a program that was down can catch up from where it was.
 
 import (
@@ -18,9 +18,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 const (
@@ -47,7 +47,7 @@ func logEvent(ev pluginEvent) {
 		eventLogPruned = time.Now()
 		pruneEventLog(time.Now().Add(-eventLogKeep))
 	}
-	// One write of one line, so a line from another agentctl (a start
+	// One write of one line, so a line from another Hagos (a start
 	// that failed in a terminal) does not end up inside it.
 	f, err := os.OpenFile(eventLogFile(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -130,7 +130,7 @@ func parseSince(s string, now time.Time) (int64, error) {
 	return 0, fmt.Errorf("--since %q is not a cursor, a time (2026-11-21T07:00:00Z) or how long ago (90m, 24h, 7d)", s)
 }
 
-// eventsOutput is `agentctl events -o json`.
+// eventsOutput is `hagos events -o json`.
 type eventsOutput struct {
 	Events []pluginEvent `json:"events"`
 	Cursor string        `json:"cursor"` // --since for the next call
@@ -142,11 +142,11 @@ func printEvents(out eventsOutput) error {
 	return enc.Encode(out)
 }
 
-// eventsCmd is `agentctl events [--since <cursor>] [-o json]`: what happened
+// eventsCmd is `hagos events [--since <cursor>] [-o json]`: what happened
 // to the work, as the watch service wrote it down.
 func (a *app) eventsCmd(args []string) error {
 	if len(args) > 0 {
-		return errors.New("usage: agentctl events [--since <cursor | time | 24h>] [--label key=value] [-o json]")
+		return errors.New("usage: hagos events [--since <cursor | time | 24h>] [--label key=value] [-o json]")
 	}
 	if a.o.output != "" && a.o.output != "json" {
 		return fmt.Errorf("unknown output format %q (supported: json)", a.o.output)
@@ -184,7 +184,7 @@ func (a *app) eventsCmd(args []string) error {
 		return printEvents(out)
 	}
 	if len(evs) == 0 {
-		fmt.Println("No events. The watch service writes them down as they happen (agentctl watch --install).")
+		fmt.Println("No events. The watch service writes them down as they happen (hagos watch --install).")
 		if !watchServiceRunning() {
 			fmt.Println("! The watch service is not running.")
 		}
@@ -205,7 +205,7 @@ func (a *app) eventsCmd(args []string) error {
 	return tw.Flush()
 }
 
-// describe is the event's own facts on one line, for agentctl events.
+// describe is the event's own facts on one line, for hagos events.
 func (ev pluginEvent) describe() string {
 	pr := ""
 	if ev.PR != nil {

@@ -20,23 +20,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/proxy"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/proxy"
 )
 
 func TestMachineConfigLoads(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	if err := os.MkdirAll(filepath.Join(dir, "agentctl"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "hagos"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// The hub's config, then this machine's own, which wins.
 	write := func(name, text string) {
-		if err := os.WriteFile(filepath.Join(dir, "agentctl", name), []byte(text), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "hagos", name), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,7 +57,7 @@ func TestMachineConfigLoads(t *testing.T) {
 func TestSaveMachineConfig(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	path := filepath.Join(dir, "agentctl", "config.toml")
+	path := filepath.Join(dir, "hagos", "config.toml")
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	start := "harness = \"claude\"\n\n[machines.vm-1]\nmax_agents = 4\n\n[machines.\"10.0.0.1\"]\n\n[repos.myapp]\ndev = \"npm run dev\"\n"
 	if err := os.WriteFile(path, []byte(start), 0o644); err != nil {
@@ -97,18 +97,18 @@ var (
 	fleetBinErr  error
 )
 
-// fakeFleet builds agentctl, and makes ssh and herdr fakes: `ssh <host>`
+// fakeFleet builds Hagos, and makes ssh and herdr fakes: `ssh <host>`
 // runs the command with HOME=<root>/<host>, and herdr answers with
 // $HOME/agents.json. It returns the root.
 func fakeFleet(t *testing.T, hosts ...string) string {
 	t.Helper()
 	fleetBinOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "agentctl-fleet-bin")
+		dir, err := os.MkdirTemp("", "hagos-fleet-bin")
 		if err != nil {
 			fleetBinErr = err
 			return
 		}
-		fleetBin = filepath.Join(dir, "agentctl")
+		fleetBin = filepath.Join(dir, "hagos")
 		out, err := exec.Command("go", "build", "-o", fleetBin, ".").CombinedOutput()
 		if err != nil {
 			fleetBinErr = err
@@ -152,24 +152,24 @@ esac
 		home := filepath.Join(root, h)
 		_ = os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755)
 		data, _ := os.ReadFile(fleetBin)
-		if err := os.WriteFile(filepath.Join(home, ".local", "bin", "agentctl"), data, 0o755); err != nil {
+		if err := os.WriteFile(filepath.Join(home, ".local", "bin", "hagos"), data, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("FLEET", root)
-	t.Setenv("AGENTCTL_SSH", filepath.Join(bin, "ssh"))
+	t.Setenv("HAGOS_SSH", filepath.Join(bin, "ssh"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("SHELL", filepath.Join(root, "shell", "bash"))
 	t.Setenv("XDG_CONFIG_HOME", "")
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "hub-state"))
-	t.Setenv("AGENTCTL_PROTOCOL", "")
-	t.Setenv("AGENTCTL_HERDR_SESSION", "")
+	t.Setenv("HAGOS_PROTOCOL", "")
+	t.Setenv("HAGOS_HERDR_SESSION", "")
 	var list []fleet.HerdrMachine
 	for _, h := range hosts {
 		list = append(list, fleet.HerdrMachine{ID: "id-" + h, Label: h, Target: h, Session: "default", Enabled: true})
 	}
 	data, _ := json.Marshal(list)
-	t.Setenv("AGENTCTL_MACHINES", string(data))
+	t.Setenv("HAGOS_MACHINES", string(data))
 	return root
 }
 
@@ -196,7 +196,7 @@ func fakeRepo(t *testing.T, home, name, worktree string) string {
 
 func TestFakeFleet(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds agentctl")
+		t.Skip("builds Hagos")
 	}
 	root := fakeFleet(t, "vm-1", "vm-2")
 	fakeRepo(t, filepath.Join(root, "vm-1"), "myapp", "eng-1")
@@ -290,7 +290,7 @@ func TestFakeFleet(t *testing.T) {
 		// so vm-1 runs it, and vm-2 only knows of it.
 		hub := "[machines.vm-1]\n[machines.vm-2]\n[repos.myapp.loops.sentry]\nevery = \"2h\"\nprompt = \"x\"\nmachine = \"vm-1\"\n"
 		for _, h := range []string{"vm-1", "vm-2"} {
-			dir := filepath.Join(root, h, ".config", "agentctl")
+			dir := filepath.Join(root, h, ".config", "hagos")
 			_ = os.MkdirAll(dir, 0o755)
 			if err := os.WriteFile(filepath.Join(dir, config.HubConfigFile), []byte(hub), 0o644); err != nil {
 				t.Fatal(err)
@@ -320,11 +320,11 @@ func TestFakeFleet(t *testing.T) {
 			t.Fatal(err)
 		}
 		home := filepath.Join(root, "vm-1")
-		info, err := os.Stat(filepath.Join(home, ".config", "agentctl", "secrets.env"))
+		info, err := os.Stat(filepath.Join(home, ".config", "hagos", "secrets.env"))
 		if err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatalf("secrets.env: %v %v", info, err)
 		}
-		if env := readEnv(filepath.Join(home, ".config", "agentctl", "secrets.env")); env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat01-abc" {
+		if env := readEnv(filepath.Join(home, ".config", "hagos", "secrets.env")); env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat01-abc" {
 			t.Errorf("secrets = %v", env)
 		}
 		rc, _ := os.ReadFile(filepath.Join(home, ".bashrc"))
@@ -388,7 +388,7 @@ func TestFakeFleet(t *testing.T) {
 	})
 
 	t.Run("protocol", func(t *testing.T) {
-		cmd := vm1.Cmd(ctx, false, strings.Replace(vm1.AgentctlCommand(false, []string{"node", "info"}), "AGENTCTL_PROTOCOL="+strconv.Itoa(fleet.ProtocolVersion), "AGENTCTL_PROTOCOL=99", 1))
+		cmd := vm1.Cmd(ctx, false, strings.Replace(vm1.HagosCommand(false, []string{"node", "info"}), "HAGOS_PROTOCOL="+strconv.Itoa(fleet.ProtocolVersion), "HAGOS_PROTOCOL=99", 1))
 		out, err := cmd.CombinedOutput()
 		if err == nil || !strings.Contains(string(out), "machine sync") {
 			t.Errorf("a hub with another protocol: %v %s", err, out)
@@ -546,10 +546,10 @@ func TestMachineArgsNotParsed(t *testing.T) {
 func TestHubConfigForLeavesOutOtherAccounts(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", dir)
-	_ = os.MkdirAll(filepath.Join(dir, "agentctl"), 0o755)
+	_ = os.MkdirAll(filepath.Join(dir, "hagos"), 0o755)
 	text := "harness = \"claude\"\n\n[repos.camino]\naccount = \"work\"\ndev = \"secret work setup\"\n\n[repos.hobby]\ndev = \"npm run dev\"\n\n" +
 		"[pools.cloud]\ncreate = \"HCLOUD_TOKEN=secret hcloud server create\"\ndestroy = \"d\"\nmax = 1\n"
-	if err := os.WriteFile(filepath.Join(dir, "agentctl", "config.toml"), []byte(text), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "hagos", "config.toml"), []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	got, err := (&app{}).hubConfigFor(fleet.Machine{Name: "vm-1", Cfg: config.MachineConfig{Account: "personal"}})
@@ -566,11 +566,11 @@ func TestHubConfigForLeavesOutOtherAccounts(t *testing.T) {
 
 func TestPushBinary(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds agentctl")
+		t.Skip("builds Hagos")
 	}
 	root := fakeFleet(t, "vm-1")
 	vm1 := fleet.Machine{Name: "vm-1", Target: "vm-1"}
-	target := filepath.Join(root, "vm-1", ".local", "bin", "agentctl")
+	target := filepath.Join(root, "vm-1", ".local", "bin", "hagos")
 	// What a hub would push: its dist build for the machine (this host's
 	// binary under another name, since the fake machine is this host). Not
 	// the host's own OS/arch: for that pushBinary sends the running binary,
@@ -580,7 +580,7 @@ func TestPushBinary(t *testing.T) {
 		goarch = "arm64"
 	}
 	t.Setenv("HOME", filepath.Join(root, "hub"))
-	dist := filepath.Join(distDir(), "agentctl-linux-"+goarch)
+	dist := filepath.Join(distDir(), "hagos-linux-"+goarch)
 	_ = os.MkdirAll(filepath.Dir(dist), 0o755)
 	writeExe := func(path string, data []byte) {
 		if err := os.WriteFile(path, data, 0o755); err != nil {
@@ -600,7 +600,7 @@ func TestPushBinary(t *testing.T) {
 	if data, _ := os.ReadFile(target); !bytes.Equal(data, good) {
 		t.Error("the broken build replaced the working one")
 	}
-	if left, _ := filepath.Glob(filepath.Join(root, "vm-1", ".local", "bin", ".agentctl.*")); len(left) > 0 {
+	if left, _ := filepath.Glob(filepath.Join(root, "vm-1", ".local", "bin", ".hagos.*")); len(left) > 0 {
 		t.Errorf("temp files left: %v", left)
 	}
 

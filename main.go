@@ -15,13 +15,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/harness"
-	"github.com/hanse/agentctl/internal/mux"
-	"github.com/hanse/agentctl/internal/sent"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
+	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/sent"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -36,52 +36,52 @@ var subcommands = map[string]bool{
 	"notify": true, "archive": true, "hooks": true, "resume": true, "wait": true,
 }
 
-const cliUsage = `agentctl - start coding agents in Herdr, one git worktree per task
+const cliUsage = `hagos - start coding agents in Herdr, one git worktree per task
 
 Usage:
-  agentctl [options] [ISSUE | URL | PROMPT...]
-  agentctl list [-o wide]          running agents, and this repo's worktrees
+  hagos [options] [ISSUE | URL | PROMPT...]
+  hagos list [-o wide]          running agents, and this repo's worktrees
                                    (-o json: for programs)
-  agentctl repos                   the repos agentctl finds: agents, worktrees,
+  hagos repos                   the repos Hagos finds: agents, worktrees,
                                    autonomy and config of each
                                    (-o json: name, path and autonomy, for programs)
-  agentctl go <agent|branch>       focus an agent's Herdr workspace
-  agentctl next                    focus the next agent that needs you
-  agentctl ship [name]             push and open a PR (--draft: as a draft), and
+  hagos go <agent|branch>       focus an agent's Herdr workspace
+  hagos next                    focus the next agent that needs you
+  hagos ship [name]             push and open a PR (--draft: as a draft), and
                                    post the agent's replies to PR comments
-  agentctl feedback [name]         hand new PR comments and merge conflicts to
+  hagos feedback [name]         hand new PR comments and merge conflicts to
                                    the agent; not while a review goes first
                                    (--show: only print them, --all: also the
                                    ones it had)
                                    (auto_pr_feedback = true: automatic)
-  agentctl upload <file>...        put screenshots or videos on GitHub as
+  hagos upload <file>...        put screenshots or videos on GitHub as
                                    attachments; prints Markdown for a PR
-  agentctl gc [--all]              remove worktrees whose PR merged or closed
+  hagos gc [--all]              remove worktrees whose PR merged or closed
                                    (auto_gc = true: by itself, right after
                                    a merge, and every hour)
-  agentctl resume [name]           work from machines that are gone, pushed
+  hagos resume [name]           work from machines that are gone, pushed
                                    to origin: list it, or start it again
-  agentctl destroy [name]          stop the agent, run teardown, remove the
+  hagos destroy [name]          stop the agent, run teardown, remove the
                                    worktree and its branch
-  agentctl archive [--all]         what removed worktrees did: task, commits,
+  hagos archive [--all]         what removed worktrees did: task, commits,
                                    PR, cost, reviews, last reply, your
                                    messages; destroy and gc save it
                                    (archive show <name>[@machine]: one;
                                    -o json)
-  agentctl share [name]            open the worktree's app to your tailnet
+  hagos share [name]            open the worktree's app to your tailnet
                                    (tailscale serve); unshare turns it off
-  agentctl phone [off]             put the phone app on your tailnet: list agents,
+  hagos phone [off]             put the phone app on your tailnet: list agents,
                                    reply to them, start new work
-  agentctl show <picture>...       draw pictures in the terminal (--blocks: with
+  hagos show <picture>...       draw pictures in the terminal (--blocks: with
                                    colored blocks, for a terminal without graphics)
-  agentctl dev [agent|branch]      start the dev server in a "dev" tab and open
+  hagos dev [agent|branch]      start the dev server in a "dev" tab and open
                                    http://<agent>.<repo>.local (--no-open)
-  agentctl review [name]           a second agent (codex if installed) reviews the
+  hagos review [name]           a second agent (codex if installed) reviews the
                                    branch; --fix then sends the findings to the
                                    author, --send sends an existing review,
                                    --show prints it (-o json: the findings as
                                    fields)
-  agentctl loop [list]             prompts the watch service runs on a timer, each
+  hagos loop [list]             prompts the watch service runs on a timer, each
                                    run in a new worktree; show <loop> prints the
                                    unread reports, else the last result (--all:
                                    every one, -o json: every run with its
@@ -91,73 +91,73 @@ Usage:
                                    also when the loop is full, pause / resume <loop>,
                                    claim <what> (from a run: what it works on),
                                    add / remove <loop> turns on or off a loop
-                                   of the repo's .agentctl.toml or a template
-                                   in ~/.config/agentctl/loops
-  agentctl queue [list]            new work that waits for room (max_agents,
+                                   of the repo's .hagos.toml or a template
+                                   in ~/.config/hagos/loops
+  hagos queue [list]            new work that waits for room (max_agents,
                                    max_working); the watch service starts it,
                                    oldest first; start <n> starts one now,
                                    rm <n> drops it (rm --all: all of them)
-  agentctl digest [send|open]      the last morning summary of what changed in
+  hagos digest [send|open]      the last morning summary of what changed in
                                    your repos (the digest plugin,
                                    [plugins.digest]); send makes and sends one
                                    now (--dry-run: only print it), open shows
                                    its page with the pictures from the PRs,
                                    list the saved ones, show <id> one of them
                                    (-o json)
-  agentctl ask <question>          answer a question about your code: picks the
+  hagos ask <question>          answer a question about your code: picks the
                                    repos from their wikis, a read-only agent
                                    reads them (no worktree), and prints the
                                    answer with links to the files (the ask
                                    plugin, [plugins.ask]; --repo a,b: look
                                    there, -o json)
-  agentctl events                  what happened to the work, as the watch
+  hagos events                  what happened to the work, as the watch
                                    service wrote it down: started, blocked,
                                    done, review, pr, merged, closed, destroyed,
                                    failed, loop_run, deployed, deploy_failed
                                    (--since <cursor>: only what came after;
                                    --label key=value: only that work; -o json)
-  agentctl wait --label key=value  wait until no agent with the label works
+  hagos wait --label key=value  wait until no agent with the label works
                                    (each is done, waits, or is gone), then
                                    list them; for an agent that started
                                    children (--timeout 2h; -o json)
-  agentctl hooks token             the token a deploy tool sends to the watch
+  hagos hooks token             the token a deploy tool sends to the watch
                                    service's POST /hooks/deploy; made the
                                    first time (--new: a new one)
-  agentctl plugin [list]           the plugins: the ones that come with
-                                   agentctl, installed or not, and the ones
+  hagos plugin [list]           the plugins: the ones that come with
+                                   Hagos, installed or not, and the ones
                                    in the config ([plugins.<name>]); -o json.
                                    plugin <name> ... runs the plugin's own
-                                   commands (agentctl plugin slack setup)
-  agentctl notify                  show a notification here and on the phone,
+                                   commands (hagos plugin slack setup)
+  hagos notify                  show a notification here and on the phone,
                                    from JSON on stdin: title, body, and page
                                    (for plugins)
-  agentctl prompt [name] "<text>"  send a prompt to the agent in a worktree;
+  hagos prompt [name] "<text>"  send a prompt to the agent in a worktree;
                                    --wait waits until it is done and prints
                                    its reply ("-": the text from stdin)
-  agentctl info [name]             a worktree's path, branch, base, issue and
+  hagos info [name]             a worktree's path, branch, base, issue and
                                    agent (-o json: also its commits and diff
                                    size, cost, prompts and placeholders, PR
                                    feedback and review settings, whether a
                                    review runs or waits, and the agent's last
                                    reply)
-  agentctl config [edit]           show the config in use here (merged, with its
+  hagos config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
-  agentctl config init             let Claude study the repo and draft its config
-                                   (--local: <repo>/.agentctl.toml, --yes); copies
+  hagos config init             let Claude study the repo and draft its config
+                                   (--local: <repo>/.hagos.toml, --yes); copies
                                    an existing home or local config the other way
-  agentctl usage                   tokens, cost and plan limits of Claude Code,
+  hagos usage                   tokens, cost and plan limits of Claude Code,
                                    Codex, Pi and Antigravity on this machine,
-                                   agentctl or not, per day for 7 days (-o wide:
+                                   hagos or not, per day for 7 days (-o wide:
                                    30 days, -o json); --install sets it up for
                                    the installed agents (make install does),
                                    --uninstall turns plan-limit tracking off
-  agentctl doctor                  check the setup and say how to fix problems
-  agentctl completion zsh          print the zsh completion script
-  agentctl version                 print the agentctl version (also --version)
-  agentctl machine [list|add|sync|remove|tokens]
+  hagos doctor                  check the setup and say how to fix problems
+  hagos completion zsh          print the zsh completion script
+  hagos version                 print the hagos version (also --version)
+  hagos machine [list|add|sync|remove|tokens]
                                    your other machines: start work there with
                                    --on, and see it all here (docs/fleet-plan.md)
-  agentctl watch [--install]       notify when an agent needs you or is done,
+  hagos watch [--install]       notify when an agent needs you or is done,
                                    and serve the local names; --install runs it
                                    at login (--uninstall); --trust trusts its
                                    https CA in your keychain (--untrust)
@@ -166,14 +166,14 @@ Inside a worktree, [name] can be left out: the command uses that worktree.
 Elsewhere, leaving it out opens a picker.
 
 Examples:
-  agentctl -b my-idea              new worktree, agent without a task
-  agentctl ENG-123                 Linear or Sentry issue (the agent looks it up)
-  agentctl MYAPP-JS-19E            Sentry issue
-  agentctl github 30               GitHub issue of this repo (also #30, gh-30,
+  hagos -b my-idea              new worktree, agent without a task
+  hagos ENG-123                 Linear or Sentry issue (the agent looks it up)
+  hagos MYAPP-JS-19E            Sentry issue
+  hagos github 30               GitHub issue of this repo (also #30, gh-30,
                                    issue-30, owner/repo#30, an issue URL)
-  agentctl https://linear.app/...  issue by URL
-  agentctl "fix the flaky test"    free text prompt
-  agentctl --here ENG-123          work in the current checkout, no worktree
+  hagos https://linear.app/...  issue by URL
+  hagos "fix the flaky test"    free text prompt
+  hagos --here ENG-123          work in the current checkout, no worktree
 
 Options:
   --here              use the current checkout and branch, no new worktree
@@ -193,9 +193,9 @@ Options:
                       pi-coding-agent: off ... max)
   -f, --focus         focus the new tab in Herdr
   --attach FILE       give the agent a file with the task, like a screenshot
-                      (copied to .agentctl/uploads in the worktree; repeat
+                      (copied to .hagos/uploads in the worktree; repeat
                       for more files)
-  --ship              tell the agent to run agentctl ship when it is done
+  --ship              tell the agent to run hagos ship when it is done
                       (with --draft: as a draft); --no-ship turns off auto_ship
   --detach            do not wait for the worktree's setup: the work goes in
                       the queue and the watch service starts it within
@@ -210,14 +210,14 @@ Options:
   -n, --dry-run       show what would happen
   --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first)
   --keep-branch       (destroy) keep the git branch
-  --session NAME      herdr session to use (or AGENTCTL_HERDR_SESSION)
+  --session NAME      herdr session to use (or HAGOS_HERDR_SESSION)
   --now               start even when the machine is full (max_agents,
                       max_working), instead of putting the work in the queue
   --on MACHINE        run on another machine: a machine, a group, any or local
                       (default: default_machine, else this one). Names also
-                      take a machine: agentctl go eng-123@vm-1
+                      take a machine: hagos go eng-123@vm-1
 
-Config: ~/.config/agentctl/config.toml and <repo>/.agentctl.toml, and -c for one
+Config: ~/.config/hagos/config.toml and <repo>/.hagos.toml, and -c for one
 worktree (see README).
 `
 
@@ -232,7 +232,7 @@ type options struct {
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
 
 func parseArgs(argv []string) (options, error) {
-	o := options{session: os.Getenv("AGENTCTL_HERDR_SESSION")}
+	o := options{session: config.Getenv("HAGOS_HERDR_SESSION")}
 	for i := 0; i < len(argv); i++ {
 		a := argv[i]
 		value := func() (string, error) {
@@ -246,14 +246,14 @@ func parseArgs(argv []string) (options, error) {
 			return argv[i], nil
 		}
 		var err error
-		// agentctl machine and node have their own options (node join
+		// hagos machine and node have their own options (node join
 		// --name, --no-watch).
 		if len(o.args) == 0 && (a == "machine" || a == "machines" || a == "node") {
 			o.args = append(o.args, argv[i:]...)
 			return o, nil
 		}
-		// Anything after agentctl plugin <name> goes to the plugin, its
-		// options too: agentctl plugin lessons notes o/app -o json.
+		// Anything after hagos plugin <name> goes to the plugin, its
+		// options too: hagos plugin lessons notes o/app -o json.
 		if len(o.args) == 1 && (o.args[0] == "plugin" || o.args[0] == "plugins") && !strings.HasPrefix(a, "-") && a != "list" && a != "ls" {
 			o.args = append(o.args, argv[i:]...)
 			return o, nil
@@ -308,7 +308,7 @@ func parseArgs(argv []string) (options, error) {
 			o.renew = true
 		case "--since":
 			o.since, err = value()
-		case "--timeout": // agentctl wait
+		case "--timeout": // hagos wait
 			o.timeout, err = value()
 		case "--job": // set by the queue, for work started with --detach
 			o.job, err = value()
@@ -356,7 +356,7 @@ func parseArgs(argv []string) (options, error) {
 			o.branch, err = value()
 		case "--base":
 			o.base, err = value()
-		case "--wip": // agentctl resume: start from a wip ref on origin
+		case "--wip": // hagos resume: start from a wip ref on origin
 			o.wip, err = value()
 		case "-r", "--repo":
 			o.repo, err = value()
@@ -401,23 +401,29 @@ func parseArgs(argv []string) (options, error) {
 }
 
 func main() {
+	// Folders from when Hagos was agentctl move on the first run.
+	for _, err := range config.MoveOldDirs() {
+		if len(os.Args) < 2 || os.Args[1] != "__complete" {
+			fmt.Fprintln(os.Stderr, "hagos:", err)
+		}
+	}
 	if err := run(os.Args[1:]); err != nil {
 		if err != fleet.ErrAlreadyShown {
-			fmt.Fprintln(os.Stderr, "agentctl:", err)
+			fmt.Fprintln(os.Stderr, "hagos:", err)
 		}
 		os.Exit(1)
 	}
 }
 
-// ignoredKeys says that hub.toml has keys this agentctl skips: the hub that
-// wrote it has a newer agentctl.
+// ignoredKeys says that hub.toml has keys this Hagos skips: the hub that
+// wrote it has a newer Hagos.
 func ignoredKeys(keys []string) string {
-	return fmt.Sprintf("%s has keys this agentctl (%s) does not know, so they do nothing here: %s",
+	return fmt.Sprintf("%s has keys this Hagos (%s) does not know, so they do nothing here: %s",
 		config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)), version, config.ShowKeys(keys))
 }
 
-// updateNode is how a machine gets the hub's agentctl.
-const updateNode = "on the hub: agentctl machine sync (it updates agentctl here too)"
+// updateNode is how a machine gets the hub's Hagos.
+const updateNode = "on the hub: hagos machine sync (it updates Hagos here too)"
 
 // looseApp is the app for commands that must work when the config is broken:
 // with the defaults then, and the error to show.
@@ -460,14 +466,14 @@ func run(argv []string) error {
 		fmt.Println(version)
 		return nil
 	}
-	// A bare `agentctl` is most likely a mistake, not a request for an agent.
+	// A bare `hagos` is most likely a mistake, not a request for an agent.
 	if len(argv) == 0 || o.help || (len(o.args) > 0 && o.args[0] == "help") {
 		fmt.Print(usageText())
 		return nil
 	}
 	if len(o.set) > 0 {
 		if len(o.args) > 0 && (subcommands[o.args[0]] || strings.HasPrefix(o.args[0], "__")) {
-			return fmt.Errorf("-c sets options of new work, not of agentctl %s", o.args[0])
+			return fmt.Errorf("-c sets options of new work, not of Hagos %s", o.args[0])
 		}
 		if o.here {
 			return errors.New("-c is saved in the new worktree, and --here makes none; drop one of them")
@@ -490,6 +496,9 @@ func run(argv []string) error {
 			Uninstall: o.uninstall,
 			Output:    o.output,
 		}, o.args[1:], launchAgentAdapter{})
+	}
+	if len(o.args) > 0 && o.args[0] == "__migrate" { // make install: agentctl's services and worktrees
+		return migrateOldNames()
 	}
 	if len(o.args) > 0 && o.args[0] == "__install-usage" { // make install
 		return usage.Install(true, launchAgentAdapter{})
@@ -518,6 +527,11 @@ func run(argv []string) error {
 	}
 	cwd, _ := os.Getwd()
 	r, repoErr := git.Find(cwd)
+	if r != nil && !(len(o.args) > 0 && o.args[0] == "__complete") {
+		if _, err := migrateCheckout(r, r.Checkout); err != nil {
+			fmt.Fprintln(os.Stderr, "hagos:", err)
+		}
+	}
 	// Outside a repo only the global config applies.
 	cfgRepo := r
 	if cfgRepo == nil {
@@ -532,12 +546,12 @@ func run(argv []string) error {
 		err = nil
 	}
 	if err != nil {
-		return fmt.Errorf("%w\n(agentctl config edit and config init still work)", err)
+		return fmt.Errorf("%w\n(hagos config edit and config init still work)", err)
 	}
 	// Internal commands (completion, previews) would show it in the wrong place.
 	if !(len(o.args) > 0 && strings.HasPrefix(o.args[0], "__")) {
 		if len(cfg.Sources) == 0 {
-			fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (agentctl config init makes one)\n", config.Tilde(config.ConfigHome()))
+			fmt.Fprintf(os.Stderr, "warning: no config found in %s, using the defaults (hagos config init makes one)\n", config.Tilde(config.ConfigHome()))
 		}
 		if len(cfg.Ignored) > 0 {
 			fmt.Fprintf(os.Stderr, "warning: %s\n  → %s\n", ignoredKeys(cfg.Ignored), updateNode)
@@ -548,7 +562,7 @@ func run(argv []string) error {
 	}
 	a := &app{o: o, r: r, cfg: cfg, h: mux.New(cfg.Backend, o.session)}
 	if err := a.h.Installed(); err != nil {
-		return fmt.Errorf("%w; agentctl doctor checks the rest", err)
+		return fmt.Errorf("%w; hagos doctor checks the rest", err)
 	}
 
 	// A command for another machine goes there.
@@ -583,7 +597,7 @@ func run(argv []string) error {
 		case "config":
 			return a.configCmd(o.args[1:])
 		case "board":
-			return errors.New("board moved to a plugin: agentctl plugin whiteboard board [name] (make install builds agentctl-whiteboard)")
+			return errors.New("board moved to a plugin: hagos plugin whiteboard board [name] (make install builds hagos-whiteboard)")
 		case "prompt":
 			return a.promptCmd(o.args[1:])
 		case "info":
@@ -630,7 +644,7 @@ func run(argv []string) error {
 			return a.startAgentJob()
 		}
 	}
-	// A link agentctl does not know may be a plugin's (Slack, ...).
+	// A link Hagos does not know may be a plugin's (Slack, ...).
 	res, err := resolveLink(o.args, o.forceKind, cfg)
 	if err != nil {
 		return err
@@ -764,7 +778,7 @@ func (a *app) launch(task Task) error {
 			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
 		}
 		if a.o.wip != "" {
-			return fmt.Errorf("branch %s has a worktree here already (%s): the work from the old machine is not put in it. Remove it first (agentctl destroy), or start it under another name", branch, config.Tilde(wt.Path))
+			return fmt.Errorf("branch %s has a worktree here already (%s): the work from the old machine is not put in it. Remove it first (hagos destroy), or start it under another name", branch, config.Tilde(wt.Path))
 		}
 		return a.reuse(task, branch, label, wt.Path)
 	}
@@ -823,7 +837,7 @@ func (a *app) launch(task Task) error {
 			return fmt.Errorf("branch %s is checked out in the primary checkout; use --here", branch)
 		}
 		if a.o.wip != "" {
-			return fmt.Errorf("branch %s has a worktree here already (%s): the work from the old machine is not put in it. Remove it first (agentctl destroy), or start it under another name", branch, config.Tilde(wt.Path))
+			return fmt.Errorf("branch %s has a worktree here already (%s): the work from the old machine is not put in it. Remove it first (hagos destroy), or start it under another name", branch, config.Tilde(wt.Path))
 		}
 		return a.reuse(task, branch, label, wt.Path)
 	}
@@ -840,7 +854,7 @@ func (a *app) launch(task Task) error {
 	// git makes the worktree, not herdr: herdr would open a shell in it right
 	// away, before env and prepare are done (a fresh shell can trip mise, for
 	// example, into making a venv in a loop).
-	// agentctl resume: the branch from the commits of the wip ref; its
+	// hagos resume: the branch from the commits of the wip ref; its
 	// work that was not committed goes in once the worktree is there.
 	wipCommit := ""
 	if a.o.wip != "" {
@@ -873,7 +887,7 @@ func (a *app) launch(task Task) error {
 		trustRepoForAgents(a.r.Primary)
 	}
 	leftBehind := func(err error) error {
-		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: agentctl destroy %s", err, config.Tilde(path), fleet.HubName(slug))
+		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: hagos destroy %s", err, config.Tilde(path), fleet.HubName(slug))
 	}
 	if wipCommit != "" {
 		if err := git.ApplyWip(path, wipCommit); err != nil {
@@ -931,7 +945,7 @@ func (a *app) launch(task Task) error {
 		if err != nil {
 			return leftBehind(err)
 		}
-		// The env file is agentctl's; keep agents from committing it.
+		// The env file is Hagos'; keep agents from committing it.
 		_ = a.r.ExcludePath(path, a.cfg.EnvFile)
 	}
 	if err := config.WriteFiles(a.r, a.cfg, path, vars); err != nil {
@@ -960,7 +974,7 @@ func (a *app) launch(task Task) error {
 	}
 	ws := opened.Workspace.WorkspaceID
 
-	env["AGENTCTL_WORKTREE"] = slug // lets the agentctl skill know where it runs, and turns on /destroy
+	env["HAGOS_WORKTREE"] = slug // lets the Hagos skill know where it runs, and turns on /destroy
 	a.childEnv(env, task)
 	_, _ = ensureSkill()
 
@@ -1024,7 +1038,7 @@ func (a *app) launch(task Task) error {
 	}
 	fmt.Printf("  %-10s workspace %s %q: %s\n", a.h.Name(), ws, label, tabs)
 	if !a.o.focus {
-		fmt.Printf("\nJump in with: agentctl go %s\n", fleet.HubName(slug))
+		fmt.Printf("\nJump in with: hagos go %s\n", fleet.HubName(slug))
 	}
 	return nil
 }
@@ -1063,7 +1077,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 			if a.o.focus {
 				return a.h.Focus(ws, ag.TabID)
 			}
-			fmt.Printf("Jump in with: agentctl go %s\n", fleet.HubName(filepath.Base(path)))
+			fmt.Printf("Jump in with: hagos go %s\n", fleet.HubName(filepath.Base(path)))
 			return nil
 		}
 	}
@@ -1086,7 +1100,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 			}
 		}
 	}
-	env["AGENTCTL_WORKTREE"] = filepath.Base(path)
+	env["HAGOS_WORKTREE"] = filepath.Base(path)
 	a.childEnv(env, task)
 	_, _ = ensureSkill()
 	tab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), agentEnv(env))
@@ -1105,7 +1119,7 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	return nil
 }
 
-// herdrWorkspaceHere is the herdr workspace agentctl runs in, or "" outside
+// herdrWorkspaceHere is the herdr workspace Hagos runs in, or "" outside
 // herdr or when --session points at another session.
 func (a *app) herdrWorkspaceHere() string {
 	return a.h.Here()
@@ -1160,7 +1174,7 @@ func (a *app) launchHere(task Task) error {
 	if a.r.Checkout == a.r.Primary {
 		cfg.AutoShip = "" // ship only works on a worktree branch
 		dir = ""          // nothing archives the main checkout: no sent.jsonl there
-		// No plan there: git does not leave .agentctl/ out in the main
+		// No plan there: git does not leave .hagos/ out in the main
 		// checkout, and info shows no plan for it.
 		cfg.PlanGate = config.PlanGateOff
 	}
@@ -1179,7 +1193,7 @@ func (a *app) launchHere(task Task) error {
 // freeBranch gives branch, or branch-2, branch-3 and so on when the name is
 // taken: by a worktree in any known repo, by a folder under root, or (when
 // reopen is false) by a local or origin branch in this repo. Two worktrees
-// with one name make "agentctl ship name" ask which.
+// with one name make "hagos ship name" ask which.
 func (a *app) freeBranch(branch, root string, reopen bool) string {
 	hasBranch := func(b string) bool {
 		for _, ref := range []string{"refs/heads/", "refs/remotes/origin/"} {
@@ -1248,11 +1262,11 @@ func (a *app) freeBranch(branch, root string, reopen bool) string {
 	return branch
 }
 
-// usageText is usage with the harnesses agentctl knows.
+// usageText is usage with the harnesses Hagos knows.
 func usageText() string {
 	return strings.NewReplacer(
 		"{harness}", wrapFlagHelp("agent CLI to run (default: claude-code, or harness in the config): "+
-			strings.Join(harness.Names(), ", ")+". Other herdr agent kinds start too, but without the agentctl skill (old name: -a, --agent)"),
+			strings.Join(harness.Names(), ", ")+". Other herdr agent kinds start too, but without the Hagos skill (old name: -a, --agent)"),
 		"{model}", wrapFlagHelp("model the harness runs, as provider/model: anthropic/opus, openai/gpt-5.2-codex, google/gemini-4-neon. claude-code runs anthropic models, codex openai, antigravity google/anthropic/openai, "+
 			strings.Join(harness.AnyProvider(), ", ")+" any"),
 	).Replace(cliUsage)
@@ -1307,7 +1321,7 @@ func agentBaseName(base string) string {
 }
 
 // startAgent starts the configured agent in the background (see
-// startInBackground), so agentctl returns before the agent is ready.
+// startInBackground), so Hagos returns before the agent is ready.
 // The prompt it types goes in dir's sent.jsonl, so the archive does not
 // count it as yours.
 func (a *app) startAgent(dir, pane, base, prompt string) (name string, err error) {
@@ -1371,10 +1385,10 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 // quote and all. A longer prompt goes in a file.
 const maxTypedPrompt = 600
 
-// promptFile writes a long prompt to .agentctl/prompt-<agent>-<hash>.md in
+// promptFile writes a long prompt to .hagos/prompt-<agent>-<hash>.md in
 // the pane's folder (line breaks kept) and returns the short prompt to type.
 // The hash keeps each prompt in its own file, so a later prompt never changes
-// what an earlier one pointed at (the agentctl-review mod shows the file
+// what an earlier one pointed at (the hagos-review mod shows the file
 // where the short prompt is).
 func (a *app) promptFile(pane, agent, prompt string) (string, error) {
 	dir, err := a.h.PaneCwd(pane)
@@ -1383,12 +1397,12 @@ func (a *app) promptFile(pane, agent, prompt string) (string, error) {
 	}
 	data := []byte(strings.TrimSpace(prompt) + "\n")
 	sum := sha256.Sum256(data)
-	rel := ".agentctl/prompt-" + agent + "-" + hex.EncodeToString(sum[:4]) + ".md"
+	rel := ".hagos/prompt-" + agent + "-" + hex.EncodeToString(sum[:4]) + ".md"
 	if err := git.WriteIn(dir, rel, data, 0o644); err != nil {
 		return "", err
 	}
 	if r, err := git.Find(dir); err == nil {
-		_ = r.ExcludePath(dir, ".agentctl/")
+		_ = r.ExcludePath(dir, ".hagos/")
 	}
 	return "Your task is in " + rel + ". Read it and do what it says.", nil
 }

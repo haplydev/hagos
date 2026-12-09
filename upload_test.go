@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/phone"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 func TestGithubSlug(t *testing.T) {

@@ -12,10 +12,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/phone"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 //go:embed phone
@@ -115,7 +115,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 	})
 }
 
-// nodeAPI is this machine's node API (see fleet.APIServer): what `agentctl
+// nodeAPI is this machine's node API (see fleet.APIServer): what `hagos
 // node info`, `list -o json --all` and `node events` print, files for new
 // work, and the phone app's API, for the hubs that set this machine up.
 func (a *app) nodeAPI(rm *phone.Server) *fleet.APIServer {
@@ -147,7 +147,7 @@ func (a *app) attachNote(dir string) string {
 	return "\n\nThese files belong to the task. Look at them first: " + strings.Join(rels, ", ")
 }
 
-// agentctl phone puts the phone app on your tailnet; agentctl phone off
+// hagos phone puts the phone app on your tailnet; hagos phone off
 // takes it off.
 func (a *app) phone(args []string) error {
 	if len(args) == 1 && args[0] == "off" {
@@ -156,7 +156,7 @@ func (a *app) phone(args []string) error {
 		return nil
 	}
 	if len(args) > 0 {
-		return errors.New("usage: agentctl phone [off]")
+		return errors.New("usage: hagos phone [off]")
 	}
 	host, err := tailnetName()
 	if err != nil {
@@ -170,9 +170,9 @@ func (a *app) phone(args []string) error {
 	url := fmt.Sprintf("https://%s:%d", host, phone.TailPort)
 	fmt.Printf("The phone app is on your tailnet at\n\n  %s\n\n%s\n", url, terminalQR(url))
 	fmt.Println("Open it on your phone (with Tailscale on), then Share → Add to Home Screen.")
-	fmt.Println("Only your own Tailscale user gets in. Turn it off with: agentctl phone off")
+	fmt.Println("Only your own Tailscale user gets in. Turn it off with: hagos phone off")
 	if !watchServiceRunning() {
-		fmt.Println("\n! The watch service runs the app, and it is not running. Start it with: agentctl watch --install")
+		fmt.Println("\n! The watch service runs the app, and it is not running. Start it with: hagos watch --install")
 	}
 	fmt.Printf(`
 To start work from the share sheet (Linear, Sentry, Safari) or Siri, make a

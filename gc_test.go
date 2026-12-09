@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // agentMux has one workspace, on wt, with an agent in tab t1 and a
@@ -69,7 +69,7 @@ func autoGCEnv(t *testing.T, backend string) (a *app, m *agentMux, primary, wt s
 // worktree's branch, and whose gc runs at once. It counts both.
 func gcWatcher(t *testing.T, a *app, state *string) (ew *eventWatcher, lookups, runs *int) {
 	t.Helper()
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{})
 	lookups, runs = new(int), new(int)
 	defer func(f func(string, []string) (map[string]ghPR, error)) {
@@ -310,7 +310,7 @@ func TestAutoGCOneAtATime(t *testing.T) {
 // looked up, and no PR events come of it.
 func TestAutoGCLooksUpOnlyItsWorktrees(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{"fake": {"destroyed"}})
 	t.Cleanup(func() { events.set(map[string][]string{}) })
 	var asked []string
@@ -343,7 +343,7 @@ func TestAutoGCLooksUpOnlyItsWorktrees(t *testing.T) {
 // When GitHub cannot be asked, the last state stays and nothing is removed.
 func TestAutoGCLookupFails(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{})
 	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
 	state, fail := "OPEN", false

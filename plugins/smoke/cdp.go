@@ -53,7 +53,7 @@ type cdpMessage struct {
 
 // launch starts Chrome without a window, with a new empty profile.
 func launch(ctx context.Context, bin string) (*browser, error) {
-	dir, err := os.MkdirTemp("", "agentctl-smoke-")
+	dir, err := os.MkdirTemp("", "hagos-smoke-")
 	if err != nil {
 		return nil, err
 	}

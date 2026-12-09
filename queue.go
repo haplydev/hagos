@@ -17,11 +17,11 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/loop"
-	"github.com/hanse/agentctl/internal/store"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/store"
 )
 
 // The queue holds new work that found no room: every machine that may take
@@ -33,7 +33,7 @@ import (
 // The loop runner puts them in; when one's turn comes and this machine has
 // room, the queue sets Go, and the loop runner starts it on its next tick
 // (it writes the run's prompt then, from the newest results). It lives on the machine you started the work from
-// (the hub), which places it like `agentctl <task>` would.
+// (the hub), which places it like `hagos <task>` would.
 
 const (
 	queueStartTimeout = 30 * time.Minute // a start that takes longer was cut off
@@ -47,7 +47,7 @@ type queueItem struct {
 	Repo     string    `json:"repo"`
 	Primary  string    `json:"primary,omitempty"` // the repo here; "" when only another machine has it
 	On       string    `json:"on,omitempty"`      // --on as given
-	Args     []string  `json:"args"`              // agentctl's arguments, without --on, --repo and --session
+	Args     []string  `json:"args"`              // Hagos' arguments, without --on, --repo and --session
 	Task     string    `json:"task"`
 	Starting time.Time `json:"starting,omitzero"`
 	Failed   string    `json:"failed,omitempty"` // why it could not start; the watch service leaves it then
@@ -66,10 +66,10 @@ type queueState struct {
 	Items []*queueItem `json:"items"`
 }
 
-// The queue is in agentctl's state database (internal/store), so every
+// The queue is in Hagos' state database (internal/store), so every
 // change is one transaction: the CLI, the watch service and the phone
 // server can change it at the same time. It was in queue.json before; the
-// first agentctl that uses the database takes that in (importQueueJSON).
+// first Hagos that uses the database takes that in (importQueueJSON).
 
 // queueJSON is where the queue was before the state database.
 func queueJSON() string { return filepath.Join(config.StateDir(), "queue.json") }
@@ -93,7 +93,7 @@ func queueDB() (*sql.DB, error) {
 	return db, nil
 }
 
-// importQueueJSON moves the queue from queue.json, which an older agentctl
+// importQueueJSON moves the queue from queue.json, which an older Hagos
 // wrote, into the database. It runs once per database: the same
 // transaction notes that it ran. The file is kept, as queue.json.imported.
 func importQueueJSON(db *sql.DB, file string) error {
@@ -112,7 +112,7 @@ func importQueueJSON(db *sql.DB, file string) error {
 			read = true
 			old := &queueState{}
 			if err := json.Unmarshal(data, old); err != nil {
-				// The old agentctl read such a file as an empty queue too.
+				// The old Hagos read such a file as an empty queue too.
 				fmt.Fprintf(os.Stderr, "warning: %s is not a queue (%v); starting with an empty queue, the file is kept as %s.imported\n", config.Tilde(file), err, filepath.Base(file))
 			} else if err := writeQueue(tx, old); err != nil {
 				return err
@@ -321,9 +321,9 @@ func (a *app) enqueue(argv []string, repo, primary string, why *fleet.NoRoomErro
 		where = fmt.Sprintf("%d ahead of it", ahead)
 	}
 	fmt.Printf("Queued as #%d (%s). The watch service starts it when there is room.\n", it.ID, where)
-	fmt.Printf("agentctl queue lists the queue; agentctl queue start %d starts it now.\n", it.ID)
+	fmt.Printf("hagos queue lists the queue; hagos queue start %d starts it now.\n", it.ID)
 	if !watchServiceRunning() {
-		fmt.Fprintln(os.Stderr, "warning: the watch service is not running, so nothing starts it (agentctl watch --install)")
+		fmt.Fprintln(os.Stderr, "warning: the watch service is not running, so nothing starts it (hagos watch --install)")
 	}
 	return nil
 }
@@ -331,7 +331,7 @@ func (a *app) enqueue(argv []string, repo, primary string, why *fleet.NoRoomErro
 // detachOutput is what a start with --detach -o json prints.
 type detachOutput struct {
 	ID     string            `json:"id"`     // task.job in the started or failed event that follows
-	Queue  int               `json:"queue"`  // its number in agentctl queue
+	Queue  int               `json:"queue"`  // its number in hagos queue
 	Status string            `json:"status"` // queued
 	Repo   string            `json:"repo"`
 	Task   string            `json:"task"`
@@ -351,7 +351,7 @@ func (a *app) detach(argv []string, repo, primary string) error {
 		return errors.New("--detach starts the work later, so there is nothing to show with --dry-run")
 	}
 	if !watchServiceRunning() {
-		return errors.New("--detach needs the watch service, which starts the work (agentctl watch --install)")
+		return errors.New("--detach needs the watch service, which starts the work (hagos watch --install)")
 	}
 	task := strings.Join(a.o.args, " ")
 	if task == "" && a.o.branch != "" {
@@ -370,11 +370,11 @@ func (a *app) detach(argv []string, repo, primary string) error {
 		return json.NewEncoder(os.Stdout).Encode(detachOutput{ID: it.Job, Queue: it.ID, Status: "queued", Repo: repo, Task: it.Task, Labels: it.Labels})
 	}
 	fmt.Printf("Queued as #%d (job %s). The watch service starts it within about 10 seconds when there is room.\n", it.ID, it.Job)
-	fmt.Println("agentctl queue lists what waits; agentctl events shows how the start went.")
+	fmt.Println("hagos queue lists what waits; hagos events shows how the start went.")
 	return nil
 }
 
-// queueRow is one item of `agentctl queue list -o json`.
+// queueRow is one item of `hagos queue list -o json`.
 type queueRow struct {
 	*queueItem
 	Status string `json:"status"` // waiting, starting, failed
@@ -455,7 +455,7 @@ func (a *app) queueCmd(args []string) error {
 			return err
 		}
 		if len(ids) != 1 {
-			return errors.New("usage: agentctl queue start <n>")
+			return errors.New("usage: hagos queue start <n>")
 		}
 		return a.queueStartNow(ids[0])
 	}
@@ -464,13 +464,13 @@ func (a *app) queueCmd(args []string) error {
 
 func queueIDs(args []string) ([]int, error) {
 	if len(args) == 0 {
-		return nil, errors.New("which one? Give its number from agentctl queue")
+		return nil, errors.New("which one? Give its number from hagos queue")
 	}
 	var ids []int
 	for _, s := range args {
 		id, err := strconv.Atoi(strings.TrimPrefix(s, "#"))
 		if err != nil {
-			return nil, fmt.Errorf("%q is not a queue number (see agentctl queue)", s)
+			return nil, fmt.Errorf("%q is not a queue number (see hagos queue)", s)
 		}
 		ids = append(ids, id)
 	}
@@ -506,7 +506,7 @@ func (a *app) queueList() error {
 		fmt.Println("! " + f)
 	}
 	if len(failed) > 0 {
-		fmt.Println("  agentctl queue start <n> tries again, rm <n> drops it.")
+		fmt.Println("  hagos queue start <n> tries again, rm <n> drops it.")
 	}
 	for _, line := range poolSummary(fleet.PoolMachines()) {
 		fmt.Println(line)
@@ -518,7 +518,7 @@ func (a *app) queueList() error {
 		fmt.Println("This machine has no max_agents or max_working, so the watch service starts these right away.")
 	}
 	if !watchServiceRunning() {
-		fmt.Println("! The watch service is not running, so nothing starts them (agentctl watch --install).")
+		fmt.Println("! The watch service is not running, so nothing starts them (hagos watch --install).")
 	}
 	return nil
 }
@@ -537,7 +537,7 @@ func (a *app) queueStartNow(id int) error {
 		return err
 	}
 	if it == nil {
-		return fmt.Errorf("#%d is not in the queue, or is starting already (see agentctl queue)", id)
+		return fmt.Errorf("#%d is not in the queue, or is starting already (see hagos queue)", id)
 	}
 	if it.Loop != "" {
 		// The loop runner starts it, with the run's prompt.
@@ -550,7 +550,7 @@ func (a *app) queueStartNow(id int) error {
 		}
 		fmt.Printf("The watch service starts this run of loop %s within a few seconds.\n", it.Loop)
 		if !watchServiceRunning() {
-			fmt.Println("! The watch service is not running, so nothing starts it (agentctl watch --install).")
+			fmt.Println("! The watch service is not running, so nothing starts it (hagos watch --install).")
 		}
 		return nil
 	}
@@ -566,7 +566,7 @@ func (a *app) queueStartNow(id int) error {
 	}
 	self, err := os.Executable()
 	if err != nil {
-		self = "agentctl"
+		self = "hagos"
 	}
 	cmd := exec.Command(self, append(args, it.Args...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
@@ -575,7 +575,7 @@ func (a *app) queueStartNow(id int) error {
 		if runErr == nil {
 			st.remove(id)
 		} else if found := st.find(id); found != nil {
-			found.Starting, found.Failed = time.Time{}, "agentctl queue start failed; see its output"
+			found.Starting, found.Failed = time.Time{}, "hagos queue start failed; see its output"
 		}
 	})
 	if runErr != nil {
@@ -682,7 +682,7 @@ func (qr *queueRunner) startNext() {
 	}
 	for _, it := range st.Items {
 		if it.stuck(now) {
-			qr.fail(it, "its start was cut off; look for it in agentctl list before you start it again", "")
+			qr.fail(it, "its start was cut off; look for it in hagos list before you start it again", "")
 			continue
 		}
 		if !it.waiting() {
@@ -805,7 +805,7 @@ func (qr *queueRunner) fail(it *queueItem, why, out string) {
 	emitEvent(pluginEvent{Type: "failed", Machine: fleet.LocalName(), Repo: repo, Start: it.Task, Task: task, Error: why, Output: out})
 }
 
-// start runs it on m like `agentctl <task>` in a terminal, through your
+// start runs it on m like `hagos <task>` in a terminal, through your
 // login shell, so prepare commands find your tools. --on names the machine,
 // so it does not wait for room again.
 func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
@@ -842,9 +842,9 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 		qr.lastStart = time.Now()
 	}
 	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, it.Task)
-	out, err := config.AgentctlInShell(args).CombinedOutput()
+	out, err := config.HagosInShell(args).CombinedOutput()
 	if m.Cfg.Limited() {
-		qr.lastStart = time.Now() // the agent starts working after agentctl returns
+		qr.lastStart = time.Now() // the agent starts working after Hagos returns
 	}
 	if err != nil {
 		log := strings.TrimSpace(config.ShellNoise.ReplaceAllString(string(out), ""))

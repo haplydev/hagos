@@ -11,16 +11,16 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/git"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // Files that come with a task or a reply (--attach, and the photos of the
-// phone app) go into the worktree, in .agentctl/uploads/. The agent is told
+// phone app) go into the worktree, in .hagos/uploads/. The agent is told
 // where they are. Inside the worktree it can read them without asking, and
 // git does not see them.
 
-const UploadsDir = ".agentctl/uploads"
+const UploadsDir = ".hagos/uploads"
 
 // AttachFiles copies files into dir's uploads folder and returns where they
 // are now, relative to dir. A file that is not there is skipped with a
@@ -60,7 +60,7 @@ func WriteUpload(dir, name string, data []byte) (string, error) {
 		return "", err
 	}
 	if r, err := git.Find(dir); err == nil {
-		_ = r.ExcludePath(dir, ".agentctl/")
+		_ = r.ExcludePath(dir, ".hagos/")
 	}
 	return rel, nil
 }

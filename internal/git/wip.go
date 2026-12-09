@@ -11,18 +11,26 @@ import (
 
 // Work in progress on origin (step 4 of docs/fleet-scale-plan.md): a
 // machine that may be deleted any time pushes each worktree to
-// refs/agentctl/wip/<machine>/<branch> now and then, so the work can start
-// again on another machine (agentctl resume).
+// refs/hagos/wip/<machine>/<branch> now and then, so the work can start
+// again on another machine (hagos resume).
 
 // WipPrefix is where the wip refs are on origin.
-const WipPrefix = "refs/agentctl/wip/"
+const WipPrefix = "refs/hagos/wip/"
+
+// OldWipPrefix is where they were before the rename (agentctl). They are
+// still listed, resumed and deleted: the machine that pushed one may be gone,
+// and the ref is the only copy of its work.
+const OldWipPrefix = "refs/agentctl/wip/"
 
 // WipRef is the ref for branch's work on machine.
 func WipRef(machine, branch string) string { return WipPrefix + machine + "/" + branch }
 
-// SplitWipRef gives the machine and branch of a wip ref.
+// SplitWipRef gives the machine and branch of a wip ref, new or old.
 func SplitWipRef(ref string) (machine, branch string, ok bool) {
 	rest, ok := strings.CutPrefix(ref, WipPrefix)
+	if !ok {
+		rest, ok = strings.CutPrefix(ref, OldWipPrefix)
+	}
 	if !ok {
 		return "", "", false
 	}
@@ -46,7 +54,7 @@ func WipCommit(dir, message string, extra, never []string) (Wip, error) {
 	if err != nil {
 		return Wip{}, err
 	}
-	tmp, err := os.CreateTemp("", "agentctl-wip-index-*")
+	tmp, err := os.CreateTemp("", "hagos-wip-index-*")
 	if err != nil {
 		return Wip{}, err
 	}
@@ -122,7 +130,7 @@ type WipOnOrigin struct {
 
 // ListWip lists the wip refs on origin.
 func ListWip(dir string) ([]WipOnOrigin, error) {
-	out, err := RunCtx(dir, "ls-remote", "origin", WipPrefix+"*")
+	out, err := RunCtx(dir, "ls-remote", "origin", WipPrefix+"*", OldWipPrefix+"*")
 	if err != nil {
 		return nil, err
 	}

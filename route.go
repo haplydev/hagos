@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/mux"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 )
 
 // nameCommands take a worktree or agent name as their first argument, which
@@ -192,7 +192,7 @@ func (a *app) openRemoteApp(m fleet.Machine, name string) error {
 	host := config.HostName(row.Repo, row.Path)
 	url := cfg.WebURL(host)
 	if runtime.GOOS != "darwin" || !watchServiceRunning() {
-		fmt.Printf("The app runs on %s. Run agentctl watch here to open it as %s\n", m.Name, url)
+		fmt.Printf("The app runs on %s. Run hagos watch here to open it as %s\n", m.Name, url)
 		return nil
 	}
 	fmt.Printf("\n  %s   (on %s)\n\n", url, m.Name)
@@ -231,7 +231,7 @@ func hubOpensApp(setting string, warn io.Writer) bool {
 
 // hubBrowser is the browser setting for repo on this machine, which opens
 // the app of a worktree on another machine. cfg has the home config with
-// [repos.<repo>]; a clone of the repo here adds its .agentctl.toml.
+// [repos.<repo>]; a clone of the repo here adds its .hagos.toml.
 func (a *app) hubBrowser(repo string, cfg config.Config) string {
 	for _, kr := range config.KnownRepos(a.cfg) {
 		if kr.Name != repo {
@@ -267,7 +267,7 @@ func (a *app) startOn(p fleet.Placement, argv []string) (err error) {
 	}
 	if !info.HasRepo(repo) {
 		if a.o.dryRun {
-			return fmt.Errorf("%s does not have %s yet; without -n agentctl offers to clone it", m.Name, repo)
+			return fmt.Errorf("%s does not have %s yet; without -n Hagos offers to clone it", m.Name, repo)
 		}
 		if err := a.cloneOn(m, a.r); err != nil {
 			return err
@@ -421,7 +421,7 @@ func (a *app) cloneOn(m fleet.Machine, r *git.Repo) error {
 		return m.Run("node", "clone", origin, rel)
 	}
 	if !interactive() {
-		return fmt.Errorf("%s does not have %s. Clone it with: agentctl machine add %s", m.Name, r.Name, m.Name)
+		return fmt.Errorf("%s does not have %s. Clone it with: hagos machine add %s", m.Name, r.Name, m.Name)
 	}
 	if !config.Confirm(fmt.Sprintf("%s is not on %s. Clone it to ~/%s?", r.Name, m.Name, rel)) {
 		return errors.New("not started")

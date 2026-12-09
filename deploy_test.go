@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/fleet"
-	"github.com/hanse/agentctl/internal/git"
-	"github.com/hanse/agentctl/internal/store"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/store"
 )
 
 func TestHookToken(t *testing.T) {
@@ -86,7 +86,7 @@ type deployTest struct {
 
 func newDeployTest(t *testing.T) *deployTest {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{"fake": {"deployed", "deploy_failed"}})
 	prLooks = newPRLookLog()
 	t.Cleanup(func() { events.set(map[string][]string{}); deploysUsed.Store(false); prLooks = newPRLookLog() })
@@ -164,7 +164,7 @@ func TestDeployHookChecks(t *testing.T) {
 		{"an unknown field", `{"repo":"o/app","commit":"` + sha + `","sha":"x"}`, dt.token, 400, "unknown field"},
 		{"no repo", `{"commit":"` + sha + `"}`, dt.token, 400, "repo is needed"},
 		{"not owner/name", `{"repo":"app","commit":"` + sha + `"}`, dt.token, 400, "owner/name"},
-		{"a repo agentctl does not have", `{"repo":"o/other","commit":"` + sha + `"}`, dt.token, 400, "finds no repo o/other"},
+		{"a repo Hagos does not have", `{"repo":"o/other","commit":"` + sha + `"}`, dt.token, 400, "finds no repo o/other"},
 		{"no commit", `{"repo":"o/app"}`, dt.token, 400, "commit is needed"},
 		{"a short SHA", `{"repo":"o/app","commit":"abc123"}`, dt.token, 400, "full SHA"},
 		{"a bad previous", `{"repo":"o/app","commit":"` + sha + `","previous":"main"}`, dt.token, 400, "previous"},
@@ -262,7 +262,7 @@ func TestDeployEvents(t *testing.T) {
 	}
 
 	// A failed deploy does not change what is live. Its error is kept as
-	// the sender wrote it; agentctl events makes it safe to print.
+	// the sender wrote it; hagos events makes it safe to print.
 	ev = one(dt.deploy(`{"repo":"o/app","commit":"` + c4 + `","status":"failed","error":"boom\u001b[31m red"}`))
 	if ev.Type != "deploy_failed" || ev.Error != "boom\x1b[31m red" || ev.PRs != nil || ev.Deploy.Previous != c3 {
 		t.Errorf("failed: %+v", ev)
@@ -374,7 +374,7 @@ func TestDeploysSentAfterARestart(t *testing.T) {
 // worktree is gone, and the merged event has the commit.
 func TestMergedPRsKept(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	t.Setenv("AGENTCTL_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{"fake": {"merged"}})
 	t.Cleanup(func() { events.set(map[string][]string{}) })
 	pr := ghPR{Number: 7, State: "OPEN", URL: "https://github.com/o/app/pull/7", Title: "Fix it"}

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// event is what agentctl's event hook sends on stdin (the fields we use).
+// event is what Hagos' event hook sends on stdin (the fields we use).
 type event struct {
 	Type     string  `json:"type"`
 	Machine  string  `json:"machine"`
@@ -34,7 +34,7 @@ var hookBudget = 25 * time.Second
 
 // handleEvent sends a notification the first time a worktree costs more
 // than max_worktree_usd, and forgets the worktree when it is destroyed. An
-// error makes agentctl send the event again later: a notification that
+// error makes Hagos send the event again later: a notification that
 // failed is tried again. It is saved as sent after it went, so a state it
 // cannot save then gives a second one, not none.
 func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.Writer) error {
@@ -59,7 +59,7 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	}
 	// Events come one at a time per plugin, so no other hook sends the same
 	// notification while this one does. The lock is only for the watch,
-	// which writes the same state; it is not held while agentctl notify
+	// which writes the same state; it is not held while hagos notify
 	// waits for the phone.
 	key := ev.key()
 	st, err := lockedState(nil)
@@ -119,7 +119,7 @@ func lockedState(change func(*state) bool) (*state, error) {
 	return st, nil
 }
 
-// usd writes an amount like agentctl does: $30, $31.20.
+// usd writes an amount like Hagos does: $30, $31.20.
 func usd(v float64) string {
 	s := fmt.Sprintf("$%.2f", v)
 	return strings.TrimSuffix(s, ".00")

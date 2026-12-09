@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hanse/agentctl/internal/config"
-	"github.com/hanse/agentctl/internal/sent"
-	"github.com/hanse/agentctl/internal/usage"
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/sent"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 // claudeUser is a user line of a Claude Code log.
@@ -50,7 +50,7 @@ func TestYourMessages(t *testing.T) {
 		t.Errorf("no logs: %v %d", msgs, more)
 	}
 
-	task := "Your task is in .agentctl/prompt-eng-1-abcd1234.md. Read it and do what it says."
+	task := "Your task is in .hagos/prompt-eng-1-abcd1234.md. Read it and do what it says."
 	selfReview := "Before branch you/eng-1 goes out as a pull request, review your own change.\n\nRead the whole diff."
 	for _, p := range []struct{ from, text string }{{sent.FromStart, task}, {sent.FromSelfReview, selfReview}, {sent.FromPhone, "ship it"}} {
 		if err := sent.Record(wt, p.from, p.text); err != nil {
@@ -67,7 +67,7 @@ func TestYourMessages(t *testing.T) {
 		claudeUser("2026-12-01T10:07:00Z", "<task-notification>\n<task-id>b1</task-id> done</task-notification>"),
 		`{"type":"user","timestamp":"2026-12-01T10:08:00Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}`,
 		`{"type":"user","isSidechain":true,"message":{"role":"user","content":"a subagent's prompt"}}`,
-		// Sent by agentctl, with other line breaks than it sent.
+		// Sent by Hagos, with other line breaks than it sent.
 		claudeUser("2026-12-01T10:09:00Z", "Before branch you/eng-1 goes out as a pull request, review your own change. Read the whole diff."),
 		claudeUser("2026-12-01T10:10:00Z", "ship it"),
 		// Claude Code adds a note to a typed message.
@@ -84,7 +84,7 @@ func TestYourMessages(t *testing.T) {
 	// A reviewer of the same harness: none of it is yours. The default
 	// review prompt is too long to type, so it gets the short line.
 	writeLines(t, filepath.Join(logDir, "review-long.jsonl"),
-		claudeUser("2026-12-01T10:20:00Z", "Your task is in .agentctl/prompt-"+agentBaseName(reviewerBase(wt))+"-0a1b2c3d.md. Read it and do what it says."),
+		claudeUser("2026-12-01T10:20:00Z", "Your task is in .hagos/prompt-"+agentBaseName(reviewerBase(wt))+"-0a1b2c3d.md. Read it and do what it says."),
 		claudeUser("2026-12-01T10:21:00Z", "another prompt to the reviewer"))
 	writeLines(t, filepath.Join(logDir, "review.jsonl"),
 		claudeUser("2026-12-01T10:30:00Z", "Review the changes on branch you/eng-1 like a careful senior engineer."),
@@ -106,7 +106,7 @@ func TestYourMessages(t *testing.T) {
 	}
 
 	if msgs, _ := yourMessages("codex", wt, review); msgs != nil {
-		t.Errorf("codex, whose logs agentctl does not read: %v", msgs)
+		t.Errorf("codex, whose logs Hagos does not read: %v", msgs)
 	}
 }
 
