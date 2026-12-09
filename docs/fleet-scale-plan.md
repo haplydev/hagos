@@ -161,4 +161,4 @@ Step 0 answered the rest of this list (userspace mode, reused addresses, the ACL
 - A central server or database. The hub's notes of its members can be lost at any time.
 - Provider SDKs in agentctl. Pools run your commands.
 - Moving a running agent between machines. Step 4 starts the work again from what was pushed; it does not move a live session.
-- Sharing a fleet between several people.
+- Sharing a fleet between several people. In a team each person runs their own fleet on a shared tailnet, with their own tag (README: Machines, In a team; 2026-12-09).

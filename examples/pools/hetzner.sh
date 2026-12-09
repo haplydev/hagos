@@ -10,35 +10,59 @@
 #   idle    = "15m"
 #   account = "personal"    # its tokens go to the VM (agentctl machine tokens personal)
 #
-# Needs hcloud (with a context: hcloud context create), jq, and a Tailscale
-# API key in TAILSCALE_API_KEY (in ~/.zshrc or the like: the commands run in
-# your login shell). Each VM gets its own single-use, ephemeral auth key,
-# made here, so an agent that reads the VM's metadata finds a key that is
-# used up, and Tailscale drops the node by itself when the VM is gone.
+# Needs hcloud (with a context: hcloud context create), jq, and
+# tailscale-key.sh next to this script, which makes each VM its own
+# single-use, ephemeral auth key: it says which Tailscale key or OAuth client
+# to put in your env (in ~/.zshrc or the like: the commands run in your
+# login shell).
 #
 # Before the first VM: the Tailscale policy and the Hetzner firewall from
 # examples/cloud-init.yaml (tag:agent-vm may reach the hub's port 8401, and
 # nothing else on it).
+#
+# In a team, each person has their own hub and pools (README: Machines, In a
+# team). Set in your env:
+#   AGENTCTL_TAG=tag:agent-alice  your own tag, so others cannot reach your VMs
+#   AGENTCTL_OWNER=alice          when people share a Hetzner project: the VMs
+#                                 get the label agentctl-owner=alice, and
+#                                 destroy refuses a VM without your label
+# A Hetzner project per person needs no AGENTCTL_OWNER: its hcloud token sees
+# only your VMs, and the bill is yours.
 #
 # agentctl runs it with AGENTCTL_NAME (the VM's name), and for create also
 # AGENTCTL_HUB (the hub's tailnet address and port) and AGENTCTL_JOIN_TOKEN
 # (a one-use invite). destroy must also work for a VM that is not there:
 # create may have failed halfway.
 set -eu
+here=$(cd "$(dirname "$0")" && pwd)
 
 # Hetzner often has no room for a type in a place: try them in turn.
 TYPES="cx33 cx23 cpx32"
 LOCATIONS="hel1 nbg1 fsn1"
 IMAGE="ubuntu-24.04"
 FIREWALL="agent-vm-no-inbound" # no inbound rules: Tailscale needs none
-TAG="tag:agent-vm"
+TAG="${AGENTCTL_TAG:-tag:agent-vm}"
+OWNER="${AGENTCTL_OWNER:-}"
+
+# A Hetzner label value: up to 63 letters, digits, - _ and ., starting and
+# ending with a letter or digit.
+case "$OWNER" in
+*[!A-Za-z0-9._-]* | [._-]* | *[._-])
+	echo "AGENTCTL_OWNER must be letters, digits, - _ and . (like alice), not \"$OWNER\"" >&2
+	exit 2
+	;;
+esac
+if [ ${#OWNER} -gt 63 ]; then
+	echo "AGENTCTL_OWNER is longer than 63 characters" >&2
+	exit 2
+fi
 
 create() {
-	: "${TAILSCALE_API_KEY:?put a Tailscale API key in TAILSCALE_API_KEY}"
-	key=$(curl -fsS -u "$TAILSCALE_API_KEY:" -H 'Content-Type: application/json' \
-		https://api.tailscale.com/api/v2/tailnet/-/keys \
-		-d "{\"capabilities\":{\"devices\":{\"create\":{\"reusable\":false,\"ephemeral\":true,\"preauthorized\":true,\"tags\":[\"$TAG\"]}}},\"expirySeconds\":3600,\"description\":\"agentctl $AGENTCTL_NAME\"}" |
-		jq -r .key)
+	key=$("$here/tailscale-key.sh")
+	set -- --label agentctl-pool="${AGENTCTL_POOL:-hetzner}"
+	if [ -n "$OWNER" ]; then
+		set -- "$@" --label agentctl-owner="$OWNER"
+	fi
 	userdata=$(mktemp)
 	trap 'rm -f "$userdata"' EXIT
 	cat >"$userdata" <<EOF
@@ -59,7 +83,7 @@ EOF
 	for location in $LOCATIONS; do
 		for type in $TYPES; do
 			if hcloud server create --name "$AGENTCTL_NAME" --type "$type" --location "$location" --image "$IMAGE" \
-				--firewall "$FIREWALL" --label agentctl-pool="${AGENTCTL_POOL:-hetzner}" --user-data-from-file "$userdata"; then
+				--firewall "$FIREWALL" "$@" --user-data-from-file "$userdata"; then
 				return 0
 			fi
 			echo "no $type in $location, trying the next" >&2
@@ -70,7 +94,30 @@ EOF
 }
 
 destroy() {
-	if out=$(hcloud server delete "$AGENTCTL_NAME" 2>&1); then
+	target=$AGENTCTL_NAME
+	if [ -n "$OWNER" ]; then
+		# Only your own VM: a name is no proof in a shared project. Delete it
+		# by ID, so it is the VM that was checked.
+		# stderr apart: a warning there must not end up in the JSON.
+		errfile=$(mktemp)
+		if ! info=$(hcloud server describe "$AGENTCTL_NAME" -o json 2>"$errfile"); then
+			err=$(cat "$errfile")
+			rm -f "$errfile"
+			case "$err" in
+			*"not found"*) return 0 ;; # gone already, or never made
+			esac
+			echo "$err" >&2
+			return 1
+		fi
+		rm -f "$errfile"
+		owner=$(printf '%s' "$info" | jq -r '.labels["agentctl-owner"] // ""')
+		if [ "$owner" != "$OWNER" ]; then
+			echo "$AGENTCTL_NAME is not yours (agentctl-owner=\"$owner\", you are $OWNER): not deleting it" >&2
+			return 1
+		fi
+		target=$(printf '%s' "$info" | jq -r .id)
+	fi
+	if out=$(hcloud server delete "$target" 2>&1); then
 		return 0
 	fi
 	case "$out" in
