@@ -1231,7 +1231,7 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 			has = append(has, "the templates in "+config.Tilde(filepath.Join(config.ConfigHome(), "loops"))+" are "+strings.Join(names, ", "))
 		}
 		if len(has) == 0 {
-			return "", fmt.Errorf("%s has no loop called %s; make a template for it in %s (see the README)", r.Name, name, config.Tilde(filepath.Join(config.ConfigHome(), templateFile)))
+			return "", fmt.Errorf("%s has no loop called %s; make a template for it in %s (see https://github.com/haplydev/hagos/blob/main/docs/loops-and-queue.md#loops)", r.Name, name, config.Tilde(filepath.Join(config.ConfigHome(), templateFile)))
 		}
 		return "", fmt.Errorf("%s has no loop called %s; %s", r.Name, name, strings.Join(has, "; "))
 	}
