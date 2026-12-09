@@ -246,8 +246,9 @@ func parseArgs(argv []string) (options, error) {
 			return argv[i], nil
 		}
 		var err error
-		// agentctl machine has its own options.
-		if len(o.args) == 0 && (a == "machine" || a == "machines") {
+		// agentctl machine and node have their own options (node join
+		// --name, --no-watch).
+		if len(o.args) == 0 && (a == "machine" || a == "machines" || a == "node") {
 			o.args = append(o.args, argv[i:]...)
 			return o, nil
 		}

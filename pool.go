@@ -91,10 +91,16 @@ func (pr *poolRunner) init() {
 // not load (half edited) gives the pools it had last, so what they made is
 // still deleted.
 func (pr *poolRunner) pools() map[string]config.PoolConfig {
+	cfg, err := config.Load(&git.Repo{})
+	return pr.poolsIn(cfg, err == nil)
+}
+
+// poolsIn is pools for a config just loaded (loaded: it did load).
+func (pr *poolRunner) poolsIn(cfg config.Config, loaded bool) map[string]config.PoolConfig {
 	pr.mu.Lock()
 	defer pr.mu.Unlock()
 	pr.init()
-	if cfg, err := config.Load(&git.Repo{}); err == nil {
+	if loaded {
 		pr.last = cfg.Pools
 	}
 	return pr.last
