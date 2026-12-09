@@ -221,7 +221,7 @@ Options:
                       take a machine: hagos go eng-123@vm-1
 
 Config: ~/.config/hagos/config.toml and <repo>/.hagos.toml, and -c for one
-worktree (see README).
+worktree (see https://github.com/haplydev/hagos/blob/main/docs/configuration.md).
 `
 
 type options struct {

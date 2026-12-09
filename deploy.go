@@ -4,7 +4,7 @@ package main
 // that a repo was deployed, with POST /hooks/deploy on the watch service.
 // Hagos then sends a deployed event with the PRs that went live, which
 // it finds in its own table of merged PRs. Hagos knows no deploy tool.
-// See docs/deploy-plan.md and the README, "Deploys".
+// See docs/deploy-plan.md and docs/deploys.md.
 
 import (
 	"context"

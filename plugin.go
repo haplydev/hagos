@@ -556,7 +556,7 @@ func printPluginRows(w io.Writer, rows []pluginRow) {
 		fmt.Fprintln(w, p)
 	}
 	if notInConfig {
-		fmt.Fprintln(w, "\nTo turn one on, add [plugins.<name>] to "+config.Tilde(filepath.Join(config.ConfigHome(), "config.toml"))+" (README, Plugins).")
+		fmt.Fprintln(w, "\nTo turn one on, add [plugins.<name>] to "+config.Tilde(filepath.Join(config.ConfigHome(), "config.toml"))+" (https://github.com/haplydev/hagos/blob/main/docs/plugins.md).")
 	}
 	if missing {
 		fmt.Fprintln(w, "make install in the Hagos checkout builds the ones that come with Hagos.")

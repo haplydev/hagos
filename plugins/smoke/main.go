@@ -34,8 +34,8 @@ const usage = `hagos-smoke: the hagos plugin that checks the app after a deploy
   hagos-smoke describe       what this plugin can do
 
 Run them as hagos plugin smoke <command>. It needs Hagos' deployed
-event (README, "Deploys"), and Chrome or Chromium. Turn it on in
-~/.config/hagos/config.toml:
+event (https://github.com/haplydev/hagos/blob/main/docs/deploys.md)
+and Chrome or Chromium. Turn it on in ~/.config/hagos/config.toml:
 
   [plugins.smoke]
   wait = 30            # seconds after the deploy before the check; default 30

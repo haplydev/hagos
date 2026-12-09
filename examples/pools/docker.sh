@@ -1,5 +1,6 @@
 #!/bin/sh
-# A pool of Docker containers for Hagos (README: Machines, Pools), on any Docker
+# A pool of Docker containers for Hagos
+# (https://github.com/haplydev/hagos/blob/main/docs/machines.md), on any Docker
 # host the hub can reach with the docker CLI (DOCKER_HOST, a context). In
 # the hub's ~/.config/hagos/config.toml:
 #
@@ -16,7 +17,8 @@
 # runs in it. Or set TS_AUTHKEY to a reusable, ephemeral, tagged key with a
 # short expiry, used for all of them.
 #
-# In a team (README: Machines, In a team): HAGOS_TAG=tag:agent-alice, and
+# In a team (https://github.com/haplydev/hagos/blob/main/docs/machines.md#in-a-team):
+# HAGOS_TAG=tag:agent-alice, and
 # HAGOS_OWNER=alice when people share a Docker host: containers get the
 # label hagos-owner=alice, and destroy refuses one without it.
 set -eu

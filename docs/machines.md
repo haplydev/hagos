@@ -1,0 +1,122 @@
+# Machines and fleets
+
+Run agents on other machines too, like Linux VMs that never sleep, and keep using Hagos from your Mac as before. Every machine runs its own Hagos, Herdr server and watch service, and keeps its own worktrees, ports, reviews and destroys; it keeps working when your Mac sleeps. Your Mac (the hub) talks to them through their node API (below), and with `ssh <machine> hagos ...` over one shared connection each for the rest. A hub is any machine with `[machines.<label>]` sections in its config, so a Linux machine can be one too. The machines are Herdr's saved machines, so they also show in your Herdr sidebar. More in [docs/fleet-plan.md](fleet-plan.md).
+
+## Set one up
+
+Create an Ubuntu VM with [`examples/cloud-init.yaml`](../examples/cloud-init.yaml) (it joins your tailnet), store the tokens its agents use once per account, then add it:
+
+```sh
+hagos machine tokens personal                                  # once: Claude, GitHub, ... tokens, in your keychain
+hagos machine add dev@vm-1 --group hetzner --account personal
+```
+
+`machine add` runs `herdr machine add` (which installs Herdr there), copies Hagos over (`make install` builds it for Linux), gives the machine your config and the tokens of its account, installs the skill and the watch service (a systemd user service), puts `~/.local/bin` in PATH in `~/.bashrc` (a new Ubuntu has it only in login shells, and agents would not find `claude`), offers to install Claude Code and to clone the repos you have here, and runs `doctor` there. It asks before it installs anything, and running it again only does what is missing.
+
+It also writes `[machines.<label>]` with its ssh `target` to your config: a machine is part of the fleet when it has that section, so machines you saved for herdr alone are left alone. On a second Mac, copy the section over (or run `machine add` there too). The machine also gets your git name and email (agents commit) and your `~/.claude/CLAUDE.md` when it has none. Nobody logs in on the machine: Claude uses `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) and git push and gh use `GH_TOKEN`, loaded from `~/.config/hagos/secrets.env` by the shell agents run in. Linear and Sentry tools that log in through a browser do not work there; give their API keys instead.
+
+## Where work goes
+
+`--on` takes a machine, a group, `any` (the least busy) or `local`. Without it, work goes to `default_machine` (a machine or a group; this machine when not set), and when that is full (`max_agents`, `max_working`) or offline, to the least busy machine that has the repo cloned (under its `repos_dirs`). Cloned a repo here after `machine add`? Run `machine add` again: it offers to clone it. The choice is printed (`→ vm-2 (3/8 agents, load 1.2)`).
+
+Before work starts on a machine with `max_agents` or `max_working`, that machine is asked for room: it counts its agents and the starts it already said yes to, one ask at a time, and says yes or that it is full; then the next machine is asked. So two starts at once (or two hubs) never put more on a machine than its limit. A yes that no start uses (the start failed on the hub) is given back, or runs out after 5 minutes. When every machine is full, the work waits in the [queue](loops-and-queue.md#queue). Machines with `sleeps = true` come last. `repos = ["myapp"]` in a machine's section limits it to those repos. A repo with `account = "work"` only goes to machines with that account, so work code stays on work machines:
+
+```toml
+default_machine = "hetzner"
+
+[machines.vm-1]          # the label in herdr machine list
+group = "hetzner"
+account = "personal"
+max_agents = 8
+
+[machines.hanse-mbp]     # this Mac, by its short host name (or [machines.local])
+account = "work"
+
+[repos.camino]
+account = "work"
+default_machine = "local"
+```
+
+Work started on a machine gets this checkout's `copy` files (`.env` and the like) and your branch prefix.
+
+## Day-to-day across machines
+
+`list` shows every machine's agents with a `MACHINE` column (a machine that does not answer shows what it had, marked offline). Names find their machine: `hagos ship eng-123` works when eng-123 is on vm-1, and `eng-123@vm-1` says it outright. `next` goes through all machines. Any command takes `--on vm-1` to run there (`hagos gc --on vm-1`, `hagos doctor --all`).
+
+The watch service follows the other machines: notifications for their agents (click one to go there), and their apps on local names, `https://eng-123.myapp.local`, carried over ssh. Two Macs can both be hubs: the one nobody has used for 10 minutes keeps quiet. With the [ntfy plugin](plugins.md#ntfy) notifications also go to your phone through [ntfy](https://ntfy.sh): from a Mac only when nobody has used it for 10 minutes, from a Linux hub always. Like every plugin it only counts in a machine's own config, not in the config a hub sends it. An agent on another machine that waits right after it started (a trust or login prompt) gets a notification too.
+
+`list`, `next`, names and placement read what the watch service here already knows: the machines send their rows and room with their events, so a command waits for no machine. A machine the watch does not know yet (just added, no first event yet) is asked, and so is every machine when the watch service does not run. A machine the watch knows is down is skipped at once. `go` asks the machine's Herdr to focus the agent; pick the machine in Herdr's sidebar if it does not show.
+
+Not on Linux machines: the whiteboard plugin (Whiteboard is a Mac app).
+
+## Keep them current
+
+`make install` builds Hagos for Linux too; `make sync` (or `hagos machine sync`) copies it, the config and the tokens to every machine. The new Hagos only replaces the old one once it arrived whole and runs there, and sync never goes back to an older build than a machine has (another Mac synced a newer one) unless you pass `--force`.
+
+A machine gets your config without the `[repos.<name>]` sections it does not take (a work repo's setup stays off a personal VM), stamped with where it came from; when two Macs sync, the last one wins, and sync says so. It lands in `~/.config/hagos/hub.toml` there. The machine's own `config.toml` is read after it and wins, and sync never touches it, so put settings for that machine only (`[plugins.ntfy]`, its loops) there. A key in `hub.toml` that the machine's Hagos does not know yet (the hub has a newer one) is skipped: every command there warns about it, and so does `hagos doctor`, until a sync brings the newer Hagos. A loop with such a key does not run there (the key may limit it), and `hagos loop list` says why. A key the machine's own `config.toml` does not know is still an error, as it is likely a typo. A machine with an older Hagos says so instead of doing the wrong thing.
+
+`hagos machine list` shows them all. `hagos machine remove vm-1` refuses while it has work that exists nowhere else (uncommitted, or commits not pushed); delete the VM after that.
+
+## Machines that join by themselves
+
+For machines you do not want to add one by one (VMs made from one image, machines that live for one task), make an invite on the hub and let them come:
+
+```sh
+hagos machine invite --group pool --account personal --tokens --max-agents 2 --uses any --ttl 7d --forget 10m
+# on the machine, as the user agents run as; the invite prints this line:
+curl -fsS http://100.64.0.1:8401/v1/join/install | HAGOS_JOIN_TOKEN=<token> sh
+```
+
+The machine needs only your tailnet. The line fetches a script from the hub that installs Herdr and Claude Code with their own installers when they are missing, puts the hub's Hagos in `~/.local/bin` and joins. Join then takes the setup from the hub: its config (as `machine sync` gives it), your git identity and `~/.claude/CLAUDE.md`, the skill, and with `--tokens` the tokens of the invite's account. Without `--tokens` the machine gets no tokens from the hub; bring them another way (an image, `machine sync`). The watch service there asks the hub every 3 minutes and takes what changed: a new config, new tokens, and a new build of Hagos when `make install` made one here (it swaps the binary and starts again; agents keep running). So `make sync` is not needed for machines that joined. Where Hagos is there already, `hagos node join 100.64.0.1:8401 <token>` does the same without the script. Repos that came with the image are trusted for Claude when the first worktree is made in them, since nobody is there to answer Claude's trust question.
+
+The hub's watch service lets it in, gives it a free name (`box`, then `box-2`; `--name` asks for one), and it is a machine like the others: `--on pool`, `list`, notifications, local names. The hub also saves it as a Herdr machine, so Herdr's sidebar shows its workspaces; when it is forgotten or removed, that goes too. It has no `[machines.<label>]` section: group, account, limits and `--repos` come from the invite, and `machine list` marks it `(joined)`. Joining again changes nothing and uses up nothing, so run it on every boot. The token can also come from `HAGOS_JOIN_TOKEN`, or from stdin with `-`. Where there is no systemd (a container), join with `--no-watch` and run `hagos watch` yourself.
+
+An invite counts for one machine and one hour unless you say otherwise (`--uses 5`, `--uses any`, `--ttl 7d`). The token is shown once and only its hash is kept; `hagos machine invite list` shows the invites that still count and `hagos machine invite revoke <id|all>` takes them back (machines that joined stay). With `--forget 10m` the hub forgets a member it has seen offline that long, so machines that are deleted do not pile up in `list`; it counts only time its watch service was looking, so a Mac that slept does not forget its machines. Without `--forget` a member stays until `hagos node leave` there or `hagos machine remove` here. The hub's watch service must run (it listens on the tailnet address, port 8401, once there is an invite), and with your own Tailscale ACL the machines must be allowed to reach that port on the hub: join, leave and the setup are the only things it answers a machine that is not its hub: the install script to anyone who may reach the port, a build to a valid invite or a member, the setup to a member, and tokens only to a member whose invite had `--tokens`. All of it goes over Tailscale, which encrypts it. How it came about, and what is next: [docs/fleet-scale-plan.md](fleet-scale-plan.md).
+
+## Work outlives the machine
+
+A machine that joined with `--forget` may be deleted any time, so its watch service pushes each worktree to origin every 5 minutes, at `refs/hagos/wip/<machine>/<branch>`: the commits, and on top of them the work that is not committed (new files too, not ignored ones) and the task it was started with. It pushes only when something changed, never `.hagos/context.md` (private messages a task may come with), and never touches the worktree, its index or the branch. What it pushes is more than the code: the task text, long prompts you typed (`.hagos/prompt-*.md`) and files not committed. Anyone who can read origin can read the ref, so it does not push work of a public GitHub repo (and says so in the watch log). `hagos node leave` pushes first too, and `destroy` removes the ref. When the hub forgets such a machine, its watch log names the work it had.
+
+In the repo on the hub, `hagos resume` lists the work on origin, and `hagos resume <name>` (or `<name>@<machine>`, with `--on` and the other start options) starts it again: the branch from the commits, the rest as changes that are not committed, the same task, and a note to the agent that it takes over. It refuses while the machine is still in the fleet (pass `--force` if it is gone without the hub knowing), and removes the old ref once the agent runs again: a start that is queued, only shown (`-n`) or fails keeps it. This does not move a live session: the new agent starts from what was pushed, up to 5 minutes old.
+
+## Pools: machines made for the queue
+
+A pool makes machines when work waits and no machine has room, and deletes them when they are idle. Hagos knows no cloud: it runs your commands. In the hub's `config.toml`:
+
+```toml
+[machines.local]
+max_agents = 4                # work waits only when this machine has a limit
+
+[pools.hetzner]
+create  = "~/.config/hagos/pools/hetzner.sh create"
+destroy = "~/.config/hagos/pools/hetzner.sh destroy"
+max     = 4                   # machines at once
+max_agents = 2                # per machine
+idle    = "15m"               # default 15m
+boot    = "15m"               # how long create and join may take (default 15m)
+account = "personal"
+# repos = ["myapp"]           # only for these repos; max_working works too
+```
+
+When queued work finds no room and a pool may take it (`--on` not given, `any`, or the pool's name; the repo's `account`; the pool's `repos`), the hub's watch service makes a one-use invite and runs `create` with `HAGOS_NAME` (a new name like `hetzner-k3x9a2`), `HAGOS_HUB` (the hub's tailnet address and port) and `HAGOS_JOIN_TOKEN` in the environment. The machine boots, joins (`--name $HAGOS_NAME`) and is a member in the group named like the pool, with the pool's account, limits and `--forget 10m`, and the account's tokens when the hub has them (`hagos machine tokens personal`). The queue starts the work there, and clones the repo there first without asking. It makes one machine per `max_agents` (or `max_working`) waiting items, up to `max`; a pool with no limit per machine makes one. `--on hetzner` sends work to the pool's machines, and waits in the queue until one has room. `hagos queue` says what the pools do (`pool hetzner: 1 machine on the way`, or why `create` failed), and a failed `create` is tried again after 2 minutes. `max` should follow how much your Claude account may run at once, not your cloud budget.
+
+A pool machine with no agents and no worktrees for `idle` is asked if it has given room for a start (every start there takes such a claim, also with `--on`); when it has not, it is taken out of the fleet and gets `destroy`, with `HAGOS_NAME`. A worktree keeps the machine, also when its agent is done, so no work is lost: `hagos destroy` (or gc) frees it. So do one that did not join and come online within `boot`, one that left the fleet (forgotten after 10 minutes away, or `machine remove`), and one whose `create` failed, as it may be half made. So `destroy` must also work when the machine is not there. A `destroy` that fails is tried again, and after 5 tries you get a notification to delete it by hand. What the pools made is in `~/.local/state/hagos/fleet/pools.json`, so a watch service that starts again still deletes it. The commands run in your login shell, as a terminal would, so they find `hcloud`, `fly` or `docker`. Pools are only read from the hub's own `config.toml`, as `[pools.<name>]` tables: not from a repo's `.hagos.toml`, and the config the hub gives its machines leaves them out.
+
+Examples, each with `create` and `destroy`: [Hetzner](../examples/pools/hetzner.sh) (with a list of types and places to try, as Hetzner is often full), [Docker](../examples/pools/docker.sh) and [Fly](../examples/pools/fly.sh) (both with [container-boot.sh](../examples/pools/container-boot.sh)). Each machine gets its own single-use Tailscale key from [tailscale-key.sh](../examples/pools/tailscale-key.sh), made with your Tailscale API key or OAuth client.
+
+## Node API, tunnels and headless backends
+
+**Node API.** `machine add` and `machine sync` tell a machine which hub this is: its node on your tailnet. The watch service there then serves a small HTTP API on its tailnet address, port 8401, to those hubs only (`tailscale whois` says which node calls). The hub uses it for the watch service's stream of events (server-sent events, which also carry the rows of `list` and the room for placement), `machine list`, asking for room before a start, the files of `--attach` and the phone's photos when work starts there, and the phone app's view of the agents there. When a machine has no API (an older Hagos, no Tailscale, or a Tailscale ACL that does not let the hub reach port 8401: allow `tcp:8401` to `tag:agent-vm` next to ssh) or it does not answer, the hub uses ssh as before, and tries the API again 30 seconds later when nothing listened there (its watch service starting again), else 10 minutes later; `hagos machine list` shows which one (`VIA`) and why. Commands with a terminal (`go`, `ship`, `destroy`, starting work) and the apps on local names still go over ssh. `hagos machine remove --purge` also takes the hubs off the machine.
+
+**Machines the hub cannot reach (`--tunnel`).** For a sandbox with no inbound connections (Tailscale userspace mode, behind NAT) or no tailnet at all, join with `hagos node join --tunnel <hub> <token>`. The hub mints a member bearer token, and the machine's watch service keeps one outbound connection open to `GET /v1/tunnel` on the hub: it streams its events up that connection and receives commands and node API requests down it (`hagos machine list` shows `VIA` as `tunnel`). To accept connections from machines outside the tailnet, set `api_listen = "127.0.0.1:8401"` in the hub's `config.toml` behind a TLS reverse proxy or Tailscale Funnel (the hub keeps listening on its tailnet address too, and `api_listen` is never synced to nodes). Joining without Tailscale requires `https://` (or a localhost address) so tokens and commands are never sent in clear text.
+
+**Machines without Herdr (`backend = "plain"`).** A container that runs agents headlessly needs no terminal multiplexer. Set `backend = "plain"` in `config.toml` or `HAGOS_BACKEND=plain` in the environment: Hagos runs each agent as a detached plain process (passing `-p` to `claude`/`pi`/`agy`, `exec` to `codex`, and preserving start flags on follow-up prompts with `-c`/`exec resume --last`) and logs its output to `~/.local/state/hagos/plain/panes/` so `ReadScreen` still works. With `HAGOS_BACKEND=plain`, the join install script also skips installing Herdr.
+
+## In a team
+
+Each person runs their own fleet: their own hub (their Mac, or a small VM), their own pools, and their own tokens (`hagos machine tokens`, with a Claude token from their own seat and their own GitHub token). Machines get the hub's git identity and `~/.claude/CLAUDE.md`, so commits and PRs are theirs. Only the tailnet, and maybe the cloud account, is shared, and Hagos needs no setting for it. What needs care:
+
+- **Tailscale.** Agents run with sudo and the machines hold your tokens, so nobody else may reach them. Give each person a tag (`tag:agent-alice`) that only they may reach and ssh to, and let those machines reach only each other and port 8401 on that person's hub. No grant may give all members `*`. The policy, with tests that make Tailscale refuse a change that lets Bob in, is in [`examples/cloud-init.yaml`](../examples/cloud-init.yaml).
+- **Keys for pools.** Only Tailscale admins may make auth keys. An admin makes each person an OAuth client with the `auth_keys` scope and only their tag. Put its ID and secret in `TAILSCALE_OAUTH_CLIENT_ID` and `TAILSCALE_OAUTH_CLIENT_SECRET`, and the tag in `HAGOS_TAG`. The example pools make one single-use key per machine with it, and the client cannot make machines with anyone else's tag.
+- **The cloud account.** Best is one project (Hetzner) or app (Fly) per person: your token sees only your machines, and the bill is yours. In a shared Hetzner project or Docker host, set `HAGOS_OWNER=alice`: the machines get the label `hagos-owner=alice`, and `destroy` refuses a machine without it.
+- **What it does not give.** No view of the whole team's agents, and no limit across people: each pool's `max` is the only one. When someone leaves, remove their tag, their OAuth client and their machines.

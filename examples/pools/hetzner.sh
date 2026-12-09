@@ -1,5 +1,6 @@
 #!/bin/sh
-# A pool of Hetzner Cloud VMs for Hagos (README: Machines, Pools). In the hub's
+# A pool of Hetzner Cloud VMs for Hagos
+# (https://github.com/haplydev/hagos/blob/main/docs/machines.md). In the hub's
 # ~/.config/hagos/config.toml:
 #
 #   [pools.hetzner]
@@ -20,8 +21,9 @@
 # examples/cloud-init.yaml (tag:agent-vm may reach the hub's port 8401, and
 # nothing else on it).
 #
-# In a team, each person has their own hub and pools (README: Machines, In a
-# team). Set in your env:
+# In a team, each person has their own hub and pools
+# (https://github.com/haplydev/hagos/blob/main/docs/machines.md#in-a-team).
+# Set in your env:
 #   HAGOS_TAG=tag:agent-alice  your own tag, so others cannot reach your VMs
 #   HAGOS_OWNER=alice          when people share a Hetzner project: the VMs
 #                                 get the label hagos-owner=alice, and

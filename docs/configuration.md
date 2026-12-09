@@ -1,0 +1,52 @@
+# Configuration, ports and setup
+
+Config files, per-worktree options, port allocation, shell completion, `hagos doctor`, and migrating from `agentctl`.
+
+## Config
+
+`hagos config init` sets up a new repo: Claude studies it read-only (dependencies, dev server, ports, database, settings a second copy needs), drafts a `[repos.<name>]` section with a comment on each choice, Hagos checks that it loads, shows it and asks before writing it to the home config (`--local` writes `<repo>/.hagos.toml` instead, to share with the team; `--yes` skips the question). It takes a few minutes. The old file is kept as `.bak`. If the repo already has config, init first asks whether to improve it (Claude starts from it and keeps what you wrote) or start over. If the home config has `[repos.<name>]` and you run `config init --local`, Hagos offers to copy that section to `<repo>/.hagos.toml` as it is, without Claude. The other way works too: `config init` without `--local` offers to copy `<repo>/.hagos.toml` into the home config. The file you copy from is not changed.
+
+`hagos config` prints the config in use for the current repo (`--repo NAME` for another), merged from all files, and lists the files it came from. `hagos config edit` opens the home config in `$EDITOR`.
+
+Config lives in `~/.config/hagos/config.toml` (top level for all repos, `[repos.<name>]` sections per repo) and `<repo>/.hagos.toml`, which wins. One worktree can have its own options on top (`-c`, below). See [`examples/config.toml`](../examples/config.toml) for all keys and an example repo setup. Keep your own repo setups in the home folder config, not in this repo.
+
+### Options for one worktree (`-c`)
+
+`-c key=value` sets a config option for the new worktree only, like `git -c`. Repeat it for more:
+
+```sh
+hagos -c auto_pr_feedback=false -c auto_review=false -b renovate/foo "Review this branch."
+```
+
+The value is TOML: `false`, `2`, `["coderabbitai"]`. A single word needs no quotes (`-c auto_ship=draft`), and `-c env.TENANT=acme` sets one key of a table. Hagos saves them, and they win over the config files, so the watch service (`auto_pr_feedback`, `auto_review`, `auto_merge`, ...) and every command for that worktree follow them. `--ship` and `--no-ship` are saved too, as `auto_ship`. They go when Hagos removes the worktree, and a new worktree Hagos makes starts without old ones. After a `git worktree remove` by hand they stay, and a worktree you make by hand at the same path gets them. To change them, start in the same branch again with another `-c`, or edit the file: it is in `~/.local/state/hagos/worktrees`, and `hagos config` in the worktree lists it. It is not in the worktree itself, as some options are commands that run outside an agent's sandbox, and neither the agent nor the branch may set those. New work you start from inside the worktree does not take them over. They also follow work in the queue (`--detach`) and on another machine (`--on`). `-c` does not go with `--here`, which makes no worktree.
+
+These keys are for the machine or the whole repo, so `-c` refuses them: `plugins`, `pools`, `machines`, `repos_dirs`, `default_repo`, `new_repos_dir`, `worktree_dir`, `loops`, `proxy_port`, `https_port`, `account`, `default_machine`, `backend`, `env_file`, and `repos` and `path`.
+
+### Template placeholders
+
+Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{url}` (`https://eng-123.myapp.local`, or `http://` without `https = true`, or the tailnet address while shared), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's env files, and in prompts `{id}` and `{notes}`.
+
+## Ports
+
+Without config, Hagos reads `PORT` and `*_PORT` from the env files in the primary checkout (the `copy` files, `env_file`, `.env.example`, `.env.sample`, `.env.development`) and uses them as base ports. The main checkout keeps the base ports. Each worktree gets the lowest free slot N, starting at 1, and its ports are base + `N * port_stride` (default 10).
+
+Ports for shared services (one Postgres, one Redis, ...) are not moved. Hagos knows them by name only: a key that contains `PG`, `POSTGRES`, `DB`, `DATABASE`, `REDIS`, `MYSQL`, `MONGO`, `RABBIT`, `AMQP`, `KAFKA`, `SMTP`, `SFTP`, `SSH`, `ELASTIC` or `MEMCACHE` (any case, anywhere in the name) is left alone. Set `[ports]` to control it exactly.
+
+## Completion
+
+zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_hagos`); elsewhere run `hagos completion zsh > <dir in $fpath>/_hagos`. Worktree names complete with their repo, status and description, e.g. after `hagos review <Tab>`.
+
+## Doctor
+
+`hagos doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, the usage proxy when Claude Code uses it, Antigravity's `statusLine` hook when installed, that the newest session logs of each harness still parse (cost and replies; a harness update can change them), HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale and the phone app, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.
+
+## Migrating from agentctl
+
+Hagos was called `agentctl`. `make install` moves what the old name left behind, and what it cannot move is still read:
+
+- `agentctl` stays as a link to `hagos`, so running agents, scripts and Herdr's config keep working. The old `agentctl-*` plugins, the skill, the Claude Code mods and the zsh completion are replaced.
+- `~/.config/agentctl` and `~/.local/state/agentctl` move to `hagos` on the first run of any `hagos` command, with a link at the old place. When both are there, nothing moves and `hagos` says so.
+- The LaunchAgents `dev.agentctl.watch` and `dev.agentctl.usage` become `dev.hagos.*` (on Linux, `agentctl-watch.service` becomes `hagos-watch.service`).
+- Each worktree's `.agentctl/` becomes `.hagos/`, with a link at `.agentctl`, so an agent with the old path in its prompt still finds its files. `make install` does it for the repos Hagos finds; any `hagos` command does it for the checkout it runs in.
+- On a fleet's machines, `node setup` (run by `machine sync`) and `node join` do the same, and make the old `agentctl` binary a link to `hagos`.
+- Still read: `AGENTCTL_*` env vars (agents started before), a repo's `.agentctl.toml` until you `git mv` it to `.hagos.toml` (`hagos doctor` reminds you), `AGENTCTL_SLOT` in a worktree's env file, tokens in the keychain under the old names, PR replies marked `<!-- agentctl:reply -->`, work saved in `refs/agentctl/destroyed/` (pruned as before), wip refs in `refs/agentctl/wip/` (`hagos resume` lists them), and your own plugins called `agentctl-<name>` (they also get the `AGENTCTL_PLUGIN_*` names).

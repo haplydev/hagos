@@ -47,7 +47,7 @@ var listPage = template.Must(template.New("list").Parse(`<!doctype html>
 <title>Smoke</title></head><body><main>
 <p class="faint"><a href="../../../">Hagos</a></p>
 <h1>Smoke checks</h1>
-{{if not .}}<p>No checks yet. They come after a deploy (README, "Deploys").</p>{{end}}
+{{if not .}}<p>No checks yet. They come after a deploy (<a href="https://github.com/haplydev/hagos/blob/main/docs/deploys.md">docs/deploys.md</a>).</p>{{end}}
 <ul>{{range .}}
 <li><a href="{{.ID}}/">{{.Repo}}</a> <span class="{{.Class}}">{{.State}}</span> <span class="faint">{{.When}} · {{.Commit}} · {{.Env}}</span>{{if .What}}<br>{{.What}}{{end}}</li>{{end}}
 </ul>
