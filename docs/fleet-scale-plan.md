@@ -143,6 +143,21 @@ Done 2026-12-08 with agentctl at #171. Hub: the MacBook Air (Norway). VMs: Hetzn
 - Hetzner had no room in 4 of 6 tries (cx33 in Nuremberg, Falkenstein and later Helsinki, cx23 in Helsinki), and cpx31 can no longer be ordered in Nuremberg. A pool's `create` needs a list of types and places to try.
 - Ephemeral, reusable Tailscale keys work with the cloud-init. A reusable key in the cloud's metadata can add tagged machines until it runs out: a pool wants a short expiry, or one single-use key per machine made in `create` through the Tailscale API.
 
+## Pools on a real VM
+
+Done 2026-12-09 with agentctl at #200 and this fix. Hub: the MacBook Air. Pool: `examples/pools/hetzner.sh` as it is, `max = 1`, `max_agents = 1`, `idle = "5m"`, account `personal`, one key per VM from `tailscale-key.sh` with an API key. Work: `agentctl --on hetzner` in a small repo, a prompt that only prints `uname -a`. Fly and Docker were not run.
+
+**Found and fixed**
+- The queue placed work with the config the watch service started with. A pool put in the config later made `--on <pool>` fail at once with `no machine called "hetzner"`. The queue now reads the config as it is now, as the pools did.
+- `node join --name` and `--no-watch` never got past agentctl's own option parser (`unknown option --name`). So no pool machine could join, and no machine could ask for a name. `node` now takes its options raw, like `machine`.
+- Ubuntu printed its "how to use sudo" banner in what the hub reads over ssh: in `agentctl info` on the machine, and before the JSON of `archive show -o json`, which the lessons plugin then could not read. The examples now make `~/.sudo_as_admin_successful` for `dev`.
+
+**Works**
+- The queue to a running agent in 3 min 20 s: create 55 s (Hetzner had room in Helsinki, the first place in the list), cloud-init and join 2 min, the start 25 s later. The VM cloned the repo, and Claude ran with the account's token ($0.08).
+- A VM that did not join (the bug above) was deleted after `boot` (15 min), and the work that waited got a new VM at once.
+- The single-use Tailscale key with `tag:agent-vm`: the VM is on the tailnet with the tag, and the key is gone from the tailnet's key list after the join.
+- Idle: with the worktree destroyed, the VM was deleted after `idle` (about 7 min after the destroy: idle counts from when the watch sees it empty), and the member and its invite went with it. Tailscale keeps an ephemeral node a while: 15 min after its delete, the first VM was still listed, offline.
+
 ## What limits the scale then
 
 - **The hub:** one small file and one stream per member, and nothing per command. A thousand members is a thousand idle HTTP streams.
@@ -155,6 +170,7 @@ Step 0 answered the rest of this list (userspace mode, reused addresses, the ACL
 
 - More than one member at a time, and a hub with many streams. (#168)
 - Whether a `claude setup-token` login on a VM bills the subscription or the API. (#185)
+- The Fly and Docker pools (`examples/pools/fly.sh`, `docker.sh`, `container-boot.sh`): never run. Only the Hetzner pool ran on a real VM.
 
 ## Not doing
 
