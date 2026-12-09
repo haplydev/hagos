@@ -344,6 +344,7 @@ func nodeJoin(args []string) error {
 	} else {
 		fmt.Printf("Took the config of %s.\n", hub.Name)
 	}
+	migrateOnNode()
 	if o.noWatch {
 		fmt.Println("The watch service is what the hub talks to. Start it (again) now: hagos watch")
 		return nil

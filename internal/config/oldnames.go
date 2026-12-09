@@ -97,6 +97,9 @@ func MoveOldDirs() []error {
 	return errs
 }
 
+// afterMove runs between the move and the link; tests use it.
+var afterMove = func(old string) {}
+
 // MoveOld moves the folder old to new and leaves a link at old, for programs
 // that still use the old name (an agentctl that runs until make install
 // restarts it, an agent's old prompt). Nothing happens when old is not a
@@ -122,13 +125,23 @@ func MoveOld(old, new string) error {
 		}
 		return fmt.Errorf("could not move %s to %s: %w", Tilde(old), Tilde(new), err)
 	}
+	afterMove(old)
 	// Relative when both are in one folder, so the link still works when
 	// that folder moves (a repo, a worktree).
 	target := new
 	if filepath.Dir(old) == filepath.Dir(new) {
 		target = filepath.Base(new)
 	}
-	if err := os.Symlink(target, old); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Symlink(target, old); err != nil {
+		// Another run made the link first: fine. A folder there means an
+		// old agentctl made it again just now, and what it writes there is
+		// not seen: say so, the same each run until it is gone.
+		if errors.Is(err, fs.ErrExist) {
+			if info, e := os.Lstat(old); e == nil && info.Mode()&fs.ModeSymlink != 0 {
+				return nil
+			}
+			return fmt.Errorf("moved %s to %s, but something made %s again (an old agentctl still running?); stop it, move what you need to %s and remove %s", Tilde(old), Tilde(new), Tilde(old), Tilde(new), Tilde(old))
+		}
 		return fmt.Errorf("moved %s to %s, but the link at the old place is missing: %w", Tilde(old), Tilde(new), err)
 	}
 	return nil

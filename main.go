@@ -527,6 +527,11 @@ func run(argv []string) error {
 	}
 	cwd, _ := os.Getwd()
 	r, repoErr := git.Find(cwd)
+	if r != nil && !(len(o.args) > 0 && o.args[0] == "__complete") {
+		if _, err := migrateCheckout(r, r.Checkout); err != nil {
+			fmt.Fprintln(os.Stderr, "hagos:", err)
+		}
+	}
 	// Outside a repo only the global config applies.
 	cfgRepo := r
 	if cfgRepo == nil {

@@ -96,12 +96,15 @@ func pluginProgram(name, command string) (string, error) {
 		return "", fmt.Errorf("plugins.%s: %s is not a program", name, config.Tilde(command))
 	}
 	prog := "hagos-" + name
-	if p, err := exec.LookPath(prog); err == nil {
-		return p, nil
-	}
 	home, _ := os.UserHomeDir()
-	if p := filepath.Join(home, ".local", "bin", prog); isExecutable(p) {
-		return p, nil
+	// agentctl-<name>: your own plugin from before the rename.
+	for _, p := range []string{prog, "agentctl-" + name} {
+		if p, err := exec.LookPath(p); err == nil {
+			return p, nil
+		}
+		if p := filepath.Join(home, ".local", "bin", p); isExecutable(p) {
+			return p, nil
+		}
 	}
 	return "", fmt.Errorf("plugins.%s: %s is not installed (or set command)", name, prog)
 }
@@ -126,11 +129,13 @@ func (p plugin) command(ctx context.Context, args ...string) *exec.Cmd {
 func (p plugin) env() []string {
 	conf, _ := json.Marshal(p.Conf)
 	_ = os.MkdirAll(p.stateDir(), 0o700)
-	env := append(os.Environ(), "HAGOS_PLUGIN="+p.Name, "HAGOS_PLUGIN_CONFIG="+string(conf),
-		"HAGOS_PLUGIN_STATE="+p.stateDir(), "HAGOS_PLUGIN_ON="+strconv.FormatBool(!p.off))
+	// Also under the old AGENTCTL_ names, for your own plugins written
+	// before the rename.
+	env := append(os.Environ(), withOldNames("HAGOS_PLUGIN="+p.Name, "HAGOS_PLUGIN_CONFIG="+string(conf),
+		"HAGOS_PLUGIN_STATE="+p.stateDir(), "HAGOS_PLUGIN_ON="+strconv.FormatBool(!p.off))...)
 	// The Hagos to call back, which may not be the one on the PATH.
 	if self, err := os.Executable(); err == nil {
-		env = append(env, "HAGOS="+self)
+		env = append(env, "HAGOS="+self, "AGENTCTL="+self)
 	}
 	return env
 }

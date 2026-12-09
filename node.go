@@ -404,6 +404,7 @@ func (a *app) nodeSetup() error {
 	if err := applyIdentity(id); err != nil {
 		return err
 	}
+	migrateOnNode()
 	if err := installWatch(); err != nil {
 		return err
 	}

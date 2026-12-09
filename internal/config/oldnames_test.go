@@ -129,3 +129,19 @@ func TestMoveOldDirs(t *testing.T) {
 		t.Errorf("state: %v", err)
 	}
 }
+
+// An old agentctl that makes its folder again just after the move: the
+// error says so, also on the next run.
+func TestMoveOldMadeAgain(t *testing.T) {
+	dir := t.TempDir()
+	old, new := filepath.Join(dir, "agentctl"), filepath.Join(dir, "hagos")
+	os.MkdirAll(old, 0o755)
+	afterMove = func(old string) { os.MkdirAll(filepath.Join(old, "plugins"), 0o755) }
+	defer func() { afterMove = func(string) {} }()
+	if err := MoveOld(old, new); err == nil || !strings.Contains(err.Error(), "made") {
+		t.Fatalf("err = %v", err)
+	}
+	if err := MoveOld(old, new); err == nil || !strings.Contains(err.Error(), "both there") {
+		t.Errorf("next run: %v", err)
+	}
+}

@@ -285,8 +285,8 @@ func poolEnv(pm fleet.PoolMachine) []string {
 }
 
 // withOldNames gives each HAGOS_ variable also under its old AGENTCTL_
-// name: a pool's commands are your own scripts, and the ones written before
-// the rename read those.
+// name: a pool's commands and a plugin may be your own, written before the
+// rename.
 func withOldNames(vars ...string) []string {
 	out := slices.Clone(vars)
 	for _, v := range vars {

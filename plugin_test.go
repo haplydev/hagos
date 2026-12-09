@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -833,5 +834,31 @@ func TestBundledPlugins(t *testing.T) {
 		if !strings.Contains(string(makefile), "./plugins/"+name+"\n") {
 			t.Errorf("make install does not build plugins/%s", name)
 		}
+	}
+}
+
+// Your own plugin from before the rename: found as agentctl-<name>, and it
+// gets its config under the old names.
+func TestPluginFromBeforeRename(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	bin := filepath.Join(home, ".local", "bin")
+	os.MkdirAll(bin, 0o755)
+	old := filepath.Join(bin, "agentctl-mine")
+	os.WriteFile(old, []byte("#!/bin/sh\necho \"$AGENTCTL_PLUGIN $AGENTCTL_PLUGIN_CONFIG\"\n"), 0o755)
+	p, err := pluginProgram("mine", "")
+	if err != nil || p != old {
+		t.Fatalf("pluginProgram = %q, %v", p, err)
+	}
+	// The new name wins when both are there.
+	os.WriteFile(filepath.Join(bin, "hagos-mine"), []byte("#!/bin/sh\n"), 0o755)
+	if p, _ := pluginProgram("mine", ""); p != filepath.Join(bin, "hagos-mine") {
+		t.Errorf("both: %q", p)
+	}
+	out, err := plugin{Name: "mine", Path: old, Conf: map[string]any{"a": 1}}.command(context.Background()).Output()
+	if err != nil || string(out) != "mine {\"a\":1}\n" {
+		t.Errorf("old plugin got %q, %v", out, err)
 	}
 }

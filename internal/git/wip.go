@@ -17,12 +17,20 @@ import (
 // WipPrefix is where the wip refs are on origin.
 const WipPrefix = "refs/hagos/wip/"
 
+// OldWipPrefix is where they were before the rename (agentctl). They are
+// still listed, resumed and deleted: the machine that pushed one may be gone,
+// and the ref is the only copy of its work.
+const OldWipPrefix = "refs/agentctl/wip/"
+
 // WipRef is the ref for branch's work on machine.
 func WipRef(machine, branch string) string { return WipPrefix + machine + "/" + branch }
 
-// SplitWipRef gives the machine and branch of a wip ref.
+// SplitWipRef gives the machine and branch of a wip ref, new or old.
 func SplitWipRef(ref string) (machine, branch string, ok bool) {
 	rest, ok := strings.CutPrefix(ref, WipPrefix)
+	if !ok {
+		rest, ok = strings.CutPrefix(ref, OldWipPrefix)
+	}
 	if !ok {
 		return "", "", false
 	}
@@ -122,7 +130,7 @@ type WipOnOrigin struct {
 
 // ListWip lists the wip refs on origin.
 func ListWip(dir string) ([]WipOnOrigin, error) {
-	out, err := RunCtx(dir, "ls-remote", "origin", WipPrefix+"*")
+	out, err := RunCtx(dir, "ls-remote", "origin", WipPrefix+"*", OldWipPrefix+"*")
 	if err != nil {
 		return nil, err
 	}

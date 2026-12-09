@@ -112,4 +112,21 @@ func TestWipRoundTrip(t *testing.T) {
 	if list, _ := ListWip(a); len(list) != 0 {
 		t.Fatalf("after delete: %+v", list)
 	}
+
+	// Work pushed before the rename, by a machine that may be gone: still
+	// listed, and it can be deleted.
+	old := OldWipPrefix + "vm-1/you/eng-1"
+	if err := PushWip(a, wip.Commit, old); err != nil {
+		t.Fatal(err)
+	}
+	list, err = ListWip(a)
+	if err != nil || len(list) != 1 || list[0].Ref != old || list[0].Machine != "vm-1" || list[0].Branch != "you/eng-1" {
+		t.Fatalf("old ref: ListWip = %+v, %v", list, err)
+	}
+	if err := DeleteWip(a, old); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := ListWip(a); len(list) != 0 {
+		t.Fatalf("after deleting the old ref: %+v", list)
+	}
 }

@@ -15,10 +15,11 @@ import (
 )
 
 // Hagos was called agentctl. hagos __migrate, which make install runs after
-// it put the new hagos in place, moves what the old name left on this machine
-// that every run can not move by itself (config.MoveOldDirs does the
-// folders): the watch and usage services, and each worktree's .agentctl
-// folder. It is safe to run again: what is moved is not there any more.
+// it put the new hagos in place (and node setup and node join on a fleet's
+// machines), moves what the old name left on this machine that every run can
+// not move by itself (config.MoveOldDirs does the folders): an agentctl
+// binary next to hagos, the watch and usage services, and each worktree's
+// .agentctl folder. It is safe to run again: what is moved is not there any more.
 //
 // The services are only renamed, not started: make install starts them
 // next, as after any build.
@@ -41,6 +42,9 @@ func migrateOldNames() error {
 		self = resolved
 	}
 	var errs []error
+	if err := linkOldCommand(self); err != nil {
+		errs = append(errs, err)
+	}
 	if runtime.GOOS == "darwin" {
 		home, _ := os.UserHomeDir()
 		dir := filepath.Join(home, "Library", "LaunchAgents")
@@ -147,26 +151,69 @@ func migrateWorktrees() []error {
 			continue
 		}
 		for _, wt := range wts {
-			old := filepath.Join(wt.Path, oldWorktreeDir)
-			if info, err := os.Lstat(old); err != nil || !info.IsDir() {
-				continue
-			}
-			if err := config.MoveOld(old, filepath.Join(wt.Path, newWorktreeDir)); err != nil {
-				errs = append(errs, err)
-				continue
-			}
-			// The link is a file to git: /.agentctl/ only leaves folders out.
-			if err := r.ExcludePath(wt.Path, newWorktreeDir+"/"); err != nil {
+			moved, err := migrateCheckout(r, wt.Path)
+			if err != nil {
 				errs = append(errs, err)
 			}
-			if err := r.ExcludePath(wt.Path, oldWorktreeDir); err != nil {
-				errs = append(errs, err)
+			if moved {
+				n++
 			}
-			n++
 		}
 	}
 	if n > 0 {
 		fmt.Printf("Moved .agentctl to .hagos in %d checkouts\n", n)
 	}
 	return errs
+}
+
+// migrateCheckout renames one checkout's .agentctl to .hagos, with a link
+// at .agentctl, and keeps both out of git. Every run does it for the
+// checkout it runs in (one lstat when there is nothing to move), for the
+// repos __migrate does not find.
+func migrateCheckout(r *git.Repo, dir string) (moved bool, err error) {
+	old := filepath.Join(dir, oldWorktreeDir)
+	if info, err := os.Lstat(old); err != nil || !info.IsDir() {
+		return false, nil
+	}
+	if err := config.MoveOld(old, filepath.Join(dir, newWorktreeDir)); err != nil {
+		return false, err
+	}
+	// The link is a file to git: /.agentctl/ only leaves folders out.
+	return true, errors.Join(r.ExcludePath(dir, newWorktreeDir+"/"), r.ExcludePath(dir, oldWorktreeDir))
+}
+
+// migrateOnNode is migrateOldNames on a fleet's machine, before node setup or
+// join installs the watch service: else the old agentctl watch keeps
+// running and holds the watch lock. What fails is said, not fatal.
+func migrateOnNode() {
+	if err := migrateOldNames(); err != nil {
+		fmt.Printf("! moving what agentctl left here: %v\n", err)
+	}
+}
+
+// linkOldCommand turns an agentctl binary next to self into a link to it,
+// so what still runs agentctl (scripts, the old prompts of agents) gets this
+// build. make install does the same with ln on the Mac; on a fleet's
+// machines machine sync only puts hagos there. Nothing happens when self is
+// not called hagos, or agentctl is a link already or not there.
+func linkOldCommand(self string) error {
+	if filepath.Base(self) != "hagos" {
+		return nil
+	}
+	old := filepath.Join(filepath.Dir(self), oldName)
+	info, err := os.Lstat(old)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() {
+		return nil
+	}
+	// A new link next to it, then rename over: agentctl is never missing.
+	tmp := old + ".link"
+	_ = os.Remove(tmp)
+	if err := os.Symlink("hagos", tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, old); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("could not make %s a link to hagos: %w", config.Tilde(old), err)
+	}
+	return nil
 }

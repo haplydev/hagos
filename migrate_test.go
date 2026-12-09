@@ -128,3 +128,29 @@ func TestReadEnvOldSlot(t *testing.T) {
 		t.Errorf("both: slot = %q, want the new one", got)
 	}
 }
+
+// On a fleet's machine machine sync puts only hagos there: an old agentctl
+// binary next to it becomes a link, once.
+func TestLinkOldCommand(t *testing.T) {
+	bin := t.TempDir()
+	self := filepath.Join(bin, "hagos")
+	os.WriteFile(self, []byte("new"), 0o755)
+	os.WriteFile(filepath.Join(bin, "agentctl"), []byte("old"), 0o755)
+	for range 2 {
+		if err := linkOldCommand(self); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if link, err := os.Readlink(filepath.Join(bin, "agentctl")); err != nil || link != "hagos" {
+		t.Errorf("agentctl -> %q, %v", link, err)
+	}
+	// A build not called hagos (go test, go run) leaves it alone.
+	other := t.TempDir()
+	os.WriteFile(filepath.Join(other, "agentctl"), []byte("old"), 0o755)
+	if err := linkOldCommand(filepath.Join(other, "hagos.test")); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Lstat(filepath.Join(other, "agentctl")); info.Mode()&os.ModeSymlink != 0 {
+		t.Error("linked next to a binary that is not hagos")
+	}
+}
