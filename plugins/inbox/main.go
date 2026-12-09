@@ -38,7 +38,7 @@ Run them as agentctl plugin inbox <command>. Turn it on in
   mine = false                 # every issue you open starts (also the ones your agents open as you)
   others = false               # also labels and assignments other people make (and issue templates)
   ship = true                  # like --ship; the default
-  repos = []                   # only these repos (names as agentctl repos shows them); default all
+  repos = []                   # only these repos: names as agentctl repos shows them, or owner/name on GitHub; default all
   poll = 60                    # seconds between looks; the default
 `
 
@@ -50,7 +50,7 @@ type config struct {
 	Mine       bool     `json:"mine"`
 	Others     bool     `json:"others"` // also labels and assignments other people make
 	Ship       *bool    `json:"ship"`
-	Repos      []string `json:"repos"` // agentctl names; empty is all
+	Repos      []string `json:"repos"` // agentctl names or GitHub owner/name; empty is all
 	Poll       int      `json:"poll"`
 }
 
@@ -92,9 +92,43 @@ func loadConfig() (config, error) {
 	return c, nil
 }
 
-// watches says if the plugin may start work in repo (an agentctl name).
-func (c config) watches(repo string) bool {
-	return len(c.Repos) == 0 || slices.Contains(c.Repos, repo)
+// watches says if the plugin may start work in x. An entry in repos is
+// an agentctl name, or owner/name on GitHub (any case). gh gives x's
+// owner/name ("" for none); it is asked only for an owner/name entry.
+func (c config) watches(x repo, gh func() string) bool {
+	if len(c.Repos) == 0 || slices.Contains(c.Repos, x.Name) {
+		return true
+	}
+	if !slices.ContainsFunc(c.Repos, isOwnerName) {
+		return false
+	}
+	g := gh()
+	return g != "" && slices.ContainsFunc(c.Repos, func(e string) bool { return strings.EqualFold(e, g) })
+}
+
+// isOwnerName says if a repos entry is owner/name on GitHub, not an
+// agentctl name.
+func isOwnerName(e string) bool { return strings.Contains(e, "/") }
+
+// unknownRepos is the repos entries that match no repo agentctl knows.
+func (c config) unknownRepos(repos []repo, gh func(repo) string) []string {
+	var unknown []string
+	for _, e := range c.Repos {
+		if !slices.ContainsFunc(repos, func(x repo) bool {
+			return x.Name == e || isOwnerName(e) && strings.EqualFold(gh(x), e)
+		}) {
+			unknown = append(unknown, e)
+		}
+	}
+	return unknown
+}
+
+// knowsNo says what is wrong with an entry unknownRepos gave.
+func knowsNo(e string) string {
+	if isOwnerName(e) {
+		return fmt.Sprintf("agentctl knows no repo with origin github.com/%s", e)
+	}
+	return fmt.Sprintf("agentctl knows no repo %q", e)
 }
 
 // stateDir is where the plugin keeps what it started.
@@ -170,14 +204,13 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if err != nil {
 		return append(lines, doctorLine{Text: err.Error(), Fix: "make install"})
 	}
-	for _, name := range cfg.Repos {
-		if !slices.ContainsFunc(repos, func(r repo) bool { return r.Name == name }) {
-			lines = append(lines, doctorLine{Text: fmt.Sprintf("repos: agentctl knows no repo %q", name), Fix: "agentctl repos lists them"})
-		}
+	gh := func(r repo) string { return w.github(ctx, r.Path) }
+	for _, e := range cfg.unknownRepos(repos, gh) {
+		lines = append(lines, doctorLine{Text: "repos: " + knowsNo(e), Fix: "agentctl repos lists them"})
 	}
 	n := 0
 	for _, r := range repos {
-		if cfg.watches(r.Name) && w.github(ctx, r.Path) != "" {
+		if cfg.watches(r, func() string { return gh(r) }) && gh(r) != "" {
 			n++
 		}
 	}

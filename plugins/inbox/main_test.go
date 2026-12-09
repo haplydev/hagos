@@ -340,6 +340,64 @@ func TestReposFilter(t *testing.T) {
 	}
 }
 
+func TestReposByOwnerName(t *testing.T) {
+	f := newFake(t)
+	f.repos = append(f.repos, repo{Name: "app-2", Path: "/r/app-2"}) // a second checkout of hanse/app
+	f.origins["/r/app-2"] = "git@github.com:hanse/app.git"
+	cfg := `{"repos": ["DevMoods/Lib", "notes", "hanse/gone"]}`
+	f.round(t, cfg)
+	f.now = t0.Add(time.Minute)
+	f.issues = []issue{
+		issueAt("hanse/app", 1, t0.Add(10*time.Second), "x").labeled("agent", t0.Add(10*time.Second)),
+		issueAt("devmoods/lib", 2, t0.Add(10*time.Second), "x").labeled("agent", t0.Add(10*time.Second)),
+	}
+	starts, log := f.round(t, cfg)
+	if len(starts) != 1 || starts[0].Key != "devmoods/lib#2" || starts[0].Repo != "lib" {
+		t.Fatalf("starts = %v, want devmoods/lib#2 in lib (owner/name, any case)\n%s", starts, log)
+	}
+	if !strings.Contains(log, "hanse/gone: agentctl knows no repo with origin github.com/hanse/gone") {
+		t.Errorf("log does not name the unknown owner/name:\n%s", log)
+	}
+	if strings.Contains(log, "notes: agentctl knows no") || strings.Contains(log, "DevMoods/Lib: agentctl knows no") {
+		t.Errorf("log calls a known repo unknown:\n%s", log)
+	}
+	if q := f.queries[len(f.queries)-1]; strings.Contains(q, "user:hanse") || !strings.Contains(q, "user:devmoods") {
+		t.Errorf("query %q, want only devmoods (lib; notes has no GitHub origin)", q)
+	}
+
+	// Both checkouts of hanse/app match; the first one gets the work.
+	f.now = t0.Add(2 * time.Minute)
+	cfg = `{"repos": ["hanse/app"]}`
+	f.round(t, cfg)
+	f.now = t0.Add(3 * time.Minute)
+	f.issues = append(f.issues, issueAt("hanse/app", 3, t0.Add(150*time.Second), "x").labeled("agent", t0.Add(150*time.Second)))
+	if starts, log = f.round(t, cfg); len(starts) != 1 || starts[0].Key != "hanse/app#3" || starts[0].Repo != "app" {
+		t.Fatalf("starts = %v, want hanse/app#3 in app\n%s", starts, log)
+	}
+}
+
+func TestDoctorRepos(t *testing.T) {
+	f := newFake(t)
+	t.Setenv("AGENTCTL_PLUGIN_CONFIG", `{"repos": ["hanse/app", "devmoods/gone", "nope"]}`)
+	var out bytes.Buffer
+	if err := run(context.Background(), f.world(), []string{"doctor"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	got := out.String()
+	for _, want := range []string{
+		`agentctl knows no repo with origin github.com/devmoods/gone`,
+		`agentctl knows no repo \"nope\"`,
+		`watches the issues of 1 repos on GitHub`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("doctor does not say %s:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "hanse/app") {
+		t.Errorf("doctor calls hanse/app unknown:\n%s", got)
+	}
+}
+
 func TestBusyIssueIsLeft(t *testing.T) {
 	f := newFake(t)
 	f.round(t, "")
