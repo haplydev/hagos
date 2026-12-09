@@ -4,8 +4,9 @@ package main
 // asked for it. It is in Hagos' state database (internal/store), one row
 // per event, and kept for good: about 5 MB a month, and --since reads
 // only the new rows by an index. `hagos events` reads it, so a program
-// that was down can catch up from where it was. It was in events.jsonl before; the first Hagos
-// that uses the database takes that in (importEventLog).
+// that was down can catch up from where it was. It was in events.jsonl
+// before; the first Hagos that uses the database takes that in
+// (importEventLog).
 
 import (
 	"bufio"

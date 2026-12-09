@@ -78,7 +78,7 @@ The token: `hagos hooks token` prints it, and makes one the first time (32 rando
 - `commit` equal to `previous` is a redeploy: no rollback, `prs: []`.
 - `commit` and `previous` that went apart (a force push, a deploy from another branch): `prs` are the PRs in `commit` and not in their merge base.
 - `status: failed` gives a `deploy_failed` event instead, with `error` and no `prs`.
-- A retry is one event. With `id`, the same `id` twice is one event (seen ids are kept 30 days in the state database, like the event log), so a redeploy of the same commit on purpose (a config change) still gives one. Without `id`, the same as the **last** deploy of the same repo, env and app (same commit and status) is one event. A deploy back to an older commit is not the last one, so a real rollback is not lost.
+- A retry is one event. With `id`, the same `id` twice is one event (seen ids are kept 30 days in the state database), so a redeploy of the same commit on purpose (a config change) still gives one. Without `id`, the same as the **last** deploy of the same repo, env and app (same commit and status) is one event. A deploy back to an older commit is not the last one, so a real rollback is not lost.
 - Both go to the event log, so `hagos events` shows deploys.
 
 ## What it gives
