@@ -25,14 +25,24 @@ import (
 
 // TestMain points state writes to a temp folder so tests never touch the
 // real ~/.local/state/hagos or push to the user's real phone subscriptions.
+// HOME is a temp folder too: code like the rename migration and the watch
+// install writes ~/Library/LaunchAgents with os.Executable() as the program,
+// and from a test that is the test binary, so the user's real watch service
+// would run a file that is gone after the test.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "hagos-test-state")
 	if err != nil {
 		panic(err)
 	}
+	home, err := os.MkdirTemp("", "hagos-test-home")
+	if err != nil {
+		panic(err)
+	}
 	os.Setenv("XDG_STATE_HOME", dir)
+	os.Setenv("HOME", home)
 	code := m.Run()
 	os.RemoveAll(dir)
+	os.RemoveAll(home)
 	os.Exit(code)
 }
 
