@@ -2,6 +2,7 @@ package config
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -283,6 +285,21 @@ func AgentctlInShell(args []string) *exec.Cmd {
 	if os.Getenv("TERM") == "" {
 		cmd.Env = append(cmd.Env, "TERM=xterm-256color")
 	}
+	return cmd
+}
+
+// LoginShell runs command through your login shell, as a terminal would,
+// so it finds gh, hcloud or docker. The shell sets up PATH, then makes way
+// for a plain sh: an interactive shell puts what it starts in groups of
+// their own (job control), which a timeout would then not stop. When ctx
+// ends, all it started is killed. It runs in your home folder.
+func LoginShell(ctx context.Context, command string) *exec.Cmd {
+	shell := FirstNonEmpty(os.Getenv("SHELL"), "/bin/sh")
+	cmd := exec.CommandContext(ctx, shell, "-i", "-l", "-c", `exec /bin/sh -c "$0"`, command)
+	cmd.Dir, _ = os.UserHomeDir()
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 	return cmd
 }
 

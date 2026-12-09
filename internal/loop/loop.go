@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -66,7 +67,9 @@ type Entry struct {
 	Asked    int       `json:"asked,omitempty"` // runs asked for with loop run <loop> <n>, not started yet; they do not wait for max_open and max_waiting
 	Paused   bool      `json:"paused,omitempty"`
 	PausedAt time.Time `json:"paused_at,omitzero"` // when you paused it
-	Nothing  int       `json:"nothing,omitempty"`  // runs in a row that found nothing (backoff)
+	Nothing  int       `json:"nothing,omitempty"`  // runs in a row that found nothing (backoff); a skip counts
+	Skipped  time.Time `json:"skipped,omitzero"`   // when the check last skipped a run, until one passes
+	SkipWhy  string    `json:"skip_why,omitempty"` // and why
 	Runs     []*Run    `json:"runs,omitempty"`
 }
 
@@ -598,6 +601,10 @@ type Runner struct {
 	errs     map[string]bool // problems already logged
 	away     map[string]bool // report runs seen without focus, so focusing them is reading
 	removing map[string]bool // read reports a destroy was started for
+
+	checkMu  sync.Mutex
+	checks   map[string]*checkRun // by loop key
+	runCheck func(Def) (bool, string)
 }
 
 // NewRunner creates a Runner with explicit dependencies.
@@ -608,6 +615,8 @@ func NewRunner(cfg config.Config, deps RunnerDeps) *Runner {
 		errs:     map[string]bool{},
 		away:     map[string]bool{},
 		removing: map[string]bool{},
+		checks:   map[string]*checkRun{},
+		runCheck: RunCheck,
 	}
 }
 
@@ -806,8 +815,7 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 			e.Runs = keep
 
 			if !e.Paused && !now.Before(e.Next) {
-				e.Due = true
-				e.Next = l.Next(now, e.Nothing)
+				lr.fire(d, e, now)
 			}
 			if !e.Due || !e.HasRoom(l) {
 				continue
@@ -825,6 +833,7 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 			}
 			e.Asked = max(e.Asked-1, 0)
 			e.Due = e.Asked > 0 // the next asked run goes in the queue again
+			e.Skipped, e.SkipWhy = time.Time{}, ""
 			e.Runs = append(e.Runs, s.Run)
 			starts = append(starts, s)
 		}
@@ -1413,6 +1422,7 @@ type Row struct {
 	WeekUSD  float64 `json:"week_usd"`
 	Last     *Result `json:"last,omitempty"`
 	LastKind string  `json:"last_kind,omitempty"`
+	Skipped  string  `json:"skipped,omitempty"` // skipped 14:05: check failed (exit 1), when the check skipped the last time
 }
 
 // Rows builds loop summary rows for defs using cached run state and costs.
@@ -1457,7 +1467,11 @@ func Rows(defs []Def, costs *usage.CostCache) []Row {
 				at = d.Loop.Next(now, 0) // the watch service has not seen it yet
 			}
 			r.Next = "in " + config.ShortDuration(at.Sub(now))
+			if d.Loop.Check != "" && !now.Before(at) {
+				r.Next = "checks now" // the watch service runs the check
+			}
 		}
+		r.Skipped = e.Skip(now)
 		for _, run := range e.Runs {
 			if !run.Free {
 				r.Busy++
