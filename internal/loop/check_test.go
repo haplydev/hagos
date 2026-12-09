@@ -10,6 +10,7 @@ import (
 
 	"github.com/hanse/agentctl/internal/config"
 	"github.com/hanse/agentctl/internal/git"
+	"github.com/hanse/agentctl/internal/usage"
 )
 
 func TestLoopRunCheck(t *testing.T) {
@@ -119,4 +120,21 @@ func TestLoopCheckFire(t *testing.T) {
 		t.Errorf("used an old answer: %+v", e)
 	}
 	answer <- [2]string{"ok", ""}
+}
+
+// loop list and the phone show the check running, and why it skipped.
+func TestLoopCheckRows(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	l := config.LoopConfig{Every: "1h", Prompt: "x", Check: "false"}
+	l.SetOwn(true)
+	d := Def{Repo: &git.Repo{Name: "r", Primary: t.TempDir()}, Name: "bugs", Loop: l}
+	now := time.Now()
+	Update(func(st *State) {
+		st.Loops[d.Key()] = &Entry{Next: now.Add(-time.Minute), Skipped: now, SkipWhy: "check failed (exit 1)"}
+	})
+	rows := Rows([]Def{d}, usage.LoadCostCache())
+	if len(rows) != 1 || rows[0].Next != "checks now" || rows[0].Skipped != "skipped "+now.Format("15:04")+": check failed (exit 1)" {
+		t.Errorf("rows = %+v", rows)
+	}
 }

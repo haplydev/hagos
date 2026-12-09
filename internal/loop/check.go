@@ -38,7 +38,7 @@ func RunCheck(d Def) (ok bool, why string) {
 		return false, "check took over " + config.ShortDuration(CheckTimeout) + ", and was stopped"
 	}
 	why = "check failed"
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() >= 0 {
 		why += fmt.Sprintf(" (exit %d)", exit.ExitCode())
 	} else {
 		why += ": " + err.Error()
