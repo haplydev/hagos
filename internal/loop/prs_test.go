@@ -197,6 +197,9 @@ func TestLoopLookPRsReopened(t *testing.T) {
 	var asked int
 	lr := NewRunner(config.Config{}, RunnerDeps{ViewPR: func(_, _ string) ([]byte, error) {
 		asked++
+		if state == "not json" {
+			return []byte(state), nil
+		}
 		return []byte(`{"state":"` + state + `"}`), nil
 	}})
 	now := time.Now()
@@ -232,14 +235,22 @@ func TestLoopLookPRsReopened(t *testing.T) {
 	}
 
 	// Its worktree is still there and FindPR sees it open again: looked at
-	// at once, so the prompt no longer calls it closed.
+	// after the hour, also when final, so the prompt no longer calls it
+	// closed. When gh fails, it waits an hour too.
 	saveHistory(d.Key(), []Result{{Branch: "here", PR: url, PRState: "CLOSED", PRFinal: true, PRSeen: now}})
 	Update(func(st *State) { st.Entry(d.Key()).Runs = []*Run{{Branch: "here", PR: url, PROpen: true}} })
+	state = "not json"
+	if r := look(now.Add(time.Hour)); r.PRState != "CLOSED" || asked != 1 {
+		t.Errorf("reopened, gh fails: %+v, %d calls", r, asked)
+	}
+	if look(now.Add(time.Hour + 5*time.Minute)); asked != 1 {
+		t.Errorf("a failed look was tried again within the hour: %d calls", asked)
+	}
 	state = "OPEN"
-	if r := look(now.Add(time.Minute)); r.PRState != "OPEN" || r.PRFinal || asked != 1 {
+	if r := look(now.Add(2 * time.Hour)); r.PRState != "OPEN" || r.PRFinal || asked != 2 {
 		t.Errorf("reopened while its run is here: %+v, %d calls", r, asked)
 	}
-	if look(now.Add(2 * time.Hour)); asked != 1 {
+	if look(now.Add(4 * time.Hour)); asked != 2 {
 		t.Errorf("an open PR of a live run was looked at again")
 	}
 }

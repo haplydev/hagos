@@ -130,13 +130,13 @@ type prLook struct {
 // not done (prDone), its run is gone or its PR is no longer open (an open
 // PR's run is followed by FindPR), and it was not looked at in the last
 // hour, or the last day when it was closed. A closed PR whose run sees it
-// open again (reopened) is looked at at once.
+// open again (reopened) is looked at after the hour, also when it was final.
 func needsPRLook(r Result, run *Run, now time.Time) bool {
 	if r.PR == "" {
 		return false
 	}
 	if run != nil && run.OpenPR() && r.PREnded() {
-		return true
+		return now.Sub(r.PRSeen) >= loopPRLookAgain // also after gh failed: it waits an hour
 	}
 	if r.prDone() {
 		return false
