@@ -92,17 +92,16 @@ func (r *round) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range r.cfg.Repos {
-		if !slices.ContainsFunc(repos, func(x repo) bool { return x.Name == name }) {
-			r.logf("%s: agentctl knows no repo by that name (agentctl repos lists them)", name)
-		}
+	ghOf := func(x repo) string { return r.w.github(ctx, x.Path) }
+	for _, e := range r.cfg.unknownRepos(repos, ghOf) {
+		r.logf("%s: %s (agentctl repos lists them)", e, knowsNo(e))
 	}
 	known := map[string]repo{} // by lower-case owner/name
 	for _, x := range repos {
-		if !r.cfg.watches(x.Name) {
+		if !r.cfg.watches(x, func() string { return ghOf(x) }) {
 			continue
 		}
-		gh := r.w.github(ctx, x.Path)
+		gh := ghOf(x)
 		if gh == "" {
 			r.skipf("%s: no GitHub origin; not watched", x.Name)
 			continue
