@@ -80,7 +80,7 @@ The watch service copies the result into the loop's history, `~/.local/state/age
 
 The next run gets the last 5. This is how "MYAPP-2TC: nothing to fix" carries over, and the Sentry loop does not look at it again every two hours.
 
-**How PRs ended.** While a run's worktree is there, the watch service follows its PR. Once the worktree is gone (auto gc removes it soon after a merge or close), or its PR is no longer open, the watch service runs `gh pr view` once for the run's result and keeps the PR's state and title in the history. For a closed PR it also keeps the last comment or review by the owner, a member or a collaborator (not agentctl's own replies): mostly the reason it was closed. A PR still open after its run is gone is looked at again each hour. At most 5 `gh` calls go out every 5 minutes.
+**How PRs ended.** While a run's worktree is there, the watch service follows its PR. Once the worktree is gone (auto gc removes it soon after a merge or close), or its PR is no longer open, the watch service runs `gh pr view` once for the run's result and keeps the PR's state and title in the history. For a closed PR it also keeps the last comment or review by the owner, a member or a collaborator (not agentctl's own replies): mostly the reason it was closed. A PR still open after its run is gone is looked at again each hour. A closed PR is looked at once more a day later, and at once when its run sees it open again, so a PR that was reopened (and maybe merged) is not called closed. At most 5 `gh` calls go out every 5 minutes.
 
 Results with a closed PR stay in the history for 90 days, past the last 20. Each run's prompt lists the last 10 merged PRs and the closed ones from the last 90 days (at most 20):
 

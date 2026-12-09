@@ -25,6 +25,7 @@ const (
 	loopClosedMax   = 20                  // closed PRs in a run's prompt
 	loopMergedMax   = 10                  // merged PRs in a run's prompt
 	loopPRLookAgain = time.Hour           // a PR still open after its run, or one gh could not read, is looked at again after this
+	loopClosedAgain = 24 * time.Hour      // a closed PR is looked at once more after this, in case it was reopened
 	loopPRLooks     = 5                   // gh calls per PR check, so many old PRs at once do not hold up the watch service
 	loopWhyMax      = 300                 // runes of a closed PR's last comment kept
 	// replyMark ends the replies agentctl posts on a PR (feedback.go): those
@@ -34,6 +35,10 @@ const (
 
 // PREnded tells whether the result's PR was merged or closed.
 func (r Result) PREnded() bool { return r.PRState == "MERGED" || r.PRState == "CLOSED" }
+
+// prDone tells whether the result's PR is never looked at again: it was
+// merged, or it was still closed a day after it was first seen closed.
+func (r Result) prDone() bool { return r.PRState == "MERGED" || (r.PRState == "CLOSED" && r.PRFinal) }
 
 // PRView is what ParsePRView reads from `gh pr view --json
 // state,title,comments,reviews`.
@@ -121,18 +126,29 @@ type prLook struct {
 	key, dir, branch, url string
 }
 
-// needsPRLook tells whether the PR of result r should be looked up: it has
-// not ended as far as the history knows, its run is gone or its PR is no
-// longer open (an open PR's run is followed by FindPR), and it was not
-// looked at in the last hour.
+// needsPRLook tells whether the PR of result r should be looked up: it is
+// not done (prDone), its run is gone or its PR is no longer open (an open
+// PR's run is followed by FindPR), and it was not looked at in the last
+// hour, or the last day when it was closed. A closed PR whose run sees it
+// open again (reopened) is looked at at once.
 func needsPRLook(r Result, run *Run, now time.Time) bool {
-	if r.PR == "" || r.PREnded() {
+	if r.PR == "" {
+		return false
+	}
+	if run != nil && run.OpenPR() && r.PREnded() {
+		return true
+	}
+	if r.prDone() {
 		return false
 	}
 	if run != nil && (run.Starting || run.PR == "" || run.OpenPR()) {
 		return false
 	}
-	return r.PRSeen.IsZero() || now.Sub(r.PRSeen) >= loopPRLookAgain
+	again := loopPRLookAgain
+	if r.PRState == "CLOSED" {
+		again = loopClosedAgain
+	}
+	return r.PRSeen.IsZero() || now.Sub(r.PRSeen) >= again
 }
 
 // lookPRs finds the end of the PRs of earlier runs (needsPRLook), with at
@@ -193,10 +209,12 @@ func setPREnd(l prLook, v *PRView, now time.Time) {
 	if i < 0 {
 		return // trimmed, or saved again with another PR, while gh ran
 	}
-	h[i].PRSeen = now
 	if v != nil {
+		// Closed when seen closed a day before: not reopened, so done.
+		h[i].PRFinal = v.State == "CLOSED" && h[i].PRState == "CLOSED" && now.Sub(h[i].PRSeen) >= loopClosedAgain
 		h[i].PRState, h[i].PRTitle, h[i].PRWhy = v.State, v.Title, v.Why
 	}
+	h[i].PRSeen = now
 	saveHistory(l.key, h)
 }
 

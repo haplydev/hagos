@@ -176,8 +176,9 @@ type Result struct {
 	// longer open.
 	PRState string    `json:"pr_state,omitempty"` // OPEN, MERGED or CLOSED, when last looked at
 	PRTitle string    `json:"pr_title,omitempty"`
-	PRWhy   string    `json:"pr_why,omitempty"` // a closed PR's last comment by someone with write access: text from others
-	PRSeen  time.Time `json:"pr_seen,omitzero"` // when the PR was looked at
+	PRWhy   string    `json:"pr_why,omitempty"`   // a closed PR's last comment by someone with write access: text from others
+	PRSeen  time.Time `json:"pr_seen,omitzero"`   // when the PR was looked at
+	PRFinal bool      `json:"pr_final,omitempty"` // closed, and still closed a day later: not looked at again
 
 	// Worked out from the above for -o json, not kept in the history.
 	ID      string  `json:"id,omitempty"`       // the run: loop-ux-1025-1415
@@ -272,7 +273,7 @@ func SaveResult(key string, run *Run, text string) {
 			return false
 		}
 		if r.PR == run.PR {
-			res.PRState, res.PRTitle, res.PRWhy, res.PRSeen = r.PRState, r.PRTitle, r.PRWhy, r.PRSeen
+			res.PRState, res.PRTitle, res.PRWhy, res.PRSeen, res.PRFinal = r.PRState, r.PRTitle, r.PRWhy, r.PRSeen, r.PRFinal
 		}
 		return true
 	})

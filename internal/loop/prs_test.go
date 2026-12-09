@@ -188,3 +188,58 @@ func TestLoopPromptEndedPRs(t *testing.T) {
 		t.Errorf("no ended PRs, but the block:\n%s", p)
 	}
 }
+
+func TestLoopLookPRsReopened(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	d := Def{Repo: &git.Repo{Name: "r", Primary: "/repo"}, Name: "ux"}
+	url := "https://github.com/o/r/pull/1"
+	state := "CLOSED"
+	var asked int
+	lr := NewRunner(config.Config{}, RunnerDeps{ViewPR: func(_, _ string) ([]byte, error) {
+		asked++
+		return []byte(`{"state":"` + state + `"}`), nil
+	}})
+	now := time.Now()
+	saveHistory(d.Key(), []Result{{Branch: "gone", PR: url}})
+	look := func(at time.Time) Result {
+		lr.lookPRs([]Def{d}, at)
+		return LoadHistory(d.Key())[0]
+	}
+
+	// Seen closed: looked at once more a day later, not before.
+	if r := look(now); r.PRState != "CLOSED" || r.PRFinal || asked != 1 {
+		t.Fatalf("first look: %+v, %d calls", r, asked)
+	}
+	if look(now.Add(2 * time.Hour)); asked != 1 {
+		t.Errorf("closed looked at again within the day")
+	}
+	// Reopened and merged in that day: merged in the end.
+	state = "MERGED"
+	if r := look(now.Add(25 * time.Hour)); r.PRState != "MERGED" || asked != 2 {
+		t.Errorf("reopened and merged: %+v", r)
+	}
+
+	// Still closed a day later: done, never looked at again.
+	state = "CLOSED"
+	saveHistory(d.Key(), []Result{{Branch: "gone", PR: url}})
+	look(now)
+	if r := look(now.Add(25 * time.Hour)); !r.PRFinal {
+		t.Errorf("still closed after a day, not final: %+v", r)
+	}
+	asked = 0
+	if look(now.Add(30 * 24 * time.Hour)); asked != 0 {
+		t.Errorf("a final closed PR was looked at again")
+	}
+
+	// Its worktree is still there and FindPR sees it open again: looked at
+	// at once, so the prompt no longer calls it closed.
+	saveHistory(d.Key(), []Result{{Branch: "here", PR: url, PRState: "CLOSED", PRFinal: true, PRSeen: now}})
+	Update(func(st *State) { st.Entry(d.Key()).Runs = []*Run{{Branch: "here", PR: url, PROpen: true}} })
+	state = "OPEN"
+	if r := look(now.Add(time.Minute)); r.PRState != "OPEN" || r.PRFinal || asked != 1 {
+		t.Errorf("reopened while its run is here: %+v, %d calls", r, asked)
+	}
+	if look(now.Add(2 * time.Hour)); asked != 1 {
+		t.Errorf("an open PR of a live run was looked at again")
+	}
+}
