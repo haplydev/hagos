@@ -724,9 +724,9 @@ gh-30      -           $0.88
       <div class="card">
         <div class="cbar"><span>Destroy</span><i class="lamp red"></i></div>
 <div class="demo dark"><div><span class="c-g">$</span> hagos destroy --force
-Saved the work in <span class="c-f">(kept 30 days)</span>
+Saved the work in
   <span class="c-p">refs/hagos/destroyed/eng-123-…</span>
-Get it back with:
+<span class="c-f">(kept 30 days).</span> Get it back with:
   <span class="c-g">git -C ~/dev/myapp branch</span>
   <span class="c-g">  haplydev/eng-123 &lt;ref&gt;</span></div></div>
         <div class="cap"><b>Never loses work</b><span>A forced destroy saves the work first. <code>gc</code> only removes worktrees whose PR merged or closed, and empty ones.</span></div>
@@ -743,9 +743,9 @@ Get it back with:
       </div>
       <div class="card">
         <div class="cbar"><span>Usage</span><i class="lamp amber"></i></div>
-<div class="demo dark"><div><span class="c-f">PLAN          5 HOURS         WEEK</span>
-Claude Code   █████░░░░░ 50%  <span class="c-y">████████░░ 84%</span>
-Codex (plus)  ░░░░░░░░░░  0%  ███░░░░░░░ 31%
+<div class="demo dark"><div><span class="c-f">PLAN          WEEK</span>
+Claude Code   <span class="c-y">████████░░  84%</span>
+Codex (plus)  ███░░░░░░░  31%
 
 <span class="c-f">USAGE         TODAY   7 DAYS</span>
 Claude Code   $12.40  $86.50
@@ -754,12 +754,12 @@ Codex          $1.10   $4.30</div></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Plugins</span><i class="lamp green"></i></div>
-<div class="demo"><div><span class="dim">[plugins.sentry]</span>    new issues start work
-<span class="dim">[plugins.slack]</span>     👀 on a thread starts work
-<span class="dim">[plugins.inbox]</span>     issues labelled agent
-<span class="dim">[plugins.renovate]</span>  fixes Renovate PRs
-<span class="dim">[plugins.smoke]</span>     checks pages after deploy
-<span class="dim">[plugins.ntfy]</span>      push to any phone</div></div>
+<div class="demo"><div><span class="dim">[plugins.sentry]</span>    new issues
+<span class="dim">[plugins.slack]</span>     👀 on a thread
+<span class="dim">[plugins.inbox]</span>     label: agent
+<span class="dim">[plugins.renovate]</span>  Renovate PRs
+<span class="dim">[plugins.smoke]</span>     after a deploy
+<span class="dim">[plugins.ntfy]</span>      push anywhere</div></div>
         <div class="cap"><b>Plugins for the rest</b><span>Small programs that start work, answer the easy questions or check a deploy. Turn one on with a line in the config. <code>hagos plugin list</code> shows them all.</span></div>
       </div>
     </div>
