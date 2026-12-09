@@ -268,8 +268,10 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// ZLENoise matches harmless zsh interactive-without-TTY noise.
-var ZLENoise = regexp.MustCompile(`(?m)^.*can't change option: zle\n`)
+// ShellNoise matches the lines an interactive shell prints when it has no
+// terminal, as under launchd, systemd or CI: zsh's zle, bash's job
+// control, and dash's "can't access tty".
+var ShellNoise = regexp.MustCompile(`(?m)^.*(can't change option: zle|cannot set terminal process group|no job control in this shell|can't access tty; job control turned off).*(\n|$)`)
 
 // AgentctlInShell builds `agentctl <args>` through an interactive login shell,
 // as a terminal tab would run it, so prepare commands get shell setup (mise, nvm).

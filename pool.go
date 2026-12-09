@@ -280,7 +280,7 @@ func poolEnv(pm fleet.PoolMachine) []string {
 
 // outputTail is the end of what a command printed, for the log.
 func outputTail(out string) string {
-	out = strings.TrimSpace(config.ZLENoise.ReplaceAllString(out, ""))
+	out = strings.TrimSpace(config.ShellNoise.ReplaceAllString(out, ""))
 	if out == "" {
 		return ""
 	}

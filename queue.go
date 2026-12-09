@@ -840,7 +840,7 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 		qr.lastStart = time.Now() // the agent starts working after agentctl returns
 	}
 	if err != nil {
-		log := strings.TrimSpace(config.ZLENoise.ReplaceAllString(string(out), ""))
+		log := strings.TrimSpace(config.ShellNoise.ReplaceAllString(string(out), ""))
 		why, before := config.StartError(log)
 		fmt.Printf("%s  queue: #%d could not start: %v\n%s\n", time.Now().Format("15:04:05"), it.ID, err, log)
 		fleet.ReleaseClaim(m, p.Claim)

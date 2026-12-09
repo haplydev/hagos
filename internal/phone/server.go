@@ -1511,7 +1511,7 @@ type jobWriter struct {
 
 func (w jobWriter) Write(p []byte) (int, error) {
 	// zsh says this when it runs interactive without a terminal; harmless.
-	text := config.ZLENoise.ReplaceAllString(string(p), "")
+	text := config.ShellNoise.ReplaceAllString(string(p), "")
 	w.rm.update(func() { w.j.Log = tail(w.j.Log+text, 64000) })
 	return len(p), nil
 }

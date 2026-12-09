@@ -440,3 +440,16 @@ func TestAutonomyCaps(t *testing.T) {
 		t.Errorf("nothing set: %v", over)
 	}
 }
+
+// What interactive shells print without a terminal (launchd, systemd, CI)
+// is not the output of the command they run.
+func TestShellNoise(t *testing.T) {
+	in := "zsh: can't change option: zle\n" +
+		"bash: cannot set terminal process group (-1): Inappropriate ioctl for device\n" +
+		"bash: no job control in this shell\n" +
+		"gh: not logged in\n" +
+		"echo 0 | grep -qv '^0$': 0: can't access tty; job control turned off"
+	if got := ShellNoise.ReplaceAllString(in, ""); got != "gh: not logged in\n" {
+		t.Errorf("ShellNoise left %q", got)
+	}
+}

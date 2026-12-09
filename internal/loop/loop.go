@@ -940,7 +940,7 @@ func (lr *Runner) start(s Start) {
 	cmd := config.AgentctlInShell(args)
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	err := cmd.Run()
-	log := strings.TrimSpace(config.ZLENoise.ReplaceAllString(buf.String(), ""))
+	log := strings.TrimSpace(config.ShellNoise.ReplaceAllString(buf.String(), ""))
 	why, out := config.StartError(log)
 
 	var failed *RunEvent

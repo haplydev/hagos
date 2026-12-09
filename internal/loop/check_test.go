@@ -69,7 +69,7 @@ func TestLoopCheckFire(t *testing.T) {
 			a = "ok"
 		}
 		answer <- [2]string{a, why}
-		for range 500 {
+		for { // the test's own timeout stops a hang
 			lr.checkMu.Lock()
 			done := lr.checks[d.Key()].done
 			lr.checkMu.Unlock()

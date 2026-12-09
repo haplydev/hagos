@@ -43,7 +43,7 @@ func RunCheck(d Def) (ok bool, why string) {
 	} else {
 		why += ": " + err.Error()
 	}
-	if line := config.LastLine(config.ZLENoise.ReplaceAllString(string(out), "")); line != "" {
+	if line := config.LastLine(config.ShellNoise.ReplaceAllString(string(out), "")); line != "" {
 		why += ": " + config.Truncate(line, 100)
 	}
 	return false, why
