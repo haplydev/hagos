@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,6 +51,33 @@ func TestEventLog(t *testing.T) {
 	emitEvent(all[1])
 	if evs, _ := readEventLog(0); len(evs) != 4 {
 		t.Errorf("the same id twice: %d events", len(evs))
+	}
+}
+
+// Without --since, hagos events gives the last 30 days, not the whole log.
+func TestEventsDefaultWindow(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	emitEvent(pluginEvent{ID: fmt.Sprintf("%d-01", time.Now().Add(-400*24*time.Hour).UnixNano()), Type: "started", Worktree: "old"})
+	emitEvent(pluginEvent{Type: "started", Worktree: "new"})
+	run := func(since string) eventsOutput {
+		t.Helper()
+		var out eventsOutput
+		data := captureStdout(t, func() {
+			a := &app{o: options{output: "json", since: since}}
+			if err := a.eventsCmd(nil); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := json.Unmarshal([]byte(data), &out); err != nil {
+			t.Fatalf("%v: %s", err, data)
+		}
+		return out
+	}
+	if out := run(""); eventTypes(out.Events) != "started:new" || out.Cursor != out.Events[0].ID {
+		t.Errorf("no --since = %q, cursor %s", eventTypes(out.Events), out.Cursor)
+	}
+	if out := run("500d"); eventTypes(out.Events) != "started:old started:new" {
+		t.Errorf("--since 500d = %q", eventTypes(out.Events))
 	}
 }
 

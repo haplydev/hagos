@@ -3,8 +3,8 @@ package main
 // The event log: every event the watch service finds, also when no plugin
 // asked for it. It is in Hagos' state database (internal/store), one row
 // per event, and kept for good: about 5 MB a month, and --since reads
-// only the new rows by an index. `hagos events` reads it, so a program that was down can catch
-// up from where it was. It was in events.jsonl before; the first Hagos
+// only the new rows by an index. `hagos events` reads it, so a program
+// that was down can catch up from where it was. It was in events.jsonl before; the first Hagos
 // that uses the database takes that in (importEventLog).
 
 import (
@@ -190,6 +190,9 @@ func parseSince(s string, now time.Time) (int64, error) {
 	return 0, fmt.Errorf("--since %q is not a cursor, a time (2026-11-21T07:00:00Z) or how long ago (90m, 24h, 7d)", s)
 }
 
+// eventsDefaultWindow is how far back hagos events goes without --since.
+const eventsDefaultWindow = 30 * 24 * time.Hour
+
 // eventsOutput is `hagos events -o json`.
 type eventsOutput struct {
 	Events []pluginEvent `json:"events"`
@@ -216,7 +219,13 @@ func (a *app) eventsCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	evs, err := readEventLog(after)
+	// Without --since, the last 30 days: the log is kept for good, and
+	// all of it would be long. The cursor still starts from now (below).
+	from := after
+	if a.o.since == "" {
+		from = now.Add(-eventsDefaultWindow).UnixNano()
+	}
+	evs, err := readEventLog(from)
 	if err != nil {
 		return err
 	}

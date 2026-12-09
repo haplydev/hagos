@@ -114,8 +114,8 @@ Usage:
                                    service wrote it down: started, blocked,
                                    done, review, pr, merged, closed, destroyed,
                                    failed, loop_run, deployed, deploy_failed
-                                   (--since <cursor>: only what came after;
-                                   --label key=value: only that work; -o json)
+                                   (the last 30 days; --since <cursor>: only
+                                   what came after; --label key=value: only that work; -o json)
   hagos wait --label key=value  wait until no agent with the label works
                                    (each is done, waits, or is gone), then
                                    list them; for an agent that started
