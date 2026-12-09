@@ -628,7 +628,14 @@ func (qr *queueRunner) load() (*queueState, error) {
 // you to look at.
 func (qr *queueRunner) startNext() {
 	a := qr.a
-	lm := fleet.LocalMachine(a.cfg)
+	// The config as it is now: a.cfg is the one the watch service started
+	// with, and a pool or machine added since must take work too.
+	global, err := config.Load(&git.Repo{})
+	loaded := err == nil
+	if !loaded {
+		global = a.cfg // half edited: as it was
+	}
+	lm := fleet.LocalMachine(global)
 	if !lm.Cfg.Limited() {
 		// No limit here: loop runs go at once, all of them, as before
 		// the queue. The waits below are for limits.
@@ -653,9 +660,9 @@ func (qr *queueRunner) startNext() {
 	localFull := (fleet.Candidate{Machine: lm, Info: &fleet.NodeInfo{Agents: len(agents), Working: fleet.CountWorking(agents)}}).Full()
 	var pools map[string]config.PoolConfig
 	if qr.pools != nil {
-		pools = qr.pools.pools()
+		pools = qr.pools.poolsIn(global, loaded)
 	}
-	if len(fleet.RemoteMachines(a.cfg)) > 0 || len(pools) > 0 {
+	if len(fleet.RemoteMachines(global)) > 0 || len(pools) > 0 {
 		// Asking every machine is slow; room does not come that often.
 		if time.Since(qr.lastFleet) < queueFleetCheck {
 			return
@@ -707,7 +714,7 @@ func (qr *queueRunner) startNext() {
 			qr.wait(it, "the config does not load: "+err.Error())
 			continue
 		}
-		p, err := a.place(it.On, it.Repo, cfg)
+		p, err := a.placeIn(global, it.On, it.Repo, cfg)
 		var nr *fleet.NoRoomError
 		var de *fleet.DownError
 		switch {

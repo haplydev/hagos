@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -73,6 +74,11 @@ func TestParseJoinArgs(t *testing.T) {
 	t.Setenv("AGENTCTL_JOIN_TOKEN", " fromenv\n")
 	if o, err := parseJoinArgs([]string{"hub"}); err != nil || o.token != "fromenv" {
 		t.Errorf("token from the environment = %+v, %v", o, err)
+	}
+	// The whole command line, as the install script runs it: node join's
+	// options get past agentctl's own.
+	if o, err := parseArgs([]string{"node", "join", "100.64.0.1:8401", "--name", "box", "--no-watch"}); err != nil || !slices.Equal(o.args, []string{"node", "join", "100.64.0.1:8401", "--name", "box", "--no-watch"}) {
+		t.Errorf("agentctl node join --name box --no-watch: args %q, %v", o.args, err)
 	}
 	for _, bad := range [][]string{{}, {"hub", "tok", "more"}, {"hub", "tok", "--name"}, {"hub", "tok", "--name", "!!"}, {"hub", "tok", "--force"}} {
 		if _, err := parseJoinArgs(bad); err == nil {

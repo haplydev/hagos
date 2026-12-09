@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -118,18 +119,12 @@ func poolHome(t *testing.T, pool string) *app {
 	t.Helper()
 	fakeStarts(t)
 	t.Setenv("AGENTCTL_MACHINE", "hub")
-	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	text := "[machines.local]\nmax_agents = 1\n\n" + pool
-	if err := os.WriteFile(filepath.Join(config.ConfigHome(), "config.toml"), []byte(text), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	// The hub has the repo, as it has the work it queues.
 	repos := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(repos, "myapp", ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeHomeConfig(t, fmt.Sprintf("repos_dirs = [%q]\n\n[machines.local]\nmax_agents = 1\n\n%s", repos, pool))
 	return &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"local": {MaxAgents: 1}}, ReposDirs: []string{repos}},
 		h: agentsMux{agents: []mux.Agent{{Name: "a"}}}}
 }
@@ -328,6 +323,42 @@ func TestPoolCreateFails(t *testing.T) {
 	}
 	if len(fp.told) != 1 {
 		t.Errorf("told %q, want no second notification while it keeps failing", fp.told)
+	}
+}
+
+// A pool put in the config while the watch service runs: its a.cfg is the
+// config it started with, and work sent to the pool by name must still
+// wait for it, not fail as a machine that is not there.
+func TestPoolAddedWhileWatchRuns(t *testing.T) {
+	a := poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 1\n")
+	if len(a.cfg.Pools) != 0 {
+		t.Fatal("the watch's own config must not have the pool")
+	}
+	qr := &queueRunner{a: a}
+	fp := newFakePool(t, qr)
+	queueWork(t, 1, "cloud")
+
+	qr.startNext()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 1 || !strings.HasPrefix(ran[0], "create cloud-") {
+		t.Errorf("ran %q, want a create", ran)
+	}
+	it := testQueue(t).Items[0]
+	if it.Failed != "" || it.Waits != "pool cloud: 1 machine on the way" {
+		t.Errorf("#1 failed %q, waits %q; want it to wait for the machine", it.Failed, it.Waits)
+	}
+
+	// Half edited, the config does not load: the work waits for it, and
+	// does not fail.
+	writeHomeConfig(t, "[pools.cloud\n")
+	queueWork(t, 1, "cloud")
+	qr.lastFleet = time.Time{}
+	qr.startNext()
+	fp.settle(t)
+	for _, it := range testQueue(t).Items {
+		if it.Failed != "" || !strings.Contains(it.Waits, "does not load") {
+			t.Errorf("with a config that does not load: #%d failed %q, waits %q; want it to wait for the config", it.ID, it.Failed, it.Waits)
+		}
 	}
 }
 

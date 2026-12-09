@@ -30,7 +30,7 @@ import (
 // subcommand prints JSON or plain status lines, and none of them asks
 // anything: a hub calls them without a terminal.
 func (a *app) node(args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		return errors.New("agentctl node is run by a hub over ssh (see agentctl machine)\n" + joinUsage)
 	}
 	switch args[0] {
@@ -465,12 +465,27 @@ func applyIdentity(id hubIdentity) error {
 		if err := shellFindsLocalBin(); err != nil {
 			fmt.Printf("! %v\n", err)
 		}
+		if err := quietSudoBanner(home); err != nil {
+			fmt.Printf("! %v\n", err)
+		}
 	}
 	if _, err := ensureSkill(); err != nil {
 		return err
 	}
 	fmt.Println("skill installed")
 	return nil
+}
+
+// quietSudoBanner stops Ubuntu's bash from telling a user in the sudo
+// group how to use sudo (/etc/bash.bashrc, until the first sudo). It would
+// come before what the hub reads over ssh, as the JSON of archive show.
+// A file that is there is left as it is.
+func quietSudoBanner(home string) error {
+	f, err := os.OpenFile(filepath.Join(home, ".sudo_as_admin_successful"), os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return fmt.Errorf("could not stop the sudo banner: %w", err)
+	}
+	return f.Close()
 }
 
 // nodeClone clones a repo to path (relative to home) and trusts it for

@@ -196,6 +196,7 @@ func TestLoopRunsInQueue(t *testing.T) {
 
 func TestLoopRunsWithoutLimit(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // the queue reads the config: not yours
 	t.Setenv("AGENTCTL_MACHINE", "mac")
 	wants := map[string]loop.Def{
 		"myapp/a": {Repo: &git.Repo{Name: "myapp"}, Name: "a"},
@@ -219,7 +220,8 @@ func TestLoopRunsWithoutLimit(t *testing.T) {
 	// With a limit, one at a time.
 	_ = updateQueue(func(st *queueState) { st.Items = nil })
 	syncLoopQueue(wants, nil)
-	qr = &queueRunner{a: &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
+	writeHomeConfig(t, "[machines.local]\nmax_working = 2\n")
+	qr = &queueRunner{a: &app{h: agentsMux{}}}
 	qr.startNext()
 	gone := 0
 	for _, it := range testQueue(t).Items {
@@ -229,6 +231,18 @@ func TestLoopRunsWithoutLimit(t *testing.T) {
 	}
 	if gone != 1 {
 		t.Errorf("%d loop runs went at once with max_working, want 1", gone)
+	}
+}
+
+// writeHomeConfig writes the config.toml the queue reads: it reads it as
+// it is now, not the watch service's a.cfg from when it started.
+func writeHomeConfig(t *testing.T, text string) {
+	t.Helper()
+	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(config.ConfigHome(), "config.toml"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -285,7 +299,8 @@ func TestQueueStartsWithoutLimit(t *testing.T) {
 	// With a limit: one, and then a wait.
 	_ = os.Remove(log)
 	queueTwo()
-	qr = &queueRunner{a: &app{cfg: config.Config{Machines: map[string]config.MachineConfig{"local": {MaxWorking: 2}}}, h: agentsMux{}}}
+	writeHomeConfig(t, "[machines.local]\nmax_working = 2\n")
+	qr = &queueRunner{a: &app{h: agentsMux{}}}
 	qr.startNext()
 	if n, left := starts(log), len(testQueue(t).Items); n != 1 || left != 1 {
 		t.Errorf("with max_working: %d starts, %d left in the queue; want 1 and 1", n, left)

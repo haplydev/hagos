@@ -302,9 +302,15 @@ func withClaim(args []string, id string) []string {
 
 // place picks the machine for new work in repo (fleet.Place).
 func (a *app) place(on, repo string, repoCfg config.Config) (fleet.Placement, error) {
-	return fleet.Place(a.cfg, fleet.PlaceOpts{
+	return a.placeIn(a.cfg, on, repo, repoCfg)
+}
+
+// placeIn is place with global as the fleet's config (machines, pools):
+// the watch service's own a.cfg is the one it started with.
+func (a *app) placeIn(global config.Config, on, repo string, repoCfg config.Config) (fleet.Placement, error) {
+	return fleet.Place(global, fleet.PlaceOpts{
 		Spec: on, Repo: repo, RepoCfg: repoCfg, Now: a.o.now, Look: a.o.dryRun, Claimed: a.o.claim != "", Version: version,
-		LocalInfo: func() *fleet.NodeInfo { return fleet.LocalInfo(a.cfg, a.h, version) },
+		LocalInfo: func() *fleet.NodeInfo { return fleet.LocalInfo(global, a.h, version) },
 		TakeLocal: a.takeRoom,
 	})
 }
