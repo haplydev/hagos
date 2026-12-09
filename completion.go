@@ -44,8 +44,11 @@ func (a *app) complete(args []string) error {
 		groups := map[string]bool{}
 		for _, m := range fleet.Machines(a.cfg) {
 			desc := m.Target
-			if m.Local {
+			switch {
+			case m.Local:
 				desc = "this machine"
+			case m.Tunnel:
+				desc = "tunnel"
 			}
 			fmt.Printf("%s:%s\n", m.Name, strings.ReplaceAll(desc, ":", `\:`))
 			if g := m.Cfg.Group; g != "" && !groups[g] {

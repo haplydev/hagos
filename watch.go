@@ -211,7 +211,10 @@ func (a *app) watch() error {
 	}()
 
 	// The node API, for the hubs that set this machine up (none: off).
-	goSafe("node API", func() { a.nodeAPI(rm).Serve(ctx) })
+	apiSrv := a.nodeAPI(rm, fw.Tunnels())
+	goSafe("node API", func() { apiSrv.Serve(ctx) })
+	// Outbound tunnels, for hubs that cannot reach this machine inbound.
+	goSafe("tunnels", func() { a.watchTunnels(ctx, apiSrv) })
 	// What the watch knows of the other machines, for list, name lookups
 	// and placement here.
 	goSafe("fleet view", func() {
@@ -494,6 +497,56 @@ func notifyRest(title, body, sound, group string, click []string) {
 
 func appleQuote(s string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// watchTunnels keeps one outbound tunnel open per hub in hubs.json that has
+// Tunnel set, picking up joins and leaves while the watch runs.
+func (a *app) watchTunnels(ctx context.Context, apiSrv *fleet.APIServer) {
+	deps := a.tunnelClientDeps(apiSrv)
+	type entry struct {
+		key    string
+		cancel context.CancelFunc
+	}
+	active := map[string]entry{}
+	reconcile := func() {
+		want := map[string]fleet.Hub{}
+		for _, h := range fleet.LoadHubs() {
+			if h.Tunnel && h.Addr != "" {
+				want[h.ID] = h
+			}
+		}
+		for id, e := range active {
+			h, ok := want[id]
+			key := h.Addr + "|" + h.Token
+			if !ok || e.key != key {
+				e.cancel()
+				delete(active, id)
+			}
+		}
+		for id, h := range want {
+			if _, ok := active[id]; ok {
+				continue
+			}
+			hctx, cancel := context.WithCancel(ctx)
+			active[id] = entry{key: h.Addr + "|" + h.Token, cancel: cancel}
+			hub := h
+			goSafe("tunnel-"+hub.Name, func() { fleet.RunTunnel(hctx, hub, deps) })
+		}
+	}
+	reconcile()
+	t := time.NewTicker(10 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			for _, e := range active {
+				e.cancel()
+			}
+			return
+		case <-t.C:
+			reconcile()
+		}
+	}
 }
 
 // watchLock makes sure only one watcher runs, so you never get the same

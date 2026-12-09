@@ -154,7 +154,7 @@ func takeBuild(ctx context.Context, hub fleet.Hub, s fleet.Setup) (bool, error) 
 	if cur, err := fleet.FileSHA256(self); err != nil || cur == s.SHA256 {
 		return false, err
 	}
-	if err := fleet.FetchBinary(ctx, hub.Addr, runtime.GOOS, runtime.GOARCH, s.SHA256, self); err != nil {
+	if err := fleet.FetchBinaryWithToken(ctx, hub.Addr, hub.Token, runtime.GOOS, runtime.GOARCH, s.SHA256, self); err != nil {
 		return false, fmt.Errorf("the build of %s: %w", hub.Name, err)
 	}
 	fmt.Printf("%s  Hagos %s from %s → %s\n", time.Now().Format("15:04:05"), s.Version, hub.Name, config.Tilde(self))
@@ -200,7 +200,7 @@ func (h *hubSync) tick() {
 	newBuild := false
 	for _, hub := range joinedHubs() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		s, err := fleet.FetchSetup(ctx, hub.Addr, runtime.GOOS, runtime.GOARCH)
+		s, err := fleet.FetchSetupWithToken(ctx, hub.Addr, hub.Token, runtime.GOOS, runtime.GOARCH)
 		if err == nil {
 			var nb bool
 			nb, err = applySetup(ctx, hub, s, false)

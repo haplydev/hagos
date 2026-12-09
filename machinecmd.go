@@ -367,7 +367,7 @@ func (a *app) hubConfigFor(m fleet.Machine) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	text := config.RemovePools(string(data))
+	text := config.RemoveTopKey(config.RemovePools(string(data)), "api_listen")
 	for _, name := range config.SectionNames(text) {
 		cfg, err := config.Load(&git.Repo{Name: name})
 		if err == nil && fleet.Accepts(m, name, cfg) != "" {

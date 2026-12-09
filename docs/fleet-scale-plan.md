@@ -102,9 +102,9 @@ Built (#168), as the README's Pools paragraph says. As built:
 - The Tailscale key is the `create` command's business: `examples/pools/hetzner.sh` makes a single-use, ephemeral key per VM through the Tailscale API, and tries a list of types and places.
 - Not tested on real machines yet. The examples for Docker and Fly are not run at all.
 
-**6. Machines the hub cannot reach.** A sandbox with no inbound connections, or no tailnet at all: the machine keeps one connection open to the hub, sends its events up it, and gets its commands down it. Only when a real environment needs it. With Tailscale's ephemeral keys most do not.
+**6. Machines the hub cannot reach. Built (#169).** A sandbox with no inbound connections, or no tailnet at all: `hagos node join --tunnel <hub> <token>` mints a member bearer token, and the machine's watch keeps one HTTP/1.1 Upgrade connection open to `GET /v1/tunnel` on the hub, sending its `NodeEvent` stream up it and receiving `hagos` commands and node API requests down it (hub CLI commands reach the open tunnel through `fleet/watch.sock`). Hubs can optionally set `api_listen` in `config.toml` to accept non-tailnet connections (including over `https://`).
 
-**7. Machines without Herdr.** A container that runs one agent needs no terminal multiplexer. Run the agent as a plain process behind the `mux` interface. Only when step 5 shows that installing Herdr in the image is a real cost.
+**7. Machines without Herdr. Built (#169).** A container that runs agents headlessly needs no terminal multiplexer. `backend = "plain"` (or `HAGOS_BACKEND=plain`) runs agents as detached plain processes behind the `mux.Mux` interface, tracking workspaces/tabs/PIDs in `<stateDir>/plain/state.json` and pane output in `<stateDir>/plain/panes/<pane>.log`, and skips installing Herdr in the join install script.
 
 ## Step 0 on a real VM
 

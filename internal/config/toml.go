@@ -234,6 +234,27 @@ func RemovePools(text string) string {
 	return text
 }
 
+// RemoveTopKey removes a top-level key assignment (before the first [table]
+// header) from TOML text.
+func RemoveTopKey(text, key string) string {
+	lines := strings.Split(text, "\n")
+	var out []string
+	inTable := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") {
+			inTable = true
+		}
+		if !inTable {
+			if k, _, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(k) == key {
+				continue
+			}
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
 // poolsOutsideTables tells whether text has pools that RemovePools does
 // not take out: dotted keys or an inline table.
 func poolsOutsideTables(text string) bool {

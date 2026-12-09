@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/user"
 	"runtime"
@@ -32,9 +33,11 @@ const inviteUsage = `usage:
   hagos machine invite revoke <id|all>`
 
 const joinUsage = `usage:
-  hagos node join <hub> [token] [--name NAME] [--no-watch]
+  hagos node join <hub> [token] [--name NAME] [--tunnel] [--no-watch]
                                               join the hub that made the invite; the token can
-                                              also come from HAGOS_JOIN_TOKEN, or stdin with -
+                                              also come from HAGOS_JOIN_TOKEN, or stdin with -.
+                                              --tunnel keeps an outbound connection open for
+                                              machines the hub cannot reach inbound (or without Tailscale).
   hagos node leave                         take this machine out again`
 
 // longDuration reads 90s, 10m, 2h and also 7d.
@@ -179,13 +182,20 @@ func (a *app) machineInvite(args []string) error {
 			return fmt.Errorf("--group %s: a machine is called that; pick another name for the group", o.invite.Group)
 		}
 	}
-	// Machines join over the tailnet: without an address here there is
-	// nothing to print.
+	// Machines join over the tailnet, or over api_listen when configured.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	ip, err := fleet.TailnetIP(ctx)
 	cancel()
-	if err != nil {
-		return fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w", err)
+	addr := ""
+	if err == nil {
+		addr = fmt.Sprintf("%s:%d", ip, fleet.APIPort)
+	} else if a.cfg.APIListen != "" {
+		addr = a.cfg.APIListen
+		if h, p, splitErr := net.SplitHostPort(addr); splitErr == nil && (h == "" || h == "0.0.0.0" || h == "::") {
+			addr = "https://<your-hub-host>:" + p
+		}
+	} else {
+		return fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w (or set api_listen in config.toml)", err)
 	}
 	if o.invite.Tokens && len(loadTokens(o.invite.Account)) == 0 {
 		return fmt.Errorf("--tokens: no tokens stored for account %q. Store them with: hagos machine tokens %s", o.invite.Account, o.invite.Account)
@@ -199,7 +209,6 @@ func (a *app) machineInvite(args []string) error {
 	if in.Tokens {
 		fmt.Printf("Machines that join get the tokens of %s, and new ones when they change here.\n", in.Account)
 	}
-	addr := fmt.Sprintf("%s:%d", ip, fleet.APIPort)
 	fmt.Printf("\nOn the machine (on your tailnet, as the user agents run as). It installs Herdr,\nClaude Code and Hagos when they are missing, then joins:\n\n  %s\n", fleet.InstallLine(addr, token))
 	fmt.Printf("\nOr, where Hagos is there already:\n\n  hagos node join %s %s\n\n", addr, token)
 	fmt.Println("The token is shown only now. Take it back with: hagos machine invite revoke " + in.ID)
@@ -245,6 +254,7 @@ func (a *app) takenNames() []string {
 type joinOptions struct {
 	hub, token, name string
 	noWatch          bool
+	tunnel           bool
 }
 
 func parseJoinArgs(args []string) (joinOptions, error) {
@@ -266,6 +276,8 @@ func parseJoinArgs(args []string) (joinOptions, error) {
 			}
 		case args[i] == "--no-watch":
 			o.noWatch = true
+		case args[i] == "--tunnel":
+			o.tunnel = true
 		case strings.HasPrefix(args[i], "--"):
 			return o, errors.New(joinUsage)
 		default:
@@ -305,7 +317,7 @@ func nodeJoin(args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ans, hub, err := fleet.JoinHub(ctx, o.hub, fleet.JoinRequest{
-		Token: o.token, Name: config.FirstNonEmpty(o.name, fleet.LocalName()), User: login, Version: version,
+		Token: o.token, Name: config.FirstNonEmpty(o.name, fleet.LocalName()), User: login, Version: version, Tunnel: o.tunnel,
 	})
 	if err != nil {
 		return err
@@ -324,7 +336,7 @@ func nodeJoin(args []string) error {
 		return fleet.AddHub(hub)
 	}
 	if err := keep(); err != nil {
-		if lerr := fleet.LeaveHub(ctx, hub.Addr); lerr != nil {
+		if lerr := fleet.LeaveHubWithToken(ctx, hub.Addr, hub.Token); lerr != nil {
 			return fmt.Errorf("joined %s as %s, but could not keep that here: %w\nIt still lists this machine: run hagos machine remove %s there", hub.Name, ans.Name, err, ans.Name)
 		}
 		return fmt.Errorf("could not keep the membership here, so it was taken back: %w\nThat used the invite once; make a new one on the hub if it was for one machine", err)
@@ -335,7 +347,7 @@ func nodeJoin(args []string) error {
 	// step 2 has none; the machine then needs them from elsewhere.
 	sctx, scancel := context.WithTimeout(context.Background(), 5*time.Minute) // a build to fetch
 	defer scancel()
-	if s, err := fleet.FetchSetup(sctx, hub.Addr, runtime.GOOS, runtime.GOARCH); err != nil {
+	if s, err := fleet.FetchSetupWithToken(sctx, hub.Addr, hub.Token, runtime.GOOS, runtime.GOARCH); err != nil {
 		fmt.Printf("! no setup from %s: %v\n  It needs the config and tokens another way (hagos machine sync on the hub).\n", hub.Name, err)
 	} else if _, err := applySetup(sctx, hub, s, true); err != nil {
 		fmt.Printf("! the setup from %s: %v\n", hub.Name, err)
@@ -380,7 +392,7 @@ func nodeLeave() error {
 	failed := 0
 	for _, h := range joined {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		err := fleet.LeaveHub(ctx, h.Addr)
+		err := fleet.LeaveHubWithToken(ctx, h.Addr, h.Token)
 		cancel()
 		if err != nil {
 			fmt.Printf("! %s: %v\n", h.Name, err)

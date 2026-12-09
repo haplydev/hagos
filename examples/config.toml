@@ -8,6 +8,7 @@
 # default_repo = "myapp"          # listed first in the repo picker; used when there is no terminal
 # new_repos_dir = "~/dev/github.com/me"  # where the phone makes new repos (default: the folder with most of your repos)
 # harness = "claude-code"         # the agent CLI: claude-code, codex, pi-coding-agent, antigravity (other herdr kinds start, without the skill)
+# backend = "herdr"               # where agents run: "herdr" (default), "rex", or "plain" (headless processes, no multiplexer)
 # agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
 # branch_prefix = "you/"          # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
@@ -44,6 +45,7 @@
 # sentry_projects = ["MYAPP"]     # IDs with these prefixes are Sentry issues of this repo
 # default_machine = "hetzner"     # where new work goes: a machine, a group, "any" or "local" (default)
 # account = "work"                # only machines with this account take this repo's work
+# api_listen = "127.0.0.1:8401"   # extra listen address on the hub (behind TLS / Tailscale Funnel) for --tunnel machines without Tailscale; not synced to nodes
 #
 # [machines.vm-1]                 # another machine, by its label in `herdr machine list`
 # group = "hetzner"               # --on hetzner picks the least busy of the group

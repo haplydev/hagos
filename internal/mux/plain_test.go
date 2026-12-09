@@ -1,0 +1,215 @@
+package mux
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPlainLifecycle(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	p := Plain{}
+
+	if p.Name() != "plain" {
+		t.Fatalf("Name = %q", p.Name())
+	}
+	if err := p.Installed(); err != nil {
+		t.Fatalf("Installed: %v", err)
+	}
+
+	repo := t.TempDir()
+	wt := filepath.Join(t.TempDir(), "feat-1")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Open worktree and verify idempotency on second open.
+	o1, err := p.WorktreeOpen(repo, wt, "feat-1")
+	if err != nil {
+		t.Fatalf("WorktreeOpen: %v", err)
+	}
+	o2, err := p.WorktreeOpen(repo, wt, "feat-1")
+	if err != nil {
+		t.Fatalf("WorktreeOpen 2: %v", err)
+	}
+	if o1.Workspace.WorkspaceID != o2.Workspace.WorkspaceID {
+		t.Fatalf("expected same workspace ID, got %s vs %s", o1.Workspace.WorkspaceID, o2.Workspace.WorkspaceID)
+	}
+	if o1.Workspace.Worktree == nil || !o1.Workspace.Worktree.IsLinked {
+		t.Fatalf("expected linked worktree metadata, got %+v", o1.Workspace.Worktree)
+	}
+
+	// Create agent tab with env and run a plain process agent.
+	tab, err := p.TabCreate(o1.Workspace.WorkspaceID, wt, "agent", map[string]string{"MY_TEST_VAR": "hello-plain"})
+	if err != nil {
+		t.Fatalf("TabCreate: %v", err)
+	}
+	if err := p.TabRename(tab.Tab.TabID, "claude"); err != nil {
+		t.Fatalf("TabRename: %v", err)
+	}
+	tabs, err := p.Tabs(o1.Workspace.WorkspaceID)
+	if err != nil || len(tabs) != 2 {
+		t.Fatalf("Tabs: %+v, %v", tabs, err)
+	}
+
+	// Fake agent binary that sleeps briefly, prints env and args, and exits.
+	binDir := t.TempDir()
+	fakeAgent := filepath.Join(binDir, "fake-agent")
+	script := "#!/bin/sh\necho \"args=$* var=$MY_TEST_VAR ws=$HAGOS_PLAIN_WORKSPACE pane=$HAGOS_PLAIN_PANE\"\nsleep 0.2\nprintf '\\033[32mdone-line\\033[0m\\n'\n"
+	if err := os.WriteFile(fakeAgent, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	blocked, err := p.AgentStart("worker-1", "fake-agent", tab.RootPane.PaneID, []string{"fix", "bug"})
+	if err != nil || blocked {
+		t.Fatalf("AgentStart: blocked=%v err=%v", blocked, err)
+	}
+
+	// While running, status should be working and AgentPrompt should refuse.
+	agents, err := p.Agents()
+	if err != nil || len(agents) != 1 || agents[0].Name != "worker-1" {
+		t.Fatalf("Agents: %+v, %v", agents, err)
+	}
+	if agents[0].AgentStatus == "working" {
+		if err := p.AgentPrompt("worker-1", "too early"); err == nil {
+			t.Errorf("expected error prompting a working agent")
+		}
+	}
+
+	// Wait until done.
+	ag, err := p.AgentWait("worker-1", 5*time.Second)
+	if err != nil {
+		t.Fatalf("AgentWait: %v", err)
+	}
+	if ag.AgentStatus != "done" {
+		t.Fatalf("expected done, got %s", ag.AgentStatus)
+	}
+
+	// ReadScreen with and without ANSI.
+	plainOut, err := p.ReadScreen(tab.RootPane.PaneID, false, false)
+	if err != nil {
+		t.Fatalf("ReadScreen plain: %v", err)
+	}
+	if !strings.Contains(string(plainOut), "args=fix bug var=hello-plain") {
+		t.Errorf("unexpected output: %q", string(plainOut))
+	}
+	if !strings.Contains(string(plainOut), "ws="+o1.Workspace.WorkspaceID) || !strings.Contains(string(plainOut), "pane="+tab.RootPane.PaneID) {
+		t.Errorf("missing plain env vars in output: %q", string(plainOut))
+	}
+	if strings.Contains(string(plainOut), "\x1b[") {
+		t.Errorf("expected ANSI stripped: %q", string(plainOut))
+	}
+	ansiOut, err := p.ReadScreen(tab.RootPane.PaneID, true, true)
+	if err != nil || !strings.Contains(string(ansiOut), "\x1b[32m") {
+		t.Errorf("expected ANSI preserved: %q, %v", string(ansiOut), err)
+	}
+
+	// Follow-up AgentPrompt once done.
+	if err := p.AgentPrompt("worker-1", "second turn"); err != nil {
+		t.Fatalf("AgentPrompt: %v", err)
+	}
+	if _, err := p.AgentWait("worker-1", 5*time.Second); err != nil {
+		t.Fatalf("AgentWait 2: %v", err)
+	}
+	out2, _ := p.ReadScreen(tab.RootPane.PaneID, true, false)
+	if !strings.Contains(string(out2), "args=second turn") {
+		t.Errorf("expected second turn in output: %q", string(out2))
+	}
+
+	// WorkspaceClose removes workspace and cleans up log.
+	if err := p.WorkspaceClose(o1.Workspace.WorkspaceID); err != nil {
+		t.Fatalf("WorkspaceClose: %v", err)
+	}
+	wss, err := p.Workspaces()
+	if err != nil || len(wss) != 0 {
+		t.Fatalf("expected 0 workspaces after close, got %+v, %v", wss, err)
+	}
+	if _, err := os.Stat(plainLogPath(tab.RootPane.PaneID)); !os.IsNotExist(err) {
+		t.Errorf("expected pane log removed, got %v", err)
+	}
+}
+
+func TestPlainFailurePaths(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	p := Plain{}
+
+	if err := p.WorkspaceClose("pw-missing"); err == nil {
+		t.Error("expected error closing missing workspace")
+	}
+	if err := p.TabClose("pt-missing"); err == nil {
+		t.Error("expected error closing missing tab")
+	}
+	if _, err := p.PaneCwd("pp-missing"); err == nil {
+		t.Error("expected error for missing pane cwd")
+	}
+	if _, err := p.ReadScreen("pp-missing", false, false); err == nil {
+		t.Error("expected error for missing pane screen")
+	}
+	if _, err := p.AgentStart("a", "nonexistent-binary-xyz-123", "pp-1", nil); err == nil {
+		t.Error("expected error for missing agent binary")
+	}
+
+	o, err := p.WorkspaceCreate(t.TempDir(), "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SendKeys(o.RootPane.PaneID, "enter"); err == nil {
+		t.Error("expected error for unsupported SendKeys")
+	}
+	if err := p.SendKeys(o.RootPane.PaneID, "ctrl+c"); err != nil {
+		t.Errorf("ctrl+c on idle pane should succeed: %v", err)
+	}
+}
+
+func TestPlainAgentArgs(t *testing.T) {
+	if got := strings.Join(plainAgentArgs("claude", []string{"--model", "opus", "hi"}), " "); got != "-p --model opus hi" {
+		t.Errorf("claude: %q", got)
+	}
+	if got := strings.Join(plainAgentArgs("claude", []string{"-p", "hi"}), " "); got != "-p hi" {
+		t.Errorf("claude already -p: %q", got)
+	}
+	if got := strings.Join(plainAgentArgs("codex", []string{"hi"}), " "); got != "exec hi" {
+		t.Errorf("codex: %q", got)
+	}
+	if got := strings.Join(plainAgentArgs("codex", []string{"exec", "hi"}), " "); got != "exec hi" {
+		t.Errorf("codex already exec: %q", got)
+	}
+	if got := strings.Join(plainAgentArgs("pi", []string{"hi"}), " "); got != "-p hi" {
+		t.Errorf("pi: %q", got)
+	}
+	if got := strings.Join(plainAgentArgs("agy", []string{"--model", "gemini", "-i", "hi"}), " "); got != "--model gemini -p hi" {
+		t.Errorf("agy: %q", got)
+	}
+
+	flags := plainKeepFlags("claude", []string{"--permission-mode", "acceptEdits", "--model", "opus", "first prompt"})
+	if got := strings.Join(plainPromptArgs("claude", flags, "more"), " "); got != "-p -c --permission-mode acceptEdits --model opus more" {
+		t.Errorf("claude prompt with flags: %q", got)
+	}
+	noPromptFlags := plainKeepFlags("claude", []string{"--model", "opus"})
+	if got := strings.Join(noPromptFlags, " "); got != "--model opus" {
+		t.Errorf("claude flags without prompt lost flag value: %q", got)
+	}
+	cFlags := plainKeepFlags("codex", []string{"-c", "model_reasoning_effort=high", "first"})
+	if got := strings.Join(plainPromptArgs("codex", cFlags, "more"), " "); got != "exec resume --last -c model_reasoning_effort=high more" {
+		t.Errorf("codex prompt with flags: %q", got)
+	}
+	pFlags := plainKeepFlags("pi", []string{"--model", "sonnet", "first"})
+	if got := strings.Join(plainPromptArgs("pi", pFlags, "more"), " "); got != "-p -c --model sonnet more" {
+		t.Errorf("pi prompt with flags: %q", got)
+	}
+	aFlags := plainKeepFlags("agy", []string{"--model", "gemini", "-i", "first"})
+	if got := strings.Join(plainPromptArgs("agy", aFlags, "more"), " "); got != "-p -c --model gemini more" {
+		t.Errorf("agy prompt with flags: %q", got)
+	}
+
+	// PID reuse guard: our own PID is alive, so a mismatched start time must return false.
+	if pidMatches(os.Getpid(), "Mon Jan  1 00:00:00 1990") {
+		t.Errorf("expected pidMatches to reject mismatched start time for live PID")
+	}
+	if !pidMatches(os.Getpid(), procStartTime(os.Getpid())) {
+		t.Errorf("expected pidMatches to accept matching start time for live PID")
+	}
+}

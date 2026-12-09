@@ -164,6 +164,7 @@ type Watch struct {
 	stopped bool              // Stop ran: follow nothing more
 	follows sync.WaitGroup    // the follow goroutines
 	away    awayTimes         // how long each member has been offline; only the Start loop uses it
+	tunnels *TunnelHub        // active outbound tunnels from unreachable machines
 }
 
 // MachineState is the hub's last known state for one remote machine.
@@ -181,11 +182,52 @@ type MachineState struct {
 
 // NewWatch creates a fleet watcher.
 func NewWatch() *Watch {
-	return &Watch{
+	fw := &Watch{
 		state:   map[string]*MachineState{},
 		running: map[string]context.CancelFunc{},
 		via:     map[string]string{},
 	}
+	fw.tunnels = NewTunnelHub(fw.onTunnelEvent, fw.onTunnelState)
+	return fw
+}
+
+// Tunnels returns the hub's outbound tunnel registry.
+func (fw *Watch) Tunnels() *TunnelHub { return fw.tunnels }
+
+func (fw *Watch) ensureTunnelState(m Member) {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	if fw.stopped {
+		return
+	}
+	if st, ok := fw.state[m.Name]; ok {
+		st.Machine = m.Machine()
+	} else {
+		fw.state[m.Name] = &MachineState{Machine: m.Machine()}
+	}
+}
+
+func (fw *Watch) onTunnelState(m Member, online bool, why string) {
+	fw.ensureTunnelState(m)
+	if online {
+		fw.mu.Lock()
+		if st, ok := fw.state[m.Name]; ok && (!st.Online || st.Via != "tunnel") {
+			fmt.Printf("%s  %s is online (over its tunnel)\n", time.Now().Format("15:04:05"), m.Name)
+			st.Online, st.Via, st.Err = true, "tunnel", ""
+		}
+		fw.mu.Unlock()
+	} else {
+		fw.setOffline(m.Name, why)
+	}
+}
+
+func (fw *Watch) onTunnelEvent(m Member, ev NodeEvent) {
+	fw.ensureTunnelState(m)
+	if ev.Protocol != ProtocolVersion {
+		fw.setOffline(m.Name, fmt.Sprintf("speaks protocol %d, this hub %d", ev.Protocol, ProtocolVersion))
+		return
+	}
+	fw.update(m.Machine(), "tunnel", ev)
 }
 
 func (fw *Watch) isOnline(name string) bool {
@@ -244,6 +286,20 @@ func (fw *Watch) Sync(ms []Machine) {
 	want := map[string]bool{}
 	for _, m := range ms {
 		want[m.Name] = true
+		if m.Tunnel {
+			// Tunneled machines push their own connection to /v1/tunnel.
+			if cancel, ok := fw.running[m.Name]; ok {
+				cancel()
+				delete(fw.running, m.Name)
+				delete(fw.via, m.Name)
+			}
+			if st, ok := fw.state[m.Name]; ok {
+				st.Machine = m
+			} else {
+				fw.state[m.Name] = &MachineState{Machine: m}
+			}
+			continue
+		}
 		via := m.Target + "|" + m.Session
 		if _, ok := fw.running[m.Name]; ok && fw.via[m.Name] == via {
 			continue
@@ -265,6 +321,14 @@ func (fw *Watch) Sync(ms []Machine) {
 			delete(fw.via, name)
 		}
 	}
+	for name := range fw.state {
+		if !want[name] {
+			delete(fw.state, name)
+			if fw.tunnels != nil {
+				fw.tunnels.Disconnect(name)
+			}
+		}
+	}
 }
 
 // Stop stops following every machine, and waits until their ssh
@@ -281,6 +345,9 @@ func (fw *Watch) Stop() {
 		delete(fw.via, name)
 	}
 	fw.mu.Unlock()
+	if fw.tunnels != nil {
+		fw.tunnels.Close()
+	}
 	fw.follows.Wait()
 }
 
@@ -393,8 +460,11 @@ func (fw *Watch) update(m Machine, via string, ev NodeEvent) {
 	}
 	if !st.Online || st.Via != via {
 		how := "over ssh"
-		if via == "api" {
+		switch via {
+		case "api":
 			how = "over its node API"
+		case "tunnel":
+			how = "over its tunnel"
 		}
 		fmt.Printf("%s  %s is online (%s)\n", time.Now().Format("15:04:05"), m.Name, how)
 		st.Online, st.Via = true, via
