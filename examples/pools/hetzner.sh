@@ -78,8 +78,6 @@ runcmd:
   - curl -fsSL https://tailscale.com/install.sh | sh
   - tailscale up --auth-key=$key --ssh --advertise-tags=$TAG --hostname=$AGENTCTL_NAME
   - loginctl enable-linger dev
-  # Else bash greets dev with how to use sudo, in what the hub reads over ssh.
-  - install -o dev -g dev -m 644 /dev/null /home/dev/.sudo_as_admin_successful
   - su - dev -c 'curl -fsS http://$AGENTCTL_HUB/v1/join/install | AGENTCTL_JOIN_TOKEN=$AGENTCTL_JOIN_TOKEN sh -s -- --name $AGENTCTL_NAME'
 EOF
 	for location in $LOCATIONS; do

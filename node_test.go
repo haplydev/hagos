@@ -116,3 +116,27 @@ func TestShellFindsLocalBin(t *testing.T) {
 		t.Fatalf("PATH has ~/.local/bin %d times: %s", n, out)
 	}
 }
+
+func TestQuietSudoBanner(t *testing.T) {
+	home := t.TempDir()
+	if err := quietSudoBanner(home); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(home, ".sudo_as_admin_successful")
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("no %s: %v", path, err)
+	}
+	// One that is there keeps what it has; again is fine.
+	if err := os.WriteFile(path, []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := quietSudoBanner(home); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "mine\n" {
+		t.Errorf("the file that was there now has %q", data)
+	}
+	if err := quietSudoBanner(filepath.Join(home, "gone")); err == nil {
+		t.Error("no error for a home that is not there")
+	}
+}

@@ -150,7 +150,7 @@ Done 2026-12-09 with agentctl at #200 and this fix. Hub: the MacBook Air. Pool: 
 **Found and fixed**
 - The queue placed work with the config the watch service started with. A pool put in the config later made `--on <pool>` fail at once with `no machine called "hetzner"`. The queue now reads the config as it is now, as the pools did.
 - `node join --name` and `--no-watch` never got past agentctl's own option parser (`unknown option --name`). So no pool machine could join, and no machine could ask for a name. `node` now takes its options raw, like `machine`.
-- Ubuntu printed its "how to use sudo" banner in what the hub reads over ssh: in `agentctl info` on the machine, and before the JSON of `archive show -o json`, which the lessons plugin then could not read. The examples now make `~/.sudo_as_admin_successful` for `dev`.
+- Ubuntu printed its "how to use sudo" banner in what the hub reads over ssh: in `agentctl info` on the machine, and before the JSON of `archive show -o json`, which the lessons plugin then could not read. `node join` and `node setup` now make `~/.sudo_as_admin_successful` on Linux, so every machine that joins or is added gets it.
 
 **Works**
 - The queue to a running agent in 3 min 20 s: create 55 s (Hetzner had room in Helsinki, the first place in the list), cloud-init and join 2 min, the start 25 s later. The VM cloned the repo, and Claude ran with the account's token ($0.08).

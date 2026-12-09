@@ -465,12 +465,27 @@ func applyIdentity(id hubIdentity) error {
 		if err := shellFindsLocalBin(); err != nil {
 			fmt.Printf("! %v\n", err)
 		}
+		if err := quietSudoBanner(home); err != nil {
+			fmt.Printf("! %v\n", err)
+		}
 	}
 	if _, err := ensureSkill(); err != nil {
 		return err
 	}
 	fmt.Println("skill installed")
 	return nil
+}
+
+// quietSudoBanner stops Ubuntu's bash from telling a user in the sudo
+// group how to use sudo (/etc/bash.bashrc, until the first sudo). It would
+// come before what the hub reads over ssh, as the JSON of archive show.
+// A file that is there is left as it is.
+func quietSudoBanner(home string) error {
+	f, err := os.OpenFile(filepath.Join(home, ".sudo_as_admin_successful"), os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return fmt.Errorf("could not stop the sudo banner: %w", err)
+	}
+	return f.Close()
 }
 
 // nodeClone clones a repo to path (relative to home) and trusts it for

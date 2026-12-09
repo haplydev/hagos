@@ -110,8 +110,6 @@ runcmd:
   # The user's services (agentctl watch, and through it the herdr server)
   # run without a login and start at boot.
   - loginctl enable-linger dev
-  # Else bash greets dev with how to use sudo, in what the hub reads over ssh.
-  - install -o dev -g dev -m 644 /dev/null /home/dev/.sudo_as_admin_successful
   # Or, instead of agentctl machine add from your Mac: let the VM join by
   # itself. It installs Herdr, Claude Code and agentctl from the hub, takes
   # the hub's config (and its tokens, with an invite made with --tokens) and
