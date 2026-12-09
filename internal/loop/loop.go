@@ -172,6 +172,13 @@ type Result struct {
 	PR      string    `json:"pr,omitempty"`
 	Text    string    `json:"text"`
 
+	// How the PR ended (prs.go), once the run is gone or the PR is no
+	// longer open.
+	PRState string    `json:"pr_state,omitempty"` // OPEN, MERGED or CLOSED, when last looked at
+	PRTitle string    `json:"pr_title,omitempty"`
+	PRWhy   string    `json:"pr_why,omitempty"` // a closed PR's last comment by someone with write access: text from others
+	PRSeen  time.Time `json:"pr_seen,omitzero"` // when the PR was looked at
+
 	// Worked out from the above for -o json, not kept in the history.
 	ID      string  `json:"id,omitempty"`       // the run: loop-ux-1025-1415
 	Result  string  `json:"result,omitempty"`   // pr, report, nothing or none: the Result: line of Text
@@ -256,23 +263,22 @@ func LoadHistory(key string) []Result {
 }
 
 // SaveResult puts a run's result first in the history, in place of an
-// earlier copy of the same run.
+// earlier copy of the same run. What is known about how its PR ended
+// stays. Callers hold the loops.json lock.
 func SaveResult(key string, run *Run, text string) {
-	h := slices.DeleteFunc(LoadHistory(key), func(r Result) bool { return r.Branch == run.Branch })
-	h = append([]Result{{Branch: run.Branch, Path: run.Path, Started: run.Started, PR: run.PR, Text: text}}, h...)
-	slices.SortStableFunc(h, func(a, b Result) int { return b.Started.Compare(a.Started) })
-	week := time.Now().Add(-7 * 24 * time.Hour)
-	for i := loopHistoryMax; i < len(h); i++ {
-		if h[i].Started.Before(week) {
-			h = h[:i]
-			break
+	res := Result{Branch: run.Branch, Path: run.Path, Started: run.Started, PR: run.PR, Text: text}
+	h := slices.DeleteFunc(LoadHistory(key), func(r Result) bool {
+		if r.Branch != run.Branch {
+			return false
 		}
-	}
-	data, _ := json.MarshalIndent(h, "", "  ")
-	path := HistoryFile(key)
-	if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
-		_ = os.WriteFile(path, append(data, '\n'), 0o644)
-	}
+		if r.PR == run.PR {
+			res.PRState, res.PRTitle, res.PRWhy, res.PRSeen = r.PRState, r.PRTitle, r.PRWhy, r.PRSeen
+		}
+		return true
+	})
+	h = append([]Result{res}, h...)
+	slices.SortStableFunc(h, func(a, b Result) int { return b.Started.Compare(a.Started) })
+	saveHistory(key, trimHistory(h, time.Now()))
 }
 
 // ResultKind is the word after "Result:" on the first line: pr, report or
@@ -585,6 +591,7 @@ type RunnerDeps struct {
 	Tell            func(title, body, sound, target string)
 	EmitRunEvent    func(ev RunEvent)
 	FindPR          func(worktree, branch string) *PRInfo
+	ViewPR          func(dir, url string) ([]byte, error) // gh pr view <url> --json PRViewFields
 	ReadTaskJSON    func(worktree string) *fleet.EventTask
 	LoadQueueGo     func() map[string]bool
 	SyncQueue       func(wants map[string]Def, started []string)
@@ -706,17 +713,18 @@ func (lr *Runner) Tick(wss []mux.Workspace, agents []mux.Agent) {
 
 	// PRs are looked up outside the lock: gh is slow.
 	prs := map[string]*PRInfo{}
-	if lr.deps.FindPR != nil && time.Since(lr.prCheck) > loopPRCheck {
+	if (lr.deps.FindPR != nil || lr.deps.ViewPR != nil) && time.Since(lr.prCheck) > loopPRCheck {
 		lr.prCheck = time.Now()
 		for _, e := range Load().Loops {
 			for _, run := range e.Runs {
-				if !run.Starting && config.DirExists(run.Path) {
+				if lr.deps.FindPR != nil && !run.Starting && config.DirExists(run.Path) {
 					if pr := lr.deps.FindPR(run.Path, run.Branch); pr != nil {
 						prs[run.Branch] = pr
 					}
 				}
 			}
 		}
+		lr.lookPRs(mine, time.Now()) // how the PRs of runs that are gone ended
 	}
 
 	// herdr marks the focused pane even when nobody looks at herdr, so a
@@ -1022,6 +1030,7 @@ func Prompt(d Def, e *Entry, history []Result) (string, error) {
 			if r.PR != "" {
 				b.WriteString(", ")
 				b.WriteString(r.PR)
+				b.WriteString(prEnd(r))
 			}
 			fmt.Fprintf(&b, ")\n\n%s\n", strings.TrimSpace(r.Text))
 		}
@@ -1032,9 +1041,16 @@ func Prompt(d Def, e *Entry, history []Result) (string, error) {
 			open = append(open, "- "+run.PR)
 		}
 	}
+	for _, r := range history {
+		// Open when last looked at, and its run is gone.
+		if r.PRState == "OPEN" && !slices.Contains(open, "- "+r.PR) && !slices.ContainsFunc(e.Runs, func(run *Run) bool { return run.Branch == r.Branch }) {
+			open = append(open, "- "+r.PR)
+		}
+	}
 	if len(open) > 0 {
 		fmt.Fprintf(&b, "\n\nThese PRs from earlier runs are still open. Do not do the same work again:\n%s", strings.Join(open, "\n"))
 	}
+	b.WriteString(endedPRs(history, time.Now()))
 	if Together(d, e) {
 		b.WriteString("\n\nOther runs of this loop may work at the same time as you, each in its own worktree. As soon as you know what you will work on, and before you change anything, claim it in one line: `agentctl loop claim \"Issue #12: fix the login\"`. It prints what the other runs took before you. If one of them took the same thing, pick something else and claim that.")
 	}
@@ -1589,6 +1605,7 @@ func Show(d Def, all bool, printMarkdown func(path string, data []byte)) error {
 		if r.PR != "" {
 			b.WriteString(" · ")
 			b.WriteString(r.PR)
+			b.WriteString(prEnd(r))
 		}
 		fmt.Fprintf(&b, "\n\n%s\n", strings.TrimSpace(r.Text))
 	}
