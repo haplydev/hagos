@@ -118,7 +118,7 @@ hagos does not support every harness equally. Some things it reads from a harnes
 | Start with the prompt, status from Herdr | yes | yes | yes |
 | Hagos skill, `--model`, `--effort` | yes | yes | no |
 | Cost and `last_reply` from session logs | yes, tested | best effort (Antigravity; not Codex) | no |
-| `/destroy` without the model | yes | no | no |
+| Destroy without the model (`/hagos destroy`, Pi: `/destroy`) | yes | no | no |
 
 Tier 1 is what Hagos promises: tests with sample logs in each format, and `hagos doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras (Codex models and plan limits, Antigravity cost, replies, folder trust and limits) are best effort: they may stop working when the CLI changes, and doctor warns when it notices. To add a harness, add an entry to `harnesses` in `internal/harness/harness.go`: a new one is tier 2, and needs no code of its own.
 
@@ -242,7 +242,7 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 3. Without the watch service, a detached process does the removal instead (log: `~/Library/Logs/hagos-destroy.log`).
 4. You get a notification when it is done.
 
-**`/destroy` in the agent.** In Claude Code and Pi, type `/destroy` in a Hagos worktree: it runs `hagos destroy` there and prints what it says, without asking the model, so it costs no tokens. `/destroy --force`, `--keep-branch` and `--dry-run` pass on. It only shows up in agents Hagos started. Claude Code gets it from the `hagos-destroy` mod (in `claude-plugin/`, installed by `make install`; open sessions get it with `/reload-plugins`), Pi from an extension Hagos puts in `~/.pi/agent/extensions/hagos.ts`. Codex and Antigravity do not get it, as Hagos knows no way there to run a command without the model (their own commands are prompts for it): tell the agent "destroy yourself", or use the Herdr key (`prefix+shift+k`, below).
+**`/hagos destroy` in the agent.** In Claude Code, type `/hagos destroy` in a Hagos worktree (in Pi, `/destroy`): it runs `hagos destroy` there and prints what it says, without asking the model, so it costs no tokens. `--force`, `--keep-branch` and `--dry-run` pass on. It only works in agents Hagos started. Any other `/hagos ...` goes to the Hagos skill and the model as before. Claude Code gets it from the `hagos-destroy` mod (in `claude-plugin/`, installed by `make install`; open sessions get it with `/reload-plugins`). Typed while the agent works, it waits for the turn to end, as other `/hagos` lines do; to destroy at once, use the Herdr key (`prefix+shift+k`, below). Pi gets it from an extension Hagos puts in `~/.pi/agent/extensions/hagos.ts`. Codex and Antigravity do not get it, as Hagos knows no way there to run a command without the model (their own commands are prompts for it): tell the agent "destroy yourself", or use the Herdr key (`prefix+shift+k`, below).
 
 ## Archive
 

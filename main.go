@@ -977,7 +977,7 @@ func (a *app) launch(task Task) error {
 	}
 	ws := opened.Workspace.WorkspaceID
 
-	env["HAGOS_WORKTREE"] = slug // lets the Hagos skill know where it runs, and turns on /destroy
+	env["HAGOS_WORKTREE"] = slug // lets the Hagos skill know where it runs, and turns on /hagos destroy (Pi: /destroy)
 	a.childEnv(env, task)
 	_, _ = ensureSkill()
 
