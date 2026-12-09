@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/hanse/agentctl/internal/config"
@@ -282,7 +280,7 @@ func poolEnv(pm fleet.PoolMachine) []string {
 
 // outputTail is the end of what a command printed, for the log.
 func outputTail(out string) string {
-	out = strings.TrimSpace(config.ZLENoise.ReplaceAllString(out, ""))
+	out = strings.TrimSpace(config.ShellNoise.ReplaceAllString(out, ""))
 	if out == "" {
 		return ""
 	}
@@ -536,17 +534,8 @@ func poolIdle(v fleet.MachineView) bool {
 // as a terminal would, so it finds hcloud, fly or docker. The timeout stops
 // all it started.
 func runPoolCommand(ctx context.Context, command string, env []string) (string, error) {
-	shell := config.FirstNonEmpty(os.Getenv("SHELL"), "/bin/sh")
-	// Your shell sets up PATH, then makes way for a plain sh: an
-	// interactive shell puts what it starts in groups of their own (job
-	// control), which a timeout would then not stop.
-	cmd := exec.CommandContext(ctx, shell, "-i", "-l", "-c", `exec /bin/sh -c "$0"`, command)
-	cmd.Dir, _ = os.UserHomeDir()
+	cmd := config.LoginShell(ctx, command)
 	cmd.Env = env
-	cmd.Stdin = nil
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		err = errors.New("it took too long, and was stopped")

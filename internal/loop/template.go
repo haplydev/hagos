@@ -223,6 +223,7 @@ Settings (leave out the ones where the default is right):
 - every = "2h" (a duration of 1m or more), or at = ["07:00", "14:00"] (times of day). One of them is needed. Pick what fits the task: not more often than there is new work to find.
 - days = ["sat"] (only with at): the days it runs, from mon, tue, wed, thu, fri, sat, sun. Default: every day. For a job once a week, use at and days, not every = "168h", which has no fixed day or time.
 - backoff = true: each run in a row that finds nothing doubles the wait (up to 8x). With at, it skips times: a nightly loop runs every 2nd, 4th, then 8th night.
+- check = "<shell command>": runs before each run, in the repo's checkout; when it does not exit 0, the run is skipped and costs nothing. Use it when a cheap command can tell there is nothing to do, like check = "gh issue list --label bug --limit 1 --json number --jq length | grep -qv '^0$'". Leave it out when you are not sure the command works.
 - max_open (default 1): runs busy at the same time.
 - max_waiting (default 3): open PRs and unread reports from this loop; while there are this many, no new run starts.
 - ship: true (default) opens a ready PR, "draft" a draft PR, false makes a report: no code and no PR. Use false when the user wants to know something, not to change code.

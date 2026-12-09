@@ -74,6 +74,7 @@
 # max_waiting = 3                 # open PRs and unread reports from this loop
 # ship = "draft"                  # true (default: a ready PR), draft, or false (a report, no PR)
 # backoff = true                  # run less often while runs find nothing
+# check = "gh issue list --label bug --json number --jq length | grep -qv '^0$'"  # before each run, in the primary checkout: not exit 0 (or over 1m) skips it
 # on = true                       # turns on a loop from <repo>/.agentctl.toml; false turns one off
 #
 # [plugins.digest]                # a summary each morning of what changed in your repos (README: Digest)

@@ -101,6 +101,7 @@ prompt = "Nobody turned me on."
 		"[repos.myrepo.loops.x]\nevery = \"1h\"\nat = [\"07:00\"]\n",        // both
 		"[repos.myrepo.loops.x]\nfree_at = \"merged\"\n",
 		"[repos.myrepo.loops.x]\nship = \"yes\"\n",
+		"[repos.myrepo.loops.x]\ncheck = \" \"\n", // an empty command
 		"[repos.myrepo.loops.x]\nevry = \"1h\"\n",
 		"[repos.myrepo.loops.Big]\nevery = \"1h\"\n",
 	} {
@@ -631,7 +632,7 @@ func TestLoopTemplate(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	os.MkdirAll(filepath.Join(home, "agentctl", "loops"), 0o755)
 	write := func(name, s string) { os.WriteFile(filepath.Join(home, "agentctl", name), []byte(s), 0o644) }
-	write("loops/ux.md", "+++\nevery = \"72h\"\nmax_waiting = 1\nbackoff = true\nship = \"draft\"\nmodel = \"opus\"\neffort = \"high\"\n+++\nImprove the UX.\n")
+	write("loops/ux.md", "+++\nevery = \"72h\"\nmax_waiting = 1\nbackoff = true\nship = \"draft\"\nmodel = \"opus\"\neffort = \"high\"\ncheck = \"gh issue list | grep -q .\"\n+++\nImprove the UX.\n")
 	write("loops/bad.md", "+++\nprompt = \"no\"\n+++\nx\n")
 	write("config.toml", `
 [repos.myrepo.loops.ux]
@@ -652,7 +653,7 @@ prompt_file = "loops/bad.md"
 	}
 	// The template is the default, the repo file wins over it, your config over both.
 	l := cfg.Loops["ux"]
-	if l.Every != "24h" || l.MaxWaiting != 2 || l.Backoff || l.Ship != "draft" || l.Problem() != "" {
+	if l.Every != "24h" || l.MaxWaiting != 2 || l.Backoff || l.Ship != "draft" || l.Check != "gh issue list | grep -q ." || l.Problem() != "" {
 		t.Errorf("ux = %+v, problem %q", l, l.Problem())
 	}
 	// The run gets the loop's model and effort, like --model and --effort.

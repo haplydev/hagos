@@ -33,6 +33,7 @@ type LoopConfig struct {
 	MaxWaiting int      `toml:"max_waiting,omitempty"` // open PRs and unread reports from this loop (default 3)
 	Ship       string   `toml:"ship,omitempty"`        // true (default): a ready PR, draft, or false: a report, no PR
 	Backoff    bool     `toml:"backoff,omitempty"`     // run less often while it finds nothing
+	Check      string   `toml:"check,omitempty"`       // a shell command before each timed run: not exit 0 skips the run
 	On         *bool    `toml:"on,omitempty"`          // false turns it off; true turns on a loop of <repo>/.agentctl.toml
 
 	home    bool            // a home config (hub.toml or config.toml) has it, so it may run
@@ -126,7 +127,7 @@ func (l *LoopConfig) apply(md toml.MetaData, raw map[string]toml.Primitive, repo
 			return unknownKey(k)
 		}
 	}
-	return l.Check()
+	return l.Validate()
 }
 
 // FrontMatter delimits loop template defaults at the top of a prompt file.
@@ -206,9 +207,9 @@ func ParseLoopTemplate(front string) (LoopConfig, error) {
 	return t, err
 }
 
-// Check finds values that cannot work. What is missing (a prompt, when to
+// Validate finds values that cannot work. What is missing (a prompt, when to
 // run) is for Problem: a loop in .agentctl.toml may leave that to you.
-func (l LoopConfig) Check() error {
+func (l LoopConfig) Validate() error {
 	if l.Every != "" {
 		if d, err := time.ParseDuration(l.Every); err != nil || d < time.Minute {
 			return fmt.Errorf("every: %q is not a duration of a minute or more (like 30m, 2h, 24h)", l.Every)
@@ -232,6 +233,9 @@ func (l LoopConfig) Check() error {
 	}
 	if !slices.Contains([]string{"", "draft", "true", "false"}, l.Ship) {
 		return fmt.Errorf("ship: %q is not draft, true or false", l.Ship)
+	}
+	if l.Check != "" && strings.TrimSpace(l.Check) == "" {
+		return errors.New("check: an empty command; leave the key out to run every time")
 	}
 	if l.MaxOpen < 0 || l.MaxWaiting < 0 {
 		return errors.New("max_open and max_waiting cannot be negative")

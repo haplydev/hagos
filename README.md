@@ -296,6 +296,7 @@ A loop is a prompt the watch service runs on a timer, like "upgrade the deps" or
 every = "2h"                # or at = ["07:00", "14:00"]
 prompt = "Fix the most common unresolved Sentry issue in MYAPP."
 backoff = true              # each run in a row that finds nothing doubles the wait (up to 8x); with at, it skips times
+check = "gh issue list --label sentry --limit 1 --json number --jq length | grep -qv '^0$'"   # before each run: not exit 0 skips it
 
 [repos.myapp.loops.deps]
 at = ["01:15"]
@@ -305,6 +306,8 @@ max_waiting = 1                 # never a second deps PR while one is open
 ```
 
 **A better model for a hard job.** `model` and `effort` are the run's `--model` and `--effort`, and `harness` its `--harness`: `model = "anthropic/fable"` for a security audit, `model = "anthropic/haiku"` for a cheap check. Without them the run uses the repo's harness and its default model.
+
+**Skip runs with nothing to do.** `check` is a shell command that runs when the timer fires, before the run: in the repo's primary checkout (not pulled), through your login shell, so it finds `gh`, on the loop's machine. Exit 0 starts the run. Any other exit, or a check that takes over a minute, skips it: no worktree, no agent, no tokens. A skip counts as `nothing` for `backoff`, and `loop list` and the phone show why, like `skipped 14:05: check failed (exit 1)`, until a check passes. `loop run` does not check: you asked for the run. For example, only when there is a bug issue: `check = "gh issue list --label bug --limit 1 --json number --jq length | grep -qv '^0$'"`. A template and the repo's `.agentctl.toml` can set it too, like `prepare`.
 
 **Work done by morning.** Use `at`, and `days` for a job once a week. The times are in the time zone of the machine that runs the loop. A Mac that sleeps runs a missed loop when it wakes, so put night loops on a machine that stays awake (`machine = "vm-1"`). A loop that is full at its time (see below) starts as soon as there is room, which can be during the day.
 
@@ -338,7 +341,7 @@ agentctl loop run myapp/ux   # one run of a template (or a loop that is off), wi
 
 **Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `agentctl "<prompt>"` with the template's prompt, harness, model and `ship`. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none.
 
-A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. `agentctl loop add sentry` writes that for you, and `agentctl loop remove sentry` takes the table out again (it asks first when you set more keys there). The other keys come from the repo file, and the ones you set win. A loop runs on the machine `machine` names, else on the repo's `default_machine`, else on the machine whose own `config.toml` has it (loops in the config `machine sync` sends, `hub.toml`, do not run by themselves). For a group it is one of its machines, the same one every time, so the loop's history stays in one place. Each run costs tokens, also when it finds nothing: `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops under their repo, next to its agents, with their last result (tap one for all of it), Run now, Pause and Remove, and Add loop turns one on for a repo, or runs it once (so does Run once on a loop that is off). Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
+A loop in `<repo>/.agentctl.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. `agentctl loop add sentry` writes that for you, and `agentctl loop remove sentry` takes the table out again (it asks first when you set more keys there). The other keys come from the repo file, and the ones you set win. A loop runs on the machine `machine` names, else on the repo's `default_machine`, else on the machine whose own `config.toml` has it (loops in the config `machine sync` sends, `hub.toml`, do not run by themselves). For a group it is one of its machines, the same one every time, so the loop's history stays in one place. Each run costs tokens, also when it finds nothing (a `check` skips those): `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops under their repo, next to its agents, with their last result (tap one for all of it), Run now, Pause and Remove, and Add loop turns one on for a repo, or runs it once (so does Run once on a loop that is off). Plan and what is left: [docs/loops-plan.md](docs/loops-plan.md).
 
 ## Digest
 

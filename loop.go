@@ -449,6 +449,9 @@ func (a *app) loopList(defs []loop.Def) error {
 		if r.Last != nil {
 			last = truncate(config.FirstNonEmpty(r.LastKind, "?")+": "+loop.ResultSummary(r.Last.Text), 60)
 		}
+		if r.Skipped != "" {
+			last = truncate(r.Skipped, 60) // newer than the last run
+		}
 		line := ""
 		if fleetMode {
 			line = config.OrDash(r.Machine) + "\t"

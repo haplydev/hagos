@@ -426,19 +426,12 @@ func (m Machine) Run(args ...string) error {
 	return m.SSHError(err, stderr.String())
 }
 
-// noJobControl drops what bash -i and zsh -i say when they have no
-// terminal.
+// noJobControl drops what an interactive shell says when it has no
+// terminal (config.ShellNoise).
 type noJobControl struct{ w io.Writer }
 
 func (n noJobControl) Write(p []byte) (int, error) {
-	var keep []string
-	for _, line := range strings.SplitAfter(string(p), "\n") {
-		if !strings.Contains(line, "cannot set terminal process group") && !strings.Contains(line, "no job control in this shell") &&
-			!strings.Contains(line, "can't change option: zle") {
-			keep = append(keep, line)
-		}
-	}
-	if _, err := io.WriteString(n.w, strings.Join(keep, "")); err != nil {
+	if _, err := io.WriteString(n.w, config.ShellNoise.ReplaceAllString(string(p), "")); err != nil {
 		return 0, err
 	}
 	return len(p), nil

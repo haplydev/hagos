@@ -20,6 +20,7 @@ Where the build differs from the plan below:
 - **A run whose agent is gone** (workspace closed, crashed) is free after 2 minutes, except with `free_at = gone`.
 - **Cost comes from the runs' worktree paths.** Claude and Pi keep their logs after the worktree is gone, so the history keeps each run's path, and all runs of the last 7 days (not only the last 20).
 - **The phone app shows only this machine's loops**, like its agents.
+- **`check` skips runs with nothing to do** (#194): a shell command that runs when the timer fires, in the primary checkout through your login shell, with a 1 minute limit. Not exit 0 (or too slow) skips the run, counts as `nothing` for backoff, and shows as `skipped <time>: <why>` in `loop list` and the phone. It runs outside the state lock; the next tick takes its answer. `loop run` does not check.
 - **For loops, the home config wins over `.agentctl.toml`**, key by key, the other way around from other keys: the repo file only suggests a loop, and you decide how it runs for you.
 
 

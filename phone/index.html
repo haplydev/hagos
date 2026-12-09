@@ -955,7 +955,7 @@ function loopCard(l, grouped) {
     loopCards.set(l.key, el);
   }
   el.className = `card loop${openLoops.has(l.key) ? " open" : ""}`;
-  const meta = [l.schedule, l.next, l.busy ? `${l.busy} running` : "", l.prs ? `${l.prs} open PR${l.prs === 1 ? "" : "s"}` : "",
+  const meta = [l.schedule, l.next, l.skipped, l.busy ? `${l.busy} running` : "", l.prs ? `${l.prs} open PR${l.prs === 1 ? "" : "s"}` : "",
     l.unread > 1 ? `${l.unread} unread reports` : "",
     l.week === "-" ? "" : l.today === "-" ? `${l.week} in 7 days` : `${l.today} today, ${l.week} in 7 days`].filter(Boolean).map(esc).join(" · ");
   const last = l.last ? `
