@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,17 +39,16 @@ func TestEventLog(t *testing.T) {
 		t.Errorf("cursor = %d", after)
 	}
 
-	// Old events are removed, by the time in their id.
-	db, _ := store.Default()
-	if err := store.Tx(db, func(tx *sql.Tx) error { return pruneEventLog(tx, time.Unix(0, eventNanos(all[1].ID))) }); err != nil {
-		t.Fatal(err)
+	// Old events are kept: nothing prunes them.
+	emitEvent(pluginEvent{ID: fmt.Sprintf("%d-01", time.Now().Add(-400*24*time.Hour).UnixNano()), Type: "started", Worktree: "old"})
+	emitEvent(pluginEvent{Type: "done", Worktree: "b"})
+	if evs, _ := readEventLog(0); eventTypes(evs) != "started:old started:a done:a done:b" {
+		t.Errorf("with an event from a year ago = %q", eventTypes(evs))
 	}
-	if evs, _ := readEventLog(0); eventTypes(evs) != "done:a" {
-		t.Errorf("after pruning = %q", eventTypes(evs))
-	}
+	all, _ = readEventLog(0)
 	// The same id twice is one event.
 	emitEvent(all[1])
-	if evs, _ := readEventLog(0); len(evs) != 1 {
+	if evs, _ := readEventLog(0); len(evs) != 4 {
 		t.Errorf("the same id twice: %d events", len(evs))
 	}
 }
@@ -72,7 +70,7 @@ func TestImportEventLog(t *testing.T) {
 	os.WriteFile(eventLogFile(), []byte(strings.Join(lines, "\n")), 0o600) // no newline at the end
 
 	evs, err := readEventLog(0)
-	if err != nil || eventTypes(evs) != "started:a failed:b done:a" || len(evs[1].Error) != len(long) {
+	if err != nil || eventTypes(evs) != "started:old started:a failed:b done:a" || len(evs[2].Error) != len(long) {
 		t.Fatalf("imported = %q, %v", eventTypes(evs), err)
 	}
 	if _, err := os.Stat(eventLogFile()); !os.IsNotExist(err) {
@@ -84,7 +82,7 @@ func TestImportEventLog(t *testing.T) {
 	// A field this Hagos does not know is kept, for a newer one.
 	db, _ := store.Default()
 	var raw string
-	db.QueryRow(`SELECT event FROM events WHERE id = ?`, evs[2].ID).Scan(&raw)
+	db.QueryRow(`SELECT event FROM events WHERE id = ?`, evs[3].ID).Scan(&raw)
 	if !strings.Contains(raw, "future_field") {
 		t.Errorf("stored = %s", raw)
 	}
@@ -92,7 +90,7 @@ func TestImportEventLog(t *testing.T) {
 	// Only once: a file an older Hagos writes later is not read.
 	eventLogImported.Clear()
 	os.WriteFile(eventLogFile(), fmt.Appendf(nil, `{"id":%q,"type":"started","worktree":"c"}`+"\n", id(now, "05")), 0o600)
-	if evs, _ := readEventLog(0); len(evs) != 3 {
+	if evs, _ := readEventLog(0); len(evs) != 4 {
 		t.Errorf("imported twice: %q", eventTypes(evs))
 	}
 }

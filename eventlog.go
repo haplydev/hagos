@@ -2,7 +2,8 @@ package main
 
 // The event log: every event the watch service finds, also when no plugin
 // asked for it. It is in Hagos' state database (internal/store), one row
-// per event. `hagos events` reads it, so a program that was down can catch
+// per event, and kept for good: about 5 MB a month, and --since reads
+// only the new rows by an index. `hagos events` reads it, so a program that was down can catch
 // up from where it was. It was in events.jsonl before; the first Hagos
 // that uses the database takes that in (importEventLog).
 
@@ -31,17 +32,8 @@ import (
 	"github.com/haplydev/hagos/internal/usage"
 )
 
-const (
-	eventLogKeep  = 30 * 24 * time.Hour // older events are removed
-	eventLogPrune = time.Hour           // how often a process looks for them
-)
-
 // eventLogFile is where the log was before the state database.
 func eventLogFile() string { return filepath.Join(config.StateDir(), "events.jsonl") }
-
-// eventLogPruned is when this process last removed old events. The caller
-// of logEvent holds the event bus lock, which keeps it safe.
-var eventLogPruned time.Time
 
 // eventLogImported has the databases this process has seen events.jsonl
 // taken into, so it looks only once.
@@ -83,15 +75,13 @@ func importEventLog(db *sql.DB, file string) error {
 		default:
 			defer f.Close()
 			read = true
-			cutoff := time.Now().Add(-eventLogKeep).UnixNano()
 			r := bufio.NewReader(f) // no limit on a line's length
 			for {
 				line, err := r.ReadBytes('\n')
 				line = bytes.TrimSpace(line)
 				var ev pluginEvent
-				// A line cut short by a crash is skipped, and so are
-				// events the old log had not pruned yet.
-				if len(line) > 0 && json.Unmarshal(line, &ev) == nil && ev.ID != "" && eventNanos(ev.ID) >= cutoff {
+				// A line cut short by a crash is skipped.
+				if len(line) > 0 && json.Unmarshal(line, &ev) == nil && ev.ID != "" {
 					if err := insertEvent(tx, ev.ID, line); err != nil {
 						return err
 					}
@@ -136,30 +126,10 @@ func logEvent(ev pluginEvent) {
 		fmt.Fprintf(os.Stderr, "warning: the %s event is not in the event log: %v\n", ev.Type, err)
 		return
 	}
-	prune := time.Since(eventLogPruned) > eventLogPrune
-	err = store.Tx(db, func(tx *sql.Tx) error {
-		if err := insertEvent(tx, ev.ID, data); err != nil {
-			return err
-		}
-		if prune {
-			return pruneEventLog(tx, time.Now().Add(-eventLogKeep))
-		}
-		return nil
-	})
+	err = store.Tx(db, func(tx *sql.Tx) error { return insertEvent(tx, ev.ID, data) })
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: the %s event is not in the event log: %v\n", ev.Type, err)
-		return
 	}
-	if prune {
-		eventLogPruned = time.Now()
-	}
-}
-
-// pruneEventLog removes the events from before the time (the time in
-// their id).
-func pruneEventLog(tx *sql.Tx, before time.Time) error {
-	_, err := tx.Exec(`DELETE FROM events WHERE at < ?`, before.UnixNano())
-	return err
 }
 
 // eventNanos is the time in an event's id, which is also the cursor.
