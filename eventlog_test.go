@@ -1,10 +1,12 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/store"
 	"github.com/haplydev/hagos/internal/usage"
 )
 
@@ -37,16 +40,80 @@ func TestEventLog(t *testing.T) {
 		t.Errorf("cursor = %d", after)
 	}
 
-	// A line cut short is skipped, and old events are removed.
-	f, _ := os.OpenFile(eventLogFile(), os.O_APPEND|os.O_WRONLY, 0o600)
-	fmt.Fprintln(f, `{"id":"12`)
-	f.Close()
-	if evs, _ := readEventLog(0); len(evs) != 2 {
-		t.Errorf("with a broken line: %d events", len(evs))
+	// Old events are removed, by the time in their id.
+	db, _ := store.Default()
+	if err := store.Tx(db, func(tx *sql.Tx) error { return pruneEventLog(tx, time.Unix(0, eventNanos(all[1].ID))) }); err != nil {
+		t.Fatal(err)
 	}
-	pruneEventLog(all[1].At)
 	if evs, _ := readEventLog(0); eventTypes(evs) != "done:a" {
 		t.Errorf("after pruning = %q", eventTypes(evs))
+	}
+	// The same id twice is one event.
+	emitEvent(all[1])
+	if evs, _ := readEventLog(0); len(evs) != 1 {
+		t.Errorf("the same id twice: %d events", len(evs))
+	}
+}
+
+func TestImportEventLog(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	os.MkdirAll(config.StateDir(), 0o700)
+	id := func(at time.Time, s string) string { return fmt.Sprintf("%d-%s", at.UnixNano(), s) }
+	now := time.Now()
+	long := strings.Repeat("x", 5*1024*1024) // longer than a line could be in the old reader
+	lines := []string{
+		fmt.Sprintf(`{"id":%q,"type":"started","worktree":"old"}`, id(now.Add(-31*24*time.Hour), "01")),
+		fmt.Sprintf(`{"id":%q,"type":"started","worktree":"a"}`, id(now.Add(-2*time.Hour), "02")),
+		`{"id":"12`, // cut short by a crash
+		fmt.Sprintf(`{"id":%q,"type":"failed","worktree":"b","error":%q}`, id(now.Add(-time.Hour), "03"), long),
+		fmt.Sprintf(`{"id":%q,"type":"started","worktree":"a"}`, id(now.Add(-2*time.Hour), "02")), // twice
+		fmt.Sprintf(`{"id":%q,"type":"done","worktree":"a","future_field":1}`, id(now.Add(-time.Minute), "04")),
+	}
+	os.WriteFile(eventLogFile(), []byte(strings.Join(lines, "\n")), 0o600) // no newline at the end
+
+	evs, err := readEventLog(0)
+	if err != nil || eventTypes(evs) != "started:a failed:b done:a" || len(evs[1].Error) != len(long) {
+		t.Fatalf("imported = %q, %v", eventTypes(evs), err)
+	}
+	if _, err := os.Stat(eventLogFile()); !os.IsNotExist(err) {
+		t.Errorf("events.jsonl is still there: %v", err)
+	}
+	if _, err := os.Stat(eventLogFile() + ".imported"); err != nil {
+		t.Errorf("events.jsonl.imported: %v", err)
+	}
+	// A field this Hagos does not know is kept, for a newer one.
+	db, _ := store.Default()
+	var raw string
+	db.QueryRow(`SELECT event FROM events WHERE id = ?`, evs[2].ID).Scan(&raw)
+	if !strings.Contains(raw, "future_field") {
+		t.Errorf("stored = %s", raw)
+	}
+
+	// Only once: a file an older Hagos writes later is not read.
+	eventLogImported.Clear()
+	os.WriteFile(eventLogFile(), fmt.Appendf(nil, `{"id":%q,"type":"started","worktree":"c"}`+"\n", id(now, "05")), 0o600)
+	if evs, _ := readEventLog(0); len(evs) != 3 {
+		t.Errorf("imported twice: %q", eventTypes(evs))
+	}
+}
+
+func TestImportEventLogFails(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	// A file that cannot be read: hagos events says so, the import is
+	// tried again, and new events are still written down.
+	os.MkdirAll(eventLogFile(), 0o700)
+	if _, err := readEventLog(0); err == nil || !strings.Contains(err.Error(), "could not take in the old event log") {
+		t.Fatalf("err = %v", err)
+	}
+	emitEvent(pluginEvent{Type: "started", Worktree: "new"})
+	db, _ := store.Default()
+	if _, done, _ := store.Meta(db, "events.imported"); done {
+		t.Error("the import is noted as done")
+	}
+	os.Remove(eventLogFile())
+	os.WriteFile(eventLogFile(), fmt.Appendf(nil, `{"id":"%d-01","type":"started","worktree":"old"}`+"\n", time.Now().Add(-time.Hour).UnixNano()), 0o600)
+	if evs, err := readEventLog(0); err != nil || eventTypes(evs) != "started:old started:new" {
+		t.Errorf("after the fix = %q, %v", eventTypes(evs), err)
 	}
 }
 
