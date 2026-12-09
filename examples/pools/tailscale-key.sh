@@ -28,16 +28,19 @@ if [ -n "${TAILSCALE_OAUTH_CLIENT_ID:-}" ] || [ -n "${TAILSCALE_OAUTH_CLIENT_SEC
 	: "${TAILSCALE_OAUTH_CLIENT_ID:?set TAILSCALE_OAUTH_CLIENT_ID too}"
 	: "${TAILSCALE_OAUTH_CLIENT_SECRET:?set TAILSCALE_OAUTH_CLIENT_SECRET too}"
 	# The access token lives one hour; one per key is fine, pools make few.
-	token=$(curl -fsS --data-urlencode "client_id=$TAILSCALE_OAUTH_CLIENT_ID" \
-		--data-urlencode "client_secret=$TAILSCALE_OAUTH_CLIENT_SECRET" \
-		https://api.tailscale.com/api/v2/oauth/token | jq -r '.access_token // empty')
+	# Secrets go to curl on stdin (printf is built in), never in its
+	# arguments, which other users on the hub can see in ps.
+	token=$(printf '%s' "$TAILSCALE_OAUTH_CLIENT_SECRET" |
+		curl -fsS --data-urlencode "client_id=$TAILSCALE_OAUTH_CLIENT_ID" --data-urlencode client_secret@- \
+			https://api.tailscale.com/api/v2/oauth/token | jq -r '.access_token // empty')
 	if [ -z "$token" ]; then
 		echo "Tailscale gave no access token for the OAuth client: check its ID and secret" >&2
 		exit 1
 	fi
-	set -- -H "Authorization: Bearer $token"
+	header="Authorization: Bearer $token"
 elif [ -n "${TAILSCALE_API_KEY:-}" ]; then
-	set -- -u "$TAILSCALE_API_KEY:"
+	# Basic auth with the key as user, as curl -u "$TAILSCALE_API_KEY:" does.
+	header="Authorization: Basic $(printf '%s:' "$TAILSCALE_API_KEY" | base64 | tr -d '\n')"
 else
 	echo "set TAILSCALE_OAUTH_CLIENT_ID and TAILSCALE_OAUTH_CLIENT_SECRET (in a team), or TAILSCALE_API_KEY" >&2
 	exit 1
@@ -46,7 +49,7 @@ fi
 body=$(jq -cn --arg tag "$TAG" --arg desc "agentctl ${AGENTCTL_NAME:-pool}" \
 	'{capabilities: {devices: {create: {reusable: false, ephemeral: true, preauthorized: true, tags: [$tag]}}},
 	  expirySeconds: 3600, description: $desc}')
-if ! out=$(curl -sS "$@" -H 'Content-Type: application/json' -d "$body" \
+if ! out=$(printf '%s\n' "$header" | curl -sS -H @- -H 'Content-Type: application/json' -d "$body" \
 	https://api.tailscale.com/api/v2/tailnet/-/keys); then
 	exit 1
 fi

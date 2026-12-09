@@ -41,14 +41,18 @@ create)
 	;;
 destroy)
 	# A container that is not there counts as done; Docker that does not
-	# answer does not.
-	if ! info=$(docker inspect --type container -f '{{.Id}} {{index .Config.Labels "agentctl-owner"}}' "$AGENTCTL_NAME" 2>&1); then
-		case "$info" in
+	# answer does not. stderr apart: a warning there must not end up in id.
+	errfile=$(mktemp)
+	if ! info=$(docker inspect --type container -f '{{.Id}} {{index .Config.Labels "agentctl-owner"}}' "$AGENTCTL_NAME" 2>"$errfile"); then
+		err=$(cat "$errfile")
+		rm -f "$errfile"
+		case "$err" in
 		*"No such"*) exit 0 ;;
 		esac
-		echo "$info" >&2
+		echo "$err" >&2
 		exit 1
 	fi
+	rm -f "$errfile"
 	id=${info%% *}
 	if [ -n "$OWNER" ] && [ "${info#* }" != "$OWNER" ]; then
 		echo "$AGENTCTL_NAME is not yours (agentctl-owner=\"${info#* }\", you are $OWNER): not removing it" >&2

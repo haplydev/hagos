@@ -98,13 +98,18 @@ destroy() {
 	if [ -n "$OWNER" ]; then
 		# Only your own VM: a name is no proof in a shared project. Delete it
 		# by ID, so it is the VM that was checked.
-		if ! info=$(hcloud server describe "$AGENTCTL_NAME" -o json 2>&1); then
-			case "$info" in
+		# stderr apart: a warning there must not end up in the JSON.
+		errfile=$(mktemp)
+		if ! info=$(hcloud server describe "$AGENTCTL_NAME" -o json 2>"$errfile"); then
+			err=$(cat "$errfile")
+			rm -f "$errfile"
+			case "$err" in
 			*"not found"*) return 0 ;; # gone already, or never made
 			esac
-			echo "$info" >&2
+			echo "$err" >&2
 			return 1
 		fi
+		rm -f "$errfile"
 		owner=$(printf '%s' "$info" | jq -r '.labels["agentctl-owner"] // ""')
 		if [ "$owner" != "$OWNER" ]; then
 			echo "$AGENTCTL_NAME is not yours (agentctl-owner=\"$owner\", you are $OWNER): not deleting it" >&2
