@@ -1,5 +1,5 @@
 #!/bin/sh
-# A pool of Fly Machines for Hagos (README: Machines, Pools). In the hub's
+# A pool of Fly Machines for Hagos (docs/machines.md). In the hub's
 # ~/.config/hagos/config.toml:
 #
 #   [pools.fly]
@@ -13,7 +13,7 @@
 # (fly apps create), and a Tailscale key as in docker.sh. container-boot.sh
 # and tailscale-key.sh must be next to this script.
 #
-# In a team (README: Machines, In a team): HAGOS_TAG=tag:agent-alice, and
+# In a team (docs/machines.md#in-a-team): HAGOS_TAG=tag:agent-alice, and
 # an app of your own in FLY_APP. destroy deletes any machine of that name in
 # the app, so do not share it.
 set -eu

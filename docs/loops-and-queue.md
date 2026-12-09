@@ -1,0 +1,102 @@
+# Queue, loops, watch and usage
+
+Limiting concurrency with the queue, running scheduled loops, running the background watch service, and tracking token usage and plan limits.
+
+## Queue
+
+Start as many ideas as you like; the machine only runs a few at a time. Give it a limit:
+
+```toml
+[machines.local]     # this machine (or [machines.<its short host name>])
+max_working = 3      # agents working at the same time; idle and done agents leave room
+max_agents = 10      # agents in all, also idle ones
+```
+
+When the machine is full, new work goes in a queue instead of starting:
+
+```sh
+$ hagos "add dark mode"
+No room for new work:
+  my-mac (7 agents, 3/3 working, load 2.1) is full
+Queued as #4 (3 ahead of it). The watch service starts it when there is room.
+```
+
+The watch service starts the oldest queued work as soon as an agent is done (or gone, for `max_agents`), one at a time, at most one a minute (a new agent needs a moment before it counts as working). You get a notification when it starts. The same goes for work from the phone app, and with other machines: work only waits when every machine that may take it is full, and then it goes to the first one with room.
+
+- `hagos queue` lists it: number, status, how long it has waited, repo and task. `hagos list` says how many wait.
+- `hagos queue start 4` starts #4 now, in your terminal, also when the machine is full. `--now` does the same when you start work: `hagos --now "add dark mode"`.
+- `hagos queue rm 4` drops it (`rm --all`: all of them).
+- Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
+- On the phone, work that went in the queue shows `in queue`, not `started`.
+
+**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and takes its turn with the other work, so a full machine starts nothing more, whatever started it. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.
+
+`--on vm-1` names the machine, so it starts there right away, like before. With a [pool](machines.md#pools-machines-made-for-the-queue) in the config, work that waits gets a machine made for it. The queue lives in Hagos' state database, `~/.local/state/hagos/state.db` (SQLite), on the machine you started the work from, and needs its watch service. Every change to it is one transaction, so the CLI, the watch service and the phone app can change it at the same time. An older Hagos kept it in `queue.json`; the first new Hagos that uses the queue takes that in and keeps the file as `queue.json.imported`.
+
+## Loops
+
+A loop is a prompt the watch service runs on a timer, like "upgrade the deps" or "fix the top Sentry issue". Each run is a new worktree, the same as `hagos "<prompt>"`. Put loops in your home config, under the repo:
+
+```toml
+[repos.myapp.loops.sentry]
+every = "2h"                # or at = ["07:00", "14:00"]
+prompt = "Fix the most common unresolved Sentry issue in MYAPP."
+backoff = true              # each run in a row that finds nothing doubles the wait (up to 8x); with at, it skips times
+check = "gh issue list --label sentry --limit 1 --json number --jq length | grep -qv '^0$'"   # before each run: not exit 0 skips it
+
+[repos.myapp.loops.deps]
+at = ["01:15"]
+days = ["sat"]                  # once a week; without days: every day
+prompt_file = "loops/deps.md"   # relative to ~/.config/hagos
+max_waiting = 1                 # never a second deps PR while one is open
+```
+
+**A better model for a hard job.** `model` and `effort` are the run's `--model` and `--effort`, and `harness` its `--harness`: `model = "anthropic/fable"` for a security audit, `model = "anthropic/haiku"` for a cheap check. Without them the run uses the repo's harness and its default model.
+
+**Skip runs with nothing to do.** `check` is a shell command that runs when the timer fires, before the run: in the repo's primary checkout (not pulled), through your login shell, so it finds `gh`, on the loop's machine. Exit 0 starts the run. Any other exit, or a check that takes over a minute, skips it: no worktree, no agent, no tokens. A skip counts as `nothing` for `backoff`, and `loop list` and the phone show why, like `skipped 14:05: check failed (exit 1)`, until a check passes. `loop run` does not check: you asked for the run. For example, only when there is a bug issue: `check = "gh issue list --label bug --limit 1 --json number --jq length | grep -qv '^0$'"`. A template and the repo's `.hagos.toml` can set it too, like `prepare`.
+
+**Work done by morning.** Use `at`, and `days` for a job once a week. The times are in the time zone of the machine that runs the loop. A Mac that sleeps runs a missed loop when it wakes, so put night loops on a machine that stays awake (`machine = "vm-1"`). A loop that is full at its time (see below) starts as soon as there is room, which can be during the day.
+
+**Templates.** A prompt file can start with the loop's settings, as TOML between `+++` lines. Then one file is a loop for many repos, and the agent only gets the prompt:
+
+```markdown
++++
+every = "72h"
+max_waiting = 1
+backoff = true
++++
+Find and make small UX improvements in this product...
+```
+
+`hagos loop add ux` in a repo (or `myapp/ux` from anywhere) adds `[repos.myapp.loops.ux]` with `prompt_file = "loops/ux.md"` to your config, from `~/.config/hagos/loops/ux.md`. A key in the config, or in the repo's `.hagos.toml`, wins over the template, so one repo can run it `every = "24h"`, and `every` and `at` replace each other. `hagos loop remove ux` takes it out again. When there is no loop or template called `ux` yet, `loop add` asks what it should do, and Claude writes the template from your answer; you see it before it is written.
+
+**Runs never pile up.** A run is busy until it reaches `free_at`: `pr` (default) when its PR is out or it found nothing, `idle` when its first turn ended, `gone` when its worktree is removed. While `max_open` (default 1) runs are busy, or `max_waiting` (default 3) of the loop's PRs are open, the next run waits. There is never more than one waiting run, so a Mac that slept all night runs the loop once.
+
+**Each run knows what the runs before it found.** It writes its result to `.hagos/loop-result.md` (`Result: pr`, `report` or `nothing`, then a few lines). The watch service keeps the last 20 per loop in `~/.local/state/hagos/loops/`, and the next run gets the last 5, plus the loop's open PRs, so it does not do the same work again. It also gets how earlier PRs ended: the last 10 merged ones (build on them), and the ones closed without merge in the last 90 days, with the last comment from someone with write access (do not do them again). The watch service reads this with `gh pr view` once its run is gone (a closed PR once more a day later, in case it was reopened), and keeps closed PRs in the history for 90 days. By default (`ship = true`) the agent opens a ready PR with `hagos ship` (`ship = "draft"`: a draft); when there is nothing to do it destroys its worktree. `ship = false` makes a report instead: no code, no PR, and `free_at` is `idle`.
+
+```sh
+hagos loop list           # schedule, next run, busy runs, open PRs, cost today and in 7 days, last result
+hagos loop show sentry    # the last result (--all: every one)
+hagos loop run sentry     # run now (when there is room)
+hagos loop run sentry 3   # 3 runs at the same time, also when the loop is full
+hagos loop pause sentry   # and resume
+hagos loop run myapp/ux   # one run of a template (or a loop that is off), without turning it on
+```
+
+**More runs at once.** `loop run sentry 3` starts 3 runs, one after another through the queue (each when the one before has made its worktree), without waiting for `max_open` and `max_waiting`. Runs in the same minute get `-2`, `-3` on the branch. Every run has the label `loop=<repo>/<name>` (`task.labels` in `list -o json` and the events), so a program can tell it from your own work, also from a manual `-b loop-x`. Work a plugin's `watch` starts has `plugin=<name>` the same way, and the labels the plugin gives it (`ripple=`). When runs can work at the same time (a count, `max_open` over 1, or one is still busy), the prompt tells each run to claim its work first: `hagos loop claim "Issue #12: fix the login"` saves it and prints what the other runs took before. The first claim wins, so two runs do not take the same issue. If one run cannot start, the rest of the count is dropped.
+
+**Try a loop first.** `loop run` on a loop that is not on for the repo, or on a template the repo has no loop for, starts one run now, like `hagos "<prompt>"` with the template's prompt, harness, model and `ship`. Nothing is added to your config, and the run is not part of the loop: it gets no results of earlier runs and leaves none.
+
+A loop in `<repo>/.hagos.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. `hagos loop add sentry` writes that for you, and `hagos loop remove sentry` takes the table out again (it asks first when you set more keys there). The other keys come from the repo file, and the ones you set win. A loop runs on the machine `machine` names, else on the repo's `default_machine`, else on the machine whose own `config.toml` has it (loops in the config `machine sync` sends, `hub.toml`, do not run by themselves). For a group it is one of its machines, the same one every time, so the loop's history stays in one place. Each run costs tokens, also when it finds nothing (a `check` skips those): `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops under their repo, next to its agents, with their last result (tap one for all of it), Run now, Pause and Remove, and Add loop turns one on for a repo, or runs it once (so does Run once on a loop that is off). Plan and what is left: [docs/loops-plan.md](loops-plan.md).
+
+## Watch
+
+`hagos watch` sends a macOS notification when an agent needs your input or finishes a turn. With `terminal-notifier`, clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. It also serves the [local names](local-names-and-phone.md#local-names), runs auto reviews and handles destroy requests. When a pushed branch gets commits that are not on origin yet, the agent's tab shows it (`claude ⇡2`), so you do not merge the PR without them.
+
+Each of its parts (the local names, auto review, PR comments, loops, digests, plugins, auto gc) runs on its own: one that hangs or fails is logged and runs again later, and notifications and the local names go on. Herdr is asked once every 2 seconds (`herdr api snapshot`, or one call each on an older Herdr). On Ctrl-C or a stop it waits up to 10 seconds for work that runs, then stops its plugins, mDNS names and ssh connections. `--install` adds a LaunchAgent (`dev.hagos.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/hagos-watch.log`.
+
+## Usage
+
+`hagos usage` shows the tokens and cost of Claude Code, Codex, Pi and Antigravity on this machine (today, 7 days, 30 days, per day of the last 7 days, and per model), and how much of your plan limits is used. It reads the agents' own session logs, so it counts every session, also the ones Hagos did not start (headless runs, scripts). A reply that a resumed session copies into a new log counts once. `-o wide` shows each day of the last 30 days, `-o json` gives every day, tool and model for scripts. Cost is the API list price: on a subscription it is what the work would have cost, not what you pay. Logs you delete are gone from the count.
+
+`make install` sets it up for every agent CLI on your PATH and prints how each is counted (`hagos usage --install` does the same by hand). Codex and Pi need nothing: their logs have the tokens, and Codex's also its plan limits (5 hours, week). Claude Code's logs have no plan limits, but the API sends them as headers on every reply, so Claude Code gets a small proxy on `127.0.0.1:8401` (LaunchAgent `dev.hagos.usage`, log `~/Library/Logs/hagos-usage.log`) and `ANTHROPIC_BASE_URL` in `~/.claude/settings.json`, so new sessions go through it. It passes every request on to `api.anthropic.com` as it is and saves the limits of each reply. It sees your sign-in token, as it must to pass it on, but never stores or logs it. While it is down, Claude Code cannot reach the API: launchd restarts it, `make install` restarts it at once, and `hagos doctor` checks it. When `ANTHROPIC_BASE_URL` already points somewhere else, it is left alone. Antigravity's logs have no plan limits either, but its `statusLine` receives the live quota buckets (Gemini and 3P, 5 hours and week) as JSON, so Antigravity gets a silent `statusLine` command in `~/.gemini/antigravity-cli/settings.json` with `stack_with_default: true` (leaving the built-in status line as it is, and leaving any existing `statusLine` alone). `hagos usage --uninstall` points Claude Code back at the API, removes the proxy and Antigravity's `statusLine` hook, and keeps them off at the next `make install`.

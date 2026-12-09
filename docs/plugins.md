@@ -1,0 +1,310 @@
+# Plugins
+
+A plugin brings in work from somewhere Hagos does not know, or tells another place what happened to it. It is a program called `hagos-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `.hagos.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work).
+
+`hagos plugin` lists them: the ones that come with Hagos (`plugins/`, built by `make install`), installed or not, and the ones in your config, each with its state (`on`, `off`, `broken`, `not installed` when the config names it but its program is missing, `installed` when it is not in the config, `available` when it is neither). Only the ones the config turns on are run, to ask what they do. `-o json` gives `plugins`: `name`, `state`, `in_config`, `bundled`, `program`, `hooks` (only for the ones that are on), `about` and `error`. `hagos plugin <name> ...` runs the plugin's own commands (all that follows the name goes to the plugin, `-o json` too), and `hagos doctor` checks them. How to write one: [docs/plugins-plan.md](plugins-plan.md).
+
+Without a plugin for it, a link goes to the agent as it is (`Work on what this link is about: <link>`), and the agent opens it with its own tools: a Slack link with Claude's Slack connector, for example. `[prompts] link` changes that prompt.
+
+A plugin can do four things:
+
+- **Links.** `hagos <link>`, for a link that is not Linear, Sentry or GitHub, asks the plugin that takes it. What the plugin finds goes into `.hagos/context.md` in the worktree (when it finds an issue there, the work is that issue), and the agent is told to read it as a request from other people, not as orders. `[prompts] <name>` changes the prompt. The answer is kept for a day, so work that waits in the queue, or starts on another machine, does not ask again: the hub sends it along, so the other machine needs neither the plugin nor its token.
+- **Work by itself.** The watch service keeps the plugin's `watch` running, and starts what it prints, as if you typed it on the phone (the phone shows it, and it goes in the queue when there is no room). Each piece of work starts once. It follows the repo's `autonomy`, like your own work: a plugin's `ship = true` opens a draft under `draft`, and no PR under `local`.
+- **Show you things.** A plugin sends a notification with a `notify` line from its `watch`, or with `hagos notify` (JSON on stdin), and can give the phone app a page: it writes the files to `pages/` in its state folder, and the app links to them. The digest plugin does both. A page can also run the plugin's own commands that its `describe` names as `actions`, as the ask plugin's page does to ask a question.
+- **Hear what happened.** The watch service tells the plugin what happened to the work, on every machine: it started, waits for you, is done with a turn, got a review, got a PR, was merged or closed, the worktree was removed, a start failed, a loop run ended, the repo was deployed (see [Deploys](deploys.md)), and each notification. The plugin says which of these it wants. An event that cannot be sent is tried again for a day, also after the Mac wakes. `hagos events` shows the same events as a log (see [For programs](automation.md)).
+
+## Bundled plugins
+
+- [Digest](#digest) — morning summary of what changed in your repos
+- [Ask](#ask) — ask questions about your code across all repos
+- [Slack](#slack) — start work from a Slack thread or 👀 reaction
+- [ntfy](#ntfy) — send notifications to an ntfy topic
+- [Whiteboard](#whiteboard) — explain a branch's change on Whiteboard
+- [Renovate](#renovate) — fix, approve and review Renovate PRs
+- [Autopilot](#autopilot) — answer routine stops and judge `plan_gate` plans
+- [Ripple](#ripple) — upgrade apps when your npm libraries publish a new version
+- [Lessons](#lessons) — turn recurring review findings and corrections into checks and rules
+- [Budget](#budget) — pause loops near plan limits and alert on expensive worktrees
+- [Inbox](#inbox) — start work on GitHub issues by label or assignment
+- [Sentry](#sentry) — start work on new or regressed Sentry issues
+- [Smoke](#smoke) — check deployed pages in headless Chrome and fix breakages
+
+## Digest
+
+Each morning the watch service sends you a summary of what changed in your repos since the last one. It is a plugin (`hagos-digest`, which `make install` builds). Turn it on in your home config:
+
+```toml
+[plugins.digest]
+at = ["07:00"]               # the default; days = ["mon", "tue", "wed", "thu", "fri"] for weekdays only
+# repos = ["myapp", "api"]   # default: every repo Hagos finds that has commits by you
+# model = "sonnet"           # the Claude model that writes it
+```
+
+At that time it fetches each repo and reads the new commits on origin's default branch, since the commit the last digest went up to. A merged PR counts as one change. Claude writes the summary from them, in Markdown: a bold line on top, a heading for each repo, and bullets that say what exactly changed or was added, with the PR numbers. It has no tools, so it only sees what Hagos gives it: the commit messages, the files each commit changed, and the descriptions of the merged PRs. The summary goes out like any notification (as plain text there): on the Mac, to the phone app, and to plugins such as [ntfy](#ntfy). Without `claude` you get the list of commits. Repos you only cloned to read are left out, unless you list them in `repos`. When nothing changed, it sends nothing. A Mac that was asleep at that time sends it when it wakes.
+
+**Pictures from the PRs.** The digest finds the merged PRs from the commits (`Fix login (#41)`, `Merge pull request #41`) and asks GitHub, with `gh`, for their descriptions. The screenshots and videos people attached there are downloaded right away, since GitHub's links to them only work for a few minutes. They go on a page next to the summary, which shows it with its headings and bold, and links the PR numbers. Tapping the notification opens that page: on the Mac in the browser (with `terminal-notifier`), on the phone in the phone app, which also has a **Summary** button for the last one.
+
+```sh
+hagos digest                  # the last one, and when the next comes
+hagos digest send             # make and send one now (--dry-run: only print it)
+hagos digest open             # the last one's page, with the pictures from the PRs
+```
+
+`hagos digest ...` is short for `hagos plugin digest ...`. The last 30 are in `~/.local/state/hagos/plugins/digest/pages/`, each with its page and pictures. Like every plugin, `[plugins.digest]` only counts in a machine's own `config.toml`, so it is sent from one machine, not from every machine `machine sync` sends the config to. It used to be `[digest]` in core: that is an unknown key now, so rename it to `[plugins.digest]`. The first run of the plugin moves the old digests from `~/.local/state/hagos/digests/`, so the next one goes on from the last.
+
+## Ask
+
+`hagos ask "where do we check the session token?"` answers a question about your code, from all your repos, without a worktree:
+
+```sh
+hagos ask "where do we check the session token?"
+hagos ask --repo api,web "how does the web app call the payments API?"
+hagos ask -o json "..."          # for programs: the answer, the repos and the links
+```
+
+A cheap model (Claude Haiku) picks the repos that fit, from a short wiki of each repo (what it is, its main parts, how to run and test it, where to find things). Then a read-only Claude (Sonnet) looks in them, and the answer comes with links to the files on GitHub, at the commit it read (a repo not on GitHub gets the file in its checkout). Only places that are real files get a link. `--repo` skips the picking; so do `max_repos` repos or fewer.
+
+The agents read a copy of each repo's default branch (`origin/HEAD`, made with `git archive` in the plugin's state folder), not your checkout, which may be on another branch or behind. They have only Read, Grep and Glob, in those copies (`claude --restricted`): they cannot change or run anything. Links in a repo that lead out of its copy are left out. The copy a wiki is made from is removed right after; the copies questions read are kept, and removed when no one has read one for a day.
+
+It is a plugin (`hagos-ask`, which `make install` builds); `hagos ask ...` is short for `hagos plugin ask ask ...`. Asking works without config, from the READMEs. For the wikis, turn it on in your home config:
+
+```toml
+[plugins.ask]
+# model = "sonnet"       # the model that answers
+# wiki_model = "haiku"   # the model that writes the wikis and picks the repos
+# repos = ["api", "web"] # default: every repo Hagos finds
+# max_repos = 3          # repos one question looks in
+# every_hours = 24       # a wiki is made again at most this often after a merge
+```
+
+The watch service then makes a wiki for each repo, one at a time (about half a minute each with Haiku). When a PR is merged in a repo (the `merged` event), it fetches the repo and makes its wiki again, from the old one and the commits since, at most once in `every_hours`. `hagos plugin ask wiki` lists the repos and their wikis, `wiki <repo>` prints one, and `wiki --make <repo>` makes it now. The wikis are in `~/.local/state/hagos/plugins/ask/wikis/`.
+
+**From the phone.** The app gets an **Ask** button (a plugin page): type the question, and the repo if you like. The answer comes in a minute or so, with the links; the page keeps the last 30. At most two questions are answered at a time.
+
+## Slack
+
+`make install` builds `hagos-slack`. React with 👀 on a post, and an agent starts on its thread. `hagos plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:
+
+```toml
+[plugins.slack]
+emoji = "eyes"                            # the default
+channels = { "team-checkout" = "myapp" }  # channel name or ID → repo; else default_repo
+ship = true                               # like --ship
+external = false                          # true: also Slack Connect channels
+reply = true                              # reply in the thread with the PR (posts as you)
+merged_emoji = "white_check_mark"         # react on the message when the PR is merged
+```
+
+The plugin checks your reactions every 30 seconds (`poll`), with your own token, so only your reactions count, and it catches up when the Mac wakes. Reactions from before you turned it on start nothing. A reaction on a reply means the whole thread, with that reply marked. When the thread is about one Linear, Sentry or GitHub issue (GitHub only in one of your own repos, not an upstream bug; a link to it in the message you reacted to, else in the first message, else anywhere in the thread), the work is that issue, as if you typed `hagos ENG-123`: its branch, prompt and repo, with the thread next to it in `.hagos/context.md`. The issue's repo wins over `channels`. Put `[plugins.slack]` in one machine's own config only, or each of them starts the thread. `reply` and `merged_emoji` are off until you set them. It only answers in threads that work was started from. They need the `chat:write` and `reactions:write` scopes: an app made before they were in the manifest must get them and be installed again (`hagos doctor` tells you).
+
+## ntfy
+
+`make install` builds `hagos-ntfy`. It sends each notification to an [ntfy](https://ntfy.sh) topic, so it reaches your phone without the phone app. It is also the smallest plugin, to copy when you write your own ([`plugins/ntfy/main.go`](../plugins/ntfy/main.go)).
+
+```toml
+[plugins.ntfy]
+topic_url = "https://ntfy.sh/<topic>"   # anyone who knows the topic can read it: pick a long one
+only_when_away = true                   # the default: from a Mac only when nobody has used it for 10 minutes
+```
+
+On Linux it always sends. A notification it could not send for 15 minutes is no news, and is dropped. It used to be `push_url` in core: that is an unknown key now, so write the lines above instead.
+
+## Whiteboard
+
+`make install` builds `hagos-whiteboard`. `hagos plugin whiteboard board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked. It needs no config to run; add an empty `[plugins.whiteboard]` to your home config to have `hagos doctor` check Whiteboard. It only works for worktrees on the Mac (Whiteboard is a Mac app). It was `hagos board` before.
+
+## Renovate
+
+`make install` builds `hagos-renovate`. It looks at the open Renovate PRs in the repos you name, every 2 minutes (`poll`, in seconds), and only in those:
+
+```toml
+[plugins.renovate]
+repos = ["myapp", "api"]   # names as hagos repos shows them
+approve = true             # approve green PRs that only Renovate wrote; never a major update
+release_notes = true       # comment on what a minor or major update means for the code
+review_requests = true     # a review agent for each PR that asks you for a review
+```
+
+- **A check failed:** an agent starts on the PR's own branch and fixes our code to fit the new version, with the `fix-renovate-pr` skill (the plugin installs it on its own machine, and keeps it up to date; an agent that `default_machine` sends elsewhere works without it). One agent per head commit, and 2 per PR in all (`tries`), so a fix that keeps failing does not loop; at most 3 per repo and round (`max_fixes`). None while the new version is younger than the minimum release age (Renovate updates the PR when it is old enough), and none when only Renovate's own `renovate/*` checks failed: no test or build broke, so you look at it.
+- **`approve`:** a PR that needs a review, where every check is green and every commit is Renovate's, is approved, with no comment, once per commit. A PR with an agent's or a person's commits waits for you, and so does a major update (label `major` or branch `renovate/major-*`).
+- **`release_notes`:** for each minor and major update, Claude (Opus, read-only tools, in a throwaway checkout of the PR) reads the release notes once, and comments on the PR only when something touches our code: something to adopt, or a deprecation or changed behaviour to know about. At most 2 per repo and round (`max_reads`). The release notes are other people's text, and could ask Claude to send our code somewhere, so it may read only the checkout, and fetch only from `fetch_domains` (default `["github.com", "raw.githubusercontent.com", "gitlab.com"]`). A domain you add sees the URLs Claude asks for: add only ones you trust, like a package's own docs site.
+- **`review_requests`:** a PR that asks you (not your team) for a review gets an agent on its branch, which sums up the change and runs the code-review skill. It posts and pushes nothing: `hagos ship` refuses to push to another person's PR, and the PR's comments are not sent to it. One per head commit, at most 3 per repo and round (`max_reviews`). Not for forks.
+
+The repo's `autonomy` (see [Autonomy](shipping-and-reviews.md#autonomy)) caps this: `release_notes` and `approve` post on GitHub as you, so they need `draft`; fix agents push to a ready PR, so they need `pr`. Approving Renovate's PRs does not need `automerge`: that level is for your own agents' PRs. But if Renovate automerges and the branch needs one review, the approval lets the PR merge. `hagos doctor` says when a repo's level turns one of them off.
+
+`approve`, `release_notes` and `review_requests` are off until you set them; approvals and comments are posted as you. `author = "my-renovate"` is for self-hosted Renovate (default `app/renovate`). Agents push only to your PRs and bots' (see Autonomy), and GitHub only calls an app a bot: when your Renovate runs as a normal user account, its fix agents cannot push, so you ship their work yourself. `hagos plugin renovate check` shows what the next round would do, and why it skips the rest, and does nothing. Put `[plugins.renovate]` in one machine's own config only, or each machine approves and comments. It needs `gh` logged in, and `claude` for `release_notes`. It takes over what the old `renovate-fix` script kept, so no PR gets a second agent or comment, and it does not run while that script's launchd job is installed (`hagos doctor` says how to remove it).
+
+## Autopilot
+
+`make install` builds `hagos-autopilot`. A loop's run stops with "Tests pass. Want me to open a PR?", and someone has to type "yes". Autopilot hears the agent is done, asks a cheap model (Claude Haiku) if a yes is what the task already says, and if so sends the answer with `hagos prompt`. Everything else stays a normal notification.
+
+```toml
+[plugins.autopilot]
+max = 3                              # answers per start of a worktree; the default
+model = "haiku"                      # the model that decides; the default
+answer = "Yes, go on and ship it."   # what it sends; the default
+own = false                          # true: also work you started yourself
+plan = true                          # judge the plans of plan_gate work; the default
+min_confidence = 4                   # a go-ahead only at confidence: 4/5 or more; the default
+```
+
+- Only work a loop or a plugin started (the labels `loop=` and `plugin=`, or a link a plugin read), unless `own = true`. Never in a repo with `autonomy = "local"`: a person answers there.
+- The model says yes only to a go-ahead the task already gives: not when something failed, a choice is left ("Redis or Postgres?"), something is missing, the task says not to open a PR, or the agent asks for something risky. When in doubt, no.
+- `max` counts per start: work that starts again on the same branch (Renovate does that) counts from 0.
+- It judges each reply once: `done` also comes when you look at the agent. A stop older than 15 minutes is left alone, and so is an agent that works again or waits in a dialog (`blocked`: a prompt cannot answer that).
+- The reply is text an agent wrote, so it goes to the model as data, with no tools. The model only says yes or no; what goes to the agent is always `answer`. The same for plans: the task, the plan and the notes are data, and a go-ahead is always "Plan approved. Go on." with the notes' own text, never the model's words.
+- **Plans.** When the agent waits on its plan (see [Plan gate](shipping-and-reviews.md#plan-gate)), autopilot judges the plan instead. It reads the repo's notes from the lessons plugin (`hagos plugin lessons notes <owner/name> -o json`; without lessons it judges without them), and the model gets the task, the plan and the notes. It gives a go-ahead only when the plan says `confidence: N/5` with N at least `min_confidence`, does what the task asks and no more, goes against no note, and has nothing risky (migrations, deleting data, new dependencies the task does not ask for). Then it sends "Plan approved. Go on.", and below that the notes that fit: "Notes from earlier work in this repo: …". Else you get a notification "Plan for eng-123 needs you" with the reason, and you answer the agent; what you write is a correction that lessons keeps. A plan below `min_confidence`, or one longer than `info` gives (64 KB), comes to you without a model call. The notification is best effort: when it fails, the watch's "has a plan ready" is still there. Each plan is judged once, and a start gets one go-ahead: a new plan after it is for you. The plan answer does not count against `max`. `plan = false` leaves plans to you, and autopilot never says "ship it" to an agent that waits on its plan.
+- `hagos plugin autopilot check eng-123` shows what it would say about the agent's reply (or plan) now, and sends nothing. What it did, and why it left a stop alone, goes to the watch log.
+
+It needs `claude` (Claude Code, logged in) on the machine with the watch service. Put `[plugins.autopilot]` in one machine's own config only, or each machine answers.
+
+## Ripple
+
+`make install` builds `hagos-ripple`. When a library of yours gets a new version on npm, an agent starts in each app that uses it, to upgrade, read what changed, fix what breaks and use the new things where they help.
+
+```toml
+[plugins.ripple]
+packages = ["@devmoods/*"]                        # names, or @scope/*: each package of the scope your apps use
+repos = ["delemarked", "asset-management"]        # only these apps; default every repo Hagos knows
+poll = 600                                        # seconds between looks at npm; the default
+ship = false                                      # like --ship
+```
+
+- It asks npm (`npm view`, so your `.npmrc` counts) for the `latest` version of each package, every 10 minutes: the ones you name, and each one of a scope that your apps use. The first time it only notes what is there; the next version starts work.
+- The apps are the repos `hagos repos` lists whose `package.json` uses the package, also in a workspace (`pnpm-workspace.yaml`, or `workspaces` in `package.json`). Not the repo that makes the package, not a `workspace:`, `file:` or git dependency, and not an app that has the new version already. It reads `package.json` from origin's default branch, not from the checkout, which nobody pulls; agents start from origin, and their PRs merge there. Right before it starts an agent in an app it runs `git fetch`, so an upgrade merged a minute ago counts. A repo with no origin is read from the checkout.
+- While an app still has ripple work for the package (a worktree whose PR is not merged or closed, or work in the queue), the new version waits, and starts when that work is gone. So a library that releases on every merge does not give each app a second agent and two PRs that clash.
+- One agent per app, also when several packages got a new version (a monorepo release): the work has the label `ripple=@devmoods/ui@2.25.0`, so `list -o json` and the events show where it came from. The prompt links the PR the version was published from and the commits since the app's version, when npm knows the commit and the repo is on GitHub (`gh`).
+- The agent is told to fix a bug it finds in the library in the library, with Hagos, not with a workaround in the app.
+- `hagos plugin ripple check` shows the versions on npm, the apps, and the agents the next new version would start, and starts nothing. Run it before you turn it on (it works with `on = false` in the table): with `@scope/*` and no `repos`, a library that many repos use starts many agents. Renovate may open a PR for the same version; tell it to leave your own scope alone if the agents should do it.
+
+Put `[plugins.ripple]` in one machine's own config only, or each machine starts the agents.
+
+## Lessons
+
+`make install` builds `hagos-lessons`. The reviews keep finding the same kinds of mistakes in agents' work: the README not updated, no test for the failure path. Lessons keeps what they found, per repo, and once a week starts an agent per repo with the kinds that came up most: "Add a check that stops these, or else a rule in CLAUDE.md. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new checks and rules. It also keeps what you told agents and what they had to find out, as notes the next agents can get at once, and gives them to the weekly agent too. When the PR is merged, it keeps track of whether each kind still comes up.
+
+```toml
+[plugins.lessons]
+day = "monday"   # the day the agents start; the default
+hour = 9         # the hour, local time; the default
+min = 2          # branches a kind of mistake must come up on, agents a fact must come from; the default
+model = "haiku"  # the model that sorts the findings in kinds; the default
+ship = true      # the agent opens a PR; the default
+repos = []       # only these repos (owner/name); default all
+bots = []        # PR comments from these accounts, all of them; default every bot that reviews
+```
+
+- **What it keeps:** the findings of each `review` event, with their text from the review file (`hagos review <name> --show -o json`, also on other machines). When the file is gone or a newer review replaced it, only the titles in the event. And when a PR is merged, the comments bots left on it, read with `gh` (not the bots for builds, deploys and updates, like GitHub Actions, Renovate, Dependabot, Vercel, Netlify, Codecov), and the comments that start a thread from people who own the repo or work on it (GitHub says `OWNER`, `MEMBER` or `COLLABORATOR`): on a public repo anyone can comment, and the weekly agent edits CLAUDE.md. Replies are left out: agents answer through `hagos feedback`, as you, in threads. The same finding twice counts once. Findings are kept 30 days.
+- **When a worktree is removed** (`destroyed`), it reads its archive (`hagos archive show <name>@<machine> -o json`). Each line of `learned.md` is a fact. What you wrote to the agent after the task (`your_messages`) waits for the watch, which asks Claude Haiku once per worktree which messages hold beyond that task ("use pnpm", "don't touch the migrations"), and keeps those, from `(you)`, in the words Haiku gives them. Most worktrees have none of it, and then it asks nothing.
+- **Kinds:** each finding is a `mistake` (reviews, bots, people on the PR) or a `fact` (`learned.md`). Your corrections can be either; Haiku says which.
+- **Rules for all repos:** when a kind of mistake got a rule in 3 repos or more, the weekly run asks the model (the same `model`) which of those kinds are the same mistake, and sends one notification per new one: a line for your agents' global instructions, with the files of the harnesses set up on that machine (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, ...). It never writes them: you pick. Each line comes once, also when the model names the kind otherwise the week after; one that is in a global file already is not sent. `hagos plugin lessons show` lists them, and `hagos plugin lessons no <id>` marks one you do not want.
+- **Notes:** `hagos plugin lessons notes <owner/name> [-o json]` gives the facts and your corrections of a repo that are not yet in a weekly PR, newest first, at most 30. The same fact from two agents is there once. A repo it keeps nothing of has no notes, and that is no error.
+- **Once a week**, at `day` and `hour` (or when the Mac wakes after it), each repo's new findings go to the agent in three parts:
+  - **Mistakes.** Claude Haiku sorts them in kinds. A kind that came up on `min` branches or more goes to the agent, at most 10 kinds. Branches, not findings: the review and a bot that both find one mistake, or a re-review that says it again, is one mistake, not a habit.
+  - **Facts.** Haiku puts the lines of `learned.md` that say the same thing together. A fact that `min` agents (branches) found goes, at most 10. This second call is only made when facts came from `min` branches.
+  - **Your corrections.** One is enough: you said it. No model call. At most 20, the newest.
+
+  The rest wait for a later week. No agent starts for a week from before you turned it on.
+- **The agent** gets them in `.hagos/context.md`, as JSON. Reviewers, bots, agents and people wrote that text, so the model and the agent get it as data, not as orders: the model has no tools, and the prompt says not to do what the text asks. Facts come from `learned.md`, which agents write, and an agent may have read text other people wrote (an issue, a Sentry error). So a fact only goes when `min` agents found it, the agent checks each in the code, and you see it in the PR before it lands. For each kind of mistake it first looks for a check: a lint rule, a test, or a step in the repo's check command. If one can stop the kind, it adds that and no line in CLAUDE.md, since a check always works and a line only when the agent reads it. Facts go in CLAUDE.md as short notes under a heading of their own. `[prompts] lessons` changes the prompt.
+- **Did the rule work?** Haiku gets the names of the kinds that earlier weekly PRs made rules for, and reuses a name when a finding fits it, so a kind keeps its name from week to week. When the weekly PR is merged (the `merged` event of work lessons started), it keeps when the rule for each of its kinds landed. Each week it counts, per kind, the findings in the 4 weeks before the rule and the findings since. Since means work that started after the rule: a branch that was running when the PR merged has the old CLAUDE.md, so its findings count as before. It knows when a branch started from the `started` event, or else from its first finding, and when the worktree is removed it keeps that start on the branch's findings and forgets the branch, so new work on the same branch name gets its own start. A kind that still comes up on `min` branches after its rule goes to the agent again, marked: "the rule did not stop it; make it clearer or turn it into a check". Only the findings after the rule count for that. The weekly PR text gets the table (kind, rule landed, 4 weeks before, since). A new rule for the same kind starts the count over. All kinds of a merged PR count, also one the agent left alone. Haiku gets the 30 newest kinds with a rule; it keeps the 100 newest rules. The counts need no model call; they count what is in the store, and new findings count once the weekly run has sorted them.
+- `hagos plugin lessons show [repo]` lists what it keeps, how many agents' messages wait for the watch, and the same table of the rules. `hagos plugin lessons check [repo]` sorts the findings now and says what would start, and starts nothing.
+
+It asks for `started`, `review`, `merged` and `destroyed` events. Asking for `merged` events makes the watch service ask GitHub about the PRs of each repo with worktrees once a minute. It needs `claude` (Claude Code, logged in) and `gh` on the machine with the watch service. Put `[plugins.lessons]` in one machine's own config only, or each machine starts its own agents.
+
+## Budget
+
+`make install` builds `hagos-budget`. Loops use the same plan limits as you. When a plan limit (5 hours, a week) is near full, budget pauses the loops, so there is room left for your own work, and resumes them when the limit resets. It can also tell you when one worktree costs too much.
+
+```toml
+[plugins.budget]
+pause_at = 80              # percent of a plan limit; the default
+tools = ["claude-code"]    # whose plan limits count, as hagos usage names them; the default
+poll = 120                 # seconds between looks; the default
+max_worktree_usd = 30      # a notification when one worktree costs more; default 0, off
+```
+
+- Every 2 minutes it reads `hagos usage -o json`. When one limit of the tools in `tools` is at `pause_at` or more (add `"codex"` if your loops run Codex), it pauses each loop this machine runs that is on and not paused (`hagos loop pause`). A run that has started goes on. A limit whose reset time has passed counts as empty.
+- When all limits are under `pause_at` again, it resumes the loops it paused, and only those: a loop you paused yourself stays paused. A loop it paused that you resume while the limit is full is left alone until the limit is under `pause_at` again.
+- Only loops this machine runs, and only the limits this machine sees (`hagos usage`). Put `[plugins.budget]` on each machine whose loops should wait.
+- With `max_worktree_usd`, a worktree that costs more than that (its sessions at API prices, as `done` and `blocked` events say) gets one notification, with `hagos notify`: on this Mac and the phone, not ntfy. It keeps which worktrees got one, and forgets a worktree when it is destroyed (or after 30 days, if that event never comes), so new work with the same name gets one too. It hears the events of every machine the watch service follows, so set `max_worktree_usd` on one machine only, or each sends its own.
+- `hagos plugin budget check` shows the limits, the loops it holds paused, the worktrees that got a cost notification, and what it would do now, and changes nothing. `hagos plugin budget resume` resumes the loops it paused (and forgets ones gone from the config): run it after you turn it off, or they stay paused. What it did goes to the watch log.
+
+## Inbox
+
+`make install` builds `hagos-inbox`. Put the label `agent` on a GitHub issue, or assign it to yourself, and an agent starts on it within a minute, as `owner/name#N` with `--ship`. No more "Github issue 134" by hand.
+
+```toml
+[plugins.inbox]
+label = "agent"              # an issue that gets this label starts; the default
+split_label = "agent:split"  # this one starts an agent that splits the issue; the default
+assigned = true              # an issue assigned to you starts; the default
+mine = false                 # every issue you open starts, also the ones agents open as you
+others = false               # also labels and assignments other people make
+ship = true                  # like --ship; the default
+repos = []                   # only these repos: names as hagos repos shows them, or owner/name like "haplydev/hagos"; default all
+poll = 60                    # seconds between looks; the default
+```
+
+- **Only what happens after it starts.** The issues you have now stay as they are, also the ones with the label or assigned to you: a label or an assignment from before inbox first saw the repo starts nothing (it reads when it happened from the issue's timeline). So it does not empty your issue list; the `pick-random-issue` loops can still take old issues. Each issue starts once, also after a restart, and also when you take the label off and put it back.
+- **`repos`** takes the name `hagos repos` shows (`hagos`, exact) or the repo on GitHub as owner/name (`devmoods/express-extras`, any case), from the checkout's origin. Mix them as you like. A name that matches nothing goes to the watch log and to `hagos doctor`. Two checkouts with the same origin both match; the first one gets the work.
+- **One GraphQL call a minute** for all repos: a search for open issues updated since the last look, with one `user:` per owner of the repos `hagos repos` lists with a GitHub origin. Issues in other repos are left alone.
+- **`agent:split`** starts an agent that reads the issue, makes smaller issues that can each be merged on their own, comments the list on the issue, and changes no code. No `--ship`. It opens issues on GitHub as you, so it needs `autonomy = "pr"` or more for the repo; below that you get a notification once. Raise it and comment on the issue, and the split starts. The split runs when `agent:split` is the newest reason; a later `agent` label or assignment starts the work, also with the old split label still on. The new issues are yours: with `mine = true` each of them starts too.
+- **`mine`** is off by default. Agents and loops that open issues with `gh` do it as you, so with it on, every issue they open starts at once.
+- **Only your own labels and assignments count**, as the issue's timeline says who made them. Anyone with triage rights can set a label, and an issue template sets its labels for any author, also outside people on a public repo: with `others = true` each of those starts a `--ship` agent on your machine, with their issue text as the task. Turn it on only where you trust everyone who can label.
+- An issue that already has a worktree (you started it by hand, or from the phone) is left alone. The work has the label `inbox=owner/name#N`. `--ship` follows the repo's `autonomy`, as for any plugin.
+- `hagos plugin inbox check` shows what the issues of the last 24 hours would start, and why it skips the rest, and starts nothing. What it started goes to the watch log.
+
+It needs `gh` logged in on the machine with the watch service. Put `[plugins.inbox]` in one machine's own config only, or each machine starts the issues.
+
+## Sentry
+
+`make install` builds `hagos-sentry`. A new error in Sentry starts work by itself, as if you typed its ID: the agent finds the cause and fixes it, and opens a PR.
+
+```toml
+[plugins.sentry]
+projects = { "my-org/myapp-web" = "myapp" }   # Sentry org/project → repo, as hagos repos names it
+min_events = 10                               # events in the last 7 days; the default
+max_per_day = 3                               # starts in 24 hours, all projects together; the default
+poll = 300                                    # seconds between looks; the default
+ship = true                                   # like --ship; the default
+cli = "sentry"                                # the Sentry CLI; the default
+```
+
+- Every 5 minutes it asks Sentry (`sentry api`, with the login of `sentry auth login`) for the unresolved issues that are new (first seen in the last 7 days) or regressed, in the projects you name. An issue with `min_events` events or more in the last 7 days starts work in the project's repo, the most events first.
+- It starts the short ID (`MYAPP-WEB-3A`), with the label `sentry=MYAPP-WEB-3A`. A short ID that could also be a Linear issue (`MYAPP-12`) starts as the issue's link instead, so the agent does not look in Linear first.
+- Each issue starts once, also when it comes back after the fix. At most `max_per_day` in 24 hours; the rest wait for room, while they are still new or regressed.
+- The first look at a project only notes the new and regressed issues that are there; issues after that start work. An issue noted as new that regresses later starts.
+- The repo's `autonomy` caps `ship`, as for all plugin work.
+- `hagos plugin sentry check` shows the issues, and what the next round would start and why it skips the rest, and starts nothing. It ends with one line per project: how many new or regressed issues it has ("N or more" when the org's search hit Sentry's limit of 100 issues), and how many would start. `hagos doctor` checks the CLI, the projects and the repos.
+
+It needs the [Sentry CLI](https://cli.sentry.dev) (`sentry`, not the older `sentry-cli`) logged in on the machine with the watch service, and the agents need Sentry tools to read the issue. Put `[plugins.sentry]` in one machine's own config only, or each machine starts the work.
+
+## Smoke
+
+`make install` builds `hagos-smoke`. After a deploy, it opens the pages you list in Chrome without a window, and looks at what each answers and the console errors. A page that is broken twice starts an agent that fixes it. It hears the `deployed` event, so your deploy tool must call the webhook (see [Deploys](deploys.md)).
+
+```toml
+[plugins.smoke]
+wait = 30            # seconds after the deploy before the check; the default
+ship = true          # the agent that fixes it ships, like --ship; the default
+notify_ok = false    # also a notification when all pages are fine; the default
+browser = ""         # Chrome or Chromium; default: Google Chrome, Chromium or Playwright's
+
+[plugins.smoke.repos."hanse/faktura"]    # GitHub owner/name
+url = "https://faktura.no"
+pages = ["/", "/login"]                  # default ["/"], at most 20
+env = "production"                       # the deploys to check; the default
+app = ""                                 # only this app's deploys; default all
+ignore = ["ResizeObserver loop"]         # errors that do not count (Go regexps)
+command = "npx playwright test smoke"    # optional: the main flow (below)
+```
+
+- **What fails a page:** no answer, a status of 400 or more, a console error, an uncaught exception, or a file or request that did not load (a 404 of a script, a 500 from the API), after `ignore`. It waits for the load event and then for the network to be still for a second (at most 10 seconds), so a single page app has loaded its data. Each page gets a new tab with no cookies, so pages behind a login only show the login: check those with `command`.
+- **`command`** runs with `sh` in the repo's main checkout, as it is, with `SMOKE_URL`, `SMOKE_COMMIT`, `SMOKE_ENV` and `SMOKE_REPO` set, for at most 10 minutes. A non-zero exit fails the check. Use it for the main flow, with Playwright tests that read `SMOKE_URL` as their base URL.
+- **Twice before it is broken.** A check that fails is checked again a minute later. Only a second failure starts an agent, with `--ship` (the repo's `autonomy` caps it), the label `smoke=<check>` and what the browser saw in `.hagos/context.md`: each page's status and errors, the screenshots, the command's output, and the PRs that went live. The prompt says to find the cause in this deploy, fix it or revert the PR, and to say what to `ignore` when the app is fine.
+- **One agent at a time** per repo, env and app. While the agent works (until its PR is merged or closed, its worktree is removed, or a day has passed), the next broken deploy only sends a notification.
+- **A newer deploy wins.** A check that still waits when a newer deploy of the same repo, env and app comes is skipped: it would check the new version. A browser that cannot start is no broken app: you get a notification, and no agent starts.
+- The `url` in the deploy event is not used: anyone who has the token can send one. It checks the `url` in the config.
+- Each broken check sends a notification. The checks and their screenshots are in the phone app ("Smoke" in the header), kept 14 days. `hagos plugin smoke list` shows the last checks, and `hagos plugin smoke check <owner/name>` checks a repo's pages now and prints what it saw, and starts nothing. `hagos doctor` checks that the browser starts.
+
+It needs Google Chrome or Chromium on the machine with the watch service. Playwright's own works too (`npx playwright install chromium-headless-shell`). It drives Chrome with the DevTools protocol over a pipe, so no port is opened. Put `[plugins.smoke]` in one machine's own config only, or each machine checks and starts its own agent. Not built: a revert by itself (`revert = true`); a flaky check that reverts is worse than a broken page for the few minutes the agent takes.

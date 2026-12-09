@@ -21,7 +21,7 @@
 # auto_merge = true              # the watch merges a new PR once it is settled: checks pass, comments handled
 # autonomy = "pr"                 # the most unattended work may do: local, draft, pr or automerge (the default);
 #                                 # auto_ship, auto_merge, auto_pr_feedback, loops and plugins stay under it
-# max_children = 5               # child agents one agent may start and have at once (README: Parent agents); 0: none
+# max_children = 5               # child agents one agent may start and have at once (docs/workflow.md#parent-agents); 0: none
 # plan_gate = "unattended"        # the agent writes .hagos/plan.md first and waits: off (the default),
 #                                 # unattended (loop and plugin work) or all; .hagos.toml can only make it stricter
 # auto_pr_feedback = true         # the watch service hands new PR comments to the agent
@@ -55,7 +55,7 @@
 # sleeps = true                   # a laptop: picked last
 # repos = ["myapp"]               # the repos it takes (default: all it has)
 #
-# [pools.hetzner]                 # machines made when queued work finds no room (README: Machines, Pools)
+# [pools.hetzner]                 # machines made when queued work finds no room (docs/machines.md)
 # create = "~/.config/hagos/pools/hetzner.sh create"   # see examples/pools/
 # destroy = "~/.config/hagos/pools/hetzner.sh destroy" # must also work when the machine is not there
 # max = 4                         # machines at once: what the account may run, not the cloud budget
@@ -64,7 +64,7 @@
 # boot = "15m"                    # not joined and online by then: destroy (default 15m)
 # account = "personal"            # its machines get this account's tokens
 #
-# [repos.myapp.loops.sentry]      # a prompt the watch service runs on a timer (README: Loops)
+# [repos.myapp.loops.sentry]      # a prompt the watch service runs on a timer (docs/loops-and-queue.md#loops)
 # every = "2h"                    # or at = ["07:00", "14:00"]
 # days = ["sat"]                  # with at: the days it runs (mon, tue, wed, thu, fri, sat, sun; default: every day)
 # prompt = "Fix the top Sentry issue."  # or prompt_file = "loops/sentry.md" (relative to ~/.config/hagos)
@@ -79,22 +79,22 @@
 # check = "gh issue list --label bug --json number --jq length | grep -qv '^0$'"  # before each run, in the primary checkout: not exit 0 (or over 1m) skips it
 # on = true                       # turns on a loop from <repo>/.hagos.toml; false turns one off
 #
-# [plugins.digest]                # a summary each morning of what changed in your repos (README: Digest)
+# [plugins.digest]                # a summary each morning of what changed in your repos (docs/plugins.md#digest)
 # at = ["07:00"]                  # when it is sent (default 07:00); days = ["mon", ...] like loops
 # repos = ["myapp"]               # default: every repo Hagos finds that has commits by you
 # model = "sonnet"                # the Claude model that writes it
 #
-# [plugins.ask]                   # hagos ask: wikis of your repos for questions about the code (README: Ask)
+# [plugins.ask]                   # hagos ask: wikis of your repos for questions about the code (docs/plugins.md#ask)
 # model = "sonnet"                # the model that answers
 # wiki_model = "haiku"            # the model that writes the wikis and picks the repos
 # every_hours = 24                # a wiki is made again at most this often after a merge
 #
-# [plugins.sentry]                # new Sentry errors start work (README: Sentry)
+# [plugins.sentry]                # new Sentry errors start work (docs/plugins.md#sentry)
 # projects = { "my-org/myapp-web" = "myapp" }   # Sentry org/project → repo
 # min_events = 10                 # events in the last 7 days before an issue starts
 # max_per_day = 3                 # starts in 24 hours
 #
-# [plugins.smoke]                 # check the app after a deploy, an agent fixes it (README: Smoke)
+# [plugins.smoke]                 # check the app after a deploy, an agent fixes it (docs/plugins.md#smoke)
 # [plugins.smoke.repos."hanse/myapp"]
 # url = "https://myapp.example"
 # pages = ["/", "/login"]

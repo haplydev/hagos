@@ -1,0 +1,138 @@
+# Workflow
+
+How Hagos starts work, manages worktrees, chooses harnesses and models, and cleans up.
+
+## What happens
+
+When you run `hagos <task>`:
+
+1. Makes a branch from the task, starting with your login name (`you/eng-123`, `you/sentry-myapp-js-19e`, `you/fix-the-flaky-test`), based on a fresh `origin/<default branch>` (`--base` for another). `-b` picks the name. A branch `-b` names that only origin has (a bot's, a colleague's) is fetched first, and the worktree starts on origin's copy of it. `-b fix-login --base origin/fix-login` works on origin's `fix-login` as it is named, without your prefix.
+2. `git worktree add` puts the worktree in `<repo>/.worktrees/<slug>` (added to `.git/info/exclude`). Being inside the repo means the agent's folder trust carries over.
+3. Copies files like `.env` from the primary checkout, picks a free port slot N and writes the ports to the worktree's `.env`, plus `HAGOS_SLOT=N`. A slot is free when none of its ports are listening and no other worktree's `.env` claims them.
+4. Runs the `prepare` commands in your terminal. Nothing in Herdr has opened a shell there yet, so shell hooks (mise, direnv) see a ready worktree.
+5. Opens the worktree in Herdr with tabs that have the port env set: one named after the agent (`claude`, `codex`, ...) running it with the task prompt, `shell`, which runs the `setup` commands, and `diff`, which runs [hunk](https://github.com/modem-dev/hunk) (when installed) on everything the branch changed: commits, uncommitted edits and new files. It reloads as files change, and the watch service moves its base when the branch is rebased. Hagos returns before the agent is ready; you get a notification if it does not start or waits at a trust or login prompt.
+
+Running `hagos ENG-123` again reuses the worktree and points you to the running agent; free-text prompts start a new worktree each time (`-2`, `-3`, ...). Hagos never writes files or ports into your main checkout.
+
+## Issue IDs
+
+`TEAM-123` fits both Linear and Sentry. If you don't say, the agent looks it up in Linear first, then Sentry (it uses its own MCP tools). Letters in the suffix or several dashes (`MYAPP-JS-19E`, `MYAPP-API-EM`) mean Sentry. To skip the guessing, use `--linear` / `--sentry`, or set `linear_teams` / `sentry_projects` in the config. Text after the ID is passed on: `hagos ENG-123 "backend only"`.
+
+**GitHub issues** of the repo you are in: `hagos github 30`, `gh 30`, `issue 30`, `gh-30`, `issue-30`, `#30` (quote it in bash: `'#30'`), or just `30` alone. Another repo's: `owner/repo#30` or the issue URL, which also picks the repo when you are outside one. `--github` makes a bare number an issue even with text after it. The branch gets the issue title (`you/gh-30-login-fails-on-safari`), the agent reads the issue with `gh issue view 30 --comments`, and `ship` writes `Fixes #30` in the PR, so GitHub closes the issue when it merges. `issue-30` and `gh-30` stay Linear or Sentry IDs when `ISSUE` or `GH` is in `linear_teams` or `sentry_projects`.
+
+## From anywhere
+
+You don't have to `cd` into a repo first. Outside a repo, Hagos picks one like this:
+
+1. `--repo myapp` (a name, or a path)
+2. from the issue ID: Sentry short IDs start with the project name (`MYAPP-2TB` → myapp), and `linear_teams` / `sentry_projects` in a repo's config map other prefixes
+3. otherwise it asks, with fzf when installed (a numbered list if not). `default_repo` is listed first, so Enter picks it
+4. with no terminal to ask in (a script), it uses `default_repo`
+
+Repos are found under `repos_dirs` (default `~/dev`, `~/src`, `~/code`, `~/projects`, four levels deep), plus any `[repos.<name>] path`. `hagos repos` lists them: how many agents run in each, its worktrees, its autonomy level, and where its config is (`home` for a `[repos.<name>]` section, `local` for `<repo>/.hagos.toml`).
+
+## Picking a worktree
+
+Inside a worktree (or any folder in it) you never need the name: `dev`, `review`, `prompt`, `info`, `ship`, `share`, `unshare` and `destroy` use that worktree.
+
+Outside a worktree, leave out the name and these commands (and `go`) open an fzf picker with your worktrees (name, repo, status, description) and a live preview of the agent's screen.
+
+A new worktree gets `-2`, `-3` and so on when its name is taken in any repo, so this rarely happens. It still can with `-b`, which keeps the name you give. When two repos have a worktree with the same name, write `repo/name` (`myapp/browser-test`). Without it, Hagos takes the one in the repo you are in, and otherwise lets you pick.
+
+## Harness and model
+
+The **harness** is the agent CLI that runs: `claude-code` (default), `codex`, `pi-coding-agent` or `antigravity`. Set it with `-H` / `--harness` or `harness = "codex"` in the config. Other Herdr agent kinds (`cursor`, `amp`, ...) start too, but without the Hagos skill.
+
+Hagos does not support every harness equally. Some things it reads from a harness's own files (session logs, model lists), which the harness can change in any release. So there are two tiers:
+
+| | Tier 1: `claude-code`, `pi-coding-agent` | Tier 2: `codex`, `antigravity` | Other Herdr kinds |
+|---|---|---|---|
+| Start with the prompt, status from Herdr | yes | yes | yes |
+| Hagos skill, `--model`, `--effort` | yes | yes | no |
+| Cost and `last_reply` from session logs | yes, tested | best effort (Antigravity; not Codex) | no |
+| Destroy without the model (`/hagos destroy`, Pi: `/destroy`) | yes | no | no |
+
+Tier 1 is what Hagos promises: tests with sample logs in each format, and `hagos doctor` warns when your newest logs no longer parse (so a harness update that changes them does not just show `$0`). Tier 2 extras (Codex models and plan limits, Antigravity cost, replies, folder trust and limits) are best effort: they may stop working when the CLI changes, and doctor warns when it notices. To add a harness, add an entry to `harnesses` in [`internal/harness/harness.go`](../internal/harness/harness.go): a new one is tier 2, and needs no code of its own.
+
+`oh-my-pi` and `opencode` were harnesses before; Hagos no longer knows them. `harness = "omp"` (Herdr's kind) still starts oh-my-pi as another Herdr kind, without the skill or `--model`; `harness = "oh-my-pi"` no longer does. opencode reads its first argument as a folder, not a prompt, so pick another harness for it.
+
+The **model** is named apart from the harness, as `provider/model`: `-m anthropic/opus`, `-m openai/gpt-5.2-codex`, `-m google/gemini-4-neon`. So the same model name works in every harness that can run it. `claude-code` runs `anthropic` models, `codex` runs `openai` models, and `antigravity` runs `google`, `anthropic` and `openai` models; they get the name without the provider. `pi-coding-agent` runs any provider it is logged in to, so `-H pi-coding-agent -m anthropic/opus` is pi with a Claude model. A name without a provider (`opus`) goes to the harness as it is.
+
+The names from before still work: `-a` / `--agent`, and `claude`, `pi` and `agy` as harness names. In the config, `agent` and `review_agent` are gone: write `harness` and `review_harness`.
+
+## List, next, info and prompt
+
+`hagos list` shows one row per running agent (all repos), plus the worktrees of the repo you are in that have no agent (`--all`: of every repo):
+
+- **DESCRIPTION**: the agent's own terminal title (Claude and Codex set it to a short summary of the conversation), or else the task it was started with.
+- **REVIEW**: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
+- **COST**: every Claude, Pi and Antigravity session that ran in the worktree (the agent, reviews, subagents), added up from their own logs: Claude Code's in `~/.claude/projects/` and Antigravity's in `~/.gemini/antigravity-cli/brain/` at API list prices, Pi's in `~/.pi/agent/sessions/` from the cost Pi records itself (any provider). Plus a total. On a subscription that is what the work would have cost, not what you pay. The primary checkout shows `-` (its logs are your own sessions). Codex sessions are not counted per worktree. Results are cached per log file in `~/.local/state/hagos/cost-cache.json`, so `list` stays fast.
+- **PORTS**: every TCP port a process running inside the worktree listens on right now (the web port first), so it also catches servers an agent started on its own.
+
+`-o wide` adds AGENT (Herdr's name for it), SLOT, ASSIGNED (the ports Hagos gave the worktree, in use or not), WORKSPACE and PATH.
+
+`hagos next` focuses the next agent that needs you: waiting for input first, then finished. Run it again for the one after, like an inbox.
+
+`hagos prompt eng-123 "add a test for the empty cart"` sends a prompt to the agent in a worktree: the one that wrote the code, not a reviewer. It refuses while that agent works or waits for your input. With `--wait` it waits until the agent is done and prints its last reply (from the session log, for Claude Code, Pi and Antigravity; else it says the reply is in the agent's tab). Ctrl-C stops waiting; the agent keeps going. `-` as the text reads it from stdin. The prompt goes in the worktree's `.hagos/sent.jsonl`, so the archive does not count it among `your_messages` (plugins send with it). It works for worktrees on other machines like the other commands (`eng-123@vm-1`, `--on`).
+
+`hagos info eng-123` shows a worktree's path, branch, base, issue and agent. `-o json` adds the repo's `[prompts]` and the placeholders they take (`{branch}`, `{url}`, ...), the PR feedback and auto review settings, whether a reviewer runs or its findings wait, and the agent's last reply, for plugins and scripts (see [For programs](automation.md)).
+
+## Ask the agent
+
+Hagos installs a small `hagos` skill for Claude Code (`~/.claude/skills/hagos`), Codex (`~/.codex/skills/hagos`), Pi (`~/.pi/agent/skills/hagos`) and Antigravity (`~/.gemini/config/skills/hagos`), so inside a worktree you can just tell the agent "destroy yourself", "ship it", "review this", "start the dev server" or "share it". It asks you before forcing anything. Other Herdr agent kinds start too, but without the skill.
+
+## PR status in Herdr
+
+`make install` copies `herdr/hagos-pr-status.sh` and `herdr/hagos-destroy.sh` to `~/.config/herdr/`. Add [`herdr/config.toml`](../herdr/config.toml) to your Herdr config and run `herdr server reload-config`. Then the tab bar shows the focused pane's PR (`✅ https://github.com/…/pull/42`), each workspace in the sidebar gets a `⏳ #42` row while its branch has one, and `prefix+shift+o` opens it in the browser. ✅ is approved, ⏳ waits for review, ❌ has changes requested, 🟣 is merged, 🚫 closed without merging. It asks GitHub with `gh` about once a minute per branch.
+
+`prefix+shift+k` destroys the focused pane's worktree: a popup shows what `hagos destroy` will do (or why it refuses) and asks first. Herdr's right-click menus can't get new items, so it is a key; `prefix+?` lists it.
+
+## Parent agents
+
+An agent can split a big task: start a few agents with `hagos "<part of the task>"` from its own worktree, wait for them, and join the work. A start from inside an agent's tab is that agent's child:
+
+- It gets the label `parent=<the agent's worktree>`. `hagos list` shows children under their parent (`└ name`), and `--label parent=<name>` on `list` and `events` gives only them.
+- `hagos wait --label parent=<name>` waits until none of them works (each is done, waits for an answer, or is gone, and none is queued), then lists them with branch and PR (`-o json` for the rows of `list -o json`). A child that started less than 2 minutes ago and has not worked yet counts as working: it may still be starting. A machine that does not answer is waited for when it had some of them (in this wait, or in the rows the hub last got from it); for another one it prints a warning and goes on. It gives up after `--timeout` (2h by default); run it again to go on. A child that waits for an answer ends the wait too, so the parent can look.
+- Limits, against an agent that starts without end (guards, not a sandbox):
+  - `max_children` (5 by default, 0 for none) children at once, live worktrees and queued starts. Remove the ones that are done to start more. The parent's limit is the one from its start: its worktree's config or `-c` cannot raise it. Two starts at the same moment both see the same count, so it can be passed by one or two.
+  - A child starts no children of its own.
+  - A child never gets more autonomy than its parent: its start gets `-c autonomy=<the parent's level>`, and a higher `-c autonomy` of its own is refused.
+- A bare `hagos`, `--help` and `version` in an agent's tab are what they always were.
+- Your own starts from the shell tab of a worktree are not children: only the agent's tab counts.
+
+The Hagos skill tells agents when to split: only parts that do not touch the same files, each a task of its own.
+
+## Destroy
+
+`hagos destroy eng-123` closes the Herdr workspace (which stops the agent), runs `teardown`, stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing), removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` destroys anyway, but first saves that work as a commit in `refs/hagos/destroyed/<name>-<time>` in the repo, deleted after 30 days. destroy prints how to get it back (`git branch <branch> <ref>`). `--keep-branch` keeps the branch. It also stops a share.
+
+**From inside a worktree** (often by its own agent):
+
+1. It checks for lost work and answers right away.
+2. About 8 seconds later, so the agent has time to answer, the watch service removes the worktree. It checks for lost work again. With `--force` it saves that work first, so you can tell the agent to destroy anyway: anything in the worktree can ask, but nothing is lost for good. This also works from Codex's sandbox.
+3. Without the watch service, a detached process does the removal instead (log: `~/Library/Logs/hagos-destroy.log`).
+4. You get a notification when it is done.
+
+**`/hagos destroy` in the agent.** In Claude Code, type `/hagos destroy` in a Hagos worktree (in Pi, `/destroy`): it runs `hagos destroy` there and prints what it says, without asking the model, so it costs no tokens. `--force`, `--keep-branch` and `--dry-run` pass on. It only works in agents Hagos started. Any other `/hagos ...` goes to the Hagos skill and the model as before. Claude Code gets it from the `hagos-destroy` mod (in `claude-plugin/`, installed by `make install`; open sessions get it with `/reload-plugins`). Typed while the agent works, it waits for the turn to end, as other `/hagos` lines do; to destroy at once, use the Herdr key (`prefix+shift+k`, above). Pi gets it from an extension Hagos puts in `~/.pi/agent/extensions/hagos.ts`. Codex and Antigravity do not get it, as Hagos knows no way there to run a command without the model (their own commands are prompts for it): tell the agent "destroy yourself", or use the Herdr key (`prefix+shift+k`, above).
+
+## Archive
+
+A worktree's `.hagos` folder holds what its agent did: the task and prompts, reviews, the PR text, PR comments and the replies to them. It goes when the worktree goes. So before `destroy`, `gc`, auto gc or the phone removes a worktree, Hagos saves a record of it in `~/.local/state/hagos/archive/<repo>/<name>-<time>/`, for later and for audit:
+
+- `record.json`: name, repo, machine, branch, base and the commit HEAD was at; when it started and was removed, and why (`destroy`, `destroy --force`, `gc: PR #12 merged`, ...); the task and issue; the PR (number, state, URL; asked from `gh`, at most 10 seconds); the commits and diff size; cost; the agent's last reply; `your_messages`; where its session logs are; and the ref a forced destroy saved the work in.
+- `files/`: a copy of the `.hagos` folder, with every review and self review: `review.md` and the earlier ones in `reviews/`, `self-review.md` and the earlier ones in `self-reviews/`. `record.json` lists them in `reviews`, and `archive show` prints where they are. Also `learned.md`, where the self review asks the agent to note what it had to find out about the repo. Links, the destroy request, share state, temporary files and files over 5 MB are left out, and at most 25 MB is copied per worktree; the reviews and `learned.md` go first, uploads last. `record.json` lists what was left out.
+
+**Your messages.** What you typed to the agent after its first prompt ("no, use X", "don't touch the migrations") is the best source of rules for the next agents. `your_messages` keeps it (`text`, `at`; a message over 4000 characters is cut, with `truncated: true`; at most 100), read from the agent's session logs (Claude Code, Pi, Antigravity; not Codex). Left out: the first prompt (the task), reviewers' sessions (told by their first prompt: the review prompt, or the line that names the reviewer's prompt file), notes the harness adds itself, and every prompt Hagos sent: the task prompt, a reviewer's prompt, the self review and PR text, review findings, PR comments and merge conflicts, `hagos prompt` (so plugins too), and the phone's **Ship it** and **Actions**. Hagos lists those in the worktree's `.hagos/sent.jsonl` (when, from where, and a SHA-256 of the words) before it sends them. What you type in the phone's reply box is not listed, so it counts as yours. A machine with an older Hagos does not list them, so its prompts show up as yours.
+
+The session logs themselves are not copied, only named: they can be large, and the harness deletes them by its own rules (Claude Code after 30 days by default). The archive keeps each record 365 days. Only you can read it (mode 700).
+
+```sh
+hagos archive                  # this repo's removed worktrees, newest first (--all: every repo)
+hagos archive show eng-123     # one of them: task, PR, commits, last reply, your messages, reviews, files (by name, branch or folder; this repo's first)
+hagos archive --on vm-1        # the archive of another machine (each machine keeps its own)
+hagos archive show eng-1@vm-1  # one from another machine
+```
+
+Each machine keeps the archive of the worktrees it removed.
+
+The archive is written once the agent has stopped and before teardown. When it fails (a full disk), the worktree is still removed and you get a warning: the work itself is safe, as destroy and gc check for lost work first. When the removal fails, the record goes too, so the next destroy or gc writes it again.
