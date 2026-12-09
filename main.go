@@ -48,7 +48,9 @@ Usage:
   hagos go <agent|branch>       focus an agent's Herdr workspace
   hagos next                    focus the next agent that needs you
   hagos ship [name]             push and open a PR (--draft: as a draft), and
-                                   post the agent's replies to PR comments
+                                   post the agent's replies to PR comments.
+                                   On an open PR it also puts a changed
+                                   .hagos/pr.md in the title and body
   hagos feedback [name]         hand new PR comments and merge conflicts to
                                    the agent; not while a review goes first
                                    (--show: only print them, --all: also the
@@ -208,7 +210,8 @@ Options:
                       the events give back (repeat for more)
   --no-setup          skip the configured setup commands
   -n, --dry-run       show what would happen
-  --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first)
+  --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first);
+                      (ship) replace a PR text that was edited on GitHub with .hagos/pr.md
   --keep-branch       (destroy) keep the git branch
   --session NAME      herdr session to use (or HAGOS_HERDR_SESSION)
   --now               start even when the machine is full (max_agents,

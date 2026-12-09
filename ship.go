@@ -90,6 +90,7 @@ func (a *app) ship(args []string) error {
 	if a.o.dryRun {
 		if !newPR {
 			fmt.Printf("would push %s to its PR %s\n", t.branch, pr.URL)
+			a.updatePRText(t, base, pr)
 			for _, r := range pendingReplies(t.path) {
 				fmt.Printf("and reply to %d: %s\n", r.ReplyTo, r.Body)
 			}
@@ -115,6 +116,7 @@ func (a *app) ship(args []string) error {
 	}
 	if !newPR {
 		fmt.Printf("Pushed. The PR is already open: %s\n", pr.URL)
+		a.updatePRText(t, base, pr)
 		a.postReplies(t, pr.URL) // the fixes are on GitHub now
 		newCommentsNote(t, pr.URL)
 		return nil
@@ -132,6 +134,11 @@ func (a *app) ship(args []string) error {
 	}
 	url := strings.TrimSpace(string(out))
 	fmt.Printf("Opened %s PR: %s\n", prKind(a.o.draft), url)
+	var used *[2]string
+	if ft, fb, ok := readPRFile(t); ok && t.cfg.PRDescription != "commits" {
+		used = &[2]string{ft, fb}
+	}
+	recordPRSent(t, url, title, body, used)
 	mark, note := mergePlan(t.cfg, t.repo.Name, a.o.draft, findings)
 	if mark {
 		// The PR is open, so a failure here is a note, not an error: ship
@@ -206,10 +213,16 @@ func prKind(draft bool) string {
 // prText builds the PR title and body: the agent's text (see writePRText)
 // or the commit subjects, plus the issue and the review.
 func (a *app) prText(t *target, base string) (string, string) {
+	agentTitle, agentBody, wrote := readPRFile(t)
+	return a.buildPRText(t, base, agentTitle, agentBody, wrote)
+}
+
+// buildPRText is prText with the agent's text given (wrote is false when
+// there is none).
+func (a *app) buildPRText(t *target, base, agentTitle, agentBody string, wrote bool) (string, string) {
 	subjects, _ := git.Run(t.path, "log", "--reverse", "--format=%s", base+"..HEAD")
 	lines := strings.Split(subjects, "\n")
 	title := lines[0]
-	agentTitle, agentBody, wrote := readPRFile(t)
 	if wrote && t.cfg.PRDescription != "commits" {
 		title = agentTitle
 	} else {
@@ -429,12 +442,18 @@ func (a *app) waitForAgent(pane string) error {
 	}
 }
 
-// readPRFile reads the PR text the agent wrote: "# Title", then the body.
-// Text written before the last commit is out of date and does not count.
+// readPRFile reads the PR text the agent wrote for a new PR. Text written
+// before the last commit is out of date and does not count. (For an open
+// PR, see updatePRText.)
 func readPRFile(t *target) (title, body string, ok bool) {
 	if !fileSinceLastCommit(t, prFile) {
 		return "", "", false
 	}
+	return parsePRFile(t)
+}
+
+// parsePRFile reads prFile: "# Title", then the body.
+func parsePRFile(t *target) (title, body string, ok bool) {
 	data, err := os.ReadFile(filepath.Join(t.path, prFile))
 	if err != nil {
 		return "", "", false

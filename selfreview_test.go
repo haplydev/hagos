@@ -43,7 +43,7 @@ func TestSelfReviewAsksTheAuthor(t *testing.T) {
 	if len(h.prompts) != 1 || !strings.HasPrefix(h.prompts[0], "w1:p1: ") {
 		t.Fatalf("prompts = %v", h.prompts)
 	}
-	for _, want := range []string{"git diff ", "...HEAD", "- Failure paths:", "- Docs:", selfReviewFile} {
+	for _, want := range []string{"git diff ", "...HEAD", "- Failure paths:", "- Docs:", selfReviewFile, "for simplicity", "leftovers from earlier attempts", `"- Simpler:"`} {
 		if !strings.Contains(h.prompts[0], want) {
 			t.Errorf("prompt misses %q:\n%s", want, h.prompts[0])
 		}

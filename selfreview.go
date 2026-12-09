@@ -13,8 +13,8 @@ import (
 )
 
 // The self review: before ship opens a PR, the agent that wrote the code
-// reads its whole diff again against reviewChecklist, fixes what it finds
-// and commits. Reviewers (hagos review, and bots on GitHub) kept finding
+// reads its whole diff again against reviewChecklist and for simplicity,
+// fixes what it finds and commits. Reviewers (hagos review, and bots on GitHub) kept finding
 // the same kinds of problems in agents' PRs; the author can find most of
 // them first, when they are cheap to fix. The task prompt gives the same
 // list, so the agent works to it from the start, and so does the reviewer.
@@ -47,9 +47,11 @@ Read the whole diff (git diff {base}...HEAD), not only the parts you remember. T
 
 {checklist}
 
+Then go over the whole change once more, for simplicity. Code that made sense halfway through may not anymore. Make it simpler where you can, share code where that makes sense, remove code that is now dead and leftovers from earlier attempts, and do the shortcuts you took properly.
+
 Fix what you find, add the tests that are missing, run the repo's checks (see CLAUDE.md / AGENTS.md) and commit. Do not push and do not open the PR: hagos ship does that.
 
-Last, after your last commit, write {self_review_file}: one short line per point above, with what you checked and what you fixed, or "n/a". Do not commit it.
+Last, after your last commit, write {self_review_file}: one short line per point above, with what you checked and what you fixed, or "n/a", and a line "- Simpler:" with what you simplified or removed, or "nothing". Do not commit it.
 
 Also add to {learned_file} what you had to find out about this repo that the next agent should know (how to run or test something, where a thing lives, a trap you fell in), one line each. Leave out what CLAUDE.md, AGENTS.md or the README already say. Nothing new: add nothing. Do not commit it.`
 

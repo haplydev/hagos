@@ -61,7 +61,7 @@ Severity is high (a bug or security problem users will hit), medium (likely trou
 // stays as it is when the next review replaces review.md (the hagos-review
 // mod shows that file where this prompt is).
 func defaultFixPrompt(file string) string {
-	return `A reviewer looked at your changes. The findings are in ` + file + `. Read them, fix the ones you agree with, and explain briefly why for any you skip. Run the relevant tests. Do not commit ` + file + `.`
+	return `A reviewer looked at your changes. The findings are in ` + file + `. Read them, fix the ones you agree with, and explain briefly why for any you skip. Run the relevant tests. Do not commit ` + file + `. If the branch has a PR and your fixes make its title or body wrong, update ` + prFile + ` to say what the PR does now (do not commit it either); hagos ship puts it in the PR.`
 }
 
 // review starts a second agent in a "review" tab that reviews the branch.
