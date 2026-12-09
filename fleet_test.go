@@ -109,7 +109,9 @@ func fakeFleet(t *testing.T, hosts ...string) string {
 			return
 		}
 		fleetBin = filepath.Join(dir, "hagos")
-		out, err := exec.Command("go", "build", "-o", fleetBin, ".").CombinedOutput()
+		cmd := exec.Command("go", "build", "-o", fleetBin, ".")
+		cmd.Env = append(os.Environ(), "HOME="+realHome) // Go's caches are there
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			fleetBinErr = err
 			t.Logf("%s", out)
