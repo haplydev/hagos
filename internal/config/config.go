@@ -27,7 +27,7 @@ import (
 //  4. the options of the linked worktree (hagos -c, see worktree.go)
 type Config struct {
 	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity
-	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default) or "rex" (a proof of concept)
+	Backend        string            `toml:"backend,omitempty"` // where agents run: "herdr" (default), "rex", or "plain" (no multiplexer)
 	AgentArgs      []string          `toml:"agent_args,omitempty"`
 	BranchPrefix   string            `toml:"branch_prefix,omitempty"`
 	WorktreeDir    string            `toml:"worktree_dir,omitempty"`
@@ -74,6 +74,7 @@ type Config struct {
 	// Fleet (see internal/fleet). default_machine and account also work per repo.
 	DefaultMachine string                   `toml:"default_machine,omitempty"`
 	Account        string                   `toml:"account,omitempty"` // only machines logged in to this account
+	APIListen      string                   `toml:"api_listen,omitempty"`
 	Machines       map[string]MachineConfig `toml:"machines,omitempty"`
 
 	Loops map[string]LoopConfig `toml:"loops,omitempty"` // in [repos.<name>]: prompts the watch service runs on a timer

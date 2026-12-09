@@ -73,13 +73,15 @@ type Member struct {
 	Forget     int       `json:"forget_seconds"`
 	Tokens     bool      `json:"tokens,omitempty"` // it gets the tokens of Account from the hub
 	Pool       string    `json:"pool,omitempty"`   // a pool made it: the hub deletes it when it is idle
+	Tunnel     bool      `json:"tunnel,omitempty"` // the hub cannot reach it: it connects to /v1/tunnel
+	TokenHash  string    `json:"token_hash,omitempty"`
 	Joined     time.Time `json:"joined"`
 	Seen       time.Time `json:"seen"` // when it joined last (a machine may join on every boot)
 }
 
 // Machine is m as the rest of the fleet code knows machines.
 func (m Member) Machine() Machine {
-	return Machine{Name: m.Name, Target: m.Target, Member: true, NodeID: m.ID, Pool: m.Pool, Cfg: config.MachineConfig{
+	return Machine{Name: m.Name, Target: m.Target, Member: true, NodeID: m.ID, Pool: m.Pool, Tunnel: m.Tunnel, Cfg: config.MachineConfig{
 		Group: m.Group, Account: m.Account, MaxAgents: m.MaxAgents, MaxWorking: m.MaxWorking, Repos: m.Repos, Target: m.Target,
 	}}
 }
@@ -437,10 +439,12 @@ func IsJoinHub() bool {
 
 // JoinRequest is what a machine sends to join.
 type JoinRequest struct {
-	Token   string `json:"token"`
-	Name    string `json:"name"` // the name it would like
-	User    string `json:"user"` // who to ssh in as
-	Version string `json:"version,omitempty"`
+	Token       string `json:"token"`
+	Name        string `json:"name"` // the name it would like
+	User        string `json:"user"` // who to ssh in as (optional when Tunnel is true)
+	Version     string `json:"version,omitempty"`
+	Tunnel      bool   `json:"tunnel,omitempty"`       // hub cannot reach this machine inbound
+	MemberToken string `json:"member_token,omitempty"` // existing member token when re-joining
 }
 
 // JoinAnswer is what the hub says to a machine that joined.
@@ -448,6 +452,7 @@ type JoinAnswer struct {
 	Name   string `json:"name"` // its name in the fleet: what it asked for, or that with -2, -3, ...
 	Hub    string `json:"hub"`  // the hub's own name
 	Forget int    `json:"forget_seconds"`
+	Token  string `json:"token,omitempty"` // member bearer token for tunnel and non-tailnet calls
 }
 
 // JoinError is a no to a join, with the HTTP status for it.
@@ -478,19 +483,31 @@ func loginName(s string) bool {
 	return true
 }
 
+func newRandomToken() (string, error) {
+	raw := make([]byte, 20)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(raw)), nil
+}
+
 // Join makes the tailnet node caller, calling from ip, a member. taken are
 // the names it cannot have (the hub's own, machines in the config, groups).
 // A node that is a member already keeps its name and uses up nothing, so a
-// machine can join on every boot.
+// machine can join on every boot. When req.Tunnel is true, the machine may
+// join without Tailscale (caller.NodeID may be empty) and receives a member
+// bearer token for /v1/tunnel, /v1/join/setup and /v1/leave.
 func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Time) (JoinAnswer, error) {
-	if caller.NodeID == "" || net.ParseIP(ip) == nil {
-		return JoinAnswer{}, &JoinError{http.StatusForbidden, "who is calling?"}
-	}
-	if !loginName(req.User) {
-		return JoinAnswer{}, &JoinError{http.StatusBadRequest, fmt.Sprintf("%q is not a user name to ssh in as", config.Truncate(req.User, 70))}
+	if !req.Tunnel {
+		if caller.NodeID == "" || net.ParseIP(ip) == nil {
+			return JoinAnswer{}, &JoinError{http.StatusForbidden, "who is calling?"}
+		}
+		if !loginName(req.User) {
+			return JoinAnswer{}, &JoinError{http.StatusBadRequest, fmt.Sprintf("%q is not a user name to ssh in as", config.Truncate(req.User, 70))}
+		}
 	}
 	want := MemberName(req.Name)
-	if want == "" {
+	if want == "" && caller.Node != "" {
 		want = MemberName(strings.Split(caller.Node, ".")[0])
 	}
 	if want == "" {
@@ -506,10 +523,18 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 	at := slices.IndexFunc(invites, func(in Invite) bool { return in.Hash == hash })
 	members := Members()
 	var m Member
-	if i := slices.IndexFunc(members, func(o Member) bool { return o.ID == caller.NodeID }); i >= 0 {
+	existing := -1
+	if caller.NodeID != "" {
+		existing = slices.IndexFunc(members, func(o Member) bool { return o.ID == caller.NodeID })
+	}
+	if existing < 0 && req.MemberToken != "" {
+		mh := hashToken(req.MemberToken)
+		existing = slices.IndexFunc(members, func(o Member) bool { return o.TokenHash != "" && o.TokenHash == mh })
+	}
+	if existing >= 0 {
 		// A member already. Its invite may be used up or gone by now; one
 		// that still counts brings the settings it has now.
-		m = members[i]
+		m = members[existing]
 		if at >= 0 {
 			m.setFrom(invites[at])
 		}
@@ -528,15 +553,41 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 		for n := 2; used(name); n++ {
 			name = want + "-" + strconv.Itoa(n)
 		}
-		m = Member{Name: name, ID: caller.NodeID, Joined: now}
+		id := caller.NodeID
+		if id == "" {
+			raw := make([]byte, 8)
+			if _, err := rand.Read(raw); err != nil {
+				return JoinAnswer{}, err
+			}
+			id = "tun-" + hex.EncodeToString(raw)
+		}
+		m = Member{Name: name, ID: id, Joined: now}
 		m.setFrom(invites[at])
 		if invites[at].Uses > 0 {
 			invites[at].Uses--
 		}
 	}
 	m.Node, m.Version, m.Seen = caller.Node, config.Truncate(req.Version, 60), now
-	m.Target = req.User + "@" + ip
-	m.API = net.JoinHostPort(ip, strconv.Itoa(APIPort))
+	memberToken := ""
+	if req.Tunnel {
+		m.Tunnel = true
+		m.Target = ""
+		m.API = ""
+		if req.MemberToken != "" && m.TokenHash == hashToken(req.MemberToken) {
+			memberToken = req.MemberToken
+		} else {
+			tok, err := newRandomToken()
+			if err != nil {
+				return JoinAnswer{}, err
+			}
+			memberToken = tok
+			m.TokenHash = hashToken(tok)
+		}
+	} else {
+		m.Tunnel = false
+		m.Target = req.User + "@" + ip
+		m.API = net.JoinHostPort(ip, strconv.Itoa(APIPort))
+	}
 	// The member first: an invite that loses a use for nobody is worse than
 	// one that gave a use too many.
 	if err := saveMember(m); err != nil {
@@ -547,8 +598,10 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 			return JoinAnswer{}, err
 		}
 	}
-	SaveAPIAddr(m.Name, m.API)
-	return JoinAnswer{Name: m.Name, Hub: LocalName(), Forget: m.Forget}, nil
+	if !m.Tunnel {
+		SaveAPIAddr(m.Name, m.API)
+	}
+	return JoinAnswer{Name: m.Name, Hub: LocalName(), Forget: m.Forget, Token: memberToken}, nil
 }
 
 func (m *Member) setFrom(in Invite) {
@@ -587,8 +640,13 @@ func (s *APIServer) handleJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `send {"token", "name", "user"}`, http.StatusBadRequest)
 		return
 	}
+	if req.MemberToken == "" {
+		if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+			req.MemberToken = strings.TrimSpace(tok)
+		}
+	}
 	caller, err := s.caller(r.Context(), r.RemoteAddr)
-	if err != nil {
+	if err != nil && !req.Tunnel {
 		http.Error(w, "who is calling? "+err.Error(), http.StatusForbidden)
 		return
 	}
@@ -606,24 +664,40 @@ func (s *APIServer) handleJoin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not keep the member: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	fmt.Printf("%s  %s joined (%s)\n", time.Now().Format("15:04:05"), ans.Name, config.FirstNonEmpty(caller.Node, caller.NodeID))
+	via := config.FirstNonEmpty(caller.Node, caller.NodeID)
+	if req.Tunnel {
+		if via != "" {
+			via += ", tunnel"
+		} else {
+			via = "tunnel"
+		}
+	}
+	fmt.Printf("%s  %s joined (%s)\n", time.Now().Format("15:04:05"), ans.Name, via)
 	writeAPIJSON(w, ans)
 	// After the answer: herdr reaches the member over ssh, which takes a
-	// moment, and the member waits for nothing of it.
-	go func() {
-		if err := SaveHerdrMachine(ans.Name); err != nil {
-			fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
-		}
-	}()
+	// moment, and the member waits for nothing of it. Tunneled machines have
+	// no ssh target.
+	if !req.Tunnel {
+		go func() {
+			if err := SaveHerdrMachine(ans.Name); err != nil {
+				fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
+			}
+		}()
+	}
 }
 
 func (s *APIServer) handleLeave(w http.ResponseWriter, r *http.Request) {
-	caller, err := s.caller(r.Context(), r.RemoteAddr)
-	if err != nil {
-		http.Error(w, "who is calling? "+err.Error(), http.StatusForbidden)
+	m, ok := s.memberCalling(r)
+	if !ok {
+		// Fall back to tailscale whois error message for non-members on tailnet
+		if _, err := s.caller(r.Context(), r.RemoteAddr); err != nil {
+			http.Error(w, "who is calling? "+err.Error(), http.StatusForbidden)
+			return
+		}
+		writeAPIJSON(w, map[string]string{"name": ""})
 		return
 	}
-	name, err := Leave(caller.NodeID)
+	name, err := Leave(m.ID)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -649,39 +723,91 @@ func HubAddr(s string) (host, port string, err error) {
 	return strings.Trim(s, "[]"), strconv.Itoa(APIPort), nil
 }
 
-// JoinHub asks the hub at addr (host or host:port) to let this machine in,
-// and gives the answer with the hub's tailnet node: the one tailscale whois
-// names for that address, not what the answer claims.
+// JoinHub asks the hub at addr (host, host:port, or http(s)://...) to let this
+// machine in, and gives the answer with the hub record. When req.Tunnel is
+// true, Tailscale is optional: if whois is unavailable, the hub is identified
+// by its address and the member authenticates with the token the hub mints.
 func JoinHub(ctx context.Context, addr string, req JoinRequest) (JoinAnswer, Hub, error) {
-	hub, base, err := hubAt(ctx, addr)
+	var hub Hub
+	var base string
+	var err error
+	if req.Tunnel {
+		hub, base, err = hubAtTunnel(ctx, addr)
+	} else {
+		hub, base, err = hubAt(ctx, addr)
+	}
 	if err != nil {
 		return JoinAnswer{}, Hub{}, err
 	}
-	if self, err := selfID(ctx); err == nil && self == hub.ID {
-		return JoinAnswer{}, Hub{}, errors.New("that is this machine: join from the machine that should run agents, with the hub's address")
+	if !req.Tunnel || !strings.HasPrefix(hub.ID, "hub-") {
+		if self, err := selfID(ctx); err == nil && self == hub.ID {
+			return JoinAnswer{}, Hub{}, errors.New("that is this machine: join from the machine that should run agents, with the hub's address")
+		}
+	}
+	if req.Tunnel && req.MemberToken == "" {
+		for _, o := range LoadHubs() {
+			if (o.Addr == hub.Addr || o.Addr == base) && o.Token != "" {
+				req.MemberToken = o.Token
+				break
+			}
+		}
 	}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return JoinAnswer{}, Hub{}, err
 	}
 	var ans JoinAnswer
-	if err := postHub(ctx, base+"/v1/join", body, &ans); err != nil {
+	if err := postHub(ctx, base+"/v1/join", req.MemberToken, body, &ans); err != nil {
 		return JoinAnswer{}, Hub{}, err
 	}
 	if ans.Name == "" || ans.Name != MemberName(ans.Name) {
 		return JoinAnswer{}, Hub{}, fmt.Errorf("the hub gave a name Hagos cannot use (%q): is it a newer Hagos?", config.Truncate(ans.Name, 60))
 	}
 	hub.Name, hub.Added = config.FirstNonEmpty(MemberName(ans.Hub), hub.Name), time.Now()
+	if req.Tunnel {
+		hub.Tunnel = true
+		hub.Token = ans.Token
+	}
 	return ans, hub, nil
 }
 
 // LeaveHub tells the hub at addr that this machine is gone.
 func LeaveHub(ctx context.Context, addr string) error {
+	return LeaveHubWithToken(ctx, addr, "")
+}
+
+// LeaveHubWithToken tells the hub at addr that this machine is gone,
+// authenticating with token when this machine is not on the hub's tailnet.
+func LeaveHubWithToken(ctx context.Context, addr, token string) error {
+	if token != "" {
+		_, _, base, err := HubBaseURL(addr)
+		if err != nil {
+			return err
+		}
+		return postHub(ctx, base+"/v1/leave", token, []byte("{}"), nil)
+	}
 	_, base, err := hubAt(ctx, addr)
 	if err != nil {
 		return err
 	}
-	return postHub(ctx, base+"/v1/leave", []byte("{}"), nil)
+	return postHub(ctx, base+"/v1/leave", "", []byte("{}"), nil)
+}
+
+func hubAtTunnel(ctx context.Context, addr string) (Hub, string, error) {
+	if hub, base, err := hubAt(ctx, addr); err == nil {
+		hub.Tunnel = true
+		return hub, base, nil
+	}
+	scheme, hostPort, base, err := HubBaseURL(addr)
+	if err != nil {
+		return Hub{}, "", err
+	}
+	host, _, _ := net.SplitHostPort(hostPort)
+	storedAddr := hostPort
+	if scheme == "https" {
+		storedAddr = base
+	}
+	return Hub{ID: "hub-" + hostPort, Name: strings.Split(host, ".")[0], Addr: storedAddr, Tunnel: true}, base, nil
 }
 
 // whoIs, selfID and lookupHost are swapped in tests.
@@ -719,13 +845,16 @@ func hubAt(ctx context.Context, addr string) (Hub, string, error) {
 	return Hub{ID: who.NodeID, Name: strings.Split(who.Node, ".")[0], Addr: hostPort}, "http://" + hostPort, nil
 }
 
-func postHub(ctx context.Context, url string, body []byte, v any) error {
+func postHub(ctx context.Context, url, token string, body []byte, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(ProtocolHeader, strconv.Itoa(ProtocolVersion))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := apiClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("the hub does not answer: %w (does its watch service run, and does the Tailscale ACL let this machine reach tcp port %d there?)", err, APIPort)

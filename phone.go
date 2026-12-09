@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -118,7 +122,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 // nodeAPI is this machine's node API (see fleet.APIServer): what `hagos
 // node info`, `list -o json --all` and `node events` print, files for new
 // work, and the phone app's API, for the hubs that set this machine up.
-func (a *app) nodeAPI(rm *phone.Server) *fleet.APIServer {
+func (a *app) nodeAPI(rm *phone.Server, tunnels *fleet.TunnelHub) *fleet.APIServer {
 	return fleet.NewAPIServer(fleet.APIDeps{
 		Info: a.nodeInfo,
 		Rows: func() ([]fleet.ListRow, error) {
@@ -134,8 +138,47 @@ func (a *app) nodeAPI(rm *phone.Server) *fleet.APIServer {
 		Claim: func(req fleet.ClaimRequest) (fleet.ClaimAnswer, error) {
 			return (&app{o: a.o, cfg: a.cfg, h: a.h}).answerClaim(req)
 		},
-		Setup: a.setupDeps(),
+		Setup:   a.setupDeps(),
+		Tunnels: tunnels,
+		Listen:  a.cfg.APIListen,
 	})
+}
+
+// tunnelClientDeps returns the local capabilities this machine exposes over an
+// outbound tunnel to a hub that cannot reach it inbound.
+func (a *app) tunnelClientDeps(apiSrv *fleet.APIServer) fleet.TunnelClientDeps {
+	return fleet.TunnelClientDeps{
+		Events: func(ctx context.Context, emit func([]byte) error) error {
+			return (&app{o: a.o, cfg: a.cfg, h: a.h}).nodeEventLines(ctx, emit)
+		},
+		Exec:       execTunnelHagos,
+		APIHandler: apiSrv.LocalHandler(),
+	}
+}
+
+func execTunnelHagos(ctx context.Context, args []string, env map[string]string, stdin []byte, stdout, stderr io.Writer) (int, error) {
+	self, err := selfPath()
+	if err != nil {
+		return -1, err
+	}
+	cmd := exec.CommandContext(ctx, self, args...)
+	cmdEnv := slices.Clone(os.Environ())
+	for k, v := range env {
+		cmdEnv = append(cmdEnv, k+"="+v)
+	}
+	cmd.Env = cmdEnv
+	if len(stdin) > 0 {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Run(); err != nil {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
+			return ee.ExitCode(), nil
+		}
+		return -1, err
+	}
+	return 0, nil
 }
 
 // attachNote is what a new agent's prompt says about the --attach files.

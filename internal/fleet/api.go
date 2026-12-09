@@ -150,6 +150,12 @@ type Hub struct {
 	// Forget is how long the hub keeps this machine once it is away (from
 	// the invite): a machine that may be forgotten pushes its work to origin.
 	Forget int `json:"forget_seconds,omitempty"`
+	// Tunnel is true when this machine connects outbound to the hub
+	// (/v1/tunnel) because the hub cannot reach it inbound.
+	Tunnel bool `json:"tunnel,omitempty"`
+	// Token is the member bearer token minted by the hub at join time for
+	// tunnel and non-tailnet authentication.
+	Token string `json:"token,omitempty"`
 }
 
 // HubsPath is the list of hubs that may use the node API here.
@@ -182,7 +188,7 @@ func AddHub(h Hub) error {
 	hubs := LoadHubs()
 	for _, o := range hubs {
 		if o.ID == h.ID && h.Addr == "" {
-			h.Addr, h.Forget = o.Addr, o.Forget // a hub this machine joined, synced by that hub later: still joined
+			h.Addr, h.Forget, h.Tunnel, h.Token = o.Addr, o.Forget, o.Tunnel, o.Token // a hub this machine joined, synced by that hub later: still joined
 		}
 	}
 	hubs = slices.DeleteFunc(hubs, func(o Hub) bool { return o.ID == h.ID || (h.Name != "" && o.Name == h.Name) })
@@ -303,6 +309,12 @@ type APIDeps struct {
 	Claim func(ClaimRequest) (ClaimAnswer, error)
 	// Setup is what a hub serves the machines that join it.
 	Setup SetupDeps
+	// Tunnels handles outbound tunnel connections from machines the hub
+	// cannot reach inbound (GET /v1/tunnel).
+	Tunnels *TunnelHub
+	// Listen overrides the default tailnet listen address (e.g. "0.0.0.0:8401")
+	// so machines without a tailnet can reach this hub.
+	Listen string
 }
 
 // APIServer is the node API of this machine.
@@ -327,9 +339,15 @@ func NewAPIServer(deps APIDeps) *APIServer {
 	return &APIServer{deps: deps, setup: deps.Setup, whois: WhoIs, hubs: LoadHubs, callers: map[string]callerCache{}}
 }
 
-// Handler is the API with its guard.
-func (s *APIServer) Handler() http.Handler {
+// LocalHandler is the node API without join routes or the tailnet guard.
+// A tunneled machine dispatches incoming http_req frames to this handler.
+func (s *APIServer) LocalHandler() http.Handler {
 	m := http.NewServeMux()
+	s.nodeRoutes(m)
+	return m
+}
+
+func (s *APIServer) nodeRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /v1/info", func(w http.ResponseWriter, r *http.Request) {
 		info := s.deps.Info()
 		// The API is where this request came in, also when the watch runs
@@ -353,13 +371,33 @@ func (s *APIServer) Handler() http.Handler {
 	m.HandleFunc("GET /v1/events", s.handleEvents)
 	m.HandleFunc("POST /v1/attach", s.handleAttach)
 	m.HandleFunc("POST /v1/claim", s.handleClaim)
-	m.HandleFunc("POST /v1/join", s.handleJoin)
-	m.HandleFunc("POST /v1/leave", s.handleLeave)
-	s.setupRoutes(m)
 	if s.deps.Phone != nil {
 		m.Handle("/v1/phone/", http.StripPrefix("/v1/phone", s.deps.Phone))
 	}
+}
+
+// Handler is the API with its guard.
+func (s *APIServer) Handler() http.Handler {
+	m := http.NewServeMux()
+	s.nodeRoutes(m)
+	m.HandleFunc("POST /v1/join", s.handleJoin)
+	m.HandleFunc("POST /v1/leave", s.handleLeave)
+	m.HandleFunc("GET "+tunnelPath, s.handleTunnel)
+	s.setupRoutes(m)
 	return s.guard(m)
+}
+
+func (s *APIServer) handleTunnel(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Tunnels == nil {
+		http.Error(w, "tunnels are not enabled on this hub", http.StatusNotImplemented)
+		return
+	}
+	m, ok := s.memberCalling(r)
+	if !ok {
+		refuse(w, "not a member of this hub: join it first (hagos node join --tunnel)", http.StatusForbidden)
+		return
+	}
+	s.deps.Tunnels.Handle(w, r, m)
 }
 
 func refuse(w http.ResponseWriter, msg string, code int) {
@@ -367,32 +405,37 @@ func refuse(w http.ResponseWriter, msg string, code int) {
 	http.Error(w, msg, code)
 }
 
-// guard lets in the hubs in hubs.json, and only them; join and leave are
-// for any node on the tailnet (the invite decides). The Host check stops
-// DNS rebinding: a page in a browser on a hub cannot make the browser send
-// an IP address or a tailnet name as Host, so it cannot borrow the hub's
-// tailnet identity.
+// guard lets in the hubs in hubs.json, and only them; join, leave and tunnel
+// are for any node on the tailnet, or (for machines without a tailnet) a
+// caller with an invite or member bearer token. The Host check stops DNS
+// rebinding on node API endpoints: a page in a browser on a hub cannot make
+// the browser send an IP address or a tailnet name as Host.
 func (s *APIServer) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host := r.Host
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h
-		}
-		if net.ParseIP(strings.Trim(host, "[]")) == nil && !strings.HasSuffix(host, ".ts.net") {
-			refuse(w, "forbidden", http.StatusForbidden)
-			return
+		joinOrTunnel := isJoinPath(r.URL.Path) || r.URL.Path == tunnelPath
+		if !joinOrTunnel {
+			host := r.Host
+			if h, _, err := net.SplitHostPort(host); err == nil {
+				host = h
+			}
+			if net.ParseIP(strings.Trim(host, "[]")) == nil && !strings.HasSuffix(host, ".ts.net") {
+				refuse(w, "forbidden", http.StatusForbidden)
+				return
+			}
 		}
 		caller, err := s.caller(r.Context(), r.RemoteAddr)
-		if err != nil {
-			refuse(w, "who is calling? "+err.Error(), http.StatusForbidden)
-			return
+		if !joinOrTunnel {
+			if err != nil {
+				refuse(w, "who is calling? "+err.Error(), http.StatusForbidden)
+				return
+			}
+			if !slices.ContainsFunc(s.hubs(), func(h Hub) bool { return h.ID == caller.NodeID }) {
+				refuse(w, fmt.Sprintf("%s is not a hub of %s: run hagos machine sync %s there", config.FirstNonEmpty(caller.Node, caller.NodeID), LocalName(), LocalName()),
+					http.StatusForbidden)
+				return
+			}
 		}
-		if !isJoinPath(r.URL.Path) && !slices.ContainsFunc(s.hubs(), func(h Hub) bool { return h.ID == caller.NodeID }) {
-			refuse(w, fmt.Sprintf("%s is not a hub of %s: run hagos machine sync %s there", config.FirstNonEmpty(caller.Node, caller.NodeID), LocalName(), LocalName()),
-				http.StatusForbidden)
-			return
-		}
-		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && isJoinPath(r.URL.Path) && !bootstrapPath(r.URL.Path) {
+		if p := r.Header.Get(ProtocolHeader); p != strconv.Itoa(ProtocolVersion) && joinOrTunnel && !bootstrapPath(r.URL.Path) {
 			// Here the caller is the machine and this is the hub.
 			refuse(w, fmt.Sprintf("this hub (%s) speaks protocol %d and the machine %s: it needs the Hagos build the hub has", LocalName(), ProtocolVersion, config.FirstNonEmpty(p, "none")),
 				http.StatusPreconditionFailed)
@@ -493,7 +536,14 @@ func (s *APIServer) Serve(ctx context.Context) {
 	var srv *http.Server
 	addr, lastErr := "", ""
 	check := func() {
-		want := APIAddr(ctx)
+		want := ""
+		if ServesAPI() {
+			if s.deps.Listen != "" {
+				want = s.deps.Listen
+			} else {
+				want = APIAddr(ctx)
+			}
+		}
 		if want == addr {
 			return
 		}
@@ -626,8 +676,11 @@ func markAPIFailed(machine, why string, after time.Duration) {
 	saveAPIState(machine, st)
 }
 
-// APIStatus says how a hub reaches m: "api", or "ssh" with why not the API.
+// APIStatus says how a hub reaches m: "tunnel", "api", or "ssh" with why not the API.
 func (m Machine) APIStatus() (via, why string) {
+	if m.Tunnel {
+		return "tunnel", ""
+	}
 	st := loadAPIState(m.Name)
 	switch {
 	case m.Local:
@@ -643,7 +696,7 @@ func (m Machine) APIStatus() (via, why string) {
 // hasAPI tells whether m has an API worth trying now.
 func (m Machine) hasAPI() bool {
 	via, _ := m.APIStatus()
-	return via == "api"
+	return via == "api" || via == "tunnel"
 }
 
 var apiClient = &http.Client{Transport: &http.Transport{
@@ -668,6 +721,9 @@ func (m Machine) API(ctx context.Context, method, path string, body io.Reader, h
 func JSONHeader() http.Header { return http.Header{"Content-Type": {"application/json"}} }
 
 func (m Machine) api(ctx context.Context, method, path string, body io.Reader, header http.Header) (*http.Response, error) {
+	if m.Tunnel {
+		return m.tunnelAPI(ctx, method, path, body, header)
+	}
 	st := loadAPIState(m.Name)
 	if st.Addr == "" || m.Local {
 		return nil, ErrNoAPI

@@ -80,18 +80,26 @@ func (s *APIServer) setupRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET "+setupPath, s.handleSetup)
 }
 
-// memberCalling is the member the caller of r is, if it is one.
+// memberCalling is the member the caller of r is, if it is one: either by
+// tailscale whois (tailnet node ID) or by its member bearer token (for
+// tunneled machines without a tailnet).
 func (s *APIServer) memberCalling(r *http.Request) (Member, bool) {
-	caller, err := s.caller(r.Context(), r.RemoteAddr)
-	if err != nil {
-		return Member{}, false
-	}
 	members := Members()
-	i := slices.IndexFunc(members, func(m Member) bool { return m.ID == caller.NodeID })
-	if i < 0 {
-		return Member{}, false
+	if caller, err := s.caller(r.Context(), r.RemoteAddr); err == nil && caller.NodeID != "" {
+		if i := slices.IndexFunc(members, func(m Member) bool { return m.ID == caller.NodeID }); i >= 0 {
+			return members[i], true
+		}
 	}
-	return members[i], true
+	if tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		tok = strings.TrimSpace(tok)
+		if tok != "" {
+			h := hashToken(tok)
+			if i := slices.IndexFunc(members, func(m Member) bool { return m.TokenHash != "" && m.TokenHash == h }); i >= 0 {
+				return members[i], true
+			}
+		}
+	}
+	return Member{}, false
 }
 
 // inviteCounts tells whether token is an invite that still lets a machine
@@ -260,11 +268,17 @@ bin="$HOME/.local/bin"
 mkdir -p "$bin"
 PATH="$bin:$PATH"
 export PATH
-command -v herdr >/dev/null 2>&1 || curl -fsSL https://herdr.dev/install.sh | sh
+if [ "${HAGOS_BACKEND:-}" != "plain" ]; then
+	command -v herdr >/dev/null 2>&1 || curl -fsSL https://herdr.dev/install.sh | sh
+fi
 command -v claude >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash
 t=$(mktemp "$bin/.hagos.XXXXXX")
 trap 'rm -f "$t"' EXIT
-curl -fsS -H "Authorization: Bearer $HAGOS_JOIN_TOKEN" "http://$hub` + binaryPath + `?os=$os&arch=$arch" -o "$t"
+case "$hub" in
+	http://*|https://*) hub_url="$hub" ;;
+	*) hub_url="http://$hub" ;;
+esac
+curl -fsS -H "Authorization: Bearer $HAGOS_JOIN_TOKEN" "$hub_url` + binaryPath + `?os=$os&arch=$arch" -o "$t"
 chmod 755 "$t"
 "$t" node version >/dev/null
 mv -f "$t" "$bin/hagos"
@@ -278,13 +292,26 @@ main "$@"
 // FetchSetup asks the hub at addr for this member's setup, with the
 // build for goos/goarch.
 func FetchSetup(ctx context.Context, addr, goos, goarch string) (Setup, error) {
+	return FetchSetupWithToken(ctx, addr, "", goos, goarch)
+}
+
+// FetchSetupWithToken asks the hub at addr for this member's setup,
+// authenticating with token when the machine is not on the hub's tailnet.
+func FetchSetupWithToken(ctx context.Context, addr, token, goos, goarch string) (Setup, error) {
 	var setup Setup
-	url := fmt.Sprintf("http://%s%s?os=%s&arch=%s", addr, setupPath, goos, goarch)
+	_, _, base, err := HubBaseURL(addr)
+	if err != nil {
+		return setup, err
+	}
+	url := fmt.Sprintf("%s%s?os=%s&arch=%s", base, setupPath, goos, goarch)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return setup, err
 	}
 	req.Header.Set(ProtocolHeader, strconv.Itoa(ProtocolVersion))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := apiClient.Do(req)
 	if err != nil {
 		return setup, fmt.Errorf("the hub does not answer: %w", err)
@@ -303,10 +330,23 @@ func FetchSetup(ctx context.Context, addr, goos, goarch string) (Setup, error) {
 // FetchBinary puts the hub's build for goos/goarch at dst, checks that it
 // has sum, and makes it runnable. A cut download leaves no dst.
 func FetchBinary(ctx context.Context, addr, goos, goarch, sum, dst string) error {
-	url := fmt.Sprintf("http://%s%s?os=%s&arch=%s", addr, binaryPath, goos, goarch)
+	return FetchBinaryWithToken(ctx, addr, "", goos, goarch, sum, dst)
+}
+
+// FetchBinaryWithToken fetches the hub's build, authenticating with token
+// when the machine is not on the hub's tailnet.
+func FetchBinaryWithToken(ctx context.Context, addr, token, goos, goarch, sum, dst string) error {
+	_, _, base, err := HubBaseURL(addr)
+	if err != nil {
+		return err
+	}
+	url := fmt.Sprintf("%s%s?os=%s&arch=%s", base, binaryPath, goos, goarch)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := apiClient.Do(req)
 	if err != nil {

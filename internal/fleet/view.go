@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -83,6 +86,8 @@ func (fw *Watch) ServeView(ctx context.Context) error {
 		}
 		writeAPIJSON(w, view)
 	})
+	mux.HandleFunc("POST /v1/tunnel/{name}/exec", fw.handleViewTunnelExec)
+	mux.HandleFunc("/v1/tunnel/{name}/api/{path...}", fw.handleViewTunnelAPI)
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -93,6 +98,86 @@ func (fw *Watch) ServeView(ctx context.Context) error {
 		return err
 	}
 	return nil
+}
+
+func (fw *Watch) handleViewTunnelExec(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if fw.tunnels == nil {
+		http.Error(w, "tunnels are not enabled", http.StatusNotImplemented)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, MaxAttachBody)
+	var req viewExecRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid exec request: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.WriteHeader(http.StatusOK)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	var wmu sync.Mutex
+	writeChunk := func(c viewExecChunk) {
+		data, err := json.Marshal(c)
+		if err != nil {
+			return
+		}
+		data = append(data, '\n')
+		wmu.Lock()
+		_, _ = w.Write(data)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		wmu.Unlock()
+	}
+	stdout := viewChunkWriter{fn: func(p []byte) { writeChunk(viewExecChunk{Stdout: p}) }}
+	stderr := viewChunkWriter{fn: func(p []byte) { writeChunk(viewExecChunk{Stderr: p}) }}
+	code, err := fw.tunnels.Exec(r.Context(), name, req.Args, req.Env, req.Stdin, stdout, stderr)
+	done := viewExecChunk{Done: true, ExitCode: code}
+	if err != nil {
+		done.Err = err.Error()
+	}
+	writeChunk(done)
+}
+
+type viewChunkWriter struct{ fn func([]byte) }
+
+func (w viewChunkWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 {
+		cp := make([]byte, len(p))
+		copy(cp, p)
+		w.fn(cp)
+	}
+	return len(p), nil
+}
+
+func (fw *Watch) handleViewTunnelAPI(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if fw.tunnels == nil {
+		http.Error(w, "tunnels are not enabled", http.StatusNotImplemented)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, MaxAttachBody)
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	targetPath := "/" + r.PathValue("path")
+	if r.URL.RawQuery != "" {
+		targetPath += "?" + r.URL.RawQuery
+	}
+	status, hdr, respBody, err := fw.tunnels.RoundTrip(r.Context(), name, r.Method, targetPath, r.Header, body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	maps.Copy(w.Header(), hdr)
+	w.WriteHeader(status)
+	_, _ = w.Write(respBody)
 }
 
 // LoadView asks the watch service here what it knows, by machine name. nil

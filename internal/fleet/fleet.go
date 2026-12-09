@@ -47,6 +47,7 @@ type Machine struct {
 	Member  bool   // it joined by itself (members.go): no config section
 	NodeID  string // a member's tailscale node ID: its ssh host key is kept by it
 	Pool    string // the pool that made it: it may not have a repo yet, and gets it without a question
+	Tunnel  bool   // reached through the hub's outbound tunnel, not ssh or direct node API
 	Cfg     config.MachineConfig
 }
 
@@ -393,8 +394,18 @@ func (m Machine) SSHError(err error, stderr string) error {
 }
 
 // Run runs Hagos on m with your terminal attached. This machine runs it
-// directly.
+// directly; a tunneled machine runs it over the hub's watch tunnel.
 func (m Machine) Run(args ...string) error {
+	if m.Tunnel {
+		code, err := m.tunnelExec(context.Background(), nil, os.Stdout, os.Stderr, args)
+		if err != nil {
+			return err
+		}
+		if code != 0 {
+			return ErrAlreadyShown
+		}
+		return nil
+	}
 	var cmd *exec.Cmd
 	if m.Local {
 		self, err := os.Executable()
@@ -451,6 +462,21 @@ var ErrAlreadyShown = errors.New("")
 
 // Output runs Hagos on m and returns what it prints.
 func (m Machine) Output(ctx context.Context, stdin io.Reader, args ...string) ([]byte, error) {
+	if m.Tunnel {
+		var stdout, stderr bytes.Buffer
+		code, err := m.tunnelExec(ctx, stdin, &stdout, &stderr, args)
+		if err != nil {
+			return stdout.Bytes(), err
+		}
+		if code != 0 {
+			msg := strings.TrimSpace(stderr.String())
+			if msg != "" {
+				return stdout.Bytes(), fmt.Errorf("%s: %s", m.Name, strings.TrimPrefix(msg, "hagos: "))
+			}
+			return stdout.Bytes(), fmt.Errorf("%s: exit status %d", m.Name, code)
+		}
+		return stdout.Bytes(), nil
+	}
 	var cmd *exec.Cmd
 	if m.Local {
 		self, err := os.Executable()
@@ -466,6 +492,9 @@ func (m Machine) Output(ctx context.Context, stdin io.Reader, args ...string) ([
 
 // Sh runs a plain shell script on m, for setup before Hagos is there.
 func (m Machine) Sh(ctx context.Context, stdin io.Reader, script string) ([]byte, error) {
+	if m.Tunnel {
+		return nil, fmt.Errorf("%s is connected over a tunnel and has no ssh access", m.Name)
+	}
 	if m.Local {
 		return runCapture(m, exec.CommandContext(ctx, "sh", "-c", script), stdin)
 	}
@@ -475,6 +504,9 @@ func (m Machine) Sh(ctx context.Context, stdin io.Reader, script string) ([]byte
 // ShTTY runs a shell script on m with your terminal attached (installers
 // that ask questions).
 func (m Machine) ShTTY(script string) error {
+	if m.Tunnel {
+		return fmt.Errorf("%s is connected over a tunnel and has no ssh access", m.Name)
+	}
 	cmd := m.Cmd(context.Background(), config.Interactive(), "sh -c "+config.ShellQuote(script))
 	if m.Local {
 		cmd = exec.Command("sh", "-c", script)
@@ -540,13 +572,17 @@ func (n *NodeInfo) Has(tool string) bool {
 }
 
 // FetchInfo retrieves NodeInfo from m and checks protocol compatibility:
-// over the node API when m has one, else over ssh.
+// over the node API (or tunnel) when m has one, else over ssh.
 func FetchInfo(ctx context.Context, m Machine, version string) (*NodeInfo, error) {
 	var info NodeInfo
 	if err := m.apiJSON(ctx, "/v1/info", &info); err == nil {
-		info.Via = "api"
+		if m.Tunnel {
+			info.Via = "tunnel"
+		} else {
+			info.Via = "api"
+		}
 	} else {
-		if ctx.Err() != nil {
+		if m.Tunnel || ctx.Err() != nil {
 			return nil, err
 		}
 		out, err := m.Output(ctx, nil, "node", "info")
@@ -559,7 +595,7 @@ func FetchInfo(ctx context.Context, m Machine, version string) (*NodeInfo, error
 		}
 		info.Via = "ssh"
 	}
-	if !m.Local {
+	if !m.Local && !m.Tunnel {
 		SaveAPIAddr(m.Name, info.API)
 	}
 	if info.Protocol != ProtocolVersion {

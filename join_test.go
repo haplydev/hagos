@@ -64,8 +64,8 @@ func TestForgetText(t *testing.T) {
 
 func TestParseJoinArgs(t *testing.T) {
 	t.Setenv("HAGOS_JOIN_TOKEN", "")
-	o, err := parseJoinArgs([]string{"100.64.0.1:8401", "tok", "--name", "Box 1", "--no-watch"})
-	if err != nil || o.hub != "100.64.0.1:8401" || o.token != "tok" || o.name != "box-1" || !o.noWatch {
+	o, err := parseJoinArgs([]string{"100.64.0.1:8401", "tok", "--name", "Box 1", "--tunnel", "--no-watch"})
+	if err != nil || o.hub != "100.64.0.1:8401" || o.token != "tok" || o.name != "box-1" || !o.tunnel || !o.noWatch {
 		t.Errorf("join args = %+v, %v", o, err)
 	}
 	if _, err := parseJoinArgs([]string{"hub"}); err == nil || !strings.Contains(err.Error(), "HAGOS_JOIN_TOKEN") {

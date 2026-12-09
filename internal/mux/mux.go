@@ -9,9 +9,10 @@ import (
 // Mux is the terminal multiplexer Hagos runs agents in: workspaces (one
 // per worktree), tabs in them, and agents in the tabs. Herdr is the default.
 // Rex is a proof of concept, picked with backend = "rex" in the config or
-// HAGOS_BACKEND=rex.
+// HAGOS_BACKEND=rex. Plain runs agents as plain processes with no terminal
+// multiplexer, picked with backend = "plain" or HAGOS_BACKEND=plain.
 type Mux interface {
-	// Name is "herdr" or "rex".
+	// Name is "herdr", "rex", or "plain".
 	Name() string
 	// Here is the workspace Hagos itself runs in, or "" outside the mux.
 	Here() string
@@ -57,12 +58,16 @@ func New(backend, session string) Mux {
 	return Backend(backend, session)
 }
 
-// Backend gives the backend with that name. Anything but "rex" is Herdr.
+// Backend gives the backend with that name. Anything but "rex" or "plain" is Herdr.
 func Backend(backend, session string) Mux {
-	if backend == "rex" {
+	switch backend {
+	case "rex":
 		return Rex{}
+	case "plain":
+		return Plain{}
+	default:
+		return Herdr{Session: session}
 	}
-	return Herdr{Session: session}
 }
 
 // Look is what the mux has open at one moment.

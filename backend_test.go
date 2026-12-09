@@ -25,6 +25,10 @@ func TestRunNeedsTheBackendInUse(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "rex is not installed") || strings.Contains(err.Error(), "herdr") {
 		t.Errorf("rex: %v", err)
 	}
+	t.Setenv(mux.BackendEnv, "plain")
+	if err := run([]string{"list"}); err != nil {
+		t.Errorf("plain needs no external multiplexer: %v", err)
+	}
 }
 
 // Only herdr is run in a terminal; inside it there is nothing to say.
@@ -39,6 +43,9 @@ func TestAttachHint(t *testing.T) {
 	}
 	if got := attachHint(mux.Rex{}); got != "" {
 		t.Errorf("rex: %q", got)
+	}
+	if got := attachHint(mux.Plain{}); got != "" {
+		t.Errorf("plain: %q", got)
 	}
 }
 
@@ -56,5 +63,10 @@ func TestDoctorChecksTheBackendInUse(t *testing.T) {
 	out = captureStdout(t, func() { d.checkBackend(mux.Herdr{}) })
 	if d.fails != 1 || !strings.Contains(out, "herdr not found") {
 		t.Errorf("herdr missing: fails %d, %q", d.fails, out)
+	}
+	d = &doctorReport{}
+	out = captureStdout(t, func() { d.checkBackend(mux.Plain{}) })
+	if d.fails != 0 || !strings.Contains(out, "plain answers") {
+		t.Errorf("plain: fails %d, %q", d.fails, out)
 	}
 }
