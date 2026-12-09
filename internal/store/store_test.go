@@ -76,6 +76,40 @@ func TestOpenMigrates(t *testing.T) {
 	other.Close()
 }
 
+// A database a released Hagos made, at an older version, is brought up to
+// date and keeps what it had.
+func TestMigratesOlder(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	old, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations[:2] {
+		if _, err := old.Exec(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version = 2; INSERT INTO queue (id, item) VALUES (1, '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	db, err := open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var version, items int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != len(migrations) {
+		t.Errorf("user_version = %d, %v; want %d", version, err, len(migrations))
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM queue").Scan(&items); err != nil || items != 1 {
+		t.Errorf("queue items = %d, %v; want 1", items, err)
+	}
+	if _, err := db.Exec(`INSERT INTO events (id, at, event) VALUES ('1-a', 1, '{}')`); err != nil {
+		t.Errorf("no events table: %v", err)
+	}
+}
+
 func TestNewerSchema(t *testing.T) {
 	// A newer Hagos migrated further; this one uses the database as it is.
 	path := filepath.Join(t.TempDir(), FileName)

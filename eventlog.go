@@ -1,36 +1,115 @@
 package main
 
-// The event log: every event the watch service finds, one JSON line each in
-// events.jsonl, also when no plugin asked for it. `hagos events` reads
-// it, so a program that was down can catch up from where it was.
+// The event log: every event the watch service finds, also when no plugin
+// asked for it. It is in Hagos' state database (internal/store), one row
+// per event, and kept for good: about 5 MB a month, and --since reads
+// only the new rows by an index. `hagos events` reads it, so a program
+// that was down can catch up from where it was. It was in events.jsonl
+// before; the first Hagos that uses the database takes that in
+// (importEventLog).
 
 import (
 	"bufio"
+	"bytes"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/store"
 	"github.com/haplydev/hagos/internal/usage"
 )
 
-const (
-	eventLogKeep  = 30 * 24 * time.Hour // older events are removed
-	eventLogPrune = time.Hour           // how often the watch looks for them
-)
-
+// eventLogFile is where the log was before the state database.
 func eventLogFile() string { return filepath.Join(config.StateDir(), "events.jsonl") }
 
-var eventLogPruned time.Time
+// eventLogImported has the databases this process has seen events.jsonl
+// taken into, so it looks only once.
+var eventLogImported sync.Map
+
+// eventLogDB is the state database, with events.jsonl taken in. When that
+// fails, it gives the database too: new events can still be written, and
+// the import is tried again next time.
+func eventLogDB() (*sql.DB, error) {
+	db, err := store.Default()
+	if err != nil {
+		return nil, err
+	}
+	if _, done := eventLogImported.Load(store.Path()); done {
+		return db, nil
+	}
+	if err := importEventLog(db, eventLogFile()); err != nil {
+		return db, err
+	}
+	eventLogImported.Store(store.Path(), true)
+	return db, nil
+}
+
+// importEventLog moves the log from events.jsonl, which an older Hagos
+// wrote, into the database. It runs once per database: the same
+// transaction notes that it ran. The file is kept, as
+// events.jsonl.imported.
+func importEventLog(db *sql.DB, file string) error {
+	read := false
+	err := store.Tx(db, func(tx *sql.Tx) error {
+		if _, done, err := store.Meta(tx, "events.imported"); err != nil || done {
+			return err
+		}
+		f, err := os.Open(file)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("could not take in the old event log: %w\nMake it readable, or move it away to start with an empty log", err)
+		default:
+			defer f.Close()
+			read = true
+			r := bufio.NewReader(f) // no limit on a line's length
+			for {
+				line, err := r.ReadBytes('\n')
+				line = bytes.TrimSpace(line)
+				var ev pluginEvent
+				// A line cut short by a crash is skipped.
+				if len(line) > 0 && json.Unmarshal(line, &ev) == nil && ev.ID != "" {
+					if err := insertEvent(tx, ev.ID, line); err != nil {
+						return err
+					}
+				}
+				if errors.Is(err, io.EOF) {
+					break
+				}
+				if err != nil {
+					return fmt.Errorf("could not take in the old event log: %w\nMake it readable, or move it away to start with an empty log", err)
+				}
+			}
+		}
+		return store.SetMeta(tx, "events.imported", time.Now().UTC().Format(time.RFC3339))
+	})
+	if err == nil && read {
+		_ = os.Rename(file, file+".imported") // the database has it; this file is only read once anyway
+	}
+	return err
+}
+
+// insertEvent adds an event's JSON to the log. An id that is there
+// already is left as it is.
+func insertEvent(tx *sql.Tx, id string, data []byte) error {
+	_, err := tx.Exec(`INSERT INTO events (id, at, event) VALUES (?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+		id, eventNanos(id), string(data))
+	return err
+}
 
 // logEvent adds ev to the event log. A notification is a message to you,
 // not something that happened to the work, so it is left out. The caller
@@ -40,38 +119,18 @@ func logEvent(ev pluginEvent) {
 		return
 	}
 	data, err := json.Marshal(ev)
-	if err != nil || os.MkdirAll(config.StateDir(), 0o700) != nil {
-		return
-	}
-	if time.Since(eventLogPruned) > eventLogPrune {
-		eventLogPruned = time.Now()
-		pruneEventLog(time.Now().Add(-eventLogKeep))
-	}
-	// One write of one line, so a line from another Hagos (a start
-	// that failed in a terminal) does not end up inside it.
-	f, err := os.OpenFile(eventLogFile(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
-	_, _ = f.Write(append(data, '\n'))
-	_ = f.Close()
-}
-
-// pruneEventLog removes the events from before the time.
-func pruneEventLog(before time.Time) {
-	evs, err := readEventLog(0)
-	if err != nil || len(evs) == 0 || !evs[0].At.Before(before) {
+	db, err := eventLogDB()
+	if db == nil {
+		fmt.Fprintf(os.Stderr, "warning: the %s event is not in the event log: %v\n", ev.Type, err)
 		return
 	}
-	var out []byte
-	for _, ev := range evs {
-		if ev.At.Before(before) {
-			continue
-		}
-		data, _ := json.Marshal(ev)
-		out = append(out, append(data, '\n')...)
+	err = store.Tx(db, func(tx *sql.Tx) error { return insertEvent(tx, ev.ID, data) })
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: the %s event is not in the event log: %v\n", ev.Type, err)
 	}
-	_ = config.WriteFileAtomic(eventLogFile(), out, 0o600)
 }
 
 // eventNanos is the time in an event's id, which is also the cursor.
@@ -83,26 +142,28 @@ func eventNanos(id string) int64 {
 
 // readEventLog is the events after the cursor time, oldest first.
 func readEventLog(after int64) ([]pluginEvent, error) {
-	f, err := os.Open(eventLogFile())
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
+	db, err := eventLogDB()
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	rows, err := db.Query(`SELECT event FROM events WHERE at > ? ORDER BY at, seq`, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
 	var out []pluginEvent
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	for sc.Scan() {
+	for rows.Next() {
+		var data string
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
 		var ev pluginEvent
-		// A line cut short by a crash is skipped.
-		if json.Unmarshal(sc.Bytes(), &ev) != nil || ev.ID == "" || eventNanos(ev.ID) <= after {
+		if json.Unmarshal([]byte(data), &ev) != nil {
 			continue
 		}
 		out = append(out, ev)
 	}
-	return out, sc.Err()
+	return out, rows.Err()
 }
 
 var eventCursorRe = regexp.MustCompile(`^\d{16,}-[0-9a-f]+$`)
@@ -130,6 +191,9 @@ func parseSince(s string, now time.Time) (int64, error) {
 	return 0, fmt.Errorf("--since %q is not a cursor, a time (2026-11-21T07:00:00Z) or how long ago (90m, 24h, 7d)", s)
 }
 
+// eventsDefaultWindow is how far back hagos events goes without --since.
+const eventsDefaultWindow = 30 * 24 * time.Hour
+
 // eventsOutput is `hagos events -o json`.
 type eventsOutput struct {
 	Events []pluginEvent `json:"events"`
@@ -156,7 +220,13 @@ func (a *app) eventsCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	evs, err := readEventLog(after)
+	// Without --since, the last 30 days: the log is kept for good, and
+	// all of it would be long. The cursor still starts from now (below).
+	from := after
+	if a.o.since == "" {
+		from = now.Add(-eventsDefaultWindow).UnixNano()
+	}
+	evs, err := readEventLog(from)
 	if err != nil {
 		return err
 	}

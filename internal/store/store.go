@@ -77,6 +77,17 @@ var migrations = []string{
 	CREATE INDEX deploys_by_app ON deploys (repo, env, app, id);
 	CREATE INDEX deploys_by_sender ON deploys (repo, env, app, sender_id);
 	CREATE INDEX deploys_pending ON deploys (done, repo, id);`,
+	// 3: the event log (eventlog.go), kept for good. id is the event's
+	// id; at is the time in it (Unix nanoseconds), the cursor of hagos
+	// events --since. event is the event's JSON, so a new field needs no
+	// migration.
+	`CREATE TABLE events (
+		seq   INTEGER PRIMARY KEY,
+		id    TEXT NOT NULL UNIQUE,
+		at    INTEGER NOT NULL,
+		event TEXT NOT NULL
+	);
+	CREATE INDEX events_by_at ON events (at, seq);`,
 }
 
 // busyTimeout is how long a change waits for another process's change to
