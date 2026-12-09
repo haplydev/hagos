@@ -109,8 +109,8 @@ h1, h2, h3 { color: var(--ink); font-family: var(--cond); font-weight: 700; }
 .diagram { margin-top: 44px; border-radius: 6px; padding: 18px 18px 14px; box-shadow: 0 0 0 1px var(--edge), 0 0 0 7px var(--bezel), 0 0 0 8px var(--edge), 0 26px 50px -20px color-mix(in srgb, var(--shadow) 55%, transparent); }
 .diagram .scroll { overflow-x: auto; }
 .diagram svg { display: block; width: 100%; min-width: 760px; height: auto; }
-.diagram .legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 10px; padding: 10px 4px 0; border-top: 1px solid var(--tile); font: 500 12px var(--mono); color: var(--on-board-2); letter-spacing: .04em; }
-.diagram .legend span { display: inline-flex; align-items: center; gap: 8px; }
+.diagram .legend, .fleetmap .legend { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: 10px; padding: 10px 4px 0; border-top: 1px solid var(--tile); font: 500 12px var(--mono); color: var(--on-board-2); letter-spacing: .04em; }
+.diagram .legend span, .fleetmap .legend span { display: inline-flex; align-items: center; gap: 8px; }
 .dg-track { fill: none; stroke: var(--track); stroke-width: 5; stroke-linecap: square; }
 .dg-track.dim { stroke: var(--on-board-3); stroke-dasharray: 2 7; stroke-width: 3; }
 .dg-label { font: 600 12px var(--mono); fill: var(--track); letter-spacing: .06em; }
@@ -333,10 +333,28 @@ h2 { font-size: clamp(40px, 5.4vw, 64px); line-height: .98; margin: 18px 0 14px;
 .chat .me { align-self: flex-end; background: var(--board); color: var(--track); padding: 4px 11px; border-radius: 10px 10px 2px 10px; }
 .chat .it { align-self: flex-start; background: #fff; border: 1px solid var(--rule); padding: 5px 11px; border-radius: 10px 10px 10px 2px; max-width: 90%; }
 
+/* harnesses and fleet */
+.hx { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px; margin-top: 44px; }
+.hx > div { --c: var(--track); background: var(--plate); border: 1px solid var(--bezel); border-radius: 5px; padding: 20px 16px 18px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; transition: border-color .2s; }
+.hx > div:hover { border-color: color-mix(in srgb, var(--c) 60%, var(--bezel)); }
+.hx .lens { width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, var(--board-2), var(--edge)); box-shadow: inset 0 0 0 1px var(--bezel), 0 0 26px -4px color-mix(in srgb, var(--c) 45%, transparent); }
+.hx .lens svg { width: 34px; height: 34px; fill: var(--c); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--c) 55%, transparent)); }
+.hx b { font: 700 24px/1 var(--cond); color: var(--track); margin-top: 4px; }
+.hx code { background: none; border: 0; padding: 0; color: var(--amber); font-size: 12.5px; }
+.hx span { font-size: 14px; line-height: 1.45; color: var(--on-board); }
+.hx .claude { --c: #d97757; } .hx .agy { --c: #4285f4; } .hx .pi { --c: var(--t-purple); }
+.hx .other { background: transparent; border-style: dashed; }
+.hx .other .lens { background: transparent; box-shadow: inset 0 0 0 1px var(--bezel); font: 600 30px var(--mono); color: var(--on-board-2); }
+.split.fleet { margin-top: 56px; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 44px; }
+.fleetmap .scroll { overflow-x: auto; }
+.fleetmap svg { min-width: 520px; }
+.band-board .facts li { color: var(--on-board); border-top-color: var(--tile); }
+.band-board .facts b { color: var(--track); }
+.band-board .facts code { background: var(--plate); border-color: var(--bezel); color: var(--track); }
 /* database isolation */
 .split.db { margin-top: 44px; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr); gap: 44px; }
-.dbmap { border-radius: 6px; padding: 14px; box-shadow: 0 0 0 1px var(--edge), 0 0 0 6px var(--bezel), 0 0 0 7px var(--edge); }
-.dbmap svg { display: block; width: 100%; height: auto; }
+.dbmap, .fleetmap { border-radius: 6px; padding: 14px; box-shadow: 0 0 0 1px var(--edge), 0 0 0 6px var(--bezel), 0 0 0 7px var(--edge); }
+.dbmap svg, .fleetmap svg { display: block; width: 100%; height: auto; }
 .facts { list-style: none; margin: 28px 0 0; padding: 0; }
 .facts li { display: flex; gap: 14px; padding: 12px 0; border-top: 1px solid var(--rule); font-size: 15.5px; color: var(--ink-2); }
 .facts li:first-child { border-top: 0; }
@@ -439,6 +457,8 @@ body.on-route .train { opacity: 1; }
   .stage .phone { display: none; }
   .split, .show .panel, .split.db { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hx { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .split.fleet { grid-template-columns: minmax(0, 1fr); }
   .phones { gap: 20px; }
   .phones .phone { width: 240px; height: 500px; }
   .dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -462,6 +482,8 @@ body.on-route .train { opacity: 1; }
   .herdr .term { font-size: 11px; padding: 12px; }
   .side { display: none; }
   .gallery, .dl { grid-template-columns: minmax(0, 1fr); }
+  .hx { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hx .other { grid-column: 1 / -1; }
   .levels button { grid-template-columns: 10px minmax(0, 1fr); }
   .levels button > span:last-child { grid-column: 2; }
   .cmds div { flex-direction: column; gap: 0; }
@@ -482,6 +504,8 @@ body.on-route .train { opacity: 1; }
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="k-claude" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></symbol>
   <symbol id="k-codex" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z"/></symbol>
+  <symbol id="k-agy" viewBox="0 0 24 24"><path d="M12 0C12 6.627 6.627 12 0 12c6.627 0 12 5.373 12 12 0-6.627 5.373-12 12-12-6.627 0-12-5.373-12-12z"/></symbol>
+  <symbol id="k-pi" viewBox="0 0 24 24"><path d="M3 5h18v3.2H3z"/><path d="M6.8 8.2h3v12h-3z"/><path d="M13.6 8.2h3v8.4c0 .9.4 1.3 1.2 1.3h1.2v2.3h-1.9c-2.3 0-3.5-1.2-3.5-3.6z"/></symbol>
   <symbol id="i-cog" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></g></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></g></symbol>
 </svg>
@@ -491,6 +515,7 @@ body.on-route .train { opacity: 1; }
     <a class="brand" href="#"><img src="icon.svg" alt="">Hagos</a>
     <nav>
       <a href="#how">How it works</a>
+      <a href="#anywhere">Agents &amp; fleet</a>
       <a href="#features">Features</a>
       <a href="#phone">Phone</a>
       <a href="#workflows">Workflows</a>
@@ -678,6 +703,80 @@ body.on-route .train { opacity: 1; }
         <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t" id="showTitle">hagos list</span></div><div class="term" id="showTerm" role="tabpanel"></div></div>
         <div class="why" id="showWhy"></div>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="anywhere" class="board band-board">
+  <div class="wrap">
+    <i class="stop"></i>
+    <span class="plate">Harnesses &amp; fleet</span>
+    <h2>Any agent. Any machine.</h2>
+    <p class="sub">Pick the agent CLI for each task, and mix them: Claude writes, Codex reviews. Run the work on this Mac, on your own Linux machines, or on cloud VMs that boot when work waits.</p>
+    <div class="hx">
+      <div class="claude"><div class="lens"><svg aria-hidden="true"><use href="#k-claude"/></svg></div><b>Claude Code</b><code>-H claude-code</code><span>The default. Cost and replies come from its logs.</span></div>
+      <div class="codex"><div class="lens"><svg aria-hidden="true"><use href="#k-codex"/></svg></div><b>Codex</b><code>-H codex</code><span>The default reviewer when installed, so a second model checks the work.</span></div>
+      <div class="pi"><div class="lens"><svg aria-hidden="true"><use href="#k-pi"/></svg></div><b>Pi</b><code>-H pi</code><span>Runs any provider's model with <code>-m provider/model</code>.</span></div>
+      <div class="agy"><div class="lens"><svg aria-hidden="true"><use href="#k-agy"/></svg></div><b>Antigravity</b><code>-H antigravity</code><span>Gemini, Claude and GPT models in Google's agent.</span></div>
+      <div class="other"><div class="lens" aria-hidden="true">+</div><b>Any Herdr agent</b><code>-H &lt;kind&gt;</code><span>Other agents Herdr knows start with your prompt too.</span></div>
+    </div>
+
+    <div class="split fleet">
+      <div class="fleetmap" aria-label="A fleet: this Mac sends work to a Linux box at home, a VM, and cloud pool machines">
+        <div class="scroll">
+        <svg viewBox="0 0 600 340" role="img" aria-hidden="true">
+          <!-- this Mac, the hub -->
+          <path d="M140 170 C 190 170, 200 40, 250 40 L 584 40" class="dg-track"/>
+          <path d="M140 170 C 190 170, 200 125, 250 125 L 584 125" class="dg-track"/>
+          <path d="M140 170 C 190 170, 200 215, 250 215 L 584 215" class="dg-track"/>
+          <path d="M140 170 C 190 170, 200 300, 250 300 L 584 300" class="dg-track dim"/>
+          <rect x="16" y="146" width="124" height="48" rx="2" class="dg-plate"/>
+          <text x="28" y="166" class="dg-label">THIS MAC</text>
+          <text x="28" y="183" class="dg-small">hub · 2 queued</text>
+          <circle cx="124" cy="162" r="5" style="fill:var(--blue)" class="dg-glow blink"/>
+
+          <!-- a Linux box at home -->
+          <line x1="584" y1="28" x2="584" y2="52" class="dg-end"/>
+          <rect x="262" y="29" width="98" height="22" rx="2" class="dg-plate"/>
+          <text x="274" y="44" class="dg-label">HOME-BOX</text>
+          <text x="262" y="68" class="dg-small">linux at home · machine add</text>
+          <rect x="420" y="35" width="30" height="10" rx="2" class="dg-train dg-glow"/>
+          <rect x="470" y="35" width="30" height="10" rx="2" style="fill:var(--green)" class="dg-glow"/>
+
+          <!-- a VM you own -->
+          <line x1="584" y1="113" x2="584" y2="137" class="dg-end"/>
+          <rect x="262" y="114" width="60" height="22" rx="2" class="dg-plate"/>
+          <text x="274" y="129" class="dg-label">VM-1</text>
+          <text x="262" y="153" class="dg-small">your vm · machine invite</text>
+          <rect x="420" y="120" width="30" height="10" rx="2" class="dg-train dg-glow"/>
+
+          <!-- a pool machine, booted for queued work -->
+          <line x1="584" y1="203" x2="584" y2="227" class="dg-end"/>
+          <rect x="262" y="204" width="98" height="22" rx="2" class="dg-plate"/>
+          <text x="274" y="219" class="dg-label">HETZNER-1</text>
+          <text x="262" y="243" class="dg-small">pool · booted for queued work</text>
+          <rect x="-15" y="-5" width="30" height="10" rx="2" class="dg-train dg-glow"><animateMotion dur="6s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;.7;1" calcMode="linear" rotate="auto" path="M140 170 C 190 170, 200 215, 250 215 L 460 215"/></rect>
+
+          <!-- a pool machine, idle and torn down -->
+          <rect x="262" y="289" width="66" height="22" rx="2" class="dg-plate"/>
+          <text x="274" y="304" class="dg-label" style="fill:var(--on-board-3)">FLY-1</text>
+          <text x="262" y="328" class="dg-small">pool · idle, torn down</text>
+        </svg>
+        </div>
+        <div class="legend">
+          <span><span class="lamp amber"></span>working</span>
+          <span><span class="lamp blue"></span>queued</span>
+          <span><span class="lamp green"></span>done</span>
+          <span>all over Tailscale</span>
+        </div>
+      </div>
+      <ul class="facts">
+        <li><span class="lamp green"></span><span><b>This Mac first.</b> Agents run here by default. Set <code>max_working</code>, and the rest wait in <code>hagos queue</code>.</span></li>
+        <li><span class="lamp green"></span><span><b>Your own machines.</b> <code>hagos machine add dev@vm-1</code> sets up a Linux box or VM over ssh. <code>machine invite</code> lets machines join by themselves.</span></li>
+        <li><span class="lamp amber"></span><span><b>Cloud when you need it.</b> Pools on Hetzner, Fly or Docker boot a machine when work waits, and delete it when it is idle.</span></li>
+        <li><span class="lamp blue"></span><span><b>One list for all.</b> <code>hagos list</code> and the phone show every agent on every machine. <code>--on vm-1</code>, <code>--on hetzner</code> or <code>--on any</code> picks where work goes.</span></li>
+        <li><span class="lamp green"></span><span><b>Nothing lost.</b> Work is backed up to origin, so <code>hagos resume</code> goes on if a VM disappears.</span></li>
+      </ul>
     </div>
   </div>
 </section>

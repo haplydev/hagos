@@ -22,7 +22,8 @@ import (
 // starts, gets its first prompt, the Hagos skill and --model/--effort,
 // and herdr tells its status. Reading its logs (cost, last_reply) or giving
 // it a destroy command is code Hagos must keep up with each release of the CLI,
-// so only Tier1 harnesses get that promise.
+// so only Tier1 harnesses get that promise. The site lists each harness too
+// (site_test.go checks it): add its tile and logo there.
 type Harness struct {
 	Name string // in the config and -H: claude-code
 	Kind string // the herdr agent kind, which is also its program: claude
