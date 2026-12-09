@@ -19,6 +19,15 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	// Run inside a Hagos agent or on a fleet machine, the shell may have
+	// HAGOS_MACHINE, HAGOS_PROTOCOL and so on (or AGENTCTL_ from before
+	// the rename). Tests must not see them.
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "HAGOS_") || strings.HasPrefix(name, "AGENTCTL_") {
+			os.Unsetenv(name)
+		}
+	}
 	os.Setenv("XDG_STATE_HOME", dir)
 	code := m.Run()
 	os.RemoveAll(dir)
