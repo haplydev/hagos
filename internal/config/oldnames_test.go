@@ -10,6 +10,10 @@ import (
 
 // Agents started before the rename only have AGENTCTL_ variables.
 func TestGetenvOldName(t *testing.T) {
+	// Run inside a Hagos worktree, HAGOS_WORKTREE is set. Unset it here;
+	// t.Setenv puts it back after.
+	t.Setenv("HAGOS_WORKTREE", "")
+	os.Unsetenv("HAGOS_WORKTREE")
 	t.Setenv("AGENTCTL_WORKTREE", "old")
 	if got := Getenv("HAGOS_WORKTREE"); got != "old" {
 		t.Errorf("only the old name set: %q, want old", got)

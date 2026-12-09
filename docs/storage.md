@@ -1,0 +1,82 @@
+# Where Hagos keeps its state
+
+Status 2026-12-09. What is in SQLite, what is in files, and what should move.
+
+## In SQLite today
+
+One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos process on the machine shares it. Two migrations so far:
+
+| Table | What | Written by |
+|---|---|---|
+| `meta` | single values: last queue number, `queue.imported` | queue |
+| `queue` | the work queue, one JSON item per row (`queue.go`) | CLI, watch, phone |
+| `merged_prs` | PRs the watch saw merged, 30 days (`deploy.go`) | watch |
+| `deploys` | what `POST /hooks/deploy` got, `done` once sent | watch |
+
+That is all. Everything else is files.
+
+## In files today
+
+`~/.local/state/hagos/` (sizes from one machine):
+
+| File | What | Writers | How it is kept safe |
+|---|---|---|---|
+| `events.jsonl` (4.7 MB) | the event log, 30 days | watch, and a CLI start that fails | append one line; prune rewrites the whole file |
+| `events.json` | what the watch saw last | watch only | atomic write |
+| `plugin-events/<name>.json` | each plugin's event queue | watch only | in-process mutex, atomic write |
+| `plugin-started/<name>.json` | what a plugin's watch already started work for | watch | atomic write |
+| `loops.json` | loop runs | watch, destroy, `hagos loop` | `loops.lock` (flock) |
+| `loops/<repo>/<loop>.json` | each loop's last results | same | `loops.lock`, plain write (not atomic) |
+| `worktrees/*.toml` | `-c` options per worktree | CLI | atomic write; one file per worktree |
+| `cost-cache.json` | cost per agent log | CLI, watch | atomic write; last writer wins |
+| `usage-cache.json` (9.7 MB) | tokens per agent log | `hagos usage` | read and written whole each time |
+| `claude-limits.json`, `agy-limits.json`, `usage-off` | usage limits | usage proxy | files |
+| `rex-windows.json`, `rex-agents` | Rex panes | CLI, watch | `rex-windows.lock` |
+| `resolved/*.json` | cached plugin resolves | CLI | atomic write |
+| `claims/*.json` | room a machine gave for a start | API | start lock; one file per claim |
+| `fleet/pools.json`, `fleet/wip.json`, `fleet/invites.json`, `fleet/members/` | fleet | watch, CLI | atomic write, `members.lock` |
+| `web-push.json`, `vapid.pem` | phone push | phone | files |
+| `hook-token`, `ca/` | secrets and the local CA | CLI | files, 0600 |
+| `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
+| `phone-photos/` | photos from the phone | phone | files |
+| `watch.lock`, `start.lock` | one watch at a time, one start at a time | | flock |
+| `plugins/<name>/` (88 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | each plugin has its own lock |
+
+Also files, and they should stay files:
+
+- `~/.config/hagos/` (config TOML, loop prompts, `hubs.json`, `secrets.env`): people edit them.
+- A worktree's `.hagos/` (task, prompts, reviews, PR comments, `auto.json`, `pr-feedback.json`): the agent reads and writes them, and they go with the worktree.
+
+## Should more go into SQLite?
+
+Some, not all. SQLite is worth it where several processes change the same thing, where we read one part of a big file, or where we prune old rows. It is not worth it for files that people or other programs read, for blobs, or for state with one writer and few changes.
+
+### Move (in this order)
+
+1. **The event log (`events.jsonl`).** Biggest win.
+   - Prune reads the whole file and writes it back. A line another process appends in between is lost. A `DELETE WHERE at < ?` has no such gap.
+   - `hagos events --since` parses the whole 4.7 MB file to find a few new lines. With an index on the id it reads only those.
+   - Same 30-day rule as `merged_prs` and `deploys`, which are already in the database.
+   - Import once from the file, like `queue.json` was (`meta` key, keep the file as `.imported`).
+2. **Loops (`loops.json` and `loops/`).** Three writers, two files, one flock. The history file is written with a plain `os.WriteFile`, so a crash in the middle leaves a broken file, and `LoadHistory` then reads it as empty: the next run forgets what earlier runs did. A `loop_runs` and a `loop_results` table make one change one transaction, and the flock can go. Smaller fix if we do not move it: write the history atomically.
+3. **Plugin event queues (`plugin-events/`).** Each `done` reads and writes the whole queue. A table with one row per event is simpler, and the queue and the log can share rows. Only the watch writes it, so this is for tidiness, not safety. Do it together with 1.
+
+### Maybe later
+
+- **`usage-cache.json` and `cost-cache.json`.** Both are read and written whole. The usage cache is 9.7 MB and grows with every agent log. Rows per log file would write only what changed. They are caches, so a lost write costs only time. Do it if `hagos usage` or `list` gets slow.
+- **Fleet state (`pools.json`, `wip.json`, `invites.json`, `members/`).** Few rows and few writes. The fleet is not in use yet. Move it if it gets more writers.
+
+### Keep as files
+
+- Config and loop prompts: people edit them.
+- The worktree's `.hagos/`: agents use it, and it goes with the worktree.
+- `worktrees/*.toml`: `hagos config` tells people to edit it by hand.
+- `archive/`: for people and audit, read with normal tools.
+- `ca/`, `hook-token`, `vapid.pem`: other programs and env vars point at these paths (`NODE_EXTRA_CA_CERTS`).
+- Pages and photos (digest, ask, phone): blobs served as files.
+- `watch.lock`, `start.lock`: a flock goes away when the process dies. That is what we want for "only one".
+- Plugins' own state: plugins are their own binaries, with their own folder. They should not share core's schema. A plugin can use its own SQLite file if it needs one.
+
+## Rules when moving something
+
+From `internal/store`: migrations only add, never change one that shipped, and an older Hagos must still work with a newer database. Take in the old file once in the same transaction that notes it in `meta`, and keep the file as `<name>.imported`, like the queue.
