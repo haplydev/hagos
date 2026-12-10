@@ -43,8 +43,13 @@ func miseConfig(dir string) string {
 // installed already.
 func installTools(dir string, env []string, out io.Writer) ([]string, error) {
 	cfg := miseConfig(dir)
-	if cfg == "" {
+	node := miseNode(dir, env)
+	if cfg == "" && !node {
 		return nil, nil
+	}
+	why := cfg + " lists the tools this repo needs"
+	if cfg == "" {
+		why = "this repo has a package.json and this machine has no node"
 	}
 	mise, err := exec.LookPath("mise")
 	if err != nil {
@@ -53,21 +58,72 @@ func installTools(dir string, env []string, out io.Writer) ([]string, error) {
 			return nil, nil
 		}
 		if err := ensureMise(out); err != nil {
-			return nil, fmt.Errorf("%s lists the tools this repo needs, but %w", cfg, err)
+			return nil, fmt.Errorf("%s, but %w", why, err)
 		}
 		home, _ := os.UserHomeDir()
 		mise = filepath.Join(home, ".local", "bin", "mise")
 	}
-	fmt.Fprintln(out, "$ mise install --yes")
-	ctx, cancel := context.WithTimeout(context.Background(), miseInstallTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, mise, "install", "--yes")
-	// WaitDelay: a download mise started may hold the output open.
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, env, out, out, 5*time.Second
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("mise install failed, so the tools in %s are missing: %w (run it in the worktree to see why, or set mise = false in the repo's config to skip it)", cfg, err)
+	if cfg != "" {
+		fmt.Fprintln(out, "$ mise install --yes")
+		if err := runMise(mise, dir, env, out, "install", "--yes"); err != nil {
+			return nil, fmt.Errorf("mise install failed, so the tools in %s are missing: %w (run it in the worktree to see why, or set mise = false in the repo's config to skip it)", cfg, err)
+		}
+	}
+	// Asked here, after the repo's own tools: mise has node for this
+	// folder (the repo lists it, or an earlier start installed it). A shim
+	// is no proof: mise makes one for a node another repo lists.
+	if node && !miseHas(mise, dir, env, "node") {
+		// Your Mac has node from somewhere (Homebrew, your global mise),
+		// so a repo may list only pnpm. A new pool machine has none, and
+		// npm's install scripts (esbuild's) need it.
+		fmt.Fprintln(out, "$ mise use --global --yes node@lts   # a package.json, and no node here")
+		if err := runMise(mise, dir, env, out, "use", "--global", "--yes", "node@lts"); err != nil {
+			return nil, fmt.Errorf("could not install node, which this repo's package.json needs: %w (run mise use --global node@lts on the machine to see why)", err)
+		}
 	}
 	return toolPaths(mise, dir, env, out), nil
+}
+
+func runMise(mise, dir string, env []string, out io.Writer, args ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), miseInstallTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, mise, args...)
+	// WaitDelay: a download mise started may hold the output open.
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, env, out, out, 5*time.Second
+	return cmd.Run()
+}
+
+// miseNode tells whether dir is a Node project on a fleet machine whose
+// PATH in env has no node: then node comes from mise (installed once, with
+// mise use --global), and its folder goes in PATH with the repo's tools.
+func miseNode(dir string, env []string) bool {
+	if !fleetMachine() {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(dir, "package.json")); err != nil {
+		return false
+	}
+	path := os.Getenv("PATH")
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			path = v // the last one counts, as for exec
+		}
+	}
+	for _, d := range filepath.SplitList(path) {
+		if d != "" && isExec(filepath.Join(d, "node")) {
+			return false
+		}
+	}
+	return true
+}
+
+// miseHas tells whether mise has tool installed and in use in dir.
+func miseHas(mise, dir string, env []string, tool string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, mise, "which", tool)
+	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 5*time.Second
+	return cmd.Run() == nil
 }
 
 // toolPaths is what mise bin-paths prints in dir: the folders of the tools
@@ -95,7 +151,7 @@ func toolPaths(mise, dir string, env []string, out io.Writer) []string {
 // reusedToolPaths is toolPaths for a worktree that is there already: its
 // tools were installed when it was made, so nothing is installed.
 func reusedToolPaths(dir string, env []string, out io.Writer) []string {
-	if miseConfig(dir) == "" {
+	if miseConfig(dir) == "" && !miseNode(dir, env) {
 		return nil
 	}
 	mise, err := exec.LookPath("mise")

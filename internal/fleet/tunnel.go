@@ -552,17 +552,21 @@ func DialTunnel(ctx context.Context, hub Hub) (*tunnelConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	var conn net.Conn
-	if scheme == "https" {
-		host, _, _ := net.SplitHostPort(hostPort)
-		td := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host}}
-		conn, err = td.DialContext(ctx, "tcp", hostPort)
-	} else {
-		conn, err = dialer.DialContext(ctx, "tcp", hostPort)
-	}
+	conn, err := dialTailnet(ctx, &net.Dialer{Timeout: 10 * time.Second}, hostPort)
 	if err != nil {
 		return nil, fmt.Errorf("connect to hub %s: %w", hub.Addr, err)
+	}
+	if scheme == "https" {
+		host, _, _ := net.SplitHostPort(hostPort)
+		tc := tls.Client(conn, &tls.Config{ServerName: host})
+		hctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := tc.HandshakeContext(hctx)
+		cancel()
+		if err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("connect to hub %s: %w", hub.Addr, err)
+		}
+		conn = tc
 	}
 
 	u, err := url.Parse(base + tunnelPath)

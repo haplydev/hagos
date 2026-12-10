@@ -740,8 +740,10 @@ func (m Machine) hasAPI() bool {
 }
 
 var apiClient = &http.Client{Transport: &http.Transport{
-	Proxy:               nil, // the tailnet, never an HTTP proxy
-	DialContext:         (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
+	Proxy: nil, // the tailnet, never an HTTP proxy (only HAGOS_TAILNET_PROXY)
+	DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+		return dialTailnet(ctx, &net.Dialer{Timeout: 3 * time.Second}, addr)
+	},
 	MaxIdleConnsPerHost: 4,
 	IdleConnTimeout:     time.Minute,
 }}

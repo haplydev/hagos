@@ -525,3 +525,46 @@ func TestRemoveHub(t *testing.T) {
 		t.Errorf("remove twice: %v", err)
 	}
 }
+
+// A tunneled machine on the tailnet (userspace Tailscale) keeps an ssh
+// target, for Herdr's sidebar and machine sync; one off the tailnet has none.
+func TestJoinTunnelSSHTarget(t *testing.T) {
+	membersHome(t)
+	token := mustInvite(t, Invite{Group: "modal", Uses: 3}, time.Hour)
+	target := func(name string) string {
+		for _, m := range Members() {
+			if m.Name == name {
+				return m.Target
+			}
+		}
+		t.Fatalf("no member %s", name)
+		return ""
+	}
+
+	onTailnet := Caller{NodeID: "n1", Node: "modal-1.tail.ts.net"}
+	if _, err := Join(onTailnet, "100.64.0.9", JoinRequest{Token: token, Name: "modal-1", User: "dev", Tunnel: true}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := target("modal-1"); got != "dev@100.64.0.9" {
+		t.Errorf("on the tailnet: target %q, want dev@100.64.0.9", got)
+	}
+
+	if _, err := Join(Caller{}, "203.0.113.5", JoinRequest{Token: token, Name: "box-1", User: "dev", Tunnel: true}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := target("box-1"); got != "" {
+		t.Errorf("off the tailnet: target %q, want none", got)
+	}
+	m := Machine{Name: "box-1", Tunnel: true}
+	if _, err := m.Sh(context.Background(), nil, "true"); err == nil || !strings.Contains(err.Error(), "no ssh access") {
+		t.Errorf("Sh on a tunnel machine without ssh: %v", err)
+	}
+
+	// A user name that is no login name gives no target.
+	if _, err := Join(Caller{NodeID: "n3"}, "100.64.0.10", JoinRequest{Token: token, Name: "odd-1", User: "x;rm", Tunnel: true}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := target("odd-1"); got != "" {
+		t.Errorf("odd user: target %q, want none", got)
+	}
+}

@@ -21,12 +21,15 @@ func writeExec(t *testing.T, path, script string) {
 }
 
 // fakeMise logs each call to log, and prints two tool folders for bin-paths.
-// FAKE_INSTALL_EXIT and FAKE_BINPATHS_EXIT make those fail.
+// FAKE_INSTALL_EXIT, FAKE_USE_EXIT and FAKE_BINPATHS_EXIT make those fail;
+// which fails (no such tool in use) unless FAKE_WHICH_EXIT=0.
 func fakeMise(log string) string {
 	return `#!/bin/sh
 echo "$* in $(pwd) PORT=$PORT" >> "` + log + `"
 case "$1" in
 install) exit ${FAKE_INSTALL_EXIT:-0} ;;
+use) exit ${FAKE_USE_EXIT:-0} ;;
+which) exit ${FAKE_WHICH_EXIT:-1} ;;
 bin-paths) [ -n "$FAKE_BINPATHS_EXIT" ] && exit 1; printf '/tools/go/bin\n\n/tools/node/bin\n' ;;
 esac
 `
@@ -254,5 +257,105 @@ func TestReusedToolPaths(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(log); strings.Contains(string(data), "install") {
 		t.Fatalf("a reused worktree ran mise install:\n%s", data)
+	}
+}
+
+// A pool machine has no node, and a repo may list only pnpm for mise (your
+// Mac has node from elsewhere): Hagos installs node there first.
+func TestInstallToolsNodeOnFleetMachine(t *testing.T) {
+	bin, nodeBin, home := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	log := filepath.Join(bin, "log")
+	writeExec(t, filepath.Join(bin, "mise"), fakeMise(log))
+	writeExec(t, filepath.Join(nodeBin, "node"), "#!/bin/sh\n")
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	noNode := []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	withNode := []string{"PATH=" + nodeBin + ":" + bin + ":/usr/bin:/bin"}
+	calls := func() string {
+		data, _ := os.ReadFile(log)
+		os.Remove(log)
+		var cmds []string
+		for line := range strings.Lines(string(data)) {
+			cmds = append(cmds, strings.SplitN(line, " in ", 2)[0])
+		}
+		return strings.Join(cmds, "; ")
+	}
+	repo := func(files ...string) string {
+		dir := t.TempDir()
+		for _, f := range files {
+			if err := os.WriteFile(filepath.Join(dir, f), []byte("{}\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	var out bytes.Buffer
+
+	for _, tc := range []struct {
+		name  string
+		fleet bool
+		files []string
+		env   []string
+		want  string
+	}{
+		{"pnpm only, no node", true, []string{"package.json", "mise.toml"}, noNode, "install --yes; which node; use --global --yes node@lts; bin-paths"},
+		{"no mise config, no node", true, []string{"package.json"}, noNode, "which node; use --global --yes node@lts; bin-paths"},
+		{"node there", true, []string{"package.json", "mise.toml"}, withNode, "install --yes; bin-paths"},
+		{"no package.json", true, []string{"mise.toml"}, noNode, "install --yes; bin-paths"},
+		{"not a fleet machine", false, []string{"package.json", "mise.toml"}, noNode, "install --yes; bin-paths"},
+		{"nothing to do", true, []string{"package.json"}, withNode, ""},
+		// mise has node here (the repo lists it, or an earlier start
+		// installed it): not again, but its folder still goes in PATH
+		// (the watch's PATH has no shims).
+		{"node from mise already", true, []string{"package.json", "mise.toml"}, append(slices.Clone(noNode), "FAKE_WHICH_EXIT=0"), "install --yes; which node; bin-paths"},
+		{"node from mise already, no mise config", true, []string{"package.json"}, append(slices.Clone(noNode), "FAKE_WHICH_EXIT=0"), "which node; bin-paths"},
+		// Another repo's node made a shim, but mise has no node in use
+		// here: it is installed.
+		{"node shim of another repo", true, []string{"package.json"}, noNode, "which node; use --global --yes node@lts; bin-paths"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notFleet(t, tc.fleet)
+			if tc.name == "node shim of another repo" {
+				shim := filepath.Join(home, ".local", "share", "mise", "shims", "node")
+				writeExec(t, shim, "#!/bin/sh\n")
+				defer os.Remove(shim)
+			}
+			if _, err := installTools(repo(tc.files...), tc.env, &out); err != nil {
+				t.Fatal(err)
+			}
+			if got := calls(); got != tc.want {
+				t.Errorf("mise ran %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	// node does not install: the start fails, and says so.
+	notFleet(t, true)
+	_, err := installTools(repo("package.json"), append(noNode, "FAKE_USE_EXIT=1"), &out)
+	if err == nil || !strings.Contains(err.Error(), "could not install node") {
+		t.Errorf("use fails: %v", err)
+	}
+	if got := calls(); got != "which node; use --global --yes node@lts" {
+		t.Errorf("after a failed node install mise ran %q", got)
+	}
+}
+
+// A resumed worktree of a Node repo on a fleet machine gets node's folder
+// too, also when the repo has no mise config.
+func TestReusedToolPathsNode(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	writeExec(t, filepath.Join(home, ".local", "bin", "mise"), fakeMise(filepath.Join(home, "log")))
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notFleet(t, false)
+	if got := reusedToolPaths(dir, nil, io.Discard); got != nil {
+		t.Fatalf("not a fleet machine: %v", got)
+	}
+	notFleet(t, true)
+	if got := reusedToolPaths(dir, nil, io.Discard); len(got) != 2 {
+		t.Fatalf("fleet machine, package.json only: %v", got)
 	}
 }
