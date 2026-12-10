@@ -33,8 +33,12 @@
 #
 # Hagos runs it with HAGOS_NAME (the VM's name), and for create also
 # HAGOS_HUB (the hub's tailnet address and port) and HAGOS_JOIN_TOKEN
-# (a one-use invite). destroy must also work for a VM that is not there:
-# create may have failed halfway.
+# (a one-use invite), and HAGOS_POOL (the pool's name). destroy must also
+# work for a VM that is not there: create may have failed halfway.
+#
+# Each VM gets the label hagos-pool=<pool>, and destroy deletes only a VM
+# with that label, so it never deletes a server of yours that is not the
+# pool's, also when they are in the same Hetzner project.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 
@@ -45,6 +49,7 @@ IMAGE="ubuntu-24.04"
 FIREWALL="agent-vm-no-inbound" # no inbound rules: Tailscale needs none
 TAG="${HAGOS_TAG:-tag:agent-vm}"
 OWNER="${HAGOS_OWNER:-}"
+POOL="${HAGOS_POOL:-hetzner}"
 
 # A Hetzner label value: up to 63 letters, digits, - _ and ., starting and
 # ending with a letter or digit.
@@ -61,7 +66,7 @@ fi
 
 create() {
 	key=$("$here/tailscale-key.sh")
-	set -- --label hagos-pool="${HAGOS_POOL:-hetzner}"
+	set -- --label hagos-pool="$POOL"
 	if [ -n "$OWNER" ]; then
 		set -- "$@" --label hagos-owner="$OWNER"
 	fi
@@ -96,34 +101,38 @@ EOF
 }
 
 destroy() {
-	target=$HAGOS_NAME
+	# Check the VM's labels first: a name is no proof. Then delete it by ID,
+	# so it is the VM that was checked.
+	# stderr apart: a warning there must not end up in the JSON.
+	errfile=$(mktemp)
+	trap 'rm -f "$errfile"' EXIT
+	if ! info=$(hcloud server describe "$HAGOS_NAME" -o json 2>"$errfile"); then
+		err=$(cat "$errfile")
+		case "$err" in
+		*"not found"*) return 0 ;; # gone already, or never made
+		esac
+		echo "$err" >&2
+		return 1
+	fi
+	# agentctl-*: the labels of VMs made before the rename to Hagos.
+	pool=$(printf '%s' "$info" | jq -r '.labels["hagos-pool"] // .labels["agentctl-pool"] // ""')
+	if [ "$pool" != "$POOL" ]; then
+		echo "$HAGOS_NAME is not a VM of pool $POOL (hagos-pool=\"$pool\"): not deleting it" >&2
+		return 1
+	fi
 	if [ -n "$OWNER" ]; then
-		# Only your own VM: a name is no proof in a shared project. Delete it
-		# by ID, so it is the VM that was checked.
-		# stderr apart: a warning there must not end up in the JSON.
-		errfile=$(mktemp)
-		if ! info=$(hcloud server describe "$HAGOS_NAME" -o json 2>"$errfile"); then
-			err=$(cat "$errfile")
-			rm -f "$errfile"
-			case "$err" in
-			*"not found"*) return 0 ;; # gone already, or never made
-			esac
-			echo "$err" >&2
-			return 1
-		fi
-		rm -f "$errfile"
-		owner=$(printf '%s' "$info" | jq -r '.labels["hagos-owner"] // ""')
+		owner=$(printf '%s' "$info" | jq -r '.labels["hagos-owner"] // .labels["agentctl-owner"] // ""')
 		if [ "$owner" != "$OWNER" ]; then
 			echo "$HAGOS_NAME is not yours (hagos-owner=\"$owner\", you are $OWNER): not deleting it" >&2
 			return 1
 		fi
-		target=$(printf '%s' "$info" | jq -r .id)
 	fi
-	if out=$(hcloud server delete "$target" 2>&1); then
+	id=$(printf '%s' "$info" | jq -r .id)
+	if out=$(hcloud server delete "$id" 2>&1); then
 		return 0
 	fi
 	case "$out" in
-	*"not found"*) return 0 ;; # gone already, or never made
+	*"not found"*) return 0 ;; # deleted in the meantime
 	esac
 	echo "$out" >&2
 	return 1

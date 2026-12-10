@@ -21,9 +21,14 @@
 # HAGOS_TAG=tag:agent-alice, and
 # HAGOS_OWNER=alice when people share a Docker host: containers get the
 # label hagos-owner=alice, and destroy refuses one without it.
+#
+# Each container gets the label hagos-pool=<pool> (HAGOS_POOL, the pool's
+# name), and destroy removes only a container with that label, so it never
+# removes one of yours that is not the pool's.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 OWNER="${HAGOS_OWNER:-}"
+POOL="${HAGOS_POOL:-docker}"
 
 case "${1:-}" in
 create)
@@ -31,7 +36,7 @@ create)
 		TS_AUTHKEY=$("$here/tailscale-key.sh")
 		export TS_AUTHKEY
 	fi
-	set -- --label hagos-pool="${HAGOS_POOL:-docker}"
+	set -- --label hagos-pool="$POOL"
 	if [ -n "$OWNER" ]; then
 		set -- "$@" --label hagos-owner="$OWNER"
 	fi
@@ -43,24 +48,41 @@ create)
 	;;
 destroy)
 	# A container that is not there counts as done; Docker that does not
-	# answer does not. stderr apart: a warning there must not end up in id.
+	# answer does not. Check its labels first, then remove it by ID, so it is
+	# the container that was checked. stderr apart: a warning there must not
+	# end up in info. agentctl-*: the labels of containers made before the
+	# rename to Hagos.
 	errfile=$(mktemp)
-	if ! info=$(docker inspect --type container -f '{{.Id}} {{index .Config.Labels "hagos-owner"}}' "$HAGOS_NAME" 2>"$errfile"); then
+	trap 'rm -f "$errfile"' EXIT
+	if ! info=$(docker inspect --type container \
+		-f '{{.Id}}{{"\n"}}{{with index .Config.Labels "hagos-pool"}}{{.}}{{else}}{{index .Config.Labels "agentctl-pool"}}{{end}}{{"\n"}}{{with index .Config.Labels "hagos-owner"}}{{.}}{{else}}{{index .Config.Labels "agentctl-owner"}}{{end}}' \
+		"$HAGOS_NAME" 2>"$errfile"); then
 		err=$(cat "$errfile")
-		rm -f "$errfile"
 		case "$err" in
 		*"No such"*) exit 0 ;;
 		esac
 		echo "$err" >&2
 		exit 1
 	fi
-	rm -f "$errfile"
-	id=${info%% *}
-	if [ -n "$OWNER" ] && [ "${info#* }" != "$OWNER" ]; then
-		echo "$HAGOS_NAME is not yours (hagos-owner=\"${info#* }\", you are $OWNER): not removing it" >&2
+	id=$(printf '%s\n' "$info" | sed -n 1p)
+	pool=$(printf '%s\n' "$info" | sed -n 2p)
+	owner=$(printf '%s\n' "$info" | sed -n 3p)
+	if [ "$pool" != "$POOL" ]; then
+		echo "$HAGOS_NAME is not a container of pool $POOL (hagos-pool=\"$pool\"): not removing it" >&2
 		exit 1
 	fi
-	docker rm -f "$id"
+	if [ -n "$OWNER" ] && [ "$owner" != "$OWNER" ]; then
+		echo "$HAGOS_NAME is not yours (hagos-owner=\"$owner\", you are $OWNER): not removing it" >&2
+		exit 1
+	fi
+	if out=$(docker rm -f "$id" 2>&1); then
+		exit 0
+	fi
+	case "$out" in
+	*"No such"*) exit 0 ;; # removed in the meantime
+	esac
+	echo "$out" >&2
+	exit 1
 	;;
 *)
 	echo "usage: $0 create|destroy (Hagos runs it, with HAGOS_NAME set)" >&2
