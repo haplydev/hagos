@@ -571,8 +571,14 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 	memberToken := ""
 	if req.Tunnel {
 		m.Tunnel = true
-		m.Target = ""
 		m.API = ""
+		// On the tailnet (userspace Tailscale, as in a Modal Sandbox), ssh
+		// in still works: Tailscale SSH needs no listener of its own. Herdr
+		// here and machine sync use it; the rest goes over the tunnel.
+		m.Target = ""
+		if caller.NodeID != "" && net.ParseIP(ip) != nil && loginName(req.User) {
+			m.Target = req.User + "@" + ip
+		}
 		if req.MemberToken != "" && m.TokenHash == hashToken(req.MemberToken) {
 			memberToken = req.MemberToken
 		} else {
@@ -685,15 +691,13 @@ func (s *APIServer) handleJoin(w http.ResponseWriter, r *http.Request) {
 	fmt.Printf("%s  %s joined (%s)\n", time.Now().Format("15:04:05"), ans.Name, via)
 	writeAPIJSON(w, ans)
 	// After the answer: herdr reaches the member over ssh, which takes a
-	// moment, and the member waits for nothing of it. Tunneled machines have
-	// no ssh target.
-	if !req.Tunnel {
-		go func() {
-			if err := SaveHerdrMachine(ans.Name); err != nil {
-				fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
-			}
-		}()
-	}
+	// moment, and the member waits for nothing of it. A tunneled machine
+	// off the tailnet has no ssh target, and SaveHerdrMachine skips it.
+	go func() {
+		if err := SaveHerdrMachine(ans.Name); err != nil {
+			fmt.Printf("%s  %v\n", time.Now().Format("15:04:05"), err)
+		}
+	}()
 }
 
 func (s *APIServer) handleLeave(w http.ResponseWriter, r *http.Request) {

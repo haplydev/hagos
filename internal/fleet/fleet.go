@@ -502,7 +502,7 @@ func (m Machine) Output(ctx context.Context, stdin io.Reader, args ...string) ([
 
 // Sh runs a plain shell script on m, for setup before Hagos is there.
 func (m Machine) Sh(ctx context.Context, stdin io.Reader, script string) ([]byte, error) {
-	if m.Tunnel {
+	if m.Tunnel && m.Target == "" {
 		return nil, fmt.Errorf("%s is connected over a tunnel and has no ssh access", m.Name)
 	}
 	if m.Local {
@@ -514,7 +514,7 @@ func (m Machine) Sh(ctx context.Context, stdin io.Reader, script string) ([]byte
 // ShTTY runs a shell script on m with your terminal attached (installers
 // that ask questions).
 func (m Machine) ShTTY(script string) error {
-	if m.Tunnel {
+	if m.Tunnel && m.Target == "" {
 		return fmt.Errorf("%s is connected over a tunnel and has no ssh access", m.Name)
 	}
 	cmd := m.Cmd(context.Background(), config.Interactive(), "sh -c "+config.ShellQuote(script))
