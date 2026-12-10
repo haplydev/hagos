@@ -43,7 +43,7 @@ func miseConfig(dir string) string {
 // installed already.
 func installTools(dir string, env []string, out io.Writer) ([]string, error) {
 	cfg := miseConfig(dir)
-	node := needsNode(dir, env)
+	node := miseNode(dir, env)
 	if cfg == "" && !node {
 		return nil, nil
 	}
@@ -63,7 +63,9 @@ func installTools(dir string, env []string, out io.Writer) ([]string, error) {
 		home, _ := os.UserHomeDir()
 		mise = filepath.Join(home, ".local", "bin", "mise")
 	}
-	if node {
+	// Once: after that, mise's shim says node is there (the watch's PATH
+	// has neither the shims nor node's folder).
+	if node && !isExec(miseShim("node")) {
 		// Your Mac has node from somewhere (Homebrew, your global mise),
 		// so a repo may list only pnpm. A new pool machine has none, and
 		// npm's install scripts (esbuild's) need it.
@@ -90,9 +92,10 @@ func runMise(mise, dir string, env []string, out io.Writer, args ...string) erro
 	return cmd.Run()
 }
 
-// needsNode tells whether dir is a Node project on a fleet machine whose
-// PATH in env has no node: then Hagos installs it with mise.
-func needsNode(dir string, env []string) bool {
+// miseNode tells whether dir is a Node project on a fleet machine whose
+// PATH in env has no node: then node comes from mise (installed once, with
+// mise use --global), and its folder goes in PATH with the repo's tools.
+func miseNode(dir string, env []string) bool {
 	if !fleetMachine() {
 		return false
 	}
@@ -111,6 +114,12 @@ func needsNode(dir string, env []string) bool {
 		}
 	}
 	return true
+}
+
+// miseShim is where mise keeps its shim for a tool it installed.
+func miseShim(tool string) string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "share", "mise", "shims", tool)
 }
 
 // toolPaths is what mise bin-paths prints in dir: the folders of the tools
@@ -138,7 +147,7 @@ func toolPaths(mise, dir string, env []string, out io.Writer) []string {
 // reusedToolPaths is toolPaths for a worktree that is there already: its
 // tools were installed when it was made, so nothing is installed.
 func reusedToolPaths(dir string, env []string, out io.Writer) []string {
-	if miseConfig(dir) == "" {
+	if miseConfig(dir) == "" && !miseNode(dir, env) {
 		return nil
 	}
 	mise, err := exec.LookPath("mise")

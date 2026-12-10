@@ -261,7 +261,8 @@ func TestReusedToolPaths(t *testing.T) {
 // A pool machine has no node, and a repo may list only pnpm for mise (your
 // Mac has node from elsewhere): Hagos installs node there first.
 func TestInstallToolsNodeOnFleetMachine(t *testing.T) {
-	bin, nodeBin := t.TempDir(), t.TempDir()
+	bin, nodeBin, home := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
 	log := filepath.Join(bin, "log")
 	writeExec(t, filepath.Join(bin, "mise"), fakeMise(log))
 	writeExec(t, filepath.Join(nodeBin, "node"), "#!/bin/sh\n")
@@ -301,9 +302,18 @@ func TestInstallToolsNodeOnFleetMachine(t *testing.T) {
 		{"no package.json", true, []string{"mise.toml"}, noNode, "install --yes; bin-paths"},
 		{"not a fleet machine", false, []string{"package.json", "mise.toml"}, noNode, "install --yes; bin-paths"},
 		{"nothing to do", true, []string{"package.json"}, withNode, ""},
+		// Installed by an earlier start: not again, but its folder still
+		// goes in PATH (the watch's PATH has no shims).
+		{"node from mise already", true, []string{"package.json", "mise.toml"}, noNode, "install --yes; bin-paths"},
+		{"node from mise already, no mise config", true, []string{"package.json"}, noNode, "bin-paths"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			notFleet(t, tc.fleet)
+			shim := filepath.Join(home, ".local", "share", "mise", "shims", "node")
+			if strings.HasPrefix(tc.name, "node from mise already") {
+				writeExec(t, shim, "#!/bin/sh\n")
+				defer os.Remove(shim)
+			}
 			if _, err := installTools(repo(tc.files...), tc.env, &out); err != nil {
 				t.Fatal(err)
 			}
@@ -321,5 +331,25 @@ func TestInstallToolsNodeOnFleetMachine(t *testing.T) {
 	}
 	if got := calls(); got != "use --global --yes node@lts" {
 		t.Errorf("after a failed node install mise ran %q", got)
+	}
+}
+
+// A resumed worktree of a Node repo on a fleet machine gets node's folder
+// too, also when the repo has no mise config.
+func TestReusedToolPathsNode(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	writeExec(t, filepath.Join(home, ".local", "bin", "mise"), fakeMise(filepath.Join(home, "log")))
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	notFleet(t, false)
+	if got := reusedToolPaths(dir, nil, io.Discard); got != nil {
+		t.Fatalf("not a fleet machine: %v", got)
+	}
+	notFleet(t, true)
+	if got := reusedToolPaths(dir, nil, io.Discard); len(got) != 2 {
+		t.Fatalf("fleet machine, package.json only: %v", got)
 	}
 }

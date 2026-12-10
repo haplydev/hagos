@@ -35,7 +35,9 @@ Settings, in your env:
   MODAL_APP      the Modal app the Sandboxes are in (default hagos-pool)
   MODAL_CPU      cores asked for and the most it may use (default 1,4)
   MODAL_MEMORY   MiB asked for and the most it may use (default 2048,8192)
-  MODAL_REGION   where it runs (default: anywhere)
+  MODAL_REGION   where it runs: us, eu, ap or a narrower one like eu-west
+                 (default: anywhere, mostly the US). A region costs more:
+                 1.15x for us, eu or ap, 1.75x for a narrower one
   MODAL_TIMEOUT  seconds a Sandbox may live, up to 86400 (default 86400):
                  Modal stops it then, also with work in it
   HAGOS_TAG      your Tailscale tag in a team (tag:agent-alice)
