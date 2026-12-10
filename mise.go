@@ -62,18 +62,26 @@ func installTools(dir string, env []string, out io.Writer) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), miseInstallTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, mise, "install", "--yes")
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = dir, env, out, out
+	// WaitDelay: a download mise started may hold the output open.
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = dir, env, out, out, 5*time.Second
 	if err := cmd.Run(); err != nil {
 		return nil, fmt.Errorf("mise install failed, so the tools in %s are missing: %w (run it in the worktree to see why, or set mise = false in the repo's config to skip it)", cfg, err)
 	}
-	ctx, cancel = context.WithTimeout(context.Background(), time.Minute)
+	return toolPaths(mise, dir, env, out), nil
+}
+
+// toolPaths is what mise bin-paths prints in dir: the folders of the tools
+// its repo lists. When it fails, out gets a warning, and the agent finds the
+// tools only from a shell that runs mise (its shims or mise activate).
+func toolPaths(mise, dir string, env []string, out io.Writer) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd = exec.CommandContext(ctx, mise, "bin-paths")
-	cmd.Dir, cmd.Env = dir, env
+	cmd := exec.CommandContext(ctx, mise, "bin-paths")
+	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 5*time.Second
 	got, err := cmd.Output()
 	if err != nil {
 		fmt.Fprintf(out, "! mise bin-paths: %v (the tools are installed, but only shells that run mise find them)\n", err)
-		return nil, nil
+		return nil
 	}
 	var paths []string
 	for line := range strings.Lines(string(got)) {
@@ -81,7 +89,28 @@ func installTools(dir string, env []string, out io.Writer) ([]string, error) {
 			paths = append(paths, line)
 		}
 	}
-	return paths, nil
+	return paths
+}
+
+// reusedToolPaths is toolPaths for a worktree that is there already: its
+// tools were installed when it was made, so nothing is installed.
+func reusedToolPaths(dir string, env []string, out io.Writer) []string {
+	if miseConfig(dir) == "" {
+		return nil
+	}
+	mise, err := exec.LookPath("mise")
+	if err != nil {
+		home, _ := os.UserHomeDir()
+		if mise = filepath.Join(home, ".local", "bin", "mise"); !isExec(mise) {
+			return nil
+		}
+	}
+	return toolPaths(mise, dir, env, out)
+}
+
+func isExec(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Mode()&0o111 != 0
 }
 
 // toolsFirstInPath puts the tools' folders first in env's PATH (or, when
@@ -140,7 +169,9 @@ func ensureMise(out io.Writer) error {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
-			if got, err := exec.CommandContext(ctx, "sh", script.Name()).CombinedOutput(); err != nil {
+			cmd := exec.CommandContext(ctx, "sh", script.Name())
+			cmd.WaitDelay = 5 * time.Second // the installer's curl may hold the output open
+			if got, err := cmd.CombinedOutput(); err != nil {
 				return fmt.Errorf("could not install mise: %v: %s", err, lastLine(string(got)))
 			}
 			if _, err := os.Stat(local); err != nil {

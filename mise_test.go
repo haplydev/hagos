@@ -226,3 +226,33 @@ func TestToolsFirstInPath(t *testing.T) {
 		t.Fatalf("from [env]: %q", env["PATH"])
 	}
 }
+
+func TestReusedToolPaths(t *testing.T) {
+	dir, home, bin := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	log := filepath.Join(home, "mise-log")
+	if got := reusedToolPaths(dir, nil, io.Discard); got != nil {
+		t.Fatalf("no config: %v", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mise.toml"), []byte("[tools]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := reusedToolPaths(dir, nil, io.Discard); got != nil {
+		t.Fatalf("no mise: %v", got)
+	}
+	// mise in ~/.local/bin, as a fleet machine has it: only bin-paths runs.
+	writeExec(t, filepath.Join(home, ".local", "bin", "mise"), fakeMise(log))
+	if got := reusedToolPaths(dir, nil, io.Discard); !slices.Equal(got, []string{"/tools/go/bin", "/tools/node/bin"}) {
+		t.Fatalf("from ~/.local/bin: %v", got)
+	}
+	// And from PATH.
+	writeExec(t, filepath.Join(bin, "mise"), fakeMise(log))
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	if got := reusedToolPaths(dir, nil, io.Discard); len(got) != 2 {
+		t.Fatalf("from PATH: %v", got)
+	}
+	if data, _ := os.ReadFile(log); strings.Contains(string(data), "install") {
+		t.Fatalf("a reused worktree ran mise install:\n%s", data)
+	}
+}

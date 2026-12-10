@@ -1115,6 +1115,9 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 			}
 		}
 	}
+	if a.cfg.Mise {
+		toolsFirstInPath(env, reusedToolPaths(path, os.Environ(), os.Stdout))
+	}
 	env["HAGOS_WORKTREE"] = filepath.Base(path)
 	a.childEnv(env, task)
 	_, _ = ensureSkill()
