@@ -63,7 +63,7 @@ hagos feedback eng-123         # the agent acts on PR comments and merge conflic
 hagos prompt eng-123 "..." --wait  # send the agent a prompt, wait, print its reply
 hagos upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 hagos loop list                # prompts that run on a timer, each run in a new worktree
-hagos queue                    # work that waits until the machine has room (max_working)
+hagos queue                    # work that waits until the machine has room (max_agents, max_working)
 hagos digest                   # the morning summary of what changed in your repos ([plugins.digest])
 hagos ask "where is auth?"     # answer a question across all your repos ([plugins.ask])
 hagos share eng-123            # open its app to your tailnet, with a QR code
@@ -87,9 +87,9 @@ hagos watch --install   # once: notifications and local names, at every login
 hagos doctor            # checks the rest
 ```
 
-Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (ship, gc), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share, phone, fleet), Whiteboard (the whiteboard plugin).
+Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (PRs and GitHub issues), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share, phone, fleet), Whiteboard (the whiteboard plugin).
 
-**Upgrading from `agentctl`?** `make install` migrates binaries, config, state, LaunchAgents and worktree folders automatically, while keeping compatibility links and old env/config names working. See [Migrating from agentctl](docs/configuration.md#migrating-from-agentctl).
+**Upgrading from `agentctl`?** `make install` moves its binaries, config, state, LaunchAgents and worktree folders. The old names keep working. See [Migrating from agentctl](docs/configuration.md#migrating-from-agentctl).
 
 ## How it works
 
