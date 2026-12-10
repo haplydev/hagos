@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -170,9 +172,15 @@ type Watch struct {
 	running map[string]context.CancelFunc
 	via     map[string]string // how each followed machine is reached
 	stopped bool              // Stop ran: follow nothing more
+	synced  bool              // Sync ran: state has every machine
 	follows sync.WaitGroup    // the follow goroutines
 	away    awayTimes         // how long each member has been offline; only the Start loop uses it
 	tunnels *TunnelHub        // active outbound tunnels from unreachable machines
+
+	routesMu sync.Mutex
+	owners   map[string]string    // local name of a member's app -> that member (Routes), kept in ownersFile
+	refused  map[string]bool      // name + "@" + member: told already that it is another's
+	missing  map[string]time.Time // name -> since when its owner's news, online, lacks it
 }
 
 // MachineState is the hub's last known state for one remote machine.
@@ -291,6 +299,7 @@ func (fw *Watch) Sync(ms []Machine) {
 	if fw.stopped {
 		return
 	}
+	fw.synced = true
 	want := map[string]bool{}
 	for _, m := range ms {
 		want[m.Name] = true
@@ -345,6 +354,7 @@ func (fw *Watch) Sync(ms []Machine) {
 func (fw *Watch) Stop() {
 	fw.mu.Lock()
 	fw.stopped = true
+	fw.synced = false // state is emptied: its members are not gone (Routes)
 	for name, cancel := range fw.running {
 		cancel()
 		// Without a state, the follow that ends does not mark it offline.
@@ -635,11 +645,74 @@ func (fw *Watch) Online() []Machine {
 	return out
 }
 
+// validRoute tells whether a member's route has the name Hagos gives its
+// worktree, and a port.
+func validRoute(rr RemoteRoute) bool {
+	return rr.Name != "" && rr.Repo != "" && rr.Host == config.HostName(rr.Repo, rr.Name) &&
+		rr.Port > 0 && rr.Port < 65536
+}
+
 // Routes are the apps on other machines, served here on their local names
-// through ssh. A name this machine has itself stays this machine's.
+// through ssh. A name this machine has itself stays this machine's (the
+// caller sees to that).
+//
+// A member cannot take another member's name: the first member to have a
+// name keeps it while it is a member and has it, also while it is offline
+// or reconnects, and for ownerGrace after its news no longer has it (a
+// worktree that is made again). Others with the same name are refused. Members that are
+// new to a name at the same time are taken in name order, not in the order
+// the watch happens to see them.
 func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
+	fw.mu.Lock()
+	synced := fw.synced
+	fw.mu.Unlock()
+	states := fw.Snapshot()
+	slices.SortFunc(states, func(a, b MachineState) int { return strings.Compare(a.Machine.Name, b.Machine.Name) })
+	byName := map[string]*MachineState{}
+	for i := range states {
+		byName[states[i].Machine.Name] = &states[i]
+	}
+	has := func(st *MachineState, host string) bool {
+		return slices.ContainsFunc(st.Event.Routes, func(rr RemoteRoute) bool { return rr.Host == host && validRoute(rr) })
+	}
+
+	fw.routesMu.Lock()
+	defer fw.routesMu.Unlock()
+	if fw.owners == nil {
+		fw.owners, fw.refused, fw.missing = loadOwners(), map[string]bool{}, map[string]time.Time{}
+	}
+	changed := false
+	now := time.Now()
+	for host, owner := range fw.owners {
+		// Gone from the fleet (known only once Sync ran: a watch that just
+		// started knows no machine yet), or its news has not had the name
+		// for ownerGrace. A member that reconnects has no news yet (At is
+		// zero): it keeps it.
+		st := byName[owner]
+		release := st == nil && synced
+		if st != nil && st.Online && !st.At.IsZero() {
+			if has(st, host) {
+				delete(fw.missing, host)
+			} else if since, ok := fw.missing[host]; !ok {
+				fw.missing[host] = now
+			} else {
+				release = now.Sub(since) >= ownerGrace
+			}
+		}
+		if release {
+			delete(fw.owners, host)
+			delete(fw.missing, host)
+			changed = true
+			for key := range fw.refused {
+				if strings.HasPrefix(key, host+"@") {
+					delete(fw.refused, key)
+				}
+			}
+		}
+	}
+
 	routes := map[string]proxy.Route{}
-	for _, st := range fw.Snapshot() {
+	for _, st := range states {
 		if !st.Online {
 			continue
 		}
@@ -648,6 +721,20 @@ func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
 			return DialSSH(ctx, m, port)
 		}
 		for _, rr := range st.Event.Routes {
+			if !validRoute(rr) {
+				continue
+			}
+			owner, ok := fw.owners[rr.Host]
+			if !ok {
+				owner, fw.owners[rr.Host], changed = m.Name, m.Name, true
+			}
+			if owner != m.Name {
+				if key := rr.Host + "@" + m.Name; !fw.refused[key] {
+					fw.refused[key] = true
+					fmt.Printf("%s  %s also has %s, which is %s's; not serving it\n", time.Now().Format("15:04:05"), m.Name, rr.Host, owner)
+				}
+				continue
+			}
 			routes[rr.Host] = proxy.Route{
 				Host: rr.Host, Name: rr.Name, Repo: rr.Repo, Port: rr.Port, Agent: rr.Agent,
 				Localhost: rr.Localhost, HTTPS: rr.HTTPS, HTTPSPort: httpsPort,
@@ -657,7 +744,41 @@ func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
 			routes[index] = proxy.Route{Host: index, Repo: rr.Repo, Index: true, HTTPS: rr.HTTPS, HTTPSPort: httpsPort}
 		}
 	}
+	if changed {
+		saveOwners(fw.owners)
+	}
 	return routes
+}
+
+// ownerGrace is how long a member keeps a name its news no longer has.
+const ownerGrace = 10 * time.Minute
+
+// ownersFile keeps which member has which local name, so a restart of the
+// watch service does not give a name to the member that answers first.
+func ownersFile() string { return filepath.Join(config.StateDir(), "fleet-names.json") }
+
+func loadOwners() map[string]string {
+	owners := map[string]string{}
+	if data, err := os.ReadFile(ownersFile()); err == nil {
+		_ = json.Unmarshal(data, &owners)
+	}
+	if owners == nil { // the file said null
+		owners = map[string]string{}
+	}
+	return owners
+}
+
+func saveOwners(owners map[string]string) {
+	data, err := json.Marshal(owners)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(ownersFile()), 0o700)
+	}
+	if err == nil {
+		err = config.WriteFileAtomic(ownersFile(), append(data, '\n'), 0o600)
+	}
+	if err != nil {
+		fmt.Printf("%s  could not save which machine has which local name: %v\n", time.Now().Format("15:04:05"), err)
+	}
 }
 
 // NotifyCallbacks provides explicit notification hooks for RemoteNotifier.

@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -79,7 +80,7 @@ func TestHTTPSProxy(t *testing.T) {
 		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Port: port},
 	}, nil)
 	srv := httptest.NewUnstartedServer(rt)
-	srv.TLS = ca.TLSConfig()
+	srv.TLS = rt.TLSConfig(ca)
 	srv.StartTLS()
 	defer srv.Close()
 
@@ -100,5 +101,119 @@ func TestHTTPSProxy(t *testing.T) {
 	resp.Body.Close()
 	if string(body) != "eng-1.myapp.local https" {
 		t.Errorf("proxied over https: %q", body)
+	}
+}
+
+func TestCertsOnlyForKnownNames(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ca, err := LoadOrCreateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := NewStaticRouter(map[string]Route{
+		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Port: 1},
+		"myapp.local":       {Host: "myapp.local", Repo: "myapp", Index: true},
+	}, nil)
+	get := rt.TLSConfig(ca).GetCertificate
+	for _, name := range []string{"eng-1.myapp.local", "other.myapp.local", "MYAPP.local."} {
+		if _, err := get(&tls.ClientHelloInfo{ServerName: name}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if len(ca.leafs) != 1 {
+		t.Fatalf("leafs = %d, want 1", len(ca.leafs))
+	}
+	for _, name := range []string{"x.unknown.local", "unknown.local", "", "example.com"} {
+		if _, err := get(&tls.ClientHelloInfo{ServerName: name}); err == nil {
+			t.Errorf("made a certificate for %q", name)
+		}
+	}
+	if len(ca.leafs) != 1 {
+		t.Errorf("refused names changed the cache: %d leafs", len(ca.leafs))
+	}
+}
+
+func TestCertCacheBounded(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	ca, err := LoadOrCreateCA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxLeafs + 10 {
+		if _, err := ca.CertFor(fmt.Sprintf("x.repo%d.local", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(ca.leafs) > maxLeafs {
+		t.Errorf("leafs = %d, more than %d", len(ca.leafs), maxLeafs)
+	}
+	// The oldest go, also when all were made in one second (a
+	// certificate's times have no finer grain).
+	for i := range maxLeafs + 10 {
+		if _, ok := ca.leafs[fmt.Sprintf("repo%d", i)]; ok != (i >= 10) {
+			t.Errorf("repo%d kept = %v, want %v", i, ok, i >= 10)
+		}
+	}
+	// A certificate that is renewed replaces itself, not another one.
+	before := maps.Clone(ca.leafs)
+	renew := fmt.Sprintf("repo%d", maxLeafs)
+	ca.leafs[renew].Leaf.NotAfter = time.Now()
+	if _, err := ca.CertFor("x." + renew + ".local"); err != nil {
+		t.Fatal(err)
+	}
+	for repo := range before {
+		if _, ok := ca.leafs[repo]; !ok {
+			t.Errorf("renewing %s dropped %s", renew, repo)
+		}
+	}
+	if ca.leafs[renew] == before[renew] {
+		t.Error("not renewed")
+	}
+}
+
+// remoteConn is a connection that seems to come from another machine.
+type remoteConn struct {
+	net.Conn
+	addr net.Addr
+}
+
+func (c remoteConn) RemoteAddr() net.Addr { return c.addr }
+
+type fakeListener struct {
+	net.Listener
+	conns chan net.Conn
+}
+
+func (l fakeListener) Accept() (net.Conn, error) {
+	c, ok := <-l.conns
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	return c, nil
+}
+
+func TestLocalOnlyDropsOtherMachines(t *testing.T) {
+	remote, remotePeer := net.Pipe()
+	local, localPeer := net.Pipe()
+	defer remotePeer.Close()
+	defer localPeer.Close()
+	conns := make(chan net.Conn, 2)
+	conns <- remoteConn{remote, &net.TCPAddr{IP: net.ParseIP("100.64.0.7"), Port: 5000}}
+	conns <- remoteConn{local, &net.TCPAddr{IP: net.ParseIP("::1"), Port: 5001}}
+	close(conns)
+	l := localOnly{fakeListener{conns: conns}}
+	c, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.RemoteAddr().String() != "[::1]:5001" {
+		t.Errorf("accepted %s", c.RemoteAddr())
+	}
+	// The other machine's connection was closed, not served.
+	if _, err := remotePeer.Write([]byte("x")); err == nil {
+		t.Error("the connection from another machine is still open")
+	}
+	if _, err := l.Accept(); err == nil {
+		t.Error("Accept after the end did not fail")
 	}
 }

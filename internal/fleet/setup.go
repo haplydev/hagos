@@ -39,10 +39,17 @@ type Setup struct {
 	Version string `json:"version"` // the hub's Hagos build
 	// SHA256 of the hub's build for the member's OS and architecture, as
 	// it asked; "" when the hub has none for it.
-	SHA256   string            `json:"sha256,omitempty"`
-	Config   string            `json:"config,omitempty"`   // hub.toml
-	Identity json.RawMessage   `json:"identity,omitempty"` // git identity and agent instructions
-	Tokens   map[string]string `json:"tokens,omitempty"`   // only when its invite carried them
+	SHA256   string          `json:"sha256,omitempty"`
+	Config   string          `json:"config,omitempty"`   // hub.toml
+	Identity json.RawMessage `json:"identity,omitempty"` // git identity and agent instructions
+	// Tokens are only there when its invite carried them, and are all the
+	// tokens the hub gives: the member removes the ones it gave before and
+	// gives no more.
+	Tokens map[string]string `json:"tokens,omitempty"`
+	// TokensUnknown: the hub could not read its tokens this time (a locked
+	// keychain). The member keeps the ones it has, and does not take an
+	// empty Tokens as "none".
+	TokensUnknown bool `json:"tokens_unknown,omitempty"`
 }
 
 // SetupDeps is what the hub serves members, filled in by the watch.
@@ -172,6 +179,7 @@ func (s *APIServer) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if !m.Tokens {
 		setup.Tokens = nil // only an invite that says so brings them
+		setup.TokensUnknown = false
 	}
 	goos, goarch := r.URL.Query().Get("os"), r.URL.Query().Get("arch")
 	if validPlatform(goos, goarch) {

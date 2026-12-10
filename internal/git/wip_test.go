@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -129,4 +130,38 @@ func TestWipRoundTrip(t *testing.T) {
 	if list, _ := ListWip(a); len(list) != 0 {
 		t.Fatalf("after deleting the old ref: %+v", list)
 	}
+}
+
+// PushURLs are where git push goes, not where fetch reads: the pushurls,
+// with pushInsteadOf applied, or the url when there is no pushurl.
+func TestPushURLs(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	dir := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		if _, err := Run(dir, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init", "-q")
+	if _, err := PushURLs(dir, "origin"); err == nil {
+		t.Error("no origin: no error")
+	}
+	run("remote", "add", "origin", "git@github.com:acme/a.git")
+	check := func(want ...string) {
+		t.Helper()
+		got, err := PushURLs(dir, "origin")
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("PushURLs = %q, %v; want %q", got, err, want)
+		}
+	}
+	check("git@github.com:acme/a.git")
+	run("config", "url.git@github.com:acme/b.git.pushInsteadOf", "git@github.com:acme/a.git")
+	check("git@github.com:acme/b.git")
+	run("config", "remote.origin.pushurl", "git@github.com:acme/c.git")
+	run("config", "--add", "remote.origin.pushurl", "git@github.com:acme/d.git")
+	check("git@github.com:acme/c.git", "git@github.com:acme/d.git")
 }

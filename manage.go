@@ -685,6 +685,22 @@ func startDestroy(self, dir string, args []string, delay string) error {
 // runs teardown, removes it and (unless keepBranch) deletes its branch.
 // Callers check for lost work. why goes in the archive: destroy, gc: ...
 func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
+	// First, so a share Tailscale does not turn off stops the destroy before
+	// anything is gone: the share's record stays, and the next try turns it
+	// off. Destroyed anyway, the port could serve the next program on it.
+	// --force goes on (Tailscale stopped or logged out): the record in the
+	// state folder stays, and the watch turns the share off later.
+	if shared, err := stopSharing(t.path); err != nil {
+		if !a.o.force {
+			return fmt.Errorf("%s is still shared, so it is not destroyed: %w. Then destroy it again, or with --force (the watch turns the share off later)", filepath.Base(t.path), err)
+		}
+		if err := keepLegacyShare(t.path); err != nil {
+			return fmt.Errorf("%s is still shared, and its share could not be kept for later: %w", filepath.Base(t.path), err)
+		}
+		fmt.Fprintf(os.Stderr, "! %s is still shared (%v); destroyed anyway, and the watch turns the share off when Tailscale answers\n", filepath.Base(t.path), err)
+	} else if shared {
+		fmt.Printf("Stopped sharing %s on the tailnet\n", filepath.Base(t.path))
+	}
 	// For the archive, while the workspace is open: the agent's kind, and
 	// the workspace label, which names the issue of an older worktree.
 	kind, issue := t.cfg.Kind(), a.issueOf(t)
@@ -745,10 +761,6 @@ func (a *app) removeFiles(t *target, keepBranch bool) error {
 	}
 
 	trustOff(t.repo.Primary, t.path)
-	if st, shared := config.LoadShare(t.path); shared {
-		unserve(st.Port)
-		fmt.Printf("Stopped sharing %s on the tailnet\n", st.URL)
-	}
 	loop.RunRemoved(t.path)
 	if config.DirExists(t.path) {
 		if _, err := git.Run(t.repo.Primary, "worktree", "remove", "--force", t.path); err != nil {

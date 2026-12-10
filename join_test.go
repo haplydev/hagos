@@ -163,6 +163,7 @@ func TestNodeJoinAndLeave(t *testing.T) {
 // its invite carries, and the hub's build. Later the watch takes what
 // changed (#165).
 func TestNodeJoinTakesSetup(t *testing.T) {
+	t.Setenv("LINEAR_API_KEY", "") // the watch sets it
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -190,6 +191,7 @@ func TestNodeJoinTakesSetup(t *testing.T) {
 
 	hubConfig := hubStamp + "hub-1, Hagos x, %s\n# Written by hagos machine sync.\n\nharness = %q\n"
 	harness := "claude"
+	tokens := map[string]string{"LINEAR_API_KEY": "lin-1"}
 	srv := httptest.NewServer(fleet.NewAPIServer(fleet.APIDeps{
 		Taken: func() []string { return []string{"hub-1"} },
 		Setup: fleet.SetupDeps{
@@ -197,7 +199,7 @@ func TestNodeJoinTakesSetup(t *testing.T) {
 				return fleet.Setup{
 					Config:   fmt.Sprintf(hubConfig, time.Now().Format(time.RFC3339Nano), harness),
 					Identity: []byte(`{}`),
-					Tokens:   map[string]string{"LINEAR_API_KEY": "lin-1"},
+					Tokens:   tokens,
 				}, nil
 			},
 			Binary: func(goos, goarch string) (string, string, error) { return build, "20991231.2359-abc", nil },
@@ -234,5 +236,16 @@ func TestNodeJoinTakesSetup(t *testing.T) {
 	(&hubSync{}).tick()
 	if data, _ := os.ReadFile(hubToml); !strings.Contains(string(data), `harness = "codex"`) {
 		t.Fatalf("hub.toml after a change on the hub = %q", data)
+	}
+
+	// The hub gives no tokens any more (the member joined again with an
+	// invite without them): the ones it gave go.
+	tokens = nil
+	(&hubSync{}).tick()
+	if got, ok := readSecrets()["LINEAR_API_KEY"]; ok {
+		t.Fatalf("a token the hub no longer gives is still here: %q", got)
+	}
+	if os.Getenv("LINEAR_API_KEY") != "" {
+		t.Error("the watch still has the token in its environment")
 	}
 }

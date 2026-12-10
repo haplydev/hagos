@@ -55,6 +55,11 @@ type LocalCA struct {
 
 	mu    sync.Mutex
 	leafs map[string]*tls.Certificate // by repo label
+	// made counts the certificates made, and when (in that count) each in
+	// leafs was: a certificate's own times are in whole seconds, so those
+	// made in one second would tie.
+	made   uint64
+	madeAt map[string]uint64
 }
 
 // LoadOrCreateCA reads the CA, making it first when there is none.
@@ -85,7 +90,7 @@ func LoadOrCreateCA() (*LocalCA, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &LocalCA{Cert: cert, key: key, der: cb.Bytes, leafs: map[string]*tls.Certificate{}}, nil
+	return &LocalCA{Cert: cert, key: key, der: cb.Bytes, leafs: map[string]*tls.Certificate{}, madeAt: map[string]uint64{}}, nil
 }
 
 func createCA() error {
@@ -124,19 +129,35 @@ func createCA() error {
 	return os.WriteFile(caCertPath(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
 }
 
+// maxLeafs bounds the certificates kept in memory, one per repo.
+const maxLeafs = 64
+
+// repoLabel is the repo part of a local name: camino for
+// eng-1.camino.local and camino.local.
+func repoLabel(name string) (string, error) {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	if !strings.HasSuffix(name, ".local") {
+		return "", fmt.Errorf("Hagos only serves .local names, not %q", name)
+	}
+	labels := strings.Split(strings.TrimSuffix(name, ".local"), ".")
+	return labels[len(labels)-1], nil
+}
+
 // CertFor returns the certificate for a name like eng-1.camino.local: one
 // certificate per repo covering *.camino.local and camino.local.
 func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
-	name = strings.ToLower(strings.TrimSuffix(name, "."))
-	if !strings.HasSuffix(name, ".local") {
-		return nil, fmt.Errorf("Hagos only serves .local names, not %q", name)
+	repo, err := repoLabel(name)
+	if err != nil {
+		return nil, err
 	}
-	labels := strings.Split(strings.TrimSuffix(name, ".local"), ".")
-	repo := labels[len(labels)-1]
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
-	if c, ok := ca.leafs[repo]; ok && time.Now().Before(c.Leaf.NotAfter.Add(-24*time.Hour)) {
+	c, ok := ca.leafs[repo]
+	if ok && time.Now().Before(c.Leaf.NotAfter.Add(-24*time.Hour)) {
 		return c, nil
+	}
+	if !ok && len(ca.leafs) >= maxLeafs {
+		ca.dropOldest() // a renewal replaces its own
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -157,19 +178,23 @@ func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
 		return nil, err
 	}
 	leaf, _ := x509.ParseCertificate(der)
-	c := &tls.Certificate{Certificate: [][]byte{der, ca.der}, PrivateKey: key, Leaf: leaf}
+	c = &tls.Certificate{Certificate: [][]byte{der, ca.der}, PrivateKey: key, Leaf: leaf}
 	ca.leafs[repo] = c
+	ca.made++
+	ca.madeAt[repo] = ca.made
 	return c, nil
 }
 
-// TLSConfig returns a tls.Config serving dynamically signed .local certificates.
-func (ca *LocalCA) TLSConfig() *tls.Config {
-	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			return ca.CertFor(hello.ServerName)
-		},
+// dropOldest forgets the oldest certificate. ca.mu is held.
+func (ca *LocalCA) dropOldest() {
+	oldest := ""
+	for repo := range ca.leafs {
+		if oldest == "" || ca.madeAt[repo] < ca.madeAt[oldest] {
+			oldest = repo
+		}
 	}
+	delete(ca.leafs, oldest)
+	delete(ca.madeAt, oldest)
 }
 
 // CABundlePath returns the path to the combined system roots + local CA PEM bundle.

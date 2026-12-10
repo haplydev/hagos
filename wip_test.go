@@ -2,12 +2,15 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 )
 
@@ -134,10 +137,192 @@ func TestResumeFlags(t *testing.T) {
 	}
 }
 
-// A repo not on GitHub is not public, and gh is not asked.
-func TestIsPublicNotGitHub(t *testing.T) {
-	_, wt, _ := worktreeConfigEnv(t)
-	if public, err := isPublic(wt); err != nil || public {
-		t.Errorf("isPublic = %v, %v", public, err)
+// wipGitHub makes origin of the worktree a GitHub repo over ssh, whose
+// pushes land in bare repos under a temp folder instead (a recording
+// transport). It gives the worktree, a function that tells which repos
+// git pushed to, and the visibility GitHub says each repo has.
+func wipGitHub(t *testing.T) (primary, root string, wt fleet.RemoteWorktree, pushes func() []string, vis map[string]string) {
+	t.Helper()
+	primary, path, run := worktreeConfigEnv(t)
+	root = t.TempDir()
+	for _, name := range []string{"private", "public", "other"} {
+		run(root, "init", "-q", "--bare", filepath.Join(root, "acme", name+".git"))
+	}
+	log := filepath.Join(root, "pushes.log")
+	ssh := filepath.Join(root, "ssh")
+	// git runs: ssh [options] git@github.com "git-receive-pack 'acme/x.git'"
+	script := `#!/bin/sh
+for last; do :; done
+eval "set -- $last"
+echo "$2" >> "` + log + `"
+exec "$1" "` + root + `/$2"
+`
+	if err := os.WriteFile(ssh, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_SSH_COMMAND", ssh)
+	t.Setenv("GIT_SSH_VARIANT", "simple")
+	run(primary, "remote", "set-url", "origin", "git@github.com:acme/private.git")
+
+	vis = map[string]string{"acme/private": "private", "acme/public": "public", "acme/other": "private"}
+	old := askVisibility
+	askVisibility = func(slug string) (string, error) {
+		v, ok := vis[slug]
+		if !ok {
+			return "", errors.New("could not resolve to a Repository")
+		}
+		return v, nil
+	}
+	resetVisibilities := func() {
+		visibilities.Lock()
+		visibilities.m = map[string]visibilityAt{}
+		visibilities.Unlock()
+	}
+	resetVisibilities()
+	t.Cleanup(func() { askVisibility = old; resetVisibilities() })
+
+	pushes = func() []string {
+		data, _ := os.ReadFile(log)
+		return strings.Fields(string(data))
+	}
+	os.WriteFile(filepath.Join(path, "draft.txt"), []byte("not committed\n"), 0o644)
+	return primary, root, fleet.RemoteWorktree{Name: "feat", Path: path, Primary: primary, Branch: "you/feat"}, pushes, vis
+}
+
+// The work goes only where git push sends it, and only when each of
+// those places is a private GitHub repo: a pushurl or pushInsteadOf
+// that points elsewhere than the fetch URL counts (#226).
+func TestPushWipOnlyToPrivate(t *testing.T) {
+	primary, root, wt, pushes, _ := wipGitHub(t)
+	for _, tc := range []struct {
+		name   string
+		config [][]string
+		want   string
+	}{
+		{"pushurl to a public repo", [][]string{{"remote.origin.pushurl", "git@github.com:acme/public.git"}}, "acme/public is public"},
+		{"one of two pushurls public", [][]string{{"remote.origin.pushurl", "git@github.com:acme/other.git"}, {"--add", "remote.origin.pushurl", "git@github.com:acme/public.git"}}, "acme/public is public"},
+		{"pushInsteadOf", [][]string{{"url.git@github.com:acme/public.git.pushInsteadOf", "git@github.com:acme/private.git"}}, "acme/public is public"},
+		{"not GitHub", [][]string{{"remote.origin.pushurl", "https://user:s3cret@git.example.com/acme/private.git"}}, "https://git.example.com/acme/private.git, which is not a GitHub repo"},
+		{"GitHub does not know it", [][]string{{"remote.origin.pushurl", "git@github.com:acme/gone.git"}}, "cannot tell whether acme/gone is private"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, c := range tc.config {
+				if _, err := git.Run(primary, append([]string{"config"}, c...)...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			defer func() {
+				git.Run(primary, "config", "--unset-all", "remote.origin.pushurl")
+				git.Run(primary, "config", "--remove-section", "url.git@github.com:acme/public.git")
+			}()
+			_, ok, err := pushWip(wt, wipPushed{}, "box", true)
+			if ok || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("pushWip = %v, %v; want an error with %q", ok, err, tc.want)
+			}
+			if strings.Contains(fmt.Sprint(err), "s3cret") {
+				t.Errorf("the password is in the error: %v", err)
+			}
+			if got := pushes(); len(got) > 0 {
+				t.Errorf("pushed to %q", got)
+			}
+		})
+	}
+
+	// Fetch URL and push URL the same private repo: it goes there, and
+	// only there.
+	got, ok, err := pushWip(wt, wipPushed{}, "box", true)
+	if err != nil || !ok {
+		t.Fatalf("pushWip = %v, %v", ok, err)
+	}
+	if p := pushes(); !slices.Equal(p, []string{"acme/private.git"}) {
+		t.Errorf("pushed to %q", p)
+	}
+	if _, err := git.Run(primary, "--git-dir", filepath.Join(root, "acme", "private.git"), "rev-parse", "--verify", got.Ref); err != nil {
+		t.Errorf("not on origin: %v", err)
+	}
+}
+
+// A repo made public gets no more work once GitHub's answer is old, and
+// an answer GitHub cannot give, or gives empty, pushes nothing.
+func TestPushWipVisibilityChanges(t *testing.T) {
+	_, _, wt, pushes, vis := wipGitHub(t)
+	asked := 0
+	ask := askVisibility
+	askVisibility = func(slug string) (string, error) { asked++; return ask(slug) }
+	if _, ok, err := pushWip(wt, wipPushed{}, "box", true); err != nil || !ok {
+		t.Fatalf("private: %v, %v", ok, err)
+	}
+	vis["acme/private"] = "public"
+	if _, ok, err := pushWip(wt, wipPushed{}, "box", true); err != nil || !ok || asked != 1 {
+		t.Fatalf("within the TTL: %v, %v, asked %d times", ok, err, asked)
+	}
+	age := func() {
+		visibilities.Lock()
+		for k, v := range visibilities.m {
+			v.at = time.Now().Add(-visibilityTTL)
+			visibilities.m[k] = v
+		}
+		visibilities.Unlock()
+	}
+	age()
+	if _, ok, err := pushWip(wt, wipPushed{}, "box", true); ok || err == nil || !strings.Contains(err.Error(), "acme/private is public") {
+		t.Errorf("made public: %v, %v", ok, err)
+	}
+	for _, v := range []string{"", "internal", "PRIVATE"} {
+		vis["acme/private"] = v
+		age()
+		if _, ok, err := pushWip(wt, wipPushed{}, "box", true); ok || err == nil {
+			t.Errorf("visibility %q: pushed", v)
+		}
+	}
+	delete(vis, "acme/private")
+	age()
+	if _, ok, err := pushWip(wt, wipPushed{}, "box", true); ok || err == nil || !strings.Contains(err.Error(), "cannot tell") {
+		t.Errorf("gh fails: %v, %v", ok, err)
+	}
+	if n := len(pushes()); n != 2 {
+		t.Errorf("%d pushes, want the 2 while it was private", n)
+	}
+}
+
+// Under autonomy = "local" the work stays here: no commit is made and
+// GitHub is not asked.
+func TestPushWipLocalAutonomy(t *testing.T) {
+	primary, _, wt, pushes, _ := wipGitHub(t)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("autonomy = \"local\"\n"), 0o644)
+	asked := false
+	askVisibility = func(string) (string, error) { asked = true; return "private", nil }
+	objects := func() string { out, _ := git.Run(primary, "count-objects", "-v"); return out }
+	before := objects()
+	_, ok, err := pushWip(wt, wipPushed{}, "box", true)
+	if ok || err == nil || !strings.Contains(err.Error(), "autonomy = local") {
+		t.Errorf("pushWip = %v, %v", ok, err)
+	}
+	if asked || len(pushes()) > 0 || objects() != before {
+		t.Errorf("asked GitHub %v, pushed %q, objects %q -> %q", asked, pushes(), before, objects())
+	}
+
+	// A config that does not load allows no push either.
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("autonomy = \n"), 0o644)
+	if _, ok, err := pushWip(wt, wipPushed{}, "box", true); ok || err == nil || !strings.Contains(err.Error(), "does not load") {
+		t.Errorf("broken config: %v, %v", ok, err)
+	}
+}
+
+// The watch says why a worktree's work is not pushed once, and again
+// only when that changes.
+func TestWipWatchSaysOnce(t *testing.T) {
+	w := &wipWatch{}
+	out := captureStdout(t, func() {
+		w.report([]string{"a: public", "b: local"})
+		w.report([]string{"a: public", "b: local"})
+		w.report([]string{"a: public"})
+		w.report([]string{"a: public", "b: local"})
+	})
+	if n := strings.Count(out, "a: public"); n != 1 {
+		t.Errorf("a said %d times:\n%s", n, out)
+	}
+	if n := strings.Count(out, "b: local"); n != 2 {
+		t.Errorf("b said %d times, want again after it was fine:\n%s", n, out)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -25,33 +24,12 @@ import (
 // hubSetupTick is how often a member asks its hub for the setup.
 const hubSetupTick = 3 * time.Minute
 
-// setupCache keeps each member's setup for a minute: members ask every few
-// minutes, and a setup reads the config, git and the keychain.
-type setupCache struct {
-	mu   sync.Mutex
-	byMe map[string]cachedSetup
-}
-
-type cachedSetup struct {
-	s  fleet.Setup
-	at time.Time
-}
-
+// setupDeps makes each setup anew. A cache saved nothing (a member asks
+// every 3 minutes), and one by name gave a new machine with a name that came
+// free the setup, tokens and all, made for the one before.
 func (a *app) setupDeps() fleet.SetupDeps {
-	cache := &setupCache{byMe: map[string]cachedSetup{}}
 	return fleet.SetupDeps{
-		Setup: func(m fleet.Member) (fleet.Setup, error) {
-			cache.mu.Lock()
-			defer cache.mu.Unlock()
-			if c, ok := cache.byMe[m.Name]; ok && time.Since(c.at) < time.Minute {
-				return c.s, nil
-			}
-			s, err := (&app{o: a.o, cfg: a.cfg, h: a.h}).setupFor(m)
-			if err == nil {
-				cache.byMe[m.Name] = cachedSetup{s, time.Now()}
-			}
-			return s, err
-		},
+		Setup: (&app{o: a.o, cfg: a.cfg, h: a.h}).setupFor,
 		Binary: func(goos, goarch string) (string, string, error) {
 			path, err := binaryFor(goos, goarch)
 			return path, version, err
@@ -78,7 +56,10 @@ func (a *app) setupFor(m fleet.Member) (fleet.Setup, error) {
 		return s, err
 	}
 	if m.Tokens && m.Account != "" {
-		s.Tokens = loadTokens(m.Account)
+		if s.Tokens, err = loadTokens(m.Account); err != nil {
+			logf("setup of %s: %v; it keeps the tokens it has", m.Name, err)
+			s.Tokens, s.TokensUnknown = nil, true
+		}
 	}
 	return s, nil
 }
@@ -108,24 +89,13 @@ func applySetup(ctx context.Context, hub fleet.Hub, s fleet.Setup, atJoin bool) 
 			fmt.Printf("%s  the config of %s → %s\n", time.Now().Format("15:04:05"), hub.Name, config.Tilde(path))
 		}
 	}
-	if len(s.Tokens) > 0 {
-		cur := readSecrets()
-		changed := false
-		for k, v := range s.Tokens {
-			if cur[k] != v {
-				cur[k], changed = v, true
-			}
-		}
-		if changed {
-			if err := storeSecrets(cur); err != nil {
-				return false, err
-			}
-			// The watch and what it starts (git push, plugins) use the
-			// new ones now; loadSecrets keeps what is set already.
-			for k, v := range s.Tokens {
-				_ = os.Setenv(k, v)
-			}
-		}
+	// The tokens it gives are all it gives: none when its invite carries
+	// none, so the ones of an account before go again. Not when the hub
+	// could not read its own: then the ones here stay.
+	if s.TokensUnknown {
+		fmt.Printf("%s  %s could not read its tokens; the ones here stay\n", time.Now().Format("15:04:05"), hub.Name)
+	} else if _, err := takeHubSecrets("join:"+hub.ID, s.Tokens); err != nil {
+		return false, err
 	}
 	if atJoin && len(s.Identity) > 0 {
 		var id hubIdentity

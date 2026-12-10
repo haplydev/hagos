@@ -850,6 +850,10 @@ func (a *app) launch(task Task) error {
 		unlock()
 		return fmt.Errorf("%s already exists but is not a worktree for %s", path, branch)
 	}
+	if err := clearLeftShare(path); err != nil {
+		unlock()
+		return err
+	}
 	if err := a.r.ExcludeDir(root); err != nil {
 		unlock()
 		return fmt.Errorf("add %s to .git/info/exclude: %w", root, err)

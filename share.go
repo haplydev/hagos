@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"maps"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,23 +27,10 @@ import (
 // The main checkout (on any branch) can be shared too, but it keeps its own
 // setup: Hagos only serves its port, and never rewrites its env or files
 // or restarts its dev server.
-
-const shareFile = ".hagos/share.json"
-
-type shareState struct {
-	URL  string `json:"url"`
-	Port int    `json:"port"` // the HTTPS port on the tailnet name
-}
-
-func loadShare(worktree string) (shareState, bool) {
-	var st shareState
-	data, err := os.ReadFile(filepath.Join(worktree, shareFile))
-	if err != nil || json.Unmarshal(data, &st) != nil || st.URL == "" {
-		return shareState{}, false
-	}
-	return st, true
-}
-
+//
+// The record of a share (config.ShareState) is in Hagos' state folder, not
+// in the worktree, and keeps the app's port from when it was shared. The
+// worktree's env file can say another port later; the share does not follow.
 type tailscaleStatus struct {
 	BackendState string   `json:"BackendState"`
 	CertDomains  []string `json:"CertDomains"`
@@ -77,22 +65,189 @@ func tailnetName() (string, error) {
 
 // servedPorts are the HTTPS ports `tailscale serve` already uses.
 func servedPorts() map[int]bool {
+	used, _ := tailscaleServed()
+	return used
+}
+
+// tailscaleServed asks Tailscale which ports it serves.
+func tailscaleServed() (map[int]bool, error) {
 	used := map[int]bool{}
 	out, err := exec.Command("tailscale", "serve", "status", "--json").Output()
 	if err != nil {
-		return used
+		return nil, fmt.Errorf("tailscale serve status: %v", err)
+	}
+	if len(strings.TrimSpace(string(out))) == 0 {
+		return used, nil // nothing served
 	}
 	var cfg struct {
 		TCP map[string]json.RawMessage `json:"TCP"`
 	}
-	if json.Unmarshal(out, &cfg) == nil {
-		for p := range cfg.TCP {
-			if n, err := strconv.Atoi(p); err == nil {
-				used[n] = true
-			}
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		return nil, fmt.Errorf("tailscale serve status: %v", err)
+	}
+	for p := range cfg.TCP {
+		if n, err := strconv.Atoi(p); err == nil {
+			used[n] = true
 		}
 	}
-	return used
+	return used, nil
+}
+
+// appOwnsPort tells whether the app in dir owns port: a process working in
+// dir listens on it, and no other process does. A process in one of the
+// folders in skip is another (the main checkout holds the worktrees), and so
+// is one whose folder Hagos cannot see. Before Hagos serves a port on the
+// tailnet, it checks this: the env file is the worktree's to edit, and could
+// name a port another program listens on. Any other listener counts, also
+// on another address: the app on ::1 or * must not stand in for a program
+// on 127.0.0.1, where tailscale serve goes.
+func appOwnsPort(ls []listener, dir string, skip []string, port int) bool {
+	inside := func(cwd, dir string) bool {
+		if cwd == "" {
+			return false
+		}
+		if real, err := filepath.EvalSymlinks(dir); err == nil && (cwd == real || strings.HasPrefix(cwd, real+"/")) {
+			return true
+		}
+		return cwd == dir || strings.HasPrefix(cwd, dir+"/")
+	}
+	owns := false
+	for _, l := range ls {
+		if !slices.Contains(l.ports, port) {
+			continue
+		}
+		if !inside(l.cwd, dir) || slices.ContainsFunc(skip, func(s string) bool { return inside(l.cwd, s) }) {
+			return false
+		}
+		owns = true
+	}
+	return owns
+}
+
+// stopSharing turns off the share of a worktree, also one an older Hagos
+// recorded in the worktree. It forgets the share only once Tailscale no
+// longer serves it, so a failure can be tried again, also after the
+// worktree is gone. It tells whether there was a share.
+func stopSharing(worktree string) (bool, error) {
+	st, shared := config.LoadShare(worktree)
+	if !shared {
+		legacy, ok := config.LegacyShare(worktree)
+		if !ok {
+			return false, nil
+		}
+		if !legacyRevocable(legacy.Port) {
+			// The worktree can write that file: it must not turn off
+			// the phone app or another worktree's share.
+			_ = git.RemoveIn(worktree, config.ShareFile)
+			return false, nil
+		}
+		st = legacy
+	}
+	if err := unserve(st.Port); err != nil {
+		return true, err
+	}
+	if err := config.ForgetShare(worktree); err != nil {
+		return true, err
+	}
+	if config.DirExists(worktree) {
+		_ = git.RemoveIn(worktree, config.ShareFile)
+	}
+	return true, nil
+}
+
+// keepLegacyShare copies a share an older Hagos recorded in worktree to the
+// state folder, before a destroy --force removes the worktree with it, so
+// leftShares turns it off later. Only the port goes along, and only one
+// stopSharing would turn off: the worktree could write that file.
+func keepLegacyShare(worktree string) error {
+	if _, ok := config.LoadShare(worktree); ok {
+		return nil
+	}
+	legacy, ok := config.LegacyShare(worktree)
+	if !ok || !legacyRevocable(legacy.Port) {
+		return nil
+	}
+	return config.SaveShare(config.ShareState{Path: worktree, URL: legacy.URL, Port: legacy.Port})
+}
+
+// clearLeftShare turns off the share a worktree that was at path left (a
+// destroy --force while Tailscale did not answer), before a new worktree is
+// made there: records are by path, so the new one would get that share,
+// shared without anyone asking. When Tailscale still does not answer, the
+// new worktree is not made.
+func clearLeftShare(path string) error {
+	if _, ok := config.LoadShare(path); !ok {
+		return nil
+	}
+	if _, err := stopSharing(path); err != nil {
+		return fmt.Errorf("a worktree that was at %s is still shared on the tailnet, so no new one is made there: %w. Start it again when Tailscale answers", config.Tilde(path), err)
+	}
+	return nil
+}
+
+// leftShares turns off the shares of worktrees that are gone: a destroy
+// --force while Tailscale did not answer leaves their records. The watch
+// runs it; it asks Tailscale only when there is such a record.
+type leftShares struct{ told map[string]bool }
+
+func (l *leftShares) tick() {
+	for _, st := range config.Shares() {
+		if config.DirExists(st.Path) {
+			continue
+		}
+		if err := unserve(st.Port); err != nil {
+			if l.told == nil {
+				l.told = map[string]bool{}
+			}
+			if !l.told[st.Path] {
+				logf("share of %s (gone): %v; trying again", filepath.Base(st.Path), err)
+				l.told[st.Path] = true
+			}
+			continue
+		}
+		if err := config.ForgetShare(st.Path); err != nil {
+			logf("share of %s: %v", filepath.Base(st.Path), err)
+			continue
+		}
+		delete(l.told, st.Path)
+		logf("turned off the share of %s, which is gone", filepath.Base(st.Path))
+	}
+}
+
+// freeSharePort is a port in shareFirstPort-shareLastPort for a new share,
+// or 0. Not one Tailscale serves, nor one a share record holds, also of a
+// worktree that is gone (Tailscale may have lost its serve config, and
+// leftShares turns that port off later).
+func freeSharePort() int {
+	used := map[int]bool{}
+	maps.Copy(used, servedPorts())
+	for _, st := range config.Shares() {
+		used[st.Port] = true
+	}
+	for p := shareFirstPort; p <= shareLastPort; p++ {
+		if !used[p] && !portBusy(p) {
+			return p
+		}
+	}
+	return 0
+}
+
+// The HTTPS ports share takes on the tailnet name.
+const shareFirstPort, shareLastPort = 8443, 8542
+
+// legacyRevocable tells whether port may be turned off for a share an older
+// Hagos recorded in a worktree: only a port share takes (not the phone
+// app's, nor one you serve yourself), and not one a share record holds.
+func legacyRevocable(port int) bool {
+	if port < shareFirstPort || port > shareLastPort {
+		return false
+	}
+	for _, st := range config.Shares() {
+		if st.Port == port {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *app) share(args []string, on bool) error {
@@ -121,13 +276,14 @@ func (a *app) share(args []string, on bool) error {
 	isMain := t.path == t.repo.Primary
 
 	if !on {
-		st, shared := loadShare(t.path)
+		shared, err := stopSharing(t.path)
+		if err != nil {
+			return fmt.Errorf("%s is still shared: %w. Then run hagos unshare %s again", name, err, name)
+		}
 		if !shared {
 			fmt.Printf("%s is not shared.\n", name)
 			return nil
 		}
-		unserve(st.Port)
-		_ = git.RemoveIn(t.path, shareFile)
 		if isMain {
 			fmt.Printf("%s is no longer shared.\n", name)
 			return nil
@@ -140,9 +296,12 @@ func (a *app) share(args []string, on bool) error {
 		return a.restartDev(t)
 	}
 
-	if st, shared := loadShare(t.path); shared {
+	if st, shared := config.LoadShare(t.path); shared {
 		fmt.Printf("%s is already shared at\n\n  %s\n\n%s", name, st.URL, terminalQR(st.URL))
 		return nil
+	}
+	if _, old := config.LegacyShare(t.path); old {
+		return fmt.Errorf("%s was shared by an older Hagos; run hagos unshare %s first, then share it again", name, name)
 	}
 	if t.cfg.WebPort == "" {
 		return fmt.Errorf("no web_port for %s, so there is nothing to share (set web_port in the config)", t.repo.Name)
@@ -159,6 +318,19 @@ func (a *app) share(args []string, on bool) error {
 	if err != nil || webPort == 0 {
 		return fmt.Errorf("%s has no %s yet", name, t.cfg.WebPort)
 	}
+	var skip []string
+	if isMain {
+		wts, _ := t.repo.Worktrees()
+		for _, wt := range wts {
+			if !config.SamePath(wt.Path, t.path) {
+				skip = append(skip, wt.Path)
+			}
+		}
+	}
+	if !appOwnsPort(listeners(), t.path, skip, webPort) {
+		return fmt.Errorf("no program in %s listens on port %d (its %s), or another program listens there too; start its dev server first (hagos dev %s), then share it",
+			name, webPort, t.cfg.WebPort, name)
+	}
 	host, err := tailnetName()
 	if err != nil {
 		return err
@@ -172,16 +344,9 @@ func (a *app) share(args []string, on bool) error {
 		}
 		upstream = fmt.Sprintf("http://127.0.0.1:%d", t.cfg.ProxyPort)
 	}
-	used := servedPorts()
-	port := 0
-	for p := 8443; p < 8543; p++ {
-		if !used[p] && !portBusy(p) {
-			port = p
-			break
-		}
-	}
+	port := freeSharePort()
 	if port == 0 {
-		return errors.New("no free port for tailscale serve in 8443-8542")
+		return fmt.Errorf("no free port for tailscale serve in %d-%d", shareFirstPort, shareLastPort)
 	}
 	out, err := exec.Command("tailscale", "serve", "--bg", "--yes", fmt.Sprintf("--https=%d", port),
 		upstream).CombinedOutput()
@@ -189,13 +354,13 @@ func (a *app) share(args []string, on bool) error {
 		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	url := fmt.Sprintf("https://%s:%d", host, port)
-	st := shareState{URL: url, Port: port}
-	data, _ := json.Marshal(st)
-	if err := git.WriteIn(t.path, shareFile, data, 0o644); err != nil {
-		unserve(port)
+	st := config.ShareState{Path: t.path, URL: url, Port: port, Backend: webPort, Proxy: t.cfg.ProxyLocalhost}
+	if err := config.SaveShare(st); err != nil {
+		if uerr := unserve(port); uerr != nil {
+			return fmt.Errorf("could not record the share (%v), and %w", err, uerr)
+		}
 		return err
 	}
-	_ = t.repo.ExcludePath(t.path, ".hagos/")
 	if isMain && t.cfg.ProxyLocalhost {
 		fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. The app sees Host: localhost (proxy_localhost). Stop with: hagos unshare %s\n", name, url, terminalQR(url), name)
 		return nil
@@ -211,8 +376,23 @@ func (a *app) share(args []string, on bool) error {
 	return a.restartDev(t)
 }
 
-func unserve(port int) {
-	_ = exec.Command("tailscale", "serve", "--yes", fmt.Sprintf("--https=%d", port), "off").Run()
+// unserve turns off what tailscale serve serves on port, and checks that it
+// is gone. Tailscale fails with "handler does not exist" when it was off
+// already; that counts as done, so a second try works.
+func unserve(port int) error {
+	out, offErr := exec.Command("tailscale", "serve", "--yes", fmt.Sprintf("--https=%d", port), "off").CombinedOutput()
+	served, err := tailscaleServed()
+	if err != nil {
+		return fmt.Errorf("could not check that Tailscale stopped serving port %d (%v); start Tailscale", port, err)
+	}
+	if served[port] {
+		why := "it still lists the port"
+		if offErr != nil {
+			why = strings.TrimSpace(offErr.Error() + ": " + string(out))
+		}
+		return fmt.Errorf("Tailscale still serves port %d (%s); turn it off with: tailscale serve --https=%d off", port, why, port)
+	}
+	return nil
 }
 
 // applyURL renders the worktree's [env] and [files] again with {url} set to

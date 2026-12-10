@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -174,7 +173,7 @@ func Load(r *git.Repo) (Config, error) {
 	// the same work (and send the same digest).
 	cfg.Plugins = nil
 	// The same for pools and api_listen: only the hub uses them, not the
-	// machines its config went to.
+	// machines its config went to. (hubOnly: a hub does not send them.)
 	cfg.Pools = nil
 	cfg.APIListen = ""
 	cfg.layer = "own"
@@ -239,12 +238,6 @@ func (cfg *Config) applyHome(global string, r *git.Repo) ([]string, error) {
 	}
 	if _, ok := raw["loops"]; ok {
 		return nil, fmt.Errorf("%s: loops belong to a repo: [repos.<name>.loops.<loop>]", global)
-	}
-	if _, ok := raw["pools"]; ok && cfg.layer != "hub" && poolsOutsideTables(string(data)) {
-		// The config the hub gives its machines leaves pools out by their
-		// tables (RemovePools); a pool written another way would go along,
-		// commands and their secrets too.
-		return nil, fmt.Errorf("%s: write each pool as a [pools.<name>] table, not as pools.<name>.key = ... or an inline table", global)
 	}
 	if err := cfg.apply(md, raw); err != nil {
 		return nil, fmt.Errorf("%s: %w", global, err)
@@ -469,25 +462,6 @@ func Expand(s string, vars map[string]string) string {
 		s = strings.ReplaceAll(s, "{"+k+"}", v)
 	}
 	return s
-}
-
-// ShareFile is where hagos share stores the active tailnet address of a worktree.
-const ShareFile = ".hagos/share.json"
-
-// ShareState describes a worktree's active tailscale serve share.
-type ShareState struct {
-	URL  string `json:"url"`
-	Port int    `json:"port"` // the HTTPS port on the tailnet name
-}
-
-// LoadShare reads ShareFile from worktree if present and valid.
-func LoadShare(worktree string) (ShareState, bool) {
-	var st ShareState
-	data, err := os.ReadFile(filepath.Join(worktree, ShareFile))
-	if err != nil || json.Unmarshal(data, &st) != nil || st.URL == "" {
-		return ShareState{}, false
-	}
-	return st, true
 }
 
 // TemplateVars are the placeholders every command and template can use.

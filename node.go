@@ -3,17 +3,22 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -52,7 +57,7 @@ func (a *app) node(args []string) error {
 	case "put-resolved":
 		return nodePutResolved()
 	case "secrets":
-		return nodeSecrets()
+		return nodeSecrets(args[1:])
 	case "setup":
 		return a.nodeSetup()
 	case "selftest":
@@ -121,28 +126,197 @@ func loadSecrets() {
 }
 
 // nodeSecrets reads NAME=value lines on stdin and stores them, replacing the
-// ones with the same name. An empty value removes one.
-func nodeSecrets() error {
-	cur := readSecrets()
+// ones with the same name. An empty value removes one. With --from <hub>,
+// the lines are all the tokens that hub gives this machine now: the ones it
+// gave before and no longer does go (takeHubSecrets).
+func nodeSecrets(args []string) error {
+	from := ""
+	switch {
+	case len(args) == 2 && args[0] == "--from" && args[1] != "":
+		from = args[1]
+	case len(args) != 0:
+		return errors.New("usage: hagos node secrets [--from <hub>] < NAME=value lines")
+	}
+	lines := map[string]string{}
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
-		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
-		if !ok || k == "" {
-			continue
-		}
-		switch {
-		case v == "":
-			delete(cur, k)
-		case strings.ContainsAny(v, "'\n") || !envName.MatchString(k):
-			return fmt.Errorf("%s: not a token Hagos can store", k)
-		default:
-			cur[k] = v
+		if k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "="); ok && k != "" {
+			lines[k] = v
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return err
 	}
+	if from != "" {
+		maps.DeleteFunc(lines, func(_, v string) bool { return v == "" })
+		_, err := takeHubSecrets("sync:"+from, lines)
+		return err
+	}
+	unlock, err := lockSecrets()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	cur := readSecrets()
+	for k, v := range lines {
+		if v == "" {
+			delete(cur, k)
+		} else {
+			cur[k] = v
+		}
+	}
 	return storeSecrets(cur)
+}
+
+// lockSecrets is held while the tokens here change: the watch takes those
+// of the hubs this machine joined while hagos node secrets may take those
+// of a hub that syncs it.
+func lockSecrets() (func(), error) {
+	if err := os.MkdirAll(config.ConfigHome(), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(config.ConfigHome(), "secrets.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
+// hubSecretsPath keeps which tokens each hub put on this machine, as the
+// sha256 of each value, so a hub's tokens can go again when it stops giving
+// them (another account, an invite without tokens) and tokens put here
+// another way stay. A key may have more than one: while tokens change, the
+// one in secrets.env and the new one.
+func hubSecretsPath() string { return filepath.Join(config.ConfigHome(), "hub-secrets.json") }
+
+// hubSecrets is hub → token name → sha256 of the values it gave.
+type hubSecrets map[string]map[string][]string
+
+// readHubSecrets fails on a file it cannot read: without it, the tokens a
+// hub gave before would stay for good.
+func readHubSecrets() (hubSecrets, error) {
+	out := hubSecrets{}
+	data, err := os.ReadFile(hubSecretsPath())
+	if os.IsNotExist(err) {
+		return out, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &out)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", config.Tilde(hubSecretsPath()), err)
+	}
+	return out, nil
+}
+
+func saveHubSecrets(all hubSecrets) error {
+	maps.DeleteFunc(all, func(_ string, v map[string][]string) bool { return len(v) == 0 })
+	if len(all) == 0 {
+		if err := os.Remove(hubSecretsPath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(config.ConfigHome(), 0o700); err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(hubSecretsPath(), append(data, '\n'), 0o600)
+}
+
+func secretSum(v string) string {
+	sum := sha256.Sum256([]byte(v))
+	return hex.EncodeToString(sum[:])
+}
+
+// takeHubSecrets makes tokens all the tokens the hub called from gives this
+// machine: new and changed ones are stored, and the ones from gave before
+// and gives no more are removed, unless their value changed here since
+// (then someone else put it). It tells whether the tokens here changed.
+//
+// Until the tokens are stored, what it keeps of from's tokens is the sums
+// before and now together, so a step that fails leaves nothing it would
+// not remove next time.
+func takeHubSecrets(from string, tokens map[string]string) (bool, error) {
+	for k, v := range tokens {
+		if strings.ContainsAny(v, "'\n") || !envName.MatchString(k) {
+			return false, fmt.Errorf("%s: not a token Hagos can store", k)
+		}
+	}
+	unlock, err := lockSecrets()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	all, err := readHubSecrets()
+	if err != nil {
+		return false, err
+	}
+	before := all[from]
+	cur := readSecrets()
+	changed := false
+	removed := map[string]string{}
+	for k, sums := range before {
+		if _, still := tokens[k]; still {
+			continue
+		}
+		if v, ok := cur[k]; ok && slices.Contains(sums, secretSum(v)) {
+			removed[k] = v
+			delete(cur, k)
+			changed = true
+		}
+	}
+	now := map[string][]string{}
+	for k, v := range tokens {
+		now[k] = []string{secretSum(v)}
+		if cur[k] != v {
+			cur[k], changed = v, true
+		}
+	}
+	if changed {
+		both := maps.Clone(before)
+		if both == nil {
+			both = map[string][]string{}
+		}
+		for k, sums := range now {
+			if !slices.Contains(both[k], sums[0]) {
+				both[k] = append(slices.Clone(both[k]), sums[0])
+			}
+		}
+		all[from] = both
+		if err := saveHubSecrets(all); err != nil {
+			return false, err
+		}
+		if err := storeSecrets(cur); err != nil {
+			return false, err
+		}
+		// The watch and what it starts (git push, plugins) use the new ones
+		// now, and not the ones that went; loadSecrets keeps what is set
+		// already.
+		for k, v := range removed {
+			if os.Getenv(k) == v {
+				_ = os.Unsetenv(k)
+			}
+		}
+		for k, v := range tokens {
+			_ = os.Setenv(k, v)
+		}
+		if len(removed) > 0 {
+			fmt.Printf("%s  removed %s: %s no longer gives them\n", time.Now().Format("15:04:05"), strings.Join(config.SortedKeys(removed), ", "), from)
+		}
+	}
+	if maps.EqualFunc(all[from], now, slices.Equal) {
+		return changed, nil
+	}
+	all[from] = now
+	return changed, saveHubSecrets(all)
 }
 
 // storeSecrets makes cur this machine's tokens, and sets up what uses them.
@@ -374,12 +548,13 @@ func nodePutConfig() error {
 }
 
 // writeHubConfig makes data this machine's hub.toml, and prints the first
-// line of the one it replaces.
+// line of the one it replaces. Only you can read it: repo setups in it may
+// hold what other users of the machine should not see.
 func writeHubConfig(data []byte) error {
 	if err := config.ValidTOML(string(data)); err != nil {
 		return fmt.Errorf("the hub's config is not valid TOML: %w", err)
 	}
-	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
+	if err := os.MkdirAll(config.ConfigHome(), 0o700); err != nil {
 		return err
 	}
 	path := filepath.Join(config.ConfigHome(), config.HubConfigFile)
@@ -387,7 +562,7 @@ func writeHubConfig(data []byte) error {
 		first, _, _ := strings.Cut(string(old), "\n")
 		fmt.Println(first) // the hub tells you when another hub's config is replaced
 	}
-	return os.WriteFile(path, data, 0o644)
+	return config.WriteFileAtomic(path, data, 0o600)
 }
 
 // nodeSetup installs what a machine needs to run agents for a hub: the
@@ -585,6 +760,8 @@ func nodeUninstall() error {
 	if err := os.Remove(secretsPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	_ = os.Remove(hubSecretsPath())
+	_ = os.Remove(filepath.Join(config.ConfigHome(), "secrets.lock"))
 	_ = os.Remove(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if err := fleet.RemoveHubs(); err != nil {
 		return err

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -64,6 +65,7 @@ func procListeners() []listener {
 		return nil
 	}
 	var list []listener
+	found := map[string]bool{}
 	for pid, cwd := range procCwds() {
 		fds, err := os.ReadDir(filepath.Join("/proc", strconv.Itoa(pid), "fd"))
 		if err != nil {
@@ -76,14 +78,28 @@ func procListeners() []listener {
 			if err != nil || !strings.HasPrefix(link, "socket:[") {
 				continue
 			}
-			if port, ok := inodes[strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")]; ok && !seen[port] {
-				seen[port] = true
-				l.ports = append(l.ports, port)
+			inode := strings.TrimSuffix(strings.TrimPrefix(link, "socket:["), "]")
+			if port, ok := inodes[inode]; ok {
+				found[inode] = true
+				if !seen[port] {
+					seen[port] = true
+					l.ports = append(l.ports, port)
+				}
 			}
 		}
 		if len(l.ports) > 0 {
 			list = append(list, l)
 		}
+	}
+	// The rest are other users' processes: who they are is not known.
+	others := listener{}
+	for inode, port := range inodes {
+		if !found[inode] && !slices.Contains(others.ports, port) {
+			others.ports = append(others.ports, port)
+		}
+	}
+	if len(others.ports) > 0 {
+		list = append(list, others)
 	}
 	return list
 }

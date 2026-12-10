@@ -128,3 +128,38 @@ func TestUpdatePRText(t *testing.T) {
 		t.Errorf("commits: %q", out)
 	}
 }
+
+// A branch can check in links where ship reads and writes its PR files:
+// .hagos itself, or the files. Neither may read or change a file outside
+// the worktree.
+func TestPRFilesStayInWorktree(t *testing.T) {
+	for _, link := range []string{"folder", "file"} {
+		t.Run(link, func(t *testing.T) {
+			wt, outside := t.TempDir(), t.TempDir()
+			secret := "# Secret title\n\nsecret body\n"
+			for _, f := range []string{"pr.md", "pr-sent.json"} {
+				os.WriteFile(filepath.Join(outside, f), []byte(secret), 0o644)
+			}
+			if link == "folder" {
+				os.Symlink(outside, filepath.Join(wt, ".hagos"))
+			} else {
+				os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
+				os.Symlink(filepath.Join(outside, "pr.md"), filepath.Join(wt, prFile))
+				os.Symlink(filepath.Join(outside, "pr-sent.json"), filepath.Join(wt, prSentFile))
+			}
+			tg := &target{repo: &git.Repo{Primary: wt}, cfg: config.Default(), path: wt}
+			if title, _, ok := parsePRFile(tg); ok {
+				t.Errorf("read the PR text outside the worktree: %q", title)
+			}
+			if fileSinceLastCommit(tg, prFile) {
+				t.Error("a file outside the worktree counts as written")
+			}
+			recordPRSent(tg, prSent{URL: "u", Text: "t"})
+			for _, f := range []string{"pr.md", "pr-sent.json"} {
+				if data, _ := os.ReadFile(filepath.Join(outside, f)); string(data) != secret {
+					t.Errorf("%s outside the worktree changed: %q", f, data)
+				}
+			}
+		})
+	}
+}

@@ -127,7 +127,7 @@ func (a *app) askAuthor(t *target, s authorStep) (asked bool, err error) {
 	_ = t.repo.ExcludePath(t.path, ".hagos/")
 	// An old one, for earlier commits.
 	if s.keep == "" || keepOld(t.path, s.file, s.keep, "") != nil {
-		_ = os.Remove(filepath.Join(t.path, s.file))
+		_ = git.RemoveIn(t.path, s.file)
 	}
 
 	author := a.authorAgent(t, "")
@@ -158,7 +158,11 @@ func (a *app) askAuthor(t *target, s authorStep) (asked bool, err error) {
 // fileSinceLastCommit tells whether the worktree file rel was written after
 // the last commit. One written before is about older code.
 func fileSinceLastCommit(t *target, rel string) bool {
-	fi, err := os.Stat(filepath.Join(t.path, rel))
+	var fi os.FileInfo
+	err := git.InRoot(t.path, func(root *os.Root) (err error) {
+		fi, err = root.Stat(rel)
+		return err
+	})
 	if err != nil || fi.Size() == 0 {
 		return false
 	}

@@ -519,8 +519,10 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 	}
 	defer unlock()
 	invites := loadInvites(now)
+	before := slices.Clone(invites) // to give a use back when the member is not saved
 	hash := hashToken(req.Token)
 	at := slices.IndexFunc(invites, func(in Invite) bool { return in.Hash == hash })
+	spent := false // the join takes a use of invites[at]
 	members := Members()
 	var m Member
 	existing := -1
@@ -532,10 +534,13 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 		existing = slices.IndexFunc(members, func(o Member) bool { return o.TokenHash != "" && o.TokenHash == mh })
 	}
 	if existing >= 0 {
-		// A member already. Its invite may be used up or gone by now; one
-		// that still counts brings the settings it has now.
+		// A member already. Its invite may be used up or gone by now. The
+		// same invite again is a retry (a machine joins on every boot) and
+		// uses up nothing; another invite that still counts is a new grant
+		// (account, repos, tokens) and takes a use of it like a new machine.
 		m = members[existing]
 		if at >= 0 {
+			spent = invites[at].ID != m.Invite
 			m.setFrom(invites[at])
 		}
 	} else {
@@ -563,9 +568,7 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 		}
 		m = Member{Name: name, ID: id, Joined: now}
 		m.setFrom(invites[at])
-		if invites[at].Uses > 0 {
-			invites[at].Uses--
-		}
+		spent = true
 	}
 	m.Node, m.Version, m.Seen = caller.Node, config.Truncate(req.Version, 60), now
 	memberToken := ""
@@ -594,15 +597,23 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 		m.Target = req.User + "@" + ip
 		m.API = net.JoinHostPort(ip, strconv.Itoa(APIPort))
 	}
-	// The member first: an invite that loses a use for nobody is worse than
-	// one that gave a use too many.
-	if err := saveMember(m); err != nil {
-		return JoinAnswer{}, err
-	}
-	if at >= 0 {
+	// The use of the invite first, then the member: a member saved with
+	// its use not taken would let one more machine in. When the member is
+	// not saved, the use goes back; under the lock nobody else changed the
+	// invites meanwhile.
+	if spent && invites[at].Uses > 0 {
+		invites[at].Uses--
 		if err := saveInvites(slices.DeleteFunc(invites, func(in Invite) bool { return in.Uses == 0 })); err != nil {
+			return JoinAnswer{}, fmt.Errorf("the invite: %w", err)
+		}
+		if err := saveMember(m); err != nil {
+			if rerr := saveInvites(before); rerr != nil {
+				return JoinAnswer{}, fmt.Errorf("%w (and the invite lost a use for nobody: %v)", err, rerr)
+			}
 			return JoinAnswer{}, err
 		}
+	} else if err := saveMember(m); err != nil {
+		return JoinAnswer{}, err
 	}
 	if !m.Tunnel {
 		SaveAPIAddr(m.Name, m.API)

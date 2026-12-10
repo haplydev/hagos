@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -79,7 +80,7 @@ func wipWanted() bool {
 // pushWipAll pushes the work of every worktree Hagos made here that
 // changed since it was pushed last (or all, with force). It removes the
 // refs of worktrees that are gone. It gives how many it pushed, and what
-// failed.
+// failed or was not pushed, and why.
 func pushWipAll(force bool) (pushed int, failed []string) {
 	cfg, err := config.Load(&git.Repo{})
 	if err != nil {
@@ -94,32 +95,15 @@ func pushWipAll(force bool) (pushed int, failed []string) {
 			continue
 		}
 		live[wt.Path] = true
-		// What goes there is more than the code (the task, prompts,
-		// files not committed), and anyone can fetch it from a public
-		// repo: no wip there.
-		if public, err := isPublic(wt.Primary); err != nil || public {
-			if err == nil {
-				err = errors.New("its repo is public, so its work is not pushed")
-			}
-			failed = append(failed, wt.Name+": "+err.Error())
-			continue
-		}
-		w, err := git.WipCommit(wt.Path, "hagos wip: "+wt.Branch+" on "+machine, wipExtra(wt.Path), wipNever)
+		w, ok, err := pushWip(wt, st[wt.Path], machine, force)
 		if err != nil {
 			failed = append(failed, wt.Name+": "+err.Error())
 			continue
 		}
-		prev := st[wt.Path]
-		if !force && prev.Tree == w.Tree && prev.Head == w.Head {
-			continue
+		if ok {
+			st[wt.Path] = w
+			pushed++
 		}
-		ref := git.WipRef(machine, wt.Branch)
-		if err := git.PushWip(wt.Path, w.Commit, ref); err != nil {
-			failed = append(failed, wt.Name+": "+err.Error())
-			continue
-		}
-		st[wt.Path] = wipPushed{Ref: ref, Primary: wt.Primary, Tree: w.Tree, Head: w.Head}
-		pushed++
 	}
 	for p, w := range st {
 		if !live[p] && !config.DirExists(p) {
@@ -132,67 +116,159 @@ func pushWipAll(force bool) (pushed int, failed []string) {
 	return pushed, failed
 }
 
-// publicRepos keeps, per GitHub repo, whether it is public, for a day.
-var publicRepos = struct {
-	sync.Mutex
-	m map[string]publicAt
-}{m: map[string]publicAt{}}
-
-type publicAt struct {
-	public bool
-	at     time.Time
-	err    error // gh could not tell
+// pushWip pushes the work of the worktree wt when it changed since prev
+// (or always, with force), and tells whether it did. Before it makes the
+// commit, it checks that the repo lets unattended work push, and that
+// each place origin pushes to is private.
+func pushWip(wt fleet.RemoteWorktree, prev wipPushed, machine string, force bool) (wipPushed, bool, error) {
+	if err := wipAllowed(wt.Path); err != nil {
+		return prev, false, err
+	}
+	if err := wipDestination(wt.Path); err != nil {
+		return prev, false, err
+	}
+	w, err := git.WipCommit(wt.Path, "hagos wip: "+wt.Branch+" on "+machine, wipExtra(wt.Path), wipNever)
+	if err != nil {
+		return prev, false, err
+	}
+	if !force && prev.Tree == w.Tree && prev.Head == w.Head {
+		return prev, false, nil
+	}
+	ref := git.WipRef(machine, wt.Branch)
+	if err := git.PushWip(wt.Path, w.Commit, ref); err != nil {
+		return prev, false, err
+	}
+	return wipPushed{Ref: ref, Primary: wt.Primary, Tree: w.Tree, Head: w.Head}, true, nil
 }
 
-// isPublic tells whether the repo at primary is a public GitHub repo. One
-// not on GitHub is not.
-var isPublic = func(primary string) (bool, error) {
-	remote, err := git.Run(primary, "remote", "get-url", "origin")
+// wipAllowed tells whether the repo's autonomy lets the watch push the
+// work of the worktree at dir. A push needs draft, as for any unattended
+// push. A config that does not load allows nothing.
+func wipAllowed(dir string) error {
+	r, err := git.Find(dir)
 	if err != nil {
-		return false, err
+		return err
 	}
-	slug := git.GitHubSlug(remote)
-	if slug == "" {
-		return false, nil
+	cfg, err := config.Load(r)
+	if err != nil {
+		return fmt.Errorf("its config does not load, so its work is not pushed: %w", err)
 	}
-	publicRepos.Lock()
-	c, ok := publicRepos.m[slug]
-	publicRepos.Unlock()
-	switch {
-	case ok && c.err != nil && time.Since(c.at) < 5*time.Minute:
-		return false, c.err // asked a moment ago: once per repo, not per worktree
-	case ok && c.err == nil && time.Since(c.at) < 24*time.Hour:
-		return c.public, nil
+	if !cfg.Allows(config.AutonomyDraft) {
+		return fmt.Errorf("autonomy = %s, so its work stays on this machine", cfg.AutonomyLevel())
 	}
+	return nil
+}
+
+// wipDestination tells whether the work of the worktree at dir may go to
+// origin. Each URL git push sends to (the pushurls, not the URL fetch
+// reads, after insteadOf and pushInsteadOf) must be a private GitHub
+// repo: what goes there is more than the code (the task, prompts, files
+// not committed). Other hosts, and repos GitHub does not say are
+// private, get nothing, since Hagos cannot tell who reads them.
+func wipDestination(dir string) error {
+	urls, err := git.PushURLs(dir, "origin")
+	if err != nil {
+		return fmt.Errorf("cannot tell where origin pushes to, so its work is not pushed: %w", err)
+	}
+	for _, u := range urls {
+		u = withoutUser(u)
+		slug := git.GitHubSlug(u)
+		if slug == "" {
+			return fmt.Errorf("origin pushes to %s, which is not a GitHub repo, so Hagos cannot tell whether it is private and does not push its work", u)
+		}
+		vis, err := visibility(slug)
+		switch {
+		case err != nil:
+			return fmt.Errorf("cannot tell whether %s is private, so its work is not pushed: %w", slug, err)
+		case vis != "private":
+			return fmt.Errorf("%s is %s, not private, so its work is not pushed", slug, vis)
+		}
+	}
+	return nil
+}
+
+// withoutUser is the URL u without user and password: a token there must
+// not end up in the watch log.
+func withoutUser(u string) string {
+	if p, err := url.Parse(u); err == nil && p.Scheme != "" && p.User != nil {
+		p.User = nil
+		return p.String()
+	}
+	return u
+}
+
+// visibilityTTL is how long an answer from GitHub is used: less than
+// wipTick, so each round asks again (a repo made public gets no more
+// work), but once per repo, not once per worktree.
+const visibilityTTL = wipTick - time.Minute
+
+// visibilities keeps what GitHub said about each repo.
+var visibilities = struct {
+	sync.Mutex
+	m map[string]visibilityAt
+}{m: map[string]visibilityAt{}}
+
+type visibilityAt struct {
+	vis string
+	err error // gh could not tell
+	at  time.Time
+}
+
+// visibility is what GitHub says the repo slug is: private, public or
+// internal (seen by all of the enterprise).
+func visibility(slug string) (string, error) {
+	visibilities.Lock()
+	c, ok := visibilities.m[slug]
+	visibilities.Unlock()
+	if ok && time.Since(c.at) < visibilityTTL {
+		return c.vis, c.err
+	}
+	vis, err := askVisibility(slug)
+	if err == nil && !slices.Contains([]string{"private", "public", "internal"}, vis) {
+		err = fmt.Errorf("GitHub gave %q as its visibility", vis)
+	}
+	c = visibilityAt{vis: vis, err: err, at: time.Now()}
+	visibilities.Lock()
+	visibilities.m[slug] = c
+	visibilities.Unlock()
+	return c.vis, c.err
+}
+
+// askVisibility asks GitHub for the visibility of the repo slug.
+var askVisibility = func(slug string) (string, error) {
 	// A short timeout: gh may hang (network, a login prompt), and the
 	// push matters most at node leave.
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "gh", "api", "repos/"+slug, "-q", ".private").Output()
-	c = publicAt{public: strings.TrimSpace(string(out)) == "false", at: time.Now()}
+	out, err := exec.CommandContext(ctx, "gh", "api", "repos/"+slug, "-q", ".visibility").Output()
 	if err != nil {
-		c.err = fmt.Errorf("cannot tell if %s is public, so its work is not pushed (gh: %v)", slug, err)
+		return "", fmt.Errorf("gh: %s", git.GHError(err))
 	}
-	publicRepos.Lock()
-	publicRepos.m[slug] = c
-	publicRepos.Unlock()
-	return c.public, c.err
+	return strings.TrimSpace(string(out)), nil
 }
 
-// wipWatch is the watch's part: it says what failed only when that
-// changes.
-type wipWatch struct{ last string }
+// wipWatch is the watch's part. It says why a worktree's work was not
+// pushed once, not each round, and again when the reason changes.
+type wipWatch struct{ said map[string]bool }
 
 func (w *wipWatch) tick() {
 	if !wipWanted() {
 		return
 	}
 	_, failed := pushWipAll(false)
-	msg := strings.Join(failed, "; ")
-	if msg != "" && msg != w.last {
-		fmt.Printf("%s  ! work not pushed to origin: %s\n", time.Now().Format("15:04:05"), msg)
+	w.report(failed)
+}
+
+// report prints the reasons in failed that it did not print last round.
+func (w *wipWatch) report(failed []string) {
+	now := map[string]bool{}
+	for _, f := range failed {
+		if !now[f] && !w.said[f] {
+			fmt.Printf("%s  ! work not pushed to origin: %s\n", time.Now().Format("15:04:05"), f)
+		}
+		now[f] = true
 	}
-	w.last = msg
+	w.said = now
 }
 
 // dropWip removes the wip ref of the worktree at path, once it is

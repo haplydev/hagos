@@ -156,15 +156,20 @@ func TestProxyShared(t *testing.T) {
 	defer app.Close()
 	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
 
-	wt, other := t.TempDir(), t.TempDir()
-	for _, dir := range []string{wt, other} {
-		_ = os.MkdirAll(filepath.Join(dir, ".hagos"), 0o755)
-		_ = os.WriteFile(filepath.Join(dir, config.ShareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
-	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	wt, other, sneaky := t.TempDir(), t.TempDir(), t.TempDir()
+	_ = config.SaveShare(config.ShareState{Path: wt, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: port, Proxy: true})
+	// Without proxy_localhost, share goes straight to the app, not here.
+	_ = config.SaveShare(config.ShareState{Path: other, URL: "https://mac.tail1.ts.net:8444", Port: 8444, Backend: port})
+	// A share.json a worktree writes itself is not a share.
+	_ = os.MkdirAll(filepath.Join(sneaky, ".hagos"), 0o755)
+	_ = os.WriteFile(filepath.Join(sneaky, config.ShareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
 	shares := SharedRoutes(map[string]Route{
-		"sb-1.lib.local": {Host: "sb-1.lib.local", Name: "sb-1", Path: wt, Port: port, Localhost: true, HTTPS: true},
-		// Without proxy_localhost, share goes straight to the app, not here.
+		// The worktree's env file names another port now: the share keeps
+		// the one it was made with.
+		"sb-1.lib.local":    {Host: "sb-1.lib.local", Name: "sb-1", Path: wt, Port: 22, Localhost: true, HTTPS: true},
 		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Path: other, Port: port},
+		"x.lib.local":       {Host: "x.lib.local", Name: "x", Path: sneaky, Port: 22, Localhost: true},
 	})
 	r := NewStaticRouter(map[string]Route{}, shares)
 	if len(r.shares) != 1 {

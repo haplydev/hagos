@@ -36,12 +36,15 @@ var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]*$`)
 var envLine = regexp.MustCompile(`^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 
 // readEnv parses a dotenv file (KEY=VALUE, optional "export", # comments).
+// A file it cannot read gives none.
 func readEnv(path string) map[string]string {
+	data, _ := os.ReadFile(path)
+	return parseEnv(data)
+}
+
+// parseEnv parses the text of a dotenv file.
+func parseEnv(data []byte) map[string]string {
 	env := map[string]string{}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return env
-	}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		m := envLine.FindStringSubmatch(line)
 		if m == nil {
@@ -213,7 +216,7 @@ var listenLine = regexp.MustCompile(`^tcp(?:4|6|46)\s+\d+\s+\d+\s+(\S+)\s+\S+\s+
 
 type listener struct {
 	pid   int
-	cwd   string
+	cwd   string // "" when Hagos may not see it (another user's process)
 	ports []int
 }
 
@@ -253,20 +256,24 @@ func listeners() []listener {
 	}
 	// -b -w: skip calls that can block and warnings; about twice as fast.
 	out, _ = exec.Command("lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
-	var list []listener
+	cwds := map[string]string{}
 	pid := ""
 	for line := range strings.SplitSeq(string(out), "\n") {
 		switch {
 		case strings.HasPrefix(line, "p"):
 			pid = line[1:]
 		case strings.HasPrefix(line, "n") && pid != "":
-			l := listener{cwd: line[1:]}
-			l.pid, _ = strconv.Atoi(pid)
-			for port := range portsByPID[pid] {
-				l.ports = append(l.ports, port)
-			}
-			list = append(list, l)
+			cwds[pid] = line[1:]
 		}
+	}
+	var list []listener
+	for pid, ports := range portsByPID {
+		l := listener{cwd: cwds[pid]}
+		l.pid, _ = strconv.Atoi(pid)
+		for port := range ports {
+			l.ports = append(l.ports, port)
+		}
+		list = append(list, l)
 	}
 	return list
 }

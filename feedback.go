@@ -30,7 +30,11 @@ import (
 //     fetches the PR's unresolved review threads, reviews and comments that
 //     the agent has not had yet: yours too, but not the replies Hagos
 //     posted for the agent (bots only when in pr_feedback_bots, or all bots
-//     when that list is empty).
+//     when that list is empty). People count when they may change the
+//     repo (the owner, or members and collaborators who may push) or
+//     opened the PR; what others
+//     write is only listed (held), so a stranger's comment on a public repo
+//     does not start work.
 //  2. They go into .hagos/pr-feedback.md, and the agent is asked to act
 //     on them: fix, commit, and write one reply per item into
 //     .hagos/pr-replies.json. It posts nothing on GitHub itself; it
@@ -96,7 +100,7 @@ type sentTo struct {
 
 func loadFeedback(worktree string) feedbackState {
 	var st feedbackState
-	if data, err := os.ReadFile(filepath.Join(worktree, feedbackStateFile)); err == nil {
+	if data, err := git.ReadIn(worktree, feedbackStateFile); err == nil {
 		_ = json.Unmarshal(data, &st)
 	}
 	if st.Items == nil {
@@ -119,9 +123,9 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!) {
       mergeable mergeStateStatus baseRefName headRefOid
       repository { squashMergeAllowed rebaseMergeAllowed }
       reviewThreads(first: 100) { nodes { isResolved path line originalLine
-        comments(first: 50) { nodes { databaseId author { login __typename } body url } } } }
-      reviews(first: 100) { nodes { databaseId author { login __typename } state body url } }
-      comments(first: 100) { nodes { databaseId author { login __typename } body url } }
+        comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url } } } }
+      reviews(first: 100) { nodes { databaseId author { login __typename } authorAssociation state body url } }
+      comments(first: 100) { nodes { databaseId author { login __typename } authorAssociation body url } }
     }
   }
 }`
@@ -134,6 +138,7 @@ type ghAuthor struct {
 type ghNote struct {
 	ID     int64     `json:"databaseId"`
 	Author *ghAuthor `json:"author"`
+	Assoc  string    `json:"authorAssociation"` // OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, ...
 	Body   string    `json:"body"`
 	URL    string    `json:"url"`
 	State  string    `json:"state"`
@@ -197,31 +202,148 @@ func fetchPullFeedback(dir, prURL string) (*ghPullFeedback, error) {
 	if err := json.Unmarshal(out, &resp); err != nil || resp.Data.Repository.PullRequest == nil {
 		return nil, fmt.Errorf("unexpected answer from GitHub for %s", prURL)
 	}
-	return resp.Data.Repository.PullRequest, nil
+	pr := resp.Data.Repository.PullRequest
+	onlyWriters(pr, dir, m[1]+"/"+m[2])
+	return pr, nil
+}
+
+// onlyWriters clears the association of each MEMBER and COLLABORATOR of
+// the PR's notes who may not push to the repo slug. The association says
+// how someone is tied to the repo, not what they may do: a member of the
+// org may only read it, as may a collaborator. GitHub is asked once per
+// person (the PR's author needs no asking); when it cannot tell, they do
+// not count.
+func onlyWriters(pr *ghPullFeedback, dir, slug string) {
+	may := map[string]bool{}
+	check := func(n *ghNote) {
+		if !isPerson(*n) || (n.Assoc != "MEMBER" && n.Assoc != "COLLABORATOR") || n.Author.Login == pr.Author.Login {
+			return
+		}
+		ok, asked := may[n.Author.Login]
+		if !asked {
+			ok = mayPush(dir, slug, n.Author.Login)
+			may[n.Author.Login] = ok
+		}
+		if !ok {
+			n.Assoc = ""
+		}
+	}
+	for i := range pr.ReviewThreads.Nodes {
+		for j := range pr.ReviewThreads.Nodes[i].Comments.Nodes {
+			check(&pr.ReviewThreads.Nodes[i].Comments.Nodes[j])
+		}
+	}
+	for i := range pr.Reviews.Nodes {
+		check(&pr.Reviews.Nodes[i])
+	}
+	for i := range pr.Comments.Nodes {
+		check(&pr.Comments.Nodes[i])
+	}
+}
+
+// pushers keeps, per repo and login, whether GitHub said they may push,
+// for pushersTTL: the watch fetches a PR each minute, and a person's
+// rights seldom change.
+var pushers = struct {
+	sync.Mutex
+	m map[string]pusherAt
+}{m: map[string]pusherAt{}}
+
+type pusherAt struct {
+	ok  bool
+	at  time.Time
+	ttl time.Duration
+}
+
+// An answer is kept 10 minutes. An error (GitHub down, or you may not ask
+// on this repo) is kept 3, so a repo where asking fails is not asked again
+// on each fetch, and a short outage passes soon.
+const pushersTTL, pushersErrTTL = 10 * time.Minute, 3 * time.Minute
+
+// mayPush tells whether login may push to the repo slug (write, maintain
+// or admin). When GitHub does not say, they may not.
+func mayPush(dir, slug, login string) bool {
+	key := slug + " " + login
+	pushers.Lock()
+	c, ok := pushers.m[key]
+	pushers.Unlock()
+	if ok && time.Since(c.at) < c.ttl {
+		return c.ok
+	}
+	perm, err := askPermission(dir, slug, login)
+	c = pusherAt{ok: err == nil && (perm == "admin" || perm == "write"), at: time.Now(), ttl: pushersTTL}
+	if err != nil {
+		c.ttl = pushersErrTTL
+	}
+	pushers.Lock()
+	pushers.m[key] = c
+	pushers.Unlock()
+	return c.ok
+}
+
+// askPermission asks GitHub for login's permission on the repo slug:
+// admin, write (maintain too), read (triage too) or none. Only someone who
+// may push to the repo can ask.
+var askPermission = func(dir, slug, login string) (string, error) {
+	cmd := exec.Command("gh", "api", "repos/"+slug+"/collaborators/"+login+"/permission", "--jq", ".permission")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
+}
+
+// trustedAssoc are the authorAssociation values of people who may change
+// the repo, so their comments may start work. fetchPullFeedback keeps
+// MEMBER and COLLABORATOR only for those who may push (onlyWriters).
+var trustedAssoc = []string{"OWNER", "MEMBER", "COLLABORATOR"}
+
+// isPerson tells a person's note from a bot's.
+func isPerson(n ghNote) bool {
+	return n.Author != nil && n.Author.Typename != "Bot" && !strings.HasSuffix(n.Author.Login, "[bot]")
+}
+
+// trustedPerson: a person who may change the repo, or who opened the PR
+// (you, on your own PRs).
+func trustedPerson(pr *ghPullFeedback, n ghNote) bool {
+	return isPerson(n) && (slices.Contains(trustedAssoc, n.Assoc) || (pr.Author.Login != "" && n.Author.Login == pr.Author.Login))
+}
+
+// isHeld tells whether no agent may read the note's text: a person's who may
+// not change the repo, or one whose author is gone (a deleted account
+// shows as ghost, and anyone can comment and then delete it).
+func isHeld(pr *ghPullFeedback, n ghNote) bool {
+	return (n.Author == nil || isPerson(n)) && !trustedPerson(pr, n)
+}
+
+func noteLogin(a *ghAuthor) string {
+	if a == nil {
+		return "ghost"
+	}
+	return a.Login
+}
+
+// heldLine stands in, in the agent's file, for a comment of someone who
+// may not change the repo.
+func heldLine(n ghNote) string {
+	return "@" + noteLogin(n.Author) + ": (not shown: @" + noteLogin(n.Author) + " cannot change this repo; a person reads it on GitHub)"
 }
 
 // feedbackItems picks what needs the agent: unresolved threads with a
 // comment that counts, and reviews and comments that say something. Your
-// own count too; the replies Hagos posted (replyMark) do not. With bots
-// set, only those bots count; with none, all do. sent leaves out what the
-// agent already had (nil: all).
+// own count too; the replies Hagos posted (replyMark) do not. People count
+// when they may change the repo (trustedPerson). With bots set, only those
+// bots count; with none, all do. sent leaves out what the agent already had
+// (nil: all). Comments of other people are held: see heldItems.
 func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackItem {
 	counts := func(n ghNote) bool {
 		a := n.Author
 		if a == nil || isOwnReply(n.Body) {
 			return false
 		}
+		if isPerson(n) {
+			return trustedPerson(pr, n)
+		}
 		login := strings.TrimSuffix(a.Login, "[bot]")
-		if a.Typename != "Bot" && login == a.Login {
-			return true
-		}
 		return len(bots) == 0 || slices.ContainsFunc(bots, func(b string) bool { return strings.EqualFold(strings.TrimSuffix(b, "[bot]"), login) })
-	}
-	login := func(a *ghAuthor) string {
-		if a == nil {
-			return "ghost"
-		}
-		return a.Login
 	}
 	isNew := func(id int64) bool { return !slices.Contains(sent, id) }
 	var items []feedbackItem
@@ -230,13 +352,17 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 			continue
 		}
 		first := th.Comments.Nodes[0]
-		it := feedbackItem{Kind: "thread", ID: first.ID, Author: login(first.Author), URL: first.URL, Where: th.Path}
+		it := feedbackItem{Kind: "thread", ID: first.ID, Author: noteLogin(first.Author), URL: first.URL, Where: th.Path}
 		if line := firstPositive(th.Line, th.OriginalLine); line > 0 {
 			it.Where += ":" + strconv.Itoa(line)
 		}
 		fresh := false
 		for _, c := range th.Comments.Nodes {
-			it.Lines = append(it.Lines, "@"+login(c.Author)+": "+strings.TrimSpace(strings.NewReplacer(replyMark, "", oldReplyMark, "").Replace(c.Body)))
+			if isHeld(pr, c) {
+				it.Lines = append(it.Lines, heldLine(c))
+				continue
+			}
+			it.Lines = append(it.Lines, "@"+noteLogin(c.Author)+": "+strings.TrimSpace(strings.NewReplacer(replyMark, "", oldReplyMark, "").Replace(c.Body)))
 			if counts(c) {
 				it.IDs = append(it.IDs, c.ID)
 				fresh = fresh || isNew(c.ID)
@@ -255,11 +381,61 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 			if !counts(n) || strings.TrimSpace(n.Body) == "" || n.State == "PENDING" || !isNew(n.ID) {
 				continue
 			}
-			items = append(items, feedbackItem{Kind: kind, ID: n.ID, IDs: []int64{n.ID}, Author: login(n.Author),
+			items = append(items, feedbackItem{Kind: kind, ID: n.ID, IDs: []int64{n.ID}, Author: noteLogin(n.Author),
 				State: strings.ToLower(strings.ReplaceAll(n.State, "_", " ")), Lines: []string{strings.TrimSpace(n.Body)}, URL: n.URL})
 		}
 	}
 	return items
+}
+
+// heldNote is a comment no agent gets: its author may not change the repo.
+type heldNote struct {
+	ID     int64
+	Author string
+	URL    string
+}
+
+// heldItems are the comments of people who may not change the repo, in
+// open threads, reviews and PR comments. They never go to an agent, as
+// anyone can comment on a public repo; a person reads them on GitHub and
+// passes on what is right. Only their links are listed, not their text, as
+// an agent may run hagos feedback itself.
+func heldItems(pr *ghPullFeedback) []heldNote {
+	var held []heldNote
+	add := func(n ghNote) {
+		if isHeld(pr, n) && !isOwnReply(n.Body) && strings.TrimSpace(n.Body) != "" && n.State != "PENDING" {
+			held = append(held, heldNote{ID: n.ID, Author: noteLogin(n.Author), URL: n.URL})
+		}
+	}
+	for _, th := range pr.ReviewThreads.Nodes {
+		if !th.IsResolved {
+			for _, c := range th.Comments.Nodes {
+				add(c)
+			}
+		}
+	}
+	for _, n := range slices.Concat(pr.Reviews.Nodes, pr.Comments.Nodes) {
+		add(n)
+	}
+	return held
+}
+
+// renderHeld lists held comments for a person: who, and the link.
+func renderHeld(held []heldNote) string {
+	if len(held) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	them := "them"
+	if len(held) == 1 {
+		them = "it"
+	}
+	fmt.Fprintf(&b, "%s from people who cannot change the repo, so no agent gets %s. Read %s on GitHub, and tell the agent yourself what is right:\n",
+		config.Plural(len(held), "comment"), them, them)
+	for _, h := range held {
+		fmt.Fprintf(&b, "  @%s %s\n", h.Author, h.URL)
+	}
+	return b.String()
 }
 
 // postedBefore finds the replies Hagos posted before it marked them
@@ -480,6 +656,7 @@ func (a *app) feedback(args []string) error {
 	}
 	items := feedbackItems(pull, slices.Concat(st.Sent, postedBefore(t.path, pull)), t.cfg.PRFeedbackBots)
 	conflict := conflictBase(pull, st.Conflict)
+	fmt.Print(renderHeld(heldItems(pull)))
 	if len(items) == 0 && conflict == "" {
 		fmt.Printf("No new comments on %s (--all sends every unresolved one again).\n", pr.URL)
 		return nil
@@ -647,6 +824,9 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			name := filepath.Base(t.path)
 			settled := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
 				time.Since(since[author.PaneID+"|"+author.Kind]) >= authorSettle
+			if feedbackOn && fetched {
+				a.tellHeld(t, label, name, c.pull)
+			}
 			if mergeOn && fetched {
 				// Only on what GitHub said just now, so no comment from the
 				// last minute is missed; at most once a minute.
@@ -697,6 +877,24 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			// A busy agent gets them on a later check.
 		}
 	})
+}
+
+// tellHeld tells you once about each comment that no agent gets, as its
+// author cannot change the repo (heldItems).
+func (a *app) tellHeld(t *target, label, name string, pull *ghPullFeedback) {
+	st := loadFeedback(t.path)
+	var fresh []int64
+	for _, h := range heldItems(pull) {
+		if !slices.Contains(st.Notified, h.ID) {
+			fresh = append(fresh, h.ID)
+		}
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	st.Notified = append(st.Notified, fresh...)
+	saveFeedback(t.path, st)
+	a.tell(label+": "+config.Plural(len(fresh), "PR comment")+" for you", "From people who cannot change the repo, so no agent gets them. hagos feedback "+name+" --show lists them.", "Ping", name)
 }
 
 // --- replies, posted by ship ---
@@ -760,8 +958,9 @@ func (a *app) postReplies(t *target, prURL string) {
 		}
 	}
 	if failed == 0 {
-		_ = os.Rename(filepath.Join(t.path, repliesFile),
-			filepath.Join(t.path, ".hagos", "pr-replies-posted-"+time.Now().Format("20060102-150405")+".json"))
+		_ = git.InRoot(t.path, func(root *os.Root) error {
+			return root.Rename(repliesFile, filepath.Join(".hagos", "pr-replies-posted-"+time.Now().Format("20060102-150405")+".json"))
+		})
 	}
 	switch {
 	case posted == 1:
