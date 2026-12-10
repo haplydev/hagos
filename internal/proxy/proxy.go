@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"html"
@@ -135,21 +136,26 @@ func unpublish(ps []*publisher) {
 // serve keeps the tailnet name in Host and cannot change it, so Hagos
 // share sends these apps through this proxy, which can. They are kept apart
 // from the routes: their names are not published or listed.
+//
+// A share goes to the port its record (in Hagos' state folder) kept when it
+// was shared, not to the port the worktree's env file says now: the env
+// file is the worktree's to edit, and must not point a share at another
+// program.
 func SharedRoutes(routes map[string]Route) map[string]Route {
 	shares := map[string]Route{}
 	for _, rt := range routes {
-		if !rt.Localhost || rt.Index || rt.Machine != "" {
+		if rt.Index || rt.Machine != "" || rt.Path == "" {
 			continue
 		}
 		st, ok := config.LoadShare(rt.Path)
-		if !ok {
+		if !ok || !st.Proxy || st.Backend == 0 {
 			continue
 		}
 		u, err := url.Parse(st.URL)
 		if err != nil || u.Host == "" {
 			continue
 		}
-		rt.Host, rt.HTTPS, rt.Shared = u.Host, false, true
+		rt.Host, rt.HTTPS, rt.Shared, rt.Port, rt.Localhost = u.Host, false, true, st.Backend, true
 		shares[strings.ToLower(u.Host)] = rt
 	}
 	return shares
@@ -402,9 +408,50 @@ func hostBlocked(resp *http.Response) (string, bool) {
 	return host, true
 }
 
+// Known tells whether the proxy has an app or a repo for a local name, so
+// that a certificate is made only for those: one per repo, so another
+// worktree of a known repo gets one too, and sees the "no worktree" page.
+func (r *Router) Known(name string) bool {
+	repo, err := repoLabel(name)
+	if err != nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for host := range r.routes {
+		if l, err := repoLabel(host); err == nil && l == repo {
+			return true
+		}
+	}
+	return false
+}
+
+// TLSConfig is the proxy's TLS setup: certificates from ca, only for the
+// names it knows.
+func (r *Router) TLSConfig(ca *LocalCA) *tls.Config { return ca.TLSConfig(r.Known) }
+
+// localOnly closes connections from other machines as they come, before a
+// TLS handshake or a request is read. macOS lets normal users listen on low
+// ports only on the wildcard address, so the proxy listens there, but it
+// serves only this machine.
+type localOnly struct{ net.Listener }
+
+func (l localOnly) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if a, ok := c.RemoteAddr().(*net.TCPAddr); ok && a.IP.IsLoopback() {
+			return c, nil
+		}
+		_ = c.Close()
+	}
+}
+
 // ServeTLS listens for HTTPS proxy requests on port. Failure is not fatal.
 func (r *Router) ServeTLS(port int, ca *LocalCA) {
-	srv := &http.Server{Handler: r, TLSConfig: ca.TLSConfig(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: r, TLSConfig: r.TLSConfig(ca), ReadHeaderTimeout: 10 * time.Second}
 	ls, err := ListenAll(port)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "https proxy on port %d: %v\n", port, err)
@@ -412,7 +459,7 @@ func (r *Router) ServeTLS(port int, ca *LocalCA) {
 	}
 	for _, l := range ls {
 		go func() {
-			if err := srv.ServeTLS(l, "", ""); err != nil {
+			if err := srv.ServeTLS(localOnly{l}, "", ""); err != nil {
 				fmt.Fprintf(os.Stderr, "https proxy on port %d: %v\n", port, err)
 			}
 		}()
@@ -429,7 +476,7 @@ func (r *Router) Serve(port int) {
 	}
 	for _, l := range ls {
 		go func() {
-			if err := srv.Serve(l); err != nil {
+			if err := srv.Serve(localOnly{l}); err != nil {
 				fmt.Fprintf(os.Stderr, "proxy on port %d: %v (local names will not work)\n", port, err)
 			}
 		}()

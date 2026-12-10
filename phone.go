@@ -208,7 +208,9 @@ func (a *app) attachNote(dir string) string {
 // takes it off.
 func (a *app) phone(args []string) error {
 	if len(args) == 1 && args[0] == "off" {
-		unserve(phone.TailPort)
+		if err := unserve(phone.TailPort); err != nil {
+			return fmt.Errorf("the phone app is still on your tailnet: %w", err)
+		}
 		fmt.Println("The phone app is off your tailnet.")
 		return nil
 	}

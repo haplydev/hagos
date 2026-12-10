@@ -124,19 +124,34 @@ func createCA() error {
 	return os.WriteFile(caCertPath(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644)
 }
 
+// maxLeafs bounds the certificates kept in memory, one per repo.
+const maxLeafs = 64
+
+// repoLabel is the repo part of a local name: camino for
+// eng-1.camino.local and camino.local.
+func repoLabel(name string) (string, error) {
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	if !strings.HasSuffix(name, ".local") {
+		return "", fmt.Errorf("Hagos only serves .local names, not %q", name)
+	}
+	labels := strings.Split(strings.TrimSuffix(name, ".local"), ".")
+	return labels[len(labels)-1], nil
+}
+
 // CertFor returns the certificate for a name like eng-1.camino.local: one
 // certificate per repo covering *.camino.local and camino.local.
 func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
-	name = strings.ToLower(strings.TrimSuffix(name, "."))
-	if !strings.HasSuffix(name, ".local") {
-		return nil, fmt.Errorf("Hagos only serves .local names, not %q", name)
+	repo, err := repoLabel(name)
+	if err != nil {
+		return nil, err
 	}
-	labels := strings.Split(strings.TrimSuffix(name, ".local"), ".")
-	repo := labels[len(labels)-1]
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 	if c, ok := ca.leafs[repo]; ok && time.Now().Before(c.Leaf.NotAfter.Add(-24*time.Hour)) {
 		return c, nil
+	}
+	if len(ca.leafs) >= maxLeafs {
+		ca.dropOldest()
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -162,11 +177,26 @@ func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
 	return c, nil
 }
 
-// TLSConfig returns a tls.Config serving dynamically signed .local certificates.
-func (ca *LocalCA) TLSConfig() *tls.Config {
+// dropOldest forgets the oldest certificate. ca.mu is held.
+func (ca *LocalCA) dropOldest() {
+	oldest := ""
+	for repo, c := range ca.leafs {
+		if oldest == "" || c.Leaf.NotBefore.Before(ca.leafs[oldest].Leaf.NotBefore) {
+			oldest = repo
+		}
+	}
+	delete(ca.leafs, oldest)
+}
+
+// TLSConfig returns a tls.Config serving dynamically signed .local
+// certificates for the names known (nil: every .local name).
+func (ca *LocalCA) TLSConfig(known func(name string) bool) *tls.Config {
 	return &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if known != nil && !known(hello.ServerName) {
+				return nil, fmt.Errorf("no app called %q", hello.ServerName)
+			}
 			return ca.CertFor(hello.ServerName)
 		},
 	}

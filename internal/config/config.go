@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -469,25 +468,6 @@ func Expand(s string, vars map[string]string) string {
 		s = strings.ReplaceAll(s, "{"+k+"}", v)
 	}
 	return s
-}
-
-// ShareFile is where hagos share stores the active tailnet address of a worktree.
-const ShareFile = ".hagos/share.json"
-
-// ShareState describes a worktree's active tailscale serve share.
-type ShareState struct {
-	URL  string `json:"url"`
-	Port int    `json:"port"` // the HTTPS port on the tailnet name
-}
-
-// LoadShare reads ShareFile from worktree if present and valid.
-func LoadShare(worktree string) (ShareState, bool) {
-	var st ShareState
-	data, err := os.ReadFile(filepath.Join(worktree, ShareFile))
-	if err != nil || json.Unmarshal(data, &st) != nil || st.URL == "" {
-		return ShareState{}, false
-	}
-	return st, true
 }
 
 // TemplateVars are the placeholders every command and template can use.

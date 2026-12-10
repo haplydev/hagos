@@ -999,8 +999,16 @@ func TestShareURL(t *testing.T) {
 	if v := config.TemplateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://feat.repo.local" {
 		t.Errorf("unshared url = %q", v["url"])
 	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	// A share.json the worktree writes itself does not count.
 	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
-	os.WriteFile(filepath.Join(wt, shareFile), []byte(`{"url":"https://mac.tail1.ts.net:8443","port":8443}`), 0o644)
+	os.WriteFile(filepath.Join(wt, config.ShareFile), []byte(`{"url":"https://evil.example:8443","port":8443}`), 0o644)
+	if v := config.TemplateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://feat.repo.local" {
+		t.Errorf("url from the worktree's own share.json = %q", v["url"])
+	}
+	if err := config.SaveShare(config.ShareState{Path: wt, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: 3001}); err != nil {
+		t.Fatal(err)
+	}
 	if v := config.TemplateVars(r, cfg, wt, "b", "feat"); v["url"] != "https://mac.tail1.ts.net:8443" {
 		t.Errorf("shared url = %q", v["url"])
 	}
@@ -1014,7 +1022,7 @@ func TestShareURL(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(wt, "local.toml")); string(data) != "base = \"https://mac.tail1.ts.net:8443\"\n" {
 		t.Errorf("file after share: %q", data)
 	}
-	os.Remove(filepath.Join(wt, shareFile))
+	_ = config.ForgetShare(wt)
 	if err := applyURL(tg, cfg.WebURL(config.HostName(r.Name, wt))); err != nil {
 		t.Fatal(err)
 	}

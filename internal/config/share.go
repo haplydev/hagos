@@ -1,0 +1,88 @@
+package config
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+// ShareFile is where hagos share kept a worktree's tailnet address before
+// the record moved out of the worktree. Only unshare and destroy read it, to
+// turn such an old share off.
+const ShareFile = ".hagos/share.json"
+
+// ShareState describes a worktree's active tailscale serve share. It lives
+// in the state folder, not in the worktree: an agent in the worktree can edit
+// the worktree's files, and must not be able to point a share somewhere else.
+type ShareState struct {
+	Path    string `json:"path"` // the worktree
+	URL     string `json:"url"`
+	Port    int    `json:"port"`    // the HTTPS port on the tailnet name
+	Backend int    `json:"backend"` // the app's port when it was shared
+	Proxy   bool   `json:"proxy"`   // tailscale serve sends it through the watch proxy
+}
+
+func shareRecord(worktree string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(worktree)))
+	return filepath.Join(StateDir(), "shares", hex.EncodeToString(sum[:8])+".json")
+}
+
+// LoadShare reads the share record of worktree, if it has a valid one.
+func LoadShare(worktree string) (ShareState, bool) {
+	var st ShareState
+	data, err := os.ReadFile(shareRecord(worktree))
+	if err != nil || json.Unmarshal(data, &st) != nil || st.URL == "" || st.Port == 0 ||
+		filepath.Clean(st.Path) != filepath.Clean(worktree) {
+		return ShareState{}, false
+	}
+	return st, true
+}
+
+// SaveShare stores the share record of st.Path.
+func SaveShare(st ShareState) error {
+	path := shareRecord(st.Path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, append(data, '\n'), 0o600)
+}
+
+// Shares lists every share record.
+func Shares() []ShareState {
+	paths, _ := filepath.Glob(filepath.Join(StateDir(), "shares", "*.json"))
+	var out []ShareState
+	for _, p := range paths {
+		var st ShareState
+		if data, err := os.ReadFile(p); err == nil && json.Unmarshal(data, &st) == nil && st.Port != 0 {
+			out = append(out, st)
+		}
+	}
+	return out
+}
+
+// ForgetShare removes the share record of worktree.
+func ForgetShare(worktree string) error {
+	if err := os.Remove(shareRecord(worktree)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// LegacyShare reads ShareFile from a worktree shared by an older Hagos.
+// The worktree can write that file, so its port is only good for turning
+// that share off, never for serving.
+func LegacyShare(worktree string) (ShareState, bool) {
+	var st ShareState
+	data, err := os.ReadFile(filepath.Join(worktree, ShareFile))
+	if err != nil || json.Unmarshal(data, &st) != nil || st.URL == "" || st.Port == 0 {
+		return ShareState{}, false
+	}
+	st.Path = worktree
+	return st, true
+}
