@@ -694,6 +694,9 @@ func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
 		if !a.o.force {
 			return fmt.Errorf("%s is still shared, so it is not destroyed: %w. Then destroy it again, or with --force (the watch turns the share off later)", filepath.Base(t.path), err)
 		}
+		if err := keepLegacyShare(t.path); err != nil {
+			return fmt.Errorf("%s is still shared, and its share could not be kept for later: %w", filepath.Base(t.path), err)
+		}
 		fmt.Fprintf(os.Stderr, "! %s is still shared (%v); destroyed anyway, and the watch turns the share off when Tailscale answers\n", filepath.Base(t.path), err)
 	} else if shared {
 		fmt.Printf("Stopped sharing %s on the tailnet\n", filepath.Base(t.path))

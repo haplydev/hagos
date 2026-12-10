@@ -778,10 +778,7 @@ func oldKeychainService(account string) string { return "agentctl account " + ac
 // so callers do not take it for "no tokens" and remove them on members.
 func loadTokens(account string) (map[string]string, error) {
 	if runtime.GOOS != "darwin" {
-		if _, err := os.Stat(tokensFile(account)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("the tokens of %s: %w", account, err)
-		}
-		return readEnv(tokensFile(account)), nil
+		return loadTokensFile(account, tokensFile(account))
 	}
 	out := map[string]string{}
 	for _, k := range secretNames {
@@ -802,6 +799,16 @@ func loadTokens(account string) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// loadTokensFile reads the tokens of account from path, where they are
+// kept off macOS. A file that is there but cannot be read is an error, not
+// "no tokens".
+func loadTokensFile(account, path string) (map[string]string, error) {
+	if _, err := os.ReadFile(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("the tokens of %s: %w", account, err)
+	}
+	return readEnv(path), nil
 }
 
 // keychainNotFound is the exit status of security find-generic-password

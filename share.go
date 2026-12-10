@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -154,6 +155,36 @@ func stopSharing(worktree string) (bool, error) {
 	return true, nil
 }
 
+// keepLegacyShare copies a share an older Hagos recorded in worktree to the
+// state folder, before a destroy --force removes the worktree with it, so
+// leftShares turns it off later. Only the port goes along, and only one
+// stopSharing would turn off: the worktree could write that file.
+func keepLegacyShare(worktree string) error {
+	if _, ok := config.LoadShare(worktree); ok {
+		return nil
+	}
+	legacy, ok := config.LegacyShare(worktree)
+	if !ok || !legacyRevocable(legacy.Port) {
+		return nil
+	}
+	return config.SaveShare(config.ShareState{Path: worktree, URL: legacy.URL, Port: legacy.Port})
+}
+
+// clearLeftShare turns off the share a worktree that was at path left (a
+// destroy --force while Tailscale did not answer), before a new worktree is
+// made there: records are by path, so the new one would get that share,
+// shared without anyone asking. When Tailscale still does not answer, the
+// new worktree is not made.
+func clearLeftShare(path string) error {
+	if _, ok := config.LoadShare(path); !ok {
+		return nil
+	}
+	if _, err := stopSharing(path); err != nil {
+		return fmt.Errorf("a worktree that was at %s is still shared on the tailnet, so no new one is made there: %w. Start it again when Tailscale answers", config.Tilde(path), err)
+	}
+	return nil
+}
+
 // leftShares turns off the shares of worktrees that are gone: a destroy
 // --force while Tailscale did not answer leaves their records. The watch
 // runs it; it asks Tailscale only when there is such a record.
@@ -181,6 +212,24 @@ func (l *leftShares) tick() {
 		delete(l.told, st.Path)
 		logf("turned off the share of %s, which is gone", filepath.Base(st.Path))
 	}
+}
+
+// freeSharePort is a port in shareFirstPort-shareLastPort for a new share,
+// or 0. Not one Tailscale serves, nor one a share record holds, also of a
+// worktree that is gone (Tailscale may have lost its serve config, and
+// leftShares turns that port off later).
+func freeSharePort() int {
+	used := map[int]bool{}
+	maps.Copy(used, servedPorts())
+	for _, st := range config.Shares() {
+		used[st.Port] = true
+	}
+	for p := shareFirstPort; p <= shareLastPort; p++ {
+		if !used[p] && !portBusy(p) {
+			return p
+		}
+	}
+	return 0
 }
 
 // The HTTPS ports share takes on the tailnet name.
@@ -295,14 +344,7 @@ func (a *app) share(args []string, on bool) error {
 		}
 		upstream = fmt.Sprintf("http://127.0.0.1:%d", t.cfg.ProxyPort)
 	}
-	used := servedPorts()
-	port := 0
-	for p := shareFirstPort; p <= shareLastPort; p++ {
-		if !used[p] && !portBusy(p) {
-			port = p
-			break
-		}
-	}
+	port := freeSharePort()
 	if port == 0 {
 		return fmt.Errorf("no free port for tailscale serve in %d-%d", shareFirstPort, shareLastPort)
 	}

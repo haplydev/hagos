@@ -195,6 +195,76 @@ func TestForcedDestroyLeavesShareForWatch(t *testing.T) {
 	}
 }
 
+// destroy --force of a worktree an older Hagos shared keeps that share's
+// port in the state folder, so the watch turns it off later. A port that
+// file may not turn off is not kept.
+func TestForcedDestroyKeepsLegacyShare(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := fakeTailscale(t, "8445")
+	os.WriteFile(filepath.Join(dir, "fail"), nil, 0o644)
+	a := &app{h: gcMux{}}
+	a.o.force = true
+	for port, keep := range map[string]bool{"8445": true, "8400": false} {
+		_, wt, _ := gitRepoWithOrigin(t)
+		r, _ := git.Find(wt)
+		git.WriteIn(wt, config.ShareFile, []byte(`{"url":"https://mac.tail1.ts.net:`+port+`","port":`+port+`}`), 0o644)
+		tg := &target{repo: r, cfg: config.Default(), path: wt, branch: r.Branch}
+		captureStdout(t, func() {
+			if err := a.removeWorktree(tg, false, "destroy --force"); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if st, ok := config.LoadShare(wt); ok != keep || keep && (st.Port != 8445 || st.Backend != 0) {
+			t.Errorf("port %s: kept %+v %v, want kept %v", port, st, ok, keep)
+		}
+	}
+	os.Remove(filepath.Join(dir, "fail"))
+	(&leftShares{}).tick()
+	if servedPorts()[8445] || len(config.Shares()) != 0 {
+		t.Errorf("the watch did not turn off the old share: served %v, records %v", servedPorts(), config.Shares())
+	}
+}
+
+// A new worktree at the path of one that left a share does not get that
+// share: it is turned off first, and while Tailscale does not answer, the
+// new worktree is not made.
+func TestClearLeftShare(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := fakeTailscale(t, "8443")
+	path := filepath.Join(t.TempDir(), "eng-1")
+	config.SaveShare(config.ShareState{Path: path, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: 3001})
+	os.WriteFile(filepath.Join(dir, "fail"), nil, 0o644)
+	if err := clearLeftShare(path); err == nil || !strings.Contains(err.Error(), "still shared") {
+		t.Fatalf("with Tailscale failing: %v", err)
+	}
+	if _, ok := config.LoadShare(path); !ok {
+		t.Fatal("the record went while the port is served")
+	}
+	os.Remove(filepath.Join(dir, "fail"))
+	if err := clearLeftShare(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := config.LoadShare(path); ok || servedPorts()[8443] {
+		t.Error("the left share is still there for the new worktree")
+	}
+	// Nothing left: nothing to do, and Tailscale is not asked.
+	os.Remove(filepath.Join(dir, "tailscale"))
+	if err := clearLeftShare(filepath.Join(t.TempDir(), "eng-2")); err != nil {
+		t.Errorf("no record: %v", err)
+	}
+}
+
+// A new share does not take the port of a gone worktree's record, even
+// when Tailscale no longer serves it: leftShares would turn it off.
+func TestFreeSharePortSkipsRecords(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	fakeTailscale(t, "8444")
+	config.SaveShare(config.ShareState{Path: filepath.Join(t.TempDir(), "gone"), URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: 3001})
+	if p := freeSharePort(); p == 8443 || p == 8444 {
+		t.Errorf("free port = %d, which is taken", p)
+	}
+}
+
 func TestAppOwnsPort(t *testing.T) {
 	primary := t.TempDir()
 	wt := filepath.Join(primary, ".worktrees", "feat")

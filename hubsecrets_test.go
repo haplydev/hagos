@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/haplydev/hagos/internal/fleet"
@@ -155,4 +156,28 @@ func TestSetupTokensUnknownKeepsThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantSecrets(t, map[string]string{})
+}
+
+// Off macOS, a tokens file that cannot be read is an error, so members do
+// not take it for "no tokens" and lose theirs.
+func TestLoadTokensFileUnreadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "work.env")
+	if got, err := loadTokensFile("work", path); err != nil || len(got) != 0 {
+		t.Fatalf("missing file: %v %v", got, err)
+	}
+	if err := os.WriteFile(path, []byte("GH_TOKEN=x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadTokensFile("work", path); err != nil || got["GH_TOKEN"] != "x" {
+		t.Fatalf("file: %v %v", got, err)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root reads any file")
+	}
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loadTokensFile("work", path); err == nil {
+		t.Fatalf("unreadable file read as %v", got)
+	}
 }
