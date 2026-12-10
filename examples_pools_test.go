@@ -64,6 +64,9 @@ func TestFlyPoolDestroy(t *testing.T) {
 	notPools := `{"id":"m3","name":"fly-abc123","config":{"metadata":{"fly_platform_version":"v2"}}}`
 	otherPool := `{"id":"m4","name":"fly-abc123","config":{"metadata":{"hagos-pool":"fly2"}}}`
 	noConfig := `{"id":"m5","name":"fly-abc123"}`
+	// Only an owner, and that owner is named like the pool.
+	ownerOnly := `{"id":"m6","name":"fly-abc123","config":{"metadata":{"hagos-owner":"fly"}}}`
+	newline := `{"id":"m7","name":"fly-abc123","config":{"metadata":{"hagos-pool":"x\nok m1"}}}`
 
 	for _, tc := range []struct {
 		name, list, listErr, destroyOut string
@@ -79,6 +82,8 @@ func TestFlyPoolDestroy(t *testing.T) {
 		{name: "no pool metadata", list: "[" + notPools + "]", says: "not a machine of pool fly"},
 		{name: "another pool", list: "[" + otherPool + "]", says: `hagos-pool="fly2"`},
 		{name: "no config", list: "[" + noConfig + "]", says: "not a machine of pool fly"},
+		{name: "owner but no pool", list: "[" + ownerOnly + "]", says: `hagos-pool="")`},
+		{name: "newline in metadata", list: "[" + newline + "]", says: `hagos-pool="x\nok m1"`},
 		// One of two machines of that name is not the pool's: none goes.
 		{name: "two, one not ours", list: "[" + ours + "," + notPools + "]", says: "not a machine of pool fly"},
 		{name: "owner matches", list: "[" + ours + "]", env: []string{"HAGOS_OWNER=alice"}, ok: true, destroyed: []string{"m1"}},

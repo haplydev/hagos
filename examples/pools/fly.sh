@@ -77,21 +77,24 @@ destroy() {
 		cat "$errfile" >&2
 		return 1
 	fi
-	found=$(printf '%s' "$list" | jq -r --arg n "$HAGOS_NAME" \
-		'.[] | select(.name == $n) | [.id, (.config.metadata["hagos-pool"] // ""), (.config.metadata["hagos-owner"] // "")] | @tsv')
+	# One line per machine of that name: "ok <id>", or "not <id> <why>".
+	# Values from the metadata are JSON-quoted, so they stay on their line.
+	found=$(printf '%s' "$list" | jq -r --arg n "$HAGOS_NAME" --arg pool "$POOL" --arg owner "$OWNER" '
+		.[] | select(.name == $n) | (.config.metadata // {}) as $m |
+		if ($m["hagos-pool"] // "") != $pool then
+			"not \(.id) is not a machine of pool \($pool) (hagos-pool=\($m["hagos-pool"] // "" | @json))"
+		elif $owner != "" and ($m["hagos-owner"] // "") != $owner then
+			"not \(.id) is not yours (hagos-owner=\($m["hagos-owner"] // "" | @json), you are \($owner))"
+		else "ok \(.id)" end')
 	if [ -z "$found" ]; then
 		return 0 # gone already, or never made
 	fi
-	tab=$(printf '\t')
 	# Check them all before deleting any.
 	ids=""
-	while IFS="$tab" read -r id pool owner; do
-		if [ "$pool" != "$POOL" ]; then
-			echo "$HAGOS_NAME ($id) is not a machine of pool $POOL (hagos-pool=\"$pool\"): not deleting it" >&2
-			return 1
-		fi
-		if [ -n "$OWNER" ] && [ "$owner" != "$OWNER" ]; then
-			echo "$HAGOS_NAME ($id) is not yours (hagos-owner=\"$owner\", you are $OWNER): not deleting it" >&2
+	while read -r what id why; do
+		if [ "$what" != ok ]; then
+			# printf, not echo: some sh's echo turns \n into a newline.
+			printf '%s (%s) %s: not deleting it\n' "$HAGOS_NAME" "$id" "$why" >&2
 			return 1
 		fi
 		ids="$ids $id"
