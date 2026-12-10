@@ -956,15 +956,27 @@ func (a *app) launch(task Task) error {
 	}
 
 	if !a.o.noSetup {
+		cmdEnv := os.Environ()
+		for _, k := range config.SortedKeys(env) {
+			cmdEnv = append(cmdEnv, k+"="+env[k])
+		}
+		// The tools the repo lists come first: prepare may need them. Their
+		// folders go first in PATH, for prepare and the agent's tabs.
+		if a.cfg.Mise {
+			paths, err := installTools(path, cmdEnv, os.Stdout)
+			if err != nil {
+				return leftBehind(err)
+			}
+			if toolsFirstInPath(env, paths) {
+				cmdEnv = append(cmdEnv, "PATH="+env["PATH"])
+			}
+		}
 		for _, c := range a.cfg.Prepare {
 			c = config.Expand(c, vars)
 			fmt.Println("$", c)
 			cmd := exec.Command("sh", "-c", c)
 			cmd.Dir, cmd.Stdout, cmd.Stderr = path, os.Stdout, os.Stderr
-			cmd.Env = os.Environ()
-			for _, k := range config.SortedKeys(env) {
-				cmd.Env = append(cmd.Env, k+"="+env[k])
-			}
+			cmd.Env = cmdEnv
 			if err := cmd.Run(); err != nil {
 				return leftBehind(fmt.Errorf("prepare failed: %s: %w", c, err))
 			}
@@ -1102,6 +1114,9 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 				env[k] = v
 			}
 		}
+	}
+	if a.cfg.Mise {
+		toolsFirstInPath(env, reusedToolPaths(path, os.Environ(), os.Stdout))
 	}
 	env["HAGOS_WORKTREE"] = filepath.Base(path)
 	a.childEnv(env, task)

@@ -37,6 +37,7 @@
 # https_port = 443                # port of the https proxy
 # prepare = []                    # commands run before herdr opens the worktree (blocking)
 # setup = []                      # commands run in the "shell" tab
+# mise = true                     # mise install in new worktrees when the repo lists tools (docs/configuration.md, Tools)
 # teardown = []                   # commands run by hagos destroy
 # env_file = ".env"               # gets the port vars in each worktree
 # copy = [".env", ".env.local"]   # copied from the primary checkout before ports are set

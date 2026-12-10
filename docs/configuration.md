@@ -34,6 +34,18 @@ Without config, Hagos reads `PORT` and `*_PORT` from the env files in the primar
 
 Ports for shared services (one Postgres, one Redis, ...) are not moved. Hagos knows them by name only: a key that contains `PG`, `POSTGRES`, `DB`, `DATABASE`, `REDIS`, `MYSQL`, `MONGO`, `RABBIT`, `AMQP`, `KAFKA`, `SMTP`, `SFTP`, `SSH`, `ELASTIC` or `MEMCACHE` (any case, anywhere in the name) is left alone. Set `[ports]` to control it exactly.
 
+## Tools
+
+A repo lists the tools it needs (Go, Node, Python...) for [mise](https://mise.jdx.dev), in `mise.toml` or another file mise reads (`.mise.toml`, `.config/mise.toml`, `.config/mise/config.toml`, `mise/config.toml`, `.tool-versions`):
+
+```toml
+[tools]
+go = "1.27"
+node = "24"
+```
+
+Then each new worktree runs `mise install` before `prepare`, and puts the tools' folders (`mise bin-paths`) first in PATH for `prepare` and the agent's tabs, also when the watch service starts the work. When it fails, the start fails. It is quick when the tools are there already. `mise = false` in the repo's config skips it, for a repo whose `.tool-versions` is for asdf. A fleet's Linux machine gets mise (in `~/.local/bin`, from mise's own installer) the first time a worktree there needs it (elsewhere, like your Mac, a missing mise gives a warning and the start goes on), with its shims in PATH in `~/.bashrc`, so you over ssh get the tools too: a shim runs the version the repo of the folder lists. `hagos doctor` says when a repo lists tools and mise is missing.
+
 ## Completion
 
 zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_hagos`); elsewhere run `hagos completion zsh > <dir in $fpath>/_hagos`. Worktree names complete with their repo, status and description, e.g. after `hagos review <Tab>`.
