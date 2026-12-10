@@ -1696,22 +1696,29 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 		return out, launchErr
 	}
 
-	// Running the same prompt twice sequentially makes two distinct worktrees.
-	for _, want := range []string{"you/fix-the-flaky-test", "you/fix-the-flaky-test-2"} {
+	// Running the same prompt twice sequentially makes two distinct worktrees,
+	// each with a unique string on the name.
+	seen := map[string]bool{}
+	for range 2 {
 		_, err := launch(false, "fix the flaky test")
 		if !errors.Is(err, stop) {
-			t.Fatalf("launch for %s: %v", want, err)
+			t.Fatalf("launch: %v", err)
 		}
-		slug := strings.TrimPrefix(want, "you/")
-		if !strings.Contains(err.Error(), "hagos destroy "+slug) {
-			t.Errorf("error after worktree creation missing destroy hint: %v", err)
+		m := regexp.MustCompile(`hagos destroy (fix-the-flaky-test-[a-z][a-z0-9]{3})`).FindStringSubmatch(err.Error())
+		if m == nil {
+			t.Fatalf("error after worktree creation missing destroy hint: %v", err)
 		}
+		want := "you/" + m[1]
+		if seen[want] {
+			t.Fatalf("name %s used twice", want)
+		}
+		seen[want] = true
 		if wt := r.FindWorktree(want); wt == nil || !config.DirExists(wt.Path) {
 			t.Fatalf("expected worktree for %s", want)
 		}
 	}
-	// Dry run also shows the next free name instead of reopening.
-	if out, err := launch(true, "fix the flaky test"); err != nil || !strings.Contains(out, "you/fix-the-flaky-test-3") {
+	// Dry run shows a new name instead of reopening.
+	if out, err := launch(true, "fix the flaky test"); err != nil || !regexp.MustCompile(`you/fix-the-flaky-test-[a-z][a-z0-9]{3} `).MatchString(out) {
 		t.Errorf("dry run = %v, out:\n%s", err, out)
 	}
 
@@ -1740,10 +1747,15 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 			t.Errorf("concurrent launch failed: %v", err)
 		}
 	}
-	for _, want := range []string{"you/same-concurrent-prompt", "you/same-concurrent-prompt-2", "you/same-concurrent-prompt-3"} {
-		if wt := r.FindWorktree(want); wt == nil || !config.DirExists(wt.Path) {
-			t.Errorf("missing concurrent worktree for %s", want)
+	wts, _ := r.Worktrees()
+	count := 0
+	for _, wt := range wts {
+		if regexp.MustCompile(`/same-concurrent-prompt-[a-z][a-z0-9]{3}$`).MatchString(wt.Path) && config.DirExists(wt.Path) {
+			count++
 		}
+	}
+	if count != n {
+		t.Errorf("concurrent worktrees = %d, want %d", count, n)
 	}
 }
 
