@@ -24,6 +24,7 @@ type PoolConfig struct {
 	MaxAgents  int      `toml:"max_agents,omitempty"`  // per machine (0: no limit, and then one machine takes all)
 	MaxWorking int      `toml:"max_working,omitempty"` // per machine
 	Repos      []string `toml:"repos,omitempty"`       // the repos it makes machines for (default: all)
+	Test       []string `toml:"test,omitempty"`        // times of day ("03:00") the watch service tests the pool: makes, checks and deletes a machine
 }
 
 // Default times of a pool.
@@ -37,6 +38,25 @@ func (p PoolConfig) IdleTime() time.Duration { return poolTime(p.Idle, PoolIdle)
 
 // BootTime is how long a new machine may take to be there.
 func (p PoolConfig) BootTime() time.Duration { return poolTime(p.Boot, PoolBoot) }
+
+// LastTestAt is the latest of the pool's test times at or before now (today
+// or yesterday), or zero without test times.
+func (p PoolConfig) LastTestAt(now time.Time) time.Time {
+	var best time.Time
+	for _, at := range p.Test {
+		t, err := time.Parse("15:04", at)
+		if err != nil {
+			continue
+		}
+		for day := 0; day >= -1; day-- {
+			c := time.Date(now.Year(), now.Month(), now.Day()+day, t.Hour(), t.Minute(), 0, 0, now.Location())
+			if !c.After(now) && c.After(best) {
+				best = c
+			}
+		}
+	}
+	return best
+}
 
 func poolTime(s string, def time.Duration) time.Duration {
 	if d, err := time.ParseDuration(s); err == nil && d > 0 {
@@ -58,6 +78,11 @@ func checkPool(name string, p PoolConfig) error {
 	}
 	if p.MaxAgents < 0 || p.MaxWorking < 0 {
 		return fmt.Errorf("pools.%s: max_agents and max_working cannot be below 0", name)
+	}
+	for _, at := range p.Test {
+		if _, err := time.Parse("15:04", at); err != nil {
+			return fmt.Errorf("pools.%s: test = %q: times of day like \"03:00\"", name, at)
+		}
 	}
 	for key, s := range map[string]string{"idle": p.Idle, "boot": p.Boot} {
 		if s == "" {

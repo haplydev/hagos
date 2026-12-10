@@ -91,3 +91,25 @@ func TestRemoveTopKey(t *testing.T) {
 		t.Errorf("RemoveTopKey =\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestPoolLastTestAt(t *testing.T) {
+	loc := time.FixedZone("x", 3600)
+	p := PoolConfig{Test: []string{"03:00", "15:30"}}
+	for _, c := range []struct{ now, want string }{
+		{"2026-12-10 02:59", "2026-12-09 15:30"}, // before today's first: yesterday's last
+		{"2026-12-10 03:00", "2026-12-10 03:00"},
+		{"2026-12-10 12:00", "2026-12-10 03:00"},
+		{"2026-12-10 23:00", "2026-12-10 15:30"},
+	} {
+		now, _ := time.ParseInLocation("2006-01-02 15:04", c.now, loc)
+		if got := p.LastTestAt(now).Format("2006-01-02 15:04"); got != c.want {
+			t.Errorf("at %s: %s, want %s", c.now, got, c.want)
+		}
+	}
+	if !(PoolConfig{}).LastTestAt(time.Now()).IsZero() {
+		t.Error("no test times: not zero")
+	}
+	if err := checkPool("cloud", PoolConfig{Create: "c", Destroy: "d", Max: 1, Test: []string{"3am"}}); err == nil || !strings.Contains(err.Error(), "test") {
+		t.Errorf("bad test time: %v", err)
+	}
+}

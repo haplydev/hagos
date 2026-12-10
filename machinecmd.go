@@ -30,7 +30,9 @@ const machineUsage = `usage:
   hagos machine sync [name|--all]          push this Hagos, config and tokens
   hagos machine remove <name> [--force] [--purge]
   hagos machine tokens <account> [--show]  store the tokens machines with
-                                              this account get`
+                                              this account get
+  hagos machine test <pool>                make a machine with the pool, check
+                                              it (doctor, Claude, gh) and delete it`
 
 func (a *app) machineCmd(args []string) error {
 	if len(args) == 0 {
@@ -49,6 +51,8 @@ func (a *app) machineCmd(args []string) error {
 		return a.machineRemove(args[1:])
 	case "tokens":
 		return a.machineTokens(args[1:])
+	case "test":
+		return a.machineTest(args[1:])
 	}
 	return errors.New(machineUsage)
 }

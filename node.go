@@ -55,6 +55,8 @@ func (a *app) node(args []string) error {
 		return nodeSecrets()
 	case "setup":
 		return a.nodeSetup()
+	case "selftest":
+		return a.nodeSelftest()
 	case "clone":
 		return a.nodeClone(args[1:])
 	case "lost-work":
