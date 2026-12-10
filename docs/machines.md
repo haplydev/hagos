@@ -109,6 +109,20 @@ A pool machine with no agents and no worktrees for `idle` is asked if it has giv
 
 Examples, each with `create` and `destroy`: [Hetzner](../examples/pools/hetzner.sh) (with a list of types and places to try, as Hetzner is often full), [Docker](../examples/pools/docker.sh), [Fly](../examples/pools/fly.sh) and [Modal](../examples/pools/modal-pool.py) (all with [container-boot.sh](../examples/pools/container-boot.sh)). Each `destroy` deletes only a machine with the label (on Fly: the metadata; on Modal: the tags) `hagos-pool=<pool>`, so servers, containers, Fly Machines and Modal Sandboxes that are not the pool's are safe next to them. Modal runs the script with `uv` and your Modal login (`modal setup`). A Sandbox has no TUN device, so it is on the tailnet in userspace mode and joins with `--tunnel` (below). It lives 24 hours at most: Modal stops it then, also with work in it. It runs anywhere, mostly in the US, unless you set `MODAL_REGION` (`eu` keeps it in the EU, at 1.15x the price). It costs about $0.14 per CPU core and $0.024 per GiB of memory each hour (the script's defaults: about $0.19 an hour when idle). Fly needs an app for the machines (`fly apps create`), named in `FLY_APP`, and an org on Pay As You Go: a new org may only get shared CPUs at first (`FLY_VM_SIZE=shared-cpu-4x FLY_VM_MEMORY=4096`). Each machine gets its own single-use Tailscale key from [tailscale-key.sh](../examples/pools/tailscale-key.sh), made with your Tailscale API key or OAuth client.
 
+**Your own copy of the scripts.** The scripts in [examples/pools](../examples/pools/) are examples: Hagos does not run them from the repo. Copy the ones you use, with `tailscale-key.sh` and `container-boot.sh` next to them, to `~/.config/hagos/pools/` on the hub, and point `create` and `destroy` there. A copy does not follow the repo: after an update of Hagos that changed a script you use, copy it again (`diff` tells you). Keep what is yours out of the scripts, so a copy stays the same as the example: settings go in the env of the command in `config.toml`, and tokens in the tools' own logins or your env.
+
+```toml
+[pools.hetzner]
+create  = "HCLOUD_CONTEXT=hagos-pool ~/.config/hagos/pools/hetzner.sh create"   # hcloud context: the Hetzner project of the pool
+destroy = "HCLOUD_CONTEXT=hagos-pool ~/.config/hagos/pools/hetzner.sh destroy"
+
+[pools.modal]
+create  = "MODAL_REGION=eu ~/.config/hagos/pools/modal-pool.py create"
+destroy = "~/.config/hagos/pools/modal-pool.py destroy"
+```
+
+Give the pool a cloud project of its own (a Hetzner project, a Fly app, a Modal workspace or app) when you can: its token then cannot touch your other servers. For Hetzner, make a token in the new project, `hcloud context create <name>` (then `hcloud context use` your old one again), and create the firewall there (`hcloud firewall create --name agent-vm-no-inbound`, no rules).
+
 ## Node API, tunnels and headless backends
 
 **Node API.** `machine add` and `machine sync` tell a machine which hub this is: its node on your tailnet. The watch service there then serves a small HTTP API on its tailnet address, port 8401, to those hubs only (`tailscale whois` says which node calls). The hub uses it for the watch service's stream of events (server-sent events, which also carry the rows of `list` and the room for placement), `machine list`, asking for room before a start, the files of `--attach` and the phone's photos when work starts there, and the phone app's view of the agents there. When a machine has no API (an older Hagos, no Tailscale, or a Tailscale ACL that does not let the hub reach port 8401: allow `tcp:8401` to `tag:agent-vm` next to ssh) or it does not answer, the hub uses ssh as before, and tries the API again 30 seconds later when nothing listened there (its watch service starting again), else 10 minutes later; `hagos machine list` shows which one (`VIA`) and why. Commands with a terminal (`go`, `ship`, `destroy`, starting work) and the apps on local names still go over ssh. `hagos machine remove --purge` also takes the hubs off the machine.
