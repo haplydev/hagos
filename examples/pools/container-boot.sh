@@ -14,7 +14,14 @@
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
-apt-get install -yq --no-install-recommends ca-certificates curl git gh jq ripgrep build-essential unzip sudo procps
+apt-get install -yq --no-install-recommends ca-certificates curl git jq ripgrep build-essential unzip sudo procps
+# gh from GitHub's own apt repo: Ubuntu's is too old (gh pr edit fails).
+install -d -m 755 /etc/apt/keyrings
+curl -fsSL -o /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg
+chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" >/etc/apt/sources.list.d/github-cli.list
+apt-get update -q
+apt-get install -yq --no-install-recommends gh
 curl -fsSL https://tailscale.com/install.sh | sh
 tailscaled --state=mem: >/var/log/tailscaled.log 2>&1 &
 tailscale up --auth-key="$TS_AUTHKEY" --ssh --hostname="$HAGOS_NAME"
