@@ -773,7 +773,7 @@ body.on-route .train { opacity: 1; }
       <ul class="facts">
         <li><span class="lamp green"></span><span><b>This Mac first.</b> Agents run here by default. Set <code>max_working</code>, and the rest wait in <code>hagos queue</code>.</span></li>
         <li><span class="lamp green"></span><span><b>Your own machines.</b> <code>hagos machine add dev@vm-1</code> sets up a Linux box or VM over ssh. <code>machine invite</code> lets machines join by themselves.</span></li>
-        <li><span class="lamp amber"></span><span><b>Cloud when you need it.</b> Pools on Hetzner, Fly or Docker boot a machine when work waits, and delete it when it is idle.</span></li>
+        <li><span class="lamp amber"></span><span><b>Cloud when you need it.</b> Pools on Hetzner, Fly, Modal or Docker boot a machine when work waits, and delete it when it is idle.</span></li>
         <li><span class="lamp blue"></span><span><b>One list for all.</b> <code>hagos list</code> and the phone show every agent on every machine. <code>--on vm-1</code>, <code>--on hetzner</code> or <code>--on any</code> picks where work goes.</span></li>
         <li><span class="lamp green"></span><span><b>Nothing lost.</b> Work is backed up to origin, so <code>hagos resume</code> goes on if a VM disappears.</span></li>
       </ul>
@@ -1100,7 +1100,7 @@ deps    at 01:15 on sat  in 2d   -          -      <span class="n">nothing</span
       <div class="box">
         <span class="plate" style="align-self:flex-start">Fleet, pools &amp; queue</span>
         <h3>More than one station</h3>
-        <p>Add Linux VMs with <code>machine add</code>, or let short-lived machines join themselves with <code>machine invite</code>. When every machine is full, work queues up and auto-scaling pools (Hetzner, Fly, Docker) boot new machines and tear them down when idle. Work is backed up to origin so <code>hagos resume</code> picks up even if a VM disappears, and <code>account</code> keeps work repos on work machines.</p>
+        <p>Add Linux VMs with <code>machine add</code>, or let short-lived machines join themselves with <code>machine invite</code>. When every machine is full, work queues up and auto-scaling pools (Hetzner, Fly, Modal, Docker) boot new machines and tear them down when idle. Work is backed up to origin so <code>hagos resume</code> picks up even if a VM disappears, and <code>account</code> keeps work repos on work machines.</p>
 <pre class="code"><span class="p">$</span> hagos machine add dev@vm-1 --group hetzner
 <span class="p">$</span> hagos --on hetzner ENG-123
 <span class="c">→ vm-2 (3/8 agents, load 1.2)</span></pre>
