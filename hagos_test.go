@@ -1604,6 +1604,15 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/fresh", wtRoot, true); got != "you/fresh" {
 		t.Errorf("free name: %q", got)
 	}
+	// A fresh run always gets a unique string, also when the name is free,
+	// and two runs get two names.
+	f1, f2 := a.freeBranch("you/fresh", wtRoot, false), a.freeBranch("you/fresh", wtRoot, false)
+	if !suffixed(f1, "you/fresh") || f1 == f2 {
+		t.Errorf("fresh names: %q, %q", f1, f2)
+	}
+	if got := a.freeBranch(long, wtRoot, false); config.Slugify(got, 60) != got || !strings.HasPrefix(got, "hans-kristian-eng-1234") || !uniqueTail.MatchString(got) {
+		t.Errorf("long fresh name: %q", got)
+	}
 	// Taken in lib, and origin has an old branch -2: skip both.
 	if got := a.freeBranch("you/browser-test", wtRoot, true); got != "you/browser-test-3" {
 		t.Errorf("taken in another repo: %q", got)
@@ -1612,13 +1621,13 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/old-work", wtRoot, true); got != "you/old-work" {
 		t.Errorf("old branch (reopen): %q", got)
 	}
-	if got := a.freeBranch("you/old-work", wtRoot, false); got != "you/old-work-2" {
+	if got := a.freeBranch("you/old-work", wtRoot, false); !suffixed(got, "you/old-work") {
 		t.Errorf("old branch (fresh): %q", got)
 	}
 	if got := a.freeBranch("you/remote-work", wtRoot, true); got != "you/remote-work" {
 		t.Errorf("branch on origin (reopen): %q", got)
 	}
-	if got := a.freeBranch("you/remote-work", wtRoot, false); got != "you/remote-work-2" {
+	if got := a.freeBranch("you/remote-work", wtRoot, false); !suffixed(got, "you/remote-work") {
 		t.Errorf("branch on origin (fresh): %q", got)
 	}
 	if got := a.freeBranch("you/gone", wtRoot, true); got != "you/gone" {
@@ -1633,8 +1642,8 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/browser-test", wtRoot, true); got != first {
 		t.Errorf("second run (reopen): %q, want %q", got, first)
 	}
-	if got := a.freeBranch("you/browser-test", wtRoot, false); got != "you/browser-test-4" {
-		t.Errorf("second run (fresh): %q, want you/browser-test-4", got)
+	if got := a.freeBranch("you/browser-test", wtRoot, false); !suffixed(got, "you/browser-test") {
+		t.Errorf("second run (fresh): %q, want a unique suffix", got)
 	}
 	// A prefix without a slash is kept as it is.
 	run(lib, "worktree", "add", "-q", "-b", "HK_eng-1-fix", filepath.Join(lib, ".worktrees", "hk-eng-1-fix"))
@@ -1647,6 +1656,12 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/leftover", wtRoot, true); got != "you/leftover-2" {
 		t.Errorf("folder in the way: %q", got)
 	}
+}
+
+var uniqueTail = regexp.MustCompile(`-[a-z]{2}[0-9]{2}$`)
+
+func suffixed(got, base string) bool {
+	return strings.HasPrefix(got, base+"-") && len(got) == len(base)+5 && uniqueTail.MatchString(got)
 }
 
 func TestEqualPromptsRenameWorktrees(t *testing.T) {
@@ -1681,22 +1696,29 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 		return out, launchErr
 	}
 
-	// Running the same prompt twice sequentially makes two distinct worktrees.
-	for _, want := range []string{"you/fix-the-flaky-test", "you/fix-the-flaky-test-2"} {
+	// Running the same prompt twice sequentially makes two distinct worktrees,
+	// each with a unique string on the name.
+	seen := map[string]bool{}
+	for range 2 {
 		_, err := launch(false, "fix the flaky test")
 		if !errors.Is(err, stop) {
-			t.Fatalf("launch for %s: %v", want, err)
+			t.Fatalf("launch: %v", err)
 		}
-		slug := strings.TrimPrefix(want, "you/")
-		if !strings.Contains(err.Error(), "hagos destroy "+slug) {
-			t.Errorf("error after worktree creation missing destroy hint: %v", err)
+		m := regexp.MustCompile(`hagos destroy (fix-the-flaky-test-[a-z]{2}[0-9]{2})`).FindStringSubmatch(err.Error())
+		if m == nil {
+			t.Fatalf("error after worktree creation missing destroy hint: %v", err)
 		}
+		want := "you/" + m[1]
+		if seen[want] {
+			t.Fatalf("name %s used twice", want)
+		}
+		seen[want] = true
 		if wt := r.FindWorktree(want); wt == nil || !config.DirExists(wt.Path) {
 			t.Fatalf("expected worktree for %s", want)
 		}
 	}
-	// Dry run also shows the next free name instead of reopening.
-	if out, err := launch(true, "fix the flaky test"); err != nil || !strings.Contains(out, "you/fix-the-flaky-test-3") {
+	// Dry run shows a new name instead of reopening.
+	if out, err := launch(true, "fix the flaky test"); err != nil || !regexp.MustCompile(`you/fix-the-flaky-test-[a-z]{2}[0-9]{2} `).MatchString(out) {
 		t.Errorf("dry run = %v, out:\n%s", err, out)
 	}
 
@@ -1725,10 +1747,15 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 			t.Errorf("concurrent launch failed: %v", err)
 		}
 	}
-	for _, want := range []string{"you/same-concurrent-prompt", "you/same-concurrent-prompt-2", "you/same-concurrent-prompt-3"} {
-		if wt := r.FindWorktree(want); wt == nil || !config.DirExists(wt.Path) {
-			t.Errorf("missing concurrent worktree for %s", want)
+	wts, _ := r.Worktrees()
+	count := 0
+	for _, wt := range wts {
+		if regexp.MustCompile(`/same-concurrent-prompt-[a-z]{2}[0-9]{2}$`).MatchString(wt.Path) && config.DirExists(wt.Path) {
+			count++
 		}
+	}
+	if count != n {
+		t.Errorf("concurrent worktrees = %d, want %d", count, n)
 	}
 }
 
@@ -1871,5 +1898,18 @@ func TestDoctorReviewHarness(t *testing.T) {
 	out = captureStdout(t, func() { kinds = d.checkHarnesses(cfg) })
 	if d.fails != 1 || !slices.Equal(kinds, []string{"claude", "codex"}) {
 		t.Errorf("auto_review on: fails %d, kinds %v\n%s", d.fails, kinds, out)
+	}
+}
+
+// A long name that ends in a 4-letter word is cut as before; only the
+// unique suffix is kept.
+func TestAgentBaseNameKeepsOnlyUniqueSuffix(t *testing.T) {
+	word := agentBaseName("hans-kristian-eng-1234-fix-the-checkout-flow-when-the-cart-page")
+	if word != "hans-kristian-eng-1234-fix" {
+		t.Errorf("a word was kept as a suffix: %q", word)
+	}
+	a := agentBaseName("two-equal-prompts-started-from-the-ab12")
+	if !strings.HasSuffix(a, "-ab12") || len(a) > 28 {
+		t.Errorf("unique suffix lost: %q", a)
 	}
 }

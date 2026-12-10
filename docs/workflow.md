@@ -12,7 +12,7 @@ When you run `hagos <task>`:
 4. When the repo lists its tools for [mise](https://mise.jdx.dev) (`mise.toml`, `.tool-versions`; see [Tools](configuration.md#tools)), runs `mise install`. Then runs the `prepare` commands in your terminal. Nothing in Herdr has opened a shell there yet, so shell hooks (mise, direnv) see a ready worktree.
 5. Opens the worktree in Herdr with tabs that have the port env set: one named after the agent (`claude`, `codex`, ...) running it with the task prompt, `shell`, which runs the `setup` commands, and `diff`, which runs [hunk](https://github.com/modem-dev/hunk) (when installed) on everything the branch changed: commits, uncommitted edits and new files. It reloads as files change, and the watch service moves its base when the branch is rebased. Hagos returns before the agent is ready; you get a notification if it does not start or waits at a trust or login prompt.
 
-Running `hagos ENG-123` again reuses the worktree and points you to the running agent; free-text prompts start a new worktree each time (`-2`, `-3`, ...). Hagos never writes files or ports into your main checkout.
+Running `hagos ENG-123` again reuses the worktree and points you to the running agent; free-text prompts start a new worktree each time (with a short unique string, `-ab12`). Hagos never writes files or ports into your main checkout.
 
 ## Issue IDs
 
@@ -37,7 +37,7 @@ Inside a worktree (or any folder in it) you never need the name: `dev`, `review`
 
 Outside a worktree, leave out the name and these commands (and `go`) open an fzf picker with your worktrees (name, repo, status, description) and a live preview of the agent's screen.
 
-A new worktree gets `-2`, `-3` and so on when its name is taken in any repo, so this rarely happens. It still can with `-b`, which keeps the name you give. When two repos have a worktree with the same name, write `repo/name` (`myapp/browser-test`). Without it, Hagos takes the one in the repo you are in, and otherwise lets you pick.
+A new worktree from a prompt gets a short unique string on its name, so this rarely happens. It still can with `-b`, which keeps the name you give. When two repos have a worktree with the same name, write `repo/name` (`myapp/browser-test`). Without it, Hagos takes the one in the repo you are in, and otherwise lets you pick.
 
 ## Harness and model
 
