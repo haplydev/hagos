@@ -10,6 +10,8 @@ Config files, per-worktree options, port allocation, shell completion, `hagos do
 
 Config lives in `~/.config/hagos/config.toml` (top level for all repos, `[repos.<name>]` sections per repo) and `<repo>/.hagos.toml`, which wins. One worktree can have its own options on top (`-c`, below). See [`examples/config.toml`](../examples/config.toml) for all keys and an example repo setup. Keep your own repo setups in the home folder config, not in this repo.
 
+A repo's home config can also have a file of its own: `~/.config/hagos/repos/<name>.toml`, with the keys of `[repos.<name>]` at its top level (`[ports]` in place of `[repos.<name>.ports]`), as in `.hagos.toml`. It is the same as the section in `config.toml`, so a repo has one or the other, not both. Plugins and pools stay at the top level of `config.toml`. Once the `repos` folder is there, `hagos config init` and `hagos loop add` write a new repo to its own file. Machine sync sends the files along as `[repos.<name>]` sections.
+
 ### Options for one worktree (`-c`)
 
 `-c key=value` sets a config option for the new worktree only, like `git -c`. Repeat it for more:

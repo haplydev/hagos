@@ -627,6 +627,56 @@ prompt = "Improve the UX."
 	}
 }
 
+// A repo with a file of its own in ~/.config/hagos/repos gets its loops there.
+func TestLoopAddRemoveRepoFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "hagos", "repos"), 0o755)
+	os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("harness = \"claude\"\n"), 0o644)
+	path := filepath.Join(home, "hagos", "repos", "myrepo.toml")
+	orig := "harness = \"codex\"\n"
+	os.WriteFile(path, []byte(orig), 0o644)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("[loops.ux]\nevery = \"24h\"\nprompt = \"Improve the UX.\"\n"), 0o644)
+	r := &git.Repo{Primary: repo, Name: "myrepo"}
+	read := func() string { b, _ := os.ReadFile(path); return string(b) }
+
+	if _, err := Turn(r, "ux", true, false); err != nil {
+		t.Fatal(err)
+	}
+	if read() != orig+"\n[loops.ux]\non = true\n" {
+		t.Errorf("add:\n%s", read())
+	}
+	if names := RepoNames(); len(names) != 1 || names[0] != "myrepo" {
+		t.Errorf("RepoNames = %v", names)
+	}
+	if _, err := Turn(r, "ux", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if read() != orig {
+		t.Errorf("remove:\n%q", read())
+	}
+
+	// A new repo gets a file of its own, with no blank first line.
+	r.Name = "new.repo"
+	path = filepath.Join(home, "hagos", "repos", "new.repo.toml")
+	if _, err := Turn(r, "ux", true, false); err != nil {
+		t.Fatal(err)
+	}
+	if read() != "[loops.ux]\non = true\n" {
+		t.Errorf("new:\n%q", read())
+	}
+	cfg, err := config.Load(r)
+	if err != nil || !cfg.Loops["ux"].IsOn() {
+		t.Errorf("new: loop ux is not on (%v)", err)
+	}
+	// Remove asks first when the table sets more, naming it as in the file.
+	os.WriteFile(path, []byte("[loops.ux]\non = true\nevery = \"1h\"\n"), 0o644)
+	if _, err := Turn(r, "ux", false, false); err == nil || !strings.Contains(err.Error(), "[loops.ux] in") {
+		t.Errorf("remove with more keys: %v", err)
+	}
+}
+
 func TestLoopTemplate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)

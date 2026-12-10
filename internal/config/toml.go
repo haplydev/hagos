@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -129,23 +130,55 @@ func InString(ranges [][2]int, i int) bool {
 // SectionBounds finds [repos.<name>] and its sub-tables in config text,
 // including the comment lines right above it.
 func SectionBounds(text, name string) (start, end int, ok bool) {
-	return TableBounds(text, "repos."+name)
+	return TableBounds(text, "repos."+TOMLKey(name))
 }
 
-// TableBounds finds the [prefix] table and its subtables in text.
+// KeyParts splits a dotted TOML key into its parts, keeping quoted parts
+// whole: repos."hagos.dev".ports is repos, hagos.dev, ports.
+func KeyParts(key string) []string {
+	var parts []string
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(key); i++ {
+		switch c := key[i]; {
+		case quote == '"' && c == '\\' && i+1 < len(key):
+			i++
+			b.WriteByte(key[i])
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != 0:
+			b.WriteByte(c)
+		case c == '"' || c == '\'':
+			quote = c
+		case c == '.':
+			parts = append(parts, b.String())
+			b.Reset()
+		case c != ' ' && c != '\t':
+			b.WriteByte(c)
+		}
+	}
+	return append(parts, b.String())
+}
+
+// underTable reports whether header key is the table prefix or one of
+// its subtables (both as KeyParts).
+func underTable(key, prefix []string) bool {
+	return len(key) >= len(prefix) && slices.Equal(key[:len(prefix)], prefix)
+}
+
+// TableBounds finds the [prefix] table and its subtables in text. Keys are
+// compared by their parts, so [repos."hagos.dev"] is not under [repos.hagos].
 func TableBounds(text, prefix string) (start, end int, ok bool) {
-	prefix = strings.ReplaceAll(prefix, `"`, "") // [machines."10.0.0.1"] is machines.10.0.0.1
+	want := KeyParts(prefix)
 	locs := HeaderLocs(text)
 	for i, loc := range locs {
-		key := strings.ReplaceAll(text[loc[2]:loc[3]], `"`, "")
-		if key != prefix {
+		if !slices.Equal(KeyParts(text[loc[2]:loc[3]]), want) {
 			continue
 		}
 		// The match can take blank lines above the header along; start at its line.
 		start, end = strings.LastIndex(text[:loc[0]+strings.Index(text[loc[0]:], "[")], "\n")+1, len(text)
 		for _, next := range locs[i+1:] {
-			k := strings.ReplaceAll(text[next[2]:next[3]], `"`, "")
-			if k != prefix && !strings.HasPrefix(k, prefix+".") {
+			if !underTable(KeyParts(text[next[2]:next[3]]), want) {
 				end = next[0]
 				break
 			}
@@ -182,7 +215,7 @@ func RepoSection(text, name string) string {
 
 // ReplaceSection replaces or appends [repos.<name>] in text.
 func ReplaceSection(text, name, section string) string {
-	return ReplaceTable(text, "repos."+name, section)
+	return ReplaceTable(text, "repos."+TOMLKey(name), section)
 }
 
 // ReplaceTable puts section in place of the [prefix] table, or at the end.
@@ -199,7 +232,7 @@ func ReplaceTable(text, prefix, section string) string {
 
 // RemoveSection removes [repos.<name>] and its subtables from text.
 func RemoveSection(text, name string) string {
-	return RemoveTable(text, "repos."+name)
+	return RemoveTable(text, "repos."+TOMLKey(name))
 }
 
 // RemoveTable takes the [prefix] table and its subtables out of text.
@@ -224,8 +257,8 @@ func RemovePools(text string) string {
 	for again := true; again; {
 		again = false
 		for _, loc := range HeaderLocs(text) {
-			key := strings.ReplaceAll(text[loc[2]:loc[3]], `"`, "")
-			if key == "pools" || strings.HasPrefix(key, "pools.") {
+			key := text[loc[2]:loc[3]]
+			if KeyParts(key)[0] == "pools" {
 				text, again = RemoveTable(text, key), true
 				break
 			}
@@ -271,7 +304,7 @@ func SectionNames(text string) []string {
 	var names []string
 	seen := map[string]bool{}
 	for _, loc := range HeaderLocs(text) {
-		parts := strings.SplitN(strings.Trim(text[loc[2]:loc[3]], `"`), ".", 3)
+		parts := KeyParts(text[loc[2]:loc[3]])
 		if len(parts) >= 2 && parts[0] == "repos" && !seen[parts[1]] {
 			seen[parts[1]] = true
 			names = append(names, parts[1])
@@ -282,14 +315,18 @@ func SectionNames(text string) []string {
 
 // ToLocal turns a [repos.<name>] section into a stand-alone .hagos.toml.
 func ToLocal(section, name string) string {
-	prefix := "repos." + name
+	prefix := []string{"repos", name}
 	return ReplaceHeaders(section, func(h, key string) string {
-		key = strings.Trim(key, `"`)
+		parts := KeyParts(key)
 		switch {
-		case key == prefix:
+		case slices.Equal(parts, prefix):
 			return keepSpace(h, "# hagos config for "+name)
-		case strings.HasPrefix(key, prefix+"."):
-			return keepSpace(h, "["+strings.TrimPrefix(key, prefix+".")+"]")
+		case underTable(parts, prefix):
+			rest := parts[len(prefix):]
+			for i, p := range rest {
+				rest[i] = TOMLKey(p)
+			}
+			return keepSpace(h, "["+strings.Join(rest, ".")+"]")
 		}
 		return h
 	})
@@ -297,7 +334,7 @@ func ToLocal(section, name string) string {
 
 // FromLocal turns a stand-alone .hagos.toml into a [repos.<name>] section.
 func FromLocal(text, name string) string {
-	prefix := "repos." + name
+	prefix := "repos." + TOMLKey(name)
 	text = strings.Replace(text, "# hagos config for "+name+"\n", "", 1)
 	text = ReplaceHeaders(text, func(h, key string) string {
 		return strings.Replace(h, key, prefix+"."+key, 1)

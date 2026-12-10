@@ -98,6 +98,7 @@ type Config struct {
 	PortsSet bool   `toml:"-"` // true when some layer defined [ports], which turns off auto-detection
 	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.hagos.toml) or "worktree" (-c)
 	table    string // the section being applied, like "repos.app" ("" for the top level)
+	file     string // the repo file being applied, like "repos/app.toml" ("" for the others)
 }
 
 // Default returns the default Config before any files are applied.
@@ -163,7 +164,7 @@ func Load(r *git.Repo) (Config, error) {
 	cfg := Default()
 
 	cfg.layer = "hub"
-	if err := cfg.applyHome(filepath.Join(ConfigHome(), HubConfigFile), r); err != nil {
+	if _, err := cfg.applyHome(filepath.Join(ConfigHome(), HubConfigFile), r); err != nil {
 		return cfg, err
 	}
 	// Plugins come from the machine whose own config has them, not from
@@ -175,7 +176,11 @@ func Load(r *git.Repo) (Config, error) {
 	cfg.Pools = nil
 	cfg.APIListen = ""
 	cfg.layer = "own"
-	if err := cfg.applyHome(filepath.Join(ConfigHome(), "config.toml"), r); err != nil {
+	inHome, err := cfg.applyHome(filepath.Join(ConfigHome(), "config.toml"), r)
+	if err != nil {
+		return cfg, err
+	}
+	if err := cfg.applyRepoFiles(r, inHome); err != nil {
 		return cfg, err
 	}
 	if r.Primary == "" {
@@ -218,64 +223,65 @@ func (cfg *Config) loopTemplates() {
 }
 
 // applyHome applies a home config file (missing is fine): its top level,
-// then the [repos.<name>] section for r.
-func (cfg *Config) applyHome(global string, r *git.Repo) error {
+// then the [repos.<name>] section for r. It gives the names of all its
+// [repos.<name>] sections.
+func (cfg *Config) applyHome(global string, r *git.Repo) ([]string, error) {
 	data, err := os.ReadFile(global)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	var raw map[string]toml.Primitive
 	md, err := toml.Decode(string(data), &raw)
 	if err != nil {
-		return fmt.Errorf("%s: %w", global, err)
+		return nil, fmt.Errorf("%s: %w", global, err)
 	}
 	if _, ok := raw["loops"]; ok {
-		return fmt.Errorf("%s: loops belong to a repo: [repos.<name>.loops.<loop>]", global)
+		return nil, fmt.Errorf("%s: loops belong to a repo: [repos.<name>.loops.<loop>]", global)
 	}
 	if _, ok := raw["pools"]; ok && cfg.layer != "hub" && poolsOutsideTables(string(data)) {
 		// The config the hub gives its machines leaves pools out by their
 		// tables (RemovePools); a pool written another way would go along,
 		// commands and their secrets too.
-		return fmt.Errorf("%s: write each pool as a [pools.<name>] table, not as pools.<name>.key = ... or an inline table", global)
+		return nil, fmt.Errorf("%s: write each pool as a [pools.<name>] table, not as pools.<name>.key = ... or an inline table", global)
 	}
 	if err := cfg.apply(md, raw); err != nil {
-		return fmt.Errorf("%s: %w", global, err)
+		return nil, fmt.Errorf("%s: %w", global, err)
 	}
 	cfg.Sources = append(cfg.Sources, global)
 	p, ok := raw["repos"]
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	var repos map[string]map[string]toml.Primitive
-	if err := md.PrimitiveDecode(p, &repos); err != nil {
-		return fmt.Errorf("%s: repos: %w", global, err)
+	var tables map[string]map[string]toml.Primitive
+	if err := md.PrimitiveDecode(p, &tables); err != nil {
+		return nil, fmt.Errorf("%s: repos: %w", global, err)
 	}
-	for _, name := range SortedKeys(repos) {
-		if p, ok := repos[name]["path"]; ok {
+	for _, name := range SortedKeys(tables) {
+		if p, ok := tables[name]["path"]; ok {
 			var path string
 			if err := md.PrimitiveDecode(p, &path); err == nil {
 				cfg.RepoPaths = append(cfg.RepoPaths, path)
 			}
 		}
 	}
-	for _, name := range SortedKeys(repos) {
-		if _, ok := repos[name]["plugins"]; ok {
-			return fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
+	for _, name := range SortedKeys(tables) {
+		if _, ok := tables[name]["plugins"]; ok {
+			return nil, fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
 		}
-		if _, ok := repos[name]["pools"]; ok {
-			return fmt.Errorf("%s: repos.%s: pools are for all repos: put [pools.<name>] at the top level (repos = [...] in it limits a pool to some repos)", global, name)
+		if _, ok := tables[name]["pools"]; ok {
+			return nil, fmt.Errorf("%s: repos.%s: pools are for all repos: put [pools.<name>] at the top level (repos = [...] in it limits a pool to some repos)", global, name)
 		}
 	}
-	if rc, ok := repos[r.Name]; ok && r.Name != "" {
+	if rc, ok := tables[r.Name]; ok && r.Name != "" {
 		cfg.table = "repos." + r.Name
 		err := cfg.apply(md, rc)
 		cfg.table = ""
 		if err != nil {
-			return fmt.Errorf("%s: repos.%s: %w", global, r.Name, err)
+			return nil, fmt.Errorf("%s: repos.%s: %w", global, r.Name, err)
 		}
 		cfg.Sources = append(cfg.Sources, global+" [repos."+r.Name+"]")
 	}
-	return nil
+	return SortedKeys(tables), nil
 }
 
 // removed are keys that went in 2026-12 (#146), and what to write

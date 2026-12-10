@@ -507,13 +507,15 @@ type Finder struct {
 // RepoNames lists the repos whose home config has loops.
 func RepoNames() []string {
 	names := map[string]bool{}
-	for _, f := range []string{config.HubConfigFile, "config.toml"} {
+	hub, _ := os.ReadFile(filepath.Join(config.ConfigHome(), config.HubConfigFile))
+	own, _ := config.HomeText() // config.toml and the repo files
+	for _, text := range []string{string(hub), own} {
 		var raw struct {
 			Repos map[string]struct {
 				Loops map[string]any `toml:"loops"`
 			} `toml:"repos"`
 		}
-		if _, err := toml.DecodeFile(filepath.Join(config.ConfigHome(), f), &raw); err != nil {
+		if _, err := toml.Decode(text, &raw); err != nil {
 			continue
 		}
 		for name, rc := range raw.Repos {
@@ -1236,12 +1238,16 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 		return "", fmt.Errorf("%s has no loop called %s; %s", r.Name, name, strings.Join(has, "; "))
 	}
 
-	path := filepath.Join(config.ConfigHome(), "config.toml")
+	path, own := config.HomeRepoFile(r.Name)
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
-	text, table, parent := string(data), "repos."+config.TOMLKey(r.Name)+".loops."+config.TOMLKey(name), "repos."+config.TOMLKey(r.Name)
+	text := string(data)
+	if own { // edit it as the [repos.<name>] it stands for
+		text = config.FromLocal(text, r.Name)
+	}
+	table, parent := "repos."+config.TOMLKey(r.Name)+".loops."+config.TOMLKey(name), "repos."+config.TOMLKey(r.Name)
 	switch {
 	case on && !ok:
 		text = addTable(text, table, parent, "prompt_file = "+config.TOMLString(filepath.ToSlash(templateFile)))
@@ -1253,14 +1259,28 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 		s, e, found := config.TableBounds(text, table)
 		if !found {
 			if l.IsOn() {
-				return "", fmt.Errorf("%s is on in %s, which machine sync writes; take it out of the config.toml on the Mac that syncs", key, config.HubConfigFile)
+				return "", fmt.Errorf("%s is on in %s, which machine sync writes; take it out of the home config on the Mac that syncs", key, config.HubConfigFile)
 			}
 			return key + " is not on", nil
 		}
 		if more := loopKeys(text[s:e], r.Name, name); len(more) > 0 && !force {
-			return "", &KeysError{Msg: fmt.Sprintf("[%s] in %s also sets %s", table, config.Tilde(path), strings.Join(more, ", "))}
+			shown := table
+			if own {
+				shown = "loops." + config.TOMLKey(name)
+			}
+			return "", &KeysError{Msg: fmt.Sprintf("[%s] in %s also sets %s", shown, config.Tilde(path), strings.Join(more, ", "))}
 		}
 		text = config.RemoveTable(text, table)
+	}
+	if own {
+		text = config.ToLocal(text, r.Name)
+		// ToLocal heads it with a comment; keep the file as it was.
+		if head := "# hagos config for " + r.Name + "\n"; !strings.HasPrefix(string(data), head) {
+			text = strings.TrimLeft(strings.TrimPrefix(text, head), "\n")
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", err
 	}
 	if err := config.WriteTOML(path, text); err != nil {
 		return "", err
