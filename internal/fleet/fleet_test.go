@@ -331,6 +331,33 @@ func TestRemoteNotifierPlanReady(t *testing.T) {
 	}
 }
 
+func TestRemoteNotifierStuck(t *testing.T) {
+	type notice struct{ title, body, sound string }
+	var got []notice
+	rn := NewRemoteNotifier(NotifyCallbacks{
+		Notify:   func(title, body, sound, agent string) { got = append(got, notice{title, body, sound}) },
+		UserAway: func() bool { return false },
+	})
+	vm := Machine{Name: "hetzner-abc", Pool: "hetzner"}
+	state := func(agents ...RemoteAgent) []MachineState {
+		return []MachineState{{Machine: vm, Online: true, Event: NodeEvent{Agents: agents}}}
+	}
+	a := func(pane, status, stuck string, plan bool) RemoteAgent {
+		return RemoteAgent{Pane: pane, Name: "wt-" + pane, Kind: "claude", Status: status, Context: "app · b", Stuck: stuck, PlanReady: plan}
+	}
+	rn.Tick(state(a("p1", "working", "", false), a("p2", "working", "", false), a("p3", "working", "", false)))
+	rn.Tick(state(a("p1", "done", "Go is not installed, and I cannot run the tests.", false), a("p2", "done", "", false),
+		a("p3", "done", "a plan", true)))
+	want := []notice{
+		{"wt-p1@hetzner-abc is stuck", "Go is not installed, and I cannot run the tests. · app · b · claude", "Ping"},
+		{"wt-p2@hetzner-abc is done", "app · b · claude", "Glass"},
+		{"wt-p3@hetzner-abc has a plan ready", "app · b · claude", "Glass"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("notifications = %q, want %q", got, want)
+	}
+}
+
 func TestPlaceOnPool(t *testing.T) {
 	t.Setenv("HAGOS_MACHINES", "[]")
 	t.Setenv("HAGOS_PROTOCOL", "")

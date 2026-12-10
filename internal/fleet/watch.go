@@ -71,7 +71,15 @@ type RemoteAgent struct {
 	// PlanReady: the agent is done and stopped on a plan that waits for an
 	// answer (plan_gate). Only set while it is done or idle.
 	PlanReady bool `json:"plan_ready,omitempty"`
+	// Stuck is why an agent on a machine a pool made stopped before its
+	// work was pushed: its last words. Nobody sits at such a machine. Only
+	// set while it is done or idle.
+	Stuck string `json:"stuck,omitempty"`
 }
+
+// StuckTitle is the done notification of an agent on a pool's machine that
+// stopped before its work was pushed.
+const StuckTitle = "is stuck"
 
 // RemoteRoute is one dev-server route reported by `hagos node events`.
 type RemoteRoute struct {
@@ -783,6 +791,8 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 				title = "review is done"
 			} else if ra.PlanReady && AgentEventType(old, ra.Status) == "done" {
 				title = PlanReadyTitle
+			} else if ra.Stuck != "" && AgentEventType(old, ra.Status) == "done" {
+				title, sound = StuckTitle, "Ping"
 			}
 			if !ra.Review && st.Event.Worktrees != nil && rn.cb.AgentEvent != nil {
 				if wt, ok := WorktreeOf(*st.Event.Worktrees, ra.Path, ra.Name); ok {
@@ -790,6 +800,9 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 				}
 			}
 			body := ra.Context + " · " + ra.Kind
+			if title == StuckTitle {
+				body = ra.Stuck + " · " + body
+			}
 			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
 			if rn.cb.WebPush != nil {
 				rn.cb.WebPush(name+" "+title, body)
