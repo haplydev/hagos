@@ -157,7 +157,7 @@ Usage:
   hagos doctor                  check the setup and say how to fix problems
   hagos completion zsh          print the zsh completion script
   hagos version                 print the hagos version (also --version)
-  hagos machine [list|add|invite|sync|remove|tokens]
+  hagos machine [list|add|invite|sync|remove|tokens|test]
                                    your other machines: start work there with
                                    --on, and see it all here (docs/machines.md)
   hagos watch [--install]       notify when an agent needs you or is done,
