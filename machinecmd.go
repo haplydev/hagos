@@ -239,7 +239,7 @@ func (a *app) machineAdd(args []string) error {
 		step("claude is installed")
 	}
 	if !info.Has("gh") {
-		fmt.Printf("! gh is not installed on %s (ship and push need it): sudo apt install gh, or see examples/cloud-init.yaml\n", m.Name)
+		fmt.Printf("! gh is not installed on %s (ship and push need it): install it from GitHub's apt repo, as Ubuntu's own is too old (https://github.com/cli/cli/blob/trunk/docs/install_linux.md#debian), or see examples/cloud-init.yaml\n", m.Name)
 	}
 
 	// 5. repos.

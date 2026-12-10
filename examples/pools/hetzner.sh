@@ -80,8 +80,15 @@ users:
     groups: [sudo]
     sudo: "ALL=(ALL) NOPASSWD:ALL"
 package_update: true
-packages: [git, gh, curl, jq, ripgrep, build-essential, unzip]
+packages: [git, curl, jq, ripgrep, build-essential, unzip]
 runcmd:
+  # gh from GitHub's own apt repo: Ubuntu's is too old (gh pr edit fails).
+  - |
+    install -d -m 755 /etc/apt/keyrings &&
+    curl -fsSL -o /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg &&
+    chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg &&
+    echo "deb [arch=\$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" >/etc/apt/sources.list.d/github-cli.list &&
+    apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq gh
   - curl -fsSL https://tailscale.com/install.sh | sh
   - tailscale up --auth-key=$key --ssh --advertise-tags=$TAG --hostname=$HAGOS_NAME
   - loginctl enable-linger dev
