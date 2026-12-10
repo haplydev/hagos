@@ -116,7 +116,10 @@ func (cfg *Config) applyRepoFiles(r *git.Repo, inHome []string) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		for _, key := range []string{"repos", "plugins", "pools"} {
+		if _, ok := raw["repos"]; ok {
+			return fmt.Errorf("%s: write the keys of [repos.%s] at the top level of this file, without the [repos.%s] header", path, name, name)
+		}
+		for _, key := range []string{"plugins", "pools"} {
 			if _, ok := raw[key]; ok {
 				return fmt.Errorf("%s: %s belong at the top level of config.toml, not in a repo's file", path, key)
 			}

@@ -91,7 +91,7 @@ func TestRepoFileErrors(t *testing.T) {
 	for _, tc := range []struct{ config, file, want string }{
 		{"[repos.app]\nport_stride = 1\n", "port_stride = 2\n", "keep one of them"},
 		{"", "[plugins.digest]\nat = [\"09:00\"]\n", "top level of config.toml"},
-		{"", "[repos.app]\nport_stride = 2\n", "top level of config.toml"},
+		{"", "[repos.app]\nport_stride = 2\n", "without the [repos.app] header"},
 		{"", "no_such_key = 1\n", "unknown key"},
 		{"", "port_stride = \n", "repos/app.toml"},
 	} {
@@ -137,6 +137,29 @@ func TestRepoFileDottedName(t *testing.T) {
 	if got := ToLocal(FromLocal(file, "hagos.dev"), "hagos.dev"); got != "# hagos config for hagos.dev\n"+file {
 		t.Errorf("round trip:\n%s", got)
 	}
+	// hagos.dev is not a subtable of hagos: taking one out keeps the other.
+	if err := os.WriteFile(RepoFile("hagos"), []byte("port_stride = 3\n[env]\nA = \"b\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, err = HomeText(); err != nil {
+		t.Fatal(err)
+	}
+	if got := RepoSection(text, "hagos"); strings.Contains(got, "4000") || !strings.Contains(got, "A = \"b\"") {
+		t.Errorf("RepoSection(hagos):\n%s", got)
+	}
+	if got := RemoveSection(text, "hagos"); !slices.Equal(SectionNames(got), []string{"hagos.dev"}) || !strings.Contains(got, "PORT = 4000") {
+		t.Errorf("RemoveSection(hagos):\n%s", got)
+	}
+	if got := RemoveSection(text, "hagos.dev"); !slices.Equal(SectionNames(got), []string{"hagos"}) || !strings.Contains(got, "A = \"b\"") {
+		t.Errorf("RemoveSection(hagos.dev):\n%s", got)
+	}
+	if cfg, err := Load(&git.Repo{Name: "hagos"}); err != nil || cfg.PortStride != 3 {
+		t.Errorf("hagos: stride %d, err %v", cfg.PortStride, err)
+	}
+	if err := os.Remove(RepoFile("hagos")); err != nil {
+		t.Fatal(err)
+	}
+
 	// The same repo in config.toml too is found, quoted or not.
 	if err := os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("[repos.\"hagos.dev\"]\nport_stride = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -160,5 +183,22 @@ func TestRepoFileOtherRepoKeys(t *testing.T) {
 	}
 	if _, err := Load(&git.Repo{Name: "lib"}); err == nil {
 		t.Error("lib loads with an unknown key")
+	}
+}
+
+func TestKeyParts(t *testing.T) {
+	for key, want := range map[string][]string{
+		"repos.app":               {"repos", "app"},
+		`repos."hagos.dev".ports`: {"repos", "hagos.dev", "ports"},
+		`repos . 'a.b' . "c\"d"`:  {"repos", "a.b", `c"d`},
+		`machines."10.0.0.1"`:     {"machines", "10.0.0.1"},
+	} {
+		if got := KeyParts(key); !slices.Equal(got, want) {
+			t.Errorf("KeyParts(%s) = %q, want %q", key, got, want)
+		}
+	}
+	// A pool with a dot in its name still goes (RemovePools loops until none is left).
+	if got := RemovePools("a = 1\n[pools.\"my.pool\"]\ncreate = \"x\"\n"); got != "a = 1\n" {
+		t.Errorf("RemovePools = %q", got)
 	}
 }
