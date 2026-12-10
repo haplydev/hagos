@@ -218,9 +218,11 @@ func (a *app) nodeSelftest() error {
 	return nil
 }
 
-const machineTestUsage = `usage:
-  hagos machine test <pool>                make a machine with the pool, check
+// machineTestLine is the line of machine test in machineUsage too.
+const machineTestLine = `  hagos machine test <pool>                make a machine with the pool, check
                                               it (doctor, Claude, gh) and delete it`
+
+const machineTestUsage = "usage:\n" + machineTestLine
 
 // machineTest is `hagos machine test <pool>`: it asks the watch service for
 // a self-test of the pool, and shows it until it is done.

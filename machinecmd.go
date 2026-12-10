@@ -31,8 +31,7 @@ const machineUsage = `usage:
   hagos machine remove <name> [--force] [--purge]
   hagos machine tokens <account> [--show]  store the tokens machines with
                                               this account get
-  hagos machine test <pool>                make a machine with the pool, check
-                                              it (doctor, Claude, gh) and delete it`
+` + machineTestLine
 
 func (a *app) machineCmd(args []string) error {
 	if len(args) == 0 {
