@@ -482,6 +482,8 @@ func (a *app) syncMachine(m fleet.Machine) error {
 	}
 	if addr, err := probeAPI(m); err != nil {
 		fmt.Printf("! node API: %v\n  This hub uses ssh for %s. Does the Tailscale ACL let this machine reach tcp port %d there?\n", err, m.Name, fleet.APIPort)
+	} else if m.Tunnel {
+		step("node API over its tunnel")
 	} else {
 		step("node API at %s", addr)
 	}
