@@ -173,6 +173,10 @@ type Watch struct {
 	follows sync.WaitGroup    // the follow goroutines
 	away    awayTimes         // how long each member has been offline; only the Start loop uses it
 	tunnels *TunnelHub        // active outbound tunnels from unreachable machines
+
+	routesMu sync.Mutex
+	owners   map[string]string // local name of a member's app -> that member (Routes)
+	refused  map[string]bool   // name + "@" + member: told already that it is another's
 }
 
 // MachineState is the hub's last known state for one remote machine.
@@ -635,11 +639,53 @@ func (fw *Watch) Online() []Machine {
 	return out
 }
 
+// validRoute tells whether a member's route has the name Hagos gives its
+// worktree, and a port.
+func validRoute(rr RemoteRoute) bool {
+	return rr.Name != "" && rr.Repo != "" && rr.Host == config.HostName(rr.Repo, rr.Name) &&
+		rr.Port > 0 && rr.Port < 65536
+}
+
 // Routes are the apps on other machines, served here on their local names
-// through ssh. A name this machine has itself stays this machine's.
+// through ssh. A name this machine has itself stays this machine's (the
+// caller sees to that).
+//
+// A member cannot take another member's name: the first member to have a
+// name keeps it while it is a member and has it, also while it is offline
+// or reconnects. Others with the same name are refused. Members that are
+// new to a name at the same time are taken in name order, not in the order
+// the watch happens to see them.
 func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
+	states := fw.Snapshot()
+	slices.SortFunc(states, func(a, b MachineState) int { return strings.Compare(a.Machine.Name, b.Machine.Name) })
+	byName := map[string]*MachineState{}
+	for i := range states {
+		byName[states[i].Machine.Name] = &states[i]
+	}
+	has := func(st *MachineState, host string) bool {
+		return slices.ContainsFunc(st.Event.Routes, func(rr RemoteRoute) bool { return rr.Host == host && validRoute(rr) })
+	}
+
+	fw.routesMu.Lock()
+	defer fw.routesMu.Unlock()
+	if fw.owners == nil {
+		fw.owners, fw.refused = map[string]string{}, map[string]bool{}
+	}
+	for host, owner := range fw.owners {
+		// Gone from the fleet, or its latest news no longer has the name.
+		// A member that reconnects has no news yet (At is zero): it keeps it.
+		if st := byName[owner]; st == nil || st.Online && !st.At.IsZero() && !has(st, host) {
+			delete(fw.owners, host)
+			for key := range fw.refused {
+				if strings.HasPrefix(key, host+"@") {
+					delete(fw.refused, key)
+				}
+			}
+		}
+	}
+
 	routes := map[string]proxy.Route{}
-	for _, st := range fw.Snapshot() {
+	for _, st := range states {
 		if !st.Online {
 			continue
 		}
@@ -648,6 +694,20 @@ func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
 			return DialSSH(ctx, m, port)
 		}
 		for _, rr := range st.Event.Routes {
+			if !validRoute(rr) {
+				continue
+			}
+			owner, ok := fw.owners[rr.Host]
+			if !ok {
+				owner, fw.owners[rr.Host] = m.Name, m.Name
+			}
+			if owner != m.Name {
+				if key := rr.Host + "@" + m.Name; !fw.refused[key] {
+					fw.refused[key] = true
+					fmt.Printf("%s  %s also has %s, which is %s's; not serving it\n", time.Now().Format("15:04:05"), m.Name, rr.Host, owner)
+				}
+				continue
+			}
 			routes[rr.Host] = proxy.Route{
 				Host: rr.Host, Name: rr.Name, Repo: rr.Repo, Port: rr.Port, Agent: rr.Agent,
 				Localhost: rr.Localhost, HTTPS: rr.HTTPS, HTTPSPort: httpsPort,

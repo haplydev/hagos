@@ -141,7 +141,7 @@ func (a *app) dev(args []string) error {
 	if port > 0 && watchServiceRunning() {
 		url = t.cfg.WebURL(vars["host"])
 	}
-	if st, shared := loadShare(t.path); shared {
+	if st, shared := config.LoadShare(t.path); shared {
 		url = st.URL
 	}
 	switch {
