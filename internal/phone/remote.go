@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"time"
 
@@ -182,7 +181,7 @@ func (rm *Server) onMachine(h http.HandlerFunc, rest func(r *http.Request) strin
 		if r.Method == http.MethodPost {
 			body = http.MaxBytesReader(w, r.Body, MaxPhotoBody)
 		}
-		hdr := http.Header{fleet.PaneSuffixHeader: {"@" + machine}}
+		hdr := http.Header{}
 		if ct := r.Header.Get("Content-Type"); ct != "" {
 			hdr.Set("Content-Type", ct)
 		}
@@ -205,20 +204,11 @@ func (rm *Server) onMachine(h http.HandlerFunc, rest func(r *http.Request) strin
 		// talk to your agents. So it never runs scripts here, whatever the
 		// other machine says it is (an SVG from a PR, HTML named as a
 		// picture): the headers are ours, not the ones it sent or left out.
+		// The app never puts what it sends into the page as HTML either: a
+		// screen comes as lines of text (ScreenLines).
 		w.Header().Set("Content-Security-Policy", fileCSP)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.Copy(w, resp.Body)
 	}
-}
-
-var paneSuffix = regexp.MustCompile(`^@[A-Za-z0-9._-]{1,64}$`)
-
-// paneSuffixOf is what a hub's phone app adds to this machine's pane IDs,
-// so the links in a screen lead back here.
-func paneSuffixOf(r *http.Request) string {
-	if s := r.Header.Get(fleet.PaneSuffixHeader); paneSuffix.MatchString(s) {
-		return s
-	}
-	return ""
 }

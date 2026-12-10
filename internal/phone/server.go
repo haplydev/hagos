@@ -33,9 +33,10 @@ import (
 // The phone app: a small web app and API in the watch service. It lists the
 // agents, shows what one is doing, sends it a reply or a key press, starts
 // new work and cleans up finished worktrees. It listens on 127.0.0.1 only; `hagos phone` puts it on
-// your tailnet with tailscale serve, which also tells us who is calling. Only
-// the tailnet user that owns this Mac gets in, and it can only do these
-// fixed things, never run a shell.
+// your tailnet with tailscale serve, which also tells us who is calling, and
+// adds the path key that shows the request came through it (pathkey.go).
+// Only the tailnet user that owns this Mac gets in, and it can only do
+// these fixed things, never run a shell.
 
 const (
 	LocalPort = 8399 // the watch service listens here, on 127.0.0.1
@@ -198,16 +199,19 @@ func (rm *Server) Serve() {
 }
 
 // Handler is all the watch service serves on LocalPort: the phone app
-// behind Guard, and the hooks behind HookGuard.
+// behind Guard, under the path key (pathkey.go), and the hooks behind
+// HookGuard.
 func (rm *Server) Handler() http.Handler {
 	var handler http.Handler = rm.Guard(rm.Mux())
+	var hooks http.Handler
 	if rm.deps.Hooks != nil {
+		hooks = HookGuard(rm.deps.Hooks)
 		top := http.NewServeMux()
-		top.Handle("/hooks/", HookGuard(rm.deps.Hooks))
+		top.Handle("/hooks/", hooks)
 		top.Handle("/", handler)
 		handler = top
 	}
-	return handler
+	return keyed(handler, hooks)
 }
 
 // Mux returns the HTTP handler mux for all phone API routes and static files.
@@ -256,11 +260,13 @@ func (rm *Server) Mux() *http.ServeMux {
 	return m
 }
 
-// Guard lets a request in only when it came through tailscale serve from the
-// tailnet user that owns this Mac. tailscale serve removes any identity
-// headers the caller sent and sets its own. The Host check stops DNS
-// rebinding, and POSTs must be JSON, which a page on another site cannot send
-// here without a CORS preflight we never answer.
+// Guard lets a request in only when it is from the tailnet user that owns
+// this Mac. tailscale serve removes any identity headers the caller sent
+// and sets its own. Handler lets only requests with the path key get here,
+// so the header is one tailscale serve set, not one a program on this Mac
+// made up. The denial does not name the owner. The Host check stops DNS
+// rebinding, and POSTs must be JSON, which a page on another site cannot
+// send here without a CORS preflight we never answer.
 func (rm *Server) Guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !localRequest(r) {
@@ -269,7 +275,7 @@ func (rm *Server) Guard(next http.Handler) http.Handler {
 		}
 		login := r.Header.Get("Tailscale-User-Login")
 		if owner := rm.ownerLogin(); login == "" || owner == "" || login != owner {
-			http.Error(w, "only "+config.FirstNonEmpty(owner, "this Mac's Tailscale user")+" can use this", http.StatusForbidden)
+			http.Error(w, "forbidden: only this Mac's Tailscale user can use this", http.StatusForbidden)
 			return
 		}
 		if r.Method == http.MethodPost && !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
@@ -1064,11 +1070,8 @@ func (rm *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not read the agent's screen", http.StatusBadGateway)
 		return
 	}
-	writeJSON(w, map[string]any{"status": ag.AgentStatus, "html": ScreenHTML(ForPhone(out), func(name string) string {
-		if !HasUpload(ag.Cwd, name) {
-			return ""
-		}
-		return "api/agents/" + url.PathEscape(ag.PaneID+paneSuffixOf(r)) + "/upload/" + url.PathEscape(name)
+	writeJSON(w, map[string]any{"status": ag.AgentStatus, "lines": ScreenLines(ForPhone(out), func(name string) bool {
+		return HasUpload(ag.Cwd, name)
 	})})
 }
 

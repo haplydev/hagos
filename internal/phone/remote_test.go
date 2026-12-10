@@ -20,7 +20,7 @@ func fakeNode(t *testing.T) (*httptest.Server, *[]string) {
 	var asked []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		asked = append(asked, fmt.Sprintf("%s %s %s %s %s", r.Method, r.URL.RequestURI(), r.Header.Get(fleet.PaneSuffixHeader), r.Header.Get("Content-Type"), body))
+		asked = append(asked, fmt.Sprintf("%s %s %s %s", r.Method, r.URL.RequestURI(), r.Header.Get("Content-Type"), body))
 		switch {
 		case r.URL.Path == "/v1/phone/api/state":
 			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","status":"blocked"},{"pane":"w9:p9","name":"far","machine":"vm-2"}]}`)
@@ -95,9 +95,9 @@ func TestRemoteAgentRequests(t *testing.T) {
 		t.Errorf("destroy: %d %s", rec.Code, rec.Body)
 	}
 	want := []string{
-		`POST /v1/phone/api/agents/w1:p1/prompt @vm-1 application/json {"text":"go on"}`,
-		`GET /v1/phone/api/agents/w1:p1/upload/photo%201.jpg @vm-1  `,
-		`POST /v1/phone/api/agents/w1:p1/destroy @vm-1 application/json {}`,
+		`POST /v1/phone/api/agents/w1:p1/prompt application/json {"text":"go on"}`,
+		`GET /v1/phone/api/agents/w1:p1/upload/photo%201.jpg  `,
+		`POST /v1/phone/api/agents/w1:p1/destroy application/json {}`,
 	}
 	if strings.Join(*asked, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the node was asked\n%s\nwant\n%s", strings.Join(*asked, "\n"), strings.Join(want, "\n"))
@@ -147,16 +147,6 @@ func TestStartOnMachine(t *testing.T) {
 		args, err := rm.onArgs(machine, []string{"--", "fix it"})
 		if err != nil || strings.Join(args, " ") != want {
 			t.Errorf("onArgs(%q) = %q, %v; want %q", machine, args, err, want)
-		}
-	}
-}
-
-func TestPaneSuffixOf(t *testing.T) {
-	for in, want := range map[string]string{"@vm-1": "@vm-1", "": "", "vm-1": "", "@a/b": "", `@"><img>`: ""} {
-		r := httptest.NewRequest("GET", "/", nil)
-		r.Header.Set(fleet.PaneSuffixHeader, in)
-		if got := paneSuffixOf(r); got != want {
-			t.Errorf("paneSuffixOf(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

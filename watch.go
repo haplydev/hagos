@@ -176,6 +176,7 @@ func (a *app) watch() error {
 	deploys := newDeployRunner()
 	rm := newPhoneServer(a, fw.Online, newDeployHook(a.cfg, deploys).handler())
 	rm.Serve()
+	go movePhoneServe()
 	fw.Start(a.cfg)
 	rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
 		AgentEvent: agentEvent,
