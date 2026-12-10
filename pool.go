@@ -398,15 +398,19 @@ func (pr *poolRunner) destroyRunning(pm fleet.PoolMachine, p config.PoolConfig, 
 // fleet.
 func (pr *poolRunner) tick() {
 	pools := pr.pools()
-	pr.tests(pools)
-	if len(fleet.PoolMachines()) == 0 {
-		return
-	}
 	// No machine is found idle while the queue starts work: the start may
-	// be for it, and its agent is not there yet.
+	// be for it, and its agent is not there yet. And a test makes a
+	// machine only then: the queue's grow counts the pool's machines and
+	// makes one too, and both at once could make one past max.
 	queueFree := pr.qr == nil || pr.qr.busy.CompareAndSwap(false, true)
 	if queueFree && pr.qr != nil {
 		defer pr.qr.busy.Store(false)
+	}
+	if queueFree {
+		pr.tests(pools) // else on the next tick, 30 s later
+	}
+	if len(fleet.PoolMachines()) == 0 {
+		return
 	}
 	view := map[string]fleet.MachineView{}
 	if pr.view != nil {

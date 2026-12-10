@@ -46,7 +46,8 @@ type PoolTest struct {
 	Machine   string    `json:"machine,omitempty"`  // the machine it made
 	Done      time.Time `json:"done,omitzero"`
 	OK        bool      `json:"ok,omitempty"`
-	Steps     []string  `json:"steps,omitempty"` // what happened, in order
+	Skipped   bool      `json:"skipped,omitempty"` // it did not run: the pool had no room for a test machine
+	Steps     []string  `json:"steps,omitempty"`   // what happened, in order
 }
 
 // Running tells whether the test is asked for or runs, and is not done.

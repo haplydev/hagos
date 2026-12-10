@@ -70,7 +70,14 @@ func (pr *poolRunner) startTest(pool string, p config.PoolConfig) {
 		}
 	}
 	if have >= p.Max {
-		pr.endTest(pool, "", false, fmt.Sprintf("the pool has all its machines (max %d), so there is no room for a test machine; it can make machines, as it made those", p.Max))
+		// Not a failure: the pool made those machines. No notification.
+		why := fmt.Sprintf("skipped: the pool has all its machines (max %d), so there is no room for a test machine", p.Max)
+		_ = fleet.UpdatePoolTests(func(tests map[string]fleet.PoolTest) {
+			t := tests[pool]
+			t.Done, t.Skipped, t.Steps = pr.now(), true, append(t.Steps, why)
+			tests[pool] = t
+		})
+		logf("pool %s: self-test %s", pool, why)
 		return
 	}
 	// Started before create runs: the next tick must not start it again.
@@ -246,6 +253,8 @@ func (a *app) machineTest(args []string) error {
 		switch {
 		case !t.Done.IsZero() && t.OK:
 			return nil
+		case !t.Done.IsZero() && t.Skipped:
+			return errors.New("the test did not run; try again when the pool has room")
 		case !t.Done.IsZero():
 			return fleet.ErrAlreadyShown
 		case t.Started.IsZero() && time.Since(asked) > poolTestPickup:

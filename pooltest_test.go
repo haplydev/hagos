@@ -173,13 +173,41 @@ func TestPoolSelfTestFails(t *testing.T) {
 		fp.tick()
 		fp.settle(t)
 		tst := fleet.PoolTests()["cloud"]
-		if tst.OK || tst.Done.IsZero() || !strings.Contains(tst.Steps[len(tst.Steps)-1], "no room") {
+		if tst.OK || !tst.Skipped || tst.Done.IsZero() || !strings.Contains(tst.Steps[len(tst.Steps)-1], "no room") {
 			t.Fatalf("test %+v", tst)
+		}
+		// A busy pool works: no "failed" notification each day.
+		if got := told(fp); len(got) != 0 {
+			t.Errorf("told %q", got)
 		}
 		if ran := fp.commands(); slices.ContainsFunc(ran, func(c string) bool { return strings.HasPrefix(c, "create") }) {
 			t.Errorf("made a machine past max: %q", ran)
 		}
 	})
+}
+
+// A test makes a machine only while the queue is not starting work: the
+// queue's grow counts the machines and makes one too.
+func TestPoolSelfTestWaitsForTheQueue(t *testing.T) {
+	poolHome(t, testPool)
+	fp := newFakePool(t, nil)
+	fp.qr = &queueRunner{}
+	fp.qr.busy.Store(true)
+	askTest(t, "cloud")
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 {
+		t.Fatalf("made a machine while the queue was busy: %q", ran)
+	}
+	fp.qr.busy.Store(false)
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 1 || !strings.HasPrefix(ran[0], "create ") {
+		t.Fatalf("ran %q, want the create once the queue is free", ran)
+	}
+	if fp.qr.busy.Load() {
+		t.Error("the tick kept the queue busy")
+	}
 }
 
 func TestPoolSelfTestTimes(t *testing.T) {
