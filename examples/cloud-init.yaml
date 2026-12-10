@@ -95,7 +95,6 @@ users:
 package_update: true
 packages:
   - git
-  - gh            # ship, gc, and git push with GH_TOKEN
   - curl
   - jq
   - ripgrep
@@ -103,6 +102,14 @@ packages:
   - unzip
 
 runcmd:
+  # gh (ship, gc, and git push with GH_TOKEN) from GitHub's own apt repo:
+  # Ubuntu's is too old (gh pr edit fails).
+  - |
+    install -d -m 755 /etc/apt/keyrings &&
+    curl -fsSL -o /etc/apt/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg &&
+    chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg &&
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" >/etc/apt/sources.list.d/github-cli.list &&
+    apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -yq gh
   # On the tailnet, with Tailscale ssh. CHANGE: a tagged auth key from
   # https://login.tailscale.com/admin/settings/keys
   # With your own Tailscale ACL, let your hubs reach tcp:8401 on
