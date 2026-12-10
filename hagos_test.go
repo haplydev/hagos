@@ -1905,7 +1905,7 @@ func TestDoctorReviewHarness(t *testing.T) {
 // unique suffix is kept.
 func TestAgentBaseNameKeepsOnlyUniqueSuffix(t *testing.T) {
 	word := agentBaseName("hans-kristian-eng-1234-fix-the-checkout-flow-when-the-cart-page")
-	if strings.HasSuffix(word, "-page") && len(word) > 28 {
+	if word != "hans-kristian-eng-1234-fix" {
 		t.Errorf("a word was kept as a suffix: %q", word)
 	}
 	a := agentBaseName("two-equal-prompts-started-from-the-ab12")
