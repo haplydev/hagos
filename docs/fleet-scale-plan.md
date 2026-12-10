@@ -158,6 +158,19 @@ Done 2026-12-09 with Hagos at #200 and this fix. Hub: the MacBook Air. Pool: `ex
 - The single-use Tailscale key with `tag:agent-vm`: the VM is on the tailnet with the tag, and the key is gone from the tailnet's key list after the join.
 - Idle: with the worktree destroyed, the VM was deleted after `idle` (about 7 min after the destroy: idle counts from when the watch sees it empty), and the member and its invite went with it. Tailscale keeps an ephemeral node a while: 15 min after its delete, the first VM was still listed, offline.
 
+## The Fly pool on a real machine
+
+Done 2026-12-10. Hub: the MacBook Air. Pool: `examples/pools/fly.sh` with `container-boot.sh`, `max = 2`, `max_agents = 1`, account `personal`, a new Fly app of its own in Stockholm (`arn`).
+
+**Found and fixed**
+- Tailscale SSH was off in every container: `tailscaled --state=mem:` has no folder for SSH host keys ("no var root for ssh keys"). The machine joined, but the hub could not reach it over ssh. `container-boot.sh` now gives it `--statedir`. Docker had the same bug.
+- `fly.sh destroy` deleted any machine of that name in the app. Machines now get the metadata `hagos-pool` (and `hagos-owner`), and destroy checks it, as on Hetzner and Docker.
+- A new Fly org gets no performance machines: not on the Free plan, and not at first on Pay As You Go either ("restricted… contact billing@fly.io"). `FLY_VM_SIZE=shared-cpu-4x FLY_VM_MEMORY=4096` works meanwhile.
+
+**Works**
+- `hagos machine test fly`: create, boot and join in 3 min (container-boot.sh installs everything on each start), doctor, Claude and gh passed, and the machine was deleted when idle.
+- Real work: `hagos --on fly` in this repo. The queue made a machine, the agent fixed `hagos machine test --help`, with a test, and opened #227 in 7 min from its start.
+
 ## What limits the scale then
 
 - **The hub:** one small file and one stream per member, and nothing per command. A thousand members is a thousand idle HTTP streams.
@@ -170,7 +183,7 @@ Step 0 answered the rest of this list (userspace mode, reused addresses, the ACL
 
 - More than one member at a time, and a hub with many streams. (#168)
 - Whether a `claude setup-token` login on a VM bills the subscription or the API. (#185)
-- The Fly and Docker pools (`examples/pools/fly.sh`, `docker.sh`, `container-boot.sh`): never run. Only the Hetzner pool ran on a real VM.
+- The Docker pool (`examples/pools/docker.sh`): never run. It shares `container-boot.sh` with Fly, which did run.
 
 ## Not doing
 
