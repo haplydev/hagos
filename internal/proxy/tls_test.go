@@ -147,8 +147,12 @@ func TestCertCacheBounded(t *testing.T) {
 	if len(ca.leafs) > maxLeafs {
 		t.Errorf("leafs = %d, more than %d", len(ca.leafs), maxLeafs)
 	}
-	if _, ok := ca.leafs[fmt.Sprintf("repo%d", maxLeafs+9)]; !ok {
-		t.Error("the newest certificate was dropped")
+	// The oldest go, also when all were made in one second (a
+	// certificate's times have no finer grain).
+	for i := range maxLeafs + 10 {
+		if _, ok := ca.leafs[fmt.Sprintf("repo%d", i)]; ok != (i >= 10) {
+			t.Errorf("repo%d kept = %v, want %v", i, ok, i >= 10)
+		}
 	}
 	// A certificate that is renewed replaces itself, not another one.
 	before := maps.Clone(ca.leafs)

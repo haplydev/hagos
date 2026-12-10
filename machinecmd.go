@@ -805,10 +805,11 @@ func loadTokens(account string) (map[string]string, error) {
 // kept off macOS. A file that is there but cannot be read is an error, not
 // "no tokens".
 func loadTokensFile(account, path string) (map[string]string, error) {
-	if _, err := os.ReadFile(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("the tokens of %s: %w", account, err)
 	}
-	return readEnv(path), nil
+	return parseEnv(data), nil
 }
 
 // keychainNotFound is the exit status of security find-generic-password

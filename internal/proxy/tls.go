@@ -55,6 +55,11 @@ type LocalCA struct {
 
 	mu    sync.Mutex
 	leafs map[string]*tls.Certificate // by repo label
+	// made counts the certificates made, and when (in that count) each in
+	// leafs was: a certificate's own times are in whole seconds, so those
+	// made in one second would tie.
+	made   uint64
+	madeAt map[string]uint64
 }
 
 // LoadOrCreateCA reads the CA, making it first when there is none.
@@ -85,7 +90,7 @@ func LoadOrCreateCA() (*LocalCA, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &LocalCA{Cert: cert, key: key, der: cb.Bytes, leafs: map[string]*tls.Certificate{}}, nil
+	return &LocalCA{Cert: cert, key: key, der: cb.Bytes, leafs: map[string]*tls.Certificate{}, madeAt: map[string]uint64{}}, nil
 }
 
 func createCA() error {
@@ -175,18 +180,21 @@ func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
 	leaf, _ := x509.ParseCertificate(der)
 	c = &tls.Certificate{Certificate: [][]byte{der, ca.der}, PrivateKey: key, Leaf: leaf}
 	ca.leafs[repo] = c
+	ca.made++
+	ca.madeAt[repo] = ca.made
 	return c, nil
 }
 
 // dropOldest forgets the oldest certificate. ca.mu is held.
 func (ca *LocalCA) dropOldest() {
 	oldest := ""
-	for repo, c := range ca.leafs {
-		if oldest == "" || c.Leaf.NotBefore.Before(ca.leafs[oldest].Leaf.NotBefore) {
+	for repo := range ca.leafs {
+		if oldest == "" || ca.madeAt[repo] < ca.madeAt[oldest] {
 			oldest = repo
 		}
 	}
 	delete(ca.leafs, oldest)
+	delete(ca.madeAt, oldest)
 }
 
 // CABundlePath returns the path to the combined system roots + local CA PEM bundle.

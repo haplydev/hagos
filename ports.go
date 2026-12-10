@@ -36,12 +36,15 @@ var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]*$`)
 var envLine = regexp.MustCompile(`^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 
 // readEnv parses a dotenv file (KEY=VALUE, optional "export", # comments).
+// A file it cannot read gives none.
 func readEnv(path string) map[string]string {
+	data, _ := os.ReadFile(path)
+	return parseEnv(data)
+}
+
+// parseEnv parses the text of a dotenv file.
+func parseEnv(data []byte) map[string]string {
 	env := map[string]string{}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return env
-	}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		m := envLine.FindStringSubmatch(line)
 		if m == nil {
