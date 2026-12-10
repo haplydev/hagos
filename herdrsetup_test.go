@@ -71,8 +71,15 @@ func TestSetupHerdr(t *testing.T) {
 	if got, _ := os.ReadFile(cfg); string(got) != "[ui]\nmine = true\n" {
 		t.Errorf("your config changed:\n%s", got)
 	}
-	if !strings.Contains(out, "is yours") {
-		t.Errorf("no hint: %q", out)
+	if !strings.Contains(out, "is yours") || !strings.Contains(out, "Destroy key") {
+		t.Errorf("no hints: %q", out)
+	}
+	// A config with both gives no hint.
+	if err := os.WriteFile(cfg, []byte(machineHerdrConfig()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out := captureStdout(t, func() { _ = setupHerdr() }); out != "" {
+		t.Errorf("hint for a config that has both: %q", out)
 	}
 	if got, _ := os.ReadFile(filepath.Join(dir, "hagos-pr-status.sh")); !bytes.Equal(got, herdrPRStatusScript) {
 		t.Error("old script not updated")

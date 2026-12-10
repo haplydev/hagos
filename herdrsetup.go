@@ -74,8 +74,13 @@ func setupHerdr() error {
 		reloadHerdr()
 	case err != nil:
 		return err
-	case !strings.Contains(string(old), "hagos-pr-status.sh"):
-		fmt.Println("! PR status in Herdr: ~/.config/herdr/config.toml is yours, so add the [ui] parts of herdr/config.toml from Hagos to it")
+	default:
+		if !strings.Contains(string(old), "hagos-pr-status.sh") {
+			fmt.Println("! PR status in Herdr: ~/.config/herdr/config.toml is yours, so add the [ui] parts of herdr/config.toml from Hagos to it")
+		}
+		if !strings.Contains(string(old), "hagos-destroy.sh") {
+			fmt.Println("! Destroy key in Herdr: add the [[keys.command]] for hagos-destroy.sh from herdr/config.toml from Hagos to ~/.config/herdr/config.toml")
+		}
 	}
 	return nil
 }
