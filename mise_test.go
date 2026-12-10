@@ -21,13 +21,15 @@ func writeExec(t *testing.T, path, script string) {
 }
 
 // fakeMise logs each call to log, and prints two tool folders for bin-paths.
-// FAKE_INSTALL_EXIT, FAKE_USE_EXIT and FAKE_BINPATHS_EXIT make those fail.
+// FAKE_INSTALL_EXIT, FAKE_USE_EXIT and FAKE_BINPATHS_EXIT make those fail;
+// which fails (no such tool in use) unless FAKE_WHICH_EXIT=0.
 func fakeMise(log string) string {
 	return `#!/bin/sh
 echo "$* in $(pwd) PORT=$PORT" >> "` + log + `"
 case "$1" in
 install) exit ${FAKE_INSTALL_EXIT:-0} ;;
 use) exit ${FAKE_USE_EXIT:-0} ;;
+which) exit ${FAKE_WHICH_EXIT:-1} ;;
 bin-paths) [ -n "$FAKE_BINPATHS_EXIT" ] && exit 1; printf '/tools/go/bin\n\n/tools/node/bin\n' ;;
 esac
 `
@@ -296,21 +298,25 @@ func TestInstallToolsNodeOnFleetMachine(t *testing.T) {
 		env   []string
 		want  string
 	}{
-		{"pnpm only, no node", true, []string{"package.json", "mise.toml"}, noNode, "use --global --yes node@lts; install --yes; bin-paths"},
-		{"no mise config, no node", true, []string{"package.json"}, noNode, "use --global --yes node@lts; bin-paths"},
+		{"pnpm only, no node", true, []string{"package.json", "mise.toml"}, noNode, "install --yes; which node; use --global --yes node@lts; bin-paths"},
+		{"no mise config, no node", true, []string{"package.json"}, noNode, "which node; use --global --yes node@lts; bin-paths"},
 		{"node there", true, []string{"package.json", "mise.toml"}, withNode, "install --yes; bin-paths"},
 		{"no package.json", true, []string{"mise.toml"}, noNode, "install --yes; bin-paths"},
 		{"not a fleet machine", false, []string{"package.json", "mise.toml"}, noNode, "install --yes; bin-paths"},
 		{"nothing to do", true, []string{"package.json"}, withNode, ""},
-		// Installed by an earlier start: not again, but its folder still
-		// goes in PATH (the watch's PATH has no shims).
-		{"node from mise already", true, []string{"package.json", "mise.toml"}, noNode, "install --yes; bin-paths"},
-		{"node from mise already, no mise config", true, []string{"package.json"}, noNode, "bin-paths"},
+		// mise has node here (the repo lists it, or an earlier start
+		// installed it): not again, but its folder still goes in PATH
+		// (the watch's PATH has no shims).
+		{"node from mise already", true, []string{"package.json", "mise.toml"}, append(slices.Clone(noNode), "FAKE_WHICH_EXIT=0"), "install --yes; which node; bin-paths"},
+		{"node from mise already, no mise config", true, []string{"package.json"}, append(slices.Clone(noNode), "FAKE_WHICH_EXIT=0"), "which node; bin-paths"},
+		// Another repo's node made a shim, but mise has no node in use
+		// here: it is installed.
+		{"node shim of another repo", true, []string{"package.json"}, noNode, "which node; use --global --yes node@lts; bin-paths"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			notFleet(t, tc.fleet)
-			shim := filepath.Join(home, ".local", "share", "mise", "shims", "node")
-			if strings.HasPrefix(tc.name, "node from mise already") {
+			if tc.name == "node shim of another repo" {
+				shim := filepath.Join(home, ".local", "share", "mise", "shims", "node")
 				writeExec(t, shim, "#!/bin/sh\n")
 				defer os.Remove(shim)
 			}
@@ -329,7 +335,7 @@ func TestInstallToolsNodeOnFleetMachine(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "could not install node") {
 		t.Errorf("use fails: %v", err)
 	}
-	if got := calls(); got != "use --global --yes node@lts" {
+	if got := calls(); got != "which node; use --global --yes node@lts" {
 		t.Errorf("after a failed node install mise ran %q", got)
 	}
 }

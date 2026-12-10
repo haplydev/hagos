@@ -63,21 +63,22 @@ func installTools(dir string, env []string, out io.Writer) ([]string, error) {
 		home, _ := os.UserHomeDir()
 		mise = filepath.Join(home, ".local", "bin", "mise")
 	}
-	// Once: after that, mise's shim says node is there (the watch's PATH
-	// has neither the shims nor node's folder).
-	if node && !isExec(miseShim("node")) {
+	if cfg != "" {
+		fmt.Fprintln(out, "$ mise install --yes")
+		if err := runMise(mise, dir, env, out, "install", "--yes"); err != nil {
+			return nil, fmt.Errorf("mise install failed, so the tools in %s are missing: %w (run it in the worktree to see why, or set mise = false in the repo's config to skip it)", cfg, err)
+		}
+	}
+	// Asked here, after the repo's own tools: mise has node for this
+	// folder (the repo lists it, or an earlier start installed it). A shim
+	// is no proof: mise makes one for a node another repo lists.
+	if node && !miseHas(mise, dir, env, "node") {
 		// Your Mac has node from somewhere (Homebrew, your global mise),
 		// so a repo may list only pnpm. A new pool machine has none, and
 		// npm's install scripts (esbuild's) need it.
 		fmt.Fprintln(out, "$ mise use --global --yes node@lts   # a package.json, and no node here")
 		if err := runMise(mise, dir, env, out, "use", "--global", "--yes", "node@lts"); err != nil {
 			return nil, fmt.Errorf("could not install node, which this repo's package.json needs: %w (run mise use --global node@lts on the machine to see why)", err)
-		}
-	}
-	if cfg != "" {
-		fmt.Fprintln(out, "$ mise install --yes")
-		if err := runMise(mise, dir, env, out, "install", "--yes"); err != nil {
-			return nil, fmt.Errorf("mise install failed, so the tools in %s are missing: %w (run it in the worktree to see why, or set mise = false in the repo's config to skip it)", cfg, err)
 		}
 	}
 	return toolPaths(mise, dir, env, out), nil
@@ -116,10 +117,13 @@ func miseNode(dir string, env []string) bool {
 	return true
 }
 
-// miseShim is where mise keeps its shim for a tool it installed.
-func miseShim(tool string) string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "share", "mise", "shims", tool)
+// miseHas tells whether mise has tool installed and in use in dir.
+func miseHas(mise, dir string, env []string, tool string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, mise, "which", tool)
+	cmd.Dir, cmd.Env, cmd.WaitDelay = dir, env, 5*time.Second
+	return cmd.Run() == nil
 }
 
 // toolPaths is what mise bin-paths prints in dir: the folders of the tools
