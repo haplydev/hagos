@@ -627,6 +627,37 @@ prompt = "Improve the UX."
 	}
 }
 
+// A repo with a file of its own in ~/.config/hagos/repos gets its loops there.
+func TestLoopAddRemoveRepoFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "hagos", "repos"), 0o755)
+	os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("harness = \"claude\"\n"), 0o644)
+	path := filepath.Join(home, "hagos", "repos", "myrepo.toml")
+	orig := "harness = \"codex\"\n"
+	os.WriteFile(path, []byte(orig), 0o644)
+	repo := t.TempDir()
+	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("[loops.ux]\nevery = \"24h\"\nprompt = \"Improve the UX.\"\n"), 0o644)
+	r := &git.Repo{Primary: repo, Name: "myrepo"}
+	read := func() string { b, _ := os.ReadFile(path); return string(b) }
+
+	if _, err := Turn(r, "ux", true, false); err != nil {
+		t.Fatal(err)
+	}
+	if read() != orig+"\n[loops.ux]\non = true\n" {
+		t.Errorf("add:\n%s", read())
+	}
+	if names := RepoNames(); len(names) != 1 || names[0] != "myrepo" {
+		t.Errorf("RepoNames = %v", names)
+	}
+	if _, err := Turn(r, "ux", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if read() != orig {
+		t.Errorf("remove:\n%q", read())
+	}
+}
+
 func TestLoopTemplate(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)

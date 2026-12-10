@@ -98,6 +98,7 @@ type Config struct {
 	PortsSet bool   `toml:"-"` // true when some layer defined [ports], which turns off auto-detection
 	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.hagos.toml) or "worktree" (-c)
 	table    string // the section being applied, like "repos.app" ("" for the top level)
+	file     string // the repo file being applied, like "repos/app.toml" ("" for the others)
 }
 
 // Default returns the default Config before any files are applied.
@@ -175,7 +176,12 @@ func Load(r *git.Repo) (Config, error) {
 	cfg.Pools = nil
 	cfg.APIListen = ""
 	cfg.layer = "own"
-	if err := cfg.applyHome(filepath.Join(ConfigHome(), "config.toml"), r); err != nil {
+	home := filepath.Join(ConfigHome(), "config.toml")
+	if err := cfg.applyHome(home, r); err != nil {
+		return cfg, err
+	}
+	homeText, _ := os.ReadFile(home)
+	if err := cfg.applyRepoFiles(r, SectionNames(string(homeText))); err != nil {
 		return cfg, err
 	}
 	if r.Primary == "" {

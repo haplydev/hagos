@@ -121,8 +121,10 @@ func (a *app) doctor() error {
 	d.section("Config")
 	var ignored []string // keys of hub.toml this Hagos skips
 	home := filepath.Join(config.ConfigHome(), "config.toml")
-	homeText, err := os.ReadFile(home)
-	ownSections := config.SectionNames(string(homeText))
+	_, err := os.Stat(home)
+	all, _ := config.HomeText()
+	homeText := []byte(all)
+	ownSections := config.SectionNames(all)
 	hubText, hubErr := os.ReadFile(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if hubErr == nil {
 		first, _, _ := strings.Cut(string(hubText), "\n")

@@ -55,10 +55,7 @@ func (c *Config) setPlanGate(level string) error {
 	if !slices.Contains(PlanGateLevels, level) {
 		return fmt.Errorf("plan_gate: %q is not %s", level, strings.Join(PlanGateLevels, ", "))
 	}
-	from := map[string]string{"hub": HubConfigFile, "own": "config.toml", "local": ".hagos.toml", "worktree": "-c"}[c.layer]
-	if c.table != "" {
-		from += " [" + c.table + "]"
-	}
+	from := c.from()
 	rank := func(l string) int { return slices.Index(PlanGateLevels, FirstNonEmpty(l, PlanGateOff)) }
 	if (c.layer == "local" || c.layer == "worktree") && rank(level) < rank(c.PlanGate) {
 		c.PlanGateLower = append(c.PlanGateLower, fmt.Sprintf("%s asks for %s, but can only make it stricter (set it in config.toml)", from, level))

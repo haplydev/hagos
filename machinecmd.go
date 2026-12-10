@@ -362,12 +362,16 @@ const hubStamp = "# Hagos hub config from "
 // hubConfigFor is this hub's config for m: stamped with where it came from,
 // and without the [repos.<name>] sections m does not take (a work repo's
 // setup has no business on a personal machine), and without its pools.
+// The repo files go along as [repos.<name>] sections.
 func (a *app) hubConfigFor(m fleet.Machine) (string, error) {
-	data, err := os.ReadFile(filepath.Join(config.ConfigHome(), "config.toml"))
+	if _, err := os.Stat(filepath.Join(config.ConfigHome(), "config.toml")); err != nil {
+		return "", err
+	}
+	data, err := config.HomeText()
 	if err != nil {
 		return "", err
 	}
-	text := config.RemoveTopKey(config.RemovePools(string(data)), "api_listen")
+	text := config.RemoveTopKey(config.RemovePools(data), "api_listen")
 	for _, name := range config.SectionNames(text) {
 		cfg, err := config.Load(&git.Repo{Name: name})
 		if err == nil && fleet.Accepts(m, name, cfg) != "" {

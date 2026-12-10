@@ -24,7 +24,8 @@ var exampleConfig string
 
 // configInit asks Claude to study a repo and draft its hagos config, checks
 // the draft, shows it and (after a yes) writes it: as [repos.<name>] in the
-// home config, or with --local as <repo>/.hagos.toml.
+// home config (or as the repo's file in ~/.config/hagos/repos), or with
+// --local as <repo>/.hagos.toml.
 func (a *app) configInit() error {
 	r := a.r
 	if a.o.repo != "" || r == nil {
@@ -38,16 +39,23 @@ func (a *app) configInit() error {
 		return errors.New("config init needs the claude or agy CLI")
 	}
 	who := helperDisplayName(helper)
-	home := filepath.Join(config.ConfigHome(), "config.toml")
-	homeText, _ := os.ReadFile(home)
+	// home is where this repo's home config is: config.toml or its own file.
+	home, _ := config.HomeRepoFile(r.Name)
+	for _, f := range []string{filepath.Join(config.ConfigHome(), "config.toml"), home} {
+		data, _ := os.ReadFile(f)
+		if err := config.ValidTOML(string(data)); err != nil {
+			return fmt.Errorf("%s is not valid TOML: %v\nFix it first: hagos config edit", config.Tilde(f), err)
+		}
+	}
+	homeText, err := config.HomeText() // every repo's home config, for examples
+	if err != nil {
+		return err
+	}
 	dest := home
 	if a.o.local {
 		dest = config.RepoConfigPath(r.Primary)
 	}
-	if err := config.ValidTOML(string(homeText)); err != nil {
-		return fmt.Errorf("%s is not valid TOML: %v\nFix it first: hagos config edit", config.Tilde(home), err)
-	}
-	existing := config.RepoSection(string(homeText), r.Name)
+	existing := config.HomeRepoText(r.Name)
 	localPath := config.RepoConfigPath(r.Primary)
 	localText, _ := os.ReadFile(localPath)
 	if err := config.ValidTOML(string(localText)); err != nil {
@@ -62,11 +70,11 @@ func (a *app) configInit() error {
 		}
 	}
 	if len(localText) > 0 && !a.o.local {
-		if done, err := a.copyToHome(r, home, string(homeText), existing, string(localText)); done || err != nil {
+		if done, err := a.copyToHome(r, home, existing, string(localText)); done || err != nil {
 			return err
 		}
 	}
-	promptHome, promptLocal := string(homeText), string(localText)
+	promptHome, promptLocal := homeText, string(localText)
 	// Ask before Claude spends minutes on it: improve what is there, or start over.
 	if ((!a.o.local && existing != "") || (a.o.local && len(localText) > 0)) && !a.o.yes && interactive() {
 		fmt.Printf("%s already has config for %s.\n", config.Tilde(dest), r.Name)
@@ -137,13 +145,8 @@ func (a *app) configInit() error {
 		if err := config.WriteTOML(dest, text); err != nil {
 			return err
 		}
-	} else {
-		if err := os.MkdirAll(filepath.Dir(home), 0o755); err != nil {
-			return err
-		}
-		if err := config.WriteTOML(home, config.ReplaceSection(string(homeText), r.Name, section)); err != nil {
-			return err
-		}
+	} else if _, err := config.WriteHomeRepo(r.Name, section); err != nil {
+		return err
 	}
 	fmt.Printf("Wrote %s. Check the result with: hagos config -r %s\n", config.Tilde(dest), r.Name)
 	return nil
@@ -184,7 +187,7 @@ func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
 // copyToHome offers to copy <repo>/.hagos.toml to [repos.<name>] in the
 // home config as it is, without asking Claude. The local file is not changed.
 // It reports whether it is done; false means go on and ask Claude.
-func (a *app) copyToHome(r *git.Repo, home, homeText, existing, localText string) (bool, error) {
+func (a *app) copyToHome(r *git.Repo, home, existing, localText string) (bool, error) {
 	local := config.RepoConfigPath(r.Primary)
 	section := config.FromLocal(localText, r.Name)
 	if _, path := splitPath(existing); path != "" {
@@ -210,10 +213,7 @@ func (a *app) copyToHome(r *git.Repo, home, homeText, existing, localText string
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(home), 0o755); err != nil {
-		return true, err
-	}
-	if err := config.WriteTOML(home, config.ReplaceSection(homeText, r.Name, section)); err != nil {
+	if _, err := config.WriteHomeRepo(r.Name, section); err != nil {
 		return true, err
 	}
 	fmt.Printf("Copied to %s. %s is not changed and still wins where both set a key; delete it if the home config should apply.\n", config.Tilde(home), config.Tilde(local))

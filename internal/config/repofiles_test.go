@@ -1,0 +1,110 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/haplydev/hagos/internal/git"
+)
+
+func TestRepoFiles(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	write := func(name, text string) {
+		t.Helper()
+		path := filepath.Join(home, "hagos", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.toml", "branch_prefix = \"you/\"\nport_stride = 5\n[repos.other]\nport_stride = 2\n")
+	write("repos/app.toml", "# hagos config for app\npath = \"~/src/app\"\nport_stride = 1\nautonomy = \"pr\"\n[ports]\nPORT = 3000\n[loops.nightly]\nprompt = \"tidy up\"\nevery = \"24h\"\n")
+	write("repos/lib.toml", "path = \"~/src/lib\"\nport_stride = 3\n")
+
+	cfg, err := Load(&git.Repo{Name: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.BranchPrefix != "you/" || cfg.PortStride != 1 || cfg.Ports["PORT"] != 3000 {
+		t.Errorf("app: prefix %q, stride %d, ports %v", cfg.BranchPrefix, cfg.PortStride, cfg.Ports)
+	}
+	if _, ok := cfg.Loops["nightly"]; !ok {
+		t.Errorf("app: no nightly loop: %v", cfg.Loops)
+	}
+	if cfg.AutonomyFrom != "repos/app.toml" {
+		t.Errorf("AutonomyFrom = %q", cfg.AutonomyFrom)
+	}
+	if !slices.Contains(cfg.RepoPaths, "~/src/app") || !slices.Contains(cfg.RepoPaths, "~/src/lib") {
+		t.Errorf("RepoPaths = %v", cfg.RepoPaths)
+	}
+	if want := filepath.Join(home, "hagos", "repos", "app.toml"); !slices.Contains(cfg.Sources, want) {
+		t.Errorf("Sources = %v", cfg.Sources)
+	}
+
+	// Another repo's file does not apply.
+	if cfg, err := Load(&git.Repo{Name: "other"}); err != nil || cfg.PortStride != 2 {
+		t.Errorf("other: stride %d, err %v", cfg.PortStride, err)
+	}
+
+	// The whole home config as one text, as machine sync sends it.
+	text, err := HomeText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := SectionNames(text); !slices.Equal(got, []string{"other", "app", "lib"}) {
+		t.Errorf("HomeText sections = %v\n%s", got, text)
+	}
+	if !strings.Contains(text, "[repos.app.ports]\nPORT = 3000") || !strings.Contains(text, "[repos.app.loops.nightly]") {
+		t.Errorf("HomeText:\n%s", text)
+	}
+	if err := ValidTOML(text); err != nil {
+		t.Errorf("HomeText is not valid TOML: %v", err)
+	}
+
+	// Writes go to the repo's own file, without the prefix.
+	path, err := WriteHomeRepo("lib", "[repos.lib]\nport_stride = 4\n")
+	if err != nil || path != RepoFile("lib") {
+		t.Fatalf("WriteHomeRepo: %s, %v", path, err)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "[repos.lib]") || !strings.Contains(string(data), "port_stride = 4") {
+		t.Errorf("lib.toml:\n%s", data)
+	}
+	// A repo in config.toml stays there; a new one gets a file of its own.
+	if path, own := HomeRepoFile("other"); own || filepath.Base(path) != "config.toml" {
+		t.Errorf("other goes to %s", path)
+	}
+	if path, own := HomeRepoFile("new"); !own || path != RepoFile("new") {
+		t.Errorf("new goes to %s", path)
+	}
+	if got := HomeRepoText("app"); !strings.HasPrefix(got, "[repos.app]\n") {
+		t.Errorf("HomeRepoText(app) = %q", got)
+	}
+}
+
+func TestRepoFileErrors(t *testing.T) {
+	for _, tc := range []struct{ config, file, want string }{
+		{"[repos.app]\nport_stride = 1\n", "port_stride = 2\n", "keep one of them"},
+		{"", "[plugins.digest]\nat = [\"09:00\"]\n", "top level of config.toml"},
+		{"", "[repos.app]\nport_stride = 2\n", "top level of config.toml"},
+		{"", "no_such_key = 1\n", "unknown key"},
+		{"", "port_stride = \n", "repos/app.toml"},
+	} {
+		home := t.TempDir()
+		t.Setenv("XDG_CONFIG_HOME", home)
+		if err := os.MkdirAll(filepath.Join(home, "hagos", "repos"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte(tc.config), 0o644)
+		_ = os.WriteFile(filepath.Join(home, "hagos", "repos", "app.toml"), []byte(tc.file), 0o644)
+		_, err := Load(&git.Repo{Name: "app"})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: err = %v, want %q", tc.file, err, tc.want)
+		}
+	}
+}

@@ -102,10 +102,7 @@ func (c *Config) setAutonomy(level string) error {
 	if AutonomyRank(level) < 0 || level == "" {
 		return fmt.Errorf("autonomy: %q is not %s", level, strings.Join(AutonomyLevels, ", "))
 	}
-	from := map[string]string{"hub": HubConfigFile, "own": "config.toml", "local": ".hagos.toml", "worktree": "-c"}[c.layer]
-	if c.table != "" {
-		from += " [" + c.table + "]"
-	}
+	from := c.from()
 	if (c.layer == "local" || c.layer == "worktree") && AutonomyRank(level) > AutonomyRank(c.Autonomy) {
 		c.AutonomyRaise = append(c.AutonomyRaise, fmt.Sprintf("%s asks for %s, but can only lower it (set it in config.toml)", from, level))
 		return nil
