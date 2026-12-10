@@ -105,6 +105,27 @@ func WipCommit(dir, message string, extra, never []string) (Wip, error) {
 	return Wip{Commit: commit, Tree: tree, Head: head}, nil
 }
 
+// PushURLs are all the URLs that git push sends to when it pushes to
+// remote from dir: its pushurls, or its urls when it has none, with
+// insteadOf and pushInsteadOf applied. That may be another place than
+// the one fetch reads from.
+func PushURLs(dir, remote string) ([]string, error) {
+	out, err := Run(dir, "remote", "get-url", "--push", "--all", remote)
+	if err != nil {
+		return nil, err
+	}
+	var urls []string
+	for line := range strings.Lines(out) {
+		if u := strings.TrimSpace(line); u != "" {
+			urls = append(urls, u)
+		}
+	}
+	if len(urls) == 0 {
+		return nil, fmt.Errorf("remote %s has no URL to push to", remote)
+	}
+	return urls, nil
+}
+
 // PushWip puts commit at ref on origin, over what was there.
 func PushWip(dir, commit, ref string) error {
 	_, err := RunCtx(dir, "push", "--quiet", "--force", "--no-verify", "origin", commit+":"+ref)

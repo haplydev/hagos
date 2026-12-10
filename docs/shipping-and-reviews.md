@@ -60,7 +60,7 @@ While a marked PR waits, the watch output (`hagos watch`) says why, each time th
 
 `autonomy` is the most unattended work may do in a repo: an agent that ships by itself, a loop, a plugin, the watch service. It is a ceiling over the other settings, which still say whether a thing runs:
 
-- `local`: the agent works in its worktree, and never pushes, opens a PR or comments on GitHub. `auto_ship` and a loop's `ship` do nothing (a loop run makes a report), and autopilot leaves the agent alone.
+- `local`: the agent works in its worktree, and never pushes, opens a PR or comments on GitHub. `auto_ship` and a loop's `ship` do nothing (a loop run makes a report), autopilot leaves the agent alone, and a fleet machine does not push its work in progress to origin ([Machines](machines.md)).
 - `draft`: it may push and open draft PRs. `auto_ship = true` opens a draft. The renovate plugin may comment (`release_notes`) and approve (`approve`), both as you. Note: when Renovate automerges its PRs and the branch needs one approving review, that approval is the last gate, so the PR merges without you looking at it. Leave `approve` off if merges must wait for you.
 - `pr`: it may open ready PRs and answer PR comments (`auto_pr_feedback`); the renovate plugin may start fix agents.
 - `automerge`: Hagos may also merge its PRs (`auto_merge`).
