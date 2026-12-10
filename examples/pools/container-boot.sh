@@ -23,7 +23,16 @@ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubc
 apt-get update -q
 apt-get install -yq --no-install-recommends gh
 curl -fsSL https://tailscale.com/install.sh | sh
-tailscaled --state=mem: >/var/log/tailscaled.log 2>&1 &
+# State in memory (the node is ephemeral), but a state dir all the same:
+# without one, Tailscale SSH has nowhere for its host keys and is off, and
+# the hub cannot reach the machine.
+tailscaled --state=mem: --statedir=/var/lib/tailscale >/var/log/tailscaled.log 2>&1 &
+# tailscale up fails when tailscaled has not made its socket yet.
+i=0
+until [ -S /var/run/tailscale/tailscaled.sock ] || [ $i -ge 30 ]; do
+	sleep 1
+	i=$((i + 1))
+done
 tailscale up --auth-key="$TS_AUTHKEY" --ssh --hostname="$HAGOS_NAME"
 id dev >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo dev
 echo "dev ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/dev
