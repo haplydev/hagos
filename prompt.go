@@ -318,6 +318,7 @@ func contentText(raw json.RawMessage) string {
 type worktreeInfo struct {
 	Name    string            `json:"name"`
 	Machine string            `json:"machine"`
+	Pool    string            `json:"pool,omitempty"` // the pool that made the machine: nobody watches it
 	Repo    string            `json:"repo"`
 	Path    string            `json:"path"`
 	Branch  string            `json:"branch"`
@@ -438,7 +439,7 @@ func (a *app) info(args []string) error {
 		return err
 	}
 	name := filepath.Base(t.path)
-	in := worktreeInfo{Name: name, Machine: fleet.LocalName(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
+	in := worktreeInfo{Name: name, Machine: fleet.LocalName(), Pool: fleet.ThisPool(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
 		Base: reviewBase(t), Vars: config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
 		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path), Autonomy: t.cfg.AutonomyLevel(), PlanGate: t.cfg.PlanGateLevel(),
 		AutoPRFeedback: t.cfg.PRFeedbackOn(), PRFeedbackBots: slices.Clone(t.cfg.PRFeedbackBots), AutoReview: t.cfg.AutoReview,

@@ -88,6 +88,16 @@ var (
 // MachineNameFile returns the path where a hub writes this node's fleet name.
 func MachineNameFile() string { return filepath.Join(config.ConfigHome(), "machine-name") }
 
+// PoolNameFile holds the name of the pool that made this machine, as the
+// hub gave it (node setup, node join). It is not there on other machines.
+func PoolNameFile() string { return filepath.Join(config.ConfigHome(), "pool") }
+
+// ThisPool is the pool that made this machine, or "".
+func ThisPool() string {
+	data, _ := os.ReadFile(PoolNameFile())
+	return strings.TrimSpace(string(data))
+}
+
 // LocalMachine returns the Machine record for this host.
 func LocalMachine(cfg config.Config) Machine {
 	m := Machine{Name: LocalName(), Local: true}

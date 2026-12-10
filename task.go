@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/harness"
 	"github.com/haplydev/hagos/internal/loop"
@@ -351,11 +352,19 @@ func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[stri
 			p += fmt.Sprintf(" (When the dev server runs, started with `hagos dev`, the app is at %s.)", cfg.WebURL(vars["host"]))
 		}
 	}
+	if pool := fleet.ThisPool(); pool != "" {
+		p += fmt.Sprintf(poolMachineNote, pool)
+	}
 	if cfg.PlanGateOn(t.Unattended()) {
 		p += "\n\n" + planGateNote
 	}
 	return p
 }
+
+// poolMachineNote tells an agent on a machine a pool made for the work that
+// it may install what it misses: nobody else uses the machine, and nobody
+// watches it to install a tool for it.
+const poolMachineNote = "\n\n(This machine is a throwaway VM that Hagos made for this work, from pool %s. Nobody else uses it, and sudo works without a password. When a tool you need is missing, install it and go on: mise for language tools, apt, or the tool's own installer. Do not stop to ask for it.)"
 
 // planGateNote ends the task prompt of work plan_gate is on for.
 const planGateNote = "Before you change code, write your plan to `" + planFile + "`: what you will change and where, how you will test it, what you are not sure of, and a last line `confidence: N/5`. Then stop and wait for a go-ahead."

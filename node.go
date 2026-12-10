@@ -429,6 +429,9 @@ func applyIdentity(id hubIdentity) error {
 			return err
 		}
 	}
+	if err := savePoolName(id.Pool); err != nil {
+		return err
+	}
 	// The hub may use the node API from now on; the watch service, which
 	// serves it, starts again below.
 	if id.TailscaleID != "" {
@@ -481,6 +484,20 @@ func applyIdentity(id hubIdentity) error {
 	}
 	fmt.Println("skill installed")
 	return nil
+}
+
+// savePoolName notes the pool that made this machine, or that none did.
+func savePoolName(pool string) error {
+	if pool == "" {
+		if err := os.Remove(fleet.PoolNameFile()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(fleet.PoolNameFile(), []byte(pool+"\n"), 0o644)
 }
 
 // quietSudoBanner stops Ubuntu's bash from telling a user in the sudo
@@ -600,6 +617,7 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 	type planLook struct {
 		status string
 		ready  bool
+		stuck  string // on a pool's machine: why it stopped before its work was pushed (stuck.go)
 	}
 	plans := map[string]planLook{}
 	// The rows of list and the room, for the hub's view (fleet/view.go).
@@ -624,6 +642,7 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 				byWS[ws.WorkspaceID] = ws
 			}
 			seenPlans := map[string]planLook{}
+			pool := fleet.ThisPool() != ""
 			for _, ag := range agents {
 				path := ag.Cwd
 				ra := fleet.RemoteAgent{Pane: ag.PaneID, Agent: ag.Name, Kind: ag.Kind, Status: ag.AgentStatus,
@@ -637,9 +656,12 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 						key := ag.PaneID + "|" + ag.Kind
 						p, ok := plans[key]
 						if !ok || p.status != ag.AgentStatus {
-							p = planLook{ag.AgentStatus, planReady(ag.Kind, path)}
+							p = planLook{status: ag.AgentStatus, ready: planReady(ag.Kind, path)}
+							if pool && !p.ready && !ra.Destroying && a.askedToShip(path) {
+								p.stuck = stuckReason(ag.Kind, path, reviewMark(a.cfg))
+							}
 						}
-						seenPlans[key], ra.PlanReady = p, p.ready
+						seenPlans[key], ra.PlanReady, ra.Stuck = p, p.ready, p.stuck
 					}
 				}
 				ra.Name, ra.Path = filepath.Base(path), path

@@ -399,10 +399,13 @@ type hubIdentity struct {
 	ClaudeMD    string `json:"claude_md,omitempty"`
 	GeminiMD    string `json:"gemini_md,omitempty"`
 	AgentsMD    string `json:"agents_md,omitempty"`
+	// Pool is the pool that made the machine, so its agents know they may
+	// install what they miss; "" for a machine you added.
+	Pool string `json:"pool,omitempty"`
 }
 
 func identityFor(m fleet.Machine) hubIdentity {
-	id := hubIdentity{Name: m.Name, Hub: fleet.LocalName()}
+	id := hubIdentity{Name: m.Name, Hub: fleet.LocalName(), Pool: m.Pool}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	id.TailscaleID, _ = fleet.TailscaleID(ctx)
 	cancel()
