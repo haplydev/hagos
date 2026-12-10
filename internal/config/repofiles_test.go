@@ -108,3 +108,57 @@ func TestRepoFileErrors(t *testing.T) {
 		}
 	}
 }
+
+// A repo name with a dot is a quoted key: [repos."hagos.dev"].
+func TestRepoFileDottedName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "hagos", "repos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := "path = \"~/src/site\"\nport_stride = 7\n[ports]\nPORT = 4000\n"
+	if err := os.WriteFile(RepoFile("hagos.dev"), []byte(file), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(&git.Repo{Name: "hagos.dev"})
+	if err != nil || cfg.PortStride != 7 || cfg.Ports["PORT"] != 4000 {
+		t.Fatalf("stride %d, ports %v, err %v", cfg.PortStride, cfg.Ports, err)
+	}
+	text, err := HomeText()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(text, "[repos.\"hagos.dev\"]\n") || !strings.Contains(text, "[repos.\"hagos.dev\".ports]") {
+		t.Errorf("HomeText:\n%s", text)
+	}
+	if got := SectionNames(text); !slices.Equal(got, []string{"hagos.dev"}) {
+		t.Errorf("SectionNames = %q", got)
+	}
+	if got := ToLocal(FromLocal(file, "hagos.dev"), "hagos.dev"); got != "# hagos config for hagos.dev\n"+file {
+		t.Errorf("round trip:\n%s", got)
+	}
+	// The same repo in config.toml too is found, quoted or not.
+	if err := os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("[repos.\"hagos.dev\"]\nport_stride = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(&git.Repo{Name: "hagos.dev"}); err == nil || !strings.Contains(err.Error(), "keep one of them") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// Only the repo's own file is checked for keys; a typo in another repo's
+// file does not stop this one.
+func TestRepoFileOtherRepoKeys(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "hagos", "repos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(RepoFile("lib"), []byte("no_such_key = 1\n"), 0o644)
+	if _, err := Load(&git.Repo{Name: "app"}); err != nil {
+		t.Errorf("app: %v", err)
+	}
+	if _, err := Load(&git.Repo{Name: "lib"}); err == nil {
+		t.Error("lib loads with an unknown key")
+	}
+}

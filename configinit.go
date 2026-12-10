@@ -40,11 +40,15 @@ func (a *app) configInit() error {
 	}
 	who := helperDisplayName(helper)
 	// home is where this repo's home config is: config.toml or its own file.
-	home, _ := config.HomeRepoFile(r.Name)
+	home, own := config.HomeRepoFile(r.Name)
 	for _, f := range []string{filepath.Join(config.ConfigHome(), "config.toml"), home} {
 		data, _ := os.ReadFile(f)
 		if err := config.ValidTOML(string(data)); err != nil {
-			return fmt.Errorf("%s is not valid TOML: %v\nFix it first: hagos config edit", config.Tilde(f), err)
+			fix := "hagos config edit"
+			if f == home && own {
+				fix = "open it in your editor"
+			}
+			return fmt.Errorf("%s is not valid TOML: %v\nFix it first: %s", config.Tilde(f), err, fix)
 		}
 	}
 	homeText, err := config.HomeText() // every repo's home config, for examples
@@ -70,7 +74,7 @@ func (a *app) configInit() error {
 		}
 	}
 	if len(localText) > 0 && !a.o.local {
-		if done, err := a.copyToHome(r, home, existing, string(localText)); done || err != nil {
+		if done, err := a.copyToHome(r, existing, string(localText)); done || err != nil {
 			return err
 		}
 	}
@@ -117,18 +121,18 @@ func (a *app) configInit() error {
 	}
 
 	text := section
-	if a.o.local {
+	if a.o.local || own {
 		text = config.ToLocal(section, r.Name)
 	}
 	fmt.Printf("\nDraft for %s:\n\n%s\n", config.Tilde(dest), config.Indent(text))
 	switch {
 	case !a.o.local && existing != "":
-		fmt.Printf("\nThis replaces the current [repos.%s] in %s (old file kept as .bak).\n", r.Name, config.Tilde(home))
+		fmt.Printf("\nThis replaces the current config for %s in %s (old file kept as .bak).\n", r.Name, config.Tilde(home))
 	case a.o.local && len(localText) > 0:
 		fmt.Printf("\nThis replaces the current %s (kept as .bak).\n", config.Tilde(dest))
 	}
 	if a.o.local && existing != "" {
-		fmt.Printf("[repos.%s] in %s stays and still applies; this file wins where both set a key.\n", r.Name, config.Tilde(home))
+		fmt.Printf("The config for %s in %s stays and still applies; this file wins where both set a key.\n", r.Name, config.Tilde(home))
 	}
 	if !a.o.yes {
 		if !interactive() {
@@ -161,7 +165,7 @@ func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
 	// path only means something in the home config, where Hagos finds repos.
 	rest, _ := splitPath(section)
 	text := config.ToLocal(strings.TrimRight(rest, "\n")+"\n", r.Name)
-	fmt.Printf("%s already has [repos.%s]. Copied to %s it becomes:\n\n%s\n\n", config.Tilde(home), r.Name, config.Tilde(dest), config.Indent(text))
+	fmt.Printf("%s already has config for %s. Copied to %s it becomes:\n\n%s\n\n", config.Tilde(home), r.Name, config.Tilde(dest), config.Indent(text))
 	if _, err := os.Stat(dest); err == nil {
 		fmt.Printf("This replaces %s (kept as .bak).\n", config.Tilde(dest))
 	}
@@ -179,7 +183,7 @@ func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
 	if err := config.WriteTOML(dest, text); err != nil {
 		return true, err
 	}
-	fmt.Printf("Copied to %s. [repos.%s] in %s is not changed; the local file wins where both set a key.\n", config.Tilde(dest), r.Name, config.Tilde(home))
+	fmt.Printf("Copied to %s. The config for %s in %s is not changed; the local file wins where both set a key.\n", config.Tilde(dest), r.Name, config.Tilde(home))
 	fmt.Printf("Check the result with: hagos config -r %s\n", r.Name)
 	return true, nil
 }
@@ -187,20 +191,25 @@ func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
 // copyToHome offers to copy <repo>/.hagos.toml to [repos.<name>] in the
 // home config as it is, without asking Claude. The local file is not changed.
 // It reports whether it is done; false means go on and ask Claude.
-func (a *app) copyToHome(r *git.Repo, home, existing, localText string) (bool, error) {
+func (a *app) copyToHome(r *git.Repo, existing, localText string) (bool, error) {
+	home, own := config.HomeRepoFile(r.Name)
 	local := config.RepoConfigPath(r.Primary)
 	section := config.FromLocal(localText, r.Name)
 	if _, path := splitPath(existing); path != "" {
-		header := "[repos." + r.Name + "]\n"
+		header := "[repos." + config.TOMLKey(r.Name) + "]\n"
 		section = strings.Replace(section, header, header+path+"\n", 1)
 	}
 	if err := checkSection(r, section); err != nil {
 		fmt.Printf("%s can not be copied to the home config: %v\n\n", config.Tilde(local), err)
 		return false, nil
 	}
-	fmt.Printf("%s exists. Copied to %s it becomes:\n\n%s\n\n", config.Tilde(local), config.Tilde(home), config.Indent(section))
+	shown := section
+	if own {
+		shown = config.ToLocal(section, r.Name)
+	}
+	fmt.Printf("%s exists. Copied to %s it becomes:\n\n%s\n\n", config.Tilde(local), config.Tilde(home), config.Indent(shown))
 	if existing != "" {
-		fmt.Printf("This replaces the current [repos.%s] in %s (old file kept as .bak).\n", r.Name, config.Tilde(home))
+		fmt.Printf("This replaces the current config for %s in %s (old file kept as .bak).\n", r.Name, config.Tilde(home))
 	}
 	if !a.o.yes {
 		if !interactive() {

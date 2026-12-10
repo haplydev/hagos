@@ -125,13 +125,14 @@ func (a *app) doctor() error {
 	all, _ := config.HomeText()
 	homeText := []byte(all)
 	ownSections := config.SectionNames(all)
+	repoFiles := config.RepoFileNames()
 	hubText, hubErr := os.ReadFile(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if hubErr == nil {
 		first, _, _ := strings.Cut(string(hubText), "\n")
 		d.ok(config.Tilde(filepath.Join(config.ConfigHome(), config.HubConfigFile)) + ": " + config.FirstNonEmpty(strings.TrimPrefix(first, "# Hagos "), "the hub's config"))
 		homeText = append(append(homeText, '\n'), hubText...)
 	}
-	if os.IsNotExist(err) && hubErr != nil {
+	if os.IsNotExist(err) && len(repoFiles) == 0 && hubErr != nil {
 		d.warn("no "+config.Tilde(home)+" (defaults only)", "hagos config init, in a repo you use")
 	} else if cfg, loadErr := config.Load(&git.Repo{}); loadErr != nil {
 		d.fail("config does not load: "+loadErr.Error(), "hagos config edit")
@@ -158,8 +159,12 @@ func (a *app) doctor() error {
 				notHere = append(notHere, name) // the hub's repo: one line below
 				continue
 			}
-			d.warn(fmt.Sprintf("[repos.%s] is configured, but no repo %s was found in %s", name, name, strings.Join(a.cfg.ReposDirs, ", ")),
-				"set path in [repos."+name+"] or repos_dirs")
+			where := "[repos." + name + "]"
+			if slices.Contains(repoFiles, name) {
+				where = config.Tilde(config.RepoFile(name))
+			}
+			d.warn(fmt.Sprintf("%s is configured, but no repo %s was found in %s", where, name, strings.Join(a.cfg.ReposDirs, ", ")),
+				"set path in "+where+" or repos_dirs")
 			continue
 		}
 		if cfg, err := config.Load(r); err != nil {

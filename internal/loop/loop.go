@@ -1259,12 +1259,16 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 		s, e, found := config.TableBounds(text, table)
 		if !found {
 			if l.IsOn() {
-				return "", fmt.Errorf("%s is on in %s, which machine sync writes; take it out of the config.toml on the Mac that syncs", key, config.HubConfigFile)
+				return "", fmt.Errorf("%s is on in %s, which machine sync writes; take it out of the home config on the Mac that syncs", key, config.HubConfigFile)
 			}
 			return key + " is not on", nil
 		}
 		if more := loopKeys(text[s:e], r.Name, name); len(more) > 0 && !force {
-			return "", &KeysError{Msg: fmt.Sprintf("[%s] in %s also sets %s", table, config.Tilde(path), strings.Join(more, ", "))}
+			shown := table
+			if own {
+				shown = "loops." + config.TOMLKey(name)
+			}
+			return "", &KeysError{Msg: fmt.Sprintf("[%s] in %s also sets %s", shown, config.Tilde(path), strings.Join(more, ", "))}
 		}
 		text = config.RemoveTable(text, table)
 	}
@@ -1272,7 +1276,7 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 		text = config.ToLocal(text, r.Name)
 		// ToLocal heads it with a comment; keep the file as it was.
 		if head := "# hagos config for " + r.Name + "\n"; !strings.HasPrefix(string(data), head) {
-			text = strings.TrimPrefix(text, head)
+			text = strings.TrimLeft(strings.TrimPrefix(text, head), "\n")
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

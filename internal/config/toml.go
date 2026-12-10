@@ -271,10 +271,20 @@ func SectionNames(text string) []string {
 	var names []string
 	seen := map[string]bool{}
 	for _, loc := range HeaderLocs(text) {
-		parts := strings.SplitN(strings.Trim(text[loc[2]:loc[3]], `"`), ".", 3)
-		if len(parts) >= 2 && parts[0] == "repos" && !seen[parts[1]] {
-			seen[parts[1]] = true
-			names = append(names, parts[1])
+		rest, ok := strings.CutPrefix(text[loc[2]:loc[3]], "repos.")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, ".")
+		if q, ok := strings.CutPrefix(rest, `"`); ok { // [repos."hagos.dev"]
+			name, _, ok = strings.Cut(q, `"`)
+			if !ok {
+				continue
+			}
+		}
+		if name != "" && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
 		}
 	}
 	return names
@@ -282,14 +292,14 @@ func SectionNames(text string) []string {
 
 // ToLocal turns a [repos.<name>] section into a stand-alone .hagos.toml.
 func ToLocal(section, name string) string {
-	prefix := "repos." + name
 	return ReplaceHeaders(section, func(h, key string) string {
-		key = strings.Trim(key, `"`)
-		switch {
-		case key == prefix:
-			return keepSpace(h, "# hagos config for "+name)
-		case strings.HasPrefix(key, prefix+"."):
-			return keepSpace(h, "["+strings.TrimPrefix(key, prefix+".")+"]")
+		for _, prefix := range []string{"repos." + TOMLKey(name), "repos." + name} {
+			if key == prefix {
+				return keepSpace(h, "# hagos config for "+name)
+			}
+			if rest, ok := strings.CutPrefix(key, prefix+"."); ok {
+				return keepSpace(h, "["+rest+"]")
+			}
 		}
 		return h
 	})
@@ -297,7 +307,7 @@ func ToLocal(section, name string) string {
 
 // FromLocal turns a stand-alone .hagos.toml into a [repos.<name>] section.
 func FromLocal(text, name string) string {
-	prefix := "repos." + name
+	prefix := "repos." + TOMLKey(name)
 	text = strings.Replace(text, "# hagos config for "+name+"\n", "", 1)
 	text = ReplaceHeaders(text, func(h, key string) string {
 		return strings.Replace(h, key, prefix+"."+key, 1)
