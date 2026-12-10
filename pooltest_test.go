@@ -259,3 +259,17 @@ func TestSelftestFailures(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestMachineTestHelp(t *testing.T) {
+	poolHome(t, "")
+	a := &app{}
+	for _, args := range [][]string{{"--help"}, {"-h"}, {}, {"a", "b"}} {
+		err := a.machineTest(args)
+		if err == nil || err.Error() != machineTestUsage {
+			t.Errorf("machine test %q: got %v, want the usage", args, err)
+		}
+	}
+	if err := a.machineTest([]string{"nosuch"}); err == nil || !strings.Contains(err.Error(), `no pool "nosuch"`) {
+		t.Errorf("machine test nosuch: got %v", err)
+	}
+}
