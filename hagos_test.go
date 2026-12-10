@@ -1658,7 +1658,7 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	}
 }
 
-var uniqueTail = regexp.MustCompile(`-[a-z][a-z0-9]{3}$`)
+var uniqueTail = regexp.MustCompile(`-[a-z]{2}[0-9]{2}$`)
 
 func suffixed(got, base string) bool {
 	return strings.HasPrefix(got, base+"-") && len(got) == len(base)+5 && uniqueTail.MatchString(got)
@@ -1704,7 +1704,7 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 		if !errors.Is(err, stop) {
 			t.Fatalf("launch: %v", err)
 		}
-		m := regexp.MustCompile(`hagos destroy (fix-the-flaky-test-[a-z][a-z0-9]{3})`).FindStringSubmatch(err.Error())
+		m := regexp.MustCompile(`hagos destroy (fix-the-flaky-test-[a-z]{2}[0-9]{2})`).FindStringSubmatch(err.Error())
 		if m == nil {
 			t.Fatalf("error after worktree creation missing destroy hint: %v", err)
 		}
@@ -1718,7 +1718,7 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 		}
 	}
 	// Dry run shows a new name instead of reopening.
-	if out, err := launch(true, "fix the flaky test"); err != nil || !regexp.MustCompile(`you/fix-the-flaky-test-[a-z][a-z0-9]{3} `).MatchString(out) {
+	if out, err := launch(true, "fix the flaky test"); err != nil || !regexp.MustCompile(`you/fix-the-flaky-test-[a-z]{2}[0-9]{2} `).MatchString(out) {
 		t.Errorf("dry run = %v, out:\n%s", err, out)
 	}
 
@@ -1750,7 +1750,7 @@ func TestEqualPromptsRenameWorktrees(t *testing.T) {
 	wts, _ := r.Worktrees()
 	count := 0
 	for _, wt := range wts {
-		if regexp.MustCompile(`/same-concurrent-prompt-[a-z][a-z0-9]{3}$`).MatchString(wt.Path) && config.DirExists(wt.Path) {
+		if regexp.MustCompile(`/same-concurrent-prompt-[a-z]{2}[0-9]{2}$`).MatchString(wt.Path) && config.DirExists(wt.Path) {
 			count++
 		}
 	}
@@ -1898,5 +1898,18 @@ func TestDoctorReviewHarness(t *testing.T) {
 	out = captureStdout(t, func() { kinds = d.checkHarnesses(cfg) })
 	if d.fails != 1 || !slices.Equal(kinds, []string{"claude", "codex"}) {
 		t.Errorf("auto_review on: fails %d, kinds %v\n%s", d.fails, kinds, out)
+	}
+}
+
+// A long name that ends in a 4-letter word is cut as before; only the
+// unique suffix is kept.
+func TestAgentBaseNameKeepsOnlyUniqueSuffix(t *testing.T) {
+	word := agentBaseName("hans-kristian-eng-1234-fix-the-checkout-flow-when-the-cart-page")
+	if strings.HasSuffix(word, "-page") && len(word) > 28 {
+		t.Errorf("a word was kept as a suffix: %q", word)
+	}
+	a := agentBaseName("two-equal-prompts-started-from-the-ab12")
+	if !strings.HasSuffix(a, "-ab12") || len(a) > 28 {
+		t.Errorf("unique suffix lost: %q", a)
 	}
 }

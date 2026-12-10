@@ -1194,18 +1194,15 @@ func (a *app) launchHere(task Task) error {
 	return nil
 }
 
-// uniqueSuffix is "-" and 4 random characters, a letter first so it is never
-// taken for a -N counter.
+// uniqueSuffix is "-" and 2 letters and 2 digits (-ab12). The shape is
+// fixed so agentBaseName and taskless know it from a word like -flow.
 func uniqueSuffix() string {
-	const letters, alnum = "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz0123456789"
-	b := []byte{'-', letters[rand.IntN(len(letters))]}
-	for range 3 {
-		b = append(b, alnum[rand.IntN(len(alnum))])
-	}
-	return string(b)
+	l := func() byte { return 'a' + byte(rand.IntN(26)) }
+	d := func() byte { return '0' + byte(rand.IntN(10)) }
+	return string([]byte{'-', l(), l(), d(), d()})
 }
 
-// freeBranch gives branch with a short unique string added (branch-k3f9) when
+// freeBranch gives branch with a short unique string added (branch-ab12) when
 // reopen is false, so two runs with the same prompt never share a name. With
 // reopen it gives branch, or branch-2, branch-3 and so on when the name is
 // taken: by a worktree in any known repo, by a folder under root, or (when
@@ -1220,10 +1217,7 @@ func (a *app) freeBranch(branch, root string, reopen bool) string {
 		}
 		return false
 	}
-	exists := hasBranch(branch)
-	if !reopen {
-		exists = true // always rename: the name gets a unique string
-	}
+	exists := !reopen || hasBranch(branch) // a fresh run always gets a unique string
 	if reopen && exists {
 		return branch // reopen the work on it
 	}
@@ -1320,11 +1314,11 @@ func wrapFlagHelp(s string) string {
 
 var (
 	agentNameRe     = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-	numericSuffixRe = regexp.MustCompile(`-(?:[0-9]{1,3}|[a-z][a-z0-9]{3})$`)
+	numericSuffixRe = regexp.MustCompile(`-(?:[0-9]{1,3}|[a-z]{2}[0-9]{2})$`)
 )
 
 // agentBaseName trims base to a valid agent name prefix, keeping a trailing
-// -2 / -3 or -k3f9 suffix from freeBranch so concurrent starts of the same long prompt
+// -2 / -3 or -ab12 suffix from freeBranch so concurrent starts of the same long prompt
 // do not truncate to one agent name.
 func agentBaseName(base string) string {
 	s := config.Slugify(base, max(len(base), 60))
