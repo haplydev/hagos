@@ -8,11 +8,23 @@ import (
 	"github.com/haplydev/hagos/internal/git"
 )
 
-// On a machine a pool made, nobody sits at the agent: one that stops before
-// its work is pushed waits for nobody, and the machine stays up for it. The
+// On a machine a pool made, nobody sits at the agent: one that was told to
+// ship and stops before its work is pushed waits for nobody, and the machine stays up for it. The
 // node marks such an agent stuck, with its last words, and the hub's
 // notification says "is stuck: why" instead of "is done", so you see at
 // once that it needs you and why.
+
+// askedToShip tells whether the task prompt of the worktree at path told
+// its agent to ship (auto_ship, with its -c and --ship, under autonomy).
+// One that was not ends with commits that are not pushed, and that is the
+// normal end, not a stop.
+func (a *app) askedToShip(path string) bool {
+	r, err := git.Find(path)
+	if err != nil {
+		return false
+	}
+	return a.cfgFor(r).ShipCommand() != ""
+}
 
 // stuckWhyMax is how much of the agent's last reply the notification gets.
 const stuckWhyMax = 200

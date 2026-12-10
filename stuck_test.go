@@ -86,3 +86,27 @@ func TestLastParagraph(t *testing.T) {
 		}
 	}
 }
+
+// An agent that was not told to ship ends with commits that are not
+// pushed: that is its normal end, not a stop.
+func TestAskedToShip(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "hagos"), 0o755)
+	primary, wt, _ := gitRepoWithOrigin(t)
+	a := &app{cfg: config.Default()}
+	if a.askedToShip(wt) {
+		t.Error("auto_ship off (the default): asked to ship")
+	}
+	os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("auto_ship = true\n"), 0o644)
+	if !a.askedToShip(wt) {
+		t.Error("auto_ship = true: not asked to ship")
+	}
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("autonomy = \"local\"\n"), 0o644)
+	if a.askedToShip(wt) {
+		t.Error("autonomy = local: asked to ship")
+	}
+	if a.askedToShip(t.TempDir()) {
+		t.Error("not a git repo: asked to ship")
+	}
+}

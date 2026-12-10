@@ -655,7 +655,7 @@ func (a *app) nodeEventLines(ctx context.Context, emit func(line []byte) error) 
 						p, ok := plans[key]
 						if !ok || p.status != ag.AgentStatus {
 							p = planLook{status: ag.AgentStatus, ready: planReady(ag.Kind, path)}
-							if pool && !p.ready && !ra.Destroying {
+							if pool && !p.ready && !ra.Destroying && a.askedToShip(path) {
 								p.stuck = stuckReason(ag.Kind, path, reviewMark(a.cfg))
 							}
 						}
