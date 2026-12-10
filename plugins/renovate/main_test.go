@@ -7,9 +7,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+// approveCall is how the plugin approves PR n of o/app at sha.
+func approveCall(n int, sha string) string {
+	return "gh api --method POST repos/o/app/pulls/" + strconv.Itoa(n) + "/reviews -f event=APPROVE -f commit_id=" + sha
+}
 
 // fake plays Hagos, gh, git and claude.
 type fake struct {
@@ -23,6 +29,7 @@ type fake struct {
 	claudeErr  error
 	commentErr error
 	approveErr error
+	moved      map[int]string // PR number → a head pushed after gh pr list
 
 	calls     []string // "<dir>: <program> <args>"
 	claudeIn  string
@@ -61,12 +68,23 @@ func (f *fake) run(_ context.Context, dir, stdin, name string, args ...string) (
 		return out, nil
 	case strings.HasPrefix(call, "git worktree add"):
 		return "", os.MkdirAll(args[len(args)-2], 0o755)
+	case strings.HasPrefix(call, "gh pr view") && strings.Contains(call, "headRefOid"):
+		n := args[2]
+		for _, p := range f.prs[dir] {
+			if strconv.Itoa(p.Number) == n {
+				if head, ok := f.moved[p.Number]; ok {
+					return head + "\n", nil
+				}
+				return p.HeadRefOid + "\n", nil
+			}
+		}
+		return "", errors.New("no such PR")
 	case strings.HasPrefix(call, "gh pr view"):
 		return "Updates react to 19.1. Release notes: ...", nil
 	case name == "claude":
 		f.claudeIn, f.claudeDir = stdin, dir
 		return f.claude, f.claudeErr
-	case strings.HasPrefix(call, "gh pr review"):
+	case strings.HasPrefix(call, "gh api --method POST repos/") && strings.Contains(call, "/reviews"):
 		return "", f.approveErr
 	case strings.HasPrefix(call, "gh pr comment"):
 		if f.commentErr != nil {
@@ -184,6 +202,9 @@ func TestApproveWait(t *testing.T) {
 		"pending":     func(p *pr) { p.Checks = append(p.Checks, check{Name: "e2e", Conclusion: ""}) },
 		"failed":      func(p *pr) { p.Checks = append(p.Checks, check{Name: "e2e", Conclusion: "FAILURE"}) },
 		"agent fixed": func(p *pr) { p.Commits[0].Authors = append(p.Commits[0].Authors, login{"hanse"}) },
+		"no authors":  func(p *pr) { p.Commits[0].Authors = nil },
+		"no login":    func(p *pr) { p.Commits[0].Authors = []login{{}} },
+		"no commits":  func(p *pr) { p.Commits = nil },
 		"major label": func(p *pr) {
 			p.Labels = append(p.Labels, struct {
 				Name string `json:"name"`
@@ -269,6 +290,28 @@ func TestRoundMaxFixes(t *testing.T) {
 	}
 }
 
+// Renovate (or anyone) pushes after the round read the PR: the new head was
+// not checked, so it is not approved, and the old one is not noted as done.
+func TestRoundApproveMovedHead(t *testing.T) {
+	setup(t)
+	f := &fake{repos: map[string]string{"app": "/r/app"}, prs: map[string][]pr{"/r/app": {renovatePR(1, "a", green("test")...)}},
+		moved: map[int]string{1: "evil"}}
+	cfg := testConfig(t, `{"repos":["app"],"approve":true}`)
+	_, log := runRound(t, f, cfg)
+	if f.called("gh api") != 0 {
+		t.Errorf("approved a head that moved: %v", f.calls)
+	}
+	if !strings.Contains(log, "moved from a to evil") {
+		t.Errorf("log does not say why: %s", log)
+	}
+	// It moves back (or the next round reads the new head): approved then.
+	f.moved = nil
+	runRound(t, f, cfg)
+	if f.called(approveCall(1, "a")) != 1 {
+		t.Errorf("not approved after the head was checked: %v", f.calls)
+	}
+}
+
 func TestRoundApprove(t *testing.T) {
 	setup(t)
 	f := &fake{repos: map[string]string{"app": "/r/app"}, prs: map[string][]pr{"/r/app": {
@@ -276,11 +319,11 @@ func TestRoundApprove(t *testing.T) {
 		renovatePR(2, "b", check{Name: "test", Conclusion: "FAILURE"}),
 	}}}
 	runRound(t, f, testConfig(t, `{"repos":["app"]}`))
-	if f.called("gh pr review") != 0 {
+	if f.called("gh api") != 0 {
 		t.Error("approved with approve off")
 	}
 	runRound(t, f, testConfig(t, `{"repos":["app"],"approve":true}`))
-	if f.called("gh pr review 1 --approve") != 1 || f.called("gh pr review 2") != 0 {
+	if f.called(approveCall(1, "a")) != 1 || f.called("gh api --method POST repos/o/app/pulls/2/") != 0 {
 		t.Errorf("calls = %v", f.calls)
 	}
 }
@@ -303,8 +346,8 @@ func TestRoundAutonomy(t *testing.T) {
 		setup(t)
 		f := newFake(c.level)
 		starts, _ := runRound(t, f, testConfig(t, `{"repos":["app"],"approve":true}`))
-		if f.called("gh pr review 1 --approve") != c.approve || len(starts) != c.fixes {
-			t.Errorf("autonomy %s: approvals %d, fixes %+v; want %d and %d", c.level, f.called("gh pr review 1 --approve"), starts, c.approve, c.fixes)
+		if f.called(approveCall(1, "a")) != c.approve || len(starts) != c.fixes {
+			t.Errorf("autonomy %s: approvals %d, fixes %+v; want %d and %d", c.level, f.called(approveCall(1, "a")), starts, c.approve, c.fixes)
 		}
 	}
 }
@@ -330,12 +373,12 @@ func TestRoundApprovesOnce(t *testing.T) {
 	cfg := testConfig(t, `{"repos":["app"],"approve":true}`)
 	runRound(t, f, cfg)
 	runRound(t, f, cfg)
-	if n := f.called("gh pr review 1 --approve"); n != 1 {
+	if n := f.called(approveCall(1, "a")); n != 1 {
 		t.Errorf("approved %d times", n)
 	}
 	f.prs["/r/app"][0].HeadRefOid = "a2" // Renovate rebased: a new commit to approve
 	runRound(t, f, cfg)
-	if n := f.called("gh pr review 1 --approve"); n != 2 {
+	if n := f.called(approveCall(1, "a2")); n != 1 {
 		t.Errorf("new commit: approved %d times", n)
 	}
 
@@ -344,7 +387,7 @@ func TestRoundApprovesOnce(t *testing.T) {
 	runRound(t, f, cfg)
 	f.approveErr = nil
 	runRound(t, f, cfg)
-	if n := f.called("gh pr review 1 --approve"); n != 4 {
+	if n := f.called(approveCall(1, "a3")); n != 2 {
 		t.Errorf("after a failure: approved %d times", n)
 	}
 }

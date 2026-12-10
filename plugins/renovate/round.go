@@ -222,17 +222,33 @@ func approveWait(p pr, bot string) string {
 			return "not every check is green" // pending counts too: a later round approves it
 		}
 	}
-	for _, c := range p.Commits {
-		for _, a := range c.Authors {
-			if a.Login != bot {
-				return "has commits not from Renovate, so a human reviews it"
-			}
-		}
+	if !onlyBy(p, bot) {
+		return "has commits not from Renovate, so a human reviews it"
 	}
 	if major(p) {
 		return "a major update"
 	}
 	return ""
+}
+
+// onlyBy: every commit has authors, and they are all bot. A commit with
+// no known author (none listed, or one with no GitHub login) does not count
+// as Renovate's.
+func onlyBy(p pr, bot string) bool {
+	if len(p.Commits) == 0 || p.HeadRefOid == "" {
+		return false
+	}
+	for _, c := range p.Commits {
+		if len(c.Authors) == 0 {
+			return false
+		}
+		for _, a := range c.Authors {
+			if a.Login != bot {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // major: Renovate labels it, or names its group branch renovate/major-*.
@@ -259,7 +275,7 @@ func (r *round) approvals(ctx context.Context, dir, gh string, prs []pr) {
 		if r.dryRun {
 			continue
 		}
-		if err := r.w.approve(ctx, dir, p.Number); err != nil {
+		if err := r.w.approve(ctx, dir, gh, p.Number, p.HeadRefOid); err != nil {
 			r.logf("%s: %v", key, err)
 			continue
 		}

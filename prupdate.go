@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 
 	"github.com/haplydev/hagos/internal/git"
@@ -41,7 +40,7 @@ func textHash(title, body string) string {
 // readPRSent reads what ship last wrote to the PR at url.
 func readPRSent(t *target, url string) (prSent, bool) {
 	var s prSent
-	data, err := os.ReadFile(filepath.Join(t.path, prSentFile))
+	data, err := git.ReadIn(t.path, prSentFile)
 	if err != nil || json.Unmarshal(data, &s) != nil || s.URL != url || s.Text == "" {
 		return prSent{}, false
 	}
@@ -55,7 +54,7 @@ func recordPRSent(t *target, s prSent) {
 	err := git.MkdirIn(t.path, ".hagos")
 	if err == nil {
 		_ = t.repo.ExcludePath(t.path, ".hagos/")
-		err = os.WriteFile(filepath.Join(t.path, prSentFile), data, 0o644)
+		err = git.WriteIn(t.path, prSentFile, data, 0o644) // a link there must not write outside
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Could not note the PR text in %s (%v); the next ship may take it for an edit on GitHub.\n", prSentFile, err)

@@ -454,7 +454,7 @@ func readPRFile(t *target) (title, body string, ok bool) {
 
 // parsePRFile reads prFile: "# Title", then the body.
 func parsePRFile(t *target) (title, body string, ok bool) {
-	data, err := os.ReadFile(filepath.Join(t.path, prFile))
+	data, err := git.ReadIn(t.path, prFile) // a link there must not read files outside
 	if err != nil {
 		return "", "", false
 	}
