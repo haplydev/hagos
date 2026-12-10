@@ -416,7 +416,8 @@ func (a *app) nodeSetup() error {
 
 // applyIdentity takes what the hub gives besides config and tokens: the
 // machine's name, the hub, your git identity and agent instructions. It
-// also puts ~/.local/bin in PATH on Linux and installs the skill.
+// also puts ~/.local/bin in PATH on Linux, gives Herdr there the PR status
+// (setupHerdr), and installs the skill.
 func applyIdentity(id hubIdentity) error {
 	if id.Name != "" {
 		if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
@@ -468,6 +469,9 @@ func applyIdentity(id hubIdentity) error {
 		}
 		if err := quietSudoBanner(home); err != nil {
 			fmt.Printf("! %v\n", err)
+		}
+		if err := setupHerdr(); err != nil {
+			fmt.Printf("! Herdr's PR status: %v\n", err)
 		}
 	}
 	if _, err := ensureSkill(); err != nil {
