@@ -1,0 +1,4 @@
+# The tools this repo needs. Hagos runs mise install in each new worktree,
+# so agents on new machines get them too (docs/configuration.md, Tools).
+[tools]
+go = "1.27"

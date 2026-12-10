@@ -718,6 +718,13 @@ func (d *doctorReport) checkRepo(r *git.Repo, cfg config.Config) {
 	default:
 		d.ok(fmt.Sprintf("dev: %s, served at %s", cfg.Dev, cfg.WebURL(config.HostName(r.Name, "<name>"))))
 	}
+	if f := miseConfig(r.Primary); f != "" {
+		if _, err := exec.LookPath("mise"); err != nil {
+			d.warn(f+" lists the tools this repo needs, but mise is not installed: new worktrees do not get them", "install mise: https://mise.jdx.dev/getting-started.html")
+		} else {
+			d.ok("tools from " + f + ": mise install runs in each new worktree")
+		}
+	}
 	for _, c := range append(append([]string{}, cfg.Prepare...), cfg.Setup...) {
 		fields := strings.Fields(c)
 		for len(fields) > 0 && strings.Contains(fields[0], "=") {

@@ -34,6 +34,18 @@ Without config, Hagos reads `PORT` and `*_PORT` from the env files in the primar
 
 Ports for shared services (one Postgres, one Redis, ...) are not moved. Hagos knows them by name only: a key that contains `PG`, `POSTGRES`, `DB`, `DATABASE`, `REDIS`, `MYSQL`, `MONGO`, `RABBIT`, `AMQP`, `KAFKA`, `SMTP`, `SFTP`, `SSH`, `ELASTIC` or `MEMCACHE` (any case, anywhere in the name) is left alone. Set `[ports]` to control it exactly.
 
+## Tools
+
+A repo lists the tools it needs (Go, Node, Python...) for [mise](https://mise.jdx.dev), in `mise.toml` or another file mise reads (`.mise.toml`, `.config/mise.toml`, `.config/mise/config.toml`, `mise/config.toml`, `.tool-versions`):
+
+```toml
+[tools]
+go = "1.27"
+node = "24"
+```
+
+Then each new worktree runs `mise install` before `prepare`, so the agent finds them, also on a machine that never built the repo (a new pool VM). When it fails, the start fails. It is quick when the tools are there already. Without mise on the machine you get a warning, and the start goes on. The Linux machines of a fleet get mise (in `~/.local/bin`) from `node join` and `node setup`, with its shims in PATH in `~/.bashrc`: a shim runs the version the repo of the folder lists, in any shell. `hagos doctor` says when a repo lists tools and mise is missing.
+
 ## Completion
 
 zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_hagos`); elsewhere run `hagos completion zsh > <dir in $fpath>/_hagos`. Worktree names complete with their repo, status and description, e.g. after `hagos review <Tab>`.
