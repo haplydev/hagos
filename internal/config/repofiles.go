@@ -103,9 +103,9 @@ func WriteHomeRepo(name, section string) (string, error) {
 // config.toml has a [repos.<name>] for: a repo has one or the other.
 func (cfg *Config) applyRepoFiles(r *git.Repo, inHome []string) error {
 	for _, name := range RepoFileNames() {
-		path := RepoFile(name)
+		path, header := RepoFile(name), "[repos."+TOMLKey(name)+"]"
 		if slices.Contains(inHome, name) {
-			return fmt.Errorf("%s: config.toml has [repos.%s] too; keep one of them", path, name)
+			return fmt.Errorf("%s: config.toml has %s too; keep one of them", path, header)
 		}
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -117,7 +117,7 @@ func (cfg *Config) applyRepoFiles(r *git.Repo, inHome []string) error {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		if _, ok := raw["repos"]; ok {
-			return fmt.Errorf("%s: write the keys of [repos.%s] at the top level of this file, without the [repos.%s] header", path, name, name)
+			return fmt.Errorf("%s: write the keys of %s at the top level of this file, without the %s header", path, header, header)
 		}
 		for _, key := range []string{"plugins", "pools"} {
 			if _, ok := raw[key]; ok {

@@ -164,7 +164,7 @@ func TestRepoFileDottedName(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte("[repos.\"hagos.dev\"]\nport_stride = 1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(&git.Repo{Name: "hagos.dev"}); err == nil || !strings.Contains(err.Error(), "keep one of them") {
+	if _, err := Load(&git.Repo{Name: "hagos.dev"}); err == nil || !strings.Contains(err.Error(), `config.toml has [repos."hagos.dev"] too`) {
 		t.Errorf("err = %v", err)
 	}
 }
