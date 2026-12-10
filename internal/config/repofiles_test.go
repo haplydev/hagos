@@ -197,8 +197,4 @@ func TestKeyParts(t *testing.T) {
 			t.Errorf("KeyParts(%s) = %q, want %q", key, got, want)
 		}
 	}
-	// A pool with a dot in its name still goes (RemovePools loops until none is left).
-	if got := RemovePools("a = 1\n[pools.\"my.pool\"]\ncreate = \"x\"\n"); got != "a = 1\n" {
-		t.Errorf("RemovePools = %q", got)
-	}
 }

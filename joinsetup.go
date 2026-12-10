@@ -26,10 +26,15 @@ import (
 const hubSetupTick = 3 * time.Minute
 
 // setupCache keeps each member's setup for a minute: members ask every few
-// minutes, and a setup reads the config, git and the keychain.
+// minutes, and a setup reads the config, git and the keychain. An entry is
+// for the member as it is saved, not for its name: a name comes free when a
+// member is forgotten, and a new machine with it (or the same one with
+// another invite: another account, other repos, tokens or not) must not get
+// the setup, tokens and all, made for the one before.
 type setupCache struct {
-	mu   sync.Mutex
-	byMe map[string]cachedSetup
+	mu    sync.Mutex
+	build func(fleet.Member) (fleet.Setup, error)
+	byKey map[string]cachedSetup
 }
 
 type cachedSetup struct {
@@ -37,21 +42,41 @@ type cachedSetup struct {
 	at time.Time
 }
 
+const setupCacheFor = time.Minute
+
+func newSetupCache(build func(fleet.Member) (fleet.Setup, error)) *setupCache {
+	return &setupCache{build: build, byKey: map[string]cachedSetup{}}
+}
+
+// get gives m's setup, from the cache when it was made for m as it is now.
+func (c *setupCache) get(m fleet.Member) (fleet.Setup, error) {
+	data, err := json.Marshal(m) // every field: ID, invite, account, repos, tokens, when it joined
+	if err != nil {
+		return fleet.Setup{}, err
+	}
+	key := string(data)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	for k, e := range c.byKey {
+		if now.Sub(e.at) >= setupCacheFor {
+			delete(c.byKey, k)
+		}
+	}
+	if e, ok := c.byKey[key]; ok {
+		return e.s, nil
+	}
+	s, err := c.build(m)
+	if err == nil {
+		c.byKey[key] = cachedSetup{s, now}
+	}
+	return s, err
+}
+
 func (a *app) setupDeps() fleet.SetupDeps {
-	cache := &setupCache{byMe: map[string]cachedSetup{}}
+	cache := newSetupCache((&app{o: a.o, cfg: a.cfg, h: a.h}).setupFor)
 	return fleet.SetupDeps{
-		Setup: func(m fleet.Member) (fleet.Setup, error) {
-			cache.mu.Lock()
-			defer cache.mu.Unlock()
-			if c, ok := cache.byMe[m.Name]; ok && time.Since(c.at) < time.Minute {
-				return c.s, nil
-			}
-			s, err := (&app{o: a.o, cfg: a.cfg, h: a.h}).setupFor(m)
-			if err == nil {
-				cache.byMe[m.Name] = cachedSetup{s, time.Now()}
-			}
-			return s, err
-		},
+		Setup: cache.get,
 		Binary: func(goos, goarch string) (string, string, error) {
 			path, err := binaryFor(goos, goarch)
 			return path, version, err
@@ -108,24 +133,10 @@ func applySetup(ctx context.Context, hub fleet.Hub, s fleet.Setup, atJoin bool) 
 			fmt.Printf("%s  the config of %s → %s\n", time.Now().Format("15:04:05"), hub.Name, config.Tilde(path))
 		}
 	}
-	if len(s.Tokens) > 0 {
-		cur := readSecrets()
-		changed := false
-		for k, v := range s.Tokens {
-			if cur[k] != v {
-				cur[k], changed = v, true
-			}
-		}
-		if changed {
-			if err := storeSecrets(cur); err != nil {
-				return false, err
-			}
-			// The watch and what it starts (git push, plugins) use the
-			// new ones now; loadSecrets keeps what is set already.
-			for k, v := range s.Tokens {
-				_ = os.Setenv(k, v)
-			}
-		}
+	// The tokens it gives are all it gives: none when its invite carries
+	// none, so the ones of an account before go again.
+	if _, err := takeHubSecrets("join:"+hub.ID, s.Tokens); err != nil {
+		return false, err
 	}
 	if atJoin && len(s.Identity) > 0 {
 		var id hubIdentity

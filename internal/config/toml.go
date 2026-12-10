@@ -251,54 +251,6 @@ func RemoveTable(text, prefix string) string {
 	return before + "\n\n" + after
 }
 
-// RemovePools takes the [pools.<name>] tables out of text: only the hub
-// that has them makes machines, and their commands may hold secrets.
-func RemovePools(text string) string {
-	for again := true; again; {
-		again = false
-		for _, loc := range HeaderLocs(text) {
-			key := text[loc[2]:loc[3]]
-			if KeyParts(key)[0] == "pools" {
-				text, again = RemoveTable(text, key), true
-				break
-			}
-		}
-	}
-	return text
-}
-
-// RemoveTopKey removes a top-level key assignment (before the first [table]
-// header) from TOML text.
-func RemoveTopKey(text, key string) string {
-	lines := strings.Split(text, "\n")
-	var out []string
-	inTable := false
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "[") {
-			inTable = true
-		}
-		if !inTable {
-			if k, _, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(k) == key {
-				continue
-			}
-		}
-		out = append(out, line)
-	}
-	return strings.Join(out, "\n")
-}
-
-// poolsOutsideTables tells whether text has pools that RemovePools does
-// not take out: dotted keys or an inline table.
-func poolsOutsideTables(text string) bool {
-	var raw map[string]any
-	if _, err := toml.Decode(RemovePools(text), &raw); err != nil {
-		return true // the tables were not all it had
-	}
-	_, ok := raw["pools"]
-	return ok
-}
-
 // SectionNames lists the repo names with [repos.<name>] sections in text.
 func SectionNames(text string) []string {
 	var names []string

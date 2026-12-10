@@ -3,11 +3,14 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,7 +55,7 @@ func (a *app) node(args []string) error {
 	case "put-resolved":
 		return nodePutResolved()
 	case "secrets":
-		return nodeSecrets()
+		return nodeSecrets(args[1:])
 	case "setup":
 		return a.nodeSetup()
 	case "selftest":
@@ -121,9 +124,19 @@ func loadSecrets() {
 }
 
 // nodeSecrets reads NAME=value lines on stdin and stores them, replacing the
-// ones with the same name. An empty value removes one.
-func nodeSecrets() error {
+// ones with the same name. An empty value removes one. With --from <hub>,
+// the lines are all the tokens that hub gives this machine now: the ones it
+// gave before and no longer does go (takeHubSecrets).
+func nodeSecrets(args []string) error {
+	from := ""
+	switch {
+	case len(args) == 2 && args[0] == "--from" && args[1] != "":
+		from = args[1]
+	case len(args) != 0:
+		return errors.New("usage: hagos node secrets [--from <hub>] < NAME=value lines")
+	}
 	cur := readSecrets()
+	given := map[string]string{}
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
 		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
@@ -131,18 +144,136 @@ func nodeSecrets() error {
 			continue
 		}
 		switch {
+		case v == "" && from != "":
 		case v == "":
 			delete(cur, k)
 		case strings.ContainsAny(v, "'\n") || !envName.MatchString(k):
 			return fmt.Errorf("%s: not a token Hagos can store", k)
 		default:
-			cur[k] = v
+			cur[k], given[k] = v, v
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return err
 	}
+	if from != "" {
+		_, err := takeHubSecrets("sync:"+from, given)
+		return err
+	}
 	return storeSecrets(cur)
+}
+
+// hubSecretsPath keeps which tokens each hub put on this machine, as the
+// sha256 of each value, so a hub's tokens can go again when it stops giving
+// them (another account, an invite without tokens) and tokens put here
+// another way stay.
+func hubSecretsPath() string { return filepath.Join(config.ConfigHome(), "hub-secrets.json") }
+
+func readHubSecrets() map[string]map[string]string {
+	out := map[string]map[string]string{}
+	if data, err := os.ReadFile(hubSecretsPath()); err == nil {
+		_ = json.Unmarshal(data, &out)
+	}
+	return out
+}
+
+func saveHubSecrets(all map[string]map[string]string) error {
+	for k, v := range all {
+		if len(v) == 0 {
+			delete(all, k)
+		}
+	}
+	if len(all) == 0 {
+		if err := os.Remove(hubSecretsPath()); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(config.ConfigHome(), 0o700); err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(hubSecretsPath(), append(data, '\n'), 0o600)
+}
+
+func secretSum(v string) string {
+	sum := sha256.Sum256([]byte(v))
+	return hex.EncodeToString(sum[:])
+}
+
+// takeHubSecrets makes tokens all the tokens the hub called from gives this
+// machine: new and changed ones are stored, and the ones from gave before
+// and gives no more are removed, unless their value changed here since
+// (then someone else put it). It tells whether the tokens here changed.
+//
+// What it keeps of from's tokens is all of before and now until the tokens
+// are stored, so a step that fails leaves nothing it would not remove next
+// time.
+func takeHubSecrets(from string, tokens map[string]string) (bool, error) {
+	for k, v := range tokens {
+		if strings.ContainsAny(v, "'\n") || !envName.MatchString(k) {
+			return false, fmt.Errorf("%s: not a token Hagos can store", k)
+		}
+	}
+	all := readHubSecrets()
+	before := all[from]
+	cur := readSecrets()
+	changed := false
+	removed := map[string]string{}
+	for k, sum := range before {
+		if _, still := tokens[k]; still {
+			continue
+		}
+		if v, ok := cur[k]; ok && secretSum(v) == sum {
+			removed[k] = v
+			delete(cur, k)
+			changed = true
+		}
+	}
+	now := map[string]string{}
+	for k, v := range tokens {
+		now[k] = secretSum(v)
+		if cur[k] != v {
+			cur[k], changed = v, true
+		}
+	}
+	if changed {
+		both := maps.Clone(now)
+		for k, sum := range before {
+			if _, ok := both[k]; !ok {
+				both[k] = sum
+			}
+		}
+		all[from] = both
+		if err := saveHubSecrets(all); err != nil {
+			return false, err
+		}
+		if err := storeSecrets(cur); err != nil {
+			return false, err
+		}
+		// The watch and what it starts (git push, plugins) use the new ones
+		// now, and not the ones that went; loadSecrets keeps what is set
+		// already.
+		for k, v := range removed {
+			if os.Getenv(k) == v {
+				_ = os.Unsetenv(k)
+			}
+		}
+		for k, v := range tokens {
+			_ = os.Setenv(k, v)
+		}
+		if len(removed) > 0 {
+			fmt.Printf("%s  removed %s: %s no longer gives them\n", time.Now().Format("15:04:05"), strings.Join(config.SortedKeys(removed), ", "), from)
+		}
+	}
+	if maps.Equal(all[from], now) {
+		return changed, nil
+	}
+	all[from] = now
+	return changed, saveHubSecrets(all)
 }
 
 // storeSecrets makes cur this machine's tokens, and sets up what uses them.
@@ -374,12 +505,13 @@ func nodePutConfig() error {
 }
 
 // writeHubConfig makes data this machine's hub.toml, and prints the first
-// line of the one it replaces.
+// line of the one it replaces. Only you can read it: repo setups in it may
+// hold what other users of the machine should not see.
 func writeHubConfig(data []byte) error {
 	if err := config.ValidTOML(string(data)); err != nil {
 		return fmt.Errorf("the hub's config is not valid TOML: %w", err)
 	}
-	if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
+	if err := os.MkdirAll(config.ConfigHome(), 0o700); err != nil {
 		return err
 	}
 	path := filepath.Join(config.ConfigHome(), config.HubConfigFile)
@@ -387,7 +519,7 @@ func writeHubConfig(data []byte) error {
 		first, _, _ := strings.Cut(string(old), "\n")
 		fmt.Println(first) // the hub tells you when another hub's config is replaced
 	}
-	return os.WriteFile(path, data, 0o644)
+	return config.WriteFileAtomic(path, data, 0o600)
 }
 
 // nodeSetup installs what a machine needs to run agents for a hub: the
@@ -585,6 +717,7 @@ func nodeUninstall() error {
 	if err := os.Remove(secretsPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	_ = os.Remove(hubSecretsPath())
 	_ = os.Remove(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if err := fleet.RemoveHubs(); err != nil {
 		return err

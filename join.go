@@ -404,6 +404,9 @@ func nodeLeave() error {
 			failed++
 			continue
 		}
+		if _, err := takeHubSecrets("join:"+h.ID, nil); err != nil {
+			fmt.Printf("! %s: left, but its tokens are still here (%s): %v\n", h.Name, config.Tilde(secretsPath()), err)
+		}
 		fmt.Printf("Left %s.\n", h.Name)
 	}
 	if failed > 0 {
