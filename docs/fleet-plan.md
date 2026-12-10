@@ -14,7 +14,7 @@ Phases 1–5 are built (branch `hanse/fleet`). How to use it: README, "Machines"
 Where the build differs from the plan below:
 
 - **No `node do`.** A hub runs the same command on the machine: `hagos ship eng-123@vm-1` runs `hagos ship eng-123` there. Less code, and output and questions work as on the Mac. `node` only has what a hub needs that the CLI has not: `info`, `events`, `put-files`, `put-attach`, `claim`, `put-config`, `secrets`, `setup`, `clone`, `lost-work`, `uninstall`. The snapshot is `hagos list -o json --all`.
-- **No request ID.** For issues, links and `-b`, a retried start finds the branch it made and reuses the worktree. Free-text prompts and taskless runs start a fresh `-2`, `-3`, … branch instead, so retrying one after a partial failure leaves the earlier worktree behind.
+- **No request ID.** For issues, links and `-b`, a retried start finds the branch it made and reuses the worktree. Free-text prompts and taskless runs start a fresh branch with a short unique string (`-k3f9`) instead, so retrying one after a partial failure leaves the earlier worktree behind.
 - **Accounts.** Tokens are stored per account (`hagos machine tokens personal`), and a machine gets the tokens of its `account`. A repo with `account = "work"` only goes to machines with that account.
 - **Tokens reach agents through the shell**, not the command line: `~/.config/hagos/secrets.env`, loaded from `~/.bashrc`/`~/.zshrc`. Herdr starts agents in a shell, so all of them get the tokens, and so do you over ssh.
 - **The node's watch starts the Herdr server** when it is not running (after a reboot nothing else would). The systemd unit uses `KillMode=process`, so restarting the watch never stops the server and its agents.

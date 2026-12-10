@@ -12,7 +12,7 @@ import (
 func TestTasklessBranch(t *testing.T) {
 	// Work without a task gets agent-<date>-<time>, which looks like an
 	// issue ID, but ship must not link it.
-	if b := (Task{}).Branch(time.Date(2026, 11, 17, 9, 37, 0, 0, time.UTC)); !taskless.MatchString("you/"+b) || !taskless.MatchString("you/"+b+"-2") {
+	if b := (Task{}).Branch(time.Date(2026, 11, 17, 9, 37, 0, 0, time.UTC)); !taskless.MatchString("you/"+b) || !taskless.MatchString("you/"+b+"-k3f9") {
 		t.Errorf("taskless does not match %q", b)
 	}
 	if taskless.MatchString("you/agent-123") || taskless.MatchString("you/eng-1117-0937") {

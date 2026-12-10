@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1193,7 +1194,20 @@ func (a *app) launchHere(task Task) error {
 	return nil
 }
 
-// freeBranch gives branch, or branch-2, branch-3 and so on when the name is
+// uniqueSuffix is "-" and 4 random characters, a letter first so it is never
+// taken for a -N counter.
+func uniqueSuffix() string {
+	const letters, alnum = "abcdefghijklmnopqrstuvwxyz", "abcdefghijklmnopqrstuvwxyz0123456789"
+	b := []byte{'-', letters[rand.IntN(len(letters))]}
+	for range 3 {
+		b = append(b, alnum[rand.IntN(len(alnum))])
+	}
+	return string(b)
+}
+
+// freeBranch gives branch with a short unique string added (branch-k3f9) when
+// reopen is false, so two runs with the same prompt never share a name. With
+// reopen it gives branch, or branch-2, branch-3 and so on when the name is
 // taken: by a worktree in any known repo, by a folder under root, or (when
 // reopen is false) by a local or origin branch in this repo. Two worktrees
 // with one name make "hagos ship name" ask which.
@@ -1207,6 +1221,9 @@ func (a *app) freeBranch(branch, root string, reopen bool) string {
 		return false
 	}
 	exists := hasBranch(branch)
+	if !reopen {
+		exists = true // always rename: the name gets a unique string
+	}
 	if reopen && exists {
 		return branch // reopen the work on it
 	}
@@ -1249,9 +1266,12 @@ func (a *app) freeBranch(branch, root string, reopen bool) string {
 	tail := keep[strings.LastIndex(keep, "/")+1:]
 	// The limit only matters for a prefix so long that no -N fits.
 	for i := 2; i < 100; i++ {
-		// Shorten the name so the folder keeps the -N. slugify never makes
-		// a name longer, so tail + rest + -N fits in 60.
+		// Shorten the name so the folder keeps the suffix. slugify never makes
+		// a name longer, so tail + rest + suffix fits in 60.
 		suffix := fmt.Sprintf("-%d", i)
+		if !reopen {
+			suffix = uniqueSuffix()
+		}
 		b := keep + config.Slugify(branch[len(keep):], max(60-len(tail)-len(suffix), 8)) + suffix
 		// The task ran in this repo before and got this name: reopen it.
 		if reopen && a.r.FindWorktree(b) != nil {
@@ -1300,11 +1320,11 @@ func wrapFlagHelp(s string) string {
 
 var (
 	agentNameRe     = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-	numericSuffixRe = regexp.MustCompile(`-[0-9]{1,3}$`)
+	numericSuffixRe = regexp.MustCompile(`-(?:[0-9]{1,3}|[a-z][a-z0-9]{3})$`)
 )
 
 // agentBaseName trims base to a valid agent name prefix, keeping a trailing
-// -2 / -3 suffix from freeBranch so concurrent starts of the same long prompt
+// -2 / -3 or -k3f9 suffix from freeBranch so concurrent starts of the same long prompt
 // do not truncate to one agent name.
 func agentBaseName(base string) string {
 	s := config.Slugify(base, max(len(base), 60))

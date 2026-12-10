@@ -238,8 +238,8 @@ func (t Task) Branch(now time.Time) string {
 }
 
 // taskless matches the branch Branch makes for work without a task, also
-// with the -2 that freeBranch may add.
-var taskless = regexp.MustCompile(`(?:^|/)agent-\d{4}-\d{4}(?:-\d+)?$`)
+// with the suffix that freeBranch may add.
+var taskless = regexp.MustCompile(`(?:^|/)agent-\d{4}-\d{4}(?:-\d+|-[a-z][a-z0-9]{3})?$`)
 
 // linkBranch names a branch after a link: the site and the last part of
 // the path (https://oda.slack.com/archives/C1/p17… → slack-p17…).

@@ -1604,6 +1604,15 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/fresh", wtRoot, true); got != "you/fresh" {
 		t.Errorf("free name: %q", got)
 	}
+	// A fresh run always gets a unique string, also when the name is free,
+	// and two runs get two names.
+	f1, f2 := a.freeBranch("you/fresh", wtRoot, false), a.freeBranch("you/fresh", wtRoot, false)
+	if !suffixed(f1, "you/fresh") || f1 == f2 {
+		t.Errorf("fresh names: %q, %q", f1, f2)
+	}
+	if got := a.freeBranch(long, wtRoot, false); len(config.Slugify(got, 60)) > 60 || !strings.HasPrefix(got, "hans-kristian-eng-1234") || !uniqueTail.MatchString(got) {
+		t.Errorf("long fresh name: %q", got)
+	}
 	// Taken in lib, and origin has an old branch -2: skip both.
 	if got := a.freeBranch("you/browser-test", wtRoot, true); got != "you/browser-test-3" {
 		t.Errorf("taken in another repo: %q", got)
@@ -1612,13 +1621,13 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/old-work", wtRoot, true); got != "you/old-work" {
 		t.Errorf("old branch (reopen): %q", got)
 	}
-	if got := a.freeBranch("you/old-work", wtRoot, false); got != "you/old-work-2" {
+	if got := a.freeBranch("you/old-work", wtRoot, false); !suffixed(got, "you/old-work") {
 		t.Errorf("old branch (fresh): %q", got)
 	}
 	if got := a.freeBranch("you/remote-work", wtRoot, true); got != "you/remote-work" {
 		t.Errorf("branch on origin (reopen): %q", got)
 	}
-	if got := a.freeBranch("you/remote-work", wtRoot, false); got != "you/remote-work-2" {
+	if got := a.freeBranch("you/remote-work", wtRoot, false); !suffixed(got, "you/remote-work") {
 		t.Errorf("branch on origin (fresh): %q", got)
 	}
 	if got := a.freeBranch("you/gone", wtRoot, true); got != "you/gone" {
@@ -1633,8 +1642,8 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/browser-test", wtRoot, true); got != first {
 		t.Errorf("second run (reopen): %q, want %q", got, first)
 	}
-	if got := a.freeBranch("you/browser-test", wtRoot, false); got != "you/browser-test-4" {
-		t.Errorf("second run (fresh): %q, want you/browser-test-4", got)
+	if got := a.freeBranch("you/browser-test", wtRoot, false); !suffixed(got, "you/browser-test") {
+		t.Errorf("second run (fresh): %q, want a unique suffix", got)
 	}
 	// A prefix without a slash is kept as it is.
 	run(lib, "worktree", "add", "-q", "-b", "HK_eng-1-fix", filepath.Join(lib, ".worktrees", "hk-eng-1-fix"))
@@ -1647,6 +1656,12 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if got := a.freeBranch("you/leftover", wtRoot, true); got != "you/leftover-2" {
 		t.Errorf("folder in the way: %q", got)
 	}
+}
+
+var uniqueTail = regexp.MustCompile(`-[a-z][a-z0-9]{3}$`)
+
+func suffixed(got, base string) bool {
+	return strings.HasPrefix(got, base+"-") && len(got) == len(base)+5 && uniqueTail.MatchString(got)
 }
 
 func TestEqualPromptsRenameWorktrees(t *testing.T) {
