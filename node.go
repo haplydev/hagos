@@ -407,7 +407,11 @@ func (a *app) nodeSetup() error {
 		return err
 	}
 	migrateOnNode()
-	if err := installWatch(); err != nil {
+	if noServiceManager() {
+		// A container (Fly, Modal): its boot script runs the watch in the
+		// front, and the watch takes new builds from the hub by itself.
+		fmt.Println("! no systemd here (a container?): the watch service runs as the container started it")
+	} else if err := installWatch(); err != nil {
 		return err
 	}
 	if _, err := exec.LookPath("claude"); err == nil && readSecrets()["CLAUDE_CODE_OAUTH_TOKEN"] != "" {
@@ -790,4 +794,14 @@ func keepAttachments(files []fleet.AttachFile) ([]string, error) {
 		keep[i] = phone.PhotoFile{Name: fleet.AttachName(f.Name), Data: f.Data}
 	}
 	return phone.KeepPhotos(keep)
+}
+
+// noServiceManager tells whether this is Linux without systemd running (a
+// container), where no service can be installed. Tests replace it.
+var noServiceManager = func() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	_, err := os.Stat("/run/systemd/system")
+	return err != nil
 }
