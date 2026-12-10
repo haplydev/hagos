@@ -1610,7 +1610,7 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 	if !suffixed(f1, "you/fresh") || f1 == f2 {
 		t.Errorf("fresh names: %q, %q", f1, f2)
 	}
-	if got := a.freeBranch(long, wtRoot, false); len(config.Slugify(got, 60)) > 60 || !strings.HasPrefix(got, "hans-kristian-eng-1234") || !uniqueTail.MatchString(got) {
+	if got := a.freeBranch(long, wtRoot, false); config.Slugify(got, 60) != got || !strings.HasPrefix(got, "hans-kristian-eng-1234") || !uniqueTail.MatchString(got) {
 		t.Errorf("long fresh name: %q", got)
 	}
 	// Taken in lib, and origin has an old branch -2: skip both.
