@@ -8,7 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -170,12 +172,13 @@ type Watch struct {
 	running map[string]context.CancelFunc
 	via     map[string]string // how each followed machine is reached
 	stopped bool              // Stop ran: follow nothing more
+	synced  bool              // Sync ran: state has every machine
 	follows sync.WaitGroup    // the follow goroutines
 	away    awayTimes         // how long each member has been offline; only the Start loop uses it
 	tunnels *TunnelHub        // active outbound tunnels from unreachable machines
 
 	routesMu sync.Mutex
-	owners   map[string]string // local name of a member's app -> that member (Routes)
+	owners   map[string]string // local name of a member's app -> that member (Routes), kept in ownersFile
 	refused  map[string]bool   // name + "@" + member: told already that it is another's
 }
 
@@ -295,6 +298,7 @@ func (fw *Watch) Sync(ms []Machine) {
 	if fw.stopped {
 		return
 	}
+	fw.synced = true
 	want := map[string]bool{}
 	for _, m := range ms {
 		want[m.Name] = true
@@ -349,6 +353,7 @@ func (fw *Watch) Sync(ms []Machine) {
 func (fw *Watch) Stop() {
 	fw.mu.Lock()
 	fw.stopped = true
+	fw.synced = false // state is emptied: its members are not gone (Routes)
 	for name, cancel := range fw.running {
 		cancel()
 		// Without a state, the follow that ends does not mark it offline.
@@ -656,6 +661,9 @@ func validRoute(rr RemoteRoute) bool {
 // new to a name at the same time are taken in name order, not in the order
 // the watch happens to see them.
 func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
+	fw.mu.Lock()
+	synced := fw.synced
+	fw.mu.Unlock()
 	states := fw.Snapshot()
 	slices.SortFunc(states, func(a, b MachineState) int { return strings.Compare(a.Machine.Name, b.Machine.Name) })
 	byName := map[string]*MachineState{}
@@ -669,13 +677,17 @@ func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
 	fw.routesMu.Lock()
 	defer fw.routesMu.Unlock()
 	if fw.owners == nil {
-		fw.owners, fw.refused = map[string]string{}, map[string]bool{}
+		fw.owners, fw.refused = loadOwners(), map[string]bool{}
 	}
+	changed := false
 	for host, owner := range fw.owners {
-		// Gone from the fleet, or its latest news no longer has the name.
-		// A member that reconnects has no news yet (At is zero): it keeps it.
-		if st := byName[owner]; st == nil || st.Online && !st.At.IsZero() && !has(st, host) {
+		// Gone from the fleet (known only once Sync ran: a watch that just
+		// started knows no machine yet), or its latest news no longer has
+		// the name. A member that reconnects has no news yet (At is zero):
+		// it keeps it.
+		if st := byName[owner]; st == nil && synced || st != nil && st.Online && !st.At.IsZero() && !has(st, host) {
 			delete(fw.owners, host)
+			changed = true
 			for key := range fw.refused {
 				if strings.HasPrefix(key, host+"@") {
 					delete(fw.refused, key)
@@ -699,7 +711,7 @@ func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
 			}
 			owner, ok := fw.owners[rr.Host]
 			if !ok {
-				owner, fw.owners[rr.Host] = m.Name, m.Name
+				owner, fw.owners[rr.Host], changed = m.Name, m.Name, true
 			}
 			if owner != m.Name {
 				if key := rr.Host + "@" + m.Name; !fw.refused[key] {
@@ -717,7 +729,38 @@ func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
 			routes[index] = proxy.Route{Host: index, Repo: rr.Repo, Index: true, HTTPS: rr.HTTPS, HTTPSPort: httpsPort}
 		}
 	}
+	if changed {
+		saveOwners(fw.owners)
+	}
 	return routes
+}
+
+// ownersFile keeps which member has which local name, so a restart of the
+// watch service does not give a name to the member that answers first.
+func ownersFile() string { return filepath.Join(config.StateDir(), "fleet-names.json") }
+
+func loadOwners() map[string]string {
+	owners := map[string]string{}
+	if data, err := os.ReadFile(ownersFile()); err == nil {
+		_ = json.Unmarshal(data, &owners)
+	}
+	if owners == nil { // the file said null
+		owners = map[string]string{}
+	}
+	return owners
+}
+
+func saveOwners(owners map[string]string) {
+	data, err := json.Marshal(owners)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(ownersFile()), 0o700)
+	}
+	if err == nil {
+		err = config.WriteFileAtomic(ownersFile(), append(data, '\n'), 0o600)
+	}
+	if err != nil {
+		fmt.Printf("%s  could not save which machine has which local name: %v\n", time.Now().Format("15:04:05"), err)
+	}
 }
 
 // NotifyCallbacks provides explicit notification hooks for RemoteNotifier.

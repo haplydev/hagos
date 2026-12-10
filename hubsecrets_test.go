@@ -101,3 +101,35 @@ func TestHubSecretsRetryAfterFailure(t *testing.T) {
 	take(t, "join:hub", nil)
 	wantSecrets(t, map[string]string{})
 }
+
+// A token the hub changed, where the change was not stored: the old value
+// is still the hub's, and goes when the hub stops giving it.
+func TestHubSecretsChangeNotStored(t *testing.T) {
+	secretsHome(t)
+	take(t, "join:hub", map[string]string{"LINEAR_API_KEY": "lin-old"})
+	block := secretsPath() + ".new"
+	if err := os.MkdirAll(block+"/x", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := takeHubSecrets("join:hub", map[string]string{"LINEAR_API_KEY": "lin-new"}); err == nil {
+		t.Fatal("stored the tokens through a directory")
+	}
+	_ = os.RemoveAll(block)
+	wantSecrets(t, map[string]string{"LINEAR_API_KEY": "lin-old"})
+	take(t, "join:hub", nil)
+	wantSecrets(t, map[string]string{})
+}
+
+// A record of the hub's tokens that cannot be read stops the change: the
+// tokens it gave before would stay for good.
+func TestHubSecretsBadRecord(t *testing.T) {
+	secretsHome(t)
+	take(t, "join:hub", map[string]string{"LINEAR_API_KEY": "lin"})
+	if err := os.WriteFile(hubSecretsPath(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := takeHubSecrets("join:hub", nil); err == nil {
+		t.Fatal("took the tokens without knowing which the hub gave")
+	}
+	wantSecrets(t, map[string]string{"LINEAR_API_KEY": "lin"})
+}

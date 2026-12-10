@@ -173,7 +173,7 @@ func Load(r *git.Repo) (Config, error) {
 	// the same work (and send the same digest).
 	cfg.Plugins = nil
 	// The same for pools and api_listen: only the hub uses them, not the
-	// machines its config went to. (HubOnly: a hub does not send them.)
+	// machines its config went to. (hubOnly: a hub does not send them.)
 	cfg.Pools = nil
 	cfg.APIListen = ""
 	cfg.layer = "own"

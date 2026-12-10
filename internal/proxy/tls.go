@@ -147,11 +147,12 @@ func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
 	}
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
-	if c, ok := ca.leafs[repo]; ok && time.Now().Before(c.Leaf.NotAfter.Add(-24*time.Hour)) {
+	c, ok := ca.leafs[repo]
+	if ok && time.Now().Before(c.Leaf.NotAfter.Add(-24*time.Hour)) {
 		return c, nil
 	}
-	if len(ca.leafs) >= maxLeafs {
-		ca.dropOldest()
+	if !ok && len(ca.leafs) >= maxLeafs {
+		ca.dropOldest() // a renewal replaces its own
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -172,7 +173,7 @@ func (ca *LocalCA) CertFor(name string) (*tls.Certificate, error) {
 		return nil, err
 	}
 	leaf, _ := x509.ParseCertificate(der)
-	c := &tls.Certificate{Certificate: [][]byte{der, ca.der}, PrivateKey: key, Leaf: leaf}
+	c = &tls.Certificate{Certificate: [][]byte{der, ca.der}, PrivateKey: key, Leaf: leaf}
 	ca.leafs[repo] = c
 	return c, nil
 }
@@ -186,20 +187,6 @@ func (ca *LocalCA) dropOldest() {
 		}
 	}
 	delete(ca.leafs, oldest)
-}
-
-// TLSConfig returns a tls.Config serving dynamically signed .local
-// certificates for the names known (nil: every .local name).
-func (ca *LocalCA) TLSConfig(known func(name string) bool) *tls.Config {
-	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			if known != nil && !known(hello.ServerName) {
-				return nil, fmt.Errorf("no app called %q", hello.ServerName)
-			}
-			return ca.CertFor(hello.ServerName)
-		},
-	}
 }
 
 // CABundlePath returns the path to the combined system roots + local CA PEM bundle.

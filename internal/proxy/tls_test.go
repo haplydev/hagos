@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -148,6 +149,21 @@ func TestCertCacheBounded(t *testing.T) {
 	}
 	if _, ok := ca.leafs[fmt.Sprintf("repo%d", maxLeafs+9)]; !ok {
 		t.Error("the newest certificate was dropped")
+	}
+	// A certificate that is renewed replaces itself, not another one.
+	before := maps.Clone(ca.leafs)
+	renew := fmt.Sprintf("repo%d", maxLeafs)
+	ca.leafs[renew].Leaf.NotAfter = time.Now()
+	if _, err := ca.CertFor("x." + renew + ".local"); err != nil {
+		t.Fatal(err)
+	}
+	for repo := range before {
+		if _, ok := ca.leafs[repo]; !ok {
+			t.Errorf("renewing %s dropped %s", renew, repo)
+		}
+	}
+	if ca.leafs[renew] == before[renew] {
+		t.Error("not renewed")
 	}
 }
 

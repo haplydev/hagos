@@ -265,13 +265,12 @@ func servePhone() error {
 	return nil
 }
 
-// phoneServeTargets are where tailscale serve sends the phone app's port,
-// by host:port.
-func phoneServeTargets() map[string]string {
-	targets := map[string]string{}
+// phoneServeTarget is where tailscale serve sends the phone app's port on
+// host (this Mac's tailnet name), or "" when it serves no app there.
+func phoneServeTarget(host string) string {
 	out, err := exec.Command("tailscale", "serve", "status", "--json").Output()
 	if err != nil {
-		return targets
+		return ""
 	}
 	var cfg struct {
 		Web map[string]struct {
@@ -281,31 +280,28 @@ func phoneServeTargets() map[string]string {
 		} `json:"Web"`
 	}
 	if json.Unmarshal(out, &cfg) != nil {
-		return targets
+		return ""
 	}
-	for hostPort, web := range cfg.Web {
-		if h, ok := web.Handlers["/"]; ok && strings.HasSuffix(hostPort, fmt.Sprintf(":%d", phone.TailPort)) {
-			targets[hostPort] = h.Proxy
-		}
-	}
-	return targets
+	return cfg.Web[fmt.Sprintf("%s:%d", host, phone.TailPort)].Handlers["/"].Proxy
 }
 
 // movePhoneServe is for a phone app put on the tailnet by an older Hagos:
 // tailscale serve sends it to the watch service without the path key, and
 // the app does not answer that. It runs tailscale serve again with the key,
-// so the app on your phone keeps working.
+// so the app on your phone keeps working. Only this Mac's current name
+// counts: tailscale serve keeps entries for names it had before, also after
+// hagos phone off, and those must not turn the app on again.
 func movePhoneServe() {
-	old := fmt.Sprintf("http://127.0.0.1:%d", phone.LocalPort)
-	for _, target := range phoneServeTargets() {
-		if strings.TrimSuffix(target, "/") != old {
-			continue
-		}
-		if err := servePhone(); err != nil {
-			fmt.Fprintf(os.Stderr, "phone app: %v; hagos phone sets it up again\n", err)
-			return
-		}
-		fmt.Println("phone app: tailscale serve now sends it to the watch service with its key")
+	host, err := tailnetName()
+	if err != nil {
 		return
 	}
+	if strings.TrimSuffix(phoneServeTarget(host), "/") != fmt.Sprintf("http://127.0.0.1:%d", phone.LocalPort) {
+		return
+	}
+	if err := servePhone(); err != nil {
+		fmt.Fprintf(os.Stderr, "phone app: %v; hagos phone sets it up again\n", err)
+		return
+	}
+	fmt.Println("phone app: tailscale serve now sends it to the watch service with its key")
 }

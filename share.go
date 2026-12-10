@@ -14,7 +14,6 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
-	"github.com/haplydev/hagos/internal/phone"
 )
 
 // hagos share <name> makes a worktree's app reachable from the devices on
@@ -93,27 +92,35 @@ func tailscaleServed() (map[int]bool, error) {
 	return used, nil
 }
 
-// appListens tells whether a process working in dir listens on port. A
-// process in one of the folders in skip does not count (the main checkout
-// holds the worktrees). Before Hagos serves a port on the tailnet, it checks
-// that the app owns it: the env file is the worktree's to edit, and could
-// name a port another program listens on.
-func appListens(ls []listener, dir string, skip []string, port int) bool {
+// appOwnsPort tells whether the app in dir owns port: a process working in
+// dir listens on it, and no other process does. A process in one of the
+// folders in skip is another (the main checkout holds the worktrees), and so
+// is one whose folder Hagos cannot see. Before Hagos serves a port on the
+// tailnet, it checks this: the env file is the worktree's to edit, and could
+// name a port another program listens on. Any other listener counts, also
+// on another address: the app on ::1 or * must not stand in for a program
+// on 127.0.0.1, where tailscale serve goes.
+func appOwnsPort(ls []listener, dir string, skip []string, port int) bool {
 	inside := func(cwd, dir string) bool {
+		if cwd == "" {
+			return false
+		}
 		if real, err := filepath.EvalSymlinks(dir); err == nil && (cwd == real || strings.HasPrefix(cwd, real+"/")) {
 			return true
 		}
 		return cwd == dir || strings.HasPrefix(cwd, dir+"/")
 	}
+	owns := false
 	for _, l := range ls {
-		if !slices.Contains(l.ports, port) || !inside(l.cwd, dir) {
+		if !slices.Contains(l.ports, port) {
 			continue
 		}
-		if !slices.ContainsFunc(skip, func(s string) bool { return inside(l.cwd, s) }) {
-			return true
+		if !inside(l.cwd, dir) || slices.ContainsFunc(skip, func(s string) bool { return inside(l.cwd, s) }) {
+			return false
 		}
+		owns = true
 	}
-	return false
+	return owns
 }
 
 // stopSharing turns off the share of a worktree, also one an older Hagos
@@ -147,11 +154,14 @@ func stopSharing(worktree string) (bool, error) {
 	return true, nil
 }
 
+// The HTTPS ports share takes on the tailnet name.
+const shareFirstPort, shareLastPort = 8443, 8542
+
 // legacyRevocable tells whether port may be turned off for a share an older
-// Hagos recorded in a worktree: not the phone app's port, nor one a share
-// record holds.
+// Hagos recorded in a worktree: only a port share takes (not the phone
+// app's, nor one you serve yourself), and not one a share record holds.
 func legacyRevocable(port int) bool {
-	if port == phone.TailPort {
+	if port < shareFirstPort || port > shareLastPort {
 		return false
 	}
 	for _, st := range config.Shares() {
@@ -239,8 +249,8 @@ func (a *app) share(args []string, on bool) error {
 			}
 		}
 	}
-	if !appListens(listeners(), t.path, skip, webPort) {
-		return fmt.Errorf("no program in %s listens on port %d (its %s); start its dev server first (hagos dev %s), then share it",
+	if !appOwnsPort(listeners(), t.path, skip, webPort) {
+		return fmt.Errorf("no program in %s listens on port %d (its %s), or another program listens there too; start its dev server first (hagos dev %s), then share it",
 			name, webPort, t.cfg.WebPort, name)
 	}
 	host, err := tailnetName()
@@ -258,14 +268,14 @@ func (a *app) share(args []string, on bool) error {
 	}
 	used := servedPorts()
 	port := 0
-	for p := 8443; p < 8543; p++ {
+	for p := shareFirstPort; p <= shareLastPort; p++ {
 		if !used[p] && !portBusy(p) {
 			port = p
 			break
 		}
 	}
 	if port == 0 {
-		return errors.New("no free port for tailscale serve in 8443-8542")
+		return fmt.Errorf("no free port for tailscale serve in %d-%d", shareFirstPort, shareLastPort)
 	}
 	out, err := exec.Command("tailscale", "serve", "--bg", "--yes", fmt.Sprintf("--https=%d", port),
 		upstream).CombinedOutput()

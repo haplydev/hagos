@@ -16,7 +16,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -135,54 +137,84 @@ func nodeSecrets(args []string) error {
 	case len(args) != 0:
 		return errors.New("usage: hagos node secrets [--from <hub>] < NAME=value lines")
 	}
-	cur := readSecrets()
-	given := map[string]string{}
+	lines := map[string]string{}
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
-		k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "=")
-		if !ok || k == "" {
-			continue
-		}
-		switch {
-		case v == "" && from != "":
-		case v == "":
-			delete(cur, k)
-		case strings.ContainsAny(v, "'\n") || !envName.MatchString(k):
-			return fmt.Errorf("%s: not a token Hagos can store", k)
-		default:
-			cur[k], given[k] = v, v
+		if k, v, ok := strings.Cut(strings.TrimSpace(sc.Text()), "="); ok && k != "" {
+			lines[k] = v
 		}
 	}
 	if err := sc.Err(); err != nil {
 		return err
 	}
 	if from != "" {
-		_, err := takeHubSecrets("sync:"+from, given)
+		maps.DeleteFunc(lines, func(_, v string) bool { return v == "" })
+		_, err := takeHubSecrets("sync:"+from, lines)
 		return err
 	}
+	unlock, err := lockSecrets()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	cur := readSecrets()
+	for k, v := range lines {
+		if v == "" {
+			delete(cur, k)
+		} else {
+			cur[k] = v
+		}
+	}
 	return storeSecrets(cur)
+}
+
+// lockSecrets is held while the tokens here change: the watch takes those
+// of the hubs this machine joined while hagos node secrets may take those
+// of a hub that syncs it.
+func lockSecrets() (func(), error) {
+	if err := os.MkdirAll(config.ConfigHome(), 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(config.ConfigHome(), "secrets.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil
 }
 
 // hubSecretsPath keeps which tokens each hub put on this machine, as the
 // sha256 of each value, so a hub's tokens can go again when it stops giving
 // them (another account, an invite without tokens) and tokens put here
-// another way stay.
+// another way stay. A key may have more than one: while tokens change, the
+// one in secrets.env and the new one.
 func hubSecretsPath() string { return filepath.Join(config.ConfigHome(), "hub-secrets.json") }
 
-func readHubSecrets() map[string]map[string]string {
-	out := map[string]map[string]string{}
-	if data, err := os.ReadFile(hubSecretsPath()); err == nil {
-		_ = json.Unmarshal(data, &out)
+// hubSecrets is hub → token name → sha256 of the values it gave.
+type hubSecrets map[string]map[string][]string
+
+// readHubSecrets fails on a file it cannot read: without it, the tokens a
+// hub gave before would stay for good.
+func readHubSecrets() (hubSecrets, error) {
+	out := hubSecrets{}
+	data, err := os.ReadFile(hubSecretsPath())
+	if os.IsNotExist(err) {
+		return out, nil
 	}
-	return out
+	if err == nil {
+		err = json.Unmarshal(data, &out)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", config.Tilde(hubSecretsPath()), err)
+	}
+	return out, nil
 }
 
-func saveHubSecrets(all map[string]map[string]string) error {
-	for k, v := range all {
-		if len(v) == 0 {
-			delete(all, k)
-		}
-	}
+func saveHubSecrets(all hubSecrets) error {
+	maps.DeleteFunc(all, func(_ string, v map[string][]string) bool { return len(v) == 0 })
 	if len(all) == 0 {
 		if err := os.Remove(hubSecretsPath()); err != nil && !os.IsNotExist(err) {
 			return err
@@ -209,42 +241,53 @@ func secretSum(v string) string {
 // and gives no more are removed, unless their value changed here since
 // (then someone else put it). It tells whether the tokens here changed.
 //
-// What it keeps of from's tokens is all of before and now until the tokens
-// are stored, so a step that fails leaves nothing it would not remove next
-// time.
+// Until the tokens are stored, what it keeps of from's tokens is the sums
+// before and now together, so a step that fails leaves nothing it would
+// not remove next time.
 func takeHubSecrets(from string, tokens map[string]string) (bool, error) {
 	for k, v := range tokens {
 		if strings.ContainsAny(v, "'\n") || !envName.MatchString(k) {
 			return false, fmt.Errorf("%s: not a token Hagos can store", k)
 		}
 	}
-	all := readHubSecrets()
+	unlock, err := lockSecrets()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	all, err := readHubSecrets()
+	if err != nil {
+		return false, err
+	}
 	before := all[from]
 	cur := readSecrets()
 	changed := false
 	removed := map[string]string{}
-	for k, sum := range before {
+	for k, sums := range before {
 		if _, still := tokens[k]; still {
 			continue
 		}
-		if v, ok := cur[k]; ok && secretSum(v) == sum {
+		if v, ok := cur[k]; ok && slices.Contains(sums, secretSum(v)) {
 			removed[k] = v
 			delete(cur, k)
 			changed = true
 		}
 	}
-	now := map[string]string{}
+	now := map[string][]string{}
 	for k, v := range tokens {
-		now[k] = secretSum(v)
+		now[k] = []string{secretSum(v)}
 		if cur[k] != v {
 			cur[k], changed = v, true
 		}
 	}
 	if changed {
-		both := maps.Clone(now)
-		for k, sum := range before {
-			if _, ok := both[k]; !ok {
-				both[k] = sum
+		both := maps.Clone(before)
+		if both == nil {
+			both = map[string][]string{}
+		}
+		for k, sums := range now {
+			if !slices.Contains(both[k], sums[0]) {
+				both[k] = append(slices.Clone(both[k]), sums[0])
 			}
 		}
 		all[from] = both
@@ -269,7 +312,7 @@ func takeHubSecrets(from string, tokens map[string]string) (bool, error) {
 			fmt.Printf("%s  removed %s: %s no longer gives them\n", time.Now().Format("15:04:05"), strings.Join(config.SortedKeys(removed), ", "), from)
 		}
 	}
-	if maps.Equal(all[from], now) {
+	if maps.EqualFunc(all[from], now, slices.Equal) {
 		return changed, nil
 	}
 	all[from] = now
@@ -718,6 +761,7 @@ func nodeUninstall() error {
 		return err
 	}
 	_ = os.Remove(hubSecretsPath())
+	_ = os.Remove(filepath.Join(config.ConfigHome(), "secrets.lock"))
 	_ = os.Remove(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if err := fleet.RemoveHubs(); err != nil {
 		return err

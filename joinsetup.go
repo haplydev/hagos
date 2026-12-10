@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -25,58 +24,12 @@ import (
 // hubSetupTick is how often a member asks its hub for the setup.
 const hubSetupTick = 3 * time.Minute
 
-// setupCache keeps each member's setup for a minute: members ask every few
-// minutes, and a setup reads the config, git and the keychain. An entry is
-// for the member as it is saved, not for its name: a name comes free when a
-// member is forgotten, and a new machine with it (or the same one with
-// another invite: another account, other repos, tokens or not) must not get
-// the setup, tokens and all, made for the one before.
-type setupCache struct {
-	mu    sync.Mutex
-	build func(fleet.Member) (fleet.Setup, error)
-	byKey map[string]cachedSetup
-}
-
-type cachedSetup struct {
-	s  fleet.Setup
-	at time.Time
-}
-
-const setupCacheFor = time.Minute
-
-func newSetupCache(build func(fleet.Member) (fleet.Setup, error)) *setupCache {
-	return &setupCache{build: build, byKey: map[string]cachedSetup{}}
-}
-
-// get gives m's setup, from the cache when it was made for m as it is now.
-func (c *setupCache) get(m fleet.Member) (fleet.Setup, error) {
-	data, err := json.Marshal(m) // every field: ID, invite, account, repos, tokens, when it joined
-	if err != nil {
-		return fleet.Setup{}, err
-	}
-	key := string(data)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	for k, e := range c.byKey {
-		if now.Sub(e.at) >= setupCacheFor {
-			delete(c.byKey, k)
-		}
-	}
-	if e, ok := c.byKey[key]; ok {
-		return e.s, nil
-	}
-	s, err := c.build(m)
-	if err == nil {
-		c.byKey[key] = cachedSetup{s, now}
-	}
-	return s, err
-}
-
+// setupDeps makes each setup anew. A cache saved nothing (a member asks
+// every 3 minutes), and one by name gave a new machine with a name that came
+// free the setup, tokens and all, made for the one before.
 func (a *app) setupDeps() fleet.SetupDeps {
-	cache := newSetupCache((&app{o: a.o, cfg: a.cfg, h: a.h}).setupFor)
 	return fleet.SetupDeps{
-		Setup: cache.get,
+		Setup: (&app{o: a.o, cfg: a.cfg, h: a.h}).setupFor,
 		Binary: func(goos, goarch string) (string, string, error) {
 			path, err := binaryFor(goos, goarch)
 			return path, version, err

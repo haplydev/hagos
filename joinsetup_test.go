@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -8,64 +10,39 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 )
 
-// The setup cache is for a member as it is saved, not for its name: a name
-// used again, another account or other repos get a setup of their own.
-func TestSetupCacheIsPerGrant(t *testing.T) {
-	tokens := map[string]map[string]string{
-		"personal": {"GH_TOKEN": "gh-personal"},
-		"work":     {"GH_TOKEN": "gh-work", "LINEAR_API_KEY": "lin-work"},
+// Each setup is made for the member as it is now: a name used again at once
+// by a machine of another account, or the same machine with other repos,
+// gets its own, not the one made for the member before.
+func TestSetupFollowsTheMember(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("HOME", t.TempDir())
+	_ = os.MkdirAll(filepath.Join(dir, "hagos"), 0o700)
+	text := "[repos.camino]\naccount = \"work\"\ndev = \"work-dev\"\n\n[repos.hobby]\ndev = \"hobby-dev\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "hagos", "config.toml"), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	builds := 0
-	c := newSetupCache(func(m fleet.Member) (fleet.Setup, error) {
-		builds++
-		s := fleet.Setup{Config: "repos: " + strings.Join(m.Repos, ",")}
-		if m.Tokens {
-			s.Tokens = tokens[m.Account]
-		}
-		return s, nil
-	})
-	joined := time.Now()
-	personal := fleet.Member{Name: "box", ID: "n1", Invite: "aaaa", Account: "personal", Tokens: true, Joined: joined, Seen: joined}
-
-	get := func(m fleet.Member) fleet.Setup {
+	setup := (&app{}).setupDeps().Setup
+	config := func(m fleet.Member) string {
 		t.Helper()
-		s, err := c.get(m)
+		s, err := setup(m)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return s
+		return s.Config
 	}
-	if s := get(personal); s.Tokens["GH_TOKEN"] != "gh-personal" {
-		t.Fatalf("personal: %+v", s)
+	now := time.Now()
+	personal := fleet.Member{Name: "box", ID: "n1", Invite: "aaaa", Account: "personal", Joined: now, Seen: now}
+	if c := config(personal); strings.Contains(c, "work-dev") || !strings.Contains(c, "hobby-dev") {
+		t.Fatalf("personal:\n%s", c)
 	}
-	get(personal)
-	if builds != 1 {
-		t.Fatalf("the same member twice: %d builds, want 1", builds)
+	work := fleet.Member{Name: "box", ID: "n2", Invite: "bbbb", Account: "work", Joined: now, Seen: now}
+	if c := config(work); !strings.Contains(c, "work-dev") {
+		t.Fatalf("the next machine called box, of account work:\n%s", c)
 	}
-
-	// The name goes to another machine, of another account, at once.
-	work := fleet.Member{Name: "box", ID: "n2", Invite: "bbbb", Account: "work", Tokens: true, Joined: joined, Seen: joined}
-	if s := get(work); s.Tokens["GH_TOKEN"] != "gh-work" || s.Tokens["LINEAR_API_KEY"] != "lin-work" {
-		t.Fatalf("the next machine called box got: %+v", s)
-	}
-
-	// The same machine with another invite: other repos, no tokens.
-	narrow := personal
-	narrow.Invite, narrow.Repos, narrow.Tokens = "cccc", []string{"hobby"}, false
-	if s := get(narrow); len(s.Tokens) != 0 || s.Config != "repos: hobby" {
-		t.Fatalf("after a grant without tokens, for hobby only: %+v", s)
-	}
-	if builds != 3 {
-		t.Fatalf("%d builds, want 3", builds)
-	}
-
-	// Old entries go.
-	for k, e := range c.byKey {
-		e.at = e.at.Add(-2 * setupCacheFor)
-		c.byKey[k] = e
-	}
-	get(narrow)
-	if builds != 4 || len(c.byKey) != 1 {
-		t.Errorf("after a minute: %d builds, %d entries", builds, len(c.byKey))
+	narrow := work
+	narrow.Invite, narrow.Repos = "cccc", []string{"hobby"}
+	if c := config(narrow); strings.Contains(c, "work-dev") || !strings.Contains(c, "hobby-dev") {
+		t.Fatalf("the same machine with an invite for hobby only:\n%s", c)
 	}
 }

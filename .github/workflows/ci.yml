@@ -17,7 +17,7 @@ jobs:
     # a fork, or a bot's (a Renovate update runs new dependency code), runs
     # on GitHub's runner, which is thrown away after the job
     runs-on: >-
-      ${{ matrix.os == 'macos-latest' && vars.RUNNER_MACOS
+      ${{ matrix.os == 'macos-latest'
       && (github.event_name == 'push'
       || (github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.user.type == 'User'))

@@ -104,10 +104,10 @@ func TestStopSharingRetries(t *testing.T) {
 // share, but not the phone app or another worktree's share.
 func TestStopSharingLegacy(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	fakeTailscale(t, "8443", "8444", "8445")
+	fakeTailscale(t, "443", "8443", "8444", "8445")
 	other := t.TempDir()
 	config.SaveShare(config.ShareState{Path: other, URL: "https://mac.tail1.ts.net:8444", Port: 8444, Backend: 3002})
-	for port, want := range map[string]bool{"8444": false, "8400": false, "8445": true} {
+	for port, want := range map[string]bool{"8444": false, "8400": false, "443": false, "8445": true} {
 		wt := t.TempDir()
 		git.WriteIn(wt, config.ShareFile, []byte(`{"url":"https://mac.tail1.ts.net:`+port+`","port":`+port+`}`), 0o644)
 		shared, err := stopSharing(wt)
@@ -118,7 +118,7 @@ func TestStopSharingLegacy(t *testing.T) {
 			t.Errorf("port %s: the old share.json is still there", port)
 		}
 	}
-	if served := servedPorts(); !served[8443] || !served[8444] || served[8445] {
+	if served := servedPorts(); !served[443] || !served[8443] || !served[8444] || served[8445] {
 		t.Errorf("served = %v", served)
 	}
 	if phone.TailPort != 8400 {
@@ -159,13 +159,15 @@ func TestDestroyKeepsSharedWorktree(t *testing.T) {
 	}
 }
 
-func TestAppListens(t *testing.T) {
+func TestAppOwnsPort(t *testing.T) {
 	primary := t.TempDir()
 	wt := filepath.Join(primary, ".worktrees", "feat")
 	ls := []listener{
-		{pid: 1, cwd: wt, ports: []int{3001}},
+		{pid: 1, cwd: wt, ports: []int{3001, 8080}},
 		{pid: 2, cwd: "/usr/local/var/postgres", ports: []int{5432}},
 		{pid: 3, cwd: filepath.Join(primary, "web"), ports: []int{3000}},
+		{pid: 4, cwd: wt, ports: []int{5432}},
+		{pid: 5, cwd: "", ports: []int{8080}}, // another user's
 	}
 	cases := []struct {
 		dir  string
@@ -174,14 +176,15 @@ func TestAppListens(t *testing.T) {
 		want bool
 	}{
 		{wt, nil, 3001, true},
-		{wt, nil, 5432, false}, // the env file names another program's port
+		{wt, nil, 5432, false}, // another program listens there too (on 127.0.0.1, say)
+		{wt, nil, 8080, false}, // so does another user's
 		{wt, nil, 4000, false}, // nothing listens
-		{primary, nil, 3000, true},
+		{primary, []string{wt}, 3000, true},
 		{primary, []string{wt}, 3001, false}, // a worktree's app is not main's
 	}
 	for _, c := range cases {
-		if got := appListens(ls, c.dir, c.skip, c.port); got != c.want {
-			t.Errorf("appListens(%s, %d) = %v, want %v", c.dir, c.port, got, c.want)
+		if got := appOwnsPort(ls, c.dir, c.skip, c.port); got != c.want {
+			t.Errorf("appOwnsPort(%s, %d) = %v, want %v", c.dir, c.port, got, c.want)
 		}
 	}
 }

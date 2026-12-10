@@ -24,8 +24,11 @@ type ShareState struct {
 	Proxy   bool   `json:"proxy"`   // tailscale serve sends it through the watch proxy
 }
 
+// shareRecord is the file of worktree's share. The path is made canonical,
+// so /tmp and /private/tmp, or a symlinked home, find the same record, also
+// once the worktree is gone.
 func shareRecord(worktree string) string {
-	sum := sha256.Sum256([]byte(filepath.Clean(worktree)))
+	sum := sha256.Sum256([]byte(CanonicalPath(worktree)))
 	return filepath.Join(StateDir(), "shares", hex.EncodeToString(sum[:8])+".json")
 }
 
@@ -34,7 +37,7 @@ func LoadShare(worktree string) (ShareState, bool) {
 	var st ShareState
 	data, err := os.ReadFile(shareRecord(worktree))
 	if err != nil || json.Unmarshal(data, &st) != nil || st.URL == "" || st.Port == 0 ||
-		filepath.Clean(st.Path) != filepath.Clean(worktree) {
+		CanonicalPath(st.Path) != CanonicalPath(worktree) {
 		return ShareState{}, false
 	}
 	return st, true

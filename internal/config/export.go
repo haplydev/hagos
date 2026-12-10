@@ -9,21 +9,21 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// HubOnly are the top-level keys of a home config that only the machine
+// hubOnly are the top-level keys of a home config that only the machine
 // whose own config.toml has them uses: plugins (each machine would start
 // the same work, and an ntfy topic_url lets anyone read your
 // notifications), pools (their commands hold cloud tokens) and the API
 // address. Load drops them from hub.toml, and ExportText leaves them out.
-var HubOnly = map[string]bool{"plugins": true, "pools": true, "api_listen": true}
+var hubOnly = map[string]bool{"plugins": true, "pools": true, "api_listen": true}
 
 // exportKeys are the top-level keys ExportText passes on: the settings
-// Config has, but not HubOnly ones.
+// Config has, but not hubOnly ones.
 var exportKeys = func() map[string]bool {
 	keys := map[string]bool{"repos": true}
 	t := reflect.TypeFor[Config]()
 	for field := range t.Fields() {
 		key, _, _ := strings.Cut(field.Tag.Get("toml"), ",")
-		if key != "" && key != "-" && !HubOnly[key] {
+		if key != "" && key != "-" && !hubOnly[key] {
 			keys[key] = true
 		}
 	}
@@ -34,7 +34,7 @@ var exportKeys = func() map[string]bool {
 // It is made from the parsed settings, not cut out of the text, so how the
 // text is laid out (dotted keys, inline tables, a repo's tables apart from
 // each other) cannot carry anything along: only the keys of Config that are
-// not HubOnly, and the [repos.<name>] tables that keep says yes to. keep
+// not hubOnly, and the [repos.<name>] tables that keep says yes to. keep
 // gets an error for a repo it cannot tell about and must say no then.
 // Comments do not go along.
 func ExportText(text string, keep func(repo string) bool) (string, error) {

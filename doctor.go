@@ -234,15 +234,12 @@ func (a *app) doctor() error {
 		d.warn(err.Error(), "")
 	} else {
 		d.ok("ready: shared worktrees get https://" + name + ":<port>")
-		if served := servedPorts(); served[phone.TailPort] {
-			key, _ := phone.ReadPathKey()
-			if target := phoneServeTargets()[fmt.Sprintf("%s:%d", name, phone.TailPort)]; key == "" || target != phoneTarget(key) {
-				d.warn("phone app: tailscale serve does not send it to the watch service with its key, so it does not answer", "hagos phone")
-			} else {
-				d.ok(fmt.Sprintf("phone app: https://%s:%d", name, phone.TailPort))
-			}
-		} else {
+		if target := phoneServeTarget(name); target == "" {
 			d.ok("phone app is off (hagos phone turns it on)")
+		} else if key, _ := phone.ReadPathKey(); key == "" || target != phoneTarget(key) {
+			d.warn("phone app: tailscale serve does not send it to the watch service with its key, so it does not answer", "hagos phone")
+		} else {
+			d.ok(fmt.Sprintf("phone app: https://%s:%d", name, phone.TailPort))
 		}
 	}
 

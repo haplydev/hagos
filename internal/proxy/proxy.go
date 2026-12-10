@@ -141,18 +141,30 @@ func unpublish(ps []*publisher) {
 // was shared, not to the port the worktree's env file says now: the env
 // file is the worktree's to edit, and must not point a share at another
 // program.
+//
+// It reads the share records, not a file per route: it runs on every
+// refresh, and there are seldom any.
 func SharedRoutes(routes map[string]Route) map[string]Route {
 	shares := map[string]Route{}
+	var proxied []config.ShareState
+	for _, st := range config.Shares() {
+		if st.Proxy && st.Backend != 0 {
+			proxied = append(proxied, st)
+		}
+	}
+	if len(proxied) == 0 {
+		return shares
+	}
+	byPath := map[string]Route{}
 	for _, rt := range routes {
-		if rt.Index || rt.Machine != "" || rt.Path == "" {
-			continue
+		if !rt.Index && rt.Machine == "" && rt.Path != "" {
+			byPath[config.CanonicalPath(rt.Path)] = rt
 		}
-		st, ok := config.LoadShare(rt.Path)
-		if !ok || !st.Proxy || st.Backend == 0 {
-			continue
-		}
+	}
+	for _, st := range proxied {
+		rt, ok := byPath[config.CanonicalPath(st.Path)]
 		u, err := url.Parse(st.URL)
-		if err != nil || u.Host == "" {
+		if !ok || err != nil || u.Host == "" {
 			continue
 		}
 		rt.Host, rt.HTTPS, rt.Shared, rt.Port, rt.Localhost = u.Host, false, true, st.Backend, true
@@ -428,7 +440,17 @@ func (r *Router) Known(name string) bool {
 
 // TLSConfig is the proxy's TLS setup: certificates from ca, only for the
 // names it knows.
-func (r *Router) TLSConfig(ca *LocalCA) *tls.Config { return ca.TLSConfig(r.Known) }
+func (r *Router) TLSConfig(ca *LocalCA) *tls.Config {
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if !r.Known(hello.ServerName) {
+				return nil, fmt.Errorf("no app called %q", hello.ServerName)
+			}
+			return ca.CertFor(hello.ServerName)
+		},
+	}
+}
 
 // localOnly closes connections from other machines as they come, before a
 // TLS handshake or a request is read. macOS lets normal users listen on low

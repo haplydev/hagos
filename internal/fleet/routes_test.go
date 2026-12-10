@@ -5,8 +5,17 @@ import (
 	"time"
 )
 
-func TestRoutesOwnership(t *testing.T) {
+// newRoutesWatch is a Watch that has synced, in a new state folder.
+func newRoutesWatch(t *testing.T) *Watch {
+	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	fw := NewWatch()
+	fw.synced = true
+	return fw
+}
+
+func TestRoutesOwnership(t *testing.T) {
+	fw := newRoutesWatch(t)
 	route := RemoteRoute{Host: "eng-1.app.local", Name: "eng-1", Repo: "app", Port: 3001}
 	news := func(name string, online bool, routes ...RemoteRoute) {
 		fw.mu.Lock()
@@ -72,7 +81,7 @@ func TestRoutesOwnership(t *testing.T) {
 func TestRoutesNewAtOnceInNameOrder(t *testing.T) {
 	route := RemoteRoute{Host: "eng-1.app.local", Name: "eng-1", Repo: "app", Port: 3001}
 	for range 10 {
-		fw := NewWatch()
+		fw := newRoutesWatch(t)
 		for _, name := range []string{"vm-z", "vm-m", "vm-a"} {
 			fw.state[name] = &MachineState{Machine: Machine{Name: name}, Online: true, At: time.Now(), Event: NodeEvent{Routes: []RemoteRoute{route}}}
 		}
@@ -83,7 +92,7 @@ func TestRoutesNewAtOnceInNameOrder(t *testing.T) {
 }
 
 func TestRoutesRefuseOtherNames(t *testing.T) {
-	fw := NewWatch()
+	fw := newRoutesWatch(t)
 	fw.state["vm-a"] = &MachineState{Machine: Machine{Name: "vm-a"}, Online: true, At: time.Now(), Event: NodeEvent{Routes: []RemoteRoute{
 		{Host: "main.app.local", Name: "eng-1", Repo: "app", Port: 3001},    // not its worktree's name
 		{Host: "eng-2.other.local", Name: "eng-2", Repo: "app", Port: 3002}, // another repo's name
@@ -98,5 +107,36 @@ func TestRoutesRefuseOtherNames(t *testing.T) {
 	}
 	if routes["eng-4.app.local"].Machine != "vm-a" {
 		t.Errorf("routes = %v", routes)
+	}
+}
+
+// The watch service starts again: the name stays with the member that had
+// it, also when another member answers first, and before Sync knows the
+// machines.
+func TestRoutesOwnersSurviveRestart(t *testing.T) {
+	route := RemoteRoute{Host: "eng-1.app.local", Name: "eng-1", Repo: "app", Port: 3001}
+	online := func(fw *Watch, name string) {
+		fw.state[name] = &MachineState{Machine: Machine{Name: name}, Online: true, At: time.Now(), Event: NodeEvent{Routes: []RemoteRoute{route}}}
+	}
+	fw := newRoutesWatch(t)
+	online(fw, "vm-b")
+	if got := fw.Routes(443)["eng-1.app.local"].Machine; got != "vm-b" {
+		t.Fatalf("served by %q, want vm-b", got)
+	}
+
+	// Started again; vm-a answers first, vm-b is not back yet.
+	fw = NewWatch()
+	online(fw, "vm-a")
+	if got := fw.Routes(443)["eng-1.app.local"].Machine; got != "" {
+		t.Fatalf("before sync: served by %q, want nobody", got)
+	}
+	fw.synced = true
+	fw.state["vm-b"] = &MachineState{Machine: Machine{Name: "vm-b"}}
+	if got := fw.Routes(443)["eng-1.app.local"].Machine; got != "" {
+		t.Errorf("vm-b offline: served by %q, want nobody", got)
+	}
+	online(fw, "vm-b")
+	if got := fw.Routes(443)["eng-1.app.local"].Machine; got != "vm-b" {
+		t.Errorf("vm-b back: served by %q, want vm-b", got)
 	}
 }

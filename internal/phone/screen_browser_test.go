@@ -32,6 +32,12 @@ const evilScreen = `{"status":"idle","html":"<img src=x onerror=\"window.pwned=7
  {"runs":"<img src=x onerror=window.pwned=6>"}
 ]}`
 
+// evilPR is the PR view such a machine could send: markup where numbers
+// go, a javascript: link, and script in the body.
+const evilPR = `{"number":"<img src=y onerror=window.pwned=11>","title":"<b>t</b>","url":"javascript:window.pwned=12",
+ "status":"\"><img src=y onerror=window.pwned=13>","additions":"<img src=y onerror=window.pwned=14>","deletions":1,"changedFiles":2,
+ "html":"<p>ok-pr</p><img src=y onerror=window.pwned=15><a href=\"javascript:window.pwned=16\">l</a><script>window.pwned=17</script>"}`
+
 // screenCheck runs in the page: it opens the agent, checks the screen,
 // goes back to the list and opens the agent again, so the screen comes
 // from the app's cache, and checks it again. It writes what it saw into
@@ -63,6 +69,18 @@ const screenCheck = `<script>
     location.hash = "#a/" + encodeURIComponent("w1:p1@vm-1");
     await back;
     out.cached = check();
+    // The agent's links in the header, and its PR view.
+    out.header = [...document.querySelectorAll("#aLink a")].map(a => a.getAttribute("href"));
+    location.hash = "#a/" + encodeURIComponent("w1:p1@vm-1") + "/pr";
+    for (let i = 0; i < 200 && !document.getElementById("prText").textContent.includes("ok-pr"); i++) await wait(50);
+    const v = document.getElementById("prView");
+    out.pr = {
+      pwned: window.pwned ?? null,
+      text: v.textContent,
+      links: [...v.querySelectorAll("[href]")].map(a => a.getAttribute("href")),
+      scripts: v.querySelectorAll("script").length,
+      handlers: [...v.querySelectorAll("*")].flatMap(e => [...e.attributes].map(a => a.name)).filter(n => n.startsWith("on")),
+    };
   } catch (e) {
     out.error = String(e);
   }
@@ -104,7 +122,7 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 			fmt.Fprint(w, app)
 		case r.URL.Path == "/api/state":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1@vm-1","name":"eng-1","repo":"me/app","status":"idle","machine":"vm-1"}],"repos":[],"repoDirs":[],"kinds":[],"choices":{},"jobs":[],"loops":[],"pages":[],"machines":[]}`)
+			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1@vm-1","name":"eng-1","repo":"me/app","status":"idle","machine":"vm-1","pr":true,"prNumber":5,"url":"javascript:window.pwned=18"}],"repos":[],"repoDirs":[],"kinds":[],"choices":{},"jobs":[],"loops":[],"pages":[],"machines":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/screen"):
 			mu.Lock()
 			screens++
@@ -118,6 +136,9 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, evilScreen)
+		case strings.HasSuffix(r.URL.Path, "/pr"):
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, evilPR)
 		case strings.Contains(r.URL.Path, "/upload/"):
 			w.Header().Set("Content-Type", "image/png")
 		default:
@@ -149,12 +170,14 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 	}
 	var res struct {
 		First, Cached *seen
+		Header        []string
+		PR            *seen
 		Error         string
 	}
 	if err := json.Unmarshal([]byte(html.UnescapeString(string(m[1]))), &res); err != nil {
 		t.Fatalf("%v: %s", err, m[1])
 	}
-	if res.Error != "" || res.First == nil || res.Cached == nil {
+	if res.Error != "" || res.First == nil || res.Cached == nil || res.PR == nil {
 		t.Fatalf("the check in the page failed: %+v", res)
 	}
 	for name, s := range map[string]*seen{"from the machine": res.First, "from the cache": res.Cached} {
@@ -177,6 +200,20 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 			if strings.Contains(st, "url(") || strings.Contains(st, "red") || strings.Contains(st, "onmouseover") {
 				t.Errorf("%s: a style from the machine got in: %q", name, st)
 			}
+		}
+	}
+	if len(res.Header) != 1 || !strings.HasPrefix(res.Header[0], "#a/") {
+		t.Errorf("header links = %q, want only the PR link (no javascript: app link)", res.Header)
+	}
+	if res.PR.Pwned != nil || res.PR.Scripts != 0 || len(res.PR.Handlers) != 0 {
+		t.Errorf("PR view: pwned = %v, %d scripts, handlers %q", res.PR.Pwned, res.PR.Scripts, res.PR.Handlers)
+	}
+	if !strings.Contains(res.PR.Text, "ok-pr") || !strings.Contains(res.PR.Text, "<b>t</b>") {
+		t.Errorf("PR view text: %q", res.PR.Text)
+	}
+	for _, l := range res.PR.Links {
+		if strings.HasPrefix(strings.ToLower(l), "javascript:") {
+			t.Errorf("PR view has a javascript: link: %q", l)
 		}
 	}
 	mu.Lock()

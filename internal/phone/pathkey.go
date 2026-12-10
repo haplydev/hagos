@@ -22,8 +22,9 @@ import (
 // header to 127.0.0.1 too: another user of the Mac, or a job in a sandbox
 // that reaches the Mac's loopback. The key is in a file only you can read
 // and in tailscale serve's config, so a request with it came through
-// tailscale serve (or from you). The phone never sees the key: tailscale
-// serve adds it.
+// tailscale serve (or from you). Another user of the Mac sees the key only
+// where Tailscale lets them read its serve config. The phone never sees
+// the key: tailscale serve adds it.
 
 var pathKeyRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 

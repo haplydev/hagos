@@ -31,7 +31,8 @@ import (
 //     the agent has not had yet: yours too, but not the replies Hagos
 //     posted for the agent (bots only when in pr_feedback_bots, or all bots
 //     when that list is empty). People count when they may change the
-//     repo (owner, member, collaborator) or opened the PR; what others
+//     repo (the owner, or members and collaborators who may push) or
+//     opened the PR; what others
 //     write is only listed (held), so a stranger's comment on a public repo
 //     does not start work.
 //  2. They go into .hagos/pr-feedback.md, and the agent is asked to act
@@ -99,7 +100,7 @@ type sentTo struct {
 
 func loadFeedback(worktree string) feedbackState {
 	var st feedbackState
-	if data, err := os.ReadFile(filepath.Join(worktree, feedbackStateFile)); err == nil {
+	if data, err := git.ReadIn(worktree, feedbackStateFile); err == nil {
 		_ = json.Unmarshal(data, &st)
 	}
 	if st.Items == nil {
@@ -201,11 +202,94 @@ func fetchPullFeedback(dir, prURL string) (*ghPullFeedback, error) {
 	if err := json.Unmarshal(out, &resp); err != nil || resp.Data.Repository.PullRequest == nil {
 		return nil, fmt.Errorf("unexpected answer from GitHub for %s", prURL)
 	}
-	return resp.Data.Repository.PullRequest, nil
+	pr := resp.Data.Repository.PullRequest
+	onlyWriters(pr, dir, m[1]+"/"+m[2])
+	return pr, nil
+}
+
+// onlyWriters clears the association of each MEMBER and COLLABORATOR of
+// the PR's notes who may not push to the repo slug. The association says
+// how someone is tied to the repo, not what they may do: a member of the
+// org may only read it, as may a collaborator. GitHub is asked once per
+// person (the PR's author needs no asking); when it cannot tell, they do
+// not count.
+func onlyWriters(pr *ghPullFeedback, dir, slug string) {
+	may := map[string]bool{}
+	check := func(n *ghNote) {
+		if !isPerson(*n) || (n.Assoc != "MEMBER" && n.Assoc != "COLLABORATOR") || n.Author.Login == pr.Author.Login {
+			return
+		}
+		ok, asked := may[n.Author.Login]
+		if !asked {
+			ok = mayPush(dir, slug, n.Author.Login)
+			may[n.Author.Login] = ok
+		}
+		if !ok {
+			n.Assoc = ""
+		}
+	}
+	for i := range pr.ReviewThreads.Nodes {
+		for j := range pr.ReviewThreads.Nodes[i].Comments.Nodes {
+			check(&pr.ReviewThreads.Nodes[i].Comments.Nodes[j])
+		}
+	}
+	for i := range pr.Reviews.Nodes {
+		check(&pr.Reviews.Nodes[i])
+	}
+	for i := range pr.Comments.Nodes {
+		check(&pr.Comments.Nodes[i])
+	}
+}
+
+// pushers keeps, per repo and login, whether GitHub said they may push,
+// for pushersTTL: the watch fetches a PR each minute, and a person's
+// rights seldom change.
+var pushers = struct {
+	sync.Mutex
+	m map[string]pusherAt
+}{m: map[string]pusherAt{}}
+
+type pusherAt struct {
+	ok bool
+	at time.Time
+}
+
+const pushersTTL = 10 * time.Minute
+
+// mayPush tells whether login may push to the repo slug (write, maintain
+// or admin). An error is not kept: the next fetch asks again.
+func mayPush(dir, slug, login string) bool {
+	key := slug + " " + login
+	pushers.Lock()
+	c, ok := pushers.m[key]
+	pushers.Unlock()
+	if ok && time.Since(c.at) < pushersTTL {
+		return c.ok
+	}
+	perm, err := askPermission(dir, slug, login)
+	if err != nil {
+		return false
+	}
+	c = pusherAt{ok: perm == "admin" || perm == "write", at: time.Now()}
+	pushers.Lock()
+	pushers.m[key] = c
+	pushers.Unlock()
+	return c.ok
+}
+
+// askPermission asks GitHub for login's permission on the repo slug:
+// admin, write (maintain too), read (triage too) or none. Only someone who
+// may push to the repo can ask.
+var askPermission = func(dir, slug, login string) (string, error) {
+	cmd := exec.Command("gh", "api", "repos/"+slug+"/collaborators/"+login+"/permission", "--jq", ".permission")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	return strings.TrimSpace(string(out)), err
 }
 
 // trustedAssoc are the authorAssociation values of people who may change
-// the repo, so their comments may start work.
+// the repo, so their comments may start work. fetchPullFeedback keeps
+// MEMBER and COLLABORATOR only for those who may push (onlyWriters).
 var trustedAssoc = []string{"OWNER", "MEMBER", "COLLABORATOR"}
 
 // isPerson tells a person's note from a bot's.
@@ -217,6 +301,13 @@ func isPerson(n ghNote) bool {
 // (you, on your own PRs).
 func trustedPerson(pr *ghPullFeedback, n ghNote) bool {
 	return isPerson(n) && (slices.Contains(trustedAssoc, n.Assoc) || (pr.Author.Login != "" && n.Author.Login == pr.Author.Login))
+}
+
+// isHeld tells whether no agent may read the note's text: a person's who may
+// not change the repo, or one whose author is gone (a deleted account
+// shows as ghost, and anyone can comment and then delete it).
+func isHeld(pr *ghPullFeedback, n ghNote) bool {
+	return (n.Author == nil || isPerson(n)) && !trustedPerson(pr, n)
 }
 
 func noteLogin(a *ghAuthor) string {
@@ -263,7 +354,7 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 		}
 		fresh := false
 		for _, c := range th.Comments.Nodes {
-			if isPerson(c) && !trustedPerson(pr, c) {
+			if isHeld(pr, c) {
 				it.Lines = append(it.Lines, heldLine(c))
 				continue
 			}
@@ -308,7 +399,7 @@ type heldNote struct {
 func heldItems(pr *ghPullFeedback) []heldNote {
 	var held []heldNote
 	add := func(n ghNote) {
-		if isPerson(n) && !trustedPerson(pr, n) && !isOwnReply(n.Body) && strings.TrimSpace(n.Body) != "" && n.State != "PENDING" {
+		if isHeld(pr, n) && !isOwnReply(n.Body) && strings.TrimSpace(n.Body) != "" && n.State != "PENDING" {
 			held = append(held, heldNote{ID: n.ID, Author: noteLogin(n.Author), URL: n.URL})
 		}
 	}

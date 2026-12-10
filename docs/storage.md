@@ -35,6 +35,8 @@ That is all. Everything else is files.
 | `resolved/*.json` | cached plugin resolves | CLI | atomic write |
 | `claims/*.json` | room a machine gave for a start | API | start lock; one file per claim |
 | `fleet/pools.json`, `fleet/wip.json`, `fleet/invites.json`, `fleet/members/` | fleet | watch, CLI | atomic write, `members.lock` |
+| `shares/*.json` | each shared worktree's tailnet port and app port, set at share time | `hagos share`, unshare, destroy | atomic write; one file per worktree |
+| `fleet-names.json` | which member owns each app name on the hub | watch | atomic write |
 | `web-push.json`, `vapid.pem` | phone push | phone | files |
 | `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
 | `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
@@ -44,7 +46,7 @@ That is all. Everything else is files.
 
 Also files, and they should stay files:
 
-- `~/.config/hagos/` (config TOML, loop prompts, `hubs.json`, `secrets.env`): people edit them.
+- `~/.config/hagos/` (config TOML, loop prompts, `hubs.json`, `secrets.env`): people edit them. On a fleet member, `hub-secrets.json` lists which tokens in `secrets.env` the hub put there, so a new account's setup removes the old ones; `secrets.lock` keeps two writers apart.
 - A worktree's `.hagos/` (task, prompts, reviews, PR comments, `auto.json`, `pr-feedback.json`, `pr-sent.json`): the agent reads and writes them, and they go with the worktree.
 
 ## Should more go into SQLite?
