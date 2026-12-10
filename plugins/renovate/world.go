@@ -223,9 +223,20 @@ func (w *world) worktreeBranches(ctx context.Context, dir string) (map[string]bo
 	return branches, nil
 }
 
-// approve approves with no comment: PR comments carry no footer.
-func (w *world) approve(ctx context.Context, dir string, n int) error {
-	_, err := w.run(ctx, dir, "", "gh", "pr", "review", strconv.Itoa(n), "--approve")
+// approve approves commit sha of PR n in repo gh, with no comment (PR
+// comments carry no footer). The review names the commit that was checked,
+// and is not sent when the head moved since: then the approval would be for
+// code no round looked at. A later round checks the new head.
+func (w *world) approve(ctx context.Context, dir, gh string, n int, sha string) error {
+	head, err := w.run(ctx, dir, "", "gh", "pr", "view", strconv.Itoa(n), "--json", "headRefOid", "--jq", ".headRefOid")
+	if err != nil {
+		return err
+	}
+	if head = strings.TrimSpace(head); head != sha {
+		return fmt.Errorf("not approved: the PR moved from %s to %s since it was checked", short(sha), short(head))
+	}
+	_, err = w.run(ctx, dir, "", "gh", "api", "--method", "POST", "repos/"+gh+"/pulls/"+strconv.Itoa(n)+"/reviews",
+		"-f", "event=APPROVE", "-f", "commit_id="+sha)
 	return err
 }
 
