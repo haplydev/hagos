@@ -218,11 +218,17 @@ func (a *app) nodeSelftest() error {
 	return nil
 }
 
+const machineTestUsage = `usage:
+  hagos machine test <pool>                make a machine with the pool, check
+                                              it (doctor, Claude, gh) and delete it`
+
 // machineTest is `hagos machine test <pool>`: it asks the watch service for
 // a self-test of the pool, and shows it until it is done.
 func (a *app) machineTest(args []string) error {
-	if len(args) != 1 {
-		return errors.New("usage: hagos machine test <pool>")
+	// -h, --help and other flags are not pool names: pool names are keys
+	// in config.toml, and do not start with a dash.
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
+		return errors.New(machineTestUsage)
 	}
 	pool := args[0]
 	p, ok := a.cfg.Pools[pool]
