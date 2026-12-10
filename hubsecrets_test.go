@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"os"
 	"testing"
+
+	"github.com/haplydev/hagos/internal/fleet"
 )
 
 func secretsHome(t *testing.T) {
@@ -132,4 +135,24 @@ func TestHubSecretsBadRecord(t *testing.T) {
 		t.Fatal("took the tokens without knowing which the hub gave")
 	}
 	wantSecrets(t, map[string]string{"LINEAR_API_KEY": "lin"})
+}
+
+// A hub that could not read its tokens (a locked keychain) says so, and the
+// member keeps the ones it has: an empty set there is not "none".
+func TestSetupTokensUnknownKeepsThem(t *testing.T) {
+	secretsHome(t)
+	hub := fleet.Hub{ID: "hub", Name: "hub"}
+	if _, err := applySetup(context.Background(), hub, fleet.Setup{Tokens: map[string]string{"LINEAR_API_KEY": "lin"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := applySetup(context.Background(), hub, fleet.Setup{TokensUnknown: true}, false); err != nil {
+		t.Fatal(err)
+	}
+	wantSecrets(t, map[string]string{"LINEAR_API_KEY": "lin"})
+
+	// A setup that says none, with no doubt, takes them away.
+	if _, err := applySetup(context.Background(), hub, fleet.Setup{}, false); err != nil {
+		t.Fatal(err)
+	}
+	wantSecrets(t, map[string]string{})
 }

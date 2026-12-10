@@ -12,12 +12,16 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     # The macOS job runs on our own Mac when the variable RUNNER_MACOS is set
     # in the repo, and on GitHub's runner without it. Our Mac keeps state
-    # between jobs, so it only runs code someone with write access pushed:
+    # between jobs, so it only runs code a person with write access pushed:
     # main, and PRs from branches in this repo opened by a person. A PR from
     # a fork, or a bot's (a Renovate update runs new dependency code), runs
-    # on GitHub's runner, which is thrown away after the job
+    # on GitHub's runner, which is thrown away after the job. So does a run
+    # a bot started (sender): a bot's push to a person's PR branch, or a bot
+    # that merges to main. Once merged, later runs of main on the Mac use
+    # that code: main is what we trust
     runs-on: >-
       ${{ matrix.os == 'macos-latest'
+      && github.event.sender.type == 'User'
       && (github.event_name == 'push'
       || (github.event.pull_request.head.repo.full_name == github.repository
       && github.event.pull_request.user.type == 'User'))

@@ -119,13 +119,22 @@ func TestJoinSetup(t *testing.T) {
 		t.Fatalf("build = %q", data)
 	}
 
-	// A member from an invite without --tokens gets no tokens.
+	// A hub that could not read its tokens says so to a member with them.
+	s.setup.Setup = func(m Member) (Setup, error) {
+		return Setup{Config: "x = 1\n", TokensUnknown: true}, nil
+	}
+	if setup, err := FetchSetup(ctx, addr, "linux", "amd64"); err != nil || !setup.TokensUnknown {
+		t.Fatalf("setup with unknown tokens = %+v, %v", setup, err)
+	}
+
+	// A member from an invite without --tokens gets no tokens, and is not
+	// told to keep the ones it has.
 	who = "nPLAIN"
 	s.callers = map[string]callerCache{} // both come from 127.0.0.1 here
 	if _, err := Join(Caller{NodeID: "nPLAIN"}, "100.64.0.6", JoinRequest{Token: plain, Name: "box", User: "dev"}, nil, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if setup, err := FetchSetup(ctx, addr, "linux", "amd64"); err != nil || setup.Tokens != nil || setup.Config == "" {
+	if setup, err := FetchSetup(ctx, addr, "linux", "amd64"); err != nil || setup.Tokens != nil || setup.TokensUnknown || setup.Config == "" {
 		t.Fatalf("setup without --tokens = %+v, %v", setup, err)
 	}
 }

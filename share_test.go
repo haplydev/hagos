@@ -159,6 +159,42 @@ func TestDestroyKeepsSharedWorktree(t *testing.T) {
 	}
 }
 
+// destroy --force goes on when Tailscale does not turn the share off. The
+// record stays, and the watch turns the share off once Tailscale does.
+func TestForcedDestroyLeavesShareForWatch(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := fakeTailscale(t, "8443")
+	_, wt, _ := gitRepoWithOrigin(t)
+	r, _ := git.Find(wt)
+	config.SaveShare(config.ShareState{Path: wt, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: 3001})
+	os.WriteFile(filepath.Join(dir, "fail"), nil, 0o644)
+	a := &app{h: gcMux{}}
+	a.o.force = true
+	tg := &target{repo: r, cfg: config.Default(), path: wt, branch: r.Branch}
+	captureStdout(t, func() {
+		if err := a.removeWorktree(tg, false, "destroy --force"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if config.DirExists(wt) {
+		t.Fatal("destroy --force did not remove the worktree")
+	}
+	if _, ok := config.LoadShare(wt); !ok {
+		t.Fatal("the share record went, so nothing turns the share off")
+	}
+
+	left := &leftShares{}
+	left.tick() // Tailscale still fails
+	if _, ok := config.LoadShare(wt); !ok || !servedPorts()[8443] {
+		t.Fatal("the record went while the port is served")
+	}
+	os.Remove(filepath.Join(dir, "fail"))
+	left.tick()
+	if _, ok := config.LoadShare(wt); ok || servedPorts()[8443] {
+		t.Error("the watch did not turn off the share of the gone worktree")
+	}
+}
+
 func TestAppOwnsPort(t *testing.T) {
 	primary := t.TempDir()
 	wt := filepath.Join(primary, ".worktrees", "feat")

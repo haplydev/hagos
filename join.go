@@ -197,8 +197,14 @@ func (a *app) machineInvite(args []string) error {
 	} else {
 		return fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w (or set api_listen in config.toml)", err)
 	}
-	if o.invite.Tokens && len(loadTokens(o.invite.Account)) == 0 {
-		return fmt.Errorf("--tokens: no tokens stored for account %q. Store them with: hagos machine tokens %s", o.invite.Account, o.invite.Account)
+	if o.invite.Tokens {
+		tokens, err := loadTokens(o.invite.Account)
+		if err != nil {
+			return err
+		}
+		if len(tokens) == 0 {
+			return fmt.Errorf("--tokens: no tokens stored for account %q. Store them with: hagos machine tokens %s", o.invite.Account, o.invite.Account)
+		}
 	}
 	token, in, err := fleet.NewInvite(o.invite, o.ttl)
 	if err != nil {

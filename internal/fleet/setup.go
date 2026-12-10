@@ -46,6 +46,10 @@ type Setup struct {
 	// tokens the hub gives: the member removes the ones it gave before and
 	// gives no more.
 	Tokens map[string]string `json:"tokens,omitempty"`
+	// TokensUnknown: the hub could not read its tokens this time (a locked
+	// keychain). The member keeps the ones it has, and does not take an
+	// empty Tokens as "none".
+	TokensUnknown bool `json:"tokens_unknown,omitempty"`
 }
 
 // SetupDeps is what the hub serves members, filled in by the watch.
@@ -175,6 +179,7 @@ func (s *APIServer) handleSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	if !m.Tokens {
 		setup.Tokens = nil // only an invite that says so brings them
+		setup.TokensUnknown = false
 	}
 	goos, goarch := r.URL.Query().Get("os"), r.URL.Query().Get("arch")
 	if validPlatform(goos, goarch) {

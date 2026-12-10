@@ -178,8 +178,9 @@ type Watch struct {
 	tunnels *TunnelHub        // active outbound tunnels from unreachable machines
 
 	routesMu sync.Mutex
-	owners   map[string]string // local name of a member's app -> that member (Routes), kept in ownersFile
-	refused  map[string]bool   // name + "@" + member: told already that it is another's
+	owners   map[string]string    // local name of a member's app -> that member (Routes), kept in ownersFile
+	refused  map[string]bool      // name + "@" + member: told already that it is another's
+	missing  map[string]time.Time // name -> since when its owner's news, online, lacks it
 }
 
 // MachineState is the hub's last known state for one remote machine.
@@ -657,7 +658,8 @@ func validRoute(rr RemoteRoute) bool {
 //
 // A member cannot take another member's name: the first member to have a
 // name keeps it while it is a member and has it, also while it is offline
-// or reconnects. Others with the same name are refused. Members that are
+// or reconnects, and for ownerGrace after its news no longer has it (a
+// worktree that is made again). Others with the same name are refused. Members that are
 // new to a name at the same time are taken in name order, not in the order
 // the watch happens to see them.
 func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
@@ -677,16 +679,29 @@ func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
 	fw.routesMu.Lock()
 	defer fw.routesMu.Unlock()
 	if fw.owners == nil {
-		fw.owners, fw.refused = loadOwners(), map[string]bool{}
+		fw.owners, fw.refused, fw.missing = loadOwners(), map[string]bool{}, map[string]time.Time{}
 	}
 	changed := false
+	now := time.Now()
 	for host, owner := range fw.owners {
 		// Gone from the fleet (known only once Sync ran: a watch that just
-		// started knows no machine yet), or its latest news no longer has
-		// the name. A member that reconnects has no news yet (At is zero):
-		// it keeps it.
-		if st := byName[owner]; st == nil && synced || st != nil && st.Online && !st.At.IsZero() && !has(st, host) {
+		// started knows no machine yet), or its news has not had the name
+		// for ownerGrace. A member that reconnects has no news yet (At is
+		// zero): it keeps it.
+		st := byName[owner]
+		release := st == nil && synced
+		if st != nil && st.Online && !st.At.IsZero() {
+			if has(st, host) {
+				delete(fw.missing, host)
+			} else if since, ok := fw.missing[host]; !ok {
+				fw.missing[host] = now
+			} else {
+				release = now.Sub(since) >= ownerGrace
+			}
+		}
+		if release {
 			delete(fw.owners, host)
+			delete(fw.missing, host)
 			changed = true
 			for key := range fw.refused {
 				if strings.HasPrefix(key, host+"@") {
@@ -734,6 +749,9 @@ func (fw *Watch) Routes(httpsPort int) map[string]proxy.Route {
 	}
 	return routes
 }
+
+// ownerGrace is how long a member keeps a name its news no longer has.
+const ownerGrace = 10 * time.Minute
 
 // ownersFile keeps which member has which local name, so a restart of the
 // watch service does not give a name to the member that answers first.

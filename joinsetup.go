@@ -56,7 +56,10 @@ func (a *app) setupFor(m fleet.Member) (fleet.Setup, error) {
 		return s, err
 	}
 	if m.Tokens && m.Account != "" {
-		s.Tokens = loadTokens(m.Account)
+		if s.Tokens, err = loadTokens(m.Account); err != nil {
+			logf("setup of %s: %v; it keeps the tokens it has", m.Name, err)
+			s.Tokens, s.TokensUnknown = nil, true
+		}
 	}
 	return s, nil
 }
@@ -87,8 +90,11 @@ func applySetup(ctx context.Context, hub fleet.Hub, s fleet.Setup, atJoin bool) 
 		}
 	}
 	// The tokens it gives are all it gives: none when its invite carries
-	// none, so the ones of an account before go again.
-	if _, err := takeHubSecrets("join:"+hub.ID, s.Tokens); err != nil {
+	// none, so the ones of an account before go again. Not when the hub
+	// could not read its own: then the ones here stay.
+	if s.TokensUnknown {
+		fmt.Printf("%s  %s could not read its tokens; the ones here stay\n", time.Now().Format("15:04:05"), hub.Name)
+	} else if _, err := takeHubSecrets("join:"+hub.ID, s.Tokens); err != nil {
 		return false, err
 	}
 	if atJoin && len(s.Identity) > 0 {

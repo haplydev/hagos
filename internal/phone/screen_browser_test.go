@@ -94,13 +94,19 @@ const screenCheck = `<script>
 // TestScreenMarkupStaysInert opens the real phone app in headless Chrome
 // with an agent whose machine sends markup and script as its screen, and
 // checks none of it runs or becomes elements: first from the network, then
-// from the app's cache of the screen. It is skipped without Chrome.
+// from the app's cache of the screen. It is skipped without Chrome, except
+// in CI.
 func TestScreenMarkupStaysInert(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts Chrome")
 	}
 	bin := findChrome()
 	if bin == "" {
+		// GitHub's runners have Chrome: in CI a missing one is a failure,
+		// not a test that quietly never runs.
+		if os.Getenv("CI") != "" {
+			t.Fatal("no Chrome or Chromium on this CI runner")
+		}
 		t.Skip("no Chrome or Chromium on this machine")
 	}
 	page, err := os.ReadFile("../../phone/index.html")

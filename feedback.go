@@ -250,27 +250,31 @@ var pushers = struct {
 }{m: map[string]pusherAt{}}
 
 type pusherAt struct {
-	ok bool
-	at time.Time
+	ok  bool
+	at  time.Time
+	ttl time.Duration
 }
 
-const pushersTTL = 10 * time.Minute
+// An answer is kept 10 minutes. An error (GitHub down, or you may not ask
+// on this repo) is kept 3, so a repo where asking fails is not asked again
+// on each fetch, and a short outage passes soon.
+const pushersTTL, pushersErrTTL = 10 * time.Minute, 3 * time.Minute
 
 // mayPush tells whether login may push to the repo slug (write, maintain
-// or admin). An error is not kept: the next fetch asks again.
+// or admin). When GitHub does not say, they may not.
 func mayPush(dir, slug, login string) bool {
 	key := slug + " " + login
 	pushers.Lock()
 	c, ok := pushers.m[key]
 	pushers.Unlock()
-	if ok && time.Since(c.at) < pushersTTL {
+	if ok && time.Since(c.at) < c.ttl {
 		return c.ok
 	}
 	perm, err := askPermission(dir, slug, login)
+	c = pusherAt{ok: err == nil && (perm == "admin" || perm == "write"), at: time.Now(), ttl: pushersTTL}
 	if err != nil {
-		return false
+		c.ttl = pushersErrTTL
 	}
-	c = pusherAt{ok: perm == "admin" || perm == "write", at: time.Now()}
 	pushers.Lock()
 	pushers.m[key] = c
 	pushers.Unlock()

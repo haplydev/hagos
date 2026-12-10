@@ -261,7 +261,18 @@ func TestOnlyWriters(t *testing.T) {
 	if asked["writer"] != 1 || asked["you"] != 0 || asked["owner"] != 0 {
 		t.Errorf("asked %v", asked)
 	}
-	// Asked again in the next fetch only when GitHub could not tell.
+	// Not asked again in the next fetch; one GitHub could not tell about
+	// is asked again after a few minutes, not each minute.
+	fetch()
+	if asked["writer"] != 1 || asked["broken"] != 1 {
+		t.Errorf("asked %v", asked)
+	}
+	pushers.Lock()
+	for k, c := range pushers.m {
+		c.at = c.at.Add(-pushersErrTTL)
+		pushers.m[k] = c
+	}
+	pushers.Unlock()
 	fetch()
 	if asked["writer"] != 1 || asked["broken"] != 2 {
 		t.Errorf("asked %v", asked)

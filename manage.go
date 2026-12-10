@@ -688,8 +688,13 @@ func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
 	// First, so a share Tailscale does not turn off stops the destroy before
 	// anything is gone: the share's record stays, and the next try turns it
 	// off. Destroyed anyway, the port could serve the next program on it.
+	// --force goes on (Tailscale stopped or logged out): the record in the
+	// state folder stays, and the watch turns the share off later.
 	if shared, err := stopSharing(t.path); err != nil {
-		return fmt.Errorf("%s is still shared, so it is not destroyed: %w. Then destroy it again", filepath.Base(t.path), err)
+		if !a.o.force {
+			return fmt.Errorf("%s is still shared, so it is not destroyed: %w. Then destroy it again, or with --force (the watch turns the share off later)", filepath.Base(t.path), err)
+		}
+		fmt.Fprintf(os.Stderr, "! %s is still shared (%v); destroyed anyway, and the watch turns the share off when Tailscale answers\n", filepath.Base(t.path), err)
 	} else if shared {
 		fmt.Printf("Stopped sharing %s on the tailnet\n", filepath.Base(t.path))
 	}

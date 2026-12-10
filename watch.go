@@ -409,6 +409,7 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	every(ctx, "hub setup", hubSetupTick, (&hubSync{}).tick)
 	// A machine the hub forgets when it is away pushes its work to origin.
 	every(ctx, "wip", wipTick, (&wipWatch{}).tick)
+	every(ctx, "left shares", slow, (&leftShares{}).tick)
 }
 
 // localAgentEvent sends the blocked or done event of an agent on this

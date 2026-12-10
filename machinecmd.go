@@ -449,23 +449,29 @@ func (a *app) syncMachine(m fleet.Machine) error {
 	}
 	// All the tokens this hub gives m, also none: the node removes the ones
 	// it gave before and gives no more (another account, or none).
+	// A read that fails sends nothing: an empty set would remove them all.
 	var tokens map[string]string
+	var tokensErr error
 	if acct := m.Cfg.Account; acct != "" {
-		if tokens = loadTokens(acct); len(tokens) == 0 {
+		if tokens, tokensErr = loadTokens(acct); tokensErr != nil {
+			fmt.Printf("! %v; %s keeps the tokens it has. Sync again when it reads.\n", tokensErr, m.Name)
+		} else if len(tokens) == 0 {
 			fmt.Printf("! no tokens stored for account %q. Store them with: hagos machine tokens %s\n", acct, acct)
 		}
 	} else {
 		fmt.Printf("! %s has no account, so it gets no tokens. Set one: hagos machine add %s --account personal\n", m.Name, m.Name)
 	}
-	var in strings.Builder
-	for _, k := range config.SortedKeys(tokens) {
-		fmt.Fprintf(&in, "%s=%s\n", k, tokens[k])
-	}
-	if _, err := m.Output(ctx, strings.NewReader(in.String()), "node", "secrets", "--from", fleet.LocalName()); err != nil {
-		return err
-	}
-	if len(tokens) > 0 {
-		step("tokens of %s: %s", m.Cfg.Account, strings.Join(config.SortedKeys(tokens), ", "))
+	if tokensErr == nil {
+		var in strings.Builder
+		for _, k := range config.SortedKeys(tokens) {
+			fmt.Fprintf(&in, "%s=%s\n", k, tokens[k])
+		}
+		if _, err := m.Output(ctx, strings.NewReader(in.String()), "node", "secrets", "--from", fleet.LocalName()); err != nil {
+			return err
+		}
+		if len(tokens) > 0 {
+			step("tokens of %s: %s", m.Cfg.Account, strings.Join(config.SortedKeys(tokens), ", "))
+		}
 	}
 	id := identityFor(m)
 	idJSON, _ := json.Marshal(id)
@@ -767,22 +773,40 @@ func keychainService(account string) string { return "Hagos account " + account 
 // stored then are read from there until they are set again.
 func oldKeychainService(account string) string { return "agentctl account " + account }
 
-func loadTokens(account string) map[string]string {
+// loadTokens reads the tokens stored for account. Only a token that is not
+// there counts as none: a keychain that is locked or says no is an error,
+// so callers do not take it for "no tokens" and remove them on members.
+func loadTokens(account string) (map[string]string, error) {
 	if runtime.GOOS != "darwin" {
-		return readEnv(tokensFile(account))
+		if _, err := os.Stat(tokensFile(account)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("the tokens of %s: %w", account, err)
+		}
+		return readEnv(tokensFile(account)), nil
 	}
 	out := map[string]string{}
 	for _, k := range secretNames {
 		for _, service := range []string{keychainService(account), oldKeychainService(account)} {
 			v, err := exec.Command("security", "find-generic-password", "-s", service, "-a", k, "-w").Output()
-			if err == nil && strings.TrimSpace(string(v)) != "" {
-				out[k] = strings.TrimSpace(string(v))
-				break
+			if err == nil {
+				if v := strings.TrimSpace(string(v)); v != "" {
+					out[k] = v
+					break
+				}
+				continue
+			}
+			// security says 44 for "could not be found"; anything else
+			// (locked, denied, not there to run) is no answer.
+			if ee, ok := errors.AsType[*exec.ExitError](err); !ok || ee.ExitCode() != keychainNotFound {
+				return nil, fmt.Errorf("the keychain did not give the tokens of %s (%w); unlock it, or run hagos machine tokens %s --show", account, err, account)
 			}
 		}
 	}
-	return out
+	return out, nil
 }
+
+// keychainNotFound is the exit status of security find-generic-password
+// when there is no such item (errSecItemNotFound).
+const keychainNotFound = 44
 
 func storeToken(account, name, value string) error {
 	if runtime.GOOS != "darwin" {
@@ -837,7 +861,10 @@ func (a *app) machineTokens(args []string) error {
 		return errors.New(machineUsage)
 	}
 	account := args[0]
-	cur := loadTokens(account)
+	cur, err := loadTokens(account)
+	if err != nil {
+		return err
+	}
 	if len(args) > 1 && args[1] == "--show" {
 		for _, k := range secretNames {
 			state := "not set"

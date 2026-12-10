@@ -212,7 +212,16 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig, test bool) (string,
 	if err != nil {
 		return "", err
 	}
-	tokens := p.Account != "" && len(loadTokens(p.Account)) > 0
+	// A read that fails still lets the machine have tokens: its setup gets
+	// them once the keychain answers.
+	tokens := false
+	if p.Account != "" {
+		stored, err := loadTokens(p.Account)
+		if err != nil {
+			logf("pool %s: %v", pool, err)
+		}
+		tokens = err != nil || len(stored) > 0
+	}
 	if p.Account != "" && !tokens {
 		logf("pool %s: no tokens stored for account %s, so its machines get none from here (hagos machine tokens %s)", pool, p.Account, p.Account)
 	}

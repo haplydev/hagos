@@ -58,8 +58,24 @@ func TestRoutesOwnership(t *testing.T) {
 		t.Errorf("after vm-b reconnected: served by %q", got)
 	}
 
-	// vm-b's news no longer has the name: now vm-a may have it.
-	news("vm-b", true, RemoteRoute{Host: "eng-2.app.local", Name: "eng-2", Repo: "app", Port: 3002})
+	// vm-b's news lacks the name for a moment (its worktree is made
+	// again): vm-a does not get it, and vm-b has it back after.
+	eng2 := RemoteRoute{Host: "eng-2.app.local", Name: "eng-2", Repo: "app", Port: 3002}
+	news("vm-b", true, eng2)
+	if got := servedBy("eng-1.app.local"); got != "" {
+		t.Errorf("while vm-b lacks it: served by %q", got)
+	}
+	news("vm-b", true, route, eng2)
+	if got := servedBy("eng-1.app.local"); got != "vm-b" {
+		t.Errorf("after vm-b had it again: served by %q, want vm-b", got)
+	}
+
+	// vm-b's news has lacked the name for ownerGrace: now vm-a may have it.
+	news("vm-b", true, eng2)
+	servedBy("eng-1.app.local")
+	fw.routesMu.Lock()
+	fw.missing["eng-1.app.local"] = time.Now().Add(-ownerGrace)
+	fw.routesMu.Unlock()
 	if got := servedBy("eng-1.app.local"); got != "vm-a" {
 		t.Errorf("after vm-b dropped it: served by %q, want vm-a", got)
 	}

@@ -154,6 +154,35 @@ func stopSharing(worktree string) (bool, error) {
 	return true, nil
 }
 
+// leftShares turns off the shares of worktrees that are gone: a destroy
+// --force while Tailscale did not answer leaves their records. The watch
+// runs it; it asks Tailscale only when there is such a record.
+type leftShares struct{ told map[string]bool }
+
+func (l *leftShares) tick() {
+	for _, st := range config.Shares() {
+		if config.DirExists(st.Path) {
+			continue
+		}
+		if err := unserve(st.Port); err != nil {
+			if l.told == nil {
+				l.told = map[string]bool{}
+			}
+			if !l.told[st.Path] {
+				logf("share of %s (gone): %v; trying again", filepath.Base(st.Path), err)
+				l.told[st.Path] = true
+			}
+			continue
+		}
+		if err := config.ForgetShare(st.Path); err != nil {
+			logf("share of %s: %v", filepath.Base(st.Path), err)
+			continue
+		}
+		delete(l.told, st.Path)
+		logf("turned off the share of %s, which is gone", filepath.Base(st.Path))
+	}
+}
+
 // The HTTPS ports share takes on the tailnet name.
 const shareFirstPort, shareLastPort = 8443, 8542
 
