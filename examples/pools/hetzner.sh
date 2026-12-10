@@ -114,13 +114,14 @@ destroy() {
 		echo "$err" >&2
 		return 1
 	fi
-	pool=$(printf '%s' "$info" | jq -r '.labels["hagos-pool"] // ""')
+	# agentctl-*: the labels of VMs made before the rename to Hagos.
+	pool=$(printf '%s' "$info" | jq -r '.labels["hagos-pool"] // .labels["agentctl-pool"] // ""')
 	if [ "$pool" != "$POOL" ]; then
 		echo "$HAGOS_NAME is not a VM of pool $POOL (hagos-pool=\"$pool\"): not deleting it" >&2
 		return 1
 	fi
 	if [ -n "$OWNER" ]; then
-		owner=$(printf '%s' "$info" | jq -r '.labels["hagos-owner"] // ""')
+		owner=$(printf '%s' "$info" | jq -r '.labels["hagos-owner"] // .labels["agentctl-owner"] // ""')
 		if [ "$owner" != "$OWNER" ]; then
 			echo "$HAGOS_NAME is not yours (hagos-owner=\"$owner\", you are $OWNER): not deleting it" >&2
 			return 1

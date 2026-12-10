@@ -50,11 +50,12 @@ destroy)
 	# A container that is not there counts as done; Docker that does not
 	# answer does not. Check its labels first, then remove it by ID, so it is
 	# the container that was checked. stderr apart: a warning there must not
-	# end up in info.
+	# end up in info. agentctl-*: the labels of containers made before the
+	# rename to Hagos.
 	errfile=$(mktemp)
 	trap 'rm -f "$errfile"' EXIT
 	if ! info=$(docker inspect --type container \
-		-f '{{.Id}}{{"\n"}}{{index .Config.Labels "hagos-pool"}}{{"\n"}}{{index .Config.Labels "hagos-owner"}}' \
+		-f '{{.Id}}{{"\n"}}{{with index .Config.Labels "hagos-pool"}}{{.}}{{else}}{{index .Config.Labels "agentctl-pool"}}{{end}}{{"\n"}}{{with index .Config.Labels "hagos-owner"}}{{.}}{{else}}{{index .Config.Labels "agentctl-owner"}}{{end}}' \
 		"$HAGOS_NAME" 2>"$errfile"); then
 		err=$(cat "$errfile")
 		case "$err" in
