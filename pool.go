@@ -57,10 +57,11 @@ type poolRunner struct {
 	run   func(ctx context.Context, command string, env []string) (string, error)                 // runs a pool command
 	hub   func(ctx context.Context) (string, error)                                               // where machines join: tailnet ip:port
 	ask   func(ctx context.Context, m fleet.Machine, lim fleet.Limits) (fleet.ClaimAnswer, error) // asks a machine for room
+	check func(ctx context.Context, m fleet.Machine) (string, error)                              // a self-test's checks on its machine (pooltest.go)
 }
 
 func newPoolRunner(a *app, qr *queueRunner, fw *fleet.Watch) *poolRunner {
-	pr := &poolRunner{qr: qr, run: runPoolCommand, ask: fleet.ClaimRoom, tell: func(title, body string) { a.tell(title, body, "Ping", "") }, hub: func(ctx context.Context) (string, error) {
+	pr := &poolRunner{qr: qr, run: runPoolCommand, ask: fleet.ClaimRoom, check: checkMachine, tell: func(title, body string) { a.tell(title, body, "Ping", "") }, hub: func(ctx context.Context) (string, error) {
 		ip, err := fleet.TailnetIP(ctx)
 		if err != nil {
 			return "", fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w", err)
@@ -166,7 +167,7 @@ func (pr *poolRunner) grow(pools map[string]config.PoolConfig, want map[string]i
 			continue
 		}
 		for range n {
-			if err := pr.make(name, p); err != nil {
+			if _, err := pr.make(name, p, false); err != nil {
 				pr.fail(name, err.Error())
 				status[name] = fmt.Sprintf("pool %s could not make a machine: %v", name, err)
 				break
@@ -200,15 +201,16 @@ func (pr *poolRunner) fail(pool, why string) {
 	}
 }
 
-// make starts create for a new machine of pool. The machine is in
-// pools.json before create runs, so a watch that stops meanwhile deletes it
-// later (it never joins in time, or joins and is idle).
-func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
+// make starts create for a new machine of pool, and gives its name; test:
+// for a self-test. The machine is in pools.json before create runs, so a
+// watch that stops meanwhile deletes it later (it never joins in time, or
+// joins and is idle).
+func (pr *poolRunner) make(pool string, p config.PoolConfig, test bool) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	hub, err := pr.hub(ctx)
 	cancel()
 	if err != nil {
-		return err
+		return "", err
 	}
 	tokens := p.Account != "" && len(loadTokens(p.Account)) > 0
 	if p.Account != "" && !tokens {
@@ -219,12 +221,12 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
 		Repos: p.Repos, Forget: int(poolForget / time.Second), Tokens: tokens,
 	}, p.BootTime())
 	if err != nil {
-		return err
+		return "", err
 	}
-	pm := fleet.PoolMachine{Pool: pool, Name: fleet.PoolMachineName(pool), Invite: in.ID, Created: pr.now()}
+	pm := fleet.PoolMachine{Pool: pool, Name: fleet.PoolMachineName(pool), Invite: in.ID, Created: pr.now(), Test: test}
 	if err := fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine { return append(list, pm) }); err != nil {
 		fleet.RevokeInvite(in.ID)
-		return err
+		return "", err
 	}
 	pr.setRunning(pm.Name, true)
 	logf("pool %s: making %s", pool, pm.Name)
@@ -246,10 +248,20 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
 			delete(pr.errs, pool)
 			pr.mu.Unlock()
 			logf("pool %s: create made %s; it joins next", pool, pm.Name)
+			if test {
+				pr.testStep(pool, pm.Name, "create made "+pm.Name+"; it joins next")
+			}
 			return
 		}
 		fleet.RevokeInvite(in.ID)
-		pr.fail(pool, fmt.Sprintf("create for %s: %v%s", pm.Name, err, outputTail(out)))
+		why := fmt.Sprintf("create for %s: %v%s", pm.Name, err, outputTail(out))
+		if test {
+			// The test tells you; the queue's next create is not held back.
+			logf("pool %s: could not make a machine: %s", pool, why)
+			pr.endTest(pool, pm.Name, false, why)
+		} else {
+			pr.fail(pool, why)
+		}
 		// It may be half made, or even joined (create ran out of time
 		// after the machine was up): destroy deletes what there is, and
 		// takes the member out.
@@ -259,7 +271,7 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig) error {
 		handedOver = true
 		pr.destroyRunning(pm, p, "create failed")
 	})
-	return nil
+	return pm.Name, nil
 }
 
 func (pr *poolRunner) setRunning(name string, on bool) {
@@ -385,15 +397,20 @@ func (pr *poolRunner) destroyRunning(pm fleet.PoolMachine, p config.PoolConfig, 
 // online, and deletes the ones that are idle, did not come up, or left the
 // fleet.
 func (pr *poolRunner) tick() {
-	if len(fleet.PoolMachines()) == 0 {
-		return
-	}
 	pools := pr.pools()
 	// No machine is found idle while the queue starts work: the start may
-	// be for it, and its agent is not there yet.
+	// be for it, and its agent is not there yet. And a test makes a
+	// machine only then: the queue's grow counts the pool's machines and
+	// makes one too, and both at once could make one past max.
 	queueFree := pr.qr == nil || pr.qr.busy.CompareAndSwap(false, true)
 	if queueFree && pr.qr != nil {
 		defer pr.qr.busy.Store(false)
+	}
+	if queueFree {
+		pr.tests(pools) // else on the next tick, 30 s later
+	}
+	if len(fleet.PoolMachines()) == 0 {
+		return
 	}
 	view := map[string]fleet.MachineView{}
 	if pr.view != nil {
@@ -412,7 +429,8 @@ func (pr *poolRunner) tick() {
 		m fleet.Machine
 	}
 	var gone []goner
-	var idle []idler // to ask first
+	var idle []idler   // to ask first
+	var checks []idler // test machines that came online: their checks run
 	_ = fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine {
 		for i := range list {
 			pm := &list[i]
@@ -450,12 +468,19 @@ func (pr *poolRunner) tick() {
 					}
 					continue
 				}
+				if pm.Test && !pm.Tested {
+					checks = append(checks, idler{goner{*pm, ""}, m.Machine()})
+				}
 				if !poolIdle(v) {
 					pr.setIdle(m.Name, time.Time{})
 					continue
 				}
 				since := pr.setIdle(m.Name, now)
-				if queueFree && now.Sub(since) >= p.IdleTime() {
+				idleFor := p.IdleTime()
+				if pm.Test && pm.Tested {
+					idleFor = 0 // a test machine goes once its checks ran, unless work came to it
+				}
+				if queueFree && now.Sub(since) >= idleFor {
 					idle = append(idle, idler{goner{*pm, "idle for " + config.ShortDuration(now.Sub(since))}, m.Machine()})
 				}
 			case pm.Member != "":
@@ -489,7 +514,11 @@ func (pr *poolRunner) tick() {
 			pr.destroy(c.pm, pools[c.pm.Pool], c.why)
 		}
 	}
+	for _, c := range checks {
+		pr.checkTest(c.pm, c.m)
+	}
 	for _, g := range gone {
+		pr.testMachineGone(g.pm, g.why)
 		pr.destroy(g.pm, pools[g.pm.Pool], g.why)
 	}
 }

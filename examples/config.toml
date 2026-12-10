@@ -64,6 +64,7 @@
 # idle = "15m"                    # no agents and no worktrees this long: destroy (default 15m)
 # boot = "15m"                    # not joined and online by then: destroy (default 15m)
 # account = "personal"            # its machines get this account's tokens
+# test = ["06:00"]                # a self-test each day: make, check (doctor, Claude, gh) and delete a machine
 #
 # [repos.myapp.loops.sentry]      # a prompt the watch service runs on a timer (docs/loops-and-queue.md#loops)
 # every = "2h"                    # or at = ["07:00", "14:00"]

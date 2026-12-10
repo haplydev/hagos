@@ -33,6 +33,60 @@ type PoolMachine struct {
 	Gone    string    `json:"gone,omitempty"`   // why it is deleted; set: destroy runs, or failed and runs again
 	Tries   int       `json:"tries,omitempty"`  // destroys that failed
 	Last    time.Time `json:"last,omitzero"`    // when destroy failed last
+	Test    bool      `json:"test,omitempty"`   // made by a self-test (hagos machine test)
+	Tested  bool      `json:"tested,omitempty"` // the self-test's checks ran: it goes as soon as it is idle
+}
+
+// PoolTest is a pool's last self-test (hagos machine test, or a pool's
+// test times): the watch service makes a machine with the pool, checks it,
+// and deletes it.
+type PoolTest struct {
+	Requested time.Time `json:"requested,omitzero"` // when it was asked for
+	Started   time.Time `json:"started,omitzero"`   // when the watch ran create
+	Machine   string    `json:"machine,omitempty"`  // the machine it made
+	Done      time.Time `json:"done,omitzero"`
+	OK        bool      `json:"ok,omitempty"`
+	Skipped   bool      `json:"skipped,omitempty"` // it did not run: the pool had no room for a test machine
+	Steps     []string  `json:"steps,omitempty"`   // what happened, in order
+}
+
+// Running tells whether the test is asked for or runs, and is not done.
+func (t PoolTest) Running() bool { return !t.Requested.IsZero() && t.Done.IsZero() }
+
+func poolTestsPath() string { return filepath.Join(config.StateDir(), "fleet", "pool-tests.json") }
+
+// PoolTests are the pools' last self-tests, by pool.
+func PoolTests() map[string]PoolTest {
+	tests := map[string]PoolTest{}
+	if data, err := os.ReadFile(poolTestsPath()); err == nil {
+		_ = json.Unmarshal(data, &tests)
+	}
+	return tests
+}
+
+// UpdatePoolTests changes the self-tests under the members lock. Do not
+// call it from UpdatePoolMachines' f: that holds the lock.
+func UpdatePoolTests(f func(map[string]PoolTest)) error {
+	unlock, err := lockMembers()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	tests := PoolTests()
+	before, _ := json.Marshal(tests)
+	f(tests)
+	after, err := json.Marshal(tests)
+	if err != nil || string(before) == string(after) {
+		return err // the watch looks every 30 seconds: no write when nothing changed
+	}
+	if err := os.MkdirAll(filepath.Dir(poolTestsPath()), 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(tests, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.WriteFileAtomic(poolTestsPath(), append(data, '\n'), 0o600)
 }
 
 func poolsPath() string { return filepath.Join(config.StateDir(), "fleet", "pools.json") }

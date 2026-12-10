@@ -312,7 +312,7 @@ _hagos() {
         list|ls)
           _arguments $common '--all[worktrees of all repos]' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns" json\:"for scripts"))' ;;
         machine|machines)
-          _arguments '1:action:((list\:"the machines" add\:"set a machine up" invite\:"let machines join by themselves" sync\:"push Hagos, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account"))' '*:machine:_hag_machines' ;;
+          _arguments '1:action:((list\:"the machines" add\:"set a machine up" invite\:"let machines join by themselves" sync\:"push Hagos, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account" test\:"make, check and delete a pool machine"))' '*:machine:_hag_machines' ;;
         doctor)
           _arguments $common '--all[every machine]' ;;
         config)
