@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -209,6 +210,10 @@ func (a *app) attachNote(dir string) string {
 func (a *app) phone(args []string) error {
 	if len(args) == 1 && args[0] == "off" {
 		unserve(phone.TailPort)
+		// The next hagos phone makes a new key.
+		if err := phone.RemovePathKey(); err != nil {
+			fmt.Fprintf(os.Stderr, "! %v\n", err)
+		}
 		fmt.Println("The phone app is off your tailnet.")
 		return nil
 	}
@@ -219,10 +224,8 @@ func (a *app) phone(args []string) error {
 	if err != nil {
 		return err
 	}
-	out, err := exec.Command("tailscale", "serve", "--bg", "--yes", fmt.Sprintf("--https=%d", phone.TailPort),
-		fmt.Sprintf("http://127.0.0.1:%d", phone.LocalPort)).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
+	if err := servePhone(); err != nil {
+		return err
 	}
 	url := fmt.Sprintf("https://%s:%d", host, phone.TailPort)
 	fmt.Printf("The phone app is on your tailnet at\n\n  %s\n\n%s\n", url, terminalQR(url))
@@ -239,4 +242,68 @@ text = Shortcut Input (add repo = <name> to pick the repo), then
 "Show Result". The Mac answers with what it starts.
 `, url)
 	return nil
+}
+
+// phoneTarget is where tailscale serve sends the phone app's requests: the
+// watch service, under the path key (see internal/phone/pathkey.go).
+func phoneTarget(key string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d/%s", phone.LocalPort, key)
+}
+
+// servePhone puts the phone app on the tailnet with tailscale serve.
+func servePhone() error {
+	key, err := phone.MakePathKey()
+	if err != nil {
+		return fmt.Errorf("the phone app's key: %w", err)
+	}
+	out, err := exec.Command("tailscale", "serve", "--bg", "--yes", fmt.Sprintf("--https=%d", phone.TailPort), phoneTarget(key)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// phoneServeTargets are where tailscale serve sends the phone app's port,
+// by host:port.
+func phoneServeTargets() map[string]string {
+	targets := map[string]string{}
+	out, err := exec.Command("tailscale", "serve", "status", "--json").Output()
+	if err != nil {
+		return targets
+	}
+	var cfg struct {
+		Web map[string]struct {
+			Handlers map[string]struct {
+				Proxy string `json:"Proxy"`
+			} `json:"Handlers"`
+		} `json:"Web"`
+	}
+	if json.Unmarshal(out, &cfg) != nil {
+		return targets
+	}
+	for hostPort, web := range cfg.Web {
+		if h, ok := web.Handlers["/"]; ok && strings.HasSuffix(hostPort, fmt.Sprintf(":%d", phone.TailPort)) {
+			targets[hostPort] = h.Proxy
+		}
+	}
+	return targets
+}
+
+// movePhoneServe is for a phone app put on the tailnet by an older Hagos:
+// tailscale serve sends it to the watch service without the path key, and
+// the app does not answer that. It runs tailscale serve again with the key,
+// so the app on your phone keeps working.
+func movePhoneServe() {
+	old := fmt.Sprintf("http://127.0.0.1:%d", phone.LocalPort)
+	for _, target := range phoneServeTargets() {
+		if strings.TrimSuffix(target, "/") != old {
+			continue
+		}
+		if err := servePhone(); err != nil {
+			fmt.Fprintf(os.Stderr, "phone app: %v; hagos phone sets it up again\n", err)
+			return
+		}
+		fmt.Println("phone app: tailscale serve now sends it to the watch service with its key")
+		return
+	}
 }

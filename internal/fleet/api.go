@@ -44,9 +44,6 @@ const (
 	APIPort = 8401
 	// ProtocolHeader carries the hub's ProtocolVersion.
 	ProtocolHeader = "X-Hagos-Protocol"
-	// PaneSuffixHeader is what a hub's phone app adds to pane IDs
-	// (p1@vm-1), so links in what the node sends lead back to it.
-	PaneSuffixHeader = "X-Hagos-Pane-Suffix"
 	// refusedHeader marks an answer of the API itself (not of a handler):
 	// this hub may not use it, or speaks another protocol.
 	refusedHeader = "X-Hagos-Refused"

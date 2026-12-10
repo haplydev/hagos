@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestForPhone(t *testing.T) {
@@ -25,16 +26,19 @@ func TestForPhone(t *testing.T) {
 	}
 }
 
-func TestScreenHTML(t *testing.T) {
+func TestScreenLines(t *testing.T) {
 	text := "\x1b[0m\x1b[1m\x1b[38;2;255;0;0mred\x1b[0m <b> https://x.dev/pr/1.\r\n" +
 		"  \x1b[48;2;61;1;0m - gone          \x1b[0m\r\n" +
-		"\x1b[32mok\x1b[0m\x1b]0;title\x07\r\n\r\n"
-	got := ScreenHTML(ForPhone(text), nil)
-	want := `<div><span style="color:#ff0000;font-weight:600">red</span> &lt;b&gt; ` +
-		`<a href="https://x.dev/pr/1" target="_blank" rel="noopener">https://x.dev/pr/1</a>.</div>` +
-		`<div class="bar" style="background:#3d0100;--h:5ch">   - gone</div>` +
-		`<div><span style="color:#3fb950">ok</span></div>`
-	if got != want {
+		"\x1b[32mok\x1b[0m\x1b]0;title\x07 \x1b[7minv\x1b[0m\r\n\r\n"
+	got, err := json.Marshal(ScreenLines(ForPhone(text), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Text stays text: the app puts it on the screen with text nodes.
+	want := `[{"runs":[{"t":"red","fg":"#ff0000","b":true},{"t":" \u003cb\u003e "},{"t":"https://x.dev/pr/1","link":true},{"t":"."}]},` +
+		`{"runs":[{"t":"   - gone"}],"bar":"#3d0100","hang":5},` +
+		`{"runs":[{"t":"ok","fg":"#3fb950"},{"t":" "},{"t":"inv","fg":"screen","bg":"screen-text"}]}]`
+	if string(got) != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
@@ -163,6 +167,7 @@ func TestPhoneLoopNewAndSave(t *testing.T) {
 }
 
 func TestHooksSkipTheTailnetLogin(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	hooks := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusAccepted) })
 	h := New(Deps{Hooks: hooks}).Handler()
 	tests := []struct {
@@ -187,5 +192,81 @@ func TestHooksSkipTheTailnetLogin(t *testing.T) {
 				t.Errorf("status = %d, want %d (%s)", rec.Code, tt.want, rec.Body.String())
 			}
 		})
+	}
+}
+
+// A program on this Mac can send any Tailscale-User-Login it likes to
+// 127.0.0.1, also the owner's. Only requests under the path key, which
+// tailscale serve adds, get to the app.
+func TestAppNeedsThePathKey(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	hooks := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusAccepted)
+		fmt.Fprint(w, r.URL.Path)
+	})
+	rm := New(Deps{Hooks: hooks})
+	rm.owner, rm.ownerAt = "me@github", time.Now()
+	h := rm.Handler()
+	call := func(path, login string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host, req.RemoteAddr = "mac.tail1.ts.net:8400", "127.0.0.1:5000"
+		if login != "" {
+			req.Header.Set("Tailscale-User-Login", login)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if strings.Contains(rec.Body.String(), "me@github") {
+			t.Errorf("%s as %q: the answer names the owner: %s", path, login, rec.Body)
+		}
+		return rec
+	}
+
+	// No key yet (hagos phone was never run): the app does not answer.
+	if rec := call("/api/jobs/x", "me@github"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "hagos phone") {
+		t.Errorf("with no key: %d %s", rec.Code, rec.Body)
+	}
+	key, err := MakePathKey()
+	if err != nil || len(key) != 64 {
+		t.Fatalf("MakePathKey = %q, %v", key, err)
+	}
+	if again, err := MakePathKey(); again != key || err != nil {
+		t.Errorf("a second MakePathKey = %q, %v; want the same key", again, err)
+	}
+	if fi, err := os.Stat(PathKeyFile()); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("key file: %v, want mode 0600", err)
+	}
+	other := strings.Repeat("0", 64)
+	for _, tt := range []struct {
+		path, login string
+		want        int
+	}{
+		{"/api/jobs/x", "me@github", http.StatusForbidden},               // the owner's login, without the key
+		{"/" + other + "/api/jobs/x", "me@github", http.StatusForbidden}, // another key
+		{"/" + key[:63] + "/api/jobs/x", "me@github", http.StatusForbidden},
+		{"/" + key + "/api/jobs/x", "you@github", http.StatusForbidden}, // the key, another user
+		{"/" + key + "/api/jobs/x", "", http.StatusForbidden},
+		{"/" + key + "/api/jobs/x", "me@github", http.StatusNotFound}, // in: no such job
+	} {
+		if rec := call(tt.path, tt.login); rec.Code != tt.want {
+			t.Errorf("%s as %q: %d %s, want %d", tt.path, tt.login, rec.Code, rec.Body, tt.want)
+		}
+	}
+	// Hooks have a token of their own: with or without the key.
+	for _, path := range []string{"/hooks/deploy", "/" + key + "/hooks/deploy"} {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+		req.Host, req.RemoteAddr = "localhost", "127.0.0.1:5000"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted || rec.Body.String() != "/hooks/deploy" {
+			t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if err := RemovePathKey(); err != nil {
+		t.Fatal(err)
+	}
+	if rec := call("/"+key+"/api/jobs/x", "me@github"); rec.Code != http.StatusForbidden {
+		t.Errorf("a removed key still works: %d %s", rec.Code, rec.Body)
 	}
 }

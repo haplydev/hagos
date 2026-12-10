@@ -2,7 +2,6 @@ package phone
 
 import (
 	"fmt"
-	"html"
 	"regexp"
 	"strconv"
 	"strings"
@@ -240,37 +239,21 @@ func (l *TermLine) trimLeft(n int) {
 
 var urlRe = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+[^\s<>"'` + "`" + `.,;:!?)\]]`)
 
-func (s SGR) css() string {
-	fg, bg := s.fg, s.bg
+// The screen's own colors, for inverse text with no color of its own. The
+// app turns these names into its CSS colors.
+const (
+	screenBG   = "screen"
+	screenText = "screen-text"
+)
+
+// colors are the text and background colors of s: "#rrggbb", a screen
+// color name, or "" for the default.
+func (s SGR) colors() (fg, bg string) {
+	fg, bg = s.fg, s.bg
 	if s.inv {
-		fg, bg = fallback(bg, "var(--screen)"), fallback(fg, "var(--screen-text)")
+		fg, bg = fallback(bg, screenBG), fallback(fg, screenText)
 	}
-	var b []string
-	if fg != "" {
-		b = append(b, "color:"+fg)
-	}
-	if bg != "" {
-		b = append(b, "background:"+bg)
-	}
-	if s.bold {
-		b = append(b, "font-weight:600")
-	}
-	if s.dim {
-		b = append(b, "opacity:.6")
-	}
-	if s.italic {
-		b = append(b, "font-style:italic")
-	}
-	if s.underline || s.strike {
-		d := "underline"
-		if !s.underline {
-			d = "line-through"
-		} else if s.strike {
-			d += " line-through"
-		}
-		b = append(b, "text-decoration:"+d)
-	}
-	return strings.Join(b, ";")
+	return fg, bg
 }
 
 func fallback(s, def string) string {
@@ -280,18 +263,89 @@ func fallback(s, def string) string {
 	return s
 }
 
-// linked escapes text for HTML and makes web addresses into links.
-func linked(text string) string {
-	var b strings.Builder
-	last := 0
-	for _, m := range urlRe.FindAllStringIndex(text, -1) {
-		b.WriteString(html.EscapeString(text[last:m[0]]))
-		u := html.EscapeString(text[m[0]:m[1]])
-		fmt.Fprintf(&b, `<a href="%s" target="_blank" rel="noopener">%s</a>`, u, u)
-		last = m[1]
+// ScreenLine is one line of the phone's screen. The app builds the screen
+// from these with text nodes and checks every color and name, so text
+// from an agent's screen, or from another machine that sends it, is never
+// read as HTML.
+type ScreenLine struct {
+	Runs  []ScreenRun `json:"runs"`
+	Bar   string      `json:"bar,omitempty"`   // the line is filled with this color (#rrggbb)
+	Hang  int         `json:"hang,omitempty"`  // a line that wraps goes on this many ch in
+	Shots []string    `json:"shots,omitempty"` // pictures in .hagos/uploads to show under it, by name
+}
+
+// ScreenRun is a piece of a screen line with one look.
+type ScreenRun struct {
+	Text      string `json:"t"`
+	FG        string `json:"fg,omitempty"` // #rrggbb, or "screen" or "screen-text"
+	BG        string `json:"bg,omitempty"`
+	Bold      bool   `json:"b,omitempty"`
+	Dim       bool   `json:"dim,omitempty"`
+	Italic    bool   `json:"i,omitempty"`
+	Underline bool   `json:"u,omitempty"`
+	Strike    bool   `json:"s,omitempty"`
+	Link      bool   `json:"link,omitempty"` // the text is a web address
+}
+
+// ScreenLines makes lines into what the phone's screen shows. A line that
+// names a picture in the uploads folder gets the picture under it, the
+// first time the screen names it. hasPhoto tells whether there is such a
+// picture; nil shows no pictures.
+func ScreenLines(lines []TermLine, hasPhoto func(name string) bool) []ScreenLine {
+	out := make([]ScreenLine, 0, len(lines))
+	shown := map[string]bool{}
+	for _, l := range lines {
+		sl := ScreenLine{Runs: []ScreenRun{}, Bar: l.bar}
+		text := l.String()
+		if hasPhoto != nil {
+			for _, m := range UploadRe.FindAllStringSubmatch(text, -1) {
+				if !shown[m[1]] && hasPhoto(m[1]) {
+					sl.Shots = append(sl.Shots, m[1])
+				}
+				shown[m[1]] = true
+			}
+		}
+		if h := len([]rune(hangRe.FindString(text))); h > 0 {
+			sl.Hang = min(h, 16)
+		}
+		for _, r := range l.runs {
+			st := r.st
+			if l.bar != "" && st.bg == l.bar {
+				st.bg = ""
+			}
+			fg, bg := st.colors()
+			run := ScreenRun{FG: fg, BG: bg, Bold: st.bold, Dim: st.dim, Italic: st.italic, Underline: st.underline, Strike: st.strike}
+			last := 0
+			for _, m := range urlRe.FindAllStringIndex(r.text, -1) {
+				if m[0] > last {
+					sl.add(run, r.text[last:m[0]], false)
+				}
+				sl.add(run, r.text[m[0]:m[1]], true)
+				last = m[1]
+			}
+			if last < len(r.text) {
+				sl.add(run, r.text[last:], false)
+			}
+		}
+		out = append(out, sl)
 	}
-	b.WriteString(html.EscapeString(text[last:]))
-	return b.String()
+	return out
+}
+
+// add puts a piece of text with the look of r at the end of l, in the run
+// before it when that looks the same.
+func (l *ScreenLine) add(r ScreenRun, text string, link bool) {
+	if n := len(l.Runs); n > 0 && !link {
+		if prev := l.Runs[n-1]; !prev.Link {
+			prev.Text = ""
+			if prev == r {
+				l.Runs[n-1].Text += text
+				return
+			}
+		}
+	}
+	r.Text, r.Link = text, link
+	l.Runs = append(l.Runs, r)
 }
 
 // hangRe finds where a line's text starts: after its indent and a bullet, a
@@ -300,62 +354,3 @@ var hangRe = regexp.MustCompile(`^ *(?:[●⏺•*❯›>⎿└-] +|\d+[.)] +|\d
 
 // UploadRe finds the pictures of .hagos/uploads that a line talks about.
 var UploadRe = regexp.MustCompile(`\.hagos/uploads/([\w.-]+\.(?:jpe?g|png|gif|webp))`)
-
-// ScreenHTML renders lines for the phone's screen. Each line is a block, and
-// a line that wraps goes on under where its text starts. A line that names a
-// picture in the uploads folder gets the picture under it, the first time
-// the screen names it. photo gives the address of a picture, or "" when
-// there is none to show; nil shows no pictures.
-func ScreenHTML(lines []TermLine, photo func(name string) string) string {
-	var b strings.Builder
-	shown := map[string]bool{}
-	for _, l := range lines {
-		var shots []string
-		if photo != nil {
-			for _, m := range UploadRe.FindAllStringSubmatch(l.String(), -1) {
-				if shown[m[1]] {
-					continue
-				}
-				shown[m[1]] = true
-				if src := photo(m[1]); src != "" {
-					shots = append(shots, fmt.Sprintf(`<img src="%s" alt="%s" loading="lazy">`, html.EscapeString(src), html.EscapeString(m[1])))
-				}
-			}
-		}
-		b.WriteString("<div")
-		if l.bar != "" {
-			fmt.Fprintf(&b, ` class="bar"`)
-		}
-		var style []string
-		if l.bar != "" {
-			style = append(style, "background:"+l.bar)
-		}
-		if h := len([]rune(hangRe.FindString(l.String()))); h > 0 {
-			style = append(style, fmt.Sprintf("--h:%dch", min(h, 16)))
-		}
-		if len(style) > 0 {
-			fmt.Fprintf(&b, ` style="%s"`, strings.Join(style, ";"))
-		}
-		b.WriteString(">")
-		for _, r := range l.runs {
-			st := r.st
-			if l.bar != "" && st.bg == l.bar {
-				st.bg = ""
-			}
-			if css := st.css(); css != "" {
-				fmt.Fprintf(&b, `<span style="%s">%s</span>`, css, linked(r.text))
-			} else {
-				b.WriteString(linked(r.text))
-			}
-		}
-		b.WriteString("</div>")
-		if len(shots) > 0 {
-			b.WriteString(`<div class="shots">`)
-			for _, shot := range shots {
-				b.WriteString(shot)
-			}
-			b.WriteString(`</div>`)
-		}
-	}
-	return b.String()
-}

@@ -2,6 +2,7 @@ package phone
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -128,17 +129,16 @@ func TestScreenShowsUploads(t *testing.T) {
 	text := "> Photo from the phone, look at it: .hagos/uploads/a.png\n" +
 		"Read(.hagos/uploads/a.png)\n" +
 		"gone: .hagos/uploads/b.jpg"
-	got := ScreenHTML(ForPhone(text), func(name string) string {
-		if !HasUpload(dir, name) {
-			return ""
+	got := ScreenLines(ForPhone(text), func(name string) bool { return HasUpload(dir, name) })
+	var shots []string
+	for i, l := range got {
+		for _, s := range l.Shots {
+			shots = append(shots, fmt.Sprintf("%d:%s", i, s))
 		}
-		return "up/" + name
-	})
-	if n := strings.Count(got, "<img"); n != 1 {
-		t.Fatalf("want one picture, got %d: %s", n, got)
 	}
-	if !strings.Contains(got, `a.png</div><div class="shots"><img src="up/a.png"`) {
-		t.Errorf("the picture is not under its line: %s", got)
+	// The picture is under the first line that names it, and only once.
+	if strings.Join(shots, " ") != "0:a.png" {
+		t.Fatalf("pictures = %q, want 0:a.png", shots)
 	}
 
 	if _, typ, err := ReadUpload(dir, "a.png"); err != nil || typ != "image/png" {

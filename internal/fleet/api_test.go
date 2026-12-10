@@ -331,12 +331,12 @@ func TestWatchFollowsAPI(t *testing.T) {
 
 func TestAPIClientHeader(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, r.Header.Get(PaneSuffixHeader)+" "+r.Header.Get("Content-Type"))
+		io.WriteString(w, r.Header.Get("X-Test")+" "+r.Header.Get("Content-Type"))
 	}))
 	defer srv.Close()
 	m := apiMachine(t, srv, "")
 	h := JSONHeader()
-	h.Set(PaneSuffixHeader, "@vm-1")
+	h.Set("X-Test", "@vm-1")
 	resp, err := m.API(context.Background(), "POST", "/x", strings.NewReader("{}"), h)
 	if err != nil {
 		t.Fatal(err)

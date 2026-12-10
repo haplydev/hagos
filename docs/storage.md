@@ -36,7 +36,7 @@ That is all. Everything else is files.
 | `claims/*.json` | room a machine gave for a start | API | start lock; one file per claim |
 | `fleet/pools.json`, `fleet/wip.json`, `fleet/invites.json`, `fleet/members/` | fleet | watch, CLI | atomic write, `members.lock` |
 | `web-push.json`, `vapid.pem` | phone push | phone | files |
-| `hook-token`, `ca/` | secrets and the local CA | CLI | files, 0600 |
+| `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
 | `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
 | `phone-photos/` | photos from the phone | phone | files |
 | `watch.lock`, `start.lock` | one watch at a time, one start at a time | | flock |
