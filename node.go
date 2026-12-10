@@ -416,8 +416,7 @@ func (a *app) nodeSetup() error {
 
 // applyIdentity takes what the hub gives besides config and tokens: the
 // machine's name, the hub, your git identity and agent instructions. It
-// also puts ~/.local/bin in PATH on Linux, installs mise there, and
-// installs the skill.
+// also puts ~/.local/bin in PATH on Linux and installs the skill.
 func applyIdentity(id hubIdentity) error {
 	if id.Name != "" {
 		if err := os.MkdirAll(config.ConfigHome(), 0o755); err != nil {
@@ -466,9 +465,6 @@ func applyIdentity(id hubIdentity) error {
 	if runtime.GOOS == "linux" {
 		if err := shellFindsLocalBin(); err != nil {
 			fmt.Printf("! %v\n", err)
-		}
-		if err := ensureMise(); err != nil {
-			fmt.Printf("! %v (worktrees here miss the tools their repo lists for mise)\n", err)
 		}
 		if err := quietSudoBanner(home); err != nil {
 			fmt.Printf("! %v\n", err)

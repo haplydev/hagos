@@ -960,9 +960,16 @@ func (a *app) launch(task Task) error {
 		for _, k := range config.SortedKeys(env) {
 			cmdEnv = append(cmdEnv, k+"="+env[k])
 		}
-		// The tools the repo lists come first: prepare may need them.
-		if err := installTools(path, cmdEnv, os.Stdout); err != nil {
-			return leftBehind(err)
+		// The tools the repo lists come first: prepare may need them. Their
+		// folders go first in PATH, for prepare and the agent's tabs.
+		if a.cfg.Mise {
+			paths, err := installTools(path, cmdEnv, os.Stdout)
+			if err != nil {
+				return leftBehind(err)
+			}
+			if toolsFirstInPath(env, paths) {
+				cmdEnv = append(cmdEnv, "PATH="+env["PATH"])
+			}
 		}
 		for _, c := range a.cfg.Prepare {
 			c = config.Expand(c, vars)

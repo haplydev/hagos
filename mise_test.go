@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -18,46 +20,117 @@ func writeExec(t *testing.T, path, script string) {
 	}
 }
 
+// fakeMise logs each call to log, and prints two tool folders for bin-paths.
+// FAKE_INSTALL_EXIT and FAKE_BINPATHS_EXIT make those fail.
+func fakeMise(log string) string {
+	return `#!/bin/sh
+echo "$* in $(pwd) PORT=$PORT" >> "` + log + `"
+case "$1" in
+install) exit ${FAKE_INSTALL_EXIT:-0} ;;
+bin-paths) [ -n "$FAKE_BINPATHS_EXIT" ] && exit 1; printf '/tools/go/bin\n\n/tools/node/bin\n' ;;
+esac
+`
+}
+
+// notFleet makes this no fleet machine for the test, and after it.
+func notFleet(t *testing.T, fleet bool) {
+	fleetMachine = func() bool { return fleet }
+	t.Cleanup(func() { fleetMachine = func() bool { return false } })
+}
+
 func TestInstallTools(t *testing.T) {
 	dir, bin := t.TempDir(), t.TempDir()
 	log := filepath.Join(bin, "log")
-	writeExec(t, filepath.Join(bin, "mise"), "#!/bin/sh\necho \"$* in $(pwd) PORT=$PORT\" >> "+log+"\nexit ${FAKE_EXIT:-0}\n")
-	env := []string{"PATH=" + bin, "PORT=8110"}
-	t.Setenv("PATH", bin)
+	writeExec(t, filepath.Join(bin, "mise"), fakeMise(log))
+	env := []string{"PATH=" + bin + ":/usr/bin:/bin", "PORT=8110"}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	notFleet(t, false)
 
 	// No config: mise is not run.
 	var out bytes.Buffer
-	if err := installTools(dir, env, &out); err != nil || out.Len() != 0 {
-		t.Fatalf("no config: %v, %q", err, out.String())
+	if paths, err := installTools(dir, env, &out); err != nil || paths != nil || out.Len() != 0 {
+		t.Fatalf("no config: %v, %v, %q", paths, err, out.String())
 	}
 	if _, err := os.Stat(log); err == nil {
 		t.Fatal("no config: mise ran")
 	}
 
-	// A config: mise install runs in the worktree, with its env.
+	// A config: mise install runs in the worktree, with its env, and the
+	// tools' folders come back for PATH.
 	if err := os.WriteFile(filepath.Join(dir, ".tool-versions"), []byte("go 1.27.1\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := installTools(dir, env, &out); err != nil {
-		t.Fatalf("with config: %v", err)
+	paths, err := installTools(dir, env, &out)
+	if err != nil || !slices.Equal(paths, []string{"/tools/go/bin", "/tools/node/bin"}) {
+		t.Fatalf("with config: %v, %v", paths, err)
 	}
 	got, _ := os.ReadFile(log)
 	real, _ := filepath.EvalSymlinks(dir)
-	if want := "install --yes in " + real + " PORT=8110\n"; string(got) != want && string(got) != strings.Replace(want, real, dir, 1) {
-		t.Fatalf("mise ran as %q, want %q", got, want)
+	if !strings.HasPrefix(string(got), "install --yes in "+real+" PORT=8110\n") && !strings.HasPrefix(string(got), "install --yes in "+dir+" PORT=8110\n") {
+		t.Fatalf("mise ran as %q", got)
 	}
 
-	// mise fails: the start fails, and says which file.
-	failEnv := append(env, "FAKE_EXIT=1")
-	if err := installTools(dir, failEnv, &out); err == nil || !strings.Contains(err.Error(), ".tool-versions") {
-		t.Fatalf("mise fails: %v", err)
+	// mise install fails: the start fails, and says which file and how to
+	// skip it.
+	if _, err := installTools(dir, append(env, "FAKE_INSTALL_EXIT=1"), &out); err == nil || !strings.Contains(err.Error(), ".tool-versions") || !strings.Contains(err.Error(), "mise = false") {
+		t.Fatalf("mise install fails: %v", err)
 	}
 
-	// No mise: a warning, and the start goes on.
-	t.Setenv("PATH", t.TempDir())
+	// bin-paths fails: the tools are there, so the start goes on.
 	out.Reset()
-	if err := installTools(dir, env, &out); err != nil || !strings.Contains(out.String(), "mise is not installed") {
-		t.Fatalf("no mise: %v, %q", err, out.String())
+	if paths, err := installTools(dir, append(env, "FAKE_BINPATHS_EXIT=1"), &out); err != nil || paths != nil || !strings.Contains(out.String(), "bin-paths") {
+		t.Fatalf("bin-paths fails: %v, %v, %q", paths, err, out.String())
+	}
+
+	// No mise, not a fleet machine: a warning, and the start goes on.
+	t.Setenv("PATH", "/usr/bin:/bin")
+	out.Reset()
+	if paths, err := installTools(dir, env, &out); err != nil || paths != nil || !strings.Contains(out.String(), "mise is not installed") {
+		t.Fatalf("no mise: %v, %v, %q", paths, err, out.String())
+	}
+}
+
+// The installer a fake curl saves (its 7th argument) puts a fake mise in
+// ~/.local/bin, or none with FAKE_NO_MISE. FAKE_CURL_FAIL makes the
+// download fail. Each call is logged in ~/curl-calls.
+func fakeCurl(miseScript string) string {
+	return `#!/bin/sh
+echo "$@" >> "$HOME/curl-calls"
+[ -n "$FAKE_CURL_FAIL" ] && { echo "curl: (6) Could not resolve host" >&2; exit 6; }
+cat > "$7" <<'INSTALLER'
+[ -n "$FAKE_NO_MISE" ] && exit 0
+mkdir -p "$HOME/.local/bin"
+cat > "$HOME/.local/bin/mise" <<'MISE'
+` + miseScript + `MISE
+chmod +x "$HOME/.local/bin/mise"
+INSTALLER
+`
+}
+
+func TestInstallToolsInstallsMiseOnFleetMachine(t *testing.T) {
+	dir, home, bin := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SHELL", "/bin/bash")
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	notFleet(t, true)
+	if err := os.WriteFile(filepath.Join(dir, "mise.toml"), []byte("[tools]\ngo = \"1.27\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(home, "mise-log")
+	writeExec(t, filepath.Join(bin, "curl"), fakeCurl(fakeMise(log)))
+	env := []string{"PATH=/usr/bin:/bin", "HOME=" + home}
+
+	t.Setenv("FAKE_CURL_FAIL", "1")
+	if _, err := installTools(dir, env, io.Discard); err == nil || !strings.Contains(err.Error(), "mise.toml lists") || !strings.Contains(err.Error(), "Could not resolve host") {
+		t.Fatalf("install fails: %v", err)
+	}
+	t.Setenv("FAKE_CURL_FAIL", "")
+	paths, err := installTools(dir, env, io.Discard)
+	if err != nil || len(paths) != 2 {
+		t.Fatalf("after install: %v, %v", paths, err)
+	}
+	if got, _ := os.ReadFile(log); !strings.HasPrefix(string(got), "install --yes") {
+		t.Fatalf("mise from ~/.local/bin did not run: %q", got)
 	}
 }
 
@@ -85,27 +158,18 @@ func TestEnsureMise(t *testing.T) {
 	t.Setenv("SHELL", "/bin/bash")
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	calls := filepath.Join(home, "curl-calls")
-	// A fake curl: the "installer" it saves makes ~/.local/bin/mise, or
-	// does not with FAKE_NO_MISE.
-	writeExec(t, filepath.Join(bin, "curl"), `#!/bin/sh
-echo "$@" >> "$HOME/curl-calls"
-[ -n "$FAKE_CURL_FAIL" ] && { echo "curl: (6) Could not resolve host" >&2; exit 6; }
-cat > "$3" <<'EOF'
-[ -n "$FAKE_NO_MISE" ] && exit 0
-mkdir -p "$HOME/.local/bin" && printf '#!/bin/sh\n' > "$HOME/.local/bin/mise" && chmod +x "$HOME/.local/bin/mise"
-EOF
-`)
+	writeExec(t, filepath.Join(bin, "curl"), fakeCurl("#!/bin/sh\n"))
 	rc := filepath.Join(home, ".bashrc")
 
 	// The download fails: an error, and no PATH line.
 	t.Setenv("FAKE_CURL_FAIL", "1")
-	if err := ensureMise(); err == nil || !strings.Contains(err.Error(), "Could not resolve host") {
+	if err := ensureMise(io.Discard); err == nil || !strings.Contains(err.Error(), "Could not resolve host") {
 		t.Fatalf("download fails: %v", err)
 	}
 	t.Setenv("FAKE_CURL_FAIL", "")
 	// The installer runs but makes no mise: an error.
 	t.Setenv("FAKE_NO_MISE", "1")
-	if err := ensureMise(); err == nil || !strings.Contains(err.Error(), "is not there") {
+	if err := ensureMise(io.Discard); err == nil || !strings.Contains(err.Error(), "is not there") {
 		t.Fatalf("no mise made: %v", err)
 	}
 	t.Setenv("FAKE_NO_MISE", "")
@@ -115,7 +179,7 @@ EOF
 
 	// It works, and again changes nothing.
 	for range 2 {
-		if err := ensureMise(); err != nil {
+		if err := ensureMise(io.Discard); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -126,7 +190,7 @@ EOF
 	if n := strings.Count(string(data), "\n"); n != 3 {
 		t.Fatalf("curl ran %d times, want 3 (two failed, one install):\n%s", n, data)
 	}
-	if !strings.Contains(string(data), "-o") || !strings.Contains(string(data), miseInstaller) {
+	if !strings.Contains(string(data), "--max-time") || !strings.Contains(string(data), miseInstaller) {
 		t.Fatalf("curl args: %s", data)
 	}
 	data, _ = os.ReadFile(rc)
@@ -139,10 +203,26 @@ EOF
 		t.Fatal(err)
 	}
 	writeExec(t, filepath.Join(bin, "mise"), "#!/bin/sh\n")
-	if err := ensureMise(); err != nil {
+	if err := ensureMise(io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if data, _ := os.ReadFile(calls); strings.Count(string(data), "\n") != 3 {
 		t.Fatalf("downloaded with mise on PATH:\n%s", data)
+	}
+}
+
+func TestToolsFirstInPath(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	env := map[string]string{"PORT": "8110"}
+	if toolsFirstInPath(env, nil) || env["PATH"] != "" {
+		t.Fatalf("no tools: %v", env)
+	}
+	if !toolsFirstInPath(env, []string{"/tools/go/bin", "/tools/node/bin"}) || env["PATH"] != "/tools/go/bin:/tools/node/bin:/usr/bin:/bin" {
+		t.Fatalf("from this process: %q", env["PATH"])
+	}
+	// A PATH from the repo's [env] is kept, behind the tools.
+	env = map[string]string{"PATH": "/repo/bin"}
+	if !toolsFirstInPath(env, []string{"/tools/go/bin"}) || env["PATH"] != "/tools/go/bin:/repo/bin" {
+		t.Fatalf("from [env]: %q", env["PATH"])
 	}
 }

@@ -62,6 +62,7 @@ type Config struct {
 	Files          map[string]string `toml:"files,omitempty"`
 	Prepare        []string          `toml:"prepare,omitempty"`
 	Setup          []string          `toml:"setup,omitempty"`
+	Mise           bool              `toml:"mise"` // run mise install in a new worktree when the repo lists tools for mise (default true)
 	Teardown       []string          `toml:"teardown,omitempty"`
 	LinearTeams    []string          `toml:"linear_teams,omitempty"`
 	SentryProjects []string          `toml:"sentry_projects,omitempty"`
@@ -115,6 +116,7 @@ func Default() Config {
 		AutoRounds:    2,
 		PRDescription: "agent",
 		SelfReview:    true,
+		Mise:          true,
 		MaxChildren:   5,
 		Files:         map[string]string{},
 		Ports:         map[string]int{},
