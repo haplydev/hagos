@@ -96,7 +96,7 @@ func (c Config) OverAutonomy() []string {
 }
 
 // setAutonomy applies autonomy from the layer being applied. The repo's
-// own .hagos.toml and a worktree's options (-c) can only lower it: the
+// own hagos.toml and a worktree's options (-c) can only lower it: the
 // repo and the agent can write those, and must not give themselves more.
 func (c *Config) setAutonomy(level string) error {
 	if AutonomyRank(level) < 0 || level == "" {

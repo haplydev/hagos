@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,16 +35,43 @@ func TestGetenvOldName(t *testing.T) {
 
 func TestRepoConfigPath(t *testing.T) {
 	dir := t.TempDir()
-	if got := RepoConfigPath(dir); got != filepath.Join(dir, ".hagos.toml") {
-		t.Errorf("none there: %s", got)
+	if got := RepoConfigPath(dir); got != filepath.Join(dir, "hagos.toml") {
+		t.Errorf("none there: %s, want hagos.toml for a new one", got)
 	}
+	if got := RepoConfigFiles(dir); len(got) != 0 {
+		t.Errorf("none there: %v", got)
+	}
+	// A folder by that name is not a config file.
+	os.Mkdir(filepath.Join(dir, "hagos.toml"), 0o755)
 	os.WriteFile(filepath.Join(dir, ".agentctl.toml"), []byte("x"), 0o644)
 	if got := RepoConfigPath(dir); got != filepath.Join(dir, ".agentctl.toml") {
 		t.Errorf("only the old one: %s", got)
 	}
 	os.WriteFile(filepath.Join(dir, ".hagos.toml"), []byte("x"), 0o644)
 	if got := RepoConfigPath(dir); got != filepath.Join(dir, ".hagos.toml") {
-		t.Errorf("both: %s, want the new one", got)
+		t.Errorf(".hagos.toml and the old one: %s, want .hagos.toml", got)
+	}
+	os.Remove(filepath.Join(dir, "hagos.toml"))
+	os.WriteFile(filepath.Join(dir, "hagos.toml"), []byte("x"), 0o644)
+	if got := RepoConfigPath(dir); got != filepath.Join(dir, "hagos.toml") {
+		t.Errorf("all three: %s, want hagos.toml", got)
+	}
+	want := []string{filepath.Join(dir, "hagos.toml"), filepath.Join(dir, ".hagos.toml"), filepath.Join(dir, ".agentctl.toml")}
+	if got := RepoConfigFiles(dir); !slices.Equal(got, want) {
+		t.Errorf("RepoConfigFiles = %v, want %v", got, want)
+	}
+	os.Remove(filepath.Join(dir, ".hagos.toml"))
+	os.Remove(filepath.Join(dir, ".agentctl.toml"))
+	if got := RepoConfigPath(dir); got != filepath.Join(dir, "hagos.toml") {
+		t.Errorf("only hagos.toml: %s", got)
+	}
+	for _, name := range []string{"hagos.toml", ".hagos.toml", ".agentctl.toml"} {
+		if !IsRepoConfigName(name) {
+			t.Errorf("%s is a repo config name", name)
+		}
+	}
+	if IsRepoConfigName("config.toml") || IsRepoConfigName("x.hagos.toml") {
+		t.Error("other names are not repo config names")
 	}
 }
 

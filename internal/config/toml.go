@@ -265,7 +265,7 @@ func SectionNames(text string) []string {
 	return names
 }
 
-// ToLocal turns a [repos.<name>] section into a stand-alone .hagos.toml.
+// ToLocal turns a [repos.<name>] section into a stand-alone hagos.toml.
 func ToLocal(section, name string) string {
 	prefix := []string{"repos", name}
 	return ReplaceHeaders(section, func(h, key string) string {
@@ -284,7 +284,7 @@ func ToLocal(section, name string) string {
 	})
 }
 
-// FromLocal turns a stand-alone .hagos.toml into a [repos.<name>] section.
+// FromLocal turns a stand-alone hagos.toml into a [repos.<name>] section.
 func FromLocal(text, name string) string {
 	prefix := "repos." + TOMLKey(name)
 	text = strings.Replace(text, "# hagos config for "+name+"\n", "", 1)

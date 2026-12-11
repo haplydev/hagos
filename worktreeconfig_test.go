@@ -205,7 +205,7 @@ func TestNoOptionsFromTheWorktree(t *testing.T) {
 			t.Errorf("%s set teardown %v, review_args %v, auto_merge %v", what, c.Teardown, c.ReviewArgs, c.AutoMerge)
 		}
 	}
-	for _, name := range []string{".hagos/config.toml", ".hagos.toml", filepath.Base(config.WorktreeConfigFile(wt)), "worktrees/" + filepath.Base(config.WorktreeConfigFile(wt))} {
+	for _, name := range []string{".hagos/config.toml", "hagos.toml", ".hagos.toml", filepath.Base(config.WorktreeConfigFile(wt)), "worktrees/" + filepath.Base(config.WorktreeConfigFile(wt))} {
 		git.WriteIn(wt, name, []byte(bad), 0o644)
 	}
 	check("a file the agent wrote")

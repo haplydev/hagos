@@ -308,7 +308,7 @@ func (a *app) runLoopOnce(d loop.Def) error {
 	return cmd.Run()
 }
 
-// loopTurn turns a loop of <repo>/.hagos.toml on (add) or off (remove)
+// loopTurn turns a loop of <repo>/hagos.toml on (add) or off (remove)
 // in the home config.toml: add writes [repos.<repo>.loops.<loop>] on = true,
 // remove takes that table out again.
 func (a *app) loopTurn(arg string, on bool) error {

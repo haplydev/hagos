@@ -303,14 +303,14 @@ func reposJSON(w io.Writer, repos []config.KnownRepo, defaultRepo string) error 
 }
 
 // configWhere says which config files set up a repo: its section in the home
-// config, its own .hagos.toml, both, or none.
+// config, its own hagos.toml (or .hagos.toml), both, or none.
 func configWhere(sources []string) string {
 	var home, local bool
 	for _, s := range sources {
 		switch {
 		case strings.HasSuffix(s, "]"):
 			home = true
-		case filepath.Base(s) == config.RepoConfigFile, filepath.Base(s) == config.OldRepoConfigFile:
+		case config.IsRepoConfigName(filepath.Base(s)):
 			local = true
 		}
 	}

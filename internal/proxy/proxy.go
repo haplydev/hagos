@@ -309,7 +309,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				body := fmt.Sprintf(`<p>The dev server of %s refuses the name <code>%s</code>: Vite 6 and newer only answer names they know.</p>
 <p>Add it in <code>vite.config</code>, for every worktree at once:</p>
 <pre>server: { allowedHosts: [".hagos.local"] }</pre>
-<p>Or set <code>proxy_localhost = true</code> in <code>.hagos.toml</code>: the proxy then sends <code>localhost</code> as the name.</p>`,
+<p>Or set <code>proxy_localhost = true</code> in the repo's <code>hagos.toml</code>: the proxy then sends <code>localhost</code> as the name.</p>`,
 					html.EscapeString(rt.Name+where), html.EscapeString(host))
 				replaceWithPage(resp, http.StatusForbidden, rt.Name+"."+rt.Repo+": the dev server refuses this name", body)
 			}

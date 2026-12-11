@@ -1,6 +1,6 @@
 # Plugins
 
-A plugin brings in work from somewhere Hagos does not know, or tells another place what happened to it. It is a program called `hagos-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `.hagos.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work).
+A plugin brings in work from somewhere Hagos does not know, or tells another place what happened to it. It is a program called `hagos-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `hagos.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work).
 
 `hagos plugin` lists them: the ones that come with Hagos (`plugins/`, in the Homebrew cask, or built by `make install`), installed or not, and the ones in your config, each with its state (`on`, `off`, `broken`, `not installed` when the config names it but its program is missing, `installed` when it is not in the config, `available` when it is neither). Only the ones the config turns on are run, to ask what they do. `-o json` gives `plugins`: `name`, `state`, `in_config`, `bundled`, `program`, `hooks` (only for the ones that are on), `about` and `error`. `hagos plugin <name> ...` runs the plugin's own commands (all that follows the name goes to the plugin, `-o json` too), and `hagos doctor` checks them. How to write one: [docs/plugins-plan.md](plugins-plan.md).
 

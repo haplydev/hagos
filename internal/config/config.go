@@ -22,7 +22,7 @@ import (
 // Config is merged from four layers, later wins:
 //  1. ~/.config/hagos/config.toml (top level)
 //  2. ~/.config/hagos/config.toml [repos.<repo name>]
-//  3. <primary checkout>/.hagos.toml
+//  3. <primary checkout>/hagos.toml (or .hagos.toml, see RepoConfigPath)
 //  4. the options of the linked worktree (hagos -c, see worktree.go)
 type Config struct {
 	Harness        string            `toml:"harness,omitempty"` // the agent CLI: claude-code, codex, pi-coding-agent, antigravity
@@ -91,14 +91,15 @@ type Config struct {
 	Ignored []string `toml:"-"`
 
 	AutonomyFrom  string   `toml:"-"` // the file (and section) autonomy came from; "" for the default
-	AutonomyRaise []string `toml:"-"` // .hagos.toml or -c asked for more autonomy, which they cannot give
+	AutonomyRaise []string `toml:"-"` // hagos.toml or -c asked for more autonomy, which they cannot give
 	PlanGateFrom  string   `toml:"-"` // the file (and section) plan_gate came from; "" for the default
-	PlanGateLower []string `toml:"-"` // .hagos.toml or -c asked for less plan_gate, which they cannot give
+	PlanGateLower []string `toml:"-"` // hagos.toml or -c asked for less plan_gate, which they cannot give
 
-	PortsSet bool   `toml:"-"` // true when some layer defined [ports], which turns off auto-detection
-	layer    string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (.hagos.toml) or "worktree" (-c)
-	table    string // the section being applied, like "repos.app" ("" for the top level)
-	file     string // the repo file being applied, like "repos/app.toml" ("" for the others)
+	PortsSet  bool   `toml:"-"` // true when some layer defined [ports], which turns off auto-detection
+	layer     string // the file being applied: "hub" (hub.toml), "own" (config.toml) "local" (hagos.toml) or "worktree" (-c)
+	localName string // the name of the repo's own config file: hagos.toml, .hagos.toml or .agentctl.toml
+	table     string // the section being applied, like "repos.app" ("" for the top level)
+	file      string // the repo file being applied, like "repos/app.toml" ("" for the others)
 }
 
 // Default returns the default Config before any files are applied.
@@ -190,7 +191,12 @@ func Load(r *git.Repo) (Config, error) {
 	}
 	cfg.layer = "local"
 	local := RepoConfigPath(r.Primary)
-	if data, err := os.ReadFile(local); err == nil {
+	cfg.localName = filepath.Base(local)
+	data, err := os.ReadFile(local)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return cfg, fmt.Errorf("%s: %w", local, err)
+	}
+	if err == nil {
 		var raw map[string]toml.Primitive
 		md, err := toml.Decode(string(data), &raw)
 		if err != nil {
@@ -326,10 +332,10 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			continue
 		}
 		if key == "plugins" && c.layer == "local" {
-			return errors.New("plugins belong in the home config, not in .hagos.toml: a repo must not make you run programs")
+			return errors.New("plugins belong in the home config, not in " + c.from() + ": a repo must not make you run programs")
 		}
 		if key == "pools" && c.layer == "local" {
-			return errors.New("pools belong in the home config, not in .hagos.toml: a repo must not make you run programs")
+			return errors.New("pools belong in the home config, not in " + c.from() + ": a repo must not make you run programs")
 		}
 		if key == "auto_ship" { // true / false, or "draft"
 			var s any
