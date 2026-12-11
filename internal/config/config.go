@@ -190,22 +190,14 @@ func Load(r *git.Repo) (Config, error) {
 		return cfg, nil // outside a repo: only the home config applies
 	}
 	cfg.layer = "local"
-	local := RepoConfigPath(r.Primary)
-	cfg.localName = filepath.Base(local)
-	data, err := os.ReadFile(local)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return cfg, fmt.Errorf("%s: %w", local, err)
-	}
-	if err == nil {
-		var raw map[string]toml.Primitive
-		md, err := toml.Decode(string(data), &raw)
-		if err != nil {
+	// Only a file RepoConfigFiles finds: RepoConfigPath gives hagos.toml
+	// also when none is there, and that may be a folder.
+	if found := RepoConfigFiles(r.Primary); len(found) > 0 {
+		local := found[0]
+		cfg.localName = filepath.Base(local)
+		if err := cfg.applyLocal(local); err != nil {
 			return cfg, fmt.Errorf("%s: %w", local, err)
 		}
-		if err := cfg.apply(md, raw); err != nil {
-			return cfg, fmt.Errorf("%s: %w", local, err)
-		}
-		cfg.Sources = append(cfg.Sources, local)
 	}
 	if r.Linked() {
 		if err := cfg.LoadWorktreeLayer(r.Checkout); err != nil {
@@ -218,6 +210,28 @@ func Load(r *git.Repo) (Config, error) {
 	}
 	cfg.loopTemplates()
 	return cfg, nil
+}
+
+// applyLocal applies the repo's own config file. Gone since it was found
+// (removed just now) is the same as not there.
+func (cfg *Config) applyLocal(local string) error {
+	data, err := os.ReadFile(local)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var raw map[string]toml.Primitive
+	md, err := toml.Decode(string(data), &raw)
+	if err != nil {
+		return err
+	}
+	if err := cfg.apply(md, raw); err != nil {
+		return err
+	}
+	cfg.Sources = append(cfg.Sources, local)
+	return nil
 }
 
 // loopTemplates fills in each loop's defaults from its prompt file, once

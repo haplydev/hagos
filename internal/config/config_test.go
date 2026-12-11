@@ -92,8 +92,20 @@ func TestRepoConfigNames(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A folder called hagos.toml is not a config file.
+	if err := os.Mkdir(filepath.Join(repo, "hagos.toml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := Load(r); err != nil || len(cfg.Sources) != 0 {
+		t.Errorf("only a hagos.toml folder: %v %v", cfg.Sources, err)
+	}
 	write(".hagos.toml", "branch_prefix = \"dot/\"\n")
 	cfg, err := Load(r)
+	if err != nil || cfg.BranchPrefix != "dot/" {
+		t.Errorf("a hagos.toml folder and .hagos.toml: %q %v", cfg.BranchPrefix, err)
+	}
+	os.Remove(filepath.Join(repo, "hagos.toml"))
+	cfg, err = Load(r)
 	if err != nil || cfg.BranchPrefix != "dot/" || !slices.Contains(cfg.Sources, filepath.Join(repo, ".hagos.toml")) {
 		t.Errorf("only .hagos.toml: %q %v %v", cfg.BranchPrefix, cfg.Sources, err)
 	}
