@@ -42,7 +42,7 @@ final class ReplyModel {
     func stop() {
         poll?.cancel()
         poll = nil
-        if dictation.listening { dictation.stop() }
+        dictation.stop()
     }
 
     func show(_ pane: String, store: Store) {

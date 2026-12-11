@@ -30,8 +30,13 @@ struct PromptEditor: NSViewRepresentable {
         let width = proposal.width ?? 400
         let c = context.coordinator
         var height = nsView.textHeight(width: width)
-        if steady { height = max(height, c.tallest) }
-        c.tallest = steady ? height : 0
+        if steady {
+            // Per width: SwiftUI also asks at other widths to lay out.
+            height = max(height, c.tallest[width] ?? 0)
+            c.tallest[width] = height
+        } else {
+            c.tallest = [:]
+        }
         return CGSize(width: width, height: height)
     }
 
@@ -111,8 +116,8 @@ struct PromptEditor: NSViewRepresentable {
         weak var scroll: EditorScroll?
         /// The ghost shown now, after the text.
         var lastGhost = ""
-        /// The highest it has been while steady.
-        var tallest: CGFloat = 0
+        /// The highest it has been while steady, by width.
+        var tallest: [CGFloat: CGFloat] = [:]
 
         init(_ p: PromptEditor) { parent = p }
 

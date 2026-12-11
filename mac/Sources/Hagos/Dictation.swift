@@ -35,6 +35,8 @@ final class Dictation {
     /// Counts the times it started, so a late step of an old session
     /// does not touch the new one.
     private var session = 0
+    /// start() came while stopping: start when that is done.
+    private var startAfterStop = false
 
     /// The languages to offer: English and the Mac's own, when that differs.
     static var locales: [Locale] {
@@ -53,10 +55,7 @@ final class Dictation {
     func start() {
         if phase == .stopping {
             // The last session is still finishing: start once it is done.
-            Task {
-                while phase == .stopping { try? await Task.sleep(for: .milliseconds(40)) }
-                start()
-            }
+            startAfterStop = true
             return
         }
         guard !listening else { return }
@@ -84,9 +83,13 @@ final class Dictation {
     /// Stops listening and keeps what was heard. The last words come in a
     /// moment later; phase is .stopping until then.
     func stop() {
+        if phase == .stopping {
+            // A start waits for this stop: stop means not that either.
+            startAfterStop = false
+            return
+        }
         guard listening else { return }
         phase = .stopping
-        let id = session
         let analyzer = analyzer, results = results
         halt()
         Task {
@@ -104,13 +107,16 @@ final class Dictation {
             // The last results come in after finalize; give them a moment.
             try? await Task.sleep(for: .milliseconds(150))
             results?.cancel()
-            guard self.session == id else { return }
             if !self.volatile.isEmpty {
                 self.final += self.volatile
                 self.volatile = ""
             }
             self.levels = Array(repeating: 0, count: self.levels.count)
             if self.phase == .stopping { self.phase = .off }
+            if self.startAfterStop {
+                self.startAfterStop = false
+                self.start()
+            }
         }
     }
 
