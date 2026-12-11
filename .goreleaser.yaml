@@ -1,5 +1,6 @@
 # A Hagos release: Run workflow on Release in the Actions tab, or a tag
-# (v0.1.0), runs .github/workflows/release.yml, which runs this. The source stays here; the builds go to the public
+# (v0.1.0), runs .github/workflows/release.yml, which runs this. The
+# source stays here; the builds go to the public
 # haplydev/hagos-releases, and the Homebrew cask to haplydev/homebrew-tap:
 #
 #   brew install haplydev/tap/hagos
