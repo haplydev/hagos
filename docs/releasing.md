@@ -21,7 +21,7 @@ The Release workflow makes a release. The source stays in this private repo; onl
 
 ## Each release
 
-In the Actions tab, open **Release**, click **Run workflow** on `main`, and give the version (`0.1.0`). It tags main's newest commit as `v0.1.0`, runs `make check`, builds and publishes, and pushes the tag last, so a failed run leaves no tag. Or push a tag yourself:
+In the Actions tab, open **Release**, click **Run workflow** on `main`, and give the version (`0.1.0`). It tags main's newest commit as `v0.1.0`, runs `make check`, builds and publishes, and pushes the tag last, so a run that fails before it publishes leaves no tag, and you can run it again. If it fails after the release is in `hagos-releases` (in the cask step, or the tag push), running it again with the same version fails, as the release is there. Then delete that release (and its tag) in `hagos-releases`, and the cask commit in `homebrew-tap` if it got there, or use the next version. Or push a tag yourself:
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0

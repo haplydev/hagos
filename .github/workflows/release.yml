@@ -5,7 +5,8 @@ name: Release
 # stays in this repo. Start it from the Actions tab ("Run workflow" on
 # main, with a version), or push a tag like v0.1.0. From the Actions tab
 # it tags main's newest commit, and pushes the tag once the release is
-# out, so a failed run leaves no tag behind.
+# out. A run that fails before goreleaser publishes leaves no tag; see
+# docs/releasing.md for one that fails after.
 #
 # Secrets:
 #   RELEASE_TOKEN   can write contents of haplydev/hagos-releases and
@@ -39,6 +40,8 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          # Only the tag push gets the write token, not make check or the build.
+          persist-credentials: false
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
@@ -80,4 +83,6 @@ jobs:
       # A tag pushed with the workflow's own token starts no new run.
       - name: Push the tag
         if: env.NEW_TAG != ''
-        run: git push origin "refs/tags/$NEW_TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$NEW_TAG"
