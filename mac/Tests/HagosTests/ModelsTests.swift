@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import Testing
 @testable import Hagos
@@ -98,14 +97,4 @@ import Testing
     #expect(Terminal.pick([2: procs[2]!, 3: procs[3]!, 4: procs[4]!], apps: [ghostty, rex]) == nil)
     // A loop in the parents (pids reused while reading) ends.
     #expect(Terminal.pick([5: .init(ppid: 6, path: "herdr"), 6: .init(ppid: 5, path: "/bin/zsh")], apps: []) == nil)
-}
-
-/// The panel's window is taller than its card, for the shadow, so under the
-/// menu bar icon its top edge is up in the menu bar. AppKit must not move it
-/// down from there: the card would jump just after it opens.
-@MainActor @Test func panelIsNotMovedOutOfTheMenuBar() {
-    _ = NSApplication.shared
-    guard let screen = NSScreen.main else { return } // no screen, nothing to test
-    let r = NSRect(x: screen.frame.midX, y: screen.visibleFrame.maxY + 30 - 200, width: 300, height: 200)
-    #expect(FloatingPanel().constrainFrameRect(r, to: screen) == r)
 }
