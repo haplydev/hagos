@@ -139,6 +139,10 @@ import Testing
     // Once the window started over, nothing of it is used yet.
     #expect(w.reset(at: now.addingTimeInterval(120)))
     #expect(w.used(at: now.addingTimeInterval(120)) == 0)
+    // Odd numbers stay in bounds, so the % text cannot trap.
+    #expect(UsageWindow(name: "5h", used: 1e300).used(at: now) == 999)
+    #expect(UsageWindow(name: "5h", used: -5).used(at: now) == 0)
+    #expect(UsageWindow(name: "5h", used: .nan).used(at: now) == 0)
     // No reset time: never reset.
     #expect(!UsageWindow(name: "5h", used: 10).reset(at: now))
 

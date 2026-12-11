@@ -1,6 +1,7 @@
 package phone
 
 import (
+	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -62,7 +63,11 @@ func usageReply(limits []usage.PlanLimits) UsageReply {
 		ws := slices.Clone(l.Windows)
 		usage.SortWindows(ws)
 		for _, w := range ws {
-			p.Windows = append(p.Windows, UsageWindow{Name: w.Name, Title: usage.WindowTitle(w.Name), Used: w.Used, ResetsAt: w.ResetsAt})
+			used := w.Used
+			if math.IsNaN(used) || math.IsInf(used, 0) { // JSON has no such numbers: the whole reply would fail
+				used = 0
+			}
+			p.Windows = append(p.Windows, UsageWindow{Name: w.Name, Title: usage.WindowTitle(w.Name), Used: used, ResetsAt: w.ResetsAt})
 		}
 		out.Plans = append(out.Plans, p)
 	}

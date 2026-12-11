@@ -2,6 +2,7 @@ package phone
 
 import (
 	"encoding/json"
+	"math"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
@@ -92,6 +93,13 @@ func TestUsageNone(t *testing.T) {
 	}}))
 	if len(out.Plans) != 1 || out.Hint == "" {
 		t.Errorf("only codex: %+v", out)
+	}
+	// A number JSON cannot hold does not break the reply.
+	out = getUsage(t, New(Deps{Usage: func() []usage.PlanLimits {
+		return []usage.PlanLimits{{Tool: usage.ToolClaude, Windows: []usage.PlanWindow{{Name: "5h", Used: math.NaN()}, {Name: "7d", Used: math.Inf(1)}}}}
+	}}))
+	if len(out.Plans) != 1 || out.Plans[0].Windows[0].Used != 0 || out.Plans[0].Windows[1].Used != 0 {
+		t.Errorf("NaN and Inf: %+v", out)
 	}
 	// No Usage at all (tests, older wiring): an empty list, not null.
 	rec := httptest.NewRecorder()

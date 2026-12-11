@@ -208,11 +208,6 @@ struct UsageReply: Decodable, Equatable {
 
     init() {}
 
-    init(plans: [UsagePlan], hint: String = "") {
-        self.plans = plans
-        self.hint = hint
-    }
-
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
         plans = (try? c.decode([UsagePlan].self, forKey: .plans)) ?? []
@@ -240,15 +235,6 @@ struct UsagePlan: Decodable, Equatable, Identifiable {
     var windows: [UsageWindow] = []
 
     var id: String { tool + "\u{0}" + title }
-
-    init(tool: String = "", title: String, status: String = "", limited: Bool = false, seen: Date? = nil, windows: [UsageWindow] = []) {
-        self.tool = tool
-        self.title = title
-        self.status = status
-        self.limited = limited
-        self.seen = seen
-        self.windows = windows
-    }
 
     init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -294,8 +280,12 @@ struct UsageWindow: Decodable, Equatable {
     /// nothing of it is used yet.
     func reset(at now: Date) -> Bool { resetsAt.map { $0 < now } ?? false }
 
-    /// What is used at now, in percent.
-    func used(at now: Date) -> Double { reset(at: now) ? 0 : used }
+    /// What is used at now, in percent, 0...999: a number out of all
+    /// reason must not break the panel.
+    func used(at now: Date) -> Double {
+        guard !reset(at: now), used.isFinite else { return 0 }
+        return min(max(used, 0), 999)
+    }
 
     /// The bar's color: green, then yellow from 70%, red from 90%, as in
     /// hagos usage.
