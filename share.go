@@ -93,19 +93,27 @@ func tailscaleServed() (map[int]bool, error) {
 	return used, nil
 }
 
-// appAnswers tells whether the app in dir owns port (appOwnsPort). When the
-// listener list may leave out processes Hagos cannot see (lsof without root
-// on macOS 27), a hidden one could hold 127.0.0.1:port while the app is on
-// ::1; then the process that answers on 127.0.0.1 must be in dir too.
-func appAnswers(ls []listener, partial bool, dir string, skip []string, port int) bool {
+// errHiddenAnswer: the app listens on the port, but Hagos cannot tell that
+// it is the one that answers where the share goes.
+var errHiddenAnswer = errors.New("hidden answer")
+
+// appAnswers tells whether the app in dir owns port (appOwnsPort); false
+// when not. When the listener list may leave out processes Hagos cannot see
+// (lsof without root on macOS 27), a hidden one could hold 127.0.0.1:port
+// while the app is on ::1. Then it connects to host:port, as the share's
+// upstream does, and the process that answers must be in dir too, or it
+// gives errHiddenAnswer.
+func appAnswers(ls []listener, partial bool, dir string, skip []string, host string, port int) (bool, error) {
 	if !appOwnsPort(ls, dir, skip, port) {
-		return false
+		return false, nil
 	}
 	if !partial {
-		return true
+		return true, nil
 	}
-	l, ok := whoAnswersFn(port)
-	return ok && appOwnsPort([]listener{l}, dir, skip, port)
+	if l, ok := whoAnswersFn(host, port); !ok || !appOwnsPort([]listener{l}, dir, skip, port) {
+		return false, errHiddenAnswer
+	}
+	return true, nil
 }
 
 // whoAnswersFn is whoAnswers; tests replace it.
@@ -346,8 +354,17 @@ func (a *app) share(args []string, on bool) error {
 			}
 		}
 	}
+	// Where the share's upstream goes: tailscale serve to 127.0.0.1, the
+	// watch proxy to localhost (::1 or 127.0.0.1).
+	dialHost := "127.0.0.1"
+	if t.cfg.ProxyLocalhost {
+		dialHost = "localhost"
+	}
 	ls, partial := listeners()
-	if !appAnswers(ls, partial, t.path, skip, webPort) {
+	if owns, err := appAnswers(ls, partial, t.path, skip, dialHost, webPort); errors.Is(err, errHiddenAnswer) {
+		return fmt.Errorf("the dev server of %s listens on port %d (its %s), but on %s:%d a program Hagos cannot see answers, or nothing does (lsof without root does not show other users' programs); stop the other program, or have the dev server listen on %s, then share it again",
+			name, webPort, t.cfg.WebPort, dialHost, webPort, dialHost)
+	} else if !owns {
 		return fmt.Errorf("no program in %s listens on port %d (its %s), or another program listens there too; start its dev server first (hagos dev %s), then share it",
 			name, webPort, t.cfg.WebPort, name)
 	}

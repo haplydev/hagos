@@ -351,22 +351,24 @@ func lsofCwds(pids []string) map[string]string {
 	return parseLsofCwds(out)
 }
 
-// whoAnswers connects to 127.0.0.1:port, where tailscale serve goes, and
-// finds the process that accepted the connection: a listener list can miss
-// a process (see macListeners), this cannot. ok is false when Hagos cannot
-// see that process. Only macOS (lsof).
-func whoAnswers(port int) (listener, bool) {
-	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+// whoAnswers connects to host:port, as the share's upstream does, and finds
+// the process that accepted the connection: a listener list can miss a
+// process (see macListeners), this cannot. It is false when Hagos cannot see
+// that process. Only macOS (lsof).
+func whoAnswers(host string, port int) (listener, bool) {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 2*time.Second)
 	if err != nil {
 		return listener{}, false
 	}
 	defer c.Close()
-	local := c.LocalAddr().(*net.TCPAddr).Port
-	// The server's side of the connection: from :port to our :local.
-	want := fmt.Sprintf(":%d->127.0.0.1:%d", port, local)
+	// localhost may have gone to ::1: lsof writes [::1]:port, like JoinHostPort.
+	local := c.LocalAddr().(*net.TCPAddr)
+	ours := net.JoinHostPort(local.IP.String(), strconv.Itoa(local.Port))
+	// The server's side of the connection: from :port to our address.
+	want := fmt.Sprintf(":%d->%s", port, ours)
 	// It shows up once the app has accepted the connection; give it a moment.
 	for range 10 {
-		out, _ := runOutput("lsof", "-b", "-w", "-nP", fmt.Sprintf("-iTCP@127.0.0.1:%d", local), "-Fpn")
+		out, _ := runOutput("lsof", "-b", "-w", "-nP", "-iTCP@"+ours, "-Fpn")
 		pid := ""
 		for line := range strings.SplitSeq(string(out), "\n") {
 			switch {

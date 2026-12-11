@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -928,79 +929,93 @@ func TestMacListeners(t *testing.T) {
 }
 
 func TestWhoAnswers(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct{ listen, dial string }{
+		{"127.0.0.1", "127.0.0.1"},
+		{"::1", "::1"},
+		{"::1", "localhost"}, // Vite on ::1 only, behind the watch proxy
 	}
-	defer ln.Close()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			defer c.Close()
+	for _, c := range cases {
+		ln, err := net.Listen("tcp", net.JoinHostPort(c.listen, "0"))
+		if err != nil {
+			t.Logf("skip %s: %v", c.listen, err)
+			continue
 		}
-	}()
-	port := ln.Addr().(*net.TCPAddr).Port
-	// lsof as it answers on a real system: our side, then the server's.
-	answer := func(server string) {
-		old := runOutput
-		runOutput = func(name string, args ...string) ([]byte, error) {
-			if slices.Contains(args, "cwd") {
-				return []byte("p4242\nfcwd\nn/r/.worktrees/a\n"), nil
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
 			}
-			local := strings.TrimPrefix(args[len(args)-2], "-iTCP@127.0.0.1:")
-			out := fmt.Sprintf("p%d\nf3\nn127.0.0.1:%s->127.0.0.1:%d\n", os.Getpid(), local, port)
-			if server != "" {
-				out += fmt.Sprintf("p%s\nf7\nn127.0.0.1:%d->127.0.0.1:%s\n", server, port, local)
+		}()
+		port := ln.Addr().(*net.TCPAddr).Port
+		server := net.JoinHostPort(c.listen, strconv.Itoa(port))
+		// lsof as it answers on a real system: our side, then the server's.
+		answer := func(pid string) {
+			old := runOutput
+			runOutput = func(name string, args ...string) ([]byte, error) {
+				if slices.Contains(args, "cwd") {
+					return []byte("p4242\nfcwd\nn/r/.worktrees/a\n"), nil
+				}
+				ours := strings.TrimPrefix(args[len(args)-2], "-iTCP@")
+				out := fmt.Sprintf("p%d\nf3\nn%s->%s\n", os.Getpid(), ours, server)
+				if pid != "" {
+					out += fmt.Sprintf("p%s\nf7\nn%s->%s\n", pid, server, ours)
+				}
+				return []byte(out), nil
 			}
-			return []byte(out), nil
+			t.Cleanup(func() { runOutput = old })
 		}
-		t.Cleanup(func() { runOutput = old })
-	}
-	answer("4242")
-	if l, ok := whoAnswers(port); !ok || fmt.Sprint(l) != fmt.Sprint(listener{4242, "/r/.worktrees/a", []int{port}}) {
-		t.Errorf("whoAnswers = %v, %v", l, ok)
-	}
-	// The process that accepted is hidden (root's): only our side shows.
-	answer("")
-	if l, ok := whoAnswers(port); ok {
-		t.Errorf("hidden answerer: whoAnswers = %v, want not ok", l)
-	}
-	ln.Close()
-	if l, ok := whoAnswers(port); ok {
-		t.Errorf("nothing listens: whoAnswers = %v, want not ok", l)
+		answer("4242")
+		if l, ok := whoAnswers(c.dial, port); !ok || fmt.Sprint(l) != fmt.Sprint(listener{4242, "/r/.worktrees/a", []int{port}}) {
+			t.Errorf("%s on %s: whoAnswers = %v, %v", c.dial, c.listen, l, ok)
+		}
+		// The process that accepted is hidden (root's): only our side shows.
+		answer("")
+		if l, ok := whoAnswers(c.dial, port); ok {
+			t.Errorf("%s on %s, hidden answerer: whoAnswers = %v, want not ok", c.dial, c.listen, l)
+		}
+		ln.Close()
+		if l, ok := whoAnswers(c.dial, port); ok {
+			t.Errorf("%s, nothing listens: whoAnswers = %v, want not ok", c.dial, l)
+		}
 	}
 }
 
 func TestAppAnswers(t *testing.T) {
 	wt := "/r/.worktrees/a"
 	ls := []listener{{4242, wt, []int{4050}}} // the app on ::1, say
-	var asked int
+	var asked []string
 	answers := func(l listener, ok bool) {
 		old := whoAnswersFn
-		whoAnswersFn = func(port int) (listener, bool) { asked++; return l, ok }
+		whoAnswersFn = func(host string, port int) (listener, bool) {
+			asked = append(asked, fmt.Sprintf("%s:%d", host, port))
+			return l, ok
+		}
 		t.Cleanup(func() { whoAnswersFn = old })
 	}
-	answers(listener{}, false) // a hidden process holds 127.0.0.1:4050
-	if !appAnswers(ls, false, wt, nil, 4050) || asked != 0 {
-		t.Error("a full list should be enough")
+	check := func(what string, partial bool, port int, wantOwns bool, wantErr error) {
+		t.Helper()
+		owns, err := appAnswers(ls, partial, wt, nil, "localhost", port)
+		if owns != wantOwns || err != wantErr {
+			t.Errorf("%s: appAnswers = %v, %v, want %v, %v", what, owns, err, wantOwns, wantErr)
+		}
 	}
-	if appAnswers(ls, true, wt, nil, 4050) {
-		t.Error("partial list: shared a port a hidden process answers on")
+	answers(listener{}, false) // a hidden process holds 127.0.0.1:4050
+	check("full list", false, 4050, true, nil)
+	if len(asked) != 0 {
+		t.Errorf("a full list should be enough, asked %v", asked)
+	}
+	check("partial list, hidden answer", true, 4050, false, errHiddenAnswer)
+	if fmt.Sprint(asked) != "[localhost:4050]" {
+		t.Errorf("asked %v, want the share's upstream host", asked)
 	}
 	answers(listener{99, "/usr/local", []int{4050}}, true)
-	if appAnswers(ls, true, wt, nil, 4050) {
-		t.Error("partial list: shared a port another program answers on")
-	}
+	check("partial list, another program answers", true, 4050, false, errHiddenAnswer)
 	answers(listener{4242, wt, []int{4050}}, true)
-	if !appAnswers(ls, true, wt, nil, 4050) {
-		t.Error("partial list: refused the app that answers")
-	}
-	if appAnswers(ls, true, wt, nil, 5000) {
-		t.Error("nothing in the list listens on 5000")
-	}
+	check("partial list, the app answers", true, 4050, true, nil)
+	check("nothing in the list listens", true, 5000, false, nil)
 }
 
 func TestOutputFlag(t *testing.T) {
