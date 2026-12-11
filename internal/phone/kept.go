@@ -63,7 +63,7 @@ func (c *kept[T]) refresh(fetch func() T) {
 		if r := recover(); r != nil {
 			fmt.Fprintf(os.Stderr, "phone app: refresh failed: %v\n", r)
 			c.mu.Lock()
-			c.busy = false
+			c.at, c.busy = time.Now(), false // try again after ttl, not on each call
 			c.mu.Unlock()
 		}
 	}()

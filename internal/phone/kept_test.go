@@ -56,6 +56,15 @@ func TestKeptSurvivesPanics(t *testing.T) {
 	if busy {
 		t.Fatal("busy stays set after a panic in the background")
 	}
+	// It waits for the ttl before it tries again, not on each call.
+	c.get(time.Minute, boom)
+	time.Sleep(20 * time.Millisecond)
+	if n := calls.Load(); n != 1 {
+		t.Errorf("fetched %d times right after a failed refresh, want 1", n)
+	}
+	c.mu.Lock()
+	c.at = time.Now().Add(-time.Hour)
+	c.mu.Unlock()
 	c.get(time.Minute, func() int { return 8 })
 	for i := 0; i < 200; i++ {
 		if v := c.get(time.Hour, func() int { return 9 }); v == 8 {
