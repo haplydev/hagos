@@ -61,15 +61,17 @@ func (d *doctorReport) Fail(msg, fix string) { d.fail(msg, fix) }
 const updateHint = "brew upgrade hagos, or make install in the Hagos checkout"
 
 // completionPath is where the zsh completion of this hagos is: in
-// share/zsh/site-functions next to its bin folder. That is
-// ~/.local/share/... for make install, and Homebrew's for brew.
+// share/zsh/site-functions next to its bin folder, so Homebrew's for brew,
+// else make install's in ~/.local/share.
 func completionPath() string {
-	self, err := config.SelfPath()
-	if err != nil {
-		home, _ := os.UserHomeDir()
-		return filepath.Join(home, ".local", "share", "zsh", "site-functions", "_hagos")
+	home, _ := os.UserHomeDir()
+	local := filepath.Join(home, ".local", "share", "zsh", "site-functions", "_hagos")
+	if self, err := config.SelfPath(); err == nil {
+		if p := filepath.Join(filepath.Dir(filepath.Dir(self)), "share", "zsh", "site-functions", "_hagos"); fileExists(p) {
+			return p
+		}
 	}
-	return filepath.Join(filepath.Dir(filepath.Dir(self)), "share", "zsh", "site-functions", "_hagos")
+	return local
 }
 
 func (a *app) doctor() error {
@@ -81,7 +83,7 @@ func (a *app) doctor() error {
 	if onPath, err := exec.LookPath("hagos"); err != nil {
 		d.warn("hagos is not on your PATH", "brew install haplydev/tap/hagos, or make install in the Hagos checkout and add ~/.local/bin to PATH")
 	} else if !config.SamePath(onPath, self) {
-		d.warn("hagos on your PATH is "+config.Tilde(onPath)+", not this build ("+config.Tilde(self)+")", "run the one on your PATH, or install one of them only (brew uninstall hagos, or rm ~/.local/bin/hagos)")
+		d.warn("hagos on your PATH is "+config.Tilde(onPath)+", not this build ("+config.Tilde(self)+")", "run the one on your PATH; with Hagos from both Homebrew and make install, remove one (brew uninstall hagos, or rm ~/.local/bin/hagos)")
 	} else {
 		d.ok("hagos " + config.Tilde(self))
 	}

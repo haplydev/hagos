@@ -155,3 +155,13 @@ func TestZshCompletionNamesTheCommand(t *testing.T) {
 		t.Errorf("first line = %q", first)
 	}
 }
+
+// A build with no share folder next to it (go run, a checkout) checks
+// make install's completion.
+func TestCompletionPathFallsBack(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got, want := completionPath(), filepath.Join(home, ".local/share/zsh/site-functions/_hagos"); got != want {
+		t.Errorf("completionPath = %s, want %s", got, want)
+	}
+}

@@ -197,10 +197,15 @@ func writeClaudeMods(dir string) error {
 		return err
 	}
 	defer os.RemoveAll(old)
-	if err := os.Rename(dir, filepath.Join(old, "claude-plugin")); err != nil && !os.IsNotExist(err) {
+	moved := filepath.Join(old, "claude-plugin")
+	if err := os.Rename(dir, moved); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return os.Rename(tmp, dir)
+	if err := os.Rename(tmp, dir); err != nil {
+		_ = os.Rename(moved, dir) // the old mods again, not none
+		return err
+	}
+	return nil
 }
 
 // claude runs a claude command and says what it printed when it fails.
