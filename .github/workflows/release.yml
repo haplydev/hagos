@@ -1,0 +1,50 @@
+name: Release
+
+# A tag like v0.1.0 makes a release: the Mac builds go to the public
+# haplydev/hagos-releases and the cask to haplydev/homebrew-tap
+# (.goreleaser.yaml). The source stays in this repo.
+#
+# Secrets:
+#   RELEASE_TOKEN   can write contents of haplydev/hagos-releases and
+#                   haplydev/homebrew-tap (a fine-grained token or an app's)
+#   For signed and notarized builds (without them the builds are not signed):
+#   MACOS_SIGN_P12, MACOS_SIGN_PASSWORD   the Developer ID Application
+#                   certificate as base64 .p12, and its password
+#   MACOS_NOTARY_ISSUER_ID, MACOS_NOTARY_KEY_ID, MACOS_NOTARY_KEY
+#                   an App Store Connect API key (the .p8 as base64)
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Check
+        run: make check
+      # The version starts with the commit time, as make install's does.
+      - name: Commit time
+        run: echo "HAGOS_COMMIT_TIME=$(git log -1 --format=%cd --date=format:%Y%m%d.%H%M)" >> "$GITHUB_ENV"
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          distribution: goreleaser
+          version: '~> v2'
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          HOMEBREW_TAP_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}

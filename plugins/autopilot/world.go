@@ -136,7 +136,7 @@ func (w *world) info(ctx context.Context, name string) (*info, error) {
 	}
 	var in info
 	if err := json.Unmarshal([]byte(out), &in); err != nil {
-		return nil, fmt.Errorf("hagos info -o json: %w (is Hagos older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos info -o json: %w (is Hagos older than this plugin? brew upgrade hagos, or make install)", err)
 	}
 	return &in, nil
 }

@@ -17,7 +17,7 @@ var skillText string
 
 // The Hagos extension gives harnesses that take one (pi) a /destroy
 // command that runs hagos destroy without asking the model. Claude Code
-// gets /hagos destroy from the hagos-destroy mod (make plugin).
+// gets /hagos destroy from the hagos-destroy mod (hagos setup).
 //
 //go:embed pi-extension/hagos.ts
 var extensionText string

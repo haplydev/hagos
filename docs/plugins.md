@@ -2,7 +2,7 @@
 
 A plugin brings in work from somewhere Hagos does not know, or tells another place what happened to it. It is a program called `hagos-<name>`, and it runs only when your home config names it in `[plugins.<name>]`. Not from `.hagos.toml` (a repo must not make you run programs), and not from the config a hub sends to its machines (each machine would start the same work).
 
-`hagos plugin` lists them: the ones that come with Hagos (`plugins/`, built by `make install`), installed or not, and the ones in your config, each with its state (`on`, `off`, `broken`, `not installed` when the config names it but its program is missing, `installed` when it is not in the config, `available` when it is neither). Only the ones the config turns on are run, to ask what they do. `-o json` gives `plugins`: `name`, `state`, `in_config`, `bundled`, `program`, `hooks` (only for the ones that are on), `about` and `error`. `hagos plugin <name> ...` runs the plugin's own commands (all that follows the name goes to the plugin, `-o json` too), and `hagos doctor` checks them. How to write one: [docs/plugins-plan.md](plugins-plan.md).
+`hagos plugin` lists them: the ones that come with Hagos (`plugins/`, in the Homebrew cask, or built by `make install`), installed or not, and the ones in your config, each with its state (`on`, `off`, `broken`, `not installed` when the config names it but its program is missing, `installed` when it is not in the config, `available` when it is neither). Only the ones the config turns on are run, to ask what they do. `-o json` gives `plugins`: `name`, `state`, `in_config`, `bundled`, `program`, `hooks` (only for the ones that are on), `about` and `error`. `hagos plugin <name> ...` runs the plugin's own commands (all that follows the name goes to the plugin, `-o json` too), and `hagos doctor` checks them. How to write one: [docs/plugins-plan.md](plugins-plan.md).
 
 Without a plugin for it, a link goes to the agent as it is (`Work on what this link is about: <link>`), and the agent opens it with its own tools: a Slack link with Claude's Slack connector, for example. `[prompts] link` changes that prompt.
 
@@ -31,7 +31,7 @@ A plugin can do four things:
 
 ## Digest
 
-Each morning the watch service sends you a summary of what changed in your repos since the last one. It is a plugin (`hagos-digest`, which `make install` builds). Turn it on in your home config:
+Each morning the watch service sends you a summary of what changed in your repos since the last one. It is a plugin (`hagos-digest`, which comes with Hagos). Turn it on in your home config:
 
 ```toml
 [plugins.digest]
@@ -66,7 +66,7 @@ A cheap model (Claude Haiku) picks the repos that fit, from a short wiki of each
 
 The agents read a copy of each repo's default branch (`origin/HEAD`, made with `git archive` in the plugin's state folder), not your checkout, which may be on another branch or behind. They have only Read, Grep and Glob, in those copies (`claude --restricted`): they cannot change or run anything. Links in a repo that lead out of its copy are left out. The copy a wiki is made from is removed right after; the copies questions read are kept, and removed when no one has read one for a day.
 
-It is a plugin (`hagos-ask`, which `make install` builds); `hagos ask ...` is short for `hagos plugin ask ask ...`. Asking works without config, from the READMEs. For the wikis, turn it on in your home config:
+It is a plugin (`hagos-ask`, which comes with Hagos); `hagos ask ...` is short for `hagos plugin ask ask ...`. Asking works without config, from the READMEs. For the wikis, turn it on in your home config:
 
 ```toml
 [plugins.ask]
@@ -83,7 +83,7 @@ The watch service then makes a wiki for each repo, one at a time (about half a m
 
 ## Slack
 
-`make install` builds `hagos-slack`. React with 👀 on a post, and an agent starts on its thread. `hagos plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:
+`hagos-slack` comes with Hagos. React with 👀 on a post, and an agent starts on its thread. `hagos plugin slack setup` shows how to make the Slack app (from a manifest it prints; an admin may have to approve it) and keeps its token in the keychain. Then:
 
 ```toml
 [plugins.slack]
@@ -99,7 +99,7 @@ The plugin checks your reactions every 30 seconds (`poll`), with your own token,
 
 ## ntfy
 
-`make install` builds `hagos-ntfy`. It sends each notification to an [ntfy](https://ntfy.sh) topic, so it reaches your phone without the phone app. It is also the smallest plugin, to copy when you write your own ([`plugins/ntfy/main.go`](../plugins/ntfy/main.go)).
+`hagos-ntfy` comes with Hagos. It sends each notification to an [ntfy](https://ntfy.sh) topic, so it reaches your phone without the phone app. It is also the smallest plugin, to copy when you write your own ([`plugins/ntfy/main.go`](../plugins/ntfy/main.go)).
 
 ```toml
 [plugins.ntfy]
@@ -111,11 +111,11 @@ On Linux it always sends. A notification it could not send for 15 minutes is no 
 
 ## Whiteboard
 
-`make install` builds `hagos-whiteboard`. `hagos plugin whiteboard board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked. It needs no config to run; add an empty `[plugins.whiteboard]` to your home config to have `hagos doctor` check Whiteboard. It only works for worktrees on the Mac (Whiteboard is a Mac app). It was `hagos board` before.
+`hagos-whiteboard` comes with Hagos. `hagos plugin whiteboard board eng-123` asks the agent that wrote the code to explain its change on [Whiteboard](https://github.com/devdotfast/whiteboard): what changed and why, the important flows as diagrams, and the decisions it made on its own. When it is done, the review opens in Whiteboard. The author does this rather than a reviewer, because it has the context. It starts the Whiteboard app if needed. The agent needs the Whiteboard plugin (`whiteboard connect claude`), loaded when the agent started. Set `[prompts] board` to change what it is asked. It needs no config to run; add an empty `[plugins.whiteboard]` to your home config to have `hagos doctor` check Whiteboard. It only works for worktrees on the Mac (Whiteboard is a Mac app). It was `hagos board` before.
 
 ## Renovate
 
-`make install` builds `hagos-renovate`. It looks at the open Renovate PRs in the repos you name, every 2 minutes (`poll`, in seconds), and only in those:
+`hagos-renovate` comes with Hagos. It looks at the open Renovate PRs in the repos you name, every 2 minutes (`poll`, in seconds), and only in those:
 
 ```toml
 [plugins.renovate]
@@ -136,7 +136,7 @@ The repo's `autonomy` (see [Autonomy](shipping-and-reviews.md#autonomy)) caps th
 
 ## Autopilot
 
-`make install` builds `hagos-autopilot`. A loop's run stops with "Tests pass. Want me to open a PR?", and someone has to type "yes". Autopilot hears the agent is done, asks a cheap model (Claude Haiku) if a yes is what the task already says, and if so sends the answer with `hagos prompt`. Everything else stays a normal notification.
+`hagos-autopilot` comes with Hagos. A loop's run stops with "Tests pass. Want me to open a PR?", and someone has to type "yes". Autopilot hears the agent is done, asks a cheap model (Claude Haiku) if a yes is what the task already says, and if so sends the answer with `hagos prompt`. Everything else stays a normal notification.
 
 ```toml
 [plugins.autopilot]
@@ -160,7 +160,7 @@ It needs `claude` (Claude Code, logged in) on the machine with the watch service
 
 ## Ripple
 
-`make install` builds `hagos-ripple`. When a library of yours gets a new version on npm, an agent starts in each app that uses it, to upgrade, read what changed, fix what breaks and use the new things where they help.
+`hagos-ripple` comes with Hagos. When a library of yours gets a new version on npm, an agent starts in each app that uses it, to upgrade, read what changed, fix what breaks and use the new things where they help.
 
 ```toml
 [plugins.ripple]
@@ -181,7 +181,7 @@ Put `[plugins.ripple]` in one machine's own config only, or each machine starts 
 
 ## Lessons
 
-`make install` builds `hagos-lessons`. The reviews keep finding the same kinds of mistakes in agents' work: the README not updated, no test for the failure path. Lessons keeps what they found, per repo, and once a week starts an agent per repo with the kinds that came up most: "Add a check that stops these, or else a rule in CLAUDE.md. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new checks and rules. It also keeps what you told agents and what they had to find out, as notes the next agents can get at once, and gives them to the weekly agent too. When the PR is merged, it keeps track of whether each kind still comes up.
+`hagos-lessons` comes with Hagos. The reviews keep finding the same kinds of mistakes in agents' work: the README not updated, no test for the failure path. Lessons keeps what they found, per repo, and once a week starts an agent per repo with the kinds that came up most: "Add a check that stops these, or else a rule in CLAUDE.md. Only rules that would have stopped at least two of them." That is a normal PR, so you see the new checks and rules. It also keeps what you told agents and what they had to find out, as notes the next agents can get at once, and gives them to the weekly agent too. When the PR is merged, it keeps track of whether each kind still comes up.
 
 ```toml
 [plugins.lessons]
@@ -213,7 +213,7 @@ It asks for `started`, `review`, `merged` and `destroyed` events. Asking for `me
 
 ## Budget
 
-`make install` builds `hagos-budget`. Loops use the same plan limits as you. When a plan limit (5 hours, a week) is near full, budget pauses the loops, so there is room left for your own work, and resumes them when the limit resets. It can also tell you when one worktree costs too much.
+`hagos-budget` comes with Hagos. Loops use the same plan limits as you. When a plan limit (5 hours, a week) is near full, budget pauses the loops, so there is room left for your own work, and resumes them when the limit resets. It can also tell you when one worktree costs too much.
 
 ```toml
 [plugins.budget]
@@ -231,7 +231,7 @@ max_worktree_usd = 30      # a notification when one worktree costs more; defaul
 
 ## Inbox
 
-`make install` builds `hagos-inbox`. Put the label `agent` on a GitHub issue, or assign it to yourself, and an agent starts on it within a minute, as `owner/name#N` with `--ship`. No more "Github issue 134" by hand.
+`hagos-inbox` comes with Hagos. Put the label `agent` on a GitHub issue, or assign it to yourself, and an agent starts on it within a minute, as `owner/name#N` with `--ship`. No more "Github issue 134" by hand.
 
 ```toml
 [plugins.inbox]
@@ -258,7 +258,7 @@ It needs `gh` logged in on the machine with the watch service. Put `[plugins.inb
 
 ## Sentry
 
-`make install` builds `hagos-sentry`. A new error in Sentry starts work by itself, as if you typed its ID: the agent finds the cause and fixes it, and opens a PR.
+`hagos-sentry` comes with Hagos. A new error in Sentry starts work by itself, as if you typed its ID: the agent finds the cause and fixes it, and opens a PR.
 
 ```toml
 [plugins.sentry]
@@ -281,7 +281,7 @@ It needs the [Sentry CLI](https://cli.sentry.dev) (`sentry`, not the older `sent
 
 ## Smoke
 
-`make install` builds `hagos-smoke`. After a deploy, it opens the pages you list in Chrome without a window, and looks at what each answers and the console errors. A page that is broken twice starts an agent that fixes it. It hears the `deployed` event, so your deploy tool must call the webhook (see [Deploys](deploys.md)).
+`hagos-smoke` comes with Hagos. After a deploy, it opens the pages you list in Chrome without a window, and looks at what each answers and the console errors. A page that is broken twice starts an agent that fixes it. It hears the `deployed` event, so your deploy tool must call the webhook (see [Deploys](deploys.md)).
 
 ```toml
 [plugins.smoke]

@@ -1,0 +1,43 @@
+# Releasing
+
+A tag makes a release. The source stays in this private repo; only the builds are public:
+
+- **`haplydev/hagos-releases`** (public) gets the release: a `.tar.gz` per Mac (arm64, amd64) and `checksums.txt`. Each archive has `hagos`, the plugins (`hagos-slack`, ...), `dist/hagos-linux-{amd64,arm64}` for `hagos machine sync`, and the zsh completion.
+- **`haplydev/homebrew-tap`** (public) gets `Casks/hagos.rb`, so `brew install haplydev/tap/hagos` works. Other projects can have their casks in the same tap.
+
+[`.goreleaser.yaml`](../.goreleaser.yaml) says what is built, and [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs it on a tag.
+
+## Once
+
+1. Make `haplydev/hagos-releases`, public, with a README and the license terms. It needs at least one commit, since the release tags point to it.
+2. Make `haplydev/homebrew-tap`, public, with a README (`brew install haplydev/tap/<name>`).
+3. Make a token that can write contents of both repos (a fine-grained token, or a GitHub App's), and save it in this repo as the secret `RELEASE_TOKEN`.
+4. Optional, but without it macOS may block the builds: sign and notarize. It needs an Apple Developer account. Save these secrets:
+   - `MACOS_SIGN_P12`: the Developer ID Application certificate as a `.p12`, base64 (`base64 -i cert.p12`)
+   - `MACOS_SIGN_PASSWORD`: its password
+   - `MACOS_NOTARY_ISSUER_ID`, `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_KEY`: an App Store Connect API key (the `.p8`, base64)
+
+   Without them the builds are not signed, and the cask takes them out of quarantine when it installs them.
+
+## Each release
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The workflow runs `make check`, builds, and publishes. Then write the release notes on the release in `hagos-releases`: they are off, as they would list this repo's commits in public.
+
+The version is the commit time and the tag, like `20261211.1217-v0.1.0`, so `hagos machine sync` can tell which build is newer, also next to builds from `make install` (`20261211.1217-371078c`).
+
+## Try it first
+
+```sh
+brew install goreleaser
+HOMEBREW_TAP_TOKEN=x make release-snapshot
+```
+
+That builds it all into `dist/` and publishes nothing. `dist/homebrew/Casks/hagos.rb` is the cask it would write.
+
+## After brew upgrade
+
+Homebrew only puts the programs in place. `hagos setup` does the rest: the agent skill, the Herdr scripts, the Claude Code mods, and the usage proxy and watch service started again with the new build. The cask's caveats say to run it. The services run `/opt/homebrew/bin/hagos`, not the folder of one version, so they still start after an upgrade.

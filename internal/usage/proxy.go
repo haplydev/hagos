@@ -188,18 +188,21 @@ func ProxyWarning() string {
 	return "the usage proxy is not running, so Claude Code cannot reach the API: hagos usage --install (or --uninstall to go direct)"
 }
 
+// ProxyPlist is the usage proxy's LaunchAgent.
+func ProxyPlist() string { return usageProxyPlist() }
+
 func usageProxyPlist() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Library", "LaunchAgents", ProxyLabel+".plist")
 }
 
-// usageOffPath marks that usage --uninstall turned tracking off, so make
-// install does not turn it on again.
+// usageOffPath marks that usage --uninstall turned tracking off, so hagos
+// setup does not turn it on again.
 func usageOffPath() string { return filepath.Join(config.StateDir(), "usage-off") }
 
 // Install sets up `hagos usage` for every agent CLI on the PATH and
 // says how each is counted. Claude Code gets the usage proxy and Antigravity
-// gets its statusLine hook, for their plan limits. auto is make install's run,
+// gets its statusLine hook, for their plan limits. auto is hagos setup's run,
 // which leaves tracking off after usage --uninstall.
 func Install(auto bool, la LaunchAgent) error {
 	if _, err := os.Stat(usageOffPath()); err == nil {
@@ -257,12 +260,9 @@ func installClaudeTracking(la LaunchAgent) (string, error) {
 	if base != "" && base != ProxyURL() {
 		return "tokens and cost from its logs; no plan limits, as " + config.Tilde(claudeSettingsPath()) + " sends it to " + base + " (ANTHROPIC_BASE_URL)", nil
 	}
-	self, err := os.Executable()
+	self, err := config.SelfPath()
 	if err != nil {
 		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
 	}
 	logPath := filepath.Join(config.LogDir(), "hagos-usage.log")
 	if la == nil {
@@ -316,7 +316,7 @@ func Uninstall(la LaunchAgent) error {
 	}
 	fmt.Println("Stopped plan-limit tracking: new Claude Code sessions go direct to the API,\n" +
 		"Antigravity's statusLine hook is removed, and hagos usage stops updating\n" +
-		"their limits. make install leaves it off; hagos usage --install turns it on again.")
+		"their limits. hagos setup leaves it off; hagos usage --install turns it on again.")
 	return nil
 }
 

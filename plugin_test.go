@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -816,6 +817,16 @@ func TestBundledPlugins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var makePlugins []string
+	for line := range strings.SplitSeq(string(makefile), "\n") {
+		if list, ok := strings.CutPrefix(line, "PLUGINS := "); ok {
+			makePlugins = strings.Fields(list)
+		}
+	}
+	release, err := os.ReadFile(".goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
 	dirs := map[string]bool{}
 	for _, e := range entries {
 		if _, err := os.Stat(filepath.Join("plugins", e.Name(), "main.go")); e.IsDir() && err == nil {
@@ -831,8 +842,14 @@ func TestBundledPlugins(t *testing.T) {
 		if !dirs[name] {
 			t.Errorf("bundledPlugins has %s, but there is no plugins/%s", name, name)
 		}
-		if !strings.Contains(string(makefile), "./plugins/"+name+"\n") {
-			t.Errorf("make install does not build plugins/%s", name)
+		if !slices.Contains(makePlugins, name) {
+			t.Errorf("make install does not build plugins/%s (PLUGINS in the Makefile)", name)
+		}
+		if !strings.Contains(string(release), "main: ./plugins/"+name+",") {
+			t.Errorf("a release does not build plugins/%s (builds in .goreleaser.yaml)", name)
+		}
+		if !strings.Contains(string(release), "\n      - hagos-"+name+"\n") {
+			t.Errorf("the Homebrew cask does not link hagos-%s (binaries in .goreleaser.yaml)", name)
 		}
 	}
 }

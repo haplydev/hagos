@@ -48,7 +48,7 @@ Then each new worktree runs `mise install` before `prepare`, and puts the tools'
 
 ## Completion
 
-zsh completion comes with `make install` (`~/.local/share/zsh/site-functions/_hagos`); elsewhere run `hagos completion zsh > <dir in $fpath>/_hagos`. Worktree names complete with their repo, status and description, e.g. after `hagos review <Tab>`.
+zsh completion comes with Homebrew and `make install` (`~/.local/share/zsh/site-functions/_hagos`); elsewhere run `hagos completion zsh > <dir in $fpath>/_hagos`. Worktree names complete with their repo, status and description, e.g. after `hagos review <Tab>`.
 
 ## Doctor
 

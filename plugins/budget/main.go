@@ -150,7 +150,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	limits, err := w.limits(ctx)
 	switch {
 	case err != nil:
-		lines = append(lines, doctorLine{Text: err.Error(), Fix: "make install (Hagos and its plugins from the same build)"})
+		lines = append(lines, doctorLine{Text: err.Error(), Fix: "brew upgrade hagos, or make install (Hagos and its plugins from the same build)"})
 	case len(windows(cfg, limits)) == 0:
 		lines = append(lines, doctorLine{Text: "no plan limits seen for " + tools, Fix: "hagos usage --install, then use the agent once; hagos usage shows them"})
 	default:

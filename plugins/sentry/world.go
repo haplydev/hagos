@@ -99,7 +99,7 @@ func (w *world) repos(ctx context.Context) ([]string, error) {
 		} `json:"repos"`
 	}
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? brew upgrade hagos, or make install)", err)
 	}
 	var names []string
 	for _, x := range r.Repos {
