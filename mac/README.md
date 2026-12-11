@@ -7,6 +7,8 @@ make mac        # build Hagos.app and put it in ~/Applications (restarts it if i
 make mac-test   # the Swift tests
 ```
 
+`build.sh` and `make mac-test` build with the SDK `sdk.sh` picks. In the macOS 27 SDK, SwiftUI's `@State` is a macro whose plugin comes only with Xcode, so with just the Command Line Tools it takes the newest SDK that can build it (macOS 26). Set `SDKROOT` to choose one yourself.
+
 SwiftUI and AppKit, no other packages. macOS 26 or newer (Liquid Glass, and `DictationTranscriber` for dictation on the Mac).
 
 | File | What is in it |
