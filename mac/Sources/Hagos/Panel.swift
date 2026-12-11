@@ -61,6 +61,12 @@ final class FloatingPanel: NSPanel {
         super.setFrame(pinned(frameRect), display: displayFlag, animate: animateFlag)
     }
 
+    /// We place the panel ourselves. The window is taller than the card, for
+    /// the shadow, so under the menu bar icon its top edge is up in the menu
+    /// bar. AppKit moves such a window down out of the menu bar just after it
+    /// shows, and the card jumps. Keep it where we put it.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
     private func pinned(_ r: NSRect) -> NSRect {
         guard let top = pinnedTop else { return r }
         var r = r
