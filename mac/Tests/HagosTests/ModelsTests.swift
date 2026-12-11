@@ -71,3 +71,30 @@ import Testing
     #expect(HotKey.Combo.prompt.label == "⌥⇧Space")
     #expect(HotKey.Combo.reply.label == "⌥⇧A")
 }
+
+@Test func findsTheTerminalThatRunsHerdr() {
+    let ghostty = Terminal.App(pid: 10, bundleID: "com.mitchellh.ghostty")
+    let rex = Terminal.App(pid: 50, bundleID: "com.superlogical.rex")
+    let procs: [Int32: Terminal.Proc] = [
+        2: .init(ppid: 1, path: "/opt/homebrew/bin/herdr"), // the server
+        3: .init(ppid: 4, path: "/opt/homebrew/bin/herdr"), // herdr agent start
+        4: .init(ppid: 1, path: "/Users/me/.local/bin/hagos"),
+        11: .init(ppid: 10, path: "/bin/zsh"),
+        12: .init(ppid: 11, path: "/opt/homebrew/bin/herdr"),
+        10: .init(ppid: 1, path: "/Applications/Ghostty.app/Contents/MacOS/ghostty"),
+    ]
+    #expect(Terminal.pick(procs, apps: [rex, ghostty]) == ghostty)
+
+    // Rex runs its shells in a server outside Rex.app.
+    let viaRex: [Int32: Terminal.Proc] = [
+        20: .init(ppid: 1, path: "/Users/me/Library/Application Support/com.superlogical.rex/RexServer/Versions/1/Rex Server.app/Contents/MacOS/rex"),
+        21: .init(ppid: 20, path: "/usr/bin/login"),
+        22: .init(ppid: 21, path: "/bin/zsh"),
+        23: .init(ppid: 22, path: "/opt/homebrew/bin/herdr"),
+    ]
+    #expect(Terminal.pick(viaRex, apps: [ghostty, rex]) == rex)
+
+    #expect(Terminal.pick([2: procs[2]!, 3: procs[3]!, 4: procs[4]!], apps: [ghostty, rex]) == nil)
+    // A loop in the parents (pids reused while reading) ends.
+    #expect(Terminal.pick([5: .init(ppid: 6, path: "herdr"), 6: .init(ppid: 5, path: "/bin/zsh")], apps: []) == nil)
+}

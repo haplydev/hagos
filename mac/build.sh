@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds Hagos.app, the menu bar app, and puts it in ~/Applications.
 #   mac/build.sh [version]     (make mac does this)
-# It needs Xcode's Swift (macOS 26 SDK or newer). The app is signed ad hoc:
+# It needs Swift with a macOS 26 SDK or newer: Xcode, or the Command Line
+# Tools (sdk.sh picks an SDK they can build with). The app is signed ad hoc:
 # it runs on this Mac, and macOS asks for the microphone the first time
 # you dictate.
 set -eu
@@ -9,6 +10,8 @@ cd "$(dirname "$0")"
 version=${1:-dev}
 dest=${HAGOS_APP_DIR:-$HOME/Applications}
 
+SDKROOT=$(./sdk.sh)
+export SDKROOT
 swift build -c release --product Hagos
 bin=$(swift build -c release --product Hagos --show-bin-path)/Hagos
 

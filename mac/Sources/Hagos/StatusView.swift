@@ -5,7 +5,6 @@ import SwiftUI
 struct StatusView: View {
     var store: Store
     var newWork: () -> Void
-    var open: (Agent) -> Void
     var focus: (Agent) -> Void
     var promptKey: String
 
@@ -69,7 +68,7 @@ struct StatusView: View {
                     EmptyAgents(newWork: newWork, promptKey: promptKey)
                 } else {
                     ForEach(store.groups) { g in
-                        RepoSection(group: g, open: open, focus: focus)
+                        RepoSection(group: g, focus: focus)
                     }
                 }
             }
@@ -242,7 +241,6 @@ struct SectionTitle: View {
 
 struct RepoSection: View {
     var group: RepoGroup
-    var open: (Agent) -> Void
     var focus: (Agent) -> Void
 
     var body: some View {
@@ -266,7 +264,7 @@ struct RepoSection: View {
             .padding(.trailing, 4)
             VStack(spacing: 2) {
                 ForEach(group.agents) { a in
-                    AgentRow(agent: a, open: { open(a) }, focus: { focus(a) })
+                    AgentRow(agent: a, focus: { focus(a) })
                 }
             }
         }
@@ -275,13 +273,12 @@ struct RepoSection: View {
 
 struct AgentRow: View {
     var agent: Agent
-    var open: () -> Void
     var focus: () -> Void
     @State private var hover = false
 
     var body: some View {
         let blocked = agent.status == .blocked
-        Button(action: open) {
+        Button(action: focus) {
             HStack(spacing: 8) {
                 StatusDot(status: agent.status)
                 VStack(alignment: .leading, spacing: 2) {
@@ -304,11 +301,9 @@ struct AgentRow: View {
                 }
                 Spacer(minLength: 4)
                 if hover {
-                    IconButton(icon: "macwindow", help: "Show it in Herdr", action: focus)
-                        .transition(.opacity)
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
                 } else if blocked {
-                    Text("Reply").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.blocked)
+                    Text("Needs you").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.blocked)
                 } else if let t = agent.started {
                     Text(t, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.system(size: 10.5, weight: .medium))

@@ -59,14 +59,14 @@ The screen of an agent comes to the app as lines of text with colors, not as HTM
 
 ## Mac app
 
-A menu bar app for the Mac you sit at. `make mac` builds it and puts it in `~/Applications/Hagos.app` (needs Xcode with the macOS 26 SDK or newer, and macOS 26). Open it once; **Open at login** in its `⋯` menu starts it with the Mac. It talks to the watch service on this Mac (see the API below), so it needs no Tailscale and no `hagos phone`.
+A menu bar app for the Mac you sit at. `make mac` builds it and puts it in `~/Applications/Hagos.app` (needs macOS 26 and Swift with the macOS 26 SDK or newer: Xcode or the Command Line Tools). Open it once; **Open at login** in its `⋯` menu starts it with the Mac. It talks to the watch service on this Mac (see the API below), so it needs no Tailscale and no `hagos phone`.
 
 - **The icon:** the Hagos mark. Its lamp turns blue when an agent needs you.
-- **Status:** click the icon. The machines (online or not, agents, load), then the agents by repo, what needs you first, with what they work on and their PR. Click an agent to reply to it. On hover, the window button shows it in Herdr (`hagos go`).
+- **Status:** click the icon. The machines (online or not, agents, load), then the agents by repo, what needs you first, with what they work on and their PR. Click an agent to go to it in Herdr (`hagos go`): the terminal that runs Herdr comes forward.
 - **New work:** `⌥⇧Space` opens the prompter from any app. Type what to do, or an issue ID or link, and press `⏎`. The chips pick the repo (Auto as on the phone), harness and model, effort, machine, and whether the agent opens a PR when done (`⌘⏎` starts with it on). `⇧⏎` makes a new line. Esc closes it and keeps the draft.
-- **Talk:** hold `⌥⇧Space` and talk; let go and read what it wrote, then `⏎`. Or press `⌘D` (or the microphone) in the prompter or the reply box. The text is made on the Mac by Apple's dictation, with punctuation; it listens in English, and the Mac's own language is one click away while it listens. macOS asks for the microphone the first time. macOS's own dictation (Fn twice) also works in the text boxes.
+- **Talk:** hold `⌥⇧Space` and talk; let go and read what it wrote, then `⏎`. Or press `⌘D` (or the microphone) in the prompter or the reply box. `⏎` sends, also while it listens; `⌘D` or `⇥` stops and keeps the text. Words it is not sure of yet are lighter; what you type goes before them. The text is made on the Mac by Apple's dictation, with punctuation; it listens in English, and the Mac's own language is one click away while it listens. macOS asks for the microphone the first time. macOS's own dictation (Fn twice) also works in the text boxes.
 - **Reply:** `⌥⇧A` opens the next agent that needs you, with the end of its terminal and a reply box. Type an answer and `⏎`; `⌘⏎` presses Enter in the agent (an empty `⏎` does nothing, so you do not approve by accident). The keys under the terminal press 1-3, y/n, arrows, Esc and Enter (`⌘1`, `⌘Y`, `⌘↑`, `⌘.` ...). `⌘[` and `⌘]` go to the other agents that need you. After a reply it goes on to the next one.
-- **When an agent needs you:** a small card under the icon says so; click it, or press `⌥⇧A`. The watch service's notification still comes too.
+- **When an agent needs you:** a small card under the icon says so; click it to go there in Herdr, or press `⌥⇧A` to reply in the reply box. The watch service's notification still comes too.
 
 ## The API for programs on the Mac
 

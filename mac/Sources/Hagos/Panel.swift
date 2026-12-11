@@ -61,6 +61,12 @@ final class FloatingPanel: NSPanel {
         super.setFrame(pinned(frameRect), display: displayFlag, animate: animateFlag)
     }
 
+    /// We place the panel ourselves. The window is taller than the card, for
+    /// the shadow, so under the menu bar icon its top edge is up in the menu
+    /// bar. AppKit moves such a window down out of the menu bar just after it
+    /// shows, and the card jumps. Keep it where we put it.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
     private func pinned(_ r: NSRect) -> NSRect {
         guard let top = pinnedTop else { return r }
         var r = r
@@ -111,6 +117,8 @@ struct PanelSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            // The content, not the glass: clipping the glass cuts its edge off at the corners.
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
             .background {
                 // The board under the glass: deep, like the mark's tile.
                 RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -123,8 +131,8 @@ struct PanelSurface: ViewModifier {
                     .strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.04)],
                                                  startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
             }
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
+            // Blur and offset stay inside the padding, or the window's edge cuts the shadow off straight.
+            .shadow(color: .black.opacity(0.45), radius: 13, y: 8)
             .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
             // Dark always: the Hagos board, and status colors that read on it.
             .environment(\.colorScheme, .dark)

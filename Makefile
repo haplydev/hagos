@@ -100,12 +100,13 @@ og-image:
 		--screenshot="$(CURDIR)/site/og-image.png" "file://$(CURDIR)/assets/og-image.html"
 
 # The Mac app (mac/): a menu bar app for new work, replies and status. It
-# goes to ~/Applications/Hagos.app. Needs Xcode (macOS 26 SDK or newer).
+# goes to ~/Applications/Hagos.app. Needs Swift with the macOS 26 SDK or newer
+# (Xcode or the Command Line Tools; mac/sdk.sh picks the SDK).
 mac:
 	mac/build.sh "$(VERSION)"
 
 mac-test:
-	cd mac && swift test
+	cd mac && sdk=$$(./sdk.sh) && SDKROOT="$$sdk" swift test
 
 # Every icon file (site/, phone/ and the Mac app), drawn from assets/icon.svg.
 icons:

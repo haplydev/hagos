@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -220,18 +221,27 @@ type listener struct {
 	ports []int
 }
 
-// listeners finds the processes listening on TCP ports and their working
-// folders. netstat finds the listeners quickly; lsof then only looks up the
-// working folders of those processes.
-func listeners() []listener {
-	if onLinux() {
-		return procListeners()
+// runOutput runs a command and gives its standard output, so that share and
+// dev cannot hang on it. Tests replace it.
+var runOutput = func(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).Output()
+}
+
+// portsByPID maps a process ID to the TCP ports it listens on.
+type portsByPID map[string]map[int]bool
+
+func (m portsByPID) add(pid string, port int) {
+	if m[pid] == nil {
+		m[pid] = map[int]bool{}
 	}
-	out, err := exec.Command("netstat", "-anv", "-p", "tcp").Output()
-	if err != nil {
-		return nil
-	}
-	portsByPID := map[string]map[int]bool{}
+	m[pid][port] = true
+}
+
+// parseNetstat reads the listeners from `netstat -anv -p tcp`.
+func parseNetstat(out []byte) portsByPID {
+	byPID := portsByPID{}
 	for line := range strings.SplitSeq(string(out), "\n") {
 		m := listenLine.FindStringSubmatch(line)
 		if m == nil {
@@ -242,20 +252,39 @@ func listeners() []listener {
 		if err != nil {
 			continue
 		}
-		if portsByPID[pid] == nil {
-			portsByPID[pid] = map[int]bool{}
+		byPID.add(pid, port)
+	}
+	return byPID
+}
+
+// parseLsofListen reads the listeners from `lsof -nP -iTCP -sTCP:LISTEN -Fpn`:
+// "p<pid>" starts a process, "n<address>:<port>" is one of its sockets
+// ("*:8081", "127.0.0.1:631", "[::1]:631"). Other lines ("f<fd>") are skipped.
+func parseLsofListen(out []byte) portsByPID {
+	byPID := portsByPID{}
+	pid := ""
+	for line := range strings.SplitSeq(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid = line[1:]
+			if _, err := strconv.Atoi(pid); err != nil {
+				pid = ""
+			}
+		case strings.HasPrefix(line, "n") && pid != "":
+			i := strings.LastIndex(line, ":")
+			if i < 0 || strings.Contains(line, "->") {
+				continue
+			}
+			if port, err := strconv.Atoi(line[i+1:]); err == nil && port > 0 {
+				byPID.add(pid, port)
+			}
 		}
-		portsByPID[pid][port] = true
 	}
-	if len(portsByPID) == 0 {
-		return nil
-	}
-	pids := make([]string, 0, len(portsByPID))
-	for pid := range portsByPID {
-		pids = append(pids, pid)
-	}
-	// -b -w: skip calls that can block and warnings; about twice as fast.
-	out, _ = exec.Command("lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
+	return byPID
+}
+
+// parseLsofCwds reads `lsof -d cwd -Fpn` into a map from PID to folder.
+func parseLsofCwds(out []byte) map[string]string {
 	cwds := map[string]string{}
 	pid := ""
 	for line := range strings.SplitSeq(string(out), "\n") {
@@ -266,23 +295,104 @@ func listeners() []listener {
 			cwds[pid] = line[1:]
 		}
 	}
-	var list []listener
-	for pid, ports := range portsByPID {
+	return cwds
+}
+
+// listeners finds the processes listening on TCP ports and their working
+// folders. netstat finds the listeners quickly; lsof then only looks up the
+// working folders of those processes. partial is true when the list may
+// leave out other users' and root's listeners.
+func listeners() (list []listener, partial bool) {
+	if onLinux() {
+		return procListeners(), false
+	}
+	return macListeners()
+}
+
+// macListeners is listeners() for macOS. netstat on macOS 27 lists no
+// sockets at all; then lsof finds the listeners too. lsof is slower, and
+// without root it leaves out other users' and root's processes: partial.
+func macListeners() (list []listener, partial bool) {
+	var byPID portsByPID
+	if out, err := runOutput("netstat", "-anv", "-p", "tcp"); err == nil {
+		byPID = parseNetstat(out)
+	}
+	if len(byPID) == 0 {
+		// lsof exits 1 when it finds nothing; the output says enough.
+		out, _ := runOutput("lsof", "-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn")
+		byPID, partial = parseLsofListen(out), os.Geteuid() != 0
+	}
+	if len(byPID) == 0 {
+		return nil, partial
+	}
+	pids := make([]string, 0, len(byPID))
+	for pid := range byPID {
+		pids = append(pids, pid)
+	}
+	sort.Strings(pids)
+	// -b -w: skip calls that can block and warnings; about twice as fast.
+	cwds := lsofCwds(pids)
+	for _, pid := range pids {
 		l := listener{cwd: cwds[pid]}
 		l.pid, _ = strconv.Atoi(pid)
-		for port := range ports {
+		for port := range byPID[pid] {
 			l.ports = append(l.ports, port)
 		}
+		sort.Ints(l.ports)
 		list = append(list, l)
 	}
-	return list
+	return list, partial
+}
+
+// lsofCwds looks up the working folders of the processes pids.
+func lsofCwds(pids []string) map[string]string {
+	// -b -w: skip calls that can block and warnings; about twice as fast.
+	out, _ := runOutput("lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn")
+	return parseLsofCwds(out)
+}
+
+// whoAnswers connects to host:port, as the share's upstream does, and finds
+// the process that accepted the connection: a listener list can miss a
+// process (see macListeners), this cannot. It is false when Hagos cannot see
+// that process. Only macOS (lsof).
+func whoAnswers(host string, port int) (listener, bool) {
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 2*time.Second)
+	if err != nil {
+		return listener{}, false
+	}
+	defer c.Close()
+	// localhost may have gone to ::1: lsof writes [::1]:port, like JoinHostPort.
+	local := c.LocalAddr().(*net.TCPAddr)
+	ours := net.JoinHostPort(local.IP.String(), strconv.Itoa(local.Port))
+	// The server's side of the connection: from :port to our address.
+	want := fmt.Sprintf(":%d->%s", port, ours)
+	// It shows up once the app has accepted the connection; give it a moment.
+	for range 10 {
+		out, _ := runOutput("lsof", "-b", "-w", "-nP", "-iTCP@"+ours, "-Fpn")
+		pid := ""
+		for line := range strings.SplitSeq(string(out), "\n") {
+			switch {
+			case strings.HasPrefix(line, "p"):
+				pid = line[1:]
+			case strings.HasPrefix(line, "n") && strings.HasSuffix(line, want) && pid != "":
+				n, err := strconv.Atoi(pid)
+				if err != nil || n == os.Getpid() {
+					continue
+				}
+				return listener{pid: n, cwd: lsofCwds([]string{pid})[pid], ports: []int{port}}, true
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return listener{}, false
 }
 
 // listeningByDir maps each working folder to the TCP ports that processes
 // running in it listen on.
 func listeningByDir() map[string][]int {
 	byDir := map[string][]int{}
-	for _, l := range listeners() {
+	ls, _ := listeners()
+	for _, l := range ls {
 		byDir[l.cwd] = append(byDir[l.cwd], l.ports...)
 	}
 	return byDir

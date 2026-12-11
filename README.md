@@ -94,7 +94,7 @@ From the source:
 
 ```sh
 make install            # builds ~/.local/bin/hagos + plugins and completion, then runs hagos setup
-make mac                # optional: the menu bar app, in ~/Applications/Hagos.app (needs Xcode, macOS 26)
+make mac                # optional: the menu bar app, in ~/Applications/Hagos.app (needs macOS 26 and Swift: Xcode or the Command Line Tools)
 hagos watch --install   # once: notifications and local names, at every login
 hagos doctor            # checks the rest
 ```
