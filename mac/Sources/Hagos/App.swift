@@ -313,10 +313,12 @@ enum HagosCLI {
     /// from Finder or as a login item, the app gets launchd's PATH
     /// (/usr/bin:/bin:/usr/sbin:/sbin), so hagos would not find herdr in
     /// /opt/homebrew/bin.
-    static var environment: [String: String] {
-        var env = ProcessInfo.processInfo.environment
+    static func environment(
+        _ base: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()
+    ) -> [String: String] {
+        var env = base
         var dirs = (env["PATH"] ?? "").split(separator: ":").map(String.init)
-        for dir in [NSHomeDirectory() + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] where !dirs.contains(dir) {
+        for dir in [home + "/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] where !dirs.contains(dir) {
             dirs.append(dir)
         }
         env["PATH"] = dirs.joined(separator: ":")
@@ -329,7 +331,7 @@ enum HagosCLI {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
-        p.environment = environment
+        p.environment = environment()
         p.standardOutput = FileHandle.nullDevice
         let errPipe = Pipe()
         p.standardError = errPipe
