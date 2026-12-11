@@ -1,8 +1,11 @@
 name: Release
 
-# A tag like v0.1.0 makes a release: the Mac builds go to the public
-# haplydev/hagos-releases and the cask to haplydev/homebrew-tap
-# (.goreleaser.yaml). The source stays in this repo.
+# Makes a release: the Mac builds go to the public haplydev/hagos-releases
+# and the cask to haplydev/homebrew-tap (.goreleaser.yaml). The source
+# stays in this repo. Start it from the Actions tab ("Run workflow" on
+# main, with a version), or push a tag like v0.1.0. From the Actions tab
+# it tags main's newest commit, and pushes the tag once the release is
+# out, so a failed run leaves no tag behind.
 #
 # Secrets:
 #   RELEASE_TOKEN   can write contents of haplydev/hagos-releases and
@@ -16,9 +19,18 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version, like 0.1.0 (the tag gets a v in front)'
+        required: true
 
+# Write, to push the tag made from the Actions tab.
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: release
 
 jobs:
   release:
@@ -30,6 +42,23 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      - name: Tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Run it on main, not $GITHUB_REF_NAME."; exit 1
+          fi
+          tag="v${VERSION#v}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::$VERSION is not a version like 0.1.0."; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "::error::$tag exists already."; exit 1
+          fi
+          git tag "$tag"
+          echo "NEW_TAG=$tag" >> "$GITHUB_ENV"
       - name: Check
         run: make check
       # The version starts with the commit time, as make install's does.
@@ -48,3 +77,7 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      # A tag pushed with the workflow's own token starts no new run.
+      - name: Push the tag
+        if: env.NEW_TAG != ''
+        run: git push origin "refs/tags/$NEW_TAG"

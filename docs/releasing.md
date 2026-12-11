@@ -1,11 +1,11 @@
 # Releasing
 
-A tag makes a release. The source stays in this private repo; only the builds are public:
+The Release workflow makes a release. The source stays in this private repo; only the builds are public:
 
 - **`haplydev/hagos-releases`** (public) gets the release: a `.tar.gz` per Mac (arm64, amd64) and `checksums.txt`. Each archive has `hagos`, the plugins (`hagos-slack`, ...), `dist/hagos-linux-{amd64,arm64}` for `hagos machine sync`, and the zsh completion.
 - **`haplydev/homebrew-tap`** (public) gets `Casks/hagos.rb`, so `brew install haplydev/tap/hagos` works. Other projects can have their casks in the same tap.
 
-[`.goreleaser.yaml`](../.goreleaser.yaml) says what is built, and [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs it on a tag.
+[`.goreleaser.yaml`](../.goreleaser.yaml) says what is built, and [`.github/workflows/release.yml`](../.github/workflows/release.yml) runs it.
 
 ## Once
 
@@ -21,11 +21,13 @@ A tag makes a release. The source stays in this private repo; only the builds ar
 
 ## Each release
 
+In the Actions tab, open **Release**, click **Run workflow** on `main`, and give the version (`0.1.0`). It tags main's newest commit as `v0.1.0`, runs `make check`, builds and publishes, and pushes the tag last, so a failed run leaves no tag. Or push a tag yourself:
+
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-The workflow runs `make check`, builds, and publishes. Then write the release notes on the release in `hagos-releases`: they are off, as they would list this repo's commits in public.
+Then write the release notes on the release in `hagos-releases`: they are off, as they would list this repo's commits in public.
 
 The version is the commit time and the tag, like `20261211.1217-v0.1.0`, so `hagos machine sync` can tell which build is newer, also next to builds from `make install` (`20261211.1217-371078c`).
 
