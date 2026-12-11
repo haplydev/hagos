@@ -30,8 +30,12 @@ codesign --force --sign - --identifier dev.hagos.mac "$app" >/dev/null
 
 running=false
 if pgrep -xq Hagos; then running=true; pkill -x Hagos || true; fi
-# The old app goes aside first, so there is always a whole one in place.
+# The old app goes aside first and comes back if the new one cannot go
+# in, so you are not left without one.
 if [ -e "$dest/Hagos.app" ]; then mv "$dest/Hagos.app" "$tmp/old.app"; fi
-mv "$app" "$dest/Hagos.app"
+if ! mv "$app" "$dest/Hagos.app"; then
+	if [ -e "$tmp/old.app" ]; then mv "$tmp/old.app" "$dest/Hagos.app"; fi
+	exit 1
+fi
 echo "Hagos.app is in $dest"
 if $running; then open "$dest/Hagos.app"; fi

@@ -100,6 +100,8 @@ func (a *app) machineRows() []phone.MachineRow {
 	cfg := a.cfg
 	if fresh, err := config.Load(&git.Repo{}); err == nil {
 		cfg = fresh
+	} else {
+		fmt.Fprintf(os.Stderr, "machines for the Mac app: the config from the start, as it does not load now: %v\n", err)
 	}
 	var rows []phone.MachineRow
 	for _, res := range a.machineInfos(cfg) {
