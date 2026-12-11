@@ -15,3 +15,6 @@ bin/
 /plugins/smoke/smoke
 /plugins/whiteboard/whiteboard
 /mac/.build/
+# GoReleaser's output, and what make release-extras builds for it
+/dist/
+/build/

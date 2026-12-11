@@ -81,14 +81,27 @@ hagos --on vm-1 ENG-123        # start work there; list, go, ship ... work as us
 
 ## Install
 
+With Homebrew:
+
 ```sh
-make install            # builds ~/.local/bin/hagos + plugins, installs completion, skill, Claude Code mods and Herdr scripts
+brew install haplydev/tap/hagos
+hagos setup             # skill, Claude Code mods and Herdr scripts; again after each brew upgrade
+hagos watch --install   # once: notifications and local names, at every login
+hagos doctor            # checks the rest
+```
+
+From the source:
+
+```sh
+make install            # builds ~/.local/bin/hagos + plugins and completion, then runs hagos setup
 make mac                # optional: the menu bar app, in ~/Applications/Hagos.app (needs macOS 26 and Swift: Xcode or the Command Line Tools)
 hagos watch --install   # once: notifications and local names, at every login
 hagos doctor            # checks the rest
 ```
 
-Needs macOS, Go, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default). Optional: `gh` (PRs and GitHub issues), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share, phone, fleet), Whiteboard (the whiteboard plugin).
+Needs macOS, git, [Herdr](https://herdr.dev) and an agent CLI (Claude Code by default); from the source also Go. Optional: `gh` (PRs and GitHub issues), `fzf` (pickers), `hunk` (diff tab), `terminal-notifier` (click a notification to jump to the agent), Codex (reviews), Tailscale (share, phone, fleet), Whiteboard (the whiteboard plugin).
+
+Before `brew uninstall hagos`, run `hagos usage --uninstall && hagos watch --uninstall`: Claude Code reaches the API through the usage proxy. How a release is made: [docs/releasing.md](docs/releasing.md).
 
 **Upgrading from `agentctl`?** `make install` moves its binaries, config, state, LaunchAgents and worktree folders. The old names keep working. See [Migrating from agentctl](docs/configuration.md#migrating-from-agentctl).
 
@@ -115,6 +128,7 @@ To set up a repo, run `hagos config init` — Claude studies the repo read-only 
 | [Configuration, ports & setup](docs/configuration.md) | `config init`, config files, per-worktree `-c` options, template placeholders, port auto-detection, tools with mise, zsh completion, `doctor`, migrating from `agentctl` |
 | [For programs](docs/automation.md) | JSON output (`events`, `list`, `info`, `review`, `archive`, `loop`, `repos`, `plugin`, `queue`) and `--detach` + `--label` |
 | [Ladybird in Rex](docs/ladybird.md) | Opening worktree apps inside a Ladybird pane in Rex |
+| [Releasing](docs/releasing.md) | Tags, the public release repo and Homebrew tap, signing, `make release-snapshot` |
 
 See [`examples/config.toml`](examples/config.toml) for a full commented configuration reference.
 

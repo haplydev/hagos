@@ -1,0 +1,128 @@
+# A Hagos release: a tag (v0.1.0) runs .github/workflows/release.yml, which
+# runs this. The source stays here; the builds go to the public
+# haplydev/hagos-releases, and the Homebrew cask to haplydev/homebrew-tap:
+#
+#   brew install haplydev/tap/hagos
+#
+# Try it without publishing: make release-snapshot (needs goreleaser).
+version: 2
+
+project_name: hagos
+
+before:
+  hooks:
+    # Hagos for a fleet's Linux machines, which hagos machine sync copies
+    # there, and the zsh completion. Same version as the Mac builds.
+    - make release-extras VERSION={{ .Env.HAGOS_COMMIT_TIME }}-v{{ .Version }}
+
+# The version starts with the commit time, as make install's does, so
+# machine sync can tell which build is newer (fleet.OlderBuild).
+builds:
+  - &build
+    id: hagos
+    main: .
+    binary: hagos
+    goos: [darwin]
+    goarch: [arm64, amd64]
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags: ["-s -w -X main.version={{ .Env.HAGOS_COMMIT_TIME }}-v{{ .Version }}"]
+  # The plugins that come with Hagos (make install's PLUGINS).
+  - { <<: *build, id: slack, main: ./plugins/slack, binary: hagos-slack }
+  - { <<: *build, id: ntfy, main: ./plugins/ntfy, binary: hagos-ntfy }
+  - { <<: *build, id: whiteboard, main: ./plugins/whiteboard, binary: hagos-whiteboard }
+  - { <<: *build, id: renovate, main: ./plugins/renovate, binary: hagos-renovate }
+  - { <<: *build, id: autopilot, main: ./plugins/autopilot, binary: hagos-autopilot }
+  - { <<: *build, id: ripple, main: ./plugins/ripple, binary: hagos-ripple }
+  - { <<: *build, id: lessons, main: ./plugins/lessons, binary: hagos-lessons }
+  - { <<: *build, id: budget, main: ./plugins/budget, binary: hagos-budget }
+  - { <<: *build, id: digest, main: ./plugins/digest, binary: hagos-digest }
+  - { <<: *build, id: inbox, main: ./plugins/inbox, binary: hagos-inbox }
+  - { <<: *build, id: sentry, main: ./plugins/sentry, binary: hagos-sentry }
+  - { <<: *build, id: ask, main: ./plugins/ask, binary: hagos-ask }
+  - { <<: *build, id: smoke, main: ./plugins/smoke, binary: hagos-smoke }
+
+archives:
+  - formats: [tar.gz]
+    name_template: "hagos_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # Only these: the default adds README and the like from this repo.
+    files:
+      - src: build/release/dist/*
+        dst: dist
+        strip_parent: true
+      - src: build/release/completions/_hagos
+        dst: completions
+        strip_parent: true
+
+# Signed with the Developer ID and notarized, when the secrets are there
+# (release.yml). Without them the builds are not signed, and the cask
+# takes them out of quarantine instead (hooks below).
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      sign:
+        certificate: "{{ .Env.MACOS_SIGN_P12 }}"
+        password: "{{ .Env.MACOS_SIGN_PASSWORD }}"
+      notarize:
+        issuer_id: "{{ .Env.MACOS_NOTARY_ISSUER_ID }}"
+        key_id: "{{ .Env.MACOS_NOTARY_KEY_ID }}"
+        key: "{{ .Env.MACOS_NOTARY_KEY }}"
+        wait: true
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  github:
+    owner: haplydev
+    name: hagos-releases
+  name_template: "Hagos {{ .Version }}"
+
+# The notes would list this repo's commits in a public repo. Write them on
+# the release instead.
+changelog:
+  disable: true
+
+homebrew_casks:
+  - name: hagos
+    repository:
+      owner: haplydev
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    directory: Casks
+    commit_msg_template: "hagos {{ .Tag }}"
+    homepage: https://hagos.dev
+    description: Start coding agents in Herdr, one git worktree per task
+    binaries:
+      - hagos
+      - hagos-slack
+      - hagos-ntfy
+      - hagos-whiteboard
+      - hagos-renovate
+      - hagos-autopilot
+      - hagos-ripple
+      - hagos-lessons
+      - hagos-budget
+      - hagos-digest
+      - hagos-inbox
+      - hagos-sentry
+      - hagos-ask
+      - hagos-smoke
+    completions:
+      zsh: completions/_hagos
+    hooks:
+      post:
+        # macOS blocks a download that is not notarized. Harmless for one
+        # that is.
+        install_steps: |
+          run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}"]
+    caveats: |
+      Run this now, and again after each brew upgrade:
+        hagos setup
+      It puts the agent skill, Herdr scripts and Claude Code mods in place,
+      and starts Hagos' services again with the new build. Then, once:
+        hagos watch --install
+        hagos doctor
+      Before brew uninstall, turn the services off (Claude Code reaches
+      the API through the usage proxy):
+        hagos usage --uninstall && hagos watch --uninstall

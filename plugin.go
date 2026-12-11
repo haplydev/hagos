@@ -559,7 +559,7 @@ func printPluginRows(w io.Writer, rows []pluginRow) {
 		fmt.Fprintln(w, "\nTo turn one on, add [plugins.<name>] to "+config.Tilde(filepath.Join(config.ConfigHome(), "config.toml"))+" (https://github.com/haplydev/hagos/blob/main/docs/plugins.md).")
 	}
 	if missing {
-		fmt.Fprintln(w, "make install in the Hagos checkout builds the ones that come with Hagos.")
+		fmt.Fprintln(w, "The Homebrew cask has the ones that come with Hagos; make install in the Hagos checkout builds them.")
 	}
 }
 

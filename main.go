@@ -34,7 +34,7 @@ var subcommands = map[string]bool{
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
-	"notify": true, "archive": true, "hooks": true, "resume": true, "wait": true,
+	"notify": true, "archive": true, "hooks": true, "resume": true, "wait": true, "setup": true,
 }
 
 const cliUsage = `hagos - start coding agents in Herdr, one git worktree per task
@@ -152,8 +152,12 @@ Usage:
                                    Codex, Pi and Antigravity on this machine,
                                    hagos or not, per day for 7 days (-o wide:
                                    30 days, -o json); --install sets it up for
-                                   the installed agents (make install does),
+                                   the installed agents (hagos setup does),
                                    --uninstall turns plan-limit tracking off
+  hagos setup                   put the agent skill, Herdr scripts and Claude
+                                   Code mods in place, and start the services
+                                   again with this build; after brew install
+                                   and brew upgrade (make install runs it)
   hagos doctor                  check the setup and say how to fix problems
   hagos completion zsh          print the zsh completion script
   hagos version                 print the hagos version (also --version)
@@ -501,11 +505,12 @@ func run(argv []string) error {
 			Output:    o.output,
 		}, o.args[1:], launchAgentAdapter{})
 	}
+	// setup neither: it is how a new install gets the rest.
+	if len(o.args) > 0 && o.args[0] == "setup" {
+		return setupCmd(o.args[1:])
+	}
 	if len(o.args) > 0 && o.args[0] == "__migrate" { // make install: agentctl's services and worktrees
 		return migrateOldNames()
-	}
-	if len(o.args) > 0 && o.args[0] == "__install-usage" { // make install
-		return usage.Install(true, launchAgentAdapter{})
 	}
 	// doctor must run even when herdr is missing or the config is broken.
 	if len(o.args) > 0 && o.args[0] == "doctor" {
@@ -601,7 +606,7 @@ func run(argv []string) error {
 		case "config":
 			return a.configCmd(o.args[1:])
 		case "board":
-			return errors.New("board moved to a plugin: hagos plugin whiteboard board [name] (make install builds hagos-whiteboard)")
+			return errors.New("board moved to a plugin: hagos plugin whiteboard board [name] (it comes with Hagos: brew upgrade hagos, or make install)")
 		case "prompt":
 			return a.promptCmd(o.args[1:])
 		case "info":

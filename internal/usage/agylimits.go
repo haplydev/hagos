@@ -321,12 +321,9 @@ func InstallAgyTracking() (string, error) {
 	if info.other {
 		return "tokens and cost from its logs; no plan limits, as " + config.Tilde(AgySettingsPath()) + " already sets statusLine", nil
 	}
-	self, err := os.Executable()
+	self, err := config.SelfPath()
 	if err != nil {
 		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
 	}
 	want := agyStatusLineCommand(self)
 	if info.ours && info.command == want && info.enabled && info.stackWithDefault && info.typ == "command" {
@@ -371,10 +368,7 @@ func CheckAgyStatusLine(d DoctorReporter) {
 		return
 	}
 	bin := agyStatusLineBinary(info.command)
-	self, _ := os.Executable()
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
-	}
+	self, _ := config.SelfPath()
 	if _, err := os.Stat(bin); err != nil {
 		d.Fail("statusLine runs "+config.Tilde(bin)+", which does not exist", "hagos usage --install, or --uninstall to remove it")
 	} else if self != "" && !config.SamePath(bin, self) {

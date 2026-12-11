@@ -172,7 +172,7 @@ func hagosRepos(ctx context.Context) ([]repo, error) {
 		Repos []repo `json:"repos"`
 	}
 	if err := json.Unmarshal(out, &r); err != nil {
-		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? make install)", err)
+		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? brew upgrade hagos, or make install)", err)
 	}
 	return r.Repos, nil
 }
@@ -520,7 +520,7 @@ func doctor(ctx context.Context, cfg config, cfgErr error, out io.Writer) error 
 		lines = append(lines, doctorLine{Text: "gh is not on the PATH, so the digest has no pictures from the PRs", Fix: "brew install gh"})
 	}
 	if repos, err := hagosRepos(ctx); err != nil {
-		lines = append(lines, doctorLine{Text: err.Error(), Fix: "make install (Hagos and its plugins from the same build)"})
+		lines = append(lines, doctorLine{Text: err.Error(), Fix: "brew upgrade hagos, or make install (Hagos and its plugins from the same build)"})
 	} else {
 		n := len(digestRepos(cfg, repos))
 		lines = append(lines, doctorLine{OK: n > 0, Text: plural(n, "repo") + " to read", Fix: "check repos in [plugins.digest], or repos_dirs"})

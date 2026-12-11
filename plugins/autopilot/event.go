@@ -121,7 +121,7 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 		return skip("answered %d times already (max = %d)", wt.Answers, cfg.Max)
 	case in.LastReply == nil || strings.TrimSpace(in.LastReply.Text) == "":
 		// Also what a Hagos from before last_reply gives.
-		return skip("no reply from the %s agent (one Hagos cannot read the log of, or Hagos is older than this plugin: make install)", in.Agent.Kind)
+		return skip("no reply from the %s agent (one Hagos cannot read the log of, or Hagos is older than this plugin: brew upgrade hagos, or make install)", in.Agent.Kind)
 	}
 	// done also comes when you look at the agent: a reply we judged is no
 	// new stop.

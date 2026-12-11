@@ -14,7 +14,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 )
 
-// The Herdr scripts make install puts on your Mac. A fleet's machine needs
+// The Herdr scripts hagos setup puts on your Mac. A fleet's machine needs
 // them too: Herdr runs the tab bar's command entries on the server, so the
 // PR link of a workspace on a machine comes from that machine.
 
@@ -49,19 +49,9 @@ func machineHerdrConfig() string {
 // config that uses them when the machine has none. A config that is there
 // is left as it is: without the scripts in it, you get a hint.
 func setupHerdr() error {
-	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, ".config", "herdr")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	dir, err := writeHerdrScripts()
+	if err != nil {
 		return err
-	}
-	for name, data := range map[string][]byte{"hagos-pr-status.sh": herdrPRStatusScript, "hagos-destroy.sh": herdrDestroyScript} {
-		path := filepath.Join(dir, name)
-		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
-			continue
-		}
-		if err := config.WriteFileAtomic(path, data, 0o755); err != nil {
-			return err
-		}
 	}
 	cfg := filepath.Join(dir, "config.toml")
 	old, err := os.ReadFile(cfg)
@@ -83,6 +73,26 @@ func setupHerdr() error {
 		}
 	}
 	return nil
+}
+
+// writeHerdrScripts puts Hagos' Herdr scripts in ~/.config/herdr, which it
+// returns.
+func writeHerdrScripts() (string, error) {
+	home, _ := os.UserHomeDir()
+	dir := filepath.Join(home, ".config", "herdr")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	for name, data := range map[string][]byte{"hagos-pr-status.sh": herdrPRStatusScript, "hagos-destroy.sh": herdrDestroyScript} {
+		path := filepath.Join(dir, name)
+		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
+			continue
+		}
+		if err := config.WriteFileAtomic(path, data, 0o755); err != nil {
+			return "", err
+		}
+	}
+	return dir, nil
 }
 
 // reloadHerdr has a running Herdr server read its config again.

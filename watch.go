@@ -467,7 +467,7 @@ func notify(title, body, sound, agent string) {
 	phone.Notify(title, body) // the phone app gets them all
 	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
 	var click []string
-	if self, err := os.Executable(); err == nil && agent != "" {
+	if self, err := config.SelfPath(); err == nil && agent != "" {
 		click = []string{"-execute", config.ShellQuote(self) + " go " + config.ShellQuote(agent)}
 	}
 	if app := config.Getenv("HAGOS_TERMINAL_APP"); app != "" {
@@ -640,12 +640,9 @@ func installWatch() error {
 	if runtime.GOOS == "linux" {
 		return installSystemd()
 	}
-	self, err := os.Executable()
+	self, err := config.SelfPath()
 	if err != nil {
 		return err
-	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
 	}
 	logPath := filepath.Join(config.LogDir(), "hagos-watch.log")
 	env := map[string]string{"PATH": os.Getenv("PATH")}
@@ -755,7 +752,7 @@ func systemdUnitPath() string {
 // process: a restart (every sync) must not take the herdr server it may have
 // started, and with it every agent, along.
 func installSystemd() error {
-	self, err := os.Executable()
+	self, err := config.SelfPath()
 	if err != nil {
 		return err
 	}
@@ -777,9 +774,6 @@ func installSystemd() error {
 		if !lingerOn() {
 			return fmt.Errorf("your user services do not run without a login here. Run on %s: sudo loginctl enable-linger %s", fleet.LocalName(), os.Getenv("USER"))
 		}
-	}
-	if resolved, err := filepath.EvalSymlinks(self); err == nil {
-		self = resolved
 	}
 	home, _ := os.UserHomeDir()
 	env := fmt.Sprintf("Environment=%s\n", systemdQuote("PATH="+unitPATH(self, home, os.Getenv("PATH"))))

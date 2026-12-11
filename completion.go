@@ -142,7 +142,7 @@ func (a *app) completeNames() []string {
 	return lines
 }
 
-const zshCompletion = `#compdef Hagos
+const zshCompletion = `#compdef hagos
 # zsh completion for hagos. Install: hagos completion zsh > <dir in $fpath>/_hagos
 
 _hag_names() {
@@ -216,6 +216,7 @@ _hagos() {
     'config:show, edit or set up the config'
     'machine:your other machines'
     'watch:notifications and local names'
+    'setup:skill, Herdr scripts, Claude Code mods; restart services'
     'doctor:check the setup'
     'completion:print the shell completion script'
     'version:print the hagos version'

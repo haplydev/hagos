@@ -57,6 +57,23 @@ func (d *doctorReport) OK(msg string)        { d.ok(msg) }
 func (d *doctorReport) Warn(msg, fix string) { d.warn(msg, fix) }
 func (d *doctorReport) Fail(msg, fix string) { d.fail(msg, fix) }
 
+// updateHint says how to get a new Hagos, from Homebrew or the checkout.
+const updateHint = "brew upgrade hagos, or make install in the Hagos checkout"
+
+// completionPath is where the zsh completion of this hagos is: in
+// share/zsh/site-functions next to its bin folder, so Homebrew's for brew,
+// else make install's in ~/.local/share.
+func completionPath() string {
+	home, _ := os.UserHomeDir()
+	local := filepath.Join(home, ".local", "share", "zsh", "site-functions", "_hagos")
+	if self, err := config.SelfPath(); err == nil {
+		if p := filepath.Join(filepath.Dir(filepath.Dir(self)), "share", "zsh", "site-functions", "_hagos"); fileExists(p) {
+			return p
+		}
+	}
+	return local
+}
+
 func (a *app) doctor() error {
 	d := &doctorReport{}
 	fmt.Println("hagos doctor")
@@ -64,9 +81,9 @@ func (a *app) doctor() error {
 	d.section("Tools")
 	self, _ := os.Executable()
 	if onPath, err := exec.LookPath("hagos"); err != nil {
-		d.warn("hagos is not on your PATH", "add ~/.local/bin to PATH, or run make install")
+		d.warn("hagos is not on your PATH", "brew install haplydev/tap/hagos, or make install in the Hagos checkout and add ~/.local/bin to PATH")
 	} else if !config.SamePath(onPath, self) {
-		d.warn("hagos on your PATH is "+config.Tilde(onPath)+", not this build ("+config.Tilde(self)+")", "run make install")
+		d.warn("hagos on your PATH is "+config.Tilde(onPath)+", not this build ("+config.Tilde(self)+")", "run the one on your PATH; with Hagos from both Homebrew and make install, remove one (brew uninstall hagos, or rm ~/.local/bin/hagos)")
 	} else {
 		d.ok("hagos " + config.Tilde(self))
 	}
@@ -193,6 +210,8 @@ func (a *app) doctor() error {
 	} else if out, err := exec.Command("plutil", "-extract", "ProgramArguments.0", "raw", plist).Output(); err == nil {
 		if bin := strings.TrimSpace(string(out)); !config.SamePath(bin, self) {
 			d.warn("the LaunchAgent runs "+config.Tilde(bin)+", not this build", "hagos watch --install")
+		} else if stable := config.StablePath(bin); stable != bin {
+			d.warn("the LaunchAgent runs "+config.Tilde(bin)+", which the next brew upgrade removes", "hagos watch --install (it runs "+config.Tilde(stable)+" then)")
 		} else {
 			d.ok("starts at login (" + watchLabel + ")")
 		}
@@ -219,9 +238,9 @@ func (a *app) doctor() error {
 	d.section("Agent skill and extension (destroy, ship, review from inside a worktree)")
 	for _, f := range agentFiles() {
 		if data, err := os.ReadFile(f.path); err != nil {
-			d.warn("not installed at "+config.Tilde(f.path), "start any agent with Hagos, or run make install")
+			d.warn("not installed at "+config.Tilde(f.path), "start any agent with Hagos, or run hagos setup")
 		} else if string(data) != f.text {
-			d.warn("out of date at "+config.Tilde(f.path), "start any agent with Hagos, or run make install")
+			d.warn("out of date at "+config.Tilde(f.path), "start any agent with Hagos, or run hagos setup")
 		} else {
 			d.ok("installed at " + config.Tilde(f.path))
 		}
@@ -249,11 +268,11 @@ func (a *app) doctor() error {
 
 	if mac {
 		d.section("Shell completion")
-		comp := filepath.Join(os.Getenv("HOME"), ".local", "share", "zsh", "site-functions", "_hagos")
+		comp := completionPath()
 		if data, err := os.ReadFile(comp); err != nil {
-			d.warn("zsh completion is not installed", "make install, or hagos completion zsh > <dir in $fpath>/_hagos")
+			d.warn("zsh completion is not installed at "+config.Tilde(comp), updateHint+", or hagos completion zsh > <dir in $fpath>/_hagos")
 		} else if string(data) != zshCompletion {
-			d.warn("zsh completion is out of date", "make install")
+			d.warn("zsh completion is out of date at "+config.Tilde(comp), updateHint)
 		} else {
 			d.ok("zsh completion is current")
 		}
@@ -299,7 +318,7 @@ func (d *doctorReport) checkLogs(checks []usage.LogCheck) {
 	for _, c := range checks {
 		h, _ := harness.For(c.Tool)
 		name := fmt.Sprintf("%s (%s)", h.Name, h.Tier)
-		fix := "update Hagos (make install); if it is current, " + h.Name + " changed its log format: open an issue in Hagos"
+		fix := "update Hagos (" + updateHint + "); if it is current, " + h.Name + " changed its log format: open an issue in Hagos"
 		if len(c.Parsed) == 0 {
 			d.warn(fmt.Sprintf("%s: none of its %d newest logs has replies Hagos can read, so it shows no cost for them", name, c.Logs), fix)
 			continue

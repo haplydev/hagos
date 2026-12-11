@@ -338,15 +338,30 @@ func distDir() string {
 	return filepath.Join(home, ".local", "share", "hagos", "dist")
 }
 
+// distDirs are where binaryFor looks, in order: dist next to this binary,
+// where a release (the Homebrew cask) has the builds of the same version,
+// then make install's.
+func distDirs() []string {
+	var dirs []string
+	if self, err := os.Executable(); err == nil {
+		if real, err := filepath.EvalSymlinks(self); err == nil {
+			dirs = append(dirs, filepath.Join(filepath.Dir(real), "dist"))
+		}
+	}
+	return append(dirs, distDir())
+}
+
 func binaryFor(goos, goarch string) (string, error) {
 	if goos == runtime.GOOS && goarch == runtime.GOARCH {
 		return os.Executable()
 	}
-	p := filepath.Join(distDir(), "hagos-"+goos+"-"+goarch)
-	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no Hagos built for %s/%s: run make install in the Hagos repo (it builds them into %s)", goos, goarch, config.Tilde(distDir()))
+	for _, dir := range distDirs() {
+		p := filepath.Join(dir, "hagos-"+goos+"-"+goarch)
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
 	}
-	return p, nil
+	return "", fmt.Errorf("no Hagos built for %s/%s: the Homebrew cask has them; from source, run make install in the Hagos repo (it builds them into %s)", goos, goarch, config.Tilde(distDir()))
 }
 
 // pushBinary puts this Hagos on m, unless m has it already. It never
@@ -366,7 +381,7 @@ func pushBinary(m fleet.Machine, goos, goarch string, force bool) (string, error
 	case cur == version && !strings.HasSuffix(version, "-dirty"):
 		return "Hagos " + version + " is there already", nil
 	case !force && fleet.OlderBuild(version, cur):
-		return "", fmt.Errorf("%s runs Hagos %s, newer than this one (%s); another hub synced it. Update here (git pull, make install), or: hagos machine sync %s --force",
+		return "", fmt.Errorf("%s runs Hagos %s, newer than this one (%s); another hub synced it. Update here (brew upgrade hagos, or git pull and make install), or: hagos machine sync %s --force",
 			m.Name, cur, version, m.Name)
 	}
 	f, err := os.Open(bin)

@@ -220,7 +220,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	}
 	repos, err := w.repos(ctx)
 	if err != nil {
-		return append(lines, doctorLine{Text: err.Error(), Fix: "make install"})
+		return append(lines, doctorLine{Text: err.Error(), Fix: "brew upgrade hagos, or make install"})
 	}
 	for _, p := range cfg.Projects {
 		if !slices.Contains(repos, p.Repo) {

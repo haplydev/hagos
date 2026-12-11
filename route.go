@@ -27,7 +27,7 @@ var nameCommands = map[string]bool{"go": true, "open": true, "destroy": true, "r
 
 // hubOnly commands are about this machine and its view of the others.
 var hubOnly = map[string]bool{"queue": true, "digest": true, "ask": true, "machine": true, "machines": true, "node": true, "watch": true, "next": true, "phone": true, "events": true, "usage": true, "resume": true, "wait": true,
-	"notify": true, "hooks": true, "completion": true, "__complete": true, "__preview": true, "__start-agent": true}
+	"notify": true, "hooks": true, "setup": true, "completion": true, "__complete": true, "__preview": true, "__start-agent": true}
 
 // route sends a command to the machine it is for and tells whether it did.
 // Starting new work is placed later, once the repo is known.
