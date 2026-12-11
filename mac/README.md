@@ -20,7 +20,7 @@ SwiftUI and AppKit, no other packages. macOS 26 or newer (Liquid Glass, and `Dic
 | `ReplyView.swift` | An agent's terminal, its keys and the reply box |
 | `StatusView.swift` | Machines and agents |
 | `Dictation.swift` | Microphone to text, on the Mac |
-| `PromptEditor.swift` | The text box (NSTextView): `⏎` sends, `⇧⏎` new line, dictated words shown lighter until final |
+| `PromptEditor.swift` | The text box (NSTextView): `⏎` sends, `⇧⏎` new line, dictated words shown lighter until final (typing goes before them) |
 | `Panel.swift`, `Theme.swift` | The floating panel, the glass, colors, the mark |
 
 To work on the look without a watch service, run it against a fake API:

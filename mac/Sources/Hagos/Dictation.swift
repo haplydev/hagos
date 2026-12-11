@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import Observation
@@ -31,6 +32,11 @@ final class Dictation {
     private var analyzer: SpeechAnalyzer?
     private var input: AsyncStream<AnalyzerInput>.Continuation?
     private var results: Task<Void, Never>?
+    /// Counts the times it started, so a late step of an old session
+    /// does not touch the new one.
+    private var session = 0
+    /// start() came while stopping: start when that is done.
+    private var startAfterStop = false
 
     /// The languages to offer: English and the Mac's own, when that differs.
     static var locales: [Locale] {
@@ -47,39 +53,71 @@ final class Dictation {
     }
 
     func start() {
+        if phase == .stopping {
+            // The last session is still finishing: start once it is done.
+            startAfterStop = true
+            return
+        }
         guard !listening else { return }
-        final = ""
+        session += 1
+        let id = session
+        // Not final: words from the last session may not be taken yet. The
+        // views take final and empty it.
         volatile = ""
         phase = .preparing
         Task {
             do {
-                try await begin()
-                if phase == .preparing { phase = .listening }
+                try await begin(id)
+                if session == id, phase == .preparing { phase = .listening }
+            } catch is CancellationError {
+                // Stopped while it got ready; stop() cleans up.
             } catch {
-                teardown()
+                guard session == id else { return }
+                results?.cancel()
+                halt()
+                levels = Array(repeating: 0, count: levels.count)
                 phase = .failed(error.localizedDescription)
             }
         }
     }
 
+    /// Stops listening and keeps what was heard. The last words come in a
+    /// moment later; phase is .stopping until then.
     func stop() {
+        if phase == .stopping {
+            // A start waits for this stop: stop means not that either.
+            startAfterStop = false
+            return
+        }
         guard listening else { return }
         phase = .stopping
-        input?.finish()
-        engine?.stop()
-        engine?.inputNode.removeTap(onBus: 0)
-        let analyzer = analyzer
+        let analyzer = analyzer, results = results
+        halt()
         Task {
-            try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+            // Finalize turns the last guesses into final text. Do not wait
+            // for ever: a stuck finalize must not block sending.
+            let done = Flag()
+            Task {
+                try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+                done.on = true
+            }
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !done.on, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(40))
+            }
             // The last results come in after finalize; give them a moment.
             try? await Task.sleep(for: .milliseconds(150))
-            self.results?.cancel()
+            results?.cancel()
             if !self.volatile.isEmpty {
                 self.final += self.volatile
                 self.volatile = ""
             }
-            self.teardown()
+            self.levels = Array(repeating: 0, count: self.levels.count)
             if self.phase == .stopping { self.phase = .off }
+            if self.startAfterStop {
+                self.startAfterStop = false
+                self.start()
+            }
         }
     }
 
@@ -87,23 +125,32 @@ final class Dictation {
     func restart() {
         guard listening else { return }
         stop()
-        Task {
-            while phase == .stopping { try? await Task.sleep(for: .milliseconds(40)) }
-            start()
-        }
+        start()
+    }
+
+    /// ⇥ while listening: stop and keep the text, the way ⇥ takes a
+    /// suggestion elsewhere. A tab character in a prompt is not useful.
+    nonisolated static func isDone(_ e: NSEvent) -> Bool {
+        e.keyCode == 48 && e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
     }
 
     /// Everything heard, for the text box.
     var text: String { final + volatile }
 
-    private func teardown() {
+    /// Stops the microphone and lets go of this session's parts.
+    private func halt() {
+        input?.finish()
+        engine?.stop()
+        engine?.inputNode.removeTap(onBus: 0)
         engine = nil
         analyzer = nil
         input = nil
-        levels = Array(repeating: 0, count: levels.count)
+        results = nil
     }
 
-    private func begin() async throws {
+    @MainActor private final class Flag { var on = false }
+
+    private func begin(_ id: Int) async throws {
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
             throw Problem("Hagos may not use the microphone. Allow it in System Settings → Privacy & Security → Microphone.")
         }
@@ -120,6 +167,8 @@ final class Dictation {
             throw Problem("No audio format for dictation.")
         }
         try await analyzer.prepareToAnalyze(in: format)
+        // Stopped, or started again, while it got ready.
+        guard session == id, phase == .preparing else { throw CancellationError() }
 
         let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
         input = cont
@@ -130,7 +179,7 @@ final class Dictation {
                 for try await r in transcriber.results {
                     let t = String(r.text.characters)
                     await MainActor.run {
-                        guard let self else { return }
+                        guard let self, self.session == id else { return }
                         if r.isFinal {
                             self.final += t
                             self.volatile = ""

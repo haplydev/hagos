@@ -168,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func hidePrompter() {
         guard prompterPanel.isVisible else { return }
-        if prompter.dictation.listening { prompter.dictation.stop() }
+        prompter.dictation.stop()
         store.watchers = max(0, store.watchers - 1)
         prompterPanel.dismiss()
     }

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A text box on NSTextView: it grows with the text up to a limit, ⏎ sends,
 /// ⇧⏎ makes a new line, Esc cancels, and while you dictate the words it is
-/// not sure of yet are shown lighter after the text. macOS's own dictation
+/// not sure of yet are shown lighter after the text. Those words are not
+/// part of the text: what you type goes before them. macOS's own dictation
 /// (Fn Fn) works in it too.
 struct PromptEditor: NSViewRepresentable {
     @Binding var text: String
@@ -13,6 +14,9 @@ struct PromptEditor: NSViewRepresentable {
     var font: NSFont = .systemFont(ofSize: 17, weight: .regular)
     var minHeight: CGFloat = 26
     var maxHeight: CGFloat = 220
+    /// While true the box grows but does not shrink, so words that come
+    /// and go while you talk do not make it jump. Set it while dictating.
+    var steady: Bool = false
     var focus: Bool = true
     var onSubmit: () -> Void
     var onCancel: () -> Void
@@ -24,7 +28,16 @@ struct PromptEditor: NSViewRepresentable {
     /// As high as the text at the width offered, between min and max.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: EditorScroll, context: Context) -> CGSize? {
         let width = proposal.width ?? 400
-        return CGSize(width: width, height: nsView.textHeight(width: width))
+        let c = context.coordinator
+        var height = nsView.textHeight(width: width)
+        if steady {
+            // Per width: SwiftUI also asks at other widths to lay out.
+            height = max(height, c.tallest[width] ?? 0)
+            c.tallest[width] = height
+        } else {
+            c.tallest = [:]
+        }
+        return CGSize(width: width, height: height)
     }
 
     func makeNSView(context: Context) -> EditorScroll {
@@ -101,7 +114,10 @@ struct PromptEditor: NSViewRepresentable {
         var parent: PromptEditor
         weak var textView: EditorTextView?
         weak var scroll: EditorScroll?
+        /// The ghost shown now, after the text.
         var lastGhost = ""
+        /// The highest it has been while steady, by width.
+        var tallest: [CGFloat: CGFloat] = [:]
 
         init(_ p: PromptEditor) { parent = p }
 
@@ -121,9 +137,23 @@ struct PromptEditor: NSViewRepresentable {
 
         func textDidChange(_ n: Notification) {
             guard let tv = textView else { return }
-            // Typing while dictating: the ghost is now part of the text.
-            parent.text = tv.string
+            // The ghost is still dictation's: it comes back as final words.
+            parent.text = Ghost.strip(tv.string, ghost: lastGhost)
             scroll?.invalidateIntrinsicContentSize()
+        }
+
+        /// Edits that reach into the ghost change only the text before it.
+        func textView(_ tv: NSTextView, shouldChangeTextIn r: NSRange, replacementString s: String?) -> Bool {
+            guard !lastGhost.isEmpty else { return true }
+            let end = tv.string.utf16.count - lastGhost.utf16.count
+            let kept = Ghost.clamp(r, textEnd: end)
+            if kept == r { return true }
+            if let s, !(s.isEmpty && kept.length == 0) {
+                tv.insertText(s, replacementRange: kept)
+                let typed = NSRange(location: kept.location, length: s.utf16.count)
+                tv.textStorage?.addAttribute(.foregroundColor, value: NSColor.labelColor, range: typed)
+            }
+            return false
         }
 
         func textView(_ tv: NSTextView, doCommandBy sel: Selector) -> Bool {
@@ -192,5 +222,23 @@ final class EditorTextView: NSTextView {
         let attrs: [NSAttributedString.Key: Any] = [.font: placeholderFont, .foregroundColor: NSColor.placeholderTextColor]
         NSAttributedString(string: placeholder, attributes: attrs)
             .draw(at: NSPoint(x: textContainerInset.width, y: textContainerInset.height))
+    }
+}
+
+/// Dictated words shown after the text but not part of it.
+enum Ghost {
+    /// The text in a box that shows text + ghost, after an edit.
+    static func strip(_ shown: String, ghost: String) -> String {
+        guard !ghost.isEmpty else { return shown }
+        let s = shown as NSString
+        guard s.hasSuffix(ghost) else { return shown }
+        return s.substring(to: s.length - (ghost as NSString).length)
+    }
+
+    /// An edit's range, cut so it ends before the ghost, which starts at textEnd.
+    static func clamp(_ r: NSRange, textEnd: Int) -> NSRange {
+        let lo = min(r.location, textEnd)
+        let hi = min(r.location + r.length, textEnd)
+        return NSRange(location: lo, length: max(0, hi - lo))
     }
 }
