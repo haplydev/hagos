@@ -101,7 +101,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusPanel.setRoot(StatusView(
             store: store,
             newWork: { [weak self] in self?.hideStatus(); self?.showPrompter() },
-            open: { [weak self] a in self?.hideStatus(); self?.showReply(a.pane) },
             focus: { [weak self] a in self?.hideStatus(); self?.focusInHerdr(a) },
             promptKey: HotKey.Combo.prompt.label
         ))
@@ -227,8 +226,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Toasts
 
     /// An agent started to need you: light the lamp, and show a small card
-    /// under the icon that opens the reply. The watch service sends the
-    /// macOS notification; this is the quick way to answer.
+    /// under the icon that goes to the agent in Herdr. The watch service
+    /// sends the macOS notification.
     private func announce(_ agents: [Agent]) {
         updateIcon()
         guard !agents.isEmpty else { return }
@@ -240,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             key: HotKey.Combo.reply.label,
             tint: Theme.blocked,
             icon: "hand.raised.fill",
-            tap: { [weak self] in self?.showReply(agents[0].pane) },
+            tap: { [weak self] in self?.hideToast(); self?.focusInHerdr(agents[0]) },
             dismiss: { [weak self] in self?.hideToast() }
         ), seconds: 9)
     }
@@ -283,10 +282,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Herdr
 
-    /// hagos go: focus the agent's workspace in Herdr.
+    /// hagos go, then bring the terminal that shows Herdr forward.
     func focusInHerdr(_ a: Agent) {
         let name = a.machine.isEmpty ? a.title : "\(a.title)@\(a.machine)"
-        HagosCLI.run(["go", name])
+        HagosCLI.run(["go", name]) { [weak self] err in
+            if let err {
+                self?.showToast(ToastView(
+                    title: "Could not open \(a.title) in Herdr", detail: err, key: nil, tint: Theme.blocked,
+                    icon: "exclamationmark.triangle.fill", tap: { [weak self] in self?.hideToast() },
+                    dismiss: { [weak self] in self?.hideToast() }
+                ), seconds: 6)
+                return
+            }
+            Terminal.activate()
+        }
     }
 }
 
@@ -301,13 +310,29 @@ enum HagosCLI {
         return local
     }
 
-    static func run(_ args: [String]) {
+    /// Runs hagos, then done on the main thread with its error text, or nil.
+    static func run(_ args: [String], done: @escaping @MainActor (String?) -> Void) {
+        let bin = path
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: path)
+        p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
         p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        try? p.run()
+        let errPipe = Pipe()
+        p.standardError = errPipe
+        DispatchQueue.global().async {
+            do {
+                try p.run()
+            } catch {
+                Task { @MainActor in done("\(bin): \(error.localizedDescription)") }
+                return
+            }
+            // Read before the wait: a full pipe would keep hagos from ending.
+            let text = String(decoding: errPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            p.waitUntilExit()
+            let err: String? = p.terminationStatus == 0 ? nil : (text.isEmpty ? "hagos \(args.joined(separator: " ")) failed" : text)
+            Task { @MainActor in done(err) }
+        }
     }
 }
 
