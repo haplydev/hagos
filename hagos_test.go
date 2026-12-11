@@ -1110,6 +1110,24 @@ func TestResolveSameNameInTwoRepos(t *testing.T) {
 	if p, err := resolve("lib/browser-test"); err != nil || p != paths["lib"] {
 		t.Errorf("repo/name from inside another repo: %q %v", p, err)
 	}
+
+	// A repo not in the config, with a worktree Herdr shows: repo/name
+	// finds it, as the Mac app names it so.
+	a.r = nil
+	other := filepath.Join(t.TempDir(), "other")
+	os.MkdirAll(other, 0o755)
+	run(other, "init", "-q", "-b", "main")
+	run(other, "commit", "-q", "--allow-empty", "-m", "init")
+	otherWt := filepath.Join(other, ".worktrees", "browser-test")
+	run(other, "worktree", "add", "-q", "-b", "you/browser-test", otherWt)
+	otherWt, _ = filepath.EvalSymlinks(otherWt)
+	wss := []mux.Workspace{{Label: "browser-test", Worktree: &mux.WorkspaceWorktree{CheckoutPath: otherWt, IsLinked: true}}}
+	if p, err := a.resolvePath("other/browser-test", wss, nil, none); err != nil || p != otherWt {
+		t.Errorf("repo/name in a repo not in the config: %q %v", p, err)
+	}
+	if _, err := a.resolvePath("nope/browser-test", wss, nil, none); err == nil {
+		t.Error("repo/name with the wrong repo found something")
+	}
 }
 
 func TestArchiveReview(t *testing.T) {

@@ -989,12 +989,24 @@ var (
 func (a *app) resolvePath(name string, wss []mux.Workspace, agents []mux.Agent, checkout func(string) string) (string, error) {
 	repos := config.KnownRepos(a.cfg)
 	repoFilter, short := "", name
+	// otherRepo/otherName: "x/name" where x is no repo in the config. It
+	// can be a branch, or a worktree Herdr shows in repo x (the Mac app
+	// names agents so, and they can be in any repo).
+	otherRepo, otherName := "", ""
 	if i := strings.Index(name, "/"); i > 0 {
+		otherRepo, otherName = name[:i], name[i+1:]
 		for _, kr := range repos {
 			if kr.Name == name[:i] {
 				repoFilter, short = kr.Name, name[i+1:]
+				otherRepo, otherName = "", ""
 			}
 		}
+	}
+	repoOf := func(p string) string {
+		if r, err := git.Find(p); err == nil {
+			return r.Name
+		}
+		return ""
 	}
 	if abs, err := filepath.Abs(name); err == nil && (filepath.IsAbs(name) || strings.HasPrefix(name, ".")) && config.DirExists(abs) {
 		return abs, nil
@@ -1016,8 +1028,13 @@ func (a *app) resolvePath(name string, wss []mux.Workspace, agents []mux.Agent, 
 		}
 	}
 	for _, w := range wss {
-		if w.Worktree != nil && w.Worktree.IsLinked && (w.Label == name || filepath.Base(w.Worktree.CheckoutPath) == short) {
-			add(w.Worktree.CheckoutPath)
+		if w.Worktree == nil || !w.Worktree.IsLinked {
+			continue
+		}
+		p := w.Worktree.CheckoutPath
+		if w.Label == name || filepath.Base(p) == short ||
+			otherRepo != "" && filepath.Base(p) == otherName && repoOf(p) == otherRepo {
+			add(p)
 		}
 	}
 	for _, kr := range repos {
@@ -1040,12 +1057,6 @@ func (a *app) resolvePath(name string, wss []mux.Workspace, agents []mux.Agent, 
 		}
 	}
 
-	repoOf := func(p string) string {
-		if r, err := git.Find(p); err == nil {
-			return r.Name
-		}
-		return ""
-	}
 	if repoFilter != "" {
 		var keep []string
 		for _, p := range found {
