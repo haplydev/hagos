@@ -98,6 +98,7 @@ struct ReplyView: View {
                     font: .systemFont(ofSize: 14),
                     minHeight: 22,
                     maxHeight: 140,
+                    steady: model.dictation.listening,
                     onSubmit: send,
                     onCancel: cancel,
                     onKey: key
@@ -182,6 +183,10 @@ struct ReplyView: View {
     }
 
     private func key(_ e: NSEvent) -> Bool {
+        if Dictation.isDone(e), model.dictation.listening {
+            model.dictation.stop()
+            return true
+        }
         let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
         guard mods == .command else { return false }
         switch e.keyCode {

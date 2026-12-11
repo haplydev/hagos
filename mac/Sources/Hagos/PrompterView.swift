@@ -75,6 +75,7 @@ struct PrompterView: View {
                     text: $model.text,
                     ghost: ghost,
                     placeholder: model.dictation.listening ? "Listening…" : "What should an agent do?",
+                    steady: model.dictation.listening,
                     onSubmit: submit,
                     onCancel: cancel,
                     onKey: key
@@ -204,6 +205,10 @@ struct PrompterView: View {
 
     private func key(_ e: NSEvent) -> Bool {
         let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if Dictation.isDone(e), model.dictation.listening {
+            model.dictation.stop()
+            return true
+        }
         if mods == .command, e.charactersIgnoringModifiers == "d" {
             toggleDictation()
             return true
@@ -371,7 +376,7 @@ struct MicButton: View {
             }
         }
         .buttonStyle(.plain)
-        .help(on ? "Stop (⌘D)" : "Dictate (⌘D), or hold the shortcut and talk")
+        .help(on ? "Stop (⌘D or ⇥), and keep the text" : "Dictate (⌘D), or hold the shortcut and talk")
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
 }
@@ -408,7 +413,9 @@ struct DictationBar: View {
                     .fixedSize()
                     .help("The language to listen for")
                 }
+                Hint(label: "Send", keys: ["⏎"])
                 Hint(label: "Stop", keys: ["⌘D"])
+                    .help("Stops listening and keeps the text. ⇥ does the same.")
             }
         }
         .padding(.horizontal, 12)
