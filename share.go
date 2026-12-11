@@ -127,8 +127,8 @@ var whoAnswersFn = whoAnswers
 // name a port another program listens on. Any other listener counts, also
 // on another address: the app on ::1 or * must not stand in for a program
 // on 127.0.0.1, where tailscale serve goes (or on whichever address of
-// localhost the watch proxy reaches first, with proxy_localhost). ls must hold every listener;
-// see appAnswers when it may not.
+// localhost the watch proxy reaches first, with proxy_localhost). ls must
+// hold every listener; see appAnswers when it may not.
 func appOwnsPort(ls []listener, dir string, skip []string, port int) bool {
 	inside := func(cwd, dir string) bool {
 		if cwd == "" {
