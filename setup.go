@@ -46,6 +46,11 @@ func setupCmd(args []string) error {
 			failed = append(failed, what)
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		// First: make install stopped it, and Claude Code reaches the API
+		// through it.
+		step("the usage proxy", restartLaunchAgent(usage.ProxyLabel, usage.ProxyPlist()))
+	}
 	_, err := ensureSkill()
 	step("the agent skill", err)
 	if runtime.GOOS == "darwin" {
@@ -53,13 +58,15 @@ func setupCmd(args []string) error {
 	}
 	step("the Claude Code mods", installClaudeMods())
 	if runtime.GOOS == "darwin" {
-		step("the usage proxy", restartLaunchAgent(usage.ProxyLabel, usage.ProxyPlist()))
 		// The proxy for every agent CLI installed; after hagos usage
 		// --uninstall it stays off.
 		step("hagos usage", usage.Install(true, launchAgentAdapter{}))
 		step("the watch service", startWatchAgain())
 	}
-	if out, _ := exec.Command("herdr", "machine", "list", "--json").Output(); strings.Contains(string(out), `"id"`) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	out, _ := exec.CommandContext(ctx, "herdr", "machine", "list", "--json").Output()
+	cancel()
+	if strings.Contains(string(out), `"id"`) {
 		fmt.Println("Your other machines may still run the old Hagos: hagos machine sync --all")
 	}
 	if len(failed) > 0 {
