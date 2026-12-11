@@ -229,6 +229,9 @@ final class Dictation {
         if b.format == f { return b }
         let cap = AVAudioFrameCount(Double(b.frameLength) * f.sampleRate / b.format.sampleRate) + 16
         guard let out = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: cap) else { return nil }
+        // The block runs at once, on this thread, before convert returns,
+        // so b is not shared with another thread.
+        nonisolated(unsafe) let input = b
         var fed = false
         var err: NSError?
         c.convert(to: out, error: &err) { _, status in
@@ -238,7 +241,7 @@ final class Dictation {
             }
             fed = true
             status.pointee = .haveData
-            return b
+            return input
         }
         return err == nil ? out : nil
     }

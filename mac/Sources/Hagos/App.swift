@@ -284,8 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// hagos go, then bring the terminal that shows Herdr forward.
     func focusInHerdr(_ a: Agent) {
-        let name = a.machine.isEmpty ? a.title : "\(a.title)@\(a.machine)"
-        HagosCLI.run(["go", name]) { [weak self] err in
+        HagosCLI.run(["go", a.goName]) { [weak self] err in
             if let err {
                 self?.showToast(ToastView(
                     title: "Could not open \(a.title) in Herdr", detail: err, key: nil, tint: Theme.blocked,

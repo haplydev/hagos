@@ -22,6 +22,12 @@ import Testing
     #expect(AgentStatus(raw: "something new") == .unknown)
 }
 
+@Test func goNameHasTheRepoSoItIsNotAmbiguous() {
+    #expect(Agent(pane: "1", name: "python", repo: "o/camino").goName == "camino/python")
+    #expect(Agent(pane: "1", name: "python", repo: "o/camino", machine: "vm-1").goName == "camino/python@vm-1")
+    #expect(Agent(pane: "1", name: "python").goName == "python")
+}
+
 @Test func decodesMachines() throws {
     let json = """
     {"machines":[{"name":"mac","local":true,"status":"online","agents":3,"working":1,"maxAgents":10,
