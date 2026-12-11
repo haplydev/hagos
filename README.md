@@ -83,7 +83,7 @@ hagos --on vm-1 ENG-123        # start work there; list, go, ship ... work as us
 
 ```sh
 make install            # builds ~/.local/bin/hagos + plugins, installs completion, skill, Claude Code mods and Herdr scripts
-make mac                # optional: the menu bar app, in ~/Applications/Hagos.app (needs Xcode, macOS 26)
+make mac                # optional: the menu bar app, in ~/Applications/Hagos.app (needs macOS 26 and Swift: Xcode or the Command Line Tools)
 hagos watch --install   # once: notifications and local names, at every login
 hagos doctor            # checks the rest
 ```
