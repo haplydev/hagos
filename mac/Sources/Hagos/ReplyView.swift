@@ -20,14 +20,18 @@ final class ReplyModel {
 
     func follow(_ store: Store) {
         poll?.cancel()
+        let pane = self.pane
         poll = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
                 do {
-                    let s = try await store.client.screen(self.pane)
+                    let s = try await store.client.screen(pane)
+                    // Switched to another agent meanwhile: this is old.
+                    guard !Task.isCancelled, pane == self.pane else { return }
                     if s != self.screen { self.screen = s }
                     self.screenError = nil
                 } catch {
+                    guard !Task.isCancelled, pane == self.pane else { return }
                     self.screenError = error.localizedDescription
                 }
                 try? await Task.sleep(for: .milliseconds(1200))
@@ -90,7 +94,7 @@ struct ReplyView: View {
                 PromptEditor(
                     text: $model.text,
                     ghost: ghost,
-                    placeholder: agent?.status == .blocked ? "Answer, or ⏎ to press Enter" : "Reply…",
+                    placeholder: agent?.status == .blocked ? "Answer, or ⌘⏎ to press Enter" : "Reply…",
                     font: .systemFont(ofSize: 14),
                     minHeight: 22,
                     maxHeight: 140,
@@ -163,7 +167,7 @@ struct ReplyView: View {
             AgentKey(symbol: "arrow.down", hint: "⌘↓", pressed: model.pressed == "down") { press("down") }
             Spacer()
             AgentKey(label: "Esc", hint: "⌘.", pressed: model.pressed == "esc") { press("esc") }
-            AgentKey(symbol: "return", hint: "⏎ on empty", wide: true, pressed: model.pressed == "enter") { press("enter") }
+            AgentKey(symbol: "return", hint: "⌘⏎", wide: true, pressed: model.pressed == "enter") { press("enter") }
         }
     }
 
@@ -239,11 +243,10 @@ struct ReplyView: View {
             return
         }
         let text = model.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty {
-            // An empty answer is Enter: take the agent's default choice.
-            press("enter")
-            return
-        }
+        // An empty box does nothing: Enter takes the agent's default choice,
+        // often "Yes", so it needs its own key (⌘⏎), not a stray ⏎ or a
+        // dictation that heard nothing.
+        guard !text.isEmpty else { return }
         guard !model.sending else { return }
         model.sending = true
         Task {

@@ -284,8 +284,22 @@ func (rm *Server) Guard(next http.Handler) http.Handler {
 
 // macGuard lets a request with the Mac key in (keyed checked the key):
 // the checks of Guard, but no tailnet login, as it does not come through
-// tailscale serve.
-func macGuard(next http.Handler) http.Handler { return guard(next, nil) }
+// tailscale serve. The Mac app calls 127.0.0.1 or localhost, never the
+// tailnet name, so only those are let in.
+func macGuard(next http.Handler) http.Handler {
+	g := guard(next, nil)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := r.Host
+		if hh, _, err := net.SplitHostPort(h); err == nil {
+			h = hh
+		}
+		if h != "127.0.0.1" && h != "localhost" {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		g.ServeHTTP(w, r)
+	})
+}
 
 // guard does the checks of Guard. owner, when not nil, tells whether the
 // tailnet user that owns this Mac calls.

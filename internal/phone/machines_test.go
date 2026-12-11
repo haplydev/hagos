@@ -60,6 +60,7 @@ func TestMacKey(t *testing.T) {
 		{"part of the key", "GET", "127.0.0.1:8399", "127.0.0.1:5000", "Bearer " + key[:63], "", http.StatusForbidden},
 		{"not a bearer", "GET", "127.0.0.1:8399", "127.0.0.1:5000", "Basic " + key, "", http.StatusForbidden},
 		{"DNS rebinding", "GET", "evil.example", "127.0.0.1:5000", "Bearer " + key, "", http.StatusForbidden},
+		{"the tailnet name", "GET", "mac.tail1234.ts.net", "127.0.0.1:5000", "Bearer " + key, "", http.StatusForbidden},
 		{"from another machine", "GET", "127.0.0.1:8399", "10.0.0.2:5000", "Bearer " + key, "", http.StatusForbidden},
 		{"a POST that is not JSON", "POST", "127.0.0.1:8399", "127.0.0.1:5000", "Bearer " + key, "text/plain", http.StatusUnsupportedMediaType},
 	} {

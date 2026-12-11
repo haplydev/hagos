@@ -49,6 +49,11 @@ struct Client: Sendable {
         guard let key = Self.key() else { throw Failure.noKey }
         // The path is escaped already (escape), so no URL API escapes it again.
         guard let url = URL(string: base + path) else { throw Failure.http(0, "bad path \(path)") }
+        // The key opens the whole API: never send it off this Mac, even when
+        // HAGOS_MAC_API says so.
+        guard ["127.0.0.1", "localhost"].contains(url.host() ?? "") else {
+            throw Failure.http(0, "HAGOS_MAC_API must be on this Mac (127.0.0.1 or localhost)")
+        }
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")

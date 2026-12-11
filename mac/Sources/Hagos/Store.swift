@@ -59,19 +59,20 @@ final class Store {
             let s = try await client.state()
             let newly = loaded ? Grouping.newlyBlocked(old: state.agents, new: s.agents) : []
             let before = blocked.count
+            let wasDown = error != nil
             if s != state { state = s }
             error = nil
             loaded = true
             if !newly.isEmpty { onNewlyBlocked?(newly) }
-            if before != blocked.count { onChange?() }
-        } catch let f as Client.Failure {
-            if error != f { error = f; onChange?() }
+            if wasDown || before != blocked.count { onChange?() }
         } catch {
-            self.error = .offline
+            let f = error as? Client.Failure ?? .offline
+            if self.error != f { self.error = f; onChange?() }
         }
-        // Machines are slower to ask (other machines over the network), and
-        // change less.
-        if error == nil, Date().timeIntervalSince(machinesAt) > (watchers > 0 ? 8 : 30) {
+        // Machines are slow to ask (other machines over the network, some
+        // over ssh), and only the status panel shows them: ask while a
+        // panel is open, not all day in the background.
+        if error == nil, watchers > 0, Date().timeIntervalSince(machinesAt) > 8 {
             machinesAt = Date()
             if let m = try? await client.machines(), m != machines { machines = m }
         }

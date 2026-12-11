@@ -59,8 +59,8 @@ func (a *app) machineCmd(args []string) error {
 }
 
 // machineInfos asks every machine how it is, at most 8 seconds.
-func (a *app) machineInfos() []fleet.MachineResult[*fleet.NodeInfo] {
-	return fleet.EachMachine(fleet.Machines(a.cfg), 8*time.Second, func(ctx context.Context, m fleet.Machine) (*fleet.NodeInfo, error) {
+func (a *app) machineInfos(cfg config.Config) []fleet.MachineResult[*fleet.NodeInfo] {
+	return fleet.EachMachine(fleet.Machines(cfg), 8*time.Second, func(ctx context.Context, m fleet.Machine) (*fleet.NodeInfo, error) {
 		if m.Local {
 			info := a.nodeInfo()
 			return &info, nil
@@ -93,17 +93,23 @@ func machineRow(res fleet.MachineResult[*fleet.NodeInfo]) phone.MachineRow {
 	return row
 }
 
-// machineRows are all machines, for the Mac app.
+// machineRows are all machines, for the Mac app. The watch service runs
+// for days, so it reads the config again: machines added or removed since
+// it started count.
 func (a *app) machineRows() []phone.MachineRow {
+	cfg := a.cfg
+	if fresh, err := config.Load(&git.Repo{}); err == nil {
+		cfg = fresh
+	}
 	var rows []phone.MachineRow
-	for _, res := range a.machineInfos() {
+	for _, res := range a.machineInfos(cfg) {
 		rows = append(rows, machineRow(res))
 	}
 	return rows
 }
 
 func (a *app) machineList() error {
-	results := a.machineInfos()
+	results := a.machineInfos(a.cfg)
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	// VIA is how this hub asks the machine: its node API, or ssh.
 	fmt.Fprintln(tw, "NAME\tGROUP\tACCOUNT\tSTATUS\tVIA\tAGENTS\tLOAD\tVERSION\tREPOS")

@@ -36,6 +36,9 @@ type machineCache struct {
 	rows []MachineRow
 	at   time.Time
 	busy bool
+	// first makes calls that come before there is an answer wait for one
+	// fetch, not each do their own.
+	first sync.Mutex
 }
 
 // handleMachines gives the machines and how they are. The first call waits
@@ -53,9 +56,15 @@ func (rm *Server) machineRows() []MachineRow {
 	c.mu.Lock()
 	if c.rows == nil {
 		c.mu.Unlock()
-		rows := rm.fetchMachines()
+		c.first.Lock()
 		c.mu.Lock()
-		c.rows, c.at = rows, time.Now()
+		if c.rows == nil {
+			c.mu.Unlock()
+			rows := rm.fetchMachines()
+			c.mu.Lock()
+			c.rows, c.at = rows, time.Now()
+		}
+		c.first.Unlock()
 	} else if time.Since(c.at) > machinesTTL && !c.busy {
 		c.busy = true
 		go func() {

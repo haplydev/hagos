@@ -27,4 +27,4 @@ To work on the look without a watch service, run it against a fake API:
 HAGOS_MAC_API=http://127.0.0.1:18399 XDG_STATE_HOME=/tmp/fake-state HAGOS_MAC_SHOW=status .build/debug/Hagos
 ```
 
-`HAGOS_MAC_API` is the API's address, `XDG_STATE_HOME` where it reads `hagos/mac-key`, and `HAGOS_MAC_SHOW` opens a panel at start (`status`, `prompter`, `reply`, `toast`). `HAGOS_MAC_DEBUG=1` logs each panel's window number, for `screencapture -l`.
+`HAGOS_MAC_API` is the API's address (only 127.0.0.1 or localhost: the app never sends the key off the Mac), `XDG_STATE_HOME` where it reads `hagos/mac-key`, and `HAGOS_MAC_SHOW` opens a panel at start (`status`, `prompter`, `reply`, `toast`). `HAGOS_MAC_DEBUG=1` logs each panel's window number, for `screencapture -l`.
