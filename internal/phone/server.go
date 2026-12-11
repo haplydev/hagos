@@ -92,6 +92,9 @@ type Deps struct {
 	// Remotes are the other machines the watch service reaches now; the
 	// app shows their agents too (remote.go). nil: only this machine's.
 	Remotes func() []fleet.Machine
+	// Machines are all machines and how they are, as hagos machine list
+	// shows them, for GET /api/machines. nil: none.
+	Machines func() []MachineRow
 	// Hooks serves /hooks/... for other programs, like a deploy tool. It
 	// has its own check (a token), not the tailnet login: HookGuard only
 	// does the Host and JSON checks. nil: no hooks.
@@ -127,6 +130,8 @@ type Server struct {
 	screens *Scrollback
 
 	remote map[string]*remoteState // the agents of other machines, by machine
+
+	machines machineCache // GET /api/machines
 
 	// The open issues of each repo, for the overview (issues.go).
 	countsMu   sync.Mutex
@@ -202,7 +207,8 @@ func (rm *Server) Serve() {
 // behind Guard, under the path key (pathkey.go), and the hooks behind
 // HookGuard.
 func (rm *Server) Handler() http.Handler {
-	var handler http.Handler = rm.Guard(rm.Mux())
+	m := rm.Mux()
+	var handler http.Handler = rm.Guard(m)
 	var hooks http.Handler
 	if rm.deps.Hooks != nil {
 		hooks = HookGuard(rm.deps.Hooks)
@@ -211,7 +217,7 @@ func (rm *Server) Handler() http.Handler {
 		top.Handle("/", handler)
 		handler = top
 	}
-	return keyed(handler, hooks)
+	return keyed(handler, hooks, macGuard(m))
 }
 
 // Mux returns the HTTP handler mux for all phone API routes and static files.
@@ -251,6 +257,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	if rm.deps.HandleAction != nil {
 		m.HandleFunc("POST /api/plugins/{plugin}/actions/{action}", rm.deps.HandleAction)
 	}
+	m.HandleFunc("GET /api/machines", rm.handleMachines)
 	m.HandleFunc("GET /api/merged", rm.handleMerged)
 	m.HandleFunc("GET /api/issues", rm.handleIssues)
 	m.HandleFunc("GET /api/issues/counts", rm.handleIssueCounts)
@@ -268,13 +275,27 @@ func (rm *Server) Mux() *http.ServeMux {
 // rebinding, and POSTs must be JSON, which a page on another site cannot
 // send here without a CORS preflight we never answer.
 func (rm *Server) Guard(next http.Handler) http.Handler {
+	return guard(next, func(r *http.Request) bool {
+		login := r.Header.Get("Tailscale-User-Login")
+		owner := rm.ownerLogin()
+		return login != "" && owner != "" && login == owner
+	})
+}
+
+// macGuard lets a request with the Mac key in (keyed checked the key):
+// the checks of Guard, but no tailnet login, as it does not come through
+// tailscale serve.
+func macGuard(next http.Handler) http.Handler { return guard(next, nil) }
+
+// guard does the checks of Guard. owner, when not nil, tells whether the
+// tailnet user that owns this Mac calls.
+func guard(next http.Handler, owner func(*http.Request) bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !localRequest(r) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		login := r.Header.Get("Tailscale-User-Login")
-		if owner := rm.ownerLogin(); login == "" || owner == "" || login != owner {
+		if owner != nil && !owner(r) {
 			http.Error(w, "forbidden: only this Mac's Tailscale user can use this", http.StatusForbidden)
 			return
 		}

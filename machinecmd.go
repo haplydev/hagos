@@ -20,6 +20,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 const machineUsage = `usage:
@@ -57,55 +58,79 @@ func (a *app) machineCmd(args []string) error {
 	return errors.New(machineUsage)
 }
 
-func (a *app) machineList() error {
-	ms := fleet.Machines(a.cfg)
-	results := fleet.EachMachine(ms, 8*time.Second, func(ctx context.Context, m fleet.Machine) (*fleet.NodeInfo, error) {
+// machineInfos asks every machine how it is, at most 8 seconds.
+func (a *app) machineInfos() []fleet.MachineResult[*fleet.NodeInfo] {
+	return fleet.EachMachine(fleet.Machines(a.cfg), 8*time.Second, func(ctx context.Context, m fleet.Machine) (*fleet.NodeInfo, error) {
 		if m.Local {
 			info := a.nodeInfo()
 			return &info, nil
 		}
 		return fleet.FetchInfo(ctx, m, version)
 	})
+}
+
+// machineRow is a machine as machine list and the Mac app show it.
+func machineRow(res fleet.MachineResult[*fleet.NodeInfo]) phone.MachineRow {
+	m := res.Machine
+	row := phone.MachineRow{Name: m.Name, Local: m.Local, Member: m.Member, Group: m.Cfg.Group, Account: m.Cfg.Account,
+		Status: "online", MaxAgents: m.Cfg.MaxAgents, MaxWorking: m.Cfg.MaxWorking, Repos: []string{}}
+	if res.Err != nil {
+		row.Status = "offline"
+		if strings.Contains(res.Err.Error(), "machine sync") {
+			row.Status = "needs sync"
+		}
+		return row
+	}
+	info := res.Val
+	row.Via, row.Agents, row.Working = info.Via, info.Agents, info.Working
+	row.Load, row.CPUs, row.Version = info.Load, info.CPUs, info.Version
+	for _, r := range info.Repos {
+		row.Repos = append(row.Repos, r.Name)
+	}
+	if !m.Local && !info.Watch {
+		row.Status = "no watch"
+	}
+	return row
+}
+
+// machineRows are all machines, for the Mac app.
+func (a *app) machineRows() []phone.MachineRow {
+	var rows []phone.MachineRow
+	for _, res := range a.machineInfos() {
+		rows = append(rows, machineRow(res))
+	}
+	return rows
+}
+
+func (a *app) machineList() error {
+	results := a.machineInfos()
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	// VIA is how this hub asks the machine: its node API, or ssh.
 	fmt.Fprintln(tw, "NAME\tGROUP\tACCOUNT\tSTATUS\tVIA\tAGENTS\tLOAD\tVERSION\tREPOS")
 	for _, res := range results {
-		m := res.Machine
-		name := m.Name
-		if m.Local {
+		row := machineRow(res)
+		name := row.Name
+		if row.Local {
 			name += " (this)"
 		}
-		if m.Member {
+		if row.Member {
 			name += " (joined)"
 		}
-		status, via, agents, load, ver, repos := "online", "-", "-", "-", "-", "-"
-		if res.Err != nil {
-			status = "offline"
-			if strings.Contains(res.Err.Error(), "machine sync") {
-				status = "needs sync"
+		via, agents, load, ver, repos := "-", "-", "-", "-", "-"
+		if res.Err == nil {
+			via = config.OrDash(row.Via)
+			agents = fmt.Sprint(row.Agents)
+			if row.MaxAgents > 0 {
+				agents += fmt.Sprintf("/%d", row.MaxAgents)
 			}
-		} else {
-			info := res.Val
-			via = config.OrDash(info.Via)
-			agents = fmt.Sprint(info.Agents)
-			if m.Cfg.MaxAgents > 0 {
-				agents += fmt.Sprintf("/%d", m.Cfg.MaxAgents)
+			if row.MaxWorking > 0 {
+				agents += fmt.Sprintf(" (%d/%d working)", row.Working, row.MaxWorking)
 			}
-			if m.Cfg.MaxWorking > 0 {
-				agents += fmt.Sprintf(" (%d/%d working)", info.Working, m.Cfg.MaxWorking)
-			}
-			load = fmt.Sprintf("%.1f/%d", info.Load, info.CPUs)
-			ver = info.Version
-			var names []string
-			for _, r := range info.Repos {
-				names = append(names, r.Name)
-			}
-			repos = truncate(strings.Join(names, " "), 40)
-			if !m.Local && !info.Watch {
-				status = "no watch"
-			}
+			load = fmt.Sprintf("%.1f/%d", row.Load, row.CPUs)
+			ver = row.Version
+			repos = truncate(strings.Join(row.Repos, " "), 40)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, config.OrDash(m.Cfg.Group), config.OrDash(m.Cfg.Account), status, via, agents, load, ver, config.OrDash(repos))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", name, config.OrDash(row.Group), config.OrDash(row.Account), row.Status, via, agents, load, ver, config.OrDash(repos))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -117,7 +142,7 @@ func (a *app) machineList() error {
 			fmt.Printf("\n! %s: node API: %s (ssh until it answers again)", res.Machine.Name, why)
 		}
 	}
-	if len(ms) == 1 {
+	if len(results) == 1 {
 		fmt.Println("\nNo other machines yet. Add one with: hagos machine add <ssh-target>, or let them join: hagos machine invite")
 	}
 	return nil

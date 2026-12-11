@@ -1,0 +1,202 @@
+import AVFoundation
+import Foundation
+import Observation
+import Speech
+
+/// Talk instead of type: on-device dictation with Apple's DictationTranscriber
+/// (punctuation, long form). Text that is final goes in `final`; what it
+/// still guesses at goes in `volatile`, so the view can show it lighter.
+@MainActor @Observable
+final class Dictation {
+    enum Phase: Equatable { case off, preparing, listening, stopping, failed(String) }
+
+    var phase: Phase = .off
+    var final = ""
+    var volatile = ""
+    /// The voice's level, 0...1, for the meter. A few recent values.
+    var levels: [Float] = Array(repeating: 0, count: 28)
+
+    /// The language to listen for, saved between launches.
+    var localeID: String {
+        get { UserDefaults.standard.string(forKey: "dictationLocale") ?? Self.defaultLocale }
+        set { UserDefaults.standard.set(newValue, forKey: "dictationLocale") }
+    }
+
+    /// English, as agents get English; the Mac's own language is one tap away.
+    static let defaultLocale = "en-US"
+
+    var listening: Bool { phase == .listening || phase == .preparing }
+
+    private var engine: AVAudioEngine?
+    private var analyzer: SpeechAnalyzer?
+    private var input: AsyncStream<AnalyzerInput>.Continuation?
+    private var results: Task<Void, Never>?
+
+    /// The languages to offer: English and the Mac's own, when that differs.
+    static var locales: [Locale] {
+        var out = [Locale(identifier: defaultLocale)]
+        let mine = Locale.current
+        if mine.language.languageCode != out[0].language.languageCode {
+            out.append(mine)
+        }
+        return out
+    }
+
+    func toggle() {
+        if listening { stop() } else { start() }
+    }
+
+    func start() {
+        guard !listening else { return }
+        final = ""
+        volatile = ""
+        phase = .preparing
+        Task {
+            do {
+                try await begin()
+                if phase == .preparing { phase = .listening }
+            } catch {
+                teardown()
+                phase = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func stop() {
+        guard listening else { return }
+        phase = .stopping
+        input?.finish()
+        engine?.stop()
+        engine?.inputNode.removeTap(onBus: 0)
+        let analyzer = analyzer
+        Task {
+            try? await analyzer?.finalizeAndFinishThroughEndOfInput()
+            // The last results come in after finalize; give them a moment.
+            try? await Task.sleep(for: .milliseconds(150))
+            self.results?.cancel()
+            if !self.volatile.isEmpty {
+                self.final += self.volatile
+                self.volatile = ""
+            }
+            self.teardown()
+            if self.phase == .stopping { self.phase = .off }
+        }
+    }
+
+    /// Listens again, in the language just picked.
+    func restart() {
+        guard listening else { return }
+        stop()
+        Task {
+            while phase == .stopping { try? await Task.sleep(for: .milliseconds(40)) }
+            start()
+        }
+    }
+
+    /// Everything heard, for the text box.
+    var text: String { final + volatile }
+
+    private func teardown() {
+        engine = nil
+        analyzer = nil
+        input = nil
+        levels = Array(repeating: 0, count: levels.count)
+    }
+
+    private func begin() async throws {
+        guard await AVCaptureDevice.requestAccess(for: .audio) else {
+            throw Problem("Hagos may not use the microphone. Allow it in System Settings → Privacy & Security → Microphone.")
+        }
+        let wanted = Locale(identifier: localeID)
+        guard let locale = await DictationTranscriber.supportedLocale(equivalentTo: wanted) else {
+            throw Problem("Dictation does not support \(wanted.localizedString(forIdentifier: wanted.identifier) ?? wanted.identifier).")
+        }
+        let transcriber = DictationTranscriber(locale: locale, preset: .progressiveLongDictation)
+        if let req = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            try await req.downloadAndInstall()
+        }
+        let analyzer = SpeechAnalyzer(modules: [transcriber])
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+            throw Problem("No audio format for dictation.")
+        }
+        try await analyzer.prepareToAnalyze(in: format)
+
+        let (stream, cont) = AsyncStream<AnalyzerInput>.makeStream()
+        input = cont
+        self.analyzer = analyzer
+
+        results = Task { [weak self] in
+            do {
+                for try await r in transcriber.results {
+                    let t = String(r.text.characters)
+                    await MainActor.run {
+                        guard let self else { return }
+                        if r.isFinal {
+                            self.final += t
+                            self.volatile = ""
+                        } else {
+                            self.volatile = t
+                        }
+                    }
+                }
+            } catch {}
+        }
+
+        let engine = AVAudioEngine()
+        let node = engine.inputNode
+        let micFormat = node.outputFormat(forBus: 0)
+        guard let converter = AVAudioConverter(from: micFormat, to: format) else {
+            throw Problem("Cannot read the microphone's audio.")
+        }
+        node.installTap(onBus: 0, bufferSize: 2048, format: micFormat) { [weak self] buffer, _ in
+            let level = Self.level(buffer)
+            if let out = Self.convert(buffer, with: converter, to: format) {
+                cont.yield(AnalyzerInput(buffer: out))
+            }
+            Task { @MainActor in self?.push(level) }
+        }
+        engine.prepare()
+        try engine.start()
+        self.engine = engine
+        try await analyzer.start(inputSequence: stream)
+    }
+
+    private func push(_ level: Float) {
+        levels.removeFirst()
+        levels.append(level)
+    }
+
+    nonisolated private static func level(_ b: AVAudioPCMBuffer) -> Float {
+        guard let ch = b.floatChannelData?[0], b.frameLength > 0 else { return 0 }
+        var sum: Float = 0
+        for i in 0..<Int(b.frameLength) { sum += ch[i] * ch[i] }
+        let rms = sqrt(sum / Float(b.frameLength))
+        // Speech sits around -50...-10 dB; map that to 0...1.
+        let db = 20 * log10(max(rms, 0.000_01))
+        return max(0, min(1, (db + 55) / 45))
+    }
+
+    nonisolated private static func convert(_ b: AVAudioPCMBuffer, with c: AVAudioConverter, to f: AVAudioFormat) -> AVAudioPCMBuffer? {
+        if b.format == f { return b }
+        let cap = AVAudioFrameCount(Double(b.frameLength) * f.sampleRate / b.format.sampleRate) + 16
+        guard let out = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: cap) else { return nil }
+        var fed = false
+        var err: NSError?
+        c.convert(to: out, error: &err) { _, status in
+            if fed {
+                status.pointee = .noDataNow
+                return nil
+            }
+            fed = true
+            status.pointee = .haveData
+            return b
+        }
+        return err == nil ? out : nil
+    }
+
+    struct Problem: LocalizedError {
+        var text: String
+        init(_ t: String) { text = t }
+        var errorDescription: String? { text }
+    }
+}

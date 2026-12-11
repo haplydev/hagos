@@ -1,0 +1,34 @@
+#!/bin/sh
+# Builds Hagos.app, the menu bar app, and puts it in ~/Applications.
+#   mac/build.sh [version]     (make mac does this)
+# It needs Xcode's Swift (macOS 26 SDK or newer). The app is signed ad hoc:
+# it runs on this Mac, and macOS asks for the microphone the first time
+# you dictate.
+set -eu
+cd "$(dirname "$0")"
+version=${1:-dev}
+dest=${HAGOS_APP_DIR:-$HOME/Applications}
+
+swift build -c release --product Hagos
+bin=$(swift build -c release --product Hagos --show-bin-path)/Hagos
+
+# Made next to the target and moved into place, so a running app is never
+# half replaced.
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+app="$tmp/Hagos.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$bin" "$app/Contents/MacOS/Hagos"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+# The plist's version is the commit's, like hagos --version.
+short=$(printf '%s' "$version" | sed 's/-.*//')
+sed -e "s|<string>VERSION</string>|<string>$short</string>|" Resources/Info.plist > "$app/Contents/Info.plist"
+codesign --force --sign - --identifier dev.hagos.mac "$app" >/dev/null
+
+mkdir -p "$dest"
+running=false
+if pgrep -xq Hagos; then running=true; pkill -x Hagos || true; fi
+rm -rf "$dest/Hagos.app"
+mv "$app" "$dest/Hagos.app"
+echo "Hagos.app is in $dest"
+if $running; then open "$dest/Hagos.app"; fi

@@ -24,10 +24,24 @@ png() {
 	magick "$tmp/shot.png" -crop "$1x$1+0+0" +repage -strip "PNG24:$tmp/$1.png"
 	rm -f "$tmp/shot.png"
 }
-for size in 16 32 48 180 512; do png "$size"; done
+for size in 16 32 48 180 512 824; do png "$size"; done
 magick "$tmp/48.png" "$tmp/32.png" "$tmp/16.png" "$tmp/favicon.ico"
 
+# The Mac app's icon: the mark with round corners and a soft shadow, 824px
+# on a 1024px canvas, as macOS draws app icons.
+magick -size 824x824 xc:none -fill white -draw "roundrectangle 0,0,823,823,185,185" "$tmp/mask.png"
+magick "$tmp/824.png" "$tmp/mask.png" -alpha off -compose CopyOpacity -composite "$tmp/rounded.png"
+magick -size 1024x1024 xc:none \( "$tmp/rounded.png" -background black -shadow 30x10+0+8 \) -gravity center -geometry +0+6 \
+	-compose over -composite "$tmp/rounded.png" -gravity center -compose over -composite "$tmp/1024.png"
+mkdir -p "$tmp/AppIcon.iconset"
+for s in 16 32 128 256 512; do
+	magick "$tmp/1024.png" -resize "${s}x${s}" "$tmp/AppIcon.iconset/icon_${s}x${s}.png"
+	magick "$tmp/1024.png" -resize "$((s * 2))x$((s * 2))" "$tmp/AppIcon.iconset/icon_${s}x${s}@2x.png"
+done
+iconutil -c icns "$tmp/AppIcon.iconset" -o "$tmp/AppIcon.icns"
+
 cp "$tmp/icon.svg" site/icon.svg
+cp "$tmp/AppIcon.icns" mac/Resources/AppIcon.icns
 cp "$tmp/favicon.ico" site/favicon.ico
 cp "$tmp/180.png" site/apple-touch-icon.png
 cp "$tmp/180.png" phone/icon-180.png

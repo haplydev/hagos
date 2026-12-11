@@ -1,0 +1,154 @@
+import AppKit
+import SwiftUI
+
+/// A floating panel with SwiftUI in it: no title bar, above other windows,
+/// on every Space, and it takes the keyboard without making Hagos the
+/// active app (like Spotlight), so the app you were in stays in front.
+/// Its top edge stays put while its content grows or shrinks.
+final class FloatingPanel: NSPanel {
+    /// Called when the panel loses the keyboard: a click outside, or another app.
+    var onResign: (() -> Void)?
+    /// Esc, when no view inside took it.
+    var onCancel: (() -> Void)?
+    /// The y of the top edge to keep, in screen coordinates.
+    var pinnedTop: CGFloat?
+
+    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200),
+                   styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+                   backing: .buffered, defer: true)
+        isFloatingPanel = true
+        level = .floating
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        isMovableByWindowBackground = false
+        backgroundColor = .clear
+        isOpaque = false
+        hasShadow = false // SwiftUI draws a softer one
+        hidesOnDeactivate = false
+        animationBehavior = .none
+        isReleasedWhenClosed = false
+        host.sizingOptions = [.intrinsicContentSize]
+        host.safeAreaRegions = []
+        contentView = host
+    }
+
+    /// Puts a new view in the panel. A new view each time it opens, so
+    /// its state and its pop-in start over.
+    func setRoot<V: View>(_ view: V) {
+        host.rootView = AnyView(view)
+    }
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func resignKey() {
+        super.resignKey()
+        if ProcessInfo.processInfo.environment["HAGOS_MAC_DEBUG"] != nil { NSLog("panel resignKey") }
+        onResign?()
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
+    }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(pinned(frameRect), display: flag)
+    }
+
+    override func setFrame(_ frameRect: NSRect, display displayFlag: Bool, animate animateFlag: Bool) {
+        super.setFrame(pinned(frameRect), display: displayFlag, animate: animateFlag)
+    }
+
+    private func pinned(_ r: NSRect) -> NSRect {
+        guard let top = pinnedTop else { return r }
+        var r = r
+        r.origin.y = top - r.height
+        return r
+    }
+
+    /// Shows the panel with its top-left at origin (screen coordinates,
+    /// top-left) and fades it in.
+    func present(topLeft: NSPoint) {
+        pinnedTop = topLeft.y
+        let size = contentView?.fittingSize ?? frame.size
+        setFrame(NSRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height), display: true)
+        alphaValue = 0
+        makeKeyAndOrderFront(nil)
+        if ProcessInfo.processInfo.environment["HAGOS_MAC_DEBUG"] != nil { NSLog("present window=\(windowNumber) \(frame)") }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.14
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            animator().alphaValue = 1
+        }
+    }
+
+    func dismiss(then: (() -> Void)? = nil) {
+        guard isVisible else { then?(); return }
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.12
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            self?.orderOut(nil)
+            self?.alphaValue = 1
+            then?()
+        })
+    }
+
+    /// The screen with the mouse: where you are working.
+    static var activeScreen: NSScreen {
+        let p = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+}
+
+/// The panels' surface: Liquid Glass on a rounded card, with a hairline and
+/// a soft shadow.
+struct PanelSurface: ViewModifier {
+    var radius: CGFloat = 22
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                // The board under the glass: deep, like the mark's tile.
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(LinearGradient(colors: [Theme.boardTop.opacity(0.55), Theme.board.opacity(0.7)],
+                                         startPoint: .top, endPoint: .bottom))
+            }
+            .glassEffect(.regular.tint(Theme.board.opacity(0.35)), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0.04)],
+                                                 startPoint: .top, endPoint: .bottom), lineWidth: 0.75)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .shadow(color: .black.opacity(0.45), radius: 30, y: 16)
+            .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+            // Dark always: the Hagos board, and status colors that read on it.
+            .environment(\.colorScheme, .dark)
+            // Room for the shadow inside the window, which has none of its own.
+            .padding(36)
+    }
+}
+
+extension View {
+    func panelSurface(radius: CGFloat = 22) -> some View { modifier(PanelSurface(radius: radius)) }
+}
+
+/// Pops in like a sheet: a little scale and fade, once.
+struct PopIn: ViewModifier {
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(shown ? 1 : 0.965, anchor: .top)
+            .opacity(shown ? 1 : 0)
+            .onAppear { withAnimation(Theme.snappy) { shown = true } }
+    }
+}
+
+extension View {
+    func popIn() -> some View { modifier(PopIn()) }
+}

@@ -1,0 +1,378 @@
+import AppKit
+import ServiceManagement
+import SwiftUI
+
+@main
+enum Main {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory) // menu bar only, no Dock icon
+        app.run()
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let store = Store()
+    let prompter = PrompterModel()
+    private var item: NSStatusItem!
+    private let statusPanel = FloatingPanel()
+    private let prompterPanel = FloatingPanel()
+    private let replyPanel = FloatingPanel()
+    private let toastPanel = FloatingPanel()
+    private var reply: ReplyModel?
+    private var promptKey: HotKey?
+    private var replyKey: HotKey?
+    private var holdTimer: Timer?
+    private var holding = false
+    private var toastTimer: Timer?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.target = self
+        item.button?.action = #selector(toggleStatus)
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        updateIcon()
+
+        statusPanel.onResign = { [weak self] in self?.hideStatus() }
+        statusPanel.onCancel = { [weak self] in self?.hideStatus() }
+        prompterPanel.onResign = { [weak self] in self?.hidePrompter() }
+        prompterPanel.onCancel = { [weak self] in self?.hidePrompter() }
+        replyPanel.onResign = { [weak self] in self?.hideReply() }
+        replyPanel.onCancel = { [weak self] in self?.hideReply() }
+
+        store.onChange = { [weak self] in self?.updateIcon() }
+        store.onNewlyBlocked = { [weak self] agents in self?.announce(agents) }
+        store.start()
+
+        // Hold the prompt shortcut to talk: a short press opens the
+        // prompter, a long one opens it listening until you let go.
+        let pk = HotKey(.prompt)
+        pk.onPress = { [weak self] in self?.promptPressed() }
+        pk.onRelease = { [weak self] in self?.promptReleased() }
+        promptKey = pk
+        let rk = HotKey(.reply)
+        rk.onPress = { [weak self] in self?.openNextReply() }
+        replyKey = rk
+
+        // HAGOS_MAC_SHOW opens a panel at once, for screenshots while working on the app.
+        if let show = ProcessInfo.processInfo.environment["HAGOS_MAC_SHOW"] {
+            Task {
+                await store.refresh()
+                try? await Task.sleep(for: .seconds(1)) // the menu bar places the icon first
+                switch show {
+                case "status": showStatus()
+                case "prompter": showPrompter()
+                case "reply": openNextReply()
+                case "toast": announce(store.blocked)
+                default: break
+                }
+            }
+        }
+    }
+
+    // MARK: Menu bar icon
+
+    private func updateIcon() {
+        let lit = !store.blocked.isEmpty
+        item.button?.image = MenuBarIcon.image(lit: lit, offline: store.error != nil)
+        item.button?.toolTip = store.error?.localizedDescription ?? (lit ? "\(store.blocked.count) agent(s) need you" : "Hagos")
+    }
+
+    // MARK: Status panel
+
+    @objc private func toggleStatus() {
+        // A click on the icon while the panel is open first takes the
+        // keyboard from the panel, which hides it; that click must not
+        // open it again.
+        if statusPanel.isVisible { hideStatus(); return }
+        if let at = statusHiddenAt, Date().timeIntervalSince(at) < 0.3 { return }
+        showStatus()
+    }
+
+    private var statusHiddenAt: Date?
+
+    private func showStatus() {
+        hideToast()
+        store.watchers += 1
+        Task { await store.refresh() }
+        statusPanel.setRoot(StatusView(
+            store: store,
+            newWork: { [weak self] in self?.hideStatus(); self?.showPrompter() },
+            open: { [weak self] a in self?.hideStatus(); self?.showReply(a.pane) },
+            focus: { [weak self] a in self?.hideStatus(); self?.focusInHerdr(a) },
+            promptKey: HotKey.Combo.prompt.label
+        ))
+        guard let button = item.button, let bw = button.window else { return }
+        let b = bw.convertToScreen(button.convert(button.bounds, to: nil))
+        let size = statusPanel.contentView?.fittingSize ?? NSSize(width: 472, height: 400)
+        let screen = bw.screen ?? FloatingPanel.activeScreen
+        var x = b.midX - size.width / 2
+        x = min(max(x, screen.visibleFrame.minX - 30), screen.visibleFrame.maxX - size.width + 30)
+        statusPanel.present(topLeft: NSPoint(x: x, y: b.minY + 36 - 6))
+        item.button?.highlight(true)
+    }
+
+    private func hideStatus() {
+        guard statusPanel.isVisible else { return }
+        store.watchers = max(0, store.watchers - 1)
+        item.button?.highlight(false)
+        statusHiddenAt = Date()
+        statusPanel.dismiss()
+    }
+
+    // MARK: Prompter
+
+    private func promptPressed() {
+        if !prompterPanel.isVisible { showPrompter() }
+        holding = false
+        holdTimer = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.prompterPanel.isVisible else { return }
+                self.holding = true
+                self.prompter.dictation.start()
+            }
+        }
+    }
+
+    private func promptReleased() {
+        let wasHolding = holding
+        holdTimer?.invalidate()
+        holdTimer = nil
+        holding = false
+        if wasHolding {
+            // Let go: stop listening, keep the text to read over and send.
+            prompter.dictation.stop()
+        } else if prompterPanel.isVisible, prompterPanel.alphaValue == 1, prompterOpenedAt.map({ Date().timeIntervalSince($0) > 0.4 }) == true {
+            hidePrompter()
+        }
+    }
+
+    private var prompterOpenedAt: Date?
+
+    func showPrompter() {
+        hideStatus()
+        hideReply()
+        guard !prompterPanel.isVisible else { prompterPanel.makeKeyAndOrderFront(nil); return }
+        prompter.error = nil
+        store.watchers += 1
+        prompterPanel.setRoot(PrompterView(
+            model: prompter, store: store,
+            close: { [weak self] in self?.hidePrompter() },
+            started: { [weak self] _ in self?.hidePrompter(); self?.showStartedToast() }
+        ))
+        prompterPanel.present(topLeft: centeredTop(for: prompterPanel))
+        prompterOpenedAt = Date()
+    }
+
+    private func hidePrompter() {
+        guard prompterPanel.isVisible else { return }
+        if prompter.dictation.listening { prompter.dictation.stop() }
+        store.watchers = max(0, store.watchers - 1)
+        prompterPanel.dismiss()
+    }
+
+    private func centeredTop(for panel: FloatingPanel) -> NSPoint {
+        let screen = FloatingPanel.activeScreen.visibleFrame
+        let size = panel.contentView?.fittingSize ?? NSSize(width: 772, height: 200)
+        return NSPoint(x: screen.midX - size.width / 2, y: screen.maxY - screen.height * 0.2 + 36)
+    }
+
+    // MARK: Reply
+
+    private func openNextReply() {
+        if replyPanel.isVisible { hideReply(); return }
+        if let a = store.blocked.first {
+            showReply(a.pane)
+        } else {
+            // Nobody waits: the overview is the next best thing.
+            showStatus()
+        }
+    }
+
+    func showReply(_ pane: String) {
+        hideToast()
+        hidePrompter()
+        let wasOpen = replyPanel.isVisible
+        let model = reply ?? ReplyModel(pane: pane)
+        reply = model
+        if wasOpen {
+            model.show(pane, store: store)
+            replyPanel.makeKeyAndOrderFront(nil)
+            return
+        }
+        model.pane = pane
+        model.screen = Screen()
+        model.text = ""
+        model.error = nil
+        model.follow(store)
+        store.watchers += 1
+        replyPanel.setRoot(ReplyView(
+            model: model, store: store,
+            close: { [weak self] in self?.hideReply() },
+            focusInHerdr: { [weak self] a in self?.hideReply(); self?.focusInHerdr(a) }
+        ))
+        replyPanel.present(topLeft: centeredTop(for: replyPanel))
+    }
+
+    private func hideReply() {
+        guard replyPanel.isVisible else { return }
+        reply?.stop()
+        store.watchers = max(0, store.watchers - 1)
+        replyPanel.dismiss()
+    }
+
+    // MARK: Toasts
+
+    /// An agent started to need you: light the lamp, and show a small card
+    /// under the icon that opens the reply. The watch service sends the
+    /// macOS notification; this is the quick way to answer.
+    private func announce(_ agents: [Agent]) {
+        updateIcon()
+        guard !replyPanel.isVisible, !prompterPanel.isVisible, !statusPanel.isVisible else { return }
+        guard UserDefaults.standard.object(forKey: "toasts") as? Bool ?? true else { return }
+        showToast(ToastView(
+            title: agents.count == 1 ? "\(agents[0].title) needs you" : "\(agents.count) agents need you",
+            detail: agents.count == 1 ? agents[0].description : agents.map(\.title).joined(separator: ", "),
+            key: HotKey.Combo.reply.label,
+            tint: Theme.blocked,
+            icon: "hand.raised.fill",
+            tap: { [weak self] in self?.showReply(agents[0].pane) },
+            dismiss: { [weak self] in self?.hideToast() }
+        ), seconds: 9)
+    }
+
+    private func showStartedToast() {
+        guard let s = store.starts.first else { return }
+        showToast(ToastView(
+            title: "Starting", detail: s.text, key: nil, tint: Theme.lamp, icon: "bolt.fill",
+            tap: { [weak self] in self?.hideToast(); self?.showStatus() },
+            dismiss: { [weak self] in self?.hideToast() }
+        ), seconds: 3.5)
+    }
+
+    private func showToast<V: View>(_ view: V, seconds: Double) {
+        toastTimer?.invalidate()
+        toastPanel.setRoot(view)
+        guard let button = item.button, let bw = button.window else { return }
+        let b = bw.convertToScreen(button.convert(button.bounds, to: nil))
+        let size = toastPanel.contentView?.fittingSize ?? NSSize(width: 400, height: 120)
+        let screen = (bw.screen ?? FloatingPanel.activeScreen).visibleFrame
+        let x = min(b.midX - size.width / 2, screen.maxX - size.width + 30)
+        toastPanel.pinnedTop = b.minY + 36 - 6
+        toastPanel.setFrame(NSRect(x: x, y: b.minY + 30 - size.height, width: size.width, height: size.height), display: true)
+        toastPanel.alphaValue = 0
+        toastPanel.orderFrontRegardless() // shown, but the keyboard stays where it is
+        if ProcessInfo.processInfo.environment["HAGOS_MAC_DEBUG"] != nil { NSLog("present window=\(toastPanel.windowNumber)") }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.18
+            toastPanel.animator().alphaValue = 1
+        }
+        toastTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hideToast() }
+        }
+    }
+
+    private func hideToast() {
+        toastTimer?.invalidate()
+        toastPanel.dismiss()
+    }
+
+    // MARK: Herdr
+
+    /// hagos go: focus the agent's workspace in Herdr.
+    func focusInHerdr(_ a: Agent) {
+        let name = a.machine.isEmpty ? a.title : "\(a.title)@\(a.machine)"
+        HagosCLI.run(["go", name])
+    }
+}
+
+enum HagosCLI {
+    /// The hagos binary: where make install puts it, else on PATH.
+    static var path: String {
+        let local = NSHomeDirectory() + "/.local/bin/hagos"
+        if FileManager.default.isExecutableFile(atPath: local) { return local }
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin"] where FileManager.default.isExecutableFile(atPath: dir + "/hagos") {
+            return dir + "/hagos"
+        }
+        return local
+    }
+
+    static func run(_ args: [String]) {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+    }
+}
+
+enum LoginItem {
+    @MainActor static var binding: Binding<Bool> {
+        Binding(
+            get: { SMAppService.mainApp.status == .enabled },
+            set: { on in
+                if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
+            }
+        )
+    }
+}
+
+struct ToastView: View {
+    var title: String
+    var detail: String
+    var key: String?
+    var tint: Color
+    var icon: String
+    var tap: () -> Void
+    var dismiss: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: tap) {
+            HStack(spacing: 11) {
+                ZStack {
+                    Circle().fill(tint.opacity(0.18))
+                    Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
+                }
+                .frame(width: 30, height: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    if !detail.isEmpty {
+                        Text(detail).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 6)
+                if let key {
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text("Reply").font(.system(size: 11, weight: .semibold)).foregroundStyle(tint)
+                        KeyCap(text: key)
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(width: 340)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            if hover {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                        .frame(width: 16, height: 16)
+                        .background(Circle().fill(.regularMaterial))
+                }
+                .buttonStyle(.plain)
+                .offset(x: -6, y: 6)
+                .transition(.opacity)
+            }
+        }
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+        .panelSurface(radius: 18)
+        .popIn()
+    }
+}
