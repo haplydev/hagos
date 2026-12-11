@@ -153,7 +153,7 @@ struct PrompterView: View {
         .animation(Theme.snappy, value: model.error)
         .onChange(of: model.dictation.final) { _, _ in
             // Final words go in the draft at once, so you can edit them.
-            if model.dictation.phase != .preparing { model.takeDictation() }
+            model.takeDictation()
         }
     }
 

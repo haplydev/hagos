@@ -61,7 +61,8 @@ final class Dictation {
         guard !listening else { return }
         session += 1
         let id = session
-        final = ""
+        // Not final: words from the last session may not be taken yet. The
+        // views take final and empty it.
         volatile = ""
         phase = .preparing
         Task {
