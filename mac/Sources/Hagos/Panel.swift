@@ -1,6 +1,34 @@
 import AppKit
 import SwiftUI
 
+/// A hosting view that makes its window follow its size. Content that
+/// comes after the panel opened (the machines, the usage, a new agent)
+/// would else be cut off: a window does not grow by itself for its
+/// content view's intrinsic size.
+final class FittingHostingView: NSHostingView<AnyView> {
+    private var fitting = false
+
+    override func invalidateIntrinsicContentSize() {
+        super.invalidateIntrinsicContentSize()
+        guard !fitting else { return }
+        fitting = true
+        // After this layout pass: asking for the size inside it lays out again.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.fitting = false
+            self.fitWindow()
+        }
+    }
+
+    func fitWindow() {
+        guard let w = window, w.isVisible else { return }
+        let size = fittingSize
+        guard size.width > 0, size.height > 0, size != w.frame.size else { return }
+        // FloatingPanel keeps the top edge where it is.
+        w.setFrame(NSRect(origin: w.frame.origin, size: size), display: true)
+    }
+}
+
 /// A floating panel with SwiftUI in it: no title bar, above other windows,
 /// on every Space, and it takes the keyboard without making Hagos the
 /// active app (like Spotlight), so the app you were in stays in front.
@@ -13,7 +41,7 @@ final class FloatingPanel: NSPanel {
     /// The y of the top edge to keep, in screen coordinates.
     var pinnedTop: CGFloat?
 
-    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    private let host = FittingHostingView(rootView: AnyView(EmptyView()))
 
     init() {
         super.init(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200),

@@ -14,14 +14,14 @@ SwiftUI and AppKit, no other packages. macOS 26 or newer (Liquid Glass, and `Dic
 | File | What is in it |
 |---|---|
 | `App.swift` | The status item, the panels, the hot keys (`⌥⇧Space`, `⌥⇧A`), the cards under the icon |
-| `Store.swift` | Polls the watch service: every 2s while a panel is open, else every 5s |
+| `Store.swift` | Polls the watch service: every 2s while a panel is open, else every 5s. Machines and plan limits only while a panel is open |
 | `Client.swift`, `Models.swift` | The phone app's API, with the Mac key (`~/.local/state/hagos/mac-key`) |
 | `PrompterView.swift` | New work |
 | `ReplyView.swift` | An agent's terminal, its keys and the reply box |
-| `StatusView.swift` | Machines and agents |
+| `StatusView.swift` | Machines, plan limits (`api/usage`) and agents |
 | `Dictation.swift` | Microphone to text, on the Mac |
 | `PromptEditor.swift` | The text box (NSTextView): `⏎` sends, `⇧⏎` new line, dictated words shown lighter until final (typing goes before them) |
-| `Panel.swift`, `Theme.swift` | The floating panel, the glass, colors, the mark |
+| `Panel.swift`, `Theme.swift` | The floating panel (it grows and shrinks with its content, top edge fixed), the glass, colors, the mark |
 
 To work on the look without a watch service, run it against a fake API:
 
