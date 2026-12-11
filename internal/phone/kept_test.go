@@ -41,7 +41,7 @@ func TestKeptSurvivesPanics(t *testing.T) {
 	if v := c.get(time.Minute, boom); v != 7 {
 		t.Errorf("got %d while refreshing, want the old 7", v)
 	}
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		c.mu.Lock()
 		busy := c.busy
 		c.mu.Unlock()
@@ -66,7 +66,7 @@ func TestKeptSurvivesPanics(t *testing.T) {
 	c.at = time.Now().Add(-time.Hour)
 	c.mu.Unlock()
 	c.get(time.Minute, func() int { return 8 })
-	for i := 0; i < 200; i++ {
+	for range 200 {
 		if v := c.get(time.Hour, func() int { return 9 }); v == 8 {
 			return
 		}
