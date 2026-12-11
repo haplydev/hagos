@@ -29,13 +29,14 @@ const (
 	OldRepoConfigFile = ".agentctl.toml"
 )
 
-// RepoConfigNames are the names a repo's own config can have, the one
-// that is read first.
-var RepoConfigNames = []string{RepoConfigFile, DotRepoConfigFile, OldRepoConfigFile}
+// repoConfigNames are the names a repo's own config can have, in the order
+// they are looked for. Only the first one that is there is read.
+var repoConfigNames = []string{RepoConfigFile, DotRepoConfigFile, OldRepoConfigFile}
 
-// IsRepoConfigName reports whether name is one of RepoConfigNames.
+// IsRepoConfigName reports whether name is one of the names of a repo's own
+// config: hagos.toml, .hagos.toml or .agentctl.toml.
 func IsRepoConfigName(name string) bool {
-	return slices.Contains(RepoConfigNames, name)
+	return slices.Contains(repoConfigNames, name)
 }
 
 // Getenv is os.Getenv for a HAGOS_ variable. When it is not set, it reads
@@ -64,8 +65,8 @@ func OldEnvName(key string) string {
 	return ""
 }
 
-// RepoConfigPath is the repo config file in primary: the first of
-// RepoConfigNames that is there (hagos.toml, then .hagos.toml, then the old
+// RepoConfigPath is the repo config file in primary: the first one that is
+// there (hagos.toml, then .hagos.toml, then the old
 // .agentctl.toml). When none is, it is hagos.toml, the name a new one gets.
 func RepoConfigPath(primary string) string {
 	if found := RepoConfigFiles(primary); len(found) > 0 {
@@ -74,16 +75,16 @@ func RepoConfigPath(primary string) string {
 	return filepath.Join(primary, RepoConfigFile)
 }
 
-// RepoConfigFiles are the repo config files in primary, in the order of
-// RepoConfigNames. Only the first is read; the others are not.
+// RepoConfigFiles are the repo config files in primary, in the order they
+// are looked for. Only the first is read; the others are not.
 func RepoConfigFiles(primary string) []string {
 	var found []string
-	for _, name := range RepoConfigNames {
+	for _, name := range repoConfigNames {
 		p := filepath.Join(primary, name)
 		// A folder by that name is not a config file. Anything else that
 		// is there counts, so a file that cannot be read is not skipped
 		// for the next name without a word.
-		if info, err := os.Stat(p); err == nil && !info.IsDir() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if info, err := os.Stat(p); (err == nil && !info.IsDir()) || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
 			found = append(found, p)
 		}
 	}
