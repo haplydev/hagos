@@ -35,6 +35,7 @@ if pgrep -xq Hagos; then running=true; pkill -x Hagos || true; fi
 if [ -e "$dest/Hagos.app" ]; then mv "$dest/Hagos.app" "$tmp/old.app"; fi
 if ! mv "$app" "$dest/Hagos.app"; then
 	if [ -e "$tmp/old.app" ]; then mv "$tmp/old.app" "$dest/Hagos.app"; fi
+	if $running; then open "$dest/Hagos.app"; fi
 	exit 1
 fi
 echo "Hagos.app is in $dest"
