@@ -231,6 +231,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// macOS notification; this is the quick way to answer.
     private func announce(_ agents: [Agent]) {
         updateIcon()
+        guard !agents.isEmpty else { return }
         guard !replyPanel.isVisible, !prompterPanel.isVisible, !statusPanel.isVisible else { return }
         guard UserDefaults.standard.object(forKey: "toasts") as? Bool ?? true else { return }
         showToast(ToastView(

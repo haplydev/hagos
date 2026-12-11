@@ -90,17 +90,22 @@ final class Store {
     }
 
     private func followStarts() async {
-        for i in starts.indices.reversed() {
-            let it = starts[i]
+        // By id, not index: a start can be dismissed while we wait for the
+        // service.
+        for it in starts {
+            let age = Date().timeIntervalSince(it.at)
             if let j = it.job, j.finished {
                 // Keep a finished start a while, so you see it went.
-                if Date().timeIntervalSince(it.at) > 12 { starts.remove(at: i) }
+                if age > 12 { dismissStart(it.id) }
                 continue
             }
-            if let j = try? await client.job(it.id) {
-                starts[i].job = j
-                if j.finished { starts[i].at = Date() }
-            }
+            // A job the service never finishes (or forgot) must not keep
+            // the poll fast for ever.
+            if age > 15 * 60 { dismissStart(it.id); continue }
+            guard let j = try? await client.job(it.id),
+                  let i = starts.firstIndex(where: { $0.id == it.id }) else { continue }
+            starts[i].job = j
+            if j.finished { starts[i].at = Date() }
         }
     }
 
