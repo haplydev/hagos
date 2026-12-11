@@ -226,8 +226,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Toasts
 
     /// An agent started to need you: light the lamp, and show a small card
-    /// under the icon that opens the reply. The watch service sends the
-    /// macOS notification; this is the quick way to answer.
+    /// under the icon that goes to the agent in Herdr. The watch service
+    /// sends the macOS notification.
     private func announce(_ agents: [Agent]) {
         updateIcon()
         guard !agents.isEmpty else { return }

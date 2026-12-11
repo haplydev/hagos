@@ -303,7 +303,7 @@ struct AgentRow: View {
                 if hover {
                     Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
                 } else if blocked {
-                    Text("Reply").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.blocked)
+                    Text("Needs you").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.blocked)
                 } else if let t = agent.started {
                     Text(t, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.system(size: 10.5, weight: .medium))
