@@ -64,7 +64,9 @@ func setupCmd(args []string) error {
 		step("the watch service", startWatchAgain())
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	out, _ := exec.CommandContext(ctx, "herdr", "machine", "list", "--json").Output()
+	cmd := exec.CommandContext(ctx, "herdr", "machine", "list", "--json")
+	cmd.WaitDelay = time.Second // a child that holds stdout open does not keep us waiting
+	out, _ := cmd.Output()
 	cancel()
 	if strings.Contains(string(out), `"id"`) {
 		fmt.Println("Your other machines may still run the old Hagos: hagos machine sync --all")
