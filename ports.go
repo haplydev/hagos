@@ -296,8 +296,7 @@ func parseLsofCwds(out []byte) map[string]string {
 
 // listeners finds the processes listening on TCP ports and their working
 // folders. netstat finds the listeners quickly; lsof then only looks up the
-// working folders of those processes. Some macOS versions (27) give no
-// sockets in netstat; then lsof finds the listeners too.
+// working folders of those processes.
 func listeners() []listener {
 	if onLinux() {
 		return procListeners()
@@ -305,7 +304,9 @@ func listeners() []listener {
 	return macListeners()
 }
 
-// macListeners is listeners() for macOS.
+// macListeners is listeners() for macOS. netstat on macOS 27 lists no
+// sockets at all; then lsof finds the listeners too (slower, and only the
+// user's own processes unless run as root).
 func macListeners() []listener {
 	var byPID portsByPID
 	if out, err := runOutput("netstat", "-anv", "-p", "tcp"); err == nil {
