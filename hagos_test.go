@@ -934,12 +934,20 @@ func TestWhoAnswers(t *testing.T) {
 		{"::1", "::1"},
 		{"::1", "localhost"}, // Vite on ::1 only, behind the watch proxy
 	}
+	ran := 0
 	for _, c := range cases {
+		if c.dial == "localhost" {
+			if ips, _ := net.LookupHost("localhost"); !slices.Contains(ips, "::1") {
+				t.Logf("skip localhost: it does not resolve to ::1 here (%v)", ips)
+				continue
+			}
+		}
 		ln, err := net.Listen("tcp", net.JoinHostPort(c.listen, "0"))
 		if err != nil {
 			t.Logf("skip %s: %v", c.listen, err)
 			continue
 		}
+		ran++
 		go func() {
 			for {
 				conn, err := ln.Accept()
@@ -980,6 +988,9 @@ func TestWhoAnswers(t *testing.T) {
 		if l, ok := whoAnswers(c.dial, port); ok {
 			t.Errorf("%s, nothing listens: whoAnswers = %v, want not ok", c.dial, l)
 		}
+	}
+	if ran == 0 {
+		t.Skip("could not listen on a local port")
 	}
 }
 
