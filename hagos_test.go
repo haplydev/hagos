@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -882,6 +883,9 @@ func fakeCommands(t *testing.T, outs map[string]string, errs map[string]error) *
 		if name == "lsof" && slices.Contains(args, "cwd") {
 			key = "lsof cwd"
 		}
+		if name == "lsof" && slices.ContainsFunc(args, func(a string) bool { return strings.HasPrefix(a, "-iTCP@") }) {
+			key = "lsof @"
+		}
 		return []byte(outs[key]), errs[key]
 	}
 	t.Cleanup(func() { runOutput = old })
@@ -894,10 +898,14 @@ func TestMacListeners(t *testing.T) {
 	for _, netstatErr := range []error{nil, errors.New("exit status 1")} {
 		calls := fakeCommands(t, map[string]string{"netstat": "Active Internet connections\n", "lsof": lsofListenOut, "lsof cwd": cwds},
 			map[string]error{"netstat": netstatErr})
-		got := macListeners()
+		got, partial := macListeners()
 		want := []listener{{4242, "/r/.worktrees/a", []int{4050, 5174}}, {71362, "/", []int{631}}}
 		if fmt.Sprint(got) != fmt.Sprint(want) {
 			t.Errorf("netstat err %v: macListeners = %v, want %v", netstatErr, got, want)
+		}
+		// Without root, lsof leaves out other users' and root's listeners.
+		if partial != (os.Geteuid() != 0) {
+			t.Errorf("partial = %v", partial)
 		}
 		if len(*calls) != 3 || !strings.HasSuffix((*calls)[2], "-p 4242,71362 -Fpn") {
 			t.Errorf("calls = %q", *calls)
@@ -909,13 +917,89 @@ func TestMacListeners(t *testing.T) {
 	// netstat works: lsof only looks up the folders.
 	netstat := "tcp46      0      0  *.8081                 *.*                    LISTEN                 0            0  131072  131072           caddy:4242   00100 00000006 0000000000610ef9 00000001 00000800      1      0 000000\n"
 	calls := fakeCommands(t, map[string]string{"netstat": netstat, "lsof": lsofListenOut, "lsof cwd": cwds}, nil)
-	if got := macListeners(); fmt.Sprint(got) != fmt.Sprint([]listener{{4242, "/r/.worktrees/a", []int{8081}}}) || len(*calls) != 2 {
-		t.Errorf("with netstat: %v, calls %q", got, *calls)
+	if got, partial := macListeners(); fmt.Sprint(got) != fmt.Sprint([]listener{{4242, "/r/.worktrees/a", []int{8081}}}) || partial || len(*calls) != 2 {
+		t.Errorf("with netstat: %v, partial %v, calls %q", got, partial, *calls)
 	}
 	// Nothing listens: no cwd lookup.
 	calls = fakeCommands(t, map[string]string{}, map[string]error{"lsof": errors.New("exit status 1")})
-	if got := macListeners(); got != nil || len(*calls) != 2 {
+	if got, _ := macListeners(); got != nil || len(*calls) != 2 {
 		t.Errorf("nothing listens: %v, calls %q", got, *calls)
+	}
+}
+
+func TestWhoAnswers(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	// lsof as it answers on a real system: our side, then the server's.
+	answer := func(server string) {
+		old := runOutput
+		runOutput = func(name string, args ...string) ([]byte, error) {
+			if slices.Contains(args, "cwd") {
+				return []byte("p4242\nfcwd\nn/r/.worktrees/a\n"), nil
+			}
+			local := strings.TrimPrefix(args[len(args)-2], "-iTCP@127.0.0.1:")
+			out := fmt.Sprintf("p%d\nf3\nn127.0.0.1:%s->127.0.0.1:%d\n", os.Getpid(), local, port)
+			if server != "" {
+				out += fmt.Sprintf("p%s\nf7\nn127.0.0.1:%d->127.0.0.1:%s\n", server, port, local)
+			}
+			return []byte(out), nil
+		}
+		t.Cleanup(func() { runOutput = old })
+	}
+	answer("4242")
+	if l, ok := whoAnswers(port); !ok || fmt.Sprint(l) != fmt.Sprint(listener{4242, "/r/.worktrees/a", []int{port}}) {
+		t.Errorf("whoAnswers = %v, %v", l, ok)
+	}
+	// The process that accepted is hidden (root's): only our side shows.
+	answer("")
+	if l, ok := whoAnswers(port); ok {
+		t.Errorf("hidden answerer: whoAnswers = %v, want not ok", l)
+	}
+	ln.Close()
+	if l, ok := whoAnswers(port); ok {
+		t.Errorf("nothing listens: whoAnswers = %v, want not ok", l)
+	}
+}
+
+func TestAppAnswers(t *testing.T) {
+	wt := "/r/.worktrees/a"
+	ls := []listener{{4242, wt, []int{4050}}} // the app on ::1, say
+	var asked int
+	answers := func(l listener, ok bool) {
+		old := whoAnswersFn
+		whoAnswersFn = func(port int) (listener, bool) { asked++; return l, ok }
+		t.Cleanup(func() { whoAnswersFn = old })
+	}
+	answers(listener{}, false) // a hidden process holds 127.0.0.1:4050
+	if !appAnswers(ls, false, wt, nil, 4050) || asked != 0 {
+		t.Error("a full list should be enough")
+	}
+	if appAnswers(ls, true, wt, nil, 4050) {
+		t.Error("partial list: shared a port a hidden process answers on")
+	}
+	answers(listener{99, "/usr/local", []int{4050}}, true)
+	if appAnswers(ls, true, wt, nil, 4050) {
+		t.Error("partial list: shared a port another program answers on")
+	}
+	answers(listener{4242, wt, []int{4050}}, true)
+	if !appAnswers(ls, true, wt, nil, 4050) {
+		t.Error("partial list: refused the app that answers")
+	}
+	if appAnswers(ls, true, wt, nil, 5000) {
+		t.Error("nothing in the list listens on 5000")
 	}
 }
 

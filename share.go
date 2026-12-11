@@ -93,6 +93,24 @@ func tailscaleServed() (map[int]bool, error) {
 	return used, nil
 }
 
+// appAnswers tells whether the app in dir owns port (appOwnsPort). When the
+// listener list may leave out processes Hagos cannot see (lsof without root
+// on macOS 27), a hidden one could hold 127.0.0.1:port while the app is on
+// ::1; then the process that answers on 127.0.0.1 must be in dir too.
+func appAnswers(ls []listener, partial bool, dir string, skip []string, port int) bool {
+	if !appOwnsPort(ls, dir, skip, port) {
+		return false
+	}
+	if !partial {
+		return true
+	}
+	l, ok := whoAnswersFn(port)
+	return ok && appOwnsPort([]listener{l}, dir, skip, port)
+}
+
+// whoAnswersFn is whoAnswers; tests replace it.
+var whoAnswersFn = whoAnswers
+
 // appOwnsPort tells whether the app in dir owns port: a process working in
 // dir listens on it, and no other process does. A process in one of the
 // folders in skip is another (the main checkout holds the worktrees), and so
@@ -100,7 +118,8 @@ func tailscaleServed() (map[int]bool, error) {
 // tailnet, it checks this: the env file is the worktree's to edit, and could
 // name a port another program listens on. Any other listener counts, also
 // on another address: the app on ::1 or * must not stand in for a program
-// on 127.0.0.1, where tailscale serve goes.
+// on 127.0.0.1, where tailscale serve goes. ls must hold every listener;
+// see appAnswers when it may not.
 func appOwnsPort(ls []listener, dir string, skip []string, port int) bool {
 	inside := func(cwd, dir string) bool {
 		if cwd == "" {
@@ -327,7 +346,8 @@ func (a *app) share(args []string, on bool) error {
 			}
 		}
 	}
-	if !appOwnsPort(listeners(), t.path, skip, webPort) {
+	ls, partial := listeners()
+	if !appAnswers(ls, partial, t.path, skip, webPort) {
 		return fmt.Errorf("no program in %s listens on port %d (its %s), or another program listens there too; start its dev server first (hagos dev %s), then share it",
 			name, webPort, t.cfg.WebPort, name)
 	}
@@ -444,7 +464,8 @@ func (a *app) restartDev(t *target) error {
 			_ = a.h.TabClose(tab.TabID)
 		}
 	}
-	for _, l := range listeners() {
+	ls, _ := listeners() // only the worktree's own processes matter here
+	for _, l := range ls {
 		if l.cwd != t.path && !strings.HasPrefix(l.cwd, t.path+"/") {
 			continue
 		}
