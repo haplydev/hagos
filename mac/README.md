@@ -1,0 +1,30 @@
+# Hagos for the Mac
+
+The menu bar app. What it does for the user is in [docs/local-names-and-phone.md](../docs/local-names-and-phone.md#mac-app).
+
+```sh
+make mac        # build Hagos.app and put it in ~/Applications (restarts it if it runs)
+make mac-test   # the Swift tests
+```
+
+SwiftUI and AppKit, no other packages. macOS 26 or newer (Liquid Glass, and `DictationTranscriber` for dictation on the Mac).
+
+| File | What is in it |
+|---|---|
+| `App.swift` | The status item, the panels, the hot keys (`⌥⇧Space`, `⌥⇧A`), the cards under the icon |
+| `Store.swift` | Polls the watch service: every 2s while a panel is open, else every 5s |
+| `Client.swift`, `Models.swift` | The phone app's API, with the Mac key (`~/.local/state/hagos/mac-key`) |
+| `PrompterView.swift` | New work |
+| `ReplyView.swift` | An agent's terminal, its keys and the reply box |
+| `StatusView.swift` | Machines and agents |
+| `Dictation.swift` | Microphone to text, on the Mac |
+| `PromptEditor.swift` | The text box (NSTextView): `⏎` sends, `⇧⏎` new line, dictated words shown lighter until final |
+| `Panel.swift`, `Theme.swift` | The floating panel, the glass, colors, the mark |
+
+To work on the look without a watch service, run it against a fake API:
+
+```sh
+HAGOS_MAC_API=http://127.0.0.1:18399 XDG_STATE_HOME=/tmp/fake-state HAGOS_MAC_SHOW=status .build/debug/Hagos
+```
+
+`HAGOS_MAC_API` is the API's address (only 127.0.0.1 or localhost: the app never sends the key off the Mac), `XDG_STATE_HOME` where it reads `hagos/mac-key`, and `HAGOS_MAC_SHOW` opens a panel at start (`status`, `prompter`, `reply`, `toast`). `HAGOS_MAC_DEBUG=1` logs each panel's window number, for `screencapture -l`.

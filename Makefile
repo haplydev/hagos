@@ -147,8 +147,16 @@ og-image:
 		--window-size=1200,630 --virtual-time-budget=5000 \
 		--screenshot="$(CURDIR)/site/og-image.png" "file://$(CURDIR)/assets/og-image.html"
 
-# Every icon file (site/ and phone/), drawn from assets/icon.svg.
+# The Mac app (mac/): a menu bar app for new work, replies and status. It
+# goes to ~/Applications/Hagos.app. Needs Xcode (macOS 26 SDK or newer).
+mac:
+	mac/build.sh "$(VERSION)"
+
+mac-test:
+	cd mac && swift test
+
+# Every icon file (site/, phone/ and the Mac app), drawn from assets/icon.svg.
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
-.PHONY: install plugin dist sync test check fmt og-image icons
+.PHONY: install plugin dist sync test check fmt og-image icons mac mac-test

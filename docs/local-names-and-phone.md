@@ -56,3 +56,25 @@ The watch service runs the app on `127.0.0.1:8399`; `tailscale serve` puts it on
 The screen of an agent comes to the app as lines of text with colors, not as HTML, and the app puts it on the page as text. An agent on another machine gets its screen from that machine, so a machine that was taken over cannot run code in the app, where it could talk to all your agents.
 
 **Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `harness`, `model`, `effort`, `ship` = true to open a PR when done), then "Show Result".
+
+## Mac app
+
+A menu bar app for the Mac you sit at. `make mac` builds it and puts it in `~/Applications/Hagos.app` (needs Xcode with the macOS 26 SDK or newer, and macOS 26). Open it once; **Open at login** in its `⋯` menu starts it with the Mac. It talks to the watch service on this Mac (see the API below), so it needs no Tailscale and no `hagos phone`.
+
+- **The icon:** the Hagos mark. Its lamp turns blue when an agent needs you.
+- **Status:** click the icon. The machines (online or not, agents, load), then the agents by repo, what needs you first, with what they work on and their PR. Click an agent to reply to it. On hover, the window button shows it in Herdr (`hagos go`).
+- **New work:** `⌥⇧Space` opens the prompter from any app. Type what to do, or an issue ID or link, and press `⏎`. The chips pick the repo (Auto as on the phone), harness and model, effort, machine, and whether the agent opens a PR when done (`⌘⏎` starts with it on). `⇧⏎` makes a new line. Esc closes it and keeps the draft.
+- **Talk:** hold `⌥⇧Space` and talk; let go and read what it wrote, then `⏎`. Or press `⌘D` (or the microphone) in the prompter or the reply box. The text is made on the Mac by Apple's dictation, with punctuation; it listens in English, and the Mac's own language is one click away while it listens. macOS asks for the microphone the first time. macOS's own dictation (Fn twice) also works in the text boxes.
+- **Reply:** `⌥⇧A` opens the next agent that needs you, with the end of its terminal and a reply box. Type an answer and `⏎`; `⌘⏎` presses Enter in the agent (an empty `⏎` does nothing, so you do not approve by accident). The keys under the terminal press 1-3, y/n, arrows, Esc and Enter (`⌘1`, `⌘Y`, `⌘↑`, `⌘.` ...). `⌘[` and `⌘]` go to the other agents that need you. After a reply it goes on to the next one.
+- **When an agent needs you:** a small card under the icon says so; click it, or press `⌥⇧A`. The watch service's notification still comes too.
+
+## The API for programs on the Mac
+
+The Mac app, and other programs of yours on the Mac, use the phone app's API without Tailscale. The watch service makes a key when it starts, in `~/.local/state/hagos/mac-key` (only you can read it). A request to `http://127.0.0.1:8399/api/...` with `Authorization: Bearer <key>` gets in, with no path key and no Tailscale login. It must come from this Mac, to `127.0.0.1` or `localhost`, and a POST must be JSON. This is as safe as the path key: a program that can read the key can read your other files too. Delete the file and restart the watch service to make a new key.
+
+```sh
+curl -H "Authorization: Bearer $(cat ~/.local/state/hagos/mac-key)" http://127.0.0.1:8399/api/state
+```
+
+Next to what the phone uses, `GET /api/machines` gives every machine as `hagos machine list` shows it: `{"machines": [{"name", "local", "status", "via", "agents", "working", "maxAgents", "maxWorking", "load", "cpus", "version", "repos"}]}`. `status` is `online`, `offline`, `needs sync` or `no watch`, and `maxAgents`/`maxWorking` are 0 with no limit. A joined machine also has `member`, and `group` and `account` are there when set. The watch service asks the machines at most every 10 seconds; between that you get what it found last.
+
