@@ -90,12 +90,8 @@ func AgyLimitsFromStatusLine(data []byte, now time.Time) ([]PlanLimits, bool) {
 	})
 	limits := make([]PlanLimits, 0, len(pools))
 	for _, pool := range pools {
-		wins := slices.SortedFunc(maps.Values(byPool[pool]), func(a, b PlanWindow) int {
-			if d := windowMinutes(a.Name) - windowMinutes(b.Name); d != 0 {
-				return d
-			}
-			return strings.Compare(a.Name, b.Name)
-		})
+		wins := slices.Collect(maps.Values(byPool[pool]))
+		SortWindows(wins)
 		limits = append(limits, PlanLimits{
 			Tool:    ToolAntigravity,
 			Plan:    pool,

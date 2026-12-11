@@ -111,12 +111,7 @@ func LimitsFromHeaders(h http.Header, now time.Time) (PlanLimits, bool) {
 			l.Windows = append(l.Windows, *w)
 		}
 	}
-	slices.SortFunc(l.Windows, func(a, b PlanWindow) int {
-		if d := windowMinutes(a.Name) - windowMinutes(b.Name); d != 0 {
-			return d
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
+	SortWindows(l.Windows)
 	return l, len(l.Windows) > 0
 }
 

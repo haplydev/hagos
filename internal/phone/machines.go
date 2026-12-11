@@ -2,7 +2,6 @@ package phone
 
 import (
 	"net/http"
-	"sync"
 	"time"
 )
 
@@ -30,17 +29,6 @@ type MachineRow struct {
 // up to 8 seconds, and the Mac app asks every few seconds.
 const machinesTTL = 10 * time.Second
 
-// machineCache keeps the last answer of Deps.Machines.
-type machineCache struct {
-	mu   sync.Mutex
-	rows []MachineRow
-	at   time.Time
-	busy bool
-	// first makes calls that come before there is an answer wait for one
-	// fetch, not each do their own.
-	first sync.Mutex
-}
-
 // handleMachines gives the machines and how they are. The first call waits
 // for them; later ones get what is kept, and an old answer starts a new
 // look in the background.
@@ -52,31 +40,7 @@ func (rm *Server) machineRows() []MachineRow {
 	if rm.deps.Machines == nil {
 		return []MachineRow{}
 	}
-	c := &rm.machines
-	c.mu.Lock()
-	if c.rows == nil {
-		c.mu.Unlock()
-		c.first.Lock()
-		c.mu.Lock()
-		if c.rows == nil {
-			c.mu.Unlock()
-			rows := rm.fetchMachines()
-			c.mu.Lock()
-			c.rows, c.at = rows, time.Now()
-		}
-		c.first.Unlock()
-	} else if time.Since(c.at) > machinesTTL && !c.busy {
-		c.busy = true
-		go func() {
-			rows := rm.fetchMachines()
-			c.mu.Lock()
-			c.rows, c.at, c.busy = rows, time.Now(), false
-			c.mu.Unlock()
-		}()
-	}
-	rows := c.rows
-	c.mu.Unlock()
-	return rows
+	return rm.machines.get(machinesTTL, rm.fetchMachines)
 }
 
 func (rm *Server) fetchMachines() []MachineRow {

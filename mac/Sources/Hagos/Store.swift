@@ -8,6 +8,9 @@ import Observation
 final class Store {
     var state = AppState()
     var machines: [Machine] = []
+    /// This Mac's plan limits, as hagos usage shows them. Empty with an
+    /// older watch service.
+    var usage = UsageReply()
     var error: Client.Failure?
     var loaded = false
     /// Starts from this app that are not done yet, newest first.
@@ -24,6 +27,7 @@ final class Store {
     let client = Client()
     private var pollTask: Task<Void, Never>?
     private var machinesAt = Date.distantPast
+    private var usageAt = Date.distantPast
 
     struct StartItem: Identifiable, Equatable {
         var id: String
@@ -75,6 +79,13 @@ final class Store {
         if error == nil, watchers > 0, Date().timeIntervalSince(machinesAt) > 8 {
             machinesAt = Date()
             if let m = try? await client.machines(), m != machines { machines = m }
+        }
+        // The limits change as agents work. Reading them looks at every
+        // session log, so the watch service keeps them 30s: asking more
+        // often gets nothing new.
+        if error == nil, watchers > 0, Date().timeIntervalSince(usageAt) > 20 {
+            usageAt = Date()
+            if let u = try? await client.usage(), u != usage { usage = u }
         }
         await followStarts()
     }

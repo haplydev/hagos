@@ -83,6 +83,8 @@ struct Client: Sendable {
 
     func machines() async throws -> [Machine] { try await get("api/machines", as: MachinesReply.self).machines }
 
+    func usage() async throws -> UsageReply { try await get("api/usage", as: UsageReply.self) }
+
     func screen(_ pane: String) async throws -> Screen {
         try await get("api/agents/\(Self.escape(pane))/screen", as: Screen.self)
     }

@@ -95,6 +95,9 @@ type Deps struct {
 	// Machines are all machines and how they are, as hagos machine list
 	// shows them, for GET /api/machines. nil: none.
 	Machines func() []MachineRow
+	// Usage reads this machine's plan limits, as hagos usage shows them,
+	// for GET /api/usage. nil: none.
+	Usage func() []usage.PlanLimits
 	// Hooks serves /hooks/... for other programs, like a deploy tool. It
 	// has its own check (a token), not the tailnet login: HookGuard only
 	// does the Host and JSON checks. nil: no hooks.
@@ -131,7 +134,8 @@ type Server struct {
 
 	remote map[string]*remoteState // the agents of other machines, by machine
 
-	machines machineCache // GET /api/machines
+	machines kept[[]MachineRow] // GET /api/machines
+	usage    kept[UsageReply]   // GET /api/usage
 
 	// The open issues of each repo, for the overview (issues.go).
 	countsMu   sync.Mutex
@@ -258,6 +262,7 @@ func (rm *Server) Mux() *http.ServeMux {
 		m.HandleFunc("POST /api/plugins/{plugin}/actions/{action}", rm.deps.HandleAction)
 	}
 	m.HandleFunc("GET /api/machines", rm.handleMachines)
+	m.HandleFunc("GET /api/usage", rm.handleUsage)
 	m.HandleFunc("GET /api/merged", rm.handleMerged)
 	m.HandleFunc("GET /api/issues", rm.handleIssues)
 	m.HandleFunc("GET /api/issues/counts", rm.handleIssueCounts)

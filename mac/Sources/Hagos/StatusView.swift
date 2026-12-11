@@ -64,6 +64,9 @@ struct StatusView: View {
                 if !store.machines.isEmpty {
                     MachinesStrip(machines: store.machines)
                 }
+                if !store.usage.plans.isEmpty || !store.usage.hint.isEmpty {
+                    UsageSection(usage: store.usage)
+                }
                 if store.agents.isEmpty {
                     EmptyAgents(newWork: newWork, promptKey: promptKey)
                 } else {
@@ -76,6 +79,7 @@ struct StatusView: View {
             .padding(.bottom, 12)
             .animation(Theme.snappy, value: store.state.agents)
             .animation(Theme.snappy, value: store.starts)
+            .animation(Theme.snappy, value: store.usage)
         }
         .scrollIndicators(.never)
         .frame(maxHeight: 520)
@@ -215,16 +219,159 @@ struct LoadBar: View {
     var pressure: Double
 
     var body: some View {
+        Meter(fraction: pressure, color: pressure > 0.9 ? Theme.bad : pressure > 0.6 ? Theme.working : Theme.done)
+    }
+}
+
+/// A thin bar, filled to fraction (0...1; more is full).
+struct Meter: View {
+    var fraction: Double
+    var color: Color
+    /// The fill shown at 0, so the color is still seen. 0: none.
+    var least: CGFloat = 3
+
+    var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(.primary.opacity(0.1))
-                Capsule().fill(color).frame(width: max(3, g.size.width * min(1, pressure)))
+                Capsule().fill(color).frame(width: max(least, g.size.width * min(1, max(0, fraction))))
             }
         }
-        .animation(Theme.soft, value: pressure)
+        .animation(Theme.soft, value: fraction)
+    }
+}
+
+/// The plan limits, as at the top of hagos usage: a row per plan, a column
+/// per window (5 hours, week), each a bar with when it resets.
+struct UsageSection: View {
+    var usage: UsageReply
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            SectionTitle(text: "Usage")
+            // The bars go to 0 when a window resets, also while the panel
+            // stays open with nothing new from the watch service.
+            TimelineView(.periodic(from: .now, by: 30)) { tl in
+                card(now: tl.date)
+            }
+        }
     }
 
-    private var color: Color { pressure > 0.9 ? Theme.bad : pressure > 0.6 ? Theme.working : Theme.done }
+    private func card(now: Date) -> some View {
+        let columns = usage.windows
+        return VStack(alignment: .leading, spacing: 9) {
+            if !usage.plans.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
+                    GridRow {
+                        Color.clear.frame(width: 0, height: 0)
+                        ForEach(columns) { c in
+                            Text(c.title.uppercased())
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .tracking(0.5)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    ForEach(usage.plans) { p in
+                        GridRow(alignment: .top) {
+                            PlanTitle(plan: p, now: now)
+                            ForEach(columns) { c in
+                                if let w = p.window(c.name) {
+                                    WindowCell(window: w, now: now)
+                                } else {
+                                    Text("–").font(.system(size: 11)).foregroundStyle(.tertiary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if !usage.hint.isEmpty {
+                Text(usage.hint)
+                    .font(.system(size: 11))
+                    .foregroundStyle(usage.plans.isEmpty ? .secondary : .tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.primary.opacity(0.055)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.primary.opacity(0.06), lineWidth: 0.5))
+    }
+}
+
+private struct PlanTitle: View {
+    var plan: UsagePlan
+    var now: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(plan.title)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                // The bars give way, not the name: Antigravity (gemini).
+                .fixedSize()
+            if !plan.status.isEmpty {
+                Text(plan.status)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(plan.limited ? Theme.bad : Theme.working)
+                    .lineLimit(1)
+            } else if let seen = plan.seen {
+                Text("seen \(shortWhen(seen, now: now))")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+        }
+        .help(plan.seen.map { "Last seen \(shortWhen($0, now: now))" } ?? "")
+    }
+}
+
+private struct WindowCell: View {
+    var window: UsageWindow
+    var now: Date
+
+    var body: some View {
+        let used = window.used(at: now)
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                Meter(fraction: used / 100, color: color(used), least: 0)
+                    .frame(minWidth: 30, maxWidth: .infinity)
+                    .frame(height: 4)
+                Text("\(Int(used.rounded()))%")
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .frame(minWidth: 30, alignment: .trailing)
+            }
+            Text(resets)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .help(help)
+    }
+
+    private func color(_ used: Double) -> Color {
+        switch UsageWindow.level(used) {
+        case .ok: Theme.done
+        case .high: Theme.working
+        case .full: Theme.bad
+        }
+    }
+
+    private var resets: String {
+        if window.reset(at: now) { return "reset since" }
+        guard let t = window.resetsAt else { return " " }
+        return "resets \(shortWhen(t, now: now))"
+    }
+
+    private var help: String {
+        let base = String(format: "%.0f%% of the %@ limit used", window.used(at: now), window.title)
+        guard let t = window.resetsAt else { return base }
+        return window.reset(at: now) ? base + ", reset since" : base + ", resets " + shortWhen(t, now: now)
+    }
 }
 
 struct SectionTitle: View {

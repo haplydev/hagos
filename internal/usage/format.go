@@ -158,12 +158,41 @@ func bar(used float64) cell {
 	return cell{strings.Repeat("█", full) + strings.Repeat("░", n-full) + fmt.Sprintf(" %3.0f%%", used), style}
 }
 
-var windowTitles = map[string]string{"5h": "5 HOURS", "7d": "WEEK"}
+var windowTitles = map[string]string{"5h": "5 hours", "7d": "week"}
+
+// WindowTitle names a limit's window for people: 5 hours, week. Other
+// windows keep their name (1d).
+func WindowTitle(name string) string { return ord.Or(windowTitles[name], name) }
+
+// SortWindows puts the shortest window first: 5h before 7d.
+func SortWindows(ws []PlanWindow) {
+	slices.SortStableFunc(ws, func(a, b PlanWindow) int {
+		return ord.Or(ord.Compare(windowMinutes(a.Name), windowMinutes(b.Name)), strings.Compare(a.Name, b.Name))
+	})
+}
+
+// Title names the plan for people: Claude Code, Codex (plus).
+func (l PlanLimits) Title() string {
+	t := ord.Or(ToolTitles[l.Tool], l.Tool)
+	if l.Plan != "" {
+		t += " (" + l.Plan + ")"
+	}
+	return t
+}
 
 var limitStatus = map[string]string{
 	"allowed":         "",
 	"allowed_warning": "near the limit",
 	"rejected":        "limit reached",
+}
+
+// StatusText is a plan's status for people: "" when all is well, near the
+// limit, limit reached.
+func StatusText(status string) string {
+	if s, known := limitStatus[status]; known {
+		return s
+	}
+	return strings.ReplaceAll(status, "_", " ")
 }
 
 func limitsTable(limits []PlanLimits, wantAgy bool, now time.Time) *table {
@@ -178,7 +207,7 @@ func limitsTable(limits []PlanLimits, wantAgy bool, now time.Time) *table {
 	slices.SortFunc(windows, func(a, b string) int { return windowMinutes(a) - windowMinutes(b) })
 	t := &table{head: []string{"PLAN"}, right: []bool{false}}
 	for _, w := range windows {
-		t.head = append(t.head, ord.Or(windowTitles[w], strings.ToUpper(w)), "RESETS")
+		t.head = append(t.head, strings.ToUpper(WindowTitle(w)), "RESETS")
 		t.right = append(t.right, false, false)
 	}
 	t.head = append(t.head, "SEEN", "")
@@ -195,11 +224,7 @@ func limitsTable(limits []PlanLimits, wantAgy bool, now time.Time) *table {
 		t.rows = append(t.rows, missingRow(ToolClaude))
 	}
 	for _, l := range limits {
-		title := ToolTitles[l.Tool]
-		if l.Plan != "" {
-			title += " (" + l.Plan + ")"
-		}
-		r := []cell{c(title)}
+		r := []cell{c(l.Title())}
 		for _, name := range windows {
 			i := slices.IndexFunc(l.Windows, func(w PlanWindow) bool { return w.Name == name })
 			if i < 0 {
@@ -216,10 +241,7 @@ func limitsTable(limits []PlanLimits, wantAgy bool, now time.Time) *table {
 				r = append(r, bar(w.Used), c(FormatWhen(w.ResetsAt, now)))
 			}
 		}
-		status, known := limitStatus[l.Status]
-		if !known {
-			status = strings.ReplaceAll(l.Status, "_", " ")
-		}
+		status := StatusText(l.Status)
 		style := sgrYellow
 		if l.Status == "rejected" {
 			style = sgrRed

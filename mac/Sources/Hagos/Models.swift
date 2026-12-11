@@ -199,6 +199,159 @@ struct MachinesReply: Decodable {
     var machines: [Machine]
 }
 
+/// GET /api/usage: how much of each subscription's limits is used, as
+/// hagos usage shows it at the top.
+struct UsageReply: Decodable, Equatable {
+    var plans: [UsagePlan] = []
+    /// What to do when Claude Code's limits are not seen yet.
+    var hint: String = ""
+
+    init() {}
+
+    init(plans: [UsagePlan], hint: String = "") {
+        self.plans = plans
+        self.hint = hint
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        plans = (try? c.decode([UsagePlan].self, forKey: .plans)) ?? []
+        hint = (try? c.decode(String.self, forKey: .hint)) ?? ""
+    }
+
+    enum K: String, CodingKey { case plans, hint }
+
+    /// The windows of all plans, shortest first: the columns.
+    var windows: [UsageWindow.Column] {
+        var seen: [String: String] = [:]
+        for p in plans { for w in p.windows where seen[w.name] == nil { seen[w.name] = w.title } }
+        return seen.map { UsageWindow.Column(name: $0.key, title: $0.value) }
+            .sorted { ($0.minutes, $0.name) < ($1.minutes, $1.name) }
+    }
+}
+
+struct UsagePlan: Decodable, Equatable, Identifiable {
+    var tool: String = ""
+    var title: String
+    /// For people: near the limit, limit reached. "" when all is well.
+    var status: String = ""
+    var limited: Bool = false
+    var seen: Date?
+    var windows: [UsageWindow] = []
+
+    var id: String { tool + "\u{0}" + title }
+
+    init(tool: String = "", title: String, status: String = "", limited: Bool = false, seen: Date? = nil, windows: [UsageWindow] = []) {
+        self.tool = tool
+        self.title = title
+        self.status = status
+        self.limited = limited
+        self.seen = seen
+        self.windows = windows
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        func s(_ k: K) -> String { (try? c.decode(String.self, forKey: k)) ?? "" }
+        tool = s(.tool); title = s(.title); status = s(.status)
+        if title.isEmpty { title = tool }
+        limited = (try? c.decode(Bool.self, forKey: .limited)) ?? false
+        seen = parseTime(s(.seen))
+        windows = (try? c.decode([UsageWindow].self, forKey: .windows)) ?? []
+    }
+
+    enum K: String, CodingKey { case tool, title, status, limited, seen, windows }
+
+    func window(_ name: String) -> UsageWindow? { windows.first { $0.name == name } }
+}
+
+struct UsageWindow: Decodable, Equatable {
+    var name: String
+    var title: String = ""
+    /// Percent used; can be over 100.
+    var used: Double = 0
+    var resetsAt: Date?
+
+    init(name: String, title: String = "", used: Double, resetsAt: Date? = nil) {
+        self.name = name
+        self.title = title.isEmpty ? name : title
+        self.used = used
+        self.resetsAt = resetsAt
+    }
+
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: K.self)
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        if title.isEmpty { title = name }
+        used = (try? c.decode(Double.self, forKey: .used)) ?? 0
+        resetsAt = parseTime((try? c.decode(String.self, forKey: .resetsAt)) ?? "")
+    }
+
+    enum K: String, CodingKey { case name, title, used, resetsAt }
+
+    /// Whether the window started over since the limits were seen: then
+    /// nothing of it is used yet.
+    func reset(at now: Date) -> Bool { resetsAt.map { $0 < now } ?? false }
+
+    /// What is used at now, in percent.
+    func used(at now: Date) -> Double { reset(at: now) ? 0 : used }
+
+    /// The bar's color: green, then yellow from 70%, red from 90%, as in
+    /// hagos usage.
+    enum Level { case ok, high, full }
+
+    static func level(_ used: Double) -> Level { used >= 90 ? .full : used >= 70 ? .high : .ok }
+
+    /// A column of the usage grid: one window, like 5 hours.
+    struct Column: Equatable, Identifiable {
+        var name: String
+        var title: String
+        var id: String { name }
+        var minutes: Int { UsageWindow.minutes(name) }
+    }
+
+    /// The length of a window named like 5h or 7d, for sorting. Names it
+    /// does not know go last.
+    static func minutes(_ name: String) -> Int {
+        guard let unit = name.last, let n = Int(name.dropLast()) else { return Int.max }
+        switch unit {
+        case "d": return n * 1440
+        case "h": return n * 60
+        case "m": return n
+        default: return Int.max
+        }
+    }
+}
+
+/// When a limit resets, short, as hagos usage writes it: 16:00 today,
+/// Thu 12:00 within a week, else Dec 2 14:05.
+func shortWhen(_ t: Date, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
+    let f = DateFormatter()
+    f.calendar = calendar
+    f.timeZone = calendar.timeZone
+    f.locale = locale
+    if calendar.isDate(t, inSameDayAs: now) {
+        f.setLocalizedDateFormatFromTemplate("jmm")
+    } else if abs(t.timeIntervalSince(now)) < 6 * 86400 {
+        f.setLocalizedDateFormatFromTemplate("EEEjmm")
+    } else {
+        f.setLocalizedDateFormatFromTemplate("MMMdjmm")
+    }
+    return f.string(from: t)
+}
+
+/// A time as Go writes it in JSON (RFC 3339, with or without fractions of
+/// a second). nil when empty or not a time.
+func parseTime(_ s: String) -> Date? {
+    guard !s.isEmpty else { return nil }
+    let f = ISO8601DateFormatter()
+    f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    if let d = f.date(from: s) { return d }
+    f.formatOptions = [.withInternetDateTime]
+    return f.date(from: s)
+}
+
 /// One line of an agent's terminal, as the phone gets it.
 struct ScreenLine: Decodable, Equatable {
     var runs: [ScreenRun] = []

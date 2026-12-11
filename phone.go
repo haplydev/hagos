@@ -21,6 +21,7 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 //go:embed phone
@@ -117,7 +118,11 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		LoopTemplate: loopTemplateDeps(),
 		Remotes:      remotes,
 		Machines:     pa.machineRows,
-		Hooks:        hooks,
+		Usage: func() []usage.PlanLimits {
+			_, limits := usage.Collect(usage.DefaultSources(), usage.CachePath())
+			return limits
+		},
+		Hooks: hooks,
 	})
 }
 
