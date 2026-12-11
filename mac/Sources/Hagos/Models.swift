@@ -98,6 +98,13 @@ struct Agent: Decodable, Equatable, Identifiable {
     /// What to call the agent: its worktree's folder, else the branch.
     var title: String { name.isEmpty ? branch : name }
 
+    /// The name hagos go finds it by: repo/name, as a bare name can be a
+    /// worktree in more than one repo. On another machine, with @machine.
+    var goName: String {
+        let n = repoShort.isEmpty ? title : "\(repoShort)/\(title)"
+        return machine.isEmpty ? n : "\(n)@\(machine)"
+    }
+
     init(pane: String, name: String = "", repo: String = "", status: String = "idle", description: String = "", machine: String = "") {
         self.pane = pane
         self.name = name
