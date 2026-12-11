@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -13,17 +14,30 @@ import (
 // the env vars of agents started before (AGENTCTL_*), the folders in
 // ~/.config and ~/.local/state (moved on the first run; ~/.local/share only
 // has what make install builds again),
-// and a repo's .agentctl.toml (read while it has no .hagos.toml).
+// and a repo's .agentctl.toml (read while it has no hagos.toml or .hagos.toml).
 
 const (
 	envPrefix    = "HAGOS_"
 	oldEnvPrefix = "AGENTCTL_"
 
 	// RepoConfigFile is a repo's own config, in its primary checkout.
-	RepoConfigFile = ".hagos.toml"
+	RepoConfigFile = "hagos.toml"
+	// DotRepoConfigFile is the hidden name for it, read when there is no
+	// RepoConfigFile.
+	DotRepoConfigFile = ".hagos.toml"
 	// OldRepoConfigFile is its name from before the rename.
 	OldRepoConfigFile = ".agentctl.toml"
 )
+
+// repoConfigNames are the names a repo's own config can have, in the order
+// they are looked for. Only the first one that is there is read.
+var repoConfigNames = []string{RepoConfigFile, DotRepoConfigFile, OldRepoConfigFile}
+
+// IsRepoConfigName reports whether name is one of the names of a repo's own
+// config: hagos.toml, .hagos.toml or .agentctl.toml.
+func IsRepoConfigName(name string) bool {
+	return slices.Contains(repoConfigNames, name)
+}
 
 // Getenv is os.Getenv for a HAGOS_ variable. When it is not set, it reads
 // the old AGENTCTL_ name: agents started before the rename only have that.
@@ -51,21 +65,30 @@ func OldEnvName(key string) string {
 	return ""
 }
 
-// RepoConfigPath is the repo config file in primary: .hagos.toml, or the old
-// .agentctl.toml when only that one is there.
+// RepoConfigPath is the repo config file in primary: the first one that is
+// there (hagos.toml, then .hagos.toml, then the old
+// .agentctl.toml). When none is, it is hagos.toml, the name a new one gets.
 func RepoConfigPath(primary string) string {
-	p := filepath.Join(primary, RepoConfigFile)
-	if _, err := os.Stat(p); err != nil {
-		if old := filepath.Join(primary, OldRepoConfigFile); fileExists(old) {
-			return old
-		}
+	if found := RepoConfigFiles(primary); len(found) > 0 {
+		return found[0]
 	}
-	return p
+	return filepath.Join(primary, RepoConfigFile)
 }
 
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
+// RepoConfigFiles are the repo config files in primary, in the order they
+// are looked for. Only the first is read; the others are not.
+func RepoConfigFiles(primary string) []string {
+	var found []string
+	for _, name := range repoConfigNames {
+		p := filepath.Join(primary, name)
+		// A folder by that name is not a config file. Anything else that
+		// is there counts, so a file that cannot be read is not skipped
+		// for the next name without a word.
+		if info, err := os.Stat(p); (err == nil && !info.IsDir()) || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
+			found = append(found, p)
+		}
+	}
+	return found
 }
 
 // OldDirs are the folders agentctl used, each with Hagos' folder for it.

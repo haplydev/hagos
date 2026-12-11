@@ -528,7 +528,7 @@ func RepoNames() []string {
 }
 
 // Defs lists every loop of the repos the home config has loops for, plus
-// those of extra (the repo you are in, for its .hagos.toml loops).
+// those of extra (the repo you are in, for its hagos.toml loops).
 func (lf *Finder) Defs(extra *git.Repo) ([]Def, []error) {
 	names := RepoNames()
 	if len(names) == 0 && extra == nil {
@@ -1314,7 +1314,7 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 type Choice struct {
 	Name     string `json:"name"`
 	Schedule string `json:"schedule"`
-	Template bool   `json:"template"` // from ~/.config/hagos/loops, not the repo's .hagos.toml
+	Template bool   `json:"template"` // from ~/.config/hagos/loops, not the repo's hagos.toml
 }
 
 // Choices lists the loops of r that are off, and the templates it has

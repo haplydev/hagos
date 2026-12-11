@@ -589,11 +589,11 @@ func TestSectionEditing(t *testing.T) {
 		t.Errorf("splitPath found %q", path)
 	}
 	r := &git.Repo{Name: "shop", Primary: "/x/shop"}
-	if p := initPrompt(r, homeSample, "dev = \"local\"\n"); !strings.Contains(p, "starting point") ||
+	if p := initPrompt(r, ".hagos.toml", homeSample, "dev = \"local\"\n"); !strings.Contains(p, "starting point") || !strings.Contains(p, "From .hagos.toml in the repo") ||
 		!strings.Contains(p, `dev = "npm run dev"`) || !strings.Contains(p, `dev = "local"`) {
 		t.Error("initPrompt leaves out the existing config")
 	}
-	if p := initPrompt(&git.Repo{Name: "new", Primary: "/x/new"}, homeSample, ""); strings.Contains(p, "starting point") {
+	if p := initPrompt(&git.Repo{Name: "new", Primary: "/x/new"}, "hagos.toml", homeSample, ""); strings.Contains(p, "starting point") {
 		t.Error("initPrompt claims config for a new repo")
 	}
 }
@@ -1462,6 +1462,34 @@ func TestDoctorAgentFromRepo(t *testing.T) {
 	}
 }
 
+// doctor warns about a repo config file that is not read, and about the
+// name from before Hagos.
+func TestDoctorRepoConfigNames(t *testing.T) {
+	dir := t.TempDir()
+	warns := func() int {
+		d := &doctorReport{}
+		d.checkRepoConfigNames(dir)
+		return d.warns
+	}
+	if n := warns(); n != 0 {
+		t.Errorf("no file: %d warnings", n)
+	}
+	os.WriteFile(filepath.Join(dir, ".hagos.toml"), []byte(""), 0o644)
+	if n := warns(); n != 0 {
+		t.Errorf("only .hagos.toml: %d warnings", n)
+	}
+	os.WriteFile(filepath.Join(dir, "hagos.toml"), []byte(""), 0o644)
+	if n := warns(); n != 1 {
+		t.Errorf("hagos.toml and .hagos.toml: %d warnings, want 1 (.hagos.toml is not read)", n)
+	}
+	os.Remove(filepath.Join(dir, "hagos.toml"))
+	os.Remove(filepath.Join(dir, ".hagos.toml"))
+	os.WriteFile(filepath.Join(dir, ".agentctl.toml"), []byte(""), 0o644)
+	if n := warns(); n != 1 {
+		t.Errorf("only .agentctl.toml: %d warnings, want 1 (the old name)", n)
+	}
+}
+
 // A tool that is found but fails to run (wrong CPU type) is not ok.
 func TestDoctorToolDoesNotRun(t *testing.T) {
 	dir := t.TempDir()
@@ -1724,6 +1752,8 @@ func TestConfigWhere(t *testing.T) {
 		{[]string{home, home + " [repos.myapp]"}, "home"},
 		{[]string{home, local}, "local"},
 		{[]string{home, home + " [repos.myapp]", local}, "home+local"},
+		{[]string{home, "/r/myapp/hagos.toml"}, "local"},
+		{[]string{home, "/r/myapp/.agentctl.toml"}, "local"},
 	} {
 		if got := configWhere(c.sources); got != c.want {
 			t.Errorf("configWhere(%q) = %q, want %q", c.sources, got, c.want)

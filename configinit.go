@@ -25,7 +25,7 @@ var exampleConfig string
 // configInit asks Claude to study a repo and draft its hagos config, checks
 // the draft, shows it and (after a yes) writes it: as [repos.<name>] in the
 // home config (or as the repo's file in ~/.config/hagos/repos), or with
-// --local as <repo>/.hagos.toml.
+// --local as <repo>/hagos.toml (or the .hagos.toml the repo has).
 func (a *app) configInit() error {
 	r := a.r
 	if a.o.repo != "" || r == nil {
@@ -100,7 +100,7 @@ func (a *app) configInit() error {
 		fmt.Printf("%s starts from the config this repo already has.\n", who)
 	}
 
-	prompt := initPrompt(r, promptHome, promptLocal)
+	prompt := initPrompt(r, filepath.Base(localPath), promptHome, promptLocal)
 	fmt.Printf("Asking %s to study %s. This takes a minute or two...\n", who, r.Name)
 	var section string
 	var lastErr error
@@ -157,7 +157,7 @@ func (a *app) configInit() error {
 }
 
 // copyToLocal offers to copy the repo's section from the home config to
-// <repo>/.hagos.toml as it is, without asking Claude. The home config is
+// <repo>/hagos.toml as it is, without asking Claude. The home config is
 // not changed. It reports whether it is done; false means go on and ask
 // Claude for a new draft.
 func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
@@ -188,7 +188,7 @@ func (a *app) copyToLocal(r *git.Repo, home, section string) (bool, error) {
 	return true, nil
 }
 
-// copyToHome offers to copy <repo>/.hagos.toml to [repos.<name>] in the
+// copyToHome offers to copy <repo>/hagos.toml (or .hagos.toml) to [repos.<name>] in the
 // home config as it is, without asking Claude. The local file is not changed.
 // It reports whether it is done; false means go on and ask Claude.
 func (a *app) copyToHome(r *git.Repo, existing, localText string) (bool, error) {
@@ -246,7 +246,8 @@ func splitPath(section string) (rest, path string) {
 	return section[:loc[0]] + section[loc[1]:], strings.TrimSpace(section[loc[0]:loc[1]])
 }
 
-func initPrompt(r *git.Repo, homeText, localText string) string {
+// localName is the name of the repo's own config file, like hagos.toml.
+func initPrompt(r *git.Repo, localName, homeText, localText string) string {
 	var others []string
 	for _, name := range config.SectionNames(homeText) {
 		if name != r.Name {
@@ -262,7 +263,7 @@ func initPrompt(r *git.Repo, homeText, localText string) string {
 		current = append(current, "From the home config:\n\n"+s)
 	}
 	if s := strings.TrimSpace(localText); s != "" {
-		current = append(current, "From .hagos.toml in the repo (same keys without the [repos."+r.Name+"] prefix; it wins over the home config):\n\n"+s)
+		current = append(current, "From "+localName+" in the repo (same keys without the [repos."+r.Name+"] prefix; it wins over the home config):\n\n"+s)
 	}
 	start := ""
 	if len(current) > 0 {

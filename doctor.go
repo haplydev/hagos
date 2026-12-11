@@ -281,9 +281,7 @@ func (a *app) doctor() error {
 	if a.r != nil {
 		d.section("This repo: " + a.r.Name)
 		d.checkRepo(a.r, a.cfg)
-		if filepath.Base(config.RepoConfigPath(a.r.Primary)) == config.OldRepoConfigFile {
-			d.warn(config.OldRepoConfigFile+" is the name from before Hagos; it is still read", "git mv "+config.OldRepoConfigFile+" "+config.RepoConfigFile+", and commit it")
-		}
+		d.checkRepoConfigNames(a.r.Primary)
 		if _, err := config.Load(a.r); config.IsWorktreeConfigError(err) {
 			d.fail("the options of this worktree do not load: "+err.Error(), "fix or delete that file")
 		}
@@ -800,5 +798,23 @@ func (d *doctorReport) checkHTTPS(port int) {
 		}
 	} else {
 		d.warn("macOS does not trust Hagos' CA yet, so browsers warn on https://…local", "hagos watch --trust")
+	}
+}
+
+// checkRepoConfigNames warns about a repo config file that has the name from
+// before Hagos, and about ones that are not read because a file with a name
+// that comes first is there too.
+func (d *doctorReport) checkRepoConfigNames(primary string) {
+	found := config.RepoConfigFiles(primary)
+	if len(found) == 0 {
+		return
+	}
+	read := filepath.Base(found[0])
+	if read == config.OldRepoConfigFile {
+		d.warn(config.OldRepoConfigFile+" is the name from before Hagos; it is still read", "git mv "+config.OldRepoConfigFile+" "+config.RepoConfigFile+", and commit it")
+	}
+	for _, f := range found[1:] {
+		name := filepath.Base(f)
+		d.warn(name+" is not read, because "+read+" is there too", "move what you need from "+name+" to "+read+", and remove "+name)
 	}
 }

@@ -318,7 +318,7 @@ _hagos() {
           _arguments $common '--all[every machine]' ;;
         config)
           _arguments $common \
-            '--local[write <repo>/.hagos.toml]' \
+            '--local[write <repo>/hagos.toml]' \
             '(-y --yes)'{-y,--yes}'[write without asking]' \
             '1:action:((edit\:"open the home config" init\:"let Claude draft the config"))' ;;
         watch)

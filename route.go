@@ -231,7 +231,7 @@ func hubOpensApp(setting string, warn io.Writer) bool {
 
 // hubBrowser is the browser setting for repo on this machine, which opens
 // the app of a worktree on another machine. cfg has the home config with
-// [repos.<repo>]; a clone of the repo here adds its .hagos.toml.
+// [repos.<repo>]; a clone of the repo here adds its hagos.toml.
 func (a *app) hubBrowser(repo string, cfg config.Config) string {
 	for _, kr := range config.KnownRepos(a.cfg) {
 		if kr.Name != repo {

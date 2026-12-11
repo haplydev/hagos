@@ -1183,7 +1183,7 @@ auto_merge       = <span class="n">true</span></pre>
       </div>
     </div>
     <ul class="facts auto-facts">
-      <li><span class="lamp green"></span><span><b>Only you can raise it.</b> Set it in <code>config.toml</code> globally or per repo. A repo's <code>.hagos.toml</code> and <code>-c</code> can only lower it, and child agents never exceed their parent.</span></li>
+      <li><span class="lamp green"></span><span><b>Only you can raise it.</b> Set it in <code>config.toml</code> globally or per repo. A repo's <code>hagos.toml</code> and <code>-c</code> can only lower it, and child agents never exceed their parent.</span></li>
       <li><span class="lamp green"></span><span><b>Plan before code.</b> Turn on <code>plan_gate</code> for unattended work or all tasks so agents write a plan with a confidence score and wait for approval before editing files.</span></li>
       <li><span class="lamp green"></span><span><b>Never someone else's PR.</b> At any level, an agent only pushes to your PRs and bots' PRs.</span></li>
       <li><span class="lamp blue"></span><span><b><code>hagos doctor</code> checks it.</b> Warns when settings ask for more than the level allows, or when <code>auto_merge</code> is on without required branch checks.</span></li>

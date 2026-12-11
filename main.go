@@ -94,7 +94,7 @@ Usage:
                                    also when the loop is full, pause / resume <loop>,
                                    claim <what> (from a run: what it works on),
                                    add / remove <loop> turns on or off a loop
-                                   of the repo's .hagos.toml or a template
+                                   of the repo's hagos.toml or a template
                                    in ~/.config/hagos/loops
   hagos queue [list]            new work that waits for room (max_agents,
                                    max_working); the watch service starts it,
@@ -146,7 +146,7 @@ Usage:
   hagos config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
   hagos config init             let Claude study the repo and draft its config
-                                   (--local: <repo>/.hagos.toml, --yes); copies
+                                   (--local: <repo>/hagos.toml, --yes); copies
                                    an existing home or local config the other way
   hagos usage                   tokens, cost and plan limits of Claude Code,
                                    Codex, Pi and Antigravity on this machine,
@@ -225,8 +225,8 @@ Options:
                       (default: default_machine, else this one). Names also
                       take a machine: hagos go eng-123@vm-1
 
-Config: ~/.config/hagos/config.toml and <repo>/.hagos.toml, and -c for one
-worktree (see https://github.com/haplydev/hagos/blob/main/docs/configuration.md).
+Config: ~/.config/hagos/config.toml, <repo>/hagos.toml (or .hagos.toml), and -c
+for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configuration.md).
 `
 
 type options struct {

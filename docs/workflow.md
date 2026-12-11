@@ -29,7 +29,7 @@ You don't have to `cd` into a repo first. Outside a repo, Hagos picks one like t
 3. otherwise it asks, with fzf when installed (a numbered list if not). `default_repo` is listed first, so Enter picks it
 4. with no terminal to ask in (a script), it uses `default_repo`
 
-Repos are found under `repos_dirs` (default `~/dev`, `~/src`, `~/code`, `~/projects`, four levels deep), plus any `[repos.<name>] path`. `hagos repos` lists them: how many agents run in each, its worktrees, its autonomy level, and where its config is (`home` for a `[repos.<name>]` section, `local` for `<repo>/.hagos.toml`).
+Repos are found under `repos_dirs` (default `~/dev`, `~/src`, `~/code`, `~/projects`, four levels deep), plus any `[repos.<name>] path`. `hagos repos` lists them: how many agents run in each, its worktrees, its autonomy level, and where its config is (`home` for a `[repos.<name>]` section, `local` for `<repo>/hagos.toml`).
 
 ## Picking a worktree
 

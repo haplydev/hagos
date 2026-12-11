@@ -48,7 +48,7 @@ func (c Config) PlanGateLine() string {
 }
 
 // setPlanGate applies plan_gate from the layer being applied. The repo's
-// own .hagos.toml and a worktree's options (-c) can only make it
+// own hagos.toml and a worktree's options (-c) can only make it
 // stricter: the repo and the agent can write those, and must not take the
 // gate off their own work.
 func (c *Config) setPlanGate(level string) error {

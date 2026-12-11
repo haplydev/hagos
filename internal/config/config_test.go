@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,68 @@ PORT = 3000
 	cfg.Mise = false
 	if out := Format(cfg); !strings.Contains(out, "mise = false\n") {
 		t.Errorf("Format with mise = false:\n%s", out)
+	}
+}
+
+// hagos.toml wins over .hagos.toml when a repo has both; .hagos.toml alone
+// is still read. Messages name the file that is read.
+func TestRepoConfigNames(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	repo := t.TempDir()
+	r := &git.Repo{Primary: repo, Checkout: repo, Name: "myrepo"}
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(repo, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A folder called hagos.toml is not a config file.
+	if err := os.Mkdir(filepath.Join(repo, "hagos.toml"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if cfg, err := Load(r); err != nil || len(cfg.Sources) != 0 {
+		t.Errorf("only a hagos.toml folder: %v %v", cfg.Sources, err)
+	}
+	write(".hagos.toml", "branch_prefix = \"dot/\"\n")
+	cfg, err := Load(r)
+	if err != nil || cfg.BranchPrefix != "dot/" {
+		t.Errorf("a hagos.toml folder and .hagos.toml: %q %v", cfg.BranchPrefix, err)
+	}
+	os.Remove(filepath.Join(repo, "hagos.toml"))
+	cfg, err = Load(r)
+	if err != nil || cfg.BranchPrefix != "dot/" || !slices.Contains(cfg.Sources, filepath.Join(repo, ".hagos.toml")) {
+		t.Errorf("only .hagos.toml: %q %v %v", cfg.BranchPrefix, cfg.Sources, err)
+	}
+	write("hagos.toml", "branch_prefix = \"plain/\"\n")
+	cfg, err = Load(r)
+	if err != nil || cfg.BranchPrefix != "plain/" || slices.Contains(cfg.Sources, filepath.Join(repo, ".hagos.toml")) {
+		t.Errorf("both: %q %v %v, want hagos.toml only", cfg.BranchPrefix, cfg.Sources, err)
+	}
+	// .hagos.toml is not read at all, so an error in it does not count.
+	write(".hagos.toml", "not toml\n")
+	if _, err := Load(r); err != nil {
+		t.Errorf("a broken .hagos.toml next to hagos.toml: %v", err)
+	}
+	write("hagos.toml", "[plugins.x]\ncommand = \"/bin/sh\"\n")
+	if _, err := Load(r); err == nil || !strings.Contains(err.Error(), "not in hagos.toml") {
+		t.Errorf("message names hagos.toml: %v", err)
+	}
+	os.Remove(filepath.Join(repo, "hagos.toml"))
+	write(".hagos.toml", "[plugins.x]\ncommand = \"/bin/sh\"\n")
+	if _, err := Load(r); err == nil || !strings.Contains(err.Error(), "not in .hagos.toml") {
+		t.Errorf("message names .hagos.toml: %v", err)
+	}
+	write("hagos.toml", "autonomy = \"local\"\n")
+	if cfg, err := Load(r); err != nil || cfg.AutonomyFrom != "hagos.toml" {
+		t.Errorf("AutonomyFrom = %q, %v", cfg.AutonomyFrom, err)
+	}
+	// A hagos.toml that cannot be read is an error, not a reason to read
+	// .hagos.toml instead.
+	if os.Getuid() != 0 {
+		os.Chmod(filepath.Join(repo, "hagos.toml"), 0)
+		if _, err := Load(r); err == nil || !strings.Contains(err.Error(), "hagos.toml") {
+			t.Errorf("unreadable hagos.toml: %v", err)
+		}
 	}
 }
 

@@ -13,7 +13,7 @@ import (
 
 // RepoFilesDir is ~/.config/hagos/repos. A file in it, like camino.toml,
 // is the home config of one repo: the keys of [repos.camino] at its top
-// level, as in .hagos.toml. It is the same as [repos.camino] in
+// level, as in hagos.toml. It is the same as [repos.camino] in
 // config.toml, only in a file of its own.
 func RepoFilesDir() string { return filepath.Join(ConfigHome(), "repos") }
 
@@ -149,7 +149,7 @@ func (c *Config) from() string {
 	if c.file != "" {
 		return c.file
 	}
-	from := map[string]string{"hub": HubConfigFile, "own": "config.toml", "local": ".hagos.toml", "worktree": "-c"}[c.layer]
+	from := map[string]string{"hub": HubConfigFile, "own": "config.toml", "local": FirstNonEmpty(c.localName, RepoConfigFile), "worktree": "-c"}[c.layer]
 	if c.table != "" {
 		from += " [" + c.table + "]"
 	}
