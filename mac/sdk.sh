@@ -22,13 +22,16 @@ struct Probe: View {
 	var body: some View { Text(on ? "on" : "off") }
 }
 EOF
-works() { swiftc -sdk "$1" -typecheck "$tmp/probe.swift" >/dev/null 2>&1; }
+works() { swiftc -sdk "$1" -typecheck "$tmp/probe.swift" >"$tmp/err" 2>&1; }
 
 default=$(xcrun --sdk macosx --show-sdk-path)
 if works "$default"; then
 	echo "$default"
 	exit 0
 fi
+# Kept for the error below: the probe can fail for other reasons too
+# (Xcode license not accepted, a removed Xcode, a broken toolchain).
+mv "$tmp/err" "$tmp/default-err"
 
 # The other SDKs next to the default one, newest first. MacOSX.sdk and
 # MacOSX27.sdk are links to one of them.
@@ -44,5 +47,7 @@ for v in $(ls "$dir" | sed -n 's/^MacOSX\([0-9][0-9.]*\)\.sdk$/\1/p' | sort -t. 
 done
 
 echo "sdk.sh: no macOS SDK in $dir can build SwiftUI's @State." >&2
+echo "The default SDK ($default) failed with:" >&2
+sed 's/^/  /' "$tmp/default-err" >&2
 echo "Install Xcode (xcode-select -s /Applications/Xcode.app), or set SDKROOT to a macOS 26 SDK." >&2
 exit 1
