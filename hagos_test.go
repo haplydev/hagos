@@ -839,6 +839,86 @@ func TestListenLineAndPortsIn(t *testing.T) {
 	}
 }
 
+// Captured on macOS: lsof -nP -iTCP -sTCP:LISTEN -Fpn
+const lsofListenOut = `p71362
+f5
+n127.0.0.1:631
+f6
+n[::1]:631
+p4242
+f9
+n*:4050
+f10
+n*:4050
+f11
+n[::]:5174
+pbad
+n*:1
+`
+
+func TestParseLsofListen(t *testing.T) {
+	got := parseLsofListen([]byte(lsofListenOut))
+	want := portsByPID{"71362": {631: true}, "4242": {4050: true, 5174: true}}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("parseLsofListen = %v, want %v", got, want)
+	}
+	for _, out := range []string{"", "n*:80\n", "p1\nn*\nn*:x\nn*:0\n", "p1\nn10.0.0.1:5000->10.0.0.2:80\n"} {
+		if got := parseLsofListen([]byte(out)); len(got) != 0 {
+			t.Errorf("parseLsofListen(%q) = %v, want none", out, got)
+		}
+	}
+}
+
+// fakeCommands makes runOutput answer from outs, keyed by the command name,
+// and records the calls.
+func fakeCommands(t *testing.T, outs map[string]string, errs map[string]error) *[]string {
+	t.Helper()
+	var calls []string
+	old := runOutput
+	runOutput = func(name string, args ...string) ([]byte, error) {
+		line := name + " " + strings.Join(args, " ")
+		calls = append(calls, line)
+		key := name
+		if name == "lsof" && slices.Contains(args, "cwd") {
+			key = "lsof cwd"
+		}
+		return []byte(outs[key]), errs[key]
+	}
+	t.Cleanup(func() { runOutput = old })
+	return &calls
+}
+
+func TestMacListeners(t *testing.T) {
+	cwds := "p4242\nfcwd\nn/r/.worktrees/a\np71362\nfcwd\nn/\n"
+	// macOS 27: netstat runs but lists no sockets; lsof finds them.
+	for _, netstatErr := range []error{nil, errors.New("exit status 1")} {
+		calls := fakeCommands(t, map[string]string{"netstat": "Active Internet connections\n", "lsof": lsofListenOut, "lsof cwd": cwds},
+			map[string]error{"netstat": netstatErr})
+		got := macListeners()
+		want := []listener{{4242, "/r/.worktrees/a", []int{4050, 5174}}, {71362, "/", []int{631}}}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("netstat err %v: macListeners = %v, want %v", netstatErr, got, want)
+		}
+		if len(*calls) != 3 || !strings.HasSuffix((*calls)[2], "-p 4242,71362 -Fpn") {
+			t.Errorf("calls = %q", *calls)
+		}
+		if !appOwnsPort(got, "/r/.worktrees/a", nil, 4050) {
+			t.Error("share would refuse the worktree's own dev server")
+		}
+	}
+	// netstat works: lsof only looks up the folders.
+	netstat := "tcp46      0      0  *.8081                 *.*                    LISTEN                 0            0  131072  131072           caddy:4242   00100 00000006 0000000000610ef9 00000001 00000800      1      0 000000\n"
+	calls := fakeCommands(t, map[string]string{"netstat": netstat, "lsof": lsofListenOut, "lsof cwd": cwds}, nil)
+	if got := macListeners(); fmt.Sprint(got) != fmt.Sprint([]listener{{4242, "/r/.worktrees/a", []int{8081}}}) || len(*calls) != 2 {
+		t.Errorf("with netstat: %v, calls %q", got, *calls)
+	}
+	// Nothing listens: no cwd lookup.
+	calls = fakeCommands(t, map[string]string{}, map[string]error{"lsof": errors.New("exit status 1")})
+	if got := macListeners(); got != nil || len(*calls) != 2 {
+		t.Errorf("nothing listens: %v, calls %q", got, *calls)
+	}
+}
+
 func TestOutputFlag(t *testing.T) {
 	for _, argv := range [][]string{{"list", "-o", "wide"}, {"list", "-owide"}, {"list", "--output", "wide"}, {"list", "--output=wide"}} {
 		o, err := parseArgs(argv)

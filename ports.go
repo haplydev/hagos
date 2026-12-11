@@ -220,18 +220,24 @@ type listener struct {
 	ports []int
 }
 
-// listeners finds the processes listening on TCP ports and their working
-// folders. netstat finds the listeners quickly; lsof then only looks up the
-// working folders of those processes.
-func listeners() []listener {
-	if onLinux() {
-		return procListeners()
+// runOutput runs a command and gives its standard output. Tests replace it.
+var runOutput = func(name string, args ...string) ([]byte, error) {
+	return exec.Command(name, args...).Output()
+}
+
+// portsByPID maps a process ID to the TCP ports it listens on.
+type portsByPID map[string]map[int]bool
+
+func (m portsByPID) add(pid string, port int) {
+	if m[pid] == nil {
+		m[pid] = map[int]bool{}
 	}
-	out, err := exec.Command("netstat", "-anv", "-p", "tcp").Output()
-	if err != nil {
-		return nil
-	}
-	portsByPID := map[string]map[int]bool{}
+	m[pid][port] = true
+}
+
+// parseNetstat reads the listeners from `netstat -anv -p tcp`.
+func parseNetstat(out []byte) portsByPID {
+	byPID := portsByPID{}
 	for line := range strings.SplitSeq(string(out), "\n") {
 		m := listenLine.FindStringSubmatch(line)
 		if m == nil {
@@ -242,20 +248,39 @@ func listeners() []listener {
 		if err != nil {
 			continue
 		}
-		if portsByPID[pid] == nil {
-			portsByPID[pid] = map[int]bool{}
+		byPID.add(pid, port)
+	}
+	return byPID
+}
+
+// parseLsofListen reads the listeners from `lsof -nP -iTCP -sTCP:LISTEN -Fpn`:
+// "p<pid>" starts a process, "n<address>:<port>" is one of its sockets
+// ("*:8081", "127.0.0.1:631", "[::1]:631"). Other lines ("f<fd>") are skipped.
+func parseLsofListen(out []byte) portsByPID {
+	byPID := portsByPID{}
+	pid := ""
+	for line := range strings.SplitSeq(string(out), "\n") {
+		switch {
+		case strings.HasPrefix(line, "p"):
+			pid = line[1:]
+			if _, err := strconv.Atoi(pid); err != nil {
+				pid = ""
+			}
+		case strings.HasPrefix(line, "n") && pid != "":
+			i := strings.LastIndex(line, ":")
+			if i < 0 || strings.Contains(line, "->") {
+				continue
+			}
+			if port, err := strconv.Atoi(line[i+1:]); err == nil && port > 0 {
+				byPID.add(pid, port)
+			}
 		}
-		portsByPID[pid][port] = true
 	}
-	if len(portsByPID) == 0 {
-		return nil
-	}
-	pids := make([]string, 0, len(portsByPID))
-	for pid := range portsByPID {
-		pids = append(pids, pid)
-	}
-	// -b -w: skip calls that can block and warnings; about twice as fast.
-	out, _ = exec.Command("lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn").Output()
+	return byPID
+}
+
+// parseLsofCwds reads `lsof -d cwd -Fpn` into a map from PID to folder.
+func parseLsofCwds(out []byte) map[string]string {
 	cwds := map[string]string{}
 	pid := ""
 	for line := range strings.SplitSeq(string(out), "\n") {
@@ -266,13 +291,50 @@ func listeners() []listener {
 			cwds[pid] = line[1:]
 		}
 	}
+	return cwds
+}
+
+// listeners finds the processes listening on TCP ports and their working
+// folders. netstat finds the listeners quickly; lsof then only looks up the
+// working folders of those processes. Some macOS versions (27) give no
+// sockets in netstat; then lsof finds the listeners too.
+func listeners() []listener {
+	if onLinux() {
+		return procListeners()
+	}
+	return macListeners()
+}
+
+// macListeners is listeners() for macOS.
+func macListeners() []listener {
+	var byPID portsByPID
+	if out, err := runOutput("netstat", "-anv", "-p", "tcp"); err == nil {
+		byPID = parseNetstat(out)
+	}
+	if len(byPID) == 0 {
+		// lsof exits 1 when it finds nothing; the output says enough.
+		out, _ := runOutput("lsof", "-b", "-w", "-nP", "-iTCP", "-sTCP:LISTEN", "-Fpn")
+		byPID = parseLsofListen(out)
+	}
+	if len(byPID) == 0 {
+		return nil
+	}
+	pids := make([]string, 0, len(byPID))
+	for pid := range byPID {
+		pids = append(pids, pid)
+	}
+	sort.Strings(pids)
+	// -b -w: skip calls that can block and warnings; about twice as fast.
+	out, _ := runOutput("lsof", "-b", "-w", "-a", "-d", "cwd", "-p", strings.Join(pids, ","), "-Fpn")
+	cwds := parseLsofCwds(out)
 	var list []listener
-	for pid, ports := range portsByPID {
+	for _, pid := range pids {
 		l := listener{cwd: cwds[pid]}
 		l.pid, _ = strconv.Atoi(pid)
-		for port := range ports {
+		for port := range byPID[pid] {
 			l.ports = append(l.ports, port)
 		}
+		sort.Ints(l.ports)
 		list = append(list, l)
 	}
 	return list
