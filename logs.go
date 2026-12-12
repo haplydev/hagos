@@ -104,10 +104,6 @@ func journalLogs(follow, all bool) error {
 	cmd := exec.Command("journalctl", args...)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		// Ctrl-C ends -f; journalctl has said what else went wrong.
-		if follow {
-			return nil
-		}
 		return fmt.Errorf("journalctl --user -u %s: %w", systemdUnit, err)
 	}
 	return nil

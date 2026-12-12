@@ -464,6 +464,6 @@ func CheckProxy(d DoctorReporter) {
 		d.OK("Claude Code goes through it on " + ProxyURL())
 	} else {
 		d.Fail("not running, so Claude Code cannot reach the API",
-			"hagos usage --install, or --uninstall to go direct (log: ~/Library/Logs/hagos-usage.log)")
+			"hagos usage --install, or --uninstall to go direct (log: hagos logs usage)")
 	}
 }
