@@ -3,9 +3,12 @@
 The menu bar app. What it does for the user is in [docs/local-names-and-phone.md](../docs/local-names-and-phone.md#mac-app).
 
 ```sh
-make mac        # build Hagos.app and put it in ~/Applications (restarts it if it runs)
-make mac-test   # the Swift tests
+make mac          # build Hagos.app and put it in ~/Applications (restarts it if it runs)
+make mac-test     # the Swift tests
+make release-app  # the release's build/app/Hagos.app and Hagos.zip, for both CPUs (needs Xcode)
 ```
+
+A release has the app as `hagos-app_<version>.zip`, and the `hagos-app` cask installs it. `release.sh` builds it, and signs it with the Developer ID and notarizes it when the signing secrets are set (release.yml's app job, on a Mac runner). With the hardened runtime that notarizing needs, the microphone needs the entitlement in `Resources/Hagos.entitlements`. `cask.sh` writes the cask. See [docs/releasing.md](../docs/releasing.md).
 
 `build.sh` and `make mac-test` build with the SDK `sdk.sh` picks. In the macOS 27 SDK, SwiftUI's `@State` is a macro whose plugin comes only with Xcode, so with just the Command Line Tools it takes the newest SDK that can build it (macOS 26). Set `SDKROOT` to choose one yourself.
 

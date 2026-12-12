@@ -64,8 +64,15 @@ release-extras:
 	done
 	go run . completion zsh > $(RELEASE_EXTRAS)/completions/_hagos
 
+# The Mac app for a release, for both CPUs: build/app/Hagos.zip, which
+# GoReleaser adds to the release for the hagos-app cask. release.yml builds it on a Mac
+# runner, signed and notarized (mac/release.sh says how). Needs Xcode.
+RELEASE_APP := build/app
+release-app:
+	mac/release.sh "$(VERSION)" $(RELEASE_APP)
+
 # A release built here and not published (in dist/), to try .goreleaser.yaml.
-release-snapshot:
+release-snapshot: release-app
 	HAGOS_COMMIT_TIME=$$(git log -1 --format=%cd --date=format:%Y%m%d.%H%M) goreleaser release --snapshot --clean
 
 # Push this hagos, the config and the tokens to every other machine.
@@ -123,4 +130,4 @@ ios-test:
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
-.PHONY: install dist release-extras release-snapshot sync test check fmt og-image icons mac mac-test ios ios-test
+.PHONY: install dist release-extras release-app release-snapshot sync test check fmt og-image icons mac mac-test ios ios-test
