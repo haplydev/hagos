@@ -9,16 +9,39 @@ Written 2026-12-12. Not built yet. Goal: talk to Hagos on GitHub through a GitHu
 - Everything Hagos posts on GitHub (PRs, replies, approvals) is posted as you. Replies end with `<!-- hagos:reply -->`, so `hagos feedback` can tell them from your own comments.
 - hagos-bot exists (made 2026-12-11) and is a plain user account. It has no access to `haplydev/hagos` yet (private repo, Free org plan, so a collaborator costs nothing).
 
-## Why a user and not a GitHub App
+## A user, an App, or both
 
-reviewplease is a GitHub App. For Hagos a user is better:
+reviewplease is a GitHub App. Hagos can be either; the plugin takes both, one per hub: `login = "hagos-bot"` (a user) or `app_id = 123` (an App). The user comes first, since hagos-bot exists. The App is step 5, for orgs where a seat costs money.
 
-- **You can talk to it the GitHub way.** A user can be assigned, asked for a review and @-mentioned with autocomplete. An app can't be assigned, and GitHub doesn't link its name; reviewplease needs an empty team to get a clickable name.
-- **One inbox for all repos.** GitHub already decides what concerns the bot and puts it in its notifications. Polling them costs nothing when nothing is new (304). reviewplease makes 3 calls per repo per minute.
-- **Works where you can't install apps,** like a client's repo where you are only a collaborator. Add the bot as a collaborator there too.
-- **One secret,** a token, no private key and hourly app tokens.
+| | User (hagos-bot) | App (you make it) |
+|---|---|---|
+| Seat on a paid org plan | Yes | No |
+| Assign an issue to it | Yes | No (Copilot's agent is GitHub's own exception) |
+| @-mention | Linked, with autocomplete | Plain text `@<slug>` works. In an org, an empty team named after it gives the link and review requests, as in reviewplease. Not in personal repos. |
+| Ask it for a review | Yes | Through that team, in orgs |
+| How it finds work | Its notifications: one call a round, 304 is free | Per repo: new comments and events, with `If-None-Match` (a 304 is free too). Slow with hundreds of repos, as reviewplease found. Or webhooks (below). |
+| Secret | A classic token | A private key, which makes 1-hour tokens |
+| Gets in by | Collaborator on each repo, also a client's repo where you can't install apps | An org owner installs it and picks the repos |
+| Its own PRs (step 7) | Core counts them as another person's: `someoneElses` must learn the bot | Core counts a `[bot]` as a bot already, so agents may push to them |
+| Its comments in `hagos feedback` | A person's: needs write, else held | A bot's: they count, unless `pr_feedback_bots` names other bots |
 
-The cost: on a paid org plan (Team, Enterprise) the bot takes a seat. GitHub's terms allow one free machine account per person, made and owned by a human who answers for what it does. That fits "one hub per person" (each person has their own bot, like their own hub). A shared team bot would need claims like reviewplease's check runs. Not planned.
+**The user.** GitHub's terms allow one free machine account per person, made and owned by a human who answers for what it does. That fits "one hub per person": each person has their own bot, like their own hub. A shared team bot would need claims like reviewplease's check runs. Not planned.
+
+**Whose App.** Each person makes their own, as `reviewplease setup` does: `hagos plugin bot setup --app` opens GitHub's manifest flow with the App filled in (permissions, events), you click Create, and GitHub sends back the App ID and key, which go in the Keychain. The App belongs to your account and may be installed on any account, so it goes on haplydev and on a client's org (their owner approves). No server, no shared key, no seat. Permissions: Issues and Pull requests read and write, Contents read (write for step 7), Metadata read, and the org's Members read, without which GitHub hides team review requests from apps.
+
+**One Hagos App for everyone** (one name, in the Marketplace) is a bigger thing. Its key can't go to every hub, since the key acts on every org that installed it. So a server on hagos.dev would hold the key, get the webhooks, pass each event to the right hub, and give hubs tokens for their own repos: reviewplease's server mode. That is a hosted service, like the APNs relay in the iOS plan. Not now.
+
+## Webhooks
+
+Polling finds a mention within a minute, before an agent that works for minutes. Webhooks make that a few seconds. What it takes:
+
+1. **The App.** An App gets webhooks for every repo it is installed on; the manifest sets the URL and secret. A user gets no webhooks for its notifications, and repo or org webhooks need admin on each one.
+2. **A URL the internet reaches.** The hub is a Mac on the tailnet. Tailscale Funnel puts one port on the internet: only 443, 8443 or 10000, and never the port Serve uses. It is in beta, needs MagicDNS, HTTPS and the `funnel` attribute in the tailnet policy. So `tailscale funnel --bg --https=8443` to a listener of the plugin on localhost, with one path. The phone app stays on Serve (8400), on the tailnet only.
+3. **Only GitHub gets in.** Check `X-Hub-Signature-256` (HMAC-SHA256 of the body with the secret, in constant time) before reading the event, take at most 1 MB, answer 202 at once and work after.
+4. **Polling stays.** GitHub does not redeliver a failed delivery by itself, and a Mac that sleeps or a funnel that is down misses them. So the plugin polls on wake and every 10 minutes, and the keys stop a second start.
+5. **Off by default** (`webhook = true`): an open port on the Mac for a few seconds less wait. Step 6, after the App.
+
+Not usable: `gh webhook forward` is for testing only, one person per repo or org, and only repo and org webhooks. `gh event listen` (gh 2.107) has only PR events (reviews, state, pushes, conflicts, checks), not comments or issues, and its subscriptions end after 24 hours.
 
 ## The shape
 
@@ -33,7 +56,7 @@ GitHub ── notifications of hagos-bot ──▶ hagos-bot watch (hub, every 6
    └──── 👀 🚀 😕, a comment when it refuses ◀── hagos-bot event (bot's token)
 ```
 
-The bot's token reads notifications and posts reactions and replies. The agent's work (push, PR) is still yours, with your `gh`, so `ship`, `feedback` and autonomy work as they do now. The bot doing the work itself is step 5.
+The bot's token reads notifications and posts reactions and replies. The agent's work (push, PR) is still yours, with your `gh`, so `ship`, `feedback` and autonomy work as they do now. The bot doing the work itself is step 7.
 
 ## What starts what
 
@@ -67,6 +90,8 @@ Anyone can mention a user on a public repo, and anyone with triage rights can as
 
 ## Polling
 
+This is for the user. The App polls per repo instead (step 5), or gets webhooks.
+
 - `GET /notifications?participating=true`, with the `Last-Modified` of the last answer as `If-Modified-Since`. No change gives 304, which does not count against the rate limit. Every `max(poll, X-Poll-Interval)` seconds; GitHub asks clients to obey that header. Check in step 1 that assignments and review requests come with `participating=true`; else poll without it and filter.
 - Only threads with reason `mention`, `assign` or `review_requested` count. GitHub keeps a thread's reason ("it stays mention whether or not you're mentioned again"), so the reason does not say *what* is new. The plugin reads the thread's comments since its last look at that thread (`?since=`), and the issue's timeline for assignments, and finds the new mentions there.
 - It marks a thread read (`PATCH /notifications/threads/{id}`) after it printed the start lines. A crash in between gives the thread again next round; the key (below) stops a second start.
@@ -92,7 +117,7 @@ The bot answers with reactions, like reviewplease, and comments only when it has
 - 🚀 when it has a PR (`pr` event), or for a PR mention when the agent is done with its turn (`done` event). For an issue, GitHub already links the PR from the issue (`Fixes #12`).
 - 😕 and a short comment when it refuses (another person's PR, a fork, a repo not on the hub, autonomy too low) or the start failed (`failed`). The comment is fixed text that says what to do, never the requester's words, and not the error: the error has paths of the hub, and goes to the hub as a notification.
 
-The bot's reactions and comments (above) end with `<!-- hagos:reply -->`, so `hagos feedback` leaves them out (today bots' comments get through). Its review findings (step 4) do not: they must reach the author agent through `hagos feedback`, like any reviewer's. That needs write access for the bot, else `onlyWriters` holds them. The bot tells its own posts by its login, not by the mark.
+The bot's reactions and comments (above) end with `<!-- hagos:reply -->`, so `hagos feedback` leaves them out (today bots' comments get through). Its review findings (step 4) do not: they must reach the author agent through `hagos feedback`, like any reviewer's. A user bot needs write access for that, else `onlyWriters` holds them; an App's are a bot's and count. The bot tells its own posts by its login, not by the mark.
 
 **Autonomy.** The work follows the repo's `autonomy`, as for every plugin (`--ship` opens a draft under `draft`, no PR under `local`). Reactions are always allowed: they only say "seen". Comments from the bot need `draft` or more, like renovate's comments.
 
@@ -102,7 +127,7 @@ By hand, once, logged in as the bot (a private window):
 
 1. Settings → Notifications: email off (the bot gets one per mention otherwise), and "Automatically watch repositories" off.
 2. A classic token with `repo` and `notifications`. The notifications API takes only classic tokens. `repo` reaches only the repos the bot is a collaborator on, so the bot's access is the limit: give it only those repos.
-3. As you: add the bot to each repo. To be assigned, an outside collaborator needs write; an org member needs read. Write is needed for steps 4 and 5 anyway.
+3. As you: add the bot to each repo. To be assigned, an outside collaborator needs write; an org member needs read. Write is needed for steps 4 and 7 anyway.
 
 Then `hagos plugin bot setup`: paste the token. It checks the login and scopes (`X-OAuth-Scopes`), keeps the token in the Keychain (a 0600 file on Linux), as the Slack plugin does, and writes `login` to `[plugins.bot]`.
 
@@ -125,18 +150,21 @@ max_per_hour = 10        # starts; the default
 2. **Issues.** Assign and mention on issues, `split`, the reactions and refusals, `allow`, `max_per_hour`. The queue check in inbox too. README and plugins.md.
 3. **PRs.** Mention on a PR: `hagos feedback` to the worktree, or a new worktree on the PR's branch. `hagos feedback` works on this machine only; work on a fleet machine needs `feedback name@machine` first, or the bot refuses that case with a reply.
 4. **Reviews.** A review request to the bot, or `@hagos-bot review`: a worktree on the PR's branch, as renovate's `review_requests` makes, where `hagos review` runs (core's reviewer, which writes `.hagos/review.md`). Find out in this step if that worktree needs an author agent at all. On the `review` event the plugin reads `hagos review <name> --show -o json` and posts the findings as one review from the bot, `COMMENT` only (never approve or request changes), each finding on its line when `where` is in the diff, else in the summary. Without the reply mark, so an author agent on the PR gets them (see Answers on GitHub).
-5. **Later, its own plan: the bot does the work.** The agent pushes and opens PRs as hagos-bot. Then you can approve its PRs (GitHub won't let you approve your own), and "your PRs" and "the agent's PRs" are two things. Needs: `someoneElses` in `ship.go` (the one place that decides whose PR it is) counts the bot as you; the agent's `gh` and `git push` use the bot's token (`GH_TOKEN`); the bot needs write on the repo; `auto_merge` and branch protection read again. Also answers to questions: post the agent's `last_reply` as the bot.
+5. **The App.** `setup --app` with the manifest flow, the key in the Keychain, 1-hour tokens, polling per repo with `If-None-Match`. Triggers: `@<slug>` in a comment, and in orgs the team (mention and review request). No assignments. The rest as for the user.
+6. **Webhooks**, for the App, off by default (see Webhooks).
+7. **Later, its own plan: the bot does the work.** The agent pushes and opens PRs as hagos-bot. Then you can approve its PRs (GitHub won't let you approve your own), and "your PRs" and "the agent's PRs" are two things. Needs: for the user, `someoneElses` in `ship.go` (the one place that decides whose PR it is) counts the bot as you (an App is a bot there already); the agent's `gh` and `git push` use the bot's token (`GH_TOKEN`); the bot needs write on the repo; `auto_merge` and branch protection read again. Also answers to questions: post the agent's `last_reply` as the bot.
 
 ## From reviewplease
 
-Taken: polling, nothing open to the internet; reactions as the state people see (👀 started, 🚀 done); only people with write access; forks ignored; the mention regex; other people's text as data; catch up after sleep.
+Taken: polling, nothing open to the internet; for the App, the manifest flow and the empty team; reactions as the state people see (👀 started, 🚀 done); only people with write access; forks ignored; the mention regex; other people's text as data; catch up after sleep.
 
-Left out: the GitHub App and its key; claims with check runs (one hub per bot, so nobody to share with); "via alice" footers; the sandbox and self-test (the agents here are your own, in your worktrees, as for all Hagos work); the agent deciding between a reply and a fix (step 5).
+Left out for now: one App for everyone and its server; claims with check runs (one hub per bot, so nobody to share with); "via alice" footers; the sandbox and self-test (the agents here are your own, in your worktrees, as for all Hagos work); the agent deciding between a reply and a fix (step 7).
 
 ## Open questions
 
 - **Answers without code.** `@hagos-bot why is this lock needed?` starts a whole worktree in steps 2 and 3. Should a question go to the [ask plugin](plugins.md#ask) instead (read-only, cheap), with the answer posted by the bot? That needs a way to tell a question from a task; a command (`@hagos-bot ask ...`) is simplest.
 - **Stop.** `@hagos-bot stop` to destroy the work? It can't be undone, so probably not from GitHub.
+- **Is the App worth it now?** Only when a paid org wants Hagos without a seat. Until then the user is enough, and step 5 waits.
 - **One plugin or two.** The bot does what inbox does for assignments, and more. Fold inbox's labels into the bot later, or keep both?
 
 ## Sources
@@ -144,5 +172,8 @@ Left out: the GitHub App and its key; claims with check runs (one hub per bot, s
 - [REST API endpoints for notifications](https://docs.github.com/en/rest/activity/notifications): classic tokens only, `notifications` or `repo` scope, `Last-Modified` and 304, `X-Poll-Interval`, `participating`, the reasons and how they stick.
 - [GitHub Terms of Service, B.3](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service): machine accounts.
 - [Assigning issues and pull requests](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/assigning-issues-and-pull-requests-to-other-github-users): who can be assigned.
+- [Handling failed webhook deliveries](https://docs.github.com/en/webhooks/using-webhooks/handling-failed-webhook-deliveries): GitHub does not redeliver by itself.
+- [Tailscale Funnel](https://tailscale.com/kb/1223/funnel): ports 443, 8443 and 10000, beta, MagicDNS and HTTPS.
+- [Forwarding webhooks with the GitHub CLI](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/using-the-github-cli-to-forward-webhooks-for-testing): testing only.
 - [Requesting a pull request review](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/proposing-changes-to-your-work-with-pull-requests/requesting-a-pull-request-review): reviewers need read access.
 - reviewplease: `README.md` (Talking to it, How it works), `internal/bot/mention.go`, `docs/search-polling.md`.

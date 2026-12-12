@@ -12,7 +12,7 @@ From [ios-app-plan.md](ios-app-plan.md) (2026-12-12): a native app that holds th
 
 ## GitHub bot
 
-From [bot-plan.md](bot-plan.md) (2026-12-12): a plugin that reads the notifications of a GitHub user of your own (hagos-bot), so assigning an issue to it or `@hagos-bot <text>` in a comment starts work, and the bot answers with reactions. No issue yet; steps 1 to 4 need almost no change in core.
+From [bot-plan.md](bot-plan.md) (2026-12-12): a plugin that reads the notifications of a GitHub user of your own (hagos-bot), so assigning an issue to it or `@hagos-bot <text>` in a comment starts work, and the bot answers with reactions. Later also as a GitHub App you make yourself (no paid seat), with webhooks as an option. No issue yet; steps 1 to 4 need almost no change in core.
 
 ## Fleet that scales
 
