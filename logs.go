@@ -35,13 +35,18 @@ func logPath(name string) string {
 	return filepath.Join(config.LogDir(), "hagos-"+name+".log")
 }
 
-// logMissingHint says why a log may not be there yet.
-func logMissingHint(name string) string {
+// logMissingHint says why a log may not be there yet, on goos.
+func logMissingHint(name, goos string) string {
 	switch name {
 	case "watch":
+		if goos == "linux" {
+			// A pool container runs hagos watch from its boot script, with
+			// no systemd: --install would not help there.
+			return "with systemd, hagos watch --install runs the watch service and journald keeps its log; a watch started by hand or by a boot script (pool containers) logs to that program's output"
+		}
 		return "the watch service writes it once it runs: hagos watch --install"
 	case "usage":
-		if runtime.GOOS != "darwin" {
+		if goos != "darwin" {
 			return "the usage proxy runs only on macOS"
 		}
 		return "the usage proxy writes it once it runs: hagos usage --install"
@@ -70,7 +75,7 @@ func logsCmd(args []string, follow, all bool) error {
 	path := logPath(name)
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("no %s log yet (%s): %s", name, config.Tilde(path), logMissingHint(name))
+		return fmt.Errorf("no %s log yet (%s): %s", name, config.Tilde(path), logMissingHint(name, runtime.GOOS))
 	}
 	if err != nil {
 		return err

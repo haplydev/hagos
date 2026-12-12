@@ -104,6 +104,19 @@ func TestLogsCmdErrors(t *testing.T) {
 	}
 }
 
+func TestLogMissingHint(t *testing.T) {
+	// Linux without the systemd unit (a pool container): --install is no help.
+	if h := logMissingHint("watch", "linux"); strings.Contains(h, "once it runs: hagos watch --install") || !strings.Contains(h, "boot script") {
+		t.Errorf("linux watch hint: %q", h)
+	}
+	if h := logMissingHint("watch", "darwin"); !strings.Contains(h, "hagos watch --install") {
+		t.Errorf("darwin watch hint: %q", h)
+	}
+	if h := logMissingHint("usage", "linux"); !strings.Contains(h, "only on macOS") {
+		t.Errorf("linux usage hint: %q", h)
+	}
+}
+
 func TestLogsCmdPrints(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
