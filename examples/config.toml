@@ -28,6 +28,7 @@
 # pr_feedback_bots = ["coderabbitai"]  # only these bots' PR comments go to the agent (not set: all bots)
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
 # self_review = false             # ship does not ask the agent to review its own change before a new PR (default true)
+# pull_on_merge = false           # the watch service does not pull the main checkout's branch after a PR merges into it (default true)
 # dev = "npm run dev"             # `hagos dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
 # browser = "ladybird"            # `hagos dev` opens the app in a Ladybird pane in Rex (docs/ladybird.md); "none" opens nothing

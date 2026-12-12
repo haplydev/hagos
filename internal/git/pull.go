@@ -55,10 +55,10 @@ func (r *Repo) PullBranch(branch string) (moved bool, err error) {
 		return false, errors.New(branch + " has commits origin does not have; merge or rebase it by hand")
 	}
 	if checkout != "" {
-		_, err = Run(r.Primary, "merge", "--ff-only", "--quiet", remote)
+		_, err = RunCtx(r.Primary, "merge", "--ff-only", "--quiet", remote)
 	} else {
 		// git refuses to move a branch that a rebase or bisect is on.
-		_, err = Run(r.Primary, "fetch", "--quiet", ".", remote+":"+local)
+		_, err = RunCtx(r.Primary, "fetch", "--quiet", ".", remote+":"+local)
 	}
 	if err != nil {
 		return false, err
