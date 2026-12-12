@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The lamp's glow in assets/icon.svg, at twice the size. -->
+  <defs>
+    <radialGradient id="halo">
+      <stop offset="0.45" stop-color="#ffb000" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <circle cx="684" cy="278" r="172" fill="url(#halo)"/>
+</svg>

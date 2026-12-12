@@ -126,7 +126,8 @@ ios:
 ios-test:
 	$(IOS_BUILD) -destination 'platform=iOS Simulator,name=$(IOS_SIM)' test
 
-# Every icon file (site/, phone/, the Mac and iOS apps), drawn from assets/icon.svg.
+# Every icon file (site/, phone/, the Mac app), drawn from assets/icon.svg.
+# The iOS app's icon is ios/Hagos/AppIcon.icon, made by hand.
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
