@@ -125,7 +125,7 @@ To set up a repo, run `hagos config init` — Claude studies the repo read-only 
 | [Plugins](docs/plugins.md) | Plugin architecture and all 13 bundled plugins: `digest`, `ask`, `slack`, `ntfy`, `whiteboard`, `renovate`, `autopilot`, `ripple`, `lessons`, `budget`, `inbox`, `sentry`, `smoke` |
 | [Deploys](docs/deploys.md) | Deploy webhook (`POST /hooks/deploy`), `hagos hooks token`, `deployed` / `deploy_failed` events |
 | [Machines & fleets](docs/machines.md) | Remote Linux VMs (`machine add`), placement, `machine sync`, auto-join (`machine invite`), WIP `resume`, cloud `pools`, Node API, `--tunnel`, `backend = "plain"`, teams |
-| [Configuration, ports & setup](docs/configuration.md) | `config init`, config files, per-worktree `-c` options, template placeholders, port auto-detection, tools with mise, zsh completion, `doctor`, migrating from `agentctl` |
+| [Configuration, ports & setup](docs/configuration.md) | `config init`, config files, per-worktree `-c` options, template placeholders, port auto-detection, tools with mise, zsh completion, `doctor`, `logs`, migrating from `agentctl` |
 | [For programs](docs/automation.md) | JSON output (`events`, `list`, `info`, `review`, `archive`, `loop`, `repos`, `plugin`, `queue`) and `--detach` + `--label` |
 | [Ladybird in Rex](docs/ladybird.md) | Opening worktree apps inside a Ladybird pane in Rex |
 | [Releasing](docs/releasing.md) | Tags, the public release repo and Homebrew tap, signing, `make release-snapshot` |

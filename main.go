@@ -34,7 +34,7 @@ var subcommands = map[string]bool{
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
-	"notify": true, "archive": true, "hooks": true, "resume": true, "wait": true, "setup": true,
+	"notify": true, "archive": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
 }
 
 const cliUsage = `hagos - start coding agents in Herdr, one git worktree per task
@@ -159,6 +159,11 @@ Usage:
                                    again with this build; after brew install
                                    and brew upgrade (make install runs it)
   hagos doctor                  check the setup and say how to fix problems
+  hagos logs [watch|usage|destroy]
+                                   the last 50 lines of the log of the watch
+                                   service (the default), the usage proxy or
+                                   destroys run in the background (-f: follow
+                                   it, --all: the whole log)
   hagos completion zsh          print the zsh completion script
   hagos version                 print the hagos version (also --version)
   hagos machine [list|add|invite|sync|remove|tokens|test]
@@ -278,7 +283,7 @@ func parseArgs(argv []string) (options, error) {
 			o.here = true
 		case "--now":
 			o.now = true
-		case "-f", "--focus":
+		case "-f", "--focus", "--follow": // -f: --follow for hagos logs
 			o.focus = true
 		case "-n", "--dry-run":
 			o.dryRun = true
@@ -494,6 +499,16 @@ func run(argv []string) error {
 	// Nor does the hook token: a script or an agent may ask for it.
 	if len(o.args) > 0 && o.args[0] == "hooks" {
 		return hooksCmd(o.args[1:], o.renew)
+	}
+	// Nor do the logs: they are most useful when the rest is broken.
+	if len(o.args) > 0 && o.args[0] == "logs" {
+		if o.on != "" {
+			a, _ := looseApp(o)
+			if routed, err := a.route(argv); routed {
+				return err
+			}
+		}
+		return logsCmd(o.args[1:], o.focus, o.all)
 	}
 	// usage needs none of them either. Its proxy must start even when the
 	// config is broken or herdr is missing: Claude Code reaches the API
