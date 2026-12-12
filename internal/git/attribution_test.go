@@ -30,8 +30,8 @@ func TestStripAttribution(t *testing.T) {
 			"Claude Code: generated with care\n\nThe Codex harness now reads its config.\nGenerated files are skipped by Claude reviews.\n- Built with the OpenAI Responses API\nWritten in Codex's config format\nGenerated with Claude, the tests now pass.\n",
 			"Claude Code: generated with care\n\nThe Codex harness now reads its config.\nGenerated files are skipped by Claude reviews.\n- Built with the OpenAI Responses API\nWritten in Codex's config format\nGenerated with Claude, the tests now pass.\n"},
 		{"people named like a tool or at its company stay",
-			"Fix\n\nSigned-off-by: Claude Martin <claude.martin@example.org>\nSigned-off-by: Claude <claude@example.org>\nCo-authored-by: Jane Doe <jane@anthropic.com>\nReviewed-by: Sam <sam@openai.com>\n",
-			"Fix\n\nSigned-off-by: Claude Martin <claude.martin@example.org>\nSigned-off-by: Claude <claude@example.org>\nCo-authored-by: Jane Doe <jane@anthropic.com>\nReviewed-by: Sam <sam@openai.com>\n"},
+			"Fix\n\nSigned-off-by: Claude Martin <claude.martin@example.org>\nSigned-off-by: Claude <claude@example.org>\nCo-authored-by: Jane Doe <jane@anthropic.com>\nReviewed-by: Sam <sam@openai.com>\nCo-authored-by: Devin <12345+devin@users.noreply.github.com>\nCo-authored-by: Claude <678+claude@users.noreply.github.com>\n",
+			"Fix\n\nSigned-off-by: Claude Martin <claude.martin@example.org>\nSigned-off-by: Claude <claude@example.org>\nCo-authored-by: Jane Doe <jane@anthropic.com>\nReviewed-by: Sam <sam@openai.com>\nCo-authored-by: Devin <12345+devin@users.noreply.github.com>\nCo-authored-by: Claude <678+claude@users.noreply.github.com>\n"},
 		{"nothing to remove keeps blank lines", "Fix\n\n\nBody.", "Fix\n\n\nBody."},
 		{"empty", "", ""},
 	} {

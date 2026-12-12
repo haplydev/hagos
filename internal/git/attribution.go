@@ -44,10 +44,15 @@ var madeWith = regexp.MustCompile(`(?i)^[\W_]*(co-?authored|authored|generated|c
 // after a short label.
 var sessionLink = regexp.MustCompile(`(?i)^[\w \t-]{0,40}:?\s*<?https?://(claude\.ai/code|chatgpt\.com/codex)\S*\s*$`)
 
-// personal tells whether a trailer's email is a person's: not empty, not a
-// noreply address and not at a tool's own domain.
+// personal tells whether a trailer's email is a person's: a private GitHub
+// address that is not a bot's, or one that is not empty, not another noreply
+// address and not at a tool's own domain.
 func personal(email string) bool {
 	e := strings.ToLower(email)
+	// The tools' own GitHub addresses are in botEmail, checked first.
+	if strings.HasSuffix(e, "@users.noreply.github.com") && !strings.Contains(e, "[bot]") {
+		return true
+	}
 	if e == "" || strings.Contains(e, "noreply") {
 		return false
 	}
