@@ -900,7 +900,9 @@ func stopProcessesIn(dir string) int {
 }
 
 // changedFiles lists uncommitted changes, leaving out files Hagos wrote
-// itself (env file, copied files, [files], .hagos/).
+// itself (env file, copied files, [files], .hagos/, and .agentctl: the old
+// name, a link to .hagos that an early build of the rename left in git's
+// sight, so gc took the worktree for one with work in it).
 func changedFiles(t *target) []string {
 	ours := map[string]bool{t.cfg.EnvFile: true}
 	for _, f := range t.cfg.Copy {
@@ -922,7 +924,7 @@ func changedFiles(t *target) []string {
 			i++ // renames and copies are followed by the old path
 		}
 		path := e[3:]
-		if ours[path] || strings.HasPrefix(path, ".hagos/") {
+		if ours[path] || strings.HasPrefix(path, newWorktreeDir+"/") || path == oldWorktreeDir || strings.HasPrefix(path, oldWorktreeDir+"/") {
 			continue
 		}
 		files = append(files, path)

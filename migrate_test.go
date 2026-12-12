@@ -105,6 +105,52 @@ func TestMigrateWorktrees(t *testing.T) {
 	}
 }
 
+// An early build of the rename moved .agentctl but did not keep the link
+// out of git. __migrate does that now: once, also when run twice.
+func TestMigrateWorktreesOldLink(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "")
+	repo := filepath.Join(home, "dev", "app")
+	run := func(dir string, args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	os.MkdirAll(repo, 0o755)
+	run(repo, "init", "-q", "-b", "main")
+	run(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x")
+	wt := filepath.Join(repo, ".worktrees", "eng-1")
+	run(repo, "worktree", "add", "-q", "-b", "eng-1", wt)
+	exclude := filepath.Join(repo, ".git", "info", "exclude")
+	os.WriteFile(exclude, []byte("/.worktrees/\n/.agentctl/\n/.hagos/\n"), 0o644)
+	for _, dir := range []string{repo, wt} {
+		os.MkdirAll(filepath.Join(dir, ".hagos"), 0o755)
+		os.Symlink(".hagos", filepath.Join(dir, ".agentctl"))
+	}
+	os.MkdirAll(filepath.Join(home, ".config", "hagos"), 0o755)
+	os.WriteFile(filepath.Join(home, ".config", "hagos", "config.toml"), []byte("repos_dirs = [\"~/dev\"]\n"), 0o644)
+
+	for range 2 {
+		if errs := migrateWorktrees(); len(errs) > 0 {
+			t.Fatal(errs)
+		}
+	}
+	for _, dir := range []string{repo, wt} {
+		out, _ := exec.Command("git", "-C", dir, "status", "--porcelain").Output()
+		if len(out) > 0 {
+			t.Errorf("git sees the link in %s: %s", dir, out)
+		}
+	}
+	data, _ := os.ReadFile(exclude)
+	if n := strings.Count(string(data), "/.agentctl\n"); n != 1 {
+		t.Errorf("/.agentctl is in the exclude file %d times:\n%s", n, data)
+	}
+}
+
 // A pool's commands are your scripts: written before the rename, they read
 // AGENTCTL_NAME.
 func TestPoolEnvOldNames(t *testing.T) {
