@@ -6,7 +6,7 @@ A **hub** is one machine whose watch service serves `hagos phone`. Its fleet alr
 
 **First usable version.** Add two hubs, switch, read and reply, even if one hub runs today's Hagos. This works without a push key or a change to who can get in. Test it before taking on notifications, the badge or a hosted service.
 
-**Built so far** (2026-12-12): the first usable version, in `ios/` ([README](../ios/README.md)). Add by QR or paste with the address checks and probe below, the hub list (rename, remove, pending and older hubs), one web view and data store per hub, the native bar for pages without the bridge, the navigation rules, and the bridge with `hello`, `switcher`, `haptic` and `{visible}`. On the hub: `GET /api/hub` (outside the node API's mux), and in `phone/index.html` the Hubs button, polling that stops while hidden, and no Web Push in the app. Tested in Go, headless Chrome (`shell_browser_test.go`) and Swift unit tests. Not done: step 1 on a real phone, `count`, `push` and everything under Notifications and Counts, `phone_dir`, and gating the bell timer.
+**Built so far** (2026-12-12): the first usable version, in `ios/` ([README](../ios/README.md)). Add by QR or paste with the address checks and probe below, the hub list (rename, remove, pending and older hubs), one web view and data store per hub, the native bar for pages without the bridge, the navigation rules, and the bridge with `hello`, `switcher`, `haptic` and `{visible}`. On the hub: `GET /api/hub` (outside the node API's mux), and in `phone/index.html` the Hubs button, polling that stops while hidden, and no Web Push in the app. Tested in Go, headless Chrome (`shell_browser_test.go`) and Swift unit tests. TestFlight builds go out with fastlane, as in Sillyfie (team `E898QEXY2Z`, `dev.hagos.ios`; see the README). Not done: step 1 on a real phone, `count`, `push` and everything under Notifications and Counts, `phone_dir`, and gating the bell timer.
 
 ## Today
 
@@ -202,5 +202,5 @@ A later native Watch app could show agents that need you, their last lines and a
 ## Open questions
 
 1. Which two hubs and tailnets should the first device test cover? Is iOS 26 a suitable minimum for the phones in use?
-2. Before push, which paid Apple Developer team and bundle ID should sign the app? Proposed name **Hagos**, ID `dev.hagos.ios` alongside `dev.hagos.mac`.
+2. ~~Which paid Apple Developer team and bundle ID should sign the app?~~ Sillyfie's team (`E898QEXY2Z`) and `dev.hagos.ios` (2026-12-12).
 3. Can each hub be trusted with a key for that app, or does one need to wait for a relay? The switcher works either way.

@@ -13,6 +13,40 @@ Needs full Xcode with an iOS 26 Simulator. Not part of `make check` or CI yet. S
 
 The defaults build for the Simulator without a team. For a phone, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (ignored by git) and set your team ID and a bundle ID. A personal team works: this build has no push or shared entitlements. Then open `Hagos.xcodeproj` in Xcode and run it on the phone. Tailscale must be on, with the account of the hub's tailnet.
 
+## Release to TestFlight
+
+Signed by the team `E898QEXY2Z` as `dev.hagos.ios`, with fastlane (`fastlane/`) and match. The certificates and profiles are in `hanse/ninjagains-certificates`, shared with Sillyfie.
+
+Without a terminal: in GitHub, go to Actions → iOS Release → Run workflow, and pick patch, minor or major. It opens a PR that bumps the version. Merge it.
+
+With a terminal, on main:
+
+```sh
+ios/release          # or minor / major
+git push
+```
+
+`ios/release` bumps the version, sets the build number to the number of commits on main and commits. The iOS Release workflow (`.github/workflows/ios-release.yml`) runs the same script. When the new version is on main, the iOS Publish workflow (`.github/workflows/ios-publish.yml`) builds it, uploads it to TestFlight and tags the commit `ios-<version>`. It skips a version that already has a tag. The Go release's tags are `v*`, so the two never mix.
+
+The workflows need these GitHub secrets: `MATCH_GIT_PRIVATE_KEY`, `MATCH_PASSWORD`, `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY` (base64 of the `.p8`), and the repo setting "Allow GitHub Actions to create and approve pull requests".
+
+Run the lanes from `ios/` with `BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane <lane>`. Put the API key and your Apple ID (`FASTLANE_APPLE_ID`) in `fastlane/.env` (ignored by git). Once, before the first release:
+
+| Lane | What it does |
+|---|---|
+| `create_app` | Registers `dev.hagos.ios` and makes the app in App Store Connect. Logs in with your Apple ID |
+| `certificates` | Makes the App Store profile for `dev.hagos.ios` in the match repo. CI only reads it |
+
+To upload from your own Mac instead of CI, after `ios/release`:
+
+```sh
+BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane beta
+git tag ios-0.1.1 && git push origin ios-0.1.1   # the new version. Push the tag first, so iOS Publish skips it
+git push
+```
+
+The archive signs by hand with the match profile (fastlane passes the team, bundle ID and profile to `xcodebuild`); the project itself signs automatically, so Simulator and personal-team builds need none of this. No App Store texts, screenshots or review yet: TestFlight only.
+
 ## Files
 
 | File | What is in it |

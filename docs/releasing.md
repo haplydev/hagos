@@ -43,3 +43,5 @@ That builds it all into `dist/` and publishes nothing. `dist/homebrew/Casks/hago
 ## After brew upgrade
 
 Homebrew only puts the programs in place. `hagos setup` does the rest: the agent skill, the Herdr scripts, the Claude Code mods, and the usage proxy and watch service started again with the new build. The cask's caveats say to run it. The services run `/opt/homebrew/bin/hagos`, not the folder of one version, so they still start after an upgrade.
+
+The iOS app is released apart from this, to TestFlight, with tags like `ios-0.1.1`: see [ios/README.md](../ios/README.md#release-to-testflight).
