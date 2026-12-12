@@ -1,0 +1,62 @@
+# Hagos for iPhone
+
+One app for more than one hub. What it does for the user is in [docs/local-names-and-phone.md](../docs/local-names-and-phone.md#phone); the plan and what is still to build is in [docs/ios-app-plan.md](../docs/ios-app-plan.md).
+
+```sh
+make ios        # build for the Simulator
+make ios-test   # the Swift tests, on the Simulator IOS_SIM (default "iPhone 17")
+```
+
+Needs full Xcode with an iOS 26 Simulator. Not part of `make check` or CI yet. SwiftUI, UIKit and WebKit, no packages. The project uses synchronized folders: a new file in `Hagos/` or `HagosTests/` is in the build without touching the project file.
+
+## Signing for a phone
+
+The defaults build for the Simulator without a team. For a phone, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (ignored by git) and set your team ID and a bundle ID. A personal team works: this build has no push or shared entitlements. Then open `Hagos.xcodeproj` in Xcode and run it on the phone. Tailscale must be on, with the account of the hub's tailnet.
+
+## Release to TestFlight
+
+Signed by the team `E898QEXY2Z` as `dev.hagos.ios`, with fastlane (`fastlane/`) and match. The certificates and profiles are in `hanse/ninjagains-certificates`, shared with Sillyfie.
+
+Without a terminal: in GitHub, go to Actions → iOS Release → Run workflow, and pick patch, minor or major. It opens a PR that bumps the version. Merge it.
+
+With a terminal, on main:
+
+```sh
+ios/release          # or minor / major
+git push
+```
+
+`ios/release` bumps the version, sets the build number to the number of commits on main and commits. The iOS Release workflow (`.github/workflows/ios-release.yml`) runs the same script. When the new version is on main, the iOS Publish workflow (`.github/workflows/ios-publish.yml`) builds it, uploads it to TestFlight and tags the commit `ios-<version>`. It skips a version that already has a tag. The Go release's tags are `v*`, so the two never mix.
+
+The workflows need these GitHub secrets: `MATCH_GIT_PRIVATE_KEY`, `MATCH_PASSWORD`, `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY` (base64 of the `.p8`), and the repo setting "Allow GitHub Actions to create and approve pull requests".
+
+Run the lanes from `ios/` with `BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane <lane>`. They log in with the App Store Connect API key, never an Apple ID: put the three `APP_STORE_CONNECT_*` values in `fastlane/.env` (ignored by git). Once, before the first release:
+
+1. `register`: registers the bundle ID `dev.hagos.ios`.
+2. On [App Store Connect](https://appstoreconnect.apple.com/apps), make the app: + → New App, iOS, name Hagos, English (U.S.), bundle ID `dev.hagos.ios`, SKU `hagos`. Apple's API cannot make apps.
+3. `certificates`: makes the App Store profile for `dev.hagos.ios` in the match repo; it asks for the match password. CI only reads the repo.
+
+To upload from your own Mac instead of CI, after `ios/release`:
+
+```sh
+BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane beta
+git tag ios-0.1.1 && git push origin ios-0.1.1   # the new version. Push the tag first, so iOS Publish skips it
+git push
+```
+
+The archive signs by hand with the match profile (fastlane passes the team, bundle ID and profile to `xcodebuild`); the project itself signs automatically, so Simulator and personal-team builds need none of this. No App Store texts, screenshots or review yet: TestFlight only.
+
+## Files
+
+| File | What is in it |
+|---|---|
+| `HagosApp.swift`, `RootView.swift` | The app, the selected hub's screen, the bar for pages without the bridge, the problem screen |
+| `AppModel.swift` | The hubs' pages: made when first shown, released when hidden without visibility support or when memory runs low, website data deleted on remove |
+| `HubStore.swift` | The hubs and the selection, in UserDefaults. One hub per origin |
+| `HubAddress.swift` | Reads the address `hagos phone` prints; refuses anything else |
+| `HubProbe.swift` | `GET /api/hub`, the manifest check for older hubs, and what each answer means |
+| `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler |
+| `Bridge.swift`, `Navigation.swift` | Which messages the bridge takes, from where, and where a page may go |
+| `AddHubView.swift`, `ScanSheet.swift`, `HubsSheet.swift` | Add (paste or QR), and the hub list |
+
+The Simulator uses the Mac's network, so with Tailscale on the Mac it should reach `https://<host>.<tailnet>.ts.net:8400`; this is not tested yet (step 1 of the plan). In debug builds Safari's Web Inspector can inspect each hub's page (Develop → Simulator).

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Bumps the iOS app's version, sets its build number to the number of commits
+# on main, then commits. When the commit is on main, the iOS Publish workflow
+# builds the app, uploads it to TestFlight and tags the commit ios-<version>.
+#
+#   ios/release [patch|minor|major]
+#   git push
+#
+# The iOS Release workflow on GitHub runs this script and opens a PR with the commit.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+project=ios/Hagos.xcodeproj/project.pbxproj
+
+if [[ -n $(git status --porcelain) ]]; then
+  echo "This needs a clean git repo. Commit or stash your changes first." >&2
+  exit 1
+fi
+
+current=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$project" | head -1)
+if ! [[ $current =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+  echo "Unexpected MARKETING_VERSION in $project: '$current'" >&2
+  exit 1
+fi
+IFS=. read -r major minor patch <<< "$current"
+patch=${patch:-0}
+case ${1:-patch} in
+  patch) patch=$((patch + 1)) ;;
+  minor) minor=$((minor + 1)); patch=0 ;;
+  major) major=$((major + 1)); minor=0; patch=0 ;;
+  *) echo "Usage: ios/release [patch|minor|major]" >&2; exit 1 ;;
+esac
+next="$major.$minor.$patch"
+
+# Publish skips a version that already has a tag, so it would never upload this one
+if git rev-parse -q --verify "refs/tags/ios-$next" > /dev/null; then
+  echo "The tag ios-$next is already there. Is $current the newest version on main?" >&2
+  exit 1
+fi
+
+# The build number is the number of commits on main, so main must not be
+# behind GitHub's: a stale main gives a number TestFlight already has, which
+# shows only at upload, after the whole build.
+if ! git fetch -q origin main; then
+  echo "Could not fetch main from origin, to check the build number." >&2
+  exit 1
+fi
+if ! git merge-base --is-ancestor origin/main main; then
+  echo "main is behind origin/main. Pull first (git pull), then run this again." >&2
+  exit 1
+fi
+build=$(git rev-list main --count)
+
+# -i.bak works with both macOS and GNU sed
+sed -i.bak \
+  -e "s/MARKETING_VERSION = .*;/MARKETING_VERSION = $next;/" \
+  -e "s/CURRENT_PROJECT_VERSION = .*;/CURRENT_PROJECT_VERSION = $build;/" \
+  "$project"
+rm "$project.bak"
+
+git commit -q -am "iOS $next"
+
+echo "iOS version numbers updated to $next ($build). Push with: git push"

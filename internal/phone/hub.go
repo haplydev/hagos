@@ -1,0 +1,73 @@
+package phone
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"unicode"
+)
+
+// GET /api/hub tells the iOS app (ios/, docs/ios-app-plan.md) that this
+// address is a Hagos hub, and what to call it. The app asks before it adds
+// a hub and each time it reconnects.
+
+// HubInfo is the answer of GET /api/hub.
+type HubInfo struct {
+	App     string `json:"app"`     // always "hagos"
+	Name    string `json:"name"`    // a name to suggest; "" means use the host
+	Version string `json:"version"` // for diagnostics only
+	// Features are what this hub can do for the app beyond the web page,
+	// like "summary" and "apns-v1" once they are built. The app ignores
+	// those it does not know.
+	Features []string `json:"features"`
+}
+
+// maxHubName is how long a hub's name may be, in characters.
+const maxHubName = 40
+
+// hubRoutes adds the routes only the phone (through tailscale serve) gets,
+// not the node API, which serves Mux under /v1/phone/ to other hubs.
+func (rm *Server) hubRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /api/hub", rm.handleHub)
+}
+
+func (rm *Server) handleHub(w http.ResponseWriter, r *http.Request) {
+	name := ""
+	if rm.deps.Name != nil {
+		name = hubName(rm.deps.Name())
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(HubInfo{App: "hagos", Name: name, Version: rm.deps.Version, Features: []string{}})
+}
+
+// hubName is s as one line of plain text of at most maxHubName characters:
+// spaces and line breaks become one space, and control and format
+// characters (which could reorder text) go.
+func hubName(s string) string {
+	var b strings.Builder
+	n := 0
+	space := false
+	for _, c := range strings.TrimSpace(s) {
+		if unicode.IsSpace(c) {
+			space = true
+			continue
+		}
+		if c == unicode.ReplacementChar || unicode.Is(unicode.Cc, c) || unicode.Is(unicode.Cf, c) {
+			continue
+		}
+		if n >= maxHubName {
+			break
+		}
+		if space && n > 0 {
+			if n+1 >= maxHubName {
+				break
+			}
+			b.WriteRune(' ')
+			n++
+		}
+		space = false
+		b.WriteRune(c)
+		n++
+	}
+	return b.String()
+}

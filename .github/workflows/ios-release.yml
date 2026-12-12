@@ -1,0 +1,104 @@
+name: iOS Release
+
+# Opens a PR that bumps the iOS app's version and build number with
+# ios/release. When the PR is merged, the iOS Publish workflow builds the app
+# and uploads it to TestFlight.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to bump
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: write # Push the release branch
+  pull-requests: write
+
+concurrency:
+  group: ios-release
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Only release from main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "Run this workflow from main, not $GITHUB_REF_NAME" >&2
+          exit 1
+
+      # All commits and tags. The build number is the number of commits on main.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Bump version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          project=ios/Hagos.xcodeproj/project.pbxproj
+          previous=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$project" | head -1)
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          ios/release "$BUMP"
+
+          version=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' "$project" | head -1)
+          build=$(sed -n 's/.*CURRENT_PROJECT_VERSION = \(.*\);/\1/p' "$project" | head -1)
+          {
+            echo "previous=$previous"
+            echo "version=$version"
+            echo "build=$build"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREVIOUS: ${{ steps.version.outputs.previous }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          branch="release/ios-$VERSION"
+
+          # The commits to ios/ since the last iOS release, without the bump commit
+          if git rev-parse -q --verify "refs/tags/ios-$PREVIOUS" > /dev/null; then
+            count=$(git rev-list --count "ios-$PREVIOUS..HEAD~1" -- ios)
+            if [ "$count" -eq 0 ]; then
+              changes="No commits to ios/ since ios-$PREVIOUS."
+            else
+              changes=$(git log --format='- %s' -n 100 "ios-$PREVIOUS..HEAD~1" -- ios)
+              if [ "$count" -gt 100 ]; then
+                changes=$(printf '%s\n- and %s more' "$changes" "$((count - 100))")
+              fi
+            fi
+          else
+            changes="No tag ios-$PREVIOUS, so no list of commits."
+          fi
+
+          body=$(printf '%s\n\n%s\n\n%s' \
+            "Merge this PR to build iOS $VERSION ($BUILD) and upload it to TestFlight." \
+            "## Commits to ios/ since ios-$PREVIOUS" \
+            "$changes")
+
+          # Only this workflow writes to the branch. Force the push, so a new
+          # run works when an earlier one left the branch behind. Pushes made
+          # with GITHUB_TOKEN don't start other workflows, so CI does not run
+          # on the PR. It runs on main after the merge.
+          git push --force origin "HEAD:refs/heads/$branch"
+
+          # A new run updates the PR that is already open
+          pr=$(gh pr list --head "$branch" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$pr" ]; then
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr" -f title="iOS $VERSION" -f body="$body" --jq .html_url
+          # Needs the repo setting "Allow GitHub Actions to create and approve
+          # pull requests"
+          elif ! gh pr create --base main --head "$branch" --title "iOS $VERSION" --body "$body"; then
+            echo "Could not open the PR. Open it by hand: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/main...$branch" >&2
+            exit 1
+          fi

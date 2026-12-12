@@ -1,0 +1,5 @@
+app_identifier("dev.hagos.ios")
+# No Apple ID: every lane uses the App Store Connect API key.
+
+itc_team_id("453508") # App Store Connect team
+team_id("E898QEXY2Z") # Developer Portal team

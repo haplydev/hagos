@@ -102,6 +102,10 @@ type Deps struct {
 	// has its own check (a token), not the tailnet login: HookGuard only
 	// does the Host and JSON checks. nil: no hooks.
 	Hooks http.Handler
+	// Name is this hub's name and Version its build, for GET /api/hub
+	// (hub.go). nil Name: the app uses the host.
+	Name    func() string
+	Version string
 }
 
 // Server serves the phone web app and HTTP API.
@@ -211,8 +215,13 @@ func (rm *Server) Serve() {
 // behind Guard, under the path key (pathkey.go), and the hooks behind
 // HookGuard.
 func (rm *Server) Handler() http.Handler {
+	// app is Mux with the routes only the phone gets (hub.go). The Mac key
+	// gets Mux alone: the Mac app has no use for /api/hub.
+	app := http.NewServeMux()
+	rm.hubRoutes(app)
 	m := rm.Mux()
-	var handler http.Handler = rm.Guard(m)
+	app.Handle("/", m)
+	var handler http.Handler = rm.Guard(app)
 	var hooks http.Handler
 	if rm.deps.Hooks != nil {
 		hooks = HookGuard(rm.deps.Hooks)

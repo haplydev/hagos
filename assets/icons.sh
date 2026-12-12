@@ -1,6 +1,7 @@
 #!/bin/sh
 # Draw every icon file from assets/icon.svg: the site's icon.svg, favicon.ico
-# and apple-touch-icon.png, and the phone app's two PNGs. Run it with:
+# and apple-touch-icon.png, the phone app's two PNGs, and the Mac and iOS
+# apps' icons. Run it with:
 #   make icons
 # It needs Chrome (it draws the SVG) and ImageMagick (it crops and packs).
 set -eu
@@ -24,7 +25,8 @@ png() {
 	magick "$tmp/shot.png" -crop "$1x$1+0+0" +repage -strip "PNG24:$tmp/$1.png"
 	rm -f "$tmp/shot.png"
 }
-for size in 16 32 48 180 512 824; do png "$size"; done
+for size in 16 32 48 180 512 824 1024; do png "$size"; done
+mv "$tmp/1024.png" "$tmp/ios.png" # the Mac icon below makes its own 1024.png
 magick "$tmp/48.png" "$tmp/32.png" "$tmp/16.png" "$tmp/favicon.ico"
 
 # The Mac app's icon: the mark with round corners and a soft shadow, 824px
@@ -46,4 +48,6 @@ cp "$tmp/favicon.ico" site/favicon.ico
 cp "$tmp/180.png" site/apple-touch-icon.png
 cp "$tmp/180.png" phone/icon-180.png
 cp "$tmp/512.png" phone/icon-512.png
+# The iOS app's icon: square and opaque; iOS rounds the corners.
+magick "$tmp/ios.png" -background "#0d1117" -alpha remove -alpha off "PNG24:ios/Hagos/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
 echo "icons drawn from assets/icon.svg"

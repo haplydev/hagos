@@ -8,7 +8,7 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 ## iOS app
 
-The [iOS plan](ios-app-plan.md) (2026-12-12) starts with a real-phone test and a native switcher for two hubs, including an older hub. Each hub serves its own web screens. Encrypted APNs notifications and a combined badge follow separately. Only the push build needs a paid Apple Developer team. No issue yet.
+The [iOS plan](ios-app-plan.md) (2026-12-12): a native switcher for two hubs, including an older hub, where each hub serves its own web screens. The first version is built (`ios/`: add hubs, switch, read and reply, the bridge and `GET /api/hub`); it still needs the test on a real phone. Encrypted APNs notifications and a combined badge follow separately. Only the push build needs a paid Apple Developer team. No issue yet.
 
 ## GitHub bot
 

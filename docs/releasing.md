@@ -43,3 +43,5 @@ That builds the app (`make release-app`, needs Xcode; signed ad hoc without the 
 ## After brew upgrade
 
 Homebrew only puts the programs in place (and the app: `brew upgrade` quits it, so open it again). `hagos setup` does the rest: the agent skill, the Herdr scripts, the Claude Code mods, and the usage proxy and watch service started again with the new build. The cask's caveats say to run it. The services run `/opt/homebrew/bin/hagos`, not the folder of one version, so they still start after an upgrade.
+
+The iOS app is released apart from this, to TestFlight, with tags like `ios-0.1.1`: see [ios/README.md](../ios/README.md#release-to-testflight).

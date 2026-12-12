@@ -1,0 +1,182 @@
+name: iOS Publish
+
+# Builds a signed iOS app and uploads it to TestFlight when the app's version
+# in the Xcode project changes on main: when you merge a PR from the iOS
+# Release workflow, or push the commit from ios/release. Then it tags the
+# commit ios-<version>. A version with a tag is not uploaded again.
+
+on:
+  push:
+    branches: [main]
+    paths: [ios/Hagos.xcodeproj/project.pbxproj]
+  # Run by hand when a build failed and the fix did not change the version
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time. Never cancel a run, it can be half way through an upload.
+concurrency:
+  group: ios-publish
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      new: ${{ steps.version.outputs.new }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check if this version is new
+        id: version
+        run: |
+          version=$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' ios/Hagos.xcodeproj/project.pbxproj | head -1)
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "MARKETING_VERSION is '$version', not like 1.2.3: run ios/release first. Nothing to do."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+          # Exit code 2 means no such tag
+          if git ls-remote --exit-code --tags origin "refs/tags/ios-$version" > /dev/null; then
+            echo "$version is already uploaded (it has a tag). Nothing to do."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          elif [ $? -eq 2 ]; then
+            echo "$version is new"
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Could not read the tags. Run iOS Publish again." >&2
+            exit 1
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.new == 'true'
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: ios
+
+    # The secrets go only to the fastlane step, not to the steps that
+    # install tools and gems.
+    env:
+      BUNDLE_PATH: vendor/bundle
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          working_directory: ios
+          install_args: ruby
+
+      - uses: actions/cache@v6
+        with:
+          path: ios/vendor/bundle
+          key: ${{ runner.os }}-${{ runner.arch }}-ruby-${{ hashFiles('ios/mise.toml') }}-${{ hashFiles('ios/Gemfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-ruby-${{ hashFiles('ios/mise.toml') }}-
+
+      - name: Install Ruby dependencies
+        run: |
+          bundler_version=$(ruby -e "puts File.read('Gemfile.lock')[/^BUNDLED WITH\n\s+(\S+)$/, 1]")
+          gem install bundler --version "$bundler_version" --no-document
+          bundle "_${bundler_version}_" install
+
+      - name: Build signed archive
+        env:
+          MATCH_GIT_PRIVATE_KEY: ${{ secrets.MATCH_GIT_PRIVATE_KEY }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+        run: bundle exec fastlane ios build
+
+      - name: Upload signed build
+        uses: actions/upload-artifact@v7
+        with:
+          name: Hagos-ios-${{ github.sha }}
+          path: |
+            ios/Hagos.ipa
+            ios/Hagos.app.dSYM.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  upload:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: ios
+
+    env:
+      BUNDLE_PATH: vendor/bundle
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: jdx/mise-action@v5
+        with:
+          working_directory: ios
+          install_args: ruby
+
+      - uses: actions/cache@v6
+        with:
+          path: ios/vendor/bundle
+          key: ${{ runner.os }}-${{ runner.arch }}-ruby-${{ hashFiles('ios/mise.toml') }}-${{ hashFiles('ios/Gemfile.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-ruby-${{ hashFiles('ios/mise.toml') }}-
+
+      - name: Install Ruby dependencies
+        run: |
+          bundler_version=$(ruby -e "puts File.read('Gemfile.lock')[/^BUNDLED WITH\n\s+(\S+)$/, 1]")
+          gem install bundler --version "$bundler_version" --no-document
+          bundle "_${bundler_version}_" install
+
+      - name: Download signed build
+        uses: actions/download-artifact@v8
+        with:
+          name: Hagos-ios-${{ github.sha }}
+          path: ios/artifacts
+
+      - name: Upload existing build to TestFlight
+        env:
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+        run: bundle exec fastlane ios upload ipa:artifacts/Hagos.ipa
+
+  # Its own job, so "Re-run failed jobs" after a failed tag does not upload
+  # again. If the build is on TestFlight but the upload job failed anyway, make
+  # the tag by hand on the commit, or iOS Publish will try to upload it again.
+  tag:
+    needs: [check, upload]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the commit with the version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ios-${{ needs.check.outputs.version }}
+        run: |
+          if out=$(gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" 2>&1); then
+            echo "Tagged $GITHUB_SHA as $TAG"
+            exit 0
+          fi
+
+          # A re-run can find the tag already there
+          tagged=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha 2> /dev/null || true)
+          if [ "$tagged" = "$GITHUB_SHA" ]; then
+            echo "$TAG is already on $GITHUB_SHA"
+          else
+            echo "$out" >&2
+            echo "Could not tag $GITHUB_SHA as $TAG. Make the tag by hand." >&2
+            exit 1
+          fi
