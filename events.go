@@ -534,13 +534,6 @@ type eventWatcher struct {
 	gcPathsAt time.Time
 	gcLast    map[string]string // the worktrees gc last ran for, and their PR state
 	gcAt      time.Time
-
-	// pull_on_merge: pullRepos are the main checkouts on this machine whose
-	// repo has it; pulled are the merged PRs (repo#number) whose base
-	// branch was pulled already.
-	pullRepos   map[string]bool
-	pullReposAt time.Time
-	pulled      map[string]bool
 }
 
 func newEventWatcher() *eventWatcher {
@@ -558,9 +551,6 @@ func (ew *eventWatcher) tick(cfg config.Config, states []fleet.MachineState) {
 		local, unread := localWorktrees(cfg)
 		if ew.gc != nil && time.Since(ew.gcPathsAt) >= prLookEvery {
 			ew.gcPaths, ew.gcPathsAt = autoGCWorktrees(cfg), time.Now()
-		}
-		if time.Since(ew.pullReposAt) >= prLookEvery {
-			ew.pullRepos, ew.pullReposAt = pullOnMergeRepos(cfg), time.Now()
 		}
 		ew.check(states, local, unread)
 	})
@@ -616,25 +606,23 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	}
 
 	// Asking GitHub costs calls, so only when a plugin wants to know (a
-	// deployed event needs the merged PRs), deploys come in, auto gc or
-	// pull_on_merge: then only for their worktrees on this machine, and it
-	// gives no PR events.
+	// deployed event needs the merged PRs), deploys come in, or auto gc:
+	// then only for its worktrees, and it gives no PR events.
 	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load()
 	var looked map[string]time.Time // the repos asked about now, and when
 	start := time.Now()
-	if wantPRs {
+	switch {
+	case wantPRs:
 		looked = ew.lookUpPRs(cur, gone)
-	} else {
+	case ew.gc != nil && len(ew.gcPaths) > 0:
 		mine := map[string]worktreeState{}
 		for key, w := range cur {
-			if w.Machine == fleet.LocalName() && (ew.gcPaths[w.Path] || ew.pullRepos[w.Primary]) {
+			if w.Machine == fleet.LocalName() && ew.gcPaths[w.Path] {
 				mine[key] = w
 			}
 		}
-		if len(mine) > 0 {
-			ew.lookUpPRs(mine, nil)
-			maps.Copy(cur, mine)
-		}
+		ew.lookUpPRs(mine, nil)
+		maps.Copy(cur, mine)
 	}
 	ew.keepMerged(cur, gone)
 	if wantPRs {
@@ -642,8 +630,10 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		// merged PRs in the table.
 		prLooks.record(start, followedRepos(cur, gone), looked)
 	}
+	var evs []pluginEvent
 	if had {
-		for _, ev := range diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews) {
+		evs = diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews)
+		for _, ev := range evs {
 			emitEvent(ev)
 		}
 	}
@@ -653,39 +643,34 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	}
 	// Before auto gc, so it does not remove the branch while git fetches
 	// in the same repo.
-	ew.pullMerged(cur)
+	pullMerged(evs, cur, gone)
 	// After the merged event: the next look finds the worktree gone and
 	// says destroyed.
 	ew.autoGC(cur)
 }
 
-// pullMerged pulls the base branch of each PR from this machine that merged
-// since the last look into the repo's main checkout (pull_on_merge), so it
-// has the work: once per PR, and once per branch for PRs that merged
-// together. It also pulls for the merged PRs it finds when the watch
-// starts, as they may have merged while it was off.
-func (ew *eventWatcher) pullMerged(cur map[string]worktreeState) {
+// pullMerged pulls, for each merged event of a PR from this machine, the
+// branch it merged into in the repo's main checkout (pull_on_merge), so
+// that checkout has the work. PRs that merged into the same branch since
+// the last look give one pull.
+func pullMerged(evs []pluginEvent, cur map[string]worktreeState, gone []worktreeState) {
 	type base struct{ primary, branch string }
 	var todo []base
 	why := map[base][]string{}
-	seen := map[string]bool{}
-	for _, key := range config.SortedKeys(cur) {
-		w := cur[key]
-		if w.Machine != fleet.LocalName() || w.PRState != "MERGED" || !ew.pullRepos[w.Primary] {
+	for _, ev := range evs {
+		if ev.Type != "merged" || ev.Machine != fleet.LocalName() || ev.PR == nil {
 			continue
 		}
-		pr := fmt.Sprintf("%s#%d", w.GitHub, w.PR)
-		seen[pr] = true
-		if ew.pulled[pr] {
+		w, ok := mergedWorktree(ev, cur, gone)
+		if !ok || w.Primary == "" {
 			continue
 		}
 		b := base{w.Primary, w.PRBase}
 		if why[b] == nil {
 			todo = append(todo, b)
 		}
-		why[b] = append(why[b], fmt.Sprintf("#%d", w.PR))
+		why[b] = append(why[b], fmt.Sprintf("#%d", ev.PR.Number))
 	}
-	ew.pulled = seen
 	for _, b := range todo {
 		prs := strings.Join(why[b], ", ")
 		moved, err := pullBranch(b.primary, b.branch)
@@ -698,33 +683,37 @@ func (ew *eventWatcher) pullMerged(cur map[string]worktreeState) {
 	}
 }
 
-// pullBranch fast-forwards branch in the main checkout primary (a variable
-// for tests).
+// mergedWorktree is the worktree, there now or just gone, that a merged
+// event is about.
+func mergedWorktree(ev pluginEvent, cur map[string]worktreeState, gone []worktreeState) (worktreeState, bool) {
+	match := func(w worktreeState) bool {
+		return w.Machine == ev.Machine && w.Name == ev.Worktree && w.Branch == ev.Branch && w.PR == ev.PR.Number
+	}
+	for _, w := range cur {
+		if match(w) {
+			return w, true
+		}
+	}
+	for _, w := range gone {
+		if match(w) {
+			return w, true
+		}
+	}
+	return worktreeState{}, false
+}
+
+// pullBranch fast-forwards branch in the main checkout primary, unless its
+// repo has pull_on_merge = false (a variable for tests).
 var pullBranch = func(primary, branch string) (bool, error) {
 	r, err := git.Find(primary)
 	if err != nil {
 		return false, err
 	}
-	return r.PrimaryRepo().PullBranch(branch)
-}
-
-// pullOnMergeRepos are the main checkouts on this machine whose repo has
-// pull_on_merge.
-func pullOnMergeRepos(cfg config.Config) map[string]bool {
-	out := map[string]bool{}
-	for _, kr := range config.KnownRepos(cfg) {
-		r, err := git.Find(kr.Path)
-		if err != nil {
-			continue
-		}
-		if r.Linked() {
-			r = r.PrimaryRepo()
-		}
-		if rc, err := config.Load(r); err == nil && rc.PullOnMerge {
-			out[r.Primary] = true
-		}
+	r = r.PrimaryRepo()
+	if rc, err := config.Load(r); err != nil || !rc.PullOnMerge {
+		return false, err
 	}
-	return out
+	return r.PullBranch(branch)
 }
 
 // autoGC hands the worktrees on this machine whose PR was merged or closed
