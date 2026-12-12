@@ -15,31 +15,61 @@ import (
 // anthropic.com>", "🤖 Generated with Claude Code", a session link). Hagos
 // keeps them out of what it ships.
 
-// aiTool matches the name or address of a coding model or agent. Names that
-// people have too (Devin, Jules) count only in the bots' own form.
-var aiTool = regexp.MustCompile(`(?i)\b(claude|anthropic|codex|openai|chatgpt|gpt-?\d[\w.-]*|gemini|copilot|cursor ?agent|cursor\.com|aider|devin-ai\S*|devin\.ai|google-labs-jules\S*|antigravity|opencode|windsurf)\b`)
+// It removes only the tools' own forms, never a person: "Signed-off-by:
+// Claude Martin <claude.martin@example.org>" and "Co-authored-by: Jane
+// <jane@anthropic.com>" stay, and so does a body line that talks about a
+// tool ("Built with the OpenAI SDK").
+
+// toolName is the whole name of a coding model or agent, as tools sign with
+// it: "Claude", "Claude Opus 5.5", "Codex", "GPT-5.1", "Cursor Agent".
+const toolName = `(claude( code)?|claude (opus|sonnet|haiku|fable)( [\w.-]+)?|(openai )?codex( cli)?|chatgpt|gpt-\d[\w.-]*|gemini( cli| code assist)?|(github )?copilot|cursor( agent)?|aider|devin|jules|antigravity|opencode|windsurf)`
+
+// toolOnly is a trailer name that is only a tool's name, maybe with the
+// model after it ("Claude Code (claude-opus-5-5)", "Claude:claude-opus").
+var toolOnly = regexp.MustCompile(`(?i)^` + toolName + `(\s*[:(].*)?$`)
+
+// botEmail is an address only a tool commits with.
+var botEmail = regexp.MustCompile(`(?i)^(noreply@anthropic\.com|claude@anthropic\.com|noreply@openai\.com|codex@openai\.com|cursoragent@cursor\.com|aider@aider\.chat|(\d+\+)?(copilot|claude\[bot\]|devin-ai-integration\[bot\]|google-labs-jules\[bot\]|gemini-code-assist\[bot\]|chatgpt-codex-connector\[bot\]|copilot-swe-agent\[bot\]|cursor\[bot\])@users\.noreply\.github\.com)$`)
 
 // byTrailer is a git trailer such as Co-Authored-By:, Signed-off-by:,
-// Generated-by: or Assisted-by:.
-var byTrailer = regexp.MustCompile(`(?i)^\s*[a-z][a-z0-9-]*-by\s*:`)
+// Generated-by: or Assisted-by:, split in name and email.
+var byTrailer = regexp.MustCompile(`(?i)^\s*[a-z][a-z0-9-]*-by\s*:\s*([^<]*?)\s*(<([^>]*)>)?\s*$`)
 
-// madeWith is a line that starts (after an emoji or a bullet) with
-// "Generated with", "Committed by", "Co-authored with" and the like.
-var madeWith = regexp.MustCompile(`(?i)^[\W_]*(co-?authored|authored|generated|created|made|written|built|committed|produced|assisted|coded)\s+(with|by|using|via|in)\b`)
+// madeWith is a line that is only "Generated with Claude Code", "Committed
+// by Claude" and the like, maybe after an emoji or a bullet, with the tool
+// as a Markdown link or with a note in brackets after it.
+var madeWith = regexp.MustCompile(`(?i)^[\W_]*(co-?authored|authored|generated|created|made|written|built|committed|produced|assisted|coded)\s+(with|by|using|via)\s+\[?` + toolName + `\]?(\(\S*\))?(\s*\(.*\))?[.!]?\s*$`)
 
 // sessionLink is a line with only a link to the agent's session, maybe
 // after a short label.
 var sessionLink = regexp.MustCompile(`(?i)^[\w \t-]{0,40}:?\s*<?https?://(claude\.ai/code|chatgpt\.com/codex)\S*\s*$`)
 
+// personal tells whether a trailer's email is a person's: not empty, not a
+// noreply address and not at a tool's own domain.
+func personal(email string) bool {
+	e := strings.ToLower(email)
+	if e == "" || strings.Contains(e, "noreply") {
+		return false
+	}
+	for _, d := range []string{"@anthropic.com", "@openai.com", "@cursor.com", "@aider.chat"} {
+		if strings.HasSuffix(e, d) {
+			return false
+		}
+	}
+	return true
+}
+
 // attribution tells whether line is a model attribution line.
 func attribution(line string) bool {
-	switch {
-	case sessionLink.MatchString(line):
+	if sessionLink.MatchString(line) || madeWith.MatchString(line) {
 		return true
-	case byTrailer.MatchString(line), madeWith.MatchString(line):
-		return aiTool.MatchString(line)
 	}
-	return false
+	m := byTrailer.FindStringSubmatch(line)
+	if m == nil {
+		return false
+	}
+	name, email := m[1], m[3]
+	return botEmail.MatchString(email) || (toolOnly.MatchString(name) && !personal(email))
 }
 
 // StripAttribution removes model attribution lines from text. With subject,
@@ -130,19 +160,20 @@ func identEnv(who, ident string) ([]string, error) {
 // made again on top of it, with the same tree, author, committer and dates
 // (and signed again when they were signed); the files do not change. The
 // branch moves only when nobody moved it meanwhile. It returns the new hash
-// of each commit made again, by old hash. With dry, it changes nothing and
-// the new hashes are "".
-func CleanAttribution(dir, branch, base string, dry bool) (map[string]string, error) {
+// of each commit made again, by old hash, and how many messages changed
+// (fewer: a commit after a changed one is made again with its own message).
+// With dry, it changes nothing and the new hashes are "".
+func CleanAttribution(dir, branch, base string, dry bool) (moved map[string]string, cleaned int, err error) {
 	ref := "refs/heads/" + branch
 	old, err := Run(dir, "rev-parse", "--verify", ref)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	list, err := Run(dir, "rev-list", "--reverse", "--topo-order", "--parents", old, "--not", base, "--remotes")
 	if err != nil || list == "" {
-		return nil, err
+		return nil, 0, err
 	}
-	moved := map[string]string{}
+	moved = map[string]string{}
 	for l := range strings.SplitSeq(list, "\n") {
 		f := strings.Fields(l)
 		sha, parents := f[0], f[1:]
@@ -154,15 +185,18 @@ func CleanAttribution(dir, branch, base string, dry bool) (map[string]string, er
 		}
 		data, err := exec.Command("git", "-C", dir, "cat-file", "commit", sha).Output()
 		if err != nil {
-			return nil, fmt.Errorf("git cat-file commit %s: %w", sha, err)
+			return nil, 0, fmt.Errorf("git cat-file commit %s: %w", sha, err)
 		}
 		c, err := parseCommit(data)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", sha, err)
+			return nil, 0, fmt.Errorf("%s: %w", sha, err)
 		}
 		msg := StripAttribution(c.message, true)
 		if msg == c.message && !reparent {
 			continue
+		}
+		if msg != c.message {
+			cleaned++
 		}
 		if dry {
 			moved[sha] = ""
@@ -170,17 +204,17 @@ func CleanAttribution(dir, branch, base string, dry bool) (map[string]string, er
 		}
 		n, err := commitAgain(dir, c, msg, parents)
 		if err != nil {
-			return nil, fmt.Errorf("could not take the model lines out of commit %.7s: %w", sha, err)
+			return nil, 0, fmt.Errorf("could not take the model lines out of commit %.7s: %w", sha, err)
 		}
 		moved[sha] = n
 	}
 	if dry || len(moved) == 0 {
-		return moved, nil
+		return moved, cleaned, nil
 	}
 	if _, err := Run(dir, "update-ref", "-m", "hagos: no model attribution in commit messages", ref, moved[old], old); err != nil {
-		return nil, fmt.Errorf("%s changed while hagos cleaned its commit messages; run it again: %w", branch, err)
+		return nil, 0, fmt.Errorf("%s changed while hagos cleaned its commit messages; run it again: %w", branch, err)
 	}
-	return moved, nil
+	return moved, cleaned, nil
 }
 
 // commitAgain makes c again with msg and parents.

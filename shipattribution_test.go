@@ -29,7 +29,7 @@ func TestShipCleansAttribution(t *testing.T) {
 		if err := a.cleanAttribution(tg, base); err != nil {
 			t.Error(err)
 		}
-	}); !strings.Contains(out, "would take model attribution lines out of 1 commit") || gitLine(t, wt, "rev-parse", "HEAD") != head {
+	}); !strings.Contains(out, "would take model attribution lines out of 1 commit message") || gitLine(t, wt, "rev-parse", "HEAD") != head {
 		t.Errorf("dry run: %q", out)
 	}
 	a.o.dryRun = false
@@ -37,7 +37,7 @@ func TestShipCleansAttribution(t *testing.T) {
 		if err := a.cleanAttribution(tg, base); err != nil {
 			t.Error(err)
 		}
-	}); !strings.Contains(out, "Took model attribution lines out of 1 commit") {
+	}); !strings.Contains(out, "Took model attribution lines out of 1 commit message") {
 		t.Errorf("out: %q", out)
 	}
 	if msg := gitLine(t, wt, "log", "-1", "--format=%B"); msg != "Add b" {

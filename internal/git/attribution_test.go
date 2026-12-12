@@ -19,7 +19,7 @@ func TestStripAttribution(t *testing.T) {
 		{"committed by",
 			"Fix\n\nCommitted by Claude\n", "Fix\n"},
 		{"other tools",
-			"Fix\n\nBody.\n\nCo-authored-by: Codex <codex@openai.com>\nGenerated-by: Gemini\nAssisted-by: GPT-5.1\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>\nCo-authored-by: Copilot <1+Copilot@users.noreply.github.com>\n",
+			"Fix\n\nBody.\n\nCo-authored-by: Codex <codex@openai.com>\nGenerated-by: Gemini\nAssisted-by: GPT-5.1\nCo-authored-by: Cursor Agent <cursoragent@cursor.com>\nCo-authored-by: Copilot <1+Copilot@users.noreply.github.com>\nCo-Authored-By: Claude Code (claude-opus-5-5)\nAssisted-by: Claude:claude-opus-5-5\nCo-authored-by: claude[bot] <2+claude[bot]@users.noreply.github.com>\n\nGenerated with Claude Code (https://claude.ai/code)\n",
 			"Fix\n\nBody.\n"},
 		{"session link",
 			"Fix\n\nBody.\n\nhttps://claude.ai/code/session_01ABC\n", "Fix\n\nBody.\n"},
@@ -27,8 +27,11 @@ func TestStripAttribution(t *testing.T) {
 			"Fix\n\nBody.\n\nCo-authored-by: Kari Nordmann <kari@example.com>\nCo-Authored-By: Claude <noreply@anthropic.com>\nCo-authored-by: Devin Smith <devin@example.com>\nCo-authored-by: devin-ai-integration[bot] <1+devin-ai-integration[bot]@users.noreply.github.com>\nCo-authored-by: Jules Verne <jules@example.com>\nSigned-off-by: Ola <ola@example.com>\n",
 			"Fix\n\nBody.\n\nCo-authored-by: Kari Nordmann <kari@example.com>\nCo-authored-by: Devin Smith <devin@example.com>\nCo-authored-by: Jules Verne <jules@example.com>\nSigned-off-by: Ola <ola@example.com>\n"},
 		{"text about the tools stays",
-			"Claude Code: generated with care\n\nThe Codex harness now reads its config.\nGenerated files are skipped by Claude reviews.\n",
-			"Claude Code: generated with care\n\nThe Codex harness now reads its config.\nGenerated files are skipped by Claude reviews.\n"},
+			"Claude Code: generated with care\n\nThe Codex harness now reads its config.\nGenerated files are skipped by Claude reviews.\n- Built with the OpenAI Responses API\nWritten in Codex's config format\nGenerated with Claude, the tests now pass.\n",
+			"Claude Code: generated with care\n\nThe Codex harness now reads its config.\nGenerated files are skipped by Claude reviews.\n- Built with the OpenAI Responses API\nWritten in Codex's config format\nGenerated with Claude, the tests now pass.\n"},
+		{"people named like a tool or at its company stay",
+			"Fix\n\nSigned-off-by: Claude Martin <claude.martin@example.org>\nSigned-off-by: Claude <claude@example.org>\nCo-authored-by: Jane Doe <jane@anthropic.com>\nReviewed-by: Sam <sam@openai.com>\n",
+			"Fix\n\nSigned-off-by: Claude Martin <claude.martin@example.org>\nSigned-off-by: Claude <claude@example.org>\nCo-authored-by: Jane Doe <jane@anthropic.com>\nReviewed-by: Sam <sam@openai.com>\n"},
 		{"nothing to remove keeps blank lines", "Fix\n\n\nBody.", "Fix\n\n\nBody."},
 		{"empty", "", ""},
 	} {
@@ -93,19 +96,20 @@ func TestCleanAttribution(t *testing.T) {
 	tree := run(a, "rev-parse", "HEAD^{tree}")
 	before := run(a, "log", "-4", "--format=%an <%ae> %ad|%cn %cd")
 
-	moved, err := CleanAttribution(a, "you/x", base, true)
+	moved, cleaned, err := CleanAttribution(a, "you/x", base, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(moved) != 3 || run(a, "rev-parse", "HEAD") != head {
+	if len(moved) != 3 || cleaned != 2 || run(a, "rev-parse", "HEAD") != head {
 		t.Fatalf("dry run: %v, HEAD %s", moved, run(a, "rev-parse", "HEAD"))
 	}
 
-	moved, err = CleanAttribution(a, "you/x", base, false)
+	moved, cleaned, err = CleanAttribution(a, "you/x", base, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(moved) != 3 || moved[head] != run(a, "rev-parse", "HEAD") {
+	// "after" is made again on top of "first", but its message is the same.
+	if len(moved) != 3 || cleaned != 2 || moved[head] != run(a, "rev-parse", "HEAD") {
 		t.Fatalf("moved %v", moved)
 	}
 	if got := run(a, "log", "--format=%B", base+".."+pushed); !strings.Contains(got, "Co-Authored-By") {
@@ -130,7 +134,7 @@ func TestCleanAttribution(t *testing.T) {
 	run(a, "push", "--quiet", "origin", "you/x")
 
 	// Twice: nothing left to do.
-	if moved, err := CleanAttribution(a, "you/x", base, false); err != nil || len(moved) != 0 {
+	if moved, _, err := CleanAttribution(a, "you/x", base, false); err != nil || len(moved) != 0 {
 		t.Errorf("second run: %v %v", moved, err)
 	}
 }
@@ -176,7 +180,7 @@ func TestCleanAttributionMerge(t *testing.T) {
 	run("switch", "--quiet", "you/x")
 	run("merge", "--quiet", "--no-edit", "main")
 
-	moved, err := CleanAttribution(a, "you/x", base, false)
+	moved, _, err := CleanAttribution(a, "you/x", base, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +225,7 @@ func TestCleanAttributionBranchLocked(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(a, ".git", "refs", "heads", "x.lock"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := CleanAttribution(a, "x", base, false)
+	_, _, err := CleanAttribution(a, "x", base, false)
 	if err == nil || !strings.Contains(err.Error(), "run it again") {
 		t.Errorf("err = %v", err)
 	}
@@ -266,7 +270,7 @@ func TestCleanAttributionSigned(t *testing.T) {
 	base := run("rev-parse", "HEAD")
 	run("commit", "--quiet", "--allow-empty", "-S", "-m", "x\n\nCo-authored-by: Claude <noreply@anthropic.com>")
 	run("commit", "--quiet", "--allow-empty", "-m", "unsigned")
-	if _, err := CleanAttribution(a, "main", base, false); err != nil {
+	if _, _, err := CleanAttribution(a, "main", base, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := run("cat-file", "commit", "HEAD~1"); !strings.Contains(got, "gpgsig") || strings.Contains(got, "Claude") {

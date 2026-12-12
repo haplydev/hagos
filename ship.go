@@ -161,15 +161,15 @@ func (a *app) ship(args []string) error {
 // commits not pushed yet change, so the push needs no force. The automatic
 // review keeps its place: the code is the same.
 func (a *app) cleanAttribution(t *target, base string) error {
-	moved, err := git.CleanAttribution(t.path, t.branch, base, a.o.dryRun)
+	moved, cleaned, err := git.CleanAttribution(t.path, t.branch, base, a.o.dryRun)
 	if err != nil || len(moved) == 0 {
 		return err
 	}
 	if a.o.dryRun {
-		fmt.Printf("would take model attribution lines out of %s\n", config.Plural(len(moved), "commit"))
+		fmt.Printf("would take model attribution lines out of %s\n", config.Plural(cleaned, "commit message"))
 		return nil
 	}
-	fmt.Printf("Took model attribution lines out of %s.\n", config.Plural(len(moved), "commit"))
+	fmt.Printf("Took model attribution lines out of %s.\n", config.Plural(cleaned, "commit message"))
 	if st := loadAuto(t.path); moved[st.ReviewedHead] != "" {
 		st.ReviewedHead = moved[st.ReviewedHead]
 		saveAuto(t.path, st)
