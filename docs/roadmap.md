@@ -8,7 +8,7 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 ## iOS app
 
-From [ios-app-plan.md](ios-app-plan.md) (2026-12-12): a native app that holds the phone app of more than one hub, with a switcher and APNs push. The screens stay web, served by each hub. No issue yet; the open questions at the end of the plan come first.
+The [iOS plan](ios-app-plan.md) (2026-12-12) starts with a real-phone test and a native switcher for two hubs, including an older hub. Each hub serves its own web screens. Encrypted APNs notifications and a combined badge follow separately. Only the push build needs a paid Apple Developer team. No issue yet.
 
 ## GitHub bot
 
