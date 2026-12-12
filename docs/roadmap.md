@@ -10,6 +10,10 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 From [ios-app-plan.md](ios-app-plan.md) (2026-12-12): a native app that holds the phone app of more than one hub, with a switcher and APNs push. The screens stay web, served by each hub. No issue yet; the open questions at the end of the plan come first.
 
+## GitHub bot
+
+From [bot-plan.md](bot-plan.md) (2026-12-12): a plugin that reads the notifications of a GitHub user of your own (hagos-bot), so assigning an issue to it or `@hagos-bot <text>` in a comment starts work, and the bot answers with reactions. Later also as a GitHub App you make yourself (no paid seat), with webhooks as an option. No issue yet; steps 1 to 4 need almost no change in core.
+
 ## Fleet that scales
 
 From [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves, so any number can come and go. Steps 1 (join with an invite), 2 (join brings the setup, [#165](https://github.com/haplydev/hagos/issues/165)), 3 (the hub answers from what it knows, [#166](https://github.com/haplydev/hagos/issues/166)) and 4 (work outlives the machine, [#167](https://github.com/haplydev/hagos/issues/167)) are built. Step 0 ran on real VMs ([#164](https://github.com/haplydev/hagos/issues/164)); what broke is fixed in [#183](https://github.com/haplydev/hagos/pull/183), except the items below.
