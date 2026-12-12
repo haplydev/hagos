@@ -687,7 +687,8 @@ func pullMerged(evs []pluginEvent, cur map[string]worktreeState, gone []worktree
 // event is about.
 func mergedWorktree(ev pluginEvent, cur map[string]worktreeState, gone []worktreeState) (worktreeState, bool) {
 	match := func(w worktreeState) bool {
-		return w.Machine == ev.Machine && w.Name == ev.Worktree && w.Branch == ev.Branch && w.PR == ev.PR.Number
+		return w.Machine == ev.Machine && config.FirstNonEmpty(w.GitHub, w.Repo) == ev.Repo && w.Name == ev.Worktree &&
+			w.Branch == ev.Branch && w.PR == ev.PR.Number
 	}
 	for _, w := range cur {
 		if match(w) {
