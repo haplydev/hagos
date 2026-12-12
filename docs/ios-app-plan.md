@@ -65,13 +65,15 @@ Web Push does not work in a WKWebView. It works only in Safari and in web apps o
 
 **Same privacy as today.** Web Push is encrypted for the phone, so the push service cannot read the text. APNs is not, by itself. So:
 
-1. The app makes a random 32-byte key for each hub and keeps it in the Keychain (shared with the extension). It sends the key to that hub with the device token: `POST api/push` with `{"apns": {"token", "key", "env"}}`. `env` is `sandbox` for builds from Xcode, `production` for TestFlight.
-2. The hub sends `{"aps": {"alert": {"title": "Hagos", "body": "Open to see"}, "mutable-content": 1, "thread-id": "<host>"}, "h": "<host>", "e": "<AES-GCM of title, body, path, count>"}`.
-3. The Notification Service Extension finds the key by `h`, decrypts and shows the real text, with the hub's name as subtitle. If that fails, you see "Open to see" and nothing more.
+1. The app makes a random 32-byte key and a random ID for each hub, and keeps them in the Keychain (shared with the extension). It sends both to that hub with the device token: `POST api/push` with `{"apns": {"token", "id", "key", "env"}}`. `env` is `sandbox` for builds from Xcode, `production` for TestFlight.
+2. The hub sends `{"aps": {"alert": {"title": "Hagos", "body": "Open to see"}, "mutable-content": 1, "thread-id": "<id>"}, "h": "<id>", "e": "<AES-GCM of title, body, path, count>"}`.
+3. The Notification Service Extension finds the hub and its key by `h`, decrypts and shows the real text, with the hub's name as subtitle. If that fails, you see "Open to see" and nothing more.
+
+Apple sees the device token, the random ID and "Open to see". Not the hub's host: that has the machine name and the tailnet name in it, which Web Push does not show today either.
 
 Registering twice (a double tap on the bell, the app opened again) replaces the phone's entry, as `AddSub` does for Web Push now.
 
-`thread-id` groups the notifications by hub. A tap opens that hub's web view at the path in the push. Today only the morning summary sends a path. Agent notifications get `#a/<pane>` (the watch has the agent where it notifies), so a tap opens the agent; the home screen app gets that too. The app opens a path only when the result stays on that hub's origin.
+`thread-id` (the hub's ID) groups the notifications by hub. A tap opens that hub's web view at the path in the push. Today only the morning summary sends a path. Agent notifications get `#a/<pane>` (the watch has the agent where it notifies), so a tap opens the agent; the home screen app gets that too. The app opens a path only when the result stays on that hub's origin.
 
 **Pause.** The bell in the web app pauses one phone on one hub, by `endpoint`. A phone with the app gets the endpoint `apns:<token>`, so `api/push/pause` stays as it is.
 
@@ -100,7 +102,7 @@ Links with `target="_blank"` (GitHub, PRs, a shared app) open in Safari (`SFSafa
 This is why the screens are web:
 
 1. **A new screen without an app build.** The web app comes from the hub. A change to `phone/index.html` is on the phone after `make install`, a watch restart and a pull to refresh.
-2. **No build at all while you work on it.** A new home config setting, `phone_dir = "~/dev/github.com/haplydev/hagos/phone"`: the watch service serves the phone app from that folder, read on each request. Save, pull to refresh, see it. Point it at a worktree's `phone/` to try that worktree; one folder at a time. Only the top level of `config.toml` can set it, as the files there run with the whole phone API: a repo's `hagos.toml` (which agents and PRs change) and `-c` must not. `hagos doctor` says when it is on. When the folder has no `index.html`, the watch says so in its log and serves the app in the binary, so the phone never gets an empty page.
+2. **No build at all while you work on it.** A new home config setting, `phone_dir = "~/dev/github.com/haplydev/hagos/phone"`: the watch service serves the phone app from that folder, read on each request. Save, pull to refresh, see it. Point it at a worktree's `phone/` to try that worktree; one folder at a time. Only the top level of `config.toml` can set it, as the files there run with the whole phone API: a repo's `hagos.toml` or `.hagos.toml` (which agents and PRs change) and `-c` must not. It also goes in `hubOnly` (`internal/config/export.go`): a hub must not send it to its machines in `hub.toml`, where it would point at a folder on the hub's disk. `hagos doctor` says when it is on. When the folder has no `index.html`, the watch says so in its log and serves the app in the binary, so the phone never gets an empty page.
 3. **Devtools on the phone.** The app sets `isInspectable` on its web views, so Safari on the Mac (Develop menu) shows the console, network and elements of the page on the phone or in the Simulator.
 4. **The Simulator.** It uses the Mac's network, so with Tailscale on the Mac it reaches the hubs, as the Mac's user. Most web work needs no phone. (Check in step 0.)
 5. **Tests.** The browser tests in `internal/phone` get a fake bridge (a `window.webkit.messageHandlers.hagos` stub), so the paths for the app are tested in Chrome like the rest.
@@ -112,7 +114,8 @@ Native code changes rarely: the list, the switcher, push. Those need Xcode and a
 - `GET api/hub`: `{name, host, version, apns}`. `name` is `fleet.LocalName()`. `apns` says whether this hub can send to the app (it has the key), so the web app can say what to set up.
 - `GET api/summary`: `{needs, working, done, idle}`, from one Herdr call and the agents of other machines the watch has already (`remoteAgents` keeps them). No git, no `gh`, no calls to other machines. `api/state` builds the whole row of each agent (what it works on, its PR, its review), much more than a count needs.
 - `POST api/push` takes `{"apns": {...}}` next to a Web Push subscription. `Sub` gets the APNs fields, and `NotifyURL` sends to both kinds. Callers of `phone.Notify` that know the agent send its path. `POST api/push/remove` drops one phone by its endpoint.
-- `phone_dir`, and `hagos phone apns ...` with its config keys. Both home only. `hagos doctor` checks the key file and the IDs.
+  - A trap: `sendWebPush` says "gone" for an endpoint that is not `https`, and `NotifyURL` then deletes it. So `NotifyURL` must pick APNs or Web Push by the kind of entry before `sendWebPush`, or the first notification deletes the phone. `handlePushSubscribe` also turns down anything without `keys.p256dh`, `keys.auth` and an `https` endpoint, so the APNs form needs its own check. A test: an APNs entry is still there after a notification.
+- `phone_dir`, and `hagos phone apns ...` with its config keys. Both only in the top level of `config.toml`, and in `hubOnly`, so `ExportText` does not send them to the machines and `Load` drops them from `hub.toml`. `hagos doctor` checks the key file and the IDs.
 - `hagos phone` says "or scan it in the Hagos app" next to the QR code.
 
 The Mac app and Shortcuts that call `api/start` use none of this, so they work as before.
@@ -144,7 +147,7 @@ The web app keeps working in Safari and on the home screen, as now. The iOS app 
 
 **2. The fast loop.** `phone_dir`, `isInspectable`, the fake bridge in the browser tests. `phone_dir` can come before step 1: it helps the home screen app too. Done when: a save in `phone/` shows on the phone after a pull, with no build.
 
-**3. Notifications.** APNs on the hub (key, JWT, HTTP/2, 410), the encrypted payload, the extension, a tap opens the agent, pause, new tokens, `api/push/remove` when you remove a hub. Done when: needs-you from both hubs comes with the hub's name while the app is closed, a tap opens the agent, and a test shows that the part Apple can read says only "Open to see".
+**3. Notifications.** APNs on the hub (key, JWT, HTTP/2, 410), the encrypted payload, the extension, a tap opens the agent, pause, new tokens, `api/push/remove` when you remove a hub. Done when: needs-you from both hubs comes with the hub's name while the app is closed, a tap opens the agent, and a test shows that the part Apple can read has only "Open to see" and the hub's random ID.
 
 **4. Counts.** `api/summary`, counts in the switcher, the badge on the icon. Done when: the badge is the sum over the hubs and goes down when you answer.
 
