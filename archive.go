@@ -72,9 +72,13 @@ type archived struct {
 	// Hagos reads (Codex).
 	YourMessages []yourMessage `json:"your_messages,omitempty"`
 	Sessions     []string      `json:"sessions,omitempty"` // the agent's session logs; the harness may delete them later
-	Files        []string      `json:"files"`              // copied from .hagos, into files/
-	Reviews      []string      `json:"reviews"`            // of Files: review.md, self-review.md and the earlier ones
-	Skipped      []string      `json:"skipped,omitempty"`  // left out, with why
+	// Transcripts are Hagos' own copies of every session log that ran
+	// in the worktree (author, reviewers, subagents), kept for good
+	// (internal/transcripts).
+	Transcripts []string `json:"transcripts,omitempty"`
+	Files       []string `json:"files"`             // copied from .hagos, into files/
+	Reviews     []string `json:"reviews"`           // of Files: review.md, self-review.md and the earlier ones
+	Skipped     []string `json:"skipped,omitempty"` // left out, with why
 
 	Dir string `json:"dir"` // where it is, set when read
 }
@@ -121,6 +125,7 @@ func archiveWorktree(t *target, kind string, issue Task, why string) (string, er
 	if hooks := hooksFor(kind); hooks.logs != nil {
 		rec.Sessions = hooks.logs(t.path, false)
 	}
+	rec.Transcripts = archiveTranscripts(t.path)
 
 	dir := filepath.Join(archiveRoot(), archiveSafe(t.repo.Name))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -557,8 +562,14 @@ func printArchived(w io.Writer, rec archived) {
 			}
 		}
 	}
-	if len(rec.Sessions) > 0 {
-		fmt.Fprintln(w, "\nsession logs (the harness may have deleted them):")
+	if len(rec.Transcripts) > 0 {
+		fmt.Fprintln(w, "\nsession logs (Hagos' copies, kept for good):")
+		for _, s := range rec.Transcripts {
+			fmt.Fprintln(w, "  "+termSafe(config.Tilde(s)))
+		}
+	} else if len(rec.Sessions) > 0 {
+		// A record from before the copies.
+		fmt.Fprintln(w, "\nsession logs (the harness may have deleted them; hagos transcripts may have a copy):")
 		for _, s := range rec.Sessions {
 			fmt.Fprintln(w, "  "+termSafe(config.Tilde(s)))
 		}

@@ -40,6 +40,7 @@ That is all. Everything else is files.
 | `web-push.json`, `vapid.pem` | phone push | phone | files |
 | `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
 | `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
+| `transcripts/` (2.8 GB) | a copy of every agent session log, kept for good; `machines/<name>/` on a hub | watch, gc, destroy, `hagos transcripts sync`, a hub's fetch | `transcripts/.lock` (flock), one fetch per machine (`machines/.<name>.lock`); only appended to |
 | `phone-photos/` | photos from the phone | phone | files |
 | `watch.lock`, `start.lock` | one watch at a time, one start at a time | | flock |
 | `plugins/<name>/` (88 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | each plugin has its own lock |
@@ -74,6 +75,7 @@ Some, not all. SQLite is worth it where several processes change the same thing,
 - The worktree's `.hagos/`: agents use it, and it goes with the worktree.
 - `worktrees/*.toml`: `hagos config` tells people to edit it by hand.
 - `archive/`: for people and audit, read with normal tools.
+- `transcripts/`: the harnesses' own files, read with their tools, `jq` and `grep`.
 - `ca/`, `hook-token`, `vapid.pem`: other programs and env vars point at these paths (`NODE_EXTRA_CA_CERTS`).
 - Pages and photos (digest, ask, phone): blobs served as files.
 - `watch.lock`, `start.lock`: a flock goes away when the process dies. That is what we want for "only one".

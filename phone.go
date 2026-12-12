@@ -21,6 +21,7 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/transcripts"
 	"github.com/haplydev/hagos/internal/usage"
 )
 
@@ -141,9 +142,10 @@ func (a *app) nodeAPI(rm *phone.Server, tunnels *fleet.TunnelHub) *fleet.APIServ
 		Events: func(ctx context.Context, emit func([]byte) error) error {
 			return (&app{o: a.o, cfg: a.cfg, h: a.h}).nodeEventLines(ctx, emit)
 		},
-		Keep:  keepAttachments,
-		Phone: rm.Mux(),
-		Taken: a.takenNames,
+		Keep:        keepAttachments,
+		Transcripts: transcripts.Handler(),
+		Phone:       rm.Mux(),
+		Taken:       a.takenNames,
 		Claim: func(req fleet.ClaimRequest) (fleet.ClaimAnswer, error) {
 			return (&app{o: a.o, cfg: a.cfg, h: a.h}).answerClaim(req)
 		},

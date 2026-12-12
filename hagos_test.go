@@ -54,6 +54,10 @@ func TestMain(m *testing.M) {
 			os.Unsetenv(name)
 		}
 	}
+	// The harnesses' own folders follow HOME too: transcripts.Sync must
+	// not copy the real session logs.
+	os.Unsetenv("CLAUDE_CONFIG_DIR")
+	os.Unsetenv("CODEX_HOME")
 	os.Setenv("XDG_STATE_HOME", dir)
 	os.Setenv("HOME", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))

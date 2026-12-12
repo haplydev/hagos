@@ -14,6 +14,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/transcripts"
 )
 
 // Pools ([pools.<name>] in the hub's config.toml): when queued work finds
@@ -31,6 +32,8 @@ const (
 	poolDestroyTime = 10 * time.Minute // a destroy that takes longer is cut off, and tried again
 	poolDestroyMax  = 5                // destroys that fail before it is left to you
 	poolAskMax      = 10               // asks of an idle machine that fail in a row before you are told
+	poolPullTime    = 3 * time.Minute  // the longest the fetch of an idle machine's transcripts runs
+	poolPullMax     = 3                // fetches of its transcripts that fail before it is deleted anyway
 )
 
 type askFail struct {
@@ -47,6 +50,7 @@ type poolRunner struct {
 	errs    map[string]string    // pool → why
 	idle    map[string]time.Time // member → since when it is idle
 	asks    map[string]askFail   // member → the asks before a delete that failed in a row
+	pulls   map[string]int       // member → the fetches of its transcripts that failed in a row
 	told    map[string]bool      // pools not in the config any more, logged once
 	last    map[string]config.PoolConfig
 
@@ -58,10 +62,12 @@ type poolRunner struct {
 	hub   func(ctx context.Context) (string, error)                                               // where machines join: tailnet ip:port
 	ask   func(ctx context.Context, m fleet.Machine, lim fleet.Limits) (fleet.ClaimAnswer, error) // asks a machine for room
 	check func(ctx context.Context, m fleet.Machine) (string, error)                              // a self-test's checks on its machine (pooltest.go)
+	pull  func(ctx context.Context, m fleet.Machine) error                                        // fetches its transcripts; nil: none
+	free  func(m fleet.Machine, id string)                                                        // gives back the room an ask got
 }
 
 func newPoolRunner(a *app, qr *queueRunner, fw *fleet.Watch) *poolRunner {
-	pr := &poolRunner{qr: qr, run: runPoolCommand, ask: fleet.ClaimRoom, check: checkMachine, tell: func(title, body string) { a.tell(title, body, "Ping", "") }, hub: func(ctx context.Context) (string, error) {
+	pr := &poolRunner{qr: qr, run: runPoolCommand, ask: fleet.ClaimRoom, check: checkMachine, pull: pullPoolTranscripts, free: fleet.ReleaseClaim, tell: func(title, body string) { a.tell(title, body, "Ping", "") }, hub: func(ctx context.Context) (string, error) {
 		ip, err := fleet.TailnetIP(ctx)
 		if err != nil {
 			return "", fmt.Errorf("machines join over your tailnet, and Tailscale does not answer here: %w", err)
@@ -84,7 +90,7 @@ func (pr *poolRunner) now() time.Time {
 func (pr *poolRunner) init() {
 	if pr.running == nil {
 		pr.running, pr.failed, pr.errs, pr.idle, pr.told = map[string]bool{}, map[string]time.Time{}, map[string]string{}, map[string]time.Time{}, map[string]bool{}
-		pr.asks = map[string]askFail{}
+		pr.asks, pr.pulls = map[string]askFail{}, map[string]int{}
 	}
 }
 
@@ -527,6 +533,10 @@ func (pr *poolRunner) tick() {
 			pr.setIdle(c.m.Name, time.Time{}) // work is on its way
 		default:
 			pr.askAnswered(c.m.Name)
+			if !pr.pullTranscripts(c.pm, c.m) {
+				pr.free(c.m, ans.ID) // the next tick asks again
+				continue
+			}
 			pr.destroy(c.pm, c.p, c.why)
 		}
 	}
@@ -572,6 +582,56 @@ func (pr *poolRunner) askFailed(pm fleet.PoolMachine, name string, err error) {
 		pr.tell("Pool "+pm.Pool+": "+name+" cannot be deleted",
 			"It looks idle, but has not answered for "+config.ShortDuration(poolAskMax*poolTick)+". Look at it, or delete it by hand: hagos machine remove "+name+", then destroy it")
 	}
+}
+
+// pullPoolTranscripts fetches the new transcripts of an idle pool
+// machine, before it is deleted with them.
+func pullPoolTranscripts(ctx context.Context, m fleet.Machine) error {
+	st, err := pullMachineTranscripts(ctx, m)
+	logTranscripts(m.Name, st, nil)
+	if err == nil {
+		err = st.Err()
+	}
+	return err
+}
+
+// pullTranscripts fetches what is new in an idle machine's transcripts,
+// before it goes: true when it may be deleted. The machine said yes to the
+// ask just before, so no start that asks goes there meanwhile. A fetch
+// that fails holds the delete for the next tick, poolPullMax times; then
+// it goes anyway, and you are told: a machine that is never deleted costs
+// money. One with no node API, or an older Hagos, has nothing to fetch.
+func (pr *poolRunner) pullTranscripts(pm fleet.PoolMachine, m fleet.Machine) bool {
+	if pr.pull == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), poolPullTime)
+	err := pr.pull(ctx, m)
+	cancel()
+	pr.mu.Lock()
+	pr.init()
+	if err == nil || errors.Is(err, fleet.ErrNoAPI) || errors.Is(err, transcripts.ErrNotServed) {
+		delete(pr.pulls, m.Name)
+		pr.mu.Unlock()
+		if err != nil {
+			logf("pool %s: no transcripts fetched from %s before it is deleted: %v", pm.Pool, m.Name, err)
+		}
+		return true
+	}
+	pr.pulls[m.Name]++
+	n := pr.pulls[m.Name]
+	if n >= poolPullMax {
+		delete(pr.pulls, m.Name)
+	}
+	pr.mu.Unlock()
+	if n < poolPullMax {
+		logf("pool %s: %s is idle, but its transcripts could not be fetched, so it is not deleted yet (try %d of %d): %v", pm.Pool, m.Name, n, poolPullMax, err)
+		return false
+	}
+	logf("pool %s: deleting %s without all its transcripts: %v", pm.Pool, m.Name, err)
+	pr.tell("Pool "+pm.Pool+": "+m.Name+"'s transcripts were not all fetched",
+		"It was idle, and the fetch failed "+strconv.Itoa(poolPullMax)+" times, so it is deleted anyway. See the watch log")
+	return true
 }
 
 // askAnswered forgets the failed asks of the machine called name.

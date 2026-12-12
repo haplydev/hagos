@@ -37,6 +37,7 @@ import (
 // GET  /v1/events   the lines of `hagos node events`, as server-sent events
 // POST /v1/attach   files for work that starts there (--attach, phone photos)
 // POST /v1/claim    room for one start (claims.go)
+// GET  /v1/transcripts/...  the agents' session logs (internal/transcripts)
 // /v1/phone/...     the phone app's API, for a hub's phone app
 
 const (
@@ -299,6 +300,9 @@ type APIDeps struct {
 	// their paths here.
 	Keep  func(files []AttachFile) ([]string, error)
 	Phone http.Handler // the phone app's API (without its Guard)
+	// Transcripts serves this machine's copies of its agents' session logs
+	// (internal/transcripts), under /v1/transcripts.
+	Transcripts http.Handler
 	// Taken are the names a machine that joins cannot have: this
 	// machine's own, the machines and groups in its config.
 	Taken func() []string
@@ -370,6 +374,9 @@ func (s *APIServer) nodeRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /v1/claim", s.handleClaim)
 	if s.deps.Phone != nil {
 		m.Handle("/v1/phone/", http.StripPrefix("/v1/phone", s.deps.Phone))
+	}
+	if s.deps.Transcripts != nil {
+		m.Handle("/v1/transcripts/", http.StripPrefix("/v1/transcripts", s.deps.Transcripts))
 	}
 }
 

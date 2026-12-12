@@ -213,6 +213,7 @@ _hagos() {
     'info:a worktree and its agent'
     'destroy:stop the agent and remove the worktree'
     'archive:what removed worktrees did'
+    'transcripts:every agent session log, kept for good'
     'config:show, edit or set up the config'
     'machine:your other machines'
     'watch:notifications and local names'
@@ -286,6 +287,8 @@ _hagos() {
           _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '*:question:' ;;
         archive)
           _arguments $common '--all[every repo]' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list show)' '2:name:' ;;
+        transcripts)
+          _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list sync path)' ;;
         events)
           _arguments $common '--since[only what came after]:cursor, time or how long ago:' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
         wait)

@@ -34,7 +34,7 @@ var subcommands = map[string]bool{
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
-	"notify": true, "archive": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
+	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
 }
 
 const cliUsage = `hagos - start coding agents in Herdr, one git worktree per task
@@ -71,6 +71,10 @@ Usage:
                                    messages; destroy and gc save it
                                    (archive show <name>[@machine]: one;
                                    -o json)
+  hagos transcripts            every agent session log, kept for good: how
+                                   many and how big, per machine and harness;
+                                   sync copies what is new now, path prints
+                                   the folder (-o json)
   hagos share [name]            open the worktree's app to your tailnet
                                    (tailscale serve); unshare turns it off
   hagos phone [off]             put the phone app on your tailnet: list agents,
@@ -660,6 +664,8 @@ func run(argv []string) error {
 			return a.resume(argv)
 		case "archive":
 			return a.archiveCmd(o.args[1:])
+		case "transcripts":
+			return a.transcriptsCmd(o.args[1:])
 		case "__complete":
 			return a.complete(o.args[1:])
 		case "__preview":
