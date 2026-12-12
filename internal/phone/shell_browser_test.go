@@ -60,6 +60,21 @@ const shellCheck = `<script>
     shellEvent({ visible: true });
     await wait(100);
     out.resumePolls = polls() - before;
+    // Safari and the Home Screen app: the page itself goes hidden and back.
+    let vis = "visible";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => vis });
+    vis = "hidden";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait(50);
+    const docBefore = polls();
+    await wait(15000);
+    out.docHiddenPolls = polls() - docBefore;
+    vis = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    await wait(100);
+    out.docResumePolls = polls() - docBefore;
+    await wait(6000);
+    out.docLaterPolls = polls() - docBefore;
     out.sent = window.__sent.map(m => m.type);
     out.hello = window.__sent.find(m => m.type === "hello") || null;
     out.sw = window.__reads.some(u => u.includes("api/push"));
@@ -80,6 +95,8 @@ type shellSeen struct {
 		Text, HTML string
 	}
 	ShownPolls, HiddenPolls, ResumePolls int
+	DocHiddenPolls, DocResumePolls       int
+	DocLaterPolls                        int
 	Sent                                 []string
 	Hello                                *struct {
 		Version  int
@@ -132,7 +149,7 @@ func runShellPage(t *testing.T, bridge string) shellSeen {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
 		"--no-default-browser-check", "--user-data-dir="+t.TempDir(),
-		"--virtual-time-budget=40000", "--dump-dom", srv.URL+"/").Output()
+		"--virtual-time-budget=70000", "--dump-dom", srv.URL+"/").Output()
 	if err != nil {
 		t.Fatalf("chrome: %v", err)
 	}
@@ -148,6 +165,22 @@ func runShellPage(t *testing.T, bridge string) shellSeen {
 		t.Fatalf("the check in the page failed: %s", res.Error)
 	}
 	return res
+}
+
+// checkPageVisibility: when the page itself is hidden (the phone locked,
+// another app in front), it reads nothing, and when it is shown again it
+// reads once at once and goes on polling. With or without the iOS app.
+func checkPageVisibility(t *testing.T, res shellSeen) {
+	t.Helper()
+	if res.DocHiddenPolls != 0 {
+		t.Errorf("%d reads while the page was hidden, want none", res.DocHiddenPolls)
+	}
+	if res.DocResumePolls < 1 || res.DocResumePolls > 3 {
+		t.Errorf("%d reads just after the page was shown again, want the state and the screen once", res.DocResumePolls)
+	}
+	if res.DocLaterPolls <= res.DocResumePolls {
+		t.Errorf("no more reads after the page was shown again (%d, then %d): polling did not start again", res.DocResumePolls, res.DocLaterPolls)
+	}
 }
 
 // TestShellBridge checks the page in the iOS app: it says hello, shows the
@@ -180,11 +213,13 @@ func TestShellBridge(t *testing.T) {
 	if res.SW {
 		t.Error("the page set up Web Push in the iOS app")
 	}
+	checkPageVisibility(t, res)
 }
 
 // TestShellBridgeMissing: an app that never answers hello, or rejects it,
-// leaves the page as it is in Safari: agents shown, no Hubs button, and
-// hidden events ignored.
+// leaves the page as it is in Safari: agents shown, no Hubs button, hidden
+// events of the app ignored, and polling that stops and starts with the
+// page's own visibility.
 func TestShellBridgeMissing(t *testing.T) {
 	for _, bridge := range []string{"none", "reject"} {
 		t.Run(bridge, func(t *testing.T) {
@@ -201,6 +236,7 @@ func TestShellBridgeMissing(t *testing.T) {
 			if res.HiddenPolls == 0 {
 				t.Error("a hidden event from no app stopped polling")
 			}
+			checkPageVisibility(t, res)
 		})
 	}
 }

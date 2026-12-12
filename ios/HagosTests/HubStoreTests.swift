@@ -77,11 +77,31 @@ struct HubStoreTests {
         let store = HubStore(defaults: defaults)
         let w = store.add(work, name: "Work", pending: true)
         #expect(store.hub(id: w.id)?.pending == true)
-        store.checked(w.id, legacy: true)
+        store.checked(w.id, legacy: true, name: "")
         #expect(store.hub(id: w.id)?.pending == false)
         #expect(store.hub(id: w.id)?.legacy == true)
-        store.checked(w.id, legacy: false)
+        store.checked(w.id, legacy: false, name: "Other")
         #expect(store.hub(id: w.id)?.legacy == false)
+        // Not pending any more, and named by you: the name stays.
+        #expect(store.hub(id: w.id)?.name == "Work")
+    }
+
+    @Test func pendingHubTakesItsName() {
+        let store = HubStore(defaults: defaults)
+        // Saved while asleep: the machine's name.
+        let w = store.add(work, name: "", pending: true)
+        #expect(store.hub(id: w.id)?.name == "work")
+        store.checked(w.id, legacy: false, name: "Work Mac\u{202E}")
+        #expect(store.hub(id: w.id)?.name == "Work Mac")
+        #expect(store.hub(id: w.id)?.pending == false)
+        // Renamed before it answered: yours stays.
+        let h = store.add(home, name: "Home", pending: true)
+        store.checked(h.id, legacy: false, name: "Something")
+        #expect(store.hub(id: h.id)?.name == "Home")
+        // An empty name from the hub changes nothing.
+        let other = store.add(try! HubAddress.parse("https://x.tail3.ts.net"), name: "", pending: true)
+        store.checked(other.id, legacy: false, name: "  ")
+        #expect(store.hub(id: other.id)?.name == "x")
     }
 
     @Test func brokenSaveStartsEmpty() {

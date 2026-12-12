@@ -66,6 +66,25 @@ func TestHubInfo(t *testing.T) {
 	if rec := call(rm.Mux(), http.MethodGet, "/api/hub", ""); rec.Code == http.StatusOK {
 		t.Errorf("the node API's mux serves /api/hub: %s", rec.Body)
 	}
+	// The Mac key gets the app's API, not /api/hub.
+	macKey, err := MakeMacKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	macCall := func(path string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Host, req.RemoteAddr = "127.0.0.1:8399", "127.0.0.1:5000"
+		req.Header.Set("Authorization", "Bearer "+macKey)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := macCall("/api/hub"); code == http.StatusOK {
+		t.Errorf("the Mac key reaches /api/hub")
+	}
+	if code := macCall("/api/jobs/x"); code != http.StatusNotFound {
+		t.Errorf("Mac key GET /api/jobs/x: %d, want 404 (in, no such job)", code)
+	}
 	// The rest of the app is still there.
 	if rec := call(h, http.MethodGet, "/"+key+"/api/jobs/x", "me@github"); rec.Code != http.StatusNotFound {
 		t.Errorf("GET /api/jobs/x: %d %s, want 404", rec.Code, rec.Body)

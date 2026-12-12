@@ -75,10 +75,15 @@ final class HubStore {
         save()
     }
 
-    /// What the hub said when it was last checked.
-    func checked(_ id: UUID, legacy: Bool) {
+    /// What the hub said when it was last checked. A hub saved while it did
+    /// not answer got the machine's name; it takes the hub's own name, unless
+    /// you renamed it.
+    func checked(_ id: UUID, legacy: Bool, name: String) {
         guard let i = hubs.firstIndex(where: { $0.id == id }) else { return }
         guard hubs[i].pending || hubs[i].legacy != legacy else { return }
+        if hubs[i].pending, hubs[i].name == hubs[i].address.machine, !plainText(name, max: 40).isEmpty {
+            hubs[i].name = Self.name(name, for: hubs[i].address)
+        }
         hubs[i].pending = false
         hubs[i].legacy = legacy
         save()

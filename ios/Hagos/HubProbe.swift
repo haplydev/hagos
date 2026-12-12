@@ -116,12 +116,16 @@ nonisolated struct HubProbe: Sendable {
         switch e.code {
         case .serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
              .serverCertificateHasUnknownRoot, .clientCertificateRejected, .clientCertificateRequired,
-             .secureConnectionFailed, .appTransportSecurityRequiresSecureConnection:
+             .appTransportSecurityRequiresSecureConnection:
             return .broken("The hub's certificate is not valid, so the app will not talk to it. Run hagos phone on the hub again.")
         case .redirectToNonExistentLocation, .httpTooManyRedirects:
             return .broken("The hub sent the app somewhere else. Run hagos phone on the hub and use the address it prints.")
         case .cannotFindHost, .dnsLookupFailed:
             return .unreachable("The phone cannot find this machine. Is Tailscale on, with the account of this tailnet?")
+        case .secureConnectionFailed:
+            // No certificate to judge yet: tailscale serve may still be getting
+            // one. A hub saved now is checked again before its page loads.
+            return .unreachable("The secure connection failed. If you just ran hagos phone, wait a minute and try again.")
         case .notConnectedToInternet, .dataNotAllowed, .internationalRoamingOff:
             return .unreachable("The phone is offline.")
         default:

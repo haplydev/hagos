@@ -223,7 +223,11 @@ extension HubPage: WKNavigationDelegate {
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == WKError.errorDomain && e.code == 102 { return } // frame load interrupted by policy change
         if case .failed = phase { return }
-        phase = .failed(HubProbe.result(for: URLError(URLError.Code(rawValue: e.code))))
+        if e.domain == NSURLErrorDomain {
+            phase = .failed(HubProbe.result(for: URLError(URLError.Code(rawValue: e.code))))
+        } else {
+            phase = .failed(.unreachable("The page did not load: \(e.localizedDescription)"))
+        }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

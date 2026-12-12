@@ -13,7 +13,10 @@ final class AppModel {
     var active = true {
         didSet {
             updateShown()
-            if active && !oldValue { retrySelected() }
+            if active && !oldValue {
+                retrySelected()
+                Task { await cleanup() }
+            }
         }
     }
 
@@ -37,7 +40,12 @@ final class AppModel {
         let page = HubPage(hub: hub, probe: probe)
         page.owner = self
         pages[hub.id] = page
-        page.start()
+        // Not now: this runs while SwiftUI draws, and start changes what it draws.
+        Task { [weak page] in
+            // Closed already (removed, or memory ran low) before it began.
+            guard let page, page.owner != nil else { return }
+            page.start()
+        }
         return page
     }
 
@@ -65,10 +73,17 @@ final class AppModel {
         pages.removeValue(forKey: id)?.close()
         store.remove(id)
         selected(from: before)
-        Task { await cleanup() }
+        // WebKit lets go of the data store only once the view is gone, which
+        // SwiftUI does after this; what is still in use waits for the next
+        // time the app comes to the front.
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            await cleanup()
+        }
     }
 
-    /// Deletes the website data of removed hubs.
+    /// Deletes the website data of removed hubs: at launch, after a remove,
+    /// and when the app comes to the front.
     func cleanup() async {
         for id in store.cleanup where pages[id] == nil {
             do {
@@ -130,8 +145,8 @@ extension AppModel: HubPageOwner {
 
     func checked(_ page: HubPage, _ result: ProbeResult) {
         switch result {
-        case .hub: store.checked(page.hubID, legacy: false)
-        case .legacy: store.checked(page.hubID, legacy: true)
+        case .hub(let info): store.checked(page.hubID, legacy: false, name: info.name)
+        case .legacy: store.checked(page.hubID, legacy: true, name: "")
         default: break
         }
     }

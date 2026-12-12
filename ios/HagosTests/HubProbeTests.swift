@@ -99,7 +99,7 @@ struct HubProbeTests {
         guard case .broken = await other.probe.probe(address) else { Issue.record("want broken"); return }
     }
 
-    @Test(arguments: [URLError.Code.timedOut, .cannotConnectToHost, .networkConnectionLost, .cannotFindHost, .notConnectedToInternet])
+    @Test(arguments: [URLError.Code.timedOut, .cannotConnectToHost, .networkConnectionLost, .cannotFindHost, .notConnectedToInternet, .secureConnectionFailed])
     func unreachable(code: URLError.Code) async {
         let fake = FakeHub()
         fake.error = URLError(code)
@@ -107,7 +107,7 @@ struct HubProbeTests {
         #expect(!why.isEmpty)
     }
 
-    @Test(arguments: [URLError.Code.serverCertificateUntrusted, .serverCertificateHasBadDate, .secureConnectionFailed, .httpTooManyRedirects])
+    @Test(arguments: [URLError.Code.serverCertificateUntrusted, .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .httpTooManyRedirects])
     func notSafe(code: URLError.Code) async {
         let fake = FakeHub()
         fake.error = URLError(code)

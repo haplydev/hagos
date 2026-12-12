@@ -215,6 +215,8 @@ func (rm *Server) Serve() {
 // behind Guard, under the path key (pathkey.go), and the hooks behind
 // HookGuard.
 func (rm *Server) Handler() http.Handler {
+	// app is Mux with the routes only the phone gets (hub.go). The Mac key
+	// gets Mux alone: the Mac app has no use for /api/hub.
 	app := http.NewServeMux()
 	rm.hubRoutes(app)
 	m := rm.Mux()
