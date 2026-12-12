@@ -82,7 +82,7 @@ else
 	printf '%s' "$MACOS_NOTARY_KEY" | base64 -d > "$work/notary.p8"
 	ditto -c -k --norsrc --noextattr --keepParent "$work/Hagos.app" "$work/Hagos.zip"
 	out=$(xcrun notarytool submit "$work/Hagos.zip" --wait --output-format json \
-		--key "$work/notary.p8" --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER_ID")
+		--key "$work/notary.p8" --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER_ID") || true
 	status=$(printf '%s' "$out" | plutil -extract status raw -o - - 2>/dev/null || true)
 	if [ "$status" != Accepted ]; then
 		echo "release.sh: Apple did not notarize Hagos.app (${status:-no status}):" >&2

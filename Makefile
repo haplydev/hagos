@@ -64,8 +64,8 @@ release-extras:
 	done
 	go run . completion zsh > $(RELEASE_EXTRAS)/completions/_hagos
 
-# The Mac app for a release, for both CPUs: build/app/Hagos.app, which
-# GoReleaser packs for the hagos-app cask. release.yml builds it on a Mac
+# The Mac app for a release, for both CPUs: build/app/Hagos.zip, which
+# GoReleaser adds to the release for the hagos-app cask. release.yml builds it on a Mac
 # runner, signed and notarized (mac/release.sh says how). Needs Xcode.
 RELEASE_APP := build/app
 release-app:
