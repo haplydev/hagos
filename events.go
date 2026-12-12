@@ -425,6 +425,7 @@ type worktreeState struct {
 	PRTitle string `json:"prTitle,omitempty"`
 	// The merge commit of a merged PR.
 	PRCommit string `json:"prCommit,omitempty"`
+	PRBase   string `json:"prBase,omitempty"` // the branch the PR merges into
 }
 
 func (w worktreeState) key() string { return w.Machine + "|" + w.Path }
@@ -507,6 +508,7 @@ type ghPR struct {
 	State       string `json:"state"`
 	URL         string `json:"url"`
 	Title       string `json:"title"`
+	BaseRefName string `json:"baseRefName"` // the branch it merges into
 	MergeCommit struct {
 		OID string `json:"oid"`
 	} `json:"mergeCommit"` // a merged PR's commit on the base branch; empty else
@@ -564,7 +566,7 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		for _, wt := range list {
 			w := worktreeState{Machine: machine, RemoteWorktree: wt}
 			if o, ok := old.Worktrees[w.key()]; ok && o.Branch == w.Branch {
-				w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit = o.PR, o.PRState, o.PRURL, o.PRTitle, o.PRCommit
+				w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit, w.PRBase = o.PR, o.PRState, o.PRURL, o.PRTitle, o.PRCommit, o.PRBase
 			}
 			cur[w.key()] = w
 		}
@@ -628,8 +630,10 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 		// merged PRs in the table.
 		prLooks.record(start, followedRepos(cur, gone), looked)
 	}
+	var evs []pluginEvent
 	if had {
-		for _, ev := range diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews) {
+		evs = diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews)
+		for _, ev := range evs {
 			emitEvent(ev)
 		}
 	}
@@ -637,9 +641,80 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	if err := saveEventState(st); err != nil {
 		ew.warnOnce("events: could not keep the state: " + err.Error())
 	}
+	// Before auto gc, so it does not remove the branch while git fetches
+	// in the same repo.
+	pullMerged(evs, cur, gone)
 	// After the merged event: the next look finds the worktree gone and
 	// says destroyed.
 	ew.autoGC(cur)
+}
+
+// pullMerged pulls, for each merged event of a PR from this machine, the
+// branch it merged into in the repo's main checkout (pull_on_merge), so
+// that checkout has the work. PRs that merged into the same branch since
+// the last look give one pull.
+func pullMerged(evs []pluginEvent, cur map[string]worktreeState, gone []worktreeState) {
+	type base struct{ primary, branch string }
+	var todo []base
+	why := map[base][]string{}
+	for _, ev := range evs {
+		if ev.Type != "merged" || ev.Machine != fleet.LocalName() || ev.PR == nil {
+			continue
+		}
+		w, ok := mergedWorktree(ev, cur, gone)
+		if !ok || w.Primary == "" {
+			continue
+		}
+		b := base{w.Primary, w.PRBase}
+		if why[b] == nil {
+			todo = append(todo, b)
+		}
+		why[b] = append(why[b], fmt.Sprintf("#%d", ev.PR.Number))
+	}
+	for _, b := range todo {
+		prs := strings.Join(why[b], ", ")
+		moved, err := pullBranch(b.primary, b.branch)
+		switch {
+		case err != nil:
+			logf("could not pull %s after PR %s merged: %v", config.Tilde(b.primary), prs, err)
+		case moved:
+			logf("pulled %s in %s after PR %s merged", config.FirstNonEmpty(b.branch, "the default branch"), config.Tilde(b.primary), prs)
+		}
+	}
+}
+
+// mergedWorktree is the worktree, there now or just gone, that a merged
+// event is about.
+func mergedWorktree(ev pluginEvent, cur map[string]worktreeState, gone []worktreeState) (worktreeState, bool) {
+	match := func(w worktreeState) bool {
+		return w.Machine == ev.Machine && config.FirstNonEmpty(w.GitHub, w.Repo) == ev.Repo && w.Name == ev.Worktree &&
+			w.Branch == ev.Branch && w.PR == ev.PR.Number
+	}
+	for _, w := range cur {
+		if match(w) {
+			return w, true
+		}
+	}
+	for _, w := range gone {
+		if match(w) {
+			return w, true
+		}
+	}
+	return worktreeState{}, false
+}
+
+// pullBranch fast-forwards branch in the main checkout primary, unless its
+// repo has pull_on_merge = false (a variable for tests).
+var pullBranch = func(primary, branch string) (bool, error) {
+	r, err := git.Find(primary)
+	if err != nil {
+		return false, err
+	}
+	r = r.PrimaryRepo()
+	if rc, err := config.Load(r); err != nil || !rc.PullOnMerge {
+		return false, err
+	}
+	return r.PullBranch(branch)
 }
 
 // autoGC hands the worktrees on this machine whose PR was merged or closed
@@ -774,7 +849,7 @@ func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeS
 		}
 		set := func(w *worktreeState) {
 			if pr, ok := look.byBranch[w.Branch]; ok && pr.Number != 0 {
-				w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit = pr.Number, pr.State, pr.URL, pr.Title, pr.MergeCommit.OID
+				w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit, w.PRBase = pr.Number, pr.State, pr.URL, pr.Title, pr.MergeCommit.OID, pr.BaseRefName
 			}
 		}
 		for key, w := range cur {
@@ -831,7 +906,7 @@ var lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
 		q.WriteString("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {")
 		for i, b := range chunk {
 			quoted, _ := json.Marshal(b)
-			fmt.Fprintf(&q, " b%d: pullRequests(headRefName: %s, first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state url title mergeCommit { oid } } }", i, quoted)
+			fmt.Fprintf(&q, " b%d: pullRequests(headRefName: %s, first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state url title baseRefName mergeCommit { oid } } }", i, quoted)
 		}
 		q.WriteString(" } }")
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

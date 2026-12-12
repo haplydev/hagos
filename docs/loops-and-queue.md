@@ -93,7 +93,7 @@ A loop in `<repo>/hagos.toml` is shared with the team, so it only runs for you o
 
 `hagos watch` sends a macOS notification when an agent needs your input or finishes a turn. With `terminal-notifier`, clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. It also serves the [local names](local-names-and-phone.md#local-names), runs auto reviews and handles destroy requests. When a pushed branch gets commits that are not on origin yet, the agent's tab shows it (`claude ⇡2`), so you do not merge the PR without them.
 
-Each of its parts (the local names, auto review, PR comments, loops, digests, plugins, auto gc) runs on its own: one that hangs or fails is logged and runs again later, and notifications and the local names go on. Herdr is asked once every 2 seconds (`herdr api snapshot`, or one call each on an older Herdr). On Ctrl-C or a stop it waits up to 10 seconds for work that runs, then stops its plugins, mDNS names and ssh connections. `--install` adds a LaunchAgent (`dev.hagos.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/hagos-watch.log`.
+Each of its parts (the local names, auto review, PR comments, loops, digests, plugins, auto gc, pull on merge) runs on its own: one that hangs or fails is logged and runs again later, and notifications and the local names go on. Herdr is asked once every 2 seconds (`herdr api snapshot`, or one call each on an older Herdr). On Ctrl-C or a stop it waits up to 10 seconds for work that runs, then stops its plugins, mDNS names and ssh connections. `--install` adds a LaunchAgent (`dev.hagos.watch`) that runs it now and at every login, `--uninstall` removes it. Log: `~/Library/Logs/hagos-watch.log`.
 
 ## Usage
 

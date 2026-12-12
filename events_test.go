@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -343,5 +344,122 @@ func TestDiffEventsMadeAgainInOrder(t *testing.T) {
 	}
 	if !evs[0].At.Equal(born) || !evs[1].At.After(evs[0].At) {
 		t.Errorf("destroyed at %s, started at %s", evs[0].At, evs[1].At)
+	}
+}
+
+// After a merged event for a PR from this machine, the watch pulls its
+// base branch in the repo's main checkout: once, also when auto gc removed
+// the worktree before the look. Other machines' PRs are not pulled.
+func TestPullOnMerge(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HAGOS_MACHINE", "mac")
+	events.set(map[string][]string{"fake": {"merged"}})
+	t.Cleanup(func() { events.set(map[string][]string{}) })
+	prs := map[string]ghPR{}
+	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
+	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+		out := map[string]ghPR{}
+		for _, b := range branches {
+			out[b] = prs[b]
+		}
+		return out, nil
+	}
+	var pulls []string
+	fail := false
+	defer func(f func(string, string) (bool, error)) { pullBranch = f }(pullBranch)
+	pullBranch = func(primary, branch string) (bool, error) {
+		pulls = append(pulls, primary+" "+branch)
+		if fail {
+			return false, errors.New("main has commits origin does not have")
+		}
+		return true, nil
+	}
+	took := func() string { s := strings.Join(pulls, ", "); pulls = nil; return s }
+
+	wt := func(name string) fleet.RemoteWorktree {
+		return fleet.RemoteWorktree{Name: name, Path: "/r/myapp/.worktrees/" + name, Primary: "/r/myapp", Repo: "myapp", GitHub: "o/myapp", Branch: "you/" + name}
+	}
+	vm := []fleet.MachineState{{Machine: fleet.Machine{Name: "vm-1"}, Online: true}}
+	vm[0].Event.Worktrees = &[]fleet.RemoteWorktree{wt("d")}
+	ew := newEventWatcher()
+	look := func(local ...fleet.RemoteWorktree) { ew.prs = map[string]prLook{}; ew.check(vm, local, nil) } // a minute later
+
+	for _, b := range []string{"you/a", "you/b", "you/c", "you/d"} {
+		prs[b] = ghPR{Number: len(prs) + 1, State: "OPEN", BaseRefName: "main"}
+	}
+	look(wt("a"), wt("b"), wt("c"))
+	look(wt("a"), wt("b"), wt("c"))
+
+	// a and b merge into main together, and d on the VM: one pull, of
+	// this machine's main checkout.
+	prs["you/a"] = ghPR{Number: 1, State: "MERGED", BaseRefName: "main"}
+	prs["you/b"] = ghPR{Number: 2, State: "MERGED", BaseRefName: "main"}
+	prs["you/d"] = ghPR{Number: 4, State: "MERGED", BaseRefName: "main"}
+	look(wt("a"), wt("b"), wt("c"))
+	if got := took(); got != "/r/myapp main" {
+		t.Errorf("pulls = %q, want one of main in /r/myapp", got)
+	}
+	look(wt("a"), wt("b"), wt("c"))
+	if got := took(); got != "" {
+		t.Errorf("pulled again: %q", got)
+	}
+
+	// c merges into release and auto gc removes it before the next look;
+	// the pull fails, and is not tried again.
+	fail = true
+	prs["you/c"] = ghPR{Number: 3, State: "MERGED", BaseRefName: "release"}
+	look(wt("a"), wt("b"))
+	look(wt("a"), wt("b"))
+	if got := took(); got != "/r/myapp release" {
+		t.Errorf("pulls = %q, want one of release", got)
+	}
+
+	// No plugin wants PR events: no merged events, no pulls.
+	events.set(map[string][]string{})
+	prs["you/e"] = ghPR{Number: 5, State: "OPEN"}
+	look(wt("a"), wt("e"))
+	prs["you/e"] = ghPR{Number: 5, State: "MERGED"}
+	look(wt("a"), wt("e"))
+	if got := took(); got != "" {
+		t.Errorf("pulled %q without merged events", got)
+	}
+}
+
+// pull_on_merge = false in the repo: pullBranch leaves main as it is.
+func TestPullOnMergeOff(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	for _, k := range []string{"GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"} {
+		t.Setenv(k, "t")
+	}
+	for _, k := range []string{"GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(k, "t@t")
+	}
+	root := t.TempDir()
+	run := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := git.Run(dir, args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	origin, other, mine := filepath.Join(root, "origin.git"), filepath.Join(root, "other"), filepath.Join(root, "mine")
+	run(root, "init", "--quiet", "--bare", "-b", "main", origin)
+	run(root, "clone", "--quiet", origin, other)
+	run(other, "commit", "--quiet", "--allow-empty", "-m", "base")
+	run(other, "push", "--quiet", "origin", "main")
+	run(root, "clone", "--quiet", origin, mine)
+	run(other, "commit", "--quiet", "--allow-empty", "-m", "merged")
+	run(other, "push", "--quiet", "origin", "main")
+	before := run(mine, "rev-parse", "main")
+
+	os.WriteFile(filepath.Join(mine, "hagos.toml"), []byte("pull_on_merge = false\n"), 0o644)
+	if moved, err := pullBranch(mine, "main"); moved || err != nil || run(mine, "rev-parse", "main") != before {
+		t.Errorf("moved=%v err=%v with pull_on_merge = false", moved, err)
+	}
+	os.Remove(filepath.Join(mine, "hagos.toml"))
+	if moved, err := pullBranch(mine, "main"); !moved || err != nil || run(mine, "rev-parse", "main") != run(other, "rev-parse", "HEAD") {
+		t.Errorf("moved=%v err=%v: main is not pulled", moved, err)
 	}
 }

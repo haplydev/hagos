@@ -44,6 +44,7 @@ type Config struct {
 	MaxChildren    int               `toml:"max_children,omitempty"`     // child agents one agent may have at once (#144); 0: none
 	AutoGC         bool              `toml:"auto_gc,omitempty"`          // the watch service runs gc without asking: right after a PR ends, and every hour
 	AutoPRFeedback bool              `toml:"auto_pr_feedback,omitempty"` // the watch service hands PR comments to the agent
+	PullOnMerge    bool              `toml:"pull_on_merge"`              // the watch service fast-forwards the main checkout's branch after a PR merges into it (default true)
 	Autonomy       string            `toml:"autonomy,omitempty"`         // the most unattended work may do: local, draft, pr or automerge (see autonomy.go)
 	PlanGate       string            `toml:"plan_gate,omitempty"`        // which work writes a plan first and waits: off, unattended or all (see plangate.go)
 	PRFeedbackBots []string          `toml:"pr_feedback_bots,omitempty"` // only these bots' PR comments go to the agent (empty: all bots)
@@ -117,6 +118,7 @@ func Default() Config {
 		PRDescription: "agent",
 		SelfReview:    true,
 		Mise:          true,
+		PullOnMerge:   true,
 		MaxChildren:   5,
 		Files:         map[string]string{},
 		Ports:         map[string]int{},
