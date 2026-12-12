@@ -59,6 +59,7 @@ For a PR, `resolve` gives no `task`: core would take the PR's number for an issu
 Anyone can mention a user on a public repo, and anyone with triage rights can assign. So:
 
 - **Default: only you** (the login of `gh` on the hub). `allow = ["alice", "bob"]` adds people. `allow_write = true` lets in anyone with write access to that repo (reviewplease's rule), checked per request with `GET /repos/{o}/{r}/collaborators/{u}/permission`.
+- **On PRs, only people who can push,** whatever `allow` says. `hagos feedback` reads the PR again and holds the text of anyone who can't push (`onlyWriters`, `isHeld` in feedback.go), so the agent would see only "(not shown: …)". One rule for what agents read on PRs is better than a way around it. Someone in `allow` without write gets 😕 and a reply on a PR; on issues `allow` works.
 - **Assignments count by who made them,** from the issue's timeline (the `assigned` event's actor), as inbox does for labels. Not by who is assigned.
 - **People not allowed get no answer,** not even a reaction. The bot does not confirm it exists to strangers or post because of them.
 - **PRs from forks:** refused. The branch isn't ours to push to.
@@ -76,7 +77,8 @@ Anyone can mention a user on a public repo, and anyone with triage rights can as
 
 ## Twice and at once
 
-- **Keys.** Each start has a key: `owner/name#12 c<comment id>`, `owner/name#12 assigned <event id>`. Core keeps the last 1000 keys per plugin, so a restart, a retry or a notification seen twice starts nothing twice. Editing a comment does not start it again.
+- **Keys.** Each start has a key: `owner/name#12 c<comment id>`, `owner/name#12 assigned <event id>`. Core keeps the last 1000 keys per plugin, so a restart, a retry or a notification seen twice starts nothing twice.
+- **Handoffs have no core keys.** Core's keys (`markStarted` in pluginwatch.go) only cover start lines, not `hagos feedback` or `hagos prompt`. And `?since=` filters on `updated_at`, so an edited comment comes back. So the plugin keeps its own set of comment IDs it has started or handed off, and saves it before it marks the thread read. That set is what makes a restart, a retry, a notification seen twice or an edited comment do nothing twice.
 - **Inbox and the bot on one issue.** Both check `hagos list -o json` for work on the issue, but work still in the queue isn't there. So both also read `hagos queue list -o json`. (Inbox lacks this today; fix it in step 2.) Don't turn on inbox's `assigned` for issues you assign to the bot; it means assigned to you.
 - **Two hubs with one bot token** would both start each request. One hub per bot; `doctor` can't see the other hub, so the README says it.
 - **One issue, several triggers** in one round (assigned and mentioned in the body): one start. The body's key is `owner/name#12 body`.
@@ -90,7 +92,7 @@ The bot answers with reactions, like reviewplease, and comments only when it has
 - 🚀 when it has a PR (`pr` event), or for a PR mention when the agent is done with its turn (`done` event). For an issue, GitHub already links the PR from the issue (`Fixes #12`).
 - 😕 and a short comment when it refuses (another person's PR, a fork, a repo not on the hub, autonomy too low) or the start failed (`failed`). The comment is fixed text that says what to do, never the requester's words, and not the error: the error has paths of the hub, and goes to the hub as a notification.
 
-Every comment the bot posts ends with `<!-- hagos:reply -->`. So `hagos feedback` leaves them out (today bots' comments get through), and the bot does not read its own.
+The bot's reactions and comments (above) end with `<!-- hagos:reply -->`, so `hagos feedback` leaves them out (today bots' comments get through). Its review findings (step 4) do not: they must reach the author agent through `hagos feedback`, like any reviewer's. That needs write access for the bot, else `onlyWriters` holds them. The bot tells its own posts by its login, not by the mark.
 
 **Autonomy.** The work follows the repo's `autonomy`, as for every plugin (`--ship` opens a draft under `draft`, no PR under `local`). Reactions are always allowed: they only say "seen". Comments from the bot need `draft` or more, like renovate's comments.
 
@@ -100,7 +102,7 @@ By hand, once, logged in as the bot (a private window):
 
 1. Settings → Notifications: email off (the bot gets one per mention otherwise), and "Automatically watch repositories" off.
 2. A classic token with `repo` and `notifications`. The notifications API takes only classic tokens. `repo` reaches only the repos the bot is a collaborator on, so the bot's access is the limit: give it only those repos.
-3. As you: add the bot to each repo. To be assigned, an outside collaborator needs write; an org member needs read. Write is needed in step 5 anyway.
+3. As you: add the bot to each repo. To be assigned, an outside collaborator needs write; an org member needs read. Write is needed for steps 4 and 5 anyway.
 
 Then `hagos plugin bot setup`: paste the token. It checks the login and scopes (`X-OAuth-Scopes`), keeps the token in the Keychain (a 0600 file on Linux), as the Slack plugin does, and writes `login` to `[plugins.bot]`.
 
@@ -122,7 +124,7 @@ max_per_hour = 10        # starts; the default
 1. **Setup, doctor, check.** `setup`, `doctor`, and `hagos plugin bot check`: what the notifications of the last 24 hours would start, and why it skips the rest. Starts and posts nothing. Tests with a fake GitHub (an `httptest` server), as the other plugins test.
 2. **Issues.** Assign and mention on issues, `split`, the reactions and refusals, `allow`, `max_per_hour`. The queue check in inbox too. README and plugins.md.
 3. **PRs.** Mention on a PR: `hagos feedback` to the worktree, or a new worktree on the PR's branch. `hagos feedback` works on this machine only; work on a fleet machine needs `feedback name@machine` first, or the bot refuses that case with a reply.
-4. **Reviews.** A review request to the bot, or `@hagos-bot review`: a worktree on the PR's branch, as renovate's `review_requests` makes, where `hagos review` runs (core's reviewer, which writes `.hagos/review.md`). Find out in this step if that worktree needs an author agent at all. On the `review` event the plugin reads `hagos review <name> --show -o json` and posts the findings as one review from the bot, `COMMENT` only (never approve or request changes), each finding on its line when `where` is in the diff, else in the summary.
+4. **Reviews.** A review request to the bot, or `@hagos-bot review`: a worktree on the PR's branch, as renovate's `review_requests` makes, where `hagos review` runs (core's reviewer, which writes `.hagos/review.md`). Find out in this step if that worktree needs an author agent at all. On the `review` event the plugin reads `hagos review <name> --show -o json` and posts the findings as one review from the bot, `COMMENT` only (never approve or request changes), each finding on its line when `where` is in the diff, else in the summary. Without the reply mark, so an author agent on the PR gets them (see Answers on GitHub).
 5. **Later, its own plan: the bot does the work.** The agent pushes and opens PRs as hagos-bot. Then you can approve its PRs (GitHub won't let you approve your own), and "your PRs" and "the agent's PRs" are two things. Needs: `someoneElses` in `ship.go` (the one place that decides whose PR it is) counts the bot as you; the agent's `gh` and `git push` use the bot's token (`GH_TOKEN`); the bot needs write on the repo; `auto_merge` and branch protection read again. Also answers to questions: post the agent's `last_reply` as the bot.
 
 ## From reviewplease
