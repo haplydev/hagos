@@ -18,3 +18,6 @@ bin/
 # GoReleaser's output, and what make release-extras builds for it
 /dist/
 /build/
+/ios/Config/Local.xcconfig
+/ios/build/
+xcuserdata/

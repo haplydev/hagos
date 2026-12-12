@@ -122,7 +122,9 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 			_, limits := usage.Collect(usage.DefaultSources(), usage.CachePath())
 			return limits
 		},
-		Hooks: hooks,
+		Hooks:   hooks,
+		Name:    fleet.LocalName,
+		Version: version,
 	})
 }
 

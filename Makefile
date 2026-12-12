@@ -108,8 +108,19 @@ mac:
 mac-test:
 	cd mac && sdk=$$(./sdk.sh) && SDKROOT="$$sdk" swift test
 
-# Every icon file (site/, phone/ and the Mac app), drawn from assets/icon.svg.
+# The iOS app (ios/): hubs, a switcher, and each hub's phone app. Needs
+# full Xcode with an iOS 26 Simulator; not part of make check. IOS_SIM picks
+# the Simulator the tests run on (xcrun simctl list devices available).
+IOS_SIM ?= iPhone 17
+IOS_BUILD := xcodebuild -project ios/Hagos.xcodeproj -scheme Hagos -derivedDataPath ios/build -quiet
+ios:
+	$(IOS_BUILD) -destination 'generic/platform=iOS Simulator' build
+
+ios-test:
+	$(IOS_BUILD) -destination 'platform=iOS Simulator,name=$(IOS_SIM)' test
+
+# Every icon file (site/, phone/, the Mac and iOS apps), drawn from assets/icon.svg.
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
-.PHONY: install dist release-extras release-snapshot sync test check fmt og-image icons mac mac-test
+.PHONY: install dist release-extras release-snapshot sync test check fmt og-image icons mac mac-test ios ios-test

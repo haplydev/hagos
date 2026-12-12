@@ -1,10 +1,12 @@
 # Plan: an iOS app for more than one hub
 
-Written 2026-12-12. Not built yet. One iPhone app for a work Mac and a home Mac. Switch between them, see which needs you and tap a notification to go straight to the right agent. Each Mac serves its own [phone app](local-names-and-phone.md#phone), so `make install` updates its screens without an iOS release.
+Written 2026-12-12. One iPhone app for a work Mac and a home Mac. Switch between them, see which needs you and tap a notification to go straight to the right agent. Each Mac serves its own [phone app](local-names-and-phone.md#phone), so `make install` updates its screens without an iOS release.
 
 A **hub** is one machine whose watch service serves `hagos phone`. Its fleet already shows up inside it. Add each independent hub once, regardless of how many machines it follows.
 
 **First usable version.** Add two hubs, switch, read and reply, even if one hub runs today's Hagos. This works without a push key or a change to who can get in. Test it before taking on notifications, the badge or a hosted service.
+
+**Built so far** (2026-12-12): the first usable version, in `ios/` ([README](../ios/README.md)). Add by QR or paste with the address checks and probe below, the hub list (rename, remove, pending and older hubs), one web view and data store per hub, the native bar for pages without the bridge, the navigation rules, and the bridge with `hello`, `switcher`, `haptic` and `{visible}`. On the hub: `GET /api/hub` (outside the node API's mux), and in `phone/index.html` the Hubs button, polling that stops while hidden, and no Web Push in the app. Tested in Go, headless Chrome (`shell_browser_test.go`) and Swift unit tests. Not done: step 1 on a real phone, `count`, `push` and everything under Notifications and Counts, `phone_dir`, and gating the bell timer.
 
 ## Today
 

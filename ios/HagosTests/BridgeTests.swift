@@ -1,0 +1,92 @@
+import Foundation
+import Testing
+@testable import Hagos
+
+struct BridgeTests {
+    let hub = try! HubAddress.parse("https://mac.tail1234.ts.net:8400")
+    let app = URL(string: "https://mac.tail1234.ts.net:8400/")!
+
+    @Test func parses() throws {
+        #expect(try Bridge.parse(["type": "hello", "version": 1, "features": ["visibility", "switcher", 3, ""]])
+            == .hello(version: 1, features: ["visibility", "switcher"]))
+        #expect(try Bridge.parse(["type": "switcher"]) == .switcher)
+        #expect(try Bridge.parse(["type": "haptic", "extra": true]) == .haptic)
+    }
+
+    @Test func refuses() {
+        #expect(throws: Bridge.Refusal.malformed) { try Bridge.parse("hello") }
+        #expect(throws: Bridge.Refusal.malformed) { try Bridge.parse(["kind": "hello"]) }
+        #expect(throws: Bridge.Refusal.malformed) { try Bridge.parse(["type": "hello"]) }
+        #expect(throws: Bridge.Refusal.malformed) { try Bridge.parse(["type": "hello", "version": "1"]) }
+        #expect(throws: Bridge.Refusal.malformed) { try Bridge.parse(["type": "hello", "version": 0]) }
+        #expect(throws: Bridge.Refusal.malformed) {
+            try Bridge.parse(["type": "hello", "version": 1, "features": Array(repeating: "x", count: 33)])
+        }
+        #expect(throws: Bridge.Refusal.unknown("fetch")) { try Bridge.parse(["type": "fetch", "url": "file:///etc/passwd"]) }
+        #expect(throws: Bridge.Refusal.unknown("count")) { try Bridge.parse(["type": "count", "needs": 2]) }
+        #expect(throws: Bridge.Refusal.tooBig) { try Bridge.parse(["type": "haptic", "pad": String(repeating: "x", count: 5000)]) }
+    }
+
+    @Test func onlyTheAppPage() {
+        func allowed(scheme: String = "https", host: String = "mac.tail1234.ts.net", port: Int = 8400,
+                     main: Bool = true, url: String? = "https://mac.tail1234.ts.net:8400/") -> Bool {
+            Bridge.allowed(scheme: scheme, host: host, port: port, isMainFrame: main, url: url.flatMap(URL.init(string:)), hub: hub)
+        }
+        #expect(allowed())
+        #expect(allowed(url: "https://mac.tail1234.ts.net:8400/#a/w1%3Ap1"))
+        #expect(allowed(url: "https://mac.tail1234.ts.net:8400/index.html"))
+        #expect(allowed(host: "MAC.tail1234.ts.net"))
+        #expect(!allowed(main: false))
+        #expect(!allowed(scheme: "http"))
+        #expect(!allowed(port: 8401))
+        #expect(!allowed(port: 0))
+        #expect(!allowed(host: "other.tail1234.ts.net"))
+        #expect(!allowed(url: nil))
+        // Plugins share the origin, not the bridge.
+        #expect(!allowed(url: "https://mac.tail1234.ts.net:8400/api/plugins/digest/"))
+        #expect(!allowed(url: "https://other.tail1234.ts.net:8400/"))
+        // A hub on the scheme's own port: WebKit says 0.
+        let plain = try! HubAddress.parse("https://mac.tail1234.ts.net")
+        #expect(Bridge.allowed(scheme: "https", host: "mac.tail1234.ts.net", port: 0, isMainFrame: true,
+                               url: URL(string: "https://mac.tail1234.ts.net/"), hub: plain))
+    }
+}
+
+struct NavigationTests {
+    let hub = try! HubAddress.parse("https://mac.tail1234.ts.net:8400")
+
+    func decide(_ s: String, main: Bool = true, newWindow: Bool = false, tapped: Bool = true) -> Navigation {
+        Navigation.decide(URL(string: s), hub: hub, mainFrame: main, newWindow: newWindow, tapped: tapped)
+    }
+
+    @Test func staysOnTheHub() {
+        #expect(decide("https://mac.tail1234.ts.net:8400/") == .allow)
+        #expect(decide("https://mac.tail1234.ts.net:8400/api/plugins/digest/", tapped: false) == .allow)
+        #expect(decide("https://mac.tail1234.ts.net:8400/api/plugins/digest/", newWindow: true)
+            == .loadHere(URL(string: "https://mac.tail1234.ts.net:8400/api/plugins/digest/")!))
+        #expect(decide("about:blank", main: false) == .allow)
+    }
+
+    @Test func otherSitesInSafari() {
+        let pr = URL(string: "https://github.com/me/app/pull/5")!
+        #expect(decide(pr.absoluteString) == .openInSafari(pr))
+        #expect(decide(pr.absoluteString, newWindow: true) == .openInSafari(pr))
+        #expect(decide("http://mac.tail1234.ts.net:8400/") == .openInSafari(URL(string: "http://mac.tail1234.ts.net:8400/")!))
+        #expect(decide("https://mac.tail1234.ts.net:3000/") == .openInSafari(URL(string: "https://mac.tail1234.ts.net:3000/")!))
+    }
+
+    @Test func stops() {
+        // Not tapped: a redirect, or a page that goes away by itself.
+        #expect(decide("https://evil.example/", tapped: false) == .cancel)
+        #expect(decide("https://evil.example/", newWindow: true, tapped: false) == .cancel)
+        // A frame of another site.
+        #expect(decide("https://evil.example/", main: false) == .cancel)
+        #expect(decide("javascript:alert(1)") == .cancel)
+        #expect(decide("file:///etc/passwd") == .cancel)
+        #expect(decide("tel:123") == .cancel)
+        #expect(decide("data:text/html,hi") == .cancel)
+        #expect(decide("about:blank") == .cancel)
+        #expect(decide("https://me:pw@github.com/") == .cancel)
+        #expect(Navigation.decide(nil, hub: hub, mainFrame: true, newWindow: false, tapped: true) == .cancel)
+    }
+}

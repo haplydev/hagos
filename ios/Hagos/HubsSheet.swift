@@ -1,0 +1,95 @@
+import SwiftUI
+
+/// The hubs: switch to one, add, rename and remove.
+struct HubsSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var renaming: Hub?
+    @State private var newName = ""
+    @State private var removing: Hub?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(model.store.hubs) { hub in
+                        Button {
+                            model.select(hub.id)
+                            dismiss()
+                        } label: {
+                            HubRow(hub: hub, selected: hub.id == model.store.selectedID)
+                        }
+                        .foregroundStyle(.primary)
+                        .swipeActions {
+                            Button("Remove", role: .destructive) { removing = hub }
+                            Button("Rename") { newName = hub.name; renaming = hub }
+                        }
+                        .contextMenu {
+                            Button("Rename", systemImage: "pencil") { newName = hub.name; renaming = hub }
+                            Button("Remove", systemImage: "trash", role: .destructive) { removing = hub }
+                        }
+                    }
+                } footer: {
+                    Text("Each hub keeps its own sign-in, drafts and history.")
+                }
+                Section {
+                    NavigationLink {
+                        AddHubView(first: false)
+                    } label: {
+                        Label("Add a hub", systemImage: "plus")
+                    }
+                }
+            }
+            .navigationTitle("Hubs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+            .alert("Rename hub", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Name", text: $newName)
+                Button("Save") {
+                    if let hub = renaming { model.rename(hub.id, to: newName) }
+                    renaming = nil
+                }
+                Button("Cancel", role: .cancel) { renaming = nil }
+            } message: {
+                if let hub = renaming { Text(hub.address.host) }
+            }
+            .confirmationDialog("Remove \(removing?.name ?? "hub")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+                Button("Remove", role: .destructive) {
+                    if let hub = removing { model.remove(hub.id) }
+                    removing = nil
+                }
+            } message: {
+                Text("Its sign-in, drafts and history on this phone go too. The hub itself is not changed.")
+            }
+        }
+    }
+}
+
+struct HubRow: View {
+    let hub: Hub
+    let selected: Bool
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(hub.name).font(.body.weight(.semibold)).lineLimit(1)
+                Text(hub.address.host).font(.caption.monospaced()).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                if hub.pending {
+                    Text("Not checked yet: it did not answer when added").font(.caption).foregroundStyle(.orange)
+                } else if hub.legacy {
+                    Text("Older Hagos: update it for the Hubs button").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if selected {
+                Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityLabel("Selected")
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}

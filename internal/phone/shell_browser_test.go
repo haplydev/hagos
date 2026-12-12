@@ -1,0 +1,206 @@
+package phone
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// shellStub stands in for the iOS app's bridge (ios/Hagos/Bridge.swift)
+// before the page starts: window.webkit.messageHandlers.hagos. It keeps
+// what the page sent and answers hello as BRIDGE says. It also counts the
+// page's reads.
+const shellStub = `<script>
+window.__sent = [];
+window.__reads = [];
+const origFetch = window.fetch;
+window.fetch = (url, opts) => { window.__reads.push(String(url)); return origFetch(url, opts); };
+window.webkit = { messageHandlers: { hagos: { postMessage(m) {
+  window.__sent.push(m);
+  if (BRIDGE === "none") return new Promise(() => {});
+  if (BRIDGE === "reject") return Promise.reject(new Error("unknown message"));
+  if (m.type === "hello") return Promise.resolve({ version: 1, features: ["switcher", "visibility", "haptic", "later"], visible: true, hub: { name: "work <b>mac</b>" } });
+  return Promise.resolve(null);
+} } } };
+</script>`
+
+// shellCheck runs in the page after it starts: it opens an agent, hides
+// the page through the bridge, waits, and shows it again, counting the
+// reads of the state and the screen.
+const shellCheck = `<script>
+(async () => {
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const $ = s => document.querySelector(s);
+  const polls = () => window.__reads.filter(u => u.includes("api/state") || u.endsWith("/screen")).length;
+  const shellEvent = detail => dispatchEvent(new CustomEvent("hagos-shell", { detail }));
+  const out = {};
+  try {
+    for (let i = 0; i < 100 && !document.querySelector("#agents a"); i++) await wait(50);
+    out.agents = document.querySelectorAll("#agents a").length;
+    await wait(500);
+    out.hubs = { hidden: $("#hubs").hidden, text: $("#hubs").textContent, html: $("#hubs").innerHTML };
+    $("#hubs").click();
+    location.hash = "#a/" + encodeURIComponent("w1:p1");
+    await wait(3000);
+    out.shownPolls = polls();
+    shellEvent({ visible: false });
+    await wait(50);
+    const before = polls();
+    await wait(15000);
+    out.hiddenPolls = polls() - before;
+    shellEvent({ visible: true });
+    await wait(100);
+    out.resumePolls = polls() - before;
+    out.sent = window.__sent.map(m => m.type);
+    out.hello = window.__sent.find(m => m.type === "hello") || null;
+    out.sw = window.__reads.some(u => u.includes("api/push"));
+  } catch (e) {
+    out.error = String(e);
+  }
+  const pre = document.createElement("pre");
+  pre.id = "test-result";
+  pre.textContent = JSON.stringify(out);
+  document.body.append(pre);
+})();
+</script>`
+
+type shellSeen struct {
+	Agents int
+	Hubs   struct {
+		Hidden     bool
+		Text, HTML string
+	}
+	ShownPolls, HiddenPolls, ResumePolls int
+	Sent                                 []string
+	Hello                                *struct {
+		Version  int
+		Features []string
+	}
+	SW    bool
+	Error string
+}
+
+// runShellPage opens the phone app in headless Chrome with the bridge stub
+// answering as bridge says ("ok", "none" or "reject"), and returns what
+// shellCheck saw.
+func runShellPage(t *testing.T, bridge string) shellSeen {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("starts Chrome")
+	}
+	bin := findChrome()
+	if bin == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("no Chrome or Chromium on this CI runner")
+		}
+		t.Skip("no Chrome or Chromium on this machine")
+	}
+	page, err := os.ReadFile("../../phone/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stub := strings.Replace(shellStub, "<script>", "<script>const BRIDGE = "+fmt.Sprintf("%q", bridge)+";", 1)
+	app := strings.Replace(string(page), "<head>", "<head>"+stub, 1)
+	app = strings.Replace(app, "</body>", shellCheck+"\n</body>", 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, app)
+		case r.URL.Path == "/api/state":
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","repo":"me/app","status":"idle"}],"repos":[],"repoDirs":[],"kinds":[],"choices":{},"jobs":[],"loops":[],"pages":[],"machines":[]}`)
+		case strings.HasSuffix(r.URL.Path, "/screen"):
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"status":"idle","lines":[{"runs":[{"t":"hello"}]}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
+		"--no-default-browser-check", "--user-data-dir="+t.TempDir(),
+		"--virtual-time-budget=40000", "--dump-dom", srv.URL+"/").Output()
+	if err != nil {
+		t.Fatalf("chrome: %v", err)
+	}
+	m := regexp.MustCompile(`(?s)<pre id="test-result">(.*?)</pre>`).FindSubmatch(out)
+	if m == nil {
+		t.Fatalf("the page wrote no result:\n%s", out)
+	}
+	var res shellSeen
+	if err := json.Unmarshal([]byte(html.UnescapeString(string(m[1]))), &res); err != nil {
+		t.Fatalf("%v: %s", err, m[1])
+	}
+	if res.Error != "" {
+		t.Fatalf("the check in the page failed: %s", res.Error)
+	}
+	return res
+}
+
+// TestShellBridge checks the page in the iOS app: it says hello, shows the
+// hub's name as text on the Hubs button, asks the app for the switcher,
+// stops polling while hidden and reads once at once when shown again, and
+// sets up no Web Push.
+func TestShellBridge(t *testing.T) {
+	res := runShellPage(t, "ok")
+	if res.Agents != 1 {
+		t.Errorf("agents shown = %d, want 1", res.Agents)
+	}
+	if res.Hello == nil || res.Hello.Version != 1 || !strings.Contains(strings.Join(res.Hello.Features, ","), "visibility") {
+		t.Errorf("hello = %+v", res.Hello)
+	}
+	if res.Hubs.Hidden || res.Hubs.Text != "work <b>mac</b>" || strings.Contains(res.Hubs.HTML, "<b>") {
+		t.Errorf("Hubs button = %+v, want it shown with the name as text", res.Hubs)
+	}
+	if !strings.Contains(strings.Join(res.Sent, ","), "switcher") {
+		t.Errorf("sent %q, want a switcher request", res.Sent)
+	}
+	if res.ShownPolls < 2 {
+		t.Errorf("only %d reads while shown", res.ShownPolls)
+	}
+	if res.HiddenPolls != 0 {
+		t.Errorf("%d reads while hidden, want none", res.HiddenPolls)
+	}
+	if res.ResumePolls < 1 || res.ResumePolls > 3 {
+		t.Errorf("%d reads just after it was shown again, want the state and the screen once", res.ResumePolls)
+	}
+	if res.SW {
+		t.Error("the page set up Web Push in the iOS app")
+	}
+}
+
+// TestShellBridgeMissing: an app that never answers hello, or rejects it,
+// leaves the page as it is in Safari: agents shown, no Hubs button, and
+// hidden events ignored.
+func TestShellBridgeMissing(t *testing.T) {
+	for _, bridge := range []string{"none", "reject"} {
+		t.Run(bridge, func(t *testing.T) {
+			res := runShellPage(t, bridge)
+			if res.Agents != 1 {
+				t.Errorf("agents shown = %d, want 1", res.Agents)
+			}
+			if !res.Hubs.Hidden {
+				t.Errorf("Hubs button shown without a bridge: %+v", res.Hubs)
+			}
+			if strings.Join(res.Sent, ",") != "hello" {
+				t.Errorf("sent %q, want only hello", res.Sent)
+			}
+			if res.HiddenPolls == 0 {
+				t.Error("a hidden event from no app stopped polling")
+			}
+		})
+	}
+}

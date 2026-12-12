@@ -1,0 +1,7 @@
+// Settings of the iOS app that differ per person. The defaults build for
+// the Simulator without a team. To sign for a phone, copy
+// Local.example.xcconfig to Local.xcconfig (ignored by git) and set yours.
+HAGOS_BUNDLE_ID = dev.hagos.ios
+HAGOS_TEAM =
+
+#include? "Local.xcconfig"

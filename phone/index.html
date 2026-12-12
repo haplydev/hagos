@@ -66,6 +66,8 @@ header h1 .ctl { background: linear-gradient(90deg, #f0883e, var(--accent2), var
 .conn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .icon-btn.theme { width: 32px; padding: 0; color: var(--dim); font-size: 16px; }
 .icon-btn.theme.off { color: var(--blocked); }
+.icon-btn.hubs { max-width: 40%; min-width: 0; display: inline-block; line-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.icon-btn.hubs[hidden] { display: none; }
 
 main { padding: 4px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); max-width: 720px; margin: 0 auto; }
 h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
@@ -462,6 +464,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <h1 class="mono"><span class="ctl">hagos</span></h1>
     <span class="conn" id="conn" role="status"></span>
     <span id="pages" style="display: contents"></span>
+    <button class="icon-btn hubs" id="hubs" type="button" aria-label="Switch hub" hidden>Hubs</button>
     <button class="icon-btn" id="bell" type="button" hidden>Notify me</button>
     <button class="icon-btn theme" id="reload" type="button" title="Reload the app" aria-label="Reload the app">↻</button>
     <button class="icon-btn theme" id="theme" type="button"></button>
@@ -679,15 +682,31 @@ function toast(msg, bad) {
   toast.t = setTimeout(() => el.classList.remove("show"), bad ? 4500 : 2600);
 }
 
+// The iOS app (ios/) shows this page in a web view of its own, one for each
+// hub, and talks to it through a small bridge (docs/ios-app-plan.md#the-bridge).
+// Safari and the Home Screen app have no bridge. The page says hello once its
+// listeners are in place; until the app answers (and if it never does) the
+// page works as it does in Safari. The app tells it when it is hidden, so a
+// hub you switched away from stops polling.
+const shellPort = window.webkit?.messageHandlers?.hagos;
+const SHELL_FEATURES = ["visibility", "switcher", "haptic"];
+const shell = {
+  on: false, visible: true, features: [],
+  has(f) { return this.on && this.features.includes(f); },
+  send(type, data) { return shellPort.postMessage({ type, ...data }); },
+};
+// visible tells whether this page is on screen, so it should poll.
+const visible = () => document.visibilityState === "visible" && shell.visible;
+
 // haptic gives a light tick. iOS has no vibrate, but it ticks when a switch
-// control is toggled, even a hidden one.
+// control is toggled, even a hidden one. In the iOS app the app ticks.
 const haptic = (() => {
   if (navigator.vibrate) return () => navigator.vibrate(8);
   const label = document.createElement("label");
   label.hidden = true;
   label.innerHTML = `<input type="checkbox" switch tabindex="-1">`;
   document.body.append(label);
-  return () => label.click();
+  return () => { if (shell.has("haptic")) shell.send("haptic").catch(() => {}); else label.click(); };
 })();
 
 // sheet shows an action sheet like iOS does, with a button for each of
@@ -1294,12 +1313,12 @@ async function loadState() {
 
 function schedule() {
   clearTimeout(stateTimer);
-  if (document.visibilityState !== "visible") return;
+  if (!visible()) return;
   const busy = state && state.jobs.some(j => j.status === "running" || j.status === "waiting");
   stateTimer = setTimeout(async () => { await loadState(); schedule(); }, busy ? 1500 : stateErr ? 5000 : 4000);
 }
 
-function refresh() { loadState().then(schedule); loadMerged(); }
+function refresh() { if (visible()) { loadState().then(schedule); loadMerged(); } }
 
 // past is the tasks started from this phone, newest first, so you can
 // start one again. A task started again moves to the top.
@@ -1646,6 +1665,8 @@ function setPush(r) {
   renderBell();
 }
 async function setupPush() {
+  // The iOS app does its own notifications (or none yet): no Web Push there.
+  if (shellPort) return;
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
   const reg = await navigator.serviceWorker.register("sw.js");
   pushSub = await reg.pushManager.getSubscription();
@@ -1999,14 +2020,16 @@ async function loadScreen() {
   }
 }
 
+// pollScreen reads the agent's screen every few seconds while the page is
+// on screen. A hidden page stops; it starts again when it is shown.
 function pollScreen(ms = 0) {
   clearTimeout(screenTimer);
-  if (!current) return;
+  if (!current || !visible()) return;
   screenTimer = setTimeout(async () => {
     // A read still on its way (from another agent, or the last poll) is
     // waited for, so a key press shows soon.
     if (screenBusy) { pollScreen(200); return; }
-    if (document.visibilityState === "visible" && !gone) await loadScreen();
+    if (!gone) await loadScreen();
     pollScreen(2500);
   }, ms);
 }
@@ -2432,7 +2455,7 @@ async function loadCounts() {
     countsErr = err;
   }
   renderIssues();
-  if (!countsErr && counts?.loading) countsTimer = setTimeout(loadCounts, 1500);
+  if (!countsErr && counts?.loading && visible()) countsTimer = setTimeout(loadCounts, 1500);
 }
 
 // countRow is a repo in the overview. A repo gh could not count (not on
@@ -2549,7 +2572,8 @@ async function closeIssues(p = 0) {
 const view = $("#agentView"), home = $("#home"), shade = $("#shade");
 const EASE = "cubic-bezier(.32, .72, 0, 1)";
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches;
+// The iOS app is like a home screen app: no swipe back or pull to refresh of its own.
+const standalone = navigator.standalone || matchMedia("(display-mode: standalone)").matches || !!shellPort;
 let sliding = false, slideIn = false;
 
 // behind shows the list under the agent view, scrolled where it was.
@@ -2719,9 +2743,60 @@ vv?.addEventListener("scroll", fitViewport);
 
 window.addEventListener("hashchange", route);
 window.addEventListener("online", refresh);
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") { refresh(); pollScreen(); }
+// onScreenChange starts polling again when the page comes back on screen,
+// and stops it when it goes away. A read on its way when it went does not
+// start a timer again: schedule and pollScreen look first.
+function onScreenChange() {
+  if (visible()) {
+    refresh();
+    pollScreen();
+    if (!issuesView.hidden && counts?.loading) loadCounts();
+  } else {
+    clearTimeout(stateTimer);
+    clearTimeout(screenTimer);
+    clearTimeout(countsTimer);
+  }
+}
+document.addEventListener("visibilitychange", onScreenChange);
+
+// The iOS app's events: {visible} when it shows or hides this hub. Any
+// script on the page could send one too; it only stops or starts polling.
+window.addEventListener("hagos-shell", e => {
+  const d = e.detail;
+  if (!shell.has("visibility") || !d || typeof d !== "object") return;
+  if (typeof d.visible === "boolean" && d.visible !== shell.visible) {
+    shell.visible = d.visible;
+    onScreenChange();
+  }
 });
+$("#hubs").addEventListener("click", () => {
+  if (shell.has("switcher")) shell.send("switcher").catch(() => {});
+});
+async function shellHello() {
+  if (!shellPort) return;
+  let r;
+  try {
+    r = await Promise.race([
+      shell.send("hello", { version: 1, features: SHELL_FEATURES }),
+      new Promise((_, no) => setTimeout(() => no(new Error("no answer")), 3000)),
+    ]);
+  } catch {
+    return; // an app this page does not know: work as in Safari
+  }
+  if (r?.version !== 1 || !Array.isArray(r.features)) return;
+  shell.on = true;
+  shell.features = r.features.filter(f => SHELL_FEATURES.includes(f));
+  if (shell.has("switcher")) {
+    const name = typeof r.hub?.name === "string" ? r.hub.name.trim() : "";
+    $("#hubs").textContent = name || "Hubs";
+    $("#hubs").hidden = false;
+  }
+  if (shell.has("visibility") && typeof r.visible === "boolean" && r.visible !== shell.visible) {
+    shell.visible = r.visible;
+    onScreenChange();
+  }
+}
+shellHello();
 
 route();
 renderHome();
