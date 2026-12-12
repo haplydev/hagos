@@ -46,8 +46,18 @@ const shellCheck = `<script>
   try {
     for (let i = 0; i < 100 && !document.querySelector("#agents a"); i++) await wait(50);
     out.agents = document.querySelectorAll("#agents a").length;
-    await wait(500);
+    // Past the 3 seconds the page waits for an answer to hello.
+    await wait(3500);
     out.hubs = { hidden: $("#hubs").hidden, text: $("#hubs").textContent, html: $("#hubs").innerHTML };
+    out.layout = {
+      app: document.documentElement.classList.contains("app"),
+      header: $("#home > header").offsetHeight,
+      dock: !$("#dock").hidden && $("#dock").offsetHeight > 0,
+      connInDock: !!$("#dock #conn"),
+    };
+    $("#dockMore").click();
+    out.more = [...document.querySelectorAll("#sheetBox > button")].map(b => b.textContent);
+    $("#sheetNo").click();
     $("#hubs").click();
     location.hash = "#a/" + encodeURIComponent("w1:p1");
     await wait(3000);
@@ -94,6 +104,13 @@ type shellSeen struct {
 		Hidden     bool
 		Text, HTML string
 	}
+	Layout struct {
+		App        bool
+		Header     int
+		Dock       bool
+		ConnInDock bool
+	}
+	More                                 []string
 	ShownPolls, HiddenPolls, ResumePolls int
 	DocHiddenPolls, DocResumePolls       int
 	DocLaterPolls                        int
@@ -135,7 +152,7 @@ func runShellPage(t *testing.T, bridge string) shellSeen {
 			fmt.Fprint(w, app)
 		case r.URL.Path == "/api/state":
 			w.Header().Set("Content-Type", "application/json")
-			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","repo":"me/app","status":"idle"}],"repos":[],"repoDirs":[],"kinds":[],"choices":{},"jobs":[],"loops":[],"pages":[],"machines":[]}`)
+			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","repo":"me/app","status":"idle"}],"repos":[],"repoDirs":[],"kinds":[],"choices":{},"jobs":[],"loops":[],"pages":[{"title":"Digest","href":"p/digest/","plugin":"digest"},{"title":"Away","href":"https://example.com/","plugin":"bad"}],"machines":[]}`)
 		case strings.HasSuffix(r.URL.Path, "/screen"):
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"status":"idle","lines":[{"runs":[{"t":"hello"}]}]}`)
@@ -201,6 +218,13 @@ func TestShellBridge(t *testing.T) {
 	if !strings.Contains(strings.Join(res.Sent, ","), "switcher") {
 		t.Errorf("sent %q, want a switcher request", res.Sent)
 	}
+	// The header gives way to the floating bar at the bottom.
+	if !res.Layout.App || res.Layout.Header > 1 || !res.Layout.Dock || !res.Layout.ConnInDock {
+		t.Errorf("layout = %+v, want no header and the floating bar with the connection status", res.Layout)
+	}
+	if got := strings.Join(res.More, "|"); got != "Digestdigest plugin|Reload the appLoads this hub's page again|Use the light themeTheme: auto" {
+		t.Errorf("More sheet = %q, want the hub's own plugin page, reload and the theme", got)
+	}
 	if res.ShownPolls < 2 {
 		t.Errorf("only %d reads while shown", res.ShownPolls)
 	}
@@ -229,6 +253,9 @@ func TestShellBridgeMissing(t *testing.T) {
 			}
 			if !res.Hubs.Hidden {
 				t.Errorf("Hubs button shown without a bridge: %+v", res.Hubs)
+			}
+			if res.Layout.App || res.Layout.Header < 40 || res.Layout.Dock || res.Layout.ConnInDock {
+				t.Errorf("layout = %+v, want the header as in Safari and no floating bar", res.Layout)
 			}
 			if strings.Join(res.Sent, ",") != "hello" {
 				t.Errorf("sent %q, want only hello", res.Sent)
