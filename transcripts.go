@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -37,16 +36,11 @@ const (
 	transcriptArchiveWait = 30 * time.Second
 )
 
-// syncTranscripts is the watch's sync: it logs what it copied and what
-// failed.
-func syncTranscripts() {
-	ctx, cancel := context.WithTimeout(context.Background(), transcriptSyncTime)
-	defer cancel()
-	st, err := transcripts.Sync(ctx)
-	logTranscripts("this machine", st, err)
-}
+// transcriptLog logs what the watch copied, and an error once, until it
+// changes: a log it may not read fails each time. Used from one goroutine.
+type transcriptLog map[string]string
 
-func logTranscripts(from string, st transcripts.Stats, err error) {
+func (tl transcriptLog) log(from string, st transcripts.Stats, err error) {
 	if st.Files > 0 {
 		kept := ""
 		if st.Kept > 0 {
@@ -54,58 +48,46 @@ func logTranscripts(from string, st transcripts.Stats, err error) {
 		}
 		logf("transcripts: copied %s (%s) from %s%s", config.Plural(st.Files, "log"), formatBytes(st.Bytes), from, kept)
 	}
+	if err == nil {
+		err = st.Err()
+	}
+	why := ""
 	if err != nil {
-		logf("transcripts from %s: %v (the next sync goes on from there)", from, err)
+		why = err.Error()
 	}
-	if e := st.Err(); e != nil {
-		logf("transcripts from %s: %v", from, e)
+	if why != "" && tl[from] != why {
+		logf("transcripts from %s: %s (tried again at the next sync)", from, why)
 	}
+	tl[from] = why
+}
+
+// syncTranscripts is the watch's sync of this machine's logs.
+func (tl transcriptLog) syncTranscripts() {
+	ctx, cancel := context.WithTimeout(context.Background(), transcriptSyncTime)
+	defer cancel()
+	st, err := transcripts.Sync(ctx)
+	tl.log("this machine", st, err)
 }
 
 // pullMachineTranscripts fetches m's new transcripts over its node API:
 // fleet.ErrNoAPI when it has none, transcripts.ErrNotServed when its
 // Hagos is older.
 func pullMachineTranscripts(ctx context.Context, m fleet.Machine) (transcripts.Stats, error) {
-	st, err := transcripts.Pull(ctx, m.Name, func(ctx context.Context, path string) (*http.Response, error) {
+	return transcripts.Pull(ctx, m.Name, func(ctx context.Context, path string) (*http.Response, error) {
 		return m.API(ctx, http.MethodGet, path, nil, nil)
 	})
-	return st, err
 }
 
-// transcriptPuller is the hub's fetch from every machine it reaches. It
-// logs a machine's error once, until it changes.
-type transcriptPuller struct {
-	mu   sync.Mutex
-	told map[string]string
-}
-
-func (tp *transcriptPuller) tick(fw *fleet.Watch) {
-	if fw == nil {
-		return
-	}
+// pullTranscripts is the hub's fetch from every machine it reaches.
+func (tl transcriptLog) pullTranscripts(fw *fleet.Watch) {
 	for _, m := range fw.Online() {
 		ctx, cancel := context.WithTimeout(context.Background(), transcriptPullTime)
 		st, err := pullMachineTranscripts(ctx, m)
 		cancel()
-		why := ""
-		switch {
-		case errors.Is(err, fleet.ErrNoAPI):
-			// reached over ssh only: nothing to fetch
-		case err != nil:
-			why = err.Error()
+		if errors.Is(err, fleet.ErrNoAPI) {
+			err = nil // reached over ssh only: nothing to fetch
 		}
-		tp.mu.Lock()
-		if tp.told == nil {
-			tp.told = map[string]string{}
-		}
-		changed := tp.told[m.Name] != why
-		tp.told[m.Name] = why
-		tp.mu.Unlock()
-		if why == "" {
-			logTranscripts(m.Name, st, nil)
-		} else if changed {
-			logf("transcripts from %s: %s", m.Name, why)
-		}
+		tl.log(m.Name, st, err)
 	}
 }
 

@@ -82,3 +82,23 @@ func TestFormatBytes(t *testing.T) {
 		}
 	}
 }
+
+// The watch logs what it copied each time, and an error once, until it
+// changes: a log it may not read fails every 5 minutes.
+func TestTranscriptLog(t *testing.T) {
+	tl := transcriptLog{}
+	denied := transcripts.Stats{Errs: []string{"s.jsonl: permission denied"}}
+	out := captureStdout(t, func() {
+		tl.log("vm-1", denied, nil)
+		tl.log("vm-1", denied, nil)
+		tl.log("vm-2", denied, nil)
+		tl.log("vm-1", transcripts.Stats{Files: 2, Bytes: 2000}, nil)
+		tl.log("vm-1", denied, nil)
+	})
+	if n := strings.Count(out, "permission denied"); n != 3 {
+		t.Errorf("logged the error %d times, want 3 (vm-1, vm-2, vm-1 after it worked):\n%s", n, out)
+	}
+	if !strings.Contains(out, "copied 2 logs (2.0 kB) from vm-1") {
+		t.Errorf("no line for what was copied:\n%s", out)
+	}
+}

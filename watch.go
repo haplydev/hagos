@@ -418,12 +418,13 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	every(ctx, "left shares", slow, (&leftShares{}).tick)
 	// Every agent session log, kept for good: this machine's, and on a
 	// hub its machines'. The first sync runs right away; it copies all.
+	local := transcriptLog{}
 	goSafe("transcripts", func() {
-		runSafe("transcripts", syncTranscripts)
-		every(ctx, "transcripts", transcriptTick, syncTranscripts)
+		runSafe("transcripts", local.syncTranscripts)
+		every(ctx, "transcripts", transcriptTick, local.syncTranscripts)
 	})
-	puller := &transcriptPuller{}
-	every(ctx, "fleet transcripts", transcriptPullTick, func() { puller.tick(fw) })
+	fleetLog := transcriptLog{}
+	every(ctx, "fleet transcripts", transcriptPullTick, func() { fleetLog.pullTranscripts(fw) })
 }
 
 // localAgentEvent sends the blocked or done event of an agent on this

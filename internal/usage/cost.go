@@ -149,8 +149,7 @@ var nonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
 
 // ClaudeLogDir is where Claude Code keeps the sessions started in dir.
 func ClaudeLogDir(dir string) string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "projects", nonAlnum.ReplaceAllString(dir, "-"))
+	return filepath.Join(ClaudeConfigDir(), "projects", nonAlnum.ReplaceAllString(dir, "-"))
 }
 
 // PiLogDir is where Pi keeps the sessions started in dir.

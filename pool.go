@@ -588,7 +588,9 @@ func (pr *poolRunner) askFailed(pm fleet.PoolMachine, name string, err error) {
 // machine, before it is deleted with them.
 func pullPoolTranscripts(ctx context.Context, m fleet.Machine) error {
 	st, err := pullMachineTranscripts(ctx, m)
-	logTranscripts(m.Name, st, nil)
+	if st.Files > 0 {
+		logf("transcripts: fetched %s (%s) from %s", config.Plural(st.Files, "log"), formatBytes(st.Bytes), m.Name)
+	}
 	if err == nil {
 		err = st.Err()
 	}
@@ -601,6 +603,8 @@ func pullPoolTranscripts(ctx context.Context, m fleet.Machine) error {
 // that fails holds the delete for the next tick, poolPullMax times; then
 // it goes anyway, and you are told: a machine that is never deleted costs
 // money. One with no node API, or an older Hagos, has nothing to fetch.
+// The queue starts nothing meanwhile (tick holds its busy flag); the hub
+// fetched up to 10 minutes ago, so this is mostly only what came since.
 func (pr *poolRunner) pullTranscripts(pm fleet.PoolMachine, m fleet.Machine) bool {
 	if pr.pull == nil {
 		return true
