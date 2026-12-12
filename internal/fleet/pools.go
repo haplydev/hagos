@@ -35,6 +35,12 @@ type PoolMachine struct {
 	Last    time.Time `json:"last,omitzero"`    // when destroy failed last
 	Test    bool      `json:"test,omitempty"`   // made by a self-test (hagos machine test)
 	Tested  bool      `json:"tested,omitempty"` // the self-test's checks ran: it goes as soon as it is idle
+
+	// The pool's destroy, idle and boot when create ran: a pool taken out
+	// of the config still deletes its machines once they are idle.
+	Destroy string `json:"destroy,omitempty"`
+	Idle    string `json:"idle,omitempty"`
+	Boot    string `json:"boot,omitempty"`
 }
 
 // PoolTest is a pool's last self-test (hagos machine test, or a pool's

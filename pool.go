@@ -232,7 +232,7 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig, test bool) (string,
 	if err != nil {
 		return "", err
 	}
-	pm := fleet.PoolMachine{Pool: pool, Name: fleet.PoolMachineName(pool), Invite: in.ID, Created: pr.now(), Test: test}
+	pm := fleet.PoolMachine{Pool: pool, Name: fleet.PoolMachineName(pool), Invite: in.ID, Created: pr.now(), Test: test, Destroy: p.Destroy, Idle: p.Idle, Boot: p.Boot}
 	if err := fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine { return append(list, pm) }); err != nil {
 		fleet.RevokeInvite(in.ID)
 		return "", err
@@ -431,6 +431,7 @@ func (pr *poolRunner) tick() {
 	now := pr.now()
 	type goner struct {
 		pm  fleet.PoolMachine
+		p   config.PoolConfig
 		why string
 	}
 	type idler struct {
@@ -443,14 +444,20 @@ func (pr *poolRunner) tick() {
 	_ = fleet.UpdatePoolMachines(func(list []fleet.PoolMachine) []fleet.PoolMachine {
 		for i := range list {
 			pm := &list[i]
-			p, ok := pools[pm.Pool]
-			if !ok {
+			p, ok := poolOf(pools, *pm)
+			if !ok || p.Create == "" {
 				pr.mu.Lock()
 				if !pr.told[pm.Pool] {
 					pr.told[pm.Pool] = true
-					logf("pool %s is not in the config any more: delete its machines by hand, or put it back (%s)", pm.Pool, pm.Name)
+					if ok {
+						logf("pool %s is not in the config any more: its machines are deleted once they are idle (%s)", pm.Pool, pm.Name)
+					} else {
+						logf("pool %s is not in the config any more: delete its machines by hand, or put it back (%s)", pm.Pool, pm.Name)
+					}
 				}
 				pr.mu.Unlock()
+			}
+			if !ok {
 				continue
 			}
 			if pr.isRunning(pm.Name) {
@@ -459,7 +466,7 @@ func (pr *poolRunner) tick() {
 			if pm.Gone != "" {
 				// A destroy that failed: again, a minute later per try.
 				if now.Sub(pm.Last) >= time.Duration(pm.Tries)*time.Minute {
-					gone = append(gone, goner{*pm, pm.Gone})
+					gone = append(gone, goner{*pm, p, pm.Gone})
 				}
 				continue
 			}
@@ -473,12 +480,12 @@ func (pr *poolRunner) tick() {
 				}
 				if !pm.Ready {
 					if now.Sub(pm.Created) > p.BootTime() {
-						gone = append(gone, goner{*pm, "it joined, but the hub could not reach it within " + p.BootTime().String()})
+						gone = append(gone, goner{*pm, p, "it joined, but the hub could not reach it within " + p.BootTime().String()})
 					}
 					continue
 				}
 				if pm.Test && !pm.Tested {
-					checks = append(checks, idler{goner{*pm, ""}, m.Machine()})
+					checks = append(checks, idler{goner{*pm, p, ""}, m.Machine()})
 				}
 				if !poolIdle(v) {
 					pr.setIdle(m.Name, time.Time{})
@@ -490,12 +497,12 @@ func (pr *poolRunner) tick() {
 					idleFor = 0 // a test machine goes once its checks ran, unless work came to it
 				}
 				if queueFree && now.Sub(since) >= idleFor {
-					idle = append(idle, idler{goner{*pm, "idle for " + config.ShortDuration(now.Sub(since))}, m.Machine()})
+					idle = append(idle, idler{goner{*pm, p, "idle for " + config.ShortDuration(now.Sub(since))}, m.Machine()})
 				}
 			case pm.Member != "":
-				gone = append(gone, goner{*pm, "it left the fleet"})
+				gone = append(gone, goner{*pm, p, "it left the fleet"})
 			case now.Sub(pm.Created) > p.BootTime():
-				gone = append(gone, goner{*pm, "it did not join within " + p.BootTime().String()})
+				gone = append(gone, goner{*pm, p, "it did not join within " + p.BootTime().String()})
 			}
 		}
 		return list
@@ -520,7 +527,7 @@ func (pr *poolRunner) tick() {
 			pr.setIdle(c.m.Name, time.Time{}) // work is on its way
 		default:
 			pr.askAnswered(c.m.Name)
-			pr.destroy(c.pm, pools[c.pm.Pool], c.why)
+			pr.destroy(c.pm, c.p, c.why)
 		}
 	}
 	for _, c := range checks {
@@ -528,8 +535,22 @@ func (pr *poolRunner) tick() {
 	}
 	for _, g := range gone {
 		pr.testMachineGone(g.pm, g.why)
-		pr.destroy(g.pm, pools[g.pm.Pool], g.why)
+		pr.destroy(g.pm, g.p, g.why)
 	}
+}
+
+// poolOf is the pool config for a machine the pool made: the one in the
+// config, or, when the pool is not there any more, what the machine's record
+// kept of it (no create then, so it makes nothing new). ok is false for a
+// record from before the records kept it.
+func poolOf(pools map[string]config.PoolConfig, pm fleet.PoolMachine) (config.PoolConfig, bool) {
+	if p, ok := pools[pm.Pool]; ok {
+		return p, true
+	}
+	if pm.Destroy == "" {
+		return config.PoolConfig{}, false
+	}
+	return config.PoolConfig{Destroy: pm.Destroy, Idle: pm.Idle, Boot: pm.Boot}, true
 }
 
 // askFailed notes that an idle machine did not answer the ask before its

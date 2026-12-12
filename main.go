@@ -915,6 +915,17 @@ func (a *app) launch(task Task) error {
 		trustRepoForAgents(a.r.Primary)
 	}
 	leftBehind := func(err error) error {
+		// On a pool's machine nobody looks at a failed start, and a
+		// worktree keeps the machine from being deleted. This one has no
+		// work yet (not one with work put back from a wip ref), so it goes.
+		if fleet.ThisPool() != "" && wipCommit == "" {
+			t := &target{repo: a.r, cfg: a.cfg, path: path, branch: branch}
+			rmErr := a.removeFiles(t, noBranch == nil)
+			if rmErr == nil {
+				return fmt.Errorf("%w\nThe worktree is removed: this machine is a pool's", err)
+			}
+			fmt.Fprintf(os.Stderr, "warning: could not remove the worktree: %v\n", rmErr)
+		}
 		return fmt.Errorf("%w\nThe worktree is left at %s; remove it with: hagos destroy %s", err, config.Tilde(path), fleet.HubName(slug))
 	}
 	if wipCommit != "" {

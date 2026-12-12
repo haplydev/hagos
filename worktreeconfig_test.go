@@ -538,3 +538,44 @@ func TestStartSavesSettings(t *testing.T) {
 		t.Errorf("reuse: %v, saved %v", err, !feedback(wt))
 	}
 }
+
+// A start whose prepare fails leaves its worktree for you to look at, but
+// on a pool's machine nobody looks, and the worktree would keep the machine
+// from being deleted: it is removed there, with its new branch.
+func TestFailedPrepareOnPoolMachine(t *testing.T) {
+	_, wt, _ := worktreeConfigEnv(t)
+	r, _ := git.Find(wt)
+	start := func(branch string) (string, error) {
+		t.Helper()
+		o := startOptions(t, "-b", branch)
+		cfg, err := o.startConfig(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.Prepare = []string{"exit 3"}
+		a := &app{o: o, r: r, cfg: cfg, h: openMux{}}
+		captureStdout(t, func() { err = a.launch(Task{}) })
+		wt := r.FindWorktree(branch)
+		path := ""
+		if wt != nil {
+			path = wt.Path
+		}
+		return path, err
+	}
+
+	path, err := start("you/here")
+	if err == nil || !strings.Contains(err.Error(), "The worktree is left at") || path == "" {
+		t.Fatalf("on your own machine: %v, worktree %q; want it left", err, path)
+	}
+
+	if err := os.WriteFile(fleet.PoolNameFile(), []byte("cloud\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path, err = start("you/pool")
+	if err == nil || !strings.Contains(err.Error(), "The worktree is removed") || path != "" {
+		t.Fatalf("on a pool's machine: %v, worktree %q; want it removed", err, path)
+	}
+	if _, err := git.Run(r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/you/pool"); err == nil {
+		t.Error("the branch you/pool is left")
+	}
+}
