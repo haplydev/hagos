@@ -98,7 +98,6 @@ html:has(#home :is(textarea, input):focus) .dock { opacity: 0; transform: transl
 .dock .hubs { max-width: calc(100vw - 120px); min-width: 0; }
 .dock .hubs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock .hubs svg { width: 12px; height: 12px; color: var(--dim); }
-.dock .hubs[hidden] { display: none; }
 .dock .conn.show { height: 32px; background: color-mix(in srgb, var(--card) 72%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
 
 main { padding: 4px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); max-width: 720px; margin: 0 auto; }
@@ -2835,14 +2834,9 @@ async function shellHello() {
       new Promise((_, no) => setTimeout(() => no(new Error("no answer")), 3000)),
     ]);
   } catch {
-    // An app this page does not know: work as in Safari.
-    document.documentElement.classList.remove("app");
-    return;
+    return; // an app this page does not know: work as in Safari
   }
-  if (r?.version !== 1 || !Array.isArray(r.features)) {
-    document.documentElement.classList.remove("app");
-    return;
-  }
+  if (r?.version !== 1 || !Array.isArray(r.features)) return;
   shell.on = true;
   shell.features = r.features.filter(f => SHELL_FEATURES.includes(f));
   if (shell.has("switcher")) {
@@ -2852,15 +2846,14 @@ async function shellHello() {
     $("#hubs").hidden = false;
     $("#dock").prepend($("#conn"));
     $("#dock").hidden = false;
-  } else {
-    document.documentElement.classList.remove("app");
   }
   if (shell.has("visibility") && typeof r.visible === "boolean" && r.visible !== shell.visible) {
     shell.visible = r.visible;
     onScreenChange();
   }
 }
-shellHello();
+// Without the switcher the header stays, as in Safari.
+shellHello().finally(() => { if (!shell.has("switcher")) document.documentElement.classList.remove("app"); });
 
 route();
 renderHome();
