@@ -179,22 +179,66 @@ func Sync(ctx context.Context) (Stats, error) {
 			if err != nil {
 				return nil // gone since the folder was read
 			}
-			n, kept, err := syncFile(p, filepath.Join(dstRoot, rel), info)
-			if n > 0 || kept {
-				st.Files++
-			}
-			st.Bytes += n
-			if kept {
-				st.Kept++
-			}
-			if err != nil {
-				st.fail("%s: %v", p, err)
-			}
+			st.copy(p, filepath.Join(dstRoot, rel), info)
 			return nil
 		})
 		if err != nil {
 			return st, err // ctx
 		}
+	}
+	return st, nil
+}
+
+// copy brings the copy dst of src up to date, and counts it in st.
+func (st *Stats) copy(src, dst string, info fs.FileInfo) {
+	n, kept, err := syncFile(src, dst, info)
+	if n > 0 || kept {
+		st.Files++
+	}
+	st.Bytes += n
+	if kept {
+		st.Kept++
+	}
+	if err != nil {
+		st.fail("%s: %v", src, err)
+	}
+}
+
+// SyncLogs copies what is new in the session logs logs, and in the folder
+// next to each one with its name (a Claude Code session's subagents and
+// tool-results), without walking the rest. For destroy and gc: the watch's
+// next Sync copies everything else. It waits for another sync as Sync does.
+func SyncLogs(ctx context.Context, logs []string) (Stats, error) {
+	var st Stats
+	unlock, err := lock(ctx, filepath.Join(Dir(), ".lock"))
+	if err != nil {
+		return st, err
+	}
+	defer unlock()
+	one := func(p string) {
+		dst, ok := Path(p)
+		if !ok {
+			return
+		}
+		if info, err := os.Lstat(p); err == nil && info.Mode().IsRegular() {
+			st.copy(p, dst, info)
+		}
+	}
+	for _, log := range logs {
+		if err := ctx.Err(); err != nil {
+			return st, err
+		}
+		one(log)
+		dir, ok := strings.CutSuffix(log, ".jsonl")
+		if !ok {
+			continue
+		}
+		_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				one(p)
+			}
+			return nil
+		})
 	}
 	return st, nil
 }

@@ -737,6 +737,13 @@ func (m Machine) APIStatus() (via, why string) {
 	return "api", ""
 }
 
+// NoAPI tells whether m has no node API at all (an older Hagos, not
+// synced since, or this machine), as opposed to one that failed a moment
+// ago: API gives ErrNoAPI for both.
+func (m Machine) NoAPI() bool {
+	return !m.Tunnel && (m.Local || loadAPIState(m.Name).Addr == "")
+}
+
 // hasAPI tells whether m has an API worth trying now.
 func (m Machine) hasAPI() bool {
 	via, _ := m.APIStatus()

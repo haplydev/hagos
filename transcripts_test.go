@@ -1,13 +1,20 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/transcripts"
+	"github.com/haplydev/hagos/internal/usage"
 )
 
 func TestTranscriptsCmd(t *testing.T) {
@@ -100,5 +107,68 @@ func TestTranscriptLog(t *testing.T) {
 	}
 	if !strings.Contains(out, "copied 2 logs (2.0 kB) from vm-1") {
 		t.Errorf("no line for what was copied:\n%s", out)
+	}
+}
+
+// fleet.ErrNoAPI means "nothing to fetch" only for a machine that never had
+// a node API. One whose API failed a moment ago (Machine.API then says
+// ErrNoAPI for a while) is a failed fetch, so a pool delete waits for it.
+func TestPullMachineTranscriptsFailedAPI(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv(fleet.TailnetProxyEnv, "")
+	ctx := context.Background()
+	if _, err := pullMachineTranscripts(ctx, fleet.Machine{Name: "vm-old"}); !errors.Is(err, fleet.ErrNoAPI) {
+		t.Errorf("no API at all: %v, want ErrNoAPI", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close() // nothing answers there now
+	fleet.SaveAPIAddr("vm-1", addr)
+	m := fleet.Machine{Name: "vm-1"}
+	for i := range 2 { // the failure, then the while after it
+		_, err := pullMachineTranscripts(ctx, m)
+		if err == nil || errors.Is(err, fleet.ErrNoAPI) {
+			t.Errorf("try %d: %v, want a failed fetch", i+1, err)
+		}
+	}
+}
+
+// While another sync holds the lock (the watch's first one copies
+// everything), the archive still names the worktree's copies: the logs
+// stay, and that sync copies them.
+func TestArchiveTranscriptsWhileSyncRuns(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	wt := filepath.Join(home, "w")
+	log := filepath.Join(usage.ClaudeLogDir(wt), "s.jsonl")
+	writeLines(t, log, `{"type":"user"}`)
+	os.MkdirAll(transcripts.Dir(), 0o700)
+	f, err := os.OpenFile(filepath.Join(transcripts.Dir(), ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	old := transcriptArchiveWait
+	transcriptArchiveWait = 300 * time.Millisecond
+	t.Cleanup(func() { transcriptArchiveWait = old })
+
+	got := archiveTranscripts(wt)
+	want, _ := transcripts.Path(log)
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("archiveTranscripts = %v, want [%s]", got, want)
+	}
+	if fileExists(want) {
+		t.Error("copied while another sync held the lock")
+	}
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	if got := archiveTranscripts(wt); len(got) != 1 || !fileExists(got[0]) {
+		t.Errorf("after the lock: %v, want the copy made", got)
 	}
 }

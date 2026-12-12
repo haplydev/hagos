@@ -31,10 +31,13 @@ const (
 	transcriptSyncTime = 30 * time.Minute
 	// transcriptPullTime is the longest one pull from one machine runs.
 	transcriptPullTime = 30 * time.Minute
-	// transcriptArchiveWait is how long an archive waits for a sync that
-	// runs. That sync copies the worktree's logs too.
-	transcriptArchiveWait = 30 * time.Second
+	// transcriptRemoveTime is the longest machine remove fetches.
+	transcriptRemoveTime = 5 * time.Minute
 )
+
+// transcriptArchiveWait is how long an archive waits for a sync that runs.
+// That sync copies the worktree's logs too. A var for tests.
+var transcriptArchiveWait = 30 * time.Second
 
 // transcriptLog logs what the watch copied, and an error once, until it
 // changes: a log it may not read fails each time. Used from one goroutine.
@@ -70,12 +73,19 @@ func (tl transcriptLog) syncTranscripts() {
 }
 
 // pullMachineTranscripts fetches m's new transcripts over its node API:
-// fleet.ErrNoAPI when it has none, transcripts.ErrNotServed when its
-// Hagos is older.
+// fleet.ErrNoAPI only when it has none at all, transcripts.ErrNotServed
+// when its Hagos is older. An API that failed a moment ago (m.API then
+// also says ErrNoAPI, for a while) is a failed fetch, not "nothing to
+// fetch".
 func pullMachineTranscripts(ctx context.Context, m fleet.Machine) (transcripts.Stats, error) {
-	return transcripts.Pull(ctx, m.Name, func(ctx context.Context, path string) (*http.Response, error) {
+	st, err := transcripts.Pull(ctx, m.Name, func(ctx context.Context, path string) (*http.Response, error) {
 		return m.API(ctx, http.MethodGet, path, nil, nil)
 	})
+	if errors.Is(err, fleet.ErrNoAPI) && !m.NoAPI() {
+		_, why := m.APIStatus()
+		err = fmt.Errorf("its node API failed a moment ago: %s", config.FirstNonEmpty(why, "it did not answer"))
+	}
+	return st, err
 }
 
 // pullTranscripts is the hub's fetch from every machine it reaches.
@@ -175,22 +185,25 @@ func printTranscripts(w io.Writer, asJSON bool) error {
 }
 
 // archiveTranscripts copies the worktree's session logs, and returns where
-// the copies are. A sync that runs already copies them, so it waits for
-// that one only a while.
+// the copies are. When another sync holds the lock for longer than
+// transcriptArchiveWait (the watch's first one copies everything), it
+// still names them: the logs stay where they are, and the watch copies them.
 func archiveTranscripts(worktree string) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), transcriptArchiveWait)
-	_, _ = transcripts.Sync(ctx) // what fails is copied by the watch's next sync
-	cancel()
-	var out []string
+	var logs, out []string
 	for _, hooks := range mainHarnessHooks {
 		if hooks.logs == nil {
 			continue
 		}
 		for _, log := range hooks.logs(worktree, true) {
-			if p, ok := transcripts.Path(log); ok && fileExists(p) {
-				out = append(out, p)
+			if p, ok := transcripts.Path(log); ok {
+				logs, out = append(logs, log), append(out, p)
 			}
 		}
+	}
+	if len(logs) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), transcriptArchiveWait)
+		_, _ = transcripts.SyncLogs(ctx, logs) // what fails is copied by the watch's next sync
+		cancel()
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

@@ -760,7 +760,10 @@ func (a *app) machineRemove(args []string) error {
 		}
 	}
 	// Its agents' session logs, before the machine (and maybe the VM) goes.
-	ctx, cancel = context.WithTimeout(context.Background(), transcriptPullTime)
+	// You wait for it, so it has a shorter limit than the watch's fetch;
+	// the watch fetched up to 10 minutes ago, so mostly only what came since.
+	fmt.Printf("Fetching the transcripts of %s (at most %s; Ctrl-C, then --force, to skip)...\n", m.Name, config.ShortDuration(transcriptRemoveTime))
+	ctx, cancel = context.WithTimeout(context.Background(), transcriptRemoveTime)
 	st, err := pullMachineTranscripts(ctx, m)
 	cancel()
 	if err == nil {

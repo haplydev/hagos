@@ -432,3 +432,30 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("machine: %+v", got)
 	}
 }
+
+// SyncLogs copies only the logs it is given, with their session folder
+// (subagents, tool-results), and not the rest of the machine.
+func TestSyncLogs(t *testing.T) {
+	home := setup(t)
+	session := filepath.Join(home, ".claude/projects/-w/s.jsonl")
+	write(t, session, "s\n")
+	write(t, filepath.Join(home, ".claude/projects/-w/s/subagents/a.jsonl"), "a\n")
+	write(t, filepath.Join(home, ".claude/projects/-w/s/tool-results/t.txt"), "t\n")
+	write(t, filepath.Join(home, ".claude/projects/-w/s/notes.md"), "not a log\n")
+	write(t, filepath.Join(home, ".claude/projects/-other/o.jsonl"), "o\n")
+	outside := filepath.Join(home, "x.jsonl")
+	write(t, outside, "x\n")
+	st, err := SyncLogs(context.Background(), []string{session, outside, filepath.Join(home, ".claude/projects/-w/gone.jsonl")})
+	if err != nil || st.Errs != nil {
+		t.Fatal(err, st.Errs)
+	}
+	files, _ := List()
+	var got []string
+	for _, f := range files {
+		got = append(got, f.Path)
+	}
+	want := []string{"claude/projects/-w/s.jsonl", "claude/projects/-w/s/subagents/a.jsonl", "claude/projects/-w/s/tool-results/t.txt"}
+	if !slices.Equal(got, want) {
+		t.Errorf("copied %v, want %v", got, want)
+	}
+}
