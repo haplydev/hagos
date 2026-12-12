@@ -724,6 +724,14 @@ func TestGCReason(t *testing.T) {
 	if got := gcReason(tg, false, false); !strings.Contains(got, "nothing was done") {
 		t.Errorf("empty worktree without agent: %q", got)
 	}
+	// An early build of the rename left the .agentctl link out of
+	// .git/info/exclude: still nothing done, so gc must see it as empty.
+	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
+	os.Symlink(".hagos", filepath.Join(wt, ".agentctl"))
+	if got := gcReason(tg, false, false); got != gcEmpty {
+		t.Errorf("empty worktree with the .agentctl link: %q", got)
+	}
+	os.Remove(filepath.Join(wt, ".agentctl"))
 	os.WriteFile(filepath.Join(wt, "b.txt"), []byte("b\n"), 0o644)
 	run(wt, "add", ".")
 	run(wt, "commit", "-qm", "Add b")

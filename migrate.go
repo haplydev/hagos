@@ -19,7 +19,8 @@ import (
 // machines), moves what the old name left on this machine that every run can
 // not move by itself (config.MoveOldDirs does the folders): an agentctl
 // binary next to hagos, the watch and usage services, and each worktree's
-// .agentctl folder. It is safe to run again: what is moved is not there any more.
+// .agentctl folder (and keeps the link it leaves out of git). It is safe to
+// run again: what is moved is not there any more.
 //
 // The services are only renamed, not started: make install starts them
 // next, as after any build.
@@ -157,6 +158,8 @@ func migrateWorktrees() []error {
 			}
 			if moved {
 				n++
+			} else if err := excludeOldLink(r, wt.Path); err != nil {
+				errs = append(errs, err)
 			}
 		}
 	}
@@ -180,6 +183,18 @@ func migrateCheckout(r *git.Repo, dir string) (moved bool, err error) {
 	}
 	// The link is a file to git: /.agentctl/ only leaves folders out.
 	return true, errors.Join(r.ExcludePath(dir, newWorktreeDir+"/"), r.ExcludePath(dir, oldWorktreeDir))
+}
+
+// excludeOldLink keeps a checkout's .agentctl link out of git. An early build
+// of the rename made the link but only had /.agentctl/ in the exclude file,
+// which leaves out folders, not links: git status showed it, and gc took it
+// for an uncommitted change. Only __migrate does it: it costs a git call.
+func excludeOldLink(r *git.Repo, dir string) error {
+	info, err := os.Lstat(filepath.Join(dir, oldWorktreeDir))
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	return r.ExcludePath(dir, oldWorktreeDir)
 }
 
 // migrateOnNode is migrateOldNames on a fleet's machine, before node setup or
