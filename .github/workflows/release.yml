@@ -36,9 +36,40 @@ concurrency:
   group: release
 
 jobs:
+  # A run from the Actions tab: checked first, so a wrong branch or version
+  # fails before the app job spends Mac minutes and signs that code.
+  version:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error::Run it on main, not $GITHUB_REF_NAME."; exit 1
+          fi
+          tag="v${VERSION#v}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::$VERSION is not a version like 0.1.0."; exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "::error::$tag exists already."; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
   # Hagos.app needs Xcode, so a Mac. Signed and notarized here, as
   # GoReleaser cannot sign an app. mac/release.sh says how.
   app:
+    needs: version
+    # The version job is skipped on a tag push; a failed one stops this.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
@@ -61,7 +92,8 @@ jobs:
           retention-days: 7
 
   release:
-    needs: app
+    needs: [version, app]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -72,23 +104,14 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+      # The version job checked it.
       - name: Tag
-        if: github.event_name == 'workflow_dispatch'
+        if: needs.version.outputs.tag != ''
         env:
-          VERSION: ${{ inputs.version }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error::Run it on main, not $GITHUB_REF_NAME."; exit 1
-          fi
-          tag="v${VERSION#v}"
-          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::$VERSION is not a version like 0.1.0."; exit 1
-          fi
-          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-            echo "::error::$tag exists already."; exit 1
-          fi
-          git tag "$tag"
-          echo "NEW_TAG=$tag" >> "$GITHUB_ENV"
+          git tag "$TAG"
+          echo "NEW_TAG=$TAG" >> "$GITHUB_ENV"
       - name: Check
         run: make check
       - uses: actions/download-artifact@v4

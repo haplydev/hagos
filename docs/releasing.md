@@ -17,7 +17,7 @@ The Release workflow makes a release. The source stays in this private repo; onl
    - `MACOS_SIGN_PASSWORD`: its password
    - `MACOS_NOTARY_ISSUER_ID`, `MACOS_NOTARY_KEY_ID`, `MACOS_NOTARY_KEY`: an App Store Connect API key (the `.p8`, base64)
 
-   Without them the builds are not signed, and the cask takes them out of quarantine when it installs them. The app is signed ad hoc then, and macOS blocks it when it comes from Homebrew: open it with right-click, **Open**, or `xattr -dr com.apple.quarantine /Applications/Hagos.app`.
+   Without them the builds are not signed, and the cask takes them out of quarantine when it installs them. The app is signed ad hoc then, and macOS blocks it when it comes from Homebrew: open it once, then click **Open Anyway** in System Settings › Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/Hagos.app`.
 
 ## Each release
 
