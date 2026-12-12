@@ -15,23 +15,27 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/transcripts"
 )
 
 // fakePool is a pool runner whose commands, clock, view and notifications
 // are the test's.
 type fakePool struct {
 	*poolRunner
-	mu    sync.Mutex
-	now   time.Time
-	ran   []string            // "create name" and "destroy name", in order
-	env   map[string][]string // the env of the last create, by HAGOS_NAME
-	fails map[string]error    // "create" or "destroy": what the command gives
-	views []fleet.MachineView
-	told  []string
-	full  string        // what the machine says when asked for room ("": yes)
-	asked int           // how many times it was asked
-	askEr error         // the ask fails with this, when set
-	hold  chan struct{} // destroy waits for it to close, when set
+	mu     sync.Mutex
+	now    time.Time
+	ran    []string            // "create name" and "destroy name", in order
+	env    map[string][]string // the env of the last create, by HAGOS_NAME
+	fails  map[string]error    // "create" or "destroy": what the command gives
+	views  []fleet.MachineView
+	told   []string
+	full   string        // what the machine says when asked for room ("": yes)
+	asked  int           // how many times it was asked
+	askEr  error         // the ask fails with this, when set
+	hold   chan struct{} // destroy waits for it to close, when set
+	pullEr error         // fetching the transcripts fails with this, when set
+	pulled []string      // the machines whose transcripts were fetched
+	freed  []string      // the claims given back
 }
 
 func newFakePool(t *testing.T, qr *queueRunner) *fakePool {
@@ -76,6 +80,13 @@ func newFakePool(t *testing.T, qr *queueRunner) *fakePool {
 		}
 		return fleet.ClaimAnswer{ID: "c1"}, nil
 	}
+	fp.pull = func(_ context.Context, m fleet.Machine) error {
+		fp.mu.Lock()
+		defer fp.mu.Unlock()
+		fp.pulled = append(fp.pulled, m.Name)
+		return fp.pullEr
+	}
+	fp.free = func(m fleet.Machine, id string) { fp.mu.Lock(); fp.freed = append(fp.freed, id); fp.mu.Unlock() }
 	if qr != nil {
 		qr.pools = fp.poolRunner
 	}
@@ -509,6 +520,75 @@ func TestPoolAskFails(t *testing.T) {
 	fp.settle(t)
 	if ran := fp.commands(); len(ran) != 1 || ran[0] != "destroy cloud-abc" {
 		t.Errorf("once it answers: ran %q, want destroy", ran)
+	}
+}
+
+// An idle machine's transcripts are fetched before it is deleted. A fetch
+// that fails holds the delete, poolPullMax times; then it goes anyway, and
+// you are told.
+func TestPoolFetchesTranscriptsFirst(t *testing.T) {
+	poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 3\n")
+	fp := newFakePool(t, nil)
+	token, in, err := fleet.NewInvite(fleet.Invite{Uses: 1, Pool: "cloud", Group: "cloud"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := fleet.PoolMachine{Pool: "cloud", Name: "cloud-abc", Invite: in.ID, Created: fp.now}
+	if err := fleet.UpdatePoolMachines(func(l []fleet.PoolMachine) []fleet.PoolMachine { return append(l, pm) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fleet.Join(fleet.Caller{NodeID: "n1"}, "100.64.0.2", fleet.JoinRequest{Token: token, Name: "cloud-abc", User: "dev"}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows := []fleet.ListRow{}
+	fp.views = []fleet.MachineView{{Name: "cloud-abc", Online: true, Info: &fleet.NodeInfo{}, Rows: &rows}}
+	fp.pullEr = errors.New("node API: connection reset")
+	fp.tick() // idle from now
+	fp.later(16 * time.Minute)
+	for range poolPullMax - 1 {
+		fp.tick()
+		fp.later(poolTick)
+	}
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 {
+		t.Errorf("ran %q, want no delete while its transcripts are not fetched", ran)
+	}
+	if len(fp.pulled) != poolPullMax-1 || len(fp.freed) != poolPullMax-1 || len(fp.told) != 0 {
+		t.Errorf("fetched %v, gave back %v, told %q", fp.pulled, fp.freed, fp.told)
+	}
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 1 || ran[0] != "destroy cloud-abc" {
+		t.Errorf("after %d failed fetches: ran %q, want destroy anyway", poolPullMax, ran)
+	}
+	if len(fp.told) != 1 || !strings.Contains(fp.told[0], "transcripts") {
+		t.Errorf("told %q, want one notification about the transcripts", fp.told)
+	}
+}
+
+func TestPoolFetchTranscriptsOlderMachine(t *testing.T) {
+	poolHome(t, "[pools.cloud]\ncreate = \"create\"\ndestroy = \"destroy\"\nmax = 3\n")
+	fp := newFakePool(t, nil)
+	token, in, err := fleet.NewInvite(fleet.Invite{Uses: 1, Pool: "cloud", Group: "cloud"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := fleet.PoolMachine{Pool: "cloud", Name: "cloud-abc", Invite: in.ID, Created: fp.now}
+	if err := fleet.UpdatePoolMachines(func(l []fleet.PoolMachine) []fleet.PoolMachine { return append(l, pm) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fleet.Join(fleet.Caller{NodeID: "n1"}, "100.64.0.2", fleet.JoinRequest{Token: token, Name: "cloud-abc", User: "dev"}, nil, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rows := []fleet.ListRow{}
+	fp.views = []fleet.MachineView{{Name: "cloud-abc", Online: true, Info: &fleet.NodeInfo{}, Rows: &rows}}
+	fp.pullEr = transcripts.ErrNotServed // nothing to fetch: no reason to wait
+	fp.tick()
+	fp.later(16 * time.Minute)
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 1 || ran[0] != "destroy cloud-abc" || len(fp.freed) != 0 || len(fp.told) != 0 {
+		t.Errorf("ran %q, gave back %v, told %q; want destroy right away", ran, fp.freed, fp.told)
 	}
 }
 

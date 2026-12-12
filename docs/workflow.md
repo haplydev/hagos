@@ -119,12 +119,34 @@ The Hagos skill tells agents when to split: only parts that do not touch the sam
 
 A worktree's `.hagos` folder holds what its agent did: the task and prompts, reviews, the PR text, PR comments and the replies to them. It goes when the worktree goes. So before `destroy`, `gc`, auto gc or the phone removes a worktree, Hagos saves a record of it in `~/.local/state/hagos/archive/<repo>/<name>-<time>/`, for later and for audit:
 
-- `record.json`: name, repo, machine, branch, base and the commit HEAD was at; when it started and was removed, and why (`destroy`, `destroy --force`, `gc: PR #12 merged`, ...); the task and issue; the PR (number, state, URL; asked from `gh`, at most 10 seconds); the commits and diff size; cost; the agent's last reply; `your_messages`; where its session logs are; and the ref a forced destroy saved the work in.
+- `record.json`: name, repo, machine, branch, base and the commit HEAD was at; when it started and was removed, and why (`destroy`, `destroy --force`, `gc: PR #12 merged`, ...); the task and issue; the PR (number, state, URL; asked from `gh`, at most 10 seconds); the commits and diff size; cost; the agent's last reply; `your_messages`; where its session logs are (`sessions`) and Hagos' copies of them (`transcripts`, see below); and the ref a forced destroy saved the work in.
 - `files/`: a copy of the `.hagos` folder, with every review and self review: `review.md` and the earlier ones in `reviews/`, `self-review.md` and the earlier ones in `self-reviews/`. `record.json` lists them in `reviews`, and `archive show` prints where they are. Also `learned.md`, where the self review asks the agent to note what it had to find out about the repo. Links, the destroy request, share state, temporary files and files over 5 MB are left out, and at most 25 MB is copied per worktree; the reviews and `learned.md` go first, uploads last. `record.json` lists what was left out.
 
 **Your messages.** What you typed to the agent after its first prompt ("no, use X", "don't touch the migrations") is the best source of rules for the next agents. `your_messages` keeps it (`text`, `at`; a message over 4000 characters is cut, with `truncated: true`; at most 100), read from the agent's session logs (Claude Code, Pi, Antigravity; not Codex). Left out: the first prompt (the task), reviewers' sessions (told by their first prompt: the review prompt, or the line that names the reviewer's prompt file), notes the harness adds itself, and every prompt Hagos sent: the task prompt, a reviewer's prompt, the self review and PR text, review findings, PR comments and merge conflicts, `hagos prompt` (so plugins too), and the phone's **Ship it** and **Actions**. Hagos lists those in the worktree's `.hagos/sent.jsonl` (when, from where, and a SHA-256 of the words) before it sends them. What you type in the phone's reply box is not listed, so it counts as yours. A machine with an older Hagos does not list them, so its prompts show up as yours.
 
-The session logs themselves are not copied, only named: they can be large, and the harness deletes them by its own rules (Claude Code after 30 days by default). The archive keeps each record 365 days. Only you can read it (mode 700).
+The archive keeps each record 365 days. Only you can read it (mode 700).
+
+### Transcripts
+
+The harnesses delete their own session logs by their own rules (Claude Code after 30 days by default), and a pool machine takes them with it when it is deleted. So Hagos keeps a copy of every session log, for good, in `~/.local/state/hagos/transcripts/` (mode 700):
+
+| Folder | Copied from |
+|---|---|
+| `claude/projects/` | `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`): the `.jsonl` logs, subagents too, and `tool-results/` |
+| `codex/sessions/`, `codex/archived_sessions/` | `~/.codex` (or `$CODEX_HOME`) |
+| `pi/sessions/` | `~/.pi/agent/sessions` |
+| `antigravity/brain/` | `transcript.jsonl` and `transcript_full.jsonl` in `~/.gemini/antigravity-cli/brain` |
+| `machines/<name>/` | the same, from your other machines (on the hub) |
+
+Every session on the machine is copied, also the ones Hagos did not start. The watch service copies what is new every 5 minutes (the first time, all of it: on one Mac, 2.8 GB in 12 seconds), and `destroy` and `gc` copy the worktree's own logs before they archive it; the record's `transcripts` lists where their copies are (while the watch's first sync runs, it may copy them a little later) (Claude Code, Pi, Antigravity; Codex logs are copied but not matched to a worktree). Nothing there is deleted, not even when the harness deletes its log. A log only grows, so only the new bytes are copied. When the harness rewrote one instead (it got shorter, or its start or end changed), the old copy stays next to it as `<name>.old-<time>.jsonl`.
+
+A hub fetches the copies of each machine it reaches every 10 minutes, over the node API (`GET /v1/transcripts/list` and `/v1/transcripts/file`, to hubs only), into `machines/<name>/`. Before a pool deletes an idle machine, it fetches them once more. When that fails, the delete waits for the next look, 3 times; then the machine goes anyway and you get a notification, as a machine that is never deleted costs money. A machine reached over ssh only, or with an older Hagos, has nothing to fetch; one whose node API failed a moment ago counts as a failed fetch. `machine remove` fetches too (at most 5 minutes) and refuses when that fails, unless `--force`.
+
+```sh
+hagos transcripts              # how many logs and how big, per machine and harness (-o json)
+hagos transcripts sync         # copy what is new now, without waiting for the watch service
+hagos transcripts path         # the folder
+```
 
 ```sh
 hagos archive                  # this repo's removed worktrees, newest first (--all: every repo)

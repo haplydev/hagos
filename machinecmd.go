@@ -21,6 +21,7 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/phone"
+	"github.com/haplydev/hagos/internal/transcripts"
 )
 
 const machineUsage = `usage:
@@ -757,6 +758,26 @@ func (a *app) machineRemove(args []string) error {
 			}
 			fmt.Printf("! removing %s with work that exists nowhere else:\n  %s\n", m.Name, strings.Join(lines, "\n  "))
 		}
+	}
+	// Its agents' session logs, before the machine (and maybe the VM) goes.
+	// You wait for it, so it has a shorter limit than the watch's fetch;
+	// the watch fetched up to 10 minutes ago, so mostly only what came since.
+	fmt.Printf("Fetching the transcripts of %s (at most %s; Ctrl-C, then --force, to skip)...\n", m.Name, config.ShortDuration(transcriptRemoveTime))
+	ctx, cancel = context.WithTimeout(context.Background(), transcriptRemoveTime)
+	st, err := pullMachineTranscripts(ctx, m)
+	cancel()
+	if err == nil {
+		err = st.Err()
+	}
+	switch {
+	case errors.Is(err, fleet.ErrNoAPI) || errors.Is(err, transcripts.ErrNotServed):
+		fmt.Printf("! no transcripts fetched from %s: %v\n", m.Name, err)
+	case err != nil && !force:
+		return fmt.Errorf("could not fetch the transcripts of %s: %v\nRun again to try again, or with --force to remove it anyway", m.Name, err)
+	case err != nil:
+		fmt.Printf("! removing %s without all its transcripts: %v\n", m.Name, err)
+	case st.Files > 0:
+		fmt.Printf("Fetched %s (%s) of its transcripts into %s\n", config.Plural(st.Files, "log"), formatBytes(st.Bytes), config.Tilde(transcripts.MachineDir(m.Name)))
 	}
 	if purge {
 		if err := m.Run("node", "uninstall"); err != nil {

@@ -44,7 +44,8 @@ func TestAPIGuard(t *testing.T) {
 			kept = files
 			return []string{"/keep/a.png"}, nil
 		},
-		Phone: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "phone %s", r.URL.Path) }),
+		Phone:       http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "phone %s", r.URL.Path) }),
+		Transcripts: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "transcripts %s", r.URL.Path) }),
 	})
 	h := s.Handler()
 	proto := strconv.Itoa(ProtocolVersion)
@@ -58,6 +59,8 @@ func TestAPIGuard(t *testing.T) {
 		{"a tailnet name", "GET", "/v1/info", "100.64.0.1:5000", "vm-1.tail.ts.net:8401", proto, "", "", 200, false, `"hostname"`},
 		{"no rows is []", "GET", "/v1/list", "100.64.0.1:5000", "100.64.0.9:8401", proto, "", "", 200, false, "[]"},
 		{"the phone app", "GET", "/v1/phone/api/state", "100.64.0.1:5000", "100.64.0.9:8401", proto, "", "", 200, false, "phone /api/state"},
+		{"transcripts", "GET", "/v1/transcripts/list", "100.64.0.1:5000", "100.64.0.9:8401", proto, "", "", 200, false, "transcripts /list"},
+		{"transcripts, not a hub", "GET", "/v1/transcripts/list", "100.64.0.2:5000", "100.64.0.9:8401", proto, "", "", 403, true, "not a hub"},
 		{"DNS rebinding", "GET", "/v1/info", "100.64.0.1:5000", "evil.example:8401", proto, "", "", 403, true, "forbidden"},
 		{"not on the tailnet", "GET", "/v1/info", "10.0.0.1:5000", "100.64.0.9:8401", proto, "", "", 403, true, "who is calling"},
 		{"not a hub", "GET", "/v1/info", "100.64.0.2:5000", "100.64.0.9:8401", proto, "", "", 403, true, "laptop.tail.ts.net is not a hub"},

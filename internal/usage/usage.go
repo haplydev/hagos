@@ -411,7 +411,8 @@ func ClaudeConfigDir() string {
 	return filepath.Join(home, ".claude")
 }
 
-func codexHome() string {
+// CodexHome returns $CODEX_HOME or ~/.codex.
+func CodexHome() string {
 	if d := os.Getenv("CODEX_HOME"); d != "" {
 		return d
 	}
@@ -439,8 +440,8 @@ func DefaultSources() []Source {
 	home, _ := os.UserHomeDir()
 	return []Source{
 		{Tool: ToolClaude, Dir: filepath.Join(ClaudeConfigDir(), "projects"), Parse: ClaudeUsage},
-		{Tool: ToolCodex, Dir: filepath.Join(codexHome(), "sessions"), Parse: CodexUsage},
-		{Tool: ToolCodex, Dir: filepath.Join(codexHome(), "archived_sessions"), Parse: CodexUsage},
+		{Tool: ToolCodex, Dir: filepath.Join(CodexHome(), "sessions"), Parse: CodexUsage},
+		{Tool: ToolCodex, Dir: filepath.Join(CodexHome(), "archived_sessions"), Parse: CodexUsage},
 		{Tool: ToolPi, Dir: filepath.Join(home, ".pi", "agent", "sessions"), Parse: PiUsage},
 		{Tool: ToolAntigravity, Dir: filepath.Join(AgyDataDir(), "brain"), Parse: AgyUsage, Match: func(p string) bool { return filepath.Base(p) == "transcript.jsonl" }},
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/sent"
+	"github.com/haplydev/hagos/internal/transcripts"
 	"github.com/haplydev/hagos/internal/usage"
 )
 
@@ -99,10 +100,22 @@ func TestRemoveWorktreeArchives(t *testing.T) {
 	if len(rec.YourMessages) != 1 || !strings.HasPrefix(rec.YourMessages[0].Text, "no, ") || rec.YourMessages[0].At == nil {
 		t.Errorf("your messages: %+v, want only the one you typed", rec.YourMessages)
 	}
+	// The session log is copied, and the copy outlives the harness's.
+	log := filepath.Join(usage.ClaudeLogDir(wt), "s.jsonl")
+	if len(rec.Transcripts) != 1 || !strings.HasPrefix(rec.Transcripts[0], transcripts.Dir()) {
+		t.Fatalf("transcripts %v, want the copy of %s", rec.Transcripts, log)
+	}
+	src, _ := os.ReadFile(log)
+	if cp, _ := os.ReadFile(rec.Transcripts[0]); len(src) == 0 || string(cp) != string(src) {
+		t.Errorf("the copy is %q, want %q", cp, src)
+	}
 	show := new(strings.Builder)
 	printArchived(show, rec)
 	if !strings.Contains(show.String(), "your messages:\n  ") || !strings.Contains(show.String(), "no, [31mput b in its own folder") {
 		t.Errorf("archive show:\n%s", show)
+	}
+	if !strings.Contains(show.String(), "session logs (Hagos' copies, kept for good):\n  "+config.Tilde(rec.Transcripts[0])) {
+		t.Errorf("archive show does not name the copy:\n%s", show)
 	}
 	if data, _ := os.ReadFile(filepath.Join(rec.Dir, archiveFilesDir, "learned.md")); !strings.Contains(string(data), "make check") {
 		t.Errorf("learned.md is %q", data)

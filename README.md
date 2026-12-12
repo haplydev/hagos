@@ -56,6 +56,7 @@ hagos ship eng-123             # push and open a PR
 hagos gc                       # remove worktrees whose PR merged or closed
 hagos destroy eng-123          # stop agent, teardown, remove worktree + branch
 hagos archive                  # what removed worktrees did: task, commits, PR, reviews, last reply, your messages
+hagos transcripts              # every agent session log (Claude, Codex, Pi, Antigravity), kept for good, also from your machines
 
 hagos dev eng-123              # start the dev server, open http://eng-123.myapp.local
 hagos review eng-123 --fix     # second agent reviews, author fixes the findings
@@ -118,7 +119,7 @@ To set up a repo, run `hagos config init` — Claude studies the repo read-only 
 
 | Guide | What it covers |
 |---|---|
-| [Workflow](docs/workflow.md) | Starting work, issue IDs (Linear/Sentry/GitHub), harnesses & models, `list`/`next`/`prompt`/`info`, Herdr integration, parent agents, `destroy`, `archive` |
+| [Workflow](docs/workflow.md) | Starting work, issue IDs (Linear/Sentry/GitHub), harnesses & models, `list`/`next`/`prompt`/`info`, Herdr integration, parent agents, `destroy`, `archive`, `transcripts` |
 | [Reviews, PRs and shipping](docs/shipping-and-reviews.md) | Second-agent `review`, self review, auto review, `ship`, `upload`, PR comments & merge conflicts (`feedback`), `auto_merge`, `autonomy`, `plan_gate`, `gc` & `auto_gc`, `pull_on_merge` |
 | [Local names, HTTPS, sharing & phone](docs/local-names-and-phone.md) | `hagos dev` & `*.local` proxy, trusted local HTTPS CA, Tailscale `share`, the mobile `phone` app & Siri Shortcuts, the menu bar Mac app |
 | [Queue, loops, watch & usage](docs/loops-and-queue.md) | Concurrency `queue`, scheduled `loops`, background `watch` service, token/cost/limit `usage` |
