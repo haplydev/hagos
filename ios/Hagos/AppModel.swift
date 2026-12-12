@@ -67,7 +67,8 @@ final class AppModel {
     }
 
     /// Removes a hub: its page stops, then its website data is deleted.
-    /// What cannot be deleted now is tried again at the next launch.
+    /// What cannot be deleted now is tried again 2 seconds later, then each
+    /// time the app comes to the front.
     func remove(_ id: UUID) {
         let before = store.selectedID
         pages.removeValue(forKey: id)?.close()
@@ -90,7 +91,7 @@ final class AppModel {
                 try await WKWebsiteDataStore.remove(forIdentifier: id)
                 store.cleaned(id)
             } catch {
-                // Still in use, or WebKit is busy: next launch.
+                // Still in use, or WebKit is busy: tried again when the app next comes to the front.
             }
         }
     }
