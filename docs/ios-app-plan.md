@@ -37,13 +37,15 @@ Each hub serves the web app from its own binary, so the screens always match tha
 
 **Add a hub.** Scan the QR code `hagos phone` prints (it is the URL), or paste the URL. The app takes only `https://`, keeps scheme, host and port, and drops the rest. Then it calls `GET api/hub` on it (new, below):
 
-- 200: added, with the name the hub gives. You can rename it in the app (two hubs can both be "mac").
+- 200: added, with the name the hub gives, shown as plain text and cut to 40 characters. You can rename it in the app (two hubs can both be "mac").
 - 403: "This hub belongs to another Tailscale user" (the Guard said no).
 - No answer: "Can't reach <host>. Is Tailscale on, on the <tailnet> tailnet?" You can add it anyway; it may be asleep.
 - 404: an older Hagos. Added, named after the host. It needs an update for notifications in the app.
 - The same origin twice: says so, adds nothing.
 
-The list is in the app's shared container (App Group), so the notification extension can read the names. No secrets in it.
+With no hubs yet, the app opens on this screen. The list is in the app's shared container (App Group), so the notification extension can read the names. No secrets in it.
+
+**Remove a hub.** The app tells the hub to stop sending to this phone (`POST api/push/remove`, new) and deletes the hub's key. When the hub does not answer, the app keeps it on a list and tries again each time it opens. Until then the hub's pushes show only "Open to see", since the key is gone.
 
 **Switch.** The hub's name in the web header is a button. It calls the bridge, and the app shows a native sheet: the hubs, each with how many agents need you, and Add. A hub keeps its own web view, so going back to it is instant and it is where you left it.
 
@@ -67,7 +69,9 @@ Web Push does not work in a WKWebView. It works only in Safari and in web apps o
 2. The hub sends `{"aps": {"alert": {"title": "Hagos", "body": "Open to see"}, "mutable-content": 1, "thread-id": "<host>"}, "h": "<host>", "e": "<AES-GCM of title, body, path, count>"}`.
 3. The Notification Service Extension finds the key by `h`, decrypts and shows the real text, with the hub's name as subtitle. If that fails, you see "Open to see" and nothing more.
 
-`thread-id` groups the notifications by hub. A tap opens that hub's web view at the path in the push. Today only the morning summary sends a path. Agent notifications get `#a/<pane>`, so a tap opens the agent; the home screen app gets that too. The app opens a path only when the result stays on that hub's origin.
+Registering twice (a double tap on the bell, the app opened again) replaces the phone's entry, as `AddSub` does for Web Push now.
+
+`thread-id` groups the notifications by hub. A tap opens that hub's web view at the path in the push. Today only the morning summary sends a path. Agent notifications get `#a/<pane>` (the watch has the agent where it notifies), so a tap opens the agent; the home screen app gets that too. The app opens a path only when the result stays on that hub's origin.
 
 **Pause.** The bell in the web app pauses one phone on one hub, by `endpoint`. A phone with the app gets the endpoint `apns:<token>`, so `api/push/pause` stays as it is.
 
@@ -96,7 +100,7 @@ Links with `target="_blank"` (GitHub, PRs, a shared app) open in Safari (`SFSafa
 This is why the screens are web:
 
 1. **A new screen without an app build.** The web app comes from the hub. A change to `phone/index.html` is on the phone after `make install`, a watch restart and a pull to refresh.
-2. **No build at all while you work on it.** A new home config setting, `phone_dir = "~/dev/github.com/haplydev/hagos/phone"`: the watch service serves the phone app from that folder, read on each request. Save, pull to refresh, see it. Point it at a worktree's `phone/` to try that worktree; one folder at a time. Only the top level of `config.toml` can set it, as the files there run with the whole phone API: a repo's `hagos.toml` (which agents and PRs change) and `-c` must not. `hagos doctor` says when it is on.
+2. **No build at all while you work on it.** A new home config setting, `phone_dir = "~/dev/github.com/haplydev/hagos/phone"`: the watch service serves the phone app from that folder, read on each request. Save, pull to refresh, see it. Point it at a worktree's `phone/` to try that worktree; one folder at a time. Only the top level of `config.toml` can set it, as the files there run with the whole phone API: a repo's `hagos.toml` (which agents and PRs change) and `-c` must not. `hagos doctor` says when it is on. When the folder has no `index.html`, the watch says so in its log and serves the app in the binary, so the phone never gets an empty page.
 3. **Devtools on the phone.** The app sets `isInspectable` on its web views, so Safari on the Mac (Develop menu) shows the console, network and elements of the page on the phone or in the Simulator.
 4. **The Simulator.** It uses the Mac's network, so with Tailscale on the Mac it reaches the hubs, as the Mac's user. Most web work needs no phone. (Check in step 0.)
 5. **Tests.** The browser tests in `internal/phone` get a fake bridge (a `window.webkit.messageHandlers.hagos` stub), so the paths for the app are tested in Chrome like the rest.
@@ -107,9 +111,8 @@ Native code changes rarely: the list, the switcher, push. Those need Xcode and a
 
 - `GET api/hub`: `{name, host, version, apns}`. `name` is `fleet.LocalName()`. `apns` says whether this hub can send to the app (it has the key), so the web app can say what to set up.
 - `GET api/summary`: `{needs, working, done, idle}`, from one Herdr call and the agents of other machines the watch has already (`remoteAgents` keeps them). No git, no `gh`, no calls to other machines. `api/state` builds the whole row of each agent (what it works on, its PR, its review), much more than a count needs.
-- `POST api/push` takes `{"apns": {...}}` next to a Web Push subscription. `Sub` gets the APNs fields, and `NotifyURL` sends to both kinds. Callers of `phone.Notify` that know the agent send its path.
-- `hagos phone apns ...` and its config keys (home only, like `phone_dir`). `hagos doctor` checks the key file and the IDs.
-- `phone_dir`.
+- `POST api/push` takes `{"apns": {...}}` next to a Web Push subscription. `Sub` gets the APNs fields, and `NotifyURL` sends to both kinds. Callers of `phone.Notify` that know the agent send its path. `POST api/push/remove` drops one phone by its endpoint.
+- `phone_dir`, and `hagos phone apns ...` with its config keys. Both home only. `hagos doctor` checks the key file and the IDs.
 - `hagos phone` says "or scan it in the Hagos app" next to the QR code.
 
 The Mac app and Shortcuts that call `api/start` use none of this, so they work as before.
@@ -141,7 +144,7 @@ The web app keeps working in Safari and on the home screen, as now. The iOS app 
 
 **2. The fast loop.** `phone_dir`, `isInspectable`, the fake bridge in the browser tests. `phone_dir` can come before step 1: it helps the home screen app too. Done when: a save in `phone/` shows on the phone after a pull, with no build.
 
-**3. Notifications.** APNs on the hub (key, JWT, HTTP/2, 410), the encrypted payload, the extension, a tap opens the agent, pause, new tokens. Done when: needs-you from both hubs comes with the hub's name while the app is closed, a tap opens the agent, and a test shows that the part Apple can read says only "Open to see".
+**3. Notifications.** APNs on the hub (key, JWT, HTTP/2, 410), the encrypted payload, the extension, a tap opens the agent, pause, new tokens, `api/push/remove` when you remove a hub. Done when: needs-you from both hubs comes with the hub's name while the app is closed, a tap opens the agent, and a test shows that the part Apple can read says only "Open to see".
 
 **4. Counts.** `api/summary`, counts in the switcher, the badge on the icon. Done when: the badge is the sum over the hubs and goes down when you answer.
 
@@ -165,3 +168,5 @@ The web app keeps working in Safari and on the home screen, as now. The iOS app 
 
 - Web Push does not work in a WKWebView: Apple on the developer forums, [thread 760767](https://developer.apple.com/forums/thread/760767). Web Push is for web apps on the home screen: [WebKit blog](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
 - One Tailscale account is on at a time: [Tailscale docs, fast user switching](https://tailscale.com/docs/features/client/fast-user-switching).
+- APNs tokens, "no more than once every 20 minutes and no less than once every 60 minutes": [Establishing a token-based connection to APNs](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns).
+- Push needs the paid program; a personal team cannot use it: [Apple forums, thread 718388](https://developer.apple.com/forums/thread/718388), and the table in [app capabilities](https://developer.apple.com/support/app-capabilities/).
