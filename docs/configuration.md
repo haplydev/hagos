@@ -1,6 +1,6 @@
 # Configuration, ports and setup
 
-Config files, per-worktree options, port allocation, shell completion, `hagos doctor`, and migrating from `agentctl`.
+Config files, per-worktree options, port allocation, shell completion, `hagos doctor`, `hagos logs`, and migrating from `agentctl`.
 
 ## Config
 
@@ -53,6 +53,10 @@ zsh completion comes with Homebrew and `make install` (`~/.local/share/zsh/site-
 ## Doctor
 
 `hagos doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, the usage proxy when Claude Code uses it, Antigravity's `statusLine` hook when installed, that the newest session logs of each harness still parse (cost and replies; a harness update can change them), HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale and the phone app, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.
+
+## Logs
+
+`hagos logs` prints the last 50 lines of the watch service's log. `hagos logs usage` shows the usage proxy's and `hagos logs destroy` the log of destroys that ran in the background. `-f` prints new lines as they come (Ctrl-C stops), `--all` the whole log, and `--on <machine>` shows another machine's. On macOS the logs are in `~/Library/Logs/hagos-<name>.log`, on Linux in `~/.local/state/hagos/`; there the watch service runs under systemd, so `hagos logs` reads its log with `journalctl`. It needs no Herdr or config, so it works when those are broken.
 
 ## Migrating from agentctl
 

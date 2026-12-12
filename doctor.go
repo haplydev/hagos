@@ -225,7 +225,7 @@ func (a *app) doctor() error {
 	} else if !mac {
 		d.fail("not running: no auto reviews, and the hub sees no changes from here", "hagos watch --install (log: journalctl --user -u "+systemdUnit+")")
 	} else {
-		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "hagos watch --install (or check ~/Library/Logs/hagos-watch.log)")
+		d.fail("not running: no notifications, and local names like http://eng-1.myapp.local do not work", "hagos watch --install (or check hagos logs)")
 	}
 
 	if mac {
@@ -667,7 +667,7 @@ func (d *doctorReport) checkProxy(port int) {
 	req.Host = "hagos-doctor.invalid"
 	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
 	if err != nil {
-		d.fail(fmt.Sprintf("the proxy does not answer on port %d", port), "check ~/Library/Logs/hagos-watch.log (is something else on the port?)")
+		d.fail(fmt.Sprintf("the proxy does not answer on port %d", port), "check hagos logs (is something else on the port?)")
 		return
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
@@ -783,7 +783,7 @@ func (d *doctorReport) checkHTTPS(port int) {
 	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", fmt.Sprintf("127.0.0.1:%d", port),
 		&tls.Config{RootCAs: pool, ServerName: "hagos-doctor.local"})
 	if err != nil {
-		d.fail(fmt.Sprintf("https does not answer on port %d: %v", port, err), "hagos watch --install (check ~/Library/Logs/hagos-watch.log)")
+		d.fail(fmt.Sprintf("https does not answer on port %d: %v", port, err), "hagos watch --install (check hagos logs)")
 		return
 	}
 	conn.Close()

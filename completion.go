@@ -218,6 +218,7 @@ _hagos() {
     'watch:notifications and local names'
     'setup:skill, Herdr scripts, Claude Code mods; restart services'
     'doctor:check the setup'
+    'logs:the log of the watch service, usage proxy or destroys'
     'completion:print the shell completion script'
     'version:print the hagos version'
     'help:show help'
@@ -327,6 +328,8 @@ _hagos() {
           _arguments '1:shell:(zsh)' ;;
         phone)
           _arguments '1:action:((off\:"take the phone app off the tailnet"))' ;;
+        logs)
+          _arguments '--on[run on another machine]:machine:_hag_machines' '(-f --follow)'{-f,--follow}'[print new lines as they come]' '--all[the whole log]' '1:log:((watch\:"the watch service (the default)" usage\:"the usage proxy" destroy\:"destroys run in the background"))' ;;
         hooks)
           _arguments '--new[make a new token; the old one stops working]' '1:action:((token\:"print the token a deploy tool sends"))' ;;
       esac

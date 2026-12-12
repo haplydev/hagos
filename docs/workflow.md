@@ -110,7 +110,7 @@ The Hagos skill tells agents when to split: only parts that do not touch the sam
 
 1. It checks for lost work and answers right away.
 2. About 8 seconds later, so the agent has time to answer, the watch service removes the worktree. It checks for lost work again. With `--force` it saves that work first, so you can tell the agent to destroy anyway: anything in the worktree can ask, but nothing is lost for good. This also works from Codex's sandbox.
-3. Without the watch service, a detached process does the removal instead (log: `~/Library/Logs/hagos-destroy.log`).
+3. Without the watch service, a detached process does the removal instead (log: `~/Library/Logs/hagos-destroy.log`, `hagos logs destroy` shows it).
 4. You get a notification when it is done.
 
 **`/hagos destroy` in the agent.** In Claude Code, type `/hagos destroy` in a Hagos worktree (in Pi, `/destroy`): it runs `hagos destroy` there and prints what it says, without asking the model, so it costs no tokens. `--force`, `--keep-branch` and `--dry-run` pass on. It only works in agents Hagos started. Any other `/hagos ...` goes to the Hagos skill and the model as before. Claude Code gets it from the `hagos-destroy` mod (in `claude-plugin/`, installed by `hagos setup`; open sessions get it with `/reload-plugins`). Typed while the agent works, it waits for the turn to end, as other `/hagos` lines do; to destroy at once, use the Herdr key (`prefix+shift+k`, above). Pi gets it from an extension Hagos puts in `~/.pi/agent/extensions/hagos.ts`. Codex and Antigravity do not get it, as Hagos knows no way there to run a command without the model (their own commands are prompts for it): tell the agent "destroy yourself", or use the Herdr key (`prefix+shift+k`, above).
