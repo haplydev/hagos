@@ -60,8 +60,11 @@ const shellCheck = `<script>
     $("#hubName").textContent = "a very long hub name for the work mac in the office ".repeat(3);
     $("#conn").textContent = "No access";
     $("#conn").classList.add("show");
-    const box = $("#dock").getBoundingClientRect();
-    out.layout.fits = box.left >= 0 && box.right <= innerWidth && $("#conn").getBoundingClientRect().left >= 0;
+    // Each item, not the bar: with its max-width the bar fits even when they spill out.
+    out.layout.fits = [...$("#dock").children].every(el => {
+      const b = el.getBoundingClientRect();
+      return b.left >= 0 && b.right <= innerWidth;
+    });
     $("#conn").classList.remove("show");
     $("#hubName").textContent = name;
     $("#dockMore").click();
