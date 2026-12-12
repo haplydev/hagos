@@ -38,6 +38,17 @@ if git rev-parse -q --verify "refs/tags/ios-$next" > /dev/null; then
   exit 1
 fi
 
+# The build number is the number of commits on main, so main must not be
+# behind GitHub's: a stale main gives a number TestFlight already has, which
+# shows only at upload, after the whole build.
+if ! git fetch -q origin main; then
+  echo "Could not fetch main from origin, to check the build number." >&2
+  exit 1
+fi
+if ! git merge-base --is-ancestor origin/main main; then
+  echo "main is behind origin/main. Pull first (git pull), then run this again." >&2
+  exit 1
+fi
 build=$(git rev-list main --count)
 
 # -i.bak works with both macOS and GNU sed
