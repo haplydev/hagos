@@ -151,11 +151,29 @@ The web app keeps working in Safari and on the home screen, as now. The iOS app 
 
 **4. Counts.** `api/summary`, counts in the switcher, the badge on the icon. Done when: the badge is the sum over the hubs and goes down when you answer.
 
-**5. Later, if wanted.** A share sheet extension (start work on a hub you pick, in place of the Shortcut), hubs in the icon's quick actions, a widget or Live Activity for working agents, App Intents for Siri, an App Store build with a push relay.
+**5. Later, if wanted.** A share sheet extension (start work on a hub you pick, in place of the Shortcut), hubs in the icon's quick actions, a widget or Live Activity for working agents, App Intents for Siri, an App Store build with a push relay. Dictation and the Watch: next section.
+
+## Later: dictation and the Watch
+
+Not in steps 0-4, but the app is built so they fit.
+
+**Dictation.** Today the web app has only the keyboard's dictation. The app can do much more, natively, as the Mac app does (`mac/Sources/Hagos/Dictation.swift`: Apple's `SpeechAnalyzer` with `DictationTranscriber`, on the device; on iOS 26 too):
+
+- **In any text box.** A bridge type `dictate`: the page asks for it from a box (new work, reply), the app listens and sends the text as it comes (`hagos-shell` event `{dictation: {text, final}}`). Words it is not sure of yet are lighter, as on the Mac.
+- **From outside the app.** The Action button, a control on the Lock Screen, or Siri ("tell work Mac …", App Intents) opens the app listening, with the hub picked.
+- **It knows your words.** The hub gives its repo, agent and branch names and its slash commands (`GET api/words`, new). The app passes them to `AnalysisContext.contextualStrings`, so "eng-123" and "hagos" come out right.
+- **Spoken commands**, only when what you said is just the command: "send", "enter", "one", "next agent", "stop".
+- **Tidy up.** Turn a ramble into a clean prompt, before it goes, and you see it first. On the phone (Apple's on-device model) or on the hub (the harness): open question.
+- **Long talks** with the screen off, for thinking out loud. Needs the audio background mode; check what App Review says before a public build.
+
+**The Watch.** watchOS has no web view, so the Watch part is native, and kept small. Two steps:
+
+1. **Free with step 3: actions on notifications.** iOS shows an iPhone app's notification actions on the Watch too. "Needs you" pushes get Enter, 1, 2, 3, Esc and Reply (text: dictation or scribble on the Watch). The iPhone app runs the action in the background and calls the hub (`api/agents/{pane}/keys` or `prompt`), with the pane from the encrypted part of the push. Enter and 1-3 can approve a permission prompt, so they need an unlocked device (`authenticationRequired`). When the hub does not answer (Tailscale off, other tailnet), the app shows a notification that says so. No Watch app yet.
+2. **A Watch app.** The agents that need you on all hubs, the last lines of one, the keys, a reply by dictation, and a complication with the count. We found no Tailscale app for watchOS, so the Watch talks through the phone (WatchConnectivity), and the phone calls the hubs. Away from the phone, the Watch shows what it got last. (Check in that step whether watchOS can reach the tailnet in some other way.)
 
 ## Not now
 
-- Native screens for agents or replies. The web screens are the point.
+- Native screens for agents or replies on the phone. The web screens are the point. (The Watch has no web view, see above.)
 - Tailscale inside the app (tsnet: one node per tailnet, each web view through its own proxy) so two tailnets work at the same time. A big job; only if switching tailnets turns out to hurt.
 - Android.
 
@@ -173,3 +191,4 @@ The web app keeps working in Safari and on the home screen, as now. The iOS app 
 - One Tailscale account is on at a time: [Tailscale docs, fast user switching](https://tailscale.com/docs/features/client/fast-user-switching).
 - APNs tokens, "no more than once every 20 minutes and no less than once every 60 minutes": [Establishing a token-based connection to APNs](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns).
 - Push needs the paid program; a personal team cannot use it: [Apple forums, thread 718388](https://developer.apple.com/forums/thread/718388), and the table in [app capabilities](https://developer.apple.com/support/app-capabilities/).
+- Custom words for dictation, on iOS 26 (not watchOS): [AnalysisContext.contextualStrings](https://developer.apple.com/documentation/speech/analysiscontext/contextualstrings).
