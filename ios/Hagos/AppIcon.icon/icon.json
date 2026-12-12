@@ -24,26 +24,12 @@
         {
           "glass": true,
           "image-name": "lamp.svg",
-          "name": "lamp",
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              0,
-              0
-            ]
-          }
+          "name": "lamp"
         },
         {
           "glass": false,
           "image-name": "halo.svg",
-          "name": "halo",
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              0,
-              0
-            ]
-          }
+          "name": "halo"
         }
       ],
       "shadow": {
@@ -61,14 +47,7 @@
         {
           "glass": true,
           "image-name": "track.svg",
-          "name": "track",
-          "position": {
-            "scale": 1,
-            "translation-in-points": [
-              0,
-              0
-            ]
-          }
+          "name": "track"
         }
       ],
       "shadow": {
