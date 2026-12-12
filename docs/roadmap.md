@@ -6,6 +6,10 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 - **Warm worktree pool**: ready worktrees with deps installed, so starts take seconds ([#142](https://github.com/haplydev/hagos/issues/142)).
 
+## iOS app
+
+From [ios-app-plan.md](ios-app-plan.md) (2026-12-12): a native app that holds the phone app of more than one hub, with a switcher and APNs push. The screens stay web, served by each hub. No issue yet; the open questions at the end of the plan come first.
+
 ## Fleet that scales
 
 From [fleet-scale-plan.md](fleet-scale-plan.md): machines join the hub by themselves, so any number can come and go. Steps 1 (join with an invite), 2 (join brings the setup, [#165](https://github.com/haplydev/hagos/issues/165)), 3 (the hub answers from what it knows, [#166](https://github.com/haplydev/hagos/issues/166)) and 4 (work outlives the machine, [#167](https://github.com/haplydev/hagos/issues/167)) are built. Step 0 ran on real VMs ([#164](https://github.com/haplydev/hagos/issues/164)); what broke is fixed in [#183](https://github.com/haplydev/hagos/pull/183), except the items below.

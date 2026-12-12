@@ -1,0 +1,167 @@
+# Plan: an iOS app for more than one hub
+
+Written 2026-12-12. Not built yet. Goal: a small native iOS app that holds the phone app of more than one Hagos hub (say a work Mac and a home Mac), with a switcher between them. What you see in each is the web app the hub serves already, so the screens change with `make install`, not with a new app build.
+
+A **hub** here is one Hagos instance: a machine whose watch service serves the phone app (`hagos phone`). The machines of its own fleet show in its phone app already. The switcher is for hubs that do not know each other.
+
+## Today
+
+- `hagos phone` puts the web app (`phone/index.html`, embedded in the binary) on the tailnet at `https://<host>.<tailnet>.ts.net:8400`. You add it to the home screen. Only your own Tailscale user gets in (`Tailscale-User-Login`, behind the path key).
+- Notifications are Web Push, encrypted for the phone (`internal/phone/webpush.go`).
+- Two hubs means two icons on the home screen, notifications that look the same, and no one place that says which hub needs you.
+- The phone app answers with `X-Frame-Options: DENY`, and each hub is its own origin. So one web page cannot hold the other hubs in frames: the switcher has to live outside the web pages.
+
+## The shape
+
+```
+┌─────────────── iOS app (native, changes rarely) ───────────────┐
+│  hub list · switcher · push (APNs) · offline screen · Safari   │
+│                                                                │
+│    ┌── WKWebView ──┐    ┌── WKWebView ──┐    ┌── WKWebView ──┐ │
+│    │ work Mac      │    │ home Mac      │    │ ...           │ │
+│    └───────┬───────┘    └───────┬───────┘    └───────┬───────┘ │
+│            │   bridge (small, versioned)             │         │
+└────────────┼────────────────────┼────────────────────┼─────────┘
+             ▼ Tailscale          ▼                    ▼
+        work hub:8400        home hub:8400         other hub
+        (its own web app)    (its own web app)
+```
+
+**Native (Swift, changes rarely):** the list of hubs, the switcher, one web view per hub, APNs and the Notification Service Extension, the screen for "can't reach this hub", outside links in Safari. Later the share sheet and widgets.
+
+**Web (each hub serves it, changes often):** every screen there is now: agents, new work, replies, PRs, loops, issues. Plus a few lines to know it runs in the app.
+
+Each hub serves the web app from its own binary, so the screens always match that hub's API. An older hub shows its older screens, and nothing breaks. Only the bridge between web and native must stay compatible, so it is kept small.
+
+## Hubs and the switcher
+
+**Add a hub.** Scan the QR code `hagos phone` prints (it is the URL), or paste the URL. The app takes only `https://`, keeps scheme, host and port, and drops the rest. Then it calls `GET api/hub` on it (new, below):
+
+- 200: added, with the name the hub gives. You can rename it in the app (two hubs can both be "mac").
+- 403: "This hub belongs to another Tailscale user" (the Guard said no).
+- No answer: "Can't reach <host>. Is Tailscale on, on the <tailnet> tailnet?" You can add it anyway; it may be asleep.
+- 404: an older Hagos. Added, named after the host. It needs an update for notifications in the app.
+- The same origin twice: says so, adds nothing.
+
+The list is in the app's shared container (App Group), so the notification extension can read the names. No secrets in it.
+
+**Switch.** The hub's name in the web header is a button. It calls the bridge, and the app shows a native sheet: the hubs, each with how many agents need you, and Add. A hub keeps its own web view, so going back to it is instant and it is where you left it.
+
+Only the view on screen polls. The app tells the others they are hidden (a bridge event), and the web app stops its timers, as for a hidden tab. Without that, five hubs would poll five Macs every few seconds. iOS may kill a hidden web view to save memory; the app reloads it when you go back (`webViewWebContentProcessDidTerminate`).
+
+**Counts for the hubs not on screen.** The page on screen tells the app its count over the bridge. For the others the app calls `GET api/summary` (new), only while the switcher is open and at most every 30 seconds per hub. Each push also carries that hub's count. The sum is the badge on the app icon.
+
+**Two tailnets.** The Tailscale iOS app is on one tailnet at a time; fast user switching changes which one. A hub on the other tailnet does not answer until you switch. The app cannot see which tailnet is on, so the error for a hub names its tailnet (from the host, `<host>.<tailnet>.ts.net`) and says to switch in Tailscale. Notifications from it still come, since APNs does not go through the tailnet; a tap shows the error until you switch.
+
+Node sharing (share the work Mac into your own tailnet) would make the switch go away. But then you call as your other login, and the Guard lets only the hub's owner in. That needs a list of logins the hub lets in (`phone_logins`, new). See Open questions.
+
+## Notifications
+
+Web Push does not work in a WKWebView. It works only in Safari and in web apps on the home screen (Apple's answer on the developer forums, see Sources). So the app needs APNs.
+
+**Who sends.** Each hub sends straight to APNs. It needs the APNs key (a `.p8` file from your Apple Developer account), its key ID, your team ID and the app's bundle ID. `hagos phone apns <file.p8> --key-id ... --team-id ...` copies the key to `~/.config/hagos/apns.p8` (only you can read it) and writes the IDs to the home config. Run it on each hub. The token for APNs is a JWT signed with ES256, as the VAPID one we sign already. Apple turns down tokens older than an hour and new ones made more often than every 20 minutes, so the hub makes one about every 30 minutes and keeps it. Go's `net/http` speaks HTTP/2 to `api.push.apple.com` by itself. A relay on hagos.dev, so other people need no key, is for an App Store app. Not now.
+
+**Same privacy as today.** Web Push is encrypted for the phone, so the push service cannot read the text. APNs is not, by itself. So:
+
+1. The app makes a random 32-byte key for each hub and keeps it in the Keychain (shared with the extension). It sends the key to that hub with the device token: `POST api/push` with `{"apns": {"token", "key", "env"}}`. `env` is `sandbox` for builds from Xcode, `production` for TestFlight.
+2. The hub sends `{"aps": {"alert": {"title": "Hagos", "body": "Open to see"}, "mutable-content": 1, "thread-id": "<host>"}, "h": "<host>", "e": "<AES-GCM of title, body, path, count>"}`.
+3. The Notification Service Extension finds the key by `h`, decrypts and shows the real text, with the hub's name as subtitle. If that fails, you see "Open to see" and nothing more.
+
+`thread-id` groups the notifications by hub. A tap opens that hub's web view at the path in the push. Today only the morning summary sends a path. Agent notifications get `#a/<pane>`, so a tap opens the agent; the home screen app gets that too. The app opens a path only when the result stays on that hub's origin.
+
+**Pause.** The bell in the web app pauses one phone on one hub, by `endpoint`. A phone with the app gets the endpoint `apns:<token>`, so `api/push/pause` stays as it is.
+
+**A new token.** APNs can give the app a new device token. The app then sends it to every hub that had notifications on. A hub that does not answer gets it the next time the app opens. APNs answers 410 for the old token, and the hub drops it, as it drops a Web Push endpoint that is gone.
+
+## The bridge
+
+`window.webkit.messageHandlers.hagos.postMessage({type, ...})` gives a Promise (`WKScriptMessageHandlerWithReply`). The app answers only messages from the main frame, from that hub's origin.
+
+| type | what it does |
+|---|---|
+| `hello` | answers `{version, hub: {name}, features: [...]}`; the web app turns on what is in `features` |
+| `switcher` | shows the switcher |
+| `push` | asks iOS for permission (once), registers with this hub, answers `{endpoint}` or an error to show |
+| `count` | the number of agents that need you, for the switcher and the badge |
+| `haptic` | a light tick, in place of the hidden switch trick |
+
+From the app to the page: a `hagos-shell` event on `window`, with `{visible: true|false}` or `{open: "#a/..."}` (a tap on a notification).
+
+Rules: the web app looks at `features` and never assumes. The app answers a type it does not know with an error, never a crash. Nothing over the bridge gives a page anything of another hub (that is why the app, not the page, sends the push key), runs anything, or opens a URL that is not `http(s)`. Plugin pages (`api/plugins/...`) have the same origin and can call it too. That is fine while the bridge stays this harmless.
+
+Links with `target="_blank"` (GitHub, PRs, a shared app) open in Safari (`SFSafariViewController`). Links on the hub's own origin stay in the view.
+
+## The fast loop
+
+This is why the screens are web:
+
+1. **A new screen without an app build.** The web app comes from the hub. A change to `phone/index.html` is on the phone after `make install`, a watch restart and a pull to refresh.
+2. **No build at all while you work on it.** A new home config setting, `phone_dir = "~/dev/github.com/haplydev/hagos/phone"`: the watch service serves the phone app from that folder, read on each request. Save, pull to refresh, see it. Point it at a worktree's `phone/` to try that worktree; one folder at a time. Only the top level of `config.toml` can set it, as the files there run with the whole phone API: a repo's `hagos.toml` (which agents and PRs change) and `-c` must not. `hagos doctor` says when it is on.
+3. **Devtools on the phone.** The app sets `isInspectable` on its web views, so Safari on the Mac (Develop menu) shows the console, network and elements of the page on the phone or in the Simulator.
+4. **The Simulator.** It uses the Mac's network, so with Tailscale on the Mac it reaches the hubs, as the Mac's user. Most web work needs no phone. (Check in step 0.)
+5. **Tests.** The browser tests in `internal/phone` get a fake bridge (a `window.webkit.messageHandlers.hagos` stub), so the paths for the app are tested in Chrome like the rest.
+
+Native code changes rarely: the list, the switcher, push. Those need Xcode and a build.
+
+## Changes to the hub (Go)
+
+- `GET api/hub`: `{name, host, version, apns}`. `name` is `fleet.LocalName()`. `apns` says whether this hub can send to the app (it has the key), so the web app can say what to set up.
+- `GET api/summary`: `{needs, working, done, idle}`, from one Herdr call and the agents of other machines the watch has already (`remoteAgents` keeps them). No git, no `gh`, no calls to other machines. `api/state` builds the whole row of each agent (what it works on, its PR, its review), much more than a count needs.
+- `POST api/push` takes `{"apns": {...}}` next to a Web Push subscription. `Sub` gets the APNs fields, and `NotifyURL` sends to both kinds. Callers of `phone.Notify` that know the agent send its path.
+- `hagos phone apns ...` and its config keys (home only, like `phone_dir`). `hagos doctor` checks the key file and the IDs.
+- `phone_dir`.
+- `hagos phone` says "or scan it in the Hagos app" next to the QR code.
+
+The Mac app and Shortcuts that call `api/start` use none of this, so they work as before.
+
+## Changes to the web app
+
+- `const shell = window.webkit?.messageHandlers?.hagos`, and `hello` at start. In the app it acts as on the home screen (`standalone`): swipe back, pull to refresh, the reload button.
+- The bell uses the bridge in the app, Web Push elsewhere.
+- The hub's name in the header is the switcher button.
+- Stop the timers on `{visible: false}`; start them and refresh at once on `true`.
+- Open `{open: path}` from a notification.
+
+The web app keeps working in Safari and on the home screen, as now. The iOS app is an extra, not a must.
+
+## The iOS project
+
+- `ios/` next to `mac/`: an Xcode project with synchronized folders (Xcode 16 and newer), so new files do not change the project file. Targets: `Hagos` (the app), `HagosNotify` (the extension), `HagosTests`.
+- SwiftUI for the shell, `WKWebView` in a `UIViewRepresentable`. No packages. iOS 26 or newer (Liquid Glass, like the Mac app).
+- The team ID and bundle ID go in `ios/Local.xcconfig`, kept out of git, so anyone builds with their own account. `make ios` builds for the Simulator, `make ios-test` runs the tests. Not in `make check` or CI at first: it needs full Xcode, since the iOS SDK is not in the Command Line Tools.
+- Push needs a paid Apple Developer account; a free personal team cannot use it. Install from Xcode, or with TestFlight (internal testers need no review).
+- Info.plist: `NSCameraUsageDescription`, since the photo button can take a picture, and the app crashes without it when you pick the camera. Photos from the library go through the system picker, which asks for nothing.
+- No Swift code shared with the Mac app at first: the app makes three API calls. A shared package if it grows.
+
+## Steps
+
+**0. Spike (1-2 days, needs the phone).** A bare app with one WKWebView on a hub, on a real phone with Tailscale. Check: the Guard lets it in, photos (camera and library), dictation from the keyboard, the keyboard and safe areas, swipe back, `target="_blank"` links, Safari's inspector, the Simulator through the Mac's Tailscale, and with node sharing which login the hub sees. Done when: this file lists what works and what does not.
+
+**1. The shell.** Hub list, add by QR or URL, switcher, one view per hub, offline screen, outside links in Safari, bridge `hello`, `switcher` and `haptic`. Hub: `api/hub`. Web: knows it is in the app, header button, timers stop when hidden. Done when: two hubs on the phone, switching keeps both where they were, and the hidden one does not poll (Safari's inspector shows no requests).
+
+**2. The fast loop.** `phone_dir`, `isInspectable`, the fake bridge in the browser tests. `phone_dir` can come before step 1: it helps the home screen app too. Done when: a save in `phone/` shows on the phone after a pull, with no build.
+
+**3. Notifications.** APNs on the hub (key, JWT, HTTP/2, 410), the encrypted payload, the extension, a tap opens the agent, pause, new tokens. Done when: needs-you from both hubs comes with the hub's name while the app is closed, a tap opens the agent, and a test shows that the part Apple can read says only "Open to see".
+
+**4. Counts.** `api/summary`, counts in the switcher, the badge on the icon. Done when: the badge is the sum over the hubs and goes down when you answer.
+
+**5. Later, if wanted.** A share sheet extension (start work on a hub you pick, in place of the Shortcut), hubs in the icon's quick actions, a widget or Live Activity for working agents, App Intents for Siri, an App Store build with a push relay.
+
+## Not now
+
+- Native screens for agents or replies. The web screens are the point.
+- Tailscale inside the app (tsnet: one node per tailnet, each web view through its own proxy) so two tailnets work at the same time. A big job; only if switching tailnets turns out to hurt.
+- Android.
+
+## Open questions
+
+1. Do you have a paid Apple Developer account? Push needs it.
+2. Which hubs, and on which tailnets? If one is on another tailnet: switch in Tailscale (works now), or share the node into one tailnet and let the hub take a second login (`phone_logins`, new)?
+3. The APNs key on every hub (this plan) is fine for one person. A public app needs a relay. OK to wait with that?
+4. iOS 26 as the lowest version?
+5. Bundle ID and name: `dev.hagos.ios` (the Mac app is `dev.hagos.mac`), "Hagos"?
+
+## Sources
+
+- Web Push does not work in a WKWebView: Apple on the developer forums, [thread 760767](https://developer.apple.com/forums/thread/760767). Web Push is for web apps on the home screen: [WebKit blog](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
+- One Tailscale account is on at a time: [Tailscale docs, fast user switching](https://tailscale.com/docs/features/client/fast-user-switching).
