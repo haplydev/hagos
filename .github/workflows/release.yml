@@ -1,12 +1,14 @@
 name: Release
 
 # Makes a release: the Mac builds go to the public haplydev/hagos-releases
-# and the cask to haplydev/homebrew-tap (.goreleaser.yaml). The source
-# stays in this repo. Start it from the Actions tab ("Run workflow" on
-# main, with a version), or push a tag like v0.1.0. From the Actions tab
-# it tags main's newest commit, and pushes the tag once the release is
-# out. A run that fails before goreleaser publishes leaves no tag; see
-# docs/releasing.md for one that fails after.
+# and the casks (hagos, hagos-app) to haplydev/homebrew-tap
+# (.goreleaser.yaml). The source stays in this repo. The Mac app is built
+# first, on a Mac (the app job), and the release job adds it. Start it from
+# the Actions tab ("Run workflow" on main, with a version), or push a tag
+# like v0.1.0. From the Actions tab it tags main's newest commit, and
+# pushes the tag once the release is out. A run that fails before
+# goreleaser publishes leaves no tag; see docs/releasing.md for one that
+# fails after.
 #
 # Secrets:
 #   RELEASE_TOKEN   can write contents of haplydev/hagos-releases and
@@ -34,19 +36,19 @@ concurrency:
   group: release
 
 jobs:
-  release:
+  # A run from the Actions tab: checked first, so a wrong branch or version
+  # fails before the app job spends Mac minutes and signs that code.
+  version:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-          # Only the tag push gets the write token, not make check or the build.
           persist-credentials: false
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-      - name: Tag
-        if: github.event_name == 'workflow_dispatch'
+      - id: check
         env:
           VERSION: ${{ inputs.version }}
         run: |
@@ -60,10 +62,62 @@ jobs:
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
             echo "::error::$tag exists already."; exit 1
           fi
-          git tag "$tag"
-          echo "NEW_TAG=$tag" >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  # Hagos.app needs Xcode, so a Mac. Signed and notarized here, as
+  # GoReleaser cannot sign an app. mac/release.sh says how.
+  app:
+    needs: version
+    # The version job is skipped on a tag push; a failed one stops this.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # The version in the app's Info.plist is the commit time, as make mac's.
+      - name: Build
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+        run: make release-app VERSION="$(git log -1 --format=%cd --date=format:%Y%m%d.%H%M)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: build/app/Hagos.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [version, app]
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          # Only the tag push gets the write token, not make check or the build.
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      # The version job checked it.
+      - name: Tag
+        if: needs.version.outputs.tag != ''
+        env:
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          git tag "$TAG"
+          echo "NEW_TAG=$TAG" >> "$GITHUB_ENV"
       - name: Check
         run: make check
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: build/app
       # The version starts with the commit time, as make install's does.
       - name: Commit time
         run: echo "HAGOS_COMMIT_TIME=$(git log -1 --format=%cd --date=format:%Y%m%d.%H%M)" >> "$GITHUB_ENV"
@@ -80,6 +134,19 @@ jobs:
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
           MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
           MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+      # GoReleaser's casks cannot have only an app, so mac/cask.sh writes
+      # this one, for the zip GoReleaser put in the release.
+      - name: Cask for the Mac app
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          version=$(jq -r .version dist/metadata.json)
+          mac/cask.sh "$version" build/app/Hagos.zip > dist/hagos-app.rb
+          path=repos/haplydev/homebrew-tap/contents/Casks/hagos-app.rb
+          # The file's sha, to replace it. On a 404 gh prints the error body.
+          sha=$(gh api "$path" --jq .sha 2>/dev/null) || sha=""
+          gh api -X PUT "$path" -f message="hagos-app v$version" \
+            -f content="$(base64 -w0 dist/hagos-app.rb)" ${sha:+-f sha="$sha"} >/dev/null
       # A tag pushed with the workflow's own token starts no new run.
       - name: Push the tag
         if: env.NEW_TAG != ''

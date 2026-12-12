@@ -59,7 +59,7 @@ The screen of an agent comes to the app as lines of text with colors, not as HTM
 
 ## Mac app
 
-A menu bar app for the Mac you sit at. `make mac` builds it and puts it in `~/Applications/Hagos.app` (needs macOS 26 and Swift with the macOS 26 SDK or newer: Xcode or the Command Line Tools). Open it once; **Open at login** in its `⋯` menu starts it with the Mac. It talks to the watch service on this Mac (see the API below), so it needs no Tailscale and no `hagos phone`.
+A menu bar app for the Mac you sit at, for macOS 26 or newer. `brew install haplydev/tap/hagos-app` puts it in `/Applications` and installs the `hagos` cask with it. From the source, `make mac` builds it and puts it in `~/Applications/Hagos.app` (needs Swift with the macOS 26 SDK or newer: Xcode or the Command Line Tools). Keep only one of the two: they are the same app. Open it once; **Open at login** in its `⋯` menu starts it with the Mac. It talks to the watch service on this Mac (see the API below), so it needs no Tailscale and no `hagos phone`.
 
 - **The icon:** the Hagos mark. Its lamp turns blue when an agent needs you.
 - **Status:** click the icon. The machines (online or not, agents, load), then how much of your plan limits is used (5 hours and week, as at the top of `hagos usage`, for this Mac), then the agents by repo, what needs you first, with what they work on and their PR. Click an agent to go to it in Herdr (`hagos go`): the terminal that runs Herdr comes forward.
