@@ -55,6 +55,15 @@ const shellCheck = `<script>
       dock: !$("#dock").hidden && $("#dock").offsetHeight > 0,
       connInDock: !!$("#dock #conn"),
     };
+    // A long name while offline: the name gives way, the bar stays on screen.
+    const name = $("#hubName").textContent;
+    $("#hubName").textContent = "a very long hub name for the work mac in the office ".repeat(3);
+    $("#conn").textContent = "No access";
+    $("#conn").classList.add("show");
+    const box = $("#dock").getBoundingClientRect();
+    out.layout.fits = box.left >= 0 && box.right <= innerWidth && $("#conn").getBoundingClientRect().left >= 0;
+    $("#conn").classList.remove("show");
+    $("#hubName").textContent = name;
     $("#dockMore").click();
     out.more = [...document.querySelectorAll("#sheetBox > button")].map(b => b.textContent);
     $("#sheetNo").click();
@@ -109,6 +118,7 @@ type shellSeen struct {
 		Header     int
 		Dock       bool
 		ConnInDock bool
+		Fits       bool
 	}
 	More                                 []string
 	ShownPolls, HiddenPolls, ResumePolls int
@@ -219,7 +229,7 @@ func TestShellBridge(t *testing.T) {
 		t.Errorf("sent %q, want a switcher request", res.Sent)
 	}
 	// The header gives way to the floating bar at the bottom.
-	if !res.Layout.App || res.Layout.Header > 1 || !res.Layout.Dock || !res.Layout.ConnInDock {
+	if !res.Layout.App || res.Layout.Header > 1 || !res.Layout.Dock || !res.Layout.ConnInDock || !res.Layout.Fits {
 		t.Errorf("layout = %+v, want no header and the floating bar with the connection status", res.Layout)
 	}
 	if got := strings.Join(res.More, "|"); got != "Digestdigest plugin|Reload the appLoads this hub's page again|Use the light themeTheme: auto" {
