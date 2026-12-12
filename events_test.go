@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -343,5 +344,97 @@ func TestDiffEventsMadeAgainInOrder(t *testing.T) {
 	}
 	if !evs[0].At.Equal(born) || !evs[1].At.After(evs[0].At) {
 		t.Errorf("destroyed at %s, started at %s", evs[0].At, evs[1].At)
+	}
+}
+
+// pull_on_merge: once a PR from this machine merges, the watch pulls its
+// base branch in the repo's main checkout, once, also when no plugin wants
+// PR events. Other machines' PRs and repos without it are not pulled.
+func TestPullOnMerge(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("HAGOS_MACHINE", "mac")
+	events.set(map[string][]string{})
+	prs := map[string]ghPR{}
+	asked := 0
+	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
+	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+		asked++
+		out := map[string]ghPR{}
+		for _, b := range branches {
+			out[b] = prs[slug+" "+b]
+		}
+		return out, nil
+	}
+	var pulls []string
+	fail := false
+	defer func(f func(string, string) (bool, error)) { pullBranch = f }(pullBranch)
+	pullBranch = func(primary, branch string) (bool, error) {
+		pulls = append(pulls, primary+" "+branch)
+		if fail {
+			return false, errors.New("main has commits origin does not have")
+		}
+		return true, nil
+	}
+	took := func() string { s := strings.Join(pulls, ", "); pulls = nil; return s }
+
+	a := fleet.RemoteWorktree{Name: "a", Path: "/r/myapp/.worktrees/a", Primary: "/r/myapp", Repo: "myapp", GitHub: "o/myapp", Branch: "you/a"}
+	b := fleet.RemoteWorktree{Name: "b", Path: "/r/myapp/.worktrees/b", Primary: "/r/myapp", Repo: "myapp", GitHub: "o/myapp", Branch: "you/b"}
+	off := fleet.RemoteWorktree{Name: "c", Path: "/r/other/.worktrees/c", Primary: "/r/other", Repo: "other", GitHub: "o/other", Branch: "you/c"}
+	vm := []fleet.MachineState{{Machine: fleet.Machine{Name: "vm-1"}, Online: true}}
+	vm[0].Event.Worktrees = &[]fleet.RemoteWorktree{{Name: "d", Path: "/r/myapp/.worktrees/d", Primary: "/r/myapp", Repo: "myapp", GitHub: "o/myapp", Branch: "you/d"}}
+	local := []fleet.RemoteWorktree{a, b, off}
+	ew := newEventWatcher()
+	ew.pullRepos = map[string]bool{"/r/myapp": true}
+	look := func() { ew.prs = map[string]prLook{}; ew.check(vm, local, nil) } // a minute later
+
+	prs["o/myapp you/a"] = ghPR{Number: 1, State: "OPEN", BaseRefName: "main"}
+	prs["o/myapp you/d"] = ghPR{Number: 4, State: "MERGED", BaseRefName: "main"}
+	prs["o/other you/c"] = ghPR{Number: 3, State: "MERGED", BaseRefName: "main"}
+	look()
+	if asked == 0 {
+		t.Fatal("GitHub was not asked: no plugin wants PR events, but pull_on_merge does")
+	}
+	if got := took(); got != "" {
+		t.Errorf("pulled %q with no PR merged here in a repo with pull_on_merge", got)
+	}
+
+	// a and b merge into main together: one pull.
+	prs["o/myapp you/a"] = ghPR{Number: 1, State: "MERGED", BaseRefName: "main"}
+	prs["o/myapp you/b"] = ghPR{Number: 2, State: "MERGED", BaseRefName: "main"}
+	look()
+	if got := took(); got != "/r/myapp main" {
+		t.Errorf("pulls = %q, want one of main in /r/myapp", got)
+	}
+	// Not again on the next looks, also when the pull failed.
+	look()
+	if got := took(); got != "" {
+		t.Errorf("pulled again: %q", got)
+	}
+
+	// A new PR on b's branch merges into another branch; the pull fails.
+	fail = true
+	prs["o/myapp you/b"] = ghPR{Number: 5, State: "MERGED", BaseRefName: "release"}
+	look()
+	look()
+	if got := took(); got != "/r/myapp release" {
+		t.Errorf("pulls = %q, want one of release", got)
+	}
+
+	// The watch starts again: what merged may have merged while it was off,
+	// so it pulls once more.
+	fail = false
+	ew = newEventWatcher()
+	ew.pullRepos = map[string]bool{"/r/myapp": true}
+	look()
+	if got := took(); got != "/r/myapp main, /r/myapp release" {
+		t.Errorf("pulls after a restart = %q", got)
+	}
+
+	// pull_on_merge = false: GitHub is not asked for it, nothing pulled.
+	ew = newEventWatcher()
+	asked = 0
+	look()
+	if asked != 0 || took() != "" {
+		t.Errorf("GitHub asked %d times, pulled %q without pull_on_merge", asked, pulls)
 	}
 }

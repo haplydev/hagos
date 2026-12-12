@@ -71,12 +71,12 @@ PORT = 3000
 	if cfg.Ports["GLOBAL_PORT"] != 1 || cfg.Ports["PORT"] != 3000 || cfg.Ports["EXTRA"] != 4000 || !cfg.PortsSet {
 		t.Errorf("merged ports: %v set=%v", cfg.Ports, cfg.PortsSet)
 	}
-	if out := Format(cfg); !strings.Contains(out, "auto_ship = \"draft\"\n") || strings.Contains(out, "mise") {
-		t.Errorf("Format (mise is on, so not shown):\n%s", out)
+	if out := Format(cfg); !strings.Contains(out, "auto_ship = \"draft\"\n") || strings.Contains(out, "mise") || strings.Contains(out, "pull_on_merge") {
+		t.Errorf("Format (mise and pull_on_merge are on, so not shown):\n%s", out)
 	}
-	cfg.Mise = false
-	if out := Format(cfg); !strings.Contains(out, "mise = false\n") {
-		t.Errorf("Format with mise = false:\n%s", out)
+	cfg.Mise, cfg.PullOnMerge = false, false
+	if out := Format(cfg); !strings.Contains(out, "mise = false\n") || !strings.Contains(out, "pull_on_merge = false\n") {
+		t.Errorf("Format with mise and pull_on_merge = false:\n%s", out)
 	}
 }
 
