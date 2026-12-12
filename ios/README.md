@@ -30,12 +30,11 @@ git push
 
 The workflows need these GitHub secrets: `MATCH_GIT_PRIVATE_KEY`, `MATCH_PASSWORD`, `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY` (base64 of the `.p8`), and the repo setting "Allow GitHub Actions to create and approve pull requests".
 
-Run the lanes from `ios/` with `BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane <lane>`. Put the API key and your Apple ID (`FASTLANE_APPLE_ID`) in `fastlane/.env` (ignored by git). Once, before the first release:
+Run the lanes from `ios/` with `BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane <lane>`. They log in with the App Store Connect API key, never an Apple ID: put the three `APP_STORE_CONNECT_*` values in `fastlane/.env` (ignored by git). Once, before the first release:
 
-| Lane | What it does |
-|---|---|
-| `create_app` | Registers `dev.hagos.ios` and makes the app in App Store Connect. Logs in with your Apple ID |
-| `certificates` | Makes the App Store profile for `dev.hagos.ios` in the match repo. CI only reads it |
+1. `register`: registers the bundle ID `dev.hagos.ios`.
+2. On [App Store Connect](https://appstoreconnect.apple.com/apps), make the app: + → New App, iOS, name Hagos, English (U.S.), bundle ID `dev.hagos.ios`, SKU `hagos`. Apple's API cannot make apps.
+3. `certificates`: makes the App Store profile for `dev.hagos.ios` in the match repo; it asks for the match password. CI only reads the repo.
 
 To upload from your own Mac instead of CI, after `ios/release`:
 

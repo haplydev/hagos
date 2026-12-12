@@ -1,7 +1,5 @@
 app_identifier("dev.hagos.ios")
-# Your Apple ID, for the lanes that log in (create_app, certificates):
-# FASTLANE_APPLE_ID in fastlane/.env (ignored by git).
-apple_id(ENV["FASTLANE_APPLE_ID"]) if ENV["FASTLANE_APPLE_ID"]
+# No Apple ID: every lane uses the App Store Connect API key.
 
 itc_team_id("453508") # App Store Connect team
 team_id("E898QEXY2Z") # Developer Portal team
