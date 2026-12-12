@@ -84,7 +84,7 @@ hagos --on vm-1 ENG-123        # start work there; list, go, ship ... work as us
 With Homebrew:
 
 ```sh
-brew install haplydev/tap/hagos
+brew install haplydev/tap/hagos   # or hagos-app: the menu bar app too (macOS 26), with hagos
 hagos setup             # skill, Claude Code mods and Herdr scripts; again after each brew upgrade
 hagos watch --install   # once: notifications and local names, at every login
 hagos doctor            # checks the rest

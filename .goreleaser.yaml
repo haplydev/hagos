@@ -1,11 +1,18 @@
 # A Hagos release: Run workflow on Release in the Actions tab, or a tag
 # (v0.1.0), runs .github/workflows/release.yml, which runs this. The
 # source stays here; the builds go to the public
-# haplydev/hagos-releases, and the Homebrew cask to haplydev/homebrew-tap:
+# haplydev/hagos-releases, and the Homebrew casks to haplydev/homebrew-tap:
 #
-#   brew install haplydev/tap/hagos
+#   brew install haplydev/tap/hagos       # the CLI and plugins
+#   brew install haplydev/tap/hagos-app   # the Mac app, and hagos with it
 #
-# Try it without publishing: make release-snapshot (needs goreleaser).
+# The Mac app is not built here: release.yml builds it on a Mac runner
+# (make release-app) into build/app/Hagos.zip, this adds it to the release,
+# and mac/cask.sh writes its cask (GoReleaser's casks cannot have only an
+# app).
+#
+# Try it without publishing: make release-snapshot (needs goreleaser and
+# Xcode).
 version: 2
 
 project_name: hagos
@@ -72,12 +79,19 @@ notarize:
 
 checksum:
   name_template: checksums.txt
+  extra_files:
+    - glob: build/app/Hagos.zip
+      name_template: "hagos-app_{{ .Version }}.zip"
 
 release:
   github:
     owner: haplydev
     name: hagos-releases
   name_template: "Hagos {{ .Version }}"
+  # The Mac app, for both CPUs (make release-app).
+  extra_files:
+    - glob: build/app/Hagos.zip
+      name_template: "hagos-app_{{ .Version }}.zip"
 
 # The notes would list this repo's commits in a public repo. Write them on
 # the release instead.
