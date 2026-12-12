@@ -29,7 +29,7 @@ struct AddHubView: View {
                 }
             }
             Section {
-                TextField("https://mac.tail1234.ts.net:8400", text: $text)
+                TextField("Address", text: $text, prompt: Text(verbatim: "https://mac.tail1234.ts.net:8400").foregroundStyle(.secondary))
                     .keyboardType(.URL)
                     .textContentType(.URL)
                     .textInputAutocapitalization(.never)
