@@ -511,3 +511,44 @@ func TestPoolAskFails(t *testing.T) {
 		t.Errorf("once it answers: ran %q, want destroy", ran)
 	}
 }
+
+// A pool taken out of the config still deletes the machines it made, once
+// they are idle, with the destroy it had when it made them. A record from
+// before records kept it is left alone.
+func TestPoolRemovedFromConfig(t *testing.T) {
+	poolHome(t, "")
+	fp := newFakePool(t, nil)
+	token, in, err := fleet.NewInvite(fleet.Invite{Uses: 1, Pool: "cloud", Group: "cloud"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ans, err := fleet.Join(fleet.Caller{NodeID: "n1", Node: "x"}, "100.64.0.2", fleet.JoinRequest{Token: token, Name: "cloud-abc", User: "dev"}, nil, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := fleet.PoolMachine{Pool: "cloud", Name: "cloud-old", Invite: "y", Created: fp.now}
+	pm := fleet.PoolMachine{Pool: "cloud", Name: "cloud-abc", Invite: in.ID, Created: fp.now, Destroy: "destroy", Idle: "10m"}
+	if err := fleet.UpdatePoolMachines(func(l []fleet.PoolMachine) []fleet.PoolMachine { return append(l, old, pm) }); err != nil {
+		t.Fatal(err)
+	}
+	rows := []fleet.ListRow{{Name: "fix", IsWorktree: true}}
+	fp.views = []fleet.MachineView{{Name: ans.Name, Online: true, Info: &fleet.NodeInfo{}, Rows: &rows}}
+	fp.tick()
+	fp.later(30 * time.Minute)
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 0 {
+		t.Fatalf("with a worktree on it: ran %q, want nothing", ran)
+	}
+	rows = nil
+	fp.tick()
+	fp.later(11 * time.Minute)
+	fp.tick()
+	fp.settle(t)
+	if ran := fp.commands(); len(ran) != 1 || ran[0] != "destroy cloud-abc" {
+		t.Fatalf("idle for 11m: ran %q, want destroy of cloud-abc only", ran)
+	}
+	if left := fleet.PoolMachines(); len(left) != 1 || left[0].Name != "cloud-old" {
+		t.Errorf("left %+v, want only cloud-old, whose record has no destroy", left)
+	}
+}
