@@ -338,6 +338,9 @@ func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[stri
 	if cfg.SelfReview {
 		p += selfReviewTaskNote(cfg.ShipCommand() != "")
 	}
+	if cfg.AutoReview || cfg.ShipCommand() != "" {
+		p += "\n\n" + noAttributionNote
+	}
 	if ship := cfg.ShipCommand(); ship != "" {
 		p += fmt.Sprintf("\n\nWhen you are done, commit your work and run `%s` to push it and open a PR. Each time you come back to this work after that, first run `hagos feedback`: it gives you the new comments people left on the PR, and says when the PR has merge conflicts. Address them. If you change more after the PR is open (review findings, PR comments, merge conflicts), commit it and run `hagos ship` again to push it.", ship)
 	}
@@ -360,6 +363,10 @@ func (t Task) Prompt(cfg config.Config, vars map[string]string, portEnv map[stri
 	}
 	return p
 }
+
+// noAttributionNote keeps model attribution out of commits and PRs. ship
+// takes out what is left (see git.CleanAttribution).
+const noAttributionNote = "Commit messages and PR text must not say a model or tool wrote them: no Co-Authored-By or Generated-by lines for Claude, Codex or any other model, no \"Generated with ...\" line, no session link."
 
 // poolMachineNote tells an agent on a machine a pool made for the work that
 // it may install what it misses: nobody else uses the machine, and nobody

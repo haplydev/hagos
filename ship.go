@@ -86,6 +86,9 @@ func (a *app) ship(args []string) error {
 			return err
 		}
 	}
+	if err := a.cleanAttribution(t, base); err != nil {
+		return err
+	}
 	title, body := a.prText(t, base)
 	if a.o.dryRun {
 		if !newPR {
@@ -149,6 +152,27 @@ func (a *app) ship(args []string) error {
 	}
 	if note != "" {
 		fmt.Println(note)
+	}
+	return nil
+}
+
+// cleanAttribution takes model attribution lines ("Co-Authored-By: Claude",
+// "Generated with ...") out of the commits ship is about to push. Only
+// commits not pushed yet change, so the push needs no force. The automatic
+// review keeps its place: the code is the same.
+func (a *app) cleanAttribution(t *target, base string) error {
+	moved, err := git.CleanAttribution(t.path, t.branch, base, a.o.dryRun)
+	if err != nil || len(moved) == 0 {
+		return err
+	}
+	if a.o.dryRun {
+		fmt.Printf("would take model attribution lines out of %s\n", config.Plural(len(moved), "commit"))
+		return nil
+	}
+	fmt.Printf("Took model attribution lines out of %s.\n", config.Plural(len(moved), "commit"))
+	if st := loadAuto(t.path); moved[st.ReviewedHead] != "" {
+		st.ReviewedHead = moved[st.ReviewedHead]
+		saveAuto(t.path, st)
 	}
 	return nil
 }
@@ -239,7 +263,7 @@ func (a *app) buildPRText(t *target, base, agentTitle, agentBody string, wrote b
 		fmt.Fprintf(&body, "Fixes %s\n\n", issue.ID)
 	}
 	if wrote {
-		body.WriteString(agentBody)
+		body.WriteString(git.StripAttribution(agentBody, false))
 		body.WriteString("\n")
 	} else {
 		body.WriteString("## Changes\n\n")
