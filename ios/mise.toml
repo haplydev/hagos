@@ -1,0 +1,4 @@
+# Ruby for fastlane (ios/fastlane), only in ios/. The repo's own tools are
+# in ../mise.toml.
+[tools]
+ruby = "3.4.10"
