@@ -536,8 +536,8 @@ type eventWatcher struct {
 	gcAt      time.Time
 
 	// pull_on_merge: pullRepos are the main checkouts on this machine whose
-	// repo has it, pulled the merged PRs (repo#number) whose base branch
-	// was pulled already.
+	// repo has it; pulled are the merged PRs (repo#number) whose base
+	// branch was pulled already.
 	pullRepos   map[string]bool
 	pullReposAt time.Time
 	pulled      map[string]bool
@@ -651,10 +651,12 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	if err := saveEventState(st); err != nil {
 		ew.warnOnce("events: could not keep the state: " + err.Error())
 	}
+	// Before auto gc, so it does not remove the branch while git fetches
+	// in the same repo.
+	ew.pullMerged(cur)
 	// After the merged event: the next look finds the worktree gone and
 	// says destroyed.
 	ew.autoGC(cur)
-	ew.pullMerged(cur)
 }
 
 // pullMerged pulls the base branch of each PR from this machine that merged
