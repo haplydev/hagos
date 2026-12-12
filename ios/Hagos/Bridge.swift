@@ -24,7 +24,7 @@ nonisolated enum Bridge {
     }
 
     enum Refusal: Error, Equatable, Sendable {
-        case malformed, tooBig, unknown(String), wrongFrame
+        case malformed, tooBig, unknown(String)
     }
 
     /// Reads a message from a page. Unknown types and odd shapes are

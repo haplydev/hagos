@@ -89,6 +89,7 @@ func TestHubName(t *testing.T) {
 	for _, tt := range []struct{ in, want string }{
 		{"work", "work"},
 		{"  home   mac \t", "home mac"},
+		{"home\nmac\u2028x", "home mac x"},
 		{"a\x00b\x1b[31mc", "ab[31mc"},
 		{"bad‮gnp.exe", "badgnp.exe"},
 		{"x\xffy", "xy"},

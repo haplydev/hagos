@@ -40,18 +40,19 @@ func (rm *Server) handleHub(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(HubInfo{App: "hagos", Name: name, Version: rm.deps.Version, Features: []string{}})
 }
 
-// hubName is s as plain text of at most maxHubName characters: no control
-// or format characters (which could reorder text), spaces collapsed.
+// hubName is s as one line of plain text of at most maxHubName characters:
+// spaces and line breaks become one space, and control and format
+// characters (which could reorder text) go.
 func hubName(s string) string {
 	var b strings.Builder
 	n := 0
 	space := false
 	for _, c := range strings.TrimSpace(s) {
-		if c == unicode.ReplacementChar || unicode.Is(unicode.Cc, c) || unicode.Is(unicode.Cf, c) {
-			continue
-		}
 		if unicode.IsSpace(c) {
 			space = true
+			continue
+		}
+		if c == unicode.ReplacementChar || unicode.Is(unicode.Cc, c) || unicode.Is(unicode.Cf, c) {
 			continue
 		}
 		if n >= maxHubName {

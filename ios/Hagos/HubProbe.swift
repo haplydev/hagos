@@ -136,12 +136,9 @@ nonisolated func plainText(_ s: String, max: Int) -> String {
     var out = ""
     var space = false
     for c in s.unicodeScalars {
-        let p = c.properties.generalCategory
-        if p == .control || p == .format || c == "\u{FFFD}" || p == .lineSeparator || p == .paragraphSeparator {
-            if p == .lineSeparator || p == .paragraphSeparator || c == "\n" || c == "\t" || c == "\r" { space = true }
-            continue
-        }
         if c.properties.isWhitespace { space = true; continue }
+        let p = c.properties.generalCategory
+        if p == .control || p == .format || c == "\u{FFFD}" { continue }
         if space && !out.isEmpty { out.unicodeScalars.append(" ") }
         space = false
         out.unicodeScalars.append(c)
