@@ -66,9 +66,10 @@ Anyone can mention a user on a public repo, and anyone with triage rights can as
 
 ## Polling
 
-- `GET /notifications?participating=true`, with the `Last-Modified` of the last answer as `If-Modified-Since`. No change gives 304, which does not count against the rate limit. Every `max(poll, X-Poll-Interval)` seconds; GitHub asks clients to obey that header.
+- `GET /notifications?participating=true`, with the `Last-Modified` of the last answer as `If-Modified-Since`. No change gives 304, which does not count against the rate limit. Every `max(poll, X-Poll-Interval)` seconds; GitHub asks clients to obey that header. Check in step 1 that assignments and review requests come with `participating=true`; else poll without it and filter.
 - Only threads with reason `mention`, `assign` or `review_requested` count. GitHub keeps a thread's reason ("it stays mention whether or not you're mentioned again"), so the reason does not say *what* is new. The plugin reads the thread's comments since its last look at that thread (`?since=`), and the issue's timeline for assignments, and finds the new mentions there.
 - It marks a thread read (`PATCH /notifications/threads/{id}`) after it printed the start lines. A crash in between gives the thread again next round; the key (below) stops a second start.
+- **A 304 brings nothing back.** What the plugin could not do yet (the agent is busy, a GitHub call failed, `max_per_hour`) stays in its state file and is tried each round, until it is done or a day old. Then 😕 and a notification on the hub.
 - A repo the hub has no checkout of: 😕 and a reply "this repo is not on the hub". The repo list comes from `hagos repos -o json`, and `repos = [...]` can cut it, as in inbox.
 - **First run:** notes the time, starts nothing old. After that, a Mac that slept catches up when it wakes.
 - **Cost:** one call per round when nothing is new. Per new mention: the comments, the permission check (cached for 10 minutes), the reactions.
@@ -78,7 +79,8 @@ Anyone can mention a user on a public repo, and anyone with triage rights can as
 - **Keys.** Each start has a key: `owner/name#12 c<comment id>`, `owner/name#12 assigned <event id>`. Core keeps the last 1000 keys per plugin, so a restart, a retry or a notification seen twice starts nothing twice. Editing a comment does not start it again.
 - **Inbox and the bot on one issue.** Both check `hagos list -o json` for work on the issue, but work still in the queue isn't there. So both also read `hagos queue list -o json`. (Inbox lacks this today; fix it in step 2.) Don't turn on inbox's `assigned` for issues you assign to the bot; it means assigned to you.
 - **Two hubs with one bot token** would both start each request. One hub per bot; `doctor` can't see the other hub, so the README says it.
-- **A flood** (50 mentions, a script gone wrong): at most `max_per_hour` starts (default 10). The rest waits for the next hour, with one notification on the hub. The queue limits what runs at once, as for all work.
+- **One issue, several triggers** in one round (assigned and mentioned in the body): one start. The body's key is `owner/name#12 body`.
+- **A flood** (50 mentions, a script gone wrong): at most `max_per_hour` starts (default 10). The rest waits in the state file for the next hour, with one notification on the hub. The queue limits what runs at once, as for all work.
 
 ## Answers on GitHub
 
@@ -86,7 +88,7 @@ The bot answers with reactions, like reviewplease, and comments only when it has
 
 - 👀 on the comment (or the issue, for an assignment) when the plugin takes it: it printed the start line, or handed the comment to an agent. Work that waits in the queue shows 👀 at once.
 - 🚀 when it has a PR (`pr` event), or for a PR mention when the agent is done with its turn (`done` event). For an issue, GitHub already links the PR from the issue (`Fixes #12`).
-- 😕 and a short comment when it refuses (another person's PR, a fork, a repo not on the hub, autonomy too low) or the start failed (`failed`). The comment says what to do, not the error: the error has paths of the hub, and goes to the hub as a notification.
+- 😕 and a short comment when it refuses (another person's PR, a fork, a repo not on the hub, autonomy too low) or the start failed (`failed`). The comment is fixed text that says what to do, never the requester's words, and not the error: the error has paths of the hub, and goes to the hub as a notification.
 
 Every comment the bot posts ends with `<!-- hagos:reply -->`. So `hagos feedback` leaves them out (today bots' comments get through), and the bot does not read its own.
 
@@ -120,7 +122,7 @@ max_per_hour = 10        # starts; the default
 1. **Setup, doctor, check.** `setup`, `doctor`, and `hagos plugin bot check`: what the notifications of the last 24 hours would start, and why it skips the rest. Starts and posts nothing. Tests with a fake GitHub (an `httptest` server), as the other plugins test.
 2. **Issues.** Assign and mention on issues, `split`, the reactions and refusals, `allow`, `max_per_hour`. The queue check in inbox too. README and plugins.md.
 3. **PRs.** Mention on a PR: `hagos feedback` to the worktree, or a new worktree on the PR's branch. `hagos feedback` works on this machine only; work on a fleet machine needs `feedback name@machine` first, or the bot refuses that case with a reply.
-4. **Reviews.** A review request to the bot, or `@hagos-bot review`: work on the PR's branch with a review prompt, as renovate's `review_requests` does. On the `review` event the plugin reads `hagos review <name> --show -o json` and posts the findings as one review from the bot, `COMMENT` only (never approve or request changes), each finding on its line when `where` is in the diff, else in the summary.
+4. **Reviews.** A review request to the bot, or `@hagos-bot review`: a worktree on the PR's branch, as renovate's `review_requests` makes, where `hagos review` runs (core's reviewer, which writes `.hagos/review.md`). Find out in this step if that worktree needs an author agent at all. On the `review` event the plugin reads `hagos review <name> --show -o json` and posts the findings as one review from the bot, `COMMENT` only (never approve or request changes), each finding on its line when `where` is in the diff, else in the summary.
 5. **Later, its own plan: the bot does the work.** The agent pushes and opens PRs as hagos-bot. Then you can approve its PRs (GitHub won't let you approve your own), and "your PRs" and "the agent's PRs" are two things. Needs: `someoneElses` in `ship.go` (the one place that decides whose PR it is) counts the bot as you; the agent's `gh` and `git push` use the bot's token (`GH_TOKEN`); the bot needs write on the repo; `auto_merge` and branch protection read again. Also answers to questions: post the agent's `last_reply` as the bot.
 
 ## From reviewplease
