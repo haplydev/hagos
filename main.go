@@ -1436,7 +1436,11 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 			hooks.trust(a.r.Primary, p, true)
 		}
 	}
-	args = append([]string{}, extra...)
+	args = []string{}
+	if h.Args != nil {
+		args = append(args, h.Args()...)
+	}
+	args = append(args, extra...)
 	if prompt != "" {
 		// herdr refuses agent arguments with newlines, so send one line.
 		line := strings.Join(strings.Fields(prompt), " ")

@@ -38,7 +38,8 @@ type Harness struct {
 	Effort    func(string) []string // the CLI arguments for an effort
 	Models    func() []string       // the models the phone suggests, as provider/model
 
-	PromptFlag string // the flag before the first prompt; "": it is the last argument
+	PromptFlag string          // the flag before the first prompt; "": it is the last argument
+	Args       func() []string // arguments it always gets, before agent_args; nil: none
 
 	// SkillDir is where it reads user skills, from home. When SetupDir (from
 	// home) is set, the skill is only installed once that folder is there:
@@ -99,6 +100,7 @@ var harnesses = []Harness{
 		Efforts:  func() []string { return CodexChoices().Efforts },
 		Effort:   func(e string) []string { return []string{"-c", "model_reasoning_effort=" + e} },
 		Models:   func() []string { return CodexChoices().Models },
+		Args:     CodexArgs,
 		SkillDir: ".codex/skills", SetupDir: ".codex",
 		RexApp: "codex",
 	},

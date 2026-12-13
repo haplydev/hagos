@@ -152,12 +152,7 @@ var codexCache struct {
 // keeps in ~/.codex/models_cache.json. The file is large and the phone asks
 // often, so it is read again only when it changes.
 func CodexChoices() AgentChoices {
-	home := os.Getenv("CODEX_HOME")
-	if home == "" {
-		h, _ := os.UserHomeDir()
-		home = filepath.Join(h, ".codex")
-	}
-	path := filepath.Join(home, "models_cache.json")
+	path := filepath.Join(codexHome(), "models_cache.json")
 	fallback := AgentChoices{Efforts: codexEfforts}
 	st, err := os.Stat(path)
 	if err != nil {
