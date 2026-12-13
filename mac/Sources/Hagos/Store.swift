@@ -106,6 +106,8 @@ final class Store {
         do {
             try await client.addDraft(text: text)
             return nil
+        } catch Client.Failure.http(404, _) {
+            return "This watch service has no drafts yet. Update Hagos and restart it (hagos watch --install)."
         } catch {
             return error.localizedDescription
         }

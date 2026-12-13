@@ -2,8 +2,9 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// What the prompter holds between openings: the draft stays when you close
-/// it, so a long dictated idea is not lost to a stray Esc.
+/// What the prompter holds between openings: the text stays when you close
+/// it, so a long dictated idea is not lost to a stray Esc. (⌘S keeps it as
+/// a draft on the hub, for later: hagos drafts.)
 @MainActor @Observable
 final class PrompterModel {
     var text = ""
@@ -37,7 +38,7 @@ final class PrompterModel {
         return Self.join(text, heard)
     }
 
-    /// Commits dictated text into the draft.
+    /// Commits dictated text into the text.
     func takeDictation() {
         let heard = dictation.final
         guard !heard.isEmpty else { return }
@@ -155,7 +156,7 @@ struct PrompterView: View {
         .animation(Theme.snappy, value: model.dictation.listening)
         .animation(Theme.snappy, value: model.error)
         .onChange(of: model.dictation.final) { _, _ in
-            // Final words go in the draft at once, so you can edit them.
+            // Final words go in the text at once, so you can edit them.
             model.takeDictation()
         }
     }

@@ -145,3 +145,16 @@ func TestDraftStart(t *testing.T) {
 		t.Errorf("start again: %v, ran %d", err, len(ran))
 	}
 }
+
+// Inside an agent's worktree, a draft is not a child start.
+func TestDraftIsNotAStart(t *testing.T) {
+	for _, argv := range [][]string{{"draft", "an", "idea"}, {"drafts"}, {"drafts", "start", "3"}} {
+		o, err := parseArgs(argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if isStart(o) {
+			t.Errorf("%q is a start", argv)
+		}
+	}
+}
