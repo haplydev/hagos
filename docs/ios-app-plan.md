@@ -1,6 +1,6 @@
 # Plan: an iOS app for more than one hub
 
-Written 2026-12-12. One iPhone app for a work Mac and a home Mac. Switch between them, see which needs you and tap a notification to go straight to the right agent. Each Mac serves its own [phone app](local-names-and-phone.md#phone), so `make install` updates its screens without an iOS release.
+Written 2026-12-12. One iPhone app (it runs on iPad too) for a work Mac and a home Mac. Switch between them, see which needs you and tap a notification to go straight to the right agent. Each Mac serves its own [phone app](local-names-and-phone.md#phone), so `make install` updates its screens without an iOS release.
 
 A **hub** is one machine whose watch service serves `hagos phone`. Its fleet already shows up inside it. Add each independent hub once, regardless of how many machines it follows.
 
@@ -202,6 +202,6 @@ A later native Watch app could show agents that need you, their last lines and a
 
 ## Open questions
 
-1. Which two hubs and tailnets should the first device test cover? Is iOS 26 a suitable minimum for the phones in use?
+1. Which two hubs and tailnets should the first device test cover? Is iOS 26 a suitable minimum for the phones in use? (2026-12-13: no, the minimum is now iOS 17.5, for an iPad from 2018 that stops at iPadOS 17.7. The hub's page needs Safari 17.5 for `light-dark()`.)
 2. ~~Which paid Apple Developer team and bundle ID should sign the app?~~ Sillyfie's team (`E898QEXY2Z`) and `dev.hagos.ios` (2026-12-12).
 3. Can each hub be trusted with a key for that app, or does one need to wait for a relay? The switcher works either way.
