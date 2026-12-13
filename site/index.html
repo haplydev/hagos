@@ -368,6 +368,12 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .tree .lamp { width: 8px; height: 8px; }
 .tree p { margin: 10px 0 0; padding-top: 16px; border-top: 1px solid var(--bezel); }
 
+/* you talk, agents type */
+.split.talk { margin-top: 44px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
+.talk .facts { margin-top: 0; }
+.talk .term { min-height: 450px; font-size: 12.5px; }
+.talk .term .you { color: var(--t-blue); }
+
 /* database isolation */
 .split.db { margin-top: 44px; grid-template-columns: minmax(0, .9fr) minmax(0, 1.3fr); gap: 44px; }
 .facts { list-style: none; margin: 28px 0 0; padding: 0; }
@@ -494,7 +500,7 @@ footer .r a:hover { color: var(--amber); }
   .stage { padding-right: 0; min-height: 0; }
   .stage .phone { display: none; }
   .rp-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
-  .split, .show .panel, .split.db { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+  .split, .show .panel, .split.db, .split.talk { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hx { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .split.fleet { grid-template-columns: minmax(0, 1fr); }
@@ -610,7 +616,7 @@ footer .r a:hover { color: var(--amber); }
         <h1>One worktree <em>per task.</em></h1>
       </div>
       <div>
-        <p class="lead">Run coding agents side by side in the same repo. Hagos gives each task its own branch, ports, environment and local HTTPS address.</p>
+        <p class="lead">Run coding agents side by side in the same repo. Hagos gives each task its own branch, ports, environment and local HTTPS address. The agents run Hagos themselves, so you mostly start work and answer.</p>
         <div class="cta">
           <a class="btn" href="#build">Build your own <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
           <a class="btn out" href="#how">How it works</a>
@@ -667,9 +673,9 @@ footer .r a:hover { color: var(--amber); }
 <main>
 <section id="screens" class="band-alt">
   <div class="wrap">
-    <span class="plate">Two screens</span>
-    <h2>Start in the terminal. Answer from the couch.</h2>
-    <p class="sub">Hagos opens each task in <a href="https://herdr.dev">Herdr</a> with dedicated agent, shell and live diff tabs. The same agents show up on your phone a second later, with their PR status, review findings and logs.</p>
+    <span class="plate">Terminal, app and cloud</span>
+    <h2>TUI, app or cloud? Get all three.</h2>
+    <p class="sub">People argue about which is best. With Hagos you don't pick. Each task opens in <a href="https://herdr.dev">Herdr</a> with agent, shell and live diff tabs. The same agents show up in the phone app a second later, with their PR status, review findings and logs. And the work runs on this Mac, or on <a href="#anywhere">cloud machines</a> that boot when work waits.</p>
     <div class="stage">
       <div class="win">
         <div class="bar"><i></i><i></i><i></i><span class="t">herdr — myapp</span></div>
@@ -751,6 +757,27 @@ footer .r a:hover { color: var(--amber); }
       <div class="panel">
         <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t" id="showTitle">hagos list</span></div><div class="term" id="showTerm" role="tabpanel"></div></div>
         <div class="why" id="showWhy"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="talk" class="band-alt">
+  <div class="wrap">
+    <span class="plate">You talk, agents type</span>
+    <h2>The agents run Hagos themselves</h2>
+    <p class="sub">You don't need to learn 34 commands. Each agent gets a Hagos skill and knows how to ship, read PR comments, start its dev server and put screenshots in the PR. You start the work and answer in plain words, from the terminal or your phone.</p>
+    <div class="split talk">
+      <ul class="facts">
+        <li><span class="lamp blue"></span><span><b>You start it.</b> <code>hagos ENG-123</code> in a terminal, a tap on the phone, 👀 on a Slack thread, or an <code>agent</code> label on a GitHub issue.</span></li>
+        <li><span class="lamp blue"></span><span><b>You answer in plain words.</b> "Ship it." "Fix the review." "Add a screenshot to the PR." "Destroy yourself." Or tap 1 on the phone to say yes.</span></li>
+        <li><span class="lamp green"></span><span><b>The agent runs the commands.</b> It runs <code>hagos ship</code> when it is done, which asks it for a self review and a PR text first. It runs <code>hagos feedback</code> each time it comes back, and fixes what reviewers wrote.</span></li>
+        <li><span class="lamp green"></span><span><b>Big tasks too.</b> An agent can split work into child worktrees and wait for them, or start a fix in your own library when the bug is there.</span></li>
+        <li><span class="lamp amber"></span><span><b>Or nobody types.</b> With <code>auto_review</code>, <code>auto_pr_feedback</code> and <code>auto_merge</code>, the watch service takes work from issue to merged PR. <a href="#autonomy">Your autonomy level</a> sets the limit.</span></li>
+      </ul>
+      <div class="win">
+        <div class="bar"><i></i><i></i><i></i><span class="t">claude — eng-123</span></div>
+        <div class="term" id="talkTerm" aria-label="An agent running hagos commands by itself"></div>
       </div>
     </div>
   </div>
@@ -1196,7 +1223,7 @@ auto_merge       = <span class="n">true</span></pre>
   <div class="wrap">
     <span class="plate">CLI reference</span>
     <h2>The commands</h2>
-    <p class="sub">Inside a worktree, leave out the name. Outside, you get a picker with a live preview of each agent.</p>
+    <p class="sub">You need few of these yourself: agents run <code>ship</code>, <code>feedback</code>, <code>dev</code> and <code>upload</code> on their own. Inside a worktree, leave out the name. Outside, you get a picker with a live preview of each agent.</p>
     <div class="cmds">
       <div><code>hagos ENG-123</code><span>New worktree and agent for an issue</span></div>
       <div><code>hagos -H codex -m openai/…</code><span>Pick any harness, model and effort</span></div>
@@ -1515,7 +1542,7 @@ const SHOW = {
     ],
     h: "A second opinion, built in",
     p: "A different model reads the branch and the issue, changes no code, and writes its findings. Then the author fixes them.",
-    li: ["Codex reviews Claude, or the other way", "<code>auto_review</code> reviews every new commit", "Re-reviews check which findings were fixed"],
+    li: ["Say \"fix the review\" and the agent reads it", "Codex reviews Claude, or the other way", "<code>auto_review</code> reviews every new commit", "Re-reviews check which findings were fixed"],
   },
   dev: {
     lines: [
@@ -1558,7 +1585,7 @@ comment is handled and the agent is done.`, 300],
     ],
     h: "A PR worth reading",
     p: "Before opening a PR, the agent self-reviews its diff against common pitfalls, simplifies, and writes a clear Summary, Evidence and Merge Danger.",
-    li: ["Links the issue, so Linear, Sentry and GitHub close it", "Re-running pushes fixes, posts thread replies and updates the PR text", "<code>auto_merge</code> squashes once checks, reviews and comments settle", "<code>autonomy</code> per repo: <code>local</code>, <code>draft</code>, <code>pr</code> or <code>automerge</code>"],
+    li: ["The agent runs it itself when it is done", "Links the issue, so Linear, Sentry and GitHub close it", "Re-running pushes fixes, posts thread replies and updates the PR text", "<code>auto_merge</code> squashes once checks, reviews and comments settle", "<code>autonomy</code> per repo: <code>local</code>, <code>draft</code>, <code>pr</code> or <code>automerge</code>"],
   },
   feedback: {
     lines: [
@@ -1574,7 +1601,7 @@ It fixes, commits and runs hagos ship, which pushes and posts its replies.`, 400
     ],
     h: "Comments and conflicts, handled",
     p: "Hands unresolved review threads, PR comments and merge conflicts to the agent that wrote the code, or does it automatically with <code>auto_pr_feedback</code>.",
-    li: ["Picks up your comments, teammates' and review bots'", "Resolves merge conflicts with <code>git merge origin/main</code>", "Replies are posted only after the fix is pushed"],
+    li: ["The agent runs it each time it comes back to the work", "Picks up your comments, teammates' and review bots'", "Resolves merge conflicts with <code>git merge origin/main</code>", "Replies are posted only after the fix is pushed"],
   },
   share: {
     lines: [
@@ -1605,6 +1632,39 @@ new MutationObserver(() => {
 }).observe($("#showTerm"), { childList: true, subtree: true });
 $(".seg").addEventListener("click", e => { const b = e.target.closest("button"); if (b) show(b.dataset.t); });
 onView($("#show"), () => show("list"));
+
+// you talk, agents type: the agent's pane, where the prompts come from you,
+// from hagos and from the watch service, and the agent runs the commands.
+onView($("#talkTerm"), () => {
+  const from = (text, who) => [`<span class="you">› ${text}</span>`, `<span class="c-f">  ↳ ${who}</span>`];
+  const run = cmd => `<span class="c-g">⏺</span> <span class="bold">Bash</span>(${cmd})`;
+  const out = text => `  <span class="c-f">⎿</span>  ${text}`;
+  const say = text => `<span class="c-g">⏺</span> ${text}`;
+  const lines = [
+    ...from("Fix checkout totals with discounts (ENG-123)", "sent by hagos ENG-123"),
+    say("Fixed the double discount in totals.ts, with a test."),
+    run("hagos ship"),
+    out(`Opened a PR: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`),
+    "",
+    ...from("Add before and after screenshots to the PR", "you, from the phone"),
+    run("hagos dev --no-open"),
+    out(`<span class="c-b">https://eng-123.myapp.local</span> is up`),
+    run("hagos upload before.png after.png"),
+    run("hagos ship"),
+    out("Updated the PR title and body from .hagos/pr.md."),
+    "",
+    ...from("People left comments on your pull request…", "the watch service"),
+    run("hagos feedback"),
+    out("2 new comments on #412"),
+    say("Fixed both, and wrote my replies."),
+    run("hagos ship"),
+    out(`Pushed. The PR is already open: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`),
+    out(`Posted 2 replies on <span class="c-b">https://github.com/acme/myapp/pull/412</span>`),
+  ];
+  // The last step stops play from adding a shell prompt; this is the agent's pane.
+  const token = {};
+  play($("#talkTerm"), [...lines.map(l => [l, l.startsWith('<span class="you">') ? 500 : 260]), () => token.stop = true], token);
+});
 
 // phone: the task box types, the 1 key gets pressed, a notification drops in.
 onView($("#phone"), async () => {
