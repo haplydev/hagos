@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // hagos usage: tokens, cost and plan limits of the coding agents on this
@@ -412,13 +413,7 @@ func ClaudeConfigDir() string {
 }
 
 // CodexHome returns $CODEX_HOME or ~/.codex.
-func CodexHome() string {
-	if d := os.Getenv("CODEX_HOME"); d != "" {
-		return d
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".codex")
-}
+func CodexHome() string { return harness.CodexHome() }
 
 // Source describes a directory of agent session logs to parse.
 type Source struct {

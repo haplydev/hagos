@@ -1737,6 +1737,13 @@ func TestLongPromptGoesInAFile(t *testing.T) {
 	if _, args, _ := a.agentStart("agy", nil, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "-i Fix the bug." {
 		t.Errorf("agy: %q", args)
 	}
+	// Codex gets its own arguments first (a Codex that knows the setting).
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, args, _ := a.agentStart("codex", []string{"--model", "gpt-6"}, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "-c tui.collapse_turn_details=false --model gpt-6 Fix the bug." {
+		t.Errorf("codex: %q", args)
+	}
 	long := "Work on ENG-1.\n\n" + strings.Repeat("Some context about ports and the review. ", 40)
 	name, args, typed := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, "w1:p1", "eng-1", long)
 	if typed != args[len(args)-1] {
