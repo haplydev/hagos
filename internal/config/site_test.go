@@ -2,9 +2,15 @@ package config
 
 import (
 	"fmt"
+	"html"
 	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // The site's Autonomy section shows what hagos config prints for each
@@ -49,5 +55,42 @@ func TestSiteAutonomyText(t *testing.T) {
 		if want := fmt.Sprintf("if (i < %d) over.push(`%s ", n, key); !strings.Contains(site, want) {
 			t.Errorf("site/index.html should show the %s line for the %d lowest levels: %q", key, n, want)
 		}
+	}
+}
+
+// The site's reviewplease section shows a config.toml. Load it as Hagos
+// would, so a renamed or removed key breaks this test, not the reader's
+// config.
+func TestSiteReviewpleaseConfig(t *testing.T) {
+	data, err := os.ReadFile("../../site/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(string(data), `<section id="reviewplease"`)
+	if !ok {
+		t.Fatal(`site/index.html has no <section id="reviewplease">`)
+	}
+	_, block, ok := strings.Cut(section, `<pre class="code">`)
+	if !ok {
+		t.Fatal("the reviewplease section has no config block")
+	}
+	block, _, _ = strings.Cut(block, "</pre>")
+	text := html.UnescapeString(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(block, ""))
+
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "hagos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "hagos", "config.toml"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	cfg, err := Load(&git.Repo{Primary: repo, Checkout: repo, Name: "myapp"})
+	if err != nil {
+		t.Fatalf("the site's reviewplease config does not load: %v\n%s", err, text)
+	}
+	if cfg.Autonomy != "pr" || !cfg.AutoPRFeedback || !slices.Equal(cfg.PRFeedbackBots, []string{"my-reviewplease"}) {
+		t.Errorf("autonomy %q, auto_pr_feedback %v, pr_feedback_bots %v; want pr, true, [my-reviewplease]", cfg.Autonomy, cfg.AutoPRFeedback, cfg.PRFeedbackBots)
 	}
 }
