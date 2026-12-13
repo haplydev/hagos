@@ -1,0 +1,9 @@
+Claude          https://claude.com/icon.svg
+Codex           https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/codex-color.svg (see LICENSE-Codex.txt)
+Pi              https://pi.dev/logo-auto.svg
+Antigravity     https://antigravity.google/favicon.svg
+Herdr           https://herdr.dev/live/icons/herdr.png
+Slack           https://a.slack-edge.com/80588/marketing/img/meta/slack_hash_256.png
+
+Linear, Sentry, GitHub and Renovate
+https://github.com/simple-icons/simple-icons/tree/16.40.0/icons (CC0)

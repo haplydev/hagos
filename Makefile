@@ -97,8 +97,7 @@ fmt:
 	gofmt -l -w .
 
 # The site's share image (og:image), drawn from assets/og-image.html with Chrome.
-# It loads its fonts from Google Fonts: without network the PNG gets fallback
-# fonts, so look at it before you commit it.
+# It uses the same local fonts and icons as the homepage.
 CHROME ?= /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
 og-image:
 	@test -x "$(CHROME)" || { echo "Chrome not found at $(CHROME); set CHROME to your Chrome binary"; exit 1; }
