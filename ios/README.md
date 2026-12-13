@@ -7,7 +7,7 @@ make ios        # build for the Simulator
 make ios-test   # the Swift tests, on the Simulator IOS_SIM (default "iPhone 17")
 ```
 
-Needs full Xcode with an iOS 26 Simulator. The app runs on iPhone and iPad with iOS or iPadOS 17 or newer, so an iPad that stopped at iPadOS 17 (like the 2018 iPad) can run it. On iPad it turns with all four sides up. Not part of `make check` or CI yet. SwiftUI, UIKit and WebKit, no packages. The project uses synchronized folders: a new file in `Hagos/` or `HagosTests/` is in the build without touching the project file.
+Needs full Xcode with an iOS 26 Simulator. The app runs on iPhone and iPad with iOS or iPadOS 17.5 or newer (the hub's page needs Safari 17.5 for its colours), so an iPad that stopped at iPadOS 17.7 (like the 2018 iPad) can run it. On iPad it turns with all four sides up. Not part of `make check` or CI yet. SwiftUI, UIKit and WebKit, no packages. The project uses synchronized folders: a new file in `Hagos/` or `HagosTests/` is in the build without touching the project file.
 
 ## Signing for a phone
 

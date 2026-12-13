@@ -67,6 +67,9 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
     nonisolated(unsafe) private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "dev.hagos.scanner")
     private var preview: AVCaptureVideoPreviewLayer?
+    // Keeps the preview level when the device turns, as on an iPad in landscape.
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
     private var done = false
 
     override func viewDidLoad() {
@@ -85,6 +88,19 @@ final class ScannerController: UIViewController, AVCaptureMetadataOutputObjectsD
         layer.videoGravity = .resizeAspectFill
         view.layer.addSublayer(layer)
         preview = layer
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+        rotation = coordinator
+        levelPreview()
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview) { [weak self] _, _ in
+            Task { @MainActor in self?.levelPreview() }
+        }
+    }
+
+    private func levelPreview() {
+        guard let angle = rotation?.videoRotationAngleForHorizonLevelPreview,
+              let connection = preview?.connection,
+              connection.isVideoRotationAngleSupported(angle) else { return }
+        connection.videoRotationAngle = angle
     }
 
     override func viewDidLayoutSubviews() {
