@@ -62,7 +62,7 @@ func newPromptMux(status string) *promptMux {
 // take one.
 func TestPromptRefuses(t *testing.T) {
 	wt := t.TempDir()
-	tg := &target{path: filepath.Join(wt, "eng-1"), branch: "you/eng-1", ws: "w1", repo: &git.Repo{}}
+	tg := &target{path: filepath.Join(wt, "eng-1"), branch: "you/eng-1", ws: "w1", repo: &git.Repo{Name: "myapp"}}
 	for _, c := range []struct {
 		status, here, want string
 	}{
@@ -81,7 +81,7 @@ func TestPromptRefuses(t *testing.T) {
 		}
 	}
 	none := &app{h: &promptMux{}}
-	if err := none.promptAgent(tg, "explain it", false); err == nil || !strings.Contains(err.Error(), "no agent runs in eng-1") {
+	if err := none.promptAgent(tg, "explain it", false); err == nil || !strings.Contains(err.Error(), "no agent runs in eng-1; start one with: hagos -r myapp -b you/eng-1") {
 		t.Errorf("no agent: err = %v", err)
 	}
 }
