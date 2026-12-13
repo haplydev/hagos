@@ -68,6 +68,18 @@ func (a *app) promptCmd(args []string) error {
 	return a.promptAgent(t, text, a.o.wait)
 }
 
+// restartCommand is the command that starts an agent again in t's worktree.
+// -b adds branch_prefix to a name without a slash, unless --base is
+// origin/<name>: so a branch like fix-login gets that --base, and the name
+// stays as it is.
+func restartCommand(t *target) string {
+	cmd := "hagos -r " + t.repo.Name + " -b " + t.branch
+	if !strings.Contains(t.branch, "/") {
+		cmd += " --base origin/" + t.branch
+	}
+	return cmd
+}
+
 // promptAgent sends text to t's author agent. It refuses when that agent
 // is busy, since the text would land in the middle of its turn. Messages
 // go to stderr, so stdout is only the reply.
@@ -76,7 +88,7 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 	author := a.authorAgent(t, "")
 	switch {
 	case author == nil:
-		return fmt.Errorf("no agent runs in %s; start one with: Hagos %s", name, t.branch)
+		return fmt.Errorf("no agent runs in %s; start one with: %s", name, restartCommand(t))
 	case a.isCaller(author):
 		return fmt.Errorf("you are the agent in %s; a prompt to yourself would only wait for you", name)
 	case author.AgentStatus == "working":

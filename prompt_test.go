@@ -62,7 +62,7 @@ func newPromptMux(status string) *promptMux {
 // take one.
 func TestPromptRefuses(t *testing.T) {
 	wt := t.TempDir()
-	tg := &target{path: filepath.Join(wt, "eng-1"), branch: "you/eng-1", ws: "w1", repo: &git.Repo{}}
+	tg := &target{path: filepath.Join(wt, "eng-1"), branch: "you/eng-1", ws: "w1", repo: &git.Repo{Name: "myapp"}}
 	for _, c := range []struct {
 		status, here, want string
 	}{
@@ -81,7 +81,7 @@ func TestPromptRefuses(t *testing.T) {
 		}
 	}
 	none := &app{h: &promptMux{}}
-	if err := none.promptAgent(tg, "explain it", false); err == nil || !strings.Contains(err.Error(), "no agent runs in eng-1") {
+	if err := none.promptAgent(tg, "explain it", false); err == nil || !strings.Contains(err.Error(), "no agent runs in eng-1; start one with: hagos -r myapp -b you/eng-1") {
 		t.Errorf("no agent: err = %v", err)
 	}
 }
@@ -389,5 +389,26 @@ func TestReviewMark(t *testing.T) {
 	cfg.Prompts = map[string]string{"review": "Check this branch carefully\nfor {branch}"}
 	if got := reviewMark(cfg); got != "Check this branch carefully" {
 		t.Errorf("custom: %q", got)
+	}
+}
+
+// The hint starts the agent in the same worktree: -b keeps a name without a
+// slash as it is only with --base origin/<name>.
+func TestRestartCommand(t *testing.T) {
+	for branch, want := range map[string]string{
+		"you/eng-1": "hagos -r myapp -b you/eng-1",
+		"fix-login": "hagos -r myapp -b fix-login --base origin/fix-login",
+	} {
+		tg := &target{branch: branch, repo: &git.Repo{Name: "myapp"}}
+		if got := restartCommand(tg); got != want {
+			t.Errorf("%s: %q, want %q", branch, got, want)
+		}
+		a := &app{o: options{branch: branch}, cfg: config.Config{BranchPrefix: "you/"}}
+		if got := strings.Fields(restartCommand(tg)); len(got) == 7 && got[5] == "--base" {
+			a.o.base = got[6]
+		}
+		if got := a.branchName(); got != branch {
+			t.Errorf("%s: -b gives branch %q", branch, got)
+		}
 	}
 }

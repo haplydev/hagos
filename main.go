@@ -496,7 +496,7 @@ func run(argv []string) error {
 	}
 	if len(o.set) > 0 {
 		if len(o.args) > 0 && (subcommands[o.args[0]] || strings.HasPrefix(o.args[0], "__")) {
-			return fmt.Errorf("-c sets options of new work, not of Hagos %s", o.args[0])
+			return fmt.Errorf("-c sets options of new work, not of hagos %s", o.args[0])
 		}
 		if o.here {
 			return errors.New("-c is saved in the new worktree, and --here makes none; drop one of them")
