@@ -65,7 +65,7 @@ final class HubPage: NSObject {
         #endif
     }
 
-    /// The page's header has its own Hubs button.
+    /// The page has its own Hubs button.
     var hasSwitcher: Bool { features.contains("switcher") }
     var hasVisibility: Bool { features.contains("visibility") }
 

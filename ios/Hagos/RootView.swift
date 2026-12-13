@@ -64,8 +64,8 @@ struct HubScreen: View {
     }
 }
 
-/// The native bar: the hub's name and address, Home on a plugin page,
-/// reload, and Hubs.
+/// The native bar, one slim line: the hub's name, Home on a plugin page,
+/// reload, and Hubs. The address is in the Hubs sheet.
 struct HubBar: View {
     @Environment(AppModel.self) private var model
     let hub: Hub
@@ -73,10 +73,7 @@ struct HubBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(hub.name).font(.headline).lineLimit(1)
-                Text(hub.address.host).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            }
+            Text(hub.name).font(.subheadline.weight(.semibold)).lineLimit(1)
             Spacer(minLength: 8)
             if page.phase == .ready && !page.onAppPage {
                 Button("Home", systemImage: "house") { page.goHome() }
@@ -88,9 +85,10 @@ struct HubBar: View {
             }
             Button("Hubs") { model.showHubs = true }
                 .buttonStyle(.bordered)
+                .controlSize(.small)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 6)
+        .padding(.vertical, 4)
         .background(.bar)
     }
 }

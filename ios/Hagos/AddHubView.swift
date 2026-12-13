@@ -92,7 +92,7 @@ struct AddHubView: View {
                 case .hub?, .legacy?:
                     TextField("Name", text: $name)
                     if result == .legacy {
-                        Text("This hub runs an older Hagos. Its page works; update Hagos on it for the Hubs button in its header.")
+                        Text("This hub runs an older Hagos. Its page works; update Hagos on it for its own Hubs button.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Button("Add \(HubStore.name(name, for: address))") {

@@ -16,6 +16,10 @@
 <script>
 // Set before the page paints, so a forced theme does not flash.
 try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+// In the iOS app the header gives way to a small bar at the bottom. Set now,
+// so the header does not show and then go; shellHello takes it off again
+// if the app does not answer.
+if (window.webkit?.messageHandlers?.hagos) document.documentElement.classList.add("app");
 </script>
 <style>
 :root {
@@ -66,8 +70,37 @@ header h1 .ctl { background: linear-gradient(90deg, #f0883e, var(--accent2), var
 .conn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .icon-btn.theme { width: 32px; padding: 0; color: var(--dim); font-size: 16px; }
 .icon-btn.theme.off { color: var(--blocked); }
-.icon-btn.hubs { max-width: 40%; min-width: 0; display: inline-block; line-height: 30px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.icon-btn.hubs[hidden] { display: none; }
+/* The iOS app: no header, only a strip under the status bar. The hub's name
+   and the rest float at the bottom, out of the way, as in iOS 26 apps. */
+html.app #home > header { min-height: 0; padding: env(safe-area-inset-top) 0 0; border-bottom: 0; }
+html.app #home > header > * { display: none !important; }
+html.app main { padding-top: 10px; padding-bottom: calc(32px + 64px); }
+html.app .ptr { top: calc(8px + env(safe-area-inset-top)); }
+html.app .toast { bottom: max(calc(84px + env(safe-area-inset-bottom)), calc(var(--vv-bottom, 0px) + 16px)); }
+.dock {
+  position: fixed; z-index: 6; display: flex; align-items: center; gap: 8px;
+  right: max(16px, env(safe-area-inset-right)); bottom: max(16px, calc(env(safe-area-inset-bottom) - 8px));
+  max-width: calc(100vw - 32px - env(safe-area-inset-left) - env(safe-area-inset-right));
+  transition: opacity .2s, transform .2s;
+}
+/* Not over the keyboard while you type a task. */
+html:has(#home :is(textarea, input):focus) .dock { opacity: 0; transform: translateY(12px); pointer-events: none; }
+.dock .glass {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 44px; min-width: 44px; padding: 0 16px;
+  border-radius: 22px; border: 1px solid color-mix(in srgb, var(--line-strong) 70%, transparent);
+  background: color-mix(in srgb, var(--card) 72%, transparent); color: var(--text);
+  backdrop-filter: saturate(1.8) blur(20px); -webkit-backdrop-filter: saturate(1.8) blur(20px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .14), inset 0 1px 0 light-dark(rgba(255, 255, 255, .6), rgba(255, 255, 255, .08));
+  font-size: 15px; font-weight: 600; flex: none;
+}
+.dock .glass:active { transform: scale(.96); }
+.dock .glass svg { width: 18px; height: 18px; flex: none; }
+.dock .more { padding: 0; }
+/* A long name gives way, so the status and More stay on screen. */
+.dock .hubs { min-width: 0; flex: 0 1 auto; }
+.dock .hubs span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock .hubs svg { width: 12px; height: 12px; color: var(--dim); }
+.dock .conn.show { flex: none; height: 32px; background: color-mix(in srgb, var(--card) 72%, transparent); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
 
 main { padding: 4px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); max-width: 720px; margin: 0 auto; }
 h2 { display: flex; align-items: center; gap: 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 22px 4px 8px; font-weight: 600; }
@@ -464,7 +497,6 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <h1 class="mono"><span class="ctl">hagos</span></h1>
     <span class="conn" id="conn" role="status"></span>
     <span id="pages" style="display: contents"></span>
-    <button class="icon-btn hubs" id="hubs" type="button" aria-label="Switch hub" hidden>Hubs</button>
     <button class="icon-btn" id="bell" type="button" hidden>Notify me</button>
     <button class="icon-btn theme" id="reload" type="button" title="Reload the app" aria-label="Reload the app">↻</button>
     <button class="icon-btn theme" id="theme" type="button"></button>
@@ -497,6 +529,10 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
       <div class="card prs" id="mergedRecent"></div>
     </div>
   </main>
+  <nav class="dock" id="dock" aria-label="Hub" hidden>
+    <button class="glass hubs" id="hubs" type="button" hidden><span id="hubName">Hubs</span><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 4.5 3-3 3 3M3 7.5l3 3 3-3"/></svg></button>
+    <button class="glass more" id="dockMore" type="button" title="More" aria-label="More"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+  </nav>
 </div>
 
 <div id="agentView" class="view" hidden>
@@ -2772,6 +2808,25 @@ window.addEventListener("hagos-shell", e => {
 $("#hubs").addEventListener("click", () => {
   if (shell.has("switcher")) shell.send("switcher").catch(() => {});
 });
+// More, in the iOS app: what the header has in Safari. The plugins' pages,
+// reload and the theme.
+$("#dockMore").addEventListener("click", async () => {
+  const pages = (state?.pages || []).filter(p => {
+    try { return new URL(p.href, location.href).origin === location.origin; } catch { return false; }
+  });
+  const theme = document.documentElement.dataset.theme ?? "";
+  const next = { "": "light", light: "dark", dark: "" }[theme];
+  const actions = [
+    ...pages.map(p => [p.title, false, `${p.plugin} plugin`]),
+    ["Reload the app", false, "Loads this hub's page again"],
+    [next ? `Use the ${next} theme` : "Follow the system theme", false, THEMES[theme][1]],
+  ];
+  const i = await sheet("", "", actions);
+  if (i < 0) return;
+  if (i < pages.length) location.href = pages[i].href;
+  else if (i === pages.length) location.reload();
+  else $("#theme").click();
+});
 async function shellHello() {
   if (!shellPort) return;
   let r;
@@ -2788,15 +2843,19 @@ async function shellHello() {
   shell.features = r.features.filter(f => SHELL_FEATURES.includes(f));
   if (shell.has("switcher")) {
     const name = typeof r.hub?.name === "string" ? r.hub.name.trim() : "";
-    $("#hubs").textContent = name || "Hubs";
+    $("#hubName").textContent = name || "Hubs";
+    $("#hubs").setAttribute("aria-label", name ? `Switch hub, now ${name}` : "Switch hub");
     $("#hubs").hidden = false;
+    $("#dock").prepend($("#conn"));
+    $("#dock").hidden = false;
   }
   if (shell.has("visibility") && typeof r.visible === "boolean" && r.visible !== shell.visible) {
     shell.visible = r.visible;
     onScreenChange();
   }
 }
-shellHello();
+// Without the switcher the header stays, as in Safari.
+shellHello().finally(() => { if (!shell.has("switcher")) document.documentElement.classList.remove("app"); });
 
 route();
 renderHome();
