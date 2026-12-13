@@ -2,8 +2,9 @@ import Foundation
 
 /// Where a hub's web view may go. The phone app and its plugin pages stay
 /// on the hub's own origin. Links you tap to other sites (a PR, a shared
-/// app) open outside it, without the bridge: in the app that claims the
-/// link, like the GitHub app, else in Safari's sheet. Anything else is
+/// app) open outside it, without the bridge: from the app's own page in
+/// the app that claims the link, like the GitHub app, else in Safari's
+/// sheet. Anything else is
 /// stopped: a redirect away, a page that opens other sites by itself,
 /// other schemes.
 nonisolated enum Navigation: Equatable, Sendable {

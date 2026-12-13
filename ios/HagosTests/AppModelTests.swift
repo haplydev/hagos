@@ -48,7 +48,7 @@ struct AppModelTests {
     @Test func claimedLinkOpensInItsApp() async {
         let opener = FakeOpener()
         let (model, page) = model(opener)
-        model.open(pr, from: page)
+        model.open(pr, from: page, inApp: true)
         await settle()
         #expect(opener.asked == [pr])
         opener.answer(true)
@@ -59,7 +59,7 @@ struct AppModelTests {
     @Test func unclaimedLinkOpensInSafari() async {
         let opener = FakeOpener()
         let (model, page) = model(opener)
-        model.open(pr, from: page)
+        model.open(pr, from: page, inApp: true)
         await settle()
         opener.answer(false)
         await settle()
@@ -69,8 +69,8 @@ struct AppModelTests {
     @Test func secondTapWhileAskingIsDropped() async {
         let opener = FakeOpener()
         let (model, page) = model(opener)
-        model.open(pr, from: page)
-        model.open(pr, from: page)
+        model.open(pr, from: page, inApp: true)
+        model.open(pr, from: page, inApp: true)
         await settle()
         #expect(opener.asked == [pr])
         opener.answer(false)
@@ -78,7 +78,7 @@ struct AppModelTests {
         #expect(model.safari?.url == pr)
         // Closed again: the next tap is asked.
         model.safari = nil
-        model.open(pr, from: page)
+        model.open(pr, from: page, inApp: true)
         await settle()
         #expect(opener.asked == [pr, pr])
         opener.answer(true)
@@ -89,7 +89,7 @@ struct AppModelTests {
     @Test func noSheetAfterSwitchingHub() async {
         let opener = FakeOpener()
         let (model, page) = model(opener)
-        model.open(pr, from: page)
+        model.open(pr, from: page, inApp: true)
         await settle()
         model.add(home, name: "Home", pending: false, legacy: false)
         opener.answer(false)
@@ -97,11 +97,20 @@ struct AppModelTests {
         #expect(model.safari == nil)
     }
 
+    @Test func pluginPageGetsSafariOnly() async {
+        let opener = FakeOpener()
+        let (model, page) = model(opener)
+        model.open(pr, from: page, inApp: false)
+        await settle()
+        #expect(opener.asked.isEmpty)
+        #expect(model.safari?.url == pr)
+    }
+
     @Test func hiddenPageCannotOpen() async {
         let opener = FakeOpener()
         let (model, page) = model(opener)
         model.active = false
-        model.open(pr, from: page)
+        model.open(pr, from: page, inApp: true)
         await settle()
         #expect(opener.asked.isEmpty)
         #expect(model.safari == nil)

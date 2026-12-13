@@ -154,8 +154,12 @@ extension AppModel: HubPageOwner {
     /// A tapped link to another site: in the app that claims it, like a PR
     /// in the GitHub app, else in Safari's sheet. A second tap while iOS
     /// answers is dropped.
-    func open(_ url: URL, from page: HubPage) {
+    func open(_ url: URL, from page: HubPage, inApp: Bool) {
         guard isShown(page), safari == nil, !opening else { return }
+        guard inApp else {
+            safari = SafariLink(url: url)
+            return
+        }
         opening = true
         Task {
             let opened = await openInApp(url)
