@@ -35,6 +35,7 @@ var subcommands = map[string]bool{
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
 	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
+	"draft": true, "drafts": true,
 }
 
 const cliUsage = `hagos - start coding agents in Herdr, one git worktree per task
@@ -104,6 +105,11 @@ Usage:
                                    max_working); the watch service starts it,
                                    oldest first; start <n> starts one now,
                                    rm <n> drops it (rm --all: all of them)
+  hagos draft <text>            write down an idea for later: no agent, no
+                                   queue, no repo unless --repo (or pipe it in)
+  hagos drafts [list]           the drafts, newest first (-o json); show <n>
+                                   prints one, start <n> [options] starts it
+                                   like hagos <text>, rm <n> (or --all)
   hagos digest [send|open]      the last morning summary of what changed in
                                    your repos (the digest plugin,
                                    [plugins.digest]); send makes and sends one
@@ -589,6 +595,13 @@ func run(argv []string) error {
 		return err
 	}
 	a := &app{o: o, r: r, cfg: cfg, h: mux.New(cfg.Backend, o.session)}
+	// Drafts are only written down: no herdr, no agent.
+	if len(o.args) > 0 && o.args[0] == "draft" {
+		return a.draftAdd(o.args[1:])
+	}
+	if len(o.args) > 0 && o.args[0] == "drafts" {
+		return a.draftsCmd(argv, o.args[1:])
+	}
 	if err := a.h.Installed(); err != nil {
 		return fmt.Errorf("%w; hagos doctor checks the rest", err)
 	}

@@ -1,6 +1,6 @@
-# Queue, loops, watch and usage
+# Queue, drafts, loops, watch and usage
 
-Limiting concurrency with the queue, running scheduled loops, running the background watch service, and tracking token usage and plan limits.
+Limiting concurrency with the queue, keeping ideas for later as drafts, running scheduled loops, running the background watch service, and tracking token usage and plan limits.
 
 ## Queue
 
@@ -32,6 +32,29 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 **Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and takes its turn with the other work, so a full machine starts nothing more, whatever started it. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.
 
 `--on vm-1` names the machine, so it starts there right away, like before. With a [pool](machines.md#pools-machines-made-for-the-queue) in the config, work that waits gets a machine made for it. The queue lives in Hagos' state database, `~/.local/state/hagos/state.db` (SQLite), on the machine you started the work from, and needs its watch service. Every change to it is one transaction, so the CLI, the watch service and the phone app can change it at the same time. An older Hagos kept it in `queue.json`; the first new Hagos that uses the queue takes that in and keeps the file as `queue.json.imported`.
+
+## Drafts
+
+A draft is an idea you write down to start later: in the shower, in bed, on the way to work. It starts no agent, does not go in the queue, and needs no repo. Write it down, and pick the repo, harness and model when you start it.
+
+```sh
+$ hagos draft "the login page should remember the last email"
+Saved draft #3. hagos drafts start 3 starts it.
+$ pbpaste | hagos draft        # or pipe it in
+$ hagos drafts
+#  ADDED  REPO  DRAFT
+3  1m ago  -    the login page should remember the last email
+1  2d ago  -    try sqlite for the cache …
+```
+
+- `hagos draft <text>` saves one. It has no repo, also when you are in one; `--repo myapp` gives it one.
+- `hagos drafts` lists them, newest first (`-o json` for programs). A draft of more than one line shows its first line and `…`; `hagos drafts show 1` prints all of it.
+- `hagos drafts start 3` starts it like `hagos "<text>"` would, with the options you give: `hagos drafts start 3 --repo myapp -H codex --ship`. Without `--repo` it uses the draft's repo, else Hagos picks one as usual. The draft is gone once the work starts (or goes in the queue). When the start fails, it is put back with its number, so no idea is lost. Two starts of the same draft at once start it once.
+- `hagos drafts rm 3` removes it (`rm --all`: all of them).
+- **Phone:** the bulb next to Start saves what is in the box as a draft, with only the text. The drafts are listed under the box. Tap one to put it in the box (what was there is saved as a draft first); change it and tap the bulb to save the change, or pick the repo and Start. × removes one. The iOS app shows the same page.
+- **Mac app:** in the prompter, `⌘S` (or **Draft**) saves the text as a draft and closes it.
+
+Drafts live in Hagos' state database, `~/.local/state/hagos/state.db`, on the machine with the watch service (the hub), so the CLI, the phone and the Mac app see the same ones.
 
 ## Loops
 

@@ -54,16 +54,13 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 	gcTargets := map[string]*target{}
 
 	return phone.New(phone.Deps{
-		StaticFS:    static,
-		Cfg:         pa.cfg,
-		Session:     pa.o.session,
-		Mux:         pa.h,
-		Subcommands: subcommands,
-		IsNonPromptTask: func(word string) bool {
-			t := parseTask([]string{word}, "", config.Config{})
-			return t.Kind != "prompt" || strings.HasPrefix(word, "http")
-		},
-		ReviewTabIDs: pa.reviewTabIDs,
+		StaticFS:        static,
+		Cfg:             pa.cfg,
+		Session:         pa.o.session,
+		Mux:             pa.h,
+		Subcommands:     subcommands,
+		IsNonPromptTask: isNonPromptWord,
+		ReviewTabIDs:    pa.reviewTabIDs,
 		ReviewState: func(r *git.Repo, cfg config.Config, reviewing bool) string {
 			return reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing)
 		},

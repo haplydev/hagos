@@ -101,6 +101,16 @@ final class Store {
         }
     }
 
+    /// Saves text as a draft (hagos drafts); nil when it worked, else why not.
+    func saveDraft(_ text: String) async -> String? {
+        do {
+            try await client.addDraft(text: text)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     private func followStarts() async {
         // By id, not index: a start can be dismissed while we wait for the
         // service.

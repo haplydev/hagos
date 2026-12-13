@@ -13,6 +13,7 @@ A program that follows the agents (a feed, a dashboard, a plugin) needs no state
 - **`hagos repos -o json`**: `{"repos": [{"name", "path", "default", "autonomy"}]}`, the repos Hagos finds, and the autonomy level of each (`local` when its config does not load). It asks neither Herdr nor git, only reads config files, so it is cheap.
 - **`hagos plugin list -o json`**: `{"plugins": [...]}`, the plugins that come with Hagos and the ones in the config (see [Plugins](plugins.md)).
 - **`hagos queue list -o json`**: what waits, with `status` and, for work that could not start, `failed`.
+- **`hagos drafts -o json`**: the drafts, newest first: `[{"id", "text", "repo", "created", "updated"}]`. `repo` is left out when the draft has none.
 
 `info`, `review` and `loop show` take `name@machine` as always, so this also works for agents on other machines.
 

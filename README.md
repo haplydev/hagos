@@ -65,6 +65,8 @@ hagos prompt eng-123 "..." --wait  # send the agent a prompt, wait, print its re
 hagos upload shot.png          # put a screenshot on GitHub, print Markdown for the PR
 hagos loop list                # prompts that run on a timer, each run in a new worktree
 hagos queue                    # work that waits until the machine has room (max_agents, max_working)
+hagos draft "an idea for later"  # write it down; no agent, no queue, no repo needed
+hagos drafts start 3           # start draft #3 when you want (drafts: the list)
 hagos digest                   # the morning summary of what changed in your repos ([plugins.digest])
 hagos ask "where is auth?"     # answer a question across all your repos ([plugins.ask])
 hagos share eng-123            # open its app to your tailnet, with a QR code
@@ -122,7 +124,7 @@ To set up a repo, run `hagos config init` — Claude studies the repo read-only 
 | [Workflow](docs/workflow.md) | Starting work, issue IDs (Linear/Sentry/GitHub), harnesses & models, `list`/`next`/`prompt`/`info`, Herdr integration, parent agents, `destroy`, `archive`, `transcripts` |
 | [Reviews, PRs and shipping](docs/shipping-and-reviews.md) | Second-agent `review`, self review, auto review, `ship`, `upload`, PR comments & merge conflicts (`feedback`), `auto_merge`, `autonomy`, `plan_gate`, `gc` & `auto_gc`, `pull_on_merge` |
 | [Local names, HTTPS, sharing & phone](docs/local-names-and-phone.md) | `hagos dev` & `*.local` proxy, trusted local HTTPS CA, Tailscale `share`, the mobile `phone` app & Siri Shortcuts, the menu bar Mac app |
-| [Queue, loops, watch & usage](docs/loops-and-queue.md) | Concurrency `queue`, scheduled `loops`, background `watch` service, token/cost/limit `usage` |
+| [Queue, drafts, loops, watch & usage](docs/loops-and-queue.md) | Concurrency `queue`, `drafts` (ideas kept for later), scheduled `loops`, background `watch` service, token/cost/limit `usage` |
 | [Plugins](docs/plugins.md) | Plugin architecture and all 13 bundled plugins: `digest`, `ask`, `slack`, `ntfy`, `whiteboard`, `renovate`, `autopilot`, `ripple`, `lessons`, `budget`, `inbox`, `sentry`, `smoke` |
 | [Deploys](docs/deploys.md) | Deploy webhook (`POST /hooks/deploy`), `hagos hooks token`, `deployed` / `deploy_failed` events |
 | [Machines & fleets](docs/machines.md) | Remote Linux VMs (`machine add`), placement, `machine sync`, auto-join (`machine invite`), WIP `resume`, cloud `pools`, Node API, `--tunnel`, `backend = "plain"`, teams |
