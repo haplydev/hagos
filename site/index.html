@@ -451,10 +451,43 @@ section .wrap { position: relative; }
 body.on-route .train { opacity: 1; }
 @media (min-width: 1260px) { .route::before, .route::after, .stop, .train { display: block; } }
 
+/* reviewplease's own look: its purple, cream and amber, its robot and review card. */
+.rp { --rp-purple: #7332B4; --rp-ink: #160821; --rp-cream: #FBF8F3; --rp-amber: #FFAA1E; --rp-fg: #1c1c1a; --rp-line: #e2e2dc;
+  --rp-mono: ui-monospace, "SF Mono", Menlo, monospace; --rp-serif: ui-serif, "New York", "Iowan Old Style", Georgia, serif;
+  background: var(--rp-purple); color: var(--rp-cream); font-family: var(--rp-mono); font-variant-ligatures: none; }
+.rp h2 { color: var(--rp-cream); font: 700 clamp(40px, 5.4vw, 64px)/1.12 var(--rp-mono); letter-spacing: -.035em; max-width: none; }
+.rp .script { font: italic 500 1.14em/1 var(--rp-serif); letter-spacing: 0; color: var(--rp-amber); }
+.rp .sub { color: var(--rp-cream); font-size: 17px; line-height: 1.6; max-width: 640px; }
+.rp-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 56px; margin-top: 44px; align-items: end; }
+.rp-facts { list-style: none; margin: 0; padding: 0; font-size: 14.5px; line-height: 1.6; }
+.rp-facts li { position: relative; padding: 0 0 14px 26px; }
+.rp-facts li::before { content: "✓"; position: absolute; left: 0; color: var(--rp-amber); font-weight: 700; }
+.rp-facts b { font-weight: 700; }
+.rp-facts code { font: 13px var(--rp-mono); color: var(--rp-cream); background: rgba(22, 8, 33, .35); border: 0; padding: 1px 5px; border-radius: 3px; }
+.rp-go { display: inline-block; margin-top: 14px; padding: 12px 20px; border-radius: 8px; background: var(--rp-amber); color: var(--rp-ink); font: 700 16px var(--rp-mono); text-decoration: none; }
+.rp-go:hover { background: var(--rp-cream); }
+.rp-stage { position: relative; padding-top: 96px; }
+.rp-robot { position: absolute; width: 150px; right: 28px; top: 0; }
+.rp-card { position: relative; background: #fff; color: var(--rp-fg); border-radius: 14px; overflow: hidden; font-size: 14.5px; }
+.rp-card .head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--rp-line); }
+.rp-pill { padding: 1px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; border: 1.5px solid; white-space: nowrap; }
+.rp-pill.bad { color: #c4302b; background: #fdf1f0; border-color: #ecb9b6; }
+.rp-pill.ok { color: #1a7f37; background: #edf7f0; border-color: #a9d3b5; }
+.rp-diff { margin: 0; padding: 10px 0; font: 13.5px/1.75 var(--rp-mono); background: #fafaf8; border-bottom: 1px solid var(--rp-line); overflow-x: auto; }
+.rp-diff span { display: block; padding: 0 20px; white-space: pre; }
+.rp-diff .add { background: #dff2e4; }
+.rp-card .say, .rp-card .reply { padding: 14px 20px; }
+.rp-card .reply { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--rp-line); }
+.rp-card .sev { color: #c4302b; }
+.rp-term { margin: 20px 0 0; padding: 16px 20px; background: #241034; color: var(--rp-cream); border: 2px solid #43285a; border-radius: 14px; font: 13.5px/1.7 var(--rp-mono); white-space: pre; overflow-x: auto; }
+.rp-term i { font-style: normal; color: #a58fb8; }
+.rp-term b { font-weight: 600; color: var(--rp-amber); }
+.rp-term em { font-style: normal; color: #6fd18c; }
 @media (max-width: 1000px) {
   .hero-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .stage { padding-right: 0; min-height: 0; }
   .stage .phone { display: none; }
+  .rp-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .split, .show .panel, .split.db { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hx { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1227,6 +1260,54 @@ auto_merge       = <span class="n">true</span></pre>
   </div>
 </section>
 
+<section id="reviewplease" class="rp">
+  <div class="wrap">
+    <i class="stop"></i>
+    <span class="plate">Pairs well with</span>
+    <h2>Code review, <span class="script">please</span></h2>
+    <p class="sub">reviewplease is a GitHub review bot that uses the Claude Code or Codex account you already pay for. Hagos agents open the PRs, reviewplease reviews them, and Hagos hands its comments back to the agent that wrote the code.</p>
+    <div class="rp-grid">
+      <div>
+        <ul class="rp-facts">
+          <li><b>Comments go straight back.</b> With <code>auto_pr_feedback</code> on, the watch service gives the bot's findings to the agent, and it fixes them and runs <code>hagos ship</code> again.</li>
+          <li><b>"Fix it, please."</b> Tag the bot on a PR, and it pushes the fix once the repo's checks pass.</li>
+          <li><b>No ping-pong.</b> On a new push it reviews only the new commits. After two reviews it only raises blockers and majors.</li>
+          <li><b>Humans keep the last word.</b> Strict rules in code decide when it approves, and it never approves its own commits.</li>
+          <li><b>Your code stays with you.</b> The agent reads it on a machine you choose, with a read-only token. Only the server writes to GitHub.</li>
+        </ul>
+        <a class="rp-go" href="https://reviewplease.dev">reviewplease.dev →</a>
+      </div>
+      <div>
+        <div class="rp-stage">
+          <svg class="rp-robot" viewBox="70 40 372 366" aria-hidden="true">
+            <rect x="246" y="78" width="20" height="62" rx="10" fill="#FBF8F3"/>
+            <circle cx="256" cy="74" r="22" fill="#FFAA1E"/>
+            <rect x="88" y="232" width="40" height="96" rx="18" fill="#D8D2CB"/>
+            <rect x="384" y="232" width="40" height="96" rx="18" fill="#D8D2CB"/>
+            <rect x="116" y="138" width="280" height="250" rx="64" fill="#FBF8F3"/>
+            <rect x="150" y="186" width="212" height="104" rx="44" fill="#160821"/>
+            <circle cx="210" cy="238" r="22" fill="#FFAA1E"/>
+            <circle cx="302" cy="238" r="22" fill="#FFAA1E"/>
+            <path d="M206 326 L240 356 L310 304" fill="none" stroke="#7332B4" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <div class="rp-card">
+            <div class="head"><b>reviewplease</b><span class="rp-pill bad">requested changes</span></div>
+            <div class="rp-diff"><span>  u := users.Find(id)</span><span class="add">+ fmt.Fprintf(w, "Hi, %s", u.Name)</span></div>
+            <div class="say"><b class="sev">blocker</b>: Find returns nil for an unknown id, so this panics.</div>
+            <div class="reply"><span>Hagos hands it to <b>claude</b>, which pushes a fix</span></div>
+            <div class="reply"><b>reviewplease</b><span class="rp-pill ok">approved</span></div>
+          </div>
+        </div>
+<pre class="rp-term"><i># ~/.config/hagos/config.toml</i>
+<b>[repos.myapp]</b>
+autonomy         = <em>"pr"</em>
+auto_pr_feedback = <em>true</em>
+pr_feedback_bots = [<em>"reviewplease"</em>]</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="final" id="build">
   <div class="wrap">
     <i class="stop"></i>
@@ -1246,7 +1327,7 @@ auto_merge       = <span class="n">true</span></pre>
   <div class="wrap">
     <a class="brand" href="#" style="font-size:20px"><img src="icon.svg" alt="" style="width:24px;height:24px">Hagos</a>
     <span>Every agent on its own track.</span>
-    <div class="r"><a href="https://herdr.dev">Herdr</a><a href="#build">Build your own</a></div>
+    <div class="r"><a href="https://herdr.dev">Herdr</a><a href="https://reviewplease.dev">reviewplease</a><a href="#build">Build your own</a></div>
   </div>
 </footer>
 
