@@ -147,6 +147,7 @@ type Server struct {
 	countsAt   time.Time             // when the last count was done
 	counting   bool
 	issueCount func(dir string) (open int, off bool, err error) // FetchIssueCount; tests replace it
+	hagosCmd   func(args []string) *exec.Cmd                    // how a job runs Hagos: config.HagosInShell; tests replace it
 }
 
 // prCache is a worktree's PR as gh last saw it.
@@ -191,6 +192,7 @@ func New(deps Deps) *Server {
 		finder:     loop.Finder{Cfg: deps.Cfg},
 		screens:    NewScrollback(deps.Mux),
 		issueCount: FetchIssueCount,
+		hagosCmd:   config.HagosInShell,
 	}
 }
 
@@ -254,6 +256,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("POST /api/agents/{pane}/keys", rm.onMachine(rm.handleKeys, fixed("keys")))
 	m.HandleFunc("POST /api/agents/{pane}/destroy", rm.onMachine(rm.handleDestroy, fixed("destroy")))
 	m.HandleFunc("POST /api/start", rm.handleStart)
+	rm.draftRoutes(m)
 	m.HandleFunc("POST /api/repos", rm.handleNewRepo)
 	m.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
 	m.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
@@ -461,6 +464,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"choices":     choices, // models and efforts of each harness
 		"harness":     rm.deps.Cfg.Harness,
 		"jobs":        jobs,
+		"drafts":      drafts(), // ideas kept for later, newest first
 		"loops":       rm.loopRows(),
 		"pages":       pages,             // the phone shows a link to each
 		"machines":    rm.machineNames(), // where new work can go; none: only here
@@ -1360,6 +1364,7 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		DryRun  bool    `json:"dry_run"` // only show what would happen
 		Photos  []Photo `json:"photos"`
 		Machine string  `json:"machine"` // "" for where placement puts it
+		Draft   int     `json:"draft"`   // the draft this starts (drafts.go); 0 for none
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, MaxPhotoBody)
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -1399,7 +1404,19 @@ func (rm *Server) handleStart(w http.ResponseWriter, r *http.Request) {
 		}
 		args = append(attach, args...)
 	}
-	j := rm.StartJob(strings.TrimSpace(body.Text), body.Repo, body.harness(), args)
+	var then func(*Job)
+	if body.Draft > 0 && !body.DryRun {
+		d, ok := takeDraft(w, body.Draft, body.Text, body.Repo)
+		if !ok {
+			return
+		}
+		then = func(j *Job) {
+			if j.Status == "failed" {
+				restoreDraft(d)
+			}
+		}
+	}
+	j := rm.StartJobThen(strings.TrimSpace(body.Text), body.Repo, body.harness(), args, then)
 	where := config.FirstNonEmpty(body.Repo, "the repo it belongs to")
 	if body.Machine != "" {
 		where += " on " + body.Machine
@@ -1522,7 +1539,7 @@ func (rm *Server) run(j *Job, args []string) {
 	defer rm.startMu.Unlock()
 	rm.update(func() { j.Status = "running" })
 
-	cmd := config.HagosInShell(args)
+	cmd := rm.hagosCmd(args)
 	cmd.Stdout = jobWriter{rm, j}
 	cmd.Stderr = cmd.Stdout
 	err := cmd.Run()

@@ -88,6 +88,17 @@ var migrations = []string{
 		event TEXT NOT NULL
 	);
 	CREATE INDEX events_by_at ON events (at, seq);`,
+	// 4: drafts (internal/draft): ideas kept for later, not started and
+	// not queued. AUTOINCREMENT, so a number is never given out again: a
+	// draft taken to start and put back when the start failed keeps its
+	// number. Times are Unix seconds; repo is "" for none.
+	`CREATE TABLE drafts (
+		id      INTEGER PRIMARY KEY AUTOINCREMENT,
+		created INTEGER NOT NULL,
+		updated INTEGER NOT NULL,
+		repo    TEXT NOT NULL DEFAULT '',
+		text    TEXT NOT NULL
+	);`,
 }
 
 // busyTimeout is how long a change waits for another process's change to

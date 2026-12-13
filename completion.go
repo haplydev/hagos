@@ -202,6 +202,8 @@ _hagos() {
     'upload:put screenshots or videos on GitHub for a PR'
     'loop:prompts that run on a timer'
     'queue:work that waits for room'
+    'draft:write down an idea for later'
+    'drafts:the ideas you wrote down'
     'digest:the morning summary of what changed (the digest plugin)'
     'ask:answer a question about your code (the ask plugin)'
     'events:what happened to the work'
@@ -297,6 +299,10 @@ _hagos() {
           _arguments $common '1:plugin:' '*:argument:' ;;
         queue)
           _arguments $common '--all[(rm) the whole queue]' '(-o --output)'{-o,--output}'[output format, with list]:format:((json\:"for scripts"))' '1:action:(list start rm)' '*:number:' ;;
+        draft)
+          _arguments $common '*:idea:' ;;
+        drafts)
+          _arguments $common '--all[(rm) every draft]' '(-o --output)'{-o,--output}'[output format, with list]:format:((json\:"for scripts"))' '1:action:(list show start rm)' '*:number:' ;;
         share|unshare)
           _arguments $common '1:worktree:_hag_names' ;;
         info)

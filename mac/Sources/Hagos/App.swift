@@ -160,7 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         prompterPanel.setRoot(PrompterView(
             model: prompter, store: store,
             close: { [weak self] in self?.hidePrompter() },
-            started: { [weak self] _ in self?.hidePrompter(); self?.showStartedToast() }
+            started: { [weak self] _ in self?.hidePrompter(); self?.showStartedToast() },
+            drafted: { [weak self] text in self?.hidePrompter(); self?.showDraftedToast(text) }
         ))
         prompterPanel.present(topLeft: centeredTop(for: prompterPanel))
         prompterOpenedAt = Date()
@@ -251,6 +252,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             tap: { [weak self] in self?.hideToast(); self?.showStatus() },
             dismiss: { [weak self] in self?.hideToast() }
         ), seconds: 3.5)
+    }
+
+    private func showDraftedToast(_ text: String) {
+        showToast(ToastView(
+            title: "Saved as a draft", detail: text, key: nil, tint: Theme.lamp, icon: "lightbulb.fill",
+            tap: { [weak self] in self?.hideToast() },
+            dismiss: { [weak self] in self?.hideToast() }
+        ), seconds: 3)
     }
 
     private func showToast<V: View>(_ view: V, seconds: Double) {

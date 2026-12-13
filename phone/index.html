@@ -144,7 +144,7 @@ select {
   border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); color: var(--dim);
 }
 .pick svg { width: 20px; height: 20px; }
-.pick.busy { opacity: .45; }
+.pick.busy, .pick:disabled { opacity: .45; }
 .reply .pick { width: 38px; height: 38px; border-radius: 50%; margin-right: 6px; align-self: flex-end; background: var(--card); }
 /* The cog opens the harness, model and effort pickers and the PR switch. It has a dot when a
    pick is not the default. While the pickers are closed, a small line under the row names
@@ -422,6 +422,11 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
 .mpr .meta .n { flex: none; color: var(--faint); }
 .mpr .chev { flex: none; color: var(--faint); font-size: 15px; }
 .mpr .add { color: var(--done); } .mpr .del { color: var(--bad); }
+/* drafts: ideas kept for later. A tap puts one in the New work box; the one there is marked. */
+.dft { cursor: pointer; padding-right: 4px; }
+.dft .t { white-space: pre-line; }
+.dft.on { background: color-mix(in srgb, var(--accent) 9%, var(--card)); }
+.dft .x { flex: none; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--faint); font-size: 20px; line-height: 36px; }
 /* Over the list. Fixed, as it has nothing to type in, so the list keeps its place. */
 .view.mv { position: fixed; top: 0; bottom: 0; height: auto; z-index: 11; }
 .mv .prBody h2:first-child { margin-top: 4px; }
@@ -510,6 +515,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
         <select id="repo" aria-label="Repo"><option value="">Auto</option></select>
         <button class="cog" id="tuneBtn" type="button" title="Harness and model" aria-label="Harness and model" aria-expanded="false" aria-controls="tune"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
         <button class="pick" id="taskPick" type="button" title="Add photos" aria-label="Add photos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 15-4.5-4.5L8 19"/></svg></button><input id="taskFile" type="file" accept="image/*" multiple hidden>
+        <button class="pick" id="saveDraft" type="button" title="Save as a draft, to start later" aria-label="Save as a draft" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21.5h4M12 2.5a6.5 6.5 0 0 0-3.8 11.8c.5.4.8 1 .8 1.6V16h6v-.1c0-.6.3-1.2.8-1.6A6.5 6.5 0 0 0 12 2.5z"/></svg></button>
         <button class="btn" id="start" type="submit" disabled>Start</button>
       </div>
       <div class="picks" id="tunePicks" hidden></div>
@@ -521,6 +527,7 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
         <label class="opt"><input type="checkbox" id="ship" switch> Open a PR when done</label>
       </div>
     </form>
+    <div id="draftsWrap" hidden><h2>Drafts <span class="count" id="draftCount"></span></h2><div class="card prs" id="drafts"></div></div>
     <div id="jobsWrap" hidden><h2 id="jobsTitle">Starting</h2><div class="stack" id="jobs"></div></div>
     <h2>Agents <span class="count" id="agentCount"></span><button class="icon-btn" id="addLoop" type="button" title="Turn on a loop for a repo, or run one once" hidden>Add loop</button><button class="icon-btn" id="gc" type="button" title="Remove worktrees whose work is finished">Clean up</button></h2>
     <div class="stack" id="agents"></div>
@@ -880,6 +887,7 @@ function renderHome() {
   $("#jobsWrap").hidden = jobs.length === 0;
   $("#jobsTitle").textContent = busy ? "Starting" : "Recent starts";
   setHTML($("#jobs"), jobs.map(renderJob).join(""));
+  renderDrafts();
 
   const agents = state.agents;
   const waiting = agents.filter(a => a.status === "blocked").length;
@@ -1385,6 +1393,7 @@ $("#reuse").addEventListener("click", async () => {
   const h = list[i];
   task.value = h.text;
   store.set("task", h.text);
+  setFromDraft(0); // the box has another task now
   // A repo or agent that is gone keeps what is picked now.
   if ([...$("#repo").options].some(o => o.value === h.repo)) $("#repo").value = h.repo;
   if ([...$("#kind").options].some(o => o.value === kindName(h.agent))) $("#kind").value = kindName(h.agent);
@@ -1477,7 +1486,10 @@ const sendTime = (photos, ms) => photos.count ? 90000 : ms;
 // New work
 const task = $("#task");
 const fitTask = () => { task.style.height = "auto"; task.style.height = task.scrollHeight + "px"; };
-const syncStart = () => { $("#start").disabled = !task.value.trim() || $("#start").dataset.busy === "1"; };
+const syncStart = () => {
+  $("#start").disabled = !task.value.trim() || $("#start").dataset.busy === "1";
+  $("#saveDraft").disabled = !task.value.trim() || $("#saveDraft").classList.contains("busy");
+};
 task.value = store.get("task") || "";
 fitTask();
 task.addEventListener("input", () => { store.set("task", task.value); fitTask(); syncStart(); });
@@ -1500,8 +1512,9 @@ $("#new").addEventListener("submit", async e => {
   btn.innerHTML = `<span class="spin"></span>Start`;
   syncStart();
   try {
-    const r = await api("api/start", { text, repo, harness: agent, ...tune, ship: $("#ship").checked, ...taskPhotos.body() }, sendTime(taskPhotos, 10000));
+    const r = await api("api/start", { text, repo, harness: agent, ...tune, ship: $("#ship").checked, draft: fromDraft || undefined, ...taskPhotos.body() }, sendTime(taskPhotos, 10000));
     past.add(text, repo, agent, tune, $("#ship").checked);
+    setFromDraft(0); // started: the Mac took it off the list, and puts it back if the start fails
     taskPhotos.clear();
     task.value = "";
     store.set("task", "");
@@ -1511,12 +1524,115 @@ $("#new").addEventListener("submit", async e => {
     toast(r.message);
     refresh();
   } catch (err) {
+    // The draft was started or removed somewhere else: the next Start
+    // starts the text in the box as it is.
+    if (err.status === 409) setFromDraft(0);
     toast(err.message, true);
   } finally {
     btn.dataset.busy = "";
     btn.textContent = "Start";
     syncStart();
   }
+});
+
+// Drafts are ideas kept for later, on the Mac, the same ones hagos drafts
+// lists. The bulb saves what is in the box as a draft, with no repo: only
+// the idea. A tap on a draft puts it in the box (what was there is saved as
+// a draft first, so nothing is lost); the bulb then saves your changes to
+// it, and Start starts it and takes it off the list.
+let fromDraft = Number(store.get("fromDraft")) || 0;
+function setFromDraft(id) {
+  fromDraft = id || 0;
+  store.set("fromDraft", fromDraft ? String(fromDraft) : "");
+  renderDrafts();
+}
+const draftOf = id => (id && state?.drafts?.find(d => d.id === id)) || null;
+async function saveDraft(text) {
+  const d = draftOf(fromDraft);
+  if (d) {
+    try { return await api(`api/drafts/${int(d.id)}`, { text, repo: d.repo || "" }); }
+    catch (err) { if (err.status !== 404) throw err; } // gone meanwhile: a new one
+  }
+  return api("api/drafts", { text });
+}
+$("#saveDraft").addEventListener("click", async () => {
+  const text = task.value.trim(), btn = $("#saveDraft");
+  if (!text || btn.classList.contains("busy")) return;
+  btn.classList.add("busy");
+  syncStart();
+  try {
+    const r = await saveDraft(text);
+    task.value = "";
+    store.set("task", "");
+    fitTask();
+    task.blur();
+    setFromDraft(0);
+    haptic();
+    toast(taskPhotos.count ? "Saved as a draft. Drafts keep only the text, so the photos stay in the box." : r.message);
+    refresh();
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.classList.remove("busy");
+    syncStart();
+  }
+});
+async function useDraft(id) {
+  const d = draftOf(id);
+  if (!d) return;
+  const text = task.value.trim();
+  if (id !== fromDraft && text && text !== draftOf(fromDraft)?.text) {
+    try { await saveDraft(text); toast("What was in the box is saved as a draft."); }
+    catch (err) { toast(err.message, true); return; }
+  }
+  task.value = d.text;
+  store.set("task", d.text);
+  fitTask();
+  syncStart();
+  if (d.repo && [...$("#repo").options].some(o => o.value === d.repo)) $("#repo").value = d.repo;
+  setFromDraft(d.id);
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  task.focus();
+  refresh();
+}
+async function dropDraft(id) {
+  const d = draftOf(id);
+  if (!d) return;
+  if (!await ask("Remove this draft?", d.text.length > 200 ? d.text.slice(0, 200) + "…" : d.text, "Remove", true)) return;
+  try {
+    await api(`api/drafts/${int(id)}/delete`, {});
+    if (id === fromDraft) setFromDraft(0); // the text stays in the box
+    haptic();
+    refresh();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+function renderDrafts() {
+  if (!state) return;
+  const list = state.drafts || [];
+  // Gone from the list (started or removed somewhere else): the box keeps
+  // the text, as a new task.
+  if (fromDraft && !draftOf(fromDraft)) { fromDraft = 0; store.set("fromDraft", ""); }
+  $("#draftsWrap").hidden = !list.length;
+  $("#draftCount").textContent = list.length || "";
+  setHTML($("#drafts"), list.map(d => {
+    const on = d.id === fromDraft;
+    return `<div class="mpr dft${on ? " on" : ""}" data-draft="${int(d.id)}" role="button" tabindex="0" aria-label="Put this draft in the box">
+      <span class="body"><span class="t">${esc(d.text)}</span>
+        <span class="meta">${on ? `<span>in the box</span><span class="n">·</span>` : ""}${d.repo ? `<span class="repo">${esc(d.repo)}</span><span class="n">·</span>` : ""}<span class="n">${esc(ago(d.created))}</span></span></span>
+      <button class="x" type="button" data-drop="${int(d.id)}" aria-label="Remove this draft" title="Remove">×</button></div>`;
+  }).join(""));
+}
+$("#drafts").addEventListener("click", e => {
+  const x = e.target.closest("[data-drop]");
+  if (x) { dropDraft(Number(x.dataset.drop)); return; }
+  const row = e.target.closest("[data-draft]");
+  if (row) useDraft(Number(row.dataset.draft));
+});
+$("#drafts").addEventListener("keydown", e => {
+  const row = e.target.closest("[data-draft]");
+  if (row && e.target === row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); useDraft(Number(row.dataset.draft)); }
 });
 
 // startIn opens a sheet to start new work in repo, from its header in the

@@ -105,6 +105,12 @@ struct Client: Sendable {
         try JSONDecoder().decode(StartReply.self, from: try await request("POST", "api/start", body: s))
     }
 
+    /// Saves a draft: an idea to start later, with no repo yet.
+    func addDraft(text: String) async throws {
+        struct Body: Encodable { var text: String }
+        _ = try await request("POST", "api/drafts", body: Body(text: text))
+    }
+
     func prompt(_ pane: String, text: String) async throws {
         struct Body: Encodable { var text: String }
         _ = try await request("POST", "api/agents/\(Self.escape(pane))/prompt", body: Body(text: text))

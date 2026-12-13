@@ -2,8 +2,9 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// What the prompter holds between openings: the draft stays when you close
-/// it, so a long dictated idea is not lost to a stray Esc.
+/// What the prompter holds between openings: the text stays when you close
+/// it, so a long dictated idea is not lost to a stray Esc. (⌘S keeps it as
+/// a draft on the hub, for later: hagos drafts.)
 @MainActor @Observable
 final class PrompterModel {
     var text = ""
@@ -37,7 +38,7 @@ final class PrompterModel {
         return Self.join(text, heard)
     }
 
-    /// Commits dictated text into the draft.
+    /// Commits dictated text into the text.
     func takeDictation() {
         let heard = dictation.final
         guard !heard.isEmpty else { return }
@@ -58,6 +59,8 @@ struct PrompterView: View {
     var store: Store
     var close: () -> Void
     var started: (String) -> Void
+    /// The text was saved as a draft, to start later.
+    var drafted: (String) -> Void = { _ in }
 
     @State private var hover = false
 
@@ -76,7 +79,7 @@ struct PrompterView: View {
                     ghost: ghost,
                     placeholder: model.dictation.listening ? "Listening…" : "What should an agent do?",
                     steady: model.dictation.listening,
-                    onSubmit: submit,
+                    onSubmit: { submit() },
                     onCancel: cancel,
                     onKey: key
                 )
@@ -139,8 +142,9 @@ struct PrompterView: View {
                     }
                 }
                 Spacer(minLength: 8)
+                DraftButton(enabled: canSend, action: { submit(draft: true) })
                 ShipToggle(on: $model.ship)
-                StartButton(sending: model.sending, enabled: canSend, action: submit)
+                StartButton(sending: model.sending, enabled: canSend, action: { submit() })
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -152,7 +156,7 @@ struct PrompterView: View {
         .animation(Theme.snappy, value: model.dictation.listening)
         .animation(Theme.snappy, value: model.error)
         .onChange(of: model.dictation.final) { _, _ in
-            // Final words go in the draft at once, so you can edit them.
+            // Final words go in the text at once, so you can edit them.
             model.takeDictation()
         }
     }
@@ -213,6 +217,10 @@ struct PrompterView: View {
             toggleDictation()
             return true
         }
+        if mods == .command, e.charactersIgnoringModifiers == "s" { // ⌘S: keep it as a draft
+            submit(draft: true)
+            return true
+        }
         if mods == .command, e.keyCode == 36 { // ⌘⏎: start and open a PR when done
             model.ship = true
             submit()
@@ -229,18 +237,39 @@ struct PrompterView: View {
         close()
     }
 
-    private func submit() {
+    /// Starts the text, or with draft saves it as a draft.
+    private func submit(draft: Bool = false) {
+        let go = { draft ? saveDraft() : send() }
         if model.dictation.listening {
             // Stop listening first; send once the last words are in.
             model.dictation.stop()
             Task {
                 while model.dictation.phase == .stopping { try? await Task.sleep(for: .milliseconds(40)) }
                 model.takeDictation()
-                send()
+                go()
             }
             return
         }
-        send()
+        go()
+    }
+
+    /// Saves the text as a draft (hagos drafts): only the idea, no repo,
+    /// harness or PR; those are picked when it starts.
+    private func saveDraft() {
+        let text = model.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !model.sending else { return }
+        model.sending = true
+        model.error = nil
+        Task {
+            let err = await store.saveDraft(text)
+            model.sending = false
+            if let err {
+                model.error = err
+            } else {
+                model.text = ""
+                drafted(text)
+            }
+        }
     }
 
     private func send() {
@@ -315,6 +344,31 @@ struct ShipToggle: View {
         }
         .buttonStyle(.plain)
         .help(on ? "The agent opens a PR when done (⌘⏎ starts with this on)" : "The repo's auto_ship decides")
+        .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
+    }
+}
+
+/// Keeps the text as a draft, to start later (⌘S).
+struct DraftButton: View {
+    var enabled: Bool
+    var action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: "lightbulb").font(.system(size: 10.5, weight: .semibold))
+                Text("Draft").font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(enabled ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
+            .padding(.horizontal, 9)
+            .frame(height: 26)
+            .background(Capsule().fill(.primary.opacity(hover && enabled ? 0.1 : 0.06)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .help("Save it as a draft, to start later (⌘S). hagos drafts and the phone have it too.")
         .onHover { h in withAnimation(.easeOut(duration: 0.12)) { hover = h } }
     }
 }
