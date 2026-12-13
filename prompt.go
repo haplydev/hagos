@@ -76,7 +76,7 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 	author := a.authorAgent(t, "")
 	switch {
 	case author == nil:
-		return fmt.Errorf("no agent runs in %s; start one with: Hagos %s", name, t.branch)
+		return fmt.Errorf("no agent runs in %s; start one with: hagos -r %s -b %s", name, t.repo.Name, t.branch)
 	case a.isCaller(author):
 		return fmt.Errorf("you are the agent in %s; a prompt to yourself would only wait for you", name)
 	case author.AgentStatus == "working":

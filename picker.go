@@ -17,7 +17,7 @@ import (
 func (a *app) pickWorktree(action string) (string, error) {
 	fzf, err := exec.LookPath("fzf")
 	if err != nil || !interactive() {
-		return "", fmt.Errorf("usage: Hagos %s <name> (see hagos list)", action)
+		return "", fmt.Errorf("usage: hagos %s <name> (see hagos list)", action)
 	}
 	lines := a.completeNames()
 	if len(lines) == 0 {
