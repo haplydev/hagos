@@ -367,6 +367,8 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .tree span { margin-left: auto; font-size: 13px; color: var(--track); white-space: nowrap; }
 .tree .lamp { width: 8px; height: 8px; }
 .tree p { margin: 10px 0 0; padding-top: 16px; border-top: 1px solid var(--bezel); }
+.tree p.via { display: flex; align-items: center; gap: 10px; }
+.tree p.via img { width: 20px; height: 20px; flex: none; filter: invert(1); opacity: .85; }
 
 /* you talk, agents type */
 .split.talk { margin-top: 44px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); }
@@ -616,7 +618,7 @@ footer .r a:hover { color: var(--amber); }
         <h1>One worktree <em>per task.</em></h1>
       </div>
       <div>
-        <p class="lead">Run coding agents side by side in the same repo. Hagos gives each task its own branch, ports, environment and local HTTPS address. The agents run Hagos themselves, so you mostly start work and answer.</p>
+        <p class="lead">Run coding agents side by side in the same repo. Hagos gives each task its own worktree, ports, environment and local HTTPS address. The agents run Hagos themselves, so you mostly start work and answer when they need you.</p>
         <div class="cta">
           <a class="btn" href="#build">Build your own <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
           <a class="btn out" href="#how">How it works</a>
@@ -675,7 +677,7 @@ footer .r a:hover { color: var(--amber); }
   <div class="wrap">
     <span class="plate">Terminal, app and cloud</span>
     <h2>TUI, app or cloud? Get all three.</h2>
-    <p class="sub">People argue about which is best. With Hagos you don't pick. Each task opens in <a href="https://herdr.dev">Herdr</a> with agent, shell and live diff tabs. The same agents show up in the phone app a second later, with their PR status, review findings and logs. And the work runs on this Mac, or on <a href="#anywhere">cloud machines</a> that boot when work waits.</p>
+    <p class="sub">People argue about which is best. With Hagos you don't pick. Each task opens in <a href="https://herdr.dev">Herdr</a> with agent, shell and live diff tabs. The same agents show up in the phone app a second later, with their PR status, review findings and logs. And the work runs on this Mac, or on <a href="#anywhere">cloud machines</a> that boot when work waits. The phone app, your other machines and shared links all run over <a href="https://tailscale.com">Tailscale</a>, on your own tailnet.</p>
     <div class="stage">
       <div class="win">
         <div class="bar"><i></i><i></i><i></i><span class="t">herdr — myapp</span></div>
@@ -809,7 +811,7 @@ footer .r a:hover { color: var(--amber); }
           <li><div><b>hetzner-1</b>Pool · started for queued work</div><span><i class="lamp amber"></i>Working</span></li>
           <li><div><b>fly-1</b>Pool · shut down when idle</div><span><i class="lamp"></i>Offline</span></li>
         </ul>
-        <p>All machines connect over Tailscale.</p>
+        <p class="via"><img src="vendors/tailscale.svg" alt="">All machines connect over Tailscale.</p>
       </div>
       <ul class="facts">
         <li><span class="lamp green"></span><span><b>This Mac first.</b> Agents run here by default. Set <code>max_working</code>, and the rest wait in <code>hagos queue</code>.</span></li>
@@ -958,6 +960,7 @@ Saved the work in
           <li><span class="lamp green"></span><span><b><code>teardown</code> runs on <code>destroy</code> and <code>gc</code></b>, so old copies are dropped automatically.</span></li>
           <li><span class="lamp green"></span><span><b>Keep <code>myapp_template</code> only for copying.</b> Postgres copies a database nobody is connected to, so a dedicated template always copies cleanly.</span></li>
           <li><span class="lamp green"></span><span><b>Instant copy-on-write with Postgres 18</b> and <code>file_copy_method = clone</code> on APFS, btrfs or XFS, even for large databases.</span></li>
+          <li><span class="lamp amber"></span><span><b>Using TimescaleDB, or copying a database that is in use?</b> <code>TEMPLATE</code> fails then. Use <code>createdb myapp_wt{n} &amp;&amp; pg_dump --no-owner myapp | psql -d myapp_wt{n}</code> instead. It is slower, but it always works.</span></li>
         </ul>
       </div>
       <div>
@@ -1306,7 +1309,7 @@ pr_feedback_bots = [<em>"reviewplease"</em>]</pre>
     <h2>Build a CLI for your repo</h2>
     <p class="sub">Hagos is private. Give your agent this prompt to build a version that fits your repo and tools.</p>
 <pre class="code prompt" id="buildPrompt"><button class="copy" data-copy="#buildPrompt">Copy</button>Build me a small CLI on top of Herdr (https://herdr.dev) that gives each coding agent its own git worktree. Each worktree gets its own branch, ports, .env and local URL, so many agents can run this app side by side. Start with new, list and destroy. Then ask me what to add next: notifications when an agent needs me, a database copy per worktree, or a way to answer agents from my phone.</pre>
-    <p class="needs">Ours runs on macOS with Go, git, <a href="https://herdr.dev">Herdr</a> and an agent CLI. Yours can use whatever you already have.</p>
+    <p class="needs">Ours runs on macOS with Go, git, <a href="https://herdr.dev">Herdr</a>, <a href="https://tailscale.com">Tailscale</a> and an agent CLI. Yours can use whatever you already have.</p>
   </div>
 </section>
 
