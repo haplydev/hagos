@@ -2,14 +2,16 @@ import Foundation
 
 /// Where a hub's web view may go. The phone app and its plugin pages stay
 /// on the hub's own origin. Links you tap to other sites (a PR, a shared
-/// app) open in Safari's sheet, without the bridge. Anything else is
+/// app) open outside it, without the bridge: from the app's own page in
+/// the app that claims the link, like the GitHub app, else in Safari's
+/// sheet. Anything else is
 /// stopped: a redirect away, a page that opens other sites by itself,
 /// other schemes.
 nonisolated enum Navigation: Equatable, Sendable {
     case allow
     /// A new window on the hub's origin: load it in the hub's view.
     case loadHere(URL)
-    case openInSafari(URL)
+    case openOutside(URL)
     case cancel
 
     static func decide(_ url: URL?, hub: HubAddress, mainFrame: Bool, newWindow: Bool, tapped: Bool) -> Navigation {
@@ -24,7 +26,7 @@ nonisolated enum Navigation: Equatable, Sendable {
             return newWindow ? .loadHere(url) : .allow
         }
         if (mainFrame || newWindow) && tapped && url.user == nil && url.password == nil {
-            return .openInSafari(url)
+            return .openOutside(url)
         }
         return .cancel
     }

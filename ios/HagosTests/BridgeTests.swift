@@ -67,12 +67,12 @@ struct NavigationTests {
         #expect(decide("about:blank", main: false) == .allow)
     }
 
-    @Test func otherSitesInSafari() {
+    @Test func otherSitesOutside() {
         let pr = URL(string: "https://github.com/me/app/pull/5")!
-        #expect(decide(pr.absoluteString) == .openInSafari(pr))
-        #expect(decide(pr.absoluteString, newWindow: true) == .openInSafari(pr))
-        #expect(decide("http://mac.tail1234.ts.net:8400/") == .openInSafari(URL(string: "http://mac.tail1234.ts.net:8400/")!))
-        #expect(decide("https://mac.tail1234.ts.net:3000/") == .openInSafari(URL(string: "https://mac.tail1234.ts.net:3000/")!))
+        #expect(decide(pr.absoluteString) == .openOutside(pr))
+        #expect(decide(pr.absoluteString, newWindow: true) == .openOutside(pr))
+        #expect(decide("http://mac.tail1234.ts.net:8400/") == .openOutside(URL(string: "http://mac.tail1234.ts.net:8400/")!))
+        #expect(decide("https://mac.tail1234.ts.net:3000/") == .openOutside(URL(string: "https://mac.tail1234.ts.net:3000/")!))
     }
 
     @Test func stops() {

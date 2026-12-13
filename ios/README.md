@@ -51,7 +51,7 @@ The archive signs by hand with the match profile (fastlane passes the team, bund
 | File | What is in it |
 |---|---|
 | `HagosApp.swift`, `RootView.swift` | The app, the selected hub's screen, the bar for pages without the bridge, the problem screen |
-| `AppModel.swift` | The hubs' pages: made when first shown, released when hidden without visibility support or when memory runs low, website data deleted on remove |
+| `AppModel.swift` | The hubs' pages: made when first shown, released when hidden without visibility support or when memory runs low, website data deleted on remove. Tapped links to other sites: from the app's own page in the app that claims them (a PR in the GitHub app), else in Safari's sheet |
 | `HubStore.swift` | The hubs and the selection, in UserDefaults. One hub per origin |
 | `HubAddress.swift` | Reads the address `hagos phone` prints; refuses anything else |
 | `HubProbe.swift` | `GET /api/hub`, the manifest check for older hubs, and what each answer means |

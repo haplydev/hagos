@@ -7,7 +7,9 @@ protocol HubPageOwner: AnyObject {
     /// Whether this page is the one on screen, with the app in front.
     func isShown(_ page: HubPage) -> Bool
     func showSwitcher(from page: HubPage)
-    func open(_ url: URL, from page: HubPage)
+    /// A tapped link to another site. inApp: it may open in the app that
+    /// claims it, as it came from the hub's own app page.
+    func open(_ url: URL, from page: HubPage, inApp: Bool)
     func checked(_ page: HubPage, _ result: ProbeResult)
     /// The page's web content process ended while it was hidden.
     func died(_ page: HubPage)
@@ -159,6 +161,17 @@ final class HubPage: NSObject {
         }
     }
 
+    /// The link came from the main frame of the hub's own app page, the
+    /// page the bridge trusts. A script can fake a tap with a.click(), so a
+    /// plugin page or a frame gets Safari's sheet, never another app.
+    private func fromAppPage(_ action: WKNavigationAction) -> Bool {
+        let source: WKFrameInfo? = action.sourceFrame
+        guard let source else { return false }
+        let origin = source.securityOrigin
+        return Bridge.allowed(scheme: origin.protocol, host: origin.host, port: origin.port, isMainFrame: source.isMainFrame,
+                              url: source.request.url, hub: address)
+    }
+
     /// The page to load again after the web content process ended: where
     /// it was, when that is on the hub, else the app's page.
     private var safeURL: URL {
@@ -176,8 +189,8 @@ extension HubPage: WKNavigationDelegate {
                                  tapped: action.navigationType == .linkActivated) {
         case .allow:
             return .allow
-        case .openInSafari(let url):
-            owner?.open(url, from: self)
+        case .openOutside(let url):
+            owner?.open(url, from: self, inApp: fromAppPage(action))
             return .cancel
         case .loadHere, .cancel:
             return .cancel
@@ -219,7 +232,7 @@ extension HubPage: WKNavigationDelegate {
 
     private func failed(_ error: Error) {
         let e = error as NSError
-        // Stopped by the app (a link sent to Safari, a new load): not a failure.
+        // Stopped by the app (a link sent outside, a new load): not a failure.
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == WKError.errorDomain && e.code == 102 { return } // frame load interrupted by policy change
         if case .failed = phase { return }
@@ -243,15 +256,15 @@ extension HubPage: WKNavigationDelegate {
 
 extension HubPage: WKUIDelegate {
     /// A link with target=_blank or window.open: the hub's own pages load
-    /// here; other sites open in Safari's sheet when you tapped.
+    /// here; other sites open outside it when you tapped.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         switch Navigation.decide(action.request.url, hub: address, mainFrame: true, newWindow: true,
                                  tapped: action.navigationType == .linkActivated) {
         case .loadHere(let url):
             webView.load(URLRequest(url: url))
-        case .openInSafari(let url):
-            owner?.open(url, from: self)
+        case .openOutside(let url):
+            owner?.open(url, from: self, inApp: fromAppPage(action))
         case .allow, .cancel:
             break
         }

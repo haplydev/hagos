@@ -9,6 +9,8 @@ final class AppModel {
     var showHubs = false
     /// A link to another site, open in Safari's sheet.
     var safari: SafariLink?
+    /// A tapped link is being offered to the app that claims it.
+    @ObservationIgnored private var opening = false
     /// The app is in front. Pages poll only then.
     var active = true {
         didSet {
@@ -25,10 +27,20 @@ final class AppModel {
     /// polling, or when memory runs low.
     @ObservationIgnored private var pages: [UUID: HubPage] = [:]
     @ObservationIgnored private let probe: HubProbe
+    @ObservationIgnored private let openInApp: OpenInApp
 
-    init(store: HubStore, probe: HubProbe = .live) {
+    /// Opens a link in the app that claims it (a universal link, like a PR
+    /// in the GitHub app). False when no installed app claims it.
+    typealias OpenInApp = @MainActor (URL) async -> Bool
+
+    static let liveOpenInApp: OpenInApp = { url in
+        await UIApplication.shared.open(url, options: [.universalLinksOnly: true])
+    }
+
+    init(store: HubStore, probe: HubProbe = .live, openInApp: @escaping OpenInApp = AppModel.liveOpenInApp) {
         self.store = store
         self.probe = probe
+        self.openInApp = openInApp
     }
 
     /// The hub's page, made and started the first time.
@@ -139,9 +151,23 @@ extension AppModel: HubPageOwner {
         showHubs = true
     }
 
-    func open(_ url: URL, from page: HubPage) {
-        guard isShown(page), safari == nil else { return }
-        safari = SafariLink(url: url)
+    /// A tapped link to another site: in the app that claims it, like a PR
+    /// in the GitHub app, else in Safari's sheet. A second tap while iOS
+    /// answers is dropped.
+    func open(_ url: URL, from page: HubPage, inApp: Bool) {
+        guard isShown(page), safari == nil, !opening else { return }
+        guard inApp else {
+            safari = SafariLink(url: url)
+            return
+        }
+        opening = true
+        Task {
+            let opened = await openInApp(url)
+            opening = false
+            // Switched hub or left the app meanwhile: no sheet over another page.
+            guard !opened, isShown(page), safari == nil else { return }
+            safari = SafariLink(url: url)
+        }
     }
 
     func checked(_ page: HubPage, _ result: ProbeResult) {
