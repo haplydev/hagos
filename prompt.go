@@ -68,9 +68,6 @@ func (a *app) promptCmd(args []string) error {
 	return a.promptAgent(t, text, a.o.wait)
 }
 
-// promptAgent sends text to t's author agent. It refuses when that agent
-// is busy, since the text would land in the middle of its turn. Messages
-// go to stderr, so stdout is only the reply.
 // restartCommand is the command that starts an agent again in t's worktree.
 // -b adds branch_prefix to a name without a slash, unless --base is
 // origin/<name>: so a branch like fix-login gets that --base, and the name
@@ -83,6 +80,9 @@ func restartCommand(t *target) string {
 	return cmd
 }
 
+// promptAgent sends text to t's author agent. It refuses when that agent
+// is busy, since the text would land in the middle of its turn. Messages
+// go to stderr, so stdout is only the reply.
 func (a *app) promptAgent(t *target, text string, wait bool) error {
 	name := filepath.Base(t.path)
 	author := a.authorAgent(t, "")
