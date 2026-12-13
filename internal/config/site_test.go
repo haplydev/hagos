@@ -70,7 +70,7 @@ func TestSiteReviewpleaseConfig(t *testing.T) {
 	if !ok {
 		t.Fatal(`site/index.html has no <section id="reviewplease">`)
 	}
-	_, block, ok := strings.Cut(section, `<pre class="code">`)
+	_, block, ok := strings.Cut(section, `<pre class="rp-term">`)
 	if !ok {
 		t.Fatal("the reviewplease section has no config block")
 	}
@@ -90,7 +90,7 @@ func TestSiteReviewpleaseConfig(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the site's reviewplease config does not load: %v\n%s", err, text)
 	}
-	if cfg.Autonomy != "pr" || !cfg.AutoPRFeedback || !slices.Equal(cfg.PRFeedbackBots, []string{"my-reviewplease"}) {
-		t.Errorf("autonomy %q, auto_pr_feedback %v, pr_feedback_bots %v; want pr, true, [my-reviewplease]", cfg.Autonomy, cfg.AutoPRFeedback, cfg.PRFeedbackBots)
+	if cfg.Autonomy != "pr" || !cfg.AutoPRFeedback || !slices.Equal(cfg.PRFeedbackBots, []string{"reviewplease"}) {
+		t.Errorf("autonomy %q, auto_pr_feedback %v, pr_feedback_bots %v; want pr, true, [reviewplease]", cfg.Autonomy, cfg.AutoPRFeedback, cfg.PRFeedbackBots)
 	}
 }
