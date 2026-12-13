@@ -958,9 +958,9 @@ Saved the work in
           <li><span class="lamp amber"></span><span><b><code>{n}</code> is the worktree's port slot</b>, so every worktree gets a unique database name: <code>myapp_wt1</code>, <code>myapp_wt2</code>, and so on.</span></li>
           <li><span class="lamp green"></span><span><b><code>prepare</code> runs before any shell opens</b>, so the copy is ready when the agent starts.</span></li>
           <li><span class="lamp green"></span><span><b><code>teardown</code> runs on <code>destroy</code> and <code>gc</code></b>, so old copies are dropped automatically.</span></li>
-          <li><span class="lamp green"></span><span><b>Keep <code>myapp_template</code> only for copying.</b> Postgres copies a database nobody is connected to, so a dedicated template always copies cleanly.</span></li>
+          <li><span class="lamp green"></span><span><b>Keep <code>myapp_template</code> only for copying.</b> Postgres copies a database nobody is connected to, so a dedicated template copies cleanly.</span></li>
           <li><span class="lamp green"></span><span><b>Instant copy-on-write with Postgres 18</b> and <code>file_copy_method = clone</code> on APFS, btrfs or XFS, even for large databases.</span></li>
-          <li><span class="lamp amber"></span><span><b>Using TimescaleDB, or copying a database that is in use?</b> <code>TEMPLATE</code> fails then. Use <code>createdb myapp_wt{n} &amp;&amp; pg_dump --no-owner myapp | psql -d myapp_wt{n}</code> instead. It is slower, but it always works.</span></li>
+          <li><span class="lamp amber"></span><span><b>Using TimescaleDB, or copying a database that is in use?</b> <code>TEMPLATE</code> fails then. Use <code>createdb myapp_wt{n} &amp;&amp; pg_dump --no-owner myapp | psql -v ON_ERROR_STOP=1 -d myapp_wt{n}</code> instead. It is slower, but it always works.</span></li>
         </ul>
       </div>
       <div>
