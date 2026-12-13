@@ -834,9 +834,11 @@ func (a *app) launch(task Task) error {
 
 	if a.o.dryRun {
 		extra, _ := harness.ModelArgs(a.cfg.Kind(), a.o.model, a.o.effort)
+		h, _ := harness.For(a.cfg.Kind())
+		agent := append(append([]string{a.cfg.Kind()}, h.OwnArgs()...), a.cfg.AgentArgs...)
 		fmt.Printf("task      %s %s\nbranch    %s (base %s)\nworktree  %s\nports     %v\nagent     %s\nprepare   %q\nsetup     %q\n",
 			config.OrDash(task.Kind), task.ID, branch, config.OrDash(base), path, bases,
-			strings.Join(append([]string{a.cfg.Kind()}, append(slices.Clip(a.cfg.AgentArgs), extra...)...), " "), a.cfg.Prepare, a.cfg.Setup)
+			strings.Join(append(agent, extra...), " "), a.cfg.Prepare, a.cfg.Setup)
 		a.showSettings()
 		return nil
 	}
@@ -1436,11 +1438,7 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 			hooks.trust(a.r.Primary, p, true)
 		}
 	}
-	args = []string{}
-	if h.Args != nil {
-		args = append(args, h.Args()...)
-	}
-	args = append(args, extra...)
+	args = append(h.OwnArgs(), extra...)
 	if prompt != "" {
 		// herdr refuses agent arguments with newlines, so send one line.
 		line := strings.Join(strings.Fields(prompt), " ")

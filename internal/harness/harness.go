@@ -188,6 +188,14 @@ func RexKind(app string) string {
 // Installed tells whether its program is on PATH.
 func (h Harness) Installed() bool { _, err := exec.LookPath(h.Kind); return err == nil }
 
+// OwnArgs are the arguments it always gets (Args), nil for none.
+func (h Harness) OwnArgs() []string {
+	if h.Args == nil {
+		return nil
+	}
+	return h.Args()
+}
+
 // PromptArgs are the arguments that give it its first prompt.
 func (h Harness) PromptArgs(prompt string) []string {
 	if h.PromptFlag != "" {

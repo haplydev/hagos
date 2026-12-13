@@ -10,8 +10,8 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// codexHome is $CODEX_HOME or ~/.codex.
-func codexHome() string {
+// CodexHome is $CODEX_HOME or ~/.codex.
+func CodexHome() string {
 	if home := os.Getenv("CODEX_HOME"); home != "" {
 		return home
 	}
@@ -29,7 +29,7 @@ const codexExpand = "tui.collapse_turn_details=false"
 // this Codex knows the setting (an older one refuses to start with a key it
 // does not know) and the user has not set it in Codex's own config.toml.
 func CodexArgs() []string {
-	if codexSetsCollapse(filepath.Join(codexHome(), "config.toml")) || !codexKnows(codexExpand) {
+	if codexSetsCollapse(filepath.Join(CodexHome(), "config.toml")) || !codexKnows(codexExpand) {
 		return nil
 	}
 	return []string{"-c", codexExpand}
