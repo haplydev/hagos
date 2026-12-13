@@ -1644,7 +1644,7 @@ onView($("#talkTerm"), () => {
     ...from("Fix checkout totals with discounts (ENG-123)", "sent by hagos ENG-123"),
     say("Fixed the double discount in totals.ts, with a test."),
     run("hagos ship"),
-    out(`Opened a PR: <span class="c-b">acme/myapp#412</span>`),
+    out(`Opened a PR: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`),
     "",
     ...from("Add before and after screenshots to the PR", "you, from the phone"),
     run("hagos dev --no-open"),
@@ -1658,7 +1658,8 @@ onView($("#talkTerm"), () => {
     out("2 new comments on #412"),
     say("Fixed both, and wrote my replies."),
     run("hagos ship"),
-    out(`Pushed, and posted 2 replies on <span class="c-b">#412</span>`),
+    out(`Pushed. The PR is already open: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`),
+    out(`Posted 2 replies on <span class="c-b">https://github.com/acme/myapp/pull/412</span>`),
   ];
   // The last step stops play from adding a shell prompt; this is the agent's pane.
   const token = {};
