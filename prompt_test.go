@@ -391,3 +391,24 @@ func TestReviewMark(t *testing.T) {
 		t.Errorf("custom: %q", got)
 	}
 }
+
+// The hint starts the agent in the same worktree: -b keeps a name without a
+// slash as it is only with --base origin/<name>.
+func TestRestartCommand(t *testing.T) {
+	for branch, want := range map[string]string{
+		"you/eng-1": "hagos -r myapp -b you/eng-1",
+		"fix-login": "hagos -r myapp -b fix-login --base origin/fix-login",
+	} {
+		tg := &target{branch: branch, repo: &git.Repo{Name: "myapp"}}
+		if got := restartCommand(tg); got != want {
+			t.Errorf("%s: %q, want %q", branch, got, want)
+		}
+		a := &app{o: options{branch: branch}, cfg: config.Config{BranchPrefix: "you/"}}
+		if got := strings.Fields(restartCommand(tg)); len(got) == 7 && got[5] == "--base" {
+			a.o.base = got[6]
+		}
+		if got := a.branchName(); got != branch {
+			t.Errorf("%s: -b gives branch %q", branch, got)
+		}
+	}
+}

@@ -677,7 +677,7 @@ func (a *app) feedback(args []string) error {
 	switch {
 	case author == nil:
 		show()
-		return fmt.Errorf("no agent runs in %s to send them to; start one with: hagos -r %s -b %s", name, t.repo.Name, t.branch)
+		return fmt.Errorf("no agent runs in %s to send them to; start one with: %s", name, restartCommand(t))
 	case author.AgentStatus == "blocked" && !a.isCaller(author):
 		return fmt.Errorf("the agent in %s is waiting for input; answer it first, then run hagos feedback %s", name, name)
 	}
