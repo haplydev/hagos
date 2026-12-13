@@ -1227,6 +1227,44 @@ auto_merge       = <span class="n">true</span></pre>
   </div>
 </section>
 
+<section id="reviewplease" class="board band-board">
+  <div class="wrap">
+    <i class="stop"></i>
+    <span class="plate">Pairs well with</span>
+    <h2>reviewplease reviews what your agents ship</h2>
+    <p class="sub">reviewplease is a GitHub review bot that runs on your Mac with your Claude subscription. Hagos agents open the PRs, reviewplease reviews them, and Hagos hands its comments back to the agent that wrote the code.</p>
+    <div class="split auto">
+      <div>
+        <ul class="facts">
+          <li><span class="lamp green"></span><span><b>Real reviews, as its own bot.</b> It comments, requests changes or approves as <code>my-reviewplease[bot]</code>, so your own approval still means "I read this".</span></li>
+          <li><span class="lamp green"></span><span><b>Comments go straight to the agent.</b> With <code>auto_pr_feedback</code> on, the watch service gives the bot's findings to the agent, and it fixes them and runs <code>hagos ship</code> again.</span></li>
+          <li><span class="lamp green"></span><span><b>No ping-pong.</b> On a new push it reviews only the new commits. After two reviews it only raises blockers and majors.</span></li>
+          <li><span class="lamp amber"></span><span><b>Code decides the approval, not the model.</b> No approval with blocker or major findings, dependency changes, or a PR that is too big.</span></li>
+          <li><span class="lamp blue"></span><span><b>Locked down.</b> The agent runs in a sandbox, never sees a GitHub token, and the bot refuses to start if a self-test can get out.</span></li>
+        </ul>
+      </div>
+      <div>
+<pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
+<span class="k">[repos.myapp]</span>
+autonomy         = <span class="s">"pr"</span>
+auto_pr_feedback = <span class="n">true</span>
+pr_feedback_bots = [<span class="s">"my-reviewplease"</span>]</pre>
+        <div class="win">
+          <div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
+<div class="term"><span class="c-g">$</span> hagos ship
+Opened <span class="c-p">haplydev/eng-123</span> as <span class="c-o">#415</span>
+<span class="c-d"># my-reviewplease[bot] requests changes</span>
+<span class="c-d">#</span>   <span class="c-y">blocker</span> <span class="c-d">checkout.ts:42  discount applied twice</span>
+<span class="c-d"># the watch service hands it to</span> <span class="bold">claude</span><span class="c-d">, which fixes it</span>
+<span class="c-g">$</span> hagos ship
+Pushed 1 commit to <span class="c-o">#415</span>
+<span class="c-d"># my-reviewplease[bot]</span> <span class="c-g">approves</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
 <section class="final" id="build">
   <div class="wrap">
     <i class="stop"></i>
@@ -1246,7 +1284,7 @@ auto_merge       = <span class="n">true</span></pre>
   <div class="wrap">
     <a class="brand" href="#" style="font-size:20px"><img src="icon.svg" alt="" style="width:24px;height:24px">Hagos</a>
     <span>Every agent on its own track.</span>
-    <div class="r"><a href="https://herdr.dev">Herdr</a><a href="#build">Build your own</a></div>
+    <div class="r"><a href="https://herdr.dev">Herdr</a><a href="#reviewplease">reviewplease</a><a href="#build">Build your own</a></div>
   </div>
 </footer>
 
