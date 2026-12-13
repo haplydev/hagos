@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -224,15 +225,23 @@ var runHagos = func(args []string) error {
 // two starts of it at once start it once, and put back when the start
 // fails.
 func (a *app) draftStart(db *sql.DB, argv []string, id int) error {
+	// A dry run starts nothing, so the draft stays where it is.
+	if a.o.dryRun {
+		d, err := draft.Get(db, id)
+		if err != nil {
+			return err
+		}
+		start, err := draftArgs(d, a.o.repo == "")
+		if err != nil {
+			return err
+		}
+		return runHagos(append(draftStartOptions(argv, id), start...))
+	}
 	d, err := draft.Take(db, id)
 	if err != nil {
 		return err
 	}
-	repo := d.Repo
-	if a.o.repo != "" {
-		repo = "" // the flag is in the options already
-	}
-	start, err := phone.StartArgs(d.Text, repo, "", "", "", false, isNonPromptWord, subcommands)
+	start, err := draftArgs(d, a.o.repo == "")
 	if err == nil {
 		err = runHagos(append(draftStartOptions(argv, id), start...))
 	}
@@ -248,6 +257,29 @@ func (a *app) draftStart(db *sql.DB, argv []string, id int) error {
 		return fmt.Errorf("%w (the draft is kept as #%d)", err, d.ID)
 	}
 	return nil
+}
+
+// draftArgs are Hagos' arguments for starting d, after the options:
+// --repo (when withRepo and d has one), then the task as the phone splits
+// it (an issue ID or link first), but with the text's line breaks kept: a
+// draft is often a longer idea, or a list.
+func draftArgs(d draft.Draft, withRepo bool) ([]string, error) {
+	repo := ""
+	if withRepo {
+		repo = d.Repo
+	}
+	args, err := phone.StartArgs(d.Text, repo, "", "", "", false, isNonPromptWord, subcommands)
+	if err != nil {
+		return nil, err
+	}
+	task := args[slices.Index(args, "--")+1:]
+	switch len(task) {
+	case 1: // a prompt: all of it
+		task[0] = d.Text
+	case 2: // an issue ID or link, and notes after it
+		task[1] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(d.Text), task[0]))
+	}
+	return args, nil
 }
 
 // draftStartOptions is argv without "drafts start <n>" and the output

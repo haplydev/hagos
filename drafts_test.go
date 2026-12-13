@@ -158,3 +158,49 @@ func TestDraftIsNotAStart(t *testing.T) {
 		}
 	}
 }
+
+// A dry run starts nothing, so it keeps the draft.
+func TestDraftStartDryRun(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	db, _ := draft.DB()
+	d, _ := draft.Add(db, "an idea", "")
+	var ran [][]string
+	old := runHagos
+	runHagos = func(args []string) error { ran = append(ran, args); return nil }
+	t.Cleanup(func() { runHagos = old })
+	a := &app{}
+	a.o.dryRun = true
+	if err := a.draftStart(db, []string{"-n", "drafts", "start", "1"}, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"-n", "--", "an idea"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
+		t.Errorf("ran %q, want %q", ran, want)
+	}
+	if list := draftList(t); len(list) != 1 || list[0].ID != d.ID {
+		t.Errorf("after a dry run: %+v", list)
+	}
+}
+
+// A draft of more lines starts with its line breaks, like hagos "<text>".
+func TestDraftArgsKeepLines(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want []string
+	}{
+		{"try sqlite for the cache\nand drop redis", []string{"--", "try sqlite for the cache\nand drop redis"}},
+		{"ENG-123 look at\n- the logs\n- the db", []string{"--", "ENG-123", "look at\n- the logs\n- the db"}},
+		{"ENG-123", []string{"--", "ENG-123"}},
+		{"https://linear.app/x/issue/ENG-1\nnotes", []string{"--", "https://linear.app/x/issue/ENG-1", "notes"}},
+	} {
+		got, err := draftArgs(draft.Draft{Text: c.text, Repo: "me/app"}, false)
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%q: %q, %v; want %q", c.text, got, err, c.want)
+		}
+	}
+	if got, _ := draftArgs(draft.Draft{Text: "x y", Repo: "me/app"}, true); !slices.Equal(got, []string{"--repo", "me/app", "--", "x y"}) {
+		t.Errorf("with the repo: %q", got)
+	}
+	if _, err := draftArgs(draft.Draft{Text: "list"}, false); err == nil {
+		t.Error("a draft that is only a command name starts")
+	}
+}

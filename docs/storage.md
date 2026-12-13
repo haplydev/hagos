@@ -4,7 +4,7 @@ Status 2026-12-09. What is in SQLite, what is in files, and what should move.
 
 ## In SQLite today
 
-One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos process on the machine shares it. Two migrations so far:
+One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos process on the machine shares it. Four migrations so far:
 
 | Table | What | Written by |
 |---|---|---|
@@ -12,6 +12,8 @@ One file, `~/.local/state/hagos/state.db` (WAL, `internal/store`). Every Hagos p
 | `queue` | the work queue, one JSON item per row (`queue.go`) | CLI, watch, phone |
 | `merged_prs` | PRs the watch saw merged, 30 days (`deploy.go`) | watch |
 | `deploys` | what `POST /hooks/deploy` got, `done` once sent | watch |
+| `events` | the event log, kept for good (`eventlog.go`) | watch, and a CLI start that fails |
+| `drafts` | ideas kept for later, not started (`internal/draft`) | CLI, phone, Mac app |
 
 That is all. Everything else is files.
 
