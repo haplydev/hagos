@@ -1,7 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <!-- The Hagos mark: a track that branches off main, and a signal lamp.
        Together they read as an "h". The colours are the site's board, track
-       and amber. After a change here, run: make icons -->
+       and amber. After a change here, run: make icons. The iOS app's icon
+       (ios/Hagos/AppIcon.icon) has the same shapes in its own SVG layers;
+       change those by hand. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#1b2028"/>

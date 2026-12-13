@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- The track of assets/icon.svg, at twice the size. -->
+  <g fill="none" stroke="#e9edf2" stroke-width="104">
+    <path d="M316 168 V856"/>
+    <path d="M316 380 C316 600 684 486 684 706 V856"/>
+  </g>
+</svg>
