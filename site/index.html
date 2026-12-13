@@ -960,7 +960,7 @@ Saved the work in
           <li><span class="lamp green"></span><span><b><code>teardown</code> runs on <code>destroy</code> and <code>gc</code></b>, so old copies are dropped automatically.</span></li>
           <li><span class="lamp green"></span><span><b>Keep <code>myapp_template</code> only for copying.</b> Postgres copies a database nobody is connected to, so a dedicated template copies cleanly.</span></li>
           <li><span class="lamp green"></span><span><b>Instant copy-on-write with Postgres 18</b> and <code>file_copy_method = clone</code> on APFS, btrfs or XFS, even for large databases.</span></li>
-          <li><span class="lamp amber"></span><span><b>Using TimescaleDB, or copying a database that is in use?</b> <code>TEMPLATE</code> fails then. Use <code>createdb myapp_wt{n} &amp;&amp; pg_dump --no-owner -f /tmp/myapp_wt{n}.sql myapp &amp;&amp; psql -v ON_ERROR_STOP=1 -d myapp_wt{n} -f /tmp/myapp_wt{n}.sql</code> instead. It is slower, and a failed copy stops <code>prepare</code>.</span></li>
+          <li><span class="lamp amber"></span><span><b>Using TimescaleDB, or copying a database that is in use?</b> <code>TEMPLATE</code> fails then. Use <code>createdb myapp_wt{n} &amp;&amp; pg_dump --no-owner -f /tmp/myapp_wt{n}.sql myapp &amp;&amp; psql -v ON_ERROR_STOP=1 -d myapp_wt{n} -f /tmp/myapp_wt{n}.sql &amp;&amp; rm -f /tmp/myapp_wt{n}.sql</code> instead. It is slower, and a failed copy stops <code>prepare</code>.</span></li>
         </ul>
       </div>
       <div>
