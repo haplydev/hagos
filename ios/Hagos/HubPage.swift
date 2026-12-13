@@ -176,7 +176,7 @@ extension HubPage: WKNavigationDelegate {
                                  tapped: action.navigationType == .linkActivated) {
         case .allow:
             return .allow
-        case .openInSafari(let url):
+        case .openOutside(let url):
             owner?.open(url, from: self)
             return .cancel
         case .loadHere, .cancel:
@@ -219,7 +219,7 @@ extension HubPage: WKNavigationDelegate {
 
     private func failed(_ error: Error) {
         let e = error as NSError
-        // Stopped by the app (a link sent to Safari, a new load): not a failure.
+        // Stopped by the app (a link sent outside, a new load): not a failure.
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == WKError.errorDomain && e.code == 102 { return } // frame load interrupted by policy change
         if case .failed = phase { return }
@@ -243,14 +243,14 @@ extension HubPage: WKNavigationDelegate {
 
 extension HubPage: WKUIDelegate {
     /// A link with target=_blank or window.open: the hub's own pages load
-    /// here; other sites open in Safari's sheet when you tapped.
+    /// here; other sites open outside it when you tapped.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         switch Navigation.decide(action.request.url, hub: address, mainFrame: true, newWindow: true,
                                  tapped: action.navigationType == .linkActivated) {
         case .loadHere(let url):
             webView.load(URLRequest(url: url))
-        case .openInSafari(let url):
+        case .openOutside(let url):
             owner?.open(url, from: self)
         case .allow, .cancel:
             break
