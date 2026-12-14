@@ -85,8 +85,10 @@ var lookupPRBody = func(slug string, number int) (string, error) {
 }
 
 // addCauses fills in what each merged PR in evs says it fixed: one GitHub
-// call per merged PR, once, as the event is made. A PR text GitHub does
-// not give stays without; the warning goes to the watch log.
+// call per merged PR, once, as the event is made. When GitHub does not
+// give one, that PR and the rest of this tick's stay without, so a slow
+// GitHub holds up the watch once, not once per PR. The warning goes to the
+// watch log.
 func (ew *eventWatcher) addCauses(evs []pluginEvent) {
 	for i := range evs {
 		ev := &evs[i]
@@ -95,8 +97,10 @@ func (ew *eventWatcher) addCauses(evs []pluginEvent) {
 		}
 		body, err := lookupPRBody(ev.Repo, ev.PR.Number)
 		if err != nil {
+			// One wait for GitHub per tick at most (30s each): the rest
+			// stay without, as this one does.
 			ew.warnOnce("events: the text of merged PRs (for its Caused by line): " + err.Error())
-			continue
+			return
 		}
 		ev.PR.CausedBy, ev.PR.Cause = parseCausedBy(body, ev.Repo, ev.PR.Number)
 	}

@@ -58,7 +58,7 @@ func TestParseCausedBy(t *testing.T) {
 
 // A merged PR's text is read once, as its event is made, and its Caused by
 // line goes in the event. A PR GitHub does not give, or a repo that is not
-// on GitHub, stays without.
+// on GitHub, stays without, and after a failure the rest of the tick too.
 func TestAddCauses(t *testing.T) {
 	old := lookupPRBody
 	t.Cleanup(func() { lookupPRBody = old })
@@ -77,9 +77,11 @@ func TestAddCauses(t *testing.T) {
 		{Type: "pr", Repo: "o/app", PR: &eventPR{Number: 5}},
 		{Type: "merged", Repo: "o/app", PR: &eventPR{Number: 5}},
 		{Type: "merged", Repo: "o/app", PR: &eventPR{Number: 6}},
-		{Type: "merged", Repo: "o/app", PR: &eventPR{Number: 7}},
 		{Type: "merged", Repo: "app", PR: &eventPR{Number: 8}}, // not on GitHub
 		{Type: "merged", Repo: "o/app"},                        // no PR
+		{Type: "merged", Repo: "o/app", PR: &eventPR{Number: 7}},
+		// After a failure, GitHub is not asked again in the same tick.
+		{Type: "merged", Repo: "o/app", PR: &eventPR{Number: 5}},
 	}
 	logs := captureStdout(t, func() { newEventWatcher().addCauses(evs) })
 	if got := strings.Join(asked, " "); got != "o/app#5 o/app#6 o/app#7" {
@@ -91,8 +93,11 @@ func TestAddCauses(t *testing.T) {
 	if p := evs[2].PR; p.Cause != causeNone || p.CausedBy != nil {
 		t.Errorf("#6 = %+v", p)
 	}
-	if p := evs[3].PR; p.Cause != "" || p.CausedBy != nil {
+	if p := evs[5].PR; p.Cause != "" || p.CausedBy != nil {
 		t.Errorf("#7 (GitHub failed) = %+v", p)
+	}
+	if p := evs[6].PR; p.Cause != "" {
+		t.Errorf("#5 after the failure = %+v", p)
 	}
 	if !strings.Contains(logs, "HTTP 502") {
 		t.Errorf("no warning in the watch log: %q", logs)
