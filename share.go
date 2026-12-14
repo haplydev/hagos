@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -386,8 +388,14 @@ func (a *app) share(args []string, on bool) error {
 	if t.cfg.ProxyLocalhost && !proxyAnswers(t.cfg.ProxyPort) {
 		return fmt.Errorf("proxy_localhost is on, so share needs the watch service's proxy to change the Host header, and it does not answer on port %d; start it with: hagos watch --install (hagos doctor tells more)", t.cfg.ProxyPort)
 	}
+	key := ""
 	if viaProxy {
-		upstream = fmt.Sprintf("http://127.0.0.1:%d", t.cfg.ProxyPort)
+		// The proxy finds the share by this key in the path, never by the
+		// Host header, which a caller on the tailnet chooses.
+		b := make([]byte, 32)
+		_, _ = rand.Read(b)
+		key = hex.EncodeToString(b)
+		upstream = proxy.ShareUpstream(t.cfg.ProxyPort, key)
 	}
 	port := freeSharePort()
 	if port == 0 {
@@ -399,7 +407,7 @@ func (a *app) share(args []string, on bool) error {
 		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	url := fmt.Sprintf("https://%s:%d", host, port)
-	st := config.ShareState{Path: t.path, URL: url, Port: port, Backend: webPort, Proxy: viaProxy, KeepHost: viaProxy && !t.cfg.ProxyLocalhost}
+	st := config.ShareState{Path: t.path, URL: url, Port: port, Backend: webPort, Proxy: viaProxy, KeepHost: viaProxy && !t.cfg.ProxyLocalhost, Key: key}
 	if err := config.SaveShare(st); err != nil {
 		if uerr := unserve(port); uerr != nil {
 			return fmt.Errorf("could not record the share (%v), and %w", err, uerr)

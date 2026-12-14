@@ -26,6 +26,11 @@ type ShareState struct {
 	// it, the app gets Host: localhost (proxy_localhost); a share recorded
 	// before this field was added is one of those.
 	KeepHost bool `json:"keep_host,omitempty"`
+	// Key: tailscale serve sends the share to the watch proxy's path
+	// /__hagos/share/<key>/, and the proxy finds the share by it, not by the
+	// Host header, which a caller on the tailnet chooses. A share without it
+	// (from an older Hagos) is found by Host.
+	Key string `json:"key,omitempty"`
 }
 
 // shareRecord is the file of worktree's share. The path is made canonical,

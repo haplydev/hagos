@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -234,61 +235,89 @@ func TestPickSend(t *testing.T) {
 }
 
 // A worktree shared while the proxy ran comes through it with the tailnet
-// name kept, also when its Herdr workspace is closed (no route). Only this
-// Mac's Tailscale user gets the picker there. A proxy_localhost share still
-// gets localhost.
+// name kept, found by the key in the path tailscale serve sends it to, also
+// when its Herdr workspace is closed (no route). Only this Mac's Tailscale
+// user gets the picker there. A proxy_localhost share still gets localhost.
 func TestPickShared(t *testing.T) {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprintf(w, "host=%s", r.Host)
+		fmt.Fprintf(w, "host=%s path=%s", r.Host, r.URL.Path)
 	}))
 	defer app.Close()
 	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	wt, closed, sb := t.TempDir(), t.TempDir(), t.TempDir()
-	_ = config.SaveShare(config.ShareState{Path: wt, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: port, Proxy: true, KeepHost: true})
-	_ = config.SaveShare(config.ShareState{Path: closed, URL: "https://mac.tail1.ts.net:8445", Port: 8445, Backend: port, Proxy: true, KeepHost: true})
-	_ = config.SaveShare(config.ShareState{Path: sb, URL: "https://mac.tail1.ts.net:8444", Port: 8444, Backend: port, Proxy: true})
-	r := NewStaticRouter(map[string]Route{}, SharedRoutes(map[string]Route{
-		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Path: wt, Port: 22, Pick: true},
+	_ = config.SaveShare(config.ShareState{Path: wt, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: port, Proxy: true, KeepHost: true, Key: "k1"})
+	_ = config.SaveShare(config.ShareState{Path: closed, URL: "https://mac.tail1.ts.net:8445", Port: 8445, Backend: port, Proxy: true, KeepHost: true, Key: "k2"})
+	_ = config.SaveShare(config.ShareState{Path: sb, URL: "https://mac.tail1.ts.net:8444", Port: 8444, Backend: port, Proxy: true, Key: "k3"})
+	routes := map[string]Route{
+		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Path: wt, Port: port, Pick: true},
 		"sb-1.lib.local":    {Host: "sb-1.lib.local", Name: "sb-1", Path: sb, Port: 22, Localhost: true},
-	}))
+	}
+	r := NewStaticRouter(routes, SharedRoutes(routes))
 	var sends int
 	r.Pick = func(Route, Picks) (string, error) { sends++; return "sent", nil }
 	owners := 0
 	r.Owner = func() string { owners++; return "you@github" }
-	you := map[string]string{"Tailscale-User-Login": "you@github"}
-	maps.Copy(you, pageLoad)
-	other := map[string]string{"Tailscale-User-Login": "friend@github"}
-	maps.Copy(other, pageLoad)
-	for _, host := range []string{"mac.tail1.ts.net:8443", "mac.tail1.ts.net:8445"} {
-		if body := navigate(r, host, "/", you).Body.String(); body != "host="+host+pickScriptTag(r) {
-			t.Errorf("%s for you: %q", host, body)
+	as := func(login string) map[string]string {
+		h := maps.Clone(pageLoad)
+		if login != "" {
+			h["Tailscale-User-Login"] = login
 		}
-		if body := navigate(r, host, "/", other).Body.String(); body != "host="+host {
-			t.Errorf("%s for another tailnet user: %q", host, body)
+		return h
+	}
+	for _, c := range []struct{ host, key string }{{"mac.tail1.ts.net:8443", "k1"}, {"mac.tail1.ts.net:8445", "k2"}} {
+		page := "host=" + c.host + " path=/settings"
+		if body := navigate(r, c.host, SharePrefix+c.key+"/settings", as("you@github")).Body.String(); body != page+pickScriptTag(r) {
+			t.Errorf("%s for you: %q", c.host, body)
 		}
-		if body := navigate(r, host, "/", pageLoad).Body.String(); body != "host="+host {
-			t.Errorf("%s with no login: %q", host, body)
+		if body := navigate(r, c.host, SharePrefix+c.key+"/settings", as("friend@github")).Body.String(); body != page {
+			t.Errorf("%s for another tailnet user: %q", c.host, body)
+		}
+		if body := navigate(r, c.host, SharePrefix+c.key+"/settings", as("")).Body.String(); body != page {
+			t.Errorf("%s with no login: %q", c.host, body)
 		}
 	}
-	note := `{"notes":[{"note":"x","url":"https://mac.tail1.ts.net:8443/"}]}`
-	if rec := postPicks(r, "mac.tail1.ts.net:8443", "https://mac.tail1.ts.net:8443", note, "Tailscale-User-Login", "friend@github"); rec.Code != http.StatusForbidden {
-		t.Errorf("another tailnet user sent notes: %d %q", rec.Code, rec.Body.String())
+	// A tailnet user sets Host to a local name: tailscale serve still puts
+	// the share's path in front, so it stays the share, with the owner check.
+	if body := navigate(r, "eng-1.myapp.local", SharePrefix+"k1/", as("friend@github")).Body.String(); strings.Contains(body, "pick.js") {
+		t.Errorf("Host set to a local name got the picker: %q", body)
 	}
-	if sends != 0 {
-		t.Errorf("another tailnet user reached the PickFunc")
+	note := `{"notes":[{"note":"x","url":"http://eng-1.myapp.local/"}]}`
+	req := httptest.NewRequest("POST", "http://eng-1.myapp.local"+SharePrefix+"k1/__hagos/pick", strings.NewReader(note))
+	req.RemoteAddr = "127.0.0.1:5000"
+	for k, v := range map[string]string{"Content-Type": "application/json", "Origin": "http://eng-1.myapp.local", pickTokenHeader: r.pickToken(), "Tailscale-User-Login": "friend@github"} {
+		req.Header.Set(k, v)
 	}
-	if rec := postPicks(r, "mac.tail1.ts.net:8443", "https://mac.tail1.ts.net:8443", note, "Tailscale-User-Login", "you@github"); rec.Code != 200 || sends != 1 {
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden || sends != 0 {
+		t.Errorf("Host set to a local name sent notes: %d %q", rec.Code, rec.Body.String())
+	}
+	// An unknown key: a plain 404, no list of the worktrees.
+	if rec := navigate(r, "eng-1.myapp.local", SharePrefix+"nope/", nil); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "eng-1") {
+		t.Errorf("unknown key: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := postPicks(r, "mac.tail1.ts.net:8443", "https://mac.tail1.ts.net:8443", note, "Tailscale-User-Login", "you@github"); rec.Code == 200 {
+		t.Errorf("a share reached without its key path: %d %q", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest("POST", "http://mac.tail1.ts.net:8443"+SharePrefix+"k1/__hagos/pick", strings.NewReader(`{"notes":[{"note":"x","url":"https://mac.tail1.ts.net:8443/"}]}`))
+	req.RemoteAddr = "127.0.0.1:5000"
+	for k, v := range map[string]string{"Content-Type": "application/json", "Origin": "https://mac.tail1.ts.net:8443", pickTokenHeader: r.pickToken(), "Tailscale-User-Login": "you@github"} {
+		req.Header.Set(k, v)
+	}
+	rec = httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != 200 || sends != 1 {
 		t.Errorf("you: %d %q", rec.Code, rec.Body.String())
 	}
 	// Scripts and pictures do not ask who calls (it runs tailscale).
 	owners = 0
-	navigate(r, "mac.tail1.ts.net:8443", "/src/main.js", map[string]string{"Tailscale-User-Login": "you@github", "Sec-Fetch-Dest": "script"})
+	navigate(r, "mac.tail1.ts.net:8443", SharePrefix+"k1/src/main.js", map[string]string{"Tailscale-User-Login": "you@github", "Sec-Fetch-Dest": "script"})
 	if owners != 0 {
 		t.Errorf("a script load asked for the owner %d times", owners)
 	}
-	if body := navigate(r, "mac.tail1.ts.net:8444", "/", you).Body.String(); body != fmt.Sprintf("host=localhost:%d", port) {
+	if body := navigate(r, "mac.tail1.ts.net:8444", SharePrefix+"k3/", as("you@github")).Body.String(); body != fmt.Sprintf("host=localhost:%d path=/", port) {
 		t.Errorf("proxy_localhost share: %q", body)
 	}
 }
@@ -298,5 +327,27 @@ func TestProxyHeader(t *testing.T) {
 	r := NewStaticRouter(map[string]Route{}, nil)
 	if rec := navigate(r, "hagos-share-check.invalid", "/", nil); rec.Code != http.StatusNotFound || rec.Header().Get(ProxyHeader) == "" {
 		t.Errorf("unknown name: %d %v", rec.Code, rec.Header())
+	}
+}
+
+// shareKey cuts the key off, and keeps an escaped path as the app sent it.
+func TestShareKey(t *testing.T) {
+	for _, c := range []struct{ in, key, path, raw string }{
+		{"/__hagos/share/k1", "k1", "/", ""},
+		{"/__hagos/share/k1/a/b?x=1", "k1", "/a/b", ""},
+		{"/__hagos/share/k1/a%2Fb", "k1", "/a/b", "/a%2Fb"},
+	} {
+		u, _ := url.Parse(c.in)
+		key, rest, ok := shareKey(u)
+		if !ok || key != c.key || rest.Path != c.path || rest.RawPath != c.raw {
+			t.Errorf("%s: %q %q %q %v", c.in, key, rest.Path, rest.RawPath, ok)
+		}
+		if rest.RawQuery != u.RawQuery {
+			t.Errorf("%s: query %q", c.in, rest.RawQuery)
+		}
+	}
+	u, _ := url.Parse("/settings")
+	if _, _, ok := shareKey(u); ok {
+		t.Error("/settings is a share's path")
 	}
 }
