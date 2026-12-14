@@ -31,8 +31,8 @@ func sharedDaemon(argv []string) bool {
 }
 
 // stopProcessesIn sends SIGTERM (then SIGKILL) to processes whose working
-// directory is dir or below it. Shared daemons and the processes they
-// started are left running (spared). When the process table cannot be
+// directory is dir or below it. Shared daemons and their own helpers are
+// left running (spared). When the process table cannot be
 // read, nothing is stopped and err says why.
 func stopProcessesIn(dir string) (stopped, spared int, err error) {
 	inside := insideDir(dir, processCwds())
@@ -49,14 +49,13 @@ func stopProcessesIn(dir string) (stopped, spared int, err error) {
 }
 
 // pickLeftovers splits the processes inside a worktree into those to stop
-// and the number to leave running: shared daemons and what they started
-// (the daemon's tools and MCP servers have its working folder too). self,
-// Hagos, is in neither.
+// and the number to leave running (see daemonPart). self, Hagos, is in
+// neither.
 func pickLeftovers(inside []int, table map[int]proc, self int) (stop []int, spared int) {
 	for _, pid := range inside {
 		switch {
 		case pid == self:
-		case underDaemon(pid, table):
+		case daemonPart(pid, table):
 			spared++
 		default:
 			stop = append(stop, pid)
@@ -84,20 +83,32 @@ func insideDir(dir string, cwds map[int]string) []int {
 	return pids
 }
 
-// underDaemon says if pid is a shared daemon or was started by one.
-func underDaemon(pid int, table map[int]proc) bool {
+// daemonPart says if pid is a shared daemon, or a helper it started for
+// itself: a codex program (codex-code-mode-host), which has the daemon's
+// working folder. The commands the daemon runs for agents (a dev server,
+// with the agent's folder) are not: they are the worktree's.
+func daemonPart(pid int, table map[int]proc) bool {
+	p, ok := table[pid]
+	if !ok {
+		return false
+	}
+	if sharedDaemon(p.argv) {
+		return true
+	}
+	if len(p.argv) == 0 || !strings.HasPrefix(filepath.Base(p.argv[0]), "codex") {
+		return false
+	}
 	for range 64 { // a reused pid could make a loop
-		p, ok := table[pid]
-		if !ok {
+		if p.ppid <= 1 || p.ppid == pid {
+			return false
+		}
+		pid = p.ppid
+		if p, ok = table[pid]; !ok {
 			return false
 		}
 		if sharedDaemon(p.argv) {
 			return true
 		}
-		if p.ppid <= 1 || p.ppid == pid {
-			return false
-		}
-		pid = p.ppid
 	}
 	return false
 }

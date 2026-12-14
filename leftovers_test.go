@@ -16,18 +16,27 @@ import (
 )
 
 // fakeProcEnv makes the test binary a stand-in process instead of running
-// the tests (see TestMain): "sleep" sleeps, "parent" also starts a sleep
-// child, prints its pid, then sleeps.
-const fakeProcEnv = "HAGOS_TEST_FAKE_PROC"
+// the tests (see TestMain): "sleep" sleeps. "daemon" also starts its helper
+// (the program in fakeHelperEnv) and a sleep, as a command it ran for an
+// agent, prints their pids, then sleeps.
+const (
+	fakeProcEnv   = "HAGOS_TEST_FAKE_PROC"
+	fakeHelperEnv = "HAGOS_TEST_FAKE_HELPER"
+)
 
 func runFakeProc(mode string) {
-	if mode == "parent" {
-		c := exec.Command("sleep", "300")
-		if err := c.Start(); err != nil {
-			fmt.Println(0)
-			os.Exit(1)
+	if mode == "daemon" {
+		helper := exec.Command(os.Getenv(fakeHelperEnv), "--listen", "grpc+stdio://")
+		helper.Env = append(os.Environ(), fakeProcEnv+"=sleep")
+		command := exec.Command("sleep", "300")
+		for _, c := range []*exec.Cmd{helper, command} {
+			if err := c.Start(); err != nil {
+				fmt.Println("0 0")
+				os.Exit(1)
+			}
+			go func() { _ = c.Wait() }() // so a stopped child is gone, not a zombie
 		}
-		fmt.Println(c.Process.Pid)
+		fmt.Println(helper.Process.Pid, command.Process.Pid)
 	}
 	time.Sleep(5 * time.Minute)
 }
@@ -71,16 +80,17 @@ func TestPickLeftoversSparesCodexDaemon(t *testing.T) {
 		101: {ppid: 100, argv: []string{codex, "app-server", "--listen", "unix://", "--managed-daemon"}},
 		102: {ppid: 100, argv: []string{codex, "app-server", "daemon", "pid-update-loop"}},
 		103: {ppid: 101, argv: []string{codex + "-code-mode-host", "--listen", "grpc+stdio://"}},
-		104: {ppid: 103, argv: []string{"node", "mcp-server.js"}},
+		104: {ppid: 101, argv: []string{"pnpm", "dev"}}, // a command the daemon ran for the agent
+		105: {ppid: 104, argv: []string{"node", "server.js"}},
 		200: {ppid: 1, argv: []string{"caddy", "run"}},                       // a dev server that left its group
 		201: {ppid: 100, argv: []string{"codex-code-mode-host", "--listen"}}, // the agent's own
 		300: {ppid: 1, argv: []string{"hagos", "gc"}},
 	}
-	inside := []int{100, 101, 102, 103, 104, 200, 201, 300}
+	inside := []int{100, 101, 102, 103, 104, 105, 200, 201, 300}
 	stop, spared := pickLeftovers(inside, table, 300)
 	slices.Sort(stop)
-	if want := []int{100, 200, 201}; !slices.Equal(stop, want) || spared != 4 {
-		t.Errorf("pickLeftovers = %v, %d spared; want %v, 4 spared", stop, spared, want)
+	if want := []int{100, 104, 105, 200, 201}; !slices.Equal(stop, want) || spared != 3 {
+		t.Errorf("pickLeftovers = %v, %d spared; want %v, 3 spared", stop, spared, want)
 	}
 
 	// The agent gone, the daemon belongs to launchd or init: still spared.
@@ -88,18 +98,21 @@ func TestPickLeftoversSparesCodexDaemon(t *testing.T) {
 	table[101] = proc{ppid: 1, argv: table[101].argv}
 	table[102] = proc{ppid: 1, argv: table[102].argv}
 	stop, spared = pickLeftovers([]int{101, 102, 103, 104, 200}, table, 300)
-	if !slices.Equal(stop, []int{200}) || spared != 4 {
-		t.Errorf("with the agent gone: pickLeftovers = %v, %d spared; want [200], 4 spared", stop, spared)
+	slices.Sort(stop)
+	if !slices.Equal(stop, []int{104, 200}) || spared != 3 {
+		t.Errorf("with the agent gone: pickLeftovers = %v, %d spared; want [104 200], 3 spared", stop, spared)
 	}
 
-	// A process missing from the table (it started after ps ran) and a
-	// loop of parents (reused pids) are stopped, not spared or stuck.
-	table[400] = proc{ppid: 401, argv: []string{"a"}}
-	table[401] = proc{ppid: 400, argv: []string{"b"}}
-	stop, spared = pickLeftovers([]int{400, 500}, table, 300)
+	// A process missing from the table (it started after ps ran), a codex
+	// program no daemon started, and a loop of parents (reused pids) are
+	// stopped, not spared or stuck.
+	table[400] = proc{ppid: 401, argv: []string{"codex-a"}}
+	table[401] = proc{ppid: 400, argv: []string{"codex-b"}}
+	table[402] = proc{ppid: 999, argv: []string{"codex-code-mode-host"}}
+	stop, spared = pickLeftovers([]int{400, 402, 500}, table, 300)
 	slices.Sort(stop)
-	if !slices.Equal(stop, []int{400, 500}) || spared != 0 {
-		t.Errorf("pickLeftovers = %v, %d spared; want [400 500], 0 spared", stop, spared)
+	if !slices.Equal(stop, []int{400, 402, 500}) || spared != 0 {
+		t.Errorf("pickLeftovers = %v, %d spared; want [400 402 500], 0 spared", stop, spared)
 	}
 }
 
@@ -202,10 +215,10 @@ func TestParseProcStat(t *testing.T) {
 }
 
 // With real processes, all started here in a temp folder: a fake shared
-// daemon (the test binary, linked as codex, run as codex app-server) and
-// the child it starts, its updater, a codex agent and a genuine leftover
-// in the worktree, and one process outside it. Only the agent and the
-// leftover may be stopped.
+// daemon (the test binary, linked as codex, run as codex app-server) with
+// its helper and a command it ran for an agent, its updater, a codex agent
+// and a genuine leftover in the worktree, and one process outside it. The
+// daemon, its helper and its updater must keep running.
 func TestStopProcessesInSparesCodexDaemon(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -218,9 +231,11 @@ func TestStopProcessesInSparesCodexDaemon(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	codex := filepath.Join(bin, "codex")
-	if err := os.Symlink(exe, codex); err != nil {
-		t.Fatal(err)
+	codex, helper := filepath.Join(bin, "codex"), filepath.Join(bin, "codex-code-mode-host")
+	for _, link := range []string{codex, helper} {
+		if err := os.Symlink(exe, link); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	type started struct {
@@ -242,7 +257,7 @@ func TestStopProcessesInSparesCodexDaemon(t *testing.T) {
 		t.Helper()
 		c := exec.Command(name, args...)
 		c.Dir = dir
-		c.Env = append(os.Environ(), fakeProcEnv+"="+mode)
+		c.Env = append(os.Environ(), fakeProcEnv+"="+mode, fakeHelperEnv+"="+helper)
 		out, err := c.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -252,19 +267,22 @@ func TestStopProcessesInSparesCodexDaemon(t *testing.T) {
 		}
 		s := started{c, make(chan struct{})}
 		all = append(all, s)
-		if mode == "parent" {
+		if mode == "daemon" {
 			line, _ := bufio.NewReader(out).ReadString('\n')
-			pid, err := strconv.Atoi(line[:max(len(line)-1, 0)])
-			if err != nil || pid <= 0 {
-				t.Fatalf("the fake daemon did not start its child: %q", line)
+			for f := range strings.FieldsSeq(line) {
+				if pid, err := strconv.Atoi(f); err == nil && pid > 0 {
+					extra = append(extra, pid)
+				}
 			}
-			extra = append(extra, pid)
+			if len(extra) != 2 {
+				t.Fatalf("the fake daemon did not start its children: %q", line)
+			}
 		}
 		go func() { _ = c.Wait(); close(s.done) }()
 		return s
 	}
-	daemon := start(wt, "parent", codex, "app-server", "--listen", "unix://", "--managed-daemon")
-	daemonChild := extra[0]
+	daemon := start(wt, "daemon", codex, "app-server", "--listen", "unix://", "--managed-daemon")
+	daemonHelper, daemonCommand := extra[0], extra[1]
 	updater := start(wt, "sleep", codex, "app-server", "daemon", "pid-update-loop")
 	agent := start(wt, "sleep", codex, "-m", "gpt-6", "fix the app-server")
 	leftover := start(filepath.Join(wt, "web"), "sleep", "sleep", "300")
@@ -274,8 +292,8 @@ func TestStopProcessesInSparesCodexDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stopped != 2 || spared != 3 {
-		t.Errorf("stopProcessesIn = %d stopped, %d spared; want 2 stopped, 3 spared", stopped, spared)
+	if stopped != 3 || spared != 3 {
+		t.Errorf("stopProcessesIn = %d stopped, %d spared; want 3 stopped, 3 spared", stopped, spared)
 	}
 	gone := func(s started) bool {
 		select {
@@ -301,8 +319,16 @@ func TestStopProcessesInSparesCodexDaemon(t *testing.T) {
 			t.Errorf("%s was stopped", name)
 		}
 	}
-	if syscall.Kill(daemonChild, 0) != nil {
-		t.Error("the daemon's child was stopped")
+	if syscall.Kill(daemonHelper, 0) != nil {
+		t.Error("the daemon's helper was stopped")
+	}
+	// Not our child: the fake daemon reaps it once it is stopped.
+	deadline := time.Now().Add(3 * time.Second)
+	for syscall.Kill(daemonCommand, 0) == nil && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if syscall.Kill(daemonCommand, 0) == nil {
+		t.Error("the command the daemon ran for an agent still runs")
 	}
 }
 
