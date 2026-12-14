@@ -639,9 +639,14 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	if had {
 		evs = diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews)
 		ew.addCauses(evs)
-		for _, ev := range evs {
-			emitEvent(ev)
+		for i := range evs {
+			// The id now, so offerLoops can name the event.
+			if evs[i].ID == "" {
+				evs[i].ID = newEventID()
+			}
+			emitEvent(evs[i])
 		}
+		offerLoops(evs, time.Now())
 	}
 	st := eventState{At: time.Now(), PRs: wantPRs, Reviews: true, Worktrees: cur}
 	if err := saveEventState(st); err != nil {

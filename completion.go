@@ -287,7 +287,7 @@ _hagos() {
         upload)
           _arguments $common '*:file:_files' ;;
         loop|loops)
-          _arguments $common '--all[every result]' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action:(list add remove show run pause resume)' '2:loop:' ;;
+          _arguments $common '--all[every result]' '(-o --output)'{-o,--output}'[output format, with list, show and suggest]:format:((json\:"for scripts"))' '1:action:(list add remove show run pause resume suggest)' '2:loop:' ;;
         digest)
           _arguments $common '--dry-run[only print it]' '(-o --output)'{-o,--output}'[output format, with list and show]:format:((json\:"for scripts"))' '1:action:(show list send open)' '2:digest:' ;;
         ask)

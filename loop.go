@@ -177,6 +177,8 @@ func (a *app) loopCmd(args []string) error {
 			return fmt.Errorf("usage: hagos loop %s <loop> (or <repo>/<loop>)", sub)
 		}
 		return a.loopTurn(args[0], sub == "add")
+	case "suggest":
+		return a.loopSuggest(args)
 	case "claim": // from a run's agent, in its worktree
 		what := strings.Join(strings.Fields(strings.Join(args, " ")), " ")
 		if what == "" {
@@ -204,7 +206,7 @@ func (a *app) loopCmd(args []string) error {
 		return nil
 	case "show", "run", "pause", "resume":
 	default:
-		return errors.New("usage: hagos loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] | pause <loop> | resume <loop> | claim <what>]")
+		return errors.New("usage: hagos loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] | pause <loop> | resume <loop> | suggest [<id> [<name>]] | claim <what>]")
 	}
 	count := 0 // loop run <loop> <n>
 	if sub == "run" && len(args) == 2 {

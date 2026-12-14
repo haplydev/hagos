@@ -1290,6 +1290,10 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 		return "", err
 	}
 	l, ok = cfg.Loops[name]
+	// The commit an after-each-merge check saw last belongs to the loop as
+	// it was: gone with it, and not there when it comes back, so turning
+	// it on starts no run.
+	forgetSeen(r, name)
 	switch {
 	case on && !l.IsOn():
 		return "", fmt.Errorf("wrote %s, but %s is still off: check it with hagos config", config.Tilde(path), key)

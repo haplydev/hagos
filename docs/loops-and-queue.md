@@ -112,6 +112,17 @@ hagos loop run myapp/ux   # one run of a template (or a loop that is off), witho
 
 A loop in `<repo>/hagos.toml` is shared with the team, so it only runs for you once you turn it on in your home config: `[repos.myapp.loops.sentry]` `on = true`. `hagos loop add sentry` writes that for you, and `hagos loop remove sentry` takes the table out again (it asks first when you set more keys there). The other keys come from the repo file, and the ones you set win. A loop runs on the machine `machine` names, else on the repo's `default_machine`, else on the machine whose own home config (`config.toml` or a repo's own file) has it (loops in the config `machine sync` sends, `hub.toml`, do not run by themselves). For a group it is one of its machines, the same one every time, so the loop's history stays in one place. Each run costs tokens, also when it finds nothing (a `check` skips those): `loop list` adds up what the runs cost, like the COST column of `list`. The phone app lists the loops under their repo, next to its agents, with their last result (tap one for all of it), Run now, Pause and Remove, and Add loop turns one on for a repo, or runs it once (so does Run once on a loop that is off). Plan and what is left: [docs/loops-plan.md](loops-plan.md).
 
+### A prompt you type again becomes a loop
+
+When you start the same prompt (or almost the same: small words like "the" and "this" do not count, and 80% of the other words must match) in a repo for the third time in 7 days, the watch service asks: "You started this 3 times this week. Make it a loop?". Only prompts you typed count: not issues, loop runs, a plugin's work, variants, fanouts or work an agent started. It asks once per prompt in 30 days (`~/.local/state/hagos/loop-offers.json`, only for you to read), and only on the machine where the work started. On the phone, a tap opens New loop with the prompt and asks how often. On the Mac, the notification names the command:
+
+```sh
+hagos loop suggest              # the prompts you started twice or more in the last 7 days (-o json for scripts)
+hagos loop suggest <id> [name]  # make one a loop: asks how often, Claude writes the template, you see it first
+```
+
+How often is every day or every week (at the hour of the last start, and on its weekday), or after each merge. After each merge is `every = "1h"` with a `check` that fetches the default branch and passes when it has another commit than at the last look (kept in `.git/hagos-loop-<name>-seen` of the repo). So a run starts within the hour after a merge, merges in the same hour start one run, merges while the Mac slept start one run when it wakes, and an hour with no merge costs nothing. The first look only notes the commit, so turning the loop on starts no run; `loop add` and `loop remove` delete the file. Hagos writes these keys itself, over what Claude wrote. The loop then gets what a prompt you type does not: `check`, `backoff`, and the budget plugin's pause near the limits.
+
 ## Watch
 
 `hagos watch` sends a macOS notification when an agent needs your input or finishes a turn. With `terminal-notifier`, clicking it jumps to that agent in Herdr. It stays quiet for the agent you're already looking at. It also serves the [local names](local-names-and-phone.md#local-names), runs auto reviews and handles destroy requests. When a pushed branch gets commits that are not on origin yet, the agent's tab shows it (`claude ⇡2`), so you do not merge the PR without them.

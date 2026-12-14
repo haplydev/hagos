@@ -1,16 +1,23 @@
 package phone
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/loop"
 )
 
 func TestForPhone(t *testing.T) {
@@ -314,4 +321,71 @@ func TestOwnerLogin(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Errorf("owner = %q after the lookup", rm.OwnerLogin())
+}
+
+// A "Make it a loop?" notification opens the sheet with the prompt, and
+// how often you pick goes in the draft.
+func TestPhoneLoopRepeatAndOften(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Skipf("git init: %v %s", err, out)
+	}
+	call := func(rm *Server, method, target, body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		rm.Mux().ServeHTTP(rec, httptest.NewRequest(method, target, strings.NewReader(body)))
+		return rec
+	}
+
+	if rec := call(New(Deps{}), "GET", "/api/loops/repeat/1-a", ""); rec.Code != http.StatusNotFound {
+		t.Errorf("no LoopRepeat: %d", rec.Code)
+	}
+	at := time.Date(2026, 12, 15, 9, 40, 0, 0, time.Local)
+	rm := New(Deps{
+		LoopRepeat: func(id string) (LoopRepeat, error) {
+			if id != "1-a" {
+				return LoopRepeat{}, errors.New("no event " + id)
+			}
+			return LoopRepeat{Repo: repo, Name: "review", Prompt: "Review the components", At: at}, nil
+		},
+		LoopTemplate: loop.TemplateDeps{
+			HelperHarness: func(config.Config) string { return "claude" },
+			AskHelper: func(context.Context, string, string, string, io.Writer) (string, error) {
+				return "+++\nbackoff = true\n+++\nReview the components.\n", nil
+			},
+		},
+	})
+	var rep LoopRepeat
+	if rec := call(rm, "GET", "/api/loops/repeat/1-a", ""); rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &rep) != nil || rep.Name != "review" || !rep.At.Equal(at) {
+		t.Errorf("repeat: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(rm, "GET", "/api/loops/repeat/2-b", ""); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "no event 2-b") {
+		t.Errorf("unknown id: %d %s", rec.Code, rec.Body)
+	}
+
+	body := func(every string) string {
+		b, _ := json.Marshal(map[string]any{"repo": repo, "name": "review", "want": rep.Prompt, "every": every, "at": rep.At})
+		return string(b)
+	}
+	if rec := call(rm, "POST", "/api/loops/new", body("hourly")); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "day, week, merge") {
+		t.Errorf("hourly: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(rm, "POST", "/api/loops/new", body("week")); rec.Code != 200 {
+		t.Fatalf("week: %d %s", rec.Code, rec.Body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var j Job
+		rm.update(func() { j = *rm.jobs[len(rm.jobs)-1] })
+		if j.Status == "done" {
+			if want := "+++\nbackoff = true\nat = [\"09:00\"]\ndays = [\"tue\"]\n+++\nReview the components.\n"; j.Draft != want {
+				t.Errorf("draft = %q, want %q", j.Draft, want)
+			}
+			break
+		}
+		if j.Status != "running" || time.Now().After(deadline) {
+			t.Fatalf("job = %+v", j)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }

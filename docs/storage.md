@@ -26,6 +26,7 @@ That is all. Everything else is files.
 | `events.jsonl` (4.7 MB) | the event log, 30 days | watch, and a CLI start that fails | append one line; prune rewrites the whole file |
 | `events.json` | what the watch saw last | watch only | atomic write |
 | `plugin-events/<name>.json` | each plugin's event queue | watch only | in-process mutex, atomic write |
+| `loop-offers.json` | prompts you were asked to make a loop of (30 days), 0600 | watch only | one event tick at a time, atomic write |
 | `plugin-started/<name>.json` | what a plugin's watch already started work for | watch | atomic write |
 | `loops.json` | loop runs | watch, destroy, `hagos loop` | `loops.lock` (flock) |
 | `loops/<repo>/<loop>.json` | each loop's last results | same | `loops.lock`, plain write (not atomic) |

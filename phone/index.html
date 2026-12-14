@@ -650,6 +650,12 @@ html:has(.view:not([hidden])) { overscroll-behavior: none; }
     <form class="new" id="loopForm">
       <input id="loopName" placeholder="Name, like ux or deps" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="30" aria-label="Name">
       <textarea id="loopWant" rows="3" placeholder="What should it do on each run? Claude writes the template from this…" autocapitalize="sentences" aria-label="What it should do"></textarea>
+      <select id="loopOften" aria-label="How often">
+        <option value="">How often: Claude picks</option>
+        <option value="day">Every day</option>
+        <option value="week">Every week</option>
+        <option value="merge">After each merge</option>
+      </select>
       <div class="row"><button class="btn" id="loopGo" type="submit" disabled>Write it</button></div>
     </form>
     <p class="err" id="loopErr" role="alert"></p>
@@ -1151,28 +1157,53 @@ $("#addLoop").addEventListener("click", async () => {
   if (k === 1) runOnce(repo, l.name, btn);
 });
 
-// newLoop asks for a name and what a new loop should do. Claude writes
-// the template on the Mac, as a job; its card shows the draft.
-const loopName = $("#loopName"), loopWant = $("#loopWant");
-let newLoopRepo = "";
+// newLoop asks for a name, what a new loop should do and how often.
+// Claude writes the template on the Mac, as a job; its card shows the
+// draft. from is a prompt you started again ({name, prompt, at}): the
+// sheet starts with it, and day and week runs are at the hour of its last
+// start.
+const loopName = $("#loopName"), loopWant = $("#loopWant"), loopOften = $("#loopOften");
+let newLoopRepo = "", newLoopAt = "";
 const loopSlug = () => loopName.value.trim().toLowerCase().replace(/[\s_]+/g, "-");
 const fitLoopWant = () => { loopWant.style.height = "auto"; loopWant.style.height = loopWant.scrollHeight + "px"; };
 const syncLoopGo = () => { $("#loopGo").disabled = !loopSlug() || !loopWant.value.trim() || $("#loopGo").dataset.busy === "1"; };
-function newLoop(repo) {
+function newLoop(repo, from) {
   const d = $("#loopSheet");
   if (d.open) return;
   newLoopRepo = repo;
-  $("#loopTitle").innerHTML = `<b>New loop</b>for ${esc(repo)}. You see the draft before it is saved.`;
-  loopWant.value = store.get("loopWant") || "";
+  newLoopAt = from?.at || "";
+  $("#loopTitle").innerHTML = from
+    ? `<b>Make it a loop?</b>You started this again and again in ${esc(repo)}. How often should it run? You see the draft before it is saved.`
+    : `<b>New loop</b>for ${esc(repo)}. You see the draft before it is saved.`;
+  loopWant.value = from ? from.prompt : store.get("loopWant") || "";
+  if (from) loopName.value = from.name;
+  loopOften.value = from ? "day" : "";
   $("#loopErr").textContent = "";
   syncLoopGo();
   d.showModal();
   fitLoopWant();
-  loopName.focus();
+  (from ? loopOften : loopName).focus();
+}
+
+// openRepeat opens the New loop sheet for the prompt a "Make it a loop?"
+// notification names (#repeat/<id>).
+async function openRepeat(id) {
+  try {
+    const r = await api(`api/loops/repeat/${encodeURIComponent(id)}`);
+    newLoop(r.repo, r);
+  } catch (err) {
+    toast(err.message, true);
+  }
 }
 loopName.addEventListener("input", syncLoopGo);
 loopWant.addEventListener("input", () => { store.set("loopWant", loopWant.value); fitLoopWant(); syncLoopGo(); });
 $("#loopNo").addEventListener("click", () => $("#loopSheet").close());
+// A sheet opened from a "Make it a loop?" notification leaves nothing
+// behind for the next New loop.
+$("#loopSheet").addEventListener("close", () => {
+  if (!newLoopAt) return;
+  newLoopAt = loopName.value = loopWant.value = "";
+});
 $("#loopSheet").addEventListener("click", e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 $("#loopForm").addEventListener("submit", async e => {
   e.preventDefault();
@@ -1184,7 +1215,7 @@ $("#loopForm").addEventListener("submit", async e => {
   syncLoopGo();
   $("#loopErr").textContent = "";
   try {
-    const r = await api("api/loops/new", { repo: newLoopRepo, name, want });
+    const r = await api("api/loops/new", { repo: newLoopRepo, name, want, every: loopOften.value, ...(newLoopAt && { at: newLoopAt }) });
     loopName.value = loopWant.value = "";
     store.set("loopWant", "");
     $("#loopSheet").close();
@@ -2189,6 +2220,12 @@ function pollScreen(ms = 0) {
 
 function route() {
   closeZoom();
+  // A "Make it a loop?" notification: the sheet, over the list.
+  const rp = location.hash.match(/^#repeat\/(.+)$/);
+  if (rp) {
+    history.replaceState(null, "", location.pathname + location.search);
+    try { openRepeat(decodeURIComponent(rp[1])); } catch {} // a broken link shows the list
+  }
   const was = current, animate = slideIn;
   slideIn = false;
   const m = location.hash.match(/^#a\/([^/]+)(\/pr)?$/);
