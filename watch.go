@@ -113,7 +113,7 @@ func (c *routeCache) routes(wss []mux.Workspace, agents []mux.Agent) map[string]
 			continue // a worktree named "main" does not replace the main checkout
 		}
 		routes[host] = proxy.Route{Host: host, Name: filepath.Base(path), Repo: repo, Path: path, Port: port,
-			Agent: agentByWS[w.WorkspaceID], Localhost: cfg.ProxyLocalhost, HTTPS: cfg.HTTPS, HTTPSPort: cfg.HTTPSPort}
+			Agent: agentByWS[w.WorkspaceID], Localhost: cfg.ProxyLocalhost, HTTPS: cfg.HTTPS, HTTPSPort: cfg.HTTPSPort, Pick: true}
 		index := config.Slugify(repo, 30) + ".local"
 		routes[index] = proxy.Route{Host: index, Repo: repo, Index: true, HTTPS: cfg.HTTPS, HTTPSPort: cfg.HTTPSPort}
 	}
@@ -159,6 +159,8 @@ func (a *app) watch() error {
 		}
 		return ""
 	}
+	// The element picker on a worktree's app sends its notes to the agent.
+	rt.Pick = a.takePicks
 	// Local names are for the Mac you sit at. A Linux server has no browser
 	// and cannot listen on port 80 as you.
 	if runtime.GOOS == "darwin" {

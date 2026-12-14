@@ -17,6 +17,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/sent"
 	"github.com/haplydev/hagos/internal/usage"
 )
@@ -86,15 +87,8 @@ func restartCommand(t *target) string {
 func (a *app) promptAgent(t *target, text string, wait bool) error {
 	name := filepath.Base(t.path)
 	author := a.authorAgent(t, "")
-	switch {
-	case author == nil:
-		return fmt.Errorf("no agent runs in %s; start one with: %s", name, restartCommand(t))
-	case a.isCaller(author):
-		return fmt.Errorf("you are the agent in %s; a prompt to yourself would only wait for you", name)
-	case author.AgentStatus == "working":
-		return fmt.Errorf("the agent in %s is still working; run this when it is done", name)
-	case author.AgentStatus == "blocked":
-		return fmt.Errorf("the agent in %s is waiting for your input; answer it first", name)
+	if err := a.cannotPrompt(t, author, "run this"); err != nil {
+		return err
 	}
 	_ = sent.Record(t.path, sent.FromPrompt, text)
 	at := time.Now()
@@ -114,6 +108,24 @@ func (a *app) promptAgent(t *target, text string, wait bool) error {
 		return nil
 	}
 	fmt.Fprintf(os.Stderr, "The agent in %s is done. Its reply is in its tab.\n", name)
+	return nil
+}
+
+// cannotPrompt says why author, t's author agent, cannot take a prompt
+// now: it is busy, and the text would land in the middle of its turn. retry
+// is what the person does when it is done ("run this").
+func (a *app) cannotPrompt(t *target, author *mux.Agent, retry string) error {
+	name := filepath.Base(t.path)
+	switch {
+	case author == nil:
+		return fmt.Errorf("no agent runs in %s; start one with: %s", name, restartCommand(t))
+	case a.isCaller(author):
+		return fmt.Errorf("you are the agent in %s; a prompt to yourself would only wait for you", name)
+	case author.AgentStatus == "working":
+		return fmt.Errorf("the agent in %s is still working; %s when it is done", name, retry)
+	case author.AgentStatus == "blocked":
+		return fmt.Errorf("the agent in %s is waiting for your input; answer it first", name)
+	}
 	return nil
 }
 

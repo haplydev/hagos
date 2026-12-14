@@ -22,6 +22,10 @@ type ShareState struct {
 	Port    int    `json:"port"`    // the HTTPS port on the tailnet name
 	Backend int    `json:"backend"` // the app's port when it was shared
 	Proxy   bool   `json:"proxy"`   // tailscale serve sends it through the watch proxy
+	// KeepHost: the watch proxy passes the tailnet name on to the app. Without
+	// it, the app gets Host: localhost (proxy_localhost); a share recorded
+	// before this field was added is one of those.
+	KeepHost bool `json:"keep_host,omitempty"`
 }
 
 // shareRecord is the file of worktree's share. The path is made canonical,
