@@ -69,6 +69,7 @@ hagos draft "an idea for later"  # write it down; no agent, no queue, no repo ne
 hagos drafts start 3           # start draft #3 when you want (drafts: the list)
 hagos digest                   # the morning summary of what changed in your repos ([plugins.digest])
 hagos ask "where is auth?"     # answer a question across all your repos ([plugins.ask])
+hagos "is this still needed?"  # a question: answered without a worktree; d starts work on it
 hagos share eng-123            # open its app to your tailnet, with a QR code
 hagos phone                    # the phone app: see agents, reply, start new work
 hagos https://x.slack.com/archives/...  # a Slack thread, with the Slack plugin (👀 on a post does the same)

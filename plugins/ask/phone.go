@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,10 @@ import (
 // The phone app shows pages/index.html as "Ask". The page posts a question
 // to the phone action, which starts `ask --save <id>` in the background
 // and answers at once; the page then reads pages/answers/<id>.json until
-// the answer is there.
+// the answer is there. A question hagos answers instead of starting work
+// (`ask --keep`) is saved there too. Under each answer, Do it posts to the
+// work action, which starts work on it, and Ask more posts a follow-up to
+// the phone action.
 
 //go:embed page.html
 var pageHTML string
@@ -48,7 +52,43 @@ type savedAnswer struct {
 	Question string    `json:"question"`
 	At       time.Time `json:"at"`
 	Error    string    `json:"error,omitempty"`
+	// Worked is when Do it started work on the answer: once is enough.
+	Worked *time.Time `json:"worked,omitempty"`
 	*answer
+}
+
+// newAnswerID is a new id for a saved answer: the time, and a random
+// part so two at once differ.
+func newAnswerID(now time.Time) string {
+	return now.UTC().Format("20060102-150405") + "-" + randomID()
+}
+
+// loadAnswer reads pages/answers/<id>.json.
+func loadAnswer(id string) (savedAnswer, error) {
+	var s savedAnswer
+	if !answerID.MatchString(id) {
+		return s, fmt.Errorf("%q is no answer id", id)
+	}
+	data, err := os.ReadFile(filepath.Join(answersDir(), id+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return s, fmt.Errorf("no answer %s: the last %d are kept", id, answersKeep)
+	}
+	if err != nil {
+		return s, err
+	}
+	// json fills an embedded pointer to an unexported type only when it
+	// is there.
+	s.answer = &answer{}
+	if err := json.Unmarshal(data, &s); err != nil {
+		return s, fmt.Errorf("answer %s: %w", id, err)
+	}
+	if s.Status != "done" {
+		s.answer = nil
+		return s, nil
+	}
+	// The saved file has the question and the id once, at the top.
+	s.answer.Question, s.answer.ID = s.Question, s.ID
+	return s, nil
 }
 
 func saveAnswer(id, question string, a *answer, askErr error, now time.Time) error {
@@ -71,6 +111,7 @@ func writeAnswer(s savedAnswer) error {
 type phoneQuestion struct {
 	Question string `json:"question"`
 	Repo     string `json:"repo"`
+	Follow   string `json:"follow"` // Ask more: the id of the answer this follows up on
 }
 
 var repoArg = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]*$`)
@@ -91,17 +132,29 @@ func phoneAsk(w *world, stdin io.Reader, stdout io.Writer) error {
 	case q.Repo != "" && !repoArg.MatchString(q.Repo):
 		return fmt.Errorf("%q is no repo name", q.Repo)
 	}
+	if q.Follow != "" {
+		before, err := loadAnswer(q.Follow)
+		if err != nil {
+			return err
+		}
+		if before.Status != "done" {
+			return errors.New("that answer is not done: ask more when it is")
+		}
+	}
 	if err := writePage(); err != nil {
 		return err
 	}
 	now := w.now()
-	id := now.UTC().Format("20060102-150405") + "-" + randomID()
-	if err := addToIndex(savedAnswer{ID: id, Status: "working", Question: q.Question, At: now}); err != nil {
+	id := newAnswerID(now)
+	if err := addToIndex(savedAnswer{ID: id, Status: "working", Question: q.Question, At: now}, true); err != nil {
 		return err
 	}
 	args := []string{"ask", "--save", id}
 	if q.Repo != "" {
 		args = append(args, "--repo", q.Repo)
+	}
+	if q.Follow != "" {
+		args = append(args, "--follow", q.Follow)
 	}
 	args = append(args, "--", q.Question)
 	if err := w.spawn(args); err != nil {
@@ -138,9 +191,10 @@ func working(id string, now time.Time) bool {
 var errBusy = fmt.Errorf("%d questions are still being answered; ask again when one is done", maxWorking)
 
 // addToIndex writes the working answer a and puts it last in
-// answers/index.json, unless maxWorking others are working. It removes
-// the answers past the last answersKeep, but never one still working.
-func addToIndex(a savedAnswer) error {
+// answers/index.json, unless limit and maxWorking others are working. It
+// removes the answers past the last answersKeep, but never one still
+// working.
+func addToIndex(a savedAnswer, limit bool) error {
 	unlock, err := lock()
 	if err != nil {
 		return err
@@ -158,7 +212,7 @@ func addToIndex(a savedAnswer) error {
 			busy++
 		}
 	}
-	if busy >= maxWorking {
+	if limit && busy >= maxWorking {
 		return errBusy
 	}
 	if err := writeAnswer(a); err != nil {
@@ -191,4 +245,67 @@ func spawnSelf(args []string) error {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// workTimeout is how long hagos may take to put the work in the queue.
+// Hagos gives the action 30 seconds.
+const workTimeout = 25 * time.Second
+
+// phoneWork is Do it under an answer on the page: it starts work on the
+// answer, with the question and the answer as the prompt, in the first
+// repo it was read in. hagos --detach puts it in the queue, which the
+// watch service starts within seconds, so this answers at once. An answer
+// gets work once: a second tap, or two at once, is refused.
+func phoneWork(ctx context.Context, w *world, stdin io.Reader, stdout io.Writer) error {
+	var in struct {
+		ID string `json:"id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(stdin, 64<<10)).Decode(&in); err != nil {
+		return fmt.Errorf("reading the answer id: %w", err)
+	}
+	s, err := markWorked(in.ID, w.now(), true)
+	if err != nil {
+		return err
+	}
+	r := s.Repos[0]
+	ctx, cancel := context.WithTimeout(ctx, workTimeout)
+	defer cancel()
+	out, err := w.run(ctx, "", "", hagos(), "--detach", "--work", "--repo", r.Name, "--", workPrompt(s.answer))
+	if err != nil {
+		if _, uerr := markWorked(in.ID, w.now(), false); uerr != nil {
+			err = fmt.Errorf("%w (and %v)", err, uerr)
+		}
+		return err
+	}
+	msg := "Work on it starts in " + r.Name + "."
+	if line, _, _ := strings.Cut(strings.TrimSpace(out), "\n"); line != "" {
+		msg += " " + line
+	}
+	return json.NewEncoder(stdout).Encode(map[string]string{"message": msg})
+}
+
+// markWorked sets (on) or clears the time Do it started work on the saved
+// answer id, under the lock. Setting it fails when it is set: work on
+// the answer started already.
+func markWorked(id string, now time.Time, on bool) (savedAnswer, error) {
+	unlock, err := lock()
+	if err != nil {
+		return savedAnswer{}, err
+	}
+	defer unlock()
+	s, err := loadAnswer(id)
+	if err != nil {
+		return s, err
+	}
+	switch {
+	case !on:
+		s.Worked = nil
+	case s.Status != "done" || s.answer == nil || len(s.Repos) == 0:
+		return s, errors.New("that answer is not done: there is nothing to work on yet")
+	case s.Worked != nil:
+		return s, fmt.Errorf("work on this answer started at %s", s.Worked.Local().Format("15:04"))
+	default:
+		s.Worked = &now
+	}
+	return s, writeAnswer(s)
 }

@@ -21,11 +21,17 @@ button:disabled { opacity: .5; }
 .meta { color: var(--faint); font-size: 14px; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 8px; }
 .err { color: var(--bad); }
+.acts { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+.acts button.more { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+#following { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+#following[hidden] { display: none; }
+#following button { padding: 0 8px; background: transparent; color: var(--accent); }
 code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
 </style></head><body><main>
 <a class="back" href="../../../">← Hagos</a>
 <h1>Ask your repos</h1>
 <form id="ask">
+  <div class="meta" id="following" hidden><span id="followText"></span><button type="button" id="unfollow">Cancel</button></div>
   <textarea id="question" placeholder="Where do we check the session token?" required></textarea>
   <div class="row">
     <input id="repo" placeholder="Repo (optional)" autocapitalize="off" autocorrect="off">
@@ -39,6 +45,7 @@ code { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
 // answer and the links are text, never HTML.
 const list = document.getElementById("answers");
 const shown = new Map(); // id → element
+let follow = ""; // Ask more: the id of the answer the next question follows up on
 // An answer still working after this is lost (the Mac slept or restarted
 // the plugin): the ask itself gives up after about 12 minutes. lostAfter
 // in phone.go is the same.
@@ -82,6 +89,8 @@ function render(a) {
   }
   box.replaceChildren();
   box.append(el("h2", "", a.question));
+  const before = (a.thread || []).at(-1);
+  if (before) box.append(el("div", "meta", "Follow-up to: " + before.question));
   const when = a.at ? new Date(a.at).toLocaleString() : "";
   if (lost(a)) {
     box.append(el("div", "meta err", "No answer came: the Mac may have slept. Ask again."));
@@ -100,7 +109,60 @@ function render(a) {
   const t = el("div", "text");
   answerText(t, a.answer || "", a.links);
   box.append(t);
+  box.append(actions(a));
 }
+
+// actions are the buttons under a done answer: Do it starts work on it
+// (once), Ask more puts a follow-up in the form.
+function actions(a) {
+  const row = el("div", "acts");
+  const note = el("span", "meta");
+  if (a.worked) {
+    note.textContent = "Work started " + new Date(a.worked).toLocaleString();
+  } else {
+    const doIt = el("button", "", "Do it");
+    doIt.type = "button";
+    doIt.addEventListener("click", async () => {
+      doIt.disabled = true;
+      note.className = "meta";
+      note.textContent = "Starting…";
+      try {
+        const r = await fetch("actions/work", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: a.id }),
+        });
+        const text = await r.text();
+        if (!r.ok) throw new Error(text.trim() || r.statusText);
+        note.textContent = JSON.parse(text).message || "Started.";
+        doIt.remove();
+      } catch (x) {
+        note.className = "meta err";
+        note.textContent = String(x.message || x);
+        doIt.disabled = false;
+      }
+    });
+    row.append(doIt);
+  }
+  const more = el("button", "more", "Ask more");
+  more.type = "button";
+  more.addEventListener("click", () => {
+    follow = a.id;
+    document.getElementById("followText").textContent = "Follow-up to: " + a.question;
+    document.getElementById("following").hidden = false;
+    const q = document.getElementById("question");
+    q.focus();
+    q.scrollIntoView({ block: "center" });
+  });
+  row.append(more, note);
+  return row;
+}
+
+function unfollow() {
+  follow = "";
+  document.getElementById("following").hidden = true;
+}
+document.getElementById("unfollow").addEventListener("click", unfollow);
 
 async function load(id) {
   const r = await fetch("answers/" + encodeURIComponent(id) + ".json", { cache: "no-store" });
@@ -110,7 +172,7 @@ async function load(id) {
   return a;
 }
 
-async function follow(id) {
+async function track(id) {
   for (;;) {
     const a = await load(id).catch(() => null);
     if (a && (a.status !== "working" || lost(a))) return;
@@ -124,7 +186,7 @@ async function start() {
   const ids = await r.json();
   for (const id of ids.slice().reverse()) {
     const a = await load(id).catch(() => null);
-    if (a && a.status === "working" && !lost(a)) follow(id);
+    if (a && a.status === "working" && !lost(a)) track(id);
   }
 }
 
@@ -140,13 +202,14 @@ document.getElementById("ask").addEventListener("submit", async e => {
     const r = await fetch("actions/phone", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question: q.value, repo: repo.value }),
+      body: JSON.stringify({ question: q.value, repo: repo.value, follow }),
     });
     const text = await r.text();
     if (!r.ok) throw new Error(text.trim() || r.statusText);
     const { id } = JSON.parse(text);
     q.value = "";
-    follow(id);
+    unfollow();
+    track(id);
   } catch (x) {
     err.textContent = String(x.message || x);
     err.hidden = false;

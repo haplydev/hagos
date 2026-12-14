@@ -120,7 +120,7 @@ func TestDraftStart(t *testing.T) {
 	if err := a.draftStart(db, argv, d.ID); !errors.Is(err, fail) {
 		t.Fatalf("err = %v", err)
 	}
-	want := []string{"-H", "codex", "--repo", "me/app", "--", "ENG-123", "look at the logs too"}
+	want := []string{"--work", "-H", "codex", "--repo", "me/app", "--", "ENG-123", "look at the logs too"}
 	if len(ran) != 1 || !slices.Equal(ran[0], want) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}
@@ -134,7 +134,7 @@ func TestDraftStart(t *testing.T) {
 	if err := a.draftStart(db, []string{"drafts", "start", "#1", "--repo", "me/other"}, d.ID); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"--repo", "me/other", "--", "ENG-123", "look at the logs too"}; !slices.Equal(ran[1], want) {
+	if want := []string{"--work", "--repo", "me/other", "--", "ENG-123", "look at the logs too"}; !slices.Equal(ran[1], want) {
 		t.Errorf("ran %q, want %q", ran[1], want)
 	}
 	if list := draftList(t); len(list) != 0 {
@@ -173,7 +173,7 @@ func TestDraftStartDryRun(t *testing.T) {
 	if err := a.draftStart(db, []string{"-n", "drafts", "start", "1"}, d.ID); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"-n", "--", "an idea"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
+	if want := []string{"--work", "-n", "--", "an idea"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}
 	if list := draftList(t); len(list) != 1 || list[0].ID != d.ID {
