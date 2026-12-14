@@ -106,7 +106,11 @@ const mobileCheck = `<script>
     await click("#slash");
     await click("#sheetBox button:nth-child(2)");
     check($("#msg").value==="/plan /src/x","command ate a path");
-    await click("#send");
+    const enter = options => $("#msg").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true,...options}));
+    const beforeEnter=mobilePosts.length;
+    check(enter({shiftKey:true})&&enter({isComposing:true})&&mobilePosts.length===beforeEnter,"intercepted newline or composition");
+    check(!enter()&&mobilePosts.at(-1)[0].endsWith("/prompt"),"Enter didn't send the reply");
+    await until(()=>!$("#send").disabled,"failed reply");
     check($("#msg").value==="/plan /src/x","failed reply lost text");
     await click("#aLink a");
     await until(()=>$("#prText")?.textContent==="Hello","PR");
@@ -137,6 +141,25 @@ const mobileCheck = `<script>
     await until(()=>$("#issuesRepos"),"back to repos");
     await click("#issuesBack");
     await until(()=>!$("#issuesView")&&!$("#home").inert,"home");
+    // A draft can disappear from the next state poll while we edit it.
+    // The replacement belongs to its original repo, even if the picker
+    // has since changed. A fresh idea must not inherit that repo.
+    state.drafts = [{id:7, text:"first idea", repo:"other"}];
+    window.dispatchEvent(new Event("online"));
+    await click('[data-draft="7"]');
+    await input("#repo",repo);
+    await input("#task","edited idea");
+    state.drafts = [];
+    window.dispatchEvent(new Event("online"));
+    await until(()=>!$("#draftsWrap"),"draft removed on another device");
+    const beforeSave=mobilePosts.length;
+    await click("#saveDraft");
+    await until(()=>!$("#task").value,"replacement draft");
+    const [url, replacement]=mobilePosts.at(-1);
+    check(mobilePosts.length===beforeSave+1&&url==="api/drafts"&&replacement.text==="edited idea"&&replacement.repo==="other","lost draft repo after poll");
+    await input("#task","new idea");
+    await click("#saveDraft");
+    check(mobilePosts.at(-1)[1].text==="new idea"&&!mobilePosts.at(-1)[1].repo,"fresh draft inherited a repo");
     const count=mobilePosts.length;
     await click("#gc");
     check($("#sheet").textContent.includes("live")&&$("#sheet").textContent.includes("old"),"missing cleanup preview");

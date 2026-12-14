@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -18,7 +19,11 @@ func TestPhoneBuildCurrent(t *testing.T) {
 	// Catch stale builds in Go-only checkouts. CI also rebuilds the
 	// page and checks the actual bytes against the committed file.
 	dir := "../../phone"
-	files := []string{"build.mjs", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json"}
+	inputs, err := os.ReadFile(filepath.Join(dir, "build-inputs.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := strings.Fields(string(inputs))
 	src, err := os.ReadDir(filepath.Join(dir, "src"))
 	if err != nil {
 		t.Fatal(err)

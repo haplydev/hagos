@@ -152,8 +152,8 @@ function useTuning(state: Hub, main: boolean) {
   };
 }
 
-async function saveDraft(text: string, draft?: Draft) {
-  const body = { text, repo: draft?.repo };
+async function saveDraft(text: string, draft: Draft | undefined, repo: string) {
+  const body = { text, repo: repo || undefined };
   if (draft) {
     try {
       return await api("api/drafts/" + draft.id, body);
@@ -181,8 +181,12 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
   const [selected, select] = useState(() => store.get("repo"));
   const repo = start ? start.repo : available(state.repos, selected);
   const tune = useTuning(state, !start);
-  const [draftID, setDraft] = useState(() => (start ? 0 : Number(store.get("fromDraft")) || 0));
-  const draft = state.drafts.find((d) => d.id === draftID);
+  const [source, setSource] = useState(() => ({
+    id: start ? 0 : Number(store.get("fromDraft")) || 0,
+    repo: start ? "" : store.get("fromDraftRepo"),
+  }));
+  const draft = state.drafts.find((d) => d.id === source.id);
+  const draftRepo = draft ? draft.repo || "" : text.trim() ? source.repo : "";
   const [history, remember] = useState(() => store.list<Past>("history"));
   useEffect(() => {
     const reload = () => remember(store.list<Past>("history"));
@@ -194,18 +198,19 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
     update(value);
     if (!issue) store.set(key, value);
   }
-  function mark(id = 0) {
+  function mark(id = 0, repo = "") {
     if (!start) {
-      setDraft(id);
+      setSource({ id, repo });
       store.set("fromDraft", id ? String(id) : "");
+      store.set("fromDraftRepo", repo);
     }
   }
+  // A poll can remove the draft while we're editing. Drop its ID, but
+  // keep the repo with the remaining text until it is saved or cleared.
   useEffect(() => {
-    if (!start && draftID && !draft) {
-      setDraft(0);
-      store.set("fromDraft", "");
-    }
-  }, [draftID, draft, start]);
+    const id = draft?.id || 0;
+    if (id !== source.id || draftRepo !== source.repo) mark(id, draftRepo);
+  }, [source, draft, draftRepo]);
   function focus() {
     requestAnimationFrame(() => {
       box.current?.focus({ preventScroll: true });
@@ -247,7 +252,7 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
       void refresh();
     } catch (e) {
       if (e instanceof RequestError && e.status === 409) {
-        mark();
+        mark(0, draftRepo);
         void refresh();
       }
       throw e;
@@ -255,23 +260,23 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
   }
   async function preserve() {
     if (text.trim() && text.trim() !== draft?.text) {
-      await saveDraft(text.trim(), draft);
+      await saveDraft(text.trim(), draft, draftRepo);
       toast("Saved your previous text as a draft");
       void refresh();
     }
   }
   async function load(d: Draft) {
-    if (d.id !== draftID) {
+    if (d.id !== source.id) {
       await preserve();
       edit(d.text);
-      mark(d.id);
+      mark(d.id, d.repo);
       if (d.repo && state.repos.includes(d.repo)) select(d.repo);
     }
     focus();
   }
   async function save() {
     if (!text.trim() || busy) return;
-    const r = await saveDraft(text.trim(), draft);
+    const r = await saveDraft(text.trim(), draft, draftRepo);
     edit("");
     mark();
     box.current?.blur();
@@ -289,7 +294,7 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
     )
       return;
     await api("api/drafts/" + d.id + "/delete", {});
-    if (d.id === draftID) mark();
+    if (d.id === source.id) mark();
     void refresh();
   }
   async function reuse() {

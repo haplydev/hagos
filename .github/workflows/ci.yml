@@ -11,23 +11,11 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: phone
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 26
-      - name: Install the pinned pnpm version
-        run: npm install --global "$(node -p 'require("./package.json").packageManager')"
-      - name: Rebuild the embedded phone app
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm build
-          git diff --exit-code --stat HEAD -- index.html
+      - uses: ./.github/actions/check-phone
 
   test:
     strategy:

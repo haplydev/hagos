@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,21 +56,23 @@ func TestPhoneAssetsEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inputs, err := os.ReadFile("phone/build-inputs.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildFiles := strings.Fields(string(inputs))
 	for _, file := range files {
 		name := file.Name()
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
 		_, err := fs.Stat(phoneFS, "phone/"+name)
-		switch name {
-		case "README.md", "build.mjs", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "src", "node_modules":
+		if file.IsDir() || name == "README.md" || name == "build-inputs.txt" || slices.Contains(buildFiles, name) {
 			if err == nil {
 				t.Errorf("phone/%s should not be served", name)
 			}
-		default:
-			if !file.IsDir() && err != nil {
-				t.Errorf("phone/%s is unaccounted for. List build files in this test and public assets in phone.go", name)
-			}
+		} else if err != nil {
+			t.Errorf("phone/%s is unaccounted for. List build files in phone/build-inputs.txt and public assets in phone.go", name)
 		}
 	}
 }

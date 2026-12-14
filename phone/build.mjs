@@ -17,15 +17,14 @@ const { outputFiles } = await build({
 const file = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text;
 // TestPhoneBuildCurrent checks this without needing Node in Go builds.
 const hash = createHash("sha256");
+const inputs = await readFile("build-inputs.txt", "utf8");
 for (const file of [
-  "build.mjs",
-  "package.json",
-  "pnpm-lock.yaml",
-  "pnpm-workspace.yaml",
-  "tsconfig.json",
-  ...(await readdir("src"))
+  ...inputs.trim().split(/\s+/),
+  // Match os.ReadDir's byte order, including for non-ASCII filenames.
+  ...(await readdir("src", { encoding: "buffer" }))
+    .sort(Buffer.compare)
+    .map((f) => f.toString())
     .filter((f) => !f.startsWith("."))
-    .sort()
     .map((f) => "src/" + f),
 ]) {
   hash

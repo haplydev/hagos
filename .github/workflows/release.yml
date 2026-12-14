@@ -64,12 +64,27 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  # Hagos.app needs Xcode, so a Mac. Signed and notarized here, as
-  # GoReleaser cannot sign an app. mac/release.sh says how.
-  app:
+  # A pushed tag can point to a commit that never ran through CI. Check
+  # the embedded page on its own runner, away from signing credentials.
+  phone:
     needs: version
     # The version job is skipped on a tag push; a failed one stops this.
     if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/check-phone
+
+  # Hagos.app needs Xcode, so a Mac. Signed and notarized here, as
+  # GoReleaser cannot sign an app. mac/release.sh says how.
+  app:
+    needs: phone
+    if: ${{ needs.phone.result == 'success' && !failure() && !cancelled() }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
@@ -93,7 +108,7 @@ jobs:
 
   release:
     needs: [version, app]
-    if: ${{ !failure() && !cancelled() }}
+    if: ${{ needs.app.result == 'success' && !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

@@ -21,6 +21,8 @@ The Release workflow makes a release. The source stays in this private repo; onl
 
 ## Each release
 
+The workflow rebuilds the [phone app](../phone/README.md) on a separate runner before signing. A mismatch with the committed `phone/index.html` stops the release. Rebuild the page and include it in the commit you release.
+
 In the Actions tab, open **Release**, click **Run workflow** on `main`, and give the version (`0.1.0`). It tags main's newest commit as `v0.1.0`, runs `make check`, builds and publishes, and pushes the tag last, so a run that fails before it publishes leaves no tag, and you can run it again. If it fails after the release is in `hagos-releases` (in a cask step, or the tag push), running it again with the same version fails, as the release is there. Then delete that release (and its tag) in `hagos-releases`, and the cask commits in `homebrew-tap` if they got there, or use the next version. Or push a tag yourself:
 
 ```sh
