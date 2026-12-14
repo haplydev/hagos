@@ -1255,8 +1255,10 @@ func recordAction(cwd, text string) {
 }
 
 // phoneKeys are the keys the app can press: enough to answer an agent's
-// questions and permission prompts.
+// questions and permission prompts. Codex opens its async questions with
+// shift+left ("⇧← to answer") and goes back to its prompt with shift+right.
 var phoneKeys = map[string]bool{"enter": true, "esc": true, "up": true, "down": true, "tab": true,
+	"shift+left": true, "shift+right": true,
 	"1": true, "2": true, "3": true, "4": true, "y": true, "n": true}
 
 func (rm *Server) handleKeys(w http.ResponseWriter, r *http.Request) {

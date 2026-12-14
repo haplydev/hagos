@@ -1877,7 +1877,8 @@ $("#home").addEventListener("click", e => {
 });
 
 // Agent view
-const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", "3"], ["↑", "up"], ["↓", "down"], ["Tab", "tab"], ["y", "y"], ["n", "n"]];
+// ⇧← and ⇧→ open Codex's questions ("⇧← to answer") and go back to its prompt.
+const KEYS = [["Enter", "enter"], ["Esc", "esc"], ["1", "1"], ["2", "2"], ["3", "3"], ["↑", "up"], ["↓", "down"], ["Tab", "tab"], ["⇧←", "shift+left"], ["⇧→", "shift+right"], ["y", "y"], ["n", "n"]];
 // Prompts send a whole message to the agent, like typing it in the reply box.
 // One with a warning changes more than the branch, so it asks with that.
 const PROMPTS = [["Rebase on main", "rebase on main"],
