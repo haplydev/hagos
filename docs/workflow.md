@@ -125,6 +125,24 @@ hagos fanout eng-123 --repos 'fetch,forms,devmoods/json-rpc'
 - Repos are names from `hagos repos`, folders, or `owner/name` of a repo's origin on GitHub. `-n` shows the prompt and the repos, and queues nothing.
 - From an agent's tab it fans out that agent's own work only, and counts toward its `max_children`. The skill tells agents to offer it when other repos have the file they changed, not to run it.
 
+## Variants: build it a few ways, pick one
+
+For design and UX, where there is no right answer and you want to see options, `hagos variants` gives the same task to a few agents and lets you pick between their running apps:
+
+```sh
+hagos variants 3 "Make the pricing page more convincing"
+```
+
+- Each variant is its own worktree, on branch `<task>-v1`, `-v2` … (with your `branch_prefix`), with labels `variants=<task>` and `variant=<n>`. The starts go in the queue, all at once or none, and the watch service starts them in order on this machine when there is room (the page and the pick work here only). It needs the watch service. 2 to 5 variants; `--harness`, `--model` and `--effort` go to each of them, and `-n` shows the first prompt and queues nothing.
+- Each prompt adds "this is variant 2 of 3; take another direction than the others". Each agent writes its direction to `.hagos/plan.md` early, and reads the plans of the variants before it first (it waits up to 5 minutes for one that is not there yet), so they do not all do the same.
+- They work with `autonomy = local` and `auto_review = false`: they commit, but do not push, open a PR or get reviewed, until you pick one. Work you throw away costs no review.
+- When none of them works any more, the watch service starts their dev servers and tells you. The notification opens `https://variants.<repo>.local/<set>` (http without `https = true`): the apps side by side, each with the first line of its plan. On a narrow window you switch between them with 1, 2, 3. `hagos variants open` does the same by hand, also before they are done.
+- Pick one with its button, or with `hagos variants pick <set> <n> ["note"]`. Write a note ("header from 1, colours from 3") and it goes to the agent in the one you picked. That worktree gets the repo's `autonomy` and `auto_review` back, and its agent is told it may ship. The others are removed as `destroy --force` does: their work is saved in `refs/hagos/destroyed/`, and their records and transcripts are in the archive (`hagos archive`).
+- A note that cannot go out (its agent works, or waits for an answer) stops the pick: nothing is removed. Without a note, the pick goes on, and says the agent did not get word of it.
+- `hagos variants` lists the sets and how far each variant is.
+- The page is on this Mac only, through the watch service's proxy. A pick needs the page's own origin and a token in the page, so a variant's app in the frame cannot pick. An app that does not allow frames (`X-Frame-Options`, as Rails sends by default) shows nothing in its frame; open it with its "open in a tab" link.
+- An agent cannot run it: you ask for variants by hand, as they cost an agent each.
+
 ## Destroy
 
 `hagos destroy eng-123` closes the Herdr workspace (which stops the agent), stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing; the Codex app-server is left alone, as agents in other worktrees use it, even when it was started from this one), runs `teardown`, removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` destroys anyway, but first saves that work as a commit in `refs/hagos/destroyed/<name>-<time>` in the repo, deleted after 30 days. destroy prints how to get it back (`git branch <branch> <ref>`). `--keep-branch` keeps the branch. It also stops a share.

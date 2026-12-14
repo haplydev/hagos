@@ -54,6 +54,8 @@ Three worktrees start with the same task. Each prompt adds "this is variant 2 of
 
 **Check first:** do the agents take really different directions, or three times the same? Test with three worktrees by hand and the extra line in the prompt, before writing code.
 
+Built in [#276](https://github.com/haplydev/hagos/issues/276): `hagos variants` and the page on `variants.<repo>.local` (see [workflow.md](workflow.md#variants-build-it-a-few-ways-pick-one)). Not yet: the page through `hagos share` and in the phone app.
+
 ## 3. Show the change in the app: pick an element and say what is wrong
 
 Already an issue: [#274](https://github.com/haplydev/hagos/issues/274). You click a thing in the worktree's app, write "too close to the title", and the agent gets the element, its styles, a screenshot and your note.

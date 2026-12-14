@@ -185,3 +185,32 @@ func SaveWorktreeSettings(worktree string, vals map[string]any) (string, error) 
 	}
 	return file, WriteFileAtomic(file, []byte(out), 0o600)
 }
+
+// ForgetSetting takes key out of the saved options of the worktree in
+// path. A file with nothing left goes.
+func ForgetSetting(worktree, key string) error {
+	file := WorktreeConfigFile(worktree)
+	data, err := os.ReadFile(file)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	all := map[string]any{}
+	if _, err := toml.Decode(string(data), &all); err != nil {
+		return err
+	}
+	if _, ok := all[key]; !ok {
+		return nil
+	}
+	delete(all, key)
+	if len(all) == 0 {
+		return os.Remove(file)
+	}
+	out, err := SettingsTOML(all)
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(file, []byte(out), 0o600)
+}
