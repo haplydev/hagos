@@ -6,6 +6,10 @@ The plans in this folder are mostly built. This is what is left, with one issue 
 
 - **Warm worktree pool**: ready worktrees with deps installed, so starts take seconds ([#142](https://github.com/haplydev/hagos/issues/142)).
 
+## From the comparison with Devin, Orca, Conductor and T3 Code (2026-12-14)
+
+[compare.md](compare.md) lists what they have and we do not, and seven things to take, best first: go on after a usage limit, pick an element in the app and send it to the agent, comment on diff lines, checkpoints and rewind, an MCP server, stacked PRs, one task in several repos. No issues yet.
+
 ## iOS app
 
 The [iOS plan](ios-app-plan.md) (2026-12-12): a native switcher for two hubs, including an older hub, where each hub serves its own web screens. The first version is built (`ios/`: add hubs, switch, read and reply, the bridge and `GET /api/hub`); it still needs the test on a real phone. Encrypted APNs notifications and a combined badge follow separately. Only the push build needs a paid Apple Developer team. No issue yet.
