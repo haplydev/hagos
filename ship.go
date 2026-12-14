@@ -5,14 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/sent"
 )
@@ -262,6 +265,9 @@ func (a *app) buildPRText(t *target, base, agentTitle, agentBody string, wrote b
 		}
 		fmt.Fprintf(&body, "Fixes %s\n\n", issue.ID)
 	}
+	if line := sourceLine(readTaskJSON(t.path)); line != "" && originPrivate(t) {
+		fmt.Fprintf(&body, "%s\n\n", line)
+	}
 	if wrote {
 		body.WriteString(git.StripAttribution(agentBody, false))
 		body.WriteString("\n")
@@ -277,6 +283,43 @@ func (a *app) buildPRText(t *target, base, agentTitle, agentBody string, wrote b
 		body.WriteString("\nAn automated code review of this branch found no issues.\n")
 	}
 	return title, strings.TrimRight(body.String(), "\n")
+}
+
+// originPrivate says if GitHub says origin is a private repo. The source
+// link names a Slack workspace, channel and thread, and a PR body is seen
+// at once and kept in its edit history, so it goes only in private repos,
+// and not when gh cannot tell. A fork of a public repo cannot be private,
+// so the PR's base repo is private too.
+func originPrivate(t *target) bool {
+	slug := git.RepoSlug(t.repo.Primary)
+	if slug == "" {
+		return false
+	}
+	vis, err := visibility(slug)
+	return err == nil && vis == "private"
+}
+
+// sourceLine links the place a plugin started the work from (a Slack
+// thread), for the PR body, or is "". It is the plugin's link, also when
+// the work is an issue the plugin found there. Links to .invalid hosts
+// (smoke, lessons) go nowhere, and a link with spaces or <> would break
+// the Markdown, so those are left out.
+func sourceLine(task *fleet.EventTask) string {
+	if task == nil || task.Plugin == "" {
+		return ""
+	}
+	link := task.Link
+	if link == "" && task.Kind == "plugin" {
+		link = task.ID
+	}
+	u, err := url.Parse(link)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+		strings.HasSuffix(u.Hostname(), ".invalid") || strings.ContainsAny(link, " \t\r\n<>") {
+		return ""
+	}
+	name := []rune(task.Plugin)
+	name[0] = unicode.ToUpper(name[0])
+	return fmt.Sprintf("Started from %s: <%s>", string(name), link)
 }
 
 type pullRequest struct {
@@ -414,7 +457,7 @@ Evidence: show that the change works. Name the exact test that failed before and
 
 Merge Danger: a two-way door is cheap to roll back; data migrations, deletes and other changes that are hard to undo are one-way doors. The blast radius is what could break: other callers, users, layout, mobile and so on.
 
-Skip preambles and keep the text short. Use the words from this repo's GLOSSARY.md if it has one. Do not write "Fixes" lines; Hagos adds the issue link. Do not change code, do not commit {pr_file}, do not push and do not open the PR: hagos ship does that.`
+Skip preambles and keep the text short. Use the words from this repo's GLOSSARY.md if it has one. Do not write "Fixes" lines or a link to the Slack thread or other place the work came from; Hagos adds those. Do not change code, do not commit {pr_file}, do not push and do not open the PR: hagos ship does that.`
 
 // writePRText asks the agent that wrote the code to write the PR text into
 // prFile, and waits for it. With no agent, the text comes from the commits.
