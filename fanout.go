@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -368,8 +369,8 @@ var startedTask = func(src *fanoutSource) *fleet.EventTask {
 		return nil
 	}
 	repo := config.FirstNonEmpty(src.GitHub, src.Repo)
-	for i := len(evs) - 1; i >= 0; i-- {
-		if ev := evs[i]; ev.Type == "started" && ev.Worktree == src.Name && ev.Repo == repo && ev.Task != nil {
+	for _, ev := range slices.Backward(evs) {
+		if ev.Type == "started" && ev.Worktree == src.Name && ev.Repo == repo && ev.Task != nil {
 			return ev.Task
 		}
 	}
