@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -51,6 +52,7 @@ type Route struct {
 	Machine          string                                                // the app runs on another machine ("" when local)
 	DialRemote       func(ctx context.Context, port int) (net.Conn, error) // dials Machine when Machine != ""
 	Shared           bool                                                  // reached through tailscale serve (hagos share)
+	Pick             bool                                                  // a worktree, not the main checkout: its pages get the element picker (pick.go)
 }
 
 // Router serves local HTTP/HTTPS reverse-proxy requests and manages mDNS
@@ -59,6 +61,14 @@ type Router struct {
 	// BranchOf returns the checked-out git branch of a local directory for
 	// the index page table. Optional.
 	BranchOf func(dir string) string
+	// Pick takes the notes from the element picker. nil: no picker.
+	Pick PickFunc
+	// Owner is the Tailscale login of this Mac's user: on a share, only
+	// that user gets the picker. nil or "": nobody on a share.
+	Owner func() string
+
+	pickTokenOnce sync.Once
+	pickTokenVal  string
 
 	mu           sync.RWMutex
 	routes       map[string]Route
@@ -132,10 +142,12 @@ func unpublish(ps []*publisher) {
 	}
 }
 
-// SharedRoutes are the shared apps that only accept localhost. tailscale
-// serve keeps the tailnet name in Host and cannot change it, so Hagos
-// share sends these apps through this proxy, which can. They are kept apart
-// from the routes: their names are not published or listed.
+// SharedRoutes are the shared apps tailscale serve sends through this
+// proxy: those that only accept localhost (tailscale serve keeps the
+// tailnet name in Host and cannot change it; this proxy can), and
+// worktrees shared while the proxy ran, for the element picker (KeepHost:
+// the app sees the tailnet name, as with tailscale serve alone). They are
+// kept apart from the routes: their names are not published or listed.
 //
 // A share goes to the port its record (in Hagos' state folder) kept when it
 // was shared, not to the port the worktree's env file says now: the env
@@ -163,14 +175,55 @@ func SharedRoutes(routes map[string]Route) map[string]Route {
 	}
 	for _, st := range proxied {
 		rt, ok := byPath[config.CanonicalPath(st.Path)]
+		if !ok && st.KeepHost && st.Key != "" {
+			// Only worktrees keep the host. A share must not stop when the
+			// worktree's Herdr workspace is closed: tailscale serve sent it
+			// straight to the app before.
+			rt, ok = Route{Name: filepath.Base(st.Path), Path: st.Path, Pick: true}, true
+		}
 		u, err := url.Parse(st.URL)
 		if !ok || err != nil || u.Host == "" {
 			continue
 		}
-		rt.Host, rt.HTTPS, rt.Shared, rt.Port, rt.Localhost = u.Host, false, true, st.Backend, true
-		shares[strings.ToLower(u.Host)] = rt
+		rt.Host, rt.HTTPS, rt.Shared, rt.Port, rt.Localhost = u.Host, false, true, st.Backend, !st.KeepHost
+		if st.Key != "" {
+			shares[SharePrefix+st.Key] = rt
+		} else {
+			shares[strings.ToLower(u.Host)] = rt
+		}
 	}
 	return shares
+}
+
+// SharePrefix is the path tailscale serve sends a share to on this proxy,
+// with the share's key after it (config.ShareState.Key). Only tailscale
+// serve and you know the key, and every request from the tailnet comes with
+// it: a caller there cannot reach a local name by setting Host.
+const SharePrefix = "/__hagos/share/"
+
+// ShareUpstream is what tailscale serve sends a share with key to.
+func ShareUpstream(port int, key string) string {
+	return fmt.Sprintf("http://127.0.0.1:%d%s%s", port, SharePrefix, key)
+}
+
+// shareKey cuts the share's key off a request's path. ok is false when the
+// path is not a share's.
+func shareKey(u *url.URL) (key string, rest url.URL, ok bool) {
+	after, ok := strings.CutPrefix(u.Path, SharePrefix)
+	if !ok {
+		return "", url.URL{}, false
+	}
+	key, path, _ := strings.Cut(after, "/")
+	rest = *u
+	rest.Path = "/" + path
+	if u.RawPath != "" {
+		if raw, found := strings.CutPrefix(u.RawPath, SharePrefix+key); found && strings.HasPrefix(raw, "/") {
+			rest.RawPath = raw
+		} else {
+			rest.RawPath = ""
+		}
+	}
+	return key, rest, true
 }
 
 // Update replaces the route table and starts/stops name publishing to match.
@@ -256,8 +309,22 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	host := strings.ToLower(req.Host)
+	if key, rest, isShare := shareKey(req.URL); isShare {
+		r.mu.RLock()
+		rt, ok := r.shares[SharePrefix+key]
+		r.mu.RUnlock()
+		if !ok || key == "" {
+			// From the tailnet: no list of the worktrees here.
+			http.NotFound(w, req)
+			return
+		}
+		req = req.Clone(req.Context())
+		req.URL = &rest
+		r.serveApp(w, req, rt)
+		return
+	}
 	r.mu.RLock()
-	rt, ok := r.shares[host] // the tailnet name keeps its port
+	rt, ok := r.shares[host] // a share from an older Hagos: by the tailnet name, with its port
 	r.mu.RUnlock()
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -282,6 +349,18 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		page(w, http.StatusOK, rt.Repo+" worktrees", r.table(rt.Repo, scheme(req)))
 		return
 	}
+	r.serveApp(w, req, rt)
+}
+
+// serveApp sends req to rt's app, or answers the picker's own paths.
+func (r *Router) serveApp(w http.ResponseWriter, req *http.Request, rt Route) {
+	// picks may ask tailscale who calls (Owner): only for a page load or the
+	// picker's own paths, not for every script and picture.
+	ownPath := r.Pick != nil && rt.Pick && strings.HasPrefix(req.URL.Path, PickPrefix)
+	if ownPath && r.servePick(w, req, rt, r.picks(rt, req)) {
+		return
+	}
+	inject := injects(req) && r.picks(rt, req)
 	// localhost, not 127.0.0.1: Node dev servers (Vite) often listen on ::1 only.
 	target := &url.URL{Scheme: "http", Host: "localhost:" + strconv.Itoa(rt.Port)}
 	where := ""
@@ -303,6 +382,11 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			if rt.Shared {
 				pr.Out.Header.Set("X-Forwarded-Proto", "https") // tailscale serve ends the TLS
 			}
+			if inject {
+				// With no Accept-Encoding, Go's transport asks for gzip itself and
+				// unpacks it, so the page comes plain and the script can go in.
+				pr.Out.Header.Del("Accept-Encoding")
+			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			if host, ok := hostBlocked(resp); ok {
@@ -312,6 +396,10 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 <p>Or set <code>proxy_localhost = true</code> in the repo's <code>hagos.toml</code>: the proxy then sends <code>localhost</code> as the name.</p>`,
 					html.EscapeString(rt.Name+where), html.EscapeString(host))
 				replaceWithPage(resp, http.StatusForbidden, rt.Name+"."+rt.Repo+": the dev server refuses this name", body)
+				return nil
+			}
+			if inject {
+				addPickScript(resp, r.pickToken())
 			}
 			return nil
 		},
@@ -369,7 +457,12 @@ func (r *Router) table(repo, scheme string) string {
 	return `<table><tr><th>Worktree</th><th>Branch</th><th>Agent</th><th>App</th><th>Port</th></tr>` + strings.Join(rows, "") + `</table>`
 }
 
+// ProxyHeader is on the proxy's own pages, so hagos share can tell that the
+// proxy answers on its port, not another program.
+const ProxyHeader = "Hagos-Proxy"
+
 func page(w http.ResponseWriter, status int, title, body string) {
+	w.Header().Set(ProxyHeader, "1")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = io.WriteString(w, pageHTML(status, title, body))

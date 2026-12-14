@@ -27,7 +27,7 @@ The most common first. ✓ = has it, empty = not found in its docs.
 
 | Feature | Devin | Orca | Conductor | T3 | Amp | Hagos today |
 |---|---|---|---|---|---|---|
-| Pick an element in the app, send it with its HTML, CSS and source to the agent ("Design Mode") | ✓ | ✓ | ✓ | ✓ | ✓ (also on the live site) | no |
+| Pick an element in the app, send it with its HTML, CSS and source to the agent ("Design Mode") | ✓ | ✓ | ✓ | ✓ | ✓ (also on the live site) | ✓ in dev, through the `.local` proxy and `share` |
 | Built-in browser per task | ✓ | ✓ | ✓ | ✓ | ✓ | smoke plugin drives Chrome, nothing for you |
 | Stacked PRs (merge a stack, rebase when the bottom one merges) | ✓ | ✓ | ✓ | ✓ | | `--base` only |
 | Outside agents start and steer work over MCP or an API | ✓ | | ✓ | ✓ | ✓ | CLI and JSON, no MCP |
@@ -59,7 +59,7 @@ Only Amp: a meta-agent you can talk to by voice (Puck), Spaces (one shared chat 
 Each one fits what Hagos already has, needs no GUI app, and none was parked before.
 
 1. **Go on after a usage limit.** The `budget` plugin already reads the limits (`hagos usage -o json`), pauses the loops near a limit and resumes them when it resets. What is missing: send "go on" to an agent that stopped on a limit, and hold queue starts until the reset. Build it in `budget` (check if holding the queue needs a change in core), not as a second limit watcher in the watch service.
-2. **Pick an element, send it to the agent** ([#274](https://github.com/haplydev/hagos/issues/274)). The `.local` proxy already sits in front of every worktree's app. It can add a small script in dev: click an element, write a note, and Hagos sends the agent its HTML, CSS, a screenshot and the URL (`hagos prompt`). Works in any browser and on the phone, through `hagos share`. Later the same script on the live site, as Amp does with `?amp`: a note there starts new work.
+2. **Pick an element, send it to the agent** ([#274](https://github.com/haplydev/hagos/issues/274)). Built: the `.local` proxy adds a small script to a worktree's app (see [notes on the app](local-names-and-phone.md#notes-on-the-app)). Next: the same script on the live site, as Amp does with `?amp`: a note there starts new work.
 3. **Comment on diff lines.** A diff page in the phone and web app, with comments that go to the agent as one prompt, like the PR comments `hagos feedback` already sends. First check if `hunk` can take comments; then it lives in the Herdr tab.
 4. **Checkpoints and rewind.** Before each turn, save the worktree to a private ref (`refs/hagos/checkpoints/<slug>/<turn>`, its own prefix, away from `refs/hagos/wip/` and `refs/hagos/destroyed/`). `hagos rewind <slug> [turn]` puts the files back; the chat stays, the agent is told. The watch service sees an agent go from idle to working, but by polling, so the first edits of a turn can come before it; a Claude Code `UserPromptSubmit` hook would save the ref at the exact moment.
 5. **MCP server.** `hagos mcp` wraps start, list, prompt, wait and ship, so Claude, ChatGPT or another agent can run work on the hub. It is the CLI with JSON we have, behind a new door.

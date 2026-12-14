@@ -123,7 +123,7 @@ To set up a repo, run `hagos config init` — Claude studies the repo read-only 
 |---|---|
 | [Workflow](docs/workflow.md) | Starting work, issue IDs (Linear/Sentry/GitHub), harnesses & models, `list`/`next`/`prompt`/`info`, Herdr integration, parent agents, `destroy`, `archive`, `transcripts` |
 | [Reviews, PRs and shipping](docs/shipping-and-reviews.md) | Second-agent `review`, self review, auto review, `ship`, `upload`, PR comments & merge conflicts (`feedback`), `auto_merge`, `autonomy`, `plan_gate`, `gc` & `auto_gc`, `pull_on_merge` |
-| [Local names, HTTPS, sharing & phone](docs/local-names-and-phone.md) | `hagos dev` & `*.local` proxy, trusted local HTTPS CA, Tailscale `share`, the mobile `phone` app & Siri Shortcuts, the menu bar Mac app |
+| [Local names, HTTPS, sharing & phone](docs/local-names-and-phone.md) | `hagos dev` & `*.local` proxy, trusted local HTTPS CA, notes on the app for the agent, Tailscale `share`, the mobile `phone` app & Siri Shortcuts, the menu bar Mac app |
 | [Queue, drafts, loops, watch & usage](docs/loops-and-queue.md) | Concurrency `queue`, `drafts` (ideas kept for later), scheduled `loops`, background `watch` service, token/cost/limit `usage` |
 | [Plugins](docs/plugins.md) | Plugin architecture and all 13 bundled plugins: `digest`, `ask`, `slack`, `ntfy`, `whiteboard`, `renovate`, `autopilot`, `ripple`, `lessons`, `budget`, `inbox`, `sentry`, `smoke` |
 | [Deploys](docs/deploys.md) | Deploy webhook (`POST /hooks/deploy`), `hagos hooks token`, `deployed` / `deploy_failed` events |

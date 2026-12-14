@@ -1,12 +1,16 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +19,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/proxy"
 )
 
 // hagos share <name> makes a worktree's app reachable from the devices on
@@ -355,10 +360,14 @@ func (a *app) share(args []string, on bool) error {
 			}
 		}
 	}
+	// A worktree's share goes through the watch proxy when it runs, so its
+	// pages get the element picker (internal/proxy/pick.go); an app that
+	// only accepts localhost always does, for the Host header.
+	viaProxy := t.cfg.ProxyLocalhost || (!isMain && runtime.GOOS == "darwin" && proxyAnswers(t.cfg.ProxyPort))
 	// Where the share's upstream goes: tailscale serve to 127.0.0.1, the
 	// watch proxy to localhost (::1 or 127.0.0.1).
 	dialHost := "127.0.0.1"
-	if t.cfg.ProxyLocalhost {
+	if viaProxy {
 		dialHost = "localhost"
 	}
 	ls, partial := listeners()
@@ -376,11 +385,17 @@ func (a *app) share(args []string, on bool) error {
 	// tailscale serve sends Host: <tailnet name>, so an app that only accepts
 	// localhost goes through the watch proxy, which changes it.
 	upstream := fmt.Sprintf("http://127.0.0.1:%d", webPort)
-	if t.cfg.ProxyLocalhost {
-		if !watchServiceRunning() {
-			return errors.New("proxy_localhost is on, so share needs the watch service to change the Host header; start it with: hagos watch --install")
-		}
-		upstream = fmt.Sprintf("http://127.0.0.1:%d", t.cfg.ProxyPort)
+	if t.cfg.ProxyLocalhost && !proxyAnswers(t.cfg.ProxyPort) {
+		return fmt.Errorf("proxy_localhost is on, so share needs the watch service's proxy to change the Host header, and it does not answer on port %d; start it with: hagos watch --install (hagos doctor tells more)", t.cfg.ProxyPort)
+	}
+	key := ""
+	if viaProxy {
+		// The proxy finds the share by this key in the path, never by the
+		// Host header, which a caller on the tailnet chooses.
+		b := make([]byte, 32)
+		_, _ = rand.Read(b)
+		key = hex.EncodeToString(b)
+		upstream = proxy.ShareUpstream(t.cfg.ProxyPort, key)
 	}
 	port := freeSharePort()
 	if port == 0 {
@@ -392,7 +407,7 @@ func (a *app) share(args []string, on bool) error {
 		return fmt.Errorf("tailscale serve failed: %v: %s", err, strings.TrimSpace(string(out)))
 	}
 	url := fmt.Sprintf("https://%s:%d", host, port)
-	st := config.ShareState{Path: t.path, URL: url, Port: port, Backend: webPort, Proxy: t.cfg.ProxyLocalhost}
+	st := config.ShareState{Path: t.path, URL: url, Port: port, Backend: webPort, Proxy: viaProxy, KeepHost: viaProxy && !t.cfg.ProxyLocalhost, Key: key}
 	if err := config.SaveShare(st); err != nil {
 		if uerr := unserve(port); uerr != nil {
 			return fmt.Errorf("could not record the share (%v), and %w", err, uerr)
@@ -412,6 +427,23 @@ func (a *app) share(args []string, on bool) error {
 	}
 	fmt.Printf("%s is shared on your tailnet at\n\n  %s\n\n%s\nOnly devices on your tailnet can open it. The app now uses that address, also on this Mac. Stop with: hagos unshare %s\n", name, url, terminalQR(url), name)
 	return a.restartDev(t)
+}
+
+// proxyAnswers tells whether the watch service's proxy answers on port:
+// the watch lock alone does not tell that it got the port.
+func proxyAnswers(port int) bool {
+	client := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+	if err != nil {
+		return false
+	}
+	req.Host = "hagos-share-check.invalid" // no app has it: the proxy answers with its own page
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.Header.Get(proxy.ProxyHeader) != ""
 }
 
 // unserve turns off what tailscale serve serves on port, and checks that it

@@ -38,6 +38,7 @@ const (
 	FromFeedback   = "feedback"    // PR comments and merge conflicts
 	FromPrompt     = "prompt"      // hagos prompt (plugins too)
 	FromPhone      = "phone"       // the phone's Actions sheet and Ship it
+	FromPick       = "pick"        // notes from the element picker in the app
 )
 
 // Entry is one line of the file.
