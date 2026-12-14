@@ -294,7 +294,7 @@ func (rm *Server) Mux() *http.ServeMux {
 func (rm *Server) Guard(next http.Handler) http.Handler {
 	return guard(next, func(r *http.Request) bool {
 		login := r.Header.Get("Tailscale-User-Login")
-		owner := rm.ownerLogin()
+		owner := rm.OwnerLogin()
 		return login != "" && owner != "" && login == owner
 	})
 }
@@ -373,14 +373,16 @@ func localRequest(r *http.Request) bool {
 	return strings.HasSuffix(h, ".ts.net") || h == "127.0.0.1" || h == "localhost"
 }
 
-// ownerLogin is the Tailscale login of this Mac's user (you@github).
-func (rm *Server) ownerLogin() string {
+// OwnerLogin is the Tailscale login of this Mac's user (you@github).
+func (rm *Server) OwnerLogin() string {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	if rm.owner != "" && time.Since(rm.ownerAt) < 5*time.Minute {
 		return rm.owner
 	}
-	out, err := exec.Command("tailscale", "status", "--json").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tailscale", "status", "--json").Output()
 	if err != nil {
 		return rm.owner
 	}

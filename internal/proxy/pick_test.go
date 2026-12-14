@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -13,7 +14,9 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 )
 
-const pickScriptTag = `<script src="/__hagos/pick.js" data-hagos-pick></script>`
+func pickScriptTag(r *Router) string {
+	return `<script src="/__hagos/pick.js" data-hagos-pick="` + r.pickToken() + `"></script>`
+}
 
 // pickApp is an app with an HTML page (gzipped when the request allows),
 // a text file, and a page with a nonce CSP.
@@ -23,6 +26,15 @@ func pickApp(t *testing.T) int {
 		case "/text":
 			w.Header().Set("Content-Type", "text/plain")
 			fmt.Fprint(w, "plain")
+		case "/download":
+			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("Content-Disposition", `attachment; filename="report.html"`)
+			fmt.Fprint(w, "<p>report</p>")
+		case "/moved":
+			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("Location", "/")
+			w.WriteHeader(http.StatusFound)
+			fmt.Fprint(w, "<a href=/>moved</a>")
 		case "/csp":
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'nonce-abc123' 'strict-dynamic'")
 			w.Header().Set("Content-Type", "text/html")
@@ -76,7 +88,7 @@ func TestPickScriptAdded(t *testing.T) {
 	r := pickRouter(port, func(Route, Picks) (string, error) { return "", nil })
 
 	rec := navigate(r, "eng-1.myapp.local", "/", pageLoad)
-	if body := rec.Body.String(); rec.Code != 200 || body != "<html><body>app</body></html>"+pickScriptTag {
+	if body := rec.Body.String(); rec.Code != 200 || body != "<html><body>app</body></html>"+pickScriptTag(r) {
 		t.Errorf("page load: %d %q", rec.Code, body)
 	}
 	if rec.Header().Get("Content-Length") != "" || rec.Header().Get("Content-Encoding") != "" {
@@ -90,6 +102,8 @@ func TestPickScriptAdded(t *testing.T) {
 		{"a frame", "eng-1.myapp.local", "/", map[string]string{"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Mode": "navigate"}},
 		{"a browser without Sec-Fetch", "eng-1.myapp.local", "/", nil},
 		{"not HTML", "eng-1.myapp.local", "/text", pageLoad},
+		{"a download", "eng-1.myapp.local", "/download", pageLoad},
+		{"a redirect", "eng-1.myapp.local", "/moved", pageLoad},
 		{"the main checkout", "main.myapp.local", "/", pageLoad},
 	} {
 		if body := navigate(r, c.host, c.path, c.header).Body.String(); strings.Contains(body, "pick.js") {
@@ -107,10 +121,10 @@ func TestPickScriptAdded(t *testing.T) {
 func TestPickScriptNonce(t *testing.T) {
 	r := pickRouter(pickApp(t), func(Route, Picks) (string, error) { return "", nil })
 	body := navigate(r, "eng-1.myapp.local", "/csp", pageLoad).Body.String()
-	if want := `<script src="/__hagos/pick.js" data-hagos-pick nonce="abc123"></script>`; !strings.HasSuffix(body, want) {
+	if want := `<script src="/__hagos/pick.js" data-hagos-pick="` + r.pickToken() + `" nonce="abc123"></script>`; !strings.HasSuffix(body, want) {
 		t.Errorf("csp page: %q, want it to end in %q", body, want)
 	}
-	if got := pickTag([]string{"script-src 'self'; style-src 'nonce-zzz'"}); got != pickScriptTag {
+	if got := pickTag([]string{"script-src 'self'; style-src 'nonce-zzz'"}, r.pickToken()); got != pickScriptTag(r) {
 		t.Errorf("a style nonce went on the script: %q", got)
 	}
 }
@@ -128,10 +142,14 @@ func TestPickScriptServed(t *testing.T) {
 	}
 }
 
-func postPicks(r *Router, host, origin, body string) *httptest.ResponseRecorder {
+func postPicks(r *Router, host, origin, body string, header ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", "http://"+host+"/__hagos/pick", strings.NewReader(body))
 	req.RemoteAddr = "127.0.0.1:5000"
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(pickTokenHeader, r.pickToken())
+	for i := 0; i+1 < len(header); i += 2 {
+		req.Header.Set(header[i], header[i+1])
+	}
 	if origin != "" {
 		req.Header.Set("Origin", origin)
 	}
@@ -194,6 +212,12 @@ func TestPickSend(t *testing.T) {
 			t.Errorf("%s: %d %q, want 400 %q", c.name, rec.Code, rec.Body.String(), c.want)
 		}
 	}
+	// No token, or one from an older run: a program that never loaded a page.
+	for _, token := range []string{"", "0123"} {
+		if rec := postPicks(r, "eng-1.myapp.local", "http://eng-1.myapp.local", good, pickTokenHeader, token); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "reload it") {
+			t.Errorf("token %q: %d %q", token, rec.Code, rec.Body.String())
+		}
+	}
 	if len(got) != 0 {
 		t.Errorf("refused sends reached the PickFunc: %+v", got)
 	}
@@ -210,8 +234,9 @@ func TestPickSend(t *testing.T) {
 }
 
 // A worktree shared while the proxy ran comes through it with the tailnet
-// name kept, and gets the picker; a proxy_localhost share still gets
-// localhost.
+// name kept, also when its Herdr workspace is closed (no route). Only this
+// Mac's Tailscale user gets the picker there. A proxy_localhost share still
+// gets localhost.
 func TestPickShared(t *testing.T) {
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -220,18 +245,51 @@ func TestPickShared(t *testing.T) {
 	defer app.Close()
 	port, _ := strconv.Atoi(app.URL[strings.LastIndex(app.URL, ":")+1:])
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	wt, sb := t.TempDir(), t.TempDir()
+	wt, closed, sb := t.TempDir(), t.TempDir(), t.TempDir()
 	_ = config.SaveShare(config.ShareState{Path: wt, URL: "https://mac.tail1.ts.net:8443", Port: 8443, Backend: port, Proxy: true, KeepHost: true})
+	_ = config.SaveShare(config.ShareState{Path: closed, URL: "https://mac.tail1.ts.net:8445", Port: 8445, Backend: port, Proxy: true, KeepHost: true})
 	_ = config.SaveShare(config.ShareState{Path: sb, URL: "https://mac.tail1.ts.net:8444", Port: 8444, Backend: port, Proxy: true})
 	r := NewStaticRouter(map[string]Route{}, SharedRoutes(map[string]Route{
 		"eng-1.myapp.local": {Host: "eng-1.myapp.local", Name: "eng-1", Path: wt, Port: 22, Pick: true},
 		"sb-1.lib.local":    {Host: "sb-1.lib.local", Name: "sb-1", Path: sb, Port: 22, Localhost: true},
 	}))
-	r.Pick = func(Route, Picks) (string, error) { return "", nil }
-	if body := navigate(r, "mac.tail1.ts.net:8443", "/", pageLoad).Body.String(); body != "host=mac.tail1.ts.net:8443"+pickScriptTag {
-		t.Errorf("shared worktree: %q", body)
+	var sends int
+	r.Pick = func(Route, Picks) (string, error) { sends++; return "sent", nil }
+	r.Owner = func() string { return "you@github" }
+	you := map[string]string{"Tailscale-User-Login": "you@github"}
+	maps.Copy(you, pageLoad)
+	other := map[string]string{"Tailscale-User-Login": "friend@github"}
+	maps.Copy(other, pageLoad)
+	for _, host := range []string{"mac.tail1.ts.net:8443", "mac.tail1.ts.net:8445"} {
+		if body := navigate(r, host, "/", you).Body.String(); body != "host="+host+pickScriptTag(r) {
+			t.Errorf("%s for you: %q", host, body)
+		}
+		if body := navigate(r, host, "/", other).Body.String(); body != "host="+host {
+			t.Errorf("%s for another tailnet user: %q", host, body)
+		}
+		if body := navigate(r, host, "/", pageLoad).Body.String(); body != "host="+host {
+			t.Errorf("%s with no login: %q", host, body)
+		}
 	}
-	if body := navigate(r, "mac.tail1.ts.net:8444", "/", pageLoad).Body.String(); body != fmt.Sprintf("host=localhost:%d", port) {
+	note := `{"notes":[{"note":"x","url":"https://mac.tail1.ts.net:8443/"}]}`
+	if rec := postPicks(r, "mac.tail1.ts.net:8443", "https://mac.tail1.ts.net:8443", note, "Tailscale-User-Login", "friend@github"); rec.Code != http.StatusForbidden {
+		t.Errorf("another tailnet user sent notes: %d %q", rec.Code, rec.Body.String())
+	}
+	if sends != 0 {
+		t.Errorf("another tailnet user reached the PickFunc")
+	}
+	if rec := postPicks(r, "mac.tail1.ts.net:8443", "https://mac.tail1.ts.net:8443", note, "Tailscale-User-Login", "you@github"); rec.Code != 200 || sends != 1 {
+		t.Errorf("you: %d %q", rec.Code, rec.Body.String())
+	}
+	if body := navigate(r, "mac.tail1.ts.net:8444", "/", you).Body.String(); body != fmt.Sprintf("host=localhost:%d", port) {
 		t.Errorf("proxy_localhost share: %q", body)
+	}
+}
+
+// The proxy's own pages say they are the proxy's, for hagos share.
+func TestProxyHeader(t *testing.T) {
+	r := NewStaticRouter(map[string]Route{}, nil)
+	if rec := navigate(r, "hagos-share-check.invalid", "/", nil); rec.Code != http.StatusNotFound || rec.Header().Get(ProxyHeader) == "" {
+		t.Errorf("unknown name: %d %v", rec.Code, rec.Header())
 	}
 }

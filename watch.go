@@ -177,6 +177,8 @@ func (a *app) watch() error {
 	// it, the hooks other programs call: a deploy tool's deploys.
 	deploys := newDeployRunner()
 	rm := newPhoneServer(a, fw.Online, newDeployHook(a.cfg, deploys).handler())
+	// On a share, only you get the element picker, as with the phone app.
+	rt.Owner = rm.OwnerLogin
 	if runtime.GOOS == "darwin" {
 		// The key the Mac app sends to use the API (phone.MakeMacKey).
 		if _, err := phone.MakeMacKey(); err != nil {

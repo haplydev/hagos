@@ -50,7 +50,7 @@ That is all. Everything else is files.
 Also files, and they should stay files:
 
 - `~/.config/hagos/` (config TOML, loop prompts, `hubs.json`, `secrets.env`): people edit them. On a fleet member, `hub-secrets.json` lists which tokens in `secrets.env` the hub put there, so a new account's setup removes the old ones; `secrets.lock` keeps two writers apart.
-- A worktree's `.hagos/` (task, prompts, reviews, PR comments, `auto.json`, `pr-feedback.json`, `pr-sent.json`): the agent reads and writes them, and they go with the worktree.
+- A worktree's `.hagos/` (task, prompts, reviews, PR comments, `auto.json`, `pr-feedback.json`, `pr-sent.json`, photos from the phone in `uploads/`, notes from the element picker in `picks/`): the agent reads and writes them, and they go with the worktree.
 
 ## Should more go into SQLite?
 

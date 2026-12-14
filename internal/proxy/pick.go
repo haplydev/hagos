@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"crypto/rand"
+	"crypto/subtle"
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,9 +73,34 @@ type Picks struct {
 // such as "Sent to claude in eng-123", or an error the page shows.
 type PickFunc func(rt Route, p Picks) (string, error)
 
-// picks tells whether rt's pages get the picker.
-func (r *Router) picks(rt Route) bool {
-	return r.Pick != nil && rt.Pick && rt.Machine == "" && !rt.Index
+// picks tells whether rt's pages get the picker for req. On a share
+// (tailscale serve), only for this Mac's own Tailscale user: anyone who may
+// open a share could otherwise prompt the agent. tailscale serve removes
+// identity headers a tailnet peer sends and sets its own.
+func (r *Router) picks(rt Route, req *http.Request) bool {
+	if r.Pick == nil || !rt.Pick || rt.Machine != "" || rt.Index {
+		return false
+	}
+	if !rt.Shared {
+		return true
+	}
+	login := req.Header.Get("Tailscale-User-Login")
+	return r.Owner != nil && login != "" && login == r.Owner()
+}
+
+// pickTokenHeader carries the token of the script tag back with a send.
+const pickTokenHeader = "X-Hagos-Pick"
+
+// pickToken is a secret of this proxy run. The script tag carries it and a
+// send must too, so a program that never loaded a page through the proxy
+// cannot send notes.
+func (r *Router) pickToken() string {
+	r.pickTokenOnce.Do(func() {
+		b := make([]byte, 16)
+		_, _ = rand.Read(b)
+		r.pickTokenVal = hex.EncodeToString(b)
+	})
+	return r.pickTokenVal
 }
 
 // injects tells whether the answer to req gets the picker's script: only a
@@ -87,8 +115,12 @@ func injects(req *http.Request) bool {
 // take a script after </html> as the last one in <body>, so the page can
 // stream through: nothing waits for the whole page. A compressed page is
 // left as it is (the request asked for none, see ServeHTTP).
-func addPickScript(resp *http.Response) {
-	if resp.StatusCode < 200 || resp.StatusCode == http.StatusNoContent || resp.StatusCode == http.StatusNotModified {
+func addPickScript(resp *http.Response, token string) {
+	// Not on redirects, empty answers or downloads.
+	if resp.StatusCode < 200 || resp.StatusCode == http.StatusNoContent || (resp.StatusCode >= 300 && resp.StatusCode < 400) {
+		return
+	}
+	if d, _, err := mime.ParseMediaType(resp.Header.Get("Content-Disposition")); err == nil && d == "attachment" {
 		return
 	}
 	if typ, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err != nil || typ != "text/html" {
@@ -97,7 +129,7 @@ func addPickScript(resp *http.Response) {
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && enc != "identity" {
 		return
 	}
-	tag := pickTag(resp.Header.Values("Content-Security-Policy"))
+	tag := pickTag(resp.Header.Values("Content-Security-Policy"), token)
 	resp.Body = struct {
 		io.Reader
 		io.Closer
@@ -110,7 +142,7 @@ var nonceRe = regexp.MustCompile(`'nonce-([A-Za-z0-9+/=_-]+)'`)
 
 // pickTag is the script tag. When the app's CSP lets in scripts by nonce,
 // the tag gets the page's nonce: such a CSP may not allow 'self'.
-func pickTag(csps []string) string {
+func pickTag(csps []string, token string) string {
 	nonce := ""
 	for _, csp := range csps {
 		dirs := map[string]string{}
@@ -134,12 +166,21 @@ func pickTag(csps []string) string {
 	if nonce != "" {
 		attr = ` nonce="` + html.EscapeString(nonce) + `"`
 	}
-	return `<script src="` + PickPrefix + `pick.js" data-hagos-pick` + attr + `></script>`
+	return `<script src="` + PickPrefix + `pick.js" data-hagos-pick="` + html.EscapeString(token) + `"` + attr + `></script>`
 }
 
 // servePick answers the picker's own paths. ok is false for a path that is
-// the app's.
-func (r *Router) servePick(w http.ResponseWriter, req *http.Request, rt Route) bool {
+// the app's. allowed is false for someone else on a share.
+func (r *Router) servePick(w http.ResponseWriter, req *http.Request, rt Route, allowed bool) bool {
+	switch req.URL.Path {
+	case PickPrefix + "pick.js", PickPrefix + "pick":
+		if !allowed {
+			http.Error(w, "only this Mac's Tailscale user can send notes to the agent", http.StatusForbidden)
+			return true
+		}
+	default:
+		return false
+	}
 	switch req.URL.Path {
 	case PickPrefix + "pick.js":
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
@@ -148,6 +189,11 @@ func (r *Router) servePick(w http.ResponseWriter, req *http.Request, rt Route) b
 	case PickPrefix + "pick":
 		if req.Method != http.MethodPost {
 			http.Error(w, "send notes with POST", http.StatusMethodNotAllowed)
+			return true
+		}
+		if subtle.ConstantTimeCompare([]byte(req.Header.Get(pickTokenHeader)), []byte(r.pickToken())) != 1 {
+			// The page is older than this run of the watch service.
+			http.Error(w, "the page is older than the Hagos watch service: reload it, then send again (the notes stay)", http.StatusForbidden)
 			return true
 		}
 		p, err := readPicks(w, req)
@@ -163,8 +209,6 @@ func (r *Router) servePick(w http.ResponseWriter, req *http.Request, rt Route) b
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"message": msg})
-	default:
-		return false
 	}
 	return true
 }

@@ -10,6 +10,8 @@
   if (window.top !== window || window.__hagosPick) return;
   window.__hagosPick = true;
 
+  // The proxy's token, which a send carries back (pick.go).
+  const TOKEN = (document.currentScript && document.currentScript.getAttribute('data-hagos-pick')) || '';
   const KEY = 'hagos-pick-notes';
   const ENDPOINT = '/__hagos/pick';
   let notes = load();
@@ -218,7 +220,7 @@
     try {
       const res = await fetch(ENDPOINT, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Hagos-Pick': TOKEN },
         body: JSON.stringify({ notes: notes.map(({ tag, ...n }) => n), width: innerWidth, height: innerHeight,
           scale: devicePixelRatio || 1 }),
       });

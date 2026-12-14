@@ -35,11 +35,15 @@ const (
 	pickPad          = 24 // CSS pixels around the element in its screenshot
 	pickShotMaxW     = 1600
 	pickShotMaxH     = 1200
+	// pickSettle is how long after a send the next one waits: Herdr may not
+	// show the agent as working yet, and the prompt would land in its turn.
+	pickSettle = 15 * time.Second
 )
 
 // picksSending has a lock per worktree: a second send waits for none, it
-// is refused, so one prompt goes out at a time.
-var picksSending sync.Map
+// is refused, so one prompt goes out at a time. picksSent has when the
+// last send to a worktree went out.
+var picksSending, picksSent sync.Map
 
 // takePicks is the proxy's Pick: rt is the worktree's route.
 func (a *app) takePicks(rt proxy.Route, p proxy.Picks) (string, error) {
@@ -61,6 +65,9 @@ func (a *app) sendPicks(t *target, p proxy.Picks) (string, error) {
 		return "", errors.New("the notes before these are still being sent; try again in a moment")
 	}
 	defer mu.(*sync.Mutex).Unlock()
+	if at, ok := picksSent.Load(t.path); ok && time.Since(at.(time.Time)) < pickSettle {
+		return "", errors.New("the notes before these went out just now; send these when the agent is done")
+	}
 
 	name := filepath.Base(t.path)
 	author := a.authorAgent(t, "")
@@ -108,6 +115,7 @@ func (a *app) sendPicks(t *target, p proxy.Picks) (string, error) {
 		undo()
 		return "", fmt.Errorf("could not send the notes to %s in %s: %w", author.Kind, name, err)
 	}
+	picksSent.Store(t.path, time.Now())
 	what := "the note"
 	if len(p.Notes) > 1 {
 		what = fmt.Sprintf("%d notes", len(p.Notes))

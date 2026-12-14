@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -62,6 +63,12 @@ type Router struct {
 	BranchOf func(dir string) string
 	// Pick takes the notes from the element picker. nil: no picker.
 	Pick PickFunc
+	// Owner is the Tailscale login of this Mac's user: on a share, only
+	// that user gets the picker. nil or "": nobody on a share.
+	Owner func() string
+
+	pickTokenOnce sync.Once
+	pickTokenVal  string
 
 	mu           sync.RWMutex
 	routes       map[string]Route
@@ -168,6 +175,12 @@ func SharedRoutes(routes map[string]Route) map[string]Route {
 	}
 	for _, st := range proxied {
 		rt, ok := byPath[config.CanonicalPath(st.Path)]
+		if !ok && st.KeepHost {
+			// Only worktrees keep the host. A share must not stop when the
+			// worktree's Herdr workspace is closed: tailscale serve sent it
+			// straight to the app before.
+			rt, ok = Route{Name: filepath.Base(st.Path), Path: st.Path, Pick: true}, true
+		}
 		u, err := url.Parse(st.URL)
 		if !ok || err != nil || u.Host == "" {
 			continue
@@ -287,8 +300,8 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		page(w, http.StatusOK, rt.Repo+" worktrees", r.table(rt.Repo, scheme(req)))
 		return
 	}
-	picks := r.picks(rt)
-	if picks && strings.HasPrefix(req.URL.Path, PickPrefix) && r.servePick(w, req, rt) {
+	picks := r.picks(rt, req)
+	if r.Pick != nil && rt.Pick && strings.HasPrefix(req.URL.Path, PickPrefix) && r.servePick(w, req, rt, picks) {
 		return
 	}
 	inject := picks && injects(req)
@@ -330,7 +343,7 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				return nil
 			}
 			if inject {
-				addPickScript(resp)
+				addPickScript(resp, r.pickToken())
 			}
 			return nil
 		},
@@ -388,7 +401,12 @@ func (r *Router) table(repo, scheme string) string {
 	return `<table><tr><th>Worktree</th><th>Branch</th><th>Agent</th><th>App</th><th>Port</th></tr>` + strings.Join(rows, "") + `</table>`
 }
 
+// ProxyHeader is on the proxy's own pages, so hagos share can tell that the
+// proxy answers on its port, not another program.
+const ProxyHeader = "Hagos-Proxy"
+
 func page(w http.ResponseWriter, status int, title, body string) {
+	w.Header().Set(ProxyHeader, "1")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
 	_, _ = io.WriteString(w, pageHTML(status, title, body))

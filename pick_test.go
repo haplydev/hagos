@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -219,5 +222,48 @@ func TestNewPicksDir(t *testing.T) {
 	}
 	if a != ".hagos/picks/20261214-100000" || b != ".hagos/picks/20261214-100000-2" {
 		t.Errorf("dirs = %q, %q", a, b)
+	}
+}
+
+// A send right after another waits: Herdr may not show the agent at work
+// yet, and the second prompt would land in its turn.
+func TestSendPicksSettle(t *testing.T) {
+	wt := t.TempDir()
+	h := newPromptMux("idle")
+	fakePickShots(t, func(context.Context, proxy.Picks) ([]pickShot, error) { return nil, nil })
+	a := &app{h: h}
+	if _, err := a.sendPicks(&target{path: wt, ws: "w1"}, samplePicks()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.sendPicks(&target{path: wt, ws: "w1"}, samplePicks()); err == nil || !strings.Contains(err.Error(), "just now") {
+		t.Errorf("second send: %v", err)
+	}
+	if len(h.prompts) != 1 {
+		t.Errorf("prompts = %v", h.prompts)
+	}
+	picksSent.Store(wt, time.Now().Add(-pickSettle))
+	if _, err := a.sendPicks(&target{path: wt, ws: "w1"}, samplePicks()); err != nil {
+		t.Errorf("after the wait: %v", err)
+	}
+}
+
+// share goes through the proxy only when the Hagos proxy itself answers on
+// its port, not another program there, or nothing.
+func TestProxyAnswers(t *testing.T) {
+	hagos := httptest.NewServer(proxy.NewStaticRouter(map[string]proxy.Route{}, nil))
+	defer hagos.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.NotFound(w, nil) }))
+	defer other.Close()
+	port := func(s *httptest.Server) int { return s.Listener.Addr().(*net.TCPAddr).Port }
+	if !proxyAnswers(port(hagos)) {
+		t.Error("the Hagos proxy does not count")
+	}
+	if proxyAnswers(port(other)) {
+		t.Error("another program on the port counts")
+	}
+	free := port(other)
+	other.Close()
+	if proxyAnswers(free) {
+		t.Error("a closed port counts")
 	}
 }

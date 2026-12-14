@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/haplydev/hagos/internal/cdp"
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
@@ -221,6 +222,7 @@ func (a *app) doctor() error {
 		if mac {
 			d.checkProxy(a.cfg.ProxyPort)
 			d.checkHTTPS(a.cfg.HTTPSPort)
+			d.checkPickChrome()
 		}
 	} else if !mac {
 		d.fail("not running: no auto reviews, and the hub sees no changes from here", "hagos watch --install (log: journalctl --user -u "+systemdUnit+")")
@@ -798,6 +800,17 @@ func uniq(list []string) []string {
 
 // checkHTTPS makes sure the https proxy answers with Hagos' certificate
 // and that macOS trusts it.
+// checkPickChrome tells whether the element picker's notes get
+// screenshots (pick.go).
+func (d *doctorReport) checkPickChrome() {
+	home, _ := os.UserHomeDir()
+	if bin, err := cdp.Find(home); err != nil {
+		d.warn("no Chrome, so notes from the element picker go without screenshots", "install Google Chrome, or: npx playwright install chromium-headless-shell")
+	} else {
+		d.ok("screenshots for the element picker with " + config.Tilde(bin))
+	}
+}
+
 func (d *doctorReport) checkHTTPS(port int) {
 	ca, err := proxy.LoadOrCreateCA()
 	if err != nil {
