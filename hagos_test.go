@@ -841,6 +841,22 @@ func TestPRTextLinksPluginSource(t *testing.T) {
 	r, _ := git.Find(wt)
 	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
 	a := &app{cfg: config.Default()}
+	run(r.Primary, "remote", "set-url", "origin", "git@github.com:acme/app.git")
+	vis, visErr := "private", error(nil)
+	old := askVisibility
+	askVisibility = func(slug string) (string, error) {
+		if slug != "acme/app" {
+			t.Errorf("asked about %q", slug)
+		}
+		return vis, visErr
+	}
+	resetVisibilities := func() {
+		visibilities.Lock()
+		visibilities.m = map[string]visibilityAt{}
+		visibilities.Unlock()
+	}
+	resetVisibilities()
+	t.Cleanup(func() { askVisibility = old; resetVisibilities() })
 	const thread = "https://acme.slack.com/archives/C123/p1700000000123456?thread_ts=1700000000.000100&cid=C123"
 	body := func(task Task) string {
 		t.Helper()
@@ -870,6 +886,26 @@ func TestPRTextLinksPluginSource(t *testing.T) {
 	}
 	if got := sourceLine(nil); got != "" {
 		t.Errorf("no task.json: %q", got)
+	}
+
+	// Only in private repos: the link names the workspace, channel and
+	// thread. Not when GitHub cannot tell either.
+	slack := Task{Kind: "plugin", Plugin: "slack", ID: thread}
+	for _, c := range []struct {
+		vis string
+		err error
+	}{{"public", nil}, {"internal", nil}, {"", errors.New("gh: could not resolve to a Repository")}} {
+		vis, visErr = c.vis, c.err
+		resetVisibilities()
+		if b := body(slack); strings.Contains(b, "Started from") {
+			t.Errorf("%s repo (err %v) linked:\n%s", c.vis, c.err, b)
+		}
+	}
+	vis, visErr = "private", nil
+	resetVisibilities()
+	run(r.Primary, "remote", "set-url", "origin", "/somewhere/app.git") // not on GitHub
+	if b := body(slack); strings.Contains(b, "Started from") {
+		t.Errorf("origin not on GitHub linked:\n%s", b)
 	}
 }
 

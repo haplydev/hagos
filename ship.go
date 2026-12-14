@@ -265,7 +265,7 @@ func (a *app) buildPRText(t *target, base, agentTitle, agentBody string, wrote b
 		}
 		fmt.Fprintf(&body, "Fixes %s\n\n", issue.ID)
 	}
-	if line := sourceLine(readTaskJSON(t.path)); line != "" {
+	if line := sourceLine(readTaskJSON(t.path)); line != "" && originPrivate(t) {
 		fmt.Fprintf(&body, "%s\n\n", line)
 	}
 	if wrote {
@@ -283,6 +283,20 @@ func (a *app) buildPRText(t *target, base, agentTitle, agentBody string, wrote b
 		body.WriteString("\nAn automated code review of this branch found no issues.\n")
 	}
 	return title, strings.TrimRight(body.String(), "\n")
+}
+
+// originPrivate says if GitHub says origin is a private repo. The source
+// link names a Slack workspace, channel and thread, and a PR body is seen
+// at once and kept in its edit history, so it goes only in private repos,
+// and not when gh cannot tell. A fork of a public repo cannot be private,
+// so the PR's base repo is private too.
+func originPrivate(t *target) bool {
+	slug := git.RepoSlug(t.repo.Primary)
+	if slug == "" {
+		return false
+	}
+	vis, err := visibility(slug)
+	return err == nil && vis == "private"
 }
 
 // sourceLine links the place a plugin started the work from (a Slack
