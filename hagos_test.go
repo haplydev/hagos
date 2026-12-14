@@ -37,6 +37,10 @@ var realHome = os.Getenv("HOME")
 // so the user's real watch service would run a file that is gone after the
 // test.
 func TestMain(m *testing.M) {
+	if mode := os.Getenv(fakeProcEnv); mode != "" {
+		runFakeProc(mode) // a stand-in process for TestStopProcessesIn...
+		return
+	}
 	dir, err := os.MkdirTemp("", "hagos-test-state")
 	if err != nil {
 		panic(err)

@@ -719,9 +719,17 @@ func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
 	}
 
 	// Some dev servers (Caddy) leave the terminal's process group and survive
-	// the workspace closing. Stop whatever still runs inside the worktree.
-	if n := stopProcessesIn(t.path); n > 0 {
-		fmt.Printf("Stopped %d leftover process(es) running in the worktree\n", n)
+	// the workspace closing. Stop whatever still runs inside the worktree,
+	// except shared daemons other agents use (see sharedDaemon).
+	stopped, spared, stopErr := stopProcessesIn(t.path)
+	if stopErr != nil {
+		fmt.Fprintf(os.Stderr, "warning: %v\n", stopErr)
+	}
+	if stopped > 0 {
+		fmt.Printf("Stopped %d leftover process(es) running in the worktree\n", stopped)
+	}
+	if spared > 0 {
+		fmt.Printf("Left %d process(es) of the shared Codex app-server running: agents in other worktrees use it\n", spared)
 	}
 
 	// Now that the agent has stopped, so its last files are written. A
@@ -849,54 +857,6 @@ func unpushedProblem(t *target, count string) string {
 		return ""
 	}
 	return fmt.Sprintf("%s commit(s) on %s made after PR #%d was merged", after, t.branch, pr.Number)
-}
-
-// stopProcessesIn sends SIGTERM (then SIGKILL) to processes whose working
-// directory is dir or below it.
-func stopProcessesIn(dir string) int {
-	var pids []int
-	inside := func(pid int, p string) {
-		if pid > 0 && pid != os.Getpid() && (p == dir || strings.HasPrefix(p, dir+"/")) {
-			pids = append(pids, pid)
-		}
-	}
-	if onLinux() {
-		for pid, cwd := range procCwds() {
-			inside(pid, cwd)
-		}
-	} else {
-		out, err := exec.Command("lsof", "-d", "cwd", "-Fpn").Output()
-		if err != nil && len(out) == 0 {
-			return 0
-		}
-		pid := 0
-		for line := range strings.SplitSeq(string(out), "\n") {
-			switch {
-			case strings.HasPrefix(line, "p"):
-				pid, _ = strconv.Atoi(line[1:])
-			case strings.HasPrefix(line, "n"):
-				inside(pid, line[1:])
-			}
-		}
-	}
-	stopped := len(pids)
-	for _, p := range pids {
-		_ = syscall.Kill(p, syscall.SIGTERM)
-	}
-	for i := 0; i < 20 && len(pids) > 0; i++ {
-		time.Sleep(100 * time.Millisecond)
-		alive := pids[:0]
-		for _, p := range pids {
-			if syscall.Kill(p, 0) == nil {
-				alive = append(alive, p)
-			}
-		}
-		pids = alive
-	}
-	for _, p := range pids {
-		_ = syscall.Kill(p, syscall.SIGKILL)
-	}
-	return stopped
 }
 
 // changedFiles lists uncommitted changes, leaving out files Hagos wrote

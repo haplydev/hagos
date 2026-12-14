@@ -109,7 +109,7 @@ The Hagos skill tells agents when to split: only parts that do not touch the sam
 
 ## Destroy
 
-`hagos destroy eng-123` closes the Herdr workspace (which stops the agent), runs `teardown`, stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing), removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` destroys anyway, but first saves that work as a commit in `refs/hagos/destroyed/<name>-<time>` in the repo, deleted after 30 days. destroy prints how to get it back (`git branch <branch> <ref>`). `--keep-branch` keeps the branch. It also stops a share.
+`hagos destroy eng-123` closes the Herdr workspace (which stops the agent), stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing; the Codex app-server is left alone, as agents in other worktrees use it, even when it was started from this one), runs `teardown`, removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` destroys anyway, but first saves that work as a commit in `refs/hagos/destroyed/<name>-<time>` in the repo, deleted after 30 days. destroy prints how to get it back (`git branch <branch> <ref>`). `--keep-branch` keeps the branch. It also stops a share.
 
 **From inside a worktree** (often by its own agent):
 
