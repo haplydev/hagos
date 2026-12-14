@@ -157,6 +157,35 @@ func TestVariantsStart(t *testing.T) {
 	}
 }
 
+// With a branch_prefix that has no slash, the folder has the prefix too,
+// as launch makes it: the set must find its worktrees there.
+func TestVariantsStartPrefixWithoutSlash(t *testing.T) {
+	variantsEnv(t)
+	primary, _, _ := gitRepoWithOrigin(t)
+	primary, _ = filepath.EvalSymlinks(primary)
+	r, _ := git.Find(primary)
+	cfg := config.Default()
+	cfg.BranchPrefix = "HK_"
+	a := &app{r: r, cfg: cfg}
+	root := cfg.WorktreeRoot(r)
+	// A folder launch would make for -v2 takes the name.
+	os.MkdirAll(filepath.Join(root, "hk-pricing-v2"), 0o755)
+	captureStdout(t, func() {
+		if err := a.variantsStart([]string{"2", "pricing"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	sets := loadVariantSets("repo")
+	if len(sets) != 1 || sets[0].Name != "pricing-2" || sets[0].Worktrees[0] != filepath.Join(root, "hk-pricing-2-v1") {
+		t.Fatalf("sets: %+v", sets)
+	}
+	for prefix, want := range map[string]string{"": "x-v1", "you/": "x-v1", "hk-": "hk-x-v1", "HK_": "hk-x-v1", "a/b-": "b-x-v1"} {
+		if got := variantSlug(prefix, "x", 1); got != want {
+			t.Errorf("variantSlug(%q) = %q, want %q", prefix, got, want)
+		}
+	}
+}
+
 func TestVariantsStartRefuses(t *testing.T) {
 	variantsEnv(t)
 	primary, _, _ := gitRepoWithOrigin(t)
@@ -447,6 +476,10 @@ func TestVariantsPage(t *testing.T) {
 		body := readBody(t, resp)
 		if resp.StatusCode != 200 {
 			t.Fatalf("%s: %d %s", path, resp.StatusCode, body)
+		}
+		// No page may frame it, so no app can hide it and get a click on Pick.
+		if resp.Header.Get("Content-Security-Policy") != "frame-ancestors 'none'" || resp.Header.Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s may be framed: %v", path, resp.Header)
 		}
 		port := strings.TrimPrefix(srv.URL, "http://127.0.0.1")
 		for _, want := range []string{

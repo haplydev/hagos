@@ -51,6 +51,10 @@ type variantsPage struct {
 }
 
 func (p *variantsPage) ServeRoute(w http.ResponseWriter, req *http.Request, rt proxy.Route) {
+	// No page may frame this one: a variant's app could hide it in a frame
+	// and get a click on Pick there, where origin and token pass.
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+	w.Header().Set("X-Frame-Options", "DENY")
 	path := strings.Trim(req.URL.Path, "/")
 	name, action, _ := strings.Cut(path, "/")
 	sets := loadVariantSets(config.Slugify(rt.Repo, 30))

@@ -308,7 +308,7 @@ func (a *app) variantsStart(args []string) error {
 		}
 		s = &variantSet{Name: name, Repo: a.r.Name, Primary: a.r.Primary, Task: task, Created: time.Now()}
 		for i := 1; i <= n; i++ {
-			s.Worktrees = append(s.Worktrees, filepath.Join(root, config.Slugify(variantBranch(name, i), 60)))
+			s.Worktrees = append(s.Worktrees, filepath.Join(root, variantSlug(a.cfg.BranchPrefix, name, i)))
 		}
 		if a.o.dryRun {
 			break
@@ -367,6 +367,14 @@ var variantsWatchRunning = watchServiceRunning
 
 func variantBranch(name string, i int) string { return fmt.Sprintf("%s-v%d", name, i) }
 
+// variantSlug is the folder launch makes for variant i: the slug of the
+// part of the prefixed branch after its last slash. A prefix with no
+// slash (hk-) is in it.
+func variantSlug(prefix, name string, i int) string {
+	b := prefix + variantBranch(name, i)
+	return config.Slugify(b[strings.LastIndex(b, "/")+1:], 60)
+}
+
 // variantsNames are the names a new set may get, from the task's first
 // words: the first that no set, branch, folder or queued start of the repo
 // has yet.
@@ -396,11 +404,10 @@ func (a *app) variantsNameFree(name, root string, q *queueState) bool {
 		}
 	}
 	for i := 1; i <= variantsMax; i++ { // a set of 5 later must not meet this one's -v4
-		branch := variantBranch(name, i)
-		if _, err := os.Lstat(filepath.Join(root, config.Slugify(branch, 60))); err == nil {
+		if _, err := os.Lstat(filepath.Join(root, variantSlug(a.cfg.BranchPrefix, name, i))); err == nil {
 			return false
 		}
-		if _, err := git.Run(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+a.cfg.BranchPrefix+branch); err == nil {
+		if _, err := git.Run(a.r.Primary, "rev-parse", "--verify", "--quiet", "refs/heads/"+a.cfg.BranchPrefix+variantBranch(name, i)); err == nil {
 			return false
 		}
 	}
