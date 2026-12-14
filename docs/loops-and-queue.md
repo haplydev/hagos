@@ -121,7 +121,7 @@ hagos loop suggest              # the prompts you started twice or more in the l
 hagos loop suggest <id> [name]  # make one a loop: asks how often, Claude writes the template, you see it first
 ```
 
-How often is every day or every week (at the hour of the last start, and on its weekday), or after each merge. After each merge is `every = "1h"` with a `check` that fetches the default branch and passes when it has another commit than at the last look (kept in `.git/hagos-loop-<name>-seen` of the repo). So a run starts within the hour after a merge, merges in the same hour start one run, merges while the Mac slept start one run when it wakes, and an hour with no merge costs nothing. The first look only notes the commit, so turning the loop on starts no run. Hagos writes these keys itself, over what Claude wrote. The loop then gets what a prompt you type does not: `check`, `backoff`, and the budget plugin's pause near the limits.
+How often is every day or every week (at the hour of the last start, and on its weekday), or after each merge. After each merge is `every = "1h"` with a `check` that fetches the default branch and passes when it has another commit than at the last look (kept in `.git/hagos-loop-<name>-seen` of the repo). So a run starts within the hour after a merge, merges in the same hour start one run, merges while the Mac slept start one run when it wakes, and an hour with no merge costs nothing. The first look only notes the commit, so turning the loop on starts no run; `loop add` and `loop remove` delete the file. Hagos writes these keys itself, over what Claude wrote. The loop then gets what a prompt you type does not: `check`, `backoff`, and the budget plugin's pause near the limits.
 
 ## Watch
 

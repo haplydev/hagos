@@ -164,3 +164,32 @@ func TestDraftTemplateOften(t *testing.T) {
 		t.Errorf("no schedule: %v", err)
 	}
 }
+
+// loop add and loop remove forget the commit the merge check saw last:
+// a loop that comes back starts no run at once.
+func TestTurnForgetsTheSeenCommit(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	os.MkdirAll(filepath.Join(home, "hagos", "loops"), 0o755)
+	os.WriteFile(filepath.Join(home, "hagos", "loops", "review.md"), []byte("+++\nevery = \"1h\"\n+++\nReview.\n"), 0o644)
+	repo := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Skipf("git init: %v %s", err, out)
+	}
+	r := &git.Repo{Primary: repo, Name: "myrepo"}
+	seen := filepath.Join(repo, ".git", seenFile("review"))
+	other := filepath.Join(repo, ".git", seenFile("other"))
+	os.WriteFile(other, []byte("abc\n"), 0o644)
+	for _, on := range []bool{true, false} {
+		os.WriteFile(seen, []byte("abc\n"), 0o644)
+		if _, err := Turn(r, "review", on, false); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(seen); !os.IsNotExist(err) {
+			t.Errorf("on=%v: the seen file is left (%v)", on, err)
+		}
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("another loop's seen file went too: %v", err)
+	}
+}

@@ -2,6 +2,8 @@ package loop
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -93,8 +95,23 @@ func (o Often) keys() (lines, drop []string) {
 func (o Often) mergeCheck() string {
 	return "git fetch -q origin " + config.ShellQuote(o.Branch) +
 		" && new=$(git rev-parse " + config.ShellQuote("origin/"+o.Branch) + ")" +
-		" && seen=\"$(git rev-parse --git-common-dir)/hagos-loop-" + o.Loop + "-seen\"" +
+		" && seen=\"$(git rev-parse --git-common-dir)/" + seenFile(o.Loop) + "\"" +
 		" && { old=$(cat \"$seen\" 2>/dev/null); echo \"$new\" > \"$seen\" && [ -n \"$old\" ] && [ \"$new\" != \"$old\" ]; }"
+}
+
+// seenFile is the file in the repo's git folder with the commit the merge
+// check of loop name saw last.
+func seenFile(name string) string { return "hagos-loop-" + name + "-seen" }
+
+// forgetSeen removes the commit the merge check of loop name in r saw
+// last, if it has one.
+func forgetSeen(r *git.Repo, name string) {
+	if CheckName(name) != nil {
+		return
+	}
+	if dir, err := git.RunCtx(r.Primary, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
+		_ = os.Remove(filepath.Join(dir, seenFile(name)))
+	}
 }
 
 // Want is what the helper is told about the schedule.
