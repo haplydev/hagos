@@ -12,6 +12,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,9 +24,11 @@ import (
 
 const usage = `hagos-ask: the hagos plugin that answers questions about your code across all your repos
 
-  hagos-ask ask [--repo a,b] [-o json] <question>
+  hagos-ask ask [--repo a,b] [-o json] [--keep] [--follow <id>] <question>
                                pick the repos that fit from the wikis, let a read-only agent
-                               look in them, and print the answer with links to the files
+                               look in them, and print the answer with links to the files;
+                               --keep also saves it for the phone app (with Do it and Ask
+                               more), --follow asks more on a saved answer
   hagos-ask wiki [repo]     the repos and their wikis, or the wiki of one repo
   hagos-ask wiki --make <repo>
                                make the wiki of a repo now
@@ -33,6 +36,8 @@ const usage = `hagos-ask: the hagos plugin that answers questions about your cod
   hagos-ask event           mark the wiki of a repo with a merged PR as old (the watch service runs it)
   hagos-ask watch           make the wikis that are missing or old (the watch service runs it)
   hagos-ask phone           start a question from the phone app (Hagos runs it)
+  hagos-ask work            start work on a saved answer: Do it in the phone app (Hagos runs it)
+  hagos-ask worked <id>     mark a saved answer as started: hagos did it (Hagos runs it)
   hagos-ask describe        what this plugin can do
 
 Run them as hagos plugin ask <command>; hagos ask <question> is short for
@@ -138,7 +143,7 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 			"hooks":   []string{"watch", "event", "doctor"},
 			"events":  []string{"merged"},
 			"page":    "Ask",
-			"actions": []string{"phone"},
+			"actions": []string{"phone", "work"},
 		})
 	case "ask":
 		return askCmd(ctx, w, cfg, args[1:], stdout, stderr)
@@ -150,6 +155,14 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 		return watch(ctx, w, cfg, stderr)
 	case "phone":
 		return phoneAsk(w, stdin, stdout)
+	case "work":
+		return phoneWork(ctx, w, stdin, stdout)
+	case "worked":
+		if len(args) != 2 {
+			return errors.New("usage: hagos-ask worked <answer id>")
+		}
+		_, err := markWorked(args[1], w.now(), true)
+		return err
 	case "doctor":
 		for _, l := range doctor(ctx, w, cfg) {
 			if err := enc.Encode(l); err != nil {

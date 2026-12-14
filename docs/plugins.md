@@ -81,7 +81,9 @@ It is a plugin (`hagos-ask`, which comes with Hagos); `hagos ask ...` is short f
 
 The watch service then makes a wiki for each repo, one at a time (about half a minute each with Haiku). When a PR is merged in a repo (the `merged` event), it fetches the repo and makes its wiki again, from the old one and the commits since, at most once in `every_hours`. `hagos plugin ask wiki` lists the repos and their wikis, `wiki <repo>` prints one, and `wiki --make <repo>` makes it now. The wikis are in `~/.local/state/hagos/plugins/ask/wikis/`.
 
-**From the phone.** The app gets an **Ask** button (a plugin page): type the question, and the repo if you like. The answer comes in a minute or so, with the links; the page keeps the last 30. At most two questions are answered at a time.
+**From the phone.** The app gets an **Ask** button (a plugin page): type the question, and the repo if you like. The answer comes in a minute or so, with the links; the page keeps the last 30. At most two questions are answered at a time. Under each answer, **Do it** starts work on it, in the first repo it read, with the question and the answer as the prompt (through the queue, as `--detach` does: it needs the watch service), and **Ask more** asks a follow-up that gets the earlier questions and answers (the last 4). An answer gets work once.
+
+**Questions you type.** `hagos "is this still needed?"`, a question typed at a terminal, is answered here too, without a worktree, and offers to start work on it after (see [Questions](workflow.md#questions)). Those answers are on the page as well.
 
 ## Slack
 

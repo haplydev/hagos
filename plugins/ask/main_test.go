@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // fake is Hagos, git and claude, and a clock.
@@ -25,6 +27,8 @@ type fake struct {
 	pickErr, wikiErr, answerErr error
 	fetchErr, extractErr        error
 	spawnErr                    error
+	startErr                    error      // what hagos --detach fails with
+	started                     [][]string // the hagos --detach calls
 
 	calls    []string // "pick", "wiki <dir>", "ask <dir>", "fetch <checkout>", "extract <checkout>"
 	stdin    []string // what each claude got on stdin
@@ -42,6 +46,12 @@ func (f *fake) world() *world {
 			case name == hagos() && args[0] == "repos":
 				data, _ := json.Marshal(map[string]any{"repos": f.repos})
 				return string(data), nil
+			case name == hagos() && args[0] == "--detach":
+				f.started = append(f.started, args)
+				if f.startErr != nil {
+					return "", f.startErr
+				}
+				return "Queued as #4 (job j1). The watch service starts it within about 10 seconds when there is room.\n", nil
 			case name == "git" && args[0] == "remote":
 				if u, ok := f.origins[dir]; ok {
 					return u + "\n", nil
@@ -192,6 +202,7 @@ func TestParseAsk(t *testing.T) {
 	for _, bad := range [][]string{
 		{}, {"--"}, {"  "}, {"--repo"}, {"-o", "yaml", "q"}, {"--bogus", "q"},
 		{"--save", "../../x", "q"}, {strings.Repeat("x", questionMax+1)},
+		{"--follow", "x", "q"}, {"--follow"}, {"--keep", "--save", "20261207-120000-aaaaaaaaaaaa", "q"},
 	} {
 		if _, err := parseAsk(bad); err == nil {
 			t.Errorf("parseAsk(%q): no error", bad)
@@ -659,7 +670,7 @@ func TestDoctorAndDescribe(t *testing.T) {
 		Page                   string
 	}
 	json.Unmarshal(out.Bytes(), &d)
-	if !slices.Equal(d.Events, []string{"merged"}) || !slices.Equal(d.Actions, []string{"phone"}) || d.Page != "Ask" || !slices.Contains(d.Hooks, "watch") {
+	if !slices.Equal(d.Events, []string{"merged"}) || !slices.Equal(d.Actions, []string{"phone", "work"}) || d.Page != "Ask" || !slices.Contains(d.Hooks, "watch") {
 		t.Errorf("describe = %s", out.String())
 	}
 }
@@ -701,5 +712,171 @@ func TestPrintAnswerTermSafe(t *testing.T) {
 	printAnswer(&out, &answer{Answer: "red \x1b[31mtext\x1b]0;title\x07 ok\n\tnext", Repos: []askedRepo{{Name: "api", Ref: "origin/main", SHA: shaA}}})
 	if strings.ContainsAny(out.String(), "\x1b\x07") || !strings.HasPrefix(out.String(), "red [31mtext]0;title ok\n\tnext\n") {
 		t.Errorf("out = %q", out.String())
+	}
+}
+
+// hagos "a question?" asks with --keep: the answer is saved for the
+// phone app, and the JSON has its id and the prompt for work. A follow-up
+// gets the thread and the repos of the answer before it.
+func TestKeepAndFollow(t *testing.T) {
+	f := newFake(t)
+	cfg := cfgOf(t, "")
+	f.answer = "Yes, in api/src/auth/session.ts:1."
+	var out bytes.Buffer
+	if err := askCmd(context.Background(), f.world(), cfg, []string{"--keep", "--repo", "api", "-o", "json", "--", "is the token checked?"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var first answer
+	if err := json.Unmarshal(out.Bytes(), &first); err != nil {
+		t.Fatal(err)
+	}
+	if !answerID.MatchString(first.ID) || !slices.Equal(readIndex(t), []string{first.ID}) {
+		t.Fatalf("id %q, index %q", first.ID, readIndex(t))
+	}
+	if s, err := loadAnswer(first.ID); err != nil || s.Status != "done" || s.Answer != f.answer {
+		t.Errorf("saved = %+v, %v", s, err)
+	}
+	for _, want := range []string{"is the token checked?\n\nI asked this as a question first", "(api at origin/main aaaaaaa)", "The answer:\nYes, in api/src/auth/session.ts:1."} {
+		if !strings.Contains(first.Work, want) {
+			t.Errorf("work prompt has no %q:\n%s", want, first.Work)
+		}
+	}
+	if page, _ := os.ReadFile(filepath.Join(pagesDir(), "index.html")); string(page) != pageHTML {
+		t.Error("no page")
+	}
+
+	// The follow-up: no --repo, so the repos of the answer before.
+	f.answer = "Only there."
+	out.Reset()
+	if err := askCmd(context.Background(), f.world(), cfg, []string{"--keep", "--follow", first.ID, "-o", "json", "--", "and in web?"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var next answer
+	json.Unmarshal(out.Bytes(), &next)
+	if next.Follows != first.ID || len(next.Thread) != 1 || next.Thread[0].Question != "is the token checked?" || len(next.Repos) != 1 || next.Repos[0].Name != "api" {
+		t.Errorf("follow-up = %+v", next)
+	}
+	if in := f.stdin[len(f.stdin)-1]; !strings.Contains(in, `"earlier"`) || !strings.Contains(in, "Yes, in api/src/auth/session.ts:1.") {
+		t.Errorf("the agent did not get the thread: %s", in)
+	}
+	if !strings.Contains(next.Work, "What I asked before it") || !strings.Contains(next.Work, "Question: is the token checked?") || !strings.HasPrefix(next.Work, "and in web?") {
+		t.Errorf("work prompt:\n%s", next.Work)
+	}
+	// A failed answer, or one that is not there, takes no follow-up.
+	saveAnswer(first.ID, "q", nil, errors.New("took too long"), f.now)
+	for _, id := range []string{first.ID, "20261207-120000-000000000000"} {
+		if err := askCmd(context.Background(), f.world(), cfg, []string{"--follow", id, "q"}, &bytes.Buffer{}, &bytes.Buffer{}); err == nil {
+			t.Errorf("follow %s: no error", id)
+		}
+	}
+	// --keep has no limit: you wait for it at the terminal.
+	for range maxWorking + 1 {
+		addToIndex(savedAnswer{ID: newAnswerID(f.now), Status: "working", Question: "q", At: f.now}, true)
+	}
+	if err := askCmd(context.Background(), f.world(), cfg, []string{"--keep", "--repo", "api", "q"}, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		t.Errorf("--keep while others work: %v", err)
+	}
+}
+
+func TestCutThread(t *testing.T) {
+	var long []turn
+	for i := range 6 {
+		long = append(long, turn{Question: strconv.Itoa(i), Answer: "a"})
+	}
+	if got := cutThread(long); len(got) != threadTurns || got[0].Question != "2" {
+		t.Errorf("cut = %+v", got)
+	}
+	big := []turn{{"old", strings.Repeat("x", threadMax)}, {"new", "a"}}
+	if got := cutThread(big); len(got) != 1 || got[0].Question != "new" {
+		t.Errorf("too big = %+v", got)
+	}
+	one := cutThread([]turn{{"q", strings.Repeat("é", threadMax)}})
+	if len(one) != 1 || len(one[0].Question)+len(one[0].Answer) > threadMax || !utf8.ValidString(one[0].Answer) {
+		t.Errorf("one too big: %d bytes", len(one[0].Answer))
+	}
+}
+
+// Do it on the page starts work once, through the queue; a failed start
+// can be tried again.
+func TestPhoneWork(t *testing.T) {
+	f := newFake(t)
+	f.answer = "Yes."
+	var out bytes.Buffer
+	if err := askCmd(context.Background(), f.world(), cfgOf(t, ""), []string{"--keep", "--repo", "web", "-o", "json", "is it used?"}, &out, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var a answer
+	json.Unmarshal(out.Bytes(), &a)
+	body := `{"id":"` + a.ID + `"}`
+
+	f.startErr = errors.New("hagos --detach: the queue is broken")
+	if err := run(context.Background(), f.world(), []string{"work"}, strings.NewReader(body), &out, &out); err == nil {
+		t.Fatal("no error")
+	}
+	if s, _ := loadAnswer(a.ID); s.Worked != nil {
+		t.Error("a failed start is kept as started")
+	}
+	f.startErr = nil
+	out.Reset()
+	if err := run(context.Background(), f.world(), []string{"work"}, strings.NewReader(body), &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--detach", "--work", "--repo", "web", "--", a.Work}
+	if len(f.started) != 2 || !slices.Equal(f.started[1], want) {
+		t.Errorf("started %q", f.started)
+	}
+	var msg struct{ Message string }
+	if json.Unmarshal(out.Bytes(), &msg); !strings.Contains(msg.Message, "starts in web. Queued as #4") {
+		t.Errorf("message = %q", out.String())
+	}
+	if s, _ := loadAnswer(a.ID); s.Worked == nil {
+		t.Error("not kept as started")
+	}
+	// Twice: refused, nothing started.
+	if err := phoneWork(context.Background(), f.world(), strings.NewReader(body), &out); err == nil || !strings.Contains(err.Error(), "started at") {
+		t.Errorf("twice: %v", err)
+	}
+	// hagos marks the answers it started work on itself.
+	saveAnswer(a.ID, a.Question, &a, nil, f.now)
+	if err := run(context.Background(), f.world(), []string{"worked", a.ID}, nil, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err := phoneWork(context.Background(), f.world(), strings.NewReader(body), &out); err == nil {
+		t.Error("Do it after hagos started work")
+	}
+	// Not done, not there, or no id: nothing starts.
+	working := newAnswerID(f.now)
+	addToIndex(savedAnswer{ID: working, Status: "working", Question: "q", At: f.now}, true)
+	for _, in := range []string{`{"id":"` + working + `"}`, `{"id":"20261207-120000-000000000000"}`, `{"id":"../x"}`, `{}`, `nope`} {
+		if err := phoneWork(context.Background(), f.world(), strings.NewReader(in), &out); err == nil {
+			t.Errorf("%s: no error", in)
+		}
+	}
+	if len(f.started) != 2 {
+		t.Errorf("started %d", len(f.started))
+	}
+}
+
+// Ask more on the page: the phone action passes --follow, for an answer
+// that is done.
+func TestPhoneAskMore(t *testing.T) {
+	f := newFake(t)
+	f.answer = "Yes."
+	var out bytes.Buffer
+	askCmd(context.Background(), f.world(), cfgOf(t, ""), []string{"--keep", "--repo", "api", "-o", "json", "q"}, &out, &bytes.Buffer{})
+	var a answer
+	json.Unmarshal(out.Bytes(), &a)
+	out.Reset()
+	if err := phoneAsk(f.world(), strings.NewReader(`{"question":"more?","follow":"`+a.ID+`"}`), &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.spawned[0]; !slices.Contains(got, "--follow") || got[slices.Index(got, "--follow")+1] != a.ID {
+		t.Errorf("spawned %q", got)
+	}
+	saveAnswer(a.ID, "q", nil, errors.New("x"), f.now)
+	for _, in := range []string{`{"question":"more?","follow":"` + a.ID + `"}`, `{"question":"more?","follow":"nope"}`} {
+		if err := phoneAsk(f.world(), strings.NewReader(in), &out); err == nil {
+			t.Errorf("%s: no error", in)
+		}
 	}
 }

@@ -32,6 +32,10 @@ const (
 	questionMax = 4000
 	// aboutMax is how much of each wiki (or README) the picking model reads.
 	aboutMax = 1500
+	// threadTurns and threadMax are how many earlier questions and answers
+	// a follow-up takes along, and how many bytes of them at most.
+	threadTurns = 4
+	threadMax   = 24 << 10
 )
 
 // askOpts are the arguments of ask.
@@ -40,6 +44,8 @@ type askOpts struct {
 	repos    []string // --repo: look here, pick none
 	json     bool     // -o json
 	save     string   // --save <id>: write the answer for the phone app
+	keep     bool     // --keep: save the answer for the phone app under a new id
+	follow   string   // --follow <id>: a follow-up to that saved answer
 }
 
 func parseAsk(args []string) (askOpts, error) {
@@ -84,6 +90,17 @@ func parseAsk(args []string) (askOpts, error) {
 				return o, fmt.Errorf("--save: %q is no answer id", v)
 			}
 			o.save = v
+		case a == "--keep":
+			o.keep = true
+		case a == "--follow":
+			v, err := value(&i, a)
+			if err != nil {
+				return o, err
+			}
+			if !answerID.MatchString(v) {
+				return o, fmt.Errorf("--follow: %q is no answer id", v)
+			}
+			o.follow = v
 		case strings.HasPrefix(a, "-") && len(words) == 0:
 			return o, fmt.Errorf("unknown flag %s\n\nusage: hagos ask [--repo a,b] [-o json] <question>", a)
 		default:
@@ -96,6 +113,8 @@ func parseAsk(args []string) (askOpts, error) {
 		return o, errors.New(`usage: hagos ask [--repo a,b] [-o json] <question>, like hagos ask "where do we check the session token?"`)
 	case len(o.question) > questionMax:
 		return o, fmt.Errorf("the question is %d bytes; at most %d", len(o.question), questionMax)
+	case o.keep && o.save != "":
+		return o, errors.New("--keep makes a new id, and --save names one; drop one of them")
 	}
 	return o, nil
 }
@@ -117,6 +136,23 @@ type answer struct {
 	Picked   bool        `json:"picked"` // the model picked the repos (no --repo, and more than max_repos)
 	Answer   string      `json:"answer"`
 	Links    []link      `json:"links"`
+
+	// ID is the saved answer's id, with --keep or --save: --follow takes
+	// it, and the phone app shows the answer under it.
+	ID string `json:"id,omitempty"`
+	// Follows is the saved answer this one follows up on, and Thread the
+	// questions and answers before this one, the oldest first.
+	Follows string `json:"follows,omitempty"`
+	Thread  []turn `json:"thread,omitempty"`
+	// Work is the prompt that starts work on the answer: the question, the
+	// answer and the thread. hagos and the page's Do it button use it.
+	Work string `json:"work,omitempty"`
+}
+
+// turn is an earlier question and its answer in a thread.
+type turn struct {
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
 }
 
 // askedRepo is a repo the agent looked in, at which commit.
@@ -148,7 +184,21 @@ func askCmd(ctx context.Context, w *world, cfg config, args []string, stdout, st
 	if err != nil {
 		return err
 	}
+	if o.keep {
+		// Like a question from the phone, but no limit: you wait for it.
+		now := w.now()
+		o.save = newAnswerID(now)
+		if err := addToIndex(savedAnswer{ID: o.save, Status: "working", Question: o.question, At: now}, false); err != nil {
+			return err
+		}
+		if err := writePage(); err != nil {
+			fmt.Fprintln(stderr, err)
+		}
+	}
 	a, err := ask(ctx, w, cfg, o, stderr)
+	if a != nil && o.save != "" {
+		a.ID = o.save
+	}
 	if o.save != "" {
 		if serr := saveAnswer(o.save, o.question, a, err, w.now()); serr != nil {
 			fmt.Fprintln(stderr, serr)
@@ -169,11 +219,27 @@ func askCmd(ctx context.Context, w *world, cfg config, args []string, stdout, st
 // ask picks the repos, copies them at their default branch, and lets a
 // read-only agent answer. What it does goes to log.
 func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*answer, error) {
+	a := &answer{Question: o.question, Links: []link{}}
+	if o.follow != "" {
+		before, err := loadAnswer(o.follow)
+		if err != nil {
+			return nil, err
+		}
+		if before.Status != "done" || before.answer == nil {
+			return nil, fmt.Errorf("answer %s has no answer to follow up on (it is %s)", o.follow, before.Status)
+		}
+		a.Follows = o.follow
+		a.Thread = cutThread(append(slices.Clone(before.Thread), turn{Question: before.Question, Answer: before.Answer}))
+		if len(o.repos) == 0 {
+			for _, r := range before.Repos {
+				o.repos = append(o.repos, r.Name)
+			}
+		}
+	}
 	all, err := w.repos(ctx)
 	if err != nil {
 		return nil, err
 	}
-	a := &answer{Question: o.question, Links: []link{}}
 	var chosen []repo
 	switch {
 	case len(o.repos) > 0:
@@ -226,7 +292,11 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 		dirs = append(dirs, dir)
 		data = append(data, map[string]string{"name": r.Name, "folder": dir, "commit": sha, "ref": label, "wiki": wiki})
 	}
-	text, err := w.agent(ctx, cfg.Model, dirs[0], dirs[1:], askPrompt, map[string]any{"question": o.question, "repos": data}, askTimeout)
+	in := map[string]any{"question": o.question, "repos": data}
+	if len(a.Thread) > 0 {
+		in["earlier"] = a.Thread
+	}
+	text, err := w.agent(ctx, cfg.Model, dirs[0], dirs[1:], askPrompt, in, askTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +305,51 @@ func ask(ctx context.Context, w *world, cfg config, o askOpts, log io.Writer) (*
 	}
 	a.Answer = text
 	a.Links = findLinks(text, a.Repos)
+	a.Work = workPrompt(a)
 	return a, nil
+}
+
+// cutThread keeps the last threadTurns turns, and drops the oldest until
+// they fit in threadMax bytes. The last one always stays, cut if it must.
+func cutThread(t []turn) []turn {
+	if len(t) > threadTurns {
+		t = t[len(t)-threadTurns:]
+	}
+	size := func() int {
+		n := 0
+		for _, x := range t {
+			n += len(x.Question) + len(x.Answer)
+		}
+		return n
+	}
+	for len(t) > 1 && size() > threadMax {
+		t = t[1:]
+	}
+	if len(t) == 1 && size() > threadMax {
+		t = []turn{{Question: t[0].Question, Answer: cutBytes(t[0].Answer, max(threadMax-len(t[0].Question), 0))}}
+	}
+	return t
+}
+
+// workPrompt is the prompt that starts work on an answer: the question
+// first (the branch is named from it), then what was answered. It says
+// the answer may be wrong: the agent that wrote it only read the code.
+func workPrompt(a *answer) string {
+	var from []string
+	for _, r := range a.Repos {
+		from = append(from, fmt.Sprintf("%s at %s %s", r.Name, r.Ref, short(r.SHA)))
+	}
+	var b strings.Builder
+	b.WriteString(a.Question)
+	fmt.Fprintf(&b, "\n\nI asked this as a question first, and an agent that can only read answered it from the code (%s). Now act on it: make the change the question and the answer lead to. Check the answer in the code first, as it may be wrong or out of date. If it says something must run to find out (the tests, a build, the app), run it. If it is still not clear what to change, ask me.\n", strings.Join(from, ", "))
+	if len(a.Thread) > 0 {
+		b.WriteString("\nWhat I asked before it, and the answers:\n")
+		for _, t := range a.Thread {
+			fmt.Fprintf(&b, "\nQuestion: %s\n\nAnswer:\n%s\n", t.Question, t.Answer)
+		}
+	}
+	fmt.Fprintf(&b, "\nThe answer:\n%s\n", a.Answer)
+	return b.String()
 }
 
 // pick asks the cheap model which repos fit the question, from the start
