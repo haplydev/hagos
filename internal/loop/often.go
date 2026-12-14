@@ -23,27 +23,28 @@ var OftenChoices = []string{"day", "week", "merge"}
 var OftenLabels = []string{"Every day", "Every week", "After each merge"}
 
 // mergeEvery is how often a loop that runs after each merge looks for
-// one, and mergeSince how far its check looks back: a bit more, as the
-// next look comes a little after the hour (the check itself takes time).
-const (
-	mergeEvery = "1h"
-	mergeSince = "65.minutes.ago"
-)
+// one.
+const mergeEvery = "1h"
 
 // Often is a schedule you picked for a new loop.
 type Often struct {
 	Every  string    // day, week or merge; "" lets the helper pick
 	At     time.Time // day and week: the time of day (the hour) and the weekday it runs
 	Branch string    // merge: the branch merges go to
+	Loop   string    // merge: the loop's name, for the file with the last commit it saw
 }
 
-// NewOften is the schedule every (day, week, merge or "") for a loop of
-// r, at the hour and weekday of at. For merge it reads r's default branch.
-func NewOften(r *git.Repo, every string, at time.Time) (Often, error) {
+// NewOften is the schedule every (day, week, merge or "") for the loop
+// name of r, at the hour and weekday of at. For merge it reads r's default
+// branch.
+func NewOften(r *git.Repo, name, every string, at time.Time) (Often, error) {
 	if every != "" && !slices.Contains(OftenChoices, every) {
 		return Often{}, fmt.Errorf("how often %q is not one of %s", every, strings.Join(OftenChoices, ", "))
 	}
-	o := Often{Every: every, At: at}
+	if err := CheckName(name); err != nil {
+		return Often{}, err
+	}
+	o := Often{Every: every, At: at, Loop: name}
 	if every == "merge" {
 		o.Branch = "main"
 		if head, err := git.RunCtx(r.Primary, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"); err == nil {
@@ -78,15 +79,22 @@ func (o Often) keys() (lines, drop []string) {
 		return []string{"at = [" + config.TOMLString(o.hour()) + "]", "days = [" + config.TOMLString(config.LoopWeekdays[o.At.Weekday()]) + "]"},
 			[]string{"every", "at", "days"}
 	case "merge":
-		// The check passes when the branch got a commit since the last
-		// look. backoff would make the looks rarer than that, and miss
-		// merges.
-		ref := "origin/" + o.Branch
-		check := "git fetch -q origin " + config.ShellQuote(o.Branch) + " && test -n \"$(git log -1 --since=" + mergeSince + " --format=%h " + config.ShellQuote(ref) + ")\""
-		return []string{"every = " + config.TOMLString(mergeEvery), "check = " + config.TOMLString(check)},
+		return []string{"every = " + config.TOMLString(mergeEvery), "check = " + config.TOMLString(o.mergeCheck())},
 			[]string{"every", "at", "days", "check", "backoff"}
 	}
 	return nil, nil
+}
+
+// mergeCheck passes when the branch has another commit than at the last
+// look. It keeps the commit it saw in the repo's git folder, per loop, so
+// one merge starts one run, and merges while the Mac slept start one run
+// when it wakes. The first look only notes the commit: turning the loop on
+// starts no run. backoff would make the looks rarer, so it is left out.
+func (o Often) mergeCheck() string {
+	return "git fetch -q origin " + config.ShellQuote(o.Branch) +
+		" && new=$(git rev-parse " + config.ShellQuote("origin/"+o.Branch) + ")" +
+		" && seen=\"$(git rev-parse --git-common-dir)/hagos-loop-" + o.Loop + "-seen\"" +
+		" && { old=$(cat \"$seen\" 2>/dev/null); echo \"$new\" > \"$seen\" && [ -n \"$old\" ] && [ \"$new\" != \"$old\" ]; }"
 }
 
 // Want is what the helper is told about the schedule.

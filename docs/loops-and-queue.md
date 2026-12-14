@@ -114,14 +114,14 @@ A loop in `<repo>/hagos.toml` is shared with the team, so it only runs for you o
 
 ### A prompt you type again becomes a loop
 
-When you start the same prompt (or almost the same: small words like "the" and "this" do not count, and 80% of the other words must match) in a repo for the third time in 7 days, the watch service asks: "You started this 3 times this week. Make it a loop?". Only prompts you typed count: not issues, loop runs, variants, fanouts or work an agent started. It asks once per prompt in 30 days (`~/.local/state/hagos/loop-offers.json`), and only on the machine where the work started. On the phone, a tap opens New loop with the prompt and asks how often. On the Mac, the notification names the command:
+When you start the same prompt (or almost the same: small words like "the" and "this" do not count, and 80% of the other words must match) in a repo for the third time in 7 days, the watch service asks: "You started this 3 times this week. Make it a loop?". Only prompts you typed count: not issues, loop runs, a plugin's work, variants, fanouts or work an agent started. It asks once per prompt in 30 days (`~/.local/state/hagos/loop-offers.json`, only for you to read), and only on the machine where the work started. On the phone, a tap opens New loop with the prompt and asks how often. On the Mac, the notification names the command:
 
 ```sh
 hagos loop suggest              # the prompts you started twice or more in the last 7 days (-o json for scripts)
 hagos loop suggest <id> [name]  # make one a loop: asks how often, Claude writes the template, you see it first
 ```
 
-How often is every day or every week (at the hour of the last start, and on its weekday), or after each merge. After each merge is `every = "1h"` with a `check` that fetches the default branch and passes when it got a commit in the last 65 minutes, so a run starts within the hour after a merge, and an hour with no merge costs nothing. Hagos writes these keys itself, over what Claude wrote. The loop then gets what a prompt you type does not: `check`, `backoff`, and the budget plugin's pause near the limits.
+How often is every day or every week (at the hour of the last start, and on its weekday), or after each merge. After each merge is `every = "1h"` with a `check` that fetches the default branch and passes when it has another commit than at the last look (kept in `.git/hagos-loop-<name>-seen` of the repo). So a run starts within the hour after a merge, merges in the same hour start one run, merges while the Mac slept start one run when it wakes, and an hour with no merge costs nothing. The first look only notes the commit, so turning the loop on starts no run. Hagos writes these keys itself, over what Claude wrote. The loop then gets what a prompt you type does not: `check`, `backoff`, and the budget plugin's pause near the limits.
 
 ## Watch
 

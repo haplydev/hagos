@@ -702,7 +702,7 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	}
 	var often loop.Often
 	if err == nil {
-		often, err = loop.NewOften(repo, body.Every, body.At.Local())
+		often, err = loop.NewOften(repo, body.Name, body.Every, body.At.Local())
 	}
 	var j *Job
 	helper := ""

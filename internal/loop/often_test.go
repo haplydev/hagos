@@ -29,8 +29,8 @@ func TestSetOften(t *testing.T) {
 			"+++\nbackoff = true\ncheck = \"true\"\nmax_waiting = 1\nat = [\"09:00\"]\n+++\nReview the components.\n"},
 		{Often{Every: "week", At: oftenAt},
 			"+++\nbackoff = true\ncheck = \"true\"\nmax_waiting = 1\nat = [\"09:00\"]\ndays = [\"tue\"]\n+++\nReview the components.\n"},
-		{Often{Every: "merge", Branch: "main"},
-			"+++\nmax_waiting = 1\nevery = \"1h\"\ncheck = \"git fetch -q origin 'main' && test -n \\\"$(git log -1 --since=65.minutes.ago --format=%h 'origin/main')\\\"\"\n+++\nReview the components.\n"},
+		{Often{Every: "merge", Branch: "main", Loop: "review"},
+			"+++\nmax_waiting = 1\nevery = \"1h\"\ncheck = " + config.TOMLString((Often{Branch: "main", Loop: "review"}).mergeCheck()) + "\n+++\nReview the components.\n"},
 		{Often{}, draft},
 	}
 	for _, tt := range tests {
@@ -76,7 +76,7 @@ func TestOftenMergeCheck(t *testing.T) {
 	gitIn(origin, old, "commit", "-q", "--allow-empty", "-m", "old")
 	gitIn(dir, nil, "clone", "-q", origin, clone)
 
-	o, err := NewOften(&git.Repo{Primary: clone}, "merge", time.Time{})
+	o, err := NewOften(&git.Repo{Primary: clone}, "review", "merge", time.Time{})
 	if err != nil || o.Branch != "trunk" {
 		t.Fatalf("NewOften = %+v, %v; want the default branch trunk", o, err)
 	}
@@ -94,21 +94,43 @@ func TestOftenMergeCheck(t *testing.T) {
 		cmd.Dir = clone
 		return cmd.Run() == nil
 	}
+	// The first look notes the commit: turning the loop on starts no run.
 	if check() {
-		t.Error("the check passes with no commit in the last hour")
+		t.Error("the first look passes")
 	}
-	gitIn(origin, nil, "commit", "-q", "--allow-empty", "-m", "merged now")
+	if check() {
+		t.Error("the check passes with no new commit")
+	}
+	// One merge is one run, also when it is old (a Mac that slept).
+	gitIn(origin, old, "commit", "-q", "--allow-empty", "-m", "merged while asleep")
 	if !check() {
 		t.Error("the check does not pass after a merge")
+	}
+	if check() {
+		t.Error("the same merge passes twice")
+	}
+	if data, err := os.ReadFile(filepath.Join(clone, ".git", "hagos-loop-review-seen")); err != nil || len(strings.TrimSpace(string(data))) != 40 {
+		t.Errorf("seen = %q, %v", data, err)
+	}
+	// A fetch that fails keeps what was seen.
+	os.RemoveAll(origin)
+	if check() {
+		t.Error("the check passes when the fetch fails")
+	}
+	if data, _ := os.ReadFile(filepath.Join(clone, ".git", "hagos-loop-review-seen")); len(strings.TrimSpace(string(data))) != 40 {
+		t.Errorf("after a failed fetch, seen = %q", data)
 	}
 }
 
 func TestNewOften(t *testing.T) {
-	if _, err := NewOften(&git.Repo{}, "hourly", time.Time{}); err == nil || !strings.Contains(err.Error(), "day, week, merge") {
+	if _, err := NewOften(&git.Repo{}, "review", "hourly", time.Time{}); err == nil || !strings.Contains(err.Error(), "day, week, merge") {
 		t.Errorf("hourly: %v", err)
 	}
+	if _, err := NewOften(&git.Repo{}, "Bad Name", "merge", time.Time{}); err == nil || !strings.Contains(err.Error(), "cannot be the name") {
+		t.Errorf("bad name: %v", err)
+	}
 	for _, every := range []string{"", "day", "week"} {
-		if o, err := NewOften(&git.Repo{}, every, oftenAt); err != nil || o.Every != every {
+		if o, err := NewOften(&git.Repo{}, "review", every, oftenAt); err != nil || o.Every != every {
 			t.Errorf("%q: %+v, %v", every, o, err)
 		}
 	}

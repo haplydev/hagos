@@ -56,6 +56,7 @@ func TestPromptRepeats(t *testing.T) {
 		repeatStart(5, 1, "d", repeatPrompt, map[string]string{loop.LabelKey: "app/review"}),
 		repeatStart(6, 1, "e", repeatPrompt, map[string]string{variantsLabel: "v"}),
 		repeatStart(7, 1, "f", repeatPrompt, map[string]string{parentLabel: "a"}),
+		repeatStart(11, 1, "i", repeatPrompt, map[string]string{"plugin": "renovate"}),
 		{ID: "8", Type: "started", Repo: "o/app", Worktree: "g", Task: &fleet.EventTask{Kind: "github", ID: "#1", Text: repeatPrompt}},
 		{ID: "9", Type: "merged", Repo: "o/app", Worktree: "c", Task: &fleet.EventTask{Kind: "prompt", Text: repeatPrompt}},
 	}
@@ -110,6 +111,9 @@ func TestOfferLoops(t *testing.T) {
 		`"` + repeatPrompt + `" in o/app. Make it a loop: hagos loop suggest ` + third.ID, "#repeat/" + third.ID}
 	if len(got) != 1 || got[0] != want {
 		t.Fatalf("notes = %+v\nwant %+v", got, want)
+	}
+	if info, err := os.Stat(loopOffersFile()); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("loop-offers.json: %v, %v; want 0600, it has your prompts", info.Mode(), err)
 	}
 	start(repeatStart(7, 0, "e", repeatPrompt, nil))
 	if len(got) != 1 {

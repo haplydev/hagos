@@ -79,13 +79,13 @@ func samePrompt(a, b string) bool {
 }
 
 // handPrompt says if ev is the start of a prompt a person typed: not an
-// issue or a link, not a loop's run, a variant, or work an agent started
-// (a fanout's too).
+// issue or a link, not a loop's run, a plugin's work, a variant, or work
+// an agent started (a fanout's too).
 func handPrompt(ev pluginEvent) bool {
 	if ev.Type != "started" || ev.Task == nil || ev.Task.Kind != "prompt" || strings.TrimSpace(ev.Task.Text) == "" {
 		return false
 	}
-	for _, label := range []string{loop.LabelKey, variantsLabel, parentLabel} {
+	for _, label := range []string{loop.LabelKey, "plugin", variantsLabel, parentLabel} {
 		if ev.Task.Labels[label] != "" {
 			return false
 		}
@@ -230,9 +230,10 @@ func offerLoops(evs []pluginEvent, now time.Time) {
 	if len(asked) == 0 {
 		return
 	}
-	// Kept before asking: a watch that stops now does not ask again.
+	// Kept before asking: a watch that stops now does not ask again. Only
+	// for you to read: it has your prompts.
 	data, _ := json.Marshal(offers)
-	if err := config.WriteFileAtomic(loopOffersFile(), data, 0o644); err != nil {
+	if err := config.WriteFileAtomic(loopOffersFile(), data, 0o600); err != nil {
 		logf("loop offer: could not keep what was asked: %v", err)
 		return
 	}
@@ -277,10 +278,6 @@ func (a *app) loopSuggest(args []string) error {
 	if err != nil || n < 1 || n > len(loop.OftenChoices) {
 		return errors.New("nothing changed")
 	}
-	often, err := loop.NewOften(r, loop.OftenChoices[n-1], ev.At.Local())
-	if err != nil {
-		return err
-	}
 	name := ""
 	if len(args) == 2 {
 		name = args[1]
@@ -292,6 +289,10 @@ func (a *app) loopSuggest(args []string) error {
 		name = config.FirstNonEmpty(strings.TrimSpace(line), def)
 	}
 	if err := loop.CheckNew(r, name, helperHarness); err != nil {
+		return err
+	}
+	often, err := loop.NewOften(r, name, loop.OftenChoices[n-1], ev.At.Local())
+	if err != nil {
 		return err
 	}
 	text, err := loop.DraftTemplate(context.Background(), r, name, strings.TrimSpace(ev.Task.Text), often, os.Stdout, suggestDeps())
