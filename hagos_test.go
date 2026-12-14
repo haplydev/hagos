@@ -831,6 +831,48 @@ func TestPRText(t *testing.T) {
 	}
 }
 
+// Work a plugin started links back to where it came from (a Slack thread),
+// also when the work is an issue found there.
+func TestPRTextLinksPluginSource(t *testing.T) {
+	_, wt, run := gitRepoWithOrigin(t)
+	os.WriteFile(filepath.Join(wt, "a.txt"), []byte("a"), 0o644)
+	run(wt, "add", ".")
+	run(wt, "commit", "-qm", "Fix the zoom level")
+	r, _ := git.Find(wt)
+	tg := &target{repo: r, cfg: config.Default(), path: r.Checkout, branch: r.Branch}
+	a := &app{cfg: config.Default()}
+	const thread = "https://acme.slack.com/archives/C123/p1700000000123456?thread_ts=1700000000.000100&cid=C123"
+	body := func(task Task) string {
+		t.Helper()
+		saveTask(r, wt, task)
+		_, b := a.prText(tg, reviewBase(tg))
+		return b
+	}
+
+	b := body(Task{Kind: "plugin", Plugin: "slack", ID: thread, Title: "zoom resets"})
+	if !strings.HasPrefix(b, "Started from Slack: <"+thread+">\n\n## Changes") {
+		t.Errorf("Slack thread:\n%s", b)
+	}
+	b = body(Task{Kind: "linear", ID: "ENG-42", Plugin: "slack", Link: thread})
+	if !strings.HasPrefix(b, "Fixes ENG-42\n\nStarted from Slack: <"+thread+">\n\n") {
+		t.Errorf("issue found in Slack:\n%s", b)
+	}
+	for _, task := range []Task{
+		{Kind: "plugin", Plugin: "smoke", ID: "https://hagos.invalid/smoke/x-1"}, // goes nowhere
+		{Kind: "plugin", Plugin: "slack", ID: "https://acme.slack.com/archives/C1/p1> [x](https://evil)"},
+		{Kind: "plugin", Plugin: "slack", ID: "javascript:alert(1)"},
+		{Kind: "link", ID: thread}, // no plugin read it
+		{Kind: "prompt", Notes: "fix the zoom"},
+	} {
+		if b := body(task); strings.Contains(b, "Started from") {
+			t.Errorf("%+v linked:\n%s", task, b)
+		}
+	}
+	if got := sourceLine(nil); got != "" {
+		t.Errorf("no task.json: %q", got)
+	}
+}
+
 func TestListenLineAndPortsIn(t *testing.T) {
 	lines := map[string][2]string{
 		"tcp4       0      0  127.0.0.1.631          *.*                    LISTEN                 0            0  131072  131072            cupsd:71362  00080 00000006 000000000065b332 00000001 00000800      1      0 000000": {"127.0.0.1.631", "71362"},
