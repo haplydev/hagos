@@ -117,6 +117,17 @@ func (c *routeCache) routes(wss []mux.Workspace, agents []mux.Agent) map[string]
 		index := config.Slugify(repo, 30) + ".local"
 		routes[index] = proxy.Route{Host: index, Repo: repo, Index: true, HTTPS: cfg.HTTPS, HTTPSPort: cfg.HTTPSPort}
 	}
+
+	// variants.<repo>.local: the page of the repo's hagos variants, while
+	// it has some. A worktree called variants keeps its name.
+	for slug := range variantRepos() {
+		index, ok := routes[slug+".local"]
+		host := "variants." + slug + ".local"
+		if _, taken := routes[host]; !ok || taken {
+			continue
+		}
+		routes[host] = proxy.Route{Host: host, Repo: index.Repo, Variants: true, HTTPS: index.HTTPS, HTTPSPort: index.HTTPSPort}
+	}
 	return routes
 }
 
@@ -161,6 +172,9 @@ func (a *app) watch() error {
 	}
 	// The element picker on a worktree's app sends its notes to the agent.
 	rt.Pick = a.takePicks
+	// The page of hagos variants shows what the loop below saw last.
+	var last atomic.Pointer[watchLook] // what the loop below saw last
+	rt.Variants = (&variantsPage{a: a, look: last.Load, notify: func(title, body string) { notify(title, body, "Glass", "") }}).ServeRoute
 	// Local names are for the Mac you sit at. A Linux server has no browser
 	// and cannot listen on port 80 as you.
 	if runtime.GOOS == "darwin" {
@@ -242,7 +256,6 @@ func (a *app) watch() error {
 		// hourly run removes, as it did before.
 		eventsWatch.gc = a.autoGC
 	}
-	var last atomic.Pointer[watchLook] // what the loop below saw last
 	reviews := newReviewQueue()
 	a.watchParts(ctx, &last, reviews, rt, fw, plugins, eventsWatch)
 
@@ -408,6 +421,9 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	every(ctx, "pools", poolTick, queue.pools.tick)
 
 	every(ctx, "plugins", slow, plugins.tick)
+	// hagos variants: when all of a set are done, start their apps and say
+	// where to pick.
+	every(ctx, "variants", slow, with(newVariantsWatcher(a).tick))
 	every(ctx, "events", slow, func() { eventsWatch.tick(a.cfg, fw.Snapshot()) })
 	every(ctx, "PR feedback", feedbackTick*watchInterval, with(func(l *watchLook) {
 		a.prFeedback(l.wss, l.agents, l.reviewTabs, l.since) // it reads on its own goroutine

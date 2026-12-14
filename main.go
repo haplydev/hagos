@@ -35,7 +35,7 @@ var subcommands = map[string]bool{
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
 	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
-	"draft": true, "drafts": true, "fanout": true,
+	"draft": true, "drafts": true, "fanout": true, "variants": true,
 }
 
 const cliUsage = `hagos - start coding agents in Herdr, one git worktree per task
@@ -139,6 +139,12 @@ Usage:
                                    diff as the example, as its children, from
                                    the queue (name: also a removed worktree
                                    with a PR; -n: only show it)
+  hagos variants N "task"       the same task to N agents (2 to 5), each
+                                   told to take another direction; when all
+                                   are done, their apps side by side on
+                                   variants.<repo>.local, to pick one.
+                                   variants [list] | open [set] |
+                                   pick <set> <n> ["note"]
   hagos hooks token             the token a deploy tool sends to the watch
                                    service's POST /hooks/deploy; made the
                                    first time (--new: a new one)
@@ -633,6 +639,8 @@ func run(argv []string) error {
 			return a.waitCmd(o.args[1:])
 		case "fanout":
 			return a.fanoutCmd(o.args[1:])
+		case "variants":
+			return a.variantsCmd(o.args[1:])
 		case "repos":
 			return a.reposCmd()
 		case "go", "open":
