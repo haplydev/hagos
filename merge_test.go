@@ -72,7 +72,10 @@ func TestMergePlan(t *testing.T) {
 
 // mergeEnv is a pushed worktree marked for merge, and a gh that logs its
 // calls and has required checks when checks is set. A merge fails with
-// fail "refuse" (GitHub's answer has errors) or "down" (no answer).
+// fail "refuse" (GitHub's answer has errors) or "down" (no answer). Reading
+// the branch rules fails with fail "plan" (the free plan has no rules for a
+// private repo; checks then come from branch protection) or "forbidden"
+// (another 403).
 func mergeEnv(t *testing.T, checks bool, fail string) (tg *target, head, log string) {
 	t.Helper()
 	tg, run := selfReviewSetup(t)
@@ -83,6 +86,15 @@ func mergeEnv(t *testing.T, checks bool, fail string) (tg *target, head, log str
 	bin := gitOnlyPath(t) // no terminal-notifier or osascript either
 	log = filepath.Join(t.TempDir(), "gh.log")
 	gh := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"" + log + "\"\n"
+	switch fail {
+	case "plan":
+		gh += "case \"$*\" in *rules/branches/main*) echo 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)' >&2; exit 1;; esac\n"
+		if checks {
+			gh += "case \"$*\" in *repos/o/r/branches/main*) echo test;; esac\n"
+		}
+	case "forbidden":
+		gh += "case \"$*\" in *rules/branches/main*) echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1;; esac\n"
+	}
 	if checks {
 		gh += "case \"$*\" in *rules/branches/main*) echo test;; esac\n"
 	}
@@ -176,6 +188,39 @@ func TestMergeWaitsForTheAgent(t *testing.T) {
 	}
 }
 
+// When the plan has no branch rules (a private repo on GitHub's free plan),
+// the required checks of branch protection still count.
+func TestMergeWhenThePlanHasNoBranchRules(t *testing.T) {
+	tg, head, log := mergeEnv(t, true, "plan")
+	t.Cleanup(func() { forgetMerge(tg.path) })
+	var merged bool
+	out := captureStdout(t, func() {
+		merged = (&app{}).mergeIfSettled(tg, "feat", "https://github.com/o/r/pull/7", cleanPull(head), nil, true, 0)
+	})
+	if !merged {
+		data, _ := os.ReadFile(log)
+		t.Fatalf("not merged:\n%s\ngh calls:\n%s", out, data)
+	}
+}
+
+func TestPlanHasNoRules(t *testing.T) {
+	for _, c := range []struct {
+		msg  string
+		want bool
+	}{
+		{"gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)", true},
+		{"gh: Upgrade to GitHub Team or make this repository public to enable this feature. (HTTP 403)", true},
+		{"gh: Resource not accessible by integration (HTTP 403)", false},
+		{"gh: Not Found (HTTP 404)", false},
+		{"HTTP 502: Bad Gateway", false},
+		{"", false},
+	} {
+		if got := planHasNoRules(c.msg); got != c.want {
+			t.Errorf("planHasNoRules(%q) = %v, want %v", c.msg, got, c.want)
+		}
+	}
+}
+
 func TestRefused(t *testing.T) {
 	for _, c := range []struct {
 		answer string
@@ -213,10 +258,13 @@ func TestMergeFails(t *testing.T) {
 		fail   string
 		want   string
 		again  bool // tried again for the same commit
+		merge  bool // the merge itself is tried
 	}{
-		{"no required checks", false, "", "no required checks", false},
-		{"GitHub refuses", true, "refuse", "Head branch was modified", false},
-		{"GitHub does not answer", true, "down", "HTTP 502", true},
+		{"no required checks", false, "", "no required checks", false, false},
+		{"no branch rules on the free plan", false, "plan", "free plan has no branch rules", false, false},
+		{"other error reading the rules", true, "forbidden", "Resource not accessible by integration", true, false},
+		{"GitHub refuses", true, "refuse", "Head branch was modified", false, true},
+		{"GitHub does not answer", true, "down", "HTTP 502", true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			tg, head, log := mergeEnv(t, c.checks, c.fail)
@@ -244,8 +292,8 @@ func TestMergeFails(t *testing.T) {
 			if markedForMerge(tg.path) == "" {
 				t.Error("the mark went, so the next push is not merged")
 			}
-			if c.checks != strings.Contains(string(before), "mergePullRequest") {
-				t.Errorf("merge tried: %v, want %v:\n%s", !c.checks, c.checks, before)
+			if c.merge != strings.Contains(string(before), "mergePullRequest") {
+				t.Errorf("merge tried: %v, want %v:\n%s", !c.merge, c.merge, before)
 			}
 		})
 	}

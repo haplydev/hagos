@@ -512,13 +512,17 @@ func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
 		return
 	}
 	branch := defaultBranch(&target{repo: r})
-	n, err := requiredChecks(slug, branch)
+	n, noRules, err := requiredChecks(slug, branch)
 	switch {
 	case err != nil:
 		d.warn("auto_merge is on, but doctor could not read the required checks of "+branch+": "+err.Error(), "")
 	case n == 0:
+		hint := "add required status checks to " + branch + " (Settings → Rules or Branches)"
+		if noRules {
+			hint = noRulesHint
+		}
 		d.warn("auto_merge is on, but "+branch+" has no required checks: Hagos cannot tell that CI ran, so it merges nothing",
-			"add required status checks to "+branch+" (Settings → Rules or Branches), or set autonomy = \"pr\"")
+			hint+", or set autonomy = \"pr\"")
 	default:
 		d.ok(fmt.Sprintf("auto_merge waits for %s on %s", config.Plural(n, "required check"), branch))
 	}
@@ -526,21 +530,43 @@ func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
 
 // requiredChecks counts the status checks a PR into branch must pass, from
 // rulesets and classic branch protection; a check both require counts once.
-func requiredChecks(slug, branch string) (int, error) {
+// noRules is true when GitHub's plan has no branch rules for the repo (a
+// private repo on the free plan): that counts as no rulesets, not as an
+// error.
+func requiredChecks(slug, branch string) (n int, noRules bool, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ghRulesTimeout)
+	defer cancel()
 	path := "repos/" + slug + "/rules/branches/" + branch
-	out, err := exec.Command("gh", "api", path, "--jq", `.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context`).Output()
+	out, err := exec.CommandContext(ctx, "gh", "api", path, "--jq", `.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context`).Output()
 	if err != nil {
-		return 0, fmt.Errorf("gh api %s: %s", path, git.GHError(err))
+		msg := git.GHError(err)
+		if !planHasNoRules(msg) {
+			return 0, false, fmt.Errorf("gh api %s: %s", path, msg)
+		}
+		noRules, out = true, nil
 	}
 	names := lines(string(out))
 	path = "repos/" + slug + "/branches/" + branch
 	// Rulesets alone are fine; an old GitHub Enterprise may not have this.
-	if out, err := exec.Command("gh", "api", path, "--jq", `(.protection.required_status_checks.contexts // [])[], (.protection.required_status_checks.checks // [])[].context`).Output(); err == nil {
+	if out, err := exec.CommandContext(ctx, "gh", "api", path, "--jq", `(.protection.required_status_checks.contexts // [])[], (.protection.required_status_checks.checks // [])[].context`).Output(); err == nil {
 		names = append(names, lines(string(out))...)
 	}
 	slices.Sort(names)
-	return len(slices.Compact(names)), nil
+	return len(slices.Compact(names)), noRules, nil
 }
+
+// ghRulesTimeout bounds requiredChecks' two gh calls together.
+const ghRulesTimeout = time.Minute
+
+// planHasNoRules tells whether gh's error is GitHub saying the repo's plan
+// has no branch rules: "Upgrade to GitHub Pro or make this repository
+// public to enable this feature. (HTTP 403)" (GitHub Team for an org).
+func planHasNoRules(ghErr string) bool {
+	return strings.Contains(ghErr, "(HTTP 403)") && strings.Contains(ghErr, "make this repository public to enable this feature")
+}
+
+// noRulesHint is what to do when a repo cannot have required checks.
+const noRulesHint = "GitHub's free plan has no branch rules or branch protection for a private repo: make the repo public, or upgrade to GitHub Pro (Team for an org), and add required status checks"
 
 // lines are the lines of s that are not blank, trimmed.
 func lines(s string) []string {

@@ -204,12 +204,16 @@ func mergePR(dir, url string, pull *ghPullFeedback) (string, error) {
 	if method == "" {
 		return "", &mergeError{msg: "the repo allows only merge commits, and auto_merge never makes one. Allow squash or rebase merging in its settings", final: true}
 	}
-	n, err := requiredChecks(m[1]+"/"+m[2], pull.BaseRefName)
+	n, noRules, err := requiredChecks(m[1]+"/"+m[2], pull.BaseRefName)
 	if err != nil {
 		return "", err // may pass: try again
 	}
 	if n == 0 {
-		return "", &mergeError{msg: pull.BaseRefName + " has no required checks, so nothing tells that CI ran. Add required status checks to it (branch protection or a ruleset)", final: true}
+		hint := "Add required status checks to it (branch protection or a ruleset)"
+		if noRules {
+			hint = noRulesHint
+		}
+		return "", &mergeError{msg: pull.BaseRefName + " has no required checks, so nothing tells that CI ran. " + hint, final: true}
 	}
 	const mutation = `mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {
   mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { clientMutationId }
