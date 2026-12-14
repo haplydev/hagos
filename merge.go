@@ -204,9 +204,12 @@ func mergePR(dir, url string, pull *ghPullFeedback) (string, error) {
 	if method == "" {
 		return "", &mergeError{msg: "the repo allows only merge commits, and auto_merge never makes one. Allow squash or rebase merging in its settings", final: true}
 	}
-	n, err := requiredChecks(m[1]+"/"+m[2], pull.BaseRefName)
+	n, noRules, err := requiredChecks(m[1]+"/"+m[2], pull.BaseRefName)
 	if err != nil {
 		return "", err // may pass: try again
+	}
+	if n == 0 && noRules {
+		return "", &mergeError{msg: pull.BaseRefName + " has no required checks, so nothing tells that CI ran. " + noRulesHint, final: true}
 	}
 	if n == 0 {
 		return "", &mergeError{msg: pull.BaseRefName + " has no required checks, so nothing tells that CI ran. Add required status checks to it (branch protection or a ruleset)", final: true}
