@@ -129,6 +129,7 @@ type world struct {
 	summarize func(ctx context.Context, model string, d digest) (string, error)
 	prs       func(ctx context.Context, changes []repoChanges) []digestPR
 	notify    func(n notice) error
+	hints     func(ctx context.Context) ([]hint, error)
 }
 
 // newWorld is the real world. A watch hook notifies with a line on stdout,
@@ -136,7 +137,7 @@ type world struct {
 // that want notify events); a command run from a terminal asks Hagos
 // notify.
 func newWorld(stdout io.Writer, watching bool) *world {
-	w := &world{repos: hagosRepos, summarize: claudeDigest, prs: digestPRs, notify: hagosNotify}
+	w := &world{repos: hagosRepos, summarize: claudeDigest, prs: digestPRs, notify: hagosNotify, hints: hagosHints}
 	if watching {
 		var mu sync.Mutex
 		enc := json.NewEncoder(stdout)
@@ -175,6 +176,57 @@ func hagosRepos(ctx context.Context) ([]repo, error) {
 		return nil, fmt.Errorf("hagos repos -o json: %w (is Hagos older than this plugin? brew upgrade hagos, or make install)", err)
 	}
 	return r.Repos, nil
+}
+
+// hint is a loop or plugin whose merged PRs often needed a fix later, from
+// hagos stats: maybe its PRs should be drafts.
+type hint struct {
+	Repo       string
+	Kind, Name string // loop or plugin, and which
+	Merged     int
+	FixedLater int
+	Percent    int
+}
+
+// hagosHints are the loops and plugins hagos stats says may be better as
+// drafts. --dry-run does nothing to stats, but keeps a Hagos from before
+// stats from taking it as a prompt and starting work: it only prints what
+// it would do, which is no JSON.
+func hagosHints(ctx context.Context) ([]hint, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, hagos(), "stats", "--dry-run", "-o", "json")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("hagos stats: %s", firstNonEmpty(firstLine(stderr.String()), err.Error()))
+	}
+	var st struct {
+		Repos []struct {
+			Repo string `json:"repo"`
+			Work []struct {
+				Kind       string `json:"kind"`
+				Name       string `json:"name"`
+				Merged     int    `json:"merged"`
+				FixedLater int    `json:"fixed_later"`
+				Percent    int    `json:"percent"`
+				Suggest    string `json:"suggest"`
+			} `json:"work"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(out, &st); err != nil {
+		return nil, fmt.Errorf("hagos stats -o json: %w (is Hagos older than this plugin? brew upgrade hagos, or make install)", err)
+	}
+	var hints []hint
+	for _, r := range st.Repos {
+		for _, g := range r.Work {
+			if g.Suggest == "draft" {
+				hints = append(hints, hint{Repo: r.Repo, Kind: g.Kind, Name: g.Name, Merged: g.Merged, FixedLater: g.FixedLater, Percent: g.Percent})
+			}
+		}
+	}
+	return hints, nil
 }
 
 // hagosNotify sends a notification with hagos notify.

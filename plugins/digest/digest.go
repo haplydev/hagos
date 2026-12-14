@@ -238,6 +238,7 @@ type digest struct {
 	Heads   map[string]string
 	Text    string     // the summary (Claude's, or the plain commit list)
 	PRs     []digestPR // the merged PRs, with the attachments in their descriptions
+	Hints   []hint     // loops and plugins whose PRs often needed a fix later
 }
 
 func (d digest) commits() int {
@@ -302,6 +303,13 @@ func makeDigest(ctx context.Context, w *world, cfg config, repos []repo, st stat
 		return d
 	}
 	d.PRs = w.prs(ctx, d.Changes)
+	if w.hints != nil {
+		hints, err := w.hints(ctx)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "digest: %v\n", err)
+		}
+		d.Hints = hints
+	}
 	// The links GitHub signed last minutes, and Claude can take that long.
 	var downloads sync.WaitGroup
 	if mediaDir != "" && d.mediaCount() > 0 {
@@ -580,7 +588,18 @@ func (d digest) body() string {
 			head = ""
 		}
 	}
+	head = "\n**Often fixed later (last 30 days), so maybe draft PRs only:**\n\n"
+	for _, h := range d.Hints {
+		fmt.Fprintf(&b, "%s- `%s`, %s `%s`: %d merged, %d fixed later (%d%%)\n", head, codeText(h.Repo), h.Kind, codeText(h.Name), h.Merged, h.FixedLater, h.Percent)
+		head = ""
+	}
 	return b.String()
+}
+
+// codeText is a name from labels or a loop for inside a code span: one
+// line, and no backtick to end it.
+func codeText(s string) string {
+	return strings.Join(strings.Fields(strings.ReplaceAll(s, "`", "'")), " ")
 }
 
 var (

@@ -295,6 +295,10 @@ func (ev pluginEvent) describe() string {
 		return "clean"
 	case "failed":
 		return config.FirstNonEmpty(ev.Error, ev.Start, "-")
+	case "merged":
+		if ev.PR != nil && ev.PR.Cause != "" {
+			return pr + " (" + ev.PR.causeText() + ")"
+		}
 	case "loop_run":
 		if ev.Loop != nil {
 			return strings.TrimSpace(ev.Loop.Key + ": " + ev.Loop.Result + " " + pr)

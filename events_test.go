@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -154,10 +155,27 @@ func TestEventWatcher(t *testing.T) {
 
 	// a is merged and auto gc removes it before the next look: it is
 	// looked up at once, and merged comes before destroyed.
+	// Its PR text names the PR that caused the bug: the merged event
+	// says so, in the queue and in the log.
 	prs["you/a"] = ghPR{Number: 7, State: "MERGED", URL: "https://github.com/o/myapp/pull/7", Title: "Fix it"}
+	defer func(f func(string, int) (string, error)) { lookupPRBody = f }(lookupPRBody)
+	lookupPRBody = func(slug string, n int) (string, error) {
+		if slug != "o/myapp" || n != 7 {
+			return "", fmt.Errorf("asked about %s#%d", slug, n)
+		}
+		return "Fix it.\n\nCaused by #3\n", nil
+	}
 	ew.check(vm(true, b, c), nil, nil)
+	evs = loadEventQueue("fake")
 	if got := queued(); got != "merged:a destroyed:a" {
 		t.Errorf("events = %q", got)
+	}
+	if p := evs[0].PR; p == nil || p.Cause != causePR || !reflect.DeepEqual(p.CausedBy, []int{3}) {
+		t.Errorf("merged PR = %+v", p)
+	}
+	logged, _ := readEventLog(0)
+	if last := logged[len(logged)-2]; last.Type != "merged" || last.PR.Cause != causePR {
+		t.Errorf("in the log: %+v", last)
 	}
 
 	// Machines no longer followed are dropped without events.
