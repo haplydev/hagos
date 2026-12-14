@@ -420,7 +420,8 @@ func TestMergedPRsKept(t *testing.T) {
 // about it, waits for that look, and asks for it at once.
 func TestDeployWaitsForTheMergedPRs(t *testing.T) {
 	dt := newDeployTest(t)
-	defer func(r, m time.Duration) { deployRetryMin, deployRetryMax = r, m }(deployRetryMin, deployRetryMax)
+	oldMin, oldMax := deployRetryMin, deployRetryMax
+	t.Cleanup(func() { deployRetryMin, deployRetryMax = oldMin, oldMax })
 	deployRetryMin, deployRetryMax = 20*time.Millisecond, 50*time.Millisecond
 	c1 := dt.commit(dt.primary, "one")
 	dt.deploy(`{"repo":"o/app","commit":"` + c1 + `"}`)
@@ -436,6 +437,10 @@ func TestDeployWaitsForTheMergedPRs(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() { (&deployRunner{}).drain(t.Context(), "o/app"); close(done) }()
+	// t.Context ends before the cleanups run. When the test fails halfway,
+	// wait for the drain to stop before the cleanup above puts the retry
+	// times back: the drain still reads them.
+	t.Cleanup(func() { <-done })
 	// The deploy asks for a look each time it finds its PRs unknown. Wait
 	// for the asks, not a fixed time: git is slow on a busy machine.
 	waitAsk := func(why string) {
