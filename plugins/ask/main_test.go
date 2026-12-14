@@ -844,6 +844,19 @@ func TestPhoneWork(t *testing.T) {
 	if err := phoneWork(context.Background(), f.world(), strings.NewReader(body), &out); err == nil {
 		t.Error("Do it after hagos started work")
 	}
+	// A start hagos failed clears its mark: Do it works again.
+	if err := run(context.Background(), f.world(), []string{"worked", "--undo", a.ID}, nil, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := loadAnswer(a.ID); s.Worked != nil {
+		t.Error("--undo kept the mark")
+	}
+	if err := run(context.Background(), f.world(), []string{"worked", "--bogus", a.ID}, nil, &out, &out); err == nil {
+		t.Error("worked --bogus: no error")
+	}
+	if err := run(context.Background(), f.world(), []string{"worked", a.ID}, nil, &out, &out); err != nil {
+		t.Fatal(err)
+	}
 	// Not done, not there, or no id: nothing starts.
 	working := newAnswerID(f.now)
 	addToIndex(savedAnswer{ID: working, Status: "working", Question: "q", At: f.now}, true)

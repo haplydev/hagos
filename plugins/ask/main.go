@@ -37,7 +37,9 @@ const usage = `hagos-ask: the hagos plugin that answers questions about your cod
   hagos-ask watch           make the wikis that are missing or old (the watch service runs it)
   hagos-ask phone           start a question from the phone app (Hagos runs it)
   hagos-ask work            start work on a saved answer: Do it in the phone app (Hagos runs it)
-  hagos-ask worked <id>     mark a saved answer as started: hagos did it (Hagos runs it)
+  hagos-ask worked [--undo] <id>
+                               mark a saved answer as started before hagos starts work on
+                               it, or clear the mark when the start failed (Hagos runs it)
   hagos-ask describe        what this plugin can do
 
 Run them as hagos plugin ask <command>; hagos ask <question> is short for
@@ -158,11 +160,15 @@ func run(ctx context.Context, w *world, args []string, stdin io.Reader, stdout, 
 	case "work":
 		return phoneWork(ctx, w, stdin, stdout)
 	case "worked":
-		if len(args) != 2 {
-			return errors.New("usage: hagos-ask worked <answer id>")
+		switch {
+		case len(args) == 2:
+			_, err := markWorked(args[1], w.now(), true)
+			return err
+		case len(args) == 3 && args[1] == "--undo":
+			_, err := markWorked(args[2], w.now(), false)
+			return err
 		}
-		_, err := markWorked(args[1], w.now(), true)
-		return err
+		return errors.New("usage: hagos-ask worked [--undo] <answer id>")
 	case "doctor":
 		for _, l := range doctor(ctx, w, cfg) {
 			if err := enc.Encode(l); err != nil {

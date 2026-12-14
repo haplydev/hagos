@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
 )
 
@@ -85,6 +86,7 @@ func TestAnswers(t *testing.T) {
 		{argv: []string{"--ask", "list"}, err: "takes a question"},
 		{argv: []string{"--ask", "-b", "x", "--ship", "is it?"}, err: "-b, --ship mean nothing"},
 	}
+	t.Setenv(agentEnvVar, "")
 	for _, c := range cases {
 		interactive = func() bool { return c.terminal }
 		o, err := parseArgs(c.argv)
@@ -105,10 +107,12 @@ func TestAnswers(t *testing.T) {
 
 // fakeAsk replaces the ask plugin and the start of work.
 type fakeAsk struct {
-	answers []string // what each ask prints, in turn
-	err     error
-	calls   [][]string
-	started [][]string
+	answers   []string // what each ask prints, in turn
+	err       error
+	workedErr error // what hagos-ask worked fails with
+	startErr  error // what the start of work fails with
+	calls     [][]string
+	started   [][]string
 }
 
 func (f *fakeAsk) install(t *testing.T, terminal bool) {
@@ -116,10 +120,11 @@ func (f *fakeAsk) install(t *testing.T, terminal bool) {
 	oldRun, oldStart, oldTerm := runAskPlugin, startWork, interactive
 	t.Cleanup(func() { runAskPlugin, startWork, interactive = oldRun, oldStart, oldTerm })
 	interactive = func() bool { return terminal }
+	t.Setenv(agentEnvVar, "")
 	runAskPlugin = func(a *app, args ...string) ([]byte, error) {
 		f.calls = append(f.calls, args)
 		if args[0] == "worked" {
-			return nil, nil
+			return nil, f.workedErr
 		}
 		if f.err != nil {
 			return nil, f.err
@@ -133,12 +138,63 @@ func (f *fakeAsk) install(t *testing.T, terminal bool) {
 	}
 	startWork = func(argv []string) error {
 		f.started = append(f.started, argv)
-		return nil
+		return f.startErr
 	}
 }
 
 const answer1 = `{"id":"20261214-120000-aaaaaaaaaaaa","answer":"Yes, in src/a.go:3.\u001b[2J","repos":[{"name":"myapp","ref":"origin/main","sha":"3f2a1b9c0d"}],"links":[{"ref":"myapp/src/a.go:3","url":"https://github.com/o/myapp/blob/3f2a1b9c0d/src/a.go#L3"}],"work":"is it used?\n\nI asked this as a question first..."}`
 const answer2 = `{"id":"20261214-120100-bbbbbbbbbbbb","answer":"Only there.","repos":[{"name":"api","ref":"origin/main","sha":"1234567"}],"work":"and elsewhere?\n\n..."}`
+
+// An agent whose harness gives its commands a terminal is no person: its
+// question starts work (a child), and --ask asks nothing after the answer.
+func TestAgentTabIsNoPerson(t *testing.T) {
+	f := &fakeAsk{answers: []string{answer1}}
+	f.install(t, true)
+	t.Setenv(agentEnvVar, "1")
+	o, _ := parseArgs([]string{"is this still needed?"})
+	if got, _ := o.answers(); got {
+		t.Error("an agent's question is answered")
+	}
+	a := &app{o: options{args: []string{"is it used?"}, ask: true}}
+	var out bytes.Buffer
+	if err := a.answerQuestion(strings.NewReader("d\n"), &out); err != nil || len(f.started) != 0 || strings.Contains(out.String(), "do it") {
+		t.Errorf("err %v, started %q, output:\n%s", err, f.started, out.String())
+	}
+}
+
+// [plugins.ask] on = false: a typed question starts work; --ask still asks.
+func TestAskPluginOff(t *testing.T) {
+	f := &fakeAsk{answers: []string{answer1}}
+	f.install(t, true)
+	cfg := config.Config{Plugins: map[string]map[string]any{"ask": {"on": false}}}
+	a := &app{o: options{args: []string{"is it used?"}}, cfg: cfg}
+	if err := a.answerQuestion(strings.NewReader(""), &bytes.Buffer{}); !errors.As(err, &errNoAskPlugin{}) || len(f.calls) != 0 {
+		t.Errorf("err %v, calls %q", err, f.calls)
+	}
+	a.o.ask = true
+	if err := a.answerQuestion(strings.NewReader(""), &bytes.Buffer{}); err != nil || len(f.calls) != 1 {
+		t.Errorf("--ask: err %v, calls %q", err, f.calls)
+	}
+}
+
+// d marks the answer first: when the phone started work on it already,
+// nothing starts. A failed start clears the mark.
+func TestDoItMarksFirst(t *testing.T) {
+	f := &fakeAsk{answers: []string{answer1}, workedErr: errors.New("work on this answer started at 12:03")}
+	f.install(t, true)
+	a := &app{o: options{args: []string{"is it used?"}}, r: &git.Repo{Name: "myapp"}}
+	if err := a.answerQuestion(strings.NewReader("d\n"), &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "started at 12:03") || len(f.started) != 0 {
+		t.Errorf("err %v, started %q", err, f.started)
+	}
+	f = &fakeAsk{answers: []string{answer1}, startErr: errors.New("no room")}
+	f.install(t, true)
+	if err := a.answerQuestion(strings.NewReader("d\n"), &bytes.Buffer{}); err == nil || len(f.started) != 1 {
+		t.Errorf("err %v, started %q", err, f.started)
+	}
+	if want := []string{"worked", "--undo", "20261214-120000-aaaaaaaaaaaa"}; !slices.Equal(f.calls[len(f.calls)-1], want) {
+		t.Errorf("calls %q", f.calls)
+	}
+}
 
 func TestAnswerQuestionDoIt(t *testing.T) {
 	f := &fakeAsk{answers: []string{answer1, answer2}}
@@ -255,6 +311,7 @@ func TestQuestionWithoutAskPlugin(t *testing.T) {
 	old, oldTerm := startWork, interactive
 	t.Cleanup(func() { startWork, interactive = old, oldTerm })
 	interactive = func() bool { return true }
+	t.Setenv(agentEnvVar, "")
 	var started [][]string
 	startWork = func(argv []string) error {
 		started = append(started, argv)

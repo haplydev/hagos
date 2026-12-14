@@ -95,8 +95,9 @@ func (o options) workFlags() []string {
 
 // answers tells whether this start answers a question instead of starting
 // work: --ask, or a question (isQuestion) that a person typed at a
-// terminal, with no option for work. Loops, plugins, the queue and the
-// phone app start work without a terminal, so they always start work.
+// terminal (attended), with no option for work. Loops, plugins, the queue,
+// the phone app and agents (also in a tab whose harness gives them a
+// terminal) always start work.
 func (o options) answers() (bool, error) {
 	if o.ask && o.work {
 		return false, errors.New("--ask answers, --work starts work: pick one")
@@ -120,7 +121,7 @@ func (o options) answers() (bool, error) {
 		}
 		return false, nil
 	}
-	return o.ask || (interactive() && isQuestion(strings.Join(o.args, " "))), nil
+	return o.ask || (attended() && isQuestion(strings.Join(o.args, " "))), nil
 }
 
 // askedAnswer is what hagos-ask ask -o json --keep prints, as far as
@@ -181,6 +182,9 @@ var errAlreadyShownAsk = errors.New("the ask plugin gave no answer (its error is
 // terminal it then offers to start work on the answer, or to ask more.
 // It gives errNoAskPlugin when the plugin is not installed.
 func (a *app) answerQuestion(in io.Reader, out io.Writer) error {
+	if on, ok := a.cfg.Plugins["ask"]["on"].(bool); ok && !on && !a.o.ask {
+		return errNoAskPlugin{errors.New("the ask plugin is off in the config ([plugins.ask] on = false)")}
+	}
 	question := strings.TrimSpace(strings.Join(a.o.args, " "))
 	repo := a.o.repo
 	if repo == "" && a.r != nil {
@@ -211,8 +215,8 @@ func (a *app) answerQuestion(in io.Reader, out io.Writer) error {
 		return err
 	}
 	printAsked(out, ans)
-	if !interactive() {
-		return nil
+	if !attended() {
+		return nil // nobody to answer the prompt
 	}
 	lines := bufio.NewScanner(in)
 	for {
@@ -275,8 +279,10 @@ func printAsked(out io.Writer, ans *askedAnswer) {
 }
 
 // doIt starts work on the answer, as if you typed hagos --work with the
-// question and the answer as the prompt, in the repo it was read in. Then
-// it tells the ask plugin, so the phone app does not offer Do it again.
+// question and the answer as the prompt, in the repo it was read in. It
+// marks the answer as started in the ask plugin first, as the phone app's
+// Do it does, so the two never both start work on it; a failed start
+// clears the mark.
 func (a *app) doIt(ans *askedAnswer) error {
 	if ans.Work == "" {
 		return errors.New("the ask plugin gave no prompt to start work with: start it with hagos --work")
@@ -288,15 +294,18 @@ func (a *app) doIt(ans *askedAnswer) error {
 	case len(ans.Repos) > 0 && (a.r == nil || ans.Repos[0].Name != a.r.Name):
 		argv = append(argv, "--repo", ans.Repos[0].Name)
 	}
-	if err := startWork(append(argv, "--", ans.Work)); err != nil {
-		return err
-	}
 	if ans.ID != "" {
 		if _, err := runAskPlugin(a, "worked", ans.ID); err != nil {
-			fmt.Fprintln(os.Stderr, "hagos: the ask plugin could not mark the answer as started:", err)
+			return fmt.Errorf("no work started: %w (hagos --work starts it anyway)", err)
 		}
 	}
-	return nil
+	err := startWork(append(argv, "--", ans.Work))
+	if err != nil && ans.ID != "" {
+		if _, uerr := runAskPlugin(a, "worked", "--undo", ans.ID); uerr != nil {
+			fmt.Fprintln(os.Stderr, "hagos: the answer stays marked as started:", uerr)
+		}
+	}
+	return err
 }
 
 // startWork starts work with argv, as hagos argv does. Tests replace it.
