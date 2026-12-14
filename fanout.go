@@ -118,7 +118,14 @@ func (a *app) fanoutSource(name string) (*fanoutSource, error) {
 	if name == "" {
 		return nil, err
 	}
-	rec, ok := findArchived(loadArchive(""), name)
+	// This repo's first: another repo may have a worktree by that name.
+	rec, ok := archived{}, false
+	if a.r != nil {
+		rec, ok = findArchived(loadArchive(a.r.Name), name)
+	}
+	if !ok {
+		rec, ok = findArchived(loadArchive(""), name)
+	}
 	if !ok {
 		return nil, fmt.Errorf("%w; nor is anything in the archive called %s", err, name)
 	}
