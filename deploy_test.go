@@ -420,8 +420,9 @@ func TestMergedPRsKept(t *testing.T) {
 // about it, waits for that look, and asks for it at once.
 func TestDeployWaitsForTheMergedPRs(t *testing.T) {
 	dt := newDeployTest(t)
-	defer func(r time.Duration) { deployRetryMin = r }(deployRetryMin)
-	deployRetryMin = 20 * time.Millisecond
+	oldMin, oldMax := deployRetryMin, deployRetryMax
+	t.Cleanup(func() { deployRetryMin, deployRetryMax = oldMin, oldMax })
+	deployRetryMin, deployRetryMax = 20*time.Millisecond, 50*time.Millisecond
 	c1 := dt.commit(dt.primary, "one")
 	dt.deploy(`{"repo":"o/app","commit":"` + c1 + `"}`)
 	c2 := dt.commit(dt.primary, "PR 1")
@@ -435,21 +436,35 @@ func TestDeployWaitsForTheMergedPRs(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	done := make(chan struct{})
-	go func() { (&deployRunner{}).drain(context.Background(), "o/app"); close(done) }()
-	time.Sleep(150 * time.Millisecond)
-	if evs := loadEventQueue("fake"); len(evs) != 0 {
-		t.Fatalf("sent before the PRs were looked up: %+v", evs)
+	go func() { (&deployRunner{}).drain(t.Context(), "o/app"); close(done) }()
+	// t.Context ends before the cleanups run. When the test fails halfway,
+	// wait for the drain to stop before the cleanup above puts the retry
+	// times back: the drain still reads them.
+	t.Cleanup(func() { <-done })
+	// The deploy asks for a look each time it finds its PRs unknown. Wait
+	// for the asks, not a fixed time: git is slow on a busy machine.
+	waitAsk := func(why string) {
+		t.Helper()
+		end := time.Now().Add(5 * time.Second)
+		for !prLooks.takeAsk("o/app") {
+			if time.Now().After(end) {
+				t.Fatalf("the deploy did not ask for a look %s; events: %+v", why, loadEventQueue("fake"))
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if evs := loadEventQueue("fake"); len(evs) != 0 {
+			t.Fatalf("sent %s: %+v", why, evs)
+		}
 	}
-	if !prLooks.takeAsk("o/app") {
-		t.Error("the deploy did not ask for a look now")
-	}
-	// A look that answered for another repo only is not enough.
+	waitAsk("before the PRs were looked up")
+	// A look that answered for another repo only is not enough. The first
+	// ask after it may come from a check that started before it; the
+	// second comes from a check after it.
 	now := time.Now()
 	prLooks.record(now, followed, map[string]time.Time{"o/other": now})
-	time.Sleep(100 * time.Millisecond)
-	if evs := loadEventQueue("fake"); len(evs) != 0 {
-		t.Fatalf("sent before o/app was looked up: %+v", evs)
-	}
+	prLooks.takeAsk("o/app")
+	waitAsk("before o/app was looked up")
+	waitAsk("before o/app was looked up")
 
 	// The look finds the merge.
 	keepMergedPRs([]worktreeState{{GitHub: "o/app", PR: 1, PRState: "MERGED", PRCommit: c2}}, time.Now())
