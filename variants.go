@@ -71,7 +71,7 @@ func (s *variantSet) file() string {
 	return filepath.Join(variantsRepoDir(s.Primary), s.Name+".json")
 }
 
-// host is the local name of the set's page, as the watch serves it.
+// variantsHost is the local name of the page of repo's sets, as the watch serves it.
 func variantsHost(repo string) string { return "variants." + config.Slugify(repo, 30) + ".local" }
 
 // pageURL is the set's page on this Mac.
@@ -430,7 +430,8 @@ func (a *app) variantItems(s *variantSet) ([]*queueItem, error) {
 		if _, err := parseArgs(argv); err != nil {
 			return nil, err
 		}
-		items = append(items, &queueItem{Added: now, Repo: s.Repo, Primary: s.Primary, Args: queueArgs(argv),
+		// On this machine: the page, the plan paths and the pick work here only.
+		items = append(items, &queueItem{Added: now, Repo: s.Repo, Primary: s.Primary, On: "local", Args: queueArgs(argv),
 			Task: fmt.Sprintf("variant %d/%d: %s", i, n, strings.Join(strings.Fields(s.Task), " ")),
 			Job:  "j" + strconv.FormatInt(now.UnixNano()+int64(i), 36), Labels: labels})
 	}
@@ -460,6 +461,11 @@ func variantPrompt(task string, i, n int, plans []string) string {
 	b.WriteString("\n\nThen build it, so it shows in this worktree's app. Choose the direction yourself; do not ask me. " +
 		"Commit your work, but do not push or open a PR: I pick one variant first, and only that one goes on.")
 	return b.String()
+}
+
+// queued tells whether it is the queue's start of variant i of s.
+func (s *variantSet) queued(it *queueItem, i int) bool {
+	return it.Labels[variantsLabel] == s.Name && it.Labels[variantLabel] == strconv.Itoa(i) && config.SamePath(it.Primary, s.Primary)
 }
 
 // variantState is how far one variant is.
@@ -507,7 +513,7 @@ func variantStates(s *variantSet, l variantLook) []variantState {
 		st := variantState{N: i + 1, Path: path, Name: filepath.Base(path), Status: "gone"}
 		if l.queue != nil {
 			for _, it := range l.queue.Items {
-				if it.Labels[variantsLabel] != s.Name || it.Labels[variantLabel] != strconv.Itoa(i+1) || !config.SamePath(it.Primary, s.Primary) {
+				if !s.queued(it, i+1) {
 					continue
 				}
 				switch {
@@ -745,7 +751,7 @@ func (a *app) dropVariant(s *variantSet, i int, path string, removing func(strin
 		starting = false
 		var ids []int
 		for _, it := range st.Items {
-			if it.Labels[variantsLabel] != s.Name || it.Labels[variantLabel] != strconv.Itoa(i) || !config.SamePath(it.Primary, s.Primary) {
+			if !s.queued(it, i) {
 				continue
 			}
 			if !it.Starting.IsZero() && it.Failed == "" {

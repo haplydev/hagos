@@ -122,7 +122,7 @@ func (c *routeCache) routes(wss []mux.Workspace, agents []mux.Agent) map[string]
 	// it has some. A worktree called variants keeps its name.
 	for slug := range variantRepos() {
 		index, ok := routes[slug+".local"]
-		host := "variants." + slug + ".local"
+		host := variantsHost(slug)
 		if _, taken := routes[host]; !ok || taken {
 			continue
 		}

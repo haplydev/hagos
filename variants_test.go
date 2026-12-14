@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -114,6 +115,9 @@ func TestVariantsStart(t *testing.T) {
 		o, err := parseArgs(it.Args)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if it.On != "local" {
+			t.Errorf("item %d may go to another machine: %q", i, it.On)
 		}
 		if o.branch != "make-the-pricing-page-better-v"+n || o.set["autonomy"] != "local" || o.set["auto_review"] != false || o.harness != "codex" ||
 			o.labels[variantLabel] != n || len(o.args) != 1 || !strings.Contains(o.args[0], "variant "+n+" of 3") {
@@ -505,14 +509,9 @@ func TestVariantsPagePick(t *testing.T) {
 func readBody(t *testing.T, resp *http.Response) string {
 	t.Helper()
 	defer resp.Body.Close()
-	var b strings.Builder
-	buf := make([]byte, 4096)
-	for {
-		n, err := resp.Body.Read(buf)
-		b.Write(buf[:n])
-		if err != nil {
-			break
-		}
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
 	}
-	return b.String()
+	return string(data)
 }
