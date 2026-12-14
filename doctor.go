@@ -516,12 +516,13 @@ func (d *doctorReport) checkRequiredChecks(r *git.Repo) {
 	switch {
 	case err != nil:
 		d.warn("auto_merge is on, but doctor could not read the required checks of "+branch+": "+err.Error(), "")
-	case n == 0 && noRules:
-		d.warn("auto_merge is on, but "+branch+" has no required checks: Hagos cannot tell that CI ran, so it merges nothing",
-			noRulesHint+", or set autonomy = \"pr\"")
 	case n == 0:
+		hint := "add required status checks to " + branch + " (Settings → Rules or Branches)"
+		if noRules {
+			hint = noRulesHint
+		}
 		d.warn("auto_merge is on, but "+branch+" has no required checks: Hagos cannot tell that CI ran, so it merges nothing",
-			"add required status checks to "+branch+" (Settings → Rules or Branches), or set autonomy = \"pr\"")
+			hint+", or set autonomy = \"pr\"")
 	default:
 		d.ok(fmt.Sprintf("auto_merge waits for %s on %s", config.Plural(n, "required check"), branch))
 	}
