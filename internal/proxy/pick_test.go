@@ -255,7 +255,8 @@ func TestPickShared(t *testing.T) {
 	}))
 	var sends int
 	r.Pick = func(Route, Picks) (string, error) { sends++; return "sent", nil }
-	r.Owner = func() string { return "you@github" }
+	owners := 0
+	r.Owner = func() string { owners++; return "you@github" }
 	you := map[string]string{"Tailscale-User-Login": "you@github"}
 	maps.Copy(you, pageLoad)
 	other := map[string]string{"Tailscale-User-Login": "friend@github"}
@@ -280,6 +281,12 @@ func TestPickShared(t *testing.T) {
 	}
 	if rec := postPicks(r, "mac.tail1.ts.net:8443", "https://mac.tail1.ts.net:8443", note, "Tailscale-User-Login", "you@github"); rec.Code != 200 || sends != 1 {
 		t.Errorf("you: %d %q", rec.Code, rec.Body.String())
+	}
+	// Scripts and pictures do not ask who calls (it runs tailscale).
+	owners = 0
+	navigate(r, "mac.tail1.ts.net:8443", "/src/main.js", map[string]string{"Tailscale-User-Login": "you@github", "Sec-Fetch-Dest": "script"})
+	if owners != 0 {
+		t.Errorf("a script load asked for the owner %d times", owners)
 	}
 	if body := navigate(r, "mac.tail1.ts.net:8444", "/", you).Body.String(); body != fmt.Sprintf("host=localhost:%d", port) {
 		t.Errorf("proxy_localhost share: %q", body)

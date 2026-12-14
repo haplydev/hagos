@@ -300,11 +300,13 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		page(w, http.StatusOK, rt.Repo+" worktrees", r.table(rt.Repo, scheme(req)))
 		return
 	}
-	picks := r.picks(rt, req)
-	if r.Pick != nil && rt.Pick && strings.HasPrefix(req.URL.Path, PickPrefix) && r.servePick(w, req, rt, picks) {
+	// picks may ask tailscale who calls (Owner): only for a page load or the
+	// picker's own paths, not for every script and picture.
+	ownPath := r.Pick != nil && rt.Pick && strings.HasPrefix(req.URL.Path, PickPrefix)
+	if ownPath && r.servePick(w, req, rt, r.picks(rt, req)) {
 		return
 	}
-	inject := picks && injects(req)
+	inject := injects(req) && r.picks(rt, req)
 	// localhost, not 127.0.0.1: Node dev servers (Vite) often listen on ::1 only.
 	target := &url.URL{Scheme: "http", Host: "localhost:" + strconv.Itoa(rt.Port)}
 	where := ""

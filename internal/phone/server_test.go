@@ -270,3 +270,48 @@ func TestAppNeedsThePathKey(t *testing.T) {
 		t.Errorf("a removed key still works: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// The owner lookup runs tailscale, outside the server's lock: a failure is
+// not tried again on every request, and a known login is used at once
+// while it is looked up again.
+func TestOwnerLogin(t *testing.T) {
+	old := ownerLookup
+	t.Cleanup(func() { ownerLookup = old })
+	calls := 0
+	ownerLookup = func() (string, bool) { calls++; return "", false }
+	rm := &Server{}
+	for range 5 {
+		if got := rm.OwnerLogin(); got != "" {
+			t.Fatalf("owner = %q", got)
+		}
+	}
+	if calls != 1 {
+		t.Errorf("a failed lookup ran %d times, want 1", calls)
+	}
+
+	// Known but old: answered at once, looked up beside it.
+	release, done := make(chan struct{}), make(chan struct{})
+	ownerLookup = func() (string, bool) {
+		<-release
+		defer close(done)
+		return "new@github", true
+	}
+	rm = &Server{owner: "me@github", ownerAt: time.Now().Add(-ownerFresh), ownerTried: time.Now().Add(-ownerFresh)}
+	if got := rm.OwnerLogin(); got != "me@github" {
+		t.Errorf("owner while looking up = %q", got)
+	}
+	// The lookup waits for release, and does not hold mu meanwhile.
+	if !rm.mu.TryLock() {
+		t.Fatal("the lookup holds the server's lock while tailscale answers")
+	}
+	rm.mu.Unlock()
+	close(release)
+	<-done
+	for range 100 {
+		if rm.OwnerLogin() == "new@github" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Errorf("owner = %q after the lookup", rm.OwnerLogin())
+}

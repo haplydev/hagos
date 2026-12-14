@@ -121,13 +121,17 @@ type Server struct {
 	jobs    []*Job
 	owner   string // Tailscale login allowed in
 	ownerAt time.Time
-	repos   []string
-	repoAt  map[string]string // owner/name → the repo's main checkout
-	paths   []string          // every repo's main checkout
-	newDirs []string          // where a new repo can go (NewRepoDirs)
-	reposAt time.Time
-	prs     map[string]prCache // by worktree path
-	merged  mergedCache        // the first page of your merged PRs
+	// ownerTried is when the login was last looked up, also when that
+	// failed. ownerMu lets one lookup run at a time, outside mu.
+	ownerTried time.Time
+	ownerMu    sync.Mutex
+	repos      []string
+	repoAt     map[string]string // owner/name → the repo's main checkout
+	paths      []string          // every repo's main checkout
+	newDirs    []string          // where a new repo can go (NewRepoDirs)
+	reposAt    time.Time
+	prs        map[string]prCache // by worktree path
+	merged     mergedCache        // the first page of your merged PRs
 
 	loopsMu sync.Mutex // loops are slow to work out (configs, logs), so kept a while
 	loops   []loop.Row
@@ -373,18 +377,53 @@ func localRequest(r *http.Request) bool {
 	return strings.HasSuffix(h, ".ts.net") || h == "127.0.0.1" || h == "localhost"
 }
 
-// OwnerLogin is the Tailscale login of this Mac's user (you@github).
+// OwnerLogin is the Tailscale login of this Mac's user (you@github). It
+// runs on many requests (the phone API, shared pages), so it does not hold
+// mu while tailscale answers. A known login is used at once and looked up
+// again beside it every ownerFresh; a failed lookup is tried again only
+// after ownerRetry.
 func (rm *Server) OwnerLogin() string {
 	rm.mu.Lock()
-	defer rm.mu.Unlock()
-	if rm.owner != "" && time.Since(rm.ownerAt) < 5*time.Minute {
-		return rm.owner
+	owner := rm.owner
+	fresh := (owner != "" && time.Since(rm.ownerAt) < ownerFresh) || time.Since(rm.ownerTried) < ownerRetry
+	rm.mu.Unlock()
+	if fresh {
+		return owner
 	}
+	if owner != "" {
+		if rm.ownerMu.TryLock() {
+			go func() {
+				defer rm.ownerMu.Unlock()
+				rm.lookUpOwner()
+			}()
+		}
+		return owner
+	}
+	// Not known yet: wait for the one lookup.
+	rm.ownerMu.Lock()
+	defer rm.ownerMu.Unlock()
+	rm.mu.Lock()
+	if rm.owner != "" || time.Since(rm.ownerTried) < ownerRetry {
+		owner = rm.owner
+		rm.mu.Unlock()
+		return owner
+	}
+	rm.mu.Unlock()
+	return rm.lookUpOwner()
+}
+
+const (
+	ownerFresh = 5 * time.Minute
+	ownerRetry = 30 * time.Second
+)
+
+// ownerLookup asks tailscale for this Mac's login; tests replace it.
+var ownerLookup = func() (string, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "tailscale", "status", "--json").Output()
 	if err != nil {
-		return rm.owner
+		return "", false
 	}
 	var st struct {
 		Self struct {
@@ -394,10 +433,21 @@ func (rm *Server) OwnerLogin() string {
 			LoginName string `json:"LoginName"`
 		} `json:"User"`
 	}
-	if json.Unmarshal(out, &st) == nil {
-		if u, ok := st.User[st.Self.UserID.String()]; ok && u.LoginName != "" {
-			rm.owner, rm.ownerAt = u.LoginName, time.Now()
-		}
+	if json.Unmarshal(out, &st) != nil {
+		return "", false
+	}
+	u, ok := st.User[st.Self.UserID.String()]
+	return u.LoginName, ok && u.LoginName != ""
+}
+
+// lookUpOwner runs ownerLookup and keeps what it found. Hold ownerMu.
+func (rm *Server) lookUpOwner() string {
+	login, ok := ownerLookup()
+	rm.mu.Lock()
+	defer rm.mu.Unlock()
+	rm.ownerTried = time.Now()
+	if ok {
+		rm.owner, rm.ownerAt = login, rm.ownerTried
 	}
 	return rm.owner
 }

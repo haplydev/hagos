@@ -798,8 +798,6 @@ func uniq(list []string) []string {
 	return out
 }
 
-// checkHTTPS makes sure the https proxy answers with Hagos' certificate
-// and that macOS trusts it.
 // checkPickChrome tells whether the element picker's notes get
 // screenshots (pick.go).
 func (d *doctorReport) checkPickChrome() {
@@ -811,6 +809,8 @@ func (d *doctorReport) checkPickChrome() {
 	}
 }
 
+// checkHTTPS makes sure the https proxy answers with Hagos' certificate
+// and that macOS trusts it.
 func (d *doctorReport) checkHTTPS(port int) {
 	ca, err := proxy.LoadOrCreateCA()
 	if err != nil {
