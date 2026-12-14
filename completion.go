@@ -207,6 +207,7 @@ _hagos() {
     'digest:the morning summary of what changed (the digest plugin)'
     'ask:answer a question about your code (the ask plugin)'
     'events:what happened to the work'
+    'stats:merged PRs and how many needed a fix later'
     'wait:wait for agents with a label (children)'
     'fanout:the same change in other repos'
     'hooks:the token for the deploy hook'
@@ -294,6 +295,8 @@ _hagos() {
           _arguments $common '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' '1:action:(list sync path)' ;;
         events)
           _arguments $common '--since[only what came after]:cursor, time or how long ago:' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
+        stats)
+          _arguments $common '--since[the PRs merged since]:time or how long ago:' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
         wait)
           _arguments $common '*--label[the work to wait for]:key=value:' '--timeout[give up after]:duration (8m, 2h):' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
         fanout)

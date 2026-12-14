@@ -29,6 +29,8 @@ import (
 // and settings are there. A package var is set before TestMain runs.
 var realHome = os.Getenv("HOME")
 
+var errNoGitHubInTests = errors.New("tests do not ask GitHub")
+
 // TestMain points state writes to a temp folder so tests never touch the
 // real ~/.local/state/hagos or push to the user's real phone subscriptions.
 // HOME and XDG_CONFIG_HOME are temp folders too: code like the rename
@@ -65,6 +67,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("XDG_STATE_HOME", dir)
 	os.Setenv("HOME", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	// A merged event reads the PR's text on GitHub; tests that want one
+	// set their own.
+	lookupPRBody = func(string, int) (string, error) { return "", errNoGitHubInTests }
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.RemoveAll(home)

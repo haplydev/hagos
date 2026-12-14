@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -670,5 +671,68 @@ func TestSendStopped(t *testing.T) {
 	}
 	if dirs, _ := os.ReadDir(pagesDir()); len(dirs) != 0 {
 		t.Errorf("left behind: %v", dirs)
+	}
+}
+
+// The loops and plugins hagos stats says may be better as drafts come
+// after the summary. When stats fails, the digest still goes out.
+func TestDigestHints(t *testing.T) {
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	primary, _, run := gitRepoWithOrigin(t)
+	run(primary, "config", "user.name", "t")
+	var notes []notice
+	w := fakeWorld([]repo{{Name: "repo", Path: primary}}, &notes)
+	w.hints = func(context.Context) ([]hint, error) {
+		return []hint{{Repo: "o/app", Kind: "loop", Name: "app/ux`*x*", Merged: 6, FixedLater: 2, Percent: 33}}, nil
+	}
+	cfg, _ := loadConfig()
+	st := state{Last: time.Now().Add(-48 * time.Hour)}
+	d := makeDigest(context.Background(), w, cfg, []repo{{Name: "repo", Path: primary}}, st, false, "")
+	want := "**Often fixed later (last 30 days), so maybe draft PRs only:**\n\n- `o/app`, loop `app/ux'*x*`: 6 merged, 2 fixed later (33%)\n"
+	if !strings.Contains(d.body(), want) {
+		t.Errorf("body = %q, want %q in it", d.body(), want)
+	}
+	if html := digestPage(d.head(time.Now()), d.body(), nil); !strings.Contains(html, "<code>app/ux&#39;*x*</code>") {
+		t.Errorf("page = %s", html)
+	}
+
+	w.hints = func(context.Context) ([]hint, error) { return nil, errors.New("hagos stats: no such command") }
+	d = makeDigest(context.Background(), w, cfg, []repo{{Name: "repo", Path: primary}}, st, false, "")
+	if d.commits() == 0 || strings.Contains(d.body(), "Often fixed later") {
+		t.Errorf("with stats failing: %d commits, body %q", d.commits(), d.body())
+	}
+}
+
+// hagosHints keeps the groups stats suggests drafts for, and says when the
+// Hagos is too old to have stats.
+func TestHagosHints(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "hagos")
+	t.Setenv("HAGOS", fake)
+	write := func(script string) {
+		if err := os.WriteFile(fake, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`[ "$*" = "stats --dry-run -o json" ] || { echo "args: $*" >&2; exit 1; }
+cat <<'JSON'
+{"since": "2026-11-14T00:00:00Z", "repos": [{"repo": "o/app", "work": [
+  {"kind": "you", "merged": 40, "fixed_later": 20, "percent": 50},
+  {"kind": "loop", "name": "app/ux", "merged": 6, "fixed_later": 2, "percent": 33, "suggest": "draft"}]}]}
+JSON
+`)
+	hints, err := hagosHints(context.Background())
+	if want := []hint{{Repo: "o/app", Kind: "loop", Name: "app/ux", Merged: 6, FixedLater: 2, Percent: 33}}; err != nil || !reflect.DeepEqual(hints, want) {
+		t.Errorf("hints = %+v, %v", hints, err)
+	}
+	// A Hagos from before stats takes it as a prompt; --dry-run makes it
+	// only print what it would do.
+	write(`echo "Would start an agent in app on branch you/stats"`)
+	if _, err := hagosHints(context.Background()); err == nil || !strings.Contains(err.Error(), "older than this plugin") {
+		t.Errorf("an old Hagos: %v", err)
+	}
+	write(`echo "unknown option --dry-run" >&2; exit 1`)
+	if _, err := hagosHints(context.Background()); err == nil || !strings.Contains(err.Error(), "unknown option") {
+		t.Errorf("a failing Hagos: %v", err)
 	}
 }

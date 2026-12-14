@@ -33,7 +33,7 @@ var subcommands = map[string]bool{
 	"remove": true, "watch": true, "dev": true, "review": true, "config": true, "board": true, "ship": true,
 	"share": true, "unshare": true, "next": true, "gc": true, "phone": true, "doctor": true, "completion": true, "help": true,
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
-	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
+	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true, "stats": true,
 	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
 	"draft": true, "drafts": true, "fanout": true,
 }
@@ -129,6 +129,11 @@ Usage:
                                    failed, loop_run, deployed, deploy_failed
                                    (the last 30 days; --since <cursor>: only
                                    what came after; --label key=value: only that work; -o json)
+  hagos stats                   did the work hold: per repo, the merged PRs
+                                   by loop, plugin or you, and by agent, and
+                                   how many a later fix named (Caused by #241
+                                   in its PR text) (the last 30 days; --since
+                                   7d, --repo a,b, -o json)
   hagos wait --label key=value  wait until no agent with the label works
                                    (each is done, waits, or is gone), then
                                    list them; for an agent that started
@@ -667,6 +672,8 @@ func run(argv []string) error {
 			return a.askCmd(o.args[1:])
 		case "events":
 			return a.eventsCmd(o.args[1:])
+		case "stats":
+			return a.statsCmd(o.args[1:])
 		case "plugin", "plugins":
 			return a.pluginCmd(o.args[1:])
 		case "notify":

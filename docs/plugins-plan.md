@@ -158,7 +158,7 @@ The events:
 | `review` | a review of the branch was written | `review`: `state` (`clean`, `findings`), `count`, `findings` (`n`, `title`, `severity`, `where`) |
 | `failed` | a start failed (also one from a plugin's watch, the queue or `--detach`) | `error`, `start`, `output` |
 | `pr` | the branch got a PR (ship, or the agent opened one) | `pr` |
-| `merged`, `closed` | the PR was merged, or closed without it | `pr` (`merged`: with `commit`, the merge commit) |
+| `merged`, `closed` | the PR was merged, or closed without it | `pr` (`merged`: with `commit`, the merge commit; and when the PR text has a `Caused by` line, `cause`: `pr`, `none` or `unknown`, and `caused_by`: the numbers of the PRs it fixes) |
 | `destroyed` | the worktree was removed | |
 | `loop_run` | a run of a loop ended (or could not start) | `loop`: `key`, `name`, `run`, `result`, `text`, `cost_usd`; `pr` |
 | `deployed` | a deploy tool said the repo was deployed (README, "Deploys") | `deploy`: `number`, `id`, `commit`, `previous`, `env`, `app`, `url`, `rollback`; `prs` (`number`, `url`, `title`, `commit`); `prs_unknown` (why `prs` may miss some) |

@@ -57,6 +57,11 @@ type eventPR struct {
 	URL    string `json:"url,omitempty"`
 	Title  string `json:"title,omitempty"`
 	Commit string `json:"commit,omitempty"` // merged, deployed: the merge commit
+	// merged: what the PR text's Caused by line says (causedby.go): pr
+	// (caused_by has the PRs it fixes), none (it was never right) or
+	// unknown. "" is no such line: not a fix, or it does not say.
+	Cause    string `json:"cause,omitempty"`
+	CausedBy []int  `json:"caused_by,omitempty"`
 }
 
 // eventReview is a finished review: clean, or its findings.
@@ -633,6 +638,7 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	var evs []pluginEvent
 	if had {
 		evs = diffEvents(old.Worktrees, cur, gone, wantPRs && old.PRs, old.Reviews)
+		ew.addCauses(evs)
 		for _, ev := range evs {
 			emitEvent(ev)
 		}

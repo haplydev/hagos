@@ -457,6 +457,8 @@ Evidence: show that the change works. Name the exact test that failed before and
 
 Merge Danger: a two-way door is cheap to roll back; data migrations, deletes and other changes that are hard to undo are one-way doors. The blast radius is what could break: other callers, users, layout, mobile and so on.
 
+Caused by: when the change fixes a bug, find the PR that caused it: git log -L or git blame on the lines you fixed, or git bisect, then ` + "`gh pr list --state merged --search <commit>`" + ` for the PR of that commit. End the text with a line "Caused by #241" (its number), "Caused by: none" when it was never right (no PR broke it), or "Caused by: unknown" when you cannot tell. Hagos reads that line to learn which work needed a fix later. Not a fix: no such line.
+
 Skip preambles and keep the text short. Use the words from this repo's GLOSSARY.md if it has one. Do not write "Fixes" lines or a link to the Slack thread or other place the work came from; Hagos adds those. Do not change code, do not commit {pr_file}, do not push and do not open the PR: hagos ship does that.`
 
 // writePRText asks the agent that wrote the code to write the PR text into
