@@ -36,7 +36,7 @@ func TestSiteDemoOutput(t *testing.T) {
 			continue
 		}
 		line := strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(s, ""))), " ")
-		if !hasAnyPrefix(line, siteOutputStarts) {
+		if !slices.ContainsFunc(siteOutputStarts, func(p string) bool { return strings.HasPrefix(line, p) }) {
 			continue
 		}
 		checked++
@@ -112,13 +112,4 @@ func printFormats(t *testing.T) []*regexp.Regexp {
 		})
 	}
 	return res
-}
-
-func hasAnyPrefix(s string, prefixes []string) bool {
-	for _, p := range prefixes {
-		if strings.HasPrefix(s, p) {
-			return true
-		}
-	}
-	return false
 }
