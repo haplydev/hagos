@@ -1,6 +1,6 @@
 # Hagos next to Devin, Orca, Conductor, T3 Code and Amp
 
-What the five have that Hagos does not, and what we should take. Written 2026-12-14 from each one's own docs, changelog and README. We did not try them by hand, so a few details may be off. The earlier Devin pass (2026-12-07) gave the [knowledge plan](knowledge-plan.md) and the [roadmap](roadmap.md); this one looks wider.
+What the five have that Hagos does not, and what we should take. What we should build from our own use is in [next-ideas.md](next-ideas.md). Written 2026-12-14 from each one's own docs, changelog and README. We did not try them by hand, so a few details may be off. The earlier Devin pass (2026-12-07) gave the [knowledge plan](knowledge-plan.md) and the [roadmap](roadmap.md); this one looks wider.
 
 ## The five in short
 
