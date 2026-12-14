@@ -362,8 +362,8 @@ func fanoutTask(src *fanoutSource) string {
 
 // startedTask is the source's task from the newest started event of its
 // worktree (kept 30 days), or nil. That is a copy of .hagos/task.json taken
-// when the watch first saw the worktree: mostly before its agent ran, but
-// not always (the watch was off, a wip ref, a node). So it is not trusted
+// when the watch first saw the worktree: mostly in its agent's first
+// seconds, but later when the watch was off, or for a wip ref or a node. So it is not trusted
 // either: fanoutTask gives issues as IDs only, and a prompt as background.
 var startedTask = func(src *fanoutSource) *fleet.EventTask {
 	evs, err := readEventLog(0)
