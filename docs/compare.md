@@ -22,24 +22,25 @@ Orca, Conductor and T3 Code are the same kind of tool as Hagos: local agents, on
 
 ## What they have that we do not
 
-Sorted by how many of the four have it. ✓ = has it.
+The most common first. ✓ = has it, empty = not found in its docs.
 
 | Feature | Devin | Orca | Conductor | T3 | Hagos today |
 |---|---|---|---|---|---|
-| Comment on diff lines, send all comments to the agent | ✓ | ✓ | ✓ | ✓ | `hunk` tab, no comments |
 | Pick an element in the app, send it with its HTML, CSS and source to the agent ("Design Mode") | ✓ | ✓ | ✓ | ✓ | no |
-| Built-in browser per task, with saved logins | ✓ | ✓ | ✓ | ✓ | smoke plugin drives Chrome, nothing for you |
-| Side chat or fork without stopping the main turn | ✓ | ✓ | | ✓ | no |
+| Built-in browser per task | ✓ | ✓ | ✓ | ✓ | smoke plugin drives Chrome, nothing for you |
 | Stacked PRs (merge a stack, rebase when the bottom one merges) | ✓ | ✓ | ✓ | ✓ | `--base` only |
+| Comment on diff lines, send all comments to the agent | | ✓ | ✓ | ✓ | `hunk` tab, no comments |
 | Checkpoint before each turn, rewind chat and files | | ✓ | ✓ | ✓ | no |
-| Go on by itself when a usage limit resets | | ✓ | ✓ | ✓ | `usage` knows the limits, does nothing with them |
+| Side chat or fork without stopping the main turn | ✓ | ✓ | | ✓ | no |
 | Outside agents start and steer work over MCP or an API | ✓ | | ✓ | ✓ | CLI and JSON, no MCP |
 | HTML replies and MCP Apps shown in the chat | | ✓ | ✓ | ✓ | Whiteboard plugin |
+| Scripted multi-agent workflows that can resume | ✓ | ✓ | | ✓ (labs) | parent agents + `hagos wait` |
+| Share a live session with others (guest link, multiplayer) | ✓ | | ✓ | ✓ | no (one fleet per person on purpose) |
 | Agent drives iOS Simulator or Android emulator | ✓ | ✓ | | ✓ | no (and we won't: the Simulator crashes the Mac) |
+| Go on by itself when a usage limit resets | | ✓ | ✓ | snooze only | `usage` knows the limits, does nothing with them |
 | One task across several repos (a worktree in each, one branch) | | ✓ | ✓ (beta) | | no |
 | Secrets the agent asks for, kept out of the history (1Password, TOTP) | ✓ | | | ✓ | no |
-| Share a live session with others (guest link, multiplayer) | ✓ | | ✓ | ✓ | no (one fleet per person on purpose) |
-| Scripted multi-agent workflows that can resume | ✓ | ✓ | | ✓ (labs) | parent agents + `hagos wait` |
+| Saved browser logins for the agent | ✓ | ✓ | | ✓ | no |
 | Windows and Linux desktop | | ✓ | | ✓ | macOS (Linux only as a machine) |
 | Many harnesses (30+, or any ACP agent) | | ✓ | | ✓ | 4 |
 | Several accounts, switch when one hits its limit | | ✓ | | | no |
