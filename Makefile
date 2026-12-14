@@ -82,7 +82,7 @@ sync:
 test:
 	go test ./...
 
-# The checks CI runs. Run it before every push.
+# The Go checks CI runs. Run it before every push.
 check:
 	@test -z "$$(gofmt -l .)" || { gofmt -l .; exit 1; }
 	go build ./...

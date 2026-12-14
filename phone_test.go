@@ -1,8 +1,10 @@
 package main
 
 import (
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -44,5 +46,30 @@ func TestNewPhoneServerServesEmbeddedApp(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "hagos") {
 		t.Errorf("GET / body missing expected app content")
+	}
+}
+
+func TestPhoneAssetsEmbedded(t *testing.T) {
+	// Only the web assets at the top level of phone/ belong in the binary.
+	files, err := os.ReadDir("phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		name := file.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		_, err := fs.Stat(phoneFS, "phone/"+name)
+		switch name {
+		case "README.md", "build.mjs", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json", "src", "node_modules":
+			if err == nil {
+				t.Errorf("phone/%s should not be served", name)
+			}
+		default:
+			if !file.IsDir() && err != nil {
+				t.Errorf("phone/%s is unaccounted for. List build files in this test and public assets in phone.go", name)
+			}
+		}
 	}
 }

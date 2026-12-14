@@ -10,7 +10,9 @@ cd ..
 go test ./internal/phone
 ```
 
-Commit `phone/index.html` with the source changes. The build type-checks the app and bundles the code and CSS into that one file. The Go tests check its source fingerprint and exercise the built page in headless Chrome against fake hubs. The regular Go build, release and watch service need no JS toolchain. The web view can load the page over the tailnet without a CDN.
+Commit `phone/index.html` with the source changes. The build type-checks the app and bundles the code and CSS into that one file. CI rebuilds it with the frozen lockfile and compares the bytes with the committed page. The Go tests check its source fingerprint and exercise the built page in headless Chrome against fake hubs. The regular Go build, release and watch service need no JS toolchain.
+
+Keep static assets such as icons at the top level of `phone/` and include them in the `go:embed` list in `phone.go`. Run `go test . -run TestPhoneAssetsEmbedded` from the repo root to check the list. The page loads over the tailnet without a CDN. On reload, the browser can revalidate its private copy against the hub's ETag.
 
 - `main.tsx` mounts the dashboard. `navigation.tsx` handles hash links and back gestures. `platform.ts` owns the iOS bridge and visual viewport.
 - `api.ts` handles timeouts, polling and cancellation. Keep requests relative to the hub. Only poll a visible page.

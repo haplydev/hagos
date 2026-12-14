@@ -11,11 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 )
 
 func TestPhoneBuildCurrent(t *testing.T) {
-	// Even CI and Go-only checkouts can catch an edit to src/ that
-	// would otherwise test (and ship) the previous build.
+	// Catch stale builds in Go-only checkouts. CI also rebuilds the
+	// page and checks the actual bytes against the committed file.
 	dir := "../../phone"
 	files := []string{"build.mjs", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.json"}
 	src, err := os.ReadDir(filepath.Join(dir, "src"))
@@ -41,6 +42,44 @@ func TestPhoneBuildCurrent(t *testing.T) {
 	}
 	if !bytes.Contains(page, fmt.Appendf(nil, "Sources %x", hash.Sum(nil))) {
 		t.Fatal("phone/index.html is stale. From the repo root run: cd phone && pnpm install --frozen-lockfile && pnpm build")
+	}
+}
+
+func TestPhonePageRevalidation(t *testing.T) {
+	handler := func(page string) http.Handler {
+		files := fstest.MapFS{"index.html": {Data: []byte(page)}, "sw.js": {Data: []byte("worker")}}
+		return macGuard(New(Deps{StaticFS: files}).Mux())
+	}
+	get := func(h http.Handler, path, encoding, tag string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil)
+		r.RemoteAddr = "127.0.0.1:5000"
+		r.Header.Set("Accept-Encoding", encoding)
+		r.Header.Set("If-None-Match", tag)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	h := handler("first")
+	var previous string
+	for _, encoding := range []string{"gzip", "identity"} {
+		first := get(h, "/", encoding, previous)
+		tag := first.Header().Get("ETag")
+		if first.Code != http.StatusOK || tag == "" || tag == previous || first.Header().Get("Cache-Control") != "private, no-cache" {
+			t.Fatalf("initial %s: %d %v", encoding, first.Code, first.Header())
+		}
+		again := get(h, "/", encoding, tag)
+		if again.Code != http.StatusNotModified || again.Body.Len() != 0 || again.Header().Get("ETag") != tag {
+			t.Errorf("reload %s: %d %v", encoding, again.Code, again.Header())
+		}
+		updated := get(handler("second"), "/", encoding, tag)
+		if updated.Code != http.StatusOK || updated.Header().Get("ETag") == tag || updated.Body.Len() == 0 {
+			t.Errorf("updated %s: %d %v", encoding, updated.Code, updated.Header())
+		}
+		previous = tag
+	}
+	worker := get(h, "/sw.js", "gzip", previous)
+	if worker.Code != http.StatusOK || worker.Header().Get("Cache-Control") != "no-store" || worker.Header().Get("ETag") != "" {
+		t.Errorf("worker: %d %v", worker.Code, worker.Header())
 	}
 }
 

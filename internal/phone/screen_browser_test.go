@@ -36,7 +36,7 @@ const evilScreen = `{"status":"idle","html":"<img src=x onerror=\"window.pwned=7
 // go, a javascript: link, and script in the body.
 const evilPR = `{"number":"<img src=y onerror=window.pwned=11>","title":"<b>t</b>","url":"javascript:window.pwned=12",
  "status":"\"><img src=y onerror=window.pwned=13>","additions":"<img src=y onerror=window.pwned=14>","deletions":1,"changedFiles":2,
- "html":"<p>ok-pr</p><img src=y onerror=window.pwned=15><a href=\"javascript:window.pwned=16\">l</a><script>window.pwned=17</script>"}`
+ "html":"<p>ok-pr</p><img src=y srcset=/leak onerror=window.pwned=15><a href=\"javascript:window.pwned=16\">l</a><script>window.pwned=17</script><svg onload=window.pwned=18></svg><iframe src=/leak></iframe><video poster=/leak></video>"}`
 
 // screenCheck runs in the page: it opens the agent, checks the screen,
 // goes back to the list and opens the agent again, so the screen comes
@@ -78,6 +78,7 @@ const screenCheck = `<script>
       pwned: window.pwned ?? null,
       text: v.textContent,
       links: [...v.querySelectorAll("[href]")].map(a => a.getAttribute("href")),
+      unsafe: v.querySelectorAll("#prText :is(iframe, svg, [srcset], [poster])").length,
       scripts: v.querySelectorAll("script").length,
       handlers: [...v.querySelectorAll("*")].flatMap(e => [...e.attributes].map(a => a.name)).filter(n => n.startsWith("on")),
     };
@@ -171,6 +172,7 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 		Imgs     []string `json:"imgs"`
 		Links    []string `json:"links"`
 		Scripts  int      `json:"scripts"`
+		Unsafe   int      `json:"unsafe"`
 		Handlers []string `json:"handlers"`
 		Styles   []string `json:"styles"`
 	}
@@ -211,8 +213,8 @@ func TestScreenMarkupStaysInert(t *testing.T) {
 	if len(res.Header) != 1 || !strings.HasPrefix(res.Header[0], "#a/") {
 		t.Errorf("header links = %q, want only the PR link (no javascript: app link)", res.Header)
 	}
-	if res.PR.Pwned != nil || res.PR.Scripts != 0 || len(res.PR.Handlers) != 0 {
-		t.Errorf("PR view: pwned = %v, %d scripts, handlers %q", res.PR.Pwned, res.PR.Scripts, res.PR.Handlers)
+	if res.PR.Pwned != nil || res.PR.Scripts != 0 || res.PR.Unsafe != 0 || len(res.PR.Handlers) != 0 {
+		t.Errorf("PR view: pwned = %v, %d scripts, %d unsafe elements, handlers %q", res.PR.Pwned, res.PR.Scripts, res.PR.Unsafe, res.PR.Handlers)
 	}
 	if !strings.Contains(res.PR.Text, "ok-pr") || !strings.Contains(res.PR.Text, "<b>t</b>") {
 		t.Errorf("PR view text: %q", res.PR.Text)

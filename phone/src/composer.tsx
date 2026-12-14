@@ -153,14 +153,15 @@ function useTuning(state: Hub, main: boolean) {
 }
 
 async function saveDraft(text: string, draft?: Draft) {
+  const body = { text, repo: draft?.repo };
   if (draft) {
     try {
-      return await api("api/drafts/" + draft.id, { text, repo: draft.repo || "" });
+      return await api("api/drafts/" + draft.id, body);
     } catch (e) {
       if (!(e instanceof RequestError && e.status === 404)) throw e;
     }
   }
-  return api("api/drafts", { text });
+  return api("api/drafts", body);
 }
 
 export function Composer({ start, close }: { start?: Start; close?: () => void }) {
