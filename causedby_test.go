@@ -35,6 +35,8 @@ func TestParseCausedBy(t *testing.T) {
 		{"an HTML entity is no PR", "Caused by &#39;x&#39;", nil, ""},
 		{"too long a number", "Caused by #12345678901", nil, ""},
 		{"zero", "Caused by #0", nil, ""},
+		{"the line ends at the line", "Caused by\n#241 is the next line", nil, ""},
+		{"indented, with Windows line ends", "Fix.\r\n  Caused by #8\r\n", []int{8}, causePR},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

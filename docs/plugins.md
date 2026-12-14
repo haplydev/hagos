@@ -44,6 +44,8 @@ At that time it fetches each repo and reads the new commits on origin's default 
 
 **Pictures from the PRs.** The digest finds the merged PRs from the commits (`Fix login (#41)`, `Merge pull request #41`) and asks GitHub, with `gh`, for their descriptions. The screenshots and videos people attached there are downloaded right away, since GitHub's links to them only work for a few minutes. They go on a page next to the summary, which shows it with its headings and bold, and links the PR numbers. Tapping the notification opens that page: on the Mac in the browser (with `terminal-notifier`), on the phone in the phone app, which also has a **Summary** button for the last one.
 
+**Work that needed fixing.** Under the summary, the digest lists each loop or plugin whose merged PRs often needed a fix later, from `hagos stats` (5 or more merged in the last 30 days, and a quarter or more of them named in a later fix's `Caused by` line): maybe those should open draft PRs only. With none, there is no such list.
+
 ```sh
 hagos digest                  # the last one, and when the next comes
 hagos digest send             # make and send one now (--dry-run: only print it)

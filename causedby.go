@@ -30,7 +30,7 @@ const (
 const causedByMax = 10
 
 var (
-	causedByLine = regexp.MustCompile(`(?im)^[\s>*_-]*caused by\b[*_:\s]*(.*)$`)
+	causedByLine = regexp.MustCompile(`(?im)^[ \t>*_-]*caused by\b[*_: \t]*(.*)$`)
 	// #241, owner/repo#241, https://github.com/owner/repo/pull/241
 	causedByRef = regexp.MustCompile(`(?i)(?:(?:https?://github\.com/)?([\w.-]+/[\w.-]+)(?:#|/pull/)|(?:^|[^\w/&])#)(\d{1,9})\b`)
 	slugRe      = regexp.MustCompile(`^[\w.-]+/[\w.-]+$`)
