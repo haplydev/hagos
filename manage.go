@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -859,16 +860,24 @@ func unpushedProblem(t *target, count string) string {
 	return fmt.Sprintf("%s commit(s) on %s made after PR #%d was merged", after, t.branch, pr.Number)
 }
 
+// ownFiles are the files Hagos writes in a worktree from the config: the
+// env file, copied files and [files].
+func ownFiles(cfg config.Config) []string {
+	out := []string{cfg.EnvFile}
+	out = append(out, cfg.Copy...)
+	for _, f := range config.SortedKeys(cfg.Files) {
+		out = append(out, f)
+	}
+	return slices.DeleteFunc(out, func(f string) bool { return f == "" })
+}
+
 // changedFiles lists uncommitted changes, leaving out files Hagos wrote
 // itself (env file, copied files, [files], .hagos/, and .agentctl: the old
 // name, a link to .hagos that an early build of the rename left in git's
 // sight, so gc took the worktree for one with work in it).
 func changedFiles(t *target) []string {
-	ours := map[string]bool{t.cfg.EnvFile: true}
-	for _, f := range t.cfg.Copy {
-		ours[f] = true
-	}
-	for f := range t.cfg.Files {
+	ours := map[string]bool{}
+	for _, f := range ownFiles(t.cfg) {
 		ours[f] = true
 	}
 	// Not git.Run(): it trims the output, and the leading space of " M file" matters.

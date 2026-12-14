@@ -115,8 +115,9 @@ When you made a change in one repo that others need too (the same workflow file 
 hagos fanout eng-123 --repos 'fetch,forms,devmoods/json-rpc'
 ```
 
-- Each repo gets new work with the first worktree's task, and its diff as an attached file: "Make the same change in this repo as PR … made in …". Where a repo is different, its agent does what fits there and says so in the PR.
-- The diff is what is in the worktree now, also what is not committed yet, so it works while the first one still runs. Once its PR is merged (or the worktree is removed, and the archive has its PR), it is the PR's diff, from `gh pr diff`. Up to 1 MB.
+- Each repo gets new work with the first worktree's diff as an attached file: "Make the same change in this repo as PR … made in …". Where a repo is different, its agent does what fits there and says so in the PR.
+- It also says what the first task was, from Hagos' own events (its `started` event, kept 30 days), not from the worktree's `.hagos/task.json`, which its agent can write. An issue goes as its ID only (`GitHub issue owner/repo#30`), as in a normal start: its title is someone else's text. A prompt you typed goes as background, not as instructions.
+- The diff is what is in the worktree now, also what is not committed yet (new files too), so it works while the first one still runs. Hagos' own files in the worktree (the env file, `copy` and `files`) are left out, also when the repo does not ignore them. Once its PR is merged (or the worktree is removed, and the archive has its PR), it is the PR's diff, from `gh pr diff`. Up to 1 MB.
 - The new work is the first worktree's children: labels `parent=<name>` and `fanout=<name>`. `hagos list` shows them under it, and `hagos wait --label parent=<name>` waits for all of them.
 - The starts go in the queue, all at once or none, and the watch service starts them when there is room (`max_agents`, `max_working`), so ten repos do not start ten agents at once. It needs the watch service.
 - Each branch is named as the first one's (with your `branch_prefix`).
