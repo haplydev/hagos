@@ -111,10 +111,10 @@ func SetOften(text string, o Often) (string, error) {
 	} else if front == "" {
 		return "", fmt.Errorf("it must start with the settings between %s lines", config.FrontMatter)
 	}
-	keep := []string{}
+	var keep []string
 	skip := "" // the end of a value that goes over more lines
 	for line := range strings.SplitSeq(strings.TrimRight(front, "\n"), "\n") {
-		if line == "" && front == "" {
+		if front == "" {
 			break
 		}
 		if skip != "" {

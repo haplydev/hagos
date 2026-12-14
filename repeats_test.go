@@ -254,3 +254,25 @@ func TestLoopSuggestMakesTheLoop(t *testing.T) {
 		t.Errorf("template:\n%s\nout:\n%s", data, out)
 	}
 }
+
+// An event names the repo by owner/name when it is on GitHub, which is
+// not its folder's name.
+func TestRepoOfEvent(t *testing.T) {
+	repos := t.TempDir()
+	repo := filepath.Join(repos, "folder")
+	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+		t.Skipf("git init: %v %s", err, out)
+	}
+	if out, err := exec.Command("git", "-C", repo, "remote", "add", "origin", "git@github.com:o/app.git").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	cfg := config.Config{ReposDirs: []string{repos}}
+	for _, name := range []string{"o/app", "folder"} {
+		if r, err := repoOfEvent(cfg, name); err != nil || r.Name != "folder" {
+			t.Errorf("%s: %+v, %v", name, r, err)
+		}
+	}
+	if _, err := repoOfEvent(cfg, "o/other"); err == nil || !strings.Contains(err.Error(), "o/other is not a repo on this machine") {
+		t.Errorf("o/other: %v", err)
+	}
+}

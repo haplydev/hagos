@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -258,14 +259,7 @@ func (a *app) loopSuggest(args []string) error {
 	case a.o.output != "":
 		return errors.New("-o json is for the list: hagos loop suggest -o json")
 	}
-	ev, err := eventByID(args[0])
-	if err != nil {
-		return err
-	}
-	if !handPrompt(ev) {
-		return fmt.Errorf("%s is not the start of a prompt you typed", args[0])
-	}
-	r, err := repoOfEvent(a.cfg, ev.Repo)
+	ev, r, err := repeatOf(a.cfg, args[0])
 	if err != nil {
 		return err
 	}
@@ -279,8 +273,8 @@ func (a *app) loopSuggest(args []string) error {
 	}
 	fmt.Print("> ")
 	line, _ := in.ReadString('\n')
-	n := 0
-	if _, err := fmt.Sscan(strings.TrimSpace(line), &n); err != nil || n < 1 || n > len(loop.OftenChoices) {
+	n, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil || n < 1 || n > len(loop.OftenChoices) {
 		return errors.New("nothing changed")
 	}
 	often, err := loop.NewOften(r, loop.OftenChoices[n-1], ev.At.Local())
@@ -326,23 +320,31 @@ func (a *app) loopSuggest(args []string) error {
 // loopRepeat is the prompt whose start id is, for the phone's New loop
 // sheet.
 func loopRepeat(cfg config.Config, id string) (phone.LoopRepeat, error) {
-	ev, err := eventByID(id)
-	if err != nil {
-		return phone.LoopRepeat{}, err
-	}
-	if !handPrompt(ev) {
-		return phone.LoopRepeat{}, fmt.Errorf("%s is not the start of a prompt you typed", id)
-	}
-	r, err := repoOfEvent(cfg, ev.Repo)
+	ev, r, err := repeatOf(cfg, id)
 	if err != nil {
 		return phone.LoopRepeat{}, err
 	}
 	return phone.LoopRepeat{Repo: r.Name, Name: loopNameFor(ev.Task.Text), Prompt: strings.TrimSpace(ev.Task.Text), At: ev.At}, nil
 }
 
+// repeatOf is the start of a prompt you typed with event id, and its repo
+// here.
+func repeatOf(cfg config.Config, id string) (pluginEvent, *git.Repo, error) {
+	ev, err := eventByID(id)
+	if err != nil {
+		return ev, nil, err
+	}
+	if !handPrompt(ev) {
+		return ev, nil, fmt.Errorf("%s is not the start of a prompt you typed", id)
+	}
+	r, err := repoOfEvent(cfg, ev.Repo)
+	return ev, r, err
+}
+
 // loopNameFor is a name for a loop made from prompt: its first words.
 func loopNameFor(prompt string) string {
-	return config.FirstNonEmpty(config.Slugify(strings.Join(strings.Fields(prompt)[:min(4, len(strings.Fields(prompt)))], " "), 30), "repeat")
+	words := strings.Fields(prompt)
+	return config.FirstNonEmpty(config.Slugify(strings.Join(words[:min(4, len(words))], " "), 30), "repeat")
 }
 
 // repoOfEvent is the repo here that an event's repo (owner/name, or the
@@ -354,12 +356,11 @@ func repoOfEvent(cfg config.Config, repo string) (*git.Repo, error) {
 			return git.Find(kr.Path)
 		}
 	}
-	for _, kr := range repos {
-		if !strings.Contains(repo, "/") {
-			break
-		}
-		if origin, err := git.RunCtx(kr.Path, "remote", "get-url", "origin"); err == nil && git.GitHubSlug(origin) == repo {
-			return git.Find(kr.Path)
+	if strings.Contains(repo, "/") {
+		for _, kr := range repos {
+			if origin, err := git.RunCtx(kr.Path, "remote", "get-url", "origin"); err == nil && git.GitHubSlug(origin) == repo {
+				return git.Find(kr.Path)
+			}
 		}
 	}
 	return nil, fmt.Errorf("%s is not a repo on this machine (looked in %s)", repo, strings.Join(cfg.ReposDirs, ", "))
