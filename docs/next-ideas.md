@@ -95,6 +95,8 @@ Later the agent can offer it: when it sees in `hagos repos` that other repos hav
 
 **Built on:** parent agents, `hagos repos`, `--repo`, the queue (ten repos do not start ten agents at once).
 
+Built in [#278](https://github.com/haplydev/hagos/issues/278): `hagos fanout` and the skill's offer (see [workflow.md](workflow.md#the-same-change-in-other-repos)). Not yet: the digest line.
+
 ## 6. A prompt you type again becomes a loop
 
 You started the component library review 7 times in two days. That is a loop that does not know it is one.

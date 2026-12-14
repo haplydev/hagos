@@ -35,7 +35,7 @@ var subcommands = map[string]bool{
 	"machine": true, "machines": true, "node": true, "feedback": true, "loop": true, "loops": true, "repos": true, "upload": true,
 	"queue": true, "digest": true, "ask": true, "plugin": true, "plugins": true, "prompt": true, "info": true, "show": true, "events": true, "usage": true,
 	"notify": true, "archive": true, "transcripts": true, "hooks": true, "resume": true, "wait": true, "setup": true, "logs": true,
-	"draft": true, "drafts": true,
+	"draft": true, "drafts": true, "fanout": true,
 }
 
 const cliUsage = `hagos - start coding agents in Herdr, one git worktree per task
@@ -133,6 +133,12 @@ Usage:
                                    (each is done, waits, or is gone), then
                                    list them; for an agent that started
                                    children (--timeout 2h; -o json)
+  hagos fanout [name] --repos a,b
+                                   the same change in other repos: each gets
+                                   new work with the worktree's task and its
+                                   diff as the example, as its children, from
+                                   the queue (name: also a removed worktree
+                                   with a PR; -n: only show it)
   hagos hooks token             the token a deploy tool sends to the watch
                                    service's POST /hooks/deploy; made the
                                    first time (--new: a new one)
@@ -246,7 +252,7 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew bool
-	branch, base, harness, model, effort, session, forceKind, repo, output, on, ship, since, job, claim, wip, timeout                                                                     string
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout                                                              string
 	args, attach                                                                                                                                                                          []string
 	labels                                                                                                                                                                                map[string]string
 	set                                                                                                                                                                                   map[string]any // -c
@@ -383,6 +389,8 @@ func parseArgs(argv []string) (options, error) {
 			o.wip, err = value()
 		case "-r", "--repo":
 			o.repo, err = value()
+		case "--repos": // hagos fanout
+			o.repos, err = value()
 		case "-H", "--harness", "-a", "--agent": // --agent is the old name
 			o.harness, err = value()
 			o.harness = harness.Name(o.harness)
@@ -623,6 +631,8 @@ func run(argv []string) error {
 			return a.list()
 		case "wait":
 			return a.waitCmd(o.args[1:])
+		case "fanout":
+			return a.fanoutCmd(o.args[1:])
 		case "repos":
 			return a.reposCmd()
 		case "go", "open":

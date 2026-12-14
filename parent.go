@@ -98,7 +98,12 @@ func (a *app) checkChildren(argv []string) error {
 	if !childStart(argv, a.o) {
 		return nil
 	}
-	me := parentName()
+	return a.childRoom(parentName(), 1)
+}
+
+// childRoom refuses adding more children to agent me when that takes it
+// over its max_children: live worktrees and queued starts.
+func (a *app) childRoom(me string, adding int) error {
 	// The parent's limit, from when it started: its worktree's own config
 	// or -c cannot raise it.
 	limit := a.cfg.MaxChildren
@@ -123,7 +128,10 @@ func (a *app) checkChildren(argv []string) error {
 			}
 		}
 	}
-	if len(kids) >= limit {
+	if len(kids)+adding > limit {
+		if len(kids) == 0 {
+			return fmt.Errorf("%s may start %d child agents (max_children = %d), not %d", me, limit, limit, adding)
+		}
 		return fmt.Errorf("%s has %d child agents already (max_children = %d): %s. Wait for them (hagos wait --label %s=%s) and remove the ones that are done first",
 			me, len(kids), limit, strings.Join(kids, ", "), parentLabel, me)
 	}
