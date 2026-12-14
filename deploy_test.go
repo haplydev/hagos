@@ -436,12 +436,19 @@ func TestDeployWaitsForTheMergedPRs(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() { (&deployRunner{}).drain(context.Background(), "o/app"); close(done) }()
-	time.Sleep(150 * time.Millisecond)
+	// Wait for the ask, not a fixed time: on a busy machine the deploy
+	// takes a while to get there.
+	asked := false
+	for deadline := time.Now().Add(5 * time.Second); !asked && time.Now().Before(deadline); {
+		if asked = prLooks.takeAsk("o/app"); !asked {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if !asked {
+		t.Fatal("the deploy did not ask for a look now")
+	}
 	if evs := loadEventQueue("fake"); len(evs) != 0 {
 		t.Fatalf("sent before the PRs were looked up: %+v", evs)
-	}
-	if !prLooks.takeAsk("o/app") {
-		t.Error("the deploy did not ask for a look now")
 	}
 	// A look that answered for another repo only is not enough.
 	now := time.Now()
