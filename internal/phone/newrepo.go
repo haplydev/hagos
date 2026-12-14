@@ -89,7 +89,7 @@ func CreateRepo(dir, name string) (path string, err error) {
 		// No signing: a key that asks for a passphrase would hang here.
 		{"-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Initial commit"},
 	} {
-		if _, err := git.Run(path, args...); err != nil {
+		if _, err := git.RunCtx(path, args...); err != nil {
 			return "", err
 		}
 	}
