@@ -204,3 +204,33 @@ func TestHTTPRedirectsToHTTPS(t *testing.T) {
 		t.Error("redirected a repo without https")
 	}
 }
+
+// variants.<repo>.local goes to Router.Variants, not to an app, and is not
+// a row of the index page.
+func TestVariantsRoute(t *testing.T) {
+	r := NewStaticRouter(map[string]Route{
+		"variants.myapp.local": {Host: "variants.myapp.local", Repo: "myapp", Variants: true},
+		"myapp.local":          {Host: "myapp.local", Repo: "myapp", Index: true},
+	}, nil)
+	do := func(host string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "http://"+host+"/pricing", nil)
+		req.RemoteAddr = "127.0.0.1:5000"
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := do("variants.myapp.local"); rec.Code != 404 {
+		t.Errorf("no handler: %d", rec.Code)
+	}
+	var got Route
+	r.Variants = func(w http.ResponseWriter, req *http.Request, rt Route) {
+		got = rt
+		fmt.Fprint(w, "variants of "+rt.Repo+" at "+req.URL.Path)
+	}
+	if rec := do("variants.myapp.local"); rec.Body.String() != "variants of myapp at /pricing" || rec.Header().Get(ProxyHeader) != "1" || !got.Variants {
+		t.Errorf("page: %d %q", rec.Code, rec.Body.String())
+	}
+	if body := do("myapp.local").Body.String(); strings.Contains(body, "variants.myapp.local") {
+		t.Errorf("the index lists the variants page:\n%s", body)
+	}
+}

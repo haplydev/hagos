@@ -210,6 +210,7 @@ _hagos() {
     'stats:merged PRs and how many needed a fix later'
     'wait:wait for agents with a label (children)'
     'fanout:the same change in other repos'
+    'variants:the same task a few ways, pick one side by side'
     'hooks:the token for the deploy hook'
     'plugin:plugins (Slack, ntfy, Whiteboard, digest, ask)'
     'notify:show a notification, from JSON on stdin (for plugins)'
@@ -301,6 +302,8 @@ _hagos() {
           _arguments $common '*--label[the work to wait for]:key=value:' '--timeout[give up after]:duration (8m, 2h):' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
         fanout)
           _arguments $common '--repos[the repos to make the change in]:repos (a,b):' '1:worktree:_hag_names' ;;
+        variants)
+          _arguments $common '1:action or how many:(list open pick 2 3 4 5)' '*:argument:' ;;
         plugin|plugins)
           _arguments $common '1:plugin:' '*:argument:' ;;
         queue)

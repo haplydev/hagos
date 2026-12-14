@@ -53,6 +53,7 @@ type Route struct {
 	DialRemote       func(ctx context.Context, port int) (net.Conn, error) // dials Machine when Machine != ""
 	Shared           bool                                                  // reached through tailscale serve (hagos share)
 	Pick             bool                                                  // a worktree, not the main checkout: its pages get the element picker (pick.go)
+	Variants         bool                                                  // variants.<repo>.local: the page of the repo's hagos variants (Router.Variants)
 }
 
 // Router serves local HTTP/HTTPS reverse-proxy requests and manages mDNS
@@ -63,6 +64,9 @@ type Router struct {
 	BranchOf func(dir string) string
 	// Pick takes the notes from the element picker. nil: no picker.
 	Pick PickFunc
+	// Variants serves the page of a repo's hagos variants, on a route
+	// with Variants. nil: no such page.
+	Variants func(w http.ResponseWriter, req *http.Request, rt Route)
 	// Owner is the Tailscale login of this Mac's user: on a share, only
 	// that user gets the picker. nil or "": nobody on a share.
 	Owner func() string
@@ -349,6 +353,15 @@ func (r *Router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		page(w, http.StatusOK, rt.Repo+" worktrees", r.table(rt.Repo, scheme(req)))
 		return
 	}
+	if rt.Variants {
+		if r.Variants == nil {
+			page(w, http.StatusNotFound, "No variants here", "")
+			return
+		}
+		w.Header().Set(ProxyHeader, "1")
+		r.Variants(w, req, rt)
+		return
+	}
 	r.serveApp(w, req, rt)
 }
 
@@ -426,7 +439,7 @@ func scheme(req *http.Request) string {
 func (r *Router) table(repo, scheme string) string {
 	var rows []string
 	for _, rt := range r.List() {
-		if rt.Index || (repo != "" && rt.Repo != repo) {
+		if rt.Index || rt.Variants || (repo != "" && rt.Repo != repo) {
 			continue
 		}
 		branch := "-"
