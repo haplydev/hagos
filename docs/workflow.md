@@ -107,6 +107,23 @@ An agent can split a big task: start a few agents with `hagos "<part of the task
 
 The Hagos skill tells agents when to split: only parts that do not touch the same files, each a task of its own.
 
+## The same change in other repos
+
+When you made a change in one repo that others need too (the same workflow file in four packages), `hagos fanout` does it in the others, from the first one as the example:
+
+```sh
+hagos fanout eng-123 --repos 'fetch,forms,devmoods/json-rpc'
+```
+
+- Each repo gets new work with the first worktree's task, and its diff as an attached file: "Make the same change in this repo as PR … made in …". Where a repo is different, its agent does what fits there and says so in the PR.
+- The diff is what is in the worktree now, also what is not committed yet, so it works while the first one still runs. Once its PR is merged (or the worktree is removed, and the archive has its PR), it is the PR's diff, from `gh pr diff`. Up to 1 MB.
+- The new work is the first worktree's children: labels `parent=<name>` and `fanout=<name>`. `hagos list` shows them under it, and `hagos wait --label parent=<name>` waits for all of them.
+- The starts go in the queue, all at once or none, and the watch service starts them when there is room (`max_agents`, `max_working`), so ten repos do not start ten agents at once. It needs the watch service.
+- Each branch is named as the first one's (with your `branch_prefix`).
+- Run it again with more repos: the ones that have it already (a worktree, or a start in the queue) are left out.
+- Repos are names from `hagos repos`, folders, or `owner/name` of a repo's origin on GitHub. `-n` shows the prompt and the repos, and queues nothing.
+- From an agent's tab it fans out that agent's own work only, and counts toward its `max_children`. The skill tells agents to offer it when other repos have the file they changed, not to run it.
+
 ## Destroy
 
 `hagos destroy eng-123` closes the Herdr workspace (which stops the agent), stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing; the Codex app-server is left alone, as agents in other worktrees use it, even when it was started from this one), runs `teardown`, removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` destroys anyway, but first saves that work as a commit in `refs/hagos/destroyed/<name>-<time>` in the repo, deleted after 30 days. destroy prints how to get it back (`git branch <branch> <ref>`). `--keep-branch` keeps the branch. It also stops a share.

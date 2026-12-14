@@ -208,6 +208,7 @@ _hagos() {
     'ask:answer a question about your code (the ask plugin)'
     'events:what happened to the work'
     'wait:wait for agents with a label (children)'
+    'fanout:the same change in other repos'
     'hooks:the token for the deploy hook'
     'plugin:plugins (Slack, ntfy, Whiteboard, digest, ask)'
     'notify:show a notification, from JSON on stdin (for plugins)'
@@ -295,6 +296,8 @@ _hagos() {
           _arguments $common '--since[only what came after]:cursor, time or how long ago:' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
         wait)
           _arguments $common '*--label[the work to wait for]:key=value:' '--timeout[give up after]:duration (8m, 2h):' '(-o --output)'{-o,--output}'[output format]:format:((json\:"for scripts"))' ;;
+        fanout)
+          _arguments $common '--repos[the repos to make the change in]:repos (a,b):' '1:worktree:_hag_names' ;;
         plugin|plugins)
           _arguments $common '1:plugin:' '*:argument:' ;;
         queue)
