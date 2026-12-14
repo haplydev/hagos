@@ -288,14 +288,15 @@ func (a *app) loopSuggest(args []string) error {
 		line, _ := in.ReadString('\n')
 		name = config.FirstNonEmpty(strings.TrimSpace(line), def)
 	}
-	if err := loop.CheckNew(r, name, helperHarness); err != nil {
+	deps := suggestDeps()
+	if err := loop.CheckNew(r, name, deps.HelperHarness); err != nil {
 		return err
 	}
 	often, err := loop.NewOften(r, name, loop.OftenChoices[n-1], ev.At.Local())
 	if err != nil {
 		return err
 	}
-	text, err := loop.DraftTemplate(context.Background(), r, name, strings.TrimSpace(ev.Task.Text), often, os.Stdout, suggestDeps())
+	text, err := loop.DraftTemplate(context.Background(), r, name, strings.TrimSpace(ev.Task.Text), often, os.Stdout, deps)
 	if err != nil {
 		return err
 	}
