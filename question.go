@@ -142,8 +142,12 @@ type askedAnswer struct {
 	Work string `json:"work"` // the prompt that starts work on it
 }
 
-// errNoAskPlugin is a question with no ask plugin to answer it.
-type errNoAskPlugin struct{ err error }
+// errNoAskPlugin is a question with no ask plugin to answer it. quiet:
+// you turned the plugin off, so the start need not say why it is work.
+type errNoAskPlugin struct {
+	err   error
+	quiet bool
+}
 
 func (e errNoAskPlugin) Error() string { return e.err.Error() }
 
@@ -159,7 +163,7 @@ var runAskPlugin = func(a *app, args ...string) ([]byte, error) {
 	command, _ := table["command"].(string)
 	path, err := pluginProgram("ask", command)
 	if err != nil {
-		return nil, errNoAskPlugin{err}
+		return nil, errNoAskPlugin{err: err}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), askWait)
 	defer cancel()
@@ -176,14 +180,14 @@ var runAskPlugin = func(a *app, args ...string) ([]byte, error) {
 }
 
 // errAlreadyShownAsk: the plugin printed its error to stderr already.
-var errAlreadyShownAsk = errors.New("the ask plugin gave no answer (its error is above)")
+var errAlreadyShownAsk = errors.New("the ask plugin failed (its error is above)")
 
 // answerQuestion answers the start's text with the ask plugin. At a
 // terminal it then offers to start work on the answer, or to ask more.
 // It gives errNoAskPlugin when the plugin is not installed.
 func (a *app) answerQuestion(in io.Reader, out io.Writer) error {
 	if on, ok := a.cfg.Plugins["ask"]["on"].(bool); ok && !on && !a.o.ask {
-		return errNoAskPlugin{errors.New("the ask plugin is off in the config ([plugins.ask] on = false)")}
+		return errNoAskPlugin{err: errors.New("the ask plugin is off in the config ([plugins.ask] on = false)"), quiet: true}
 	}
 	question := strings.TrimSpace(strings.Join(a.o.args, " "))
 	repo := a.o.repo

@@ -168,7 +168,8 @@ func TestAskPluginOff(t *testing.T) {
 	f.install(t, true)
 	cfg := config.Config{Plugins: map[string]map[string]any{"ask": {"on": false}}}
 	a := &app{o: options{args: []string{"is it used?"}}, cfg: cfg}
-	if err := a.answerQuestion(strings.NewReader(""), &bytes.Buffer{}); !errors.As(err, &errNoAskPlugin{}) || len(f.calls) != 0 {
+	var off errNoAskPlugin
+	if err := a.answerQuestion(strings.NewReader(""), &bytes.Buffer{}); !errors.As(err, &off) || !off.quiet || len(f.calls) != 0 {
 		t.Errorf("err %v, calls %q", err, f.calls)
 	}
 	a.o.ask = true

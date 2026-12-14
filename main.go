@@ -634,7 +634,9 @@ func run(argv []string) error {
 	if asking {
 		err := a.answerQuestion(os.Stdin, os.Stdout)
 		if noPlugin := (errNoAskPlugin{}); errors.As(err, &noPlugin) && !o.ask {
-			fmt.Fprintf(os.Stderr, "hagos: %v, so this starts work instead\n", err)
+			if !noPlugin.quiet {
+				fmt.Fprintf(os.Stderr, "hagos: %v, so this starts work instead\n", err)
+			}
 			return startWork(append([]string{"--work"}, argv...))
 		}
 		return err
