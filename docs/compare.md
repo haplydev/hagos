@@ -37,7 +37,7 @@ The most common first. ✓ = has it, empty = not found in its docs.
 | Scripted multi-agent workflows that can resume | ✓ | ✓ | | ✓ (labs) | parent agents + `hagos wait` |
 | Share a live session with others (guest link, multiplayer) | ✓ | | ✓ | ✓ | no (one fleet per person on purpose) |
 | Agent drives iOS Simulator or Android emulator | ✓ | ✓ | | ✓ | no (and we won't: the Simulator crashes the Mac) |
-| Go on by itself when a usage limit resets | | ✓ | ✓ | snooze only | `usage` knows the limits, does nothing with them |
+| Go on by itself when a usage limit resets | | ✓ | ✓ | snooze only | budget plugin pauses and resumes loops; a stopped agent is not told to go on |
 | One task across several repos (a worktree in each, one branch) | | ✓ | ✓ (beta) | | no |
 | Secrets the agent asks for, kept out of the history (1Password, TOTP) | ✓ | | | ✓ | no |
 | Saved browser logins for the agent | ✓ | ✓ | | ✓ | no |
@@ -53,10 +53,10 @@ Only Devin: Bots that own a goal (with their own memory and triggers), Oncall th
 
 Each one fits what Hagos already has, needs no GUI app, and none was parked before.
 
-1. **Go on after a usage limit.** `hagos usage` already reads the limits of Claude Code, Codex and Antigravity. When an agent stops on a limit, the watch service sends it "go on" when the limit resets, and the queue holds new starts until then. Small, and saves the night loops.
+1. **Go on after a usage limit.** The `budget` plugin already reads the limits (`hagos usage -o json`), pauses the loops near a limit and resumes them when it resets. What is missing: send "go on" to an agent that stopped on a limit, and hold queue starts until the reset. Build it in `budget` (check if holding the queue needs a change in core), not as a second limit watcher in the watch service.
 2. **Pick an element, send it to the agent.** The `.local` proxy already sits in front of every worktree's app. It can add a small script in dev: click an element, write a note, and Hagos sends the agent its HTML, CSS, a screenshot and the URL (`hagos prompt`). Works in any browser and on the phone, through `hagos share`.
 3. **Comment on diff lines.** A diff page in the phone and web app, with comments that go to the agent as one prompt, like the PR comments `hagos feedback` already sends. First check if `hunk` can take comments; then it lives in the Herdr tab.
-4. **Checkpoints and rewind.** Before each turn, save the worktree to a private ref (`refs/hagos/<slug>/<turn>`). `hagos rewind <slug> [turn]` puts the files back; the chat stays, the agent is told. The watch service sees an agent go from idle to working, but by polling, so the first edits of a turn can come before it; a Claude Code `UserPromptSubmit` hook would save the ref at the exact moment.
+4. **Checkpoints and rewind.** Before each turn, save the worktree to a private ref (`refs/hagos/checkpoints/<slug>/<turn>`, its own prefix, away from `refs/hagos/wip/` and `refs/hagos/destroyed/`). `hagos rewind <slug> [turn]` puts the files back; the chat stays, the agent is told. The watch service sees an agent go from idle to working, but by polling, so the first edits of a turn can come before it; a Claude Code `UserPromptSubmit` hook would save the ref at the exact moment.
 5. **MCP server.** `hagos mcp` wraps start, list, prompt, wait and ship, so Claude, ChatGPT or another agent can run work on the hub. It is the CLI with JSON we have, behind a new door.
 6. **Stacked PRs.** `hagos ship --stack`: a child branch from the parent's branch, and `gc` rebases the next one when the bottom PR merges.
 7. **One task in several repos.** A worktree in each repo on one branch, one agent, one PR per repo linked to each other. Ripple does the same in steps today; this is for changes that must land together.
