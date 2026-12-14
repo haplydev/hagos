@@ -214,6 +214,8 @@ Examples:
                                    issue-30, owner/repo#30, an issue URL)
   hagos https://linear.app/...  issue by URL
   hagos "fix the flaky test"    free text prompt
+  hagos "is X still used?"      a question: answered from the code, no
+                                   worktree; then d starts work on it
   hagos --here ENG-123          work in the current checkout, no worktree
 
 Options:
@@ -248,6 +250,10 @@ Options:
   --label KEY=VALUE   a mark of your own on the work, which list -o json and
                       the events give back (repeat for more)
   --no-setup          skip the configured setup commands
+  --ask, --work       answer the prompt as a question (no worktree), or start
+                      work on it. Without them, a question you type (one
+                      sentence ending in ?, starting with does, is, what,
+                      where ...; not can, should, why, how) is answered
   -n, --dry-run       show what would happen
   --force             (destroy) also when there are uncommitted or unpushed changes (saved in a ref first);
                       (ship) replace a PR text that was edited on GitHub with .hagos/pr.md
@@ -264,11 +270,11 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 `
 
 type options struct {
-	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout                                                              string
-	args, attach                                                                                                                                                                          []string
-	labels                                                                                                                                                                                map[string]string
-	set                                                                                                                                                                                   map[string]any // -c
+	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work bool
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout                                                                         string
+	args, attach                                                                                                                                                                                     []string
+	labels                                                                                                                                                                                           map[string]string
+	set                                                                                                                                                                                              map[string]any // -c
 }
 
 var labelKeyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`)
@@ -346,6 +352,10 @@ func parseArgs(argv []string) (options, error) {
 			o.wait = true
 		case "--detach":
 			o.detach = true
+		case "--ask":
+			o.ask = true
+		case "--work":
+			o.work = true
 		case "--new":
 			o.renew = true
 		case "--since":
@@ -490,8 +500,15 @@ func run(argv []string) error {
 	if err != nil {
 		return err
 	}
+	// A question gets an answer, not a worktree (question.go).
+	asking, err := o.answers()
+	if err != nil {
+		return err
+	}
 	// A start inside an agent's worktree is that agent's child.
-	if child, err := childArgs(argv, o); err != nil {
+	if child, err := childArgs(argv, o); asking {
+		// An answer is no child: it starts no agent.
+	} else if err != nil {
 		return err
 	} else if len(child) != len(argv) {
 		argv = child
@@ -616,6 +633,16 @@ func run(argv []string) error {
 		return err
 	}
 	a := &app{o: o, r: r, cfg: cfg, h: mux.New(cfg.Backend, o.session)}
+	if asking {
+		err := a.answerQuestion(os.Stdin, os.Stdout)
+		if noPlugin := (errNoAskPlugin{}); errors.As(err, &noPlugin) && !o.ask {
+			if !noPlugin.quiet {
+				fmt.Fprintf(os.Stderr, "hagos: %v, so this starts work instead\n", err)
+			}
+			return startWork(append([]string{"--work"}, argv...))
+		}
+		return err
+	}
 	// Drafts are only written down: no herdr, no agent.
 	if len(o.args) > 0 && o.args[0] == "draft" {
 		return a.draftAdd(o.args[1:])

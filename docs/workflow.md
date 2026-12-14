@@ -25,6 +25,29 @@ Running `hagos ENG-123` again reuses the worktree and points you to the running 
 
 **GitHub issues** of the repo you are in: `hagos github 30`, `gh 30`, `issue 30`, `gh-30`, `issue-30`, `#30` (quote it in bash: `'#30'`), or just `30` alone. Another repo's: `owner/repo#30` or the issue URL, which also picks the repo when you are outside one. `--github` makes a bare number an issue even with text after it. The branch gets the issue title (`you/gh-30-login-fails-on-safari`), the agent reads the issue with `gh issue view 30 --comments`, and `ship` writes `Fixes #30` in the PR, so GitHub closes the issue when it merges. `issue-30` and `gh-30` stay Linear or Sentry IDs when `ISSUE` or `GH` is in `linear_teams` or `sentry_projects`.
 
+## Questions
+
+A question you type gets an answer, not a worktree:
+
+```
+$ hagos "does our homebrew install add both the cli and the mac app?"
+A question: answering it from myapp without a worktree (hagos --work starts work instead).
+Looking in myapp…
+
+Yes. ...
+
+Read in myapp (origin/main at 3f2a1b9).
+
+d: do it (start work on this)  ·  or type a follow-up question  ·  Enter: done
+>
+```
+
+The [ask plugin](plugins.md#ask) answers it, from a read-only copy of the repo's default branch: no branch, ports or Herdr workspace. Outside a repo (and without `--repo`) it looks in the repos that fit. Then `d` starts work as `hagos --work` would, with the question and the answer as the prompt, and a line you type asks more in the same thread. The answer is also on the phone app's **Ask** page, with **Do it** and **Ask more** buttons.
+
+A prompt counts as a question when it is one sentence that ends with `?` and starts with does, do, did, is, are, was, has, have, where, what, which, who or when (and their `n't` forms). "What if" and "what about" do not count. Neither does a question that starts with can, could, should, would, will, why or how: "can we make X faster?" and "why did the build fail?" most often ask for work, so they start work as before. Only a prompt you type at a terminal counts (not an agent's, also when its harness gives it a terminal), with no option that is for work (`-b`, `--here`, `--ship`, `--detach`, `-c`, `--label`, `--on`, `-H`, `-m`, ...). Loops, plugins, the queue and the phone app's start always start work.
+
+`--ask` answers any prompt; `--work` starts work on a question. `--ask -o json` prints the plugin's answer as JSON, and `-n` says what it would do. When the ask plugin is not installed, a question starts work, and says so. With `on = false` in `[plugins.ask]` it starts work without a word (`--ask` still asks). An answer gets work once: `d` and the phone's **Do it** do not both start it. An answer that needs to run something ("why do the tests fail on my machine?") says so: start work on it with `d`.
+
 ## From anywhere
 
 You don't have to `cd` into a repo first. Outside a repo, Hagos picks one like this:

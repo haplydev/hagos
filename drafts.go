@@ -235,7 +235,7 @@ func (a *app) draftStart(db *sql.DB, argv []string, id int) error {
 		if err != nil {
 			return err
 		}
-		return runHagos(append(draftStartOptions(argv, id), start...))
+		return runHagos(append(draftOptions(argv, id), start...))
 	}
 	d, err := draft.Take(db, id)
 	if err != nil {
@@ -243,7 +243,7 @@ func (a *app) draftStart(db *sql.DB, argv []string, id int) error {
 	}
 	start, err := draftArgs(d, a.o.repo == "")
 	if err == nil {
-		err = runHagos(append(draftStartOptions(argv, id), start...))
+		err = runHagos(append(draftOptions(argv, id), start...))
 	}
 	if err != nil {
 		if rerr := draft.Restore(db, d); rerr != nil {
@@ -280,6 +280,12 @@ func draftArgs(d draft.Draft, withRepo bool) ([]string, error) {
 		task[1] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(d.Text), task[0]))
 	}
 	return args, nil
+}
+
+// draftOptions are the options of a draft's start: --work, as you start
+// it to work on it, also when it is a question, and draftStartOptions.
+func draftOptions(argv []string, id int) []string {
+	return append([]string{"--work"}, draftStartOptions(argv, id)...)
 }
 
 // draftStartOptions is argv without "drafts start <n>" and the output

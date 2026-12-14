@@ -79,6 +79,8 @@ It belongs in this list as it fits the same pattern as 2: Hagos runs the app for
 
 **Check first:** some questions need to run things ("I fail to run the tests locally, why?"). Those need a worktree. Let the answering agent say "I need to run this; start work?" and use the **Do it** button.
 
+Built in [#277](https://github.com/haplydev/hagos/issues/277) (see [workflow.md](workflow.md#questions)). Questions that start with can, should, why or how start work, as they most often ask for it. Not yet: a notification when the answer is done, and an answer as a draft.
+
 ## 5. The same change in many repos, from one example
 
 Four times you typed "Move @devmoods/X from its own Release and Publish workflows to the reusable workflows", one per package. Each agent found its own way.
