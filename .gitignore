@@ -29,3 +29,5 @@ xcuserdata/
 /ios/*.ipa
 /ios/*.dSYM.zip
 *.p8
+
+/phone/node_modules/

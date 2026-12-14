@@ -27,7 +27,7 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 - `hagos queue start 4` starts #4 now, in your terminal, also when the machine is full. `--now` does the same when you start work: `hagos --now "add dark mode"`.
 - `hagos queue rm 4` drops it (`rm --all`: all of them).
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
-- On the phone, work that went in the queue shows `in queue`, not `started`.
+- On the phone, work that went in the queue shows `Queued`.
 
 **Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and takes its turn with the other work, so a full machine starts nothing more, whatever started it. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.
 

@@ -247,7 +247,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	m := http.NewServeMux()
 	if rm.deps.StaticFS != nil {
-		m.Handle("GET /", http.FileServerFS(rm.deps.StaticFS))
+		m.Handle("GET /", staticFiles(rm.deps.StaticFS))
 	}
 	m.HandleFunc("GET /api/state", rm.handleState)
 	// An agent on another machine (pane@machine) is that machine's to answer.

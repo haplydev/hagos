@@ -1,0 +1,210 @@
+package phone
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Drive the built page on a small phone. Mock fetch in the page so a
+// failed start, duplicate submit and retry always happen in that order.
+const mobileStub = `<script>
+const mobilePosts = [];
+let failStart = true;
+let failReply = true;
+let finishReply;
+const repo = "owner/" + "long-repo-name-".repeat(12);
+const agent = {name:"question", repo, pane:"w1:p1@mac", status:"blocked", kind:"codex", pr:"https://example.com", prNumber:52};
+const state = {agents:[agent,{name:"test",repo:"other",pane:"w2:p1",status:"working",main:true}],
+  repos:[repo,"other"], kinds:["codex","claude-code"], choices:{codex:{models:["gpt"],efforts:["high"]}},
+  harness:"codex", machines:["vm-1"], gh:true, jobs:[], loops:[], drafts:[]};
+window.fetch = async (path, opts) => {
+  const answer = body => new Response(JSON.stringify(body));
+  if(opts.method === "POST"){
+    mobilePosts.push([path,JSON.parse(opts.body)]);
+    if(path==="api/start" && failStart){failStart=false;return new Response("Try later",{status:503})}
+    if(path.endsWith("/prompt") && failReply){failReply=false;return new Response("Try later",{status:503})}
+    if(path.endsWith("/prompt")&&mobilePosts.at(-1)[1].text==="slow reply")await new Promise(r=>finishReply=r);
+    return answer({message:"ok"});
+  }
+  if(path==="api/state")return answer(state);
+  if(path==="api/gc")return answer({remove:[{repo:"other",name:"old",why:"merged",path:"/old"}], keep:[{repo:"other",name:"live",why:"working",path:"/live"}]});
+  if(path==="api/merged")return answer({prs:[]});
+  if(path==="api/issues/counts")return answer({repos:[{repo,open:2}]});
+  if(path.startsWith("api/issues?"))return answer({issues:[{number:18,title:"Fix <img> styles",pane:agent.pane},{number:19,title:"Fix another"}]});
+  if(path.endsWith("/screen"))return answer({lines:[{runs:[{t:"ready"}]}]});
+  if(path.endsWith("/pr"))return answer({title:"Review",number:52,html:"<p>Hello</p>"});
+  if(path.endsWith("/commands"))return answer({commands:[{name:"plan",about:"Make a plan"}]});
+  return new Response("Unexpected request",{status:400});
+};
+</script>`
+
+const mobileCheck = `<script>
+(async () => {
+  const $ = s => document.querySelector(s);
+  const wait = ms => new Promise(r => setTimeout(r,ms));
+  const check = (ok,what) => { if(!ok) throw new Error(what); };
+  const until = async (fn,what) => {
+    for(let i=0;i<150;i++){ if(fn())return; await wait(20); }
+    throw new Error("Timed out waiting for "+what);
+  };
+  const input = async (s,value) => {
+    const el=$(s);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value").set.call(el,value);
+    el.dispatchEvent(new Event(el.tagName==="SELECT"?"change":"input",{bubbles:true}));
+    await wait(10);
+  };
+  const click = async s => {
+    await until(()=>$(s)&&!$(s).disabled,s);
+    $(s).click();await wait(30);
+  };
+  const result=document.createElement("pre");
+  result.id="mobile-result";
+  try{
+    await until(()=>$(".agent"),"agents");
+    check($("#agentCount").textContent==="1","main checkout counted");
+    await click(".filters .blocked");
+    check(document.querySelectorAll(".agent").length===1&&$(".agent.blocked"),"blocked filter");
+    await click(".toggle");
+    check($(".toggle").ariaExpanded==="false","cannot collapse a filtered group");
+    await click(".filters .all");
+    await click('[aria-label="Search agents"]');
+    await input(".search input","wont-match");
+    check(!$(".agent"),"search did not filter");
+    await click('[aria-label="Close search"]');
+    await input("#task","Ship me");
+    await input("#repo",repo);
+    await click("#tuneBtn");
+    await input("#model","gpt"); await input("#effort","high"); await input("#machine","vm-1");
+    await click("#ship");
+    for(const sel of ["#home",".wrap",".card",".tools",".fields"]){
+      const el=$(sel);check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);
+    }
+    $("#new").requestSubmit();$("#new").requestSubmit();
+    await wait(100);
+    check(mobilePosts.length===1&&$("#task").value==="Ship me"&&!$("#start").disabled,"failed start lost text or submitted twice");
+    await click("#start");
+    await until(()=>$("#task").value==="","retry to finish");
+    const start=mobilePosts[1][1];
+    check(start.text==="Ship me"&&start.repo===repo&&start.ship&&start.model==="gpt"&&start.effort==="high"&&start.machine==="vm-1","wrong options "+JSON.stringify(start));
+    await click("#issues");
+    await click("#issuesRepos a");
+    await click('[data-issue="19"]');
+    check($("#startTask").value.trim()==="#19","wrong issue");
+    await click("#startSheet .close");
+    await click("#issuesList a[href^='#a/']");
+    await until(()=>$("#screen")?.textContent.includes("ready"),"screen");
+    await input("#msg","/src/x");
+    await click("#slash");
+    await click("#sheetBox button:nth-child(2)");
+    check($("#msg").value==="/plan /src/x","command ate a path");
+    await click("#send");
+    check($("#msg").value==="/plan /src/x","failed reply lost text");
+    await click("#aLink a");
+    await until(()=>$("#prText")?.textContent==="Hello","PR");
+    await click("#prBack");
+    await until(()=>!$("#prView"),"back to terminal");
+    check(document.querySelectorAll("#agentView").length===1&&!$("#agentView").inert&&$("#msg").value==="/plan /src/x","back left a duplicate terminal or dropped reply");
+    await click("#send");
+    await until(()=>!$("#msg").value,"reply");
+    await click(".keyboardToggle");
+    check($(".keyboardToggle").ariaExpanded==="true","keypad did not expand");
+    await click('[data-key="shift+left"]');
+    const [path,body]=mobilePosts.at(-1);
+    check(path==="api/agents/w1%3Ap1%40mac/keys"&&body.keys[0]==="shift+left","wrong remote key");
+    // Paste an actual image, with no text. The agent gets JPEG bytes.
+    const canvas=document.createElement("canvas");
+    canvas.width=3; canvas.height=2;
+    const bytes=Uint8Array.from(atob(canvas.toDataURL().split(",")[1]),c=>c.charCodeAt(0));
+    const clip=new DataTransfer();
+    clip.items.add(new File([bytes],"screenshot.png",{type:"image/png"}));
+    $("#msg").dispatchEvent(new ClipboardEvent("paste",{clipboardData:clip,bubbles:true,cancelable:true}));
+    await until(()=>$("#msgPhotos img"),"photo");
+    await click("#send");
+    const reply=mobilePosts.at(-1)[1];
+    check(!reply.text&&reply.photos?.[0].data.startsWith("/9j/")&&!$("#msgPhotos"),"photo-only reply");
+    await click("#back");
+    await until(()=>$("#issuesList"),"back to issues");
+    await click("#issuesBack");
+    await until(()=>$("#issuesRepos"),"back to repos");
+    await click("#issuesBack");
+    await until(()=>!$("#issuesView")&&!$("#home").inert,"home");
+    const count=mobilePosts.length;
+    await click("#gc");
+    check($("#sheet").textContent.includes("live")&&$("#sheet").textContent.includes("old"),"missing cleanup preview");
+    await click("#sheetNo");
+    check(mobilePosts.length===count,"cancel sent cleanup");
+    await click("#gc");
+    await click("#sheetBox button");
+    check(mobilePosts.at(-1)[0]==="api/gc"&&mobilePosts.at(-1)[1].paths.join(",")==="/old","wrong cleanup paths");
+    await click(".agent.working");
+    await click('[data-key="esc"]');
+    check($("#sheet")?.textContent.includes("Interrupt"),"no interrupt warning");
+    await click("#sheetNo");
+    await click("#more");
+    check(!$("#shipIt")&&!$("#sheetBox").textContent.includes("Destroy"),"destructive actions for main");
+    await click("#sheetNo");
+    await input("#msg","slow reply");
+    await click("#send");
+    await click("#back");
+    await until(()=>!$("#agentView"),"back while sending");
+    await click(".agent.working");
+    check($("#send").disabled,"duplicate submit allowed after returning to the pane");
+    await input("#msg","my next reply");
+    finishReply();
+    await until(()=>!$("#send").disabled,"send to finish");
+    check($("#msg").value==="my next reply"&&localStorage.getItem("draft:w2:p1")==="my next reply","old send lost the next draft");
+    result.textContent="ok";
+  }catch(e){result.textContent=String(e)+" at "+location.hash}
+  document.body.append(result);
+})();
+</script>`
+
+func TestMobileWorkAndNavigation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts Chrome")
+	}
+	bin := findChrome()
+	if bin == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("no Chrome or Chromium on this CI runner")
+		}
+		t.Skip("no Chrome or Chromium on this machine")
+	}
+	page, err := os.ReadFile("../../phone/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := strings.Replace(string(page), "<head>", "<head>"+mobileStub, 1)
+	app = strings.Replace(app, "</body>", mobileCheck+"</body>", 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, app)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=320,640", "--force-prefers-reduced-motion", "--virtual-time-budget=16000", "--dump-dom", srv.URL+"/").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?s)<pre id="mobile-result">(.*?)</pre>`).FindSubmatch(out)
+	if m == nil {
+		t.Fatal("no mobile test result")
+	}
+	if got := html.UnescapeString(string(m[1])); got != "ok" {
+		t.Error(got)
+	}
+}

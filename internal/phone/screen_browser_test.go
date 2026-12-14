@@ -60,7 +60,7 @@ const screenCheck = `<script>
   const out = {};
   try {
     location.hash = "#a/" + encodeURIComponent("w1:p1@vm-1");
-    for (let i = 0; i < 200 && !document.getElementById("screen").textContent.includes("fine"); i++) await wait(50);
+    for (let i = 0; i < 200 && !document.getElementById("screen")?.textContent.includes("fine"); i++) await wait(50);
     await wait(300);
     out.first = check();
     location.hash = "";
@@ -72,7 +72,7 @@ const screenCheck = `<script>
     // The agent's links in the header, and its PR view.
     out.header = [...document.querySelectorAll("#aLink a")].map(a => a.getAttribute("href"));
     location.hash = "#a/" + encodeURIComponent("w1:p1@vm-1") + "/pr";
-    for (let i = 0; i < 200 && !document.getElementById("prText").textContent.includes("ok-pr"); i++) await wait(50);
+    for (let i = 0; i < 200 && !document.getElementById("prText")?.textContent.includes("ok-pr"); i++) await wait(50);
     const v = document.getElementById("prView");
     out.pr = {
       pwned: window.pwned ?? null,

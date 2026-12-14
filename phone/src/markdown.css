@@ -1,0 +1,146 @@
+.md {
+  max-width: 720px;
+  margin: 0 auto;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.md,
+.md * {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md details,
+.md markdown-accessiblity-table,
+.md > table {
+  margin: 0 0 12px;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  display: block;
+  margin: 22px 0 8px;
+  color: var(--text);
+  font-weight: 700;
+  text-transform: none;
+  letter-spacing: 0;
+  line-height: 1.25;
+}
+.md h1 {
+  font-size: 20px;
+}
+.md h2 {
+  font-size: 18px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.md h3 {
+  font-size: 16px;
+}
+.md h4 {
+  font-size: 15px;
+}
+.md ul,
+.md ol {
+  padding-left: 22px;
+}
+.md li + li {
+  margin-top: 3px;
+}
+.md .contains-task-list {
+  list-style: none;
+  padding-left: 4px;
+}
+.md img,
+.md video {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+.md img {
+  cursor: zoom-in;
+}
+.md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 85%;
+  padding: 0.1em 0.35em;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.md pre {
+  padding: 10px 12px;
+  overflow: auto;
+  font-size: 12.5px;
+  line-height: 1.45;
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+.md pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+.md blockquote {
+  padding: 0 12px;
+  color: var(--dim);
+  border-left: 3px solid var(--line-strong);
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 18px 0;
+}
+.md markdown-accessiblity-table {
+  display: block;
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.md th,
+.md td {
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  vertical-align: top;
+}
+.md th {
+  background: var(--card);
+  text-align: left;
+}
+.md summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.md .pl-md {
+  color: var(--bad);
+}
+.md .pl-mi1 {
+  color: var(--done);
+}
+.md .pl-c {
+  color: var(--faint);
+}
+.md .pl-k {
+  color: var(--bad);
+}
+.md .pl-s,
+.md .pl-pds {
+  color: var(--blocked);
+}
+.md .pl-en,
+.md .pl-c1 {
+  color: var(--accent);
+}

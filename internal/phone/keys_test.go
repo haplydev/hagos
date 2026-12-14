@@ -1,10 +1,10 @@
 package phone
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -67,22 +67,21 @@ func TestHandleKeys(t *testing.T) {
 
 // Every button in the phone's key bar is a key the server lets through.
 func TestKeyBarKeysAllowed(t *testing.T) {
-	page, err := os.ReadFile("../../phone/index.html")
+	data, err := os.ReadFile("../../phone/src/keys.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := regexp.MustCompile(`(?m)^const KEYS = (.*);$`).FindSubmatch(page)
-	if line == nil {
-		t.Fatal("no const KEYS line in phone/index.html")
+	var keys [][2]string
+	if err := json.Unmarshal(data, &keys); err != nil {
+		t.Fatal(err)
 	}
-	keys := regexp.MustCompile(`\["[^"]*", "([^"]*)"\]`).FindAllSubmatch(line[1], -1)
 	if len(keys) < 2 {
-		t.Fatalf("found %d keys in %s", len(keys), line[1])
+		t.Fatalf("found %d keys in %s", len(keys), data)
 	}
 	var got []string
 	for _, k := range keys {
-		got = append(got, string(k[1]))
-		if !phoneKeys[string(k[1])] {
+		got = append(got, k[1])
+		if !phoneKeys[k[1]] {
 			t.Errorf("the key bar has %q, which the server does not allow", k[1])
 		}
 	}

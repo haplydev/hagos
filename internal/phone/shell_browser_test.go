@@ -68,8 +68,10 @@ const shellCheck = `<script>
     $("#conn").classList.remove("show");
     $("#hubName").textContent = name;
     $("#dockMore").click();
+    await wait(0);
     out.more = [...document.querySelectorAll("#sheetBox > button")].map(b => b.textContent);
     $("#sheetNo").click();
+    await wait(0);
     $("#hubs").click();
     location.hash = "#a/" + encodeURIComponent("w1:p1");
     await wait(3000);

@@ -39,13 +39,15 @@ const draftsCheck = `<script>
     };
     const task = $("#task");
     task.value = "what I was typing";
-    task.dispatchEvent(new Event("input"));
+    task.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(0);
     out.bulbOn = !$("#saveDraft").disabled;
     box.querySelector('[data-draft="1"]').click();
     for (let i = 0; i < 100 && task.value !== "plain idea"; i++) await wait(50);
     out.loaded = { task: task.value, repo: $("#repo").value, on: !!box.querySelector('[data-draft="1"].on') };
     task.value = "plain idea, better";
-    task.dispatchEvent(new Event("input"));
+    task.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(0);
     $("#saveDraft").click();
     for (let i = 0; i < 100 && task.value !== ""; i++) await wait(50);
     out.saved = { task: task.value };

@@ -1,0 +1,589 @@
+import { Button, Input, Select, Switch } from "@devmoods/ui";
+import { useEffect, useState } from "react";
+import {
+  LuArrowUp,
+  LuChevronDown,
+  LuCircleDot,
+  LuFolderGit2,
+  LuFolderPlus,
+  LuHistory,
+  LuLightbulb,
+  LuSlidersHorizontal,
+  LuX,
+} from "react-icons/lu";
+import { api, RequestError, useAction } from "./api";
+import { ago, store, type Start, type Hub, type Draft } from "./model";
+import { Failure, Sheet, useHub, useUI, type Option } from "./ui";
+import { usePhotos, useTextarea } from "./photos";
+import { calm } from "./platform";
+
+const oldKinds = new Map([
+  ["claude", "claude-code"],
+  ["pi", "pi-coding-agent"],
+  ["agy", "antigravity"],
+]);
+const kindName = (agent: string) => oldKinds.get(agent) || agent;
+const available = (items: string[] | undefined, value: string) => (items?.includes(value) ? value : "");
+const options = (items: string[]) =>
+  items.map((i) => (
+    <option key={i} value={i}>
+      {i}
+    </option>
+  ));
+interface Picks {
+  agent: string;
+  model: string;
+  effort: string;
+  machine: string;
+}
+interface Past extends Picks {
+  repo: string;
+  text: string;
+  at: string;
+  ship?: boolean;
+}
+function preferred(state: Hub, agent = kindName(store.get("kind")) || state.harness): Picks {
+  agent = available(state.kinds, agent) || available(state.kinds, state.harness) || state.kinds[0] || "";
+  return {
+    agent,
+    model: store.get("model:" + agent),
+    effort: store.get("effort:" + agent),
+    machine: store.get("machine"),
+  };
+}
+function valid(state: Hub, p: Picks) {
+  const agent = available(state.kinds, p.agent) || preferred(state).agent;
+  const choices = state.choices?.[agent];
+  return {
+    agent,
+    model: available(choices?.models, p.model),
+    effort: available(choices?.efforts, p.effort),
+    machine: available(state.machines, p.machine),
+  };
+}
+function useTuning(state: Hub, main: boolean) {
+  const [raw, set] = useState(() => preferred(state));
+  const [open, expand] = useState(false);
+  const [ship, toggle] = useState(() => main && store.get("ship") === "1");
+  const picks = valid(state, raw);
+  const { agent, model, effort, machine } = picks;
+  const { models, efforts } = state.choices?.[agent] || {};
+  function setShip(value: boolean) {
+    toggle(value);
+    store.set("ship", value ? "1" : "");
+  }
+  const summary = [
+    agent !== state.harness && agent,
+    model,
+    effort,
+    machine && "on " + machine,
+    ship && "PR",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const id = (s: string) => (main ? s : "start" + s[0].toUpperCase() + s.slice(1));
+  function select(name: keyof Picks, label: string, items: string[] | undefined, def?: string) {
+    if (!items?.length) return null;
+    return (
+      <Select
+        label={label}
+        id={id(name === "agent" ? "kind" : name)}
+        value={picks[name]}
+        onChange={(e) => {
+          const value = e.target.value;
+          set(name === "agent" ? { ...preferred(state, value), machine } : { ...picks, [name]: value });
+        }}
+      >
+        {def && <option value="">{def}</option>}
+        {options(items)}
+      </Select>
+    );
+  }
+  function remember() {
+    store.set("kind", agent);
+    store.set("model:" + agent, model);
+    store.set("effort:" + agent, effort);
+    store.set("machine", machine);
+  }
+  return {
+    picks,
+    ship: main ? ship : undefined,
+    remember,
+    reuse: (h: Past) => {
+      set({ ...h, agent: available(state.kinds, kindName(h.agent)) || agent });
+      if (h.ship !== undefined) setShip(h.ship);
+    },
+    button: (
+      <button
+        className={"icon tune" + (summary ? " picked" : "")}
+        type="button"
+        id={id("tuneBtn")}
+        aria-label="Harness and model"
+        aria-expanded={open}
+        onClick={() => expand(!open)}
+      >
+        <LuSlidersHorizontal />
+      </button>
+    ),
+    fields: open ? (
+      <div className="fields" id={id("tune")}>
+        {select("agent", "Harness", state.kinds)}
+        {select("model", "Model", models, "Default model")}
+        {select("effort", "Effort", efforts, "Default effort")}
+        {select("machine", "Machine", state.machines, "Any machine")}
+        {main && (
+          <Switch
+            id="ship"
+            labelPosition="start"
+            checked={ship}
+            onChange={(e) => setShip(e.currentTarget.checked)}
+          >
+            Open a PR when done
+          </Switch>
+        )}
+      </div>
+    ) : (
+      summary && (
+        <button className="summary" type="button" onClick={() => expand(true)}>
+          {summary}
+        </button>
+      )
+    ),
+  };
+}
+
+async function saveDraft(text: string, draft?: Draft) {
+  if (draft) {
+    try {
+      return await api("api/drafts/" + draft.id, { text, repo: draft.repo || "" });
+    } catch (e) {
+      if (!(e instanceof RequestError && e.status === 404)) throw e;
+    }
+  }
+  return api("api/drafts", { text });
+}
+
+export function Composer({ start, close }: { start?: Start; close?: () => void }) {
+  const { state, refresh } = useHub();
+  const { toast, fail, choose, ask } = useUI();
+  const action = useAction(start ? undefined : fail);
+  const issue = start?.issue;
+  const key = start ? "task:" + start.repo : "task";
+  const [text, update] = useState(() => (issue ? "#" + issue.number + " " : store.get(key)));
+  const box = useTextarea(text);
+  const photos = usePhotos(
+    start ? "start" : "task",
+    action.busy,
+    start ? JSON.stringify([start.repo, issue?.number]) : undefined,
+  );
+  const busy = action.busy || photos.busy;
+  const [selected, select] = useState(() => store.get("repo"));
+  const repo = start ? start.repo : available(state.repos, selected);
+  const tune = useTuning(state, !start);
+  const [draftID, setDraft] = useState(() => (start ? 0 : Number(store.get("fromDraft")) || 0));
+  const draft = state.drafts.find((d) => d.id === draftID);
+  const [history, remember] = useState(() => store.list<Past>("history"));
+  useEffect(() => {
+    const reload = () => remember(store.list<Past>("history"));
+    window.addEventListener("taskhistory", reload);
+    return () => window.removeEventListener("taskhistory", reload);
+  }, []);
+  const [newRepo, showRepo] = useState(false);
+  function edit(value: string) {
+    update(value);
+    if (!issue) store.set(key, value);
+  }
+  function mark(id = 0) {
+    if (!start) {
+      setDraft(id);
+      store.set("fromDraft", id ? String(id) : "");
+    }
+  }
+  useEffect(() => {
+    if (!start && draftID && !draft) {
+      setDraft(0);
+      store.set("fromDraft", "");
+    }
+  }, [draftID, draft, start]);
+  function focus() {
+    requestAnimationFrame(() => {
+      box.current?.focus({ preventScroll: true });
+      box.current?.scrollIntoView({ block: "center", behavior: calm() ? "instant" : "smooth" });
+    });
+  }
+  async function submit() {
+    const task = text.trim();
+    if (!task || busy) return;
+    const { agent, ...settings } = tune.picks;
+    tune.remember();
+    if (!start) store.set("repo", repo);
+    try {
+      const r = await api(
+        "api/start",
+        {
+          text: task,
+          repo,
+          harness: agent,
+          ...settings,
+          ship: tune.ship,
+          draft: draft?.id,
+          ...photos.body(),
+        },
+        photos.count ? 90000 : 10000,
+      );
+      const recent = [
+        { ...tune.picks, text: task, repo, ship: tune.ship, at: new Date().toISOString() },
+        ...store.list<Past>("history").filter((h) => h.text !== task),
+      ].slice(0, 30);
+      store.set("history", JSON.stringify(recent));
+      window.dispatchEvent(new Event("taskhistory"));
+      photos.clear();
+      edit("");
+      mark();
+      box.current?.blur();
+      close?.();
+      toast(r.message);
+      void refresh();
+    } catch (e) {
+      if (e instanceof RequestError && e.status === 409) {
+        mark();
+        void refresh();
+      }
+      throw e;
+    }
+  }
+  async function preserve() {
+    if (text.trim() && text.trim() !== draft?.text) {
+      await saveDraft(text.trim(), draft);
+      toast("Saved your previous text as a draft");
+      void refresh();
+    }
+  }
+  async function load(d: Draft) {
+    if (d.id !== draftID) {
+      await preserve();
+      edit(d.text);
+      mark(d.id);
+      if (d.repo && state.repos.includes(d.repo)) select(d.repo);
+    }
+    focus();
+  }
+  async function save() {
+    if (!text.trim() || busy) return;
+    const r = await saveDraft(text.trim(), draft);
+    edit("");
+    mark();
+    box.current?.blur();
+    toast(photos.count ? "Draft saved. Photos stay in the task box." : r.message);
+    void refresh();
+  }
+  async function remove(d: Draft) {
+    if (
+      !(await ask(
+        "Remove this draft?",
+        d.text.length > 200 ? d.text.slice(0, 200) + "…" : d.text,
+        "Remove",
+        true,
+      ))
+    )
+      return;
+    await api("api/drafts/" + d.id + "/delete", {});
+    if (d.id === draftID) mark();
+    void refresh();
+  }
+  async function reuse() {
+    const actions = history.map<Option>((h) => [
+      h.text,
+      false,
+      [h.repo || "Auto", kindName(h.agent), h.model, h.effort, h.machine, ago(h.at)]
+        .filter(Boolean)
+        .join(" · "),
+    ]);
+    const i = await choose("Reuse a task", "", [...actions, ["Clear history", true]]);
+    if (i < 0) return;
+    if (i === history.length) {
+      if (await ask("Clear history?", "Only the list on this phone will be removed.", "Clear", true)) {
+        store.set("history", "");
+        remember([]);
+      }
+      return;
+    }
+    const h = history[i];
+    if (h.text !== text && text.trim() && text.trim() !== draft?.text) {
+      if (
+        !(await ask(
+          "Save your current task?",
+          "Save the text as a draft on your Mac before reusing this task.",
+          "Save and reuse",
+        ))
+      )
+        return;
+      await preserve();
+    }
+    edit(h.text);
+    mark();
+    if (!h.repo || state.repos.includes(h.repo)) select(h.repo);
+    tune.reuse(h);
+    focus();
+  }
+  const form = (
+    <form
+      id={start ? "startForm" : "new"}
+      className="composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void action.run(submit);
+      }}
+    >
+      <fieldset disabled={action.busy}>
+        <textarea
+          id={start ? "startTask" : "task"}
+          aria-label="Task"
+          rows={2}
+          placeholder="Describe a task or paste an issue link…"
+          autoCapitalize="sentences"
+          ref={box}
+          value={text}
+          data-focus={start ? "" : undefined}
+          onInput={(e) => edit(e.currentTarget.value)}
+          onPaste={photos.paste}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              e.currentTarget.form?.requestSubmit();
+            }
+          }}
+        />
+        {photos.strip}
+        <div className="tools">
+          {!start && (
+            <label className="repoPicker">
+              <LuFolderGit2 />
+              <span>{repo || "Auto"}</span>
+              <LuChevronDown />
+              <select id="repo" aria-label="Repo" value={repo} onChange={(e) => select(e.target.value)}>
+                <option value="">
+                  {state.defaultRepo ? "Auto (" + state.defaultRepo + ")" : "Auto"}
+                </option>
+                {options(state.repos)}
+              </select>
+            </label>
+          )}
+          {tune.button}
+          {photos.picker}
+          {!start && (
+            <button
+              id="saveDraft"
+              type="button"
+              className="icon"
+              aria-label="Save as a draft"
+              disabled={!text.trim() || busy}
+              onClick={() => action.run(save)}
+            >
+              <LuLightbulb />
+            </button>
+          )}
+          <Button
+            type="submit"
+            id={start ? "startGo" : "start"}
+            className="primary"
+            endIcon={<LuArrowUp />}
+            disabled={!text.trim() || busy}
+          >
+            Start
+          </Button>
+        </div>
+        {tune.fields}
+      </fieldset>
+      <Failure text={action.error} />
+    </form>
+  );
+  if (start)
+    return (
+      <Sheet
+        id="startSheet"
+        title={issue ? "#" + issue.number + " " + issue.title : "New work"}
+        busy={busy}
+        onClose={close!}
+        description={
+          <>
+            {start.repo}{" "}
+            {state.gh && !issue && (
+              <a
+                className="repoIssues"
+                href={"#issues/" + encodeURIComponent(start.repo)}
+                onClick={close}
+              >
+                Issues
+              </a>
+            )}
+          </>
+        }
+      >
+        {form}
+      </Sheet>
+    );
+  return (
+    <>
+      <section className="compose card">
+        {form}
+        {((state.gh && !!state.repos.length) || !!state.repoDirs.length || !!history.length) && (
+          <div className="quick">
+            {state.gh && state.repos.length > 0 && (
+              <a id="issues" href="#issues">
+                <LuCircleDot />
+                Issues
+              </a>
+            )}
+            {!!history.length && (
+              <button id="reuse" disabled={busy} onClick={() => action.run(reuse)}>
+                <LuHistory />
+                Reuse
+              </button>
+            )}
+            {!!state.repoDirs.length && (
+              <button id="newRepo" disabled={busy} onClick={() => showRepo(true)}>
+                <LuFolderPlus />
+                New repo
+              </button>
+            )}
+          </div>
+        )}
+      </section>
+      {newRepo && <RepoSheet close={() => showRepo(false)} />}
+      {!!state.drafts.length && (
+        <section id="draftsWrap">
+          <h2 className="sectionTitle">
+            <LuLightbulb />
+            Drafts <span>{state.drafts.length}</span>
+          </h2>
+          <div className="list card" id="drafts">
+            {state.drafts.map((d) => (
+              <div className="row" key={d.id}>
+                <button
+                  className={"fill draft" + (d === draft ? " on" : "")}
+                  disabled={busy}
+                  data-draft={d.id}
+                  onClick={() => action.run(() => load(d))}
+                >
+                  <span className="clamp">{d.text}</span>
+                  <small>
+                    {[d === draft && "Editing", d.repo, ago(d.created)].filter(Boolean).join(" · ")}
+                  </small>
+                </button>
+                <button
+                  className="icon"
+                  aria-label="Remove this draft"
+                  data-drop={d.id}
+                  disabled={busy}
+                  onClick={() => action.run(() => remove(d))}
+                >
+                  <LuX />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
+  );
+}
+
+function RepoSheet({ close }: { close: () => void }) {
+  const { state, refresh } = useHub();
+  const { toast } = useUI();
+  const action = useAction();
+  const [name, setName] = useState(() => store.get("repoName"));
+  const [dir, setDir] = useState(
+    () => available(state.repoDirs, store.get("repoDir")) || state.repoDirs[0],
+  );
+  const [github, setGithub] = useState(() => state.gh && store.get("repoGH") === "1");
+  const [task, setTask] = useState(() => store.get("repoTask"));
+  const slug = name.trim().replace(/\s+/g, "-");
+  async function create() {
+    if (!slug) return;
+    const text = task.trim();
+    const { agent, model, effort } = valid(state, preferred(state));
+    store.set("repoDir", dir);
+    store.set("repoGH", github ? "1" : "");
+    const r = await api("api/repos", {
+      name: slug,
+      dir,
+      github,
+      text,
+      ...(text && { harness: agent, model, effort }),
+    });
+    store.set("repoTask", "");
+    store.set("repoName", "");
+    close();
+    toast(r.message);
+    void refresh();
+  }
+  return (
+    <Sheet
+      id="repoSheet"
+      title="New repo"
+      description="Start with Git, a README.md and a first commit."
+      onClose={close}
+      busy={action.busy}
+    >
+      <form
+        id="repoForm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void action.run(create);
+        }}
+      >
+        <fieldset className="fields" disabled={action.busy}>
+          <Input
+            id="repoName"
+            label="Name"
+            placeholder="my-app"
+            autoCapitalize="none"
+            autoCorrect="off"
+            maxLength={100}
+            spellCheck={false}
+            data-focus=""
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value);
+              store.set("repoName", e.target.value);
+            }}
+          />
+          {state.repoDirs.length > 1 && (
+            <Select id="repoDir" label="Folder" value={dir} onChange={(e) => setDir(e.target.value)}>
+              {options(state.repoDirs)}
+            </Select>
+          )}
+          <Input
+            multiline
+            autoGrow
+            rows={3}
+            id="repoTask"
+            label="First task (optional)"
+            placeholder="What should the agent make?"
+            value={task}
+            onChange={(e) => {
+              setTask(e.target.value);
+              store.set("repoTask", e.target.value);
+            }}
+          />
+          {state.gh && (
+            <Switch
+              id="repoGH"
+              labelPosition="start"
+              checked={github}
+              onChange={(e) => setGithub(e.currentTarget.checked)}
+            >
+              Create a private GitHub repo too
+            </Switch>
+          )}
+          <Failure text={action.error} />
+          <Button id="repoGo" className="primary" type="submit" disabled={!slug} isPending={action.busy}>
+            {task.trim() ? "Create and start" : "Create repo"}
+          </Button>
+        </fieldset>
+      </form>
+    </Sheet>
+  );
+}

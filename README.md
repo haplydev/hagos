@@ -143,3 +143,5 @@ make test    # run all Go tests
 make fmt     # format all Go files
 make check   # run all CI checks (gofmt, build, vet, go fix, gopls, test) — run before pushing
 ```
+
+The [phone app](phone/README.md) uses React and `@devmoods/ui`. Go embeds the built page, so only work on the web UI needs Node and pnpm.

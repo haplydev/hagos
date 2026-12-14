@@ -26,16 +26,16 @@ const repeatCheck = `<script>
   const $ = s => document.querySelector(s);
   const out = {};
   try {
-    for (let i = 0; i < 200 && !$("#loopSheet").open; i++) await wait(50);
+    for (let i = 0; i < 200 && !$("#loopSheet")?.open; i++) await wait(50);
     out.sheet = {
-      open: $("#loopSheet").open, hash: location.hash, pwned: window.pwned ?? null,
+      open: $("#loopSheet")?.open, hash: location.hash, pwned: window.pwned ?? null,
       title: $("#loopTitle").textContent, imgs: $("#loopTitle").querySelectorAll("img").length,
       name: $("#loopName").value, want: $("#loopWant").value, often: $("#loopOften").value,
     };
     $("#loopOften").value = "merge";
     $("#loopForm").requestSubmit();
-    for (let i = 0; i < 100 && $("#loopSheet").open; i++) await wait(50);
-    out.closed = !$("#loopSheet").open;
+    for (let i = 0; i < 100 && $("#loopSheet")?.open; i++) await wait(50);
+    out.closed = !$("#loopSheet")?.open;
   } catch (e) {
     out.error = String(e);
   }
