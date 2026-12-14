@@ -435,7 +435,7 @@ func TestDeployWaitsForTheMergedPRs(t *testing.T) {
 		t.Fatalf("%d %v", code, out)
 	}
 	done := make(chan struct{})
-	go func() { (&deployRunner{}).drain(context.Background(), "o/app"); close(done) }()
+	go func() { (&deployRunner{}).drain(t.Context(), "o/app"); close(done) }()
 	// The deploy asks for a look each time it finds its PRs unknown. Wait
 	// for the asks, not a fixed time: git is slow on a busy machine.
 	waitAsk := func(why string) {
