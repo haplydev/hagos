@@ -107,6 +107,8 @@ You started the component library review 7 times in two days. That is a loop tha
 
 **Built on:** the events log (the prompt text is there), loop templates, notifications. Small: a few hours.
 
+Built in [#279](https://github.com/haplydev/hagos/issues/279): the notification, `hagos loop suggest` and how often in the phone's New loop (see [loops-and-queue.md](loops-and-queue.md#a-prompt-you-type-again-becomes-a-loop)). Not yet: a tap on the Mac notification that asks how often (it names the command).
+
 ## Not on the list
 
 - **A GUI app.** The others will win that race, and the phone app and `.local` names give us the views we need.

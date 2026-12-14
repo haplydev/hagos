@@ -114,6 +114,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		HandlePage:   handlePluginPage,
 		HandleAction: handlePluginAction,
 		LoopTemplate: loopTemplateDeps(),
+		LoopRepeat:   func(id string) (phone.LoopRepeat, error) { return loopRepeat(a.cfg, id) },
 		Remotes:      remotes,
 		Machines:     pa.machineRows,
 		Usage: func() []usage.PlanLimits {

@@ -100,7 +100,9 @@ Usage:
                                    claim <what> (from a run: what it works on),
                                    add / remove <loop> turns on or off a loop
                                    of the repo's hagos.toml or a template
-                                   in ~/.config/hagos/loops
+                                   in ~/.config/hagos/loops, suggest lists the
+                                   prompts you started again this week, and
+                                   suggest <id> makes one a loop
   hagos queue [list]            new work that waits for room (max_agents,
                                    max_working); the watch service starts it,
                                    oldest first; start <n> starts one now,

@@ -89,6 +89,9 @@ type Deps struct {
 	// POST api/plugins/{plugin}/actions/{action}.
 	HandleAction http.HandlerFunc
 	LoopTemplate loop.TemplateDeps
+	// LoopRepeat is the prompt you started again whose start (an event
+	// id) the notification "Make it a loop?" names. nil: none.
+	LoopRepeat func(id string) (LoopRepeat, error)
 	// Remotes are the other machines the watch service reaches now; the
 	// app shows their agents too (remote.go). nil: only this machine's.
 	Remotes func() []fleet.Machine
@@ -269,6 +272,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("POST /api/loops/once", rm.handleLoopOnce)
 	m.HandleFunc("POST /api/loops/new", rm.handleLoopNew)
 	m.HandleFunc("POST /api/loops/new/{id}", rm.handleLoopSave)
+	m.HandleFunc("GET /api/loops/repeat/{id}", rm.handleLoopRepeat)
 	m.HandleFunc("GET /api/gc", rm.handleGCPlan)
 	m.HandleFunc("POST /api/gc", rm.handleGC)
 	if rm.deps.HandlePage != nil {
@@ -669,18 +673,25 @@ func (rm *Server) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleLoopNew has Claude or Antigravity write a new loop template from what you want
-// it to do, {"repo", "name", "want"}, like loop add does for a loop that
-// is not there. It takes a while, so it is a job: the phone shows the
-// draft when it is done, and POST /api/loops/new/{id} saves it.
+// it to do, {"repo", "name", "want", "every", "at"}, like loop add does for
+// a loop that is not there. every (day, week, merge; "" lets the helper
+// pick) is how often it runs, at a time (RFC 3339) whose hour and weekday
+// it runs at (default: now). It takes a while, so it is a job: the phone
+// shows the draft when it is done, and POST /api/loops/new/{id} saves it.
 func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Repo string `json:"repo"`
-		Name string `json:"name"`
-		Want string `json:"want"`
+		Repo  string    `json:"repo"`
+		Name  string    `json:"name"`
+		Want  string    `json:"want"`
+		Every string    `json:"every"`
+		At    time.Time `json:"at"`
 	}
 	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || strings.TrimSpace(body.Want) == "" {
 		http.Error(w, `send {"repo", "name", "want"}`, http.StatusBadRequest)
 		return
+	}
+	if body.At.IsZero() {
+		body.At = time.Now()
 	}
 	rm.loopsMu.Lock()
 	defs, _ := rm.finder.Defs(nil)
@@ -688,6 +699,10 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	repo, err := rm.loopRepo(body.Repo, defs)
 	if err == nil {
 		err = loop.CheckNew(repo, body.Name, rm.deps.LoopTemplate.HelperHarness)
+	}
+	var often loop.Often
+	if err == nil {
+		often, err = loop.NewOften(repo, body.Every, body.At.Local())
 	}
 	var j *Job
 	helper := ""
@@ -709,7 +724,7 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 		// A hung helper must not keep the job running for good.
 		ctx, cancel := context.WithTimeout(context.Background(), loopDraftTimeout)
 		defer cancel()
-		text, err := loop.DraftTemplate(ctx, repo, body.Name, strings.TrimSpace(body.Want), jobWriter{rm, j}, rm.deps.LoopTemplate)
+		text, err := loop.DraftTemplate(ctx, repo, body.Name, strings.TrimSpace(body.Want), often, jobWriter{rm, j}, rm.deps.LoopTemplate)
 		rm.update(func() {
 			if err != nil {
 				j.Status = "failed"
@@ -724,6 +739,30 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 		display = rm.deps.LoopTemplate.HelperDisplayName(helper)
 	}
 	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("%s is writing %s. The draft shows up here.", display, body.Name)})
+}
+
+// LoopRepeat is a prompt you started again, for the New loop sheet: GET
+// /api/loops/repeat/{id}.
+type LoopRepeat struct {
+	Repo   string    `json:"repo"`   // the repo here, as the loop calls take it
+	Name   string    `json:"name"`   // a name for the loop
+	Prompt string    `json:"prompt"` // what the loop should do
+	At     time.Time `json:"at"`     // its last start: a loop at that hour
+}
+
+// handleLoopRepeat is the prompt you started again that a "Make it a
+// loop?" notification names.
+func (rm *Server) handleLoopRepeat(w http.ResponseWriter, r *http.Request) {
+	if rm.deps.LoopRepeat == nil {
+		http.NotFound(w, r)
+		return
+	}
+	rep, err := rm.deps.LoopRepeat(r.PathValue("id"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	writeJSON(w, rep)
 }
 
 // loopDraftTimeout is how long the helper gets to write a template from the
