@@ -24,6 +24,7 @@ import (
 const pickPage = `<!doctype html><html><head><title>app</title></head><body style="margin:0">
 <div style="height:1500px">filler</div>
 <h1 id="title" style="color:rgb(255,0,0);margin:20px;width:200px;height:40px" onclick="window.appClicked=true">Hello</h1>
+<div id="corner" style="position:fixed;right:0;bottom:0;width:80px;height:80px;background:rgb(0,200,0)"></div>
 </body></html>`
 
 // The picker in a real Chrome: the proxy adds it to the page, a click
@@ -170,9 +171,11 @@ func TestPickInChrome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The title is 20px from the left edge, so the pad there is 20.
-	if sz := img.Bounds().Size(); sz.X != 20+200+pickPad || sz.Y != 40+2*pickPad {
-		t.Errorf("screenshot is %v, want %dx%d", sz, 20+200+pickPad, 40+2*pickPad)
+	// The title is 20px from the left edge and the page ends 20px below
+	// it (the window cannot scroll further), so the pad is 20 there: the
+	// picture stays inside the window.
+	if sz := img.Bounds().Size(); sz.X != 20+200+pickPad || sz.Y != pickPad+40+20 {
+		t.Errorf("screenshot is %v, want %dx%d", sz, 20+200+pickPad, pickPad+40+20)
 	}
 	// The title's text is red: it must be in the picture, not the filler.
 	red := false
@@ -186,6 +189,23 @@ func TestPickInChrome(t *testing.T) {
 	}
 	if !red {
 		t.Error("no red title text in the screenshot")
+	}
+
+	// The picker's own button is not in a screenshot of the corner.
+	p.Notes[0].Selector = "#corner"
+	shots, err = pickShots(ctx, p)
+	if err != nil || len(shots) != 1 || shots[0].data == nil {
+		t.Fatalf("corner: %+v %v", shots, err)
+	}
+	img, err = png.Decode(bytes.NewReader(shots[0].data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The button sits 28px from the right and bottom edges, the middle of
+	// the green corner; the picture starts pickPad left of and above it.
+	bx, by := img.Bounds().Dx()-28, img.Bounds().Dy()-28
+	if r, g, bl, _ := img.At(bx, by).RGBA(); r>>8 > 60 || g>>8 < 150 || bl>>8 > 60 {
+		t.Errorf("the corner is %d,%d,%d where the picker's button would be, not green", r>>8, g>>8, bl>>8)
 	}
 
 	// An element that is not on a new load gets a reason.

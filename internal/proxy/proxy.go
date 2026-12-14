@@ -51,7 +51,7 @@ type Route struct {
 	Machine          string                                                // the app runs on another machine ("" when local)
 	DialRemote       func(ctx context.Context, port int) (net.Conn, error) // dials Machine when Machine != ""
 	Shared           bool                                                  // reached through tailscale serve (hagos share)
-	Pick             bool                                                  // a worktree with an agent: its pages get the element picker (pick.go)
+	Pick             bool                                                  // a worktree, not the main checkout: its pages get the element picker (pick.go)
 }
 
 // Router serves local HTTP/HTTPS reverse-proxy requests and manages mDNS

@@ -268,15 +268,17 @@ func pickShots(ctx context.Context, p proxy.Picks) ([]pickShot, error) {
 		{"Page.enable", nil},
 		{"Network.enable", nil},
 		{"Emulation.setDeviceMetricsOverride", map[string]any{"width": p.Width, "height": p.Height, "deviceScaleFactor": p.Scale, "mobile": false}},
-	}
-	if len(cookies) > 0 {
-		setup = append(setup, struct {
-			method string
-			params any
-		}{"Network.setCookies", map[string]any{"cookies": cookies}})
+		// The proxy adds the picker here too: its button must not cover an
+		// element in the corner. It does nothing when this is set first.
+		{"Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": "window.__hagosPick = true"}},
 	}
 	for _, s := range setup {
 		if _, err := page.Call(ctx, s.method, s.params); err != nil {
+			return nil, err
+		}
+	}
+	if len(cookies) > 0 {
+		if _, err := page.Call(ctx, "Network.setCookies", map[string]any{"cookies": cookies}); err != nil {
 			return nil, err
 		}
 	}
@@ -346,7 +348,8 @@ func shootElement(ctx context.Context, page *cdp.Page, selector string) pickShot
   if (!e) return null;
   e.scrollIntoView({block: 'center', inline: 'center'});
   const r = e.getBoundingClientRect();
-  return {x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height};
+  return {x: r.left + window.scrollX, y: r.top + window.scrollY, w: r.width, h: r.height,
+    vx: window.scrollX, vy: window.scrollY, vw: window.innerWidth, vh: window.innerHeight};
 })()`
 	raw, err := page.Call(ctx, "Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true})
 	if err != nil {
@@ -354,7 +357,7 @@ func shootElement(ctx context.Context, page *cdp.Page, selector string) pickShot
 	}
 	var res struct {
 		Result struct {
-			Value *struct{ X, Y, W, H float64 } `json:"value"`
+			Value *struct{ X, Y, W, H, VX, VY, VW, VH float64 } `json:"value"`
 		} `json:"result"`
 		ExceptionDetails any `json:"exceptionDetails"`
 	}
@@ -365,11 +368,17 @@ func shootElement(ctx context.Context, page *cdp.Page, selector string) pickShot
 	if r.W < 1 || r.H < 1 {
 		return pickShot{why: "the element has no size on a new load of the page"}
 	}
-	x, y := math.Max(0, r.X-pickPad), math.Max(0, r.Y-pickPad)
-	w := math.Min(r.X+r.W+pickPad-x, pickShotMaxW)
-	h := math.Min(r.Y+r.H+pickPad-y, pickShotMaxH)
+	// Inside the window, where the element now is: a clip past it makes
+	// Chrome lay out a bigger page for the picture, and fixed elements move.
+	// An element bigger than the window is cut to it.
+	x, y := math.Max(r.VX, r.X-pickPad), math.Max(r.VY, r.Y-pickPad)
+	w := min(math.Min(r.X+r.W+pickPad, r.VX+r.VW)-x, pickShotMaxW)
+	h := min(math.Min(r.Y+r.H+pickPad, r.VY+r.VH)-y, pickShotMaxH)
+	if w < 1 || h < 1 {
+		return pickShot{why: "the element is outside the window on a new load of the page"}
+	}
 	raw, err = page.Call(ctx, "Page.captureScreenshot", map[string]any{
-		"format": "png", "captureBeyondViewport": true,
+		"format": "png", "captureBeyondViewport": false,
 		"clip": map[string]any{"x": x, "y": y, "width": w, "height": h, "scale": 1},
 	})
 	if err != nil {
