@@ -79,19 +79,26 @@ export async function readState(signal: AbortSignal) {
   return data;
 }
 
+export const einkPollMs = 10000;
+
 // One timer and one request per mounted resource. The immediate refresh
 // after a mutation supersedes a read that started before the mutation.
 export function usePoll<T>(
   active: boolean,
   read: (signal: AbortSignal) => Promise<T>,
-  delay?: (data: T | undefined, error?: RequestError) => number | undefined,
+  delay?: number | ((data: T | undefined, error?: RequestError) => number | undefined),
   initial?: T,
 ) {
   const [data, setData] = useState(initial);
   const [error, setError] = useState<RequestError>();
   const [busy, setBusy] = useState(false);
   const load = useEffectEvent(read);
-  const next = useEffectEvent((result?: T, err?: RequestError) => delay?.(result, err));
+  // Switching themes should replace a pending timer immediately. Inline
+  // delay functions can change identity on every render without restarting it.
+  const interval = typeof delay === "number" ? delay : undefined;
+  const next = useEffectEvent((result?: T, err?: RequestError) =>
+    typeof delay === "function" ? delay(result, err) : delay,
+  );
   const ref = useRef<(ms?: number) => Promise<void>>(async () => {});
   useEffect(() => {
     if (!active) {
@@ -136,7 +143,7 @@ export function usePoll<T>(
       ref.current = async () => {};
       window.removeEventListener("online", online);
     };
-  }, [active]);
+  }, [active, interval]);
   const refresh = useCallback((ms = 0) => ref.current(ms), []);
   return { data, error, busy, refresh };
 }

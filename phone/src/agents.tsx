@@ -13,6 +13,7 @@ import {
   LuGitMerge,
   LuGitPullRequest,
   LuHardDrive,
+  LuHourglass,
   LuLoaderCircle,
   LuMessageCircleMore,
   LuPlus,
@@ -72,8 +73,9 @@ export function Kind({ kind }: { kind: string }) {
     <span className="tag">{kind}</span>
   ) : null;
 }
-export function Status({ status }: { status: string }) {
-  const key = statusOf(status);
+function StatusIcon({ status: key }: { status: string }) {
+  const { eink } = useHub();
+  if (eink && key === "working") return <LuHourglass />;
   const Icon =
     key === "blocked"
       ? LuMessageCircleMore
@@ -84,9 +86,13 @@ export function Status({ status }: { status: string }) {
           : key === "idle"
             ? LuCirclePause
             : LuCircleDashed;
+  return <Icon className={key === "working" ? "spin" : ""} />;
+}
+export function Status({ status }: { status: string }) {
+  const key = statusOf(status);
   return (
     <span className={"status " + key}>
-      <Icon className={key === "working" ? "spin" : ""} />
+      <StatusIcon status={key} />
       {statuses.get(key)}
     </span>
   );
@@ -193,7 +199,7 @@ function RepoGroup({
   collapsed: boolean;
   toggle: () => void;
 }) {
-  const { state, start } = useHub();
+  const { state, start, eink } = useHub();
   const unread = group.loops.reduce((sum, l) => sum + (l.unread || 0), 0);
   const active =
     group.agents.some((a) => a.status === "working" || a.status === "blocked") ||
@@ -217,6 +223,7 @@ function RepoGroup({
               ([k, label]) =>
                 totals.has(k) && (
                   <span aria-label={totals.get(k) + " " + label} className={k} key={k}>
+                    {eink && <StatusIcon status={k} />}
                     {totals.get(k)}
                   </span>
                 ),

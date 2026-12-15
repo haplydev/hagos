@@ -52,7 +52,7 @@ window.fetch = async (path, opts) => {
 };
 </script>`
 
-const mobileCheck = `<script>
+const mobileHelpers = `<script>
 (async () => {
   const $ = s => document.querySelector(s);
   const wait = ms => new Promise(r => setTimeout(r,ms));
@@ -73,7 +73,9 @@ const mobileCheck = `<script>
   };
   const result=document.createElement("pre");
   result.id="mobile-result";
-  try{
+  try{`
+
+const mobileCheck = mobileHelpers + `
     await until(()=>$(".agent"),"agents");
     check($("#agentCount").textContent==="1","main checkout counted");
     await click(".filters .blocked");
@@ -278,6 +280,9 @@ const mobileCheck = `<script>
     check(loopBody.getBoundingClientRect().width===loop.getBoundingClientRect().width,"pressed loop body is inset");
     loop.querySelector("[data-loop-act]").focus();
     check(background(loop)===idle,"loop action highlighted the whole row");
+` + mobileEnd
+
+const mobileEnd = `
     result.textContent="ok";
   }catch(e){result.textContent=String(e)+" at "+location.hash}
   document.body.append(result);
@@ -285,6 +290,11 @@ const mobileCheck = `<script>
 </script>`
 
 func TestMobileWorkAndNavigation(t *testing.T) {
+	testMobilePage(t, mobileStub, mobileCheck, "--window-size=320,640", "--force-prefers-reduced-motion")
+}
+
+func testMobilePage(t *testing.T, stub, check string, flags ...string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts Chrome")
 	}
@@ -299,8 +309,8 @@ func TestMobileWorkAndNavigation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := strings.Replace(string(page), "<head>", "<head>"+mobileStub, 1)
-	app = strings.Replace(app, "</body>", mobileCheck+"</body>", 1)
+	app := strings.Replace(string(page), "<head>", "<head>"+stub, 1)
+	app = strings.Replace(app, "</body>", check+"</body>", 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -312,7 +322,9 @@ func TestMobileWorkAndNavigation(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=320,640", "--force-prefers-reduced-motion", "--virtual-time-budget=16000", "--dump-dom", srv.URL+"/").Output()
+	args := []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--user-data-dir=" + t.TempDir(), "--virtual-time-budget=25000", "--dump-dom"}
+	args = append(args, flags...)
+	out, err := exec.CommandContext(ctx, bin, append(args, srv.URL+"/")...).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

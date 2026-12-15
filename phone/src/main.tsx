@@ -2,6 +2,7 @@ import "@devmoods/ui/global.css";
 import "@devmoods/ui/styles.css";
 import "./style.css";
 import "./markdown.css";
+import "./eink.css";
 import {
   createTheme,
   convertToDarkTheme,
@@ -15,6 +16,8 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  LuBookOpen,
+  LuCheck,
   LuChevronsUpDown,
   LuEllipsis,
   LuFileText,
@@ -24,10 +27,10 @@ import {
   LuRefreshCw,
   LuSun,
 } from "react-icons/lu";
-import { api, readState, usePoll, type RequestError } from "./api";
+import { api, einkPollMs, readState, usePoll, type RequestError } from "./api";
 import { hello, switchHub, useHubName, useVisible, useViewport } from "./platform";
 import { store, type Hub, type Repeat, type Start } from "./model";
-import { ActionsProvider, Failure, HubContext, useUI, type Option } from "./ui";
+import { ActionsProvider, Failure, HubContext, RefreshButton, useUI, type Option } from "./ui";
 import { follow, navigate, route, useHash } from "./navigation";
 import { Composer } from "./composer";
 import { Agents } from "./agents";
@@ -37,33 +40,56 @@ import { Reader } from "./reader";
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from "./github";
 import { Bell } from "./notifications";
 
-const light = createTheme({
+const base = {
   fonts: { base: '-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif' },
-  colors: { primary: "#273349", secondary: "#de9000" },
   borderRadius: { m: "14px", s: "10px" },
-});
+};
+const light = createTheme({ ...base, colors: { primary: "#273349", secondary: "#de9000" } });
 const dark = convertToDarkTheme(light);
-const themes = ["", "light", "dark"];
+const ink = createTheme({
+  ...base,
+  colors: {
+    primary: "#000000",
+    secondary: "#000000",
+    base: "#ffffff",
+    surface: "#ffffff",
+    formsText: "#000000",
+    formsBorder: "#555555",
+    formsBorderHover: "#000000",
+  },
+});
+const themes = [
+  { id: "", label: "System", Icon: LuMonitor },
+  { id: "light", label: "Light", Icon: LuSun },
+  { id: "dark", label: "Dark", Icon: LuMoon },
+  {
+    id: "eink",
+    label: "E Ink",
+    Icon: LuBookOpen,
+    note: "High contrast, larger terminal text and fewer refreshes",
+  },
+];
+type Theme = (typeof themes)[number];
 function Root() {
-  const [theme, setTheme] = useState(() => store.get("theme"));
+  const [theme, setTheme] = useState(() => {
+    const saved = store.get("theme");
+    return themes.find((t) => t.id === saved) || themes[0];
+  });
   const systemDark = useMedia("(prefers-color-scheme: dark)");
-  const night = theme ? theme === "dark" : systemDark;
+  const night = theme.id ? theme.id === "dark" : systemDark;
   useLayoutEffect(() => {
     const root = document.documentElement;
-    root.dataset.theme = theme;
-    store.set("theme", theme);
+    root.dataset.theme = theme.id;
+    store.set("theme", theme.id);
     for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
-      meta.content = night ? "#101216" : "#f4f5f7";
+      meta.content = theme.id === "eink" ? "#ffffff" : night ? "#101216" : "#f4f5f7";
   }, [theme, night]);
   return (
     <LocaleProvider locale="en-GB">
-      <ThemeProvider theme={night ? dark : light}>
+      <ThemeProvider theme={theme.id === "eink" ? ink : night ? dark : light}>
         <ToastProvider>
           <ActionsProvider>
-            <App
-              theme={theme}
-              cycle={() => setTheme(themes[(themes.indexOf(theme) + 1) % themes.length])}
-            />
+            <App theme={theme} setTheme={setTheme} />
           </ActionsProvider>
         </ToastProvider>
       </ThemeProvider>
@@ -99,7 +125,8 @@ const empty: Hub = {
   harness: "",
   gh: false,
 };
-function App({ theme, cycle }: { theme: string; cycle: () => void }) {
+function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => void }) {
+  const eink = theme.id === "eink";
   const visible = useVisible();
   const hub = useHubName();
   useViewport();
@@ -115,8 +142,13 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
   const [loop, setLoop] = useState<Repeat>();
   const [scrolled, setScrolled] = useState(false);
   const main = useRef<HTMLDivElement>(null);
-  const state = usePoll(visible, readState, (s, err) =>
-    err ? 5000 : s?.jobs.some((j) => ["running", "waiting"].includes(j.status)) ? 1500 : 4000,
+  const state = usePoll(
+    visible,
+    readState,
+    eink
+      ? einkPollMs
+      : (s, err) =>
+          err ? 5000 : s?.jobs.some((j) => ["running", "waiting"].includes(j.status)) ? 1500 : 4000,
   );
   const data = state.data || empty;
   const archive = useArchive(visible);
@@ -152,6 +184,14 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
   async function refresh() {
     await Promise.all([state.refresh(), archive.refresh()]);
   }
+  async function pickTheme() {
+    const i = await choose(
+      "Theme",
+      "",
+      themes.map<Option>((t) => [t.label, false, t.note, t === theme ? <LuCheck /> : <t.Icon />]),
+    );
+    if (i >= 0) setTheme(themes[i]);
+  }
   async function more() {
     const pages = data.pages.filter((p) => {
       try {
@@ -161,26 +201,20 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
         return false;
       }
     });
-    const next = themes[(themes.indexOf(theme) + 1) % themes.length];
     const options = pages.map<Option>((p) => [p.title, false, p.plugin + " plugin", <LuFileText />]);
     const i = await choose("More", "Hagos Web " + document.documentElement.dataset.version, [
       ...options,
       ["Reload the app", false, "Loads this hub's page again", <LuRefreshCw />],
-      [
-        next ? "Use the " + next + " theme" : "Follow the system theme",
-        false,
-        "Theme: " + (theme || "auto"),
-        next === "light" ? <LuSun /> : next ? <LuMoon /> : <LuMonitor />,
-      ],
+      ["Theme", false, theme.label, <theme.Icon />],
     ]);
     if (i < 0) return;
     if (i < pages.length) location.href = pages[i].href;
     else if (i === pages.length) location.reload();
-    else cycle();
+    else void pickTheme();
   }
   const agent = data.agents.find((a) => a.pane === pane);
   return (
-    <HubContext value={{ state: data, refresh: state.refresh, start: setStart, newLoop: setLoop }}>
+    <HubContext value={{ state: data, refresh: state.refresh, start: setStart, newLoop: setLoop, eink }}>
       <div onClick={follow}>
         <div id="home" inert={!home} ref={main}>
           <header>
@@ -190,13 +224,9 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
             </div>
             {!hub && <Conn error={state.error} />}
             <Bell />
-            <button
-              id="theme"
-              className="icon"
-              aria-label={"Theme: " + (theme || "auto")}
-              onClick={cycle}
-            >
-              {theme === "light" ? <LuSun /> : theme ? <LuMoon /> : <LuMonitor />}
+            {eink && !hub && <RefreshButton label="Refresh dashboard" refresh={refresh} />}
+            <button id="theme" className="icon" aria-label={"Theme: " + theme.label} onClick={pickTheme}>
+              <theme.Icon />
             </button>
             <button className="icon" aria-label="More" onClick={more}>
               <LuEllipsis />
@@ -229,6 +259,7 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
               <span id="hubName">{hub}</span>
               <LuChevronsUpDown />
             </button>
+            {eink && hub && <RefreshButton label="Refresh dashboard" refresh={refresh} />}
             <button id="dockMore" className="icon" aria-label="More" onClick={more}>
               <LuEllipsis />
             </button>
@@ -257,7 +288,6 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
             agent={agent}
             under={!!pr}
             gone={got && !agent && !state.error}
-            refresh={state.refresh}
           />
         )}
         {pane && pr && <Reader key={"pr:" + pane} pane={pane} />}

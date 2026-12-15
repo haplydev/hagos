@@ -289,7 +289,7 @@ func TestShellBridge(t *testing.T) {
 	if !res.Layout.App || res.Layout.Header > 1 || !res.Layout.Dock || !res.Layout.ConnInDock || !res.Layout.Fits {
 		t.Errorf("layout = %+v, want no header and the floating bar with the connection status", res.Layout)
 	}
-	if got := strings.Join(res.More, "|"); got != "Digestdigest plugin|Reload the appLoads this hub's page again|Use the light themeTheme: auto" {
+	if got := strings.Join(res.More, "|"); got != "Digestdigest plugin|Reload the appLoads this hub's page again|ThemeSystem" {
 		t.Errorf("More sheet = %q, want the hub's own plugin page, reload and the theme", got)
 	}
 	if res.ShownPolls < 2 {
