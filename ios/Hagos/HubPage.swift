@@ -34,12 +34,14 @@ final class HubPage: NSObject {
     /// The app page said hello: what it can do. Empty for a plugin page,
     /// an older hub's page, or while loading.
     private(set) var features: [String] = []
-    /// The main frame shows the app's own page, not a plugin's.
-    private(set) var onAppPage = true
+    /// Remember which document committed. A plugin changing its address
+    /// with the History API must never acquire the bridge.
+    private(set) var onAppPage = false
 
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored weak var owner: HubPageOwner?
     @ObservationIgnored private let probe: HubProbe
+    @ObservationIgnored var pendingNotice: URL?
     @ObservationIgnored private var checking: Task<Void, Never>?
     @ObservationIgnored private var lastShown: Bool?
 
@@ -86,10 +88,22 @@ final class HubPage: NSObject {
             switch result {
             case .hub, .legacy:
                 self.phase = .loading
-                self.webView.load(URLRequest(url: address.root))
+                self.webView.load(URLRequest(url: self.pendingNotice ?? address.root))
+                self.pendingNotice = nil
             default:
                 self.phase = .failed(result)
             }
+        }
+    }
+
+    func openNotification(_ path: String?) {
+        pendingNotice = Navigation.noticeURL(path, hub: address)
+        switch phase {
+        case .failed: start()
+        case .checking: break // The hub must answer its probe first.
+        case .ready, .loading:
+            webView.load(URLRequest(url: pendingNotice ?? address.root))
+            pendingNotice = nil
         }
     }
 
@@ -133,7 +147,7 @@ final class HubPage: NSObject {
         let origin = frame.securityOrigin
         guard message.webView === webView,
               Bridge.allowed(scheme: origin.protocol, host: origin.host, port: origin.port, isMainFrame: frame.isMainFrame,
-                             url: frame.request.url, hub: address) else {
+                             url: frame.request.url, hub: address, appPageCommitted: onAppPage) else {
             return (nil, "not allowed here")
         }
         let msg: Bridge.Message
@@ -169,7 +183,7 @@ final class HubPage: NSObject {
         guard let source else { return false }
         let origin = source.securityOrigin
         return Bridge.allowed(scheme: origin.protocol, host: origin.host, port: origin.port, isMainFrame: source.isMainFrame,
-                              url: source.request.url, hub: address)
+                              url: source.request.url, hub: address, appPageCommitted: onAppPage)
     }
 
     /// The page to load again after the web content process ended: where
@@ -215,7 +229,7 @@ extension HubPage: WKNavigationDelegate {
         // A new document: it says hello again if it can.
         features = []
         lastShown = nil
-        onAppPage = Bridge.isAppPage(webView.url?.path ?? "/")
+        onAppPage = Bridge.isAppPage(webView.url, hub: address)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -244,6 +258,7 @@ extension HubPage: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        onAppPage = false
         features = []
         lastShown = nil
         if owner?.isShown(self) == true {

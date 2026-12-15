@@ -7,19 +7,30 @@ struct HubsSheet: View {
     @State private var renaming: Hub?
     @State private var newName = ""
     @State private var removing: Hub?
+    @State private var notifications: UUID?
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     ForEach(model.store.hubs) { hub in
-                        Button {
-                            model.select(hub.id)
-                            dismiss()
-                        } label: {
-                            HubRow(hub: hub, selected: hub.id == model.store.selectedID)
+                        HStack {
+                            Button {
+                                model.select(hub.id)
+                                dismiss()
+                            } label: {
+                                HubRow(hub: hub, selected: hub.id == model.store.selectedID)
+                            }
+                            .buttonStyle(.plain)
+                            Button {
+                                notifications = hub.id
+                            } label: {
+                                Image(systemName: hub.alerts == nil ? "bell" : "bell.fill")
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Notifications for \(hub.name)")
                         }
-                        .foregroundStyle(.primary)
                         .swipeActions {
                             Button("Remove", role: .destructive) { removing = hub }
                             Button("Rename") { newName = hub.name; renaming = hub }
@@ -30,7 +41,7 @@ struct HubsSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Each hub keeps its own sign-in, drafts and history.")
+                    Text("Tap a bell to manage notifications for that hub on this device.")
                 }
                 Section {
                     NavigationLink {
@@ -41,6 +52,9 @@ struct HubsSheet: View {
                 } footer: {
                     AppVersion()
                 }
+            }
+            .navigationDestination(item: $notifications) { id in
+                NotificationSettings(hubID: id)
             }
             .navigationTitle("Hubs")
             .navigationBarTitleDisplayMode(.inline)
@@ -65,7 +79,7 @@ struct HubsSheet: View {
                     removing = nil
                 }
             } message: {
-                Text("Its sign-in, drafts and history on this phone go too. The hub itself is not changed.")
+                Text("This removes its sign-in, drafts, history and notification key. If offline, alerts may still arrive until the hub reconnects.")
             }
         }
     }

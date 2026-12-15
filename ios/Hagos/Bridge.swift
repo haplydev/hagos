@@ -53,18 +53,18 @@ nonisolated enum Bridge {
     /// Whether a message comes from where the bridge listens: the main
     /// frame of the hub's app page, on the hub's own origin. Plugin pages
     /// share the origin, so the path counts too.
-    static func allowed(scheme: String, host: String, port: Int, isMainFrame: Bool, url: URL?, hub: HubAddress) -> Bool {
-        guard isMainFrame, scheme == "https", host.lowercased() == hub.host else { return false }
+    static func allowed(scheme: String, host: String, port: Int, isMainFrame: Bool,
+                        url: URL?, hub: HubAddress, appPageCommitted: Bool) -> Bool {
+        guard appPageCommitted, isMainFrame, scheme == "https", host.lowercased() == hub.host else { return false }
         // WebKit gives 0 for the scheme's own port.
         guard (port == 0 ? 443 : port) == hub.port else { return false }
-        guard let url, url.scheme == "https", url.host?.lowercased() == hub.host, (url.port ?? 443) == hub.port else {
-            return false
-        }
-        return isAppPage(url.path)
+        return isAppPage(url, hub: hub)
     }
 
     /// The app's own page: the root, as `hagos phone` serves it.
-    static func isAppPage(_ path: String) -> Bool {
-        path.isEmpty || path == "/" || path == "/index.html"
+    static func isAppPage(_ url: URL?, hub: HubAddress) -> Bool {
+        guard let url, url.scheme == "https", url.host?.lowercased() == hub.host,
+              (url.port ?? 443) == hub.port, url.user == nil, url.password == nil else { return false }
+        return url.path(percentEncoded: true) == "/"
     }
 }

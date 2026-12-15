@@ -16,10 +16,10 @@ type HubInfo struct {
 	App     string `json:"app"`     // always "hagos"
 	Name    string `json:"name"`    // a name to suggest; "" means use the host
 	Version string `json:"version"` // for diagnostics only
-	// Features are what this hub can do for the app beyond the web page,
-	// like "summary" and "apns-v1" once they are built. The app ignores
-	// those it does not know.
-	Features []string `json:"features"`
+	// The app ignores features it does not know.
+	Features  []string          `json:"features"`
+	APNS      map[string]string `json:"apns,omitempty"`
+	APNSHubID string            `json:"apnsHubID,omitempty"`
 }
 
 // maxHubName is how long a hub's name may be, in characters.
@@ -29,6 +29,8 @@ const maxHubName = 40
 // not the node API, which serves Mux under /v1/phone/ to other hubs.
 func (rm *Server) hubRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/hub", rm.handleHub)
+	m.HandleFunc("POST /api/push/apns", registerDevice)
+	m.HandleFunc("POST /api/push/apns/remove", removeDevice)
 }
 
 func (rm *Server) handleHub(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +39,16 @@ func (rm *Server) handleHub(w http.ResponseWriter, r *http.Request) {
 		name = hubName(rm.deps.Name())
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(HubInfo{App: "hagos", Name: name, Version: rm.deps.Version, Features: []string{}})
+	info := HubInfo{App: "hagos", Name: name, Version: rm.deps.Version, Features: []string{}, APNS: APNSTopics(nil)}
+	if len(info.APNS) > 0 {
+		// Different tailnet addresses can serve the same hub. This public
+		// identifier outlives signing key rotation and changes to Serve.
+		if id, err := keyFile("apns-hub-id").make(); err == nil {
+			info.APNSHubID = id
+			info.Features = append(info.Features, "apns-v1")
+		}
+	}
+	_ = json.NewEncoder(w).Encode(info)
 }
 
 // hubName is s as one line of plain text of at most maxHubName characters:

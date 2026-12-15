@@ -347,7 +347,25 @@ _hagos() {
         completion)
           _arguments '1:shell:(zsh)' ;;
         phone)
-          _arguments '1:action:((off\:"take the phone app off the tailnet"))' ;;
+          if [[ $words[2] == apns && CURRENT -gt 2 ]]; then
+            local -a apns
+            apns=('--env[APNs environment]:environment:(production sandbox)')
+            # Go stops parsing flags at the first positional argument after apns or off.
+            if [[ $words[3] == off && CURRENT -gt 3 ]]; then
+              compset -n 3
+            else
+              compset -n 2
+              apns+=('--key-id[Apple key ID]:key ID:' '--team-id[Apple team ID]:team ID:' '--bundle-id[iOS app identifier]:bundle ID:')
+              if (( CURRENT == 2 )); then
+                apns+=('1:action:((off\:"stop native notifications for this environment"))')
+              else
+                apns+=('1:signing key:_files -g "*.p8"')
+              fi
+            fi
+            _arguments -S -A '-*' $apns
+          else
+            _arguments '1:action:((off\:"take the phone app off the tailnet" apns\:"configure native iOS notifications"))'
+          fi ;;
         logs)
           _arguments '--on[run on another machine]:machine:_hag_machines' '(-f --follow)'{-f,--follow}'[print new lines as they come]' '--all[the whole log]' '1:log:((watch\:"the watch service (the default)" usage\:"the usage proxy" destroy\:"destroys run in the background"))' ;;
         hooks)

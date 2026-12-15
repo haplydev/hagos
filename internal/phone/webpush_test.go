@@ -29,6 +29,16 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+func TestWaitForPushesDeadline(t *testing.T) {
+	release := make(chan struct{})
+	pushes.Go(func() { <-release })
+	finished := WaitForPushes(time.Millisecond)
+	close(release)
+	if !WaitForPushes(3*time.Second) || finished {
+		t.Fatal("expected a timeout followed by completion")
+	}
+}
+
 // TestWebPushRoundTrip decrypts a message the way the phone's browser does.
 func TestWebPushRoundTrip(t *testing.T) {
 	ua, err := ecdh.P256().GenerateKey(rand.Reader)

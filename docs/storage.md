@@ -40,7 +40,9 @@ That is all. Everything else is files.
 | `fleet/pools.json`, `fleet/wip.json`, `fleet/invites.json`, `fleet/members/` | fleet | watch, CLI | atomic write, `members.lock` |
 | `shares/*.json` | each shared worktree's tailnet port and app port, set at share time | `hagos share`, unshare, destroy | atomic write; one file per worktree |
 | `fleet-names.json` | which member owns each app name on the hub | watch | atomic write |
-| `web-push.json`, `vapid.pem` | phone push | phone | files |
+| `web-push.json`, `vapid.pem` | Home Screen Web Push | phone | files |
+| `apns-hub-id` | public random ID used to recognize one hub at different addresses | phone | created once, 0600 |
+| `apns.json` | native push tokens, encryption keys, event choices, pauses and retired IDs | watch, CLI | `apns.json.lock`, atomic write, 0600 |
 | `seen-replies.json` | agents' last replies you read in the phone app, by terminal (auto gc counts them as seen), 0600 | watch only (its phone app); gc reads | in-process mutex, atomic write; drops terminals that no longer run an agent |
 | `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
 | `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
@@ -48,6 +50,14 @@ That is all. Everything else is files.
 | `phone-photos/` | photos from the phone | phone | files |
 | `watch.lock`, `start.lock` | one watch at a time, one start at a time | | flock |
 | `plugins/<name>/` (88 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | each plugin has its own lock |
+
+Keep `apns-hub-id` and `apns.json` together when moving a hub to a new machine. When cloning a machine to run a second independent hub, exclude both files from the copy. Otherwise the app treats both machines as one hub and both may send the same alerts.
+
+Retired APNs registrations keep only an ID so delayed requests cannot reactivate a removed phone. Updating a retired or unreadable ID returns HTTP 409. Turn notifications off and back on to register a new ID. Registering a replacement retires the previous ID for the same token, environment and app, even if its settings are unreadable. Other unreadable entries stay in the file. A malformed top-level file stops writes until it is restored.
+
+When changing the `device` format in `internal/phone/apns.go`, account for rollbacks. Older builds skip any registration with unknown fields or event types because these may change when delivery is allowed. Adding a field to every record can stop all deliveries after a downgrade. Omit new fields when unused and check `hagos doctor` after rolling back.
+
+The hub keeps the Apple signing keys and IDs in `~/.config/hagos/apns-production.json` and `apns-sandbox.json` (or under `$XDG_CONFIG_HOME/hagos`). `hagos phone apns` replaces each file atomically with mode 0600. These files stay out of configuration exports and fleet sync.
 
 Also files, and they should stay files:
 

@@ -122,7 +122,6 @@ func (a *app) notifyCmd(args []string) error {
 	if err := pluginNotify(config.Getenv("HAGOS_PLUGIN"), n); err != nil {
 		return err
 	}
-	phone.WaitForPushes(15 * time.Second) // they go in the background, and we exit
 	return nil
 }
 

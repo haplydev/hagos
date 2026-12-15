@@ -15,6 +15,7 @@ nonisolated struct Hub: Codable, Identifiable, Hashable, Sendable {
     var pending: Bool
     /// From before GET /api/hub.
     var legacy: Bool
+    var alerts: AlertSettings?
 }
 
 /// The hubs, which one is selected, and the website data stores still to
@@ -26,6 +27,9 @@ final class HubStore {
     /// Data stores of removed hubs that could not be deleted yet.
     private(set) var cleanup: [UUID] = []
 
+    /// Old IDs stay here until the hub acknowledges removal, even offline.
+    private(set) var retired: [String: HubAddress] = [:]
+
     @ObservationIgnored private let defaults: UserDefaults
     private static let key = "hubs.v1"
 
@@ -35,6 +39,7 @@ final class HubStore {
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             hubs = saved.hubs
             cleanup = saved.cleanup
+            retired = saved.retired ?? [:]
             selectedID = hubs.contains { $0.id == saved.selected } ? saved.selected : hubs.first?.id
         }
     }
@@ -89,11 +94,35 @@ final class HubStore {
         save()
     }
 
+    /// Two origins can reach the same registration file. Only one of
+    /// them may own this device's subscription at a time.
+    func checkNotificationHub(_ identity: String, for id: UUID) throws {
+        if let previous = hub(id)?.alerts?.apnsHubID, previous != identity {
+            throw PushClient.Problem("The hub at this address changed. Check its address, then turn notifications off and back on.")
+        }
+        if let other = hubs.first(where: { $0.id != id && $0.alerts?.apnsHubID == identity }) {
+            throw PushClient.Problem("Notifications for this hub are already set up at \(other.address.origin). Use its bell instead.")
+        }
+    }
+
+    func setAlerts(_ id: UUID, _ alerts: AlertSettings?) {
+        guard let i = hubs.firstIndex(where: { $0.id == id }) else { return }
+        if let old = hubs[i].alerts, old.id != alerts?.id { retired[old.id] = hubs[i].address }
+        hubs[i].alerts = alerts
+        save()
+    }
+
+    func removedRegistration(_ id: String) {
+        retired[id] = nil
+        save()
+    }
+
     /// Removes a hub. Its data store goes on the cleanup list, as it can be
     /// deleted only once its page is closed. Another hub is selected, or
     /// none.
     func remove(_ id: UUID) {
         guard let i = hubs.firstIndex(where: { $0.id == id }) else { return }
+        if let old = hubs[i].alerts { retired[old.id] = hubs[i].address }
         hubs.remove(at: i)
         if !cleanup.contains(id) { cleanup.append(id) }
         if selectedID == id { selectedID = hubs.isEmpty ? nil : hubs[min(i, hubs.count - 1)].id }
@@ -117,10 +146,11 @@ final class HubStore {
         var hubs: [Hub]
         var selected: UUID?
         var cleanup: [UUID]
+        var retired: [String: HubAddress]?
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(Saved(hubs: hubs, selected: selectedID, cleanup: cleanup)) {
+        if let data = try? JSONEncoder().encode(Saved(hubs: hubs, selected: selectedID, cleanup: cleanup, retired: retired)) {
             defaults.set(data, forKey: Self.key)
         }
     }

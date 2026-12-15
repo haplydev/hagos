@@ -104,7 +104,7 @@ struct AddHubView: View {
                     Text(why).foregroundStyle(.secondary)
                     Button("Try again") { check(address.origin) }
                     Button("Save it and try later") { add(address, pending: true, legacy: false) }
-                case .denied?, .broken?:
+                case .denied?, .temporaryFailure?, .broken?:
                     Text(result?.message ?? "").foregroundStyle(.red)
                     Button("Try again") { check(address.origin) }
                 }

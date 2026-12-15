@@ -6,6 +6,7 @@ import WebKit
 @Observable
 final class AppModel {
     let store: HubStore
+    let notifications: Notifications
     var showHubs = false
     /// A link to another site, open in Safari's sheet.
     var safari: SafariLink?
@@ -17,7 +18,7 @@ final class AppModel {
             updateShown()
             if active && !oldValue {
                 retrySelected()
-                Task { await cleanup() }
+                Task { await notifications.refresh(); await cleanup() }
             }
         }
     }
@@ -39,6 +40,7 @@ final class AppModel {
 
     init(store: HubStore, probe: HubProbe = .live, openInApp: @escaping OpenInApp = AppModel.liveOpenInApp) {
         self.store = store
+        notifications = Notifications(store: store, client: PushClient(probe: probe))
         self.probe = probe
         self.openInApp = openInApp
     }
@@ -67,6 +69,17 @@ final class AppModel {
         selected(from: before)
     }
 
+    func openNotification(_ message: PushMessage?) {
+        safari = nil
+        guard let message, let hub = store.hubs.first(where: { $0.alerts?.id == message.id }) else {
+            showHubs = true
+            return
+        }
+        showHubs = false
+        select(hub.id)
+        page(for: hub).openNotification(message.content.path)
+    }
+
     func select(_ id: UUID) {
         let before = store.selectedID
         store.select(id)
@@ -75,7 +88,10 @@ final class AppModel {
 
     func rename(_ id: UUID, to name: String) {
         store.rename(id, to: name)
-        if let hub = store.hub(id) { pages[id]?.name = hub.name }
+        if let hub = store.hub(id) {
+            pages[id]?.name = hub.name
+            if hub.alerts != nil { notifications.retry(hub.address) }
+        }
     }
 
     /// Removes a hub: its page stops, then its website data is deleted.
@@ -84,6 +100,7 @@ final class AppModel {
     func remove(_ id: UUID) {
         let before = store.selectedID
         pages.removeValue(forKey: id)?.close()
+        if let hub = store.hub(id) { notifications.disable(hub) }
         store.remove(id)
         selected(from: before)
         // WebKit lets go of the data store only once the view is gone, which
@@ -119,6 +136,7 @@ final class AppModel {
 
     /// The selected hub changed from before.
     private func selected(from before: UUID?) {
+        if let before, before != store.selectedID { pages[before]?.pendingNotice = nil }
         if let before, before != store.selectedID, let old = pages[before], !old.hasVisibility {
             // An older page, or a plugin page, would go on polling hidden.
             old.close()

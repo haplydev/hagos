@@ -6,6 +6,7 @@ default_platform(:ios)
 
 TEAM_ID = "E898QEXY2Z"
 BUNDLE_ID = "dev.hagos.ios"
+NOTIFY_ID = "#{BUNDLE_ID}.notify"
 
 platform :ios do
   before_all do
@@ -27,18 +28,28 @@ platform :ios do
       )
       UI.success("Registered #{BUNDLE_ID}")
     end
+    unless Spaceship::ConnectAPI::BundleId.find(NOTIFY_ID)
+      Spaceship::ConnectAPI::BundleId.create(
+        name: "HagosNotify",
+        platform: Spaceship::ConnectAPI::BundleIdPlatform::IOS,
+        identifier: NOTIFY_ID
+      )
+    end
+    UI.important("Enable Push Notifications on #{BUNDLE_ID} in Certificates, Identifiers & Profiles before running certificates.")
     UI.important("Now make the app on https://appstoreconnect.apple.com/apps if it is not there: New App, iOS, Hagos, #{BUNDLE_ID}, SKU hagos")
   end
 
-  desc "Make the App Store profile for dev.hagos.ios in the match repo. Once, before the first CI build"
-  lane :certificates do
-    match(type: "appstore", api_key: require_api_key, readonly: false)
+  desc "Provision Hagos and HagosNotify. Use force:true to regenerate profiles after a capability change"
+  lane :certificates do |options|
+    # Keep profile renewal scoped to Hagos even on a shared signing machine.
+    match(type: "appstore", api_key: require_api_key, app_identifier: [BUNDLE_ID, NOTIFY_ID],
+          readonly: false, force: options[:force].to_s == "true")
   end
 
   # The version and build number come from the project. Set them with ios/release.
   private_lane :build_signed_archive do
     match(type: "appstore", api_key: connect_api_key)
-    profile = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING].fetch(BUNDLE_ID)
+    profiles = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
 
     # The project signs automatically with the team in Config/Local.xcconfig,
     # so a Simulator or personal-team build needs no profiles. The archive
@@ -48,13 +59,15 @@ platform :ios do
       scheme: "Hagos",
       configuration: "Release",
       export_method: "app-store",
-      export_options: { provisioningProfiles: { BUNDLE_ID => profile } },
+      export_options: { provisioningProfiles: profiles.slice(BUNDLE_ID, NOTIFY_ID) },
       xcargs: [
         "HAGOS_TEAM=#{TEAM_ID}",
         "HAGOS_BUNDLE_ID=#{BUNDLE_ID}",
         "CODE_SIGN_STYLE=Manual",
         "CODE_SIGN_IDENTITY='iPhone Distribution'",
-        "PROVISIONING_PROFILE_SPECIFIER='#{profile}'"
+        "HAGOS_APNS=production",
+        "HAGOS_APP_PROFILE='#{profiles.fetch(BUNDLE_ID)}'",
+        "HAGOS_NOTIFY_PROFILE='#{profiles.fetch(NOTIFY_ID)}'"
       ].join(" "),
       clean: true
     )

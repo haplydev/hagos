@@ -31,3 +31,28 @@ nonisolated enum Navigation: Equatable, Sendable {
         return .cancel
     }
 }
+
+extension Navigation {
+    /// Resolve only known routes, always from the confirmed root even
+    /// when a plugin is currently showing. No nested escapes or separators.
+    static func noticeURL(_ path: String?, hub: HubAddress) -> URL {
+        guard let path, path.utf8.count <= 1500 else { return hub.root }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        if path.hasPrefix("#a/") || path.hasPrefix("#repeat/") {
+            guard parts.count == 2 else { return hub.root }
+        } else {
+            guard path.hasPrefix("api/plugins/"), parts.count >= 4, !parts[2].isEmpty else { return hub.root }
+        }
+        for (index, part) in parts.enumerated() where index > 0 {
+            if part.isEmpty && index == parts.count - 1 && !path.hasPrefix("#") { continue }
+            guard let decoded = String(part).removingPercentEncoding, !decoded.isEmpty,
+                  decoded != ".", decoded != "..",
+                  decoded.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\%?#").union(.controlCharacters)) == nil else {
+                return hub.root
+            }
+        }
+        guard let url = URL(string: path, relativeTo: hub.root)?.absoluteURL,
+              decide(url, hub: hub, mainFrame: true, newWindow: false, tapped: false) == .allow else { return hub.root }
+        return url
+    }
+}

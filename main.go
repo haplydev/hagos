@@ -21,6 +21,7 @@ import (
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/harness"
 	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/phone"
 	"github.com/haplydev/hagos/internal/sent"
 	"github.com/haplydev/hagos/internal/usage"
 )
@@ -80,6 +81,7 @@ Usage:
                                    (tailscale serve); unshare turns it off
   hagos phone [off]             put the phone app on your tailnet: list agents,
                                    reply to them, start new work
+  hagos phone apns              set up iOS notifications (phone apns --help)
   hagos show <picture>...       draw pictures in the terminal (--blocks: with
                                    colored blocks, for a terminal without graphics)
   hagos dev [agent|branch]      start the dev server in a "dev" tab and open
@@ -300,6 +302,10 @@ func parseArgs(argv []string) (options, error) {
 			o.args = append(o.args, argv[i:]...)
 			return o, nil
 		}
+		if len(o.args) == 1 && o.args[0] == "phone" && a == "apns" {
+			o.args = append(o.args, argv[i:]...)
+			return o, nil
+		}
 		// Anything after hagos plugin <name> goes to the plugin, its
 		// options too: hagos plugin lessons notes o/app -o json.
 		if len(o.args) == 1 && (o.args[0] == "plugin" || o.args[0] == "plugins") && !strings.HasPrefix(a, "-") && a != "list" && a != "ls" {
@@ -461,10 +467,15 @@ func main() {
 			fmt.Fprintln(os.Stderr, "hagos:", err)
 		}
 	}
-	if err := run(os.Args[1:]); err != nil {
-		if err != fleet.ErrAlreadyShown {
-			fmt.Fprintln(os.Stderr, "hagos:", err)
-		}
+	err := run(os.Args[1:])
+	if err != nil && err != fleet.ErrAlreadyShown {
+		fmt.Fprintln(os.Stderr, "hagos:", err)
+	}
+	// Bound the wait even if a delivery is queued or retrying.
+	if !phone.WaitForPushes(15 * time.Second) {
+		fmt.Fprintln(os.Stderr, "hagos: timed out waiting for phone notifications, some may not have arrived")
+	}
+	if err != nil {
 		os.Exit(1)
 	}
 }
@@ -539,6 +550,13 @@ func run(argv []string) error {
 		if o.here {
 			return errors.New("-c is saved in the new worktree, and --here makes none; drop one of them")
 		}
+	}
+	// Signing credentials are always local to the hub.
+	if len(o.args) >= 2 && o.args[0] == "phone" && o.args[1] == "apns" {
+		if o.on != "" {
+			return errors.New("run hagos phone apns directly on the hub")
+		}
+		return phoneAPNS(o.args[2:])
 	}
 	// show only draws: it needs no herdr, repo or config.
 	if len(o.args) > 0 && o.args[0] == "show" {

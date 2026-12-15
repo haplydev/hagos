@@ -30,11 +30,14 @@ struct BridgeTests {
     @Test func onlyTheAppPage() {
         func allowed(scheme: String = "https", host: String = "mac.tail1234.ts.net", port: Int = 8400,
                      main: Bool = true, url: String? = "https://mac.tail1234.ts.net:8400/") -> Bool {
-            Bridge.allowed(scheme: scheme, host: host, port: port, isMainFrame: main, url: url.flatMap(URL.init(string:)), hub: hub)
+            Bridge.allowed(scheme: scheme, host: host, port: port, isMainFrame: main,
+                           url: url.flatMap(URL.init(string:)), hub: hub, appPageCommitted: true)
         }
         #expect(allowed())
         #expect(allowed(url: "https://mac.tail1234.ts.net:8400/#a/w1%3Ap1"))
-        #expect(allowed(url: "https://mac.tail1234.ts.net:8400/index.html"))
+        #expect(!allowed(url: "https://mac.tail1234.ts.net:8400/index.html"))
+        #expect(!allowed(url: "https://mac.tail1234.ts.net:8400//"))
+        #expect(!allowed(url: "https://mac.tail1234.ts.net:8400/%2F"))
         #expect(allowed(host: "MAC.tail1234.ts.net"))
         #expect(!allowed(main: false))
         #expect(!allowed(scheme: "http"))
@@ -48,7 +51,21 @@ struct BridgeTests {
         // A hub on the scheme's own port: WebKit says 0.
         let plain = try! HubAddress.parse("https://mac.tail1234.ts.net")
         #expect(Bridge.allowed(scheme: "https", host: "mac.tail1234.ts.net", port: 0, isMainFrame: true,
-                               url: URL(string: "https://mac.tail1234.ts.net/"), hub: plain))
+                               url: URL(string: "https://mac.tail1234.ts.net/"), hub: plain, appPageCommitted: true))
+    }
+
+    @Test func notificationDestinationsMustCommitTheRootForBridgeAccess() {
+        let plugin = Navigation.noticeURL("api/plugins/digest/today/", hub: hub)
+        let agent = Navigation.noticeURL("#a/w1%3Ap1", hub: hub)
+        func allowed(_ committed: URL?, _ sender: URL) -> Bool {
+            Bridge.allowed(scheme: "https", host: hub.host, port: hub.port, isMainFrame: true, url: sender,
+                           hub: hub, appPageCommitted: Bridge.isAppPage(committed, hub: hub))
+        }
+        #expect(!allowed(nil, app))
+        #expect(!allowed(plugin, plugin))
+        #expect(!allowed(plugin, app))
+        #expect(!allowed(app, plugin))
+        #expect(allowed(agent, agent))
     }
 }
 

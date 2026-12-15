@@ -12,6 +12,7 @@ import (
 
 func TestHubInfo(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	key, err := MakePathKey()
 	if err != nil {
 		t.Fatal(err)

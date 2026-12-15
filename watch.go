@@ -204,11 +204,11 @@ func (a *app) watch() error {
 	fw.Start(a.cfg)
 	rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
 		AgentEvent: agentEvent,
-		WebPush:    phone.Notify,
+		Phone:      phone.NotifyAgent,
 		EmitNotify: func(title, body string) {
 			emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
 		},
-		Notify:   notify,
+		Notify:   notifyDesktop,
 		UserAway: fleet.DefaultUserAway,
 	})
 	plugins := newPluginRunner(a, rm)
@@ -311,7 +311,8 @@ func (a *app) watch() error {
 				// may hand the findings to the author.
 				if reviewTabs[ag.TabID] && old.status == "working" && (ag.AgentStatus == "done" || ag.AgentStatus == "idle") {
 					if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
-						reviews.add(w, config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name))
+						pane := reviewAuthorPane(ag.WorkspaceID, agents, reviewTabs)
+						reviews.add(w, config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name), pane)
 					}
 					continue
 				}
@@ -344,7 +345,11 @@ func (a *app) watch() error {
 				name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
 				body := describeAgent(ag) + " · " + ag.Kind
 				fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
-				notify(name+" "+title, body, sound, ag.Name)
+				// A blocked reviewer can be answered only on the desktop.
+				if event := fleet.PhoneEvent(old.status, ag.AgentStatus, title, reviewTabs[ag.TabID]); event != "" {
+					phone.NotifyAgent(event, ag.PaneID, name+" "+title, body)
+				}
+				notifyDesktop(name+" "+title, body, sound, ag.Name)
 			}
 			for key := range prev {
 				if !live[key] {
@@ -394,7 +399,7 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	// bases in between. One goroutine, so a finished review is handled once.
 	finished := func() {
 		for _, r := range reviews.take() {
-			runSafe("review finished", func() { a.reviewFinished(r.w, r.label) })
+			runSafe("review finished", func() { a.reviewFinished(r.w, r.label, r.pane) })
 		}
 	}
 	everyOr(ctx, "reviews", slow, reviews.wake, finished, with(func(l *watchLook) {
@@ -493,7 +498,16 @@ func describeAgent(ag mux.Agent) string {
 // notify shows a macOS notification. With terminal-notifier, clicking it
 // focuses the agent in herdr and brings the terminal forward.
 func notify(title, body, sound, agent string) {
-	phone.Notify(title, body) // the phone app gets them all
+	phone.Notify(title, body)
+	notifyDesktop(title, body, sound, agent)
+}
+
+func notifyAgent(event, pane, title, body, sound, agent string) {
+	phone.NotifyAgent(event, pane, title, body)
+	notifyDesktop(title, body, sound, agent)
+}
+
+func notifyDesktop(title, body, sound, agent string) {
 	emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
 	var click []string
 	if self, err := config.SelfPath(); err == nil && agent != "" {

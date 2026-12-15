@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -164,6 +165,22 @@ func Notify(title, body string) { NotifyURL(title, body, "") }
 // NotifyURL is Notify where a tap opens path in the app
 // (relative to it), not the app's start page.
 func NotifyURL(title, body, path string) {
+	notifyAPNS("other", notice{title, body, path})
+	webPush(title, body, path)
+}
+
+// NotifyAgent keeps the existing browser alert and gives the native app
+// the event and pane, including the machine suffix for remote agents.
+func NotifyAgent(event, pane, title, body string) {
+	path := ""
+	if pane != "" {
+		path = "#a/" + strings.ReplaceAll(url.QueryEscape(pane), "+", "%20")
+	}
+	notifyAPNS(event, notice{title, body, path})
+	webPush(title, body, "")
+}
+
+func webPush(title, body, path string) {
 	webPushMu.Lock()
 	subs := slices.DeleteFunc(LoadSubs(), func(s Sub) bool { return !s.pausedNow().IsZero() })
 	webPushMu.Unlock()
@@ -328,13 +345,14 @@ func unb64(s string) ([]byte, error) {
 	return b, nil
 }
 
-// WaitForPushes waits until the notifications sent so far are out, or the
-// time is up.
-func WaitForPushes(limit time.Duration) {
+// WaitForPushes reports whether all sends finished before the deadline.
+func WaitForPushes(limit time.Duration) bool {
 	done := make(chan struct{})
 	go func() { pushes.Wait(); close(done) }()
 	select {
 	case <-done:
+		return true
 	case <-time.After(limit):
+		return false
 	}
 }

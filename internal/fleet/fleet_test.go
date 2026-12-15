@@ -432,3 +432,58 @@ esac
 		t.Errorf("-n = %+v, %v; want no claim", p, err)
 	}
 }
+
+func TestPhoneEvent(t *testing.T) {
+	for _, tc := range []struct {
+		old, cur, title string
+		review          bool
+		want            string
+	}{
+		{"working", "blocked", "needs your input", true, ""},
+		{"idle", "blocked", "needs your input", true, ""},
+		{"working", "done", "review is done", true, "review"},
+		{"working", "idle", "review is done", true, "review"},
+		{"working", "blocked", "needs your input", false, "blocked"},
+		{"working", "done", PlanReadyTitle, false, "blocked"},
+		{"working", "idle", StuckTitle, false, "blocked"},
+		{"working", "done", "is done", false, "done"},
+	} {
+		if got := PhoneEvent(tc.old, tc.cur, tc.title, tc.review); got != tc.want {
+			t.Errorf("PhoneEvent(%q, %q, %q, %v) = %q, want %q", tc.old, tc.cur, tc.title, tc.review, got, tc.want)
+		}
+	}
+}
+
+func TestPhoneNotificationPresentAndAway(t *testing.T) {
+	for _, away := range []bool{true, false} {
+		var got []string
+		desktop := 0
+		rn := NewRemoteNotifier(NotifyCallbacks{
+			Phone:    func(event, pane, title, body string) { got = append(got, event+" "+pane) },
+			Notify:   func(string, string, string, string) { desktop++ },
+			UserAway: func() bool { return away },
+		})
+		tick := func(status string, review bool) {
+			a := RemoteAgent{Pane: "w1:p3", Name: "branch", Path: "/work/branch", Kind: "claude", Status: status, Review: review}
+			agents := []RemoteAgent{a}
+			if review {
+				agents = append(agents,
+					RemoteAgent{Pane: "w2:p1", Name: "branch", Path: "/other/branch", Status: "working"},
+					RemoteAgent{Pane: "w1:p1", Name: "branch", Path: a.Path, Status: "working"})
+			}
+			rn.Tick([]MachineState{{Machine: Machine{Name: "work"}, Online: true, Event: NodeEvent{Agents: agents}}})
+		}
+		tick("working", false)
+		tick("blocked", false)
+		tick("working", false)
+		tick("done", false)
+		tick("working", true)
+		tick("blocked", true)
+		tick("working", true)
+		tick("done", true)
+		if !reflect.DeepEqual(got, []string{"blocked w1:p3@work", "done w1:p3@work", "review w1:p1@work"}) ||
+			away && desktop != 0 || !away && desktop != 3 {
+			t.Errorf("away=%v, phone %v, desktop %d", away, got, desktop)
+		}
+	}
+}

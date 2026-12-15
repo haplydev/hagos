@@ -53,6 +53,18 @@ func TestEveryIsolatesParts(t *testing.T) {
 	}
 }
 
+func TestReviewAuthorPane(t *testing.T) {
+	agents := []mux.Agent{
+		{WorkspaceID: "work", TabID: "review", PaneID: "hidden"},
+		{WorkspaceID: "other", TabID: "main", PaneID: "wrong"},
+		{WorkspaceID: "work", TabID: "main", PaneID: "author"},
+	}
+	tabs := map[string]bool{"review": true}
+	if reviewAuthorPane("work", agents, tabs) != "author" || reviewAuthorPane("work", agents[:2], tabs) != "" {
+		t.Fatal("review did not open the visible author or fall back to the hub")
+	}
+}
+
 // A wake runs onWake at once, between the runs of fn, never beside them.
 func TestEveryOrWake(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -80,15 +92,18 @@ func TestEveryOrWake(t *testing.T) {
 	everyOr(ctx, "reviews", time.Hour, q.wake, func() {
 		enter()
 		defer leave()
-		for range q.take() {
+		for _, review := range q.take() {
+			if review.pane != "pane-"+review.label {
+				t.Error("review lost its phone destination")
+			}
 			woken.Add(1)
 		}
 	}, func() {})
 	// add never waits, also with a wake already pending.
 	w := mux.Workspace{WorkspaceID: "w1"}
-	q.add(w, "a")
-	q.add(w, "b")
-	q.add(w, "c")
+	q.add(w, "a", "pane-a")
+	q.add(w, "b", "pane-b")
+	q.add(w, "c", "pane-c")
 	eventually(t, "the three finished reviews", func() bool { return woken.Load() == 3 })
 }
 

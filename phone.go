@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -225,7 +226,7 @@ func (a *app) phone(args []string) error {
 		if err := phone.RemovePathKey(); err != nil {
 			fmt.Fprintf(os.Stderr, "! %v\n", err)
 		}
-		fmt.Println("The phone app is off your tailnet.")
+		fmt.Println("The phone app is off your tailnet. Existing push subscriptions stay active.")
 		return nil
 	}
 	if len(args) > 0 {
@@ -240,7 +241,7 @@ func (a *app) phone(args []string) error {
 	}
 	url := fmt.Sprintf("https://%s:%d", host, phone.TailPort)
 	fmt.Printf("The phone app is on your tailnet at\n\n  %s\n\n%s\n", url, terminalQR(url))
-	fmt.Println("Open it on your phone (with Tailscale on), then Share → Add to Home Screen.")
+	fmt.Println("With Tailscale on, scan in Hagos for iOS or open in Safari and choose Share → Add to Home Screen.")
 	fmt.Println("Only your own Tailscale user gets in. Turn it off with: hagos phone off")
 	if !watchServiceRunning() {
 		fmt.Println("\n! The watch service runs the app, and it is not running. Start it with: hagos watch --install")
@@ -313,4 +314,49 @@ func movePhoneServe() {
 		return
 	}
 	fmt.Println("phone app: tailscale serve now sends it to the watch service with its key")
+}
+
+func phoneAPNS(args []string) error {
+	const usage = `hagos phone apns --env production|sandbox --key-id KEY_ID --team-id TEAM_ID [--bundle-id dev.hagos.ios] AuthKey.p8
+hagos phone apns off --env production|sandbox
+Use production for TestFlight and sandbox for development. Run on each trusted hub.`
+	off := len(args) > 0 && args[0] == "off"
+	if off {
+		args = args[1:]
+	}
+	var c phone.APNSConfig
+	fs := flag.NewFlagSet("phone apns", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.StringVar(&c.Env, "env", "", "APNs environment")
+	if !off {
+		fs.StringVar(&c.KeyID, "key-id", "", "Apple key ID")
+		fs.StringVar(&c.TeamID, "team-id", "", "Apple team ID")
+		fs.StringVar(&c.BundleID, "bundle-id", "dev.hagos.ios", "iOS app identifier")
+	}
+	if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+		fmt.Println(usage)
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("%w\n%s", err, usage)
+	}
+	if off && fs.NArg() == 0 {
+		if err := phone.DisableAPNS(c.Env); err != nil {
+			return err
+		}
+		fmt.Printf("APNs %s is off. Registrations stay on this hub.\n", c.Env)
+		return nil
+	}
+	if off || fs.NArg() != 1 || c.Env == "" || c.KeyID == "" || c.TeamID == "" {
+		return errors.New(usage)
+	}
+	data, err := os.ReadFile(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	c.PEM = string(data)
+	if err := phone.InstallAPNS(c); err != nil {
+		return err
+	}
+	fmt.Printf("APNs %s is configured for %s. In Hagos, open Hubs and tap the bell next to this hub.\n", c.Env, c.BundleID)
+	return nil
 }
