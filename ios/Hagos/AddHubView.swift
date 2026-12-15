@@ -56,6 +56,7 @@ struct AddHubView: View {
                 if let problem {
                     Text(problem).foregroundStyle(.red)
                 }
+                if first { AppVersion() }
             }
             if let address {
                 found(address)

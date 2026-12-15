@@ -51,9 +51,9 @@ func TestPhoneBuildCurrent(t *testing.T) {
 }
 
 func TestPhonePageRevalidation(t *testing.T) {
-	handler := func(page string) http.Handler {
+	handler := func(page, version string) http.Handler {
 		files := fstest.MapFS{"index.html": {Data: []byte(page)}, "sw.js": {Data: []byte("worker")}}
-		return macGuard(New(Deps{StaticFS: files}).Mux())
+		return macGuard(New(Deps{StaticFS: files, Version: version}).Mux())
 	}
 	get := func(h http.Handler, path, encoding, tag string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil)
@@ -64,7 +64,8 @@ func TestPhonePageRevalidation(t *testing.T) {
 		h.ServeHTTP(w, r)
 		return w
 	}
-	h := handler("first")
+	const page = `<html lang="en" data-version="dev">`
+	h := handler(page, "v1.0.0")
 	var previous string
 	for _, encoding := range []string{"gzip", "identity"} {
 		first := get(h, "/", encoding, previous)
@@ -76,15 +77,33 @@ func TestPhonePageRevalidation(t *testing.T) {
 		if again.Code != http.StatusNotModified || again.Body.Len() != 0 || again.Header().Get("ETag") != tag {
 			t.Errorf("reload %s: %d %v", encoding, again.Code, again.Header())
 		}
-		updated := get(handler("second"), "/", encoding, tag)
+		updated := get(handler("second", "v1.0.0"), "/", encoding, tag)
 		if updated.Code != http.StatusOK || updated.Header().Get("ETag") == tag || updated.Body.Len() == 0 {
 			t.Errorf("updated %s: %d %v", encoding, updated.Code, updated.Header())
+		}
+		release := get(handler(page, "v1.0.1"), "/", encoding, tag)
+		if release.Code != http.StatusOK || release.Header().Get("ETag") == tag {
+			t.Errorf("new version of unchanged page %s: %d %v", encoding, release.Code, release.Header())
 		}
 		previous = tag
 	}
 	worker := get(h, "/sw.js", "gzip", previous)
 	if worker.Code != http.StatusOK || worker.Header().Get("Cache-Control") != "no-store" || worker.Header().Get("ETag") != "" {
 		t.Errorf("worker: %d %v", worker.Code, worker.Header())
+	}
+}
+
+func TestPhoneVersionIsText(t *testing.T) {
+	for version, want := range map[string]string{
+		"":                     "dev",
+		`v1"><b>work</b>&more`: `v1&#34;&gt;&lt;b&gt;work&lt;/b&gt;&amp;more`,
+	} {
+		web := New(Deps{StaticFS: os.DirFS("../../phone"), Version: version}).Mux()
+		w := httptest.NewRecorder()
+		web.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		if !strings.Contains(w.Body.String(), `data-version="`+want+`"`) {
+			t.Errorf("wrong version attribute for %q", version)
+		}
 	}
 }
 
