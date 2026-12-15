@@ -122,6 +122,111 @@ func TestPhoneLoopTurn(t *testing.T) {
 	}
 }
 
+func TestPhoneLoopTemplates(t *testing.T) {
+	gitTestEnv(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	dir := t.TempDir()
+	if _, err := CreateRepo(filepath.Join(dir, "owner"), "app"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(config.ConfigHome(), "config.toml")
+	orig := fmt.Sprintf("repos_dirs = [%q]\n", dir)
+	if err := os.MkdirAll(filepath.Dir(loop.TemplatePath("audit")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(path, orig)
+	write(loop.TemplatePath("audit"), "+++\nship = false\n+++\nAudit the deps.")
+	write(loop.TemplatePath("Bad Name"), "Ignored.")
+	rm := New(Deps{Cfg: config.Config{ReposDirs: []string{dir}}})
+	mux := rm.Mux()
+	t.Run("no loops configured", func(t *testing.T) {
+		t.Setenv("PATH", t.TempDir()) // no installed harnesses to query
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/state", nil))
+		var state struct {
+			Repos, LoopTemplates []string
+			Loops                []loop.Row
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(state.Repos, []string{"owner/app"}) || len(state.Loops) != 0 || !slices.Equal(state.LoopTemplates, []string{"audit"}) {
+			t.Errorf("state = %+v", state)
+		}
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	var args []string
+	rm.hagosCmd = func(a []string) *exec.Cmd {
+		args = a
+		return exec.CommandContext(ctx, "true")
+	}
+	once := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/loops/once", strings.NewReader(body)))
+		return rec
+	}
+	run := func(body, want string) {
+		t.Helper()
+		rec := once(body)
+		var res struct{ ID string }
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &res) != nil || res.ID == "" {
+			t.Fatalf("once: %d %s", rec.Code, rec.Body)
+		}
+		if j := waitJob(t, rm, res.ID); j.Status != "done" || len(args) < 3 || args[0] != "--repo" || args[1] != "app" || !strings.HasPrefix(args[len(args)-1], want) {
+			t.Fatalf("job = %+v, args = %q, want %q", j, args, want)
+		}
+		if b, err := os.ReadFile(path); err != nil || string(b) != orig {
+			t.Fatalf("one run changed the config: %s, %v", b, err)
+		}
+	}
+	const template = `{"repo":"owner/app","name":"audit","template":true}`
+	run(template, "Audit the deps.")
+	if !strings.Contains(args[len(args)-1], "change no code") {
+		t.Error("lost the template's ship setting")
+	}
+
+	// A loop using this template can override its settings. A different
+	// loop of the same name must not replace the selected prompt.
+	base := orig + "\n[repos.app.loops.audit]\nevery = \"1h\"\n"
+	orig = base + "prompt_file = \"loops/audit.md\"\nmodel = \"opus\"\n"
+	write(path, orig)
+	run(template, "Audit the deps.")
+	if !slices.Contains(args, "opus") {
+		t.Errorf("lost the repo's model: %q", args)
+	}
+	orig = base + "prompt = \"Repo prompt.\"\n"
+	write(path, orig)
+	run(template, "Audit the deps.")
+	run(`{"repo":"owner/app","name":"audit"}`, "Repo prompt.")
+
+	reject := func(body, want string) {
+		t.Helper()
+		if rec := once(body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("%s: %d %s, want error containing %q", body, rec.Code, rec.Body, want)
+		}
+	}
+	reject(`{"repo":"owner/app","name":"../audit","template":true}`, "not a loop name")
+	reject(`{"repo":"missing","name":"audit","template":true}`, "no repo")
+	// The file can change or disappear between the state poll and the tap.
+	write(loop.TemplatePath("audit"), "+++\nship = false\n+++\n\n")
+	reject(template, "empty prompt")
+	if err := os.Remove(loop.TemplatePath("audit")); err != nil {
+		t.Fatal(err)
+	}
+	reject(template, "cannot open template")
+	if len(rm.jobs) != 4 {
+		t.Errorf("started %d jobs, want only the four valid requests", len(rm.jobs))
+	}
+}
+
 func TestPhoneLoopNewAndSave(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)

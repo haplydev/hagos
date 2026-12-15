@@ -59,6 +59,7 @@ export interface Draft {
 export interface Hub {
   agents: Agent[];
   loops: Loop[];
+  loopTemplates: string[];
   jobs: Job[];
   drafts: Draft[];
   pages: { plugin: string; title: string; href: string }[];
