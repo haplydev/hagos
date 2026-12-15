@@ -23,6 +23,8 @@ final class HubPage: NSObject {
         /// Asking the hub who it is, before the page loads.
         case checking
         case loading
+        /// WebKit discarded the document while the app was in the background.
+        case suspended
         case ready
         case failed(ProbeResult)
     }
@@ -42,8 +44,18 @@ final class HubPage: NSObject {
     @ObservationIgnored weak var owner: HubPageOwner?
     @ObservationIgnored private let probe: HubProbe
     @ObservationIgnored var pendingNotice: URL?
-    @ObservationIgnored private var checking: Task<Void, Never>?
+    @ObservationIgnored private var work: Task<Void, Never>?
+    @ObservationIgnored private var deadline: Task<Void, Never>?
+    @ObservationIgnored private var navigation: WKNavigation?
+    @ObservationIgnored private var canRetry = false
     @ObservationIgnored private var lastShown: Bool?
+
+    // Match the phone page's background before its first paint.
+    static let background = UIColor {
+        $0.userInterfaceStyle == .dark
+            ? UIColor(red: 0x10 / 255, green: 0x12 / 255, blue: 0x16 / 255, alpha: 1)
+            : UIColor(red: 0xf4 / 255, green: 0xf5 / 255, blue: 0xf7 / 255, alpha: 1)
+    }
 
     init(hub: Hub, probe: HubProbe = .live) {
         hubID = hub.id
@@ -63,47 +75,103 @@ final class HubPage: NSObject {
         webView.allowsBackForwardNavigationGestures = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = false
-        webView.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0x0d / 255, green: 0x11 / 255, blue: 0x17 / 255, alpha: 1) : UIColor(red: 0xf6 / 255, green: 0xf7 / 255, blue: 0xf9 / 255, alpha: 1) }
+        webView.backgroundColor = Self.background
         #if DEBUG
         webView.isInspectable = true
         #endif
     }
 
-    /// The page has its own Hubs button.
-    var hasSwitcher: Bool { features.contains("switcher") }
+    /// Only a loaded page without its own switcher needs the top bar.
+    var showsBar: Bool { phase == .ready && !features.contains("switcher") }
     var hasVisibility: Bool { features.contains("visibility") }
 
     /// Asks the hub who it is, then loads its page. It asks each time, so
     /// an upgrade or a rollback of the hub counts, and a hub saved while
     /// asleep is checked before any page loads.
     func start() {
-        checking?.cancel()
-        features = []
+        connect(retrying: false)
+    }
+
+    private func connect(retrying: Bool) {
+        cancelLoad()
+        resetBridge()
+        canRetry = !retrying
         phase = .checking
         let probe = probe, address = address
-        checking = Task { [weak self] in
+        work = Task { [weak self] in
+            if retrying { try? await Task.sleep(for: .seconds(1)) }
+            guard !Task.isCancelled else { return }
             let result = await probe.probe(address)
             guard !Task.isCancelled, let self else { return }
             self.owner?.checked(self, result)
             switch result {
             case .hub, .legacy:
-                self.phase = .loading
-                self.webView.load(URLRequest(url: self.pendingNotice ?? address.root))
-                self.pendingNotice = nil
+                self.beginLoading()
+                self.navigation = self.webView.load(URLRequest(url: self.pendingNotice ?? address.root))
             default:
-                self.phase = .failed(result)
+                self.fail(result)
             }
         }
+    }
+
+    /// A cancelled navigation or a stalled content process may never
+    /// report a finish or an error. Bound the whole wait, including JS.
+    private func beginLoading() {
+        phase = .loading
+        deadline?.cancel()
+        deadline = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard !Task.isCancelled else { return }
+            self?.fail(.unreachable("The hub page took too long to load. Try again."))
+        }
+    }
+
+    private func cancelLoad() {
+        work?.cancel()
+        deadline?.cancel()
+        navigation = nil
+        webView.stopLoading()
+    }
+
+    private func resetBridge() {
+        onAppPage = false
+        features = []
+        lastShown = nil
+    }
+
+    private func ready() {
+        guard phase == .loading else { return }
+        work?.cancel()
+        deadline?.cancel()
+        canRetry = false
+        pendingNotice = nil
+        phase = .ready
+    }
+
+    /// Give the network a moment to come back on launch. Only replay the
+    /// probe and the initial GET, never an action taken inside the page.
+    private func fail(_ result: ProbeResult) {
+        if canRetry {
+            switch result {
+            case .unreachable, .temporaryFailure:
+                connect(retrying: true)
+                return
+            default: break
+            }
+        }
+        cancelLoad()
+        resetBridge()
+        phase = .failed(result)
     }
 
     func openNotification(_ path: String?) {
         pendingNotice = Navigation.noticeURL(path, hub: address)
         switch phase {
         case .failed: start()
-        case .checking: break // The hub must answer its probe first.
+        case .checking, .suspended: break // The hub must answer its probe first.
         case .ready, .loading:
             webView.load(URLRequest(url: pendingNotice ?? address.root))
-            pendingNotice = nil
+            if phase == .ready { pendingNotice = nil }
         }
     }
 
@@ -118,6 +186,7 @@ final class HubPage: NSObject {
 
     /// Tells the page whether it is on screen, so a hidden one stops polling.
     func setShown(_ shown: Bool) {
+        if shown && phase == .suspended { start() }
         guard hasVisibility, shown != lastShown else { return }
         lastShown = shown
         send(["visible": shown])
@@ -125,11 +194,10 @@ final class HubPage: NSObject {
 
     /// Stops the page for good: before its hub is removed or its view released.
     func close() {
-        checking?.cancel()
-        webView.stopLoading()
-        webView.configuration.userContentController.removeAllScriptMessageHandlers()
         webView.navigationDelegate = nil
         webView.uiDelegate = nil
+        cancelLoad()
+        webView.configuration.userContentController.removeAllScriptMessageHandlers()
         webView.removeFromSuperview()
         owner = nil
     }
@@ -162,6 +230,9 @@ final class HubPage: NSObject {
             features = Bridge.features.filter(theirs.contains)
             let shown = owner?.isShown(self) ?? false
             lastShown = hasVisibility ? shown : nil
+            // The dashboard has mounted. Don't wait for secondary resources
+            // such as the browser header's icon to finish downloading.
+            ready()
             return (["version": Bridge.version, "features": Bridge.features, "visible": shown, "hub": ["name": name]], nil)
         case .switcher:
             // Only the page on screen can ask for the sheet.
@@ -213,34 +284,65 @@ extension HubPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard response.isForMainFrame, let http = response.response as? HTTPURLResponse else { return .allow }
+        guard phase == .loading || phase == .ready else { return .cancel }
         switch http.statusCode {
         case 401, 403:
-            phase = .failed(.denied)
+            fail(.denied)
             return .cancel
         case 502, 503, 504:
-            phase = .failed(.unreachable("Tailscale reached the machine, but the Hagos watch service does not answer. Is it running?"))
+            fail(.unreachable("Tailscale reached the machine, but the Hagos watch service does not answer. Is it running?"))
+            return .cancel
+        case 408, 429, 500..<600:
+            guard Bridge.isAppPage(http.url, hub: address) else { return .allow }
+            fail(.temporaryFailure(http.statusCode))
             return .cancel
         default:
             return .allow
         }
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard phase == .loading || phase == .ready else { return }
+        self.navigation = navigation
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        // A new document: it says hello again if it can.
-        features = []
-        lastShown = nil
+        // Never carry a previous document's bridge across a commit.
+        resetBridge()
+        guard self.navigation === navigation, phase == .loading || phase == .ready else { return }
+        // A new document, including a reload or the trip home from a plugin.
+        work?.cancel()
+        if phase == .ready { beginLoading() }
         onAppPage = Bridge.isAppPage(webView.url, hub: address)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if phase == .loading || phase == .checking { phase = .ready }
+        guard self.navigation === navigation, phase == .loading else { return }
+        guard onAppPage else { ready(); return }
+        // WebKit can finish before React mounts. Give hello a chance to
+        // arrive before showing the bar for an older or unbridged page.
+        work = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, self?.navigation === navigation else { return }
+            let content = try? await webView.evaluateJavaScript(
+                "(document.getElementById('root') ?? document.body)?.childElementCount > 0"
+            )
+            guard !Task.isCancelled, let self, self.navigation === navigation else { return }
+            if content as? Bool == true {
+                self.ready()
+            } else {
+                self.fail(.unreachable("The hub page did not start. Try again."))
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard self.navigation === navigation else { return }
         failed(error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard self.navigation === navigation else { return }
         failed(error)
     }
 
@@ -249,22 +351,27 @@ extension HubPage: WKNavigationDelegate {
         // Stopped by the app (a link sent outside, a new load): not a failure.
         if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return }
         if e.domain == WKError.errorDomain && e.code == 102 { return } // frame load interrupted by policy change
-        if case .failed = phase { return }
+        guard phase == .loading || phase == .ready else { return }
         if e.domain == NSURLErrorDomain {
-            phase = .failed(HubProbe.result(for: URLError(URLError.Code(rawValue: e.code))))
+            fail(HubProbe.result(for: URLError(URLError.Code(rawValue: e.code))))
         } else {
-            phase = .failed(.unreachable("The page did not load: \(e.localizedDescription)"))
+            fail(.unreachable("The page did not load: \(e.localizedDescription)"))
         }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        onAppPage = false
-        features = []
-        lastShown = nil
-        if owner?.isShown(self) == true {
-            webView.load(URLRequest(url: safeURL))
-        } else {
+        resetBridge()
+        // A pending probe must still succeed before anything can load.
+        guard phase == .ready || phase == .loading else { return }
+        if pendingNotice == nil { pendingNotice = safeURL }
+        if owner?.isShown(self) != true {
+            cancelLoad()
+            phase = .suspended
             owner?.died(self)
+        } else if phase == .loading {
+            fail(.unreachable("The hub page stopped while loading. Try again."))
+        } else {
+            start()
         }
     }
 }

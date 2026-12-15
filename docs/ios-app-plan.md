@@ -59,7 +59,7 @@ Features say what the hub supports. The optional `apns` map lists configured env
 
 ## Switch, leave and return
 
-- A native **Hubs** button stays reachable on every screen, including loading, an older page, a plugin and a failed navigation. The new web page's floating Hubs button opens the same sheet with Add, Rename, Remove and a row for each hub showing its name, address, reachability and last known count. Remember the last selection. Removing it selects another hub or shows Add.
+- The hub button at the bottom opens **Hubs** during launch and on the dashboard. A finished page without its own switcher (an older hub or a plugin) gets a native top bar. A temporary startup failure gets one automatic retry. The failure screen offers **Try again** and **Hubs**. The sheet has Add, Rename, Remove and a row for each hub showing its name, address, reachability and last known count. Remember the last selection. Removing it selects another hub or shows Add.
 - Create views on first use. Give each hub its own persistent [`WKWebsiteDataStore(forIdentifier:)`](https://developer.apple.com/documentation/webkit/wkwebsitedatastore) with a local UUID. Drafts, history and cookies stay separate. Keep recent views warm. On memory pressure release hidden views first. On `webViewWebContentProcessDidTerminate` reload only when selected, restoring a safe route. Keep text drafts in local storage. Warn before deliberately closing a page with unsent photos. A process kill can still lose those photos.
 - Only the selected page in the foreground polls. Combine native visibility, sent at handshake and on changes, with `document.visibilityState`. Gate startup, `online`, `refresh`, `schedule`, `pollScreen`, delayed refreshes, issue counts and the bell timer in `phone/src/`. Cancel pending reads on hide. A late result must not restart a timer. Resume once with an immediate refresh. Release a hidden page if it lacks visibility support, including an older page or a plugin. Restore it on selection.
 - Switching or losing connectivity must never replay a start, reply, key press or destroy. If the answer was lost, show “Check the hub before trying again” and refresh state. Keep drafts with the original hub and agent.
@@ -67,7 +67,7 @@ Features say what the hub supports. The optional `apns` map lists configured env
 
 ## The bridge
 
-The page calls `window.webkit?.messageHandlers?.hagos?.postMessage({type, ...})` and gets a Promise via [`WKScriptMessageHandlerWithReply`](https://developer.apple.com/documentation/webkit/wkscriptmessagehandlerwithreply). After installing its listeners, each new page sends `hello` with its bridge version and features, including visibility support. Use only features both sides advertise.
+The page calls `window.webkit?.messageHandlers?.hagos?.postMessage({type, ...})` and gets a Promise via [`WKScriptMessageHandlerWithReply`](https://developer.apple.com/documentation/webkit/wkscriptmessagehandlerwithreply). Once the dashboard has mounted and its listeners are installed, the page sends `hello` with its bridge version and features, including visibility support. The app can then uncover the dashboard while its data loads. A visibility event received while waiting for the reply takes precedence over the reply's initial value. Use only features both sides advertise.
 
 | Message | Result |
 |---|---|
