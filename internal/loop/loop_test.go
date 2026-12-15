@@ -940,8 +940,15 @@ func TestLoopOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := args[len(args)-1]
-	if got := strings.Join(args[:len(args)-1], " "); got != "--repo myrepo -b loop-audit-1113-0905 --no-ship --label loop=myrepo/audit --model opus --" {
+	if got := strings.Join(args[:len(args)-1], " "); got != "--repo myrepo -b "+args[3]+" --no-ship --label loop=myrepo/audit --model opus --" {
 		t.Errorf("args: %s", got)
+	}
+	again, err := OnceArgs(d, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(args[3], "loop-audit-1113-0905-") || OfBranch(args[3]) != "audit" || args[3] == again[3] {
+		t.Errorf("one-off runs in the same minute need their own loop branches: %q, %q", args[3], again[3])
 	}
 	if !strings.HasPrefix(prompt, "Audit the deps.\n\n---\n") || !strings.Contains(prompt, "change no code") || strings.Contains(prompt, ResultFile) {
 		t.Errorf("prompt: %s", prompt)

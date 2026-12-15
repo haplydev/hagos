@@ -15,7 +15,7 @@ import { api, message, useAction } from "./api";
 import { ago, agentLink, store, webURL, type Job, type Loop, type Repeat } from "./model";
 import { Failure, Sheet, useHub, useUI, type Option } from "./ui";
 
-const onceWarning = "A new agent starts in a new worktree and uses tokens. The loop stays off.";
+const onceWarning = "A new agent starts in a new worktree and uses tokens. No schedules will change.";
 function useLoops() {
   const { state, refresh, newLoop } = useHub();
   const { choose, ask, toast, fail } = useUI();
@@ -24,8 +24,8 @@ function useLoops() {
     toast(r.message);
     void refresh();
   }
-  async function once(repo: string, name: string) {
-    finish(await api("api/loops/once", { repo, name }));
+  async function once(repo: string, name: string, template?: boolean) {
+    finish(await api("api/loops/once", { repo, name, template }));
   }
   async function turn(repo: string, name: string, on: boolean) {
     const args = { repo, name, on };
@@ -35,18 +35,24 @@ function useLoops() {
         finish(await api("api/loops", { ...args, force: true }));
     } else finish(r);
   }
-  async function add() {
+  async function pickRepo(title: string) {
     const repos = state.repos;
-    const index =
-      repos.length === 1
-        ? 0
-        : await choose(
-            "Add a loop",
-            "Which repo?",
-            repos.map((r) => [r]),
-          );
-    if (index < 0) return;
-    const repo = repos[index];
+    if (repos.length <= 1) return repos[0];
+    const index = await choose(
+      title,
+      "Which repo?",
+      repos.map((r) => [r]),
+    );
+    if (index >= 0) return repos[index];
+  }
+  async function runTemplate(name: string) {
+    const repo = await pickRepo("Run " + name + " once");
+    if (repo && (await ask("Run " + name + " once?", repo + "\n\n" + onceWarning, "Run once")))
+      await once(repo, name, true);
+  }
+  async function add() {
+    const repo = await pickRepo("Add a loop");
+    if (!repo) return;
     const { loops } = await api<{ loops: { name: string; schedule: string }[] }>(
       "api/loops/choices?repo=" + encodeURIComponent(repo),
     );
@@ -85,15 +91,52 @@ function useLoops() {
       fail("Template saved. " + message(e));
     }
   }
-  return { ...action, turn, add, save, once, finish };
+  return { ...action, turn, add, save, once, runTemplate, finish };
 }
 
 export function AddLoop() {
   const a = useLoops();
   return (
     <button id="addLoop" className="link" disabled={a.busy} onClick={() => a.run(a.add)}>
-      {a.busy ? <LuLoaderCircle className="spin" /> : <LuRepeat2 />}Add loop
+      {a.busy ? <LuLoaderCircle className="spin" /> : <LuPlus />}Add loop
     </button>
+  );
+}
+
+export function LoopTemplates({ names }: { names: string[] }) {
+  const a = useLoops();
+  const [expanded, setExpanded] = useState(false);
+  const more = names.length > 5;
+  return (
+    <section className="templates">
+      <h2 className="sectionTitle">
+        Templates <span>{names.length}</span>
+      </h2>
+      <small>Run in any repo without changing its schedule.</small>
+      <div className="card list">
+        {(more && !expanded ? names.slice(0, 4) : names).map((name) => (
+          <button
+            className="row option"
+            key={name}
+            data-template={name}
+            disabled={a.busy}
+            onClick={() => a.run(() => a.runTemplate(name))}
+          >
+            <LuRepeat2 />
+            <strong className="fill">{name}</strong>
+            <span className="link">
+              <LuPlay /> Run once
+            </span>
+          </button>
+        ))}
+        {more && (
+          <button className="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? "Show fewer" : "Show all " + names.length + " templates"}
+            <LuChevronDown className="chevron" />
+          </button>
+        )}
+      </div>
+    </section>
   );
 }
 
