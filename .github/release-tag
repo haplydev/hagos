@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Print the next tag for a manual Release run. Only stable vX.Y.Z tags
+# count, so iOS tags and prereleases never set the base version.
+set -euo pipefail
+
+current=$(git tag --list 'v*' --sort=version:refname |
+  sed -En '/^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$/p' | tail -n 1)
+current=${current:-v0.0.0}
+
+# Keep the increment within Bash's signed 64-bit arithmetic.
+if [[ $current =~ [0-9]{19} ]]; then
+  echo "Version too large to bump: $current" >&2
+  exit 1
+fi
+IFS=. read -r major minor patch <<< "${current#v}"
+case ${1:-} in
+  patch) patch=$((patch + 1)) ;;
+  minor) minor=$((minor + 1)); patch=0 ;;
+  major) major=$((major + 1)); minor=0; patch=0 ;;
+  *) echo "Choose patch, minor or major." >&2; exit 1 ;;
+esac
+echo "v$major.$minor.$patch"

@@ -23,7 +23,11 @@ The Release workflow makes a release. The source stays in this private repo; onl
 
 The workflow rebuilds the [phone app](../phone/README.md) on a separate runner before signing. A mismatch with the committed `phone/index.html` stops the release. Rebuild the page and include it in the commit you release.
 
-In the Actions tab, open **Release**, click **Run workflow** on `main`, and give the version (`0.1.0`). It tags main's newest commit as `v0.1.0`, runs `make check`, builds and publishes, and pushes the tag last, so a run that fails before it publishes leaves no tag, and you can run it again. If it fails after the release is in `hagos-releases` (in a cask step, or the tag push), running it again with the same version fails, as the release is there. Then delete that release (and its tag) in `hagos-releases`, and the cask commits in `homebrew-tap` if they got there, or use the next version. Or push a tag yourself:
+In the Actions tab, open **Release**, click **Run workflow** on `main`, and pick **patch** (the default), **minor** or **major**. The workflow bumps the highest stable `vX.Y.Z` tag in this repo, ignoring iOS tags and prereleases. From `v1.2.3` the choices give `v1.2.4`, `v1.3.0` or `v2.0.0`. With no stable tag it starts from `v0.0.0`.
+
+The workflow tags the selected commit on `main`, runs `make check`, builds and publishes, then pushes the tag last. If it fails before publishing, you can retry the same bump. If it fails after publishing (in a cask step or the tag push), the same bump can pick a version already in `hagos-releases`. Before retrying, remove that release and its tag from `hagos-releases` and revert any cask changes for it in `homebrew-tap`, or choose a higher version.
+
+To release an exact version, including a prerelease, push the tag yourself:
 
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
