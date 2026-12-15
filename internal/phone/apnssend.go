@@ -203,7 +203,7 @@ func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool)
 	}
 	var failure struct {
 		Reason    string
-		Timestamp int64
+		Timestamp *int64
 	}
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&failure)
 	resp.Body.Close()
@@ -226,10 +226,12 @@ func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool)
 		// back off when the rate-limit response is missing its reason.
 		return d.suspend(now.Add(time.Minute))
 	case resp.StatusCode == http.StatusGone:
-		if failure.Timestamp >= d.Updated.UnixMilli() {
-			return d.suspend(time.Time{})
+		// An older invalidation predates this registration. Without a
+		// timestamp, suspend still checks the exact token and revision.
+		if failure.Timestamp != nil && *failure.Timestamp < d.Updated.UnixMilli() {
+			return nil
 		}
-		return nil
+		return d.suspend(time.Time{})
 	case failure.Reason == "BadDeviceToken" || failure.Reason == "DeviceTokenNotForTopic":
 		if err := d.suspend(time.Time{}); err != nil {
 			return err

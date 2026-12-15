@@ -468,14 +468,14 @@ func main() {
 		}
 	}
 	err := run(os.Args[1:])
+	if err != nil && err != fleet.ErrAlreadyShown {
+		fmt.Fprintln(os.Stderr, "hagos:", err)
+	}
 	// Bound the wait even if a delivery is queued or retrying.
 	if !phone.WaitForPushes(15 * time.Second) {
 		fmt.Fprintln(os.Stderr, "hagos: timed out waiting for phone notifications, some may not have arrived")
 	}
 	if err != nil {
-		if err != fleet.ErrAlreadyShown {
-			fmt.Fprintln(os.Stderr, "hagos:", err)
-		}
 		os.Exit(1)
 	}
 }

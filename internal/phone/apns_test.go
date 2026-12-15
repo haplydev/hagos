@@ -589,6 +589,32 @@ func TestAPNSReconnect(t *testing.T) {
 	}
 }
 
+func TestAPNSGoneWithoutTimestamp(t *testing.T) {
+	c, r := apnsSetup(t)
+	p, err := apnsProvider(c.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.client.Transport = apnsTransport(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusGone, Body: io.NopCloser(strings.NewReader(`{"reason":"Unregistered"}`))}, nil
+	})
+	now := time.Now()
+	sent := device{registration: r, Updated: now}
+	for _, revision := range []int64{1, 2} {
+		r.Revision = revision
+		if err := editDevices(func(all devices) error { return all.register(r, now) }); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.send(sent, notice{}, now); err != nil {
+			t.Fatal(err)
+		}
+		all, err := loadDevices()
+		if err != nil || all[r.ID] == nil || all[r.ID].Suspended != (revision == sent.Revision) {
+			t.Fatalf("410 without a timestamp should only suspend the sent revision, current revision %d: %v", revision, err)
+		}
+	}
+}
+
 func TestAPNSProviderErrors(t *testing.T) {
 	c, r := apnsSetup(t)
 	p, err := apnsProvider(c.Env)
