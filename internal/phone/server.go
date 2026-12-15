@@ -80,6 +80,10 @@ type Deps struct {
 	UnlockGC        func()
 	GCPlan          func() (remove, keep []GCItem)
 	GCRemove        func(path string) error
+	// SawReply notes that the phone showed ag's last finished reply
+	// (ag.Reply), so auto gc counts it as seen. live are all the agents
+	// there are now. nil: not kept.
+	SawReply func(ag mux.Agent, live []mux.Agent) error
 	// Pages are the plugins' pages the app links to (a plugin's describe
 	// gives "page"), and HandlePage serves their files at
 	// api/plugins/{plugin}/{file...}.
@@ -262,6 +266,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("GET /api/agents/{pane}/commands", rm.onMachine(rm.handleCommands, fixed("commands")))
 	m.HandleFunc("POST /api/agents/{pane}/prompt", rm.onMachine(rm.handlePrompt, fixed("prompt")))
 	m.HandleFunc("POST /api/agents/{pane}/keys", rm.onMachine(rm.handleKeys, fixed("keys")))
+	m.HandleFunc("POST /api/agents/{pane}/seen", rm.onMachine(rm.handleSeen, fixed("seen")))
 	m.HandleFunc("POST /api/agents/{pane}/destroy", rm.onMachine(rm.handleDestroy, fixed("destroy")))
 	m.HandleFunc("POST /api/start", rm.handleStart)
 	rm.draftRoutes(m)
@@ -1211,16 +1216,22 @@ func (rm *Server) makeRepo(j *Job, dir, name string, github, made bool) error {
 // agentFor checks that pane runs an agent, so the API only ever talks to
 // agents, not to any pane.
 func (rm *Server) agentFor(pane string) (mux.Agent, bool) {
+	ag, _, ok := rm.agentAmong(pane)
+	return ag, ok
+}
+
+// agentAmong is agentFor, with all the agents it looked through.
+func (rm *Server) agentAmong(pane string) (mux.Agent, []mux.Agent, bool) {
 	if rm.deps.Mux == nil {
-		return mux.Agent{}, false
+		return mux.Agent{}, nil, false
 	}
 	agents, _ := rm.deps.Mux.Agents()
 	for _, ag := range agents {
 		if ag.PaneID == pane {
-			return ag, true
+			return ag, agents, true
 		}
 	}
-	return mux.Agent{}, false
+	return mux.Agent{}, nil, false
 }
 
 var ruleLine = regexp.MustCompile(`^[\s─━═╌┄\-_]+$`)
@@ -1236,9 +1247,50 @@ func (rm *Server) handleScreen(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not read the agent's screen", http.StatusBadGateway)
 		return
 	}
-	writeJSON(w, map[string]any{"status": ag.AgentStatus, "lines": ScreenLines(ForPhone(out), func(name string) bool {
+	ans := map[string]any{"status": ag.AgentStatus, "lines": ScreenLines(ForPhone(out), func(name string) bool {
 		return HasUpload(ag.Cwd, name)
-	})})
+	})}
+	// The finished reply on the screen, for POST seen once the app has
+	// shown it.
+	if reply := ag.Reply(); ag.AgentStatus == "done" && reply != "" {
+		ans["reply"] = reply
+	}
+	writeJSON(w, ans)
+}
+
+// handleSeen notes that the app showed the agent's finished reply,
+// {"reply": "..."} as GET screen gave it, so auto gc counts it as seen, as
+// Herdr does when you look at the agent at the desk. It does not focus the
+// agent at the desk. Only the reply the agent has now counts: when it has
+// finished another one since (or works again), the answer is 409 and
+// nothing is kept.
+func (rm *Server) handleSeen(w http.ResponseWriter, r *http.Request) {
+	ag, live, ok := rm.agentAmong(r.PathValue("pane"))
+	if !ok {
+		http.Error(w, "that agent is gone", http.StatusNotFound)
+		return
+	}
+	var body struct {
+		Reply string `json:"reply"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Reply == "" {
+		http.Error(w, `send {"reply": "..."} from GET screen`, http.StatusBadRequest)
+		return
+	}
+	if ag.AgentStatus != "done" || ag.Reply() != body.Reply {
+		http.Error(w, "the agent has another reply now", http.StatusConflict)
+		return
+	}
+	if rm.deps.SawReply == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := rm.deps.SawReply(ag, live); err != nil {
+		http.Error(w, "could not note the reply as seen: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleUpload gives a picture of the agent's uploads folder, for the
