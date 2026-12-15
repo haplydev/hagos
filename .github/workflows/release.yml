@@ -59,7 +59,10 @@ jobs:
           if [ "$GITHUB_REF" != refs/heads/main ]; then
             echo "::error::Run it on main, not $GITHUB_REF_NAME."; exit 1
           fi
-          tag=$(.github/release-tag "$BUMP")
+          if ! tag=$(.github/release-tag "$BUMP"); then
+            echo "::error::Could not determine the next release tag. Check the bump choice and Git tags."
+            exit 1
+          fi
           if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
             echo "::error::$tag exists already."; exit 1
           fi
