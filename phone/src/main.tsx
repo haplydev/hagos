@@ -158,7 +158,7 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
     });
     const next = themes[(themes.indexOf(theme) + 1) % themes.length];
     const options = pages.map<Option>((p) => [p.title, false, p.plugin + " plugin", <LuFileText />]);
-    const i = await choose("More", "", [
+    const i = await choose("More", "Hagos Web " + document.documentElement.dataset.version, [
       ...options,
       ["Reload the app", false, "Loads this hub's page again", <LuRefreshCw />],
       [
