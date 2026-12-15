@@ -195,6 +195,10 @@ function RepoGroup({
 }) {
   const { state, start } = useHub();
   const unread = group.loops.reduce((sum, l) => sum + (l.unread || 0), 0);
+  const active =
+    group.agents.some((a) => a.status === "working" || a.status === "blocked") ||
+    group.loops.some((l) => l.busy > 0) ||
+    unread > 0;
   const totals = new Map<string, number>();
   for (const a of group.agents)
     if (!a.main || a.status === "blocked") {
@@ -202,7 +206,7 @@ function RepoGroup({
       totals.set(k, (totals.get(k) || 0) + 1);
     }
   return (
-    <section className="group">
+    <section className={active ? "group" : "group quiet"}>
       <div className="repoHead">
         <button className="toggle fill" aria-expanded={!collapsed} onClick={toggle}>
           <LuFolderGit2 />

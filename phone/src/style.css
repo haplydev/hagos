@@ -837,15 +837,25 @@ button.primary,
   color: var(--dim);
   width: 17px;
 }
+.quiet .repoName {
+  color: var(--faint);
+  font-weight: 500;
+}
+.quiet .agentName,
+.quiet .loopBody strong {
+  color: var(--dim);
+}
 .counts {
   margin-left: auto;
+  flex: none;
+  max-width: 50%;
   flex-wrap: wrap;
   justify-content: end;
   font-size: 12px;
   font-weight: 580;
   letter-spacing: 0;
   font-variant-numeric: tabular-nums;
-  gap: 10px;
+  gap: 2px 10px;
 }
 .counts span {
   display: inline-flex;
@@ -857,6 +867,11 @@ button.primary,
 }
 .counts .blocked:before {
   background: var(--signal);
+}
+.counts .done:before {
+  width: 12px;
+  height: 12px;
+  background: light-dark(#00a34a, #41f58f);
 }
 .add {
   margin-right: -9px;
