@@ -314,7 +314,7 @@ func TestAPNSHTTP2(t *testing.T) {
 			t.Fatal("JWT not refreshed")
 		}
 		d := device{registration: r, Updated: now}
-		if err := editDevices(func(all devices) error { all[r.ID] = &d; return nil }); err != nil {
+		if err := editDevices(func(all devices) error { all.known[r.ID] = &d; return nil }); err != nil {
 			t.Fatal(err)
 		}
 		checkAPNSResponses(t, p, d, now)
@@ -477,11 +477,84 @@ func TestAPNSUnreadableDevices(t *testing.T) {
 		bytes.Equal(beforeEntries[good.ID], afterEntries[good.ID]) {
 		t.Fatal("failed to isolate unknown records")
 	}
-	if err := editDevices(func(all devices) error { all[future.ID] = nil; return nil }); err != nil {
+	if err := editDevices(func(all devices) error { all.known[future.ID] = nil; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if saved, unknown, err := readDevices(); err != nil || saved[future.ID] != nil || len(unknown) != 1 {
+	if saved, err := readDevices(); err != nil || saved.known[future.ID] != nil || len(saved.unknown) != 1 {
 		t.Fatal("explicit removal of an unknown device failed")
+	}
+}
+
+func TestAPNSReplacementAfterRollback(t *testing.T) {
+	_, r := apnsSetup(t)
+	// The newer build added a field. Only the first entry has the exact
+	// destination of the replacement registration.
+	entries := map[string]any{}
+	var ids []string
+	for i := range 4 {
+		old := r
+		old.ID = fmt.Sprintf("%08x-89ab-4cde-8123-456789abcdef", i)
+		ids = append(ids, old.ID)
+		switch i {
+		case 1:
+			old.Env = "production"
+		case 2:
+			old.BundleID += ".other"
+		case 3:
+			old.Token = "aabb"
+		}
+		entries[old.ID] = struct {
+			device
+			Future bool `json:"future"`
+		}{device{registration: old, Updated: time.Now()}, true}
+	}
+	data, err := json.Marshal(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(devicesPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(devicesPath(), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if all, err := loadDevices(); err != nil || len(all) != 0 {
+		t.Fatal("sent to a device with unknown settings")
+	}
+	if err := editDevices(func(all devices) error { return all.register(r, time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	all, err := loadDevices()
+	if err != nil || len(all) != 2 || all[r.ID] == nil {
+		t.Fatalf("wanted the replacement and one retired ID, got %d entries: %v", len(all), err)
+	}
+	if old, ok := all[ids[0]]; !ok || old != nil {
+		t.Fatal("old registration could return on upgrade")
+	}
+	if err := CheckAPNSDevices(); err == nil || !strings.Contains(err.Error(), "3 unreadable registrations") {
+		t.Fatal("lost an unrelated future registration")
+	}
+}
+
+func TestAPNSBearerWallClock(t *testing.T) {
+	c, _ := apnsSetup(t)
+	p, err := apnsProvider(c.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	first, err := p.bearer(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.issued != now.Round(0) {
+		t.Fatal("JWT age still uses the monotonic clock, which can stop during sleep")
+	}
+	if token, err := p.bearer(now.Add(-time.Second)); err != nil || token != first {
+		t.Fatal("a concurrent send rotated the token early")
+	}
+	if token, err := p.bearer(now.Add(30 * time.Minute)); err != nil || token == first {
+		t.Fatal("did not renew at the wall-clock deadline")
 	}
 }
 
@@ -493,7 +566,7 @@ func TestAPNSProviderErrors(t *testing.T) {
 	}
 	now := time.Now()
 	d := device{registration: r, Updated: now}
-	if err := editDevices(func(all devices) error { all[r.ID] = &d; return nil }); err != nil {
+	if err := editDevices(func(all devices) error { all.known[r.ID] = &d; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	type response struct {
@@ -525,8 +598,8 @@ func TestAPNSProviderErrors(t *testing.T) {
 	if sent[1] != "bearer "+fresh {
 		t.Error("late rejection invalidated a new JWT")
 	}
-	pending = []response{{429, "TooManyProviderTokenUpdates"}, {429, "unknown"}, {403, "InvalidProviderToken"}}
-	for range 3 {
+	pending = []response{{429, "TooManyProviderTokenUpdates"}, {403, "InvalidProviderToken"}}
+	for range 2 {
 		if p.send(d, notice{}, now) == nil {
 			t.Fatal("ignored provider error")
 		}
@@ -540,5 +613,16 @@ func TestAPNSProviderErrors(t *testing.T) {
 	pending = []response{expired, expired}
 	if p.send(d, notice{}, now) == nil || len(pending) != 0 {
 		t.Fatal("expected a single retry for expiry")
+	}
+	for _, reason := range []string{"", "unknown"} {
+		now = now.Add(2 * time.Minute)
+		pending = []response{{429, reason}}
+		if err := p.send(d, notice{}, now); err != nil {
+			t.Fatal(err)
+		}
+		all, err := loadDevices()
+		if err != nil || all[r.ID] == nil || !all[r.ID].RetryAfter.Equal(now.Add(time.Minute)) {
+			t.Errorf("no one-minute backoff for 429 with reason %q: %v", reason, err)
+		}
 	}
 }

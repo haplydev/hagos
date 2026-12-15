@@ -50,7 +50,11 @@ That is all. Everything else is files.
 | `watch.lock`, `start.lock` | one watch at a time, one start at a time | | flock |
 | `plugins/<name>/` (88 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | each plugin has its own lock |
 
-Retired APNs registrations keep only an ID so delayed requests cannot reactivate a removed phone. Entries this build cannot read stay in the file when other phones update their settings. A malformed top-level file stops writes until it is restored.
+Keep `apns-hub-id` and `apns.json` together when moving a hub to a new machine. When cloning a machine to run a second independent hub, exclude both files from the copy. Otherwise the app treats both machines as one hub and both may send the same alerts.
+
+Retired APNs registrations keep only an ID so delayed requests cannot reactivate a removed phone. Registering a replacement retires the previous ID for the same token, environment and app, even if its settings are unreadable. Other unreadable entries stay in the file. A malformed top-level file stops writes until it is restored.
+
+When changing the `device` format in `internal/phone/apns.go`, account for rollbacks. Older builds skip any registration with unknown fields or event types because these may change when delivery is allowed. Adding a field to every record can stop all deliveries after a downgrade. Omit new fields when unused and check `hagos doctor` after rolling back.
 
 The hub keeps the Apple signing keys and IDs in `~/.config/hagos/apns-production.json` and `apns-sandbox.json` (or under `$XDG_CONFIG_HOME/hagos`). `hagos phone apns` replaces each file atomically with mode 0600. These files stay out of configuration exports and fleet sync.
 

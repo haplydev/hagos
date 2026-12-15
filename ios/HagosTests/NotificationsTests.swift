@@ -87,8 +87,41 @@ struct NotificationsTests {
         try restored.checkNotificationHub("work", for: second.id)
     }
 
+    @Test func retryPendingChangesAfterTemporaryProbeFailures() async throws {
+        for status in [401, 403, 408, 429, 500, 503, 302, 400] {
+            let probe = HubProbe { request in
+                let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+                return (Data(), response)
+            }
+            let client = PushClient(probe: probe, env: "production", bundleID: "dev.hagos.ios")
+            do {
+                _ = try await client.check(address)
+                Issue.record("Accepted a failed hub probe")
+            } catch let error as PushClient.Problem {
+                #expect(error.retryable == (status != 302 && status != 400))
+            }
+        }
+    }
+
+    @Test func certificateErrorsStopAutomaticRetries() async throws {
+        let probe = HubProbe { _ in throw URLError(.serverCertificateUntrusted) }
+        let client = PushClient(probe: probe, env: "production", bundleID: "dev.hagos.ios")
+        do {
+            _ = try await client.check(address)
+            Issue.record("Accepted an untrusted hub certificate")
+        } catch let error as PushClient.Problem {
+            #expect(!error.retryable)
+        }
+        do {
+            try await client.remove("phone", at: address)
+            Issue.record("Accepted an untrusted certificate during removal")
+        } catch let error as PushClient.Problem {
+            #expect(!error.retryable)
+        }
+    }
+
     @Test func configurationAndRegistrationErrorsDiffer() async throws {
-        for status in [409, 422] {
+        for status in [302, 409, 422, 500] {
             let probe = HubProbe { request in
                 let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
                 return (Data(), response)
@@ -100,7 +133,7 @@ struct NotificationsTests {
             } catch let error as PushClient.Problem {
                 #expect(error.message.contains("production") == (status == 422))
                 #expect(error.message.contains("Registration changed") == (status == 409))
-                #expect(!error.retryable)
+                #expect(error.retryable == (status == 500))
             }
         }
     }

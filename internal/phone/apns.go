@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +32,9 @@ type registration struct {
 	Events   []string  `json:"events"`
 }
 
+// This is the on-disk format. Older hubs skip entries with unknown fields
+// so they can't ignore new delivery restrictions. Plan for rollback when
+// adding a field, including whether it can be omitted for existing phones.
 type device struct {
 	registration
 	Updated    time.Time `json:"updated"`
@@ -38,9 +42,12 @@ type device struct {
 	RetryAfter time.Time `json:"retryAfter,omitzero"`
 }
 
-// A retired ID has no device data. It blocks a delayed registration
-// even when the phone removed it before the first request arrived.
-type devices map[string]*device
+type devices struct {
+	// A nil device blocks delayed registrations even when the phone
+	// removed the ID before its first request arrived.
+	known   map[string]*device
+	unknown map[string]json.RawMessage
+}
 
 var (
 	registrationID = regexp.MustCompile(`^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
@@ -81,19 +88,19 @@ func devicesPath() string { return filepath.Join(config.StateDir(), "apns.json")
 // A newer hub may have stored an event or a field we don't understand.
 // Skip just that registration and preserve it on writes for other phones.
 // A broken top-level file must never be overwritten.
-func readDevices() (devices, map[string]json.RawMessage, error) {
+func readDevices() (devices, error) {
 	data, err := os.ReadFile(devicesPath())
 	if errors.Is(err, os.ErrNotExist) {
-		return devices{}, map[string]json.RawMessage{}, nil
+		return devices{known: make(map[string]*device), unknown: make(map[string]json.RawMessage)}, nil
 	}
 	if err != nil {
-		return nil, nil, err
+		return devices{}, err
 	}
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(data, &raw) != nil || raw == nil {
-		return nil, nil, errors.New("invalid apns.json, restore the file before registering a phone")
+		return devices{}, errors.New("invalid apns.json, restore the file before registering a phone")
 	}
-	all := make(devices, len(raw))
+	known := make(map[string]*device, len(raw))
 	for id, entry := range raw {
 		var d *device
 		dec := json.NewDecoder(bytes.NewReader(entry))
@@ -101,26 +108,26 @@ func readDevices() (devices, map[string]json.RawMessage, error) {
 		if !registrationID.MatchString(id) || dec.Decode(&d) != nil || d != nil && (id != d.ID || !d.valid() || d.Updated.IsZero()) {
 			continue
 		}
-		all[id] = d
+		known[id] = d
 		delete(raw, id)
 	}
-	return all, raw, nil
+	return devices{known: known, unknown: raw}, nil
 }
 
-func loadDevices() (devices, error) {
-	all, _, err := readDevices()
-	return all, err
+func loadDevices() (map[string]*device, error) {
+	all, err := readDevices()
+	return all.known, err
 }
 
 // CheckAPNSDevices reports incompatible registrations without disclosing
 // device IDs, tokens or keys. Healthy devices keep receiving alerts.
 func CheckAPNSDevices() error {
-	_, unknown, err := readDevices()
+	all, err := readDevices()
 	if err != nil {
 		return err
 	}
-	if len(unknown) > 0 {
-		return fmt.Errorf("skipping %s in apns.json", config.Plural(len(unknown), "unreadable registration"))
+	if len(all.unknown) > 0 {
+		return fmt.Errorf("skipping %s in apns.json", config.Plural(len(all.unknown), "unreadable registration"))
 	}
 	return nil
 }
@@ -147,19 +154,15 @@ func editDevices(edit func(devices) error) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	all, raw, err := readDevices()
+	all, err := readDevices()
 	if err != nil {
 		return err
 	}
 	if err := edit(all); err != nil {
 		return err
 	}
-	for id, d := range all {
-		// Allow explicit removal, but never replace an unreadable record
-		// with a potentially stale registration.
-		if _, unknown := raw[id]; unknown && d != nil {
-			return errStale
-		}
+	raw := all.unknown
+	for id, d := range all.known {
 		entry, err := json.Marshal(d)
 		if err != nil {
 			return err
@@ -174,7 +177,11 @@ func editDevices(edit func(devices) error) error {
 }
 
 func (all devices) register(r registration, now time.Time) error {
-	if old, ok := all[r.ID]; ok {
+	// We cannot compare the revision or key of an unreadable record.
+	if _, unknown := all.unknown[r.ID]; unknown {
+		return errStale
+	}
+	if old, ok := all.known[r.ID]; ok {
 		if old == nil {
 			return errRetired
 		}
@@ -190,14 +197,27 @@ func (all devices) register(r registration, now time.Time) error {
 		}
 	}
 	d := &device{registration: r, Updated: now}
-	for id, old := range all {
-		if old != nil && old.Token == r.Token && old.Env == r.Env && old.BundleID == r.BundleID {
+	for id, old := range all.known {
+		if old != nil && r.sameDestination(old.Token, old.Env, old.BundleID) {
 			d.RetryAfter = old.RetryAfter
-			all[id] = nil
+			all.known[id] = nil
 		}
 	}
-	all[r.ID] = d
+	// A replacement must also retire an older ID after a downgrade.
+	// Read just the destination so a future field cannot prevent a match.
+	for id, entry := range all.unknown {
+		var old struct{ ID, Token, Env, BundleID string }
+		if registrationID.MatchString(id) && json.Unmarshal(entry, &old) == nil && old.ID == id &&
+			r.sameDestination(old.Token, old.Env, old.BundleID) {
+			all.known[id] = nil
+		}
+	}
+	all.known[r.ID] = d
 	return nil
+}
+
+func (r registration) sameDestination(token, env, bundleID string) bool {
+	return r.Env == env && r.BundleID == bundleID && strings.EqualFold(r.Token, token)
 }
 
 func apnsRequest(w http.ResponseWriter, r *http.Request, body any) bool {
@@ -258,5 +278,5 @@ func removeDevice(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid registration ID", http.StatusBadRequest)
 		return
 	}
-	changeDevice(w, func(all devices) error { all[body.ID] = nil; return nil })
+	changeDevice(w, func(all devices) error { all.known[body.ID] = nil; return nil })
 }

@@ -74,9 +74,11 @@ nonisolated struct PushClient: Sendable {
                 throw setupProblem
             }
             return id
-        case .unreachable(let message): throw Problem(message, retryable: true)
+        // A pending change can outlast a Tailscale reconnect or a hub
+        // restart. Each retry must pass the whole probe before registering.
+        case .denied, .unreachable, .temporaryFailure: throw Problem(result.message, retryable: true)
         case .legacy: throw Problem("Update Hagos on this hub to use notifications.")
-        default: throw Problem(result.message)
+        case .broken: throw Problem(result.message)
         }
     }
 
@@ -112,8 +114,17 @@ nonisolated struct PushClient: Sendable {
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(body)
-        let (data, response) = try await probe.fetch(request)
-        guard response.url == request.url else { throw Problem("The notification request was redirected.") }
+        let data: Data
+        let response: HTTPURLResponse
+        do {
+            (data, response) = try await probe.fetch(request)
+        } catch {
+            if case .broken(let message) = HubProbe.result(for: error) { throw Problem(message) }
+            throw error
+        }
+        guard response.url == request.url, !(300..<400).contains(response.statusCode) else {
+            throw Problem("The notification request was redirected.")
+        }
         guard response.statusCode == 200,
               let result = try? JSONDecoder().decode([String: Bool].self, from: data), result["ok"] == true else {
             if response.statusCode == 409 {

@@ -19,6 +19,9 @@ nonisolated enum ProbeResult: Equatable, Sendable {
     case denied
     /// Asleep, off, on another tailnet or no network. Worth trying again.
     case unreachable(String)
+    /// A temporary HTTP failure. Retry existing requests without offering
+    /// to save an unverified address as an offline hub.
+    case temporaryFailure(Int)
     /// Not a Hagos hub, or not safe to talk to: a bad certificate, a
     /// redirect, another app. Ask for a fresh address.
     case broken(String)
@@ -28,6 +31,7 @@ nonisolated enum ProbeResult: Equatable, Sendable {
         case .hub, .legacy: ""
         case .denied: "Access denied. Check your Tailscale account and run hagos doctor on the hub."
         case .unreachable(let why): why
+        case .temporaryFailure(let status): "The hub answered with an error (\(status)). Try again later."
         case .broken(let why): why
         }
     }
@@ -74,6 +78,8 @@ nonisolated struct HubProbe: Sendable {
             return .broken("The hub sent the app somewhere else. Run hagos phone on the hub and use the address it prints.")
         case 502, 503, 504:
             return .unreachable("Tailscale reached the machine, but the Hagos watch service does not answer. Is it running?")
+        case 408, 429, 500..<600:
+            return .temporaryFailure(hub.1.statusCode)
         default:
             return .broken("The hub answered with an error (\(hub.1.statusCode)).")
         }

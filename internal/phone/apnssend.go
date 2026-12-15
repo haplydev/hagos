@@ -137,7 +137,9 @@ func (p *provider) bearer(now time.Time) (string, error) {
 	r.FillBytes(sig[:32])
 	s.FillBytes(sig[32:])
 	p.jwt = signed + "." + b64(sig)
-	p.issued = now
+	// APNs checks wall-clock time. The monotonic clock can stop during
+	// sleep, so strip it before measuring the age of this JWT.
+	p.issued = now.Round(0)
 	return p.jwt, nil
 }
 
@@ -206,7 +208,9 @@ func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool)
 		// the provider identity of the previous connection.
 		p.client.CloseIdleConnections()
 		return errors.New("Apple rate-limited provider token changes")
-	case resp.StatusCode == http.StatusTooManyRequests && failure.Reason == "TooManyRequests":
+	case resp.StatusCode == http.StatusTooManyRequests:
+		// Unless Apple explicitly limited provider token updates, also
+		// back off when the rate-limit response is missing its reason.
 		return d.suspend(now.Add(time.Minute))
 	case resp.StatusCode == http.StatusGone:
 		if failure.Timestamp >= d.Updated.UnixMilli() {
@@ -226,7 +230,7 @@ func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool)
 // Ignore late failures for an old token, registration or settings revision.
 func (d device) suspend(until time.Time) error {
 	return editDevices(func(all devices) error {
-		cur := all[d.ID]
+		cur := all.known[d.ID]
 		if cur != nil && cur.Revision == d.Revision && cur.Token == d.Token && cur.BundleID == d.BundleID && cur.Env == d.Env {
 			if until.IsZero() {
 				cur.Suspended = true

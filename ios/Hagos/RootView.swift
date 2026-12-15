@@ -130,6 +130,7 @@ struct HubProblem: View {
         switch result {
         case .denied: "No access"
         case .unreachable: "\(hub.name) does not answer"
+        case .temporaryFailure: "\(hub.name) returned an error"
         default: "Not a Hagos hub"
         }
     }
