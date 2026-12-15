@@ -16,6 +16,7 @@ import {
   LuLoaderCircle,
   LuMessageCircleMore,
   LuPlus,
+  LuRepeat2,
   LuSearch,
   LuSparkles,
   LuTerminal,
@@ -24,7 +25,7 @@ import {
 import { api, useAction } from "./api";
 import { ago, agentLink, int, statuses, statusOf, store, type Agent, type Loop } from "./model";
 import { kindIcons } from "./icons";
-import { AddLoop, LoopRow } from "./loops";
+import { AddLoop, LoopRow, LoopTemplates } from "./loops";
 import { Search, useHub, useUI } from "./ui";
 import { haptic } from "./platform";
 
@@ -247,12 +248,15 @@ function RepoGroup({
 
 export function Agents() {
   const {
-    state: { agents, loops, repos },
+    state: { agents, loops, loopTemplates, repos },
   } = useHub();
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState<string | null>(null);
   const [collapsed, collapse] = useState(() => new Set(store.list<string>("collapsed")));
   const term = search?.toLowerCase().trim();
+  const showLoops = filter === "loops";
+  const templates =
+    showLoops && repos.length ? loopTemplates.filter((name) => !term || name.includes(term)) : [];
   // A search should reveal a match even inside a collapsed repo, and
   // leave the user's unfiltered dashboard exactly as it was.
   const [temporary, setTemporary] = useState(new Set<string>());
@@ -302,21 +306,28 @@ export function Agents() {
     haptic();
   }
   const n = agents.filter((a) => !a.main).length;
-  const filters: [string, string, number][] = [
-    ["all", "All", n],
+  const filters: [string, string, number?][] = [
+    ["all", "All"],
     ["blocked", "Needs you", agents.filter((a) => a.status === "blocked").length],
     ["working", "Working", agents.filter((a) => !a.main && a.status === "working").length],
-    ["loops", "Loops", loops.length],
+    ["loops", "Loops", loops.length || undefined],
   ];
   return (
     <section>
       <div className="heading">
-        <h1>
-          Agents <span id="agentCount">{n}</span>
+        <h1 className="fill">
+          {showLoops ? (
+            "Loops"
+          ) : (
+            <>
+              Agents <span id="agentCount">{n}</span>
+            </>
+          )}
         </h1>
+        {!!repos.length && <AddLoop />}
         <button
           className="icon"
-          aria-label={search === null ? "Search agents" : "Close search"}
+          aria-label={search !== null ? "Close search" : showLoops ? "Search loops" : "Search agents"}
           onClick={() => setSearch(search === null ? "" : null)}
         >
           {search === null ? <LuSearch /> : <LuX />}
@@ -330,7 +341,7 @@ export function Agents() {
             setSearch(s);
             setTemporary(new Set());
           }}
-          placeholder="Search agents, repos and PRs"
+          placeholder={showLoops ? "Search templates, loops and repos" : "Search agents, repos and PRs"}
         />
       )}
       <div className="filters" role="group" aria-label="Show work">
@@ -346,11 +357,13 @@ export function Agents() {
             }}
           >
             {title}
-            {key !== "all" && <span>{count}</span>}
+            {count !== undefined && <span>{count}</span>}
           </button>
         ))}
       </div>
       <div id="agents">
+        {!!templates.length && <LoopTemplates names={templates} />}
+        {showLoops && !!groups.size && <h2 className="sectionTitle">By repo</h2>}
         {[...groups.keys()]
           .sort((a, b) => a.localeCompare(b))
           .map((repo) => {
@@ -367,9 +380,9 @@ export function Agents() {
               />
             );
           })}
-        {!groups.size && (
+        {!groups.size && !templates.length && (
           <div className="empty">
-            <LuTerminal />
+            {showLoops ? <LuRepeat2 /> : <LuTerminal />}
             <b>
               {term
                 ? "No matches"
@@ -381,7 +394,13 @@ export function Agents() {
                       ? "No agents working"
                       : "No agents running"}
             </b>
-            {term || filter !== "all" ? (
+            {showLoops && !term ? (
+              <span>
+                {repos.length
+                  ? "Use Add loop to create your first template."
+                  : "Add a repo to run a loop."}
+              </span>
+            ) : term || filter !== "all" ? (
               <button
                 className="link"
                 onClick={() => {
@@ -397,10 +416,11 @@ export function Agents() {
           </div>
         )}
       </div>
-      <div className="manage">
-        {!!repos.length && <AddLoop />}
-        <Clean />
-      </div>
+      {!showLoops && (
+        <div className="manage">
+          <Clean />
+        </div>
+      )}
     </section>
   );
 }

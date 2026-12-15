@@ -136,10 +136,11 @@ type Server struct {
 	prs        map[string]prCache // by worktree path
 	merged     mergedCache        // the first page of your merged PRs
 
-	loopsMu sync.Mutex // loops are slow to work out (configs, logs), so kept a while
-	loops   []loop.Row
-	loopsAt time.Time
-	finder  loop.Finder
+	loopsMu       sync.Mutex // loops are slow to work out (configs, logs), so kept a while
+	loops         []loop.Row
+	loopTemplates []string
+	loopsAt       time.Time
+	finder        loop.Finder
 
 	screens *Scrollback
 
@@ -510,35 +511,39 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	if rm.deps.Pages != nil {
 		pages = append(pages, rm.deps.Pages()...)
 	}
+	loops, templates := rm.loopState()
 	writeJSON(w, map[string]any{
-		"agents":      agents,
-		"repos":       rm.repoNames(),
-		"repoDirs":    tildes(rm.repoDirs()),
-		"gh":          ghInstalled(),
-		"defaultRepo": rm.deps.Cfg.DefaultRepo,
-		"kinds":       kinds,   // the harnesses that are installed
-		"choices":     choices, // models and efforts of each harness
-		"harness":     rm.deps.Cfg.Harness,
-		"jobs":        jobs,
-		"drafts":      drafts(), // ideas kept for later, newest first
-		"loops":       rm.loopRows(),
-		"pages":       pages,             // the phone shows a link to each
-		"machines":    rm.machineNames(), // where new work can go; none: only here
+		"agents":        agents,
+		"repos":         rm.repoNames(),
+		"repoDirs":      tildes(rm.repoDirs()),
+		"gh":            ghInstalled(),
+		"defaultRepo":   rm.deps.Cfg.DefaultRepo,
+		"kinds":         kinds,   // the harnesses that are installed
+		"choices":       choices, // models and efforts of each harness
+		"harness":       rm.deps.Cfg.Harness,
+		"jobs":          jobs,
+		"drafts":        drafts(), // ideas kept for later, newest first
+		"loops":         loops,
+		"loopTemplates": templates,
+		"pages":         pages,             // the phone shows a link to each
+		"machines":      rm.machineNames(), // where new work can go; none: only here
 	})
 }
 
-// loopRows is what loop list shows, worked out at most every 15 seconds.
-func (rm *Server) loopRows() []loop.Row {
+// loopState caches the configured loops and the shared template names
+// together. Saving a template invalidates both on the next poll.
+func (rm *Server) loopState() ([]loop.Row, []string) {
 	rm.loopsMu.Lock()
 	defer rm.loopsMu.Unlock()
 	if rm.loops != nil && time.Since(rm.loopsAt) < 15*time.Second {
-		return rm.loops
+		return rm.loops, rm.loopTemplates
 	}
 	defs, _ := rm.finder.Defs(nil)
 	costs := usage.LoadCostCache()
 	rm.loops, rm.loopsAt = loop.Rows(defs, costs), time.Now()
+	rm.loopTemplates = loop.TemplateNames()
 	costs.Save()
-	return rm.loops
+	return rm.loops, rm.loopTemplates
 }
 
 // handleLoop runs a loop now, pauses or resumes it, or marks its reports
@@ -639,26 +644,19 @@ func (rm *Server) handleLoopTurn(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"message": msg})
 }
 
-// handleLoopOnce starts one run of a loop that is not on, or of a
-// template, in a repo: {"repo", "name"}. The config stays as it is.
+// handleLoopOnce starts one independent run. A tap in Templates sends
+// template=true. Older pages and repo rows select the repo's loop first.
 func (rm *Server) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Repo string `json:"repo"`
-		Name string `json:"name"`
+		Repo     string `json:"repo"`
+		Name     string `json:"name"`
+		Template bool   `json:"template"`
 	}
 	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || body.Name == "" {
 		http.Error(w, `send {"repo", "name"}`, http.StatusBadRequest)
 		return
 	}
-	rm.loopsMu.Lock()
-	defs, _ := rm.finder.Defs(nil)
-	rm.loopsMu.Unlock()
-	repo, err := rm.loopRepo(body.Repo, defs)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	d, err := loop.OnceLoop(repo, body.Name)
+	d, err := rm.onceLoop(body.Repo, body.Name, body.Template)
 	var args []string
 	if err == nil {
 		args, err = loop.OnceArgs(d, time.Now())
@@ -667,9 +665,33 @@ func (rm *Server) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	j := rm.StartJob("loop "+d.Name, repo.Name, d.Loop.HarnessName(), args)
+	j := rm.StartJob("loop "+d.Name, d.Repo.Name, d.Loop.HarnessName(), args)
 	fmt.Printf("phone loop: one run of %s\n", d.Key())
-	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting one run of %s in %s.", d.Name, repo.Name)})
+	writeJSON(w, map[string]string{"id": j.ID, "message": fmt.Sprintf("Starting one run of %s in %s.", d.Name, d.Repo.Name)})
+}
+
+func (rm *Server) onceLoop(repo, name string, template bool) (loop.Def, error) {
+	if template {
+		// The picker uses the same owner/name list as new work. Resolve
+		// just that checkout, without loading loops from every repo.
+		path, ok := rm.repoPath(repo)
+		if !ok {
+			return loop.Def{}, fmt.Errorf("no repo called %q", repo)
+		}
+		r, err := git.Find(path)
+		if err != nil {
+			return loop.Def{}, err
+		}
+		return loop.OnceTemplate(r, name)
+	}
+	rm.loopsMu.Lock()
+	defs, _ := rm.finder.Defs(nil)
+	rm.loopsMu.Unlock()
+	r, err := rm.loopRepo(repo, defs)
+	if err != nil {
+		return loop.Def{}, err
+	}
+	return loop.OnceLoop(r, name)
 }
 
 // handleLoopNew has Claude or Antigravity write a new loop template from what you want

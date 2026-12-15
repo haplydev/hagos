@@ -65,6 +65,7 @@ export async function readState(signal: AbortSignal) {
   for (const k of [
     "agents",
     "loops",
+    "loopTemplates",
     "jobs",
     "drafts",
     "pages",

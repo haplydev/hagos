@@ -3,6 +3,7 @@ package loop
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -396,8 +397,9 @@ func ClaimWork(worktree, what string) (string, []Run, error) {
 	return key, others, err
 }
 
-// A run that starts in the same minute as another gets -2, -3, ...
-var loopBranch = regexp.MustCompile(`(?:^|/)loop-([a-z0-9-]+)-\d{4}-\d{4}(?:-\d{1,3})?$`)
+// Scheduled runs in the same minute get -2, -3, ... Independent runs
+// have a random suffix since the scheduler doesn't reserve their names.
+var loopBranch = regexp.MustCompile(`(?:^|/)loop-([a-z0-9-]+)-\d{4}-\d{4}(?:-\d{1,3}|-[a-f0-9]{10})?$`)
 
 // OfBranch is the loop that made the branch, or "".
 func OfBranch(branch string) string {
@@ -1124,7 +1126,17 @@ func RunNow(d Def, count int) (string, error) {
 // loop: a loop of r, also when it is off, or else the template
 // ~/.config/hagos/loops/<name>.md. Nothing is added to the config.
 func OnceLoop(r *git.Repo, name string) (Def, error) {
-	if config.Slugify(name, 30) != name {
+	return onceLoop(r, name, false)
+}
+
+// OnceTemplate selects the shared template even if the repo has an
+// unrelated loop with the same name. Keep overrides for this file.
+func OnceTemplate(r *git.Repo, name string) (Def, error) {
+	return onceLoop(r, name, true)
+}
+
+func onceLoop(r *git.Repo, name string, template bool) (Def, error) {
+	if name == "" || config.Slugify(name, 30) != name {
 		return Def{}, fmt.Errorf("%q is not a loop name: lowercase letters, digits and dashes", name)
 	}
 	cfg, err := config.Load(r)
@@ -1132,16 +1144,22 @@ func OnceLoop(r *git.Repo, name string) (Def, error) {
 		return Def{}, err
 	}
 	l, ok := cfg.Loops[name]
+	path := TemplatePath(name)
+	if template {
+		ok = l.PromptFile != "" && config.SamePath(l.PromptPath(), path)
+	}
 	if !ok {
-		templateFile := filepath.Join("loops", name+".md")
-		if _, err := os.Stat(filepath.Join(config.ConfigHome(), templateFile)); err != nil {
-			msg := fmt.Sprintf("%s has no loop called %s, and there is no template %s", r.Name, name, config.Tilde(filepath.Join(config.ConfigHome(), templateFile)))
+		if _, err := os.Stat(path); err != nil {
+			if template {
+				return Def{}, fmt.Errorf("cannot open template %s: %w", name, err)
+			}
+			msg := fmt.Sprintf("%s has no loop called %s, and there is no template %s", r.Name, name, config.Tilde(path))
 			if names := TemplateNames(); len(names) > 0 {
 				msg += "; the templates are " + strings.Join(names, ", ")
 			}
 			return Def{}, errors.New(msg)
 		}
-		l = config.LoopConfig{PromptFile: templateFile}
+		l = config.LoopConfig{PromptFile: filepath.Join("loops", name+".md")}
 		l.ApplyTemplate()
 	}
 	if l.TemplateErr() != "" {
@@ -1162,7 +1180,11 @@ func OnceArgs(d Def, now time.Time) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	short := "loop-" + d.Name + "-" + now.Format("0102-1504")
+	// An explicit -b reopens an existing worktree. Stay distinct from
+	// scheduled runs and other one-offs, including ones still in the queue.
+	var suffix [5]byte
+	_, _ = rand.Read(suffix[:])
+	short := fmt.Sprintf("loop-%s-%s-%x", d.Name, now.Format("0102-1504"), suffix)
 	// The repo's name, not its path: the run may go to another machine. A
 	// repo outside repos_dirs is not found by name, so it gets its path.
 	repo := d.Repo.Name
@@ -1189,8 +1211,12 @@ func OncePrompt(d Def) (string, error) {
 		}
 		_, prompt = config.SplitFrontMatter(string(data))
 	}
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return "", fmt.Errorf("%s has an empty prompt", d.Key())
+	}
 	var b strings.Builder
-	b.WriteString(strings.TrimSpace(prompt))
+	b.WriteString(prompt)
 	fmt.Fprintf(&b, "\n\n---\n\nThis is one run of the loop %q, started by hand. Hagos does not run it again.", d.Name)
 	switch d.ShipMode() {
 	case "false":
@@ -1378,10 +1404,10 @@ func addTable(text, table, parent, body string) string {
 
 // TemplateNames lists the templates in ~/.config/hagos/loops.
 func TemplateNames() []string {
-	files, _ := filepath.Glob(filepath.Join(config.ConfigHome(), "loops", "*.md"))
-	var names []string
+	files, _ := os.ReadDir(filepath.Join(config.ConfigHome(), "loops"))
+	names := []string{}
 	for _, f := range files {
-		if name := strings.TrimSuffix(filepath.Base(f), ".md"); config.Slugify(name, 30) == name {
+		if name, ok := strings.CutSuffix(f.Name(), ".md"); ok && !f.IsDir() && CheckName(name) == nil {
 			names = append(names, name)
 		}
 	}
