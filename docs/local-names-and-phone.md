@@ -78,7 +78,7 @@ The screen of an agent comes to the app as lines of text with colors, not as HTM
 
 In **Hubs**, tap the bell beside the hub name. Check its address, tap **Turn on notifications**, then allow alerts in iOS. If you denied permission, use **Open Settings**. Each device opts in separately for each hub. If two saved addresses lead to the same hub, use the bell on the first address you enabled. Turn it off there before switching to the other address.
 
-- Choose **Agent needs input** (including a plan ready to approve), **Agent finished**, **Reviews**, and **Other hub and plugin alerts** (including failed starts, loop suggestions, merges and digests). All four start on. Tap a review alert to open the author’s pane if available.
+- Choose **Agent needs input** (including a plan ready to approve), **Agent finished**, **Reviews**, and **Other hub and plugin alerts** (including failed starts, loop suggestions, merges and digests). All four start on. Tap a review alert to open the author’s pane if available. The phone hides review tabs, so a reviewer waiting for input does not send a phone alert.
 - **Pause notifications** for an hour, until the next 08:00 in local time, or until you tap **Resume now**. Changing a setting offline shows **Waiting to sync**. The previous settings still apply until the hub confirms the change.
 - **Turn off notifications** or remove the hub to delete its notification key from this device. If the hub is unreachable, Hagos retries when it can reach it. You may still get generic alerts until then.
 - If you enabled Web Push in the Home Screen app too, pause its bell to avoid duplicates. Its settings are separate.

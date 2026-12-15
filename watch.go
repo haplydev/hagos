@@ -345,11 +345,11 @@ func (a *app) watch() error {
 				name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
 				body := describeAgent(ag) + " · " + ag.Kind
 				fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
-				event := fleet.AgentEventType(old.status, ag.AgentStatus)
-				if title == fleet.PlanReadyTitle {
-					event = "blocked"
+				// A blocked reviewer can be answered only on the desktop.
+				if event := fleet.PhoneEvent(old.status, ag.AgentStatus, title, reviewTabs[ag.TabID]); event != "" {
+					phone.NotifyAgent(event, ag.PaneID, name+" "+title, body)
 				}
-				notifyAgent(event, ag.PaneID, name+" "+title, body, sound, ag.Name)
+				notifyDesktop(name+" "+title, body, sound, ag.Name)
 			}
 			for key := range prev {
 				if !live[key] {

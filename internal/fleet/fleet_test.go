@@ -433,6 +433,27 @@ esac
 	}
 }
 
+func TestPhoneEvent(t *testing.T) {
+	for _, tc := range []struct {
+		old, cur, title string
+		review          bool
+		want            string
+	}{
+		{"working", "blocked", "needs your input", true, ""},
+		{"idle", "blocked", "needs your input", true, ""},
+		{"working", "done", "review is done", true, "review"},
+		{"working", "idle", "review is done", true, "review"},
+		{"working", "blocked", "needs your input", false, "blocked"},
+		{"working", "done", PlanReadyTitle, false, "blocked"},
+		{"working", "idle", StuckTitle, false, "blocked"},
+		{"working", "done", "is done", false, "done"},
+	} {
+		if got := PhoneEvent(tc.old, tc.cur, tc.title, tc.review); got != tc.want {
+			t.Errorf("PhoneEvent(%q, %q, %q, %v) = %q, want %q", tc.old, tc.cur, tc.title, tc.review, got, tc.want)
+		}
+	}
+}
+
 func TestPhoneNotificationPresentAndAway(t *testing.T) {
 	for _, away := range []bool{true, false} {
 		var got []string
@@ -456,6 +477,8 @@ func TestPhoneNotificationPresentAndAway(t *testing.T) {
 		tick("blocked", false)
 		tick("working", false)
 		tick("done", false)
+		tick("working", true)
+		tick("blocked", true)
 		tick("working", true)
 		tick("done", true)
 		if !reflect.DeepEqual(got, []string{"blocked w1:p3@work", "done w1:p3@work", "review w1:p1@work"}) ||

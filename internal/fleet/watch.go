@@ -161,6 +161,23 @@ func AgentEventType(old, cur string) string {
 	return ""
 }
 
+// PhoneEvent maps a local or remote status change to the phone's filters.
+// Review tabs are hidden on the phone. Only the result has a destination,
+// the author's pane when available.
+func PhoneEvent(old, cur, title string, review bool) string {
+	event := AgentEventType(old, cur)
+	if review {
+		if event == "done" {
+			return "review"
+		}
+		return ""
+	}
+	if event == "done" && (title == PlanReadyTitle || title == StuckTitle) {
+		return "blocked"
+	}
+	return event
+}
+
 // Watch is the hub side of the watch service: it follows `hagos node
 // events` on every other machine, one stream each, and keeps the last state
 // of each. The stream comes from the machine's node API when it has one, else
@@ -926,11 +943,9 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 			}
 			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
 			if rn.cb.Phone != nil {
-				event := AgentEventType(old, ra.Status)
+				event := PhoneEvent(old, ra.Status, title, ra.Review)
 				pane := ra.Pane
-				switch {
-				case ra.Review:
-					event = "review"
+				if event == "review" {
 					// Review tabs are hidden on the phone. Match by full
 					// worktree path since two repos can share a branch name.
 					pane = ""
@@ -940,13 +955,13 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 							break
 						}
 					}
-				case title == PlanReadyTitle || title == StuckTitle:
-					event = "blocked"
 				}
 				if pane != "" {
 					pane += "@" + st.Machine.Name
 				}
-				rn.cb.Phone(event, pane, name+" "+title, body)
+				if event != "" {
+					rn.cb.Phone(event, pane, name+" "+title, body)
+				}
 			}
 			if !asked {
 				away, asked = userAway(), true

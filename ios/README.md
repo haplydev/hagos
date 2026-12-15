@@ -17,7 +17,13 @@ For native notifications, use a paid team. Register both your app ID and its `.n
 
 On a device, check **Hubs → bell** with two hubs. Enable only one, allow notifications, and verify a named alert when the app is closed. Tap it to switch hubs. Check a paused hub, only one event selected, denied permission and re-enabling, and removal with Tailscale offline. Repeat on TestFlight before distribution.
 
-For the [signed delivery checks in #296](https://github.com/haplydev/hagos/issues/296), inspect the signed app and extension. Verify both have the same notifications Keychain group and the TestFlight app has the production push entitlement. Confirm the extension decrypts a named alert on the device. Open a plugin alert, then an agent alert, and verify the second tap returns to the hub’s agent screen.
+For the [signed delivery checks in #296](https://github.com/haplydev/hagos/issues/296), inspect the signed app and extension. Verify both have the same notifications Keychain group and the TestFlight app has the production push entitlement. Confirm the extension decrypts a named alert on the device.
+
+Check the bridge on a device by tapping the hub name in the page’s bottom bar. It should open the native **Hubs** sheet after each of these transitions.
+
+- Reload the hub page, then tap an agent alert while the hub is already open.
+- Let the app recover after the WebKit content process ends.
+- Open a plugin alert, then tap an agent alert. The plugin should have only the native top bar. The second tap should return to the hub’s agent screen with the bottom bar.
 
 Check short-lived senders alongside the watch service. Enable **Other hub and plugin alerts** and **Agent finished** on a test hub. Run the following command in separate invocations a few minutes apart, with a watch-generated agent completion between them. Confirm both kinds of alert arrive and check the CLI output and watch log for provider token rate limits or HTTP 429. Record any failures for #296 without including device tokens, signing keys or alert contents.
 
@@ -26,6 +32,8 @@ printf '%s\n' '{"title":"Hagos delivery check","body":"CLI notification"}' | hag
 ```
 
 ## Release to TestFlight
+
+Complete the registration and profile steps below before merging the next iOS Release PR. The publish workflow needs profiles for both Hagos and HagosNotify.
 
 Signed by the team `E898QEXY2Z` as `dev.hagos.ios`, with fastlane (`fastlane/`) and match. The certificates and profiles are in `hanse/ninjagains-certificates`, shared with Sillyfie.
 
