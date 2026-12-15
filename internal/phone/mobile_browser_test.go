@@ -261,6 +261,21 @@ const mobileCheck = `<script>
     await until(()=>$(".counts .working"),"new work");
     check(nameColor($(".counts .done"))===active,"new work left the repo dimmed");
     check($(".counts .working").offsetTop===$(".counts .done").offsetTop,"long name squeezed two counts onto separate lines");
+
+    // A scripted click can't hold :active. Use focus to exercise the
+    // pressed styles on the target and its ancestors.
+    const css=$("style");
+    css.textContent=css.textContent.replaceAll(":active",":focus-within")+"*{transition:none!important}";
+    const loop=$(".loop"),loopBody=$(".loopBody"),row=$(".agent");
+    const background=el=>getComputedStyle(el).backgroundColor;
+    const idle=background(loop);
+    row.focus();
+    const pressed=background(row);
+    loopBody.focus();
+    check(pressed!==idle&&background(loop)===pressed,"loop highlight doesn't fill the row like an agent");
+    check(loopBody.getBoundingClientRect().width===loop.getBoundingClientRect().width,"pressed loop body is inset");
+    loop.querySelector("[data-loop-act]").focus();
+    check(background(loop)===idle,"loop action highlighted the whole row");
     result.textContent="ok";
   }catch(e){result.textContent=String(e)+" at "+location.hash}
   document.body.append(result);
