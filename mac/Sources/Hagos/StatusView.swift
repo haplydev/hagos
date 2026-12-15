@@ -8,6 +8,8 @@ struct StatusView: View {
     var focus: (Agent) -> Void
     var promptKey: String
 
+    private static let version = Bundle.main.object(forInfoDictionaryKey: "HagosVersion") as? String ?? "dev"
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -91,6 +93,8 @@ struct StatusView: View {
             Hint(label: "New", keys: [promptKey])
             Spacer()
             Menu {
+                Text(verbatim: "Hagos for Mac \(Self.version)")
+                Divider()
                 Toggle("Open at login", isOn: LoginItem.binding)
                 Button("hagos.dev") { NSWorkspace.shared.open(URL(string: "https://hagos.dev")!) }
                 Divider()

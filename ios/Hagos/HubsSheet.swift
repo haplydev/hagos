@@ -49,6 +49,8 @@ struct HubsSheet: View {
                     } label: {
                         Label("Add a hub", systemImage: "plus")
                     }
+                } footer: {
+                    AppVersion()
                 }
             }
             .navigationDestination(item: $notifications) { id in
@@ -80,6 +82,20 @@ struct HubsSheet: View {
                 Text("This removes its sign-in, drafts, history and notification key. If offline, alerts may still arrive until the hub reconnects.")
             }
         }
+    }
+}
+
+/// The installed app has its own release, independent of each hub's web page.
+struct AppVersion: View {
+    var body: some View {
+        Text("Hagos for iOS \(Self.version(in: Bundle.main.infoDictionary ?? [:]))")
+            .textSelection(.enabled)
+    }
+
+    static func version(in info: [String: Any]) -> String {
+        let version = info["CFBundleShortVersionString"] as? String ?? ""
+        let build = info["CFBundleVersion"] as? String ?? ""
+        return (version.isEmpty ? "dev" : version) + (build.isEmpty ? "" : " (\(build))")
     }
 }
 
