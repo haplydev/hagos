@@ -53,7 +53,7 @@ That is all. Everything else is files.
 
 Keep `apns-hub-id` and `apns.json` together when moving a hub to a new machine. When cloning a machine to run a second independent hub, exclude both files from the copy. Otherwise the app treats both machines as one hub and both may send the same alerts.
 
-Retired APNs registrations keep only an ID so delayed requests cannot reactivate a removed phone. Registering a replacement retires the previous ID for the same token, environment and app, even if its settings are unreadable. Other unreadable entries stay in the file. A malformed top-level file stops writes until it is restored.
+Retired APNs registrations keep only an ID so delayed requests cannot reactivate a removed phone. Updating a retired or unreadable ID returns HTTP 409. Turn notifications off and back on to register a new ID. Registering a replacement retires the previous ID for the same token, environment and app, even if its settings are unreadable. Other unreadable entries stay in the file. A malformed top-level file stops writes until it is restored.
 
 When changing the `device` format in `internal/phone/apns.go`, account for rollbacks. Older builds skip any registration with unknown fields or event types because these may change when delivery is allowed. Adding a field to every record can stop all deliveries after a downgrade. Omit new fields when unused and check `hagos doctor` after rolling back.
 

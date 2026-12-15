@@ -110,7 +110,9 @@ func TestAPNSRegistration(t *testing.T) {
 		req.Host, req.RemoteAddr = "hub.tail.ts.net:8400", "127.0.0.1:5000"
 		req.Header.Set("Tailscale-User-Login", login)
 		req.Header.Set("Content-Type", ct)
-		req.Header.Set("Origin", origin)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		return rec.Code
@@ -123,15 +125,21 @@ func TestAPNSRegistration(t *testing.T) {
 			t.Fatalf("register: got %d want %d", got, want)
 		}
 	}
-	req := httptest.NewRequest(http.MethodPost, path, nil)
-	req.Host, req.RemoteAddr = "hub.tail.ts.net:8400", "127.0.0.1:5000"
-	req.Header.Set("Tailscale-User-Login", "me")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Sec-Fetch-Site", "same-origin")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("browser POST: got %d", rec.Code)
+	for _, route := range []string{"/api/push/apns", "/api/push/apns/remove"} {
+		for _, header := range []struct{ name, value string }{
+			{"Sec-Fetch-Site", "same-origin"}, {"Sec-Fetch-Site", ""}, {"Origin", ""},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/"+key+route, nil)
+			req.Host, req.RemoteAddr = "hub.tail.ts.net:8400", "127.0.0.1:5000"
+			req.Header.Set("Tailscale-User-Login", "me")
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set(header.name, header.value)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("browser POST to %s with %s=%q: got %d", route, header.name, header.value, rec.Code)
+			}
+		}
 	}
 	r.Paused = time.Now().Add(time.Hour).UTC()
 	data, _ := json.Marshal(r)
@@ -639,7 +647,11 @@ func TestAPNSProviderErrors(t *testing.T) {
 		next := pending[0]
 		pending = pending[1:]
 		sent = append(sent, req.Header.Get("Authorization"))
-		return &http.Response{StatusCode: next.code, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"reason":%q}`, next.reason)))}, nil
+		body := "{}"
+		if next.reason != "" {
+			body = fmt.Sprintf(`{"reason":%q}`, next.reason)
+		}
+		return &http.Response{StatusCode: next.code, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	expired := response{403, "ExpiredProviderToken"}
 	pending = []response{expired, {200, ""}}
@@ -671,11 +683,12 @@ func TestAPNSProviderErrors(t *testing.T) {
 	if p.send(d, notice{}, now) == nil || len(pending) != 0 {
 		t.Fatal("expected a single retry for expiry")
 	}
-	for _, reason := range []string{"", "unknown"} {
+	for _, reason := range []string{"", "unknown-" + r.Token} {
 		now = now.Add(2 * time.Minute)
 		pending = []response{{429, reason}}
-		if err := p.send(d, notice{}, now); err != nil {
-			t.Fatal(err)
+		err := p.send(d, notice{}, now)
+		if err == nil || !strings.Contains(err.Error(), "429") || strings.Contains(err.Error(), r.Token) {
+			t.Error("expected a 429 diagnostic without the device token or raw response")
 		}
 		all, err := loadDevices()
 		if err != nil || all[r.ID] == nil || !all[r.ID].RetryAfter.Equal(now.Add(time.Minute)) {

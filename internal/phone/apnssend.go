@@ -222,9 +222,15 @@ func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool)
 		p.reconnect(bearer, client, false)
 		return errors.New("Apple rate-limited provider token changes")
 	case resp.StatusCode == http.StatusTooManyRequests:
-		// Unless Apple explicitly limited provider token updates, also
-		// back off when the rate-limit response is missing its reason.
-		return d.suspend(now.Add(time.Minute))
+		// Keep the per-device backoff for unrecognized responses, but
+		// report the anomaly without logging the raw response.
+		if err := d.suspend(now.Add(time.Minute)); err != nil {
+			return err
+		}
+		if failure.Reason != "TooManyRequests" {
+			return errors.New("Apple returned HTTP 429 without a recognized rate-limit reason")
+		}
+		return nil
 	case resp.StatusCode == http.StatusGone:
 		// An older invalidation predates this registration. Without a
 		// timestamp, suspend still checks the exact token and revision.

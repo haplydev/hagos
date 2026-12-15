@@ -223,7 +223,7 @@ func (r registration) sameDestination(token, env, bundleID string) bool {
 func apnsRequest(w http.ResponseWriter, r *http.Request, body any) bool {
 	// Only native requests. A plugin running on this same origin must
 	// never be able to subscribe another device through a browser POST.
-	if r.Header.Get("Origin") != "" || r.Header.Get("Sec-Fetch-Site") != "" {
+	if len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Sec-Fetch-Site")) != 0 {
 		http.Error(w, "use the native app", http.StatusForbidden)
 		return false
 	}
