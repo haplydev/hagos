@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="296" height="112" viewBox="0 0 296 112">
+  <defs>
+    <linearGradient id="board" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#252c36"/>
+      <stop offset="1" stop-color="#0e1116"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop offset="0.45" stop-color="#ffb000" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ffb000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <!-- A main track, with work branching off on either side. -->
+  <g stroke="#8893a1" stroke-width="2" fill="none">
+    <path d="M16 56 H280" stroke-opacity=".5"/>
+    <path d="M38 25 H48 C69 25 60 56 82 56 M24 87 H33 C54 87 45 56 67 56
+             M258 87 H248 C227 87 236 56 214 56 M272 25 H263 C242 25 251 56 229 56" stroke-opacity=".38"/>
+  </g>
+  <g fill="#8893a1" fill-opacity=".68">
+    <circle cx="16" cy="56" r="3.5"/>
+    <circle cx="38" cy="25" r="3.5"/>
+    <circle cx="280" cy="56" r="3.5"/>
+    <circle cx="258" cy="87" r="3.5"/>
+  </g>
+  <g fill="#ffb000">
+    <circle cx="24" cy="87" r="4"/>
+    <circle cx="272" cy="25" r="4"/>
+  </g>
+  <!-- The track and lamp from assets/icon.svg. -->
+  <g transform="translate(100 8) scale(.1875)">
+    <rect width="512" height="512" rx="122" fill="url(#board)"/>
+    <path d="M64 24V488 M128 0V512 M192 0V512 M256 0V512 M320 0V512 M384 0V512 M448 24V488
+             M24 64H488 M0 128H512 M0 192H512 M0 256H512 M0 320H512 M0 384H512 M24 448H488"
+          stroke="#ffffff" stroke-opacity=".055" stroke-width="3"/>
+    <rect x="3" y="3" width="506" height="506" rx="119" fill="none" stroke="#8893a1" stroke-opacity=".32" stroke-width="6"/>
+    <path d="M158 84 V428 M158 190 C158 300 342 243 342 353 V428" fill="none" stroke="#e9edf2" stroke-width="52"/>
+    <circle cx="342" cy="139" r="86" fill="url(#halo)"/>
+    <circle cx="342" cy="139" r="42" fill="#ffb000"/>
+  </g>
+</svg>

@@ -23,6 +23,8 @@ import (
 const shellStub = `<script>
 window.__sent = [];
 window.__reads = [];
+// The web view can still be sizing itself when the first layout runs.
+if (BRIDGE === "launch") Object.defineProperty(visualViewport, "height", {configurable: true, value: 0});
 const origFetch = window.fetch;
 window.fetch = (url, opts) => { window.__reads.push(String(url)); return origFetch(url, opts); };
 window.webkit = { messageHandlers: { hagos: { postMessage(m) {
@@ -30,6 +32,16 @@ window.webkit = { messageHandlers: { hagos: { postMessage(m) {
   if (BRIDGE === "none") return new Promise(() => {});
   if (BRIDGE === "reject") return Promise.reject(new Error("unknown message"));
   if (BRIDGE === "limited") return Promise.resolve({ version: 1, features: [], hub: { name: "old" } });
+  if (m.type === "hello" && BRIDGE === "launch") {
+    window.__mounted = !!document.querySelector("#home");
+    // Native came to the foreground after answering hello but before
+    // WebKit delivered that answer to the page.
+    dispatchEvent(new CustomEvent("hagos-shell", {detail: {visible: true}}));
+    return Promise.resolve({version: 1, features: ["switcher", "visibility"], visible: false, hub: {name: "work"}});
+  }
+  if (m.type === "hello" && BRIDGE === "late") {
+    return new Promise(resolve => setTimeout(() => resolve({version: 1, features: ["switcher", "visibility"], visible: true, hub: {name: "work"}}), 3200));
+  }
   if (m.type === "hello") return Promise.resolve({ version: 1, features: ["switcher", "visibility", "haptic", "later"], visible: true, hub: { name: "work <b>mac</b>" } });
   return Promise.resolve(null);
 } } } };
@@ -50,6 +62,8 @@ const shellCheck = `<script>
     out.agents = document.querySelectorAll("#agents a").length;
     // Past the 3 seconds the page waits for an answer to hello.
     await wait(3500);
+    out.mounted = window.__mounted;
+    out.height = $("#home").offsetHeight;
     out.hubs = { hidden: $("#hubs").hidden, text: $("#hubs").textContent, html: $("#hubs").innerHTML };
     out.layout = {
       app: document.documentElement.classList.contains("app"),
@@ -144,8 +158,10 @@ const shellCheck = `<script>
 </script>`
 
 type shellSeen struct {
-	Agents int
-	Hubs   struct {
+	Agents  int
+	Mounted bool
+	Height  int
+	Hubs    struct {
 		Hidden     bool
 		Text, HTML string
 	}
@@ -172,8 +188,7 @@ type shellSeen struct {
 }
 
 // runShellPage opens the phone app in headless Chrome with the bridge stub
-// answering as bridge says ("ok", "limited", "none" or "reject"), and returns what
-// shellCheck saw.
+// answering as bridge says, and returns what shellCheck saw.
 func runShellPage(t *testing.T, bridge string) shellSeen {
 	t.Helper()
 	if testing.Short() {
@@ -293,6 +308,26 @@ func TestShellBridge(t *testing.T) {
 		t.Errorf("fits keyboard and ignores swipe = %v, can swipe after closing = %v", res.FitsKeyboard, res.CanSwipe)
 	}
 	checkPageVisibility(t, res)
+}
+
+func TestShellLaunch(t *testing.T) {
+	for _, bridge := range []string{"launch", "late"} {
+		t.Run(bridge, func(t *testing.T) {
+			res := runShellPage(t, bridge)
+			if bridge == "launch" && !res.Mounted {
+				t.Error("hello arrived before the dashboard mounted")
+			}
+			if res.Height == 0 || res.Agents != 1 || res.ShownPolls < 2 {
+				t.Errorf("dashboard height %d, agents %d, polls %d: did not load on launch", res.Height, res.Agents, res.ShownPolls)
+			}
+			if !res.Layout.Dock || res.Layout.Header > 1 || res.Hubs.Text != "work" {
+				t.Errorf("expected the hub switcher without the browser header, got %+v", res.Layout)
+			}
+			if res.HiddenPolls != 0 || res.ResumePolls == 0 {
+				t.Errorf("hidden polls %d, resume polls %d", res.HiddenPolls, res.ResumePolls)
+			}
+		})
+	}
 }
 
 // TestShellBridgeMissing: an app that never answers hello, rejects it or offers no features,

@@ -30,28 +30,26 @@ struct RootView: View {
     }
 }
 
-/// A hub's page. When the page has no Hubs button of its own (an older
-/// hub, a plugin page, while it loads or failed) a bar above it has one.
+/// Keep the web view at its full size from the first layout. Only a
+/// finished page without its own Hubs button needs the native top bar.
 struct HubScreen: View {
-    @Environment(AppModel.self) private var model
     let hub: Hub
     let page: HubPage
 
     var body: some View {
-        let bar = !(page.phase == .ready && page.hasSwitcher)
+        let bar = page.showsBar
         VStack(spacing: 0) {
             if bar {
                 HubBar(hub: hub, page: page)
             }
             ZStack {
                 HubWebContainer(page: page)
+                    .ignoresSafeArea(.all, edges: bar ? [.bottom, .horizontal] : .all)
+                    .allowsHitTesting(page.phase == .ready)
+                    .accessibilityHidden(page.phase != .ready)
                 switch page.phase {
-                case .checking, .loading:
-                    ProgressView {
-                        Text(page.phase == .checking ? "Reaching \(hub.name)…" : "Loading…")
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(.background)
+                case .checking, .loading, .suspended:
+                    HubLoading(hub: hub, checking: page.phase == .checking)
                 case .failed(let result):
                     HubProblem(hub: hub, result: result) { page.start() }
                         .background(.background)
@@ -59,9 +57,58 @@ struct HubScreen: View {
                     EmptyView()
                 }
             }
-            .ignoresSafeArea(.all, edges: bar ? [.bottom, .horizontal] : .all)
         }
     }
+}
+
+/// The switcher stays in the same corner as the page's floating button,
+/// even if the hub takes a long time to answer.
+private struct HubLoading: View {
+    @Environment(AppModel.self) private var model
+    let hub: Hub
+    let checking: Bool
+
+    var body: some View {
+        LaunchArtwork()
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+            .overlay(alignment: .bottomLeading) {
+                Button {
+                    model.showHubs = true
+                } label: {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(hub.name).font(.subheadline.weight(.semibold))
+                            Text(checking ? "Connecting…" : "Loading…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.subheadline.weight(.semibold))
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 56)
+                    .background(.background, in: Capsule())
+                    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Switch hub, now \(hub.name)")
+                .accessibilityValue(checking ? "Connecting" : "Loading")
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+    }
+}
+
+/// Reuse the system launch screen so the mark stays put as SwiftUI takes over.
+private struct LaunchArtwork: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        UIStoryboard(name: "LaunchScreen", bundle: .main).instantiateInitialViewController() ?? UIViewController()
+    }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
 }
 
 /// The native bar, one slim line: the hub's name, Home on a plugin page,
@@ -75,14 +122,12 @@ struct HubBar: View {
         HStack(spacing: 12) {
             Text(hub.name).font(.subheadline.weight(.semibold)).lineLimit(1)
             Spacer(minLength: 8)
-            if page.phase == .ready && !page.onAppPage {
+            if !page.onAppPage {
                 Button("Home", systemImage: "house") { page.goHome() }
                     .labelStyle(.iconOnly)
             }
-            if page.phase == .ready {
-                Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
-                    .labelStyle(.iconOnly)
-            }
+            Button("Reload", systemImage: "arrow.clockwise") { page.reload() }
+                .labelStyle(.iconOnly)
             Button("Hubs") { model.showHubs = true }
                 .buttonStyle(.bordered)
                 .controlSize(.small)

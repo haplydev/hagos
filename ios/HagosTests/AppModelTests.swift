@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import WebKit
 @testable import Hagos
 
 /// Stands in for iOS opening a universal link: keeps what was asked and
@@ -18,6 +19,34 @@ private final class FakeOpener {
 
     func answer(_ opened: Bool) {
         waiting.removeFirst().resume(returning: opened)
+    }
+}
+
+/// Answer the native probe and intercept the web view's loads before
+/// WebKit makes a network request.
+@MainActor
+private final class LaunchHub: NSObject, WKNavigationDelegate {
+    var statuses: [Int]
+    var checks = 0
+    var loads: [URL] = []
+
+    init(_ statuses: Int...) { self.statuses = statuses }
+
+    var probe: HubProbe {
+        HubProbe { [self] request in await answer(request) }
+    }
+
+    private func answer(_ request: URLRequest) -> (Data, HTTPURLResponse) {
+        let status = statuses[min(checks, statuses.count - 1)]
+        checks += 1
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        return (Data(#"{"app":"hagos"}"#.utf8), response)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        if let url = action.request.url { loads.append(url) }
+        return .cancel
     }
 }
 
@@ -43,6 +72,97 @@ struct AppModelTests {
 
     private func settle() async {
         for _ in 0..<20 { await Task.yield() }
+    }
+
+    private func launch(_ hub: LaunchHub) -> (AppModel, HubPage) {
+        let model = AppModel(store: HubStore(defaults: defaults), probe: hub.probe)
+        model.add(work, name: "Work", pending: false, legacy: false)
+        let page = model.page(for: model.store.selected!)
+        page.webView.navigationDelegate = hub
+        return (model, page)
+    }
+
+    private func waitForLaunch(_ condition: () -> Bool) async throws {
+        let limit = ContinuousClock.now + .seconds(5)
+        while !condition() && ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(condition())
+    }
+
+    @Test func retriesTemporaryFailureWithLatestNotice() async throws {
+        let hub = LaunchHub(503, 200)
+        let (model, page) = launch(hub)
+        defer { page.close() }
+        #expect(!page.showsBar)
+        page.openNotification("#a/first")
+        page.openNotification("#a/second")
+        try await waitForLaunch { !hub.loads.isEmpty }
+        #expect(hub.checks == 2)
+        #expect(hub.loads == [Navigation.noticeURL("#a/second", hub: work)])
+        #expect(page.phase == .loading && !page.showsBar)
+        #expect(model.isShown(page))
+    }
+
+    @Test(arguments: [403, 500])
+    func stopsAfterDenialOrOneRetry(status: Int) async throws {
+        let hub = LaunchHub(status)
+        let (model, page) = launch(hub)
+        defer { page.close() }
+        try await waitForLaunch { page.phase != .checking }
+        #expect(page.phase == .failed(status == 403 ? .denied : .temporaryFailure(500)))
+        #expect(hub.checks == (status == 403 ? 1 : 2))
+        #expect(!page.showsBar && hub.loads.isEmpty)
+        #expect(model.isShown(page))
+    }
+
+    @Test func discardedSelectedViewRestartsOnForeground() async throws {
+        let hub = LaunchHub(200)
+        let (model, page) = launch(hub)
+        defer { page.close() }
+        try await waitForLaunch { !hub.loads.isEmpty }
+        model.active = false
+        page.webViewWebContentProcessDidTerminate(page.webView)
+        #expect(model.page(for: model.store.selected!) === page)
+        #expect(page.phase == .suspended && !page.showsBar)
+        page.openNotification("#a/fromBackground")
+        #expect(hub.checks == 1 && hub.loads.count == 1)
+        model.active = true
+        try await waitForLaunch { hub.loads.count == 2 }
+        #expect(hub.checks == 2)
+        #expect(hub.loads.last == Navigation.noticeURL("#a/fromBackground", hub: work))
+    }
+
+    @Test func onlyTheCurrentNavigationCanFailLaunch() async throws {
+        let hub = LaunchHub(200)
+        let (model, page) = launch(hub)
+        defer { page.close() }
+        try await waitForLaunch { !hub.loads.isEmpty }
+        let old = WKNavigation(), current = WKNavigation()
+        page.webView(page.webView, didStartProvisionalNavigation: old)
+        page.webView(page.webView, didStartProvisionalNavigation: current)
+        page.webView(page.webView, didFailProvisionalNavigation: old, withError: URLError(.timedOut))
+        page.webView(page.webView, didFinish: old)
+        #expect(page.phase == .loading)
+        page.webView(page.webView, didFailProvisionalNavigation: current, withError: URLError(.timedOut))
+        #expect(page.phase == .checking)
+        try await waitForLaunch { hub.loads.count == 2 }
+        #expect(hub.checks == 2 && model.isShown(page))
+    }
+
+    @Test func pluginNoticeShowsOnCommitWithoutWaitingForResources() async throws {
+        let hub = LaunchHub(200)
+        let (model, page) = launch(hub)
+        defer { page.close() }
+        let path = "api/plugins/digest/"
+        page.openNotification(path)
+        try await waitForLaunch { !hub.loads.isEmpty }
+        #expect(hub.loads == [Navigation.noticeURL(path, hub: work)])
+        let navigation = WKNavigation()
+        page.webView(page.webView, didStartProvisionalNavigation: navigation)
+        page.webView(page.webView, didCommit: navigation)
+        #expect(page.phase == .ready && page.showsBar)
+        #expect(!page.onAppPage && model.isShown(page))
     }
 
     @Test func claimedLinkOpensInItsApp() async {

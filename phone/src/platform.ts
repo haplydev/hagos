@@ -17,7 +17,7 @@ declare global {
 export const bridge = window.webkit?.messageHandlers?.hagos;
 const features = ["visibility", "switcher", "haptic"];
 let enabled: string[] = [];
-let shown = true;
+let shown: boolean | undefined;
 let hub = "";
 const events = new EventTarget();
 const emit = () => events.dispatchEvent(new Event("change"));
@@ -29,7 +29,10 @@ export function useHubName() {
   return useSyncExternalStore(subscribe, () => hub);
 }
 export function useVisible() {
-  return useSyncExternalStore(subscribe, () => shown && document.visibilityState === "visible");
+  return useSyncExternalStore(
+    subscribe,
+    () => document.visibilityState === "visible" && (!enabled.includes("visibility") || shown !== false),
+  );
 }
 export const standalone = !!(
   bridge ||
@@ -40,9 +43,11 @@ export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches
 document.addEventListener("visibilitychange", emit);
 window.addEventListener("hagos-shell", (e) => {
   const v = (e as CustomEvent).detail?.visible;
-  if (enabled.includes("visibility") && typeof v === "boolean") {
+  // A foreground change can overtake the reply to hello. Keep the newest
+  // value, but only use it if the app agrees to control visibility.
+  if (bridge && typeof v === "boolean") {
     shown = v;
-    emit();
+    if (enabled.includes("visibility")) emit();
   }
 });
 export function switchHub() {
@@ -50,19 +55,16 @@ export function switchHub() {
 }
 export async function hello() {
   if (!bridge) return;
-  let timer: number | undefined;
+  // Fall back to the browser controls if the app never answers. WebKit
+  // can also deliver a valid answer late, e.g. on return from suspension.
+  const timer = window.setTimeout(() => document.documentElement.classList.remove("app"), 3000);
   try {
-    const r = await Promise.race([
-      bridge.postMessage({ type: "hello", version: 1, features }),
-      new Promise<null>((resolve) => {
-        timer = window.setTimeout(() => resolve(null), 3000);
-      }),
-    ]);
+    const r = await bridge.postMessage({ type: "hello", version: 1, features });
     if (r?.version !== 1 || !Array.isArray(r.features)) return;
     enabled = features.filter((f) => r.features.includes(f));
     if (enabled.includes("switcher"))
       hub = (typeof r.hub?.name === "string" && r.hub.name.trim()) || "Hubs";
-    if (enabled.includes("visibility") && typeof r.visible === "boolean") shown = r.visible;
+    if (enabled.includes("visibility") && typeof r.visible === "boolean") shown ??= r.visible;
   } catch {
     /* Unknown bridge. Keep the browser UI. */
   } finally {
@@ -100,7 +102,9 @@ export function useViewport() {
     const v = window.visualViewport;
     if (!v) return;
     function fit() {
-      if (!v || v.scale !== 1) return;
+      // A web view being attached to its window can report zero height.
+      // Leave the CSS viewport in control until we have a real measurement.
+      if (!v || v.scale !== 1 || v.height <= 0) return;
       const root = document.documentElement;
       root.style.setProperty("--height", v.height + "px");
       root.style.setProperty("--top", v.offsetTop + "px");
@@ -110,9 +114,11 @@ export function useViewport() {
     fit();
     v.addEventListener("resize", fit);
     v.addEventListener("scroll", fit);
+    document.addEventListener("visibilitychange", fit);
     return () => {
       v.removeEventListener("resize", fit);
       v.removeEventListener("scroll", fit);
+      document.removeEventListener("visibilitychange", fit);
     };
   }, []);
 }

@@ -103,6 +103,10 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
   const visible = useVisible();
   const hub = useHubName();
   useViewport();
+  // Let the app uncover the page as soon as the dashboard has mounted.
+  useLayoutEffect(() => {
+    void hello();
+  }, []);
   const { choose, fail } = useUI();
   const hash = useHash();
   const { pane, repo, pr, merged, repeat } = route(hash);
@@ -266,5 +270,4 @@ function App({ theme, cycle }: { theme: string; cycle: () => void }) {
   );
 }
 
-void hello();
 createRoot(document.getElementById("root")!).render(<Root />);

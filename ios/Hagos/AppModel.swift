@@ -197,7 +197,9 @@ extension AppModel: HubPageOwner {
     }
 
     func died(_ page: HubPage) {
-        guard pages[page.hubID] === page else { return }
+        // SwiftUI still holds the selected view while the app is in the
+        // background. Keep it attached so setShown can restore its page.
+        guard page.hubID != store.selectedID, pages[page.hubID] === page else { return }
         page.close()
         pages[page.hubID] = nil
     }
