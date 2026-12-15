@@ -347,7 +347,20 @@ _hagos() {
         completion)
           _arguments '1:shell:(zsh)' ;;
         phone)
-          _arguments '1:action:((off\:"take the phone app off the tailnet" apns\:"configure native iOS notifications"))' ;;
+          if [[ $words[2] == apns && CURRENT -gt 2 ]]; then
+            local -a apns
+            apns=('1:action:(apns)' '--env[APNs environment]:environment:(production sandbox)')
+            if (( CURRENT == 3 )); then
+              apns+=('2:action:((off\:"stop native notifications for this environment"))')
+            fi
+            if [[ $words[3] != off ]]; then
+              apns+=('--key-id[Apple key ID]:key ID:' '--team-id[Apple team ID]:team ID:' '--bundle-id[iOS app identifier]:bundle ID:')
+              (( CURRENT > 3 )) && apns+=('2:signing key:_files -g "*.p8"')
+            fi
+            _arguments $apns
+          else
+            _arguments '1:action:((off\:"take the phone app off the tailnet" apns\:"configure native iOS notifications"))'
+          fi ;;
         logs)
           _arguments '--on[run on another machine]:machine:_hag_machines' '(-f --follow)'{-f,--follow}'[print new lines as they come]' '--all[the whole log]' '1:log:((watch\:"the watch service (the default)" usage\:"the usage proxy" destroy\:"destroys run in the background"))' ;;
         hooks)
