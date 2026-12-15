@@ -345,13 +345,14 @@ func unb64(s string) ([]byte, error) {
 	return b, nil
 }
 
-// WaitForPushes waits until the notifications sent so far are out, or the
-// time is up.
-func WaitForPushes(limit time.Duration) {
+// WaitForPushes reports whether all sends finished before the deadline.
+func WaitForPushes(limit time.Duration) bool {
 	done := make(chan struct{})
 	go func() { pushes.Wait(); close(done) }()
 	select {
 	case <-done:
+		return true
 	case <-time.After(limit):
+		return false
 	}
 }

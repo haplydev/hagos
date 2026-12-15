@@ -297,7 +297,7 @@ func TestAPNSHTTP2(t *testing.T) {
 			t.Fatal(err)
 		}
 		now := time.Now().UTC()
-		token, err := p.bearer(now)
+		token, _, err := p.bearer(now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -307,10 +307,10 @@ func TestAPNSHTTP2(t *testing.T) {
 		if len(sig) != 64 || !ecdsa.Verify(&p.key.PublicKey, sum[:], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])) {
 			t.Fatal("bad JWT signature")
 		}
-		if retry, _ := p.bearer(now.Add(time.Minute)); retry != token {
+		if retry, _, _ := p.bearer(now.Add(time.Minute)); retry != token {
 			t.Fatal("JWT not reused")
 		}
-		if next, _ := p.bearer(now.Add(31 * time.Minute)); next == token {
+		if next, _, _ := p.bearer(now.Add(31 * time.Minute)); next == token {
 			t.Fatal("JWT not refreshed")
 		}
 		d := device{registration: r, Updated: now}
@@ -543,18 +543,49 @@ func TestAPNSBearerWallClock(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	first, err := p.bearer(now)
+	first, _, err := p.bearer(now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p.issued != now.Round(0) {
 		t.Fatal("JWT age still uses the monotonic clock, which can stop during sleep")
 	}
-	if token, err := p.bearer(now.Add(-time.Second)); err != nil || token != first {
+	if token, _, err := p.bearer(now.Add(-time.Second)); err != nil || token != first {
 		t.Fatal("a concurrent send rotated the token early")
 	}
-	if token, err := p.bearer(now.Add(30 * time.Minute)); err != nil || token == first {
+	if token, _, err := p.bearer(now.Add(30 * time.Minute)); err != nil || token == first {
 		t.Fatal("did not renew at the wall-clock deadline")
+	}
+}
+
+func TestAPNSReconnect(t *testing.T) {
+	c, _ := apnsSetup(t)
+	p, err := apnsProvider(c.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	token, first, err := p.bearer(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.reconnect(token, first, false)
+	same, second, err := p.bearer(now)
+	if err != nil || token != same || first.Transport == second.Transport {
+		t.Fatal("provider throttling must replace the connection pool and keep the JWT")
+	}
+	p.reconnect(token, first, false)
+	if _, next, _ := p.bearer(now); second != next {
+		t.Fatal("late throttling replaced a newer pool")
+	}
+	p.reconnect(token, first, true)
+	fresh, third, err := p.bearer(now)
+	if err != nil || fresh == token || second.Transport == third.Transport {
+		t.Fatal("rejected token reused the JWT or its connection pool")
+	}
+	p.reconnect(token, second, true)
+	if current, next, _ := p.bearer(now); current != fresh || next != third {
+		t.Fatal("a late rejection invalidated newer credentials")
 	}
 }
 
@@ -586,15 +617,15 @@ func TestAPNSProviderErrors(t *testing.T) {
 	})
 	expired := response{403, "ExpiredProviderToken"}
 	pending = []response{expired, {200, ""}}
-	old, err := p.bearer(now)
+	old, client, err := p.bearer(now)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := p.send(d, notice{}, now); err != nil || len(sent) != 2 || sent[0] == sent[1] {
 		t.Fatalf("did not refresh expired JWT: %v", err)
 	}
-	p.rejectBearer(old)
-	fresh, _ := p.bearer(now)
+	p.reconnect(old, client, true)
+	fresh, _, _ := p.bearer(now)
 	if sent[1] != "bearer "+fresh {
 		t.Error("late rejection invalidated a new JWT")
 	}
@@ -607,7 +638,7 @@ func TestAPNSProviderErrors(t *testing.T) {
 			t.Fatal("provider error throttled device")
 		}
 	}
-	if got, _ := p.bearer(now); got == fresh {
+	if got, _, _ := p.bearer(now); got == fresh {
 		t.Fatal("invalid JWT was reused")
 	}
 	pending = []response{expired, expired}

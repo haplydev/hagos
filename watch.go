@@ -311,7 +311,8 @@ func (a *app) watch() error {
 				// may hand the findings to the author.
 				if reviewTabs[ag.TabID] && old.status == "working" && (ag.AgentStatus == "done" || ag.AgentStatus == "idle") {
 					if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil {
-						reviews.add(w, config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name))
+						pane := reviewAuthorPane(ag.WorkspaceID, agents, reviewTabs)
+						reviews.add(w, config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name), pane)
 					}
 					continue
 				}
@@ -398,7 +399,7 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	// bases in between. One goroutine, so a finished review is handled once.
 	finished := func() {
 		for _, r := range reviews.take() {
-			runSafe("review finished", func() { a.reviewFinished(r.w, r.label) })
+			runSafe("review finished", func() { a.reviewFinished(r.w, r.label, r.pane) })
 		}
 	}
 	everyOr(ctx, "reviews", slow, reviews.wake, finished, with(func(l *watchLook) {

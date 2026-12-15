@@ -197,9 +197,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         model.notifications.registrationFailed()
     }
 
+    /// The service extension leaves the generic alert intact when it
+    /// cannot read the key. Never present arbitrary unverified text.
+    nonisolated static func foregroundID(_ content: UNNotificationContent,
+                                         read: (String) -> PushSecret? = PushSecret.read) -> String? {
+        let info = content.userInfo
+        if let message = PushMessage.open(info, read: read) { return message.id }
+        guard content.title == "Hagos", content.body == "Open to see",
+              content.subtitle.isEmpty, content.attachments.isEmpty,
+              info["v"] as? Int == 1, info["e"] is String, let id = info["h"] as? String else { return nil }
+        return id
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        guard let message = PushMessage.open(notification.request.content.userInfo) else { return [] }
-        let active = await MainActor.run { model.store.hubs.contains { $0.alerts?.id == message.id } }
+        guard let id = Self.foregroundID(notification.request.content) else { return [] }
+        let active = await MainActor.run { model.store.hubs.contains { $0.alerts?.id == id } }
         return active ? [.banner, .sound, .list] : []
     }
 

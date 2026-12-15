@@ -927,13 +927,22 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
 			if rn.cb.Phone != nil {
 				event := AgentEventType(old, ra.Status)
+				pane := ra.Pane
 				switch {
 				case ra.Review:
 					event = "review"
+					// Review tabs are hidden on the phone. Match by full
+					// worktree path since two repos can share a branch name.
+					pane = ""
+					for _, author := range st.Event.Agents {
+						if ra.Path != "" && author.Path == ra.Path && !author.Review {
+							pane = author.Pane
+							break
+						}
+					}
 				case title == PlanReadyTitle || title == StuckTitle:
 					event = "blocked"
 				}
-				pane := ra.Pane
 				if pane != "" {
 					pane += "@" + st.Machine.Name
 				}

@@ -443,8 +443,14 @@ func TestPhoneNotificationPresentAndAway(t *testing.T) {
 			UserAway: func() bool { return away },
 		})
 		tick := func(status string, review bool) {
-			a := RemoteAgent{Pane: "w1:p3", Name: "branch", Kind: "claude", Status: status, Review: review}
-			rn.Tick([]MachineState{{Machine: Machine{Name: "work"}, Online: true, Event: NodeEvent{Agents: []RemoteAgent{a}}}})
+			a := RemoteAgent{Pane: "w1:p3", Name: "branch", Path: "/work/branch", Kind: "claude", Status: status, Review: review}
+			agents := []RemoteAgent{a}
+			if review {
+				agents = append(agents,
+					RemoteAgent{Pane: "w2:p1", Name: "branch", Path: "/other/branch", Status: "working"},
+					RemoteAgent{Pane: "w1:p1", Name: "branch", Path: a.Path, Status: "working"})
+			}
+			rn.Tick([]MachineState{{Machine: Machine{Name: "work"}, Online: true, Event: NodeEvent{Agents: agents}}})
 		}
 		tick("working", false)
 		tick("blocked", false)
@@ -452,7 +458,7 @@ func TestPhoneNotificationPresentAndAway(t *testing.T) {
 		tick("done", false)
 		tick("working", true)
 		tick("done", true)
-		if !reflect.DeepEqual(got, []string{"blocked w1:p3@work", "done w1:p3@work", "review w1:p3@work"}) ||
+		if !reflect.DeepEqual(got, []string{"blocked w1:p3@work", "done w1:p3@work", "review w1:p1@work"}) ||
 			away && desktop != 0 || !away && desktop != 3 {
 			t.Errorf("away=%v, phone %v, desktop %d", away, got, desktop)
 		}

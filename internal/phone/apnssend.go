@@ -95,7 +95,9 @@ func apnsProvider(env string) (*provider, error) {
 		if err == nil && old.cfg == cfg {
 			return old, nil
 		}
+		old.mu.Lock()
 		old.client.CloseIdleConnections()
+		old.mu.Unlock()
 		delete(providers.m, env)
 	}
 	if err != nil {
@@ -117,13 +119,15 @@ func apnsProvider(env string) (*provider, error) {
 	return p, nil
 }
 
-func (p *provider) bearer(now time.Time) (string, error) {
+// Capture the token and its connection pool together. In-flight requests
+// can finish on the old pool after a provider error.
+func (p *provider) bearer(now time.Time) (string, *http.Client, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// Simultaneous deliveries can enter this lock in the opposite order
 	// from their timestamps. Never rotate back for a slightly older send.
 	if p.jwt != "" && now.Sub(p.issued) < 30*time.Minute {
-		return p.jwt, nil
+		return p.jwt, p.client, nil
 	}
 	header, _ := json.Marshal(map[string]string{"alg": "ES256", "kid": p.cfg.KeyID})
 	claims, _ := json.Marshal(map[string]any{"iss": p.cfg.TeamID, "iat": now.Unix()})
@@ -131,7 +135,7 @@ func (p *provider) bearer(now time.Time) (string, error) {
 	sum := sha256.Sum256([]byte(signed))
 	r, s, err := ecdsa.Sign(rand.Reader, p.key, sum[:])
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	sig := make([]byte, 64)
 	r.FillBytes(sig[:32])
@@ -140,17 +144,26 @@ func (p *provider) bearer(now time.Time) (string, error) {
 	// APNs checks wall-clock time. The monotonic clock can stop during
 	// sleep, so strip it before measuring the age of this JWT.
 	p.issued = now.Round(0)
-	return p.jwt, nil
+	return p.jwt, p.client, nil
 }
 
-// A late rejection must not invalidate a newer token another sender
-// already obtained. Apple limits token changes on a single connection.
-func (p *provider) rejectBearer(token string) {
+// Closing only idle connections would allow a busy HTTP/2 connection
+// to pick up a new token too soon. Ignore late failures from older sends.
+func (p *provider) reconnect(token string, client *http.Client, rejected bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.jwt == token {
+	if p.jwt != token || (!rejected && p.client != client) {
+		return
+	}
+	if rejected {
 		p.jwt = ""
-		p.client.CloseIdleConnections()
+		client = p.client
+	}
+	client.CloseIdleConnections()
+	if transport, ok := client.Transport.(*http.Transport); ok {
+		next := *client
+		next.Transport = transport.Clone()
+		p.client = &next
 	}
 }
 
@@ -166,7 +179,7 @@ func (p *provider) send(d device, msg notice, now time.Time) error {
 }
 
 func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool) error {
-	bearer, err := p.bearer(now)
+	bearer, client, err := p.bearer(now)
 	if err != nil {
 		return err
 	}
@@ -183,7 +196,7 @@ func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool)
 	req.Header.Set("apns-push-type", "alert")
 	req.Header.Set("apns-expiration", strconv.FormatInt(now.Add(5*time.Minute).Unix(), 10))
 	req.Header.Set("Authorization", "bearer "+bearer)
-	resp, err := p.client.Do(req)
+	resp, err := client.Do(req)
 	// A url.Error contains the device token. Never log it.
 	if err != nil {
 		return errors.New("could not reach Apple, check the hub's connection")
@@ -198,7 +211,7 @@ func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool)
 	case resp.StatusCode == http.StatusOK:
 		return nil
 	case resp.StatusCode == http.StatusForbidden && (failure.Reason == "ExpiredProviderToken" || failure.Reason == "InvalidProviderToken"):
-		p.rejectBearer(bearer)
+		p.reconnect(bearer, client, true)
 		if failure.Reason == "ExpiredProviderToken" && retryExpired {
 			return p.post(d, data, now, false)
 		}
@@ -206,7 +219,7 @@ func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool)
 	case resp.StatusCode == http.StatusTooManyRequests && failure.Reason == "TooManyProviderTokenUpdates":
 		// Keep the token. A fresh connection can use it without changing
 		// the provider identity of the previous connection.
-		p.client.CloseIdleConnections()
+		p.reconnect(bearer, client, false)
 		return errors.New("Apple rate-limited provider token changes")
 	case resp.StatusCode == http.StatusTooManyRequests:
 		// Unless Apple explicitly limited provider token updates, also

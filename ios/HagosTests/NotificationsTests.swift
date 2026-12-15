@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UserNotifications
 @testable import Hagos
 
 private final class FixtureBundle {}
@@ -29,6 +30,21 @@ struct NotificationsTests {
         let encoded = try #require(info["e"] as? String)
         info["e"] = "A" + encoded.dropFirst()
         #expect(PushMessage.open(info) { _ in secret } == nil)
+    }
+
+    @Test func foregroundFallbackRequiresGenericText() throws {
+        let url = try #require(Bundle(for: FixtureBundle.self).url(forResource: "push", withExtension: "json"))
+        let alert = UNMutableNotificationContent()
+        alert.userInfo = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let id = try #require(alert.userInfo["h"] as? String)
+        alert.title = "Hagos"
+        alert.body = "Open to see"
+        #expect(AppDelegate.foregroundID(alert) { _ in nil } == id)
+        alert.body = "Unverified message"
+        #expect(AppDelegate.foregroundID(alert) { _ in nil } == nil)
+        alert.body = "Open to see"
+        alert.subtitle = "Unverified hub"
+        #expect(AppDelegate.foregroundID(alert) { _ in nil } == nil)
     }
 
     @Test func onlyKnownNotificationDestinations() {

@@ -41,7 +41,9 @@ platform :ios do
 
   desc "Provision Hagos and HagosNotify. Use force:true to regenerate profiles after a capability change"
   lane :certificates do |options|
-    match(type: "appstore", api_key: require_api_key, readonly: false, force: options[:force].to_s == "true")
+    # Keep profile renewal scoped to Hagos even on a shared signing machine.
+    match(type: "appstore", api_key: require_api_key, app_identifier: [BUNDLE_ID, NOTIFY_ID],
+          readonly: false, force: options[:force].to_s == "true")
   end
 
   # The version and build number come from the project. Set them with ios/release.

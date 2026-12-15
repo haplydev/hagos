@@ -225,6 +225,7 @@ func worktreeTabs(h mux.Mux, wss []mux.Workspace, agents []mux.Agent) []mux.Tab 
 type finishedReview struct {
 	w     mux.Workspace
 	label string
+	pane  string
 }
 
 // reviewQueue hands finished reviews from the watch loop to the reviews
@@ -240,9 +241,9 @@ func newReviewQueue() *reviewQueue {
 	return &reviewQueue{wake: make(chan struct{}, 1)}
 }
 
-func (q *reviewQueue) add(w mux.Workspace, label string) {
+func (q *reviewQueue) add(w mux.Workspace, label, pane string) {
 	q.mu.Lock()
-	q.items = append(q.items, finishedReview{w, label})
+	q.items = append(q.items, finishedReview{w, label, pane})
 	q.mu.Unlock()
 	select {
 	case q.wake <- struct{}{}:

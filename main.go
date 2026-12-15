@@ -468,9 +468,10 @@ func main() {
 		}
 	}
 	err := run(os.Args[1:])
-	// Short-lived commands (including a detached agent failing to start)
-	// must not exit while a phone notification is still in flight.
-	phone.WaitForPushes(15 * time.Second)
+	// Bound the wait even if a delivery is queued or retrying.
+	if !phone.WaitForPushes(15 * time.Second) {
+		fmt.Fprintln(os.Stderr, "hagos: timed out waiting for phone notifications, some may not have arrived")
+	}
 	if err != nil {
 		if err != fleet.ErrAlreadyShown {
 			fmt.Fprintln(os.Stderr, "hagos:", err)
