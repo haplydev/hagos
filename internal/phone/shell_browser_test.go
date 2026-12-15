@@ -28,6 +28,7 @@ window.webkit = { messageHandlers: { hagos: { postMessage(m) {
   window.__sent.push(m);
   if (BRIDGE === "none") return new Promise(() => {});
   if (BRIDGE === "reject") return Promise.reject(new Error("unknown message"));
+  if (BRIDGE === "limited") return Promise.resolve({ version: 1, features: [], hub: { name: "old" } });
   if (m.type === "hello") return Promise.resolve({ version: 1, features: ["switcher", "visibility", "haptic", "later"], visible: true, hub: { name: "work <b>mac</b>" } });
   return Promise.resolve(null);
 } } } };
@@ -68,8 +69,10 @@ const shellCheck = `<script>
     $("#conn").classList.remove("show");
     $("#hubName").textContent = name;
     $("#dockMore").click();
+    await wait(0);
     out.more = [...document.querySelectorAll("#sheetBox > button")].map(b => b.textContent);
     $("#sheetNo").click();
+    await wait(0);
     $("#hubs").click();
     location.hash = "#a/" + encodeURIComponent("w1:p1");
     await wait(3000);
@@ -97,6 +100,34 @@ const shellCheck = `<script>
     out.docResumePolls = polls() - docBefore;
     await wait(6000);
     out.docLaterPolls = polls() - docBefore;
+    if (BRIDGE === "ok") {
+      // A keyboard shrinks the visual viewport and can pan it down. The
+      // terminal should follow it, and ignore edge drags until it closes.
+      const page = $("#agentView");
+      function drag() {
+        function touch(type, x) {
+          const finger = new Touch({identifier: 1, target: page, clientX: x, clientY: 50});
+          page.dispatchEvent(new TouchEvent(type, {touches: [finger], cancelable: true}));
+        }
+        touch("touchstart", 5);
+        touch("touchmove", 80);
+        const moved = !!page.style.transform;
+        page.dispatchEvent(new TouchEvent("touchcancel"));
+        return moved;
+      }
+      const v = window.visualViewport;
+      Object.defineProperties(v, {
+        height: {configurable: true, value: innerHeight - 200},
+        offsetTop: {configurable: true, value: 20}
+      });
+      v.dispatchEvent(new Event("resize"));
+      const bounds = page.getBoundingClientRect();
+      out.fitsKeyboard = bounds.top === v.offsetTop && bounds.height === v.height && !drag();
+      delete v.height;
+      delete v.offsetTop;
+      v.dispatchEvent(new Event("resize"));
+      out.canSwipe = page.getBoundingClientRect().height === v.height && drag();
+    }
     out.sent = window.__sent.map(m => m.type);
     out.hello = window.__sent.find(m => m.type === "hello") || null;
     out.sw = window.__reads.some(u => u.includes("api/push"));
@@ -127,6 +158,7 @@ type shellSeen struct {
 	ShownPolls, HiddenPolls, ResumePolls int
 	DocHiddenPolls, DocResumePolls       int
 	DocLaterPolls                        int
+	FitsKeyboard, CanSwipe               bool
 	Sent                                 []string
 	Hello                                *struct {
 		Version  int
@@ -137,7 +169,7 @@ type shellSeen struct {
 }
 
 // runShellPage opens the phone app in headless Chrome with the bridge stub
-// answering as bridge says ("ok", "none" or "reject"), and returns what
+// answering as bridge says ("ok", "limited", "none" or "reject"), and returns what
 // shellCheck saw.
 func runShellPage(t *testing.T, bridge string) shellSeen {
 	t.Helper()
@@ -250,15 +282,18 @@ func TestShellBridge(t *testing.T) {
 	if res.SW {
 		t.Error("the page set up Web Push in the iOS app")
 	}
+	if !res.FitsKeyboard || !res.CanSwipe {
+		t.Errorf("fits keyboard and ignores swipe = %v, can swipe after closing = %v", res.FitsKeyboard, res.CanSwipe)
+	}
 	checkPageVisibility(t, res)
 }
 
-// TestShellBridgeMissing: an app that never answers hello, or rejects it,
+// TestShellBridgeMissing: an app that never answers hello, rejects it or offers no features,
 // leaves the page as it is in Safari: agents shown, no Hubs button, hidden
 // events of the app ignored, and polling that stops and starts with the
 // page's own visibility.
 func TestShellBridgeMissing(t *testing.T) {
-	for _, bridge := range []string{"none", "reject"} {
+	for _, bridge := range []string{"none", "reject", "limited"} {
 		t.Run(bridge, func(t *testing.T) {
 			res := runShellPage(t, bridge)
 			if res.Agents != 1 {

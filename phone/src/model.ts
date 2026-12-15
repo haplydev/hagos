@@ -1,0 +1,154 @@
+export interface Agent {
+  pane: string;
+  name: string;
+  repo: string;
+  kind: string;
+  status: string;
+  description?: string;
+  branch?: string;
+  machine?: string;
+  review?: string;
+  pr?: string;
+  prNumber?: number;
+  prStatus?: string;
+  url?: string;
+  main?: boolean;
+  started?: string;
+  issue?: string;
+}
+export interface Loop {
+  key: string;
+  name: string;
+  repo: string;
+  owner?: string;
+  schedule: string;
+  next: string;
+  skipped?: string;
+  machine?: string;
+  on: boolean;
+  paused: boolean;
+  can_run: boolean;
+  busy: number;
+  prs: number;
+  unread: number;
+  today: string;
+  week: string;
+  last_kind?: string;
+  last?: { text: string; started: string; pr?: string };
+}
+export interface Job {
+  id: string;
+  text: string;
+  repo: string;
+  name?: string;
+  status: string;
+  log: string;
+  started: string;
+  warnings?: string[];
+  repoOnly?: boolean;
+  loop?: string;
+  draft?: string;
+  saved?: boolean;
+}
+export interface Draft {
+  id: number;
+  text: string;
+  repo?: string;
+  created: string;
+}
+export interface Hub {
+  agents: Agent[];
+  loops: Loop[];
+  jobs: Job[];
+  drafts: Draft[];
+  pages: { plugin: string; title: string; href: string }[];
+  repos: string[];
+  repoDirs: string[];
+  defaultRepo?: string;
+  kinds: string[];
+  harness: string;
+  choices: Record<string, { models?: string[]; efforts?: string[] }>;
+  machines: string[];
+  gh: boolean;
+}
+export interface Start {
+  repo: string;
+  issue?: { number: number; title: string };
+}
+export interface Repeat {
+  repo: string;
+  prompt?: string;
+  name?: string;
+  at?: string;
+}
+export interface PR {
+  number: number;
+  title: string;
+  status: string;
+  draft?: boolean;
+  url: string;
+  html: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+}
+export interface Merged extends Pick<PR, "title" | "number" | "url" | "additions" | "deletions"> {
+  repo: string;
+  mergedAt: string;
+}
+export interface Issue {
+  number: number;
+  url: string;
+  title: string;
+  updatedAt: string;
+  pane?: string;
+  agent?: string;
+  author?: string;
+  assignees?: string[];
+  labels?: { name: string; color?: string }[];
+}
+export const statuses = new Map([
+  ["blocked", "Needs you"],
+  ["working", "Working"],
+  ["done", "Done"],
+  ["idle", "Idle"],
+  ["unknown", "Unknown"],
+]);
+export function statusOf(status: string) {
+  return statuses.has(status) ? status : "unknown";
+}
+export function ago(iso?: string) {
+  const s = Math.max(0, (Date.now() - Date.parse(iso || "")) / 1000);
+  if (!Number.isFinite(s)) return "";
+  if (s < 45) return "Just now";
+  if (s < 3600) return Math.round(s / 60) + "m ago";
+  if (s < 86400) return Math.round(s / 3600) + "h ago";
+  return Math.round(s / 86400) + "d ago";
+}
+export const webURL = (url?: string) =>
+  typeof url === "string" && /^https?:\/\/\S+$/i.test(url) ? url : undefined;
+export const int = (n: number) => (Number.isSafeInteger(n) ? n : 0);
+export const agentPath = (pane: string) => "api/agents/" + encodeURIComponent(pane);
+export const agentLink = (pane: string) => "#a/" + encodeURIComponent(pane);
+export const store = {
+  get(key: string) {
+    try {
+      return localStorage.getItem(key) ?? "";
+    } catch {
+      return "";
+    }
+  },
+  set(key: string, value: string) {
+    try {
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    } catch {}
+  },
+  list<T>(key: string): T[] {
+    try {
+      const l = JSON.parse(this.get(key));
+      if (Array.isArray(l)) return l;
+    } catch {}
+    return [];
+  },
+};

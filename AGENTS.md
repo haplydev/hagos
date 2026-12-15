@@ -1,4 +1,4 @@
-Run `make check` before you push or run `hagos ship`. It runs the same checks as CI (gofmt, vet, go fix, gopls, tests). Fix everything it reports first.
+Run `make check` before you push or run `hagos ship`. It runs the same Go checks as CI (gofmt, vet, go fix, gopls, tests). Fix everything it reports first.
 
 ## Rules
 
@@ -22,6 +22,6 @@ Run `make check` before you push or run `hagos ship`. It runs the same checks as
 - The pool scripts in `examples/pools/` are examples. The user's hub runs its own copies in `~/.config/hagos/pools/`, which do not change with the repo. When you change a script and test it on a real pool, copy it there (`cp examples/pools/<file> ~/.config/hagos/pools/`), and say so. Per-hub settings (which Hetzner project: `HCLOUD_CONTEXT`, `MODAL_REGION`, the pool's size) are in the hub's `~/.config/hagos/config.toml`, not in the scripts.
 - Tests swap outside commands for fakes: `runOutput` in `ports.go`, `newFakePool` in `pool_test.go` (a new outside call in `poolRunner` needs a field there, or tests reach the network), `Server.hagosCmd` in `internal/phone`, fake CLIs on `PATH` in `examples_pools_test.go`.
 - Tests run inside a Hagos worktree, where `HAGOS_WORKTREE`, `HAGOS_AGENT`, `HAGOS_SLOT` and more are set. A test that reads a `HAGOS_*` variable must clear it first (`t.Setenv`).
-- The phone browser tests (`internal/phone/*_browser_test.go`) run `phone/index.html` in headless Chrome with a fake API, and are skipped without Chrome.
+- The phone browser tests (`internal/phone/*_browser_test.go`) run `phone/index.html` in headless Chrome with a fake API, and are skipped without Chrome. After editing `phone/src/`, rebuild and commit `phone/index.html` (see `phone/README.md`). A separate CI job checks the rebuilt page.
 - To look at the Mac app without agents, run it against a fake API: see `mac/README.md` (`HAGOS_MAC_API`, `HAGOS_MAC_SHOW`, and `HAGOS_MAC_DEBUG=1` for `screencapture -l`).
 - Claude Code mods in `claude-plugin/` have their own tests, and `make check` does not run them: `claude plugin test claude-plugin/<name>`.

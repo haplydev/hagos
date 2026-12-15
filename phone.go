@@ -25,7 +25,7 @@ import (
 	"github.com/haplydev/hagos/internal/usage"
 )
 
-//go:embed phone
+//go:embed phone/index.html phone/icon-*.png phone/manifest.webmanifest phone/sw.js
 var phoneFS embed.FS
 
 func toPhoneGCItems(items []gcItem) []phone.GCItem {

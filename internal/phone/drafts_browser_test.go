@@ -39,13 +39,15 @@ const draftsCheck = `<script>
     };
     const task = $("#task");
     task.value = "what I was typing";
-    task.dispatchEvent(new Event("input"));
+    task.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(0);
     out.bulbOn = !$("#saveDraft").disabled;
     box.querySelector('[data-draft="1"]').click();
     for (let i = 0; i < 100 && task.value !== "plain idea"; i++) await wait(50);
     out.loaded = { task: task.value, repo: $("#repo").value, on: !!box.querySelector('[data-draft="1"].on') };
     task.value = "plain idea, better";
-    task.dispatchEvent(new Event("input"));
+    task.dispatchEvent(new Event("input", { bubbles: true }));
+    await wait(0);
     $("#saveDraft").click();
     for (let i = 0; i < 100 && task.value !== ""; i++) await wait(50);
     out.saved = { task: task.value };
@@ -68,6 +70,11 @@ const draftsCheck = `<script>
 // drafts, one with markup in its text. It is skipped without Chrome, except
 // in CI.
 func TestDraftsInThePage(t *testing.T) {
+	t.Run("update", func(t *testing.T) { runDraftsPage(t, false) })
+	t.Run("removed elsewhere", func(t *testing.T) { runDraftsPage(t, true) })
+}
+
+func runDraftsPage(t *testing.T, missing bool) {
 	if testing.Short() {
 		t.Skip("starts Chrome")
 	}
@@ -94,6 +101,10 @@ func TestDraftsInThePage(t *testing.T) {
 			mu.Lock()
 			posts[r.URL.Path] = append(posts[r.URL.Path], body)
 			mu.Unlock()
+			if missing && r.URL.Path == "/api/drafts/1" {
+				http.Error(w, "draft removed", http.StatusNotFound)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"id":"j1","message":"ok"}`)
 			return
@@ -171,9 +182,18 @@ func TestDraftsInThePage(t *testing.T) {
 
 	mu.Lock()
 	defer mu.Unlock()
-	// What was in the box became a new draft, with no repo.
-	if p := posts["/api/drafts"]; len(p) != 1 || p[0]["text"] != "what I was typing" || p[0]["repo"] != nil {
-		t.Errorf("new drafts: %v", p)
+	// What was in the box became a new draft, with no repo. A replacement
+	// for a draft removed on another device keeps its original repo.
+	created := posts["/api/drafts"]
+	if missing {
+		if len(created) != 2 || created[1]["text"] != "plain idea, better" || created[1]["repo"] != "me/app" {
+			t.Errorf("replacement draft: %v", created)
+		}
+	} else if len(created) != 1 {
+		t.Errorf("unexpected new drafts: %v", created)
+	}
+	if len(created) == 0 || created[0]["text"] != "what I was typing" || created[0]["repo"] != nil {
+		t.Errorf("new drafts: %v", created)
 	}
 	// The change went to the draft that was in the box, with its repo.
 	if p := posts["/api/drafts/1"]; len(p) != 1 || p[0]["text"] != "plain idea, better" || p[0]["repo"] != "me/app" {

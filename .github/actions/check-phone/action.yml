@@ -1,0 +1,16 @@
+name: Check phone app
+description: Rebuild the phone page and compare it with the file embedded by Go
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: 26
+    - name: Rebuild the embedded phone app
+      shell: bash
+      working-directory: phone
+      run: |
+        npm install --global "$(node -p 'require("./package.json").packageManager')"
+        pnpm install --frozen-lockfile
+        pnpm build
+        git diff --exit-code --stat HEAD -- index.html

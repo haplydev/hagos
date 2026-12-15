@@ -1,0 +1,118 @@
+import { useLayoutEffect, useSyncExternalStore } from "react";
+
+interface Hello {
+  version: number;
+  features: string[];
+  visible?: boolean;
+  hub?: { name: string };
+}
+declare global {
+  interface Window {
+    webkit?: { messageHandlers?: { hagos?: { postMessage: (msg: object) => Promise<Hello> } } };
+  }
+  interface Navigator {
+    standalone?: boolean;
+  }
+}
+export const bridge = window.webkit?.messageHandlers?.hagos;
+const features = ["visibility", "switcher", "haptic"];
+let enabled: string[] = [];
+let shown = true;
+let hub = "";
+const events = new EventTarget();
+const emit = () => events.dispatchEvent(new Event("change"));
+const subscribe = (cb: () => void) => {
+  events.addEventListener("change", cb);
+  return () => events.removeEventListener("change", cb);
+};
+export function useHubName() {
+  return useSyncExternalStore(subscribe, () => hub);
+}
+export function useVisible() {
+  return useSyncExternalStore(subscribe, () => shown && document.visibilityState === "visible");
+}
+export const standalone = !!(
+  bridge ||
+  navigator.standalone ||
+  matchMedia("(display-mode: standalone)").matches
+);
+export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+document.addEventListener("visibilitychange", emit);
+window.addEventListener("hagos-shell", (e) => {
+  const v = (e as CustomEvent).detail?.visible;
+  if (enabled.includes("visibility") && typeof v === "boolean") {
+    shown = v;
+    emit();
+  }
+});
+export function switchHub() {
+  if (enabled.includes("switcher")) void bridge?.postMessage({ type: "switcher" }).catch(() => {});
+}
+export async function hello() {
+  if (!bridge) return;
+  let timer: number | undefined;
+  try {
+    const r = await Promise.race([
+      bridge.postMessage({ type: "hello", version: 1, features }),
+      new Promise<null>((resolve) => {
+        timer = window.setTimeout(() => resolve(null), 3000);
+      }),
+    ]);
+    if (r?.version !== 1 || !Array.isArray(r.features)) return;
+    enabled = features.filter((f) => r.features.includes(f));
+    if (enabled.includes("switcher"))
+      hub = (typeof r.hub?.name === "string" && r.hub.name.trim()) || "Hubs";
+    if (enabled.includes("visibility") && typeof r.visible === "boolean") shown = r.visible;
+  } catch {
+    /* Unknown bridge. Keep the browser UI. */
+  } finally {
+    clearTimeout(timer);
+    document.documentElement.classList.toggle("app", !!hub);
+    emit();
+  }
+}
+let tick: HTMLLabelElement | undefined;
+export function haptic() {
+  if (enabled.includes("haptic")) {
+    void bridge?.postMessage({ type: "haptic" }).catch(() => {});
+    return;
+  }
+  if (navigator.vibrate) {
+    navigator.vibrate(8);
+    return;
+  }
+  if (!tick) {
+    tick = document.createElement("label");
+    tick.hidden = true;
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.setAttribute("switch", "");
+    tick.append(input);
+    document.body.append(tick);
+  }
+  tick.click();
+}
+
+// A WKWebView can move and shrink its visual viewport when the keyboard
+// opens. Keep both the reply and any open action sheet inside that region.
+export function useViewport() {
+  useLayoutEffect(() => {
+    const v = window.visualViewport;
+    if (!v) return;
+    function fit() {
+      if (!v || v.scale !== 1) return;
+      const root = document.documentElement;
+      root.style.setProperty("--height", v.height + "px");
+      root.style.setProperty("--top", v.offsetTop + "px");
+      root.style.setProperty("--below", Math.max(0, innerHeight - v.height - v.offsetTop) + "px");
+      root.classList.toggle("keyboard", innerHeight - v.height > 120);
+    }
+    fit();
+    v.addEventListener("resize", fit);
+    v.addEventListener("scroll", fit);
+    return () => {
+      v.removeEventListener("resize", fit);
+      v.removeEventListener("scroll", fit);
+    };
+  }, []);
+}

@@ -1,0 +1,535 @@
+import { isDeepEqual } from "@devmoods/ui";
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  LuArrowDown,
+  LuArrowUp,
+  LuArrowUpRight,
+  LuEllipsis,
+  LuGitPullRequest,
+  LuLoaderCircle,
+  LuRocket,
+  LuTrash2,
+  LuKeyboard,
+  LuGitMerge,
+  LuGitBranch,
+  LuShare2,
+} from "react-icons/lu";
+import { api, message, RequestError, useAction, usePoll } from "./api";
+import { agentLink, agentPath, store, webURL, type Agent } from "./model";
+import { Kind, PRTag, Review, Status } from "./agents";
+import { Page, back, route } from "./navigation";
+import { calm, haptic, useVisible } from "./platform";
+import { usePhotos, useTextarea } from "./photos";
+import { Zoom } from "./reader";
+import { useUI, type Option } from "./ui";
+import keys from "./keys.json";
+
+interface Run {
+  t: string;
+  link?: boolean;
+  fg?: string;
+  bg?: string;
+  b?: boolean;
+  dim?: boolean;
+  i?: boolean;
+  u?: boolean;
+  s?: boolean;
+}
+interface Line {
+  bar?: string;
+  hang?: number;
+  runs?: Run[];
+  shots?: string[];
+}
+interface Screen {
+  lines: Line[];
+  status?: string;
+}
+const screens = new Map<string, Screen>();
+const upload = /^[\w.-]+\.(?:jpe?g|png|gif|webp)$/i;
+function color(c?: string) {
+  if (c === "screen" || c === "screen-text") return "var(--" + c + ")";
+  return typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined;
+}
+function run(r: Run, i: number) {
+  if (!r || typeof r !== "object") return null;
+  const t = String(r.t ?? "");
+  const text =
+    r.link && webURL(t) ? (
+      <a key={i} href={t} target="_blank" rel="noopener noreferrer">
+        {t}
+      </a>
+    ) : (
+      t
+    );
+  if (!(r.fg || r.bg || r.b || r.i || r.u || r.s || r.dim)) return text;
+  return (
+    <span
+      key={i}
+      style={{
+        color: color(r.fg),
+        backgroundColor: color(r.bg),
+        fontWeight: r.b ? 600 : undefined,
+        fontStyle: r.i ? "italic" : undefined,
+        opacity: r.dim ? 0.6 : undefined,
+        textDecoration: [r.u && "underline", r.s && "line-through"].filter(Boolean).join(" "),
+      }}
+    >
+      {text}
+    </span>
+  );
+}
+
+// Even cached lines are untrusted. React escapes text, and the only
+// styles or paths a remote can supply are the ones checked here.
+const Lines = memo(function Lines({ lines, pane }: { lines: Line[]; pane: string }) {
+  return (
+    <>
+      {lines.map((l, i) => {
+        if (!l || typeof l !== "object") return null;
+        const bar = color(l.bar);
+        const indent = Number.isInteger(l.hang) && l.hang! > 0 ? Math.min(l.hang!, 16) : 0;
+        const shots = Array.isArray(l.shots)
+          ? l.shots.filter((n) => typeof n === "string" && upload.test(n))
+          : [];
+        return (
+          <div
+            key={i}
+            className={bar ? "bar" : undefined}
+            style={{ backgroundColor: bar, "--indent": indent + "ch" } as CSSProperties}
+          >
+            {Array.isArray(l.runs) && l.runs.map(run)}
+            {shots.length > 0 && (
+              <div className="shots">
+                {shots.map((n, k) => (
+                  <button key={k} aria-label={"View " + n}>
+                    <img
+                      alt={n}
+                      loading="lazy"
+                      src={agentPath(pane) + "/upload/" + encodeURIComponent(n)}
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
+});
+
+export function Terminal({
+  pane,
+  agent,
+  gone,
+  under,
+  refresh,
+}: {
+  pane: string;
+  agent?: Agent;
+  gone: boolean;
+  under: boolean;
+  refresh: () => Promise<void>;
+}) {
+  const [zoom, setZoom] = useState<{ src: string; alt: string }>();
+  const [stick, setStick] = useState(true);
+  const pre = useRef<HTMLPreElement>(null);
+  const active = useVisible() && !gone;
+  const screen = usePoll(
+    active,
+    async (signal) => {
+      const data = await api<Screen>(agentPath(pane) + "/screen", undefined, 10000, signal);
+      if (!Array.isArray(data.lines)) data.lines = [];
+      const prev = screens.get(pane);
+      if (prev && isDeepEqual(prev.lines, data.lines)) data.lines = prev.lines;
+      if (!signal.aborted) {
+        screens.delete(pane);
+        screens.set(pane, data);
+        if (screens.size > 12) screens.delete(screens.keys().next().value!);
+      }
+      return data;
+    },
+    () => 2500,
+    screens.get(pane),
+  );
+  const stopped = gone || screen.error?.status === 404;
+  const lines = screen.data?.lines;
+  useLayoutEffect(() => {
+    if (!stick) return;
+    const el = pre.current!;
+    const fit = () => {
+      el.scrollTop = el.scrollHeight;
+    };
+    fit();
+    const obs = new ResizeObserver(fit);
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [stick, lines]);
+  const status = screen.data?.status || agent?.status || "unknown";
+  return (
+    <Page
+      id="agentView"
+      under={under}
+      title={agent?.name || "Terminal"}
+      sub={
+        stopped ? (
+          "This agent has stopped."
+        ) : !agent ? (
+          "Loading…"
+        ) : (
+          <>
+            <Status status={status} />
+            <PRTag number={agent.prNumber} status={agent.prStatus} />
+            <Review agent={agent} />
+            <Kind kind={agent.kind} />
+            <span className="truncate">
+              {[agent.repo, agent.branch, agent.machine].filter(Boolean).join(" · ")}
+            </span>
+          </>
+        )
+      }
+      actions={
+        <div id="aLink">
+          {agent?.pr && (
+            <a className="link" href={agentLink(pane) + "/pr"} aria-label="Show the PR">
+              <LuGitPullRequest />
+              PR
+            </a>
+          )}
+          {webURL(agent?.url) && (
+            <a className="link" href={webURL(agent?.url)} target="_blank" rel="noopener noreferrer">
+              App
+              <LuArrowUpRight />
+            </a>
+          )}
+        </div>
+      }
+    >
+      <div className="terminal">
+        <pre
+          id="screen"
+          ref={pre}
+          tabIndex={0}
+          aria-label="Terminal output"
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+          }}
+          onClick={(e) => {
+            const img = (e.target as Element).closest("button")?.querySelector("img");
+            if (img) setZoom({ src: img.src, alt: img.alt });
+          }}
+        >
+          {lines?.length ? (
+            <Lines lines={lines} pane={pane} />
+          ) : (
+            <span className="placeholder">
+              {!lines && !stopped ? "Loading…" : "Nothing on screen yet."}
+            </span>
+          )}
+        </pre>
+        {!stick && (
+          <button
+            id="latest"
+            onClick={() =>
+              pre.current?.scrollTo({
+                top: pre.current.scrollHeight,
+                behavior: calm() ? "auto" : "smooth",
+              })
+            }
+          >
+            <LuArrowDown /> Latest
+          </button>
+        )}
+      </div>
+      {screen.error && !stopped && (
+        <button id="note" onClick={() => screen.refresh()}>
+          {screen.error.message} · Retrying
+        </button>
+      )}
+      <Reply
+        pane={pane}
+        agent={agent}
+        stopped={stopped}
+        status={status}
+        refresh={refresh}
+        sent={(kind) => {
+          if (kind === "prompt") setStick(true);
+          void screen.refresh(kind === "prompt" ? 500 : 350);
+        }}
+      />
+      {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
+    </Page>
+  );
+}
+
+// A POST can outlive its view. If the user comes back before it finishes,
+// lock just that pane and reconcile its draft with the same result.
+const pending = new Map<string, Promise<string>>();
+const prompts = [
+  ["Rebase on main", "rebase on main"],
+  ["Share", "start the dev server and share it"],
+  [
+    "Merge to main",
+    "merge to main",
+    "This merges the branch into main on your Mac without a pull request or review.",
+  ],
+];
+function Reply({
+  pane,
+  agent,
+  status,
+  stopped,
+  refresh,
+  sent,
+}: {
+  pane: string;
+  agent?: Agent;
+  status: string;
+  stopped: boolean;
+  refresh: () => Promise<void>;
+  sent: (kind: "key" | "prompt") => void;
+}) {
+  const { choose, ask, toast, fail } = useUI();
+  const action = useAction(fail);
+  const key = "draft:" + pane;
+  const [expanded, expand] = useState(false);
+  const [text, update] = useState(() => store.get(key));
+  const box = useTextarea(text);
+  const [resuming, setResuming] = useState(() => pending.has(pane));
+  useLayoutEffect(() => {
+    const request = pending.get(pane);
+    if (!request) {
+      setResuming(false);
+      return;
+    }
+    let mounted = true;
+    request
+      .then(
+        (old) => {
+          if (mounted) update((current) => (current === old ? "" : current));
+        },
+        () => {},
+      )
+      .finally(() => {
+        if (mounted) setResuming(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, [pane]);
+  const busy = action.busy || resuming || stopped || !agent;
+  const photos = usePhotos("msg", busy);
+  const base = agentPath(pane);
+  const here = () => route(location.hash).pane === pane && box.current !== null;
+  function edit(value: string) {
+    update(value);
+    store.set(key, value);
+  }
+  async function submit() {
+    const value = text.trim();
+    if (busy || photos.busy || (!value && !photos.count)) return;
+    if (pending.has(pane)) return;
+    const request = api(
+      base + "/prompt",
+      { text: value, ...photos.body() },
+      photos.count ? 90000 : 15000,
+    ).then(() => text);
+    pending.set(pane, request);
+    try {
+      await request;
+    } finally {
+      pending.delete(pane);
+    }
+    if (store.get(key) === text) store.set(key, "");
+    if (here()) {
+      update((current) => (current === text ? "" : current));
+      photos.clear();
+      sent("prompt");
+      haptic();
+    }
+  }
+  async function press(k: string) {
+    if (
+      k === "esc" &&
+      (status === "working" || agent?.status === "working") &&
+      !(await ask("Interrupt the agent?", "Esc stops what it is doing.", "Send Esc", true))
+    )
+      return;
+    if (!here()) return;
+    haptic();
+    await api(base + "/keys", { keys: [k] });
+    sent("key");
+  }
+  async function prompt(value: string) {
+    if (!here()) return;
+    await api(base + "/prompt", { text: value, action: true }, 15000);
+    sent("prompt");
+    toast("Sent");
+  }
+  async function destroy() {
+    if (
+      !agent ||
+      agent.main ||
+      !(await ask(
+        "Destroy " + agent.name + "?",
+        "This stops the agent, runs teardown and removes the worktree and its branch.",
+        "Destroy",
+        true,
+      )) ||
+      !here()
+    )
+      return;
+    let r;
+    try {
+      r = await api(base + "/destroy", {}, 30000);
+    } catch (e) {
+      if (!(e instanceof RequestError && e.status === 409 && Array.isArray(e.data?.lost))) throw e;
+      if (
+        !here() ||
+        !(await ask("Work would be lost", e.data.lost.join("\n"), "Destroy anyway", true)) ||
+        !here()
+      )
+        return;
+      r = await api(base + "/destroy", { force: true }, 30000);
+    }
+    toast(r.message);
+    if (here()) back();
+    setTimeout(refresh, 1500);
+  }
+  async function more() {
+    const icons = [<LuGitBranch />, <LuShare2 />, <LuGitMerge />];
+    const options = prompts.map<Option>(([label, , warn], i) => [label, !!warn, undefined, icons[i]]);
+    if (!agent?.main) options.push(["Destroy", true, undefined, <LuTrash2 />]);
+    const i = await choose(agent?.name || "Actions", "", options);
+    if (i < 0 || !here()) return;
+    if (i === prompts.length) return destroy();
+    const [label, value, warning] = prompts[i];
+    if (!warning || (await ask("Send “" + value + "” to the agent?", warning, label, true)))
+      await prompt(value);
+  }
+  async function slash() {
+    type Command = { name: string; about: string };
+    let commands: Command[] = [],
+      note = "";
+    try {
+      commands = (await api<{ commands: Command[] }>(base + "/commands")).commands || [];
+    } catch (e) {
+      note = "Can’t list commands. " + message(e);
+    }
+    if (!here()) return;
+    const opts = (Array.isArray(commands) ? commands : [])
+      .filter((c) => typeof c?.name === "string")
+      .map<Option>((c) => ["/" + c.name, false, String(c.about ?? "")]);
+    const i = await choose(
+      "Slash commands",
+      note || (!opts.length ? "No commands found for this agent." : ""),
+      [["Type one…"], ...opts],
+    );
+    if (i < 0 || !here()) return;
+    const rest = box.current!.value.replace(/^\/[\w.:-]*(?=\s|$)/, "").trim();
+    const cmd = i ? opts[i - 1][0] : "/";
+    const value = !i && !rest ? cmd : cmd + " " + rest;
+    edit(value);
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      const at = i ? value.length : 1;
+      box.current?.setSelectionRange(at, at);
+    });
+  }
+  return (
+    <div
+      className="controls"
+      onMouseDown={(e) => {
+        if (document.activeElement === box.current && (e.target as Element).closest("button"))
+          e.preventDefault();
+      }}
+    >
+      <div className={"keyBar" + (expanded ? " expanded" : "")}>
+        <button
+          className="keyboardToggle"
+          aria-expanded={expanded}
+          aria-controls="keys"
+          aria-label={expanded ? "Collapse keys" : "Show all keys"}
+          onClick={() => {
+            expand(!expanded);
+            haptic();
+          }}
+        >
+          <LuKeyboard />
+        </button>
+        <div id="keys">
+          {keys.map(([label, k]) => (
+            <button
+              key={k}
+              data-key={k}
+              disabled={busy}
+              aria-label={k}
+              onClick={() => action.run(() => press(k))}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button
+          id="slash"
+          aria-label="Run a slash command"
+          disabled={busy}
+          onClick={() => action.run(slash)}
+        >
+          /
+        </button>
+        {!agent?.main && (
+          <button id="shipIt" disabled={busy} onClick={() => action.run(() => prompt("ship it"))}>
+            <LuRocket />
+            Ship it
+          </button>
+        )}
+        <button id="more" aria-label="Actions" disabled={busy} onClick={() => action.run(more)}>
+          <LuEllipsis />
+        </button>
+      </div>
+      {photos.strip}
+      <form
+        id="reply"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void action.run(submit);
+        }}
+      >
+        {photos.picker}
+        <div className="replyBox">
+          <textarea
+            ref={box}
+            id="msg"
+            aria-label="Reply"
+            rows={1}
+            enterKeyHint="send"
+            placeholder={
+              stopped ? "This agent has stopped" : status === "blocked" ? "Answer…" : "Reply…"
+            }
+            value={text}
+            disabled={stopped}
+            onInput={(e) => edit(e.currentTarget.value)}
+            onPaste={photos.paste}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                e.currentTarget.form?.requestSubmit();
+              }
+            }}
+          />
+          <button
+            id="send"
+            type="submit"
+            aria-label="Send"
+            disabled={busy || photos.busy || !(text.trim() || photos.count)}
+          >
+            {action.busy ? <LuLoaderCircle className="spin" /> : <LuArrowUp />}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
