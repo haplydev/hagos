@@ -1,0 +1,50 @@
+package phone
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+// Check both copies of the dashboard and compare the expanded keyboard
+// with the keys the real phone app shows.
+func TestSitePhoneDemo(t *testing.T) {
+	data, err := os.ReadFile("../../phone/src/keys.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys [][2]string
+	if err := json.Unmarshal(data, &keys); err != nil {
+		t.Fatal(err)
+	}
+	var labels []string
+	for _, k := range keys {
+		labels = append(labels, k[0])
+	}
+	want, err := json.Marshal(labels)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
+    const keys = Array.from(document.querySelectorAll("#phone .keys span"), el => el.textContent);
+    check(JSON.stringify(keys) === JSON.stringify(`+string(want)+`), "wrong phone keyboard: " + keys);
+    for (const demo of ["#heroPhone", "#phone"]) {
+      const dashboard = $(demo + " .dashboard");
+      check(dashboard && dashboard.textContent.includes("Save draft") && dashboard.textContent.includes("Build"), "missing task actions in " + demo);
+      check(dashboard.querySelector(".filters .blocked")?.textContent === "1", "missing Needs you count in " + demo);
+    }
+    const shown = s => $("#phone " + s).getBoundingClientRect().width > 0;
+    const background = s => getComputedStyle($(s)).backgroundColor;
+    const light = background("#phone .pa");
+    check(shown(".light-only") && !shown(".dark-only") && !shown(".ink-only"), "wrong light controls");
+    await click("#dark");
+    check(background("#phone .pa") !== light && background("#heroPhone .pa") === light, "dark theme leaked or did not apply");
+    check(shown(".dark-only") && !shown(".light-only") && !shown(".ink-only"), "wrong dark controls");
+    await click("#eink");
+    check(shown(".counts .ink-only") && !shown(".spin"), "E Ink counts still rely on color");
+    check(background("#phone .screen") === "rgb(255, 255, 255)", "dark E Ink terminal");
+    await click("#light");
+    check(background("#phone .pa") === light && !shown(".ink-only"), "theme did not reset");
+  `+mobileEnd, "--window-size=1200,900", "--force-prefers-reduced-motion")
+}

@@ -295,6 +295,11 @@ func TestMobileWorkAndNavigation(t *testing.T) {
 
 func testMobilePage(t *testing.T, stub, check string, flags ...string) {
 	t.Helper()
+	testBrowserPage(t, "../../phone/index.html", stub, check, flags...)
+}
+
+func testBrowserPage(t *testing.T, filename, stub, check string, flags ...string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts Chrome")
 	}
@@ -305,13 +310,17 @@ func testMobilePage(t *testing.T, stub, check string, flags ...string) {
 		}
 		t.Skip("no Chrome or Chromium on this machine")
 	}
-	page, err := os.ReadFile("../../phone/index.html")
+	page, err := os.ReadFile(filename)
 	if err != nil {
 		t.Fatal(err)
 	}
 	app := strings.Replace(string(page), "<head>", "<head>"+stub, 1)
 	app = strings.Replace(app, "</body>", check+"</body>", 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/analytics.js" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
 			return
