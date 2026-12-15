@@ -80,6 +80,7 @@ const mobileCheck = `<script>
     await input(".search input","wont-match");
     check(!$(".agent"),"search did not filter");
     await click('[aria-label="Close search"]');
+    check($("#task").placeholder.startsWith("Describe the outcome"),"missing outcome prompt");
     await input("#task","Ship me");
     await input("#repo",repo);
     await click("#tuneBtn");
