@@ -185,6 +185,26 @@ const mobileCheck = `<script>
     finishReply();
     await until(()=>!$("#send").disabled,"send to finish");
     check($("#msg").value==="my next reply"&&localStorage.getItem("draft:w2:p1")==="my next reply","old send lost the next draft");
+    await click("#back");
+    // A repo can start more work while its completed agents stay in the list.
+    const archive="archive/"+repo;
+    state.agents.push({name:"finished",repo:archive,pane:"w3:p1",status:"done"});
+    state.loops=[{key:"daily",name:"daily",repo:"reports",unread:1},{key:"run",name:"run",repo:"jobs",busy:1}];
+    window.dispatchEvent(new Event("online"));
+    await until(()=>$(".counts .done"),"completed work");
+    const done=$(".counts .done");
+    const dot=getComputedStyle(done,"::before");
+    check(parseFloat(dot.width)>=11&&dot.width===dot.height,"small or distorted Done dot");
+    check(dot.backgroundColor!==getComputedStyle(done).color,"Done dot still uses the darker count color");
+    const nameColor=el=>getComputedStyle(el.closest(".group").querySelector(".repoName")).color;
+    const active=nameColor($(".agent.blocked"));
+    check(nameColor(done)!==active,"finished repo as prominent as one needing attention");
+    check(nameColor($(".loop .unread"))===active&&nameColor($('[data-loop="run"]'))===active,"unread or running loop dimmed");
+    state.agents.push({name:"next",repo:archive,pane:"w3:p2",status:"working"});
+    window.dispatchEvent(new Event("online"));
+    await until(()=>$(".counts .working"),"new work");
+    check(nameColor($(".counts .done"))===active,"new work left the repo dimmed");
+    check($(".counts .working").offsetTop===$(".counts .done").offsetTop,"long name squeezed two counts onto separate lines");
     result.textContent="ok";
   }catch(e){result.textContent=String(e)+" at "+location.hash}
   document.body.append(result);
