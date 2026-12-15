@@ -349,15 +349,20 @@ _hagos() {
         phone)
           if [[ $words[2] == apns && CURRENT -gt 2 ]]; then
             local -a apns
-            apns=('1:action:(apns)' '--env[APNs environment]:environment:(production sandbox)')
-            if (( CURRENT == 3 )); then
-              apns+=('2:action:((off\:"stop native notifications for this environment"))')
-            fi
-            if [[ $words[3] != off ]]; then
+            apns=('--env[APNs environment]:environment:(production sandbox)')
+            # Go stops parsing flags at the first positional argument after apns or off.
+            if [[ $words[3] == off && CURRENT -gt 3 ]]; then
+              compset -n 3
+            else
+              compset -n 2
               apns+=('--key-id[Apple key ID]:key ID:' '--team-id[Apple team ID]:team ID:' '--bundle-id[iOS app identifier]:bundle ID:')
-              (( CURRENT > 3 )) && apns+=('2:signing key:_files -g "*.p8"')
+              if (( CURRENT == 2 )); then
+                apns+=('1:action:((off\:"stop native notifications for this environment"))')
+              else
+                apns+=('1:signing key:_files -g "*.p8"')
+              fi
             fi
-            _arguments $apns
+            _arguments -S -A '-*' $apns
           else
             _arguments '1:action:((off\:"take the phone app off the tailnet" apns\:"configure native iOS notifications"))'
           fi ;;
