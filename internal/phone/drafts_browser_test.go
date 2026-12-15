@@ -18,7 +18,7 @@ import (
 )
 
 // draftsCheck runs in the page: it waits for the drafts, puts one in the
-// box (what was there is saved first), saves a change to it with the bulb,
+// box (what was there is saved first), saves a change with Save draft,
 // puts it in the box again and starts it. It writes what it saw into
 // #test-result.
 const draftsCheck = `<script>
@@ -35,13 +35,14 @@ const draftsCheck = `<script>
       imgs: box.querySelectorAll("img").length,
       rows: [...box.querySelectorAll("[data-draft]")].map(r => r.dataset.draft),
       shown: !$("#draftsWrap").hidden,
-      bulbOff: $("#saveDraft").disabled,
+      saveDisabled: $("#saveDraft").disabled,
     };
     const task = $("#task");
     task.value = "what I was typing";
     task.dispatchEvent(new Event("input", { bubbles: true }));
     await wait(0);
-    out.bulbOn = !$("#saveDraft").disabled;
+    out.saveEnabled = !$("#saveDraft").disabled;
+    out.saveLabel = $("#saveDraft").innerText.trim();
     box.querySelector('[data-draft="1"]').click();
     for (let i = 0; i < 100 && task.value !== "plain idea"; i++) await wait(50);
     out.loaded = { task: task.value, repo: $("#repo").value, on: !!box.querySelector('[data-draft="1"].on') };
@@ -138,15 +139,16 @@ func runDraftsPage(t *testing.T, missing bool) {
 	}
 	var res struct {
 		List struct {
-			Pwned   any      `json:"pwned"`
-			Text    string   `json:"text"`
-			Imgs    int      `json:"imgs"`
-			Rows    []string `json:"rows"`
-			Shown   bool     `json:"shown"`
-			BulbOff bool     `json:"bulbOff"`
+			Pwned        any      `json:"pwned"`
+			Text         string   `json:"text"`
+			Imgs         int      `json:"imgs"`
+			Rows         []string `json:"rows"`
+			Shown        bool     `json:"shown"`
+			SaveDisabled bool     `json:"saveDisabled"`
 		} `json:"list"`
-		BulbOn bool `json:"bulbOn"`
-		Loaded struct {
+		SaveEnabled bool   `json:"saveEnabled"`
+		SaveLabel   string `json:"saveLabel"`
+		Loaded      struct {
 			Task, Repo string
 			On         bool
 		} `json:"loaded"`
@@ -170,8 +172,8 @@ func runDraftsPage(t *testing.T, missing bool) {
 	if !l.Shown || strings.Join(l.Rows, ",") != "2,1" || !strings.Contains(l.Text, "me/app") {
 		t.Errorf("list = %+v", l)
 	}
-	if !l.BulbOff || !res.BulbOn {
-		t.Errorf("the bulb: off with an empty box %v, on with text %v", l.BulbOff, res.BulbOn)
+	if res.SaveLabel != "Save draft" || !l.SaveDisabled || !res.SaveEnabled {
+		t.Errorf("draft button label %q, disabled when empty %v, enabled with text %v", res.SaveLabel, l.SaveDisabled, res.SaveEnabled)
 	}
 	if res.Loaded.Task != "plain idea" || res.Loaded.Repo != "me/app" || !res.Loaded.On {
 		t.Errorf("loaded = %+v", res.Loaded)

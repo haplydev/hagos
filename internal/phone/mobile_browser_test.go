@@ -19,6 +19,7 @@ import (
 const mobileStub = `<script>
 const mobilePosts = [];
 let failStart = true;
+let finishSave;
 let failReply = true;
 let finishReply;
 const repo = "owner/" + "long-repo-name-".repeat(12);
@@ -31,6 +32,10 @@ window.fetch = async (path, opts) => {
   if(opts.method === "POST"){
     mobilePosts.push([path,JSON.parse(opts.body)]);
     if(path==="api/start" && failStart){failStart=false;return new Response("Try later",{status:503})}
+    if(path==="api/drafts" && !finishSave){
+      await new Promise(r=>finishSave=r);
+      return new Response("Try later",{status:503});
+    }
     if(path.endsWith("/prompt") && failReply){failReply=false;return new Response("Try later",{status:503})}
     if(path.endsWith("/prompt")&&mobilePosts.at(-1)[1].text==="slow reply")await new Promise(r=>finishReply=r);
     return answer({message:"ok"});
@@ -89,6 +94,8 @@ const mobileCheck = `<script>
     for(const sel of ["#home",".wrap",".card",".tools",".fields"]){
       const el=$(sel);check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);
     }
+    const save=$("#saveDraft").getBoundingClientRect(), startButton=$("#start").getBoundingClientRect();
+    check(save.height>=44&&startButton.height>=44&&save.top===startButton.top&&save.right<startButton.left,"crowded draft and start buttons");
     $("#new").requestSubmit();$("#new").requestSubmit();
     await wait(100);
     check(mobilePosts.length===1&&$("#task").value==="Ship me"&&!$("#start").disabled,"failed start lost text or submitted twice");
@@ -100,6 +107,7 @@ const mobileCheck = `<script>
     await click("#issuesRepos a");
     await click('[data-issue="19"]');
     check($("#startTask").value.trim()==="#19","wrong issue");
+    check($("#startGo")&&!$("#startSheet #saveDraft"),"issue composer actions");
     await click("#startSheet .close");
     await click("#issuesList a[href^='#a/']");
     await until(()=>$("#screen")?.textContent.includes("ready"),"screen");
@@ -153,6 +161,12 @@ const mobileCheck = `<script>
     state.drafts = [];
     window.dispatchEvent(new Event("online"));
     await until(()=>!$("#draftsWrap"),"draft removed on another device");
+    const beforeFailure=mobilePosts.length;
+    $("#saveDraft").click();$("#start").click();
+    await until(()=>finishSave&&$("#saveDraft").disabled&&$("#start").disabled,"both actions disabled during save");
+    finishSave();
+    await until(()=>!$("#saveDraft").disabled&&!$("#start").disabled,"retry after failed save");
+    check(mobilePosts.length===beforeFailure+1&&mobilePosts.at(-1)[0]==="api/drafts"&&$("#task").value==="edited idea","failed save lost text or started work");
     const beforeSave=mobilePosts.length;
     await click("#saveDraft");
     await until(()=>!$("#task").value,"replacement draft");

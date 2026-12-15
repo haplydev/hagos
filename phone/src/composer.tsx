@@ -377,27 +377,29 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
           )}
           {tune.button}
           {photos.picker}
-          {!start && (
-            <button
-              id="saveDraft"
-              type="button"
-              className="icon"
-              aria-label="Save as a draft"
+          <div className="taskActions">
+            {!start && (
+              <Button
+                id="saveDraft"
+                type="button"
+                variant="outlined"
+                startIcon={<LuLightbulb />}
+                disabled={!text.trim() || busy}
+                onClick={() => action.run(save)}
+              >
+                Save draft
+              </Button>
+            )}
+            <Button
+              type="submit"
+              id={start ? "startGo" : "start"}
+              className="primary"
+              endIcon={<LuArrowUp />}
               disabled={!text.trim() || busy}
-              onClick={() => action.run(save)}
             >
-              <LuLightbulb />
-            </button>
-          )}
-          <Button
-            type="submit"
-            id={start ? "startGo" : "start"}
-            className="primary"
-            endIcon={<LuArrowUp />}
-            disabled={!text.trim() || busy}
-          >
-            Start
-          </Button>
+              Start
+            </Button>
+          </div>
         </div>
         {tune.fields}
       </fieldset>
