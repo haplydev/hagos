@@ -94,8 +94,10 @@ const mobileCheck = `<script>
     for(const sel of ["#home",".wrap",".card",".tools",".fields"]){
       const el=$(sel);check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);
     }
-    const save=$("#saveDraft").getBoundingClientRect(), startButton=$("#start").getBoundingClientRect();
-    check(save.height>=44&&startButton.height>=44&&save.top===startButton.top&&save.right<startButton.left,"crowded draft and start buttons");
+    const isBuildButton=el=>el?.textContent==="Build"&&!el.querySelector("svg");
+    check(isBuildButton($("#start")),"expected a text-only Build button");
+    const save=$("#saveDraft").getBoundingClientRect(), build=$("#start").getBoundingClientRect();
+    check(save.height>=44&&build.height>=44&&save.top===build.top&&save.right<build.left,"crowded Save draft and Build buttons");
     $("#new").requestSubmit();$("#new").requestSubmit();
     await wait(100);
     check(mobilePosts.length===1&&$("#task").value==="Ship me"&&!$("#start").disabled,"failed start lost text or submitted twice");
@@ -107,7 +109,7 @@ const mobileCheck = `<script>
     await click("#issuesRepos a");
     await click('[data-issue="19"]');
     check($("#startTask").value.trim()==="#19","wrong issue");
-    check($("#startGo")&&!$("#startSheet #saveDraft"),"issue composer actions");
+    check(isBuildButton($("#startGo"))&&!$("#startSheet #saveDraft"),"issue composer actions");
     await click("#startSheet .close");
     await click("#issuesList a[href^='#a/']");
     await until(()=>$("#screen")?.textContent.includes("ready"),"screen");

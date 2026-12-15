@@ -1,7 +1,6 @@
 import { Button, Input, Select, Switch } from "@devmoods/ui";
 import { useEffect, useState } from "react";
 import {
-  LuArrowUp,
   LuChevronDown,
   LuCircleDot,
   LuFolderGit2,
@@ -394,10 +393,9 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
               type="submit"
               id={start ? "startGo" : "start"}
               className="primary"
-              endIcon={<LuArrowUp />}
               disabled={!text.trim() || busy}
             >
-              Start
+              Build
             </Button>
           </div>
         </div>
