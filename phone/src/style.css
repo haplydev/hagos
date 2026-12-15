@@ -87,7 +87,7 @@ button:disabled {
   opacity: 0.42;
   cursor: default;
 }
-button:active:not(:disabled),
+button:active:not(:disabled, .loopBody),
 a.link:active {
   scale: 0.96;
   transition-duration: 60ms;
@@ -433,7 +433,7 @@ h2 {
 }
 a.row:active,
 .option:active,
-.loopBody:active,
+.loop:has(> .loopBody:active),
 .draft:active {
   background: var(--soft);
 }
@@ -1015,14 +1015,14 @@ button.primary,
   transform: rotate(180deg);
 }
 .loop {
-  padding: 0 16px;
+  transition: background-color 0.17s;
 }
 .loopBody {
   display: block;
   width: 100%;
   text-align: left;
   font-size: 15px;
-  padding: 14px 0 4px;
+  padding: 14px 16px 4px;
 }
 .loopBody > .line > svg:first-child {
   color: var(--merged);
@@ -1049,6 +1049,9 @@ button.primary,
   flex-wrap: wrap;
   gap: 0 16px;
   padding: 1px 0 3px;
+}
+.loop > .loopActions {
+  padding-inline: 16px;
 }
 .loopActions .link {
   color: var(--accent);
