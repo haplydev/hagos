@@ -36,7 +36,7 @@ func loadSeen() map[string]string {
 
 // markSeen notes that you read ag's reply. live are the agents there are
 // now: the replies of the others are dropped, so the file does not grow.
-// With live nil (it could not be asked) none is dropped.
+// With live nil, none is dropped.
 func markSeen(ag mux.Agent, live []mux.Agent) error {
 	reply := ag.Reply()
 	if reply == "" {

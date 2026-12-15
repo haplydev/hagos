@@ -75,15 +75,15 @@ type Deps struct {
 	LostWork        func(r *git.Repo, cfg config.Config) []string
 	StartDestroy    func(self, repo string, args []string, delay string) error
 	ShowPhotos      func(h mux.Mux, ag mux.Agent, rels []string)
+	EmitFailed      func(repo, text, errMsg string)
+	TryLockGC       func() bool
+	UnlockGC        func()
+	GCPlan          func() (remove, keep []GCItem)
+	GCRemove        func(path string) error
 	// SawReply notes that the phone showed ag's last finished reply
 	// (ag.Reply), so auto gc counts it as seen. live are all the agents
 	// there are now. nil: not kept.
-	SawReply   func(ag mux.Agent, live []mux.Agent) error
-	EmitFailed func(repo, text, errMsg string)
-	TryLockGC  func() bool
-	UnlockGC   func()
-	GCPlan     func() (remove, keep []GCItem)
-	GCRemove   func(path string) error
+	SawReply func(ag mux.Agent, live []mux.Agent) error
 	// Pages are the plugins' pages the app links to (a plugin's describe
 	// gives "page"), and HandlePage serves their files at
 	// api/plugins/{plugin}/{file...}.
