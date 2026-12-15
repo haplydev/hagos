@@ -83,16 +83,17 @@ jobs:
   # Hagos.app needs Xcode, so a Mac. Signed and notarized here, as
   # GoReleaser cannot sign an app. mac/release.sh says how.
   app:
-    needs: phone
+    needs: [version, phone]
     if: ${{ needs.phone.result == 'success' && !failure() && !cancelled() }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      # The version in the app's Info.plist is the commit time, as make mac's.
+      # Keep the numeric bundle version and show the full release in the app.
       - name: Build
         env:
+          HAGOS_RELEASE_TAG: ${{ needs.version.outputs.tag || github.ref_name }}
           MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
           MACOS_SIGN_PASSWORD: ${{ secrets.MACOS_SIGN_PASSWORD }}
           MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}

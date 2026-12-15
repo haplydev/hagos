@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"fmt"
+	"html"
 	"io/fs"
 	"net/http"
 	"slices"
@@ -15,7 +16,7 @@ import (
 
 // The page is immutable for the life of the binary. Hash the actual bytes
 // of each representation once so reloads only need to revalidate the page.
-func staticFiles(files fs.FS) http.Handler {
+func staticFiles(files fs.FS, version string) http.Handler {
 	other := http.FileServerFS(files)
 	type page struct {
 		data []byte
@@ -28,6 +29,11 @@ func staticFiles(files fs.FS) http.Handler {
 		data, err := fs.ReadFile(files, "index.html")
 		if err != nil {
 			return page{}
+		}
+		// Keep the version with the page, even if the hub is upgraded
+		// while it is open. Stamp it before hashing and compressing.
+		if version != "" {
+			data = bytes.Replace(data, []byte(`data-version="dev"`), []byte(`data-version="`+html.EscapeString(version)+`"`), 1)
 		}
 		return makePage(data)
 	})

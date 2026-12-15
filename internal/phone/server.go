@@ -105,8 +105,8 @@ type Deps struct {
 	// has its own check (a token), not the tailnet login: HookGuard only
 	// does the Host and JSON checks. nil: no hooks.
 	Hooks http.Handler
-	// Name is this hub's name and Version its build, for GET /api/hub
-	// (hub.go). nil Name: the app uses the host.
+	// Name is this hub's name for GET /api/hub (nil: use the host).
+	// Version is its build, shown in the web app and returned by /api/hub.
 	Name    func() string
 	Version string
 }
@@ -247,7 +247,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 	m := http.NewServeMux()
 	if rm.deps.StaticFS != nil {
-		m.Handle("GET /", staticFiles(rm.deps.StaticFS))
+		m.Handle("GET /", staticFiles(rm.deps.StaticFS, rm.deps.Version))
 	}
 	m.HandleFunc("GET /api/state", rm.handleState)
 	// An agent on another machine (pane@machine) is that machine's to answer.
