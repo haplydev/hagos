@@ -23,9 +23,9 @@ Check launch on a device with a saved hub, in light and dark mode. The Hagos mar
 
 Check the bridge on a device by tapping the hub name in the page’s bottom bar. It should open the native **Hubs** sheet after each of these transitions.
 
-- Reload the hub page, then tap an agent alert while the hub is already open.
+- Reload the hub page. The launch artwork should cover the dashboard while it remounts, without a top bar. Then tap an agent alert while the hub is already open.
 - Let the app recover after the WebKit content process ends, both in front and while the phone is locked. The selected hub should load again on return.
-- Open a plugin alert, then tap an agent alert. The plugin should have only the native top bar. The second tap should return to the hub’s agent screen with the bottom bar.
+- Open a plugin alert, then tap an agent alert. The plugin should have only the native top bar and be usable even while a large image is still loading. The second tap should return to the hub’s agent screen with the bottom bar.
 
 Check short-lived senders alongside the watch service. Enable **Other hub and plugin alerts** and **Agent finished** on a test hub. Run the following command in separate invocations a few minutes apart, with a watch-generated agent completion between them. Confirm both kinds of alert arrive and check the CLI output and watch log for provider token rate limits or HTTP 429. Record any failures for #296 without including device tokens, signing keys or alert contents.
 

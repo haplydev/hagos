@@ -307,12 +307,15 @@ extension HubPage: WKNavigationDelegate {
         // home from a plugin. A plugin can draw as its resources arrive.
         work?.cancel()
         onAppPage = Bridge.isAppPage(webView.url, hub: address)
-        if phase == .ready && onAppPage { beginLoading() }
+        if !onAppPage {
+            ready()
+        } else if phase == .ready {
+            beginLoading()
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard self.navigation === navigation, phase == .loading else { return }
-        guard onAppPage else { ready(); return }
+        guard self.navigation === navigation, phase == .loading, onAppPage else { return }
         // WebKit can finish before React mounts. Give hello a chance to
         // arrive before showing the bar for an older or unbridged page.
         work = Task { [weak self] in

@@ -150,6 +150,21 @@ struct AppModelTests {
         #expect(hub.checks == 2 && model.isShown(page))
     }
 
+    @Test func pluginNoticeShowsOnCommitWithoutWaitingForResources() async throws {
+        let hub = LaunchHub(200)
+        let (model, page) = launch(hub)
+        defer { page.close() }
+        let path = "api/plugins/digest/"
+        page.openNotification(path)
+        try await waitForLaunch { !hub.loads.isEmpty }
+        #expect(hub.loads == [Navigation.noticeURL(path, hub: work)])
+        let navigation = WKNavigation()
+        page.webView(page.webView, didStartProvisionalNavigation: navigation)
+        page.webView(page.webView, didCommit: navigation)
+        #expect(page.phase == .ready && page.showsBar)
+        #expect(!page.onAppPage && model.isShown(page))
+    }
+
     @Test func claimedLinkOpensInItsApp() async {
         let opener = FakeOpener()
         let (model, page) = model(opener)
