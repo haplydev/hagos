@@ -17,7 +17,8 @@ if [ $# -ne 2 ]; then
 	echo "usage: mac/release.sh <version> <dir>" >&2
 	exit 2
 fi
-version=$1
+# release.yml supplies the tag for both a manual release and a pushed tag.
+version=$1${HAGOS_RELEASE_TAG:+-$HAGOS_RELEASE_TAG}
 # Before the build, so a missing secret fails at once.
 if [ -n "${MACOS_SIGN_P12:-}" ]; then
 	for v in MACOS_SIGN_PASSWORD MACOS_NOTARY_ISSUER_ID MACOS_NOTARY_KEY_ID MACOS_NOTARY_KEY; do

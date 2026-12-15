@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -68,8 +69,9 @@ const shellCheck = `<script>
     });
     $("#conn").classList.remove("show");
     $("#hubName").textContent = name;
-    $("#dockMore").click();
+    (out.layout.dock ? $("#dockMore") : $('#home header [aria-label="More"]')).click();
     await wait(0);
+    out.version = $("#sheet .explain")?.textContent;
     out.more = [...document.querySelectorAll("#sheetBox > button")].map(b => b.textContent);
     $("#sheetNo").click();
     await wait(0);
@@ -154,6 +156,7 @@ type shellSeen struct {
 		ConnInDock bool
 		Fits       bool
 	}
+	Version                              string
 	More                                 []string
 	ShownPolls, HiddenPolls, ResumePolls int
 	DocHiddenPolls, DocResumePolls       int
@@ -190,11 +193,12 @@ func runShellPage(t *testing.T, bridge string) shellSeen {
 	stub := strings.Replace(shellStub, "<script>", "<script>const BRIDGE = "+fmt.Sprintf("%q", bridge)+";", 1)
 	app := strings.Replace(string(page), "<head>", "<head>"+stub, 1)
 	app = strings.Replace(app, "</body>", shellCheck+"\n</body>", 1)
+	files := fstest.MapFS{"index.html": {Data: []byte(app)}}
+	web := New(Deps{StaticFS: files, Version: "20261215.0651-v12.34.56"}).Mux()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/":
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			fmt.Fprint(w, app)
+			web.ServeHTTP(w, r)
 		case r.URL.Path == "/api/state":
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","repo":"me/app","status":"idle"}],"repos":[],"repoDirs":[],"kinds":[],"choices":{},"jobs":[],"loops":[],"pages":[{"title":"Digest","href":"p/digest/","plugin":"digest"},{"title":"Away","href":"https://example.com/","plugin":"bad"}],"machines":[]}`)
@@ -225,6 +229,9 @@ func runShellPage(t *testing.T, bridge string) shellSeen {
 	}
 	if res.Error != "" {
 		t.Fatalf("the check in the page failed: %s", res.Error)
+	}
+	if res.Version != "Hagos Web 20261215.0651-v12.34.56" {
+		t.Errorf("More shows %q, want the version of the page served by the hub", res.Version)
 	}
 	return res
 }
