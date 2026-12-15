@@ -19,6 +19,7 @@ nonisolated struct AlertSettings: Hashable, Codable, Sendable {
     var events = Set(AlertEvent.allCases)
     var paused: Date?
     var pending = true
+    var apnsHubID: String?
 
     static func morning(after date: Date, calendar: Calendar = .current) -> Date? {
         calendar.nextDate(after: date, matching: DateComponents(hour: 8, minute: 0, second: 0), matchingPolicy: .nextTime)
@@ -49,20 +50,31 @@ nonisolated struct PushClient: Sendable {
 
     struct Problem: LocalizedError {
         let message: String
-        init(_ message: String) { self.message = message }
+        let retryable: Bool
+        init(_ message: String, retryable: Bool = false) {
+            self.message = message
+            self.retryable = retryable
+        }
         var errorDescription: String? { message }
     }
 
-    func check(_ address: HubAddress) async throws {
+    private var setupProblem: Problem {
+        Problem("Update Hagos on this hub and configure \(env) push for \(bundleID). Run hagos phone apns --help on the hub.")
+    }
+
+    func check(_ address: HubAddress) async throws -> String {
         guard !env.isEmpty else {
             throw Problem("This build has no push entitlement. Use a push-enabled build of Hagos.")
         }
         let result = await probe.probe(address)
         switch result {
         case .hub(let info):
-            guard info.features.contains("apns-v1"), info.apns[env] == bundleID else {
-                throw Problem("Update Hagos on this hub and configure \(env) push for \(bundleID). Run hagos phone apns --help on the hub.")
+            guard info.features.contains("apns-v1"), info.apns[env] == bundleID,
+                  let id = info.apnsHubID, id.utf8.count == 64, id.allSatisfy(\.isHexDigit) else {
+                throw setupProblem
             }
+            return id
+        case .unreachable(let message): throw Problem(message, retryable: true)
         case .legacy: throw Problem("Update Hagos on this hub to use notifications.")
         default: throw Problem(result.message)
         }
@@ -101,12 +113,14 @@ nonisolated struct PushClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try encoder.encode(body)
         let (data, response) = try await probe.fetch(request)
-        guard response.url == request.url, response.statusCode == 200,
+        guard response.url == request.url else { throw Problem("The notification request was redirected.") }
+        guard response.statusCode == 200,
               let result = try? JSONDecoder().decode([String: Bool].self, from: data), result["ok"] == true else {
             if response.statusCode == 409 {
                 throw Problem("Registration changed. Check the hub’s push configuration, then turn notifications off and on again.")
             }
-            throw Problem("The hub didn’t confirm the change. Check Tailscale and retry.")
+            if response.statusCode == 422 { throw setupProblem }
+            throw Problem("The hub didn’t confirm the change. Check Tailscale and retry.", retryable: true)
         }
     }
 }

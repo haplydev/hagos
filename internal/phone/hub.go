@@ -16,11 +16,10 @@ type HubInfo struct {
 	App     string `json:"app"`     // always "hagos"
 	Name    string `json:"name"`    // a name to suggest; "" means use the host
 	Version string `json:"version"` // for diagnostics only
-	// Features are what this hub can do for the app beyond the web page,
-	// like "apns-v1". The app ignores
-	// those it does not know.
-	Features []string          `json:"features"`
-	APNS     map[string]string `json:"apns,omitempty"`
+	// The app ignores features it does not know.
+	Features  []string          `json:"features"`
+	APNS      map[string]string `json:"apns,omitempty"`
+	APNSHubID string            `json:"apnsHubID,omitempty"`
 }
 
 // maxHubName is how long a hub's name may be, in characters.
@@ -42,7 +41,12 @@ func (rm *Server) handleHub(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	info := HubInfo{App: "hagos", Name: name, Version: rm.deps.Version, Features: []string{}, APNS: APNSTopics(nil)}
 	if len(info.APNS) > 0 {
-		info.Features = append(info.Features, "apns-v1")
+		// Different tailnet addresses can serve the same hub. This public
+		// identifier outlives signing key rotation and changes to Serve.
+		if id, err := keyFile("apns-hub-id").make(); err == nil {
+			info.APNSHubID = id
+			info.Features = append(info.Features, "apns-v1")
+		}
 	}
 	_ = json.NewEncoder(w).Encode(info)
 }

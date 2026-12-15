@@ -248,13 +248,21 @@ func (a *app) doctor() error {
 		}
 	}
 
-	d.section("Tailscale (hagos share)")
+	d.section("iOS notifications (hagos phone apns)")
 	topics := phone.APNSTopics(func(env string, err error) {
 		d.warn("APNs "+env+": "+err.Error(), "reinstall the signing key with hagos phone apns (see hagos phone apns --help)")
 	})
 	for _, env := range config.SortedKeys(topics) {
 		d.ok("APNs " + env + ": " + topics[env])
 	}
+	if len(topics) == 0 {
+		d.ok("no active APNs signing key")
+	}
+	if err := phone.CheckAPNSDevices(); err != nil {
+		d.warn(err.Error(), "check the Hagos version and the hub’s apns.json before registering again")
+	}
+
+	d.section("Tailscale (hagos share)")
 	if _, err := exec.LookPath("tailscale"); err != nil {
 		d.warn("tailscale not found, so hagos share does not work", "brew install tailscale, or the Tailscale app")
 	} else if name, err := tailnetName(); err != nil {

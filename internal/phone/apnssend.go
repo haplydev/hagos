@@ -120,7 +120,9 @@ func apnsProvider(env string) (*provider, error) {
 func (p *provider) bearer(now time.Time) (string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.jwt != "" && !now.Before(p.issued) && now.Sub(p.issued) < 30*time.Minute {
+	// Simultaneous deliveries can enter this lock in the opposite order
+	// from their timestamps. Never rotate back for a slightly older send.
+	if p.jwt != "" && now.Sub(p.issued) < 30*time.Minute {
 		return p.jwt, nil
 	}
 	header, _ := json.Marshal(map[string]string{"alg": "ES256", "kid": p.cfg.KeyID})
@@ -139,6 +141,17 @@ func (p *provider) bearer(now time.Time) (string, error) {
 	return p.jwt, nil
 }
 
+// A late rejection must not invalidate a newer token another sender
+// already obtained. Apple limits token changes on a single connection.
+func (p *provider) rejectBearer(token string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.jwt == token {
+		p.jwt = ""
+		p.client.CloseIdleConnections()
+	}
+}
+
 func (p *provider) send(d device, msg notice, now time.Time) error {
 	if p.cfg.BundleID != d.BundleID || p.cfg.Env != d.Env {
 		return errors.New("check the APNs environment and bundle ID on the hub")
@@ -147,6 +160,10 @@ func (p *provider) send(d device, msg notice, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	return p.post(d, data, now, true)
+}
+
+func (p *provider) post(d device, data []byte, now time.Time, retryExpired bool) error {
 	bearer, err := p.bearer(now)
 	if err != nil {
 		return err
@@ -169,16 +186,27 @@ func (p *provider) send(d device, msg notice, now time.Time) error {
 	if err != nil {
 		return errors.New("could not reach Apple, check the hub's connection")
 	}
-	defer resp.Body.Close()
 	var failure struct {
 		Reason    string
 		Timestamp int64
 	}
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&failure)
+	resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusOK:
 		return nil
-	case resp.StatusCode == http.StatusTooManyRequests:
+	case resp.StatusCode == http.StatusForbidden && (failure.Reason == "ExpiredProviderToken" || failure.Reason == "InvalidProviderToken"):
+		p.rejectBearer(bearer)
+		if failure.Reason == "ExpiredProviderToken" && retryExpired {
+			return p.post(d, data, now, false)
+		}
+		return errors.New("Apple rejected the APNs provider token, check the signing key and the hub clock")
+	case resp.StatusCode == http.StatusTooManyRequests && failure.Reason == "TooManyProviderTokenUpdates":
+		// Keep the token. A fresh connection can use it without changing
+		// the provider identity of the previous connection.
+		p.client.CloseIdleConnections()
+		return errors.New("Apple rate-limited provider token changes")
+	case resp.StatusCode == http.StatusTooManyRequests && failure.Reason == "TooManyRequests":
 		return d.suspend(now.Add(time.Minute))
 	case resp.StatusCode == http.StatusGone:
 		if failure.Timestamp >= d.Updated.UnixMilli() {

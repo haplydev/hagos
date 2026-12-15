@@ -68,6 +68,43 @@ struct NotificationsTests {
         #expect(HubStore(defaults: defaults).retired.isEmpty)
     }
 
+    @Test func twoOriginsOfOneHubKeepTheFirstBell() throws {
+        let suite = "hagos-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HubStore(defaults: defaults)
+        let first = store.add(address, name: "Work")
+        let second = store.add(other, name: "Alias")
+        let settings = AlertSettings(apnsHubID: "work")
+        store.setAlerts(first.id, settings)
+        let restored = HubStore(defaults: defaults)
+        try restored.checkNotificationHub("work", for: first.id)
+        try restored.checkNotificationHub("home", for: second.id)
+        #expect(throws: PushClient.Problem.self) { try restored.checkNotificationHub("work", for: second.id) }
+        #expect(throws: PushClient.Problem.self) { try restored.checkNotificationHub("changed", for: first.id) }
+        #expect(restored.hub(first.id)?.alerts == settings)
+        restored.setAlerts(first.id, nil)
+        try restored.checkNotificationHub("work", for: second.id)
+    }
+
+    @Test func configurationAndRegistrationErrorsDiffer() async throws {
+        for status in [409, 422] {
+            let probe = HubProbe { request in
+                let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+                return (Data(), response)
+            }
+            let client = PushClient(probe: probe, env: "production", bundleID: "dev.hagos.ios")
+            do {
+                try await client.register(AlertSettings(), token: "fa21", secret: .create(name: "Work"), at: address)
+                Issue.record("Accepted a failed registration")
+            } catch let error as PushClient.Problem {
+                #expect(error.message.contains("production") == (status == 422))
+                #expect(error.message.contains("Registration changed") == (status == 409))
+                #expect(!error.retryable)
+            }
+        }
+    }
+
     @Test func morningIsNextLocalEight() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
@@ -84,7 +121,7 @@ struct NotificationsTests {
             let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
                                            headerFields: ["Content-Type": "application/json"])!
             if url.path == "/api/hub" {
-                return (Data(#"{"app":"hagos","features":["apns-v1"],"apns":{"sandbox":"dev.hagos.ios"}}"#.utf8), response)
+                return (Data(#"{"app":"hagos","features":["apns-v1"],"apns":{"sandbox":"dev.hagos.ios"},"apnsHubID":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#.utf8), response)
             }
             #expect(url.path == "/api/push/apns")
             #expect(request.httpMethod == "POST")
@@ -98,7 +135,8 @@ struct NotificationsTests {
             return (Data(#"{"ok":true}"#.utf8), response)
         }
         let client = PushClient(probe: probe, env: "sandbox", bundleID: "dev.hagos.ios")
-        try await client.check(address)
+        let identity = try await client.check(address)
+        #expect(identity == String(repeating: "a", count: 64))
         let settings = AlertSettings(revision: 2, events: [.blocked, .review], paused: Date(timeIntervalSince1970: 3600))
         try await client.register(settings, token: "fa21", secret: PushSecret(name: "Work", key: Data(repeating: 0, count: 32)), at: address)
         let otherBuild = PushClient(probe: probe, env: "production", bundleID: "dev.hagos.ios")

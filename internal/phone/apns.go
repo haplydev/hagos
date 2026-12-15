@@ -1,6 +1,7 @@
 package phone
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -77,25 +78,51 @@ func (r registration) valid() bool {
 
 func devicesPath() string { return filepath.Join(config.StateDir(), "apns.json") }
 
-func loadDevices() (devices, error) {
+// A newer hub may have stored an event or a field we don't understand.
+// Skip just that registration and preserve it on writes for other phones.
+// A broken top-level file must never be overwritten.
+func readDevices() (devices, map[string]json.RawMessage, error) {
 	data, err := os.ReadFile(devicesPath())
 	if errors.Is(err, os.ErrNotExist) {
-		return devices{}, nil
+		return devices{}, map[string]json.RawMessage{}, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var all devices
-	bad := errors.New("invalid apns.json, restore the file before registering a phone")
-	if json.Unmarshal(data, &all) != nil || all == nil {
-		return nil, bad
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) != nil || raw == nil {
+		return nil, nil, errors.New("invalid apns.json, restore the file before registering a phone")
 	}
-	for id, d := range all {
-		if !registrationID.MatchString(id) || d != nil && (id != d.ID || !d.valid() || d.Updated.IsZero()) {
-			return nil, bad
+	all := make(devices, len(raw))
+	for id, entry := range raw {
+		var d *device
+		dec := json.NewDecoder(bytes.NewReader(entry))
+		dec.DisallowUnknownFields()
+		if !registrationID.MatchString(id) || dec.Decode(&d) != nil || d != nil && (id != d.ID || !d.valid() || d.Updated.IsZero()) {
+			continue
 		}
+		all[id] = d
+		delete(raw, id)
 	}
-	return all, nil
+	return all, raw, nil
+}
+
+func loadDevices() (devices, error) {
+	all, _, err := readDevices()
+	return all, err
+}
+
+// CheckAPNSDevices reports incompatible registrations without disclosing
+// device IDs, tokens or keys. Healthy devices keep receiving alerts.
+func CheckAPNSDevices() error {
+	_, unknown, err := readDevices()
+	if err != nil {
+		return err
+	}
+	if len(unknown) > 0 {
+		return fmt.Errorf("skipping %s in apns.json", config.Plural(len(unknown), "unreadable registration"))
+	}
+	return nil
 }
 
 // The watch service and short-lived commands can update the same file.
@@ -120,14 +147,26 @@ func editDevices(edit func(devices) error) error {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	all, err := loadDevices()
+	all, raw, err := readDevices()
 	if err != nil {
 		return err
 	}
 	if err := edit(all); err != nil {
 		return err
 	}
-	data, err := json.Marshal(all)
+	for id, d := range all {
+		// Allow explicit removal, but never replace an unreadable record
+		// with a potentially stale registration.
+		if _, unknown := raw[id]; unknown && d != nil {
+			return errStale
+		}
+		entry, err := json.Marshal(d)
+		if err != nil {
+			return err
+		}
+		raw[id] = entry
+	}
+	data, err := json.Marshal(raw)
 	if err != nil {
 		return err
 	}
@@ -200,7 +239,7 @@ func registerDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if APNSTopics(nil)[sub.Env] != sub.BundleID {
-		http.Error(w, "configure this app and environment on the hub", http.StatusConflict)
+		http.Error(w, "configure this app and environment on the hub", http.StatusUnprocessableEntity)
 		return
 	}
 	token, _ := hex.DecodeString(sub.Token)

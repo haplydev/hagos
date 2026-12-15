@@ -39,9 +39,9 @@ platform :ios do
     UI.important("Now make the app on https://appstoreconnect.apple.com/apps if it is not there: New App, iOS, Hagos, #{BUNDLE_ID}, SKU hagos")
   end
 
-  desc "Make the App Store profile for dev.hagos.ios in the match repo. Once, before the first CI build"
-  lane :certificates do
-    match(type: "appstore", api_key: require_api_key, readonly: false, force: true)
+  desc "Provision Hagos and HagosNotify. Use force:true to regenerate profiles after a capability change"
+  lane :certificates do |options|
+    match(type: "appstore", api_key: require_api_key, readonly: false, force: options[:force].to_s == "true")
   end
 
   # The version and build number come from the project. Set them with ios/release.

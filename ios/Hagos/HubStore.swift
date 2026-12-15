@@ -94,6 +94,17 @@ final class HubStore {
         save()
     }
 
+    /// Two origins can reach the same registration file. Only one of
+    /// them may own this device's subscription at a time.
+    func checkNotificationHub(_ identity: String, for id: UUID) throws {
+        if let previous = hub(id)?.alerts?.apnsHubID, previous != identity {
+            throw PushClient.Problem("The hub at this address changed. Check its address, then turn notifications off and back on.")
+        }
+        if let other = hubs.first(where: { $0.id != id && $0.alerts?.apnsHubID == identity }) {
+            throw PushClient.Problem("Notifications for this hub are already set up at \(other.address.origin). Use its bell instead.")
+        }
+    }
+
     func setAlerts(_ id: UUID, _ alerts: AlertSettings?) {
         guard let i = hubs.firstIndex(where: { $0.id == id }) else { return }
         if let old = hubs[i].alerts, old.id != alerts?.id { retired[old.id] = hubs[i].address }

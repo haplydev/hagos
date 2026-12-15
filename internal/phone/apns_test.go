@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -122,6 +123,16 @@ func TestAPNSRegistration(t *testing.T) {
 			t.Fatalf("register: got %d want %d", got, want)
 		}
 	}
+	req := httptest.NewRequest(http.MethodPost, path, nil)
+	req.Host, req.RemoteAddr = "hub.tail.ts.net:8400", "127.0.0.1:5000"
+	req.Header.Set("Tailscale-User-Login", "me")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("browser POST: got %d", rec.Code)
+	}
 	r.Paused = time.Now().Add(time.Hour).UTC()
 	data, _ := json.Marshal(r)
 	if post(rm.Mux(), "/api/push/apns", "me", "application/json", "", data) == 200 ||
@@ -145,7 +156,7 @@ func TestAPNSRegistration(t *testing.T) {
 	}
 	bad := r
 	bad.Env = "production"
-	register(bad, 409)
+	register(bad, 422)
 	register(r, 200)
 	register(r, 200)
 	r.Token = "aabb"
@@ -392,3 +403,142 @@ func checkAPNSResponses(t *testing.T, p *provider, d device, now time.Time) {
 type apnsTransport func(*http.Request) (*http.Response, error)
 
 func (f apnsTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestAPNSHubIdentity(t *testing.T) {
+	c, _ := apnsSetup(t)
+	rm := New(Deps{})
+	discover := func() string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		rm.handleHub(rec, httptest.NewRequest(http.MethodGet, "/api/hub", nil))
+		var info HubInfo
+		if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+			t.Fatal(err)
+		}
+		if !keyRe.MatchString(info.APNSHubID) || info.APNS[c.Env] != c.BundleID || strings.Contains(rec.Body.String(), c.KeyID) {
+			t.Fatal("missing identity or leaked signing details")
+		}
+		return info.APNSHubID
+	}
+	first := discover()
+	c.KeyID = "ABCDEFGHIJ"
+	if err := InstallAPNS(c); err != nil {
+		t.Fatal(err)
+	}
+	if first != discover() {
+		t.Fatal("signing key rotation changed the hub identity")
+	}
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if first == discover() {
+		t.Fatal("independent hubs with one signing key shared an identity")
+	}
+}
+
+func TestAPNSUnreadableDevices(t *testing.T) {
+	_, r := apnsSetup(t)
+	good := device{registration: r, Updated: time.Now().UTC()}
+	future := good
+	future.ID = "12345678-1234-1234-1234-123456789abc"
+	future.Token = "1234"
+	future.Events = []string{"blocked", "done", "review", "other", "future"}
+	bad := "22345678-1234-1234-1234-123456789abc"
+	raw, err := json.Marshal(map[string]any{r.ID: good, future.ID: future, bad: "bad record"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(devicesPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(devicesPath(), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckAPNSDevices(); err == nil || !strings.Contains(err.Error(), "2 unreadable registrations") || strings.Contains(err.Error(), bad) {
+		t.Fatalf("wrong diagnostic: %v", err)
+	}
+	all, err := loadDevices()
+	if err != nil || len(all) != 1 || !all[r.ID].accepts("blocked", time.Now()) {
+		t.Fatalf("valid device unavailable: %v", err)
+	}
+	r.Revision++
+	r.Paused = time.Now().Add(time.Hour).UTC()
+	if err := editDevices(func(all devices) error { return all.register(r, time.Now()) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := editDevices(func(all devices) error { r.ID = future.ID; return all.register(r, time.Now()) }); !errors.Is(err, errStale) {
+		t.Fatalf("overwrote unknown registration: %v", err)
+	}
+	after, err := os.ReadFile(devicesPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var beforeEntries, afterEntries map[string]json.RawMessage
+	if json.Unmarshal(raw, &beforeEntries) != nil || json.Unmarshal(after, &afterEntries) != nil ||
+		!bytes.Equal(beforeEntries[bad], afterEntries[bad]) || !bytes.Equal(beforeEntries[future.ID], afterEntries[future.ID]) ||
+		bytes.Equal(beforeEntries[good.ID], afterEntries[good.ID]) {
+		t.Fatal("failed to isolate unknown records")
+	}
+	if err := editDevices(func(all devices) error { all[future.ID] = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if saved, unknown, err := readDevices(); err != nil || saved[future.ID] != nil || len(unknown) != 1 {
+		t.Fatal("explicit removal of an unknown device failed")
+	}
+}
+
+func TestAPNSProviderErrors(t *testing.T) {
+	c, r := apnsSetup(t)
+	p, err := apnsProvider(c.Env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	d := device{registration: r, Updated: now}
+	if err := editDevices(func(all devices) error { all[r.ID] = &d; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	type response struct {
+		code   int
+		reason string
+	}
+	var pending []response
+	var sent []string
+	p.client.Transport = apnsTransport(func(req *http.Request) (*http.Response, error) {
+		if len(pending) == 0 {
+			t.Fatal("unexpected retry")
+		}
+		next := pending[0]
+		pending = pending[1:]
+		sent = append(sent, req.Header.Get("Authorization"))
+		return &http.Response{StatusCode: next.code, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"reason":%q}`, next.reason)))}, nil
+	})
+	expired := response{403, "ExpiredProviderToken"}
+	pending = []response{expired, {200, ""}}
+	old, err := p.bearer(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.send(d, notice{}, now); err != nil || len(sent) != 2 || sent[0] == sent[1] {
+		t.Fatalf("did not refresh expired JWT: %v", err)
+	}
+	p.rejectBearer(old)
+	fresh, _ := p.bearer(now)
+	if sent[1] != "bearer "+fresh {
+		t.Error("late rejection invalidated a new JWT")
+	}
+	pending = []response{{429, "TooManyProviderTokenUpdates"}, {429, "unknown"}, {403, "InvalidProviderToken"}}
+	for range 3 {
+		if p.send(d, notice{}, now) == nil {
+			t.Fatal("ignored provider error")
+		}
+		if all, err := loadDevices(); err != nil || !all[r.ID].accepts("blocked", now) {
+			t.Fatal("provider error throttled device")
+		}
+	}
+	if got, _ := p.bearer(now); got == fresh {
+		t.Fatal("invalid JWT was reused")
+	}
+	pending = []response{expired, expired}
+	if p.send(d, notice{}, now) == nil || len(pending) != 0 {
+		t.Fatal("expected a single retry for expiry")
+	}
+}

@@ -32,7 +32,7 @@ final class Notifications {
         if token == nil {
             requestToken()
         } else {
-            for hub in store.hubs where hub.alerts != nil { sync(hub.address) }
+            for hub in store.hubs where hub.alerts?.pending == true { sync(hub.address) }
         }
     }
 
@@ -41,12 +41,15 @@ final class Notifications {
         defer { enabling.remove(hub.id) }
         errors[hub.address] = nil
         do {
-            try await client.check(hub.address)
+            let identity = try await client.check(hub.address)
             guard !Task.isCancelled, store.hub(hub.id) != nil else { return }
+            try store.checkNotificationHub(identity, for: hub.id)
             let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
             denied = !allowed
             guard allowed, let current = store.hub(hub.id), current.alerts == nil else { return }
-            let settings = AlertSettings()
+            // Another opt-in may have finished during the permission dialog.
+            try store.checkNotificationHub(identity, for: hub.id)
+            let settings = AlertSettings(apnsHubID: identity)
             guard PushSecret.create(name: current.name).save(settings.id) else {
                 throw PushClient.Problem("Couldn’t save the notification key. Check this build’s Keychain access and retry.")
             }
@@ -77,6 +80,9 @@ final class Notifications {
         registrationError = nil
         let value = data.map { String(format: "%02x", $0) }.joined()
         guard !value.isEmpty else { registrationFailed(); return }
+        // A cold launch revalidates even a suspended token. Never persist
+        // Apple's device token. Returning to the foreground only retries
+        // settings that have not yet reached their hub.
         let rotated = token != value
         token = value
         for hub in store.hubs {
@@ -132,6 +138,7 @@ final class Notifications {
                 } catch {
                     if changed.contains(address) { continue }
                     errors[address] = error.localizedDescription
+                    if let problem = error as? PushClient.Problem, !problem.retryable { return }
                     let delay = min(300, (delays[address] ?? 5) * 2)
                     delays[address] = delay
                     retries[address] = Task { [weak controller = self] in
@@ -150,8 +157,13 @@ final class Notifications {
             store.removedRegistration(id)
         }
         guard let token, let hub = store.hub(at: address), var settings = hub.alerts else { return }
-        try await client.check(address)
+        let identity = try await client.check(address)
         guard store.hub(hub.id)?.alerts == settings, token == self.token else { return }
+        try store.checkNotificationHub(identity, for: hub.id)
+        if settings.apnsHubID == nil {
+            settings.apnsHubID = identity
+            store.setAlerts(hub.id, settings)
+        }
         guard var secret = PushSecret.read(settings.id) else {
             throw PushClient.Problem("The notification key is missing. Turn notifications off and on again.")
         }

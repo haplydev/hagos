@@ -42,10 +42,10 @@ With no hubs the app opens on Add. Scan the QR code `hagos phone` prints or past
 3. Probe `GET /api/hub`. The new endpoint returns a small JSON object such as the one below. Use `fleet.LocalName()` as the suggested name, plain text up to 40 characters, with the host as a fallback. Allow a local rename. Show the host alongside the name in the list. Always build requests from the confirmed origin.
 
 ```json
-{"app":"hagos","name":"work","version":"dev","features":["summary","apns-v1"],"apns":{"sandbox":"dev.hagos.ios"}}
+{"app":"hagos","name":"work","version":"dev","features":["apns-v1"],"apnsHubID":"71a0d19fa23db2269bffa9ba9b5b3acaa43fc1929a121c219148a874e1434b61","apns":{"sandbox":"dev.hagos.ios"}}
 ```
 
-Features say what the hub supports. The optional `apns` map lists configured environments and their app bundle IDs. Use `version` for diagnostics. Ignore unknown features. Recheck on reconnect so an upgrade or rollback takes effect.
+Features say what the hub supports. The optional `apns` map lists configured environments and their app bundle IDs. When the hub supports native notifications, `apnsHubID` is a stable, random 64-character hex string. It lets the app recognize two addresses for the same hub before enabling a second subscription. Use `version` for diagnostics. Ignore unknown features. Recheck on reconnect so an upgrade or rollback takes effect.
 
 | Probe result | What the phone does |
 |---|---|
@@ -103,7 +103,7 @@ Validate the IDs and parse the P-256 private key before replacing anything. Keep
 
 The app matches its signed [`aps-environment`](https://developer.apple.com/documentation/bundleresources/entitlements/aps-environment) to the hub. Use `sandbox` for `development` and `production` for distribution, including TestFlight. Check the signed build in the release test. Show setup help for a missing match.
 
-iOS permission is app-wide. **Opt in separately on each hub** from a native confirmation showing its address. Ask iOS only after the first tap. If denied, offer Settings. Recheck on foreground. [Register with APNs on every launch](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns) with push enabled and handle later token callbacks. Keep the device token in memory only. Send each new token to every opted-in hub, including paused ones. A failure leaves that hub pending, with Retry.
+iOS permission is app-wide. **Opt in separately on each hub** from a native confirmation showing its address. Ask iOS only after the first tap. If denied, offer Settings. Recheck on foreground. [Register with APNs on every launch](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns) with push enabled and handle later token callbacks. Keep the device token in memory only. Send each new token to every opted-in hub, including paused ones. A failure leaves that hub pending, with Retry. A cold launch revalidates registrations even if Apple returns the previous token. Returning to the foreground retries pending changes and removals.
 
 ### One registration per phone and hub
 
@@ -132,7 +132,7 @@ The app creates a random registration UUID and a random 32-byte key per hub. Sav
 
 - Have `phone.NotifyURL` start APNs and Web Push independently, before the current early return for no Web Push subscriptions. Neither VAPID failure nor a slow browser endpoint can block APNs. Include both in `WaitForPushes`. Use bounded concurrency and timeouts.
 - Use a reusable HTTP/2 client per environment and signing key. POST `/3/device/<hex token>` only to `api.sandbox.push.apple.com` or `api.push.apple.com` over TLS, without redirects. Send `apns-topic` for the app, `apns-push-type: alert`, a short expiry and bearer JWT (ES256, `kid`, `iss`, `iat`). Share one JWT across simultaneous sends and refresh after about 30 minutes.
-- Handle [APNs responses](https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns) by status and reason. On 410, suspend the matching registration. Check the ID, token, topic, environment, revision and invalidation time (milliseconds since epoch) so a late response cannot disable a newer registration. Preserve the pause for re-registration. For a bad token or topic, suspend that delivery and show how to check the build and hub settings. Fix provider errors without deleting phones. Back off on 429. Drop short-lived alerts on 5xx or timeout. Never log request URLs containing tokens, keys, JWTs or message contents.
+- Handle [APNs responses](https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns) by status and reason. On 410, suspend the matching registration. Check the ID, token, topic, environment, revision and invalidation time (milliseconds since epoch) so a late response cannot disable a newer registration. Preserve the pause for re-registration. For a bad token or topic, suspend that delivery and show how to check the build and hub settings. Fix provider errors without deleting phones. Back off a phone for one minute on `TooManyRequests`. A provider token limit applies to the connection and leaves device subscriptions alone. Discard rejected cached provider tokens and retry an expired token once. Drop short-lived alerts on 5xx or timeout. Never log request URLs containing tokens, keys, JWTs or message contents.
 
 ### Tap an alert
 

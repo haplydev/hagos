@@ -38,7 +38,7 @@ Run the lanes from `ios/` with `BUNDLE_PATH=vendor/bundle mise exec -- bundle ex
 
 1. `register` registers `dev.hagos.ios` and `dev.hagos.ios.notify`. Enable Push Notifications for `dev.hagos.ios` in Certificates, Identifiers & Profiles. Existing installs also need this step and refreshed profiles before the next release.
 2. On [App Store Connect](https://appstoreconnect.apple.com/apps), make the app: + → New App, iOS, name Hagos, English (U.S.), bundle ID `dev.hagos.ios`, SKU `hagos`. Apple's API cannot make apps.
-3. `certificates` refreshes the App Store profiles for the app and extension in the match repo and it asks for the match password. CI only reads the repo.
+3. Run `certificates force:true` once after enabling Push Notifications to regenerate the app and extension profiles. For routine provisioning, `certificates` reuses valid profiles. Both use the match password. CI only reads the repo.
 
 To upload from your own Mac instead of CI, after `ios/release`:
 

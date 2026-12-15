@@ -74,7 +74,7 @@ The screen of an agent comes to the app as lines of text with colors, not as HTM
 
 ### Notifications on iPhone and iPad
 
-In **Hubs**, tap the bell beside the hub name. Check its address, tap **Turn on notifications**, then allow alerts in iOS. If you denied permission, use **Open Settings**. Each device opts in separately for each hub.
+In **Hubs**, tap the bell beside the hub name. Check its address, tap **Turn on notifications**, then allow alerts in iOS. If you denied permission, use **Open Settings**. Each device opts in separately for each hub. If two saved addresses lead to the same hub, use the bell on the first address you enabled. Turn it off there before switching to the other address.
 
 - Choose **Agent needs input** (including a plan ready to approve), **Agent finished**, **Reviews**, and **Other hub and plugin alerts** (including merges and digests). All four start on.
 - **Pause notifications** for an hour, until the next 08:00 in local time, or until you tap **Resume now**. Changing a setting offline shows **Waiting to sync**. The previous settings still apply until the hub confirms the change.
@@ -92,7 +92,7 @@ hagos doctor
 
 For another app ID, pass `--bundle-id` before the file. The hub encrypts the alert text and destination for the device. Apple sees the device token, app ID, random registration ID, timing, size and a generic fallback. The notification extension decrypts the alert and adds your local hub name. Tap to open the matching hub and, when available, the agent or plugin page.
 
-Run the setup command again to rotate the key. `hagos phone apns off --env production` removes the production signing key and stops sending native alerts in that environment. Restoring the key resumes existing subscriptions. `hagos phone off` only turns off tailnet access. It leaves push delivery active.
+`hagos doctor` checks the APNs configuration and reports unreadable registrations. Other devices keep receiving alerts if a single registration is unreadable. Run the setup command again to rotate the key. `hagos phone apns off --env production` removes the production signing key and stops sending native alerts in that environment. Restoring the key resumes existing subscriptions. `hagos phone off` only turns off tailnet access. It leaves push delivery active.
 
 ## Mac app
 
