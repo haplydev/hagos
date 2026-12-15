@@ -19,7 +19,7 @@ On a device, check **Hubs → bell** with two hubs. Enable only one, allow notif
 
 For the [signed delivery checks in #296](https://github.com/haplydev/hagos/issues/296), inspect the signed app and extension. Verify both have the same notifications Keychain group and the TestFlight app has the production push entitlement. Confirm the extension decrypts a named alert on the device.
 
-Check launch on a device with a saved hub. While connecting, the hub button at the bottom should open **Hubs**. Watch for a single transition to the dashboard without a top bar. Try launching with Tailscale still connecting, then with the hub offline. A temporary failure gets one automatic retry before **Try again** and **Hubs** appear. Check that an older hub without a switcher still gets a native top bar.
+Check launch on a device with a saved hub, in light and dark mode. The Hagos mark should stay centered from the system launch screen through connection. The hub button at the bottom should open **Hubs**. Watch for a single transition to the dashboard without a top bar. Try launching with Tailscale still connecting, then with the hub offline. A temporary failure gets one automatic retry before **Try again** and **Hubs** appear. Check that an older hub without a switcher still gets a native top bar.
 
 Check the bridge on a device by tapping the hub name in the page’s bottom bar. It should open the native **Hubs** sheet after each of these transitions.
 
@@ -73,6 +73,7 @@ The archive signs by hand with the match profiles (fastlane passes the team, bun
 | File | What is in it |
 |---|---|
 | `HagosApp.swift`, `RootView.swift` | The app, the selected hub's screen, the bar for pages without the bridge, the problem screen |
+| `LaunchScreen.storyboard`, `Assets.xcassets` | The launch screen and its track and lamp artwork. The connection screen reuses the storyboard until the page is ready. |
 | `AppModel.swift` | The hubs' pages: made when first shown, released when hidden without visibility support or when memory runs low, website data deleted on remove. Tapped links to other sites: from the app's own page in the app that claims them (a PR in the GitHub app), else in Safari's sheet |
 | `Notifications.swift`, `NotificationSettings.swift`, `AlertSettings.swift` | Device registration, per-hub controls, sync and taps |
 | `Shared/PushMessage.swift`, `HagosNotify/NotificationService.swift` | Shared Keychain keys and local notification decryption |

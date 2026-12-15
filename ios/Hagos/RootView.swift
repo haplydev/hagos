@@ -69,31 +69,46 @@ private struct HubLoading: View {
     let checking: Bool
 
     var body: some View {
-        ProgressView(checking ? "Connecting to \(hub.name)…" : "Loading \(hub.name)…")
-            .multilineTextAlignment(.center)
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        LaunchArtwork()
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
             .overlay(alignment: .bottomLeading) {
                 Button {
                     model.showHubs = true
                 } label: {
-                    HStack {
-                        Text(hub.name).lineLimit(1)
-                        Image(systemName: "chevron.up.chevron.down")
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(hub.name).font(.subheadline.weight(.semibold))
+                            Text(checking ? "Connecting…" : "Loading…")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .lineLimit(1)
+                        Image(systemName: "chevron.up.chevron.down").font(.subheadline.weight(.semibold))
                     }
-                    .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 18)
+                    .padding(.vertical, 6)
                     .frame(minHeight: 56)
                     .background(.background, in: Capsule())
                     .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Switch hub, now \(hub.name)")
+                .accessibilityValue(checking ? "Connecting" : "Loading")
                 .padding(.horizontal, 16)
                 .padding(.bottom, 16)
             }
-            .background(Color(uiColor: HubPage.background).ignoresSafeArea())
     }
+}
+
+/// Reuse the system launch screen so the mark stays put as SwiftUI takes over.
+private struct LaunchArtwork: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController {
+        UIStoryboard(name: "LaunchScreen", bundle: .main).instantiateInitialViewController() ?? UIViewController()
+    }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {}
 }
 
 /// The native bar, one slim line: the hub's name, Home on a plugin page,

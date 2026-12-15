@@ -50,13 +50,6 @@ final class HubPage: NSObject {
     @ObservationIgnored private var canRetry = false
     @ObservationIgnored private var lastShown: Bool?
 
-    // Match the phone page's background before its first paint.
-    static let background = UIColor {
-        $0.userInterfaceStyle == .dark
-            ? UIColor(red: 0x10 / 255, green: 0x12 / 255, blue: 0x16 / 255, alpha: 1)
-            : UIColor(red: 0xf4 / 255, green: 0xf5 / 255, blue: 0xf7 / 255, alpha: 1)
-    }
-
     init(hub: Hub, probe: HubProbe = .live) {
         hubID = hub.id
         address = hub.address
@@ -75,7 +68,7 @@ final class HubPage: NSObject {
         webView.allowsBackForwardNavigationGestures = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = false
-        webView.backgroundColor = Self.background
+        webView.backgroundColor = UIColor(resource: .launchBackground)
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -310,10 +303,11 @@ extension HubPage: WKNavigationDelegate {
         // Never carry a previous document's bridge across a commit.
         resetBridge()
         guard self.navigation === navigation, phase == .loading || phase == .ready else { return }
-        // A new document, including a reload or the trip home from a plugin.
+        // Cover the dashboard while it remounts, including on the trip
+        // home from a plugin. A plugin can draw as its resources arrive.
         work?.cancel()
-        if phase == .ready { beginLoading() }
         onAppPage = Bridge.isAppPage(webView.url, hub: address)
+        if phase == .ready && onAppPage { beginLoading() }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
