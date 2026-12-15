@@ -41,6 +41,7 @@ That is all. Everything else is files.
 | `shares/*.json` | each shared worktree's tailnet port and app port, set at share time | `hagos share`, unshare, destroy | atomic write; one file per worktree |
 | `fleet-names.json` | which member owns each app name on the hub | watch | atomic write |
 | `web-push.json`, `vapid.pem` | phone push | phone | files |
+| `seen-replies.json` | agents' last replies you read in the phone app, by terminal (auto gc counts them as seen), 0600 | watch only (its phone app); gc reads | in-process mutex, atomic write; drops terminals that no longer run an agent |
 | `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
 | `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
 | `transcripts/` (2.8 GB) | a copy of every agent session log, kept for good; `machines/<name>/` on a hub | watch, gc, destroy, `hagos transcripts sync`, a hub's fetch | `transcripts/.lock` (flock), one fetch per machine (`machines/.<name>.lock`); only appended to |
