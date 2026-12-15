@@ -3,3 +3,5 @@
 // A personal team cannot use dev.hagos.ios: pick a bundle ID of your own.
 HAGOS_TEAM = ABCDE12345
 HAGOS_BUNDLE_ID = com.example.hagos
+// For a paid team with Push Notifications enabled, uncomment this line.
+// HAGOS_APNS = development

@@ -2,16 +2,17 @@ import SwiftUI
 
 @main
 struct HagosApp: App {
-    @State private var model = AppModel(store: HubStore())
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
             RootView()
-                .environment(model)
+                .environment(delegate.model)
+                .task { await delegate.model.notifications.refresh() }
         }
         .onChange(of: scenePhase) { _, phase in
-            model.active = phase == .active
+            delegate.model.active = phase == .active
         }
     }
 }

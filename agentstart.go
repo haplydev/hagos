@@ -60,7 +60,7 @@ func (a *app) startAgentJob() error {
 	case err != nil:
 		notify(job.Name+" did not start", err.Error(), "Ping", "")
 	case blocked:
-		notify(job.Name+" needs your input", job.Kind+" waits at startup (trust or login prompt?)", "Ping", job.Name)
+		notifyAgent("blocked", job.Pane, job.Name+" needs your input", job.Kind+" waits at startup (trust or login prompt?)", "Ping", job.Name)
 	}
 	return err
 }

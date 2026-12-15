@@ -76,3 +76,27 @@ func TestPhoneAssetsEmbedded(t *testing.T) {
 		}
 	}
 }
+
+func TestPhoneAPNSArgs(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HAGOS_HERDR_SESSION", "")
+	for _, args := range [][]string{
+		{"phone", "apns", "--env", "production", "--team-id", "ABCDE12345", "--key-id", "0123456789", "key.p8"},
+		{"phone", "apns", "off", "--env", "production"},
+		{"phone", "off"},
+		{"phone"},
+	} {
+		o, err := parseArgs(args)
+		if err != nil || !slices.Equal(o.args, args) {
+			t.Errorf("parseArgs(%v)=%v %v", args, o.args, err)
+		}
+	}
+	for _, args := range [][]string{{"off"}, {"off", "--env", "../etc"}, {"off", "--env", "sandbox", "extra"}, {"--env", "production"}} {
+		if phoneAPNS(args) == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+	if err := phoneAPNS([]string{"off", "--env", "production"}); err != nil {
+		t.Fatal(err)
+	}
+}

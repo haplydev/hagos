@@ -249,6 +249,12 @@ func (a *app) doctor() error {
 	}
 
 	d.section("Tailscale (hagos share)")
+	topics := phone.APNSTopics(func(env string, err error) {
+		d.warn("APNs "+env+": "+err.Error(), "reinstall the signing key with hagos phone apns (see hagos phone apns --help)")
+	})
+	for _, env := range config.SortedKeys(topics) {
+		d.ok("APNs " + env + ": " + topics[env])
+	}
 	if _, err := exec.LookPath("tailscale"); err != nil {
 		d.warn("tailscale not found, so hagos share does not work", "brew install tailscale, or the Tailscale app")
 	} else if name, err := tailnetName(); err != nil {

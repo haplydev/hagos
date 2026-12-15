@@ -40,6 +40,7 @@ final class HubPage: NSObject {
     @ObservationIgnored let webView: WKWebView
     @ObservationIgnored weak var owner: HubPageOwner?
     @ObservationIgnored private let probe: HubProbe
+    @ObservationIgnored var pendingNotice: URL?
     @ObservationIgnored private var checking: Task<Void, Never>?
     @ObservationIgnored private var lastShown: Bool?
 
@@ -86,10 +87,22 @@ final class HubPage: NSObject {
             switch result {
             case .hub, .legacy:
                 self.phase = .loading
-                self.webView.load(URLRequest(url: address.root))
+                self.webView.load(URLRequest(url: self.pendingNotice ?? address.root))
+                self.pendingNotice = nil
             default:
                 self.phase = .failed(result)
             }
+        }
+    }
+
+    func openNotification(_ path: String?) {
+        pendingNotice = Navigation.noticeURL(path, hub: address)
+        switch phase {
+        case .failed: start()
+        case .checking: break // The hub must answer its probe first.
+        case .ready, .loading:
+            webView.load(URLRequest(url: pendingNotice ?? address.root))
+            pendingNotice = nil
         }
     }
 

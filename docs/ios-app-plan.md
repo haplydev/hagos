@@ -6,12 +6,12 @@ A **hub** is one machine whose watch service serves `hagos phone`. Its fleet alr
 
 **First usable version.** Add two hubs, switch, read and reply, even if one hub runs today's Hagos. This works without a push key or a change to who can get in. Test it before taking on notifications, the badge or a hosted service.
 
-**Built so far** (2026-12-12): the first usable version, in `ios/` ([README](../ios/README.md)). Add by QR or paste with the address checks and probe below, the hub list (rename, remove, pending and older hubs), one web view and data store per hub, the native bar for pages without the bridge, the navigation rules, and the bridge with `hello`, `switcher`, `haptic` and `{visible}`. On the hub: `GET /api/hub` (outside the node API's mux), and in `phone/src/main.tsx` a floating bar at the bottom in place of the header (the Hubs button with the hub's name, and More), polling that stops while hidden, and no Web Push in the app. Tested in Go, headless Chrome (`shell_browser_test.go`) and Swift unit tests. TestFlight builds go out with fastlane, as in Sillyfie (team `E898QEXY2Z`, `dev.hagos.ios`; see the README). Not done: step 1 on a real phone, `count`, `push` and everything under Notifications and Counts, `phone_dir`.
+**Built so far** (2026-12-12): the first usable version, in `ios/` ([README](../ios/README.md)). Add by QR or paste with the address checks and probe below, the hub list (rename, remove, pending and older hubs), one web view and data store per hub, the native bar for pages without the bridge, the navigation rules, and the bridge with `hello`, `switcher`, `haptic` and `{visible}`. On the hub: `GET /api/hub` (outside the node API's mux), and in `phone/src/main.tsx` a floating bar at the bottom in place of the header (the Hubs button with the hub's name, and More), polling that stops while hidden, and no Web Push in the app. Tested in Go, headless Chrome (`shell_browser_test.go`) and Swift unit tests. TestFlight builds go out with fastlane, as in Sillyfie (team `E898QEXY2Z`, `dev.hagos.ios`; see the README). The [native notification controls](local-names-and-phone.md#notifications-on-iphone-and-ipad) now live in the Hubs sheet. Device delivery, `count`, the badge and `phone_dir` still need work or verification.
 
 ## Today
 
 - `hagos phone` puts the web app (`phone/index.html`, embedded in the binary) on the tailnet at `https://<host>.<tailnet>.ts.net:8400`. You add it to the home screen. Only your own Tailscale user gets in (`Tailscale-User-Login`, behind the path key).
-- Notifications are Web Push, encrypted for the phone (`internal/phone/webpush.go`).
+- The Home Screen app uses Web Push (`internal/phone/webpush.go`). Native builds with the push entitlement use APNs (`internal/phone/apnssend.go`).
 - Two hubs means two icons on the home screen, notifications that look the same, and no one place that says which hub needs you.
 - Each hub has its own origin and sends `X-Frame-Options: DENY`. The switcher must live outside the pages.
 
@@ -73,7 +73,7 @@ The page calls `window.webkit?.messageHandlers?.hagos?.postMessage({type, ...})`
 |---|---|
 | `hello` | `{version: 1, features, visible, hub: {name}}` and this hub's bell state when supported |
 | `switcher` | Show the native sheet. Return no hub list or selection. |
-| `push` | Open the native bell controls for this hub. Return status and optional `paused`, with no IDs, keys or tokens. |
+| `push` (proposed) | The native Hubs sheet already offers the bell. A future shortcut could open it from the web page. |
 | `count` | Update this hub's summary from a successful state refresh. |
 | `haptic` | A light tick in place of the hidden switch trick. |
 
@@ -93,7 +93,7 @@ The app sends `hagos-shell` events with `{visible}`, `{open: "#a/..."}` or an up
 
 One person runs the app and owns the hubs. Each trusted hub sends directly to Apple. A hub with the signing key can send alerts as this app. Prefer a [topic-specific key](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns) limited to this app and environment. A public build needs a different arrangement, such as a relay on hagos.dev.
 
-Run this proposed command once per environment on each hub.
+Run this command once per environment on each hub.
 
 ```sh
 hagos phone apns --env sandbox --key-id KEY_ID --team-id TEAM_ID --bundle-id dev.hagos.ios AuthKey.p8
@@ -107,12 +107,11 @@ iOS permission is app-wide. **Opt in separately on each hub** from a native conf
 
 ### One registration per phone and hub
 
-The app creates a random registration UUID and a random 32-byte key per hub. Save them before sending. Use the same lowercase UUID string throughout. Native code alone sends the token and key over HTTPS. The same device token can identify this installation to both hubs. Never expose it as a pause endpoint to JavaScript.
+The app creates a random registration UUID and a random 32-byte key per hub. Save them before sending. The shared Keychain item holds both the key and the local hub name. Use the same lowercase UUID string throughout. Native code alone sends the token and key over HTTPS. The same device token can identify this installation to both hubs. Never expose it as a pause endpoint to JavaScript.
 
 | New JSON POST | Request and result |
 |---|---|
-| `/api/push/apns` | `{id, revision, token, key, env, bundleID}`. Require a valid UUID, positive revision, nonempty variable-length hex token, base64url key of the right size and configured environment/topic. Return the current pause. |
-| `/api/push/apns/pause` | `{id, until}` with the existing bell’s RFC 3339 time or empty string to resume. Return `{paused}` as Web Push does. |
+| `/api/push/apns` | `{id, revision, token, key, env, bundleID, events, paused?}`. Each revision includes all choices (`blocked`, `done`, `review`, `other`) and the optional RFC 3339 pause. Omitting the pause resumes. Return `{"ok": true}`. |
 | `/api/push/apns/remove` | `{id}`. Removing an absent registration succeeds. Never remove by token alone. |
 
 - **Retry or rotate.** Serialize changes per hub. Persist a higher revision for each new registration and reuse it for an identical retry. Ignore stale updates and reject conflicting data at the same revision. Replace the token in place and keep the pause, including “until I turn them on”. Retry only the latest pending state on reconnect. When a reinstall registers the same environment, bundle ID and token, retire the old ID in the same write.
@@ -127,7 +126,7 @@ The app creates a random registration UUID and a random 32-byte key per hub. Sav
 
 - Encrypt UTF-8 JSON containing title, body and optional path and summary with AES-256-GCM. Authenticate the exact UTF-8 string `hagos:1:<id>` as additional data. `e` is unpadded base64url of a fresh random 12-byte nonce, ciphertext and 16-byte tag in [CryptoKit order](https://developer.apple.com/documentation/cryptokit/aes/gcm/sealedbox/combined). Apple sees the envelope, token, topic, timing and size. The hub name, tailnet, count and agent text stay inside the encryption or on the phone.
 - Measure the **final JSON** against [APNs' 4096-byte limit](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns). In a Go-to-CryptoKit check, a 3000-byte ASCII body (allowed by `pluginpage.go`) with a Unicode title, remote pane path and summary made a 4403-byte envelope. Shorten text at character boundaries and recheck. Drop an oversized path whole. Fall back to a small encrypted notice, never plaintext. Keep Web Push sizing independent.
-- Give the app and `HagosNotify` a shared Keychain access group for keys ([after first unlock, this device only](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly)). Use the App Group for the ID-to-name mapping and counts. The [notification service extension](https://developer.apple.com/documentation/usernotifications/modifying-content-in-newly-delivered-notifications) decrypts locally, adds the local name as subtitle and completes exactly once. On timeout, missing key, removed ID, unknown version or failed authentication return the generic alert. No network call. Respect notification preview settings.
+- Give the app and `HagosNotify` a shared Keychain access group for keys ([after first unlock, this device only](https://developer.apple.com/documentation/security/ksecattraccessibleafterfirstunlockthisdeviceonly)). The local name is in Keychain alongside the key. Counts would need an App Group. The [notification service extension](https://developer.apple.com/documentation/usernotifications/modifying-content-in-newly-delivered-notifications) decrypts locally, adds the local name as subtitle and completes exactly once. On timeout, missing key, removed ID, unknown version or failed authentication return the generic alert. No network call. Respect notification preview settings.
 
 ### Delivery and failures
 
@@ -139,7 +138,7 @@ The app creates a random registration UUID and a random 32-byte key per hub. Sav
 
 Carry the actual pane from `watch.go`. For a remote agent use `ra.Pane + "@" + st.Machine.Name`, as in `internal/phone/remote.go`. Encode the whole value once, e.g. `#a/w12%3Ap34%40vm-1`. Keep the separate name for `hagos go` on the Mac. When a notice has neither a visible agent nor a plugin page, open that hub's home page.
 
-Today `RemoteNotifier.Tick` calls `WebPush` and, when the user is present, `Notify`, which calls `phone.Notify` again. Give the phone a single callback carrying the path. Keep the Mac alert and plugin event separate. Test one push per subscription both away and present.
+`RemoteNotifier.Tick` uses a single `Phone` callback carrying the event and pane. The Mac alert and plugin event are separate, so a phone gets one alert both away and present.
 
 On a tap, look up the key by `h` and verify and decrypt the envelope again in the app, even on cold start. Select the matching hub and wait for its view to be ready. Keep a pending destination tied to that hub through a tailnet switch. Cancel it if the user switches away. If the ID is gone or authentication fails, show Hubs. A tap only navigates.
 

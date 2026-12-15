@@ -17,9 +17,10 @@ type HubInfo struct {
 	Name    string `json:"name"`    // a name to suggest; "" means use the host
 	Version string `json:"version"` // for diagnostics only
 	// Features are what this hub can do for the app beyond the web page,
-	// like "summary" and "apns-v1" once they are built. The app ignores
+	// like "apns-v1". The app ignores
 	// those it does not know.
-	Features []string `json:"features"`
+	Features []string          `json:"features"`
+	APNS     map[string]string `json:"apns,omitempty"`
 }
 
 // maxHubName is how long a hub's name may be, in characters.
@@ -29,6 +30,8 @@ const maxHubName = 40
 // not the node API, which serves Mux under /v1/phone/ to other hubs.
 func (rm *Server) hubRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/hub", rm.handleHub)
+	m.HandleFunc("POST /api/push/apns", registerDevice)
+	m.HandleFunc("POST /api/push/apns/remove", removeDevice)
 }
 
 func (rm *Server) handleHub(w http.ResponseWriter, r *http.Request) {
@@ -37,7 +40,11 @@ func (rm *Server) handleHub(w http.ResponseWriter, r *http.Request) {
 		name = hubName(rm.deps.Name())
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(HubInfo{App: "hagos", Name: name, Version: rm.deps.Version, Features: []string{}})
+	info := HubInfo{App: "hagos", Name: name, Version: rm.deps.Version, Features: []string{}, APNS: APNSTopics(nil)}
+	if len(info.APNS) > 0 {
+		info.Features = append(info.Features, "apns-v1")
+	}
+	_ = json.NewEncoder(w).Encode(info)
 }
 
 // hubName is s as one line of plain text of at most maxHubName characters:

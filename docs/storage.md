@@ -40,13 +40,16 @@ That is all. Everything else is files.
 | `fleet/pools.json`, `fleet/wip.json`, `fleet/invites.json`, `fleet/members/` | fleet | watch, CLI | atomic write, `members.lock` |
 | `shares/*.json` | each shared worktree's tailnet port and app port, set at share time | `hagos share`, unshare, destroy | atomic write; one file per worktree |
 | `fleet-names.json` | which member owns each app name on the hub | watch | atomic write |
-| `web-push.json`, `vapid.pem` | phone push | phone | files |
+| `web-push.json`, `vapid.pem` | Home Screen Web Push | phone | files |
+| `apns.json` | native push tokens, encryption keys, event choices, pauses and retired IDs | watch, CLI | `apns.json.lock`, atomic write, 0600 |
 | `hook-token`, `phone-key`, `ca/` | secrets and the local CA | CLI | files, 0600 |
 | `archive/` (4.6 MB) | a record of each removed worktree | gc, destroy | folders |
 | `transcripts/` (2.8 GB) | a copy of every agent session log, kept for good; `machines/<name>/` on a hub | watch, gc, destroy, `hagos transcripts sync`, a hub's fetch | `transcripts/.lock` (flock), one fetch per machine (`machines/.<name>.lock`); only appended to |
 | `phone-photos/` | photos from the phone | phone | files |
 | `watch.lock`, `start.lock` | one watch at a time, one start at a time | | flock |
 | `plugins/<name>/` (88 MB, mostly digest pages) | each plugin's own state | the plugin's own binary | each plugin has its own lock |
+
+The hub keeps the Apple signing keys and IDs in `~/.config/hagos/apns-production.json` and `apns-sandbox.json` (or under `$XDG_CONFIG_HOME/hagos`). `hagos phone apns` replaces each file atomically with mode 0600. These files stay out of configuration exports and fleet sync.
 
 Also files, and they should stay files:
 

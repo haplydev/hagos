@@ -72,6 +72,7 @@ hagos ask "where is auth?"     # answer a question across all your repos ([plugi
 hagos "is this still needed?"  # a question: answered without a worktree; d starts work on it
 hagos share eng-123            # open its app to your tailnet, with a QR code
 hagos phone                    # the phone app: see agents, reply, start new work
+hagos phone apns --help        # set up native alerts for iPhone and iPad
 hagos https://x.slack.com/archives/...  # a Slack thread, with the Slack plugin (👀 on a post does the same)
 hagos plugin whiteboard board eng-123  # the agent explains its change on Whiteboard
 hagos watch --install          # notifications + local names, runs at login

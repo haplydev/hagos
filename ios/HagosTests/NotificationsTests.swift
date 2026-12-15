@@ -1,0 +1,107 @@
+import Foundation
+import Testing
+@testable import Hagos
+
+private final class FixtureBundle {}
+
+@MainActor
+struct NotificationsTests {
+    let address = try! HubAddress.parse("https://work.tail1.ts.net:8400")
+    let other = try! HubAddress.parse("https://home.tail2.ts.net:8400")
+
+    @Test func decryptHubAlert() throws {
+        let url = try #require(Bundle(for: FixtureBundle.self).url(forResource: "push", withExtension: "json"))
+        let data = try Data(contentsOf: url)
+        var info = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let secret = PushSecret(name: "Work", key: Data(repeating: 0, count: 32))
+        let message = try #require(PushMessage.open(info) { _ in secret })
+        #expect(message.name == "Work")
+        #expect(message.content.title == "Privat 🔔")
+        #expect(message.content.body == "Ready")
+        #expect(message.content.path == "#a/w1%3Ap3%40work")
+        #expect(PushMessage.open(info) { _ in nil } == nil)
+        info["v"] = 2
+        #expect(PushMessage.open(info) { _ in secret } == nil)
+        info["v"] = 1
+        info["h"] = UUID().uuidString.lowercased()
+        #expect(PushMessage.open(info) { _ in secret } == nil)
+        info["h"] = message.id
+        let encoded = try #require(info["e"] as? String)
+        info["e"] = "A" + encoded.dropFirst()
+        #expect(PushMessage.open(info) { _ in secret } == nil)
+    }
+
+    @Test func onlyKnownNotificationDestinations() {
+        for path in ["#a/w1%3Ap3%40work", "api/plugins/digest/2026-12-10/", "#repeat/abc123"] {
+            #expect(Navigation.noticeURL(path, hub: address).absoluteString == address.origin + "/" + path)
+        }
+        for path in ["//other.example", "https://outside.net/", "api/start", "#a/", "#a/p/q", "#a/%ZZ",
+                     "api/plugins/a/../start", "api/plugins/a/%2e%2E", "api/plugins/a%2Fb/test",
+                     "api/plugins/a/%255C", "api/plugins/a/q?x=1", "#a/a%23b"] {
+            #expect(Navigation.noticeURL(path, hub: address) == address.root)
+        }
+    }
+
+    @Test func pauseThroughRestartAndOfflineRemoval() {
+        let suite = "hagos-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HubStore(defaults: defaults)
+        let work = store.add(address, name: "Work")
+        let home = store.add(other, name: "Home")
+        var settings = AlertSettings()
+        settings.paused = .distantFuture
+        settings.events = [.blocked]
+        store.setAlerts(work.id, settings)
+        store.setAlerts(home.id, AlertSettings())
+        let again = HubStore(defaults: defaults)
+        #expect(again.hub(work.id)?.alerts == settings)
+        #expect(again.hub(home.id)?.alerts?.paused == nil)
+        again.remove(work.id)
+        let replacement = again.add(address, name: "Work")
+        #expect(replacement.alerts == nil)
+        again.setAlerts(replacement.id, AlertSettings())
+        let reloaded = HubStore(defaults: defaults)
+        #expect(reloaded.retired == [settings.id: address])
+        #expect(reloaded.hub(replacement.id)?.alerts?.id != settings.id)
+        reloaded.removedRegistration(settings.id)
+        #expect(HubStore(defaults: defaults).retired.isEmpty)
+    }
+
+    @Test func morningIsNextLocalEight() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Oslo"))
+        let start = try #require(calendar.date(from: DateComponents(year: 2026, month: 3, day: 28, hour: 8)))
+        #expect(AlertSettings.morning(after: start.addingTimeInterval(-1), calendar: calendar) == start)
+        #expect(AlertSettings.morning(after: start, calendar: calendar) == start.addingTimeInterval(23 * 3600))
+    }
+
+    @Test func registerWithMatchedHub() async throws {
+        let hub = address
+        let probe = HubProbe { request in
+            let url = try #require(request.url)
+            #expect(url.host == hub.host)
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                           headerFields: ["Content-Type": "application/json"])!
+            if url.path == "/api/hub" {
+                return (Data(#"{"app":"hagos","features":["apns-v1"],"apns":{"sandbox":"dev.hagos.ios"}}"#.utf8), response)
+            }
+            #expect(url.path == "/api/push/apns")
+            #expect(request.httpMethod == "POST")
+            #expect(!request.httpShouldHandleCookies)
+            let body = try #require(request.httpBody)
+            let obj = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+            #expect(obj["events"] as? [String] == ["blocked", "review"])
+            #expect(obj["token"] as? String == "fa21")
+            #expect(obj["key"] as? String == String(repeating: "A", count: 43))
+            #expect(obj["paused"] as? String == "1970-01-01T01:00:00Z")
+            return (Data(#"{"ok":true}"#.utf8), response)
+        }
+        let client = PushClient(probe: probe, env: "sandbox", bundleID: "dev.hagos.ios")
+        try await client.check(address)
+        let settings = AlertSettings(revision: 2, events: [.blocked, .review], paused: Date(timeIntervalSince1970: 3600))
+        try await client.register(settings, token: "fa21", secret: PushSecret(name: "Work", key: Data(repeating: 0, count: 32)), at: address)
+        let otherBuild = PushClient(probe: probe, env: "production", bundleID: "dev.hagos.ios")
+        await #expect(throws: PushClient.Problem.self) { try await otherBuild.check(address) }
+    }
+}

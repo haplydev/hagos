@@ -5,6 +5,7 @@ nonisolated struct HubInfo: Equatable, Sendable {
     var name: String
     var version: String
     var features: [String]
+    var apns: [String: String] = [:]
 }
 
 /// What the app learned when it asked a hub who it is.
@@ -99,7 +100,8 @@ nonisolated struct HubProbe: Sendable {
               obj["app"] as? String == "hagos" else { return nil }
         let features = (obj["features"] as? [Any] ?? []).compactMap { $0 as? String }.filter { $0.count <= 40 }.prefix(64)
         let version = (obj["version"] as? String).map { plainText($0, max: 80) } ?? ""
-        return HubInfo(name: plainText(obj["name"] as? String ?? "", max: 40), version: version, features: Array(features))
+        return HubInfo(name: plainText(obj["name"] as? String ?? "", max: 40), version: version, features: Array(features),
+                       apns: obj["apns"] as? [String: String] ?? [:])
     }
 
     static func isHagosManifest(_ data: Data) -> Bool {

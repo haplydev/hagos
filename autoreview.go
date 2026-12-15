@@ -95,21 +95,21 @@ func (a *app) reviewFinished(w mux.Workspace, label string) {
 	n, err := countFindings(t.path)
 	switch {
 	case err != nil:
-		a.tell(label+" review finished", "No review file was written. Check the review tab.", "Ping", name)
+		tellReview(label+" review finished", "No review file was written. Check the review tab.", "Ping", name)
 	case n == 0:
-		a.tell(label+" review is clean", "No findings.", "Glass", name)
+		tellReview(label+" review is clean", "No findings.", "Glass", name)
 	case !auto:
-		a.tell(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "Read them with: hagos review "+name+" --show", "Glass", name)
+		tellReview(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "Read them with: hagos review "+name+" --show", "Glass", name)
 	default:
 		author := a.authorAgent(t, "")
 		if author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") {
 			if a.sendFindings(t, author) == nil {
-				a.tell(fmt.Sprintf("%s review: %s, sent to the agent", label, config.Plural(n, "finding")), "It is fixing them now.", "Glass", name)
+				tellReview(fmt.Sprintf("%s review: %s, sent to the agent", label, config.Plural(n, "finding")), "It is fixing them now.", "Glass", name)
 				return
 			}
 		}
 		st.SendWaiting = true
-		a.tell(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "They go to the agent when it is free.", "Glass", name)
+		tellReview(fmt.Sprintf("%s review: %s", label, config.Plural(n, "finding")), "They go to the agent when it is free.", "Glass", name)
 	}
 }
 
@@ -159,7 +159,7 @@ func (a *app) autoReview(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			if a.sendFindings(t, author) == nil {
 				st.SendWaiting = false
 				saveAuto(t.path, st)
-				a.tell(label+" review sent to the agent", "It is fixing the findings now.", "Glass", filepath.Base(t.path))
+				tellReview(label+" review sent to the agent", "It is fixing the findings now.", "Glass", filepath.Base(t.path))
 			}
 			continue
 		}
@@ -174,7 +174,7 @@ func (a *app) autoReview(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			if !st.LimitNotified {
 				st.LimitNotified = true
 				saveAuto(t.path, st)
-				a.tell(label+" auto review paused", fmt.Sprintf("After %d rounds. Run hagos review %s yourself.", st.Rounds, filepath.Base(t.path)), "Ping", filepath.Base(t.path))
+				tellReview(label+" auto review paused", fmt.Sprintf("After %d rounds. Run hagos review %s yourself.", st.Rounds, filepath.Base(t.path)), "Ping", filepath.Base(t.path))
 			}
 			continue
 		}
@@ -191,6 +191,11 @@ func (a *app) autoReview(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 		saveAuto(t.path, st)
 		fmt.Printf("%s  %s: auto review %d started (%s)\n", time.Now().Format("15:04:05"), label, st.Rounds, rv.kind)
 	}
+}
+
+func tellReview(title, body, sound, target string) {
+	fmt.Printf("%s  %s (%s)\n", time.Now().Format("15:04:05"), title, body)
+	notifyAgent("review", "", title, body, sound, target)
 }
 
 // tell logs and shows a notification that jumps to the worktree on click.

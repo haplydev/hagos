@@ -432,3 +432,29 @@ esac
 		t.Errorf("-n = %+v, %v; want no claim", p, err)
 	}
 }
+
+func TestPhoneNotificationPresentAndAway(t *testing.T) {
+	for _, away := range []bool{true, false} {
+		var got []string
+		desktop := 0
+		rn := NewRemoteNotifier(NotifyCallbacks{
+			Phone:    func(event, pane, title, body string) { got = append(got, event+" "+pane) },
+			Notify:   func(string, string, string, string) { desktop++ },
+			UserAway: func() bool { return away },
+		})
+		tick := func(status string, review bool) {
+			a := RemoteAgent{Pane: "w1:p3", Name: "branch", Kind: "claude", Status: status, Review: review}
+			rn.Tick([]MachineState{{Machine: Machine{Name: "work"}, Online: true, Event: NodeEvent{Agents: []RemoteAgent{a}}}})
+		}
+		tick("working", false)
+		tick("blocked", false)
+		tick("working", false)
+		tick("done", false)
+		tick("working", true)
+		tick("done", true)
+		if !reflect.DeepEqual(got, []string{"blocked w1:p3@work", "done w1:p3@work", "review w1:p3@work"}) ||
+			away && desktop != 0 || !away && desktop != 3 {
+			t.Errorf("away=%v, phone %v, desktop %d", away, got, desktop)
+		}
+	}
+}

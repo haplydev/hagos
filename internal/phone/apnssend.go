@@ -1,0 +1,247 @@
+package phone
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdsa"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/haplydev/hagos/internal/config"
+)
+
+// Apple sees a generic fallback and an opaque registration ID. Only the
+// notification extension and app have the key for the text and destination.
+type notice struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	Path  string `json:"path,omitempty"`
+}
+
+func envelope(d device, msg notice) ([]byte, error) {
+	key, err := unb64(d.Key)
+	if err != nil {
+		return nil, err
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCMWithRandomNonce(block)
+	if err != nil {
+		return nil, err
+	}
+	if len(msg.Path) > 1500 {
+		msg.Path = ""
+	}
+	msg.Title = config.Truncate(msg.Title, 256)
+	msg.Body = config.Truncate(msg.Body, 3000)
+	for {
+		plain, _ := json.Marshal(msg)
+		sealed := gcm.Seal(nil, nil, plain, []byte("hagos:1:"+d.ID))
+		out, _ := json.Marshal(map[string]any{
+			"aps": map[string]any{
+				"alert":     map[string]string{"title": "Hagos", "body": "Open to see"},
+				"thread-id": d.ID, "mutable-content": 1, "sound": "default",
+			},
+			"v": 1, "h": d.ID, "e": b64(sealed),
+		})
+		if len(out) <= 4096 {
+			return out, nil
+		}
+		switch {
+		case len(msg.Body) > 64:
+			msg.Body = config.Truncate(msg.Body, len([]rune(msg.Body))/2+1)
+		case msg.Path != "":
+			msg.Path = ""
+		default:
+			msg = notice{Title: "Hagos", Body: "Open to see"}
+		}
+	}
+}
+
+type provider struct {
+	cfg    APNSConfig
+	key    *ecdsa.PrivateKey
+	client *http.Client
+	mu     sync.Mutex
+	jwt    string
+	issued time.Time
+}
+
+var providers = struct {
+	sync.Mutex
+	m map[string]*provider
+}{m: make(map[string]*provider)}
+
+// Reuse connections only within one environment and signing key. Reload
+// the small credential file between sends so rotation needs no restart.
+func apnsProvider(env string) (*provider, error) {
+	providers.Lock()
+	defer providers.Unlock()
+	cfg, err := readAPNSConfig(env)
+	if old := providers.m[env]; old != nil {
+		if err == nil && old.cfg == cfg {
+			return old, nil
+		}
+		old.client.CloseIdleConnections()
+		delete(providers.m, env)
+	}
+	if err != nil {
+		return nil, err
+	}
+	key, err := cfg.signingKey()
+	if err != nil {
+		return nil, err
+	}
+	protocols := new(http.Protocols)
+	protocols.SetHTTP2(true)
+	client := &http.Client{
+		Transport:     &http.Transport{Protocols: protocols, IdleConnTimeout: 90 * time.Second},
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	p := &provider{cfg: cfg, key: key, client: client}
+	providers.m[env] = p
+	return p, nil
+}
+
+func (p *provider) bearer(now time.Time) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.jwt != "" && !now.Before(p.issued) && now.Sub(p.issued) < 30*time.Minute {
+		return p.jwt, nil
+	}
+	header, _ := json.Marshal(map[string]string{"alg": "ES256", "kid": p.cfg.KeyID})
+	claims, _ := json.Marshal(map[string]any{"iss": p.cfg.TeamID, "iat": now.Unix()})
+	signed := b64(header) + "." + b64(claims)
+	sum := sha256.Sum256([]byte(signed))
+	r, s, err := ecdsa.Sign(rand.Reader, p.key, sum[:])
+	if err != nil {
+		return "", err
+	}
+	sig := make([]byte, 64)
+	r.FillBytes(sig[:32])
+	s.FillBytes(sig[32:])
+	p.jwt = signed + "." + b64(sig)
+	p.issued = now
+	return p.jwt, nil
+}
+
+func (p *provider) send(d device, msg notice, now time.Time) error {
+	if p.cfg.BundleID != d.BundleID || p.cfg.Env != d.Env {
+		return errors.New("check the APNs environment and bundle ID on the hub")
+	}
+	data, err := envelope(d, msg)
+	if err != nil {
+		return err
+	}
+	bearer, err := p.bearer(now)
+	if err != nil {
+		return err
+	}
+	host := "api.push.apple.com"
+	if d.Env == "sandbox" {
+		host = "api.sandbox.push.apple.com"
+	}
+	req, err := http.NewRequest(http.MethodPost, "https://"+host+"/3/device/"+d.Token, bytes.NewReader(data))
+	if err != nil {
+		return errors.New("invalid APNs request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("apns-topic", d.BundleID)
+	req.Header.Set("apns-push-type", "alert")
+	req.Header.Set("apns-expiration", strconv.FormatInt(now.Add(5*time.Minute).Unix(), 10))
+	req.Header.Set("Authorization", "bearer "+bearer)
+	resp, err := p.client.Do(req)
+	// A url.Error contains the device token. Never log it.
+	if err != nil {
+		return errors.New("could not reach Apple, check the hub's connection")
+	}
+	defer resp.Body.Close()
+	var failure struct {
+		Reason    string
+		Timestamp int64
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&failure)
+	switch {
+	case resp.StatusCode == http.StatusOK:
+		return nil
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return d.suspend(now.Add(time.Minute))
+	case resp.StatusCode == http.StatusGone:
+		if failure.Timestamp >= d.Updated.UnixMilli() {
+			return d.suspend(time.Time{})
+		}
+		return nil
+	case failure.Reason == "BadDeviceToken" || failure.Reason == "DeviceTokenNotForTopic":
+		if err := d.suspend(time.Time{}); err != nil {
+			return err
+		}
+		return errors.New("device suspended, check the build's environment and bundle ID and reopen Hagos")
+	default:
+		return fmt.Errorf("Apple returned HTTP %d, check APNs credentials and connectivity", resp.StatusCode)
+	}
+}
+
+// Ignore late failures for an old token, registration or settings revision.
+func (d device) suspend(until time.Time) error {
+	return editDevices(func(all devices) error {
+		cur := all[d.ID]
+		if cur != nil && cur.Revision == d.Revision && cur.Token == d.Token && cur.BundleID == d.BundleID && cur.Env == d.Env {
+			if until.IsZero() {
+				cur.Suspended = true
+			} else {
+				cur.RetryAfter = until
+			}
+		}
+		return nil
+	})
+}
+
+func (d *device) accepts(event string, now time.Time) bool {
+	return d != nil && !d.Suspended && !d.Paused.After(now) && !d.RetryAfter.After(now) && slices.Contains(d.Events, event)
+}
+
+var activePushes = make(chan struct{}, 8)
+
+func notifyAPNS(event string, msg notice) {
+	all, err := loadDevices()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "APNs:", err)
+		return
+	}
+	now := time.Now()
+	for _, d := range all {
+		if !d.accepts(event, now) {
+			continue
+		}
+		pushes.Go(func() {
+			select {
+			case activePushes <- struct{}{}:
+				defer func() { <-activePushes }()
+			case <-time.After(10 * time.Second):
+				fmt.Fprintln(os.Stderr, "APNs: timed out waiting to send")
+				return
+			}
+			p, err := apnsProvider(d.Env)
+			if err == nil {
+				err = p.send(*d, msg, now)
+			}
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				fmt.Fprintln(os.Stderr, "APNs:", err)
+			}
+		})
+	}
+}

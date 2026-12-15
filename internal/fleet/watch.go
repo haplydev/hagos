@@ -784,7 +784,7 @@ func saveOwners(owners map[string]string) {
 // NotifyCallbacks provides explicit notification hooks for RemoteNotifier.
 type NotifyCallbacks struct {
 	AgentEvent func(typ, machine string, wt RemoteWorktree, kind string)
-	WebPush    func(title, body string)
+	Phone      func(event, pane, title, body string)
 	EmitNotify func(title, body string)
 	Notify     func(title, body, sound, agent string)
 	UserAway   func() bool
@@ -925,8 +925,19 @@ func (rn *RemoteNotifier) Tick(states []MachineState) {
 				body = ra.Stuck + " · " + body
 			}
 			fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
-			if rn.cb.WebPush != nil {
-				rn.cb.WebPush(name+" "+title, body)
+			if rn.cb.Phone != nil {
+				event := AgentEventType(old, ra.Status)
+				switch {
+				case ra.Review:
+					event = "review"
+				case title == PlanReadyTitle || title == StuckTitle:
+					event = "blocked"
+				}
+				pane := ra.Pane
+				if pane != "" {
+					pane += "@" + st.Machine.Name
+				}
+				rn.cb.Phone(event, pane, name+" "+title, body)
 			}
 			if !asked {
 				away, asked = userAway(), true

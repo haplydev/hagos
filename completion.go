@@ -347,7 +347,7 @@ _hagos() {
         completion)
           _arguments '1:shell:(zsh)' ;;
         phone)
-          _arguments '1:action:((off\:"take the phone app off the tailnet"))' ;;
+          _arguments '1:action:((off\:"take the phone app off the tailnet" apns\:"configure native iOS notifications"))' ;;
         logs)
           _arguments '--on[run on another machine]:machine:_hag_machines' '(-f --follow)'{-f,--follow}'[print new lines as they come]' '--all[the whole log]' '1:log:((watch\:"the watch service (the default)" usage\:"the usage proxy" destroy\:"destroys run in the background"))' ;;
         hooks)

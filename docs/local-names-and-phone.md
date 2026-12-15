@@ -70,7 +70,29 @@ The screen of an agent comes to the app as lines of text with colors, not as HTM
 
 **Share sheet and Siri.** A Shortcut can start work from the Linear or Sentry app: "Receive text and URLs from Share Sheet", then "Get Contents of URL" with `https://<mac>.<tailnet>.ts.net:8400/api/start`, method POST, request body JSON with `text` = Shortcut Input (and `repo` to pick one, `harness`, `model`, `effort`, `ship` = true to open a PR when done), then "Show Result". For ideas: "Dictate Text", then the same "Get Contents of URL" with `/api/drafts` and `text` = Dictated Text saves a [draft](loops-and-queue.md#drafts). Name the Shortcut "New idea", and "Hey Siri, new idea" writes it down without opening anything.
 
-**The iOS app** (`ios/`, not in the App Store yet; build it with Xcode). For iPhone and iPad, on iOS and iPadOS 17.5 or newer. One app for more than one hub, like a work Mac and a home Mac. Add each hub once: scan the QR code `hagos phone` prints, or paste its address. The app asks the hub who it is (`GET /api/hub`) and shows the full address before it adds it. Each hub's own phone app shows inside it, with its own sign-in, drafts and history, so `make install` on the Mac updates its screens without a new iOS build. In the app the page has no header: a small floating button at the bottom, with the hub's name, switches between hubs, and **⋯** next to it has the plugins' pages, reload and the theme. A hub with an older Hagos, or a plugin's page, has a slim bar at the top with **Hubs** instead. A hub you switched away from stops polling. Links to other sites open in the app that claims them, like a PR in the GitHub app, else in Safari's sheet. Links on a plugin's page always open in Safari's sheet. No notifications in the app yet: keep the Home Screen app for those. The plan, and what comes next, is in [ios-app-plan.md](ios-app-plan.md); how to build it is in [ios/README.md](../ios/README.md).
+**The iOS app** (`ios/`, not in the App Store yet; build it with Xcode). For iPhone and iPad, on iOS and iPadOS 17.5 or newer. One app for more than one hub, like a work Mac and a home Mac. Add each hub once: scan the QR code `hagos phone` prints, or paste its address. The app asks the hub who it is (`GET /api/hub`) and shows the full address before it adds it. Each hub's own phone app shows inside it, with its own sign-in, drafts and history, so `make install` on the Mac updates its screens without a new iOS build. In the app the page has no header: a small floating button at the bottom, with the hub's name, switches between hubs, and **⋯** next to it has the plugins' pages, reload and the theme. A hub with an older Hagos, or a plugin's page, has a slim bar at the top with **Hubs** instead. A hub you switched away from stops polling. Links to other sites open in the app that claims them, like a PR in the GitHub app, else in Safari's sheet. Links on a plugin's page always open in Safari's sheet. To manage native alerts, open **Hubs** and tap the bell next to a hub. The plan, and what comes next, is in [ios-app-plan.md](ios-app-plan.md); how to build it is in [ios/README.md](../ios/README.md).
+
+### Notifications on iPhone and iPad
+
+In **Hubs**, tap the bell beside the hub name. Check its address, tap **Turn on notifications**, then allow alerts in iOS. If you denied permission, use **Open Settings**. Each device opts in separately for each hub.
+
+- Choose **Agent needs input** (including a plan ready to approve), **Agent finished**, **Reviews**, and **Other hub and plugin alerts** (including merges and digests). All four start on.
+- **Pause notifications** for an hour, until the next 08:00 in local time, or until you tap **Resume now**. Changing a setting offline shows **Waiting to sync**. The previous settings still apply until the hub confirms the change.
+- **Turn off notifications** or remove the hub to delete its notification key from this device. If the hub is unreachable, Hagos retries when it can reach it. You may still get generic alerts until then.
+- If you enabled Web Push in the Home Screen app too, pause its bell to avoid duplicates. Its settings are separate.
+
+#### Set up a hub for Apple push notifications
+
+Use a [push-enabled iOS build](../ios/README.md#signing-for-a-phone) and update the hub and its watch service. Each trusted hub needs an Apple Push Notification service (APNs) signing key for the app. Anyone with this key can send alerts as the app. Prefer a key restricted to the app and environment. Keep it outside the repository. Use **production** for TestFlight or **sandbox** for a development build. Replace `KEY_ID` and the path with the key’s ID and file. The example uses the Hagos team and the default bundle ID `dev.hagos.ios`.
+
+```sh
+hagos phone apns --env production --team-id E898QEXY2Z --key-id KEY_ID /path/to/AuthKey.p8
+hagos doctor
+```
+
+For another app ID, pass `--bundle-id` before the file. The hub encrypts the alert text and destination for the device. Apple sees the device token, app ID, random registration ID, timing, size and a generic fallback. The notification extension decrypts the alert and adds your local hub name. Tap to open the matching hub and, when available, the agent or plugin page.
+
+Run the setup command again to rotate the key. `hagos phone apns off --env production` removes the production signing key and stops sending native alerts in that environment. Restoring the key resumes existing subscriptions. `hagos phone off` only turns off tailnet access. It leaves push delivery active.
 
 ## Mac app
 
