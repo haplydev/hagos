@@ -1,0 +1,158 @@
+:root[data-theme="eink"] {
+  color-scheme: light;
+  --bg: #fff;
+  --card: #fff;
+  --screen: #fff;
+  --soft: #ddd;
+  --text: #000;
+  --screen-text: #000;
+  --dim: #222;
+  --faint: #444;
+  --line: #777;
+  --line-strong: #000;
+  --signal: #000;
+  --blocked: #000;
+  --working: #000;
+  --done: #000;
+  --merged: #000;
+  --bad: #000;
+  --accent: #000;
+  --shadow: none;
+
+  *,
+  *::before,
+  *::after,
+  *::backdrop {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  button:active,
+  a.link:active {
+    scale: none;
+  }
+  #home > header,
+  #dock,
+  .topbar {
+    background: white;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .compose,
+  .panel {
+    border: 1px solid black;
+    box-shadow: none;
+  }
+  .compose:focus-within,
+  .replyBox:focus-within {
+    outline: 2px solid black;
+  }
+  .filters,
+  .replyBox,
+  .keyBar button,
+  #keys button {
+    background: white;
+    border: 1px solid var(--line);
+  }
+  .keyBar button:active,
+  #keys button:active {
+    background: var(--soft);
+  }
+  .filters button[aria-pressed="true"],
+  .keyboardToggle[aria-expanded="true"],
+  .composeShortcut,
+  button.primary,
+  #start,
+  #startGo,
+  #send,
+  #latest {
+    background: black;
+    color: white;
+    box-shadow: none;
+  }
+  #send:disabled {
+    background: var(--soft);
+    color: var(--faint);
+  }
+  .draft.on {
+    background: var(--soft);
+  }
+  .kind.claude {
+    color: black;
+  }
+  .counts span::before {
+    display: none;
+  }
+  .counts span {
+    gap: 4px;
+    font-size: 14px;
+  }
+  .status {
+    font-size: 14px;
+  }
+  .status.blocked,
+  .danger,
+  .changes {
+    font-weight: 750;
+  }
+  .tag {
+    background: white;
+    border: 1px solid currentColor;
+  }
+  #screen {
+    font-size: 16px;
+    border-block: 1px solid black;
+  }
+  #screen .bar {
+    box-shadow: inset 4px 0 black;
+  }
+  #screen .placeholder {
+    color: var(--dim);
+  }
+  #screen a {
+    text-decoration-color: currentColor;
+  }
+  .refresh span {
+    display: none;
+  }
+  @media (min-width: 580px) {
+    #screen {
+      font-size: 18px;
+      padding-inline: var(--gutter);
+    }
+    header .refresh {
+      width: auto;
+      padding-inline: 12px;
+      font-size: 15px;
+      font-weight: 600;
+      border-radius: 14px;
+    }
+    header .refresh span {
+      display: inline;
+    }
+  }
+  @media (max-width: 579px) {
+    /* Give the status its own row when Refresh, PR and App all need space. */
+    #agentView .topbar {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      row-gap: 0;
+      padding-top: var(--safe);
+    }
+    #agentView .topbar .fill {
+      display: contents;
+    }
+    #agentView .sub {
+      grid-column: 1 / -1;
+      grid-row: 2;
+      margin-top: 0;
+    }
+  }
+  @media (max-width: 410px) {
+    header:has(#bell.link, #conn.show) .brand {
+      font-size: 0;
+      gap: 0;
+    }
+  }
+}

@@ -14,14 +14,14 @@ import {
   LuGitBranch,
   LuShare2,
 } from "react-icons/lu";
-import { api, message, RequestError, useAction, usePoll } from "./api";
+import { api, einkPollMs, message, RequestError, useAction, usePoll } from "./api";
 import { agentLink, agentPath, store, webURL, type Agent } from "./model";
 import { Kind, PRTag, Review, Status } from "./agents";
 import { Page, back, route } from "./navigation";
 import { calm, haptic, useVisible } from "./platform";
 import { usePhotos, useTextarea } from "./photos";
 import { Zoom } from "./reader";
-import { useUI, type Option } from "./ui";
+import { RefreshButton, useHub, useUI, type Option } from "./ui";
 import keys from "./keys.json";
 
 interface Run {
@@ -56,7 +56,7 @@ function color(c?: string) {
   if (c === "screen" || c === "screen-text") return "var(--" + c + ")";
   return typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined;
 }
-function run(r: Run, i: number) {
+function run(r: Run, i: number, eink: boolean) {
   if (!r || typeof r !== "object") return null;
   const t = String(r.t ?? "");
   const text =
@@ -68,15 +68,18 @@ function run(r: Run, i: number) {
       t
     );
   if (!(r.fg || r.bg || r.b || r.i || r.u || r.s || r.dim)) return text;
+  // ANSI palettes assume a dark screen. Keep selection and inverse
+  // highlights visible on paper without letting them obscure the text.
+  const bg = color(r.bg);
   return (
     <span
       key={i}
       style={{
-        color: color(r.fg),
-        backgroundColor: color(r.bg),
+        color: eink ? undefined : color(r.fg),
+        backgroundColor: eink && bg ? "var(--soft)" : bg,
         fontWeight: r.b ? 600 : undefined,
         fontStyle: r.i ? "italic" : undefined,
-        opacity: r.dim ? 0.6 : undefined,
+        opacity: !eink && r.dim ? 0.6 : undefined,
         textDecoration: [r.u && "underline", r.s && "line-through"].filter(Boolean).join(" "),
       }}
     >
@@ -87,7 +90,15 @@ function run(r: Run, i: number) {
 
 // Even cached lines are untrusted. React escapes text, and the only
 // styles or paths a remote can supply are the ones checked here.
-const Lines = memo(function Lines({ lines, pane }: { lines: Line[]; pane: string }) {
+const Lines = memo(function Lines({
+  lines,
+  pane,
+  eink,
+}: {
+  lines: Line[];
+  pane: string;
+  eink: boolean;
+}) {
   return (
     <>
       {lines.map((l, i) => {
@@ -101,9 +112,11 @@ const Lines = memo(function Lines({ lines, pane }: { lines: Line[]; pane: string
           <div
             key={i}
             className={bar ? "bar" : undefined}
-            style={{ backgroundColor: bar, "--indent": indent + "ch" } as CSSProperties}
+            style={
+              { backgroundColor: eink ? undefined : bar, "--indent": indent + "ch" } as CSSProperties
+            }
           >
-            {Array.isArray(l.runs) && l.runs.map(run)}
+            {Array.isArray(l.runs) && l.runs.map((r, i) => run(r, i, eink))}
             {shots.length > 0 && (
               <div className="shots">
                 {shots.map((n, k) => (
@@ -129,14 +142,13 @@ export function Terminal({
   agent,
   gone,
   under,
-  refresh,
 }: {
   pane: string;
   agent?: Agent;
   gone: boolean;
   under: boolean;
-  refresh: () => Promise<void>;
 }) {
+  const { eink, refresh } = useHub();
   const [zoom, setZoom] = useState<{ src: string; alt: string }>();
   const [stick, setStick] = useState(true);
   const pre = useRef<HTMLPreElement>(null);
@@ -158,7 +170,7 @@ export function Terminal({
       }
       return data;
     },
-    () => 2500,
+    eink ? einkPollMs : 2500,
     screens.get(pane),
   );
   // A done agent's reply counts as seen once a fresh load of it is on
@@ -216,6 +228,14 @@ export function Terminal({
       }
       actions={
         <div id="aLink">
+          {eink && !gone && (
+            <RefreshButton
+              label="Refresh terminal"
+              refresh={async () => {
+                await Promise.all([screen.refresh(), refresh()]);
+              }}
+            />
+          )}
           {agent?.pr && (
             <a className="link" href={agentLink(pane) + "/pr"} aria-label="Show the PR">
               <LuGitPullRequest />
@@ -247,7 +267,7 @@ export function Terminal({
           }}
         >
           {lines?.length ? (
-            <Lines lines={lines} pane={pane} />
+            <Lines lines={lines} pane={pane} eink={eink} />
           ) : (
             <span className="placeholder">
               {!lines && !stopped ? "Loading…" : "Nothing on screen yet."}

@@ -241,7 +241,8 @@ func (a *app) phone(args []string) error {
 	}
 	url := fmt.Sprintf("https://%s:%d", host, phone.TailPort)
 	fmt.Printf("The phone app is on your tailnet at\n\n  %s\n\n%s\n", url, terminalQR(url))
-	fmt.Println("With Tailscale on, scan in Hagos for iOS or open in Safari and choose Share → Add to Home Screen.")
+	fmt.Println("With Tailscale on, open the URL in your browser or scan the code in Hagos for iOS.")
+	fmt.Println("In Safari, choose Share → Add to Home Screen. On a BOOX, choose ⋯ → Theme → E Ink.")
 	fmt.Println("Only your own Tailscale user gets in. Turn it off with: hagos phone off")
 	if !watchServiceRunning() {
 		fmt.Println("\n! The watch service runs the app, and it is not running. Start it with: hagos watch --install")

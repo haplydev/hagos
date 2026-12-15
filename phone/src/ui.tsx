@@ -1,7 +1,14 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useToast } from "@devmoods/ui";
-import { LuChevronRight, LuX, LuSearch, LuTriangleAlert } from "react-icons/lu";
-import { message } from "./api";
+import {
+  LuChevronRight,
+  LuHourglass,
+  LuRefreshCw,
+  LuX,
+  LuSearch,
+  LuTriangleAlert,
+} from "react-icons/lu";
+import { message, useAction } from "./api";
 import { calm, haptic } from "./platform";
 import type { Start, Repeat, Hub } from "./model";
 
@@ -17,11 +24,28 @@ const UI = createContext<Actions | null>(null);
 export const useUI = () => useContext(UI)!;
 export const HubContext = createContext<{
   state: Hub;
+  eink: boolean;
   refresh: () => Promise<void>;
   start: (s: Start) => void;
   newLoop: (r: Repeat) => void;
 } | null>(null);
 export const useHub = () => useContext(HubContext)!;
+
+export function RefreshButton({ label, refresh }: { label: string; refresh: () => Promise<void> }) {
+  // Only change the icon for a tap. Background polls should leave it still.
+  const action = useAction();
+  return (
+    <button
+      className="icon refresh"
+      aria-label={label}
+      disabled={action.busy}
+      onClick={() => action.run(refresh)}
+    >
+      {action.busy ? <LuHourglass /> : <LuRefreshCw />}
+      <span>Refresh</span>
+    </button>
+  );
+}
 
 export function Sheet({
   id,

@@ -39,7 +39,9 @@ export const standalone = !!(
   navigator.standalone ||
   matchMedia("(display-mode: standalone)").matches
 );
-export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const calm = () =>
+  document.documentElement.dataset.theme === "eink" ||
+  matchMedia("(prefers-reduced-motion: reduce)").matches;
 document.addEventListener("visibilitychange", emit);
 window.addEventListener("hagos-shell", (e) => {
   const v = (e as CustomEvent).detail?.visible;
