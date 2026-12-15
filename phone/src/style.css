@@ -973,6 +973,34 @@ button.primary,
 #gc {
   margin-left: auto;
 }
+#addLoop,
+.templates .link {
+  color: var(--accent);
+}
+.templates h2 {
+  margin-bottom: 0;
+}
+.templates small {
+  margin-bottom: 12px;
+}
+.templates .option {
+  padding: 5px 16px;
+  gap: 8px;
+  font-size: 15px;
+}
+.templates .option > svg:first-child {
+  color: var(--merged);
+}
+.templates .list > .link {
+  width: 100%;
+  border-radius: 0;
+}
+.templates [aria-expanded="false"] .chevron {
+  transform: none;
+}
+.templates [aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
 .loop {
   padding: 0 16px;
 }

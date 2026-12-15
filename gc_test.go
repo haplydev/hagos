@@ -17,13 +17,15 @@ import (
 )
 
 // agentMux has one workspace, on wt, with an agent in tab t1 and a
-// reviewer in tab t2. status is theirs by tab.
+// reviewer in tab t2. status is theirs by tab, and replies counts the
+// replies each has finished (as Herdr's completion_seq; 1 when not set).
 type agentMux struct {
 	mux.Mux
-	name   string
-	wt     string
-	status map[string]string
-	closed int
+	name    string
+	wt      string
+	status  map[string]string
+	replies map[string]int64
+	closed  int
 }
 
 func (m *agentMux) Name() string { return m.name }
@@ -36,7 +38,11 @@ func (m *agentMux) Workspaces() ([]mux.Workspace, error) {
 func (m *agentMux) Agents() ([]mux.Agent, error) {
 	var out []mux.Agent
 	for _, tab := range config.SortedKeys(m.status) {
-		out = append(out, mux.Agent{WorkspaceID: "w1", TabID: tab, PaneID: "p-" + tab, AgentStatus: m.status[tab]})
+		ag := mux.Agent{WorkspaceID: "w1", TabID: tab, PaneID: "p-" + tab, AgentStatus: m.status[tab], TerminalID: "term-" + tab}
+		if ag.AgentStatus == "done" || ag.AgentStatus == "idle" {
+			ag.CompletionSeq = max(1, m.replies[tab])
+		}
+		out = append(out, ag)
 	}
 	return out, nil
 }

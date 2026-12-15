@@ -88,6 +88,7 @@ const empty: Hub = {
   agents: [],
   jobs: [],
   loops: [],
+  loopTemplates: [],
   drafts: [],
   pages: [],
   repos: [],

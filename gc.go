@@ -95,7 +95,8 @@ type endedPR struct {
 }
 
 // gcUnseen is why a finished worktree stays with auto gc: Herdr shows an
-// agent as done until you have looked at it, then as idle.
+// agent as done until you have looked at it, then as idle. A reply the
+// phone app showed you counts as seen too (seen.go).
 const gcUnseen = "you have not seen the agent's last reply"
 
 // gcPlan finds the worktrees gc would remove, and the ones it keeps although
@@ -160,13 +161,13 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 				}
 			}
 			busy, hasAgent := false, false
-			var doneTabs []string
+			var done []mux.Agent
 			for _, ag := range agents {
 				if ag.WorkspaceID == t.ws && t.ws != "" {
 					hasAgent = true
 					busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
 					if ag.AgentStatus == "done" {
-						doneTabs = append(doneTabs, ag.TabID)
+						done = append(done, ag)
 					}
 				}
 			}
@@ -188,7 +189,7 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 			}
 			// Loop runs and work a plugin started are done by themselves:
 			// nobody looks at their agent, so it stays done.
-			unseen := len(doneTabs) > 0 && !unattended(t.path, loops) && a.unseenReply(t.ws, doneTabs)
+			unseen := len(done) > 0 && !unattended(t.path, loops) && a.unseenReply(t.ws, done)
 			switch {
 			case config.SamePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
 				keep = append(keep, gcItem{t, reason + ", but you are inside it"})
@@ -230,12 +231,14 @@ func unattended(path string, loops *loop.State) bool {
 	return task != nil && (Task{Labels: task.Labels}).Unattended()
 }
 
-// unseenReply says if one of the done agents (by tab) in a workspace has a
-// reply you have not seen. Only Herdr tells: it turns done into idle when
-// you look. Rex keeps done until the next prompt, so there it is never
-// unseen, and auto gc removes as before (see seesUnseen). A reviewer does
-// not count: you read its findings elsewhere, and seldom look at its tab.
-func (a *app) unseenReply(ws string, doneTabs []string) bool {
+// unseenReply says if one of the done agents in a workspace has a reply
+// you have not seen. Only Herdr tells: it turns done into idle when you
+// look at the desk. Rex keeps done until the next prompt, so there it is
+// never unseen, and auto gc removes as before (see seesUnseen). A reply
+// the phone app showed you counts as seen too, while it is the agent's
+// last one (seen.go). A reviewer does not count: you read its findings
+// elsewhere, and seldom look at its tab.
+func (a *app) unseenReply(ws string, done []mux.Agent) bool {
 	if !seesUnseen(a.h) {
 		return false
 	}
@@ -243,8 +246,15 @@ func (a *app) unseenReply(ws string, doneTabs []string) bool {
 	if err != nil {
 		return true // cannot tell: keep it
 	}
-	for _, id := range doneTabs {
-		if !slices.ContainsFunc(tabs, func(tab mux.Tab) bool { return tab.TabID == id && tab.Label == "review" }) {
+	var seen map[string]string
+	for _, ag := range done {
+		if slices.ContainsFunc(tabs, func(tab mux.Tab) bool { return tab.TabID == ag.TabID && tab.Label == "review" }) {
+			continue
+		}
+		if seen == nil {
+			seen = loadSeen()
+		}
+		if !seenOnPhone(ag, seen) {
 			return true
 		}
 	}

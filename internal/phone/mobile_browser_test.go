@@ -169,6 +169,47 @@ const mobileCheck = `<script>
     await click("#gc");
     await click("#sheetBox button");
     check(mobilePosts.at(-1)[0]==="api/gc"&&mobilePosts.at(-1)[1].paths.join(",")==="/old","wrong cleanup paths");
+    // No configured loops. Pick a shared template and a repo with no
+    // agents, cancel the confirmation, then run it once.
+    const beforeLoop=mobilePosts.length;
+    state.loopTemplates=["audit","build","deps","lint","review","scan","test","check-the-long-template-name"];
+    state.repos.push("me/empty");
+    window.dispatchEvent(new Event("online"));
+    await click(".filters .loops");
+    await until(()=>$("[data-template=audit]"),"shared templates");
+    await click(".templates [aria-expanded=false]");
+    check(document.querySelectorAll("[data-template]").length===8,"missing templates");
+    await click(".templates [aria-expanded=true]");
+    await click('[aria-label="Search loops"]');
+    await input(".search input","long-template");
+    check(!$("[data-template=audit]")&&!$("#agents .empty"),"template search");
+    const template="[data-template=check-the-long-template-name]";
+    check($(template).scrollWidth<=$(template).clientWidth+1,"template overflow");
+    await click(template);
+    await click("#sheetBox button:nth-child(3)");
+    check($("#sheet").textContent.includes("me/empty")&&$("#sheet").textContent.includes("tokens"),"missing target or cost");
+    await click("#sheetNo");
+    check(mobilePosts.length===beforeLoop,"cancel started a loop");
+    await click(template);
+    await click("#sheetBox button:nth-child(3)");
+    $("#sheetBox button").click();$("#sheetBox button")?.click();
+    await until(()=>mobilePosts.length>beforeLoop,"one-off run");
+    const [oncePath,once]=mobilePosts.at(-1);
+    check(mobilePosts.length===beforeLoop+1&&oncePath==="api/loops/once"&&once.repo==="me/empty"&&once.name==="check-the-long-template-name"&&once.template===true,"wrong one-off "+JSON.stringify(mobilePosts.slice(beforeLoop)));
+    await click('[aria-label="Close search"]');
+    // The same template stays available when a loop is on. With one
+    // repo we go straight to confirmation. Run now remains separate.
+    state.repos=["me/empty"];
+    state.loops=[{key:"empty/audit",repo:"empty",owner:"me/empty",name:"audit",on:true,can_run:true,schedule:"every 1h"}];
+    window.dispatchEvent(new Event("online"));
+    await until(()=>$("[data-loop-act=run]"),"configured loop");
+    await click("[data-template=audit]");
+    check($("#sheet").textContent.includes("me/empty")&&$("#sheetBox button").textContent==="Run once","wrong single-repo confirmation");
+    await click("#sheetNo");
+    await click("[data-loop-act=run]");
+    await click("#sheetBox button");
+    check(mobilePosts.length===beforeLoop+2&&mobilePosts.at(-1)[0]==="api/loops/empty/audit/run","Run now must still use the scheduler");
+    await click(".filters .all");
     await click(".agent.working");
     await click('[data-key="esc"]');
     check($("#sheet")?.textContent.includes("Interrupt"),"no interrupt warning");
