@@ -96,3 +96,30 @@ func TestHerdrLookOtherShape(t *testing.T) {
 		t.Errorf("nothing open: %v", err)
 	}
 }
+
+// A finished reply is named by its terminal and Herdr's completion_seq (as
+// herdr 0.9.5 prints them), and a newer reply has another name. While the
+// agent works, or with a backend that does not tell, there is none.
+func TestAgentReply(t *testing.T) {
+	fakeHerdr(t, `{"id":"cli:agent:list","result":{"agents":[
+		{"agent":"codex","agent_status":"done","completion_seq":739,"state_change_seq":739,"pane_id":"w1:p2","tab_id":"w1:t2","terminal_id":"term_662a","workspace_id":"w1"},
+		{"agent":"codex","agent_status":"working","state_change_seq":740,"pane_id":"w2:p2","tab_id":"w2:t2","terminal_id":"term_662b","workspace_id":"w2"}]}}`)
+	agents, err := Herdr{}.Agents()
+	if err != nil || len(agents) != 2 {
+		t.Fatalf("agents %+v, %v", agents, err)
+	}
+	if got := agents[0].Reply(); got != "term_662a:739" {
+		t.Errorf("done: reply %q", got)
+	}
+	newer := agents[0]
+	newer.CompletionSeq = 742
+	if newer.Reply() == agents[0].Reply() {
+		t.Error("a newer reply has the same name")
+	}
+	if got := agents[1].Reply(); got != "" {
+		t.Errorf("working: reply %q, want none", got)
+	}
+	if got := (Agent{AgentStatus: "done", PaneID: "w1:p2"}).Reply(); got != "" {
+		t.Errorf("no terminal or count (Rex, an older herdr): reply %q", got)
+	}
+}

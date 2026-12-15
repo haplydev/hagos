@@ -74,6 +74,23 @@ type Agent struct {
 	TabID       string `json:"tab_id"`
 	WorkspaceID string `json:"workspace_id"`
 	Cwd         string `json:"cwd"`
+	// TerminalID and CompletionSeq name the agent's last finished reply
+	// (see Reply). Herdr sets completion_seq when the agent finishes a
+	// turn, and keeps it while the agent is done and then idle. Other
+	// backends leave both empty.
+	TerminalID    string `json:"terminal_id"`
+	CompletionSeq int64  `json:"completion_seq"`
+}
+
+// Reply names the agent's last finished reply: its terminal and Herdr's
+// count of the finished turn. A newer reply has another name. "" when the
+// backend does not tell (Rex, Plain, an older Herdr) or while the agent
+// works.
+func (a Agent) Reply() string {
+	if a.TerminalID == "" || a.CompletionSeq <= 0 {
+		return ""
+	}
+	return a.TerminalID + ":" + strconv.FormatInt(a.CompletionSeq, 10)
 }
 
 // Opened is what worktree create/open, workspace create and tab create return.

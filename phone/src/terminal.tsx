@@ -1,5 +1,5 @@
 import { isDeepEqual } from "@devmoods/ui";
-import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
   LuArrowDown,
   LuArrowUp,
@@ -44,8 +44,13 @@ interface Line {
 interface Screen {
   lines: Line[];
   status?: string;
+  // Names the finished reply on a done agent's screen.
+  reply?: string;
 }
 const screens = new Map<string, Screen>();
+// Replies the hub has been told were shown, by pane and reply. Auto gc on
+// the hub counts them as seen, as Herdr does when you look at the desk.
+const shown = new Set<string>();
 const upload = /^[\w.-]+\.(?:jpe?g|png|gif|webp)$/i;
 function color(c?: string) {
   if (c === "screen" || c === "screen-text") return "var(--" + c + ")";
@@ -136,6 +141,8 @@ export function Terminal({
   const [stick, setStick] = useState(true);
   const pre = useRef<HTMLPreElement>(null);
   const active = useVisible() && !gone;
+  // The last screen this view loaded itself, not one from the cache.
+  const fresh = useRef<Screen>(undefined);
   const screen = usePoll(
     active,
     async (signal) => {
@@ -144,6 +151,7 @@ export function Terminal({
       const prev = screens.get(pane);
       if (prev && isDeepEqual(prev.lines, data.lines)) data.lines = prev.lines;
       if (!signal.aborted) {
+        fresh.current = data;
         screens.delete(pane);
         screens.set(pane, data);
         if (screens.size > 12) screens.delete(screens.keys().next().value!);
@@ -153,6 +161,23 @@ export function Terminal({
     () => 2500,
     screens.get(pane),
   );
+  // A done agent's reply counts as seen once a fresh load of it is on
+  // screen in this view: not from the cache, not after a failed load, and
+  // not under another page or in the background. The hub refuses a reply
+  // that is no longer the agent's last.
+  useEffect(() => {
+    const d = screen.data;
+    if (!active || under || screen.error || !d || d !== fresh.current) return;
+    if (d.status !== "done" || typeof d.reply !== "string" || !d.reply) return;
+    const key = pane + "\n" + d.reply;
+    if (shown.has(key)) return;
+    shown.add(key);
+    if (shown.size > 100) shown.delete(shown.values().next().value!);
+    api(agentPath(pane) + "/seen", { reply: d.reply }).catch((e: RequestError) => {
+      // Try again with the next load, unless the hub said no for good.
+      if (![400, 404, 405, 409].includes(e.status ?? 0)) shown.delete(key);
+    });
+  }, [screen.data, screen.error, active, under, pane]);
   const stopped = gone || screen.error?.status === 404;
   const lines = screen.data?.lines;
   useLayoutEffect(() => {

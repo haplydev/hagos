@@ -79,6 +79,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		},
 		StartDestroy: startDestroy,
 		ShowPhotos:   showPhotos,
+		SawReply:     markSeen,
 		EmitFailed: func(repo, text, errMsg string) {
 			emitEvent(pluginEvent{
 				Type:    "failed",
