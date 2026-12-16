@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400" role="img" aria-label="hagos: herd your coding agents, one worktree each">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 400" width="1280" height="400" role="img" aria-label="Hagos. You decide what ships. Start a task and check on your coding agents.">
   <style>text { font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 18px; white-space: pre; }</style>
   <rect x="1" y="1" width="1278" height="398" rx="6" fill="#0d1117" stroke="#30363d" stroke-width="2"/>
   <rect x="51" y="43" width="8" height="8" fill="#30363d"/>
@@ -144,8 +144,8 @@
   <rect x="256" y="88" width="8" height="8" fill="#e6edf3"/>
   <rect x="264" y="88" width="8" height="8" fill="#e6edf3"/>
   <g>
-    <text y="70"><tspan x="336.0" fill="#7d8590"># herd your coding agents.</tspan></text>
-    <text y="98"><tspan x="336.0" fill="#7d8590"># one git worktree, ports and url each.</tspan></text>
+    <text y="70"><tspan x="336.0" fill="#7d8590"># You decide what ships.</tspan></text>
+    <text y="98"><tspan x="336.0" fill="#7d8590"># Start a task and check on your coding agents.</tspan></text>
     <text y="172"><tspan x="48.0" fill="#3fb950">$</tspan><tspan x="69.7" fill="#e6edf3">hagos ENG-123</tspan></text>
     <text y="200"><tspan x="48.0" fill="#e6edf3">claude is working on ENG-123 Fix checkout totals</tspan></text>
     <text y="228"><tspan x="69.7" fill="#7d8590">worktree</tspan><tspan x="188.9" fill="#e6edf3">.worktrees/eng-123</tspan></text>

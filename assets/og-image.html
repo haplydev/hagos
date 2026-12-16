@@ -24,7 +24,7 @@ h1 em { font-style: normal; color: var(--accent); }
 svg { display: block; font: 500 22px var(--mono); fill: var(--track); }
 .agent { font: 600 24px var(--sans); letter-spacing: -.025em; }
 .state { font: 500 21px var(--sans); }
-.port { fill: #b4bcc7; }
+.task { font: 500 21px var(--sans); fill: #b4bcc7; }
 </style>
 </head>
 <body>
@@ -32,12 +32,12 @@ svg { display: block; font: 500 22px var(--mono); fill: var(--track); }
   <span class="brand"><img src="../site/icon.svg" alt="">Hagos</span>
   <span class="url">hagos.dev</span>
 </div>
-<h1>One worktree <em>per task.</em></h1>
-<p class="lead">Run coding agents side by side in the same repo.<br>Each task gets its own branch, ports and local HTTPS address.</p>
+<h1>You decide <em>what ships.</em></h1>
+<p class="lead">Give your coding agents a task and let them review each other’s work.<br>See what needs your attention from your Mac or phone.</p>
 <div class="board">
   <svg width="1200" height="212" viewBox="0 0 1200 212">
     <rect x="64" y="80" width="104" height="52" rx="8" fill="#1b2028" stroke="#5c6571"/>
-    <text x="116" y="113" text-anchor="middle">main</text>
+    <text x="116" y="113" text-anchor="middle">You</text>
     <g stroke="#e9edf2" stroke-width="4" fill="none">
       <path d="M168 106H240 C310 106 298 60 368 60H478"/>
       <path d="M240 106 C310 106 298 152 368 152H478"/>
@@ -45,15 +45,13 @@ svg { display: block; font: 500 22px var(--mono); fill: var(--track); }
     </g>
     <image href="../site/vendors/claude.svg" x="510" y="40" width="40" height="40"/>
     <text x="566" y="68" class="agent">Claude Code</text>
-    <text x="764" y="68">eng-123</text>
-    <text x="900" y="68" class="port">:3010</text>
+    <text x="764" y="68" class="task">Fix checkout totals</text>
     <circle cx="1030" cy="60" r="6" fill="#ffb000"/>
     <text x="1048" y="68" class="state">Working</text>
     <path d="M510 106H1136" stroke="#2a313b"/>
     <image href="../site/vendors/codex.svg" x="510" y="132" width="40" height="40"/>
     <text x="566" y="160" class="agent">Codex</text>
-    <text x="764" y="160">gh-30</text>
-    <text x="900" y="160" class="port">:3030</text>
+    <text x="764" y="160" class="task">Fix Safari login</text>
     <circle cx="1030" cy="152" r="6" fill="#4aa8ff"/>
     <text x="1048" y="160" class="state">Needs you</text>
   </svg>

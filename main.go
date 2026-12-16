@@ -40,7 +40,7 @@ var subcommands = map[string]bool{
 	"draft": true, "drafts": true, "fanout": true, "variants": true,
 }
 
-const cliUsage = `hagos - start coding agents in Herdr, one git worktree per task
+const cliUsage = `hagos - manage coding agents from task to pull request
 
 Usage:
   hagos [options] [ISSUE | URL | PROMPT...]
