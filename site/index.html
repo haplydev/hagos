@@ -804,7 +804,7 @@ footer .r a:hover { color: var(--amber); }
     <div class="readouts">
       <div class="readout"><b>4</b><span>agent CLIs</span></div>
       <div class="readout"><b>13</b><span>built-in plugins</span></div>
-      <div class="readout"><b>34</b><span>CLI commands</span></div>
+      <div class="readout"><b>42</b><span>CLI commands</span></div>
       <div class="readout"><b>0</b><span>ports to pick by hand</span></div>
     </div>
   </div>
@@ -857,7 +857,7 @@ footer .r a:hover { color: var(--amber); }
           <button class="on" data-i="0"><img src="vendors/linear.svg" alt=""><span>ENG-123<small>Linear</small></span></button>
           <button data-i="1"><img src="vendors/sentry.svg" alt=""><span>MYAPP-JS-19E<small>Sentry</small></span></button>
           <button data-i="2"><img src="vendors/github.svg" alt=""><span>#30<small>GitHub issue</small></span></button>
-          <button data-i="3"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m3 5 7 7-7 7m9-1h10"/></svg><span>"fix the flaky test"<small>plain words</small></span></button>
+          <button data-i="3"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m3 5 7 7-7 7m9-1h10"/></svg><span>--attach shot.png "fix cart overflow"<small>prompt + screenshot</small></span></button>
         </div>
       </div>
       <div class="win tw">
@@ -874,6 +874,8 @@ footer .r a:hover { color: var(--amber); }
         <button role="tab" aria-selected="false" data-t="ship">ship</button>
         <button role="tab" aria-selected="false" data-t="feedback">feedback</button>
         <button role="tab" aria-selected="false" data-t="share">share</button>
+        <button role="tab" aria-selected="false" data-t="variants">variants</button>
+        <button role="tab" aria-selected="false" data-t="fanout">fanout</button>
       </div>
       <div class="panel">
         <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t" id="showTitle">hagos list</span></div><div class="term" id="showTerm" role="tabpanel"></div></div>
@@ -887,7 +889,7 @@ footer .r a:hover { color: var(--amber); }
   <div class="wrap">
     <span class="plate">You talk, agents type</span>
     <h2>The agents run Hagos themselves</h2>
-    <p class="sub">You don't need to learn 34 commands. Each agent gets a Hagos skill and knows how to ship, read PR comments, start its dev server and put screenshots in the PR. You start the work and answer in plain words, from the terminal, the Mac menu bar or your phone.</p>
+    <p class="sub">You don't need to learn 42 commands. Each agent gets a Hagos skill and knows how to ship, read PR comments, start its dev server and put screenshots in the PR. You start the work and answer in plain words, from the terminal, the Mac menu bar or your phone.</p>
     <div class="split talk">
       <ul class="facts">
         <li><span class="lamp blue"></span><span><b>You start it.</b> <code>hagos ENG-123</code> in a terminal, a tap on the phone, 👀 on a Slack thread, or an <code>agent</code> label on a GitHub issue.</span></li>
@@ -971,22 +973,23 @@ footer .r a:hover { color: var(--amber); }
       <div class="card">
         <div class="cbar"><span>Review</span><i class="lamp amber"></i></div>
 <div class="demo"><div class="rev"><b>REVIEWER · CODEX</b>
-## 1. Discount applied twice  <span class="red">high</span>
+## 1. Discount applied twice on refunds  <span class="red">high</span>
    src/cart/totals.ts:48
-## 2. No test for quantity 0  <span class="ylw">low</span></div>
+## 2. Rounding drift splitting line tax  <span class="ylw">med</span></div>
 <span class="dim">→ sent to claude, who fixes and commits</span></div>
         <div class="cap"><b>Self &amp; second-agent review</b><span>Before opening a PR, the author reviews its own diff and simplifies. Then a second model reviews the branch, on demand or on every commit with <code>auto_review</code>.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>PR comments &amp; merge</span><i class="lamp amber"></i></div>
-        <div class="demo"><div class="cmt"><div><b>reviewer</b> <small>· totals.ts:48</small><br>Can this be a named constant?</div><div><b>claude</b> <small>· posted by ship</small><br>Yes, it is <code>REFUND_GRACE_DAYS</code> now. Fixed in a3f9c1e.</div></div></div>
+        <div class="demo"><div class="cmt"><div><b>reviewer</b> <small>· refund.ts:48</small><br>Retrying after a gateway timeout here will issue a second refund.</div><div><b>claude</b> <small>· posted by ship</small><br>Keyed idempotency on <code>order.id</code> and added a retry test. Fixed in a3f9c1e.</div></div></div>
         <div class="cap"><b>PRs handled to merge</b><span><code>feedback</code> hands review threads and merge conflicts to the agent automatically. <code>ship</code> posts replies once pushed, and <code>auto_merge</code> merges when checks and threads are settled.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Plan gate &amp; Autopilot</span><i class="lamp blue"></i></div>
 <div class="demo dark"><div><span class="c-f"># .hagos/plan.md</span>
-1. Add retry on 401 in <span class="c-b">session.ts</span>
-2. Cover expired token in <span class="c-b">session.test.ts</span>
+1. Refresh JWT 60s early in <span class="c-b">session.ts</span>
+2. Dedupe concurrent 401 retries
+3. Cover race in <span class="c-b">session.test.ts</span>
 <span class="c-g">confidence: 5/5</span>
 
 <span class="c-y">→ autopilot:</span> Plan approved. Go on.</div></div>
@@ -1008,8 +1011,8 @@ checkout-v2   working  -
       </div>
       <div class="card">
         <div class="cbar"><span>Ask &amp; Whiteboard</span><i class="lamp green"></i></div>
-        <div class="demo"><div class="chat"><span class="me">hagos ask "where do we round prices?"</span><span class="it">Once, in <code>roundCents()</code> in myapp's src/cart/money.ts. The api repo trusts the cart's totals.</span></div></div>
-        <div class="cap"><b>Ask your code</b><span>A read-only agent picks the right repos from auto-updated wikis and answers with GitHub file links. No worktree. Or run <code>hagos plugin whiteboard board</code> to diagram a branch's changes.</span></div>
+        <div class="demo"><div class="chat"><span class="me">hagos ask "where do we verify webhook signatures?"</span><span class="it">In <code>api/webhooks/verify.go:42</code> and <code>billing/stripe.ts:18</code>. Both check <code>X-Sig-256</code> on the raw body; worker trusts the queue.</span></div></div>
+        <div class="cap"><b>Ask your code</b><span>A read-only agent picks the right repos from auto-updated wikis and answers with GitHub file links. Even typing <code>hagos "is legacyCart still used?"</code> answers without a worktree. Or run <code>hagos plugin whiteboard board</code> to diagram a branch's changes.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Usage &amp; budget</span><i class="lamp amber"></i></div>
@@ -1023,13 +1026,13 @@ Codex          $1.10   $4.30</div></div>
         <div class="cap"><b>Cost, limits and budget</b><span>Per-worktree spend across agent, reviews and subagents. <code>hagos usage</code> tracks all four CLIs, and the budget plugin pauses loops before you hit your plan limit.</span></div>
       </div>
       <div class="card">
-        <div class="cbar"><span>Archive &amp; Lessons</span><i class="lamp green"></i></div>
+        <div class="cbar"><span>Archive, Lessons &amp; Stats</span><i class="lamp green"></i></div>
 <div class="demo"><div class="rev"><b>WEEKLY LESSONS · MYAPP</b>
 • Missed failure-path tests (4 branches)
   → added lint + test check
-• Corrected: "use pnpm, not npm"
+• Corrected: "never mock Postgres in repo tests"
   → added to CLAUDE.md</div></div>
-        <div class="cap"><b>Agents learn over time</b><span>Every removed worktree is archived with its reviews, <code>learned.md</code> notes and your corrections. Weekly Lessons PRs turn repeated mistakes into real checks and rules, and track whether they worked.</span></div>
+        <div class="cap"><b>Agents learn over time</b><span>Removed worktrees are archived with their reviews, <code>learned.md</code> notes and your corrections. Weekly Lessons PRs turn repeated mistakes into checks and rules, and <code>hagos stats</code> tracks which merged PRs held up.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Safe destroy</span><i class="lamp red"></i></div>
@@ -1363,23 +1366,25 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
       <div class="box">
         <span class="plate" style="align-self:flex-start">Loops</span>
         <h3>Run prompts on a schedule</h3>
-        <p>Each run gets a fresh worktree, remembers earlier runs and merged or closed PRs, and destroys itself when there is nothing to do. Add a <code>check</code> command to skip idle runs at zero token cost, share templates with <code>hagos loop add</code>, or start several runs with <code>hagos loop run sentry 3</code>; each claims its own work so two runs never take the same issue.</p>
+        <p>Each run gets a fresh worktree, remembers earlier runs and merged or closed PRs, and destroys itself when there is nothing to do. Add a <code>check</code> command to skip idle runs at zero token cost, start parallel runs with <code>hagos loop run triage 3</code> (each claims its own issue), or turn repeated prompts into loops with <code>hagos loop suggest</code>.</p>
 <pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
-<span class="k">[repos.myapp.loops.sentry]</span>
+<span class="k">[repos.myapp.loops.triage]</span>
 every   = <span class="s">"2h"</span>
-prompt  = <span class="s">"Fix the most common Sentry issue."</span>
+check   = <span class="s">"gh issue list --label bug --limit 1 --json number --jq length | grep -qv '^0$'"</span>
+prompt  = <span class="s">"Reproduce the oldest bug issue with a failing test, then fix it."</span>
 backoff = <span class="n">true</span>   <span class="c"># finds nothing? wait longer</span>
 
-<span class="k">[repos.myapp.loops.deps]</span>
-at          = [<span class="s">"01:15"</span>]
+<span class="k">[repos.myapp.loops.security]</span>
+at          = [<span class="s">"02:00"</span>]
 days        = [<span class="s">"sat"</span>]   <span class="c"># once a week</span>
-model       = <span class="s">"anthropic/sonnet"</span>
-prompt_file = <span class="s">"loops/deps.md"</span>
-max_waiting = <span class="n">1</span>   <span class="c"># never two deps PRs</span></pre>
+model       = <span class="s">"anthropic/opus"</span>
+effort      = <span class="s">"high"</span>
+prompt_file = <span class="s">"loops/security-audit.md"</span>
+max_waiting = <span class="n">1</span>   <span class="c"># never two audit PRs open</span></pre>
 <pre class="code"><span class="p">$</span> hagos loop list
-<span class="c">LOOP    SCHEDULE         NEXT    RUNS       TODAY  LAST RESULT</span>
-sentry  every 2h         in 42m  1 open PR  $1.20  <span class="s">pr</span>: TypeError, #415
-deps    at 01:15 on sat  in 2d   -          -      <span class="n">nothing</span>: up to date</pre>
+<span class="c">LOOP      SCHEDULE         NEXT    RUNS       TODAY  LAST RESULT</span>
+triage    every 2h         in 42m  1 open PR  $1.20  <span class="s">pr</span>: race in webhook retry, #415
+security  at 02:00 on sat  in 2d   -          -      <span class="n">nothing</span>: no new auth paths</pre>
       </div>
       <div class="box">
         <span class="plate" style="align-self:flex-start">Fleet, pools &amp; queue</span>
@@ -1417,10 +1422,34 @@ starts it when there is room.</pre>
           <div class="wf-item"><span class="lamp green"></span><span><b>Digest, Ask, Whiteboard &amp; ntfy.</b> Morning summaries with PR screenshots, read-only codebase Q&amp;A, architecture diagrams, and away-mode push alerts.</span></div>
         </div>
       </div>
+      <div class="box">
+        <span class="plate" style="align-self:flex-start">Variants</span>
+        <h3>Try 3 directions side by side</h3>
+        <p>Give the same task to 2–5 agents, each told to take a different approach. While they work they stay local (no push, no PR). When all finish, Hagos starts their apps side by side on <code>variants.&lt;repo&gt;.local</code>. Pick one with a note; the rest are archived and removed.</p>
+<pre class="code"><span class="p">$</span> hagos variants 3 <span class="s">"redesign the pricing page"</span>
+Queued 3 variants of "redesign the pricing page" as redesign-the-pricing-page (#5 #6 #7). The watch service starts them when there is room.
+When all are done, Hagos starts their apps and tells you; pick one on <span class="s">https://variants.myapp.local/redesign-the-pricing-page</span>
+They work with autonomy = local (no push, no PR) until you pick one. hagos variants shows how far they are.
+
+<span class="p">$</span> hagos variants pick redesign-the-pricing-page 2 <span class="s">"add annual toggle, then ship"</span>
+Removing redesign-the-pricing-page-v1
+Removing redesign-the-pricing-page-v3
+Kept redesign-the-pricing-page-v2, and sent your note to claude there.</pre>
+      </div>
+      <div class="box">
+        <span class="plate" style="align-self:flex-start">Cross-repo fanout</span>
+        <h3>One diff, every matching repo</h3>
+        <p>Solved a pattern in one repo? Fan it out to the rest. Hagos queues an agent in each target repo with the original task and its diff as the example, grouped as children so <code>hagos list</code> and <code>hagos wait</code> track them together.</p>
+<pre class="code"><span class="p">$</span> hagos fanout eng-123 --repos billing,mobile,docs
+Queued 3 starts with the change of eng-123 (#8 #9 #10):
+billing, mobile, docs. The watch service starts them when there is room.
+hagos list shows them under eng-123;
+hagos wait --label parent=eng-123 waits for all of them.</pre>
+      </div>
       <div class="box wide">
-        <span class="plate" style="align-self:flex-start">Digest</span>
-        <h3>What changed, by morning</h3>
-        <p>Each morning the watch service sends a short summary of what merged across your repos since the last one, written by Claude. Tap it to open the page with every screenshot and video attached to those PRs, on your Mac and on your phone.</p>
+        <span class="plate" style="align-self:flex-start">Digest &amp; Stats</span>
+        <h3>What changed, and whether it held</h3>
+        <p>Each morning the watch service sends a short summary of what merged across your repos since the last one, written by Claude. Tap it to open the page with every screenshot and video attached to those PRs, on your Mac and on your phone. Beneath it, <code>hagos stats</code> flags any loop or plugin whose merged PRs often needed follow-up fixes.</p>
 <pre class="code"><span class="c"># ~/.config/hagos/config.toml</span>
 <span class="k">[plugins.digest]</span>
 at   = [<span class="s">"07:00"</span>]
@@ -1428,7 +1457,20 @@ days = [<span class="s">"mon"</span>, <span class="s">"tue"</span>, <span class=
 
 <span class="p">$</span> hagos digest
 Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
-<span class="c">…</span>
+
+<span class="k">**Checkout idempotency, Safari auth and three dependency fixes landed.**</span>
+
+<span class="k">## myapp</span>
+- **Checkout refunds (#412)**: added Stripe idempotency keys and fixed double-applied discounts.
+- **Safari session refresh (#408)**: refreshes tokens 60s early and dedupes concurrent 401 retries.
+
+<span class="k">## billing</span>
+- **Webhook retries (#89)**: fanned out idempotency handling from myapp#412.
+
+<span class="k">**Often fixed later (last 30 days), so maybe draft PRs only:**</span>
+
+- `myapp`, plugin `renovate`: 8 merged, 3 fixed later (38%)
+
 <span class="p">$</span> hagos digest open   <span class="c"># the page, with the pictures from the PRs</span></pre>
       </div>
     </div>
@@ -1494,6 +1536,9 @@ auto_merge       = <span class="n">true</span></pre>
       <div><code>hagos share</code><span>Open the app on your tailnet, with a QR</span></div>
       <div><code>hagos phone</code><span>Start the tailnet phone app and print its QR</span></div>
       <div><code>hagos ask "…"</code><span>Read-only Q&amp;A across all repos with file links</span></div>
+      <div><code>hagos variants 3 "…"</code><span>Try N directions side by side, pick the winner</span></div>
+      <div><code>hagos fanout --repos a,b</code><span>Apply one worktree's diff across other repos</span></div>
+      <div><code>hagos stats</code><span>Track which merged PRs needed later fixes</span></div>
       <div><code>hagos loop list</code><span>Scheduled prompts, costs, and last results</span></div>
       <div><code>hagos queue</code><span>Work waiting for room or a pool machine</span></div>
       <div><code>hagos draft "…"</code><span>Write down an idea for later; start it with drafts start</span></div>
@@ -1726,7 +1771,7 @@ const TASKS = [
   { id: "ENG-123", kind: "Linear", title: "Fix checkout totals with discounts", branch: "haplydev/eng-123", slug: "eng-123", slot: 1 },
   { id: "MYAPP-JS-19E", kind: "Sentry", title: "TypeError: cart.items is undefined", branch: "haplydev/sentry-myapp-js-19e", slug: "sentry-myapp-js-19e", slot: 2 },
   { id: "#30", kind: "GitHub", title: "Login fails on Safari", branch: "haplydev/gh-30-login-fails-on-safari", slug: "gh-30-login-fails-on-safari", slot: 3 },
-  { id: '"fix the flaky test"', kind: "", title: "fix the flaky test", branch: "haplydev/fix-the-flaky-test", slug: "fix-the-flaky-test", slot: 4 },
+  { id: '--attach shot.png "fix cart overflow"', kind: "", title: "fix cart overflow", branch: "haplydev/fix-cart-overflow", slug: "fix-cart-overflow", slot: 4 },
 ];
 let stepToken = { stop: true };
 async function runSteps(i) {
@@ -1743,7 +1788,7 @@ async function runSteps(i) {
     step(0), [`<span class="c-d">fetching origin…</span> branch <span class="c-p">${t.branch}</span> from origin/main`, 500],
     step(1), [`Creating worktree <span class="c-d">.worktrees/${t.slug}</span>`, 500],
     step(2), [`<span class="c-d">copied</span> .env  <span class="c-d">slot</span> ${t.slot}  <span class="c-d">ports</span> PORT=${p} VITE_PORT=${v}`, 600],
-    step(3), [`<span class="c-g">$</span> <span class="c-d">pnpm install</span>`, 700],
+    step(3), [`<span class="c-g">$</span> <span class="c-d">pnpm install --frozen-lockfile</span>`, 700],
     [`<span class="c-f">  Done in 1.8s</span>`, 400],
     step(4), ["", 50],
     [`<span class="bold">claude</span> is starting on ${what}`, 100],
@@ -1801,8 +1846,8 @@ const SHOW = {
       [`<span class="c-pk bold">## 1. Discount applied twice on refunds</span>  <span class="c-r">high</span>`, 60],
       [`   <span class="c-d">src/cart/totals.ts:48</span>`, 60],
       [`   Fix: apply the discount once, in computeTotal().`, 120],
-      [`<span class="c-pk bold">## 2. No test for lines with quantity 0</span>  <span class="c-y">low</span>`, 60],
-      [`   <span class="c-d">src/cart/totals.test.ts</span>`, 200],
+      [`<span class="c-pk bold">## 2. Rounding drift when splitting line tax</span>  <span class="c-y">medium</span>`, 60],
+      [`   <span class="c-d">src/cart/tax.ts:91</span>`, 200],
       ["", 40],
       [`Sent the review to <span class="bold">claude</span>. It is working on the findings.`, 100],
     ],
@@ -1881,6 +1926,40 @@ It fixes, commits and runs hagos ship, which pushes and posts its replies.`, 400
     h: "Try it on a real phone",
     p: "Open a worktree's app to your own devices with a real certificate from Tailscale. Scan the QR and test on the phone in your hand.",
     li: ["Never on the public internet", "Logins work, since <code>{url}</code> follows", "<code>unshare</code> puts the local name back"],
+  },
+  variants: {
+    lines: [
+      ['$ hagos variants 3 "redesign the pricing page"', 200],
+      [`Queued 3 variants of "redesign the pricing page" as <span class="c-p">redesign-the-pricing-page</span> (#5 #6 #7). The watch service starts them when there is room.`, 240],
+      [`When all are done, Hagos starts their apps and tells you; pick one on <span class="c-b">https://variants.myapp.local/redesign-the-pricing-page</span>`, 240],
+      [`They work with autonomy = local (no push, no PR) until you pick one. hagos variants shows how far they are.`, 500],
+      ["", 40],
+      [`<span class="c-f"># after comparing all three live apps side by side</span>`, 240],
+      ['$ hagos variants pick redesign-the-pricing-page 2 "add annual toggle, then ship"', 200],
+      [`Removing <span class="c-d">redesign-the-pricing-page-v1</span>`, 140],
+      [`Removing <span class="c-d">redesign-the-pricing-page-v3</span>`, 140],
+      [`Kept <span class="c-g">redesign-the-pricing-page-v2</span>, and sent your note to <span class="bold">claude</span> there.`, 100],
+    ],
+    h: "Compare 3 approaches live",
+    p: "Give the same task to 2–5 agents, each steered in a different direction. Compare their running apps side by side, pick one, and clean up the rest.",
+    li: ["Each variant sees the earlier plans so it takes a different route", "Stays <code>autonomy = local</code> until you pick a winner", "Removed variants are saved in a git ref and archived"],
+  },
+  fanout: {
+    lines: [
+      ["$ hagos fanout eng-123 --repos billing,mobile,docs", 200],
+      [`Queued 3 starts with the change of <span class="c-p">eng-123</span> (#8 #9 #10): billing, mobile, docs. The watch service starts them when there is room.`, 300],
+      [`hagos list shows them under eng-123; hagos wait --label parent=eng-123 waits for all of them.`, 500],
+      ["", 40],
+      ["$ hagos list", 200],
+      [`<span class="c-f">NAME     STATUS   REVIEW  COST   PORTS      REPO     BRANCH            DESCRIPTION</span>`, 60],
+      [`eng-123  <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.92  3010 5183  myapp    haplydev/eng-123  Checkout totals`, 60],
+      [`eng-123  <span class="c-y">working</span>  -       $0.31  4010       billing  haplydev/eng-123  Checkout totals`, 60],
+      [`eng-123  <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.44  5010       mobile   haplydev/eng-123  Checkout totals`, 60],
+      [`eng-123  <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.18  -          docs     haplydev/eng-123  Checkout totals`, 100],
+    ],
+    h: "Ship one pattern everywhere",
+    p: "Take a finished worktree or merged PR and apply the same change across your other repos, with its diff as the concrete example.",
+    li: ["Queues work so 10 repos never swamp your machine", "Labeled with <code>parent=eng-123</code> for scripts and events", "Wait for every repo to finish with <code>hagos wait</code>"],
   },
 };
 let showToken = { stop: true };

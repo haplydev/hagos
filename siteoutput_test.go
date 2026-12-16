@@ -17,7 +17,7 @@ import (
 // siteOutputStarts are how lines of hagos's own output start. A line in a
 // terminal demo on the site that starts like this must be a line the code
 // really prints (with other values), so the demos do not drift from the code.
-var siteOutputStarts = []string{"Opened ", "Pushed", "Posted ", "Updated the PR", "Sent ", "Asked "}
+var siteOutputStarts = []string{"Opened ", "Pushed", "Posted ", "Updated the PR", "Sent ", "Asked ", "Queued ", "Removing ", "Kept "}
 
 // TestSiteDemoOutput checks the terminal demos in site/index.html against
 // the fmt.Print formats in this package.
