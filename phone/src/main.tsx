@@ -1,8 +1,8 @@
-import "@devmoods/ui/global.css";
-import "@devmoods/ui/styles.css";
-import "./style.css";
-import "./markdown.css";
-import "./eink.css";
+import '@devmoods/ui/global.css';
+import '@devmoods/ui/styles.css';
+import './style.css';
+import './markdown.css';
+import './eink.css';
 import {
   createTheme,
   convertToDarkTheme,
@@ -12,9 +12,15 @@ import {
   ThemeProvider,
   ToastProvider,
   useMedia,
-} from "@devmoods/ui";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
+} from '@devmoods/ui';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
+import { createRoot } from 'react-dom/client';
 import {
   LuBookOpen,
   LuCheck,
@@ -26,67 +32,88 @@ import {
   LuPenLine,
   LuRefreshCw,
   LuSun,
-} from "react-icons/lu";
-import { api, einkPollMs, readState, usePoll, type RequestError } from "./api";
-import { hello, switchHub, useHubName, useVisible, useViewport } from "./platform";
-import { store, type Hub, type Loop, type Repeat, type Start } from "./model";
-import { ActionsProvider, Failure, HubContext, RefreshButton, useUI, type Option } from "./ui";
-import { follow, navigate, route, useHash } from "./navigation";
-import { Composer } from "./composer";
-import { Agents } from "./agents";
-import { Jobs, LoopSheet, LoopPromptSheet } from "./loops";
-import { Terminal } from "./terminal";
-import { Reader } from "./reader";
-import { ArchivePage, IssueList, Overview, Recent, useArchive } from "./github";
-import { Bell } from "./notifications";
+} from 'react-icons/lu';
+
+import { Agents } from './agents';
+import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
+import { Composer } from './composer';
+import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
+import { Jobs, LoopSheet, LoopPromptSheet } from './loops';
+import { store, type Hub, type Loop, type Repeat, type Start } from './model';
+import { follow, navigate, route, useHash } from './navigation';
+import { Bell } from './notifications';
+import {
+  hello,
+  switchHub,
+  useHubName,
+  useVisible,
+  useViewport,
+} from './platform';
+import { Reader } from './reader';
+import { Terminal } from './terminal';
+import {
+  ActionsProvider,
+  Failure,
+  HubContext,
+  RefreshButton,
+  useUI,
+  type Option,
+} from './ui';
 
 const base = {
   fonts: { base: '-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif' },
-  borderRadius: { m: "14px", s: "10px" },
+  borderRadius: { m: '14px', s: '10px' },
 };
-const light = createTheme({ ...base, colors: { primary: "#273349", secondary: "#de9000" } });
+const light = createTheme({
+  ...base,
+  colors: { primary: '#273349', secondary: '#de9000' },
+});
 const dark = convertToDarkTheme(light);
 const ink = createTheme({
   ...base,
   colors: {
-    primary: "#000000",
-    secondary: "#000000",
-    base: "#ffffff",
-    surface: "#ffffff",
-    formsText: "#000000",
-    formsBorder: "#555555",
-    formsBorderHover: "#000000",
+    primary: '#000000',
+    secondary: '#000000',
+    base: '#ffffff',
+    surface: '#ffffff',
+    formsText: '#000000',
+    formsBorder: '#555555',
+    formsBorderHover: '#000000',
   },
 });
 const themes = [
-  { id: "", label: "System", Icon: LuMonitor },
-  { id: "light", label: "Light", Icon: LuSun },
-  { id: "dark", label: "Dark", Icon: LuMoon },
+  { id: '', label: 'System', Icon: LuMonitor },
+  { id: 'light', label: 'Light', Icon: LuSun },
+  { id: 'dark', label: 'Dark', Icon: LuMoon },
   {
-    id: "eink",
-    label: "E Ink",
+    id: 'eink',
+    label: 'E Ink',
     Icon: LuBookOpen,
-    note: "High contrast, larger terminal text and fewer refreshes",
+    note: 'High contrast, larger terminal text and fewer refreshes',
   },
 ];
 type Theme = (typeof themes)[number];
 function Root() {
   const [theme, setTheme] = useState(() => {
-    const saved = store.get("theme");
+    const saved = store.get('theme');
     return themes.find((t) => t.id === saved) || themes[0];
   });
-  const systemDark = useMedia("(prefers-color-scheme: dark)");
-  const night = theme.id ? theme.id === "dark" : systemDark;
+  const systemDark = useMedia('(prefers-color-scheme: dark)');
+  const night = theme.id ? theme.id === 'dark' : systemDark;
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = theme.id;
-    store.set("theme", theme.id);
-    for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'))
-      meta.content = theme.id === "eink" ? "#ffffff" : night ? "#101216" : "#f4f5f7";
+    store.set('theme', theme.id);
+    for (const meta of document.querySelectorAll<HTMLMetaElement>(
+      'meta[name="theme-color"]',
+    )) {
+      meta.content =
+        theme.id === 'eink' ? '#ffffff' : night ? '#101216' : '#f4f5f7';
+    }
   }, [theme, night]);
   return (
     <LocaleProvider locale="en-GB">
-      <ThemeProvider theme={theme.id === "eink" ? ink : night ? dark : light}>
+      <ThemeProvider theme={theme.id === 'eink' ? ink : night ? dark : light}>
         <ToastProvider>
           <ActionsProvider>
             <App theme={theme} setTheme={setTheme} />
@@ -99,14 +126,19 @@ function Root() {
 
 function Conn({ error }: { error?: RequestError }) {
   return (
-    <span id="conn" role="status" className={error ? "show" : ""} title={error?.message}>
+    <span
+      id="conn"
+      role="status"
+      className={error ? 'show' : ''}
+      title={error?.message}
+    >
       {error
         ? error.offline
-          ? "Offline"
+          ? 'Offline'
           : /forbidden|only /i.test(error.message)
-            ? "No access"
-            : "Error"
-        : ""}
+            ? 'No access'
+            : 'Error'
+        : ''}
     </span>
   );
 }
@@ -122,11 +154,17 @@ const empty: Hub = {
   machines: [],
   choices: {},
   kinds: [],
-  harness: "",
+  harness: '',
   gh: false,
 };
-function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => void }) {
-  const eink = theme.id === "eink";
+function App({
+  theme,
+  setTheme,
+}: {
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
+}) {
+  const eink = theme.id === 'eink';
   const visible = useVisible();
   const hub = useHubName();
   useViewport();
@@ -149,70 +187,118 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
     eink
       ? einkPollMs
       : (s, err) =>
-          err ? 5000 : s?.jobs.some((j) => ["running", "waiting"].includes(j.status)) ? 1500 : 4000,
+          err
+            ? 5000
+            : s?.jobs.some((j) => ['running', 'waiting'].includes(j.status))
+              ? 1500
+              : 4000,
   );
   const data = state.data || empty;
   const archive = useArchive(visible);
-  const waiting = data.agents.filter((a) => a.status === "blocked").length;
+  const waiting = data.agents.filter((a) => a.status === 'blocked').length;
   useEffect(() => {
-    document.title = waiting ? "(" + waiting + ") Hagos" : "Hagos";
+    document.title = waiting ? `(${waiting}) Hagos` : 'Hagos';
   }, [waiting]);
   useEffect(() => {
     setStart(undefined);
     setLoop(undefined);
     setPrompt(undefined);
-    if (repeat) {
-      navigate("", true);
-      void api<Repeat>("api/loops/repeat/" + encodeURIComponent(repeat)).then((r) => {
-        if (!location.hash) setLoop(r);
-      }, fail);
-    }
   }, [hash]);
   useEffect(() => {
-    if (merged && archive.list.length) void archive.refresh();
+    if (repeat) {
+      navigate('', true);
+      void api<Repeat>(`api/loops/repeat/${encodeURIComponent(repeat)}`).then(
+        (r) => {
+          if (!location.hash) {
+            setLoop(r);
+          }
+        },
+        fail,
+      );
+    }
+  }, [repeat, fail]);
+  // Only refresh on entering the archive. Loading another page changes the list too.
+  const openArchive = useEffectEvent(() => {
+    if (archive.list.length) {
+      void archive.refresh();
+    }
+  });
+  useEffect(() => {
+    if (merged) {
+      openArchive();
+    }
   }, [merged]);
   const got = !!state.data;
   useEffect(() => {
-    const task = document.getElementById("new");
-    if (!task) return;
-    const observer = new IntersectionObserver(([entry]) => setScrolled(!entry.isIntersecting));
+    const task = document.getElementById('new');
+    if (!task) {
+      return;
+    }
+    const observer = new IntersectionObserver(([entry]) =>
+      setScrolled(!entry.isIntersecting),
+    );
     observer.observe(task);
     return () => observer.disconnect();
   }, [got]);
   function compose() {
     main.current?.scrollTo(0, 0);
-    document.getElementById("task")?.focus();
+    document.getElementById('task')?.focus();
   }
   async function refresh() {
     await Promise.all([state.refresh(), archive.refresh()]);
   }
   async function pickTheme() {
     const i = await choose(
-      "Theme",
-      "",
-      themes.map<Option>((t) => [t.label, false, t.note, t === theme ? <LuCheck /> : <t.Icon />]),
+      'Theme',
+      '',
+      themes.map<Option>((t) => [
+        t.label,
+        false,
+        t.note,
+        t === theme ? LuCheck : t.Icon,
+      ]),
     );
-    if (i >= 0) setTheme(themes[i]);
+    if (i >= 0) {
+      setTheme(themes[i]);
+    }
   }
   async function more() {
     const pages = data.pages.filter((p) => {
       try {
         const url = new URL(p.href, location.href);
-        return url.origin === location.origin && /^\/(api\/plugins|p)\/[^/]+\//.test(url.pathname);
+        return (
+          url.origin === location.origin &&
+          /^\/(api\/plugins|p)\/[^/]+\//.test(url.pathname)
+        );
       } catch {
         return false;
       }
     });
-    const options = pages.map<Option>((p) => [p.title, false, p.plugin + " plugin", <LuFileText />]);
-    const i = await choose("More", "Hagos Web " + document.documentElement.dataset.version, [
-      ...options,
-      ["Reload the app", false, "Loads this hub's page again", <LuRefreshCw />],
-      ["Theme", false, theme.label, <theme.Icon />],
+    const options = pages.map<Option>((p) => [
+      p.title,
+      false,
+      `${p.plugin} plugin`,
+      LuFileText,
     ]);
-    if (i < 0) return;
-    if (i < pages.length) location.href = pages[i].href;
-    else if (i === pages.length) location.reload();
-    else void pickTheme();
+    const i = await choose(
+      'More',
+      `Hagos Web ${document.documentElement.dataset.version}`,
+      [
+        ...options,
+        ['Reload the app', false, "Loads this hub's page again", LuRefreshCw],
+        ['Theme', false, theme.label, theme.Icon],
+      ],
+    );
+    if (i < 0) {
+      return;
+    }
+    if (i < pages.length) {
+      location.href = pages[i].href;
+    } else if (i === pages.length) {
+      location.reload();
+    } else {
+      void pickTheme();
+    }
   }
   const agent = data.agents.find((a) => a.pane === pane);
   return (
@@ -226,7 +312,7 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
         eink,
       }}
     >
-      <div onClick={follow}>
+      <div role="presentation" onClick={follow}>
         <div id="home" inert={!home} ref={main}>
           <header>
             <div className="brand">
@@ -235,8 +321,15 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
             </div>
             {!hub && <Conn error={state.error} />}
             <Bell />
-            {eink && !hub && <RefreshButton label="Refresh dashboard" refresh={refresh} />}
-            <button id="theme" className="icon" aria-label={"Theme: " + theme.label} onClick={pickTheme}>
+            {eink && !hub && (
+              <RefreshButton label="Refresh dashboard" refresh={refresh} />
+            )}
+            <button
+              id="theme"
+              className="icon"
+              aria-label={`Theme: ${theme.label}`}
+              onClick={pickTheme}
+            >
               <theme.Icon />
             </button>
             <button className="icon" aria-label="More" onClick={more}>
@@ -245,7 +338,9 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
           </header>
           <PullToRefresh as="main" disabled={!home} onRefresh={refresh}>
             <div className="wrap">
-              {state.error && <Failure text={state.error.message} retry={refresh} />}
+              {state.error && (
+                <Failure text={state.error.message} retry={refresh} />
+              )}
               {!got ? (
                 !state.error && (
                   <div className="loading">
@@ -266,25 +361,41 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
           </PullToRefresh>
           <nav id="dock" hidden={!hub} aria-label="Hub">
             {hub && <Conn error={state.error} />}
-            <button id="hubs" hidden={!hub} aria-label={"Switch hub, now " + hub} onClick={switchHub}>
+            <button
+              id="hubs"
+              hidden={!hub}
+              aria-label={`Switch hub, now ${hub}`}
+              onClick={switchHub}
+            >
               <span id="hubName">{hub}</span>
               <LuChevronsUpDown />
             </button>
-            {eink && hub && <RefreshButton label="Refresh dashboard" refresh={refresh} />}
-            <button id="dockMore" className="icon" aria-label="More" onClick={more}>
+            {eink && hub && (
+              <RefreshButton label="Refresh dashboard" refresh={refresh} />
+            )}
+            <button
+              id="dockMore"
+              className="icon"
+              aria-label="More"
+              onClick={more}
+            >
               <LuEllipsis />
             </button>
           </nav>
           {scrolled && (
-            <button className="composeShortcut" aria-label="New work" onClick={compose}>
+            <button
+              className="composeShortcut"
+              aria-label="New work"
+              onClick={compose}
+            >
               <LuPenLine />
             </button>
           )}
         </div>
-        {repo === "" && <Overview agents={data.agents} />}
+        {repo === '' && <Overview agents={data.agents} />}
         {repo && (
           <IssueList
-            key={"issues:" + repo}
+            key={`issues:${repo}`}
             repo={repo}
             agents={data.agents}
             jobs={data.jobs}
@@ -294,22 +405,28 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
         {merged && <ArchivePage archive={archive} />}
         {pane && (
           <Terminal
-            key={"terminal:" + pane}
+            key={`terminal:${pane}`}
             pane={pane}
             agent={agent}
             under={!!pr}
             gone={got && !agent && !state.error}
           />
         )}
-        {pane && pr && <Reader key={"pr:" + pane} pane={pane} />}
+        {pane && pr && <Reader key={`pr:${pane}`} pane={pane} />}
         {start && (
-          <Composer key={"start:" + start.repo} start={start} close={() => setStart(undefined)} />
+          <Composer
+            key={`start:${start.repo}`}
+            start={start}
+            close={() => setStart(undefined)}
+          />
         )}
         {loop && <LoopSheet repeat={loop} close={() => setLoop(undefined)} />}
-        {prompt && <LoopPromptSheet target={prompt} close={() => setPrompt(undefined)} />}
+        {prompt && (
+          <LoopPromptSheet target={prompt} close={() => setPrompt(undefined)} />
+        )}
       </div>
     </HubContext>
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Root />);
+createRoot(document.getElementById('root')!).render(<Root />);

@@ -93,7 +93,10 @@ export interface PR {
   deletions: number;
   changedFiles: number;
 }
-export interface Merged extends Pick<PR, "title" | "number" | "url" | "additions" | "deletions"> {
+export interface Merged extends Pick<
+  PR,
+  'title' | 'number' | 'url' | 'additions' | 'deletions'
+> {
   repo: string;
   mergedAt: string;
 }
@@ -109,46 +112,60 @@ export interface Issue {
   labels?: { name: string; color?: string }[];
 }
 export const statuses = new Map([
-  ["blocked", "Needs you"],
-  ["working", "Working"],
-  ["done", "Done"],
-  ["idle", "Idle"],
-  ["unknown", "Unknown"],
+  ['blocked', 'Needs you'],
+  ['working', 'Working'],
+  ['done', 'Done'],
+  ['idle', 'Idle'],
+  ['unknown', 'Unknown'],
 ]);
 export function statusOf(status: string) {
-  return statuses.has(status) ? status : "unknown";
+  return statuses.has(status) ? status : 'unknown';
 }
 export function ago(iso?: string) {
-  const s = Math.max(0, (Date.now() - Date.parse(iso || "")) / 1000);
-  if (!Number.isFinite(s)) return "";
-  if (s < 45) return "Just now";
-  if (s < 3600) return Math.round(s / 60) + "m ago";
-  if (s < 86400) return Math.round(s / 3600) + "h ago";
-  return Math.round(s / 86400) + "d ago";
+  const s = Math.max(0, (Date.now() - Date.parse(iso || '')) / 1000);
+  if (!Number.isFinite(s)) {
+    return '';
+  }
+  if (s < 45) {
+    return 'Just now';
+  }
+  if (s < 3600) {
+    return `${Math.round(s / 60)}m ago`;
+  }
+  if (s < 86400) {
+    return `${Math.round(s / 3600)}h ago`;
+  }
+  return `${Math.round(s / 86400)}d ago`;
 }
 export const webURL = (url?: string) =>
-  typeof url === "string" && /^https?:\/\/\S+$/i.test(url) ? url : undefined;
+  typeof url === 'string' && /^https?:\/\/\S+$/i.test(url) ? url : undefined;
 export const int = (n: number) => (Number.isSafeInteger(n) ? n : 0);
-export const agentPath = (pane: string) => "api/agents/" + encodeURIComponent(pane);
-export const agentLink = (pane: string) => "#a/" + encodeURIComponent(pane);
+export const agentPath = (pane: string) =>
+  `api/agents/${encodeURIComponent(pane)}`;
+export const agentLink = (pane: string) => `#a/${encodeURIComponent(pane)}`;
 export const store = {
   get(key: string) {
     try {
-      return localStorage.getItem(key) ?? "";
+      return localStorage.getItem(key) ?? '';
     } catch {
-      return "";
+      return '';
     }
   },
   set(key: string, value: string) {
     try {
-      if (value) localStorage.setItem(key, value);
-      else localStorage.removeItem(key);
+      if (value) {
+        localStorage.setItem(key, value);
+      } else {
+        localStorage.removeItem(key);
+      }
     } catch {}
   },
   list<T>(key: string): T[] {
     try {
       const l = JSON.parse(this.get(key));
-      if (Array.isArray(l)) return l;
+      if (Array.isArray(l)) {
+        return l;
+      }
     } catch {}
     return [];
   },

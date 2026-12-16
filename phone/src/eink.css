@@ -1,4 +1,4 @@
-:root[data-theme="eink"] {
+:root[data-theme='eink'] {
   color-scheme: light;
   --bg: #fff;
   --card: #fff;
@@ -59,8 +59,8 @@
   #keys button:active {
     background: var(--soft);
   }
-  .filters button[aria-pressed="true"],
-  .keyboardToggle[aria-expanded="true"],
+  .filters button[aria-pressed='true'],
+  .keyboardToggle[aria-expanded='true'],
   .composeShortcut,
   button.primary,
   #start,

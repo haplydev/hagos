@@ -1,4 +1,6 @@
 build.mjs
+oxfmt.config.ts
+oxlint.config.ts
 package.json
 pnpm-lock.yaml
 pnpm-workspace.yaml

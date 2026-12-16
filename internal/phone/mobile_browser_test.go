@@ -143,11 +143,18 @@ const mobileCheck = mobileHelpers + `
     const bytes=Uint8Array.from(atob(canvas.toDataURL().split(",")[1]),c=>c.charCodeAt(0));
     const clip=new DataTransfer();
     clip.items.add(new File([bytes],"screenshot.png",{type:"image/png"}));
+    clip.items.add(new File([bytes],"screenshot.png",{type:"image/png"}));
     $("#msg").dispatchEvent(new ClipboardEvent("paste",{clipboardData:clip,bubbles:true,cancelable:true}));
-    await until(()=>$("#msgPhotos img"),"photo");
+    // Even identical photos have separate controls. Removing one should
+    // leave the other in place, with its keyboard focus intact.
+    await until(()=>$("#msgPhotos button:nth-child(2)"),"photos");
+    const secondPhoto=$("#msgPhotos button:nth-child(2)");
+    secondPhoto.focus();
+    await click("#msgPhotos button");
+    check(document.activeElement===secondPhoto&&secondPhoto.ariaLabel==="Remove photo 1","lost remaining photo focus");
     await click("#send");
     const reply=mobilePosts.at(-1)[1];
-    check(!reply.text&&reply.photos?.[0].data.startsWith("/9j/")&&!$("#msgPhotos"),"photo-only reply");
+    check(!reply.text&&reply.photos?.length===1&&reply.photos[0].data.startsWith("/9j/")&&!$("#msgPhotos"),"photo-only reply");
     await click("#back");
     await until(()=>$("#issuesList"),"back to issues");
     await click("#issuesBack");

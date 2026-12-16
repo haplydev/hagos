@@ -1,4 +1,0 @@
-{
-  "printWidth": 105,
-  "ignorePatterns": ["index.html", "src/template.html", "sw.js"]
-}

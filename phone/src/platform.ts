@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from "react";
+import { useLayoutEffect, useSyncExternalStore } from 'react';
 
 interface Hello {
   version: number;
@@ -8,22 +8,26 @@ interface Hello {
 }
 declare global {
   interface Window {
-    webkit?: { messageHandlers?: { hagos?: { postMessage: (msg: object) => Promise<Hello> } } };
+    webkit?: {
+      messageHandlers?: {
+        hagos?: { postMessage: (msg: object) => Promise<Hello> };
+      };
+    };
   }
   interface Navigator {
     standalone?: boolean;
   }
 }
 export const bridge = window.webkit?.messageHandlers?.hagos;
-const features = ["visibility", "switcher", "haptic"];
+const features = ['visibility', 'switcher', 'haptic'];
 let enabled: string[] = [];
 let shown: boolean | undefined;
-let hub = "";
+let hub = '';
 const events = new EventTarget();
-const emit = () => events.dispatchEvent(new Event("change"));
+const emit = () => events.dispatchEvent(new Event('change'));
 const subscribe = (cb: () => void) => {
-  events.addEventListener("change", cb);
-  return () => events.removeEventListener("change", cb);
+  events.addEventListener('change', cb);
+  return () => events.removeEventListener('change', cb);
 };
 export function useHubName() {
   return useSyncExternalStore(subscribe, () => hub);
@@ -31,54 +35,70 @@ export function useHubName() {
 export function useVisible() {
   return useSyncExternalStore(
     subscribe,
-    () => document.visibilityState === "visible" && (!enabled.includes("visibility") || shown !== false),
+    () =>
+      document.visibilityState === 'visible' &&
+      (!enabled.includes('visibility') || shown !== false),
   );
 }
 export const standalone = !!(
   bridge ||
   navigator.standalone ||
-  matchMedia("(display-mode: standalone)").matches
+  matchMedia('(display-mode: standalone)').matches
 );
 export const calm = () =>
-  document.documentElement.dataset.theme === "eink" ||
-  matchMedia("(prefers-reduced-motion: reduce)").matches;
-document.addEventListener("visibilitychange", emit);
-window.addEventListener("hagos-shell", (e) => {
+  document.documentElement.dataset.theme === 'eink' ||
+  matchMedia('(prefers-reduced-motion: reduce)').matches;
+document.addEventListener('visibilitychange', emit);
+window.addEventListener('hagos-shell', (e) => {
   const v = (e as CustomEvent).detail?.visible;
   // A foreground change can overtake the reply to hello. Keep the newest
   // value, but only use it if the app agrees to control visibility.
-  if (bridge && typeof v === "boolean") {
+  if (bridge && typeof v === 'boolean') {
     shown = v;
-    if (enabled.includes("visibility")) emit();
+    if (enabled.includes('visibility')) {
+      emit();
+    }
   }
 });
 export function switchHub() {
-  if (enabled.includes("switcher")) void bridge?.postMessage({ type: "switcher" }).catch(() => {});
+  if (enabled.includes('switcher')) {
+    void bridge?.postMessage({ type: 'switcher' }).catch(() => {});
+  }
 }
 export async function hello() {
-  if (!bridge) return;
+  if (!bridge) {
+    return;
+  }
   // Fall back to the browser controls if the app never answers. WebKit
   // can also deliver a valid answer late, e.g. on return from suspension.
-  const timer = window.setTimeout(() => document.documentElement.classList.remove("app"), 3000);
+  const timer = window.setTimeout(
+    () => document.documentElement.classList.remove('app'),
+    3000,
+  );
   try {
-    const r = await bridge.postMessage({ type: "hello", version: 1, features });
-    if (r?.version !== 1 || !Array.isArray(r.features)) return;
+    const r = await bridge.postMessage({ type: 'hello', version: 1, features });
+    if (r?.version !== 1 || !Array.isArray(r.features)) {
+      return;
+    }
     enabled = features.filter((f) => r.features.includes(f));
-    if (enabled.includes("switcher"))
-      hub = (typeof r.hub?.name === "string" && r.hub.name.trim()) || "Hubs";
-    if (enabled.includes("visibility") && typeof r.visible === "boolean") shown ??= r.visible;
+    if (enabled.includes('switcher')) {
+      hub = (typeof r.hub?.name === 'string' && r.hub.name.trim()) || 'Hubs';
+    }
+    if (enabled.includes('visibility') && typeof r.visible === 'boolean') {
+      shown ??= r.visible;
+    }
   } catch {
     /* Unknown bridge. Keep the browser UI. */
   } finally {
     clearTimeout(timer);
-    document.documentElement.classList.toggle("app", !!hub);
+    document.documentElement.classList.toggle('app', !!hub);
     emit();
   }
 }
 let tick: HTMLLabelElement | undefined;
 export function haptic() {
-  if (enabled.includes("haptic")) {
-    void bridge?.postMessage({ type: "haptic" }).catch(() => {});
+  if (enabled.includes('haptic')) {
+    void bridge?.postMessage({ type: 'haptic' }).catch(() => {});
     return;
   }
   if (navigator.vibrate) {
@@ -86,11 +106,11 @@ export function haptic() {
     return;
   }
   if (!tick) {
-    tick = document.createElement("label");
+    tick = document.createElement('label');
     tick.hidden = true;
-    const input = document.createElement("input");
-    input.type = "checkbox";
-    input.setAttribute("switch", "");
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.setAttribute('switch', '');
     tick.append(input);
     document.body.append(tick);
   }
@@ -102,25 +122,32 @@ export function haptic() {
 export function useViewport() {
   useLayoutEffect(() => {
     const v = window.visualViewport;
-    if (!v) return;
+    if (!v) {
+      return;
+    }
     function fit() {
       // A web view being attached to its window can report zero height.
       // Leave the CSS viewport in control until we have a real measurement.
-      if (!v || v.scale !== 1 || v.height <= 0) return;
+      if (!v || v.scale !== 1 || v.height <= 0) {
+        return;
+      }
       const root = document.documentElement;
-      root.style.setProperty("--height", v.height + "px");
-      root.style.setProperty("--top", v.offsetTop + "px");
-      root.style.setProperty("--below", Math.max(0, innerHeight - v.height - v.offsetTop) + "px");
-      root.classList.toggle("keyboard", innerHeight - v.height > 120);
+      root.style.setProperty('--height', `${v.height}px`);
+      root.style.setProperty('--top', `${v.offsetTop}px`);
+      root.style.setProperty(
+        '--below',
+        `${Math.max(0, innerHeight - v.height - v.offsetTop)}px`,
+      );
+      root.classList.toggle('keyboard', innerHeight - v.height > 120);
     }
     fit();
-    v.addEventListener("resize", fit);
-    v.addEventListener("scroll", fit);
-    document.addEventListener("visibilitychange", fit);
+    v.addEventListener('resize', fit);
+    v.addEventListener('scroll', fit);
+    document.addEventListener('visibilitychange', fit);
     return () => {
-      v.removeEventListener("resize", fit);
-      v.removeEventListener("scroll", fit);
-      document.removeEventListener("visibilitychange", fit);
+      v.removeEventListener('resize', fit);
+      v.removeEventListener('scroll', fit);
+      document.removeEventListener('visibilitychange', fit);
     };
   }, []);
 }

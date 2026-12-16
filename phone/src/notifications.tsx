@@ -1,19 +1,22 @@
-import { useEffect, useState } from "react";
-import { LuBell, LuBellOff } from "react-icons/lu";
-import { api, useAction } from "./api";
-import { bridge, useVisible } from "./platform";
-import { useUI } from "./ui";
+import { useEffect, useState } from 'react';
+import { LuBell, LuBellOff } from 'react-icons/lu';
+
+import { api, useAction } from './api';
+import { bridge, useVisible } from './platform';
+import { useUI } from './ui';
 
 interface Push {
   paused?: string;
 }
 function pausedText(until: number) {
   const d = new Date(until);
-  if (d.getFullYear() > 9000) return "Paused until you turn them on";
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.getFullYear() > 9000) {
+    return 'Paused until you turn them on';
+  }
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   return d.toDateString() === new Date().toDateString()
-    ? "Paused until " + time
-    : "Paused until " + d.toLocaleDateString([], { weekday: "long" }) + " " + time;
+    ? `Paused until ${time}`
+    : `Paused until ${d.toLocaleDateString([], { weekday: 'long' })} ${time}`;
 }
 
 export function Bell() {
@@ -25,83 +28,109 @@ export function Bell() {
   useEffect(() => {
     if (
       bridge ||
-      !("serviceWorker" in navigator) ||
-      !("PushManager" in window) ||
-      !("Notification" in window)
-    )
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !('Notification' in window)
+    ) {
       return;
+    }
     async function setup() {
-      const reg = await navigator.serviceWorker.register("sw.js");
+      const reg = await navigator.serviceWorker.register('sw.js');
       const current = await reg.pushManager.getSubscription();
       if (current) {
         try {
-          const r = await api<Push>("api/push", current.toJSON());
-          setUntil(Date.parse(r.paused || "") || 0);
+          const r = await api<Push>('api/push', current.toJSON());
+          setUntil(Date.parse(r.paused || '') || 0);
         } finally {
           setSub(current);
         }
-      } else if (Notification.permission !== "denied") setSub(null);
+      } else if (Notification.permission !== 'denied') {
+        setSub(null);
+      }
     }
     void setup().catch(() => {});
   }, []);
   useEffect(() => {
-    if (!visible || !until || new Date(until).getFullYear() > 9000) return;
-    const timer = setTimeout(() => setUntil(0), Math.max(0, until - Date.now()));
+    if (!visible || !until || new Date(until).getFullYear() > 9000) {
+      return;
+    }
+    const timer = setTimeout(
+      () => setUntil(0),
+      Math.max(0, until - Date.now()),
+    );
     return () => clearTimeout(timer);
   }, [visible, until]);
   async function enable() {
-    if ((await Notification.requestPermission()) !== "granted") {
+    if ((await Notification.requestPermission()) !== 'granted') {
       setSub(undefined);
-      fail("Notifications are off for this app. Turn them on in Settings.");
+      fail('Notifications are off for this app. Turn them on in Settings.');
       return;
     }
-    const { key } = await api<{ key: string }>("api/push");
-    const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/"));
+    const { key } = await api<{ key: string }>('api/push');
+    const raw = atob(key.replace(/-/g, '+').replace(/_/g, '/'));
     const reg = await navigator.serviceWorker.ready;
     const current = await reg.pushManager.subscribe({
       userVisibleOnly: true,
       applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)),
     });
-    const r = await api<Push>("api/push", current.toJSON());
+    const r = await api<Push>('api/push', current.toJSON());
     setSub(current);
-    setUntil(Date.parse(r.paused || "") || 0);
-    toast("You’ll get a notification when an agent needs you");
+    setUntil(Date.parse(r.paused || '') || 0);
+    toast('You’ll get a notification when an agent needs you');
   }
   const paused = until > Date.now();
   async function pause() {
-    if (!sub) return;
+    if (!sub) {
+      return;
+    }
     const morning = new Date();
     const tomorrow = morning.getHours() >= 8;
-    if (tomorrow) morning.setDate(morning.getDate() + 1);
+    if (tomorrow) {
+      morning.setDate(morning.getDate() + 1);
+    }
     morning.setHours(8, 0, 0, 0);
     const opts = [
-      ["Pause for 1 hour", new Date(Date.now() + 3600000).toISOString()],
-      ["Pause until " + (tomorrow ? "tomorrow " : "") + "08:00", morning.toISOString()],
-      ["Pause until I turn them on", "9999-01-01T00:00:00Z"],
+      ['Pause for 1 hour', new Date(Date.now() + 3600000).toISOString()],
+      [
+        `Pause until ${tomorrow ? 'tomorrow ' : ''}08:00`,
+        morning.toISOString(),
+      ],
+      ['Pause until I turn them on', '9999-01-01T00:00:00Z'],
     ];
-    if (paused) opts.unshift(["Turn on now", ""]);
+    if (paused) {
+      opts.unshift(['Turn on now', '']);
+    }
     const i = await choose(
-      "Notifications",
-      paused ? pausedText(until) : "On for this phone",
+      'Notifications',
+      paused ? pausedText(until) : 'On for this phone',
       opts.map(([label]) => [label]),
     );
-    if (i < 0) return;
-    const r = await api<Push>("api/push/pause", { endpoint: sub.endpoint, until: opts[i][1] });
-    const date = Date.parse(r.paused || "") || 0;
+    if (i < 0) {
+      return;
+    }
+    const r = await api<Push>('api/push/pause', {
+      endpoint: sub.endpoint,
+      until: opts[i][1],
+    });
+    const date = Date.parse(r.paused || '') || 0;
     setUntil(date);
-    toast(date > Date.now() ? pausedText(date) : "Notifications are on");
+    toast(date > Date.now() ? pausedText(date) : 'Notifications are on');
   }
-  if (sub === undefined) return null;
+  if (sub === undefined) {
+    return null;
+  }
   return (
     <button
       id="bell"
-      className={sub ? "icon" : "link"}
-      aria-label={!sub ? "Notify me" : paused ? pausedText(until) : "Notifications are on"}
+      className={sub ? 'icon' : 'link'}
+      aria-label={
+        !sub ? 'Notify me' : paused ? pausedText(until) : 'Notifications are on'
+      }
       disabled={action.busy}
       onClick={() => action.run(sub ? pause : enable)}
     >
       {paused ? <LuBellOff /> : <LuBell />}
-      {!sub && "Notify me"}
+      {!sub && 'Notify me'}
     </button>
   );
 }

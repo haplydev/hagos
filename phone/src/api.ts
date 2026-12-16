@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
-import type { Hub } from "./model";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from 'react';
+
+import { type Hub } from './model';
 
 export class RequestError extends Error {
   status?: number;
@@ -18,15 +25,17 @@ export async function api<T = { message: string }>(
   const ctl = new AbortController();
   const abort = () => ctl.abort();
   const timer = setTimeout(abort, ms);
-  if (signal?.aborted) abort();
-  signal?.addEventListener("abort", abort);
+  if (signal?.aborted) {
+    abort();
+  }
+  signal?.addEventListener('abort', abort);
   let r: Response, text: string;
   try {
     r = await fetch(path, {
-      method: body ? "POST" : "GET",
-      cache: "no-store",
+      method: body ? 'POST' : 'GET',
+      cache: 'no-store',
       signal: ctl.signal,
-      headers: body ? { "Content-Type": "application/json" } : {},
+      headers: body ? { 'Content-Type': 'application/json' } : {},
       body: body ? JSON.stringify(body) : undefined,
     });
     text = await r.text();
@@ -34,15 +43,15 @@ export async function api<T = { message: string }>(
     const err = new RequestError(
       ctl.signal.aborted
         ? body
-          ? "No answer from your Mac. It may have gone through."
-          : "Your Mac does not answer"
-        : "Can’t reach your Mac",
+          ? 'No answer from your Mac. It may have gone through.'
+          : 'Your Mac does not answer'
+        : 'Can’t reach your Mac',
     );
     err.offline = true;
     throw err;
   } finally {
     clearTimeout(timer);
-    signal?.removeEventListener("abort", abort);
+    signal?.removeEventListener('abort', abort);
   }
   if (!r.ok) {
     const err = new RequestError(text.trim() || r.statusText);
@@ -60,21 +69,25 @@ export function message(error: unknown) {
 }
 
 export async function readState(signal: AbortSignal) {
-  const data = await api<Hub>("api/state", undefined, 10000, signal);
-  if (!data || typeof data !== "object") throw new RequestError("Invalid response from your Mac");
+  const data = await api<Hub>('api/state', undefined, 10000, signal);
+  if (!data || typeof data !== 'object') {
+    throw new RequestError('Invalid response from your Mac');
+  }
   for (const k of [
-    "agents",
-    "loops",
-    "loopTemplates",
-    "jobs",
-    "drafts",
-    "pages",
-    "repos",
-    "repoDirs",
-    "kinds",
-    "machines",
+    'agents',
+    'loops',
+    'loopTemplates',
+    'jobs',
+    'drafts',
+    'pages',
+    'repos',
+    'repoDirs',
+    'kinds',
+    'machines',
   ] as const) {
-    if (!Array.isArray(data[k])) data[k] = [];
+    if (!Array.isArray(data[k])) {
+      data[k] = [];
+    }
   }
   return data;
 }
@@ -86,7 +99,9 @@ export const einkPollMs = 10000;
 export function usePoll<T>(
   active: boolean,
   read: (signal: AbortSignal) => Promise<T>,
-  delay?: number | ((data: T | undefined, error?: RequestError) => number | undefined),
+  delay?:
+    | number
+    | ((data: T | undefined, error?: RequestError) => number | undefined),
   initial?: T,
 ) {
   const [data, setData] = useState(initial);
@@ -95,9 +110,9 @@ export function usePoll<T>(
   const load = useEffectEvent(read);
   // Switching themes should replace a pending timer immediately. Inline
   // delay functions can change identity on every render without restarting it.
-  const interval = typeof delay === "number" ? delay : undefined;
+  const interval = typeof delay === 'number' ? delay : undefined;
   const next = useEffectEvent((result?: T, err?: RequestError) =>
-    typeof delay === "function" ? delay(result, err) : delay,
+    typeof delay === 'function' ? delay(result, err) : delay,
   );
   const ref = useRef<(ms?: number) => Promise<void>>(async () => {});
   useEffect(() => {
@@ -125,23 +140,29 @@ export function usePoll<T>(
       } catch (e) {
         err = e as RequestError;
       }
-      if (signal.aborted) return;
-      if (!err) setData(result);
+      if (signal.aborted) {
+        return;
+      }
+      if (!err) {
+        setData(result);
+      }
       setError(err);
       setBusy(false);
       const wait = next(result, err);
-      if (wait) timer = window.setTimeout(run, wait);
+      if (wait) {
+        timer = window.setTimeout(run, wait);
+      }
     }
     ref.current = run;
     void run();
-    window.addEventListener("online", online);
+    window.addEventListener('online', online);
     function online() {
       void run();
     }
     return () => {
       stop();
       ref.current = async () => {};
-      window.removeEventListener("online", online);
+      window.removeEventListener('online', online);
     };
   }, [active, interval]);
   const refresh = useCallback((ms = 0) => ref.current(ms), []);
@@ -152,17 +173,22 @@ export function usePoll<T>(
 export function useAction(onError?: (e: unknown) => void) {
   const locked = useRef(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState('');
   async function run(fn: () => Promise<void>) {
-    if (locked.current) return;
+    if (locked.current) {
+      return;
+    }
     locked.current = true;
     setBusy(true);
-    setError("");
+    setError('');
     try {
       await fn();
     } catch (e) {
-      if (onError) onError(e);
-      else setError(message(e));
+      if (onError) {
+        onError(e);
+      } else {
+        setError(message(e));
+      }
     } finally {
       locked.current = false;
       setBusy(false);

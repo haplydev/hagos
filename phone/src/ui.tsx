@@ -1,5 +1,14 @@
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { useToast } from "@devmoods/ui";
+import { useToast } from '@devmoods/ui';
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { type IconType } from 'react-icons';
 import {
   LuChevronRight,
   LuHourglass,
@@ -7,19 +16,35 @@ import {
   LuX,
   LuSearch,
   LuTriangleAlert,
-} from "react-icons/lu";
-import { message, useAction } from "./api";
-import { calm, haptic } from "./platform";
-import type { Start, Repeat, Hub, Loop } from "./model";
+} from 'react-icons/lu';
 
-export type Option = [label: string, danger?: boolean, note?: string, icon?: ReactNode];
-type Choice = { title: string; text: string; options: Option[]; resolve: (value: number) => void };
-type Actions = {
+import { message, useAction } from './api';
+import { type Start, type Repeat, type Hub, type Loop } from './model';
+import { calm, haptic } from './platform';
+
+export type Option = [
+  label: string,
+  danger?: boolean,
+  note?: string,
+  icon?: IconType,
+];
+interface Choice {
+  title: string;
+  text: string;
+  options: Option[];
+  resolve: (value: number) => void;
+}
+interface Actions {
   choose: (title: string, text: string, options: Option[]) => Promise<number>;
-  ask: (title: string, text: string, action: string, danger?: boolean) => Promise<boolean>;
+  ask: (
+    title: string,
+    text: string,
+    action: string,
+    danger?: boolean,
+  ) => Promise<boolean>;
   toast: (text: string) => void;
   fail: (error: unknown) => void;
-};
+}
 const UI = createContext<Actions | null>(null);
 export const useUI = () => useContext(UI)!;
 export const HubContext = createContext<{
@@ -32,7 +57,13 @@ export const HubContext = createContext<{
 } | null>(null);
 export const useHub = () => useContext(HubContext)!;
 
-export function RefreshButton({ label, refresh }: { label: string; refresh: () => Promise<void> }) {
+export function RefreshButton({
+  label,
+  refresh,
+}: {
+  label: string;
+  refresh: () => Promise<void>;
+}) {
   // Only change the icon for a tap. Background polls should leave it still.
   const action = useAction();
   return (
@@ -67,61 +98,83 @@ export function Sheet({
   const drag = useRef<{ top: number; at: number } | undefined>(undefined);
   function release(event: React.PointerEvent) {
     const d = ref.current!;
-    if (!drag.current) return;
+    if (!drag.current) {
+      return;
+    }
     const distance = event.clientY - drag.current.top;
     const speed = distance / Math.max(1, event.timeStamp - drag.current.at);
     drag.current = undefined;
-    d.style.transform = "";
-    if (event.type === "pointerup" && !busy && (distance > 100 || (distance > 35 && speed > 0.45))) {
+    d.style.transform = '';
+    if (
+      event.type === 'pointerup' &&
+      !busy &&
+      (distance > 100 || (distance > 35 && speed > 0.45))
+    ) {
       onClose();
     } else if (distance > 0 && !calm()) {
-      d.animate([{ transform: "translateY(" + distance + "px)" }, { transform: "none" }], {
-        duration: 220,
-        easing: "ease-out",
-      });
+      d.animate(
+        [{ transform: `translateY(${distance}px)` }, { transform: 'none' }],
+        {
+          duration: 220,
+          easing: 'ease-out',
+        },
+      );
     }
   }
   useLayoutEffect(() => {
     const d = ref.current!;
     d.showModal();
-    const first = d.querySelector<HTMLElement>("[data-focus]");
+    const first = d.querySelector<HTMLElement>('[data-focus]');
     first?.focus({ preventScroll: true });
     return () => d.close();
   }, []);
   return (
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Backdrop taps complement Escape (onCancel) and the Close button.
     <dialog
       id={id}
       className="sheet"
       ref={ref}
-      aria-label={title || "Actions"}
+      aria-label={title || 'Actions'}
       onCancel={(e) => {
         e.preventDefault();
-        if (!busy) onClose();
+        if (!busy) {
+          onClose();
+        }
       }}
       onClick={(e) => {
-        if (!busy && e.target === ref.current) onClose();
+        if (!busy && e.target === ref.current) {
+          onClose();
+        }
       }}
     >
       <div className="panel">
         <div
           className="sheetHead"
           onPointerDown={(e) => {
-            if (busy || !e.isPrimary || e.button !== 0 || (e.target as Element).closest("button"))
+            if (
+              busy ||
+              !e.isPrimary ||
+              e.button !== 0 ||
+              (e.target as Element).closest('button')
+            ) {
               return;
+            }
             e.currentTarget.setPointerCapture(e.pointerId);
             drag.current = { top: e.clientY, at: e.timeStamp };
           }}
           onPointerMove={(e) => {
-            if (drag.current && e.isPrimary)
-              ref.current!.style.transform =
-                "translateY(" + Math.max(0, e.clientY - drag.current.top) + "px)";
+            if (drag.current && e.isPrimary) {
+              ref.current!.style.transform = `translateY(${Math.max(0, e.clientY - drag.current.top)}px)`;
+            }
           }}
           onPointerUp={release}
           onPointerCancel={release}
         >
-          <h2 id={id === "sheet" ? "sheetTitle" : id.replace("Sheet", "Title")}>{title || "More"}</h2>
+          <h2 id={id === 'sheet' ? 'sheetTitle' : id.replace('Sheet', 'Title')}>
+            {title || 'More'}
+          </h2>
           <button
-            id={id === "sheet" ? "sheetNo" : undefined}
+            id={id === 'sheet' ? 'sheetNo' : undefined}
             className="icon close"
             aria-label="Close"
             disabled={busy}
@@ -138,20 +191,39 @@ export function Sheet({
     </dialog>
   );
 }
-function ActionSheet({ choice, done }: { choice: Choice; done: (i: number) => void }) {
-  const [filter, setFilter] = useState("");
+function ActionSheet({
+  choice,
+  done,
+}: {
+  choice: Choice;
+  done: (i: number) => void;
+}) {
+  const [filter, setFilter] = useState('');
   const matches = choice.options
-    .map(([label, danger, note, icon], i) => ({ label, danger, note, icon, i }))
-    .filter((o) => (o.label + " " + (o.note || "")).toLowerCase().includes(filter.trim().toLowerCase()));
+    .map(([label, danger, note, Icon], i) => ({ label, danger, note, Icon, i }))
+    .filter((o) =>
+      `${o.label} ${o.note || ''}`
+        .toLowerCase()
+        .includes(filter.trim().toLowerCase()),
+    );
   return (
-    <Sheet id="sheet" title={choice.title} description={choice.text} onClose={() => done(-1)}>
+    <Sheet
+      id="sheet"
+      title={choice.title}
+      description={choice.text}
+      onClose={() => done(-1)}
+    >
       {choice.options.length > 7 && (
         <Search value={filter} set={setFilter} placeholder="Filter choices" />
       )}
       <div id="sheetBox" className="list">
-        {matches.map(({ i, label, danger, note, icon }) => (
-          <button key={i} className={"row option" + (danger ? " danger" : "")} onClick={() => done(i)}>
-            {icon || (danger && <LuTriangleAlert />)}
+        {matches.map(({ i, label, danger, note, Icon }) => (
+          <button
+            key={i}
+            className={`row option${danger ? ' danger' : ''}`}
+            onClick={() => done(i)}
+          >
+            {Icon ? <Icon /> : danger && <LuTriangleAlert />}
             <span className="fill">
               {label}
               {note && <small>{note}</small>}
@@ -175,27 +247,39 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
   }
   useLayoutEffect(() => {
     const cancel = () => done(-1);
-    window.addEventListener("hashchange", cancel);
-    return () => window.removeEventListener("hashchange", cancel);
+    window.addEventListener('hashchange', cancel);
+    return () => window.removeEventListener('hashchange', cancel);
   }, []);
-  const choose: Actions["choose"] = (title, text, options) =>
-    new Promise((resolve) => {
-      if (current.current) {
-        resolve(-1);
-        return;
-      }
-      current.current = { title, text, options, resolve };
-      setChoice(current.current);
-    });
-  function toast(title: string) {
-    haptic();
-    notify({ title: typeof title === "string" ? title : "Done", duration: 2700, intent: "success" });
-  }
-  function fail(e: unknown) {
-    notify({ title: message(e), duration: 5500, intent: "error" });
-  }
+  const actions = useMemo<Actions>(() => {
+    const choose: Actions['choose'] = (title, text, options) =>
+      new Promise((resolve) => {
+        if (current.current) {
+          resolve(-1);
+          return;
+        }
+        current.current = { title, text, options, resolve };
+        setChoice(current.current);
+      });
+    function toast(title: string) {
+      haptic();
+      notify({
+        title: typeof title === 'string' ? title : 'Done',
+        duration: 2700,
+        intent: 'success',
+      });
+    }
+    function fail(e: unknown) {
+      notify({ title: message(e), duration: 5500, intent: 'error' });
+    }
+    return {
+      choose,
+      ask: async (t, d, a, b) => (await choose(t, d, [[a, b]])) === 0,
+      toast,
+      fail,
+    };
+  }, [notify]);
   return (
-    <UI value={{ choose, ask: async (t, d, a, b) => (await choose(t, d, [[a, b]])) === 0, toast, fail }}>
+    <UI value={actions}>
       {children}
       {choice && <ActionSheet key={choice.title} choice={choice} done={done} />}
     </UI>
@@ -228,7 +312,13 @@ export function Search({
     </label>
   );
 }
-export function Failure({ text, retry }: { text?: string; retry?: () => void }) {
+export function Failure({
+  text,
+  retry,
+}: {
+  text?: string;
+  retry?: () => void;
+}) {
   return text ? (
     <div role="alert" className="failure">
       <LuTriangleAlert />
