@@ -17,6 +17,46 @@ import (
 	"time"
 )
 
+func TestLoopPromptInThePage(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.loopTemplates = ["audit"];
+state.loops = [{key:"app/audit", repo:"app", owner:"me/app", name:"audit", on:true,
+  can_run:true, unread:1, last:{text:"Result: report\nUnrelated report."}}];
+const promptText = "Look at <img src=x>\n\n  " + "x".repeat(500);
+const fetchOther = window.fetch;
+let reads = 0;
+window.fetch = async (path,opts) => {
+  if(opts.method === "GET" && path === "api/loops/app/audit/prompt"){
+    reads++;
+    if(reads === 1) return new Response("Missing prompt file", {status:404});
+    return Response.json({prompt:promptText});
+  }
+  if(opts.method === "GET" && path === "api/loops/templates/audit"){
+    reads++;
+    return Response.json({prompt:"Shared template."});
+  }
+  return fetchOther(path,opts);
+};
+</script>`
+	const check = mobileHelpers + `
+    await click(".filters .loops");
+    check(reads===0,"loaded prompts with the dashboard");
+    await click(".loop [data-loop-act=prompt]");
+    check($("#promptSheet .failure")?.textContent.includes("Missing prompt file"),"missing error");
+    await click("#promptSheet .failure button");
+    const body=$("#promptSheet .sheetBody");
+    check($("#promptSheet .full")?.textContent===promptText&&!body.querySelector("img"),"prompt wasn't plain text");
+    check(body.scrollWidth<=body.clientWidth+1,"long prompt overflowed");
+    await click("#promptSheet .close");
+    check($(".loopBody").ariaExpanded==="false"&&$(".loop .unread"),"opened the report");
+    await click(".templates [data-loop-act=prompt]");
+    check($("#promptSheet .full")?.textContent==="Shared template.","wrong template prompt");
+    await click("#promptSheet .close");
+    check(reads===3&&mobilePosts.length===0,"viewing prompts sent extra requests");
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=320,640")
+}
+
 // repeatCheck runs in the page, opened at #repeat/<id> as a "Make it a
 // loop?" notification opens it: it waits for the New loop sheet, notes
 // what it shows, picks After each merge and sends it.

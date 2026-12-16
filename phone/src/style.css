@@ -996,8 +996,11 @@ button.primary,
 .templates small {
   margin-bottom: 12px;
 }
+.templates .line {
+  padding-right: 16px;
+}
 .templates .option {
-  padding: 5px 16px;
+  padding: 5px 8px 5px 16px;
   gap: 8px;
   font-size: 15px;
 }
@@ -1059,6 +1062,11 @@ button.primary,
 .loopActions .danger {
   margin-left: auto;
   color: var(--bad);
+}
+@media (max-width: 420px) {
+  .loopActions button svg {
+    display: none;
+  }
 }
 .merge > svg:first-child {
   align-self: flex-start;
@@ -1504,6 +1512,12 @@ body:has(dialog[open]) #home {
   }
 }
 @media (max-width: 370px) {
+  .loopActions {
+    column-gap: 12px;
+  }
+  .loopActions a svg {
+    display: none;
+  }
   .filters {
     gap: 0;
   }
