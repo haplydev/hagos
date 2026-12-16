@@ -1764,10 +1764,10 @@ onView($("#screens .stage"), async () => {
 
 // how it works: pick a task, watch the steps.
 const TASKS = [
-  { id: "ENG-123", kind: "Linear", title: "Fix checkout totals with discounts", branch: "haplydev/eng-123", slug: "eng-123", slot: 1, prep: "pnpm install --frozen-lockfile", done: "Done in 1.8s" },
-  { id: "MYAPP-JS-19E", kind: "Sentry", title: "TypeError: cart.items is undefined", branch: "haplydev/sentry-myapp-js-19e", slug: "sentry-myapp-js-19e", slot: 2, prep: "pnpm install --frozen-lockfile", done: "Done in 1.6s" },
-  { id: "#30", kind: "GitHub", title: "Login fails on Safari", branch: "haplydev/gh-30-login-fails-on-safari", slug: "gh-30-login-fails-on-safari", slot: 3, prep: "pnpm install --frozen-lockfile", done: "Done in 1.9s" },
-  { id: '--attach shot.png "fix mobile cart overflow"', kind: "", title: "fix mobile cart overflow", branch: "haplydev/fix-mobile-cart-overflow", slug: "fix-mobile-cart-overflow", slot: 4, prep: "pnpm install --frozen-lockfile", done: "Done in 1.7s", attach: "shot.png" },
+  { id: "ENG-123", kind: "Linear", title: "Fix checkout totals with discounts", branch: "haplydev/eng-123", slug: "eng-123", slot: 1 },
+  { id: "MYAPP-JS-19E", kind: "Sentry", title: "TypeError: cart.items is undefined", branch: "haplydev/sentry-myapp-js-19e", slug: "sentry-myapp-js-19e", slot: 2 },
+  { id: "#30", kind: "GitHub", title: "Login fails on Safari", branch: "haplydev/gh-30-login-fails-on-safari", slug: "gh-30-login-fails-on-safari", slot: 3 },
+  { id: '--attach shot.png "fix mobile cart overflow"', kind: "", title: "fix mobile cart overflow", branch: "haplydev/fix-mobile-cart-overflow", slug: "fix-mobile-cart-overflow", slot: 4, attach: "shot.png" },
 ];
 let stepToken = { stop: true };
 async function runSteps(i) {
@@ -1786,8 +1786,8 @@ async function runSteps(i) {
     step(1), [`Creating worktree <span class="c-d">.worktrees/${t.slug}</span>`, 500],
     step(2), [`<span class="c-d">copied</span> .env  <span class="c-d">slot</span> ${t.slot}  <span class="c-d">ports</span> PORT=${p} VITE_PORT=${v}`, 600],
     ...extra,
-    step(3), [`<span class="c-g">$</span> <span class="c-d">${t.prep}</span>`, 700],
-    [`<span class="c-f">  ${t.done}</span>`, 400],
+    step(3), [`<span class="c-g">$</span> <span class="c-d">pnpm install --frozen-lockfile</span>`, 700],
+    [`<span class="c-f">  Done in 1.8s</span>`, 400],
     step(4), ["", 50],
     [`<span class="bold">claude</span> is starting on ${what}`, 100],
     [`  <span class="c-d">worktree</span>   .worktrees/${t.slug}`, 80],
