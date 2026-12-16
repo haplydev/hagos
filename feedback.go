@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -116,16 +117,25 @@ func saveFeedback(worktree string, st feedbackState) {
 
 var prURLPath = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/pull/([0-9]+)`)
 
-const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!) {
+const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comments: Boolean!, $checks: Boolean!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $n) {
-      id author { login } isDraft
+      id author { login } isDraft state headRefName
       mergeable mergeStateStatus baseRefName headRefOid
       repository { squashMergeAllowed rebaseMergeAllowed }
-      reviewThreads(first: 100) { nodes { isResolved path line originalLine
+      commits(last: 1) @include(if: $checks) { nodes { commit {
+        oid statusCheckRollup { contexts(first: 100, after: $endCursor) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            ... on CheckRun { name status conclusion url }
+            ... on StatusContext { context state targetUrl }
+          }
+        } }
+      } } }
+      reviewThreads(first: 100) @include(if: $comments) { nodes { isResolved path line originalLine
         comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url } } } }
-      reviews(first: 100) { nodes { databaseId author { login __typename } authorAssociation state body url } }
-      comments(first: 100) { nodes { databaseId author { login __typename } authorAssociation body url } }
+      reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url } }
+      comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url } }
     }
   }
 }`
@@ -145,7 +155,12 @@ type ghNote struct {
 }
 
 type ghPullFeedback struct {
-	ID        string   `json:"id"`
+	ID          string `json:"id"`
+	State       string `json:"state"`
+	HeadRefName string `json:"headRefName"`
+	Commits     struct {
+		Nodes []checkCommit `json:"nodes"`
+	} `json:"commits"`
 	Author    ghAuthor `json:"author"`
 	IsDraft   bool     `json:"isDraft"`
 	Mergeable string   `json:"mergeable"` // MERGEABLE, CONFLICTING or UNKNOWN (GitHub has not looked yet)
@@ -178,33 +193,74 @@ type ghPullFeedback struct {
 	} `json:"comments"`
 }
 
-func fetchPullFeedback(dir, prURL string) (*ghPullFeedback, error) {
+type feedbackFields struct {
+	comments, checks bool
+}
+
+func fetchPullFeedback(dir, prURL string, fields feedbackFields) (*ghPullFeedback, error) {
 	m := prURLPath.FindStringSubmatch(prURL)
 	if m == nil {
 		return nil, fmt.Errorf("not a GitHub pull request: %s", prURL)
 	}
-	cmd := exec.Command("gh", "api", "graphql", "-f", "query="+feedbackQuery, "-f", "owner="+m[1], "-f", "repo="+m[2], "-F", "n="+m[3])
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	args := []string{"api", "graphql", "-f", "query=" + feedbackQuery, "-f", "owner=" + m[1], "-f", "repo=" + m[2], "-F", "n=" + m[3],
+		"-F", "comments=" + strconv.FormatBool(fields.comments), "-F", "checks=" + strconv.FormatBool(fields.checks)}
+	if fields.checks {
+		args = append(args, "--paginate")
+	}
+	out, err := ghRead(dir, args...)
 	if err != nil {
 		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return nil, fmt.Errorf("gh api graphql: %s", strings.TrimSpace(string(ee.Stderr)))
 		}
 		return nil, err
 	}
-	var resp struct {
-		Data struct {
-			Repository struct {
-				PullRequest *ghPullFeedback `json:"pullRequest"`
-			} `json:"repository"`
-		} `json:"data"`
+	pr, err := decodePullFeedback(out)
+	if err != nil {
+		return nil, fmt.Errorf("unexpected answer from GitHub for %s: %w", prURL, err)
 	}
-	if err := json.Unmarshal(out, &resp); err != nil || resp.Data.Repository.PullRequest == nil {
-		return nil, fmt.Errorf("unexpected answer from GitHub for %s", prURL)
-	}
-	pr := resp.Data.Repository.PullRequest
 	onlyWriters(pr, dir, m[1]+"/"+m[2])
 	return pr, nil
+}
+
+// gh --paginate returns one object per page. Only checks paginate. Don't
+// combine results across a push, or act on an incomplete set of checks.
+func decodePullFeedback(out []byte) (*ghPullFeedback, error) {
+	d := json.NewDecoder(bytes.NewReader(out))
+	var pr *ghPullFeedback
+	var checks []ghCheck
+	for {
+		var resp struct {
+			Data struct {
+				Repository struct {
+					PullRequest *ghPullFeedback `json:"pullRequest"`
+				} `json:"repository"`
+			} `json:"data"`
+		}
+		if err := d.Decode(&resp); err != nil {
+			return nil, err
+		}
+		page := resp.Data.Repository.PullRequest
+		if page == nil {
+			return nil, errors.New("no pull request")
+		}
+		if pr != nil && (pr.HeadRefOid != page.HeadRefOid || len(page.Commits.Nodes) != 1) {
+			return nil, errors.New("PR head changed during pagination")
+		}
+		pr = page
+		if len(pr.Commits.Nodes) == 0 {
+			return pr, nil // no checks requested
+		}
+		commit := &pr.Commits.Nodes[0].Commit
+		if commit.OID == "" || commit.OID != pr.HeadRefOid {
+			return nil, errors.New("checks are for a different commit")
+		}
+		c := &commit.Rollup.Contexts
+		checks = append(checks, c.Nodes...)
+		if !c.PageInfo.HasNextPage {
+			c.Nodes = checks
+			return pr, nil
+		}
+	}
 }
 
 // onlyWriters clears the association of each MEMBER and COLLABORATOR of
@@ -285,9 +341,7 @@ func mayPush(dir, slug, login string) bool {
 // admin, write (maintain too), read (triage too) or none. Only someone who
 // may push to the repo can ask.
 var askPermission = func(dir, slug, login string) (string, error) {
-	cmd := exec.Command("gh", "api", "repos/"+slug+"/collaborators/"+login+"/permission", "--jq", ".permission")
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	out, err := ghRead(dir, "api", "repos/"+slug+"/collaborators/"+login+"/permission", "--jq", ".permission")
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -590,11 +644,8 @@ func (a *app) handOver(t *target, author *mux.Agent, pull *ghPullFeedback, prURL
 		if shown != "" {
 			fmt.Printf("\n%s", shown)
 		}
-	} else {
-		_ = sent.Record(t.path, sent.FromFeedback, prompt)
-		if err := a.h.AgentPrompt(author.PaneID, prompt); err != nil {
-			return err
-		}
+	} else if err := a.sendFeedback(t, author, prompt); err != nil {
+		return err
 	}
 	st := loadFeedback(t.path)
 	if conflict != "" {
@@ -606,6 +657,11 @@ func (a *app) handOver(t *target, author *mux.Agent, pull *ghPullFeedback, prURL
 	}
 	saveFeedback(t.path, st)
 	return nil
+}
+
+func (a *app) sendFeedback(t *target, author *mux.Agent, prompt string) error {
+	_ = sent.Record(t.path, sent.FromFeedback, prompt)
+	return a.h.AgentPrompt(author.PaneID, prompt)
 }
 
 // feedback is `hagos feedback [name] [--all] [--show]`.
@@ -646,7 +702,7 @@ func (a *app) feedback(args []string) error {
 	if err := othersFeedback(t.path, pr); err != nil && !a.o.show && !a.o.dryRun {
 		return err
 	}
-	pull, err := fetchPullFeedback(t.path, pr.URL)
+	pull, err := fetchPullFeedback(t.path, pr.URL, feedbackFields{comments: true})
 	if err != nil {
 		return err
 	}
@@ -735,15 +791,15 @@ func watchSkips(dir string, pr *pullRequest) bool {
 	return other
 }
 
-// prFeedback checks the open PRs of worktrees whose repo has auto_pr_feedback
-// (and autonomy pr or more), but only your PRs and bots', and hands new
-// comments and merge conflicts to the author once it is idle. It also
+// prFeedback checks open PRs (only yours and bots') and hands comments
+// and merge conflicts (auto_pr_feedback) or failed checks (auto_fix_checks)
+// to the idle author. Both need autonomy pr or more. It also
 // merges a PR ship marked for auto_merge once it is settled
 // (mergeIfSettled). The watch service calls it every 10 seconds, so an
 // agent gets them right after it goes idle; GitHub is only asked once per
 // feedbackEvery for each worktree. It runs beside the watch loop: gh calls
 // take a while.
-func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map[string]bool, since map[string]time.Time) {
+func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 	if !feedbackRunning.TryLock() {
 		return // the last check is still going
 	}
@@ -769,29 +825,12 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 				continue
 			}
 			feedbackOn := t.cfg.PRFeedbackOn()
+			checksOn := t.cfg.FixChecksOn()
 			mergeOn := t.cfg.AutoMergeOn() && markedForMerge(t.path) != ""
-			if !(feedbackOn || mergeOn) || t.branch == "" {
+			if !(feedbackOn || checksOn || mergeOn) || t.branch == "" {
 				continue
 			}
 			live[t.path] = true
-			var author *mux.Agent
-			busy := false
-			for i, ag := range agents {
-				if ag.WorkspaceID != w.WorkspaceID {
-					continue
-				}
-				if reviewTabs[ag.TabID] {
-					busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
-				} else if author == nil {
-					author = &agents[i]
-				}
-			}
-			if busy || loadAuto(t.path).SendWaiting {
-				continue // a review round goes first
-			}
-			if _, err := os.Stat(filepath.Join(t.path, destroyRequestFile)); err == nil {
-				continue
-			}
 			c := feedbackChecks[t.path]
 			fetched := false // c.pull is from just now
 			if c == nil || time.Since(c.at) >= feedbackEvery {
@@ -801,15 +840,42 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 					if watchSkips(t.path, found) {
 						continue
 					}
-					pull, err := fetchPullFeedback(t.path, found.URL)
+					pull, err := fetchPullFeedback(t.path, found.URL, feedbackFields{comments: feedbackOn, checks: checksOn})
 					if err != nil {
-						fmt.Printf("%s  %s: PR comments: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
+						fmt.Printf("%s  %s: PR feedback: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
+						continue
+					}
+					if pull.State != "OPEN" || pull.HeadRefName != t.branch {
 						continue
 					}
 					c.url, c.pull, fetched = found.URL, pull, true
 				}
 			}
 			if c.pull == nil {
+				continue
+			}
+			// GitHub can be slow. A reviewer or the author may have started
+			// working since this round began.
+			look := latest()
+			if look == nil || time.Since(look.at) >= lookStale {
+				continue
+			}
+			var author *mux.Agent
+			busy := false
+			for i, ag := range look.agents {
+				if ag.WorkspaceID != w.WorkspaceID {
+					continue
+				}
+				if look.reviewTabs[ag.TabID] {
+					busy = busy || ag.AgentStatus == "working" || ag.AgentStatus == "blocked"
+				} else if author == nil {
+					author = &look.agents[i]
+				}
+			}
+			if busy || reviewWaiting(t) {
+				continue // a review round goes first
+			}
+			if _, err := os.Stat(filepath.Join(t.path, destroyRequestFile)); err == nil {
 				continue
 			}
 			// What the agent got since the fetch (it may have looked itself) is in Sent.
@@ -823,9 +889,22 @@ func (a *app) prFeedback(wss []mux.Workspace, agents []mux.Agent, reviewTabs map
 			label := config.FirstNonEmpty(w.Label, filepath.Base(t.path))
 			name := filepath.Base(t.path)
 			settled := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
-				time.Since(since[author.PaneID+"|"+author.Kind]) >= authorSettle
+				time.Since(look.since[author.PaneID+"|"+author.Kind]) >= authorSettle
 			if feedbackOn && fetched {
 				a.tellHeld(t, label, name, c.pull)
+			}
+			if checksOn && fetched {
+				failed, pending := c.pull.failedChecks()
+				if pending || len(failed) > 0 {
+					mergeOn = false
+				}
+				// Feedback can itself lead to a push. Give it priority
+				// and check the new head before asking for a CI fix.
+				if !pending && len(failed) > 0 && len(items) == 0 && conflict == "" {
+					if err := a.fixFailedChecks(t, label, c, author, settled, failed); err != nil {
+						fmt.Printf("%s  %s: failed checks: %v\n", time.Now().Format("15:04:05"), label, err)
+					}
+				}
 			}
 			if mergeOn && fetched {
 				// Only on what GitHub said just now, so no comment from the
@@ -975,7 +1054,7 @@ func (a *app) postReplies(t *target, prURL string) {
 // remember to look. GitHub often has not looked for conflicts yet right
 // after a push; the next hagos feedback finds them then.
 func newCommentsNote(t *target, prURL string) {
-	pull, err := fetchPullFeedback(t.path, prURL)
+	pull, err := fetchPullFeedback(t.path, prURL, feedbackFields{comments: true})
 	if err != nil {
 		return
 	}

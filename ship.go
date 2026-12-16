@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -347,6 +348,20 @@ var viewer struct {
 	login string
 }
 
+// ghRead bounds the GitHub lookups shared by ship, feedback and the watch.
+func ghRead(dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.Dir = dir
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return out, err
+}
+
 // viewerLogin asks gh once; a failure is not kept, so the next call asks again.
 func viewerLogin(dir string) (string, error) {
 	viewer.Lock()
@@ -354,9 +369,7 @@ func viewerLogin(dir string) (string, error) {
 	if viewer.login != "" {
 		return viewer.login, nil
 	}
-	cmd := exec.Command("gh", "api", "user", "--jq", ".login")
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	out, err := ghRead(dir, "api", "user", "--jq", ".login")
 	if err != nil {
 		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("gh api user: %s", strings.TrimSpace(string(ee.Stderr)))
@@ -405,9 +418,7 @@ func (pr *pullRequest) status() string {
 
 // findPR returns the newest PR for a branch, or nil.
 func findPR(dir, branch string) *pullRequest {
-	cmd := exec.Command("gh", "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision,isDraft,author", "--limit", "1")
-	cmd.Dir = dir
-	out, err := cmd.Output()
+	out, err := ghRead(dir, "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision,isDraft,author", "--limit", "1")
 	if err != nil {
 		return nil
 	}

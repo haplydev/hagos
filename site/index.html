@@ -982,7 +982,7 @@ footer .r a:hover { color: var(--amber); }
       <div class="card">
         <div class="cbar"><span>PR comments &amp; merge</span><i class="lamp amber"></i></div>
         <div class="demo"><div class="cmt"><div><b>reviewer</b> <small>· refund.ts:48</small><br>Retrying after a gateway timeout here will issue a second refund.</div><div><b>claude</b> <small>· posted by ship</small><br>Keyed idempotency on <code>order.id</code> and added a retry test. Fixed in a3f9c1e.</div></div></div>
-        <div class="cap"><b>PRs handled to merge</b><span><code>feedback</code> hands review threads and merge conflicts to the agent automatically. <code>ship</code> posts replies once pushed, and <code>auto_merge</code> merges when checks and threads are settled.</span></div>
+        <div class="cap"><b>PRs handled to merge</b><span>The agent handles review threads and merge conflicts. With <code>auto_fix_checks</code> it also investigates failed checks and ships fixes. <code>auto_merge</code> merges once the PR is settled.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Plan gate &amp; Autopilot</span><i class="lamp blue"></i></div>
@@ -1488,7 +1488,7 @@ Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
         <div class="levels" id="levels" role="radiogroup" aria-labelledby="levelsHint">
           <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>local</code><span>Works in its worktree. Never pushes, opens a PR or comments on GitHub. A loop run makes a report.</span></button>
           <button type="button" role="radio" aria-checked="true"><span class="lamp"></span><code>draft</code><span>May push and open draft PRs. The renovate plugin may comment and approve, as you.</span></button>
-          <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>pr</code><span>May open ready PRs and answer PR comments.</span></button>
+          <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>pr</code><span>May open ready PRs, answer PR comments and fix failed checks.</span></button>
           <button type="button" role="radio" aria-checked="false"><span class="lamp"></span><code>automerge</code><span>Hagos may also merge its PRs once checks pass, comments are handled and the agent is done.</span></button>
         </div>
       </div>
@@ -1500,6 +1500,7 @@ autonomy = <span class="s">"pr"</span>   <span class="c"># all repos</span>
 autonomy         = <span class="s" id="autoValue">"draft"</span>   <span class="c"># up or down here</span>
 auto_ship        = <span class="n">true</span>
 auto_pr_feedback = <span class="n">true</span>
+auto_fix_checks  = <span class="n">true</span>
 auto_merge       = <span class="n">true</span></pre>
         <div class="win">
           <div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
@@ -1659,6 +1660,7 @@ $$("[data-copy]").forEach(b => b.addEventListener("click", async () => {
     if (i < 2) over.push(`auto_ship = true works as ${i === 0 ? "false" : "draft"} under autonomy = ${level}`);
     if (i < 3) over.push(`auto_merge = true is off under autonomy = ${level} (it needs automerge)`);
     if (i < 2) over.push(`auto_pr_feedback = true is off under autonomy = ${level} (it needs pr)`);
+    if (i < 2) over.push(`auto_fix_checks = true is off under autonomy = ${level} (it needs pr)`);
     $("#autoTerm").innerHTML = `<span class="c-g">$</span> hagos config\n<span class="c-f"># autonomy: <span class="c-y">${level}</span> (from config.toml [repos.myapp]): unattended work ${text[level]}</span>`
       + over.map(o => `\n<span class="c-f">#   ${o}</span>`).join("");
   };

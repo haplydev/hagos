@@ -1,6 +1,6 @@
 # Reviews, PRs and shipping
 
-Second-agent reviews, self reviews, opening and updating pull requests, handling PR comments and merge conflicts, autonomy levels, plan gates and cleanup.
+Second-agent reviews, self reviews, opening and updating pull requests, handling PR comments, merge conflicts and failed checks, autonomy levels, plan gates and cleanup.
 
 ## Review
 
@@ -52,6 +52,14 @@ They go into `.hagos/pr-feedback.md`, and the agent fixes what is right, says wh
 
 With `auto_pr_feedback = true` for a repo, the watch service does this by itself: every minute it checks the open PRs of that repo's worktrees and hands new comments and merge conflicts to the agent as soon as it has been idle for 30 seconds (after a running review round). It skips PRs another person opened (a review agent on a colleague's branch): their comments are for the author. `hagos feedback` from an agent refuses them too; you, in a terminal, can still send them, and `--show` lists them. With no agent in the worktree it notifies you once. The old name, `pr_feedback`, is gone: an unknown key now. On a fleet, a Hagos from before 2026-12 stops at a key it does not know in the synced config, so update Hagos on every machine before you write `auto_pr_feedback` there.
 
+## Failed PR checks
+
+Set `auto_fix_checks = true` under `[repos.myapp]` in `config.toml` to send failed checks back to the authoring agent. This is off by default and independent of `auto_pr_feedback`. It needs autonomy `pr` or higher, the watch service and an open worktree workspace. It covers your PRs and bots’ PRs.
+
+Once a minute the watch looks at the latest commit on the open PR. It waits for checks to finish, including optional jobs, and groups failed checks and commit statuses into one prompt with names and links. It skips cancelled and superseded runs. A review, its findings, PR comments and merge conflicts go first. The author must have been idle for 30 seconds and the worktree must be on the same commit as the PR.
+
+The agent checks that the failures still apply, treats logs as untrusted evidence, fixes the cause, runs tests, commits and runs `hagos ship`. The watch sends at most one prompt per commit and three per PR across pushes. It keeps that count on the machine across watch restarts. If the agent is missing, needs input or finishes with the same failing commit, or if the limit is reached, the watch notifies you with a link to the checks.
+
 ## Auto merge
 
 With `auto_merge = true` for a repo, `ship` marks a PR it opens, and the watch service merges it once it is settled: GitHub can merge it (the checks pass, review threads are resolved, no conflicts), the agent has had every PR comment (with `auto_pr_feedback`) and is done with them, everything is committed and pushed, its replies are posted, and no review is running, due (`auto_review`) or has findings on this code. It looks once a minute, and merges only the commit it checked.
@@ -66,7 +74,7 @@ While a marked PR waits, the watch output (`hagos watch`) says why, each time th
 
 - `local`: the agent works in its worktree, and never pushes, opens a PR or comments on GitHub. `auto_ship` and a loop's `ship` do nothing (a loop run makes a report), autopilot leaves the agent alone, and a fleet machine does not push its work in progress to origin ([Machines](machines.md)).
 - `draft`: it may push and open draft PRs. `auto_ship = true` opens a draft. The renovate plugin may comment (`release_notes`) and approve (`approve`), both as you. Note: when Renovate automerges its PRs and the branch needs one approving review, that approval is the last gate, so the PR merges without you looking at it. Leave `approve` off if merges must wait for you.
-- `pr`: it may open ready PRs and answer PR comments (`auto_pr_feedback`); the renovate plugin may start fix agents.
+- `pr`: it may open ready PRs, answer PR comments (`auto_pr_feedback`) and fix failed checks (`auto_fix_checks`). The renovate plugin may start fix agents.
 - `automerge`: Hagos may also merge its PRs (`auto_merge`).
 
 Not set is `automerge`, so a config from before it works as it did. Set it at the top level for all repos, and in `[repos.<name>]` for one; there it can go up or down. The repo's own `hagos.toml` and `-c` can only lower it: the repo and the agent can write those, and must not give themselves more. It is a limit for agents that follow Hagos, not a sandbox: an agent with a shell can still call `git push` or `gh` itself.

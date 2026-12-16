@@ -258,7 +258,7 @@ func TestInfoJSONReviewing(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	primary, wt, _ := gitRepoWithOrigin(t)
 	t.Setenv("HOME", t.TempDir())
-	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("autonomy = \"pr\"\nauto_pr_feedback = true\n"), 0o644)
+	os.WriteFile(filepath.Join(primary, ".hagos.toml"), []byte("autonomy = \"pr\"\nauto_pr_feedback = true\nauto_fix_checks = true\n"), 0o644)
 	os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755)
 	saveAuto(wt, autoState{SendWaiting: true}) // with auto_review off, the watch never sends them
 	for _, c := range []struct {
@@ -286,6 +286,9 @@ func TestInfoJSONReviewing(t *testing.T) {
 		}
 		if raw["review_waiting"] != false {
 			t.Errorf("review_waiting = %v with auto_review off", raw["review_waiting"])
+		}
+		if raw["auto_fix_checks"] != true {
+			t.Errorf("auto_fix_checks = %v, want true", raw["auto_fix_checks"])
 		}
 		if raw["auto_pr_feedback"] != true || raw["auto_review"] != false || raw["auto_review_rounds"] != 2.0 {
 			t.Errorf("settings = %v %v %v, want true false 2", raw["auto_pr_feedback"], raw["auto_review"], raw["auto_review_rounds"])

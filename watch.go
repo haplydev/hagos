@@ -431,7 +431,7 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	every(ctx, "variants", slow, with(newVariantsWatcher(a).tick))
 	every(ctx, "events", slow, func() { eventsWatch.tick(a.cfg, fw.Snapshot()) })
 	every(ctx, "PR feedback", feedbackTick*watchInterval, with(func(l *watchLook) {
-		a.prFeedback(l.wss, l.agents, l.reviewTabs, l.since) // it reads on its own goroutine
+		a.prFeedback(l.wss, last.Load) // it reads on its own goroutine
 	}))
 	every(ctx, "auto gc", autoGCTick*watchInterval, func() {
 		a.autoGC(nil) // all of it, also what the fast path cannot see

@@ -475,8 +475,7 @@ func TestAutonomyLayers(t *testing.T) {
 	}
 }
 
-// Each level caps what auto_ship, auto_merge, auto_pr_feedback and a loop's
-// ship do.
+// Each level caps shipping, merging, PR feedback and check fixes.
 func TestAutonomyCaps(t *testing.T) {
 	type want struct{ ship, draftShip, merge, feedback string }
 	cases := map[string]want{
@@ -493,7 +492,10 @@ func TestAutonomyCaps(t *testing.T) {
 		return "off"
 	}
 	for level, w := range cases {
-		cfg := Config{Autonomy: level, AutoShip: "true", AutoMerge: true, AutoPRFeedback: true}
+		cfg := Config{Autonomy: level, AutoShip: "true", AutoMerge: true, AutoPRFeedback: true, AutoFixChecks: true}
+		if onOff(cfg.FixChecksOn()) != w.feedback {
+			t.Errorf("autonomy %q: check fixes should be %s", level, w.feedback)
+		}
 		draft := cfg
 		draft.AutoShip = "draft"
 		got := want{cfg.ShipCommand(), draft.ShipCommand(), onOff(cfg.AutoMergeOn()), onOff(cfg.PRFeedbackOn())}
