@@ -13,11 +13,31 @@ Needs full Xcode with an iOS 26 Simulator. The app runs on iPhone and iPad with 
 
 The defaults build for the Simulator without a team. For a phone, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (ignored by git) and set your team ID and a bundle ID. Leave `HAGOS_APNS` unset for a personal team. This builds without push or shared entitlements. Then open `Hagos.xcodeproj` in Xcode and run it on the phone. Tailscale must be on, with the account of the hub's tailnet.
 
-For native notifications, use a paid team. Register both your app ID and its `.notify` extension ID, enable Push Notifications for the app, and set `HAGOS_APNS = development` in `Config/Local.xcconfig`. The app and extension share a Keychain group for the decryption keys. [Configure a sandbox key on each trusted hub](../docs/local-names-and-phone.md#set-up-a-hub-for-apple-push-notifications). The TestFlight lane selects `production` instead and needs a production key on the hub. Setting up APNs is independent of the App Store Connect API key.
+For native notifications, use a paid team. For the Hagos team, [register the IDs and refresh the profiles](#provision-hagos-and-hagosnotify), then set these values in `Config/Local.xcconfig`. For another team, use your own app ID, register its `.notify` extension too and enable Push Notifications on the app ID.
 
-On a device, check **Hubs → bell** with two hubs. Enable only one, allow notifications, and verify a named alert when the app is closed. Tap it to switch hubs. Check a paused hub, only one event selected, denied permission and re-enabling, and removal with Tailscale offline. Repeat on TestFlight before distribution.
+```xcconfig
+HAGOS_TEAM = E898QEXY2Z
+HAGOS_BUNDLE_ID = dev.hagos.ios
+HAGOS_APNS = development
+```
 
-For the [signed delivery checks in #296](https://github.com/haplydev/hagos/issues/296), inspect the signed app and extension. Verify both have the same notifications Keychain group and the TestFlight app has the production push entitlement. Confirm the extension decrypts a named alert on the device.
+[Configure a sandbox key on each trusted hub](../docs/local-names-and-phone.md#set-up-a-hub-for-apple-push-notifications). Build for a connected device with Xcode's automatic signing. In **Products**, reveal the signed app in Finder. From `ios/`, check the Hagos team build with its actual path.
+
+```sh
+python3 verify_apns.py development "/path/to/Debug-iphoneos/Hagos.app"
+```
+
+The checker reads the signed entitlements on both targets. It checks the app's `aps-environment`, the embedded notification service and the [default Keychain group](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) where Hagos saves the decryption keys. The TestFlight lanes run the production check automatically.
+
+### Verify delivery on a device
+
+Run these checks first on the development build and then on a manually released TestFlight build with production keys. Record the device model, OS version, app version and build, environment and results in [#296](https://github.com/haplydev/hagos/issues/296). Leave out addresses, tokens, keys, registration IDs, alert text and raw logs.
+
+1. Add two hubs with distinct names. In **Hubs**, tap one bell. Deny permission, use **Open Settings** to allow alerts and return to enable that hub only. Wait for **Waiting to sync** to clear.
+2. Select a single event. Check that only that event from the enabled hub arrives. Try a timed pause through expiry, then **Until I resume** and **Resume now**. Check the Home Screen app's bell independently and pause it for the remaining tests.
+3. With Hagos closed, check that a decrypted alert shows the correct hub name. Tap local agent, remote agent and plugin alerts both from a cold launch and while viewing another hub. Each tap should open its destination. Check for one alert per remote event.
+4. Enable both hubs. Disconnect Tailscale on the device while keeping internet access. Remove one hub and trigger another alert there before the removal syncs. If delivered, it should show only **Hagos / Open to see**. Re-add the hub with **Save it and try later**, reconnect and check that the other hub still works. Opt back in and check for a single named alert.
+5. Relaunch to refresh the registration. Check that a new alert arrives after a temporary APNs outage clears. Do not expect a failed send to replay.
 
 Check launch on a device with a saved hub, in light and dark mode. The Hagos mark should stay centered from the system launch screen through connection. The hub button at the bottom should open **Hubs**. Watch for a single transition to the dashboard without a top bar. Try launching with Tailscale still connecting, then with the hub offline. A temporary failure gets one automatic retry before **Try again** and **Hubs** appear. Check that an older hub without a switcher still gets a native top bar.
 
@@ -33,11 +53,39 @@ Check short-lived senders alongside the watch service. Enable **Other hub and pl
 printf '%s\n' '{"title":"Hagos delivery check","body":"CLI notification"}' | hagos notify
 ```
 
+## Provision Hagos and HagosNotify
+
+Use a Mac with write access over SSH to `hanse/ninjagains-certificates` and its existing match password. CI has read-only access. A missing `AppStore_dev.hagos.ios.notify.mobileprovision` in CI needs a profile refresh here.
+
+For [App ID registration](https://developer.apple.com/help/account/identifiers/register-an-app-id) and [App Store profile creation](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile), use an [App Store Connect team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) with **Admin** access for team `E898QEXY2Z`. An Account Holder or Admin can create one under **Users and Access → Integrations → Team Keys**. This key has access across the team. Keep it on the signing Mac outside the repo. Use separate APNs keys for delivery.
+
+Set the following in `ios/fastlane/.env` (ignored by git), replacing the placeholders. Use `APP_STORE_CONNECT_P8_PATH` for the downloaded file. Fastlane reserves `APP_STORE_CONNECT_API_KEY_PATH` for JSON.
+
+```dotenv
+APP_STORE_CONNECT_API_KEY_ID=KEY_ID
+APP_STORE_CONNECT_API_ISSUER_ID=ISSUER_ID
+APP_STORE_CONNECT_P8_PATH=/absolute/path/to/AuthKey.p8
+```
+
+From `ios/`, run each step after the previous one succeeds. Enter the existing match password when prompted.
+
+```sh
+export BUNDLE_PATH=vendor/bundle
+mise exec -- bundle install
+mise exec -- bundle exec fastlane register
+mise exec -- bundle exec fastlane certificates force:true
+mise exec -- bundle exec fastlane build
+```
+
+- `register` creates missing IDs for `dev.hagos.ios` and `dev.hagos.ios.notify` and enables Push Notifications on the app only. It can be rerun after an interruption. For a first release, also create Hagos in [App Store Connect](https://appstoreconnect.apple.com/apps) with bundle ID `dev.hagos.ios` and SKU `hagos`.
+- Use `certificates force:true` once after a capability change. It refreshes just the two Hagos App Store profiles and leaves renewal of the shared distribution certificate to routine provisioning with `certificates`.
+- `build` creates a signed archive and IPA without uploading. It checks both with `verify_apns.py production`. The `upload` lane checks the downloaded IPA again before sending it to TestFlight.
+
+To test locally without Apple credentials, run `mise exec -- bundle exec ruby fastlane/test_signing.rb` with the same `BUNDLE_PATH` and `python3 -B -m unittest test_verify_apns` from `ios/`.
+
 ## Release to TestFlight
 
-Complete the registration and profile steps below before merging the next iOS Release PR. The publish workflow needs profiles for both Hagos and HagosNotify.
-
-Signed by the team `E898QEXY2Z` as `dev.hagos.ios`, with fastlane (`fastlane/`) and match. The certificates and profiles are in `hanse/ninjagains-certificates`, shared with Sillyfie.
+Complete [provisioning](#provision-hagos-and-hagosnotify) and [sandbox delivery checks](#verify-delivery-on-a-device) first. Install a production APNs key on each trusted TestFlight hub. The release lane sets `HAGOS_APNS=production`.
 
 Without a terminal: in GitHub, go to Actions → iOS Release → Run workflow, and pick patch, minor or major. It opens a PR that bumps the version. Merge it.
 
@@ -52,13 +100,7 @@ git push
 
 The workflows need these GitHub secrets: `MATCH_GIT_PRIVATE_KEY`, `MATCH_PASSWORD`, `APP_STORE_CONNECT_API_KEY_ID`, `APP_STORE_CONNECT_API_ISSUER_ID` and `APP_STORE_CONNECT_API_KEY` (base64 of the `.p8`), and the repo setting "Allow GitHub Actions to create and approve pull requests".
 
-Run the lanes from `ios/` with `BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane <lane>`. They log in with the App Store Connect API key, never an Apple ID: put the three `APP_STORE_CONNECT_*` values in `fastlane/.env` (ignored by git). Once, before the first release:
-
-1. `register` registers `dev.hagos.ios` and `dev.hagos.ios.notify`. Enable Push Notifications for `dev.hagos.ios` in Certificates, Identifiers & Profiles. Existing installs also need this step and refreshed profiles before the next release.
-2. On [App Store Connect](https://appstoreconnect.apple.com/apps), make the app: + → New App, iOS, name Hagos, English (U.S.), bundle ID `dev.hagos.ios`, SKU `hagos`. Apple's API cannot make apps.
-3. Run `certificates force:true` once after enabling Push Notifications to regenerate the app and extension profiles. For routine provisioning, `certificates` reuses valid profiles. Both use the match password. CI only reads the repo.
-
-To upload from your own Mac instead of CI, after `ios/release`:
+To upload from your own Mac instead of CI, run these from `ios/` after `ios/release`.
 
 ```sh
 BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane beta
