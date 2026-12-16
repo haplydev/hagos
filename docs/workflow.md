@@ -92,7 +92,7 @@ The names from before still work: `-a` / `--agent`, and `claude`, `pi` and `agy`
 
 `hagos list` shows one row per running agent (all repos), plus the worktrees of the repo you are in that have no agent (`--all`: of every repo):
 
-- **DESCRIPTION**: the agent's own terminal title (Claude and Codex set it to a short summary of the conversation), or else the task it was started with.
+- **DESCRIPTION** shows the agent's terminal title, usually a short summary of the conversation. If the title is generic or repeats the worktree's random code (like `ab12`) without it appearing in the original task, Hagos shows the task instead. The phone app uses the same description.
 - **REVIEW**: `needed` (has changes, no review), `reviewing`, `2 findings` / `clean`, `outdated` (code changed after the review), or `-` (nothing to review).
 - **COST**: every Claude, Pi and Antigravity session that ran in the worktree (the agent, reviews, subagents), added up from their own logs: Claude Code's in `~/.claude/projects/` and Antigravity's in `~/.gemini/antigravity-cli/brain/` at API list prices, Pi's in `~/.pi/agent/sessions/` from the cost Pi records itself (any provider). Plus a total. On a subscription that is what the work would have cost, not what you pay. The primary checkout shows `-` (its logs are your own sessions). Codex sessions are not counted per worktree. Results are cached per log file in `~/.local/state/hagos/cost-cache.json`, so `list` stays fast.
 - **PORTS**: every TCP port a process running inside the worktree listens on right now (the web port first), so it also catches servers an agent started on its own.
