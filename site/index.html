@@ -176,9 +176,10 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .cursor { display: inline-block; width: .6em; height: 1.15em; vertical-align: -.2em; background: var(--amber); animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
-.stage { position: relative; margin-top: 48px; padding-right: 260px; min-height: 610px; }
+.stage { display: flex; align-items: flex-start; margin-top: 48px; }
+.stage .win { flex: 1; min-width: 0; }
 .stage .tabs { padding-right: 24px; }
-.stage .phone { position: absolute; width: 276px; right: 0; top: 36px; }
+.stage .phone { flex: none; width: 276px; margin: 36px 0 0 -16px; z-index: 1; }
 
 /* Scale the app and its keys with the width of the phone screen. */
 .phone { width: 100%; aspect-ratio: 280 / 580; padding: 8px; border-radius: 16% / 8%; border: 1px solid #555c66; background: var(--edge); box-shadow: inset 0 0 0 2px #272c33, 0 12px 24px #06080b26; }
@@ -549,7 +550,6 @@ footer .r a:hover { color: var(--amber); }
   .graph b { padding: 7px 9px; font-size: 12px; }
   .readout { padding-inline: 14px; }
   .top .wrap { gap: 18px; }
-  .stage { padding-right: 0; min-height: 0; }
   .stage .phone { display: none; }
   .rp-grid { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   .split, .show .panel, .split.db, .split.talk { grid-template-columns: minmax(0, 1fr); gap: 36px; }
@@ -1605,8 +1605,23 @@ function onView(el, fn, threshold = .3) {
   io.observe(el);
 }
 
-// two screens: the terminal starts an agent, and Herdr's sidebar and the phone pick it up.
-onView($("#screens .stage"), async () => {
+// Lay out the phone before scrolling to the demo. Only the animation waits for it.
+const stage = $("#screens .stage");
+const heroPhone = $("#phone .dashboard").cloneNode(true);
+heroPhone.querySelector(".task").textContent = "";
+heroPhone.querySelector(".repo-name").textContent = "Auto";
+heroPhone.querySelector(".findings").remove();
+heroPhone.querySelector(".new .age").textContent = "Just now";
+function showHeroAgent(started) {
+  heroPhone.querySelector(".agent.new").hidden = !started;
+  heroPhone.querySelector(".total").textContent = started ? 4 : 3;
+  heroPhone.querySelectorAll(".working-count").forEach(n => n.textContent = started ? 2 : 1);
+}
+showHeroAgent(false);
+stage.append(heroPhone);
+
+// The terminal starts an agent, and Herdr's sidebar and the phone pick it up.
+onView(stage, async () => {
   const term = $("#heroTerm");
   const lines = [
     ["$ hagos ENG-123", 200],
@@ -1623,21 +1638,8 @@ onView($("#screens .stage"), async () => {
     [`Jump in with: <span class="c-g">hagos go eng-123</span>`, 200],
   ];
   const side = $("#heroSide");
-  // Reuse the dashboard below, with an empty composer and a fresh agent.
-  const phone = $("#phone .dashboard").cloneNode(true);
-  phone.querySelector(".task").textContent = "";
-  phone.querySelector(".repo-name").textContent = "Auto";
-  phone.querySelector(".findings").remove();
-  phone.querySelector(".new .age").textContent = "Just now";
-  $(".stage").append(phone);
-  function showAgent(started) {
-    phone.querySelector(".agent.new").hidden = !started;
-    phone.querySelector(".total").textContent = started ? 4 : 3;
-    phone.querySelectorAll(".working-count").forEach(n => n.textContent = started ? 2 : 1);
-  }
   for (;;) {
     side.querySelectorAll(".new").forEach(n => n.remove());
-    showAgent(false);
     await sleep(500);
     await play(term, lines, {});
     const ws = document.createElement("div");
@@ -1645,9 +1647,10 @@ onView($("#screens .stage"), async () => {
     ws.innerHTML = `<span class="d working"></span>eng-123`;
     side.append(ws);
     await sleep(500);
-    showAgent(true);
+    showHeroAgent(true);
     if (calm) return;
     await sleep(6500);
+    showHeroAgent(false);
   }
 }, .25);
 
