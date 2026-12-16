@@ -1,5 +1,5 @@
-import { Button, Input, Select, Switch } from "@devmoods/ui";
-import { useEffect, useState } from "react";
+import { Button, Input, Select, Switch } from '@devmoods/ui';
+import { useCallback, useEffect, useState } from 'react';
 import {
   LuChevronDown,
   LuCircleDot,
@@ -9,20 +9,22 @@ import {
   LuLightbulb,
   LuSlidersHorizontal,
   LuX,
-} from "react-icons/lu";
-import { api, RequestError, useAction } from "./api";
-import { ago, store, type Start, type Hub, type Draft } from "./model";
-import { Failure, Sheet, useHub, useUI, type Option } from "./ui";
-import { usePhotos, useTextarea } from "./photos";
-import { calm } from "./platform";
+} from 'react-icons/lu';
+
+import { api, RequestError, useAction } from './api';
+import { ago, store, type Start, type Hub, type Draft } from './model';
+import { usePhotos, useTextarea } from './photos';
+import { calm } from './platform';
+import { Failure, Sheet, useHub, useUI, type Option } from './ui';
 
 const oldKinds = new Map([
-  ["claude", "claude-code"],
-  ["pi", "pi-coding-agent"],
-  ["agy", "antigravity"],
+  ['claude', 'claude-code'],
+  ['pi', 'pi-coding-agent'],
+  ['agy', 'antigravity'],
 ]);
 const kindName = (agent: string) => oldKinds.get(agent) || agent;
-const available = (items: string[] | undefined, value: string) => (items?.includes(value) ? value : "");
+const available = (items: string[] | undefined, value: string) =>
+  items?.includes(value) ? value : '';
 const options = (items: string[]) =>
   items.map((i) => (
     <option key={i} value={i}>
@@ -41,13 +43,20 @@ interface Past extends Picks {
   at: string;
   ship?: boolean;
 }
-function preferred(state: Hub, agent = kindName(store.get("kind")) || state.harness): Picks {
-  agent = available(state.kinds, agent) || available(state.kinds, state.harness) || state.kinds[0] || "";
+function preferred(
+  state: Hub,
+  agent = kindName(store.get('kind')) || state.harness,
+): Picks {
+  agent =
+    available(state.kinds, agent) ||
+    available(state.kinds, state.harness) ||
+    state.kinds[0] ||
+    '';
   return {
     agent,
-    model: store.get("model:" + agent),
-    effort: store.get("effort:" + agent),
-    machine: store.get("machine"),
+    model: store.get(`model:${agent}`),
+    effort: store.get(`effort:${agent}`),
+    machine: store.get('machine'),
   };
 }
 function valid(state: Hub, p: Picks) {
@@ -63,34 +72,46 @@ function valid(state: Hub, p: Picks) {
 function useTuning(state: Hub, main: boolean) {
   const [raw, set] = useState(() => preferred(state));
   const [open, expand] = useState(false);
-  const [ship, toggle] = useState(() => main && store.get("ship") === "1");
+  const [ship, toggle] = useState(() => main && store.get('ship') === '1');
   const picks = valid(state, raw);
   const { agent, model, effort, machine } = picks;
   const { models, efforts } = state.choices?.[agent] || {};
   function setShip(value: boolean) {
     toggle(value);
-    store.set("ship", value ? "1" : "");
+    store.set('ship', value ? '1' : '');
   }
   const summary = [
     agent !== state.harness && agent,
     model,
     effort,
-    machine && "on " + machine,
-    ship && "PR",
+    machine && `on ${machine}`,
+    ship && 'PR',
   ]
     .filter(Boolean)
-    .join(" · ");
-  const id = (s: string) => (main ? s : "start" + s[0].toUpperCase() + s.slice(1));
-  function select(name: keyof Picks, label: string, items: string[] | undefined, def?: string) {
-    if (!items?.length) return null;
+    .join(' · ');
+  const id = (s: string) =>
+    main ? s : `start${s[0].toUpperCase()}${s.slice(1)}`;
+  function select(
+    name: keyof Picks,
+    label: string,
+    items: string[] | undefined,
+    def?: string,
+  ) {
+    if (!items?.length) {
+      return null;
+    }
     return (
       <Select
         label={label}
-        id={id(name === "agent" ? "kind" : name)}
+        id={id(name === 'agent' ? 'kind' : name)}
         value={picks[name]}
         onChange={(e) => {
           const value = e.target.value;
-          set(name === "agent" ? { ...preferred(state, value), machine } : { ...picks, [name]: value });
+          set(
+            name === 'agent'
+              ? { ...preferred(state, value), machine }
+              : { ...picks, [name]: value },
+          );
         }}
       >
         {def && <option value="">{def}</option>}
@@ -99,10 +120,10 @@ function useTuning(state: Hub, main: boolean) {
     );
   }
   function remember() {
-    store.set("kind", agent);
-    store.set("model:" + agent, model);
-    store.set("effort:" + agent, effort);
-    store.set("machine", machine);
+    store.set('kind', agent);
+    store.set(`model:${agent}`, model);
+    store.set(`effort:${agent}`, effort);
+    store.set('machine', machine);
   }
   return {
     picks,
@@ -110,13 +131,15 @@ function useTuning(state: Hub, main: boolean) {
     remember,
     reuse: (h: Past) => {
       set({ ...h, agent: available(state.kinds, kindName(h.agent)) || agent });
-      if (h.ship !== undefined) setShip(h.ship);
+      if (h.ship !== undefined) {
+        setShip(h.ship);
+      }
     },
     button: (
       <button
-        className={"icon tune" + (summary ? " picked" : "")}
+        className={`icon tune${summary ? ' picked' : ''}`}
         type="button"
-        id={id("tuneBtn")}
+        id={id('tuneBtn')}
         aria-label="Harness and model"
         aria-expanded={open}
         onClick={() => expand(!open)}
@@ -125,11 +148,11 @@ function useTuning(state: Hub, main: boolean) {
       </button>
     ),
     fields: open ? (
-      <div className="fields" id={id("tune")}>
-        {select("agent", "Harness", state.kinds)}
-        {select("model", "Model", models, "Default model")}
-        {select("effort", "Effort", efforts, "Default effort")}
-        {select("machine", "Machine", state.machines, "Any machine")}
+      <div className="fields" id={id('tune')}>
+        {select('agent', 'Harness', state.kinds)}
+        {select('model', 'Model', models, 'Default model')}
+        {select('effort', 'Effort', efforts, 'Default effort')}
+        {select('machine', 'Machine', state.machines, 'Any machine')}
         {main && (
           <Switch
             id="ship"
@@ -155,76 +178,100 @@ async function saveDraft(text: string, draft: Draft | undefined, repo: string) {
   const body = { text, repo: repo || undefined };
   if (draft) {
     try {
-      return await api("api/drafts/" + draft.id, body);
+      return await api(`api/drafts/${draft.id}`, body);
     } catch (e) {
-      if (!(e instanceof RequestError && e.status === 404)) throw e;
+      if (!(e instanceof RequestError && e.status === 404)) {
+        throw e;
+      }
     }
   }
-  return api("api/drafts", body);
+  return api('api/drafts', body);
 }
 
-export function Composer({ start, close }: { start?: Start; close?: () => void }) {
+export function Composer({
+  start,
+  close,
+}: {
+  start?: Start;
+  close?: () => void;
+}) {
   const { state, refresh } = useHub();
   const { toast, fail, choose, ask } = useUI();
   const action = useAction(start ? undefined : fail);
   const issue = start?.issue;
-  const key = start ? "task:" + start.repo : "task";
-  const [text, update] = useState(() => (issue ? "#" + issue.number + " " : store.get(key)));
+  const key = start ? `task:${start.repo}` : 'task';
+  const [text, update] = useState(() =>
+    issue ? `#${issue.number} ` : store.get(key),
+  );
   const box = useTextarea(text);
   const photos = usePhotos(
-    start ? "start" : "task",
+    start ? 'start' : 'task',
     action.busy,
     start ? JSON.stringify([start.repo, issue?.number]) : undefined,
   );
   const busy = action.busy || photos.busy;
-  const [selected, select] = useState(() => store.get("repo"));
+  const [selected, select] = useState(() => store.get('repo'));
   const repo = start ? start.repo : available(state.repos, selected);
   const tune = useTuning(state, !start);
   const [source, setSource] = useState(() => ({
-    id: start ? 0 : Number(store.get("fromDraft")) || 0,
-    repo: start ? "" : store.get("fromDraftRepo"),
+    id: start ? 0 : Number(store.get('fromDraft')) || 0,
+    repo: start ? '' : store.get('fromDraftRepo'),
   }));
   const draft = state.drafts.find((d) => d.id === source.id);
-  const draftRepo = draft ? draft.repo || "" : text.trim() ? source.repo : "";
-  const [history, remember] = useState(() => store.list<Past>("history"));
+  const draftRepo = draft ? draft.repo || '' : text.trim() ? source.repo : '';
+  const [history, remember] = useState(() => store.list<Past>('history'));
   useEffect(() => {
-    const reload = () => remember(store.list<Past>("history"));
-    window.addEventListener("taskhistory", reload);
-    return () => window.removeEventListener("taskhistory", reload);
+    const reload = () => remember(store.list<Past>('history'));
+    window.addEventListener('taskhistory', reload);
+    return () => window.removeEventListener('taskhistory', reload);
   }, []);
   const [newRepo, showRepo] = useState(false);
   function edit(value: string) {
     update(value);
-    if (!issue) store.set(key, value);
-  }
-  function mark(id = 0, repo = "") {
-    if (!start) {
-      setSource({ id, repo });
-      store.set("fromDraft", id ? String(id) : "");
-      store.set("fromDraftRepo", repo);
+    if (!issue) {
+      store.set(key, value);
     }
   }
+  const mark = useCallback(
+    (id = 0, sourceRepo = '') => {
+      if (!start) {
+        setSource({ id, repo: sourceRepo });
+        store.set('fromDraft', id ? String(id) : '');
+        store.set('fromDraftRepo', sourceRepo);
+      }
+    },
+    [start],
+  );
   // A poll can remove the draft while we're editing. Drop its ID, but
   // keep the repo with the remaining text until it is saved or cleared.
   useEffect(() => {
     const id = draft?.id || 0;
-    if (id !== source.id || draftRepo !== source.repo) mark(id, draftRepo);
-  }, [source, draft, draftRepo]);
+    if (id !== source.id || draftRepo !== source.repo) {
+      mark(id, draftRepo);
+    }
+  }, [source, draft, draftRepo, mark]);
   function focus() {
     requestAnimationFrame(() => {
       box.current?.focus({ preventScroll: true });
-      box.current?.scrollIntoView({ block: "center", behavior: calm() ? "instant" : "smooth" });
+      box.current?.scrollIntoView({
+        block: 'center',
+        behavior: calm() ? 'instant' : 'smooth',
+      });
     });
   }
   async function submit() {
     const task = text.trim();
-    if (!task || busy) return;
+    if (!task || busy) {
+      return;
+    }
     const { agent, ...settings } = tune.picks;
     tune.remember();
-    if (!start) store.set("repo", repo);
+    if (!start) {
+      store.set('repo', repo);
+    }
     try {
       const r = await api(
-        "api/start",
+        'api/start',
         {
           text: task,
           repo,
@@ -237,13 +284,19 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
         photos.count ? 90000 : 10000,
       );
       const recent = [
-        { ...tune.picks, text: task, repo, ship: tune.ship, at: new Date().toISOString() },
-        ...store.list<Past>("history").filter((h) => h.text !== task),
+        {
+          ...tune.picks,
+          text: task,
+          repo,
+          ship: tune.ship,
+          at: new Date().toISOString(),
+        },
+        ...store.list<Past>('history').filter((h) => h.text !== task),
       ].slice(0, 30);
-      store.set("history", JSON.stringify(recent));
-      window.dispatchEvent(new Event("taskhistory"));
+      store.set('history', JSON.stringify(recent));
+      window.dispatchEvent(new Event('taskhistory'));
       photos.clear();
-      edit("");
+      edit('');
       mark();
       box.current?.blur();
       close?.();
@@ -260,7 +313,7 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
   async function preserve() {
     if (text.trim() && text.trim() !== draft?.text) {
       await saveDraft(text.trim(), draft, draftRepo);
-      toast("Saved your previous text as a draft");
+      toast('Saved your previous text as a draft');
       void refresh();
     }
   }
@@ -269,46 +322,74 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
       await preserve();
       edit(d.text);
       mark(d.id, d.repo);
-      if (d.repo && state.repos.includes(d.repo)) select(d.repo);
+      if (d.repo && state.repos.includes(d.repo)) {
+        select(d.repo);
+      }
     }
     focus();
   }
   async function save() {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy) {
+      return;
+    }
     const r = await saveDraft(text.trim(), draft, draftRepo);
-    edit("");
+    edit('');
     mark();
     box.current?.blur();
-    toast(photos.count ? "Draft saved. Photos stay in the task box." : r.message);
+    toast(
+      photos.count ? 'Draft saved. Photos stay in the task box.' : r.message,
+    );
     void refresh();
   }
   async function remove(d: Draft) {
     if (
       !(await ask(
-        "Remove this draft?",
-        d.text.length > 200 ? d.text.slice(0, 200) + "…" : d.text,
-        "Remove",
+        'Remove this draft?',
+        d.text.length > 200 ? `${d.text.slice(0, 200)}…` : d.text,
+        'Remove',
         true,
       ))
-    )
+    ) {
       return;
-    await api("api/drafts/" + d.id + "/delete", {});
-    if (d.id === source.id) mark();
+    }
+    await api(`api/drafts/${d.id}/delete`, {});
+    if (d.id === source.id) {
+      mark();
+    }
     void refresh();
   }
   async function reuse() {
     const actions = history.map<Option>((h) => [
       h.text,
       false,
-      [h.repo || "Auto", kindName(h.agent), h.model, h.effort, h.machine, ago(h.at)]
+      [
+        h.repo || 'Auto',
+        kindName(h.agent),
+        h.model,
+        h.effort,
+        h.machine,
+        ago(h.at),
+      ]
         .filter(Boolean)
-        .join(" · "),
+        .join(' · '),
     ]);
-    const i = await choose("Reuse a task", "", [...actions, ["Clear history", true]]);
-    if (i < 0) return;
+    const i = await choose('Reuse a task', '', [
+      ...actions,
+      ['Clear history', true],
+    ]);
+    if (i < 0) {
+      return;
+    }
     if (i === history.length) {
-      if (await ask("Clear history?", "Only the list on this phone will be removed.", "Clear", true)) {
-        store.set("history", "");
+      if (
+        await ask(
+          'Clear history?',
+          'Only the list on this phone will be removed.',
+          'Clear',
+          true,
+        )
+      ) {
+        store.set('history', '');
         remember([]);
       }
       return;
@@ -317,23 +398,26 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
     if (h.text !== text && text.trim() && text.trim() !== draft?.text) {
       if (
         !(await ask(
-          "Save your current task?",
-          "Save the text as a draft on your Mac before reusing this task.",
-          "Save and reuse",
+          'Save your current task?',
+          'Save the text as a draft on your Mac before reusing this task.',
+          'Save and reuse',
         ))
-      )
+      ) {
         return;
+      }
       await preserve();
     }
     edit(h.text);
     mark();
-    if (!h.repo || state.repos.includes(h.repo)) select(h.repo);
+    if (!h.repo || state.repos.includes(h.repo)) {
+      select(h.repo);
+    }
     tune.reuse(h);
     focus();
   }
   const form = (
     <form
-      id={start ? "startForm" : "new"}
+      id={start ? 'startForm' : 'new'}
       className="composer"
       onSubmit={(e) => {
         e.preventDefault();
@@ -342,18 +426,22 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
     >
       <fieldset disabled={action.busy}>
         <textarea
-          id={start ? "startTask" : "task"}
+          id={start ? 'startTask' : 'task'}
           aria-label="Task"
           rows={2}
           placeholder="Describe the outcome or paste an issue link…"
           autoCapitalize="sentences"
           ref={box}
           value={text}
-          data-focus={start ? "" : undefined}
+          data-focus={start ? '' : undefined}
           onInput={(e) => edit(e.currentTarget.value)}
           onPaste={photos.paste}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+            if (
+              e.key === 'Enter' &&
+              (e.metaKey || e.ctrlKey) &&
+              !e.nativeEvent.isComposing
+            ) {
               e.preventDefault();
               e.currentTarget.form?.requestSubmit();
             }
@@ -364,11 +452,16 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
           {!start && (
             <label className="repoPicker">
               <LuFolderGit2 />
-              <span>{repo || "Auto"}</span>
+              <span>{repo || 'Auto'}</span>
               <LuChevronDown />
-              <select id="repo" aria-label="Repo" value={repo} onChange={(e) => select(e.target.value)}>
+              <select
+                id="repo"
+                aria-label="Repo"
+                value={repo}
+                onChange={(e) => select(e.target.value)}
+              >
                 <option value="">
-                  {state.defaultRepo ? "Auto (" + state.defaultRepo + ")" : "Auto"}
+                  {state.defaultRepo ? `Auto (${state.defaultRepo})` : 'Auto'}
                 </option>
                 {options(state.repos)}
               </select>
@@ -391,7 +484,7 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
             )}
             <Button
               type="submit"
-              id={start ? "startGo" : "start"}
+              id={start ? 'startGo' : 'start'}
               className="primary"
               disabled={!text.trim() || busy}
             >
@@ -404,20 +497,20 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
       <Failure text={action.error} />
     </form>
   );
-  if (start)
+  if (start) {
     return (
       <Sheet
         id="startSheet"
-        title={issue ? "#" + issue.number + " " + issue.title : "New work"}
+        title={issue ? `#${issue.number} ${issue.title}` : 'New work'}
         busy={busy}
         onClose={close!}
         description={
           <>
-            {start.repo}{" "}
+            {start.repo}{' '}
             {state.gh && !issue && (
               <a
                 className="repoIssues"
-                href={"#issues/" + encodeURIComponent(start.repo)}
+                href={`#issues/${encodeURIComponent(start.repo)}`}
                 onClick={close}
               >
                 Issues
@@ -429,11 +522,14 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
         {form}
       </Sheet>
     );
+  }
   return (
     <>
       <section className="compose card">
         {form}
-        {((state.gh && !!state.repos.length) || !!state.repoDirs.length || !!history.length) && (
+        {((state.gh && !!state.repos.length) ||
+          !!state.repoDirs.length ||
+          !!history.length) && (
           <div className="quick">
             {state.gh && state.repos.length > 0 && (
               <a id="issues" href="#issues">
@@ -442,13 +538,21 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
               </a>
             )}
             {!!history.length && (
-              <button id="reuse" disabled={busy} onClick={() => action.run(reuse)}>
+              <button
+                id="reuse"
+                disabled={busy}
+                onClick={() => action.run(reuse)}
+              >
                 <LuHistory />
                 Reuse
               </button>
             )}
             {!!state.repoDirs.length && (
-              <button id="newRepo" disabled={busy} onClick={() => showRepo(true)}>
+              <button
+                id="newRepo"
+                disabled={busy}
+                onClick={() => showRepo(true)}
+              >
                 <LuFolderPlus />
                 New repo
               </button>
@@ -467,14 +571,16 @@ export function Composer({ start, close }: { start?: Start; close?: () => void }
             {state.drafts.map((d) => (
               <div className="row" key={d.id}>
                 <button
-                  className={"fill draft" + (d === draft ? " on" : "")}
+                  className={`fill draft${d === draft ? ' on' : ''}`}
                   disabled={busy}
                   data-draft={d.id}
                   onClick={() => action.run(() => load(d))}
                 >
                   <span className="clamp">{d.text}</span>
                   <small>
-                    {[d === draft && "Editing", d.repo, ago(d.created)].filter(Boolean).join(" · ")}
+                    {[d === draft && 'Editing', d.repo, ago(d.created)]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </small>
                 </button>
                 <button
@@ -499,28 +605,32 @@ function RepoSheet({ close }: { close: () => void }) {
   const { state, refresh } = useHub();
   const { toast } = useUI();
   const action = useAction();
-  const [name, setName] = useState(() => store.get("repoName"));
+  const [name, setName] = useState(() => store.get('repoName'));
   const [dir, setDir] = useState(
-    () => available(state.repoDirs, store.get("repoDir")) || state.repoDirs[0],
+    () => available(state.repoDirs, store.get('repoDir')) || state.repoDirs[0],
   );
-  const [github, setGithub] = useState(() => state.gh && store.get("repoGH") === "1");
-  const [task, setTask] = useState(() => store.get("repoTask"));
-  const slug = name.trim().replace(/\s+/g, "-");
+  const [github, setGithub] = useState(
+    () => state.gh && store.get('repoGH') === '1',
+  );
+  const [task, setTask] = useState(() => store.get('repoTask'));
+  const slug = name.trim().replace(/\s+/g, '-');
   async function create() {
-    if (!slug) return;
+    if (!slug) {
+      return;
+    }
     const text = task.trim();
     const { agent, model, effort } = valid(state, preferred(state));
-    store.set("repoDir", dir);
-    store.set("repoGH", github ? "1" : "");
-    const r = await api("api/repos", {
+    store.set('repoDir', dir);
+    store.set('repoGH', github ? '1' : '');
+    const r = await api('api/repos', {
       name: slug,
       dir,
       github,
       text,
       ...(text && { harness: agent, model, effort }),
     });
-    store.set("repoTask", "");
-    store.set("repoName", "");
+    store.set('repoTask', '');
+    store.set('repoName', '');
     close();
     toast(r.message);
     void refresh();
@@ -553,11 +663,16 @@ function RepoSheet({ close }: { close: () => void }) {
             value={name}
             onChange={(e) => {
               setName(e.target.value);
-              store.set("repoName", e.target.value);
+              store.set('repoName', e.target.value);
             }}
           />
           {state.repoDirs.length > 1 && (
-            <Select id="repoDir" label="Folder" value={dir} onChange={(e) => setDir(e.target.value)}>
+            <Select
+              id="repoDir"
+              label="Folder"
+              value={dir}
+              onChange={(e) => setDir(e.target.value)}
+            >
               {options(state.repoDirs)}
             </Select>
           )}
@@ -571,7 +686,7 @@ function RepoSheet({ close }: { close: () => void }) {
             value={task}
             onChange={(e) => {
               setTask(e.target.value);
-              store.set("repoTask", e.target.value);
+              store.set('repoTask', e.target.value);
             }}
           />
           {state.gh && (
@@ -585,8 +700,14 @@ function RepoSheet({ close }: { close: () => void }) {
             </Switch>
           )}
           <Failure text={action.error} />
-          <Button id="repoGo" className="primary" type="submit" disabled={!slug} isPending={action.busy}>
-            {task.trim() ? "Create and start" : "Create repo"}
+          <Button
+            id="repoGo"
+            className="primary"
+            type="submit"
+            disabled={!slug}
+            isPending={action.busy}
+          >
+            {task.trim() ? 'Create and start' : 'Create repo'}
           </Button>
         </fieldset>
       </form>

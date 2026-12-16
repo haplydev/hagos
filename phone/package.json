@@ -5,7 +5,8 @@
   "packageManager": "pnpm@12.29.0",
   "scripts": {
     "build": "tsc --noEmit && node build.mjs",
-    "format": "oxfmt src build.mjs"
+    "format": "oxfmt .",
+    "lint": "oxlint ."
   },
   "dependencies": {
     "@devmoods/ui": "2.27.0",
@@ -14,10 +15,13 @@
     "react-icons": "5.7.0"
   },
   "devDependencies": {
+    "@devmoods/oxc": "0.7.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
     "oxfmt": "0.82.0",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
     "typescript": "7.0.2"
   }
 }

@@ -1,7 +1,14 @@
-import { Button, Skeleton } from "@devmoods/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { LuArrowUpRight, LuChevronRight, LuCircleDot, LuGitMerge, LuLoaderCircle } from "react-icons/lu";
-import { api, usePoll } from "./api";
+import { Button, Skeleton } from '@devmoods/ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  LuArrowUpRight,
+  LuChevronRight,
+  LuCircleDot,
+  LuGitMerge,
+  LuLoaderCircle,
+} from 'react-icons/lu';
+
+import { api, usePoll } from './api';
 import {
   ago,
   agentLink,
@@ -11,10 +18,10 @@ import {
   type Agent,
   type Job,
   type Start,
-} from "./model";
-import { Page } from "./navigation";
-import { useVisible } from "./platform";
-import { Failure, Search } from "./ui";
+} from './model';
+import { Page } from './navigation';
+import { useVisible } from './platform';
+import { Failure, Search } from './ui';
 
 interface Archive {
   prs: Merged[];
@@ -26,21 +33,30 @@ export function useArchive(active: boolean) {
   const more = useRef(false);
   const paged = useRef(false);
   const { error, busy, refresh, data } = usePoll(active, async (signal) => {
-    const after = more.current ? last.current.next : "";
+    const after = more.current ? last.current.next : '';
     more.current = false;
     const page = await api<Archive>(
-      "api/merged" + (after ? "?after=" + encodeURIComponent(after) : ""),
+      `api/merged${after ? `?after=${encodeURIComponent(after)}` : ''}`,
       undefined,
       35000,
       signal,
     );
     const byURL = new Map(last.current.prs.map((p) => [p.url, p]));
-    for (const p of page.prs || []) byURL.set(p.url, p);
-    const prs = [...byURL.values()].sort((a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt));
+    for (const p of page.prs || []) {
+      byURL.set(p.url, p);
+    }
+    const prs = [...byURL.values()].sort(
+      (a, b) => Date.parse(b.mergedAt) - Date.parse(a.mergedAt),
+    );
     // Refreshing the first page must not reset the oldest loaded cursor.
     if (!signal.aborted) {
-      if (after) paged.current = true;
-      last.current = { ...(after || !paged.current ? page : last.current), prs };
+      if (after) {
+        paged.current = true;
+      }
+      last.current = {
+        ...(after || !paged.current ? page : last.current),
+        prs,
+      };
     }
     return last.current;
   });
@@ -49,7 +65,10 @@ export function useArchive(active: boolean) {
   const list = useMemo(
     () =>
       data?.prs.filter(
-        (p) => !data.next || !data.until || Date.parse(p.mergedAt) >= Date.parse(data.until),
+        (p) =>
+          !data.next ||
+          !data.until ||
+          Date.parse(p.mergedAt) >= Date.parse(data.until),
       ) || [],
     [data],
   );
@@ -69,16 +88,26 @@ function dayName(iso: string) {
   day.setHours(0, 0, 0, 0);
   today.setHours(0, 0, 0, 0);
   const n = Math.round((+today - +day) / 864e5);
-  if (n === 0) return "Today";
-  if (n === 1) return "Yesterday";
-  return day.toLocaleDateString("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    year: day.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  if (n === 0) {
+    return 'Today';
+  }
+  if (n === 1) {
+    return 'Yesterday';
+  }
+  return day.toLocaleDateString('en-GB', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: day.getFullYear() === today.getFullYear() ? undefined : 'numeric',
   });
 }
-function Merges({ list, recent = false }: { list: Merged[]; recent?: boolean }) {
+function Merges({
+  list,
+  recent = false,
+}: {
+  list: Merged[];
+  recent?: boolean;
+}) {
   return (
     <div className="list card">
       {list.map((p) => (
@@ -94,20 +123,20 @@ function Merges({ list, recent = false }: { list: Merged[]; recent?: boolean }) 
             <strong>{p.title}</strong>
             <div className="meta">
               <span className="truncate" title={p.repo}>
-                {p.repo.split("/").at(-1)} #{p.number}
+                {p.repo.split('/').at(-1)} #{p.number}
               </span>
               {Boolean(p.additions || p.deletions) && (
                 <span>
-                  <span className="approved">+{p.additions}</span>{" "}
+                  <span className="approved">+{p.additions}</span>{' '}
                   <span className="danger">−{p.deletions}</span>
                 </span>
               )}
               <time>
                 {recent
                   ? ago(p.mergedAt)
-                  : new Date(p.mergedAt).toLocaleTimeString("en-GB", {
-                      hour: "2-digit",
-                      minute: "2-digit",
+                  : new Date(p.mergedAt).toLocaleTimeString('en-GB', {
+                      hour: '2-digit',
+                      minute: '2-digit',
                     })}
               </time>
             </div>
@@ -119,9 +148,13 @@ function Merges({ list, recent = false }: { list: Merged[]; recent?: boolean }) 
   );
 }
 export function Recent({ archive }: { archive: History }) {
-  if (!archive.list.length && !archive.next) return null;
+  if (!archive.list.length && !archive.next) {
+    return null;
+  }
   const midnight = new Date().setHours(0, 0, 0, 0);
-  const today = archive.list.filter((p) => Date.parse(p.mergedAt) >= midnight).length;
+  const today = archive.list.filter(
+    (p) => Date.parse(p.mergedAt) >= midnight,
+  ).length;
   return (
     <section id="mergedWrap">
       <div className="heading">
@@ -140,7 +173,9 @@ export function ArchivePage({ archive: a }: { archive: History }) {
     const days = new Map<string, Merged[]>();
     for (const p of a.list) {
       const key = dayName(p.mergedAt);
-      if (!days.has(key)) days.set(key, []);
+      if (!days.has(key)) {
+        days.set(key, []);
+      }
       days.get(key)!.push(p);
     }
     return [...days];
@@ -149,7 +184,7 @@ export function ArchivePage({ archive: a }: { archive: History }) {
     <Page
       id="mergedView"
       title="Merged PRs"
-      sub={"Yours on this Mac · " + a.list.length + (a.next ? "+" : "")}
+      sub={`Yours on this Mac · ${a.list.length}${a.next ? '+' : ''}`}
     >
       <div className="scroll" id="mergedBody">
         <div className="wrap">
@@ -157,7 +192,11 @@ export function ArchivePage({ archive: a }: { archive: History }) {
           {!a.error &&
             !groups.length &&
             !a.next &&
-            (a.busy ? <Skeleton height={90} /> : <p className="empty">No merged PRs yet.</p>)}
+            (a.busy ? (
+              <Skeleton height={90} />
+            ) : (
+              <p className="empty">No merged PRs yet.</p>
+            ))}
           {groups.map(([day, entries]) => (
             <section key={day}>
               <h2 className="sectionTitle">
@@ -167,7 +206,12 @@ export function ArchivePage({ archive: a }: { archive: History }) {
             </section>
           ))}
           {a.next && (
-            <Button id="mergedMore" variant="outlined" isPending={a.busy} onClick={a.loadMore}>
+            <Button
+              id="mergedMore"
+              variant="outlined"
+              isPending={a.busy}
+              onClick={a.loadMore}
+            >
               Show more
             </Button>
           )}
@@ -201,8 +245,8 @@ function usePosition(key: string) {
     const el = body.current!;
     el.scrollTop = scroll.get(key) || 0;
     const remember = () => scroll.set(key, el.scrollTop);
-    el.addEventListener("scroll", remember);
-    return () => el.removeEventListener("scroll", remember);
+    el.addEventListener('scroll', remember);
+    return () => el.removeEventListener('scroll', remember);
   }, [key]);
   return body;
 }
@@ -210,50 +254,78 @@ export function Overview({ agents }: { agents: Agent[] }) {
   const { data, error, refresh } = usePoll(
     useVisible(),
     async (signal) => {
-      const data = await api<Counts>("api/issues/counts", undefined, 10000, signal);
-      if (!signal.aborted) overview = data;
-      return data;
+      const counts = await api<Counts>(
+        'api/issues/counts',
+        undefined,
+        10000,
+        signal,
+      );
+      if (!signal.aborted) {
+        overview = counts;
+      }
+      return counts;
     },
     (d) => (d?.loading ? 1500 : undefined),
     overview,
   );
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState('');
   const all = data?.repos || [];
   const available = (c: Count) => !c.off && !c.error;
   const some = all.filter((c) => available(c) && c.open > 0);
-  const none = [...all.filter((c) => available(c) && !c.open), ...all.filter((c) => !available(c))];
+  const none = [
+    ...all.filter((c) => available(c) && !c.open),
+    ...all.filter((c) => !available(c)),
+  ];
   const working = new Map<string, number>();
-  for (const a of agents)
-    if (!a.main && a.issue?.startsWith("#")) working.set(a.repo, (working.get(a.repo) || 0) + 1);
+  for (const a of agents) {
+    if (!a.main && a.issue?.startsWith('#')) {
+      working.set(a.repo, (working.get(a.repo) || 0) + 1);
+    }
+  }
   function rows(entries: Count[], id: string) {
-    const matches = entries.filter((c) => c.repo.toLowerCase().includes(search.trim().toLowerCase()));
-    if (!matches.length) return null;
+    const matches = entries.filter((c) =>
+      c.repo.toLowerCase().includes(search.trim().toLowerCase()),
+    );
+    if (!matches.length) {
+      return null;
+    }
     return (
       <section>
-        {id === "issuesNone" && <h2 className="sectionTitle">No open issues</h2>}
+        {id === 'issuesNone' && (
+          <h2 className="sectionTitle">No open issues</h2>
+        )}
         <div className="card list" id={id}>
           {matches.map((c) => {
             const n = working.get(c.repo);
-            if (!available(c))
+            if (!available(c)) {
               return (
                 <div className="row unavailable" key={c.repo}>
                   <div>
                     {c.repo}
-                    <small>{c.off ? "Issues are turned off on GitHub" : c.error}</small>
+                    <small>
+                      {c.off ? 'Issues are turned off on GitHub' : c.error}
+                    </small>
                   </div>
                 </div>
               );
+            }
             return (
-              <a key={c.repo} href={"#issues/" + encodeURIComponent(c.repo)} className="row">
+              <a
+                key={c.repo}
+                href={`#issues/${encodeURIComponent(c.repo)}`}
+                className="row"
+              >
                 <span className="fill">
                   {c.repo}
                   {!!n && (
                     <small>
-                      {n} agent{n === 1 ? "" : "s"} on issues
+                      {n} agent{n === 1 ? '' : 's'} on issues
                     </small>
                   )}
                 </span>
-                {!!c.open && <span className="tag approved">{c.open} open</span>}
+                {!!c.open && (
+                  <span className="tag approved">{c.open} open</span>
+                )}
                 <LuChevronRight className="chevron" />
               </a>
             );
@@ -266,18 +338,22 @@ export function Overview({ agents }: { agents: Agent[] }) {
     <Page
       id="issuesView"
       title="Issues"
-      sub={data && some.length + " of " + all.length + " repos with open issues"}
+      sub={data && `${some.length} of ${all.length} repos with open issues`}
       actions={data?.loading && <LuLoaderCircle className="spin" />}
     >
-      <div className="scroll" id="issuesBody" ref={usePosition("")}>
+      <div className="scroll" id="issuesBody" ref={usePosition('')}>
         <div className="wrap">
           <Failure text={error?.message} retry={() => refresh()} />
           {!error &&
             !all.length &&
-            (!data || data.loading ? "Counting…" : "No repos found on your Mac.")}
-          {all.length > 5 && <Search placeholder="Search repos" value={search} set={setSearch} />}
-          {rows(some, "issuesRepos")}
-          {rows(none, "issuesNone")}
+            (!data || data.loading
+              ? 'Counting…'
+              : 'No repos found on your Mac.')}
+          {all.length > 5 && (
+            <Search placeholder="Search repos" value={search} set={setSearch} />
+          )}
+          {rows(some, 'issuesRepos')}
+          {rows(none, 'issuesNone')}
         </div>
       </div>
     </Page>
@@ -297,23 +373,31 @@ export function IssueList({
   const { data, error, refresh } = usePoll(
     useVisible(),
     async (signal) => {
-      const data = await api<Issues>(
-        "api/issues?repo=" + encodeURIComponent(repo),
+      const issues = await api<Issues>(
+        `api/issues?repo=${encodeURIComponent(repo)}`,
         undefined,
         35000,
         signal,
       );
-      if (!signal.aborted) cached.set(repo, data);
-      return data;
+      if (!signal.aborted) {
+        cached.set(repo, issues);
+      }
+      return issues;
     },
     undefined,
     cached.get(repo),
   );
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState('');
   const list = data?.issues || [];
   const matches = list.filter((i) =>
-    [i.title, "#" + i.number, i.author, i.assignees, i.labels?.map((l) => l.name)]
-      .join(" ")
+    [
+      i.title,
+      `#${i.number}`,
+      i.author,
+      i.assignees,
+      i.labels?.map((l) => l.name),
+    ]
+      .join(' ')
       .toLowerCase()
       .includes(search.trim().toLowerCase()),
   );
@@ -321,12 +405,14 @@ export function IssueList({
     <Page
       id="issuesView"
       title={repo}
-      sub={data ? list.length + (data.more ? "+" : "") + " open issues" : "Issues"}
+      sub={
+        data ? `${list.length}${data.more ? '+' : ''} open issues` : 'Issues'
+      }
       actions={
         data?.github && (
           <a
             className="link"
-            href={"https://github.com/" + data.github + "/issues"}
+            href={`https://github.com/${data.github}/issues`}
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -340,26 +426,46 @@ export function IssueList({
         <div className="wrap">
           <Failure text={error?.message} retry={() => refresh()} />
           {!error && !data && <Skeleton height={90} />}
-          {data?.more && <p>Showing the newest {list.length}. GitHub has the rest.</p>}
+          {data?.more && (
+            <p>Showing the newest {list.length}. GitHub has the rest.</p>
+          )}
           {list.length > 5 && (
-            <Search placeholder="Search issues and labels" value={search} set={setSearch} />
+            <Search
+              placeholder="Search issues and labels"
+              value={search}
+              set={setSearch}
+            />
           )}
           {data && !matches.length && (
-            <div className="empty">{list.length ? "No matches" : "No open issues"}</div>
+            <div className="empty">
+              {list.length ? 'No matches' : 'No open issues'}
+            </div>
           )}
           <div className="card list" id="issuesList">
             {matches.map((i) => {
-              const ref = "#" + i.number;
+              const ref = `#${i.number}`;
               const agent = i.pane
                 ? { pane: i.pane, name: i.agent }
-                : agents.find((a) => !a.main && a.repo === repo && a.issue === ref);
-              const job = jobs.find((j) => j.repo === repo && j.text.split(/\s/, 1)[0] === ref);
-              const starting = job && ["waiting", "running"].includes(job.status);
-              const who = i.assignees?.length ? "→ " + i.assignees.join(", ") : i.author;
+                : agents.find(
+                    (a) => !a.main && a.repo === repo && a.issue === ref,
+                  );
+              const job = jobs.find(
+                (j) => j.repo === repo && j.text.split(/\s/, 1)[0] === ref,
+              );
+              const starting =
+                job && ['waiting', 'running'].includes(job.status);
+              const who = i.assignees?.length
+                ? `→ ${i.assignees.join(', ')}`
+                : i.author;
               return (
                 <div className="row" key={i.number}>
-                  <a className="fill" href={webURL(i.url)} target="_blank" rel="noopener noreferrer">
-                    <strong>{i.title || "(no title)"}</strong>
+                  <a
+                    className="fill"
+                    href={webURL(i.url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    <strong>{i.title || '(no title)'}</strong>
                     <div className="meta">
                       <LuCircleDot className="approved" />
                       {ref} {who} · {ago(i.updatedAt)}
@@ -369,8 +475,10 @@ export function IssueList({
                         <span className="tag" key={l.name}>
                           <i
                             style={{
-                              backgroundColor: /^[0-9a-f]{6}$/i.test(l.color || "")
-                                ? "#" + l.color
+                              backgroundColor: /^[0-9a-f]{6}$/i.test(
+                                l.color || '',
+                              )
+                                ? `#${l.color}`
                                 : undefined,
                             }}
                           />
@@ -380,7 +488,11 @@ export function IssueList({
                     </div>
                   </a>
                   {agent ? (
-                    <a className="link" href={agentLink(agent.pane)} title={agent.name}>
+                    <a
+                      className="link"
+                      href={agentLink(agent.pane)}
+                      title={agent.name}
+                    >
                       Agent
                       <LuChevronRight />
                     </a>
@@ -392,7 +504,11 @@ export function IssueList({
                       disabled={starting}
                       onClick={() => start({ repo, issue: i })}
                     >
-                      {starting ? "Starting" : job?.status === "failed" ? "Try again" : "Start"}
+                      {starting
+                        ? 'Starting'
+                        : job?.status === 'failed'
+                          ? 'Try again'
+                          : 'Start'}
                     </Button>
                   )}
                 </div>
