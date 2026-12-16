@@ -17,7 +17,9 @@ When you run `hagos <task>`:
 
    Hagos returns before the agent is ready. You get a notification if it does not start, or if it waits at a trust or login prompt.
 
-Running `hagos ENG-123` again reuses the worktree and points you to the running agent; free-text prompts start a new worktree each time (with a short unique string, `-ab12`). Hagos never writes files or ports into your main checkout.
+Running `hagos ENG-123` again reuses the worktree and points you to the running agent; free-text prompts start a new worktree each time (with a short unique string, `-ab12`). By default, Hagos keeps the task files and ports in the worktree.
+
+Hagos keeps line breaks and indentation inside a task or the notes after an issue ID or URL. A long prompt or one with line breaks or tabs goes in `.hagos/prompt-<agent>-<hash>.md` in the agent’s checkout, including with `--here`. The agent gets a short instruction to read it. If Hagos cannot save that file, the start fails. Task summaries in `hagos list` and `hagos queue` fit on one line.
 
 ## Issue IDs
 

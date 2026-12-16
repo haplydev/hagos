@@ -491,7 +491,7 @@ func (a *app) queueList() error {
 	fmt.Fprintln(tw, "#\tSTATUS\tQUEUED\tREPO\tON\tTASK")
 	var failed []string
 	for _, it := range st.Items {
-		fmt.Fprintf(tw, "%d\t%s\t%s ago\t%s\t%s\t%s\n", it.ID, it.status(), config.ShortDuration(now.Sub(it.Added)), it.Repo, config.OrDash(it.On), truncate(it.Task, 60))
+		fmt.Fprintf(tw, "%d\t%s\t%s ago\t%s\t%s\t%s\n", it.ID, it.status(), config.ShortDuration(now.Sub(it.Added)), it.Repo, config.OrDash(it.On), truncate(oneLine(it.Task), 60))
 		if it.Failed != "" {
 			failed = append(failed, fmt.Sprintf("#%d could not start: %s", it.ID, it.Failed))
 		} else if it.Waits != "" {
@@ -841,7 +841,8 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 	if m.Cfg.Limited() {
 		qr.lastStart = time.Now()
 	}
-	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, it.Task)
+	summary := oneLine(it.Task)
+	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, summary)
 	out, err := config.HagosInShell(args).CombinedOutput()
 	if m.Cfg.Limited() {
 		qr.lastStart = time.Now() // the agent starts working after Hagos returns
@@ -855,5 +856,5 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 		return
 	}
 	_ = updateQueue(func(st *queueState) { st.remove(it.ID) })
-	qr.a.tell("Started from the queue", it.Repo+" · "+truncate(it.Task, 80), "", "")
+	qr.a.tell("Started from the queue", it.Repo+" · "+truncate(summary, 80), "", "")
 }

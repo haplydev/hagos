@@ -102,6 +102,28 @@ func TestQueueArgs(t *testing.T) {
 	}
 }
 
+func TestQueueListMultilineTask(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	const task = "Check the API\n\tand  the docs"
+	if err := updateQueue(func(st *queueState) {
+		st.Last++
+		st.Items = append(st.Items, &queueItem{ID: st.Last, Added: time.Now(), Repo: "app", Task: task, Args: queueArgs([]string{"--", task})})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := captureStdout(t, func() {
+		if err := (&app{}).queueList(); err != nil {
+			t.Error(err)
+		}
+	})
+	if !strings.Contains(out, "Check the API and the docs\n") {
+		t.Errorf("queue list = %q", out)
+	}
+	if args := testQueue(t).Items[0].Args; !reflect.DeepEqual(args, []string{"--", task}) {
+		t.Errorf("queued arguments = %q", args)
+	}
+}
+
 func TestQueueState(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	for _, task := range []string{"one", "two", "three"} {

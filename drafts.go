@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -260,26 +259,13 @@ func (a *app) draftStart(db *sql.DB, argv []string, id int) error {
 }
 
 // draftArgs are Hagos' arguments for starting d, after the options:
-// --repo (when withRepo and d has one), then the task as the phone splits
-// it (an issue ID or link first), but with the text's line breaks kept: a
-// draft is often a longer idea, or a list.
+// --repo (when withRepo and d has one), then the same task as on the phone.
 func draftArgs(d draft.Draft, withRepo bool) ([]string, error) {
 	repo := ""
 	if withRepo {
 		repo = d.Repo
 	}
-	args, err := phone.StartArgs(d.Text, repo, "", "", "", false, isNonPromptWord, subcommands)
-	if err != nil {
-		return nil, err
-	}
-	task := args[slices.Index(args, "--")+1:]
-	switch len(task) {
-	case 1: // a prompt: all of it
-		task[0] = d.Text
-	case 2: // an issue ID or link, and notes after it
-		task[1] = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(d.Text), task[0]))
-	}
-	return args, nil
+	return phone.StartArgs(d.Text, repo, "", "", "", false, isNonPromptWord, subcommands)
 }
 
 // draftOptions are the options of a draft's start: --work, as you start

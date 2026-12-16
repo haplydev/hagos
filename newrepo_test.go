@@ -21,10 +21,24 @@ func gitTestEnv(t *testing.T) {
 }
 
 // hereMux is a mux that runs Hagos in a pane of workspace w1.
-type hereMux struct{ mux.Mux }
+type hereMux struct{ agentsMux }
 
 func (hereMux) Here() string                         { return "w1" }
 func (hereMux) Workspaces() ([]mux.Workspace, error) { return nil, nil }
+
+// A failed prompt write must stop --here before it opens a tab in a
+// workspace that already exists. The fake has no TabCreate method.
+func TestLaunchHerePromptFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/.hagos", []byte("occupied"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &git.Repo{Checkout: dir, Primary: dir, Name: "app", Branch: "main"}
+	a := &app{o: options{here: true}, r: r, h: hereMux{}}
+	if err := a.launchHere(Task{Kind: "prompt", Notes: "one\n  two"}); err == nil || !strings.Contains(err.Error(), "prompt") {
+		t.Errorf("launch with an unwritable prompt: %v", err)
+	}
+}
 
 // With --repo, --here must not take the workspace Hagos runs in: it
 // shows another checkout.

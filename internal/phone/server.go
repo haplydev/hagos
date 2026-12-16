@@ -1698,8 +1698,8 @@ func (rm *Server) addJob(j *Job) {
 // issue ID or URL first, with anything after it as notes, or else the whole
 // text as one prompt.
 func StartArgs(text, repo, harnessArg, model, effort string, ship bool, isNonPrompt func(string) bool, subcommands map[string]bool) ([]string, error) {
-	words := strings.Fields(text)
-	if len(words) == 0 {
+	first, notes := config.CutWord(text)
+	if first == "" {
 		return nil, errors.New("say what to work on: an issue ID, a URL, or what to do")
 	}
 	var args []string
@@ -1719,18 +1719,18 @@ func StartArgs(text, repo, harnessArg, model, effort string, ship bool, isNonPro
 		args = append(args, "--ship")
 	}
 	args = append(args, "--")
-	nonPrompt := strings.HasPrefix(words[0], "http") || (isNonPrompt != nil && isNonPrompt(words[0]))
+	nonPrompt := strings.HasPrefix(first, "http") || (isNonPrompt != nil && isNonPrompt(first))
 	if nonPrompt {
-		args = append(args, words[0])
-		if len(words) > 1 {
-			args = append(args, strings.Join(words[1:], " "))
+		args = append(args, first)
+		if notes != "" {
+			args = append(args, notes)
 		}
 		return args, nil
 	}
-	if len(words) == 1 && subcommands[strings.ToLower(words[0])] {
-		return nil, fmt.Errorf("%q is a Hagos command; say a bit more about the task", words[0])
+	if notes == "" && subcommands[strings.ToLower(first)] {
+		return nil, fmt.Errorf("%q is a Hagos command; say a bit more about the task", first)
 	}
-	return append(args, strings.Join(words, " ")), nil
+	return append(args, strings.TrimSpace(text)), nil
 }
 
 var worktreeLine = regexp.MustCompile(`(?m)^\s*worktree\s+(\S+)`)

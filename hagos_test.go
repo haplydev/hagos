@@ -1773,6 +1773,8 @@ func TestParseGitHub(t *testing.T) {
 		{args: []string{"github", "30"}, kind: "github", id: "#30", branchPart: "gh-30"},
 		{args: []string{"gh", "30", "only", "the", "API"}, kind: "github", id: "#30", notes: "only the API"},
 		{args: []string{"github 30 keep it small"}, kind: "github", id: "#30", notes: "keep it small"}, // the phone app
+		{args: []string{"GH\u00a0#30\ncheck:\n  - one\n  - two"}, kind: "github", id: "#30", notes: "check:\n  - one\n  - two"},
+		{args: []string{"issue", "30", "check:\n\ta  b"}, kind: "github", id: "#30", notes: "check:\n\ta  b"},
 		{args: []string{"issue", "30"}, kind: "github", id: "#30"},
 		{args: []string{"issue-30"}, kind: "github", id: "#30"},
 		{args: []string{"gh-30"}, kind: "github", id: "#30"},
@@ -1832,36 +1834,96 @@ func TestGitHubOwners(t *testing.T) {
 	}
 }
 
+// The same task has a one-line summary and a formatted prompt, even
+// when the whole prompt would fit on a terminal line.
+func TestMultilineTaskPrompt(t *testing.T) {
+	dir := t.TempDir()
+	a := &app{h: newPromptMux("idle")}
+	const notes = "Check this example:\n\nif ready:\n    print('a  b')"
+	for _, tc := range []struct{ prefix, summary string }{
+		{"", "Check this example: if ready: print('a b')"},
+		{"ENG-123 ", "ENG-123 Check this example: if ready: print('a b')"},
+		{"github 30\n", "GitHub #30 Check this example: if ready: print('a b')"},
+		{"https://example.com/\n", "https://example.com/ Check this example: if ready: print('a b')"},
+	} {
+		args, err := pluginStartArgs("test", pluginStart{Start: tc.prefix + notes}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		o, err := parseArgs(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Config{}
+		task := parseTask(o.args, "", cfg)
+		if got := task.Summary(); got != tc.summary {
+			t.Errorf("summary = %q, want %q", got, tc.summary)
+		}
+		_, args, typed, err := a.agentStart("claude", nil, dir, "example", task.Prompt(cfg, nil, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := regexp.MustCompile(`\.hagos/prompt-\S+\.md`).FindString(typed)
+		if path == "" || strings.ContainsAny(typed, "\r\n\t") || !slices.Equal(args, []string{typed}) {
+			t.Errorf("%q: expected the prompt file, got %q", tc.prefix, args)
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, path))
+		if err != nil || !strings.HasSuffix(string(data), notes+"\n") {
+			t.Errorf("%q: prompt file = %q, %v", tc.prefix, data, err)
+		}
+	}
+}
+
+func TestCannotSaveTaskPrompt(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".hagos"), []byte("occupied"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := &startMux{promptMux: newPromptMux("idle")}
+	a := &app{h: h}
+	for _, prompt := range []string{"a\nb", "a\tb", strings.Repeat("x", maxTypedPrompt+1)} {
+		_, _, err := a.startAgentKind(dir, "claude", nil, "w1:p1", "example", prompt)
+		if err == nil || !strings.Contains(err.Error(), "prompt") || h.args != nil {
+			t.Fatalf("could not write the prompt file, got args %q, err %v", h.args, err)
+		}
+	}
+	// Ordinary one-line prompts still work and keep the spaces in a literal.
+	const short = "Find 'a  b'."
+	if _, _, err := a.startAgentKind(dir, "claude", nil, "w1:p1", "example", short); err != nil || !slices.Equal(h.args, []string{short}) {
+		t.Errorf("short prompt: args %q, err %v", h.args, err)
+	}
+}
+
 // A long prompt typed into a shell that is not reading yet loses all past
 // 1024 bytes, so it goes in a file and the agent gets a short line.
 func TestLongPromptGoesInAFile(t *testing.T) {
 	dir := t.TempDir()
 	wt := filepath.Join(dir, "wt")
 	_ = os.MkdirAll(wt, 0o755)
-	herdr := "#!/bin/sh\ncase \"$*\" in\n  *\"pane get\"*) echo '{\"result\":{\"pane\":{\"cwd\":\"" + wt + "\"}}}' ;;\n  *) echo '{\"result\":{\"agents\":[]}}' ;;\nesac\n"
-	if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte(herdr), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	a := &app{h: mux.Herdr{}}
+	a := &app{h: newPromptMux("idle")}
 
-	_, args, typed := a.agentStart("claude", nil, "w1:p1", "eng-1", "Fix the bug.")
-	if len(args) != 1 || args[0] != "Fix the bug." || typed != "Fix the bug." {
-		t.Errorf("a short prompt is typed as it is: %q", args)
+	_, args, typed, err := a.agentStart("claude", nil, wt, "eng-1", "Fix the bug.")
+	if err != nil || len(args) != 1 || args[0] != "Fix the bug." || typed != "Fix the bug." {
+		t.Errorf("a short prompt is typed as it is: %q, %v", args, err)
 	}
 	// Antigravity takes the prompt after -i.
-	if _, args, _ := a.agentStart("agy", nil, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "-i Fix the bug." {
-		t.Errorf("agy: %q", args)
+	if _, args, _, err := a.agentStart("agy", nil, wt, "eng-1", "Fix the bug."); err != nil || strings.Join(args, " ") != "-i Fix the bug." {
+		t.Errorf("agy: %q, %v", args, err)
 	}
 	// Codex gets its own arguments first (a Codex that knows the setting).
 	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, args, _ := a.agentStart("codex", []string{"--model", "gpt-6"}, "w1:p1", "eng-1", "Fix the bug."); strings.Join(args, " ") != "-c tui.collapse_turn_details=false --model gpt-6 Fix the bug." {
-		t.Errorf("codex: %q", args)
+	if _, args, _, err := a.agentStart("codex", []string{"--model", "gpt-6"}, wt, "eng-1", "Fix the bug."); err != nil || strings.Join(args, " ") != "-c tui.collapse_turn_details=false --model gpt-6 Fix the bug." {
+		t.Errorf("codex: %q, %v", args, err)
 	}
-	long := "Work on ENG-1.\n\n" + strings.Repeat("Some context about ports and the review. ", 40)
-	name, args, typed := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, "w1:p1", "eng-1", long)
+	long := strings.Repeat("Some context about ports and the review. ", 40)
+	name, args, typed, err := a.agentStart("claude", []string{"--permission-mode", "acceptEdits"}, wt, "eng-1", long)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if typed != args[len(args)-1] {
 		t.Errorf("typed is the short line the agent gets: %q", typed)
 	}
@@ -1898,18 +1960,11 @@ func TestConfigWhere(t *testing.T) {
 
 func TestPromptFileKeepsEachPrompt(t *testing.T) {
 	dir := t.TempDir()
-	herdr := "#!/bin/sh\necho '{\"result\":{\"pane\":{\"cwd\":\"" + dir + "\"}}}'\n"
-	if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte(herdr), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	a := &app{h: mux.Herdr{}}
-
-	first, err := a.promptFile("w1:p1", "claude", "First task.")
+	first, err := promptFile(dir, "claude", "First task.")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _ := a.promptFile("w1:p1", "claude", "Second task.")
+	second, _ := promptFile(dir, "claude", "Second task.")
 	if first == second {
 		t.Fatalf("two prompts point at the same file: %q", first)
 	}

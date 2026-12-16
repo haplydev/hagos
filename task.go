@@ -53,9 +53,12 @@ func parseTask(args []string, force string, cfg config.Config) Task {
 	if len(args) == 0 {
 		return Task{}
 	}
-	// "github 30" as two words, or as one (from the phone app).
-	if f := strings.Fields(strings.Join(args, " ")); len(f) >= 2 && isGitHubWord(f[0]) && digitsOnly.MatchString(f[1]) {
-		return Task{Kind: "github", ID: "#" + strings.TrimPrefix(f[1], "#"), Notes: strings.Join(f[2:], " ")}
+	// "github 30" as two arguments, or as one (from the phone app).
+	text := strings.Join(args, " ")
+	if word, tail := config.CutWord(text); isGitHubWord(word) {
+		if number, notes := config.CutWord(tail); digitsOnly.MatchString(number) {
+			return Task{Kind: "github", ID: "#" + strings.TrimPrefix(number, "#"), Notes: notes}
+		}
 	}
 	first, rest := args[0], strings.Join(args[1:], " ")
 
@@ -81,7 +84,7 @@ func parseTask(args []string, force string, cfg config.Config) Task {
 	last := first[strings.LastIndex(first, "-")+1:]
 	isID := sentryLike.MatchString(first) && (strings.ContainsAny(last, "0123456789") || first == strings.ToUpper(first))
 	if strings.ContainsAny(first, " \t\n") || !isID {
-		return Task{Kind: "prompt", Notes: strings.Join(args, " ")}
+		return Task{Kind: "prompt", Notes: text}
 	}
 
 	id := strings.ToUpper(first)
@@ -390,21 +393,20 @@ const taskFile = ".hagos/task"
 
 // Summary is a one line description of the task, for hagos list.
 func (t Task) Summary() string {
+	text := t.Notes
 	switch t.Kind {
 	case "linear":
-		return strings.TrimSpace("Linear " + t.ID + " " + t.Notes)
+		text = "Linear " + t.ID + " " + t.Notes
 	case "sentry":
-		return strings.TrimSpace("Sentry " + t.ID + " " + t.Notes)
-	case "issue":
-		return strings.TrimSpace(t.ID + " " + t.Notes)
+		text = "Sentry " + t.ID + " " + t.Notes
+	case "issue", "link":
+		text = t.ID + " " + t.Notes
 	case "github":
-		return strings.TrimSpace("GitHub " + t.ID + " " + config.FirstNonEmpty(t.Title, t.Notes))
+		text = "GitHub " + t.ID + " " + config.FirstNonEmpty(t.Title, t.Notes)
 	case "plugin":
-		return strings.TrimSpace(t.Plugin + ": " + config.FirstNonEmpty(t.Title, t.ID) + " " + t.Notes)
-	case "link":
-		return strings.TrimSpace(t.ID + " " + t.Notes)
+		text = t.Plugin + ": " + config.FirstNonEmpty(t.Title, t.ID) + " " + t.Notes
 	}
-	return strings.Join(strings.Fields(t.Notes), " ")
+	return oneLine(text)
 }
 
 // issueOf is the issue t's work is for, or an empty Task: only Linear,

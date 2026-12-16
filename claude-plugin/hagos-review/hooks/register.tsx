@@ -7,7 +7,7 @@ import { isReviewPath, parseReview, type Severity } from './parse'
 // it names a copy of the review (review-<hash>.md), or review.md from older Hagos.
 const handover = /^A reviewer looked at your changes\. The findings are in (\.(?:hagos|agentctl)\/review(?:-[0-9a-f]+)?\.md)\./
 
-// The short prompt Hagos types when the task is too long to type (promptFile in main.go).
+// The short prompt Hagos types for long or multiline tasks (promptFile in main.go).
 const taskPrompt = /^Your task is in (\.(?:hagos|agentctl)\/prompt-[\w.-]+\.md)\. Read it and do what it says\.$/
 
 // The prompt Hagos sends when people left comments on the PR (defaultFeedbackPrompt in
