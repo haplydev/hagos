@@ -857,7 +857,7 @@ footer .r a:hover { color: var(--amber); }
           <button class="on" data-i="0"><img src="vendors/linear.svg" alt=""><span>ENG-123<small>Linear</small></span></button>
           <button data-i="1"><img src="vendors/sentry.svg" alt=""><span>MYAPP-JS-19E<small>Sentry</small></span></button>
           <button data-i="2"><img src="vendors/github.svg" alt=""><span>#30<small>GitHub issue</small></span></button>
-          <button data-i="3"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m3 5 7 7-7 7m9-1h10"/></svg><span>--attach shot.png "fix overflow"<small>prompt + screenshot</small></span></button>
+          <button data-i="3"><svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" aria-hidden="true"><path d="m3 5 7 7-7 7m9-1h10"/></svg><span>--attach shot.png "fix cart overflow"<small>prompt + screenshot</small></span></button>
         </div>
       </div>
       <div class="win tw">
@@ -1372,7 +1372,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
 every   = <span class="s">"2h"</span>
 check   = <span class="s">"gh issue list --label bug --limit 1 --json number --jq length | grep -qv '^0$'"</span>
 prompt  = <span class="s">"Reproduce the oldest bug issue with a failing test, then fix it."</span>
-backoff = <span class="n">true</span>   <span class="c"># check fails? skip at zero tokens</span>
+backoff = <span class="n">true</span>   <span class="c"># finds nothing? wait longer</span>
 
 <span class="k">[repos.myapp.loops.security]</span>
 at          = [<span class="s">"02:00"</span>]
@@ -1427,11 +1427,13 @@ starts it when there is room.</pre>
         <h3>Try 3 directions side by side</h3>
         <p>Give the same task to 2–5 agents, each told to take a different approach. While they work they stay local (no push, no PR). When all finish, Hagos starts their apps side by side on <code>variants.&lt;repo&gt;.local</code>. Pick one with a note; the rest are archived and removed.</p>
 <pre class="code"><span class="p">$</span> hagos variants 3 <span class="s">"redesign the pricing page"</span>
-Queued 3 variants of "redesign the pricing page" as redesign-the-pricing-page (#5 #6 #7).
-When all are done, Hagos starts their apps and tells you;
-pick one on <span class="s">https://variants.myapp.local/redesign-the-pricing-page</span>
+Queued 3 variants of "redesign the pricing page" as redesign-the-pricing-page (#5 #6 #7). The watch service starts them when there is room.
+When all are done, Hagos starts their apps and tells you; pick one on <span class="s">https://variants.myapp.local/redesign-the-pricing-page</span>
+They work with autonomy = local (no push, no PR) until you pick one. hagos variants shows how far they are.
 
 <span class="p">$</span> hagos variants pick redesign-the-pricing-page 2 <span class="s">"add annual toggle, then ship"</span>
+Removing redesign-the-pricing-page-v1
+Removing redesign-the-pricing-page-v3
 Kept redesign-the-pricing-page-v2, and sent your note to claude there.</pre>
       </div>
       <div class="box">
@@ -1465,8 +1467,9 @@ Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
 <span class="k">## billing</span>
 - **Webhook retries (#89)**: fanned out idempotency handling from myapp#412.
 
-<span class="k">## Work that needed fixing</span>
-- plugin renovate (myapp): 3 of 8 merged PRs fixed later (38%) — maybe draft only?
+<span class="k">**Often fixed later (last 30 days), so maybe draft PRs only:**</span>
+
+- `myapp`, plugin `renovate`: 8 merged, 3 fixed later (38%)
 
 <span class="p">$</span> hagos digest open   <span class="c"># the page, with the pictures from the PRs</span></pre>
       </div>
@@ -1767,7 +1770,7 @@ const TASKS = [
   { id: "ENG-123", kind: "Linear", title: "Fix checkout totals with discounts", branch: "haplydev/eng-123", slug: "eng-123", slot: 1 },
   { id: "MYAPP-JS-19E", kind: "Sentry", title: "TypeError: cart.items is undefined", branch: "haplydev/sentry-myapp-js-19e", slug: "sentry-myapp-js-19e", slot: 2 },
   { id: "#30", kind: "GitHub", title: "Login fails on Safari", branch: "haplydev/gh-30-login-fails-on-safari", slug: "gh-30-login-fails-on-safari", slot: 3 },
-  { id: '--attach shot.png "fix mobile cart overflow"', kind: "", title: "fix mobile cart overflow", branch: "haplydev/fix-mobile-cart-overflow", slug: "fix-mobile-cart-overflow", slot: 4, attach: "shot.png" },
+  { id: '--attach shot.png "fix cart overflow"', kind: "", title: "fix cart overflow", branch: "haplydev/fix-cart-overflow", slug: "fix-cart-overflow", slot: 4 },
 ];
 let stepToken = { stop: true };
 async function runSteps(i) {
@@ -1779,13 +1782,11 @@ async function runSteps(i) {
   const what = t.kind ? `<span class="c-o">${t.id}</span> ${t.title}` : t.title;
   const step = n => () => mark(n);
   mark(-1);
-  const extra = t.attach ? [[`<span class="c-d">attached</span>   .hagos/uploads/${t.attach}`, 220]] : [];
   await play($("#stepTerm"), [
     [`$ hagos ${t.id}`, 250],
     step(0), [`<span class="c-d">fetching origin…</span> branch <span class="c-p">${t.branch}</span> from origin/main`, 500],
     step(1), [`Creating worktree <span class="c-d">.worktrees/${t.slug}</span>`, 500],
     step(2), [`<span class="c-d">copied</span> .env  <span class="c-d">slot</span> ${t.slot}  <span class="c-d">ports</span> PORT=${p} VITE_PORT=${v}`, 600],
-    ...extra,
     step(3), [`<span class="c-g">$</span> <span class="c-d">pnpm install --frozen-lockfile</span>`, 700],
     [`<span class="c-f">  Done in 1.8s</span>`, 400],
     step(4), ["", 50],
@@ -1949,11 +1950,11 @@ It fixes, commits and runs hagos ship, which pushes and posts its replies.`, 400
       [`hagos list shows them under eng-123; hagos wait --label parent=eng-123 waits for all of them.`, 500],
       ["", 40],
       ["$ hagos list", 200],
-      [`<span class="c-f">NAME             STATUS   PR    REPO     DESCRIPTION</span>`, 60],
-      [`eng-123          <span class="c-g">done</span>     #412  myapp    Checkout totals`, 60],
-      [`├─ eng-123-bill  <span class="c-y">working</span>  -     billing  Checkout totals (from myapp)`, 60],
-      [`├─ eng-123-mob   <span class="c-g">done</span>     #91   mobile   Checkout totals (from myapp)`, 60],
-      [`└─ eng-123-docs  <span class="c-g">done</span>     #54   docs     Checkout totals (from myapp)`, 100],
+      [`<span class="c-f">NAME       STATUS   REVIEW  COST   PORTS      REPO     BRANCH            DESCRIPTION</span>`, 60],
+      [`eng-123    <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.92  3010 5183  myapp    haplydev/eng-123  Checkout totals`, 60],
+      [`└ eng-123  <span class="c-y">working</span>  -       $0.31  4010       billing  haplydev/eng-123  Checkout totals`, 60],
+      [`└ eng-123  <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.44  5010       mobile   haplydev/eng-123  Checkout totals`, 60],
+      [`└ eng-123  <span class="c-g">done</span>     <span class="c-g">clean</span>   $0.18  -          docs     haplydev/eng-123  Checkout totals`, 100],
     ],
     h: "Ship one pattern everywhere",
     p: "Take a finished worktree or merged PR and apply the same change across your other repos, with its diff as the concrete example.",
