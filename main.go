@@ -264,9 +264,11 @@ Options:
   --session NAME      herdr session to use (or HAGOS_HERDR_SESSION)
   --now               start even when the machine is full (max_agents,
                       max_working), instead of putting the work in the queue
-  --on MACHINE        run on another machine: a machine, a group, any or local
-                      (default: default_machine, else this one). Names also
-                      take a machine: hagos go eng-123@vm-1
+  --on MACHINE        run on one machine (or local), even when full.
+                      For new work, a group, pool or any lets Hagos pick
+                      a machine with room. Without --on, new work tries
+                      default_machine first (default local).
+                      To pick a worktree by machine, use hagos go eng-123@vm-1
 
 Config: ~/.config/hagos/config.toml, <repo>/hagos.toml (or .hagos.toml), and -c
 for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configuration.md).

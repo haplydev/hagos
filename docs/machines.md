@@ -17,19 +17,32 @@ It also writes `[machines.<label>]` with its ssh `target` to your config: a mach
 
 ## Where work goes
 
-`--on` takes a machine, a group, `any` (the least busy) or `local`. Without it, work goes to `default_machine` (a machine or a group; this machine when not set), and when that is full (`max_agents`, `max_working`) or offline, to the least busy machine that has the repo cloned (under its `repos_dirs`). Cloned a repo here after `machine add`? Run `machine add` again: it offers to clone it. The choice is printed (`→ vm-2 (3/8 agents, load 1.2)`).
+Hagos tries `default_machine` first for new work. The default is `local`, this machine. If the default is full, offline or cannot take the repo, Hagos tries the rest of the fleet.
 
-Before work starts on a machine with `max_agents` or `max_working`, that machine is asked for room: it counts its agents and the starts it already said yes to, one ask at a time, and says yes or that it is full; then the next machine is asked. So two starts at once (or two hubs) never put more on a machine than its limit. A yes that no start uses (the start failed on the hub) is given back, or runs out after 5 minutes. When every machine is full, the work waits in the [queue](loops-and-queue.md#queue). Machines with `sleeps = true` come last. `repos = ["myapp"]` in a machine's section limits it to those repos. A repo with `account = "work"` only goes to machines with that account, so work code stays on work machines:
+Set `default_machine` globally or per repo. To choose for one task, use `--on`.
+
+- `--on vm-1` or `--on local` picks that machine even when full.
+- `--on hetzner` stays in that group or pool and respects its limits, even with just one machine.
+- `--on any` considers the whole fleet, including this machine.
+
+When comparing machines, Hagos puts those with `sleeps = true` last, then ranks by fewest agents and lowest load per CPU. It prints its choice, for example `→ vm-1 (3/8 agents, load 1.2)`.
+
+`max_agents` counts all agents, `max_working` only those working. Machines reserve room one start at a time across all hubs. Reservations count toward both limits and expire after 5 minutes if unused.
+
+Work goes in the [queue](loops-and-queue.md#queue) if Hagos finds no room and at least one eligible machine is full. It also queues if `--on` names an empty pool. To skip both limits while letting Hagos choose, pass `--now` without `--detach`.
+
+Even with `--on` or `--now`, a machine must match the repo's `account` if set. Use `repos = ["myapp"]` to limit a machine to one repo. In this hub's `config.toml`, only the local machine can take `camino`.
 
 ```toml
 default_machine = "hetzner"
 
-[machines.vm-1]          # the label in herdr machine list
+[machines.vm-1]
+target = "dev@vm-1"
 group = "hetzner"
 account = "personal"
 max_agents = 8
 
-[machines.hanse-mbp]     # this Mac, by its short host name (or [machines.local])
+[machines.local]
 account = "work"
 
 [repos.camino]
@@ -37,15 +50,19 @@ account = "work"
 default_machine = "local"
 ```
 
-Work started on a machine gets this checkout's `copy` files (`.env` and the like) and your branch prefix.
+Hagos normally skips remote machines missing the repo. Run `hagos machine add dev@vm-1` again to pick repos to clone. In a terminal, `--on vm-1` offers to clone from the local repo's `origin`. [Pool machines](#pools-machines-made-for-the-queue) clone without asking.
+
+For remote starts, the hub supplies the default branch prefix. It sends the files it can read from the `copy` list (by default `.env` and `.env.local`). These come from the hub's primary checkout and replace the files in the remote primary checkout.
 
 ## Day-to-day across machines
 
-`list` shows every machine's agents with a `MACHINE` column (a machine that does not answer shows what it had, marked offline). Names find their machine: `hagos ship eng-123` works when eng-123 is on vm-1, and `eng-123@vm-1` says it outright. `next` goes through all machines. Any command takes `--on vm-1` to run there (`hagos gc --on vm-1`, `hagos doctor --all`).
+`hagos list` shows a `MACHINE` column and marks cached rows from unreachable machines offline. `hagos next` cycles through blocked and done agents across the fleet. `hagos ship eng-123` looks here first, then on other machines. Use `hagos ship eng-123@vm-1` to choose one explicitly.
+
+For commands that run remotely, `--on` takes one machine, as in `hagos gc --on vm-1`. `hagos doctor --all` checks every machine. `hagos queue` stays on the hub.
 
 The watch service follows the other machines: notifications for their agents (click one to go there), and their apps on local names, `https://eng-123.myapp.local`, carried over ssh. A name is the machine's that had it first: another machine with a worktree of the same name and repo is not served there (the watch log says so), also while the first one is offline or reconnects, and after the watch service here starts again, until the first one no longer has it or leaves the fleet. This Mac's own worktrees always win. A machine can only offer the name Hagos gives its worktree (`<worktree>.<repo>.local`). Two Macs can both be hubs: the one nobody has used for 10 minutes keeps quiet. With the [ntfy plugin](plugins.md#ntfy) notifications also go to your phone through [ntfy](https://ntfy.sh): from a Mac only when nobody has used it for 10 minutes, from a Linux hub always. Like every plugin it only counts in a machine's own config, not in the config a hub sends it. An agent on another machine that waits right after it started (a trust or login prompt) gets a notification too.
 
-`list`, `next`, names and placement read what the watch service here already knows: the machines send their rows and room with their events, so a command waits for no machine. A machine the watch does not know yet (just added, no first event yet) is asked, and so is every machine when the watch service does not run. A machine the watch knows is down is skipped at once. `go` asks the machine's Herdr to focus the agent; pick the machine in Herdr's sidebar if it does not show.
+`list`, `next`, name lookups and automatic placement use the hub's watch service to skip offline machines. They ask machines directly for missing information or when the service is off. Before placing work on a machine with limits, Hagos still checks for room unless you override the limits. If `hagos go` focuses the agent but you cannot see it, pick its machine in Herdr's sidebar.
 
 Not on Linux machines: the whiteboard plugin (Whiteboard is a Mac app).
 

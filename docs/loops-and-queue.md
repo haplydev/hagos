@@ -21,7 +21,7 @@ No room for new work:
 Queued as #4 (3 ahead of it). The watch service starts it when there is room.
 ```
 
-The watch service starts the oldest queued work as soon as an agent is done (or gone, for `max_agents`), one at a time, at most one a minute (a new agent needs a moment before it counts as working). You get a notification when it starts. The same goes for work from the phone app, and with other machines: work only waits when every machine that may take it is full, and then it goes to the first one with room.
+The watch service tries queued work in order, including work from the phone app. If one task has to wait, another can start on a machine that has room. After a start on a machine with limits, the watch service waits a minute for the new agent to count as working. You get a notification when work starts.
 
 - `hagos queue` lists it: number, status, how long it has waited, repo and task. `hagos list` says how many wait.
 - `hagos queue start 4` starts #4 now, in your terminal, also when the machine is full. `--now` does the same when you start work: `hagos --now "add dark mode"`.
@@ -29,9 +29,11 @@ The watch service starts the oldest queued work as soon as an agent is done (or 
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
 - On the phone, work that went in the queue shows `Queued`.
 
-**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and takes its turn with the other work, so a full machine starts nothing more, whatever started it. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.
+Naming a machine with `--on vm-1` or `--on local` skips both limits. With [a group, a pool or `--on any`](machines.md#where-work-goes), Hagos still checks for room. A [pool](machines.md#pools-machines-made-for-the-queue) can make a machine for waiting work.
 
-`--on vm-1` names the machine, so it starts there right away, like before. With a [pool](machines.md#pools-machines-made-for-the-queue) in the config, work that waits gets a machine made for it. The queue lives in Hagos' state database, `~/.local/state/hagos/state.db` (SQLite), on the machine you started the work from, and needs its watch service. Every change to it is one transaction, so the CLI, the watch service and the phone app can change it at the same time. An older Hagos kept it in `queue.json`; the first new Hagos that uses the queue takes that in and keeps the file as `queue.json.imported`.
+**Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and waits for room on its machine. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.
+
+The queue lives in Hagos' state database, `~/.local/state/hagos/state.db` (SQLite), on the machine you started the work from, and needs its watch service. Every change to it is one transaction, so the CLI, the watch service and the phone app can change it at the same time. An older Hagos kept it in `queue.json`; the first new Hagos that uses the queue takes that in and keeps the file as `queue.json.imported`.
 
 ## Drafts
 
