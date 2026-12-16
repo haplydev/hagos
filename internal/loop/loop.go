@@ -532,7 +532,27 @@ func RepoNames() []string {
 // Defs lists every loop of the repos the home config has loops for, plus
 // those of extra (the repo you are in, for its hagos.toml loops).
 func (lf *Finder) Defs(extra *git.Repo) ([]Def, []error) {
-	names := RepoNames()
+	return lf.defs(RepoNames(), extra)
+}
+
+// Find looks up a configured loop from the list without opening every
+// other repo. A shared template with the same name is a separate choice.
+func (lf *Finder) Find(repo, name string) (Def, error) {
+	if slices.Contains(RepoNames(), repo) {
+		defs, errs := lf.defs([]string{repo}, nil)
+		if len(errs) > 0 {
+			return Def{}, errs[0]
+		}
+		for _, d := range defs {
+			if d.Repo.Name == repo && d.Name == name {
+				return d, nil
+			}
+		}
+	}
+	return Def{}, fmt.Errorf("no loop %s/%s", repo, name)
+}
+
+func (lf *Finder) defs(names []string, extra *git.Repo) ([]Def, []error) {
 	if len(names) == 0 && extra == nil {
 		return nil, nil
 	}
@@ -1024,16 +1044,12 @@ func (s Start) Args(session string) []string {
 // Prompt is the loop's prompt plus what Hagos tells every run: what
 // earlier runs found, their open PRs, and how to end.
 func Prompt(d Def, e *Entry, history []Result) (string, error) {
-	prompt := d.Loop.Prompt
-	if d.Loop.PromptFile != "" {
-		data, err := os.ReadFile(d.Loop.PromptPath())
-		if err != nil {
-			return "", fmt.Errorf("prompt_file: %w", err)
-		}
-		_, prompt = config.SplitFrontMatter(string(data))
+	prompt, err := d.Loop.PromptText()
+	if err != nil {
+		return "", err
 	}
 	var b strings.Builder
-	b.WriteString(strings.TrimSpace(prompt))
+	b.WriteString(prompt)
 	fmt.Fprintf(&b, "\n\n---\n\nThis is a run of the loop %q, which Hagos starts %s.", d.Name, d.Loop.Schedule())
 	if len(history) > 0 {
 		b.WriteString(" What earlier runs found, newest first:\n")
@@ -1203,15 +1219,10 @@ func OnceArgs(d Def, now time.Time) ([]string, error) {
 
 // OncePrompt is the loop's prompt plus how a run once ends.
 func OncePrompt(d Def) (string, error) {
-	prompt := d.Loop.Prompt
-	if d.Loop.PromptFile != "" {
-		data, err := os.ReadFile(d.Loop.PromptPath())
-		if err != nil {
-			return "", fmt.Errorf("prompt_file: %w", err)
-		}
-		_, prompt = config.SplitFrontMatter(string(data))
+	prompt, err := d.Loop.PromptText()
+	if err != nil {
+		return "", err
 	}
-	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return "", fmt.Errorf("%s has an empty prompt", d.Key())
 	}

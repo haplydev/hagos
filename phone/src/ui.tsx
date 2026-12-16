@@ -10,7 +10,7 @@ import {
 } from "react-icons/lu";
 import { message, useAction } from "./api";
 import { calm, haptic } from "./platform";
-import type { Start, Repeat, Hub } from "./model";
+import type { Start, Repeat, Hub, Loop } from "./model";
 
 export type Option = [label: string, danger?: boolean, note?: string, icon?: ReactNode];
 type Choice = { title: string; text: string; options: Option[]; resolve: (value: number) => void };
@@ -28,6 +28,7 @@ export const HubContext = createContext<{
   refresh: () => Promise<void>;
   start: (s: Start) => void;
   newLoop: (r: Repeat) => void;
+  viewPrompt: (target: Loop | string) => void;
 } | null>(null);
 export const useHub = () => useContext(HubContext)!;
 

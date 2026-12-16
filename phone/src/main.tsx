@@ -29,12 +29,12 @@ import {
 } from "react-icons/lu";
 import { api, einkPollMs, readState, usePoll, type RequestError } from "./api";
 import { hello, switchHub, useHubName, useVisible, useViewport } from "./platform";
-import { store, type Hub, type Repeat, type Start } from "./model";
+import { store, type Hub, type Loop, type Repeat, type Start } from "./model";
 import { ActionsProvider, Failure, HubContext, RefreshButton, useUI, type Option } from "./ui";
 import { follow, navigate, route, useHash } from "./navigation";
 import { Composer } from "./composer";
 import { Agents } from "./agents";
-import { Jobs, LoopSheet } from "./loops";
+import { Jobs, LoopSheet, LoopPromptSheet } from "./loops";
 import { Terminal } from "./terminal";
 import { Reader } from "./reader";
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from "./github";
@@ -140,6 +140,7 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
   const home = !pane && repo === undefined && !merged;
   const [start, setStart] = useState<Start>();
   const [loop, setLoop] = useState<Repeat>();
+  const [prompt, setPrompt] = useState<Loop | string>();
   const [scrolled, setScrolled] = useState(false);
   const main = useRef<HTMLDivElement>(null);
   const state = usePoll(
@@ -159,6 +160,7 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
   useEffect(() => {
     setStart(undefined);
     setLoop(undefined);
+    setPrompt(undefined);
     if (repeat) {
       navigate("", true);
       void api<Repeat>("api/loops/repeat/" + encodeURIComponent(repeat)).then((r) => {
@@ -214,7 +216,16 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
   }
   const agent = data.agents.find((a) => a.pane === pane);
   return (
-    <HubContext value={{ state: data, refresh: state.refresh, start: setStart, newLoop: setLoop, eink }}>
+    <HubContext
+      value={{
+        state: data,
+        refresh: state.refresh,
+        start: setStart,
+        newLoop: setLoop,
+        viewPrompt: setPrompt,
+        eink,
+      }}
+    >
       <div onClick={follow}>
         <div id="home" inert={!home} ref={main}>
           <header>
@@ -295,6 +306,7 @@ function App({ theme, setTheme }: { theme: Theme; setTheme: (theme: Theme) => vo
           <Composer key={"start:" + start.repo} start={start} close={() => setStart(undefined)} />
         )}
         {loop && <LoopSheet repeat={loop} close={() => setLoop(undefined)} />}
+        {prompt && <LoopPromptSheet target={prompt} close={() => setPrompt(undefined)} />}
       </div>
     </HubContext>
   );

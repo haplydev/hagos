@@ -122,6 +122,74 @@ func TestPhoneLoopTurn(t *testing.T) {
 	}
 }
 
+func TestPhoneLoopPrompt(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if err := os.MkdirAll(filepath.Dir(loop.TemplatePath("audit")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(config.ConfigHome(), name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.toml", `[repos.app.loops.audit]
+prompt = "  Repo <audit>.  "
+on = false
+[repos.app.loops.daily]
+every = "1h"
+prompt = "The file wins."
+prompt_file = "loops/audit.md"
+[repos.app.loops.missing]
+prompt_file = "missing.md"
+`)
+	write("loops/audit.md", "+++\nevery = \"24h\"\n+++\n\nShared audit.\n  Second line.\n")
+	write("private.md", "Private")
+	rm := New(Deps{})
+	mux := rm.Mux()
+	get := func(path string, status int, want string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/loops/"+path, nil))
+		if rec.Code != status {
+			t.Fatalf("%s: %d %s, want %d", path, rec.Code, rec.Body, status)
+		}
+		if status != http.StatusOK {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s: %q, want error containing %q", path, rec.Body, want)
+			}
+			return
+		}
+		var res struct{ Prompt string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &res); err != nil || res.Prompt != want {
+			t.Errorf("%s: %q, want prompt %q", path, rec.Body, want)
+		}
+	}
+	get("app/audit/prompt", http.StatusOK, "Repo <audit>.")
+	get("templates/audit", http.StatusOK, "Shared audit.\n  Second line.")
+	get("app/daily/prompt", http.StatusOK, "Shared audit.\n  Second line.")
+	get("other/audit/prompt", http.StatusNotFound, "no loop")
+	get("app/missing/prompt", http.StatusNotFound, "missing.md")
+	get("templates/missing", http.StatusNotFound, "missing.md")
+	get("templates/..%2Fprivate", http.StatusBadRequest, "loop")
+	write("loops/audit.md", "+++\nevery = \"24h\"\n+++\n \n")
+	get("app/daily/prompt", http.StatusBadRequest, "empty prompt")
+	write("loops/audit.md", "Revised.")
+	get("templates/audit", http.StatusOK, "Revised.")
+	if len(rm.jobs) != 0 || len(loop.Load().Loops) != 0 {
+		t.Error("viewing a prompt started a job or changed loop state")
+	}
+
+	// The same lookup serves actions. A paused loop still has a prompt.
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest("POST", "/api/loops/app/daily/pause", nil))
+	get("app/daily/prompt", http.StatusOK, "Revised.")
+	if rec.Code != http.StatusOK || !loop.Load().Entry("app/daily").Paused {
+		t.Errorf("loop did not stay paused: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestPhoneLoopTemplates(t *testing.T) {
 	gitTestEnv(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
@@ -158,6 +226,9 @@ func TestPhoneLoopTemplates(t *testing.T) {
 		}
 		if !slices.Equal(state.Repos, []string{"owner/app"}) || len(state.Loops) != 0 || !slices.Equal(state.LoopTemplates, []string{"audit"}) {
 			t.Errorf("state = %+v", state)
+		}
+		if strings.Contains(rec.Body.String(), "Audit the deps.") {
+			t.Error("state poll included the template prompt")
 		}
 	})
 

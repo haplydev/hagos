@@ -11,7 +11,7 @@ import {
   LuTrash2,
   LuX,
 } from "react-icons/lu";
-import { api, message, useAction } from "./api";
+import { api, message, useAction, usePoll } from "./api";
 import { ago, agentLink, store, webURL, type Job, type Loop, type Repeat } from "./model";
 import { Failure, Sheet, useHub, useUI, type Option } from "./ui";
 
@@ -103,6 +103,51 @@ export function AddLoop() {
   );
 }
 
+function loopPath(l: Loop) {
+  return "api/loops/" + l.key.split("/").map(encodeURIComponent).join("/") + "/";
+}
+
+function PromptButton({ target }: { target: Loop | string }) {
+  const { viewPrompt } = useHub();
+  const name = typeof target === "string" ? "template " + target : target.key;
+  return (
+    <button
+      className="link"
+      data-loop-act="prompt"
+      aria-label={"View prompt for " + name}
+      onClick={() => viewPrompt(target)}
+    >
+      Prompt
+    </button>
+  );
+}
+
+export function LoopPromptSheet({ target, close }: { target: Loop | string; close: () => void }) {
+  const template = typeof target === "string";
+  const path = template
+    ? "api/loops/templates/" + encodeURIComponent(target)
+    : loopPath(target) + "prompt";
+  const { data, error, busy, refresh } = usePoll(true, (signal) =>
+    api<{ prompt: string }>(path, undefined, 10000, signal),
+  );
+  return (
+    <Sheet
+      id="promptSheet"
+      title={template ? "Template prompt" : "Loop prompt"}
+      description={template ? target : target.key}
+      onClose={close}
+    >
+      {busy ? (
+        <div role="status">Loading prompt…</div>
+      ) : error ? (
+        <Failure text={error.message} retry={refresh} />
+      ) : (
+        <div className="full">{data?.prompt}</div>
+      )}
+    </Sheet>
+  );
+}
+
 export function LoopTemplates({ names }: { names: string[] }) {
   const a = useLoops();
   const [expanded, setExpanded] = useState(false);
@@ -115,19 +160,21 @@ export function LoopTemplates({ names }: { names: string[] }) {
       <small>Run in any repo without changing its schedule.</small>
       <div className="card list">
         {(more && !expanded ? names.slice(0, 4) : names).map((name) => (
-          <button
-            className="row option"
-            key={name}
-            data-template={name}
-            disabled={a.busy}
-            onClick={() => a.run(() => a.runTemplate(name))}
-          >
-            <LuRepeat2 />
-            <strong className="fill">{name}</strong>
-            <span className="link">
-              <LuPlay /> Run once
-            </span>
-          </button>
+          <div className="line" key={name}>
+            <button
+              className="row option fill"
+              data-template={name}
+              disabled={a.busy}
+              onClick={() => a.run(() => a.runTemplate(name))}
+            >
+              <LuRepeat2 />
+              <strong className="fill">{name}</strong>
+              <span className="link">
+                <LuPlay /> Run once
+              </span>
+            </button>
+            <PromptButton target={name} />
+          </div>
         ))}
         {more && (
           <button className="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -145,7 +192,7 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
   const { ask, fail } = useUI();
   const [open, setOpen] = useState(false);
   const a = useLoops();
-  const path = "api/loops/" + l.key.split("/").map(encodeURIComponent).join("/") + "/";
+  const path = loopPath(l);
   function toggle() {
     setOpen(!open);
     if (!open && l.unread) void api(path + "read", {}).then(refresh, fail);
@@ -232,6 +279,7 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
             {l.paused ? control("resume", "Resume") : control("pause", "Pause", <LuPause />)}
           </>
         )}
+        <PromptButton target={l} />
         {webURL(l.last?.pr) && (
           <a className="link" href={webURL(l.last?.pr)} target="_blank" rel="noopener noreferrer">
             PR

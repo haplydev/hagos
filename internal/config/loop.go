@@ -158,6 +158,20 @@ func (l LoopConfig) PromptPath() string {
 	return path
 }
 
+// PromptText reads the configured prompt before Hagos adds the run's
+// history and instructions. A prompt file takes precedence over inline text.
+func (l LoopConfig) PromptText() (string, error) {
+	prompt := l.Prompt
+	if l.PromptFile != "" {
+		data, err := os.ReadFile(l.PromptPath())
+		if err != nil {
+			return "", fmt.Errorf("prompt_file: %w", err)
+		}
+		_, prompt = SplitFrontMatter(string(data))
+	}
+	return strings.TrimSpace(prompt), nil
+}
+
 // ApplyTemplate fills in the keys no config file set from the prompt
 // file's defaults. A file that cannot be read is for the run to report.
 func (l *LoopConfig) ApplyTemplate() {

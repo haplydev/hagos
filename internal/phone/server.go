@@ -273,6 +273,8 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("POST /api/repos", rm.handleNewRepo)
 	m.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
 	m.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
+	m.HandleFunc("GET /api/loops/{repo}/{name}/prompt", rm.handleLoopPrompt)
+	m.HandleFunc("GET /api/loops/templates/{name}", rm.handleLoopPrompt)
 	m.HandleFunc("GET /api/loops/choices", rm.handleLoopChoices)
 	m.HandleFunc("POST /api/loops", rm.handleLoopTurn)
 	m.HandleFunc("POST /api/loops/once", rm.handleLoopOnce)
@@ -551,20 +553,58 @@ func (rm *Server) loopState() ([]loop.Row, []string) {
 	return rm.loops, rm.loopTemplates
 }
 
+func (rm *Server) configuredLoop(w http.ResponseWriter, r *http.Request) (loop.Def, bool) {
+	rm.loopsMu.Lock()
+	d, err := rm.finder.Find(r.PathValue("repo"), r.PathValue("name"))
+	if r.Method == http.MethodPost {
+		rm.loopsAt = time.Time{} // show the change on the next poll
+	}
+	rm.loopsMu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return loop.Def{}, false
+	}
+	return d, true
+}
+
+// handleLoopPrompt reads just the selected prompt, keeping it out of the
+// dashboard's regular state polls.
+func (rm *Server) handleLoopPrompt(w http.ResponseWriter, r *http.Request) {
+	var l config.LoopConfig
+	if r.PathValue("repo") != "" {
+		d, ok := rm.configuredLoop(w, r)
+		if !ok {
+			return
+		}
+		l = d.Loop
+	} else {
+		name := r.PathValue("name")
+		if err := loop.CheckName(name); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		l.PromptFile = loop.TemplatePath(name)
+	}
+	prompt, err := l.PromptText()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		http.Error(w, err.Error(), http.StatusNotFound)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	case prompt == "":
+		http.Error(w, "This loop has an empty prompt.", http.StatusBadRequest)
+	default:
+		writeJSON(w, map[string]string{"prompt": prompt})
+	}
+}
+
 // handleLoop runs a loop now, pauses or resumes it, or marks its reports
 // read.
 func (rm *Server) handleLoop(w http.ResponseWriter, r *http.Request) {
-	rm.loopsMu.Lock()
-	defs, _ := rm.finder.Defs(nil)
-	rm.loopsAt = time.Time{} // show the change on the next poll
-	rm.loopsMu.Unlock()
-	key := r.PathValue("repo") + "/" + r.PathValue("name")
-	i := slices.IndexFunc(defs, func(d loop.Def) bool { return d.Key() == key })
-	if i < 0 {
-		http.Error(w, "no loop "+key, http.StatusNotFound)
+	d, ok := rm.configuredLoop(w, r)
+	if !ok {
 		return
 	}
-	d := defs[i]
 	msg := ""
 	var err error
 	switch r.PathValue("action") {
@@ -574,7 +614,7 @@ func (rm *Server) handleLoop(w http.ResponseWriter, r *http.Request) {
 		err = loop.Pause(d, r.PathValue("action") == "pause")
 		msg = d.Name + " " + r.PathValue("action") + "d"
 	case "read": // you opened its newest result
-		loop.MarkRead(func(k string, _ *loop.Run) bool { return k == key })
+		loop.MarkRead(func(k string, _ *loop.Run) bool { return k == d.Key() })
 	default:
 		http.Error(w, "run, pause, resume or read", http.StatusNotFound)
 		return
