@@ -22,7 +22,7 @@ func TestWatchFailedChecks(t *testing.T) {
 	const gh = `#!/bin/sh
 head=$(git rev-parse HEAD)
 case "$1 $2" in
-  "pr list") echo '[{"url":"https://github.com/o/r/pull/7","state":"OPEN","headRefOid":"'"$head"'","author":{"login":"me"}}]' ;;
+  "pr list") echo '[{"url":"https://github.com/o/r/pull/7","state":"'"$PR_STATE"'","headRefOid":"'"$head"'","author":{"login":"me"}}]' ;;
   "api graphql")
     case "$*" in *statusCheckRollup*comments=false*checks=true*--paginate*) ;; *) exit 1 ;; esac
     echo '{"data":{"repository":{"pullRequest":{
@@ -41,6 +41,7 @@ esac
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
+	t.Setenv("PR_STATE", "OPEN")
 	stubViewer(t, "colleague", nil)
 	h := newPromptMux("done")
 	a := &app{h: h}
@@ -82,7 +83,19 @@ esac
 	if len(h.prompts) != 0 {
 		t.Fatalf("sent while ineligible or from cache: %q", h.prompts)
 	}
-	tick()
+	const url = "https://github.com/o/r/pull/7"
+	writeSettings(t, wt, enabled+"auto_merge = true\n")
+	tg, err := targetFor(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := markForMerge(tg, url); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { forgetMerge(wt) })
+	if out := captureStdout(t, tick); !strings.Contains(out, "not merged yet: 2 checks failed") {
+		t.Errorf("missing reason for the merge wait: %s", out)
+	}
 	// The author has finished without pushing, and the checks still fail.
 	if err := os.Remove(filepath.Join(wt, sent.File)); err != nil {
 		t.Fatal(err)
@@ -103,6 +116,11 @@ esac
 	}
 	if strings.Contains(h.prompts[0], "macOS") || strings.Contains(h.prompts[0], "old") {
 		t.Errorf("sent successful or cancelled checks: %q", h.prompts[0])
+	}
+	t.Setenv("PR_STATE", "CLOSED")
+	tick()
+	if _, err := os.Stat(checkFixesFile(url)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("closed PR left attempt state: %v", err)
 	}
 }
 
@@ -160,6 +178,31 @@ func TestCheckPrompt(t *testing.T) {
 	if got := checkPrompt(pr, "abc", many); len(got) > 20<<10 || !strings.Contains(got, "more") {
 		t.Errorf("large matrix: %d bytes, want a bounded prompt with a link to the rest", len(got))
 	}
+}
+
+func TestCheckNoticesPerReason(t *testing.T) {
+	_, wt, _ := worktreeConfigEnv(t)
+	t.Setenv("PATH", gitOnlyPath(t))
+	tg := &target{path: wt}
+	a := &app{}
+	c := &prCheck{url: "https://github.com/o/r/pull/7", pull: &ghPullFeedback{HeadRefOid: "other"}}
+	notice := func(author *mux.Agent, settled bool, want string) {
+		t.Helper()
+		out := captureStdout(t, func() {
+			if err := a.fixFailedChecks(tg, "feat", c, author, settled, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if (want == "" && out != "") || !strings.Contains(out, want) {
+			t.Errorf("want notice %q, got %q", want, out)
+		}
+	}
+	notice(nil, false, "No author agent")
+	notice(&mux.Agent{AgentStatus: "blocked"}, false, "waiting for input")
+	notice(&mux.Agent{AgentStatus: "idle"}, true, "different commits")
+	notice(nil, false, "") // this reason was already reported on this commit
+	c.pull.HeadRefOid = "next"
+	notice(nil, false, "No author agent")
 }
 
 type checkMux struct {

@@ -836,7 +836,11 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			if c == nil || time.Since(c.at) >= feedbackEvery {
 				c = &prCheck{at: time.Now()}
 				feedbackChecks[t.path] = c
-				if found := findPR(t.path, t.branch); found != nil && found.State == "OPEN" {
+				if found := findPR(t.path, t.branch); found != nil {
+					if found.State != "OPEN" {
+						forgetCheckFixes(found.URL, found.State)
+						continue
+					}
 					if watchSkips(t.path, found) {
 						continue
 					}
@@ -846,6 +850,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 						continue
 					}
 					if pull.State != "OPEN" || pull.HeadRefName != t.branch {
+						forgetCheckFixes(found.URL, pull.State)
 						continue
 					}
 					c.url, c.pull, fetched = found.URL, pull, true
@@ -895,9 +900,6 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			}
 			if checksOn && fetched {
 				failed, pending := c.pull.failedChecks()
-				if pending || len(failed) > 0 {
-					mergeOn = false
-				}
 				// Feedback can itself lead to a push. Give it priority
 				// and check the new head before asking for a CI fix.
 				if !pending && len(failed) > 0 && len(items) == 0 && conflict == "" {

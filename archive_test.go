@@ -211,6 +211,34 @@ func TestArchiveTwice(t *testing.T) {
 	}
 }
 
+func TestArchiveCheckFixes(t *testing.T) {
+	tg, wt := archiveEnv(t)
+	bin := gitOnlyPath(t)
+	t.Setenv("PATH", bin)
+	gitOut(t, wt, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	const url = "https://github.com/o/r/pull/7"
+	if err := (checkFixes{PR: url, Heads: []string{"old"}}).save(); err != nil {
+		t.Fatal(err)
+	}
+	// Destroy can run before the watch sees the merge. Don't reset the
+	// limit if GitHub is unreachable or the PR is still open.
+	for _, state := range []string{"", "OPEN", "MERGED"} {
+		if state != "" {
+			script := fmt.Sprintf("#!/bin/sh\necho '[{\"state\":%q,\"url\":%q}]'\n", state, url)
+			if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := archiveWorktree(tg, "claude", Task{}, "destroy"); err != nil {
+			t.Fatal(err)
+		}
+		_, err := os.Stat(checkFixesFile(url))
+		if state == "MERGED" && !os.IsNotExist(err) || state != "MERGED" && err != nil {
+			t.Errorf("PR state %q: check history stat returned %v", state, err)
+		}
+	}
+}
+
 func TestPruneArchive(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	now := time.Now()

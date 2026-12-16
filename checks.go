@@ -80,17 +80,28 @@ func checkPrompt(prURL, head string, failed []ghCheck) string {
 
 const maxCheckFixes = 3
 
-// Only the watch writes this, under feedbackRunning. Keep it outside the
+// Only the watch adds attempts, under feedbackRunning. Keep them outside the
 // checkout so recreating the worktree or running hagos feedback cannot
 // reset the limit. A force push back to a previous head gets no second turn.
 type checkFixes struct {
-	PR       string   `json:"pr"`
-	Heads    []string `json:"heads"`
-	Notified string   `json:"notified,omitempty"`
+	PR       string            `json:"pr"`
+	Heads    []string          `json:"heads"`
+	Notified map[string]string `json:"notified_heads,omitempty"` // last head per reason
 }
 
 func checkFixesFile(prURL string) string {
 	return filepath.Join(config.StateDir(), "pr-checks", fmt.Sprintf("%x.json", sha256.Sum256([]byte(prURL))))
+}
+
+// A missing worktree or a failed GitHub lookup doesn't mean the PR ended.
+// Only discard the retry limit when GitHub confirms it closed or merged.
+func forgetCheckFixes(prURL, state string) {
+	if prURL == "" || (state != "MERGED" && state != "CLOSED") {
+		return
+	}
+	if err := os.Remove(checkFixesFile(prURL)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Printf("%s  %s: removing check history: %v\n", time.Now().Format("15:04:05"), prURL, err)
+	}
 }
 
 func (s checkFixes) save() error {
@@ -119,11 +130,15 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 		return err
 	}
 	name := filepath.Base(t.path)
-	help := func(key, why string) error {
-		if st.Notified == key {
+	help := func(reason, why string) error {
+		// The limit applies to the entire PR, even after another push.
+		if last := st.Notified[reason]; last != "" && (last == head || reason == "limit") {
 			return nil
 		}
-		st.Notified = key
+		if st.Notified == nil {
+			st.Notified = make(map[string]string)
+		}
+		st.Notified[reason] = head
 		if err := st.save(); err != nil {
 			return err
 		}
@@ -136,18 +151,18 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 	case len(st.Heads) >= maxCheckFixes:
 		return help("limit", fmt.Sprintf("Stopped after %d attempts.", maxCheckFixes))
 	case slices.Contains(st.Heads, head):
-		return help("sent "+head, "The agent already had these checks and they still fail.")
+		return help("sent", "The agent already had these checks and they still fail.")
 	case author == nil:
-		return help(head, "No author agent is running.")
+		return help("no-author", "No author agent is running.")
 	case !settled:
-		return help(head, "The agent is waiting for input.")
+		return help("blocked", "The agent is waiting for input.")
 	}
 	local, err := git.RunCtx(t.path, "rev-parse", "HEAD")
 	if err != nil {
 		return err
 	}
 	if local != head {
-		return help(head, "The worktree and PR are on different commits.")
+		return help("diverged", "The worktree and PR are on different commits.")
 	}
 	if t.cfg.AutoReview {
 		review := loadAuto(t.path)
@@ -166,7 +181,7 @@ func (a *app) fixFailedChecks(t *target, label string, c *prCheck, author *mux.A
 		if saveErr := st.save(); saveErr != nil {
 			return errors.Join(err, saveErr)
 		}
-		return errors.Join(err, help(head, "Could not send the failures. The watch will retry."))
+		return errors.Join(err, help("send-failed", "Could not send the failures. The watch will retry."))
 	}
 	a.tell(label+": "+config.Plural(len(failed), "failed check")+" sent to the agent", "It investigates, fixes and runs hagos ship.", "Glass", name)
 	return nil

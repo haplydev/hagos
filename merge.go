@@ -78,6 +78,13 @@ type mergeFacts struct {
 
 // blocker is why the PR must not merge now, or "" when it is settled.
 func (f mergeFacts) blocker() string {
+	// With auto_fix_checks we also know about optional checks, even if
+	// the PR's merge state already says CLEAN.
+	if failed, pending := f.pull.failedChecks(); pending {
+		return "checks are still running"
+	} else if len(failed) > 0 {
+		return config.Plural(len(failed), "check") + " failed"
+	}
 	switch {
 	case f.pull.IsDraft:
 		return "it is a draft"
@@ -171,6 +178,7 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 		return false
 	}
 	_ = git.RemoveIn(t.path, mergeFile)
+	forgetCheckFixes(url, "MERGED")
 	fmt.Printf("%s  %s: merged %s (%s)\n", time.Now().Format("15:04:05"), label, url, method)
 	notify(label+": merged", url, "Glass", name)
 	return true

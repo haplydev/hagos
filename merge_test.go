@@ -78,6 +78,7 @@ func TestMergePlan(t *testing.T) {
 // (another 403).
 func mergeEnv(t *testing.T, checks bool, fail string) (tg *target, head, log string) {
 	t.Helper()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	tg, run := selfReviewSetup(t)
 	run(tg.path, "push", "-q", "-u", "origin", tg.branch)
 	tg.cfg.AutoMerge = true
@@ -135,6 +136,18 @@ func TestMergeIfSettled(t *testing.T) {
 	if a.mergeIfSettled(tg, "feat", "https://github.com/o/r/pull/8", cleanPull(head), nil, true, 0) {
 		t.Error("merged a PR ship did not mark")
 	}
+	if err := (checkFixes{PR: url, Heads: []string{"old"}}).save(); err != nil {
+		t.Fatal(err)
+	}
+	pending := cleanPull(head)
+	pending.Commits.Nodes = make([]checkCommit, 1)
+	pending.Commits.Nodes[0].Commit.Rollup.Contexts.Nodes = []ghCheck{{Status: "IN_PROGRESS"}}
+	if merge(pending, true, 0) || !strings.Contains(out, "not merged yet: checks are still running") {
+		t.Errorf("merged with a running check, or did not say why: %s", out)
+	}
+	if _, err := os.Stat(checkFixesFile(url)); err != nil {
+		t.Errorf("lost check history on an open PR: %v", err)
+	}
 	if merge(cleanPull(head), true, 1) || !strings.Contains(out, "not merged yet: the agent has not had all PR comments") {
 		t.Errorf("merged with a PR comment the agent has not had, or did not say why:\n%s", out)
 	}
@@ -172,6 +185,9 @@ func TestMergeIfSettled(t *testing.T) {
 	}
 	if markedForMerge(tg.path) != "" {
 		t.Error("the mark stays after the merge")
+	}
+	if _, err := os.Stat(checkFixesFile(url)); !os.IsNotExist(err) {
+		t.Errorf("merged PR left attempt state: %v", err)
 	}
 }
 
