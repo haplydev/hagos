@@ -107,7 +107,7 @@ homebrew_casks:
     directory: Casks
     commit_msg_template: "hagos {{ .Tag }}"
     homepage: https://hagos.dev
-    description: Start coding agents in Herdr, one git worktree per task
+    description: Manage coding agents from task to pull request
     binaries:
       - hagos
       - hagos-slack

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hagos · one worktree per task</title>
-<meta name="description" content="Start coding agents in Herdr, one git worktree per task, each with its own ports, env and HTTPS URL. Automate reviews, PRs, loops and fleets, and answer agents from your Mac or phone.">
+<title>Hagos · You decide what ships</title>
+<meta name="description" content="Assign tasks to coding agents and choose how far they go on their own. Follow progress, answer questions and review changes from your Mac or phone.">
 <meta name="theme-color" content="#13171d">
 <link rel="canonical" href="https://hagos.dev/">
 <!-- Share previews. Crawlers need absolute URLs. The image is made from assets/og-image.html (make og-image). -->
@@ -12,18 +12,18 @@
 <meta property="og:site_name" content="Hagos">
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://hagos.dev/">
-<meta property="og:title" content="Hagos · one worktree per task">
-<meta property="og:description" content="One git worktree per task, each with its own ports, env and HTTPS URL. Run coding agents across machines, automate reviews and PRs, and answer them from your Mac or phone.">
+<meta property="og:title" content="Hagos · You decide what ships">
+<meta property="og:description" content="Assign tasks to coding agents and choose how far they go on their own. Follow progress, answer questions and review changes from your Mac or phone.">
 <meta property="og:image" content="https://hagos.dev/og-image.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Hagos. One worktree per task. Git branches for agents working in parallel.">
+<meta property="og:image:alt" content="Hagos. You decide what ships. Claude Code is fixing checkout totals. Codex needs your input on Safari login.">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Hagos · one worktree per task">
-<meta name="twitter:description" content="One git worktree per task, each with its own ports, env and HTTPS URL. Run coding agents across machines, automate reviews and PRs, and answer them from your Mac or phone.">
+<meta name="twitter:title" content="Hagos · You decide what ships">
+<meta name="twitter:description" content="Assign tasks to coding agents and choose how far they go on their own. Follow progress, answer questions and review changes from your Mac or phone.">
 <meta name="twitter:image" content="https://hagos.dev/og-image.png">
-<meta name="twitter:image:alt" content="Hagos. One worktree per task. Git branches for agents working in parallel.">
+<meta name="twitter:image:alt" content="Hagos. You decide what ships. Claude Code is fixing checkout totals. Codex needs your input on Safari login.">
 <link rel="icon" href="favicon.ico" sizes="48x48">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -102,13 +102,13 @@ h1, h2, h3 { color: var(--ink); font-weight: 700; letter-spacing: -.04em; text-w
 .copy { flex: none; min-height: 34px; padding: 0 12px; border-radius: 5px; border: 0; background: var(--board); color: var(--track); font: 600 13px var(--sans); cursor: pointer; }
 .copy:hover { background: var(--ink); color: var(--amber); }
 
-/* A git branch for each task. The four paths end at the row centers. */
+/* The four paths connect you to the center of each agent's row. */
 .diagram { position: relative; isolation: isolate; margin-top: 52px; padding: 32px 40px; border-radius: 12px; color: var(--track); display: grid; grid-template-columns: 40% 1fr; gap: 24px; }
 .diagram::before { content: ""; position: absolute; inset: 0; border-radius: inherit; z-index: -1; background: linear-gradient(90deg, transparent 12%, var(--board) 52%); }
 .graph { position: relative; display: flex; align-items: center; }
 .graph svg { position: absolute; width: 100%; height: 100%; fill: none; stroke: var(--track); stroke-width: 3; }
 .graph path { vector-effect: non-scaling-stroke; }
-/* Keep the two commits round as the branch paths stretch with the layout. */
+/* Keep the two dots round as the paths stretch with the layout. */
 .graph::before, .graph::after { content: ""; position: absolute; z-index: 1; top: 50%; left: 26%; transform: translate(-50%, -50%); width: 10px; height: 10px; border: 3px solid var(--track); border-radius: 50%; background: var(--board); }
 .graph::after { left: 42.75%; }
 .graph .activity { stroke: var(--amber); stroke-dasharray: 6 94; stroke-linecap: round; animation: advance 6s linear infinite; }
@@ -116,12 +116,12 @@ h1, h2, h3 { color: var(--ink); font-weight: 700; letter-spacing: -.04em; text-w
 @keyframes advance { to { stroke-dashoffset: -100; } }
 .graph b { position: relative; z-index: 2; border-radius: 6px; border: 1px solid var(--on-board-3); background: var(--board-2); padding: 9px 13px; font: 500 14px var(--mono); }
 .branches { display: grid; grid-template-rows: repeat(4, 1fr); }
-.branch { display: grid; grid-template-columns: 1.45fr 1fr .7fr 1fr; gap: 14px; align-items: center; min-height: 74px; font: 500 14px var(--mono); letter-spacing: 0; }
+.branch { display: grid; grid-template-columns: 1.45fr 2fr 1fr; gap: 14px; align-items: center; min-height: 74px; font: 500 14px var(--sans); letter-spacing: 0; }
 .branch + .branch { border-top: 1px solid var(--bezel); }
 .branch b { display: flex; align-items: center; gap: 12px; font: 600 16px var(--sans); letter-spacing: -.025em; }
 .branch img { width: 26px; height: 26px; }
-.branch .port { color: var(--on-board); }
-.branch .state { display: flex; gap: 9px; align-items: center; font: 500 14px var(--sans); }
+.branch .task { color: var(--on-board); }
+.branch .state { display: flex; gap: 9px; align-items: center; }
 .branch .lamp { width: 8px; height: 8px; }
 img.pi-logo { transform: scale(1.45); }
 
@@ -618,10 +618,9 @@ footer .r a:hover { color: var(--amber); }
   .hero-grid { grid-template-columns: minmax(0, 1fr); }
   .hero h1 { font-size: clamp(38px, 12.7vw, 78px); }
   .graph::before { display: none; }
-  .branch { grid-template-columns: 1.35fr 1fr 1fr; gap: 4px 12px; padding: 12px 0; }
-  .branch b { grid-row: span 2; }
-  .branch .state { grid-column: 3; grid-row: 1 / 3; }
-  .branch .port { grid-column: 2; }
+  .branch { grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; }
+  .branch .state { grid-area: 1 / 2; }
+  .branch .task { grid-column: 1 / -1; padding-left: 38px; }
 }
 @media (max-width: 820px) {
   .phones { flex-direction: column; align-items: center; gap: 40px; }
@@ -643,13 +642,11 @@ footer .r a:hover { color: var(--amber); }
   .cta { margin-top: 22px; }
   .diagram { grid-template-columns: 1fr; margin-top: 32px; padding: 6px 16px; background-image: none; }
   .diagram::before, .graph { display: none; }
-  .branch { grid-template-columns: 1fr auto; padding: 14px 0; gap: 6px; }
-  .branch b { grid-row: 1; font-size: 15px; gap: 7px; }
+  .branch { padding: 14px 0; gap: 6px; font-size: 13px; }
+  .branch b { font-size: 15px; gap: 7px; }
   .branch img { width: 24px; height: 24px; }
-  .branch .state { grid-area: 1 / 2; font-size: 13px; gap: 5px; }
-  .branch .port { text-align: right; }
-  .branch span:not(.state) { font-size: 13px; }
-  .branch .name { padding-left: 31px; }
+  .branch .state { gap: 5px; }
+  .branch .task { padding-left: 31px; }
   .inputs button { gap: 7px; padding: 10px 8px; font-size: 12px; }
   .hx > div { padding: 18px 12px; }
   .hx b { font-size: 17px; }
@@ -756,10 +753,10 @@ footer .r a:hover { color: var(--amber); }
     <div class="hero-grid">
       <div>
         <span class="plate">A CLI for coding agents</span>
-        <h1>One worktree <em>per task.</em></h1>
+        <h1>You decide <em>what ships.</em></h1>
       </div>
       <div>
-        <p class="lead">Run coding agents side by side in the same repo. Hagos gives each task its own worktree, ports, environment and local HTTPS address. The agents run Hagos themselves, so you mostly start work and answer when they need you.</p>
+        <p class="lead">Tell Hagos what you want to build. Let one agent write the code and another review it. Try the result on your Mac or phone, then ask for changes or say “ship it.”</p>
         <div class="cta">
           <a class="btn" href="#build">Build your own <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
           <a class="btn out" href="#how">How it works</a>
@@ -767,7 +764,7 @@ footer .r a:hover { color: var(--amber); }
       </div>
     </div>
 
-    <div class="diagram board" role="group" aria-label="Four example worktrees branching from main">
+    <div class="diagram board" role="group" aria-label="Four coding agents, their tasks and current status">
       <div class="graph" aria-hidden="true">
         <svg viewBox="0 0 400 320" preserveAspectRatio="none">
           <path d="M30 160H104"/>
@@ -778,27 +775,27 @@ footer .r a:hover { color: var(--amber); }
           <use href="#eng-branch" class="activity"/>
           <use href="#gh-branch" class="activity second"/>
         </svg>
-        <b>main</b>
+        <b>You</b>
       </div>
       <div class="branches">
         <div class="branch">
           <b><img src="vendors/claude.svg" alt="">Claude Code</b>
-          <span class="name">eng-123</span><span class="port">:3010</span>
+          <span class="task">Fix checkout totals</span>
           <span class="state"><i class="lamp amber"></i>Working</span>
         </div>
         <div class="branch">
           <b><img class="pi-logo" src="vendors/pi.svg" alt="">Pi</b>
-          <span class="name">fix-auth</span><span class="port">:3020</span>
+          <span class="task">Refresh login tokens</span>
           <span class="state"><i class="lamp blue"></i>Needs you</span>
         </div>
         <div class="branch">
           <b><img src="vendors/codex.svg" alt="">Codex</b>
-          <span class="name">gh-30</span><span class="port">:3030</span>
+          <span class="task">Fix Safari login</span>
           <span class="state"><i class="lamp amber"></i>Working</span>
         </div>
         <div class="branch">
           <b><img src="vendors/antigravity.svg" alt="">Antigravity</b>
-          <span class="name">sentry-4x</span><span class="port">:3040</span>
+          <span class="task">Fix the cart drawer</span>
           <span class="state"><i class="lamp green"></i>PR merged</span>
         </div>
       </div>
@@ -818,7 +815,7 @@ footer .r a:hover { color: var(--amber); }
   <div class="wrap">
     <span class="plate">Terminal, apps and cloud</span>
     <h2>TUI, app or cloud? Get all three.</h2>
-    <p class="sub">Each task opens in <a href="https://herdr.dev">Herdr</a> with agent, shell and live diff tabs. Check PR status in your <a href="#mac">Mac menu bar</a> or read the agent’s terminal on your <a href="#phone">phone</a>. The work runs on this Mac or on <a href="#anywhere">cloud machines</a> that boot when work waits. Your phone, other machines and shared links connect over <a href="https://tailscale.com">Tailscale</a> on your own tailnet.</p>
+    <p class="sub">Follow each task in the terminal with separate tabs for the agent, shell and live diff. Check PR status in your <a href="#mac">Mac menu bar</a> or read the agent’s terminal on your <a href="#phone">phone</a>. The work runs on this Mac or on <a href="#anywhere">cloud machines</a> that boot when work waits. Your phone, other machines and shared links connect over <a href="https://tailscale.com">Tailscale</a> on your own tailnet.</p>
     <div class="stage">
       <div class="win">
         <div class="bar"><i></i><i></i><i></i><span class="t">herdr — myapp</span></div>
@@ -961,7 +958,7 @@ footer .r a:hover { color: var(--amber); }
 │  └─ gh-30       <span class="dim">codex · gpt-5.2</span>
 ├─ src/
 └─ .env         <span class="dim">never touched</span></div></div>
-        <div class="cap"><b>One worktree per task</b><span>No stash, no waiting. Pick Claude Code, Codex, Pi or Antigravity with <code>-H</code>, <code>-m provider/model</code> and <code>-c</code> per-worktree options.</span></div>
+        <div class="cap"><b>Separate Git worktrees</b><span>No stash, no waiting. Pick Claude Code, Codex, Pi or Antigravity with <code>-H</code>, <code>-m provider/model</code> and <code>-c</code> per-worktree options.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Ports &amp; local names</span><i class="lamp green"></i></div>
@@ -1563,9 +1560,9 @@ pr_feedback_bots = [<em>"reviewplease"</em>]</pre>
 <section class="final" id="build">
   <div class="wrap">
     <span class="plate">Build your own</span>
-    <h2>Build a CLI for your repo</h2>
-    <p class="sub">Hagos is private. Give your agent this prompt to build a version that fits your repo and tools.</p>
-<pre class="code prompt" id="buildPrompt"><button class="copy" data-copy="#buildPrompt">Copy</button>Build me a small CLI on top of Herdr (https://herdr.dev) that gives each coding agent its own git worktree. Each worktree gets its own branch, ports, .env and local URL, so many agents can run this app side by side. Start with new, list and destroy. Then ask me what to add next: notifications when an agent needs me, a database copy per worktree, or a way to answer agents from my Mac menu bar or phone.</pre>
+    <h2>Build a CLI for your agents</h2>
+    <p class="sub">Hagos is private. Give your agent this prompt to build a version that fits the way you work.</p>
+<pre class="code prompt" id="buildPrompt"><button class="copy" data-copy="#buildPrompt">Copy</button>Build me a small CLI to give tasks to coding agents and see which ones need my attention. Use my existing terminal and agent tools. Give each task its own Git worktree, ports, .env and local URL so I can try changes side by side. Start with new, list and destroy. Then ask me what to add next, like notifications, a second agent to review changes or a way to answer agents from my phone.</pre>
     <p class="needs">Ours runs on macOS with Go, git, <a href="https://herdr.dev">Herdr</a>, <a href="https://tailscale.com">Tailscale</a> and an agent CLI. Yours can use whatever you already have.</p>
   </div>
 </section>
@@ -1574,8 +1571,8 @@ pr_feedback_bots = [<em>"reviewplease"</em>]</pre>
 <footer class="board">
   <div class="wrap">
     <a class="brand" href="#" style="font-size:20px"><img src="icon.svg" alt="" style="width:24px;height:24px">Hagos</a>
-    <span>One worktree per task.</span>
-    <div class="r"><a href="https://herdr.dev">Herdr</a><a href="https://reviewplease.dev">reviewplease</a><a href="#build">Build your own</a></div>
+    <span>You decide what ships.</span>
+    <div class="r"><a href="#how">How it works</a><a href="https://reviewplease.dev">reviewplease</a><a href="#build">Build your own</a></div>
   </div>
 </footer>
 

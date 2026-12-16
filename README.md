@@ -1,11 +1,10 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="hagos: herd your coding agents, one worktree each" width="100%">
+  <img src="assets/banner.svg" alt="Hagos. You decide what ships. Start a task and check on your coding agents." width="100%">
 </p>
 
 <p align="center">
   <img alt="macOS" src="https://img.shields.io/badge/macOS-000000?style=flat-square&logo=apple&logoColor=white">
   <img alt="Go" src="https://img.shields.io/badge/Go-00ADD8?style=flat-square&logo=go&logoColor=white">
-  <img alt="runs on Herdr" src="https://img.shields.io/badge/runs_on-Herdr-a78bfa?style=flat-square">
   <img alt="agents" src="https://img.shields.io/badge/agents-claude_·_codex_·_pi_·_agy-f0883e?style=flat-square">
 </p>
 
@@ -18,11 +17,11 @@
   <a href="docs/configuration.md">Config</a>
 </p>
 
-Start coding agents in [Herdr](https://herdr.dev), one git worktree per task. Each worktree gets its own ports, env and local name, so many agents can run the same app side by side.
+Give Hagos an issue or describe what you want to build. It coordinates your coding agents and lets you answer their questions from your Mac or phone. You choose how far they go on their own, from drafting a plan to merging a pull request.
 
 <table>
   <tr>
-    <td width="33%">🌳 <b>One worktree per task</b><br>from an issue ID, URL or plain text</td>
+    <td width="33%">🌳 <b>Separate Git worktrees</b><br>from an issue ID, URL or plain text</td>
     <td width="33%">🔌 <b>Own ports and env</b><br>even its own copy of the database</td>
     <td width="33%">🌐 <b><code>https://eng-123.myapp.local</code></b><br>real names, trusted HTTPS</td>
   </tr>
