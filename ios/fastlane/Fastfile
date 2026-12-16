@@ -15,35 +15,29 @@ platform :ios do
 
   # Apple's API cannot make the app itself, only the bundle id: the app is
   # made once on the website (ios/README.md). That needs no fastlane login.
-  desc "Register the bundle id dev.hagos.ios with the API key. Once, before certificates"
+  desc "Register Hagos and HagosNotify and enable Push Notifications on the app"
   lane :register do
     require_api_key
-    if Spaceship::ConnectAPI::BundleId.find(BUNDLE_ID)
-      UI.success("#{BUNDLE_ID} is registered already")
-    else
-      Spaceship::ConnectAPI::BundleId.create(
-        name: "Hagos",
-        platform: Spaceship::ConnectAPI::BundleIdPlatform::IOS,
-        identifier: BUNDLE_ID
-      )
-      UI.success("Registered #{BUNDLE_ID}")
+    ids = Spaceship::ConnectAPI::BundleId
+    platform = Spaceship::ConnectAPI::BundleIdPlatform::IOS
+    app = ids.find(BUNDLE_ID) || ids.create(name: "Hagos", platform: platform, identifier: BUNDLE_ID)
+    ids.find(NOTIFY_ID) || ids.create(name: "HagosNotify", platform: platform, identifier: NOTIFY_ID)
+
+    push = Spaceship::ConnectAPI::BundleIdCapability::Type::PUSH_NOTIFICATIONS
+    unless app.get_capabilities.any? { |capability| capability.capability_type == push }
+      app.create_capability(push)
     end
-    unless Spaceship::ConnectAPI::BundleId.find(NOTIFY_ID)
-      Spaceship::ConnectAPI::BundleId.create(
-        name: "HagosNotify",
-        platform: Spaceship::ConnectAPI::BundleIdPlatform::IOS,
-        identifier: NOTIFY_ID
-      )
-    end
-    UI.important("Enable Push Notifications on #{BUNDLE_ID} in Certificates, Identifiers & Profiles before running certificates.")
+    UI.success("Registered #{BUNDLE_ID} with Push Notifications and #{NOTIFY_ID} as its service extension")
+    UI.important("After a capability change, refresh both profiles with the certificates lane and force:true.")
     UI.important("Now make the app on https://appstoreconnect.apple.com/apps if it is not there: New App, iOS, Hagos, #{BUNDLE_ID}, SKU hagos")
   end
 
   desc "Provision Hagos and HagosNotify. Use force:true to regenerate profiles after a capability change"
   lane :certificates do |options|
-    # Keep profile renewal scoped to Hagos even on a shared signing machine.
+    # A forced profile refresh must leave the shared distribution certificate alone.
+    force = options[:force].to_s == "true"
     match(type: "appstore", api_key: require_api_key, app_identifier: [BUNDLE_ID, NOTIFY_ID],
-          readonly: false, force: options[:force].to_s == "true")
+          readonly: false, force: force, renew_expired_certs: !force)
   end
 
   # The version and build number come from the project. Set them with ios/release.
@@ -54,7 +48,7 @@ platform :ios do
     # The project signs automatically with the team in Config/Local.xcconfig,
     # so a Simulator or personal-team build needs no profiles. The archive
     # signs by hand with the match profile instead.
-    build_app(
+    ipa = build_app(
       project: "Hagos.xcodeproj",
       scheme: "Hagos",
       configuration: "Release",
@@ -71,6 +65,9 @@ platform :ios do
       ].join(" "),
       clean: true
     )
+    # Export can re-sign the app. Check both signatures before any upload.
+    sh("python3", "../verify_apns.py", "production", lane_context[SharedValues::XCODEBUILD_ARCHIVE], ipa)
+    ipa
   end
 
   desc "Build a signed App Store archive"
@@ -80,13 +77,16 @@ platform :ios do
 
   desc "Push a new beta build to TestFlight"
   lane :beta do
-    build_signed_archive
-    upload_to_testflight(api_key: connect_api_key, skip_waiting_for_build_processing: true)
+    ipa = build_signed_archive
+    upload_to_testflight(api_key: connect_api_key, ipa: ipa, skip_waiting_for_build_processing: true)
   end
 
   desc "Upload an existing IPA to TestFlight"
   lane :upload do |options|
-    upload_to_testflight(api_key: connect_api_key, ipa: options[:ipa] || "Hagos.ipa", skip_waiting_for_build_processing: true)
+    # Resolve relative paths from ios/, like upload_to_testflight.
+    ipa = File.expand_path(options[:ipa] || "Hagos.ipa", "..")
+    sh("python3", "../verify_apns.py", "production", ipa)
+    upload_to_testflight(api_key: connect_api_key, ipa: ipa, skip_waiting_for_build_processing: true)
   end
 
   # Uploading needs an App Store Connect API key (or an app-specific password).
@@ -94,17 +94,24 @@ platform :ios do
   # Without the key fastlane falls back to an Apple ID login, which these
   # lanes do not need.
   private_lane :require_api_key do
-    connect_api_key || UI.user_error!("No App Store Connect API key: put APP_STORE_CONNECT_API_KEY_ID, APP_STORE_CONNECT_API_ISSUER_ID and APP_STORE_CONNECT_API_KEY in ios/fastlane/.env (see ios/README.md)")
+    connect_api_key || UI.user_error!("Configure the App Store Connect team key in ios/fastlane/.env (see ios/README.md)")
   end
 
   private_lane :connect_api_key do
     next nil unless ENV["APP_STORE_CONNECT_API_KEY_ID"]
 
+    # CI supplies the base64 secret. A local signing Mac can keep the .p8
+    # outside the repository and put just its path in fastlane/.env.
+    content = ENV["APP_STORE_CONNECT_API_KEY"]
+    source = if content
+               { key_content: content, is_key_content_base64: true }
+             else
+               { key_filepath: ENV.fetch("APP_STORE_CONNECT_API_KEY_PATH") }
+             end
     app_store_connect_api_key(
       key_id: ENV.fetch("APP_STORE_CONNECT_API_KEY_ID"),
       issuer_id: ENV.fetch("APP_STORE_CONNECT_API_ISSUER_ID"),
-      key_content: ENV.fetch("APP_STORE_CONNECT_API_KEY"),
-      is_key_content_base64: true
+      **source
     )
   end
 end

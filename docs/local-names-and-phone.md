@@ -87,16 +87,23 @@ In **Hubs**, tap the bell beside the hub name. Check its address, tap **Turn on 
 
 #### Set up a hub for Apple push notifications
 
-Use a [push-enabled iOS build](../ios/README.md#signing-for-a-phone) and update the hub and its watch service. Each trusted hub needs an Apple Push Notification service (APNs) signing key for the app. Anyone with this key can send alerts as the app. Prefer a key restricted to the app and environment. Keep it outside the repository. Use **production** for TestFlight or **sandbox** for a development build. Replace `KEY_ID` and the path with the key’s ID and file. The example uses the Hagos team and the default bundle ID `dev.hagos.ios`.
+Use a [push-enabled iOS build](../ios/README.md#signing-for-a-phone). Update Hagos on each trusted hub and restart its watch service (`hagos watch --install` on a Mac). Anyone with the Apple Push Notification service (APNs) key can send alerts as the app. Keep it on trusted hubs only, outside the repository.
+
+In [Apple Developer → Certificates, Identifiers & Profiles → Keys](https://developer.apple.com/help/account/keys/create-a-private-key), an Account Holder or Admin can add a key. Select **Apple Push Notification service → Configure → Topic Specific** and choose the app topic `dev.hagos.ios`. Create a **Sandbox** key for development and a separate **Production** key for TestFlight. Save each key ID with its `.p8` file. Apple allows only one download.
+
+Run the matching command directly on each hub for the environments it serves. Replace the key IDs and file paths. These examples use the Hagos team.
 
 ```sh
-hagos phone apns --env production --team-id E898QEXY2Z --key-id KEY_ID /path/to/AuthKey.p8
+hagos phone apns --env sandbox --team-id E898QEXY2Z --key-id SANDBOX_ID /path/to/sandbox/AuthKey.p8
+hagos phone apns --env production --team-id E898QEXY2Z --key-id PRODUCTION_ID /path/to/production/AuthKey.p8
 hagos doctor
 ```
 
 For another app ID, pass `--bundle-id` before the file. The hub encrypts the alert text and destination for the device. Apple sees the device token, app ID, random registration ID, timing, size and a generic fallback. The notification extension decrypts the alert and adds your local hub name. Tap to open the matching hub and, when available, the agent or plugin page.
 
-`hagos doctor` checks the APNs configuration and reports unreadable registrations. Other devices keep receiving alerts if a single registration is unreadable. Run the setup command again to rotate the key. `hagos phone apns off --env production` removes the production signing key and stops sending native alerts in that environment. Restoring the key resumes existing subscriptions. `hagos phone off` only turns off tailnet access. It leaves push delivery active.
+Under **iOS notifications** in `hagos doctor`, check for the app ID beside each configured environment. This checks local configuration and reports unreadable registrations. [Test delivery on a device](../ios/README.md#verify-delivery-on-a-device) to confirm Apple accepts the key. Other devices keep receiving alerts if a single registration is unreadable.
+
+Run the setup command again to rotate the key. `hagos phone apns off --env production` removes the production signing key and stops sending native alerts in that environment. Restoring the key resumes existing subscriptions. `hagos phone off` only turns off tailnet access. It leaves push delivery active.
 
 ## Mac app
 
