@@ -100,13 +100,13 @@ platform :ios do
   private_lane :connect_api_key do
     next nil unless ENV["APP_STORE_CONNECT_API_KEY_ID"]
 
-    # CI supplies the base64 secret. A local signing Mac can keep the .p8
-    # outside the repository and put just its path in fastlane/.env.
+    # CI supplies the base64 secret. Keep the local .p8 path separate from
+    # APP_STORE_CONNECT_API_KEY_PATH, which match and sigh read as JSON.
     content = ENV["APP_STORE_CONNECT_API_KEY"]
     source = if content
                { key_content: content, is_key_content_base64: true }
              else
-               { key_filepath: ENV.fetch("APP_STORE_CONNECT_API_KEY_PATH") }
+               { key_filepath: ENV.fetch("APP_STORE_CONNECT_P8_PATH") }
              end
     app_store_connect_api_key(
       key_id: ENV.fetch("APP_STORE_CONNECT_API_KEY_ID"),

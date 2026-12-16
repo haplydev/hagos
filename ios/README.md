@@ -57,12 +57,14 @@ printf '%s\n' '{"title":"Hagos delivery check","body":"CLI notification"}' | hag
 
 Use a Mac with write access over SSH to `hanse/ninjagains-certificates` and its existing match password. CI has read-only access. A missing `AppStore_dev.hagos.ios.notify.mobileprovision` in CI needs a profile refresh here.
 
-Use an [App Store Connect team API key](https://developer.apple.com/documentation/appstoreconnectapi/creating-api-keys-for-app-store-connect-api) for team `E898QEXY2Z` with access to Certificates, Identifiers & Profiles. An Account Holder or Admin can create one under **Users and Access → Integrations → Team Keys**. Keep the downloaded file outside the repo. Set the following in `ios/fastlane/.env` (ignored by git), replacing the placeholders. This key is separate from the APNs keys installed on hubs.
+For [App ID registration](https://developer.apple.com/help/account/identifiers/register-an-app-id) and [App Store profile creation](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile), use an [App Store Connect team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) with **Admin** access for team `E898QEXY2Z`. An Account Holder or Admin can create one under **Users and Access → Integrations → Team Keys**. This key has access across the team. Keep it on the signing Mac outside the repo. Use separate APNs keys for delivery.
+
+Set the following in `ios/fastlane/.env` (ignored by git), replacing the placeholders. Use `APP_STORE_CONNECT_P8_PATH` for the downloaded file. Fastlane reserves `APP_STORE_CONNECT_API_KEY_PATH` for JSON.
 
 ```dotenv
 APP_STORE_CONNECT_API_KEY_ID=KEY_ID
 APP_STORE_CONNECT_API_ISSUER_ID=ISSUER_ID
-APP_STORE_CONNECT_API_KEY_PATH=/absolute/path/to/AuthKey.p8
+APP_STORE_CONNECT_P8_PATH=/absolute/path/to/AuthKey.p8
 ```
 
 From `ios/`, run each step after the previous one succeeds. Enter the existing match password when prompted.
