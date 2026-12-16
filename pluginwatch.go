@@ -299,11 +299,7 @@ func (pr *pluginRunner) startWork(rm *phone.Server, p plugin, s pluginStart) {
 // task.labels tells it from your own (the autopilot plugin needs that),
 // and the plugin's own labels.
 func pluginStartArgs(name string, s pluginStart, hName string) ([]string, error) {
-	isNonPrompt := func(word string) bool {
-		t := parseTask([]string{word}, "", config.Config{})
-		return t.Kind != "prompt" || strings.HasPrefix(word, "http")
-	}
-	args, err := phone.StartArgs(s.Start, s.Repo, hName, s.Model, s.Effort, s.Ship, isNonPrompt, subcommands)
+	args, err := phone.StartArgs(s.Start, s.Repo, hName, s.Model, s.Effort, s.Ship, isNonPromptWord, subcommands)
 	if err != nil {
 		return nil, err
 	}

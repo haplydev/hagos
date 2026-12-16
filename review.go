@@ -215,6 +215,9 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 	}
 	blocked, name, err := a.startAgentKind(t.path, kind, t.cfg.ReviewArgs, tab.RootPane.PaneID, reviewerBase(t.path), prompt)
 	if err != nil {
+		if name == "" { // failed before the reviewer could start
+			_ = a.h.TabClose(tab.Tab.TabID)
+		}
 		return nil, err
 	}
 	st := loadAuto(t.path)
@@ -231,8 +234,8 @@ func (a *app) startReview(t *target, harnessArg string) (*startedReview, error) 
 func reviewerBase(worktree string) string { return "review-" + filepath.Base(worktree) }
 
 // isReviewerSession tells a reviewer's session log of worktree by its first
-// prompt: the review prompt itself (review is its reviewMark), or, when that
-// was too long to type, the line that names the reviewer's prompt file
+// prompt: the review prompt itself (review is its reviewMark), or the
+// line that names the reviewer's prompt file
 // (.hagos/prompt-review-<name>-<hash>.md). The author's prompt file has
 // the author's name, which never starts with the reviewer's.
 func isReviewerSession(first, review, worktree string) bool {

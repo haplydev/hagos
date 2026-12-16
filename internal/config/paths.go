@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 )
 
 // StateDir is ~/.local/state/hagos (or $XDG_STATE_HOME/hagos).
@@ -112,6 +113,16 @@ func FirstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
+}
+
+// CutWord takes the first word off a task, keeping the formatting inside
+// the remaining text (for example, a code sample after an issue ID).
+func CutWord(s string) (word, rest string) {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexFunc(s, unicode.IsSpace); i >= 0 {
+		return s[:i], strings.TrimSpace(s[i:])
+	}
+	return s, ""
 }
 
 // OrDash returns "-" when s is empty, else s.

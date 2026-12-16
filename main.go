@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
@@ -1112,6 +1113,10 @@ func (a *app) launch(task Task) error {
 		}
 	}
 
+	name, start, err := a.prepareAgent(path, slug, a.resumeNote()+task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
+	if err != nil {
+		return leftBehind(err)
+	}
 	opened, err := a.h.WorktreeOpen(a.r.Primary, path, label)
 	if err != nil {
 		return leftBehind(err)
@@ -1153,8 +1158,7 @@ func (a *app) launch(task Task) error {
 	}
 
 	saveTask(a.r, path, task)
-	name, err := a.startAgent(path, agentTab.RootPane.PaneID, slug, a.resumeNote()+task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
-	if err != nil {
+	if err := start(agentTab.RootPane.PaneID); err != nil {
 		return leftBehind(err)
 	}
 	if a.o.wip != "" {
@@ -1250,13 +1254,16 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 	env["HAGOS_WORKTREE"] = filepath.Base(path)
 	a.childEnv(env, task)
 	_, _ = ensureSkill()
+	name, start, err := a.prepareAgent(path, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
+	if err != nil {
+		return err
+	}
 	tab, err := a.h.TabCreate(ws, path, a.cfg.Kind(), agentEnv(env))
 	if err != nil {
 		return err
 	}
 	saveTask(a.r, path, task)
-	name, err := a.startAgent(path, tab.RootPane.PaneID, filepath.Base(path), task.Prompt(a.cfg, vars, portEnv)+a.attachNote(path))
-	if err != nil {
+	if err := start(tab.RootPane.PaneID); err != nil {
 		return err
 	}
 	if a.o.focus {
@@ -1300,6 +1307,18 @@ func (a *app) launchHere(task Task) error {
 		return nil
 	}
 
+	vars := config.TemplateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)
+	cfg := a.cfg
+	if a.r.Checkout == a.r.Primary {
+		cfg.AutoShip = "" // ship only works on a worktree branch
+		// No plan there: git does not leave .hagos/ out in the main
+		// checkout, and info shows no plan for it.
+		cfg.PlanGate = config.PlanGateOff
+	}
+	agentName, start, err := a.prepareAgent(a.r.Checkout, name, task.Prompt(cfg, vars, nil)+a.attachNote(a.r.Checkout))
+	if err != nil {
+		return err
+	}
 	var pane, tab string
 	if ws == "" {
 		opened, err := a.h.WorkspaceCreate(a.r.Checkout, a.r.Name)
@@ -1315,18 +1334,7 @@ func (a *app) launchHere(task Task) error {
 		}
 		pane, tab = opened.RootPane.PaneID, opened.Tab.TabID
 	}
-	vars := config.TemplateVars(a.r, a.cfg, a.r.Checkout, a.r.Branch, name)
-	cfg := a.cfg
-	dir := a.r.Checkout
-	if a.r.Checkout == a.r.Primary {
-		cfg.AutoShip = "" // ship only works on a worktree branch
-		dir = ""          // nothing archives the main checkout: no sent.jsonl there
-		// No plan there: git does not leave .hagos/ out in the main
-		// checkout, and info shows no plan for it.
-		cfg.PlanGate = config.PlanGateOff
-	}
-	agentName, err := a.startAgent(dir, pane, name, task.Prompt(cfg, vars, nil)+a.attachNote(a.r.Checkout))
-	if err != nil {
+	if err := start(pane); err != nil {
 		return err
 	}
 	if a.o.focus {
@@ -1482,24 +1490,36 @@ func agentBaseName(base string) string {
 	return base
 }
 
-// startAgent starts the configured agent in the background (see
-// startInBackground), so Hagos returns before the agent is ready.
-// The prompt it types goes in dir's sent.jsonl, so the archive does not
-// count it as yours.
-func (a *app) startAgent(dir, pane, base, prompt string) (name string, err error) {
-	extra, err := harness.ModelArgs(a.cfg.Kind(), a.o.model, a.o.effort)
+// prepareAgent saves the prompt before opening tabs, so a failed write
+// leaves no terminal to clean up. Once the pane is ready, start records
+// what the agent gets and launches it in the background.
+func (a *app) prepareAgent(dir, base, prompt string) (name string, start func(pane string) error, err error) {
+	kind := a.cfg.Kind()
+	extra, err := harness.ModelArgs(kind, a.o.model, a.o.effort)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	name, args, typed := a.agentStart(a.cfg.Kind(), append(slices.Clip(a.cfg.AgentArgs), extra...), pane, base, prompt)
-	_ = sent.Record(dir, sent.FromStart, typed)
-	return name, a.startInBackground(name, a.cfg.Kind(), pane, args)
+	name, args, typed, err := a.agentStart(kind, append(slices.Clip(a.cfg.AgentArgs), extra...), dir, base, prompt)
+	if err != nil {
+		return "", nil, err
+	}
+	return name, func(pane string) error {
+		a.trustAgent(kind, dir)
+		if dir != a.r.Primary { // nothing archives the main checkout: no sent.jsonl there
+			_ = sent.Record(dir, sent.FromStart, typed)
+		}
+		return a.startInBackground(name, kind, pane, args)
+	}, nil
 }
 
 // startAgentKind starts a reviewer. The prompt it types goes in dir's
-// sent.jsonl, as for startAgent.
+// sent.jsonl, as for prepareAgent.
 func (a *app) startAgentKind(dir, kind string, extra []string, pane, base, prompt string) (blocked bool, name string, err error) {
-	name, args, typed := a.agentStart(kind, extra, pane, base, prompt)
+	name, args, typed, err := a.agentStart(kind, extra, dir, base, prompt)
+	if err != nil {
+		return false, "", err
+	}
+	a.trustAgent(kind, dir)
 	_ = sent.Record(dir, sent.FromReviewer, typed)
 	blocked, err = a.h.AgentStart(name, kind, pane, args)
 	return blocked, name, err
@@ -1508,7 +1528,7 @@ func (a *app) startAgentKind(dir, kind string, extra []string, pane, base, promp
 // agentStart picks a free agent name and builds the agent's arguments.
 // typed is the prompt as the agent gets it: one line, or the short line
 // that names the prompt file.
-func (a *app) agentStart(kind string, extra []string, pane, base, prompt string) (name string, args []string, typed string) {
+func (a *app) agentStart(kind string, extra []string, dir, base, prompt string) (name string, args []string, typed string, err error) {
 	base = agentBaseName(base)
 	taken := map[string]bool{}
 	agents, _ := a.h.Agents()
@@ -1520,24 +1540,27 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 		name = fmt.Sprintf("%s-%d", base, i)
 	}
 	h, _ := harness.For(kind)
-	if hooks := hooksFor(kind); hooks.trust != nil {
-		if p, err := a.h.PaneCwd(pane); err == nil && a.r != nil {
-			hooks.trust(a.r.Primary, p, true)
-		}
-	}
 	args = append(h.OwnArgs(), extra...)
-	if prompt != "" {
-		// herdr refuses agent arguments with newlines, so send one line.
-		line := strings.Join(strings.Fields(prompt), " ")
-		if len(line) > maxTypedPrompt {
-			if short, err := a.promptFile(pane, name, prompt); err == nil {
-				line = short
+	if line := strings.TrimSpace(prompt); line != "" {
+		// Herdr types a single line into the shell. Send multiline text
+		// and tabs through the same file as a long prompt.
+		if len(line) > maxTypedPrompt || strings.ContainsFunc(line, unicode.IsControl) {
+			line, err = promptFile(dir, name, line)
+			if err != nil {
+				return "", nil, "", fmt.Errorf("could not save the prompt in .hagos: %w", err)
 			}
 		}
 		args = append(args, h.PromptArgs(line)...)
 		typed = line
 	}
-	return name, args, typed
+	return name, args, typed, nil
+}
+
+// Wait until the pane is ready before changing the harness's settings.
+func (a *app) trustAgent(kind, dir string) {
+	if hooks := hooksFor(kind); hooks.trust != nil && a.r != nil {
+		hooks.trust(a.r.Primary, dir, true)
+	}
 }
 
 // maxTypedPrompt is the longest prompt typed into the shell as it is. herdr
@@ -1547,17 +1570,13 @@ func (a *app) agentStart(kind string, extra []string, pane, base, prompt string)
 // quote and all. A longer prompt goes in a file.
 const maxTypedPrompt = 600
 
-// promptFile writes a long prompt to .hagos/prompt-<agent>-<hash>.md in
+// promptFile writes a long or multiline prompt to .hagos/prompt-<agent>-<hash>.md in
 // the pane's folder (line breaks kept) and returns the short prompt to type.
 // The hash keeps each prompt in its own file, so a later prompt never changes
 // what an earlier one pointed at (the hagos-review mod shows the file
 // where the short prompt is).
-func (a *app) promptFile(pane, agent, prompt string) (string, error) {
-	dir, err := a.h.PaneCwd(pane)
-	if err != nil {
-		return "", err
-	}
-	data := []byte(strings.TrimSpace(prompt) + "\n")
+func promptFile(dir, agent, prompt string) (string, error) {
+	data := []byte(prompt + "\n")
 	sum := sha256.Sum256(data)
 	rel := ".hagos/prompt-" + agent + "-" + hex.EncodeToString(sum[:4]) + ".md"
 	if err := git.WriteIn(dir, rel, data, 0o644); err != nil {

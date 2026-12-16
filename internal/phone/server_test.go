@@ -61,7 +61,10 @@ func TestStartArgs(t *testing.T) {
 		{"ENG-123", "", "", "", false, "-- ENG-123"},
 		{"  ENG-123 backend only ", "myapp", "", "", false, "--repo myapp -- ENG-123|backend only"},
 		{"https://linear.app/x/issue/ENG-1/foo please", "", "", "", false, "-- https://linear.app/x/issue/ENG-1/foo|please"},
-		{"review the login code\nand fix it", "", "", "", false, "-- review the login code and fix it"},
+		{"  review the login code\n\n- first\n  - nested  item\n", "", "", "", false, "-- review the login code\n\n- first\n  - nested  item"},
+		{"ENG-123\u00a0check this:\n\tif x:\n\t    return x", "", "", "", false, "-- ENG-123|check this:\n\tif x:\n\t    return x"},
+		{"https://example.com/a\r\nfix  it\r\n--ship", "", "", "", false, "-- https://example.com/a|fix  it\r\n--ship"},
+		{"--ship\n  is a flag", "", "", "", false, "-- --ship\n  is a flag"},
 		{"ENG-123", "", "", "", true, "--ship -- ENG-123"},
 		{"ENG-123", "", "opus", "high", false, "--model opus --effort high -- ENG-123"},
 	}
@@ -76,7 +79,7 @@ func TestStartArgs(t *testing.T) {
 			t.Errorf("%q: got %q, want %q", c.text, got, c.want)
 		}
 	}
-	for _, bad := range []string{"", "   ", "review"} {
+	for _, bad := range []string{"", "   ", "review", "\n ReView\t"} {
 		if _, err := StartArgs(bad, "", "", "", "", false, isIssue, subs); err == nil {
 			t.Errorf("%q: want an error", bad)
 		}

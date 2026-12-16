@@ -125,17 +125,17 @@ func TestStartDraft(t *testing.T) {
 	}
 
 	// A failed start puts the draft back, with what was started.
-	rec, id := start(`{"text": "idea, with more", "repo": "me/app", "draft": 1}`)
+	rec, id := start(`{"text": "idea\n  - with more", "repo": "me/app", "draft": 1}`)
 	if rec.Code != 200 {
 		t.Fatalf("start: %d %s", rec.Code, rec.Body)
 	}
 	if j := waitJob(t, rm, id); j.Status != "failed" {
 		t.Fatalf("job = %+v", j)
 	}
-	if list := listDrafts(t); len(list) != 1 || list[0].ID != d.ID || list[0].Text != "idea, with more" || list[0].Repo != "me/app" {
+	if list := listDrafts(t); len(list) != 1 || list[0].ID != d.ID || list[0].Text != "idea\n  - with more" || list[0].Repo != "me/app" {
 		t.Fatalf("after a failed start: %+v", list)
 	}
-	if want := []string{"--repo", "me/app", "--", "idea, with more"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
+	if want := []string{"--repo", "me/app", "--", "idea\n  - with more"}; len(ran) != 1 || !slices.Equal(ran[0], want) {
 		t.Errorf("ran %q, want %q", ran, want)
 	}
 

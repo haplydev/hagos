@@ -149,14 +149,11 @@ func TestSelfReviewLearnedFileVar(t *testing.T) {
 	}
 }
 
-// startMux starts agents in dir and keeps their arguments.
+// startMux starts agents and keeps their arguments.
 type startMux struct {
 	*promptMux
-	dir  string
 	args []string
 }
-
-func (m *startMux) PaneCwd(string) (string, error) { return m.dir, nil }
 
 func (m *startMux) AgentStart(name, kind, pane string, args []string) (bool, error) {
 	m.args = args
@@ -171,7 +168,7 @@ func TestReviewerStartIsRecorded(t *testing.T) {
 	t.Setenv("HOME", home)
 	wt := filepath.Join(home, "build-step-1-of-the-attached")
 	os.MkdirAll(wt, 0o755)
-	h := &startMux{promptMux: newPromptMux("idle"), dir: wt}
+	h := &startMux{promptMux: newPromptMux("idle")}
 	a := &app{h: h}
 	prompt := "Review the changes on branch you/x like a careful senior engineer.\n\n" + strings.Repeat("Check the callers. ", 60)
 	if _, _, err := a.startAgentKind(wt, "claude", nil, "w1:p2", reviewerBase(wt), prompt); err != nil {
