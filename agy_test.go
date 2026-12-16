@@ -58,6 +58,23 @@ func writeAgyConv(t *testing.T, home, id, ws, title string, updatedAt time.Time,
 	return compactPath
 }
 
+func TestDescribeWorkAgyUniqueSuffix(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	wt := filepath.Join(home, "view-the-log-fw19")
+	if err := os.Mkdir(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const title = "Enable FW19 viewing"
+	writeAgyConv(t, home, "conv", wt, title, time.Now(), nil, nil)
+	if got := usage.AgyTitle(wt); got != title {
+		t.Fatalf("AgyTitle = %q, want %q", got, title)
+	}
+	if got := describeWork("agy", "agy -i", wt); got != "" {
+		t.Errorf("conversation title with the worktree suffix: %q", got)
+	}
+}
+
 func TestAgyCostTitleAndReply(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
