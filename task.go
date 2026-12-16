@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
@@ -497,22 +498,46 @@ func describeWork(agentKind, title, worktree string) string {
 	}
 	h, _ := harness.For(agentKind)
 	title = h.CleanTitle(title) // "Claude Code", or pi's "π - <folder>" until it has a topic
-	if title == filepath.Base(worktree) {
+	name := filepath.Base(worktree)
+	if title == name {
 		title = "" // just the folder name says nothing
 	}
 	generic := title == "" || strings.EqualFold(title, agentKind) ||
 		strings.HasPrefix(strings.ToLower(title), strings.ToLower(agentKind)+" ") || // the shell's "claude '...'"
 		strings.HasPrefix(title, "~") || strings.HasPrefix(title, "/")
-	if !generic {
+	// A title like "Enable FW19 viewing" can mistake the random -fw19
+	// in the prompt file name for the subject of the task.
+	id := strings.TrimPrefix(uniqueTail.FindString(name), "-")
+	if !generic && !mentionsID(title, id) {
 		return title
 	}
-	if data, err := os.ReadFile(filepath.Join(worktree, taskFile)); err == nil {
-		return strings.TrimSpace(string(data))
+	if data, err := git.ReadIn(worktree, taskFile); err == nil {
+		task := strings.TrimSpace(string(data))
+		if !generic && mentionsID(task, id) {
+			return title // a real part of the task, e.g. Sentry APP-FW19
+		}
+		return task
 	}
 	if hooks := hooksFor(agentKind); hooks.title != nil {
-		return hooks.title(worktree)
+		if topic := hooks.title(worktree); !mentionsID(topic, id) {
+			return topic
+		}
 	}
 	return ""
+}
+
+func mentionsID(text, id string) bool {
+	if id == "" {
+		return false
+	}
+	for word := range strings.FieldsFuncSeq(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}) {
+		if strings.EqualFold(word, id) {
+			return true
+		}
+	}
+	return false
 }
 
 func truncate(s string, n int) string {

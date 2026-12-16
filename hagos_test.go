@@ -513,6 +513,35 @@ func TestDescribeWork(t *testing.T) {
 	}
 }
 
+func TestDescribeWorkUniqueSuffix(t *testing.T) {
+	const task = "Make it possible to view the agent log"
+	const name = "make-it-possible-to-view-the-fw19"
+	for _, c := range []struct{ name, title, task, want string }{
+		{name, "Enable FW19 viewing", task, task},
+		{name, "View (fW19) logs | " + name, task, task},
+		{name, "Open .hagos/prompt-view-the-fw19-abc12345.md", task, task},
+		{name, "View agent logs | " + name, task, "View agent logs"},
+		{name, "Enable FW20 viewing", task, "Enable FW20 viewing"},
+		{name, "View XFW19 and FW190", task, "View XFW19 and FW190"},
+		{"fix-login-19", "Fix iOS 19 login", task, "Fix iOS 19 login"},
+		{"sentry-app-fw19", "Fix APP-FW19 crash", "Sentry APP-FW19", "Fix APP-FW19 crash"},
+		{"agent-1117-0937-ab12", "Handle AB12", "", ""},
+	} {
+		wt := filepath.Join(t.TempDir(), c.name)
+		if err := os.Mkdir(wt, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if c.task != "" {
+			if err := git.WriteIn(wt, taskFile, []byte(c.task+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := describeWork("codex", c.title, wt); got != c.want {
+			t.Errorf("describeWork(%q, %q) = %q, want %q", c.title, c.name, got, c.want)
+		}
+	}
+}
+
 func TestAutoState(t *testing.T) {
 	wt := t.TempDir()
 	if st := loadAuto(wt); st != (autoState{}) {
@@ -2009,8 +2038,6 @@ func TestFreeBranchAcrossRepos(t *testing.T) {
 		t.Errorf("folder in the way: %q", got)
 	}
 }
-
-var uniqueTail = regexp.MustCompile(`-[a-z]{2}[0-9]{2}$`)
 
 func suffixed(got, base string) bool {
 	return strings.HasPrefix(got, base+"-") && len(got) == len(base)+5 && uniqueTail.MatchString(got)

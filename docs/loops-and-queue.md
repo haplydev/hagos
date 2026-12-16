@@ -114,6 +114,8 @@ A loop in `<repo>/hagos.toml` is shared with the team, so it only runs for you o
 
 **On the phone**, tap **Loops** and find a template under **Templates**. Tap **Run once**, choose any repo and confirm. The list comes from `~/.config/hagos/loops/*.md`, so even a repo with no loops can use it. If the repo’s loop of that name uses the same file, its settings still apply. If it uses another prompt, **Run once** under **Templates** uses the shared file. Neither changes the schedule. One-off runs stay out of the loop’s history, but `hagos stats` and the digest’s draft PR hints count merged PRs together for the same repo and loop name.
 
+Tap **Prompt** under **Templates** to read the shared prompt or under **By repo** to read the prompt configured for that repo. The two can differ even when the names match. You see the prompt before Hagos adds run history and instructions for finishing the run. Opening it leaves reports unread.
+
 **By repo** shows the configured loops with their last results. Tap one for the full result. **Run now** requests a run of an enabled loop with its history and limits. You can also pause, resume or remove it. **Add loop** lets you turn a loop on for a repo or create a template. Plan and what is left: [docs/loops-plan.md](loops-plan.md).
 
 ### A prompt you type again becomes a loop

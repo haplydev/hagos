@@ -159,7 +159,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .ws.on { background: var(--t-bar); color: var(--t-text); }
 .ws .d { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--t-faint); }
 .ws .pr { margin-left: auto; font-size: 11px; color: var(--t-faint); }
-.ws.new, .stage .agent.new { animation: slidein .45s ease-out; }
+.ws.new, #heroPhone .arrival { animation: slidein .45s ease-out; }
 @keyframes slidein { from { opacity: 0; transform: translateX(-8px); } }
 .d.working { background: var(--amber) !important; animation: pulse 1.6s ease-in-out infinite; }
 .d.blocked { background: var(--blue) !important; }
@@ -179,82 +179,132 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .stage { display: flex; align-items: flex-start; margin-top: 48px; }
 .stage .win { flex: 1; min-width: 0; }
 .stage .tabs { padding-right: 24px; }
-.stage .phone { flex: none; width: 276px; margin: 36px 0 0 -16px; z-index: 1; }
+.stage .phone { margin: 36px 0 0 -16px; z-index: 1; }
+.stage .phone:empty { display: none; }
 
-/* Scale the app and its keys with the width of the phone screen. */
-.phone { width: 100%; aspect-ratio: 280 / 580; padding: 8px; border-radius: 16% / 8%; border: 1px solid #555c66; background: var(--edge); box-shadow: inset 0 0 0 2px #272c33, 0 12px 24px #06080b26; }
-.phone .scr { container-type: size; position: relative; height: 100%; border-radius: 14% / 7%; overflow: hidden; background: #f4f5f7; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #171a22; letter-spacing: normal; }
-.phone .status { display: flex; align-items: center; justify-content: space-between; padding: 0 7.5cqw 0 10cqw; height: 15cqw; font-size: 4.3cqw; font-weight: 650; }
+/* Each screen is twice as tall as it is wide, plus the 40px status bar.
+   The frame adds 9px to each edge. Scale the app and keyboard together. */
+.phone { --width: 276; width: calc(var(--width) * 1px); height: calc(var(--width) * 2px + 22px); flex: none; padding: 8px; border-radius: 16% / 8%; border: 1px solid #555c66; background: var(--edge); box-shadow: inset 0 0 0 2px #272c33, 0 12px 24px #06080b26; }
+.phone .scr { container-type: size; position: relative; height: 100%; border-radius: 14% / 7%; overflow: hidden; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: normal; }
+.phone .status { display: flex; align-items: center; justify-content: space-between; padding: 0 7.5cqw 0 10cqw; height: 40px; font-size: 4.3cqw; font-weight: 650; }
 .phone .status::before { content: ""; position: absolute; left: 34%; width: 32%; height: 9cqw; background: #000; border-radius: 99px; }
 .phone .status svg { width: 18cqw; height: 5cqw; }
 .phone .scr::after { content: ""; position: absolute; bottom: 2cqw; left: 33%; width: 34%; height: 1.3cqw; background: currentColor; border-radius: 9px; }
 .phone .scr, .desktop { -webkit-text-size-adjust: none; text-size-adjust: none; }
-.pa { font-size: 4.1cqw; --dim: #555e70; --faint: #686f80; --line: #e6e8ed; --soft: #f1f3f6; --signal: #ffb61e; }
-.pa svg, .desktop svg { flex: none; width: 1.25em; height: 1.25em; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.pa :is(.row, .row span, .filters, .keys, .keys span, .reply) { display: flex; align-items: center; gap: .45em; }
-.pa .end { margin-left: auto; }
-.pa .blocked { color: #995100; }
-.pa .working { color: #1761c4; }
-.pa .done { color: #097449; }
-.pa .tag { font-size: 2.95cqw; font-weight: 600; padding: .2em .55em; border-radius: .6em; background: color-mix(in srgb, currentColor 8%, transparent); }
-.pa .tag.findings { color: #b93236; }
-.pa .kind { width: 4.35cqw; height: 4.35cqw; }
-.dashboard .pa { height: calc(100% - 15cqw); padding: 0 4.2cqw; mask-image: linear-gradient(#000 calc(100% - 12cqw), transparent calc(100% - 4cqw)); }
-.pa .title { height: 17cqw; font-size: 1.3em; letter-spacing: -.04em; font-weight: 710; }
-.pa .title img { width: 1.4em; border-radius: .4em; }
-.pa .title svg { width: 1em; margin-left: .65em; color: var(--dim); }
-.pa .composer, .pa .list { background: white; border: 1px solid var(--line); border-radius: 1.3em; box-shadow: 0 2px 6px #1016270a; overflow: hidden; }
-.pa .composer { border-radius: 1.45em; padding: .8em .65em 0; }
-.pa .composer:has(.task:not(:empty)) { border-color: var(--signal); box-shadow: 0 0 0 2px #ffb61e21; }
-.pa .prompt { padding: 0 .35em; height: 3.15em; }
-.pa .hint { color: var(--faint); }
-.pa .task:not(:empty) + .hint { display: none; }
-.pa .tools { padding: 0 .45em; height: 3.15em; font-size: .9em; font-weight: 600; }
-.pa .tools > svg { margin-left: 1em; width: 1.4em; height: 1.4em; color: var(--dim); }
-.pa .tools > svg:first-of-type { margin-left: auto; }
-.pa .actions { margin: .35em 0 .6em; font-size: .94em; font-weight: 650; }
-.pa .composer:has(.task:empty) .actions { opacity: .64; }
-.pa .actions span { flex: 1; justify-content: center; height: 2.9em; border-radius: 1em; border: 1px solid #d9dde5; }
-.pa .actions .build { color: #241904; background: var(--signal); border: 0; }
-.pa .quick { justify-content: space-around; border-top: 1px solid var(--line); margin: 0 -.8em; height: 3.5em; font-size: .82em; font-weight: 550; color: var(--dim); }
-.pa .heading { margin: 1.1em 0 .5em; height: 2.7em; font-weight: 600; }
-.pa .heading b { font-size: 1.6em; letter-spacing: -.04em; }
-.pa .heading .total { color: var(--faint); font-size: 1.1em; }
-.pa .heading .end { font-size: .88em; color: #305eb6; margin-right: .6em; }
-.pa .filters { background: #e7eaef; border-radius: 1.1em; padding: .25em; gap: .2em; color: var(--dim); white-space: nowrap; font-size: .81em; font-weight: 570; letter-spacing: -.02em; }
-.pa .filters span { padding: .7em 0; text-align: center; flex: auto; }
-.pa .filters .selected { border-radius: .9em; color: #171a22; background: #fff; box-shadow: 0 1px 3px #16192b20; }
-.pa .repo { height: 3.8em; font-size: .94em; font-weight: 610; }
-.pa .repo span { font-size: .82em; }
-.pa .repo span::before { content: ""; width: .58em; height: .58em; border-radius: 50%; background: currentColor; }
-.pa .repo .blocked::before { background: var(--signal); }
-.pa .repo .done::before { width: .95em; height: .95em; background: #00a34a; }
-.pa .agent { position: relative; padding: 1em; }
-.pa .agent:not([hidden]) + .agent { border-top: 1px solid var(--line); }
-.pa .agent.waiting::before { content: ""; position: absolute; inset: 1.1em auto 1.1em 0; width: .2em; background: var(--signal); border-radius: 0 4px 4px 0; }
-.pa .agent::after { content: "›"; position: absolute; right: .7em; top: 50%; transform: translateY(-50%); color: var(--faint); font-size: 1.2em; }
-.pa .desc { margin: .3em 0 .6em; font-size: .875em; color: var(--dim); }
-.pa .meta { font-size: .75em; font-weight: 570; white-space: nowrap; }
-.pa .meta .age { margin-left: auto; margin-right: 1.4em; color: var(--faint); font-weight: 400; }
-.pa .ref { font: 2.95cqw ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); margin-top: .55em; }
 
-/* The terminal and quick keys from phone/src/terminal.tsx. */
-.phone .scr.terminal { background: white; }
-.av { display: flex; flex-direction: column; height: calc(100% - 15cqw); }
-.av header { padding: .3em .8em .55em; }
-.av .info { min-width: 0; flex: 1; }
-.av .meta { margin-top: .2em; }
-.av .row .truncate { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 400; color: var(--dim); }
-.av .pr { font-size: .85em; color: var(--dim); font-weight: 600; }
-.av .screen { flex: 1; background: #0d1016; color: #e1e7f1; padding: 1em; font: 3.2cqw/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; }
-.av .keys, .av .reply { gap: .3em; padding: .4em .62em 0; }
-.av .keys span { flex: 1; justify-content: center; gap: .3em; height: 3.15em; font-size: .875em; font-weight: 600; border-radius: .8em; background: var(--soft); transition: transform .1s, background-color .1s; }
-.av .keys .ship { flex: 2; white-space: nowrap; background: #171a22; color: #fff; font-size: .81em; }
-.av .keys .hit { background: #d9dde5; transform: scale(.94); }
-.av .reply { color: var(--dim); padding-bottom: 1.5em; }
-.av .reply > svg { margin: 0 .55em; }
-.av .reply div { flex: 1; background: var(--soft); border: 1px solid var(--line); border-radius: 2em; padding: .25em .25em .25em .9em; color: var(--faint); }
-.av .reply div svg { background: #d9dde5; border-radius: 50%; padding: .45em; width: 2.2em; height: 2.2em; stroke-width: 2.5; }
+/* Dashboard and agent view in phone/src/style.css. */
+.pa {
+  --bg: light-dark(#f4f5f7, #101216); --card: light-dark(white, #1b1e24); --soft: light-dark(#f1f3f6, #272b33);
+  --line: light-dark(#e6e8ed, #2c3038); --strong: light-dark(#d9dde5, #383d47);
+  --text: light-dark(#171a22, #f5f6f9); --dim: light-dark(#555e70, #b1b7c3); --faint: light-dark(#686f80, #989fae);
+  --signal: #ffb61e; --blocked: light-dark(#995100, #ffbf4b); --working: light-dark(#1761c4, #72b3ff);
+  --bad: light-dark(#b93236, #ff8888); --done: light-dark(#00a34a, #41f58f);
+  background: var(--bg); color: var(--text);
+}
+.pa .app { width: 366px; height: 732px; transform-origin: top left; transform: scale(calc((var(--width) - 18) / 366)); font-size: 16px; }
+.pa svg, .themes svg, .desktop svg { width: 1.25em; height: 1.25em; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.pa :where(header, .tools, .actions, .quick, .heading, .filters, .repo, .counts, .agent, .meta, .ref, .toolbar, .reply, .answer, .row, .dashboard span, header span, .keys span, .toolbar span, .reply span) { display: flex; align-items: center; gap: 6px; }
+.pa .grow { flex: 1; min-width: 0; }
+.pa .dashboard { padding: 0 16px; mask-image: linear-gradient(#000 94%, transparent 98%); }
+.pa header { height: 56px; margin-right: -10px; gap: 2px; }
+.pa header > img { width: 29px; border-radius: 9px; }
+.pa header b { margin: 0 auto 0 7px; font-size: 21px; letter-spacing: -.8px; }
+.pa .icon { width: 44px; height: 44px; justify-content: center; font-size: 17px; color: var(--dim); }
+.pa .compose, .pa .agents { background: var(--card); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+.pa .compose { margin-top: 12px; padding: 14px 10px 0; border-radius: 23px; box-shadow: 0 2px 4px #121b3210, 0 8px 24px #121b3204; }
+.pa .compose:has(.task:not(:empty)) { border-color: var(--signal); box-shadow: 0 0 0 3px #ffb61e21; }
+.pa .task { padding: 0 6px; height: 46px; line-height: 1.45; }
+.pa .task:empty::before { content: "Describe the outcome or paste an issue link…"; color: var(--faint); }
+.pa .task:empty ~ .actions { opacity: .64; }
+.pa .tools { margin: 6px 0 6px 7px; gap: 0; font-size: 14px; font-weight: 570; }
+.pa .chevron { width: 15px; color: var(--faint); }
+.pa .actions { gap: 8px; }
+.pa .actions span { flex: 1; justify-content: center; height: 44px; border-radius: 15px; font-size: 15px; font-weight: 650; letter-spacing: -.02em; border: 1px solid var(--strong); }
+.pa .actions .build { background: var(--signal); color: #241904; border: 0; }
+.pa .quick { border-top: 1px solid var(--line); margin: 9px -10px 0; height: 47px; color: var(--dim); font-size: 13px; font-weight: 560; }
+.pa .quick span { flex: 1; justify-content: center; }
+.pa .heading { margin: 19px -9px 8px 0; font-size: 26px; letter-spacing: -.035em; font-weight: 700; }
+.pa .total { margin-right: auto; color: var(--faint); font-size: 18px; font-weight: 520; }
+.pa .loop { font-size: 14px; letter-spacing: -.015em; color: light-dark(#305eb6, #91bbff); font-weight: 560; }
+.pa .filters { gap: 3px; padding: 3px; border-radius: 15px; background: light-dark(#e7eaef, #20232b); color: var(--dim); font-size: 13px; font-weight: 550; }
+.pa .filters span { flex: auto; justify-content: center; height: 38px; gap: 5px; }
+.pa .filters .selected { border-radius: 12px; color: var(--text); background: light-dark(white, #3b404a); box-shadow: 0 1px 4px #16192b20; }
+.pa .filters b { font-size: 12px; font-weight: inherit; }
+.pa .blocked { color: var(--blocked); }
+.pa .working { color: var(--working); }
+.pa .repo { margin: 12px -9px 2px 0; font-size: 15px; font-weight: 610; }
+.pa .counts { margin-left: auto; gap: 10px; font-size: 12px; }
+.pa .counts span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pa .counts .blocked::before { background: var(--signal); }
+.pa .counts .done { color: light-dark(#097449, #55d5a3); }
+.pa .counts .done::before { width: 12px; height: 12px; background: var(--done); }
+.pa .agent { padding: 15px 16px; position: relative; font-size: 14px; color: var(--dim); }
+.pa .agent:not([hidden]) + .agent { border-top: 1px solid var(--line); }
+.pa .agent[hidden] { display: none; }
+.pa .waiting::before { content: ""; position: absolute; inset: 18px auto 18px 0; width: 3px; border-radius: 0 4px 4px 0; background: var(--signal); }
+.pa .agent .row { line-height: 1.3; font-size: 16px; color: var(--text); font-weight: 620; letter-spacing: -.025em; margin-bottom: 5px; gap: 8px; }
+.pa .kind { width: 17px; height: 17px; }
+.pa .meta { font-size: 12px; white-space: nowrap; margin-top: 9px; font-weight: 550; }
+.pa .meta span { gap: 4px; }
+.pa .meta svg { width: 14px; height: 14px; }
+.pa .tag { font-size: 11.5px; border-radius: 7px; padding: 3px 7px; background: color-mix(in srgb, currentColor 8%, transparent); }
+.pa .findings { color: var(--bad); }
+.pa time { margin-left: auto; color: var(--faint); font-weight: 460; }
+.pa .ref { margin-top: 7px; font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); }
+.pa .spin { animation: turn 1.45s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+.pa.terminal { background: var(--card); }
+.pa .agent-view { display: flex; flex-direction: column; padding-bottom: 28px; }
+.pa .agent-view header { margin: 0 16px 0 4px; height: 58px; font-size: 17px; gap: 7px; }
+.pa .back { margin: 0 8px; width: 27px; height: 27px; }
+.pa .agent-view .meta { margin-top: 3px; }
+.pa .agent-view .tag { padding: 2px 5px; }
+.pa .path { display: block; color: var(--dim); overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+.pa .pr { font-size: 14px; color: var(--dim); font-weight: 560; }
+.pa .screen { flex: 1; background: #0d1016; color: #e1e7f1; padding: 12px 13px; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.pa .keys { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px 5px; margin: 6px 10px; }
+.pa .keys span, .pa .toolbar span { height: 44px; border-radius: 11px; justify-content: center; background: var(--soft); font: 560 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
+.pa .keys .hit { background: var(--signal); color: #241904; transform: scale(.94); }
+.pa .toolbar, .pa .reply { margin: 0 10px; gap: 5px; }
+.pa .toolbar span { min-width: 42px; font: 560 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.pa .toolbar .active { background: var(--text); color: var(--card); margin-right: auto; }
+.pa .toolbar .ship { background: var(--text); color: var(--card); padding: 0 10px; font-size: 13px; }
+.pa .reply { margin-top: 6px; }
+.pa .answer { flex: 1; border-radius: 22px; border: 1px solid var(--line); background: var(--soft); height: 44px; padding: 4px 4px 4px 14px; color: var(--faint); }
+.pa .answer span { margin-left: auto; justify-content: center; border-radius: 50%; background: var(--strong); color: var(--dim); width: 35px; height: 35px; }
+
+/* The theme preview only affects the two app screens. */
+.themes { display: flex; width: fit-content; margin: 32px auto 0; gap: 4px; padding: 4px; border-radius: 7px; background: var(--plate); border: 1px solid var(--bezel); }
+.themes label { display: flex; gap: 7px; align-items: center; padding: 10px 14px; border-radius: 4px; color: var(--on-board); font: 500 13px var(--mono); cursor: pointer; }
+.themes input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.themes label:hover { color: white; }
+.themes label:has(:focus-visible) { outline: 2px solid white; }
+.themes label:has(:checked) { background: var(--board-2); color: var(--amber); }
+.pa .dark-only, .pa .ink-only { display: none; }
+#phone:has(#dark:checked) .pa { color-scheme: dark; }
+#phone:has(#dark:checked) .dark-only { display: flex; }
+#phone:has(:is(#dark, #eink):checked) .light-only { display: none; }
+#phone:has(#eink:checked) .pa {
+  --bg: white; --card: white; --soft: white; --text: black; --dim: #222; --faint: #444; --line: #777; --strong: black;
+  --signal: black; --blocked: black; --working: black; --bad: black;
+  .ink-only { display: flex; }
+  .compose { border-color: black; box-shadow: none; }
+  .filters, .tag, .keys span, .toolbar span { background: white; border: 1px solid var(--line); }
+  .loop, .counts .done, .screen span { color: black; }
+  .filters .selected, .build, .toolbar .active, .toolbar .ship { background: black; color: white; }
+  .kind { filter: grayscale(1) brightness(0); }
+  .counts span::before, .spin { display: none; }
+  .counts, .meta { font-size: 14px; }
+  .blocked, .findings { font-weight: 750; }
+  .agent-view header { flex-wrap: wrap; height: auto; row-gap: 0; }
+  .agent-view .grow { display: contents; }
+  .agent-view strong { margin-right: auto; }
+  .agent-view .meta { order: 1; width: 100%; margin: 0 0 7px 12px; }
+  .screen { background: white; color: black; border-block: 1px solid black; font-size: 16px; line-height: 1.4; padding-inline: 9px; overflow-wrap: anywhere; }
+  .screen .intro { display: none; }
+  .answer span { background: #ddd; }
+}
 .phone .scr.lock { color: #fff; background: linear-gradient(175deg, var(--lock-top) 0%, var(--board) 60%, var(--plate) 100%); }
 .lock .time { text-align: center; margin-top: 18px; }
 .lock .time .dt { font-size: 13px; font-weight: 600; opacity: .85; }
@@ -441,7 +491,8 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .mac-panel .panel-foot svg { margin-left: auto; width: 18px; }
 
 /* phone section */
-.phones { display: grid; grid-template-columns: repeat(3, minmax(0, 306px)); justify-content: center; gap: clamp(20px, 4vw, 44px); margin-top: 56px; }
+.phones { display: flex; justify-content: center; gap: 44px; margin-top: 32px; align-items: flex-start; }
+.phones .phone { --width: 288; }
 .phones figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 20px; }
 .phones figcaption { text-align: center; max-width: 270px; font-size: 15px; color: var(--on-board); }
 .phones figcaption .plate { margin-bottom: 10px; }
@@ -557,6 +608,8 @@ footer .r a:hover { color: var(--amber); }
   .hx { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .split.fleet { grid-template-columns: minmax(0, 1fr); }
   .phones { gap: 20px; }
+  .phones .phone { --width: 240; }
+  .phones figure { max-width: 240px; }
   .dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 920px) {
@@ -571,7 +624,9 @@ footer .r a:hover { color: var(--amber); }
   .branch .port { grid-column: 2; }
 }
 @media (max-width: 820px) {
-  .phones { grid-template-columns: minmax(0, 306px); gap: 40px; }
+  .phones { flex-direction: column; align-items: center; gap: 40px; }
+  .phones .phone { --width: 288; }
+  .phones figure { max-width: none; }
   .duo, .cmds, .auto-facts, .wf-grid { grid-template-columns: minmax(0, 1fr); }
   .wf-item:nth-child(2) { border-top: 1px solid var(--rule); }
   .cmds div:nth-child(2) { border-top: 1px solid var(--plate-line); }
@@ -621,6 +676,7 @@ footer .r a:hover { color: var(--amber); }
   .herdr { min-height: 444px; }
   .tw .term { min-height: 384px; }
   .tabs .path { display: none; }
+  .themes label { padding-inline: 9px; }
   .tree { padding: 16px; font-size: 13px; }
   .tree li { padding-left: 24px; }
   .tree li::before { width: 14px; }
@@ -649,25 +705,34 @@ footer .r a:hover { color: var(--amber); }
     <use href="#i-wifi" x="23" width="24" height="20"/>
     <use href="#i-battery" x="46" y="2" width="28" height="16"/>
   </symbol>
-  <symbol id="i-more" viewBox="0 0 24 24" stroke-width="4"><path d="M4 12h.01M12 12h.01M20 12h.01"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M4 18c3-6 1-9 3-12a6 6 0 0 1 10 0c2 3 0 6 3 12ZM10 21q2 2 4 0"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M11 3a9 9 0 1 0 10 10A8 8 0 0 1 11 3Z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q9 3 2 4v15q7-1 10 2 3-3 10-2V4q-7-1-10 2v15"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M3 14l3 4a8.5 8.5 0 0 0 14-3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="i-repo" viewBox="0 0 24 24"><path d="M7 20H4q-2 0-2-2V6q0-2 2-2h5l3 3h8q2 0 2 2v4M13 15v6m0-3h3l2 2"/><circle cx="13" cy="13" r="2"/><circle cx="20" cy="20" r="2"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="8"/><path d="m17 17 5 5"/></symbol>
-  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
-  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M7 20H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v2M13 16v5M18 18v3"/><circle cx="13" cy="14" r="2"/><circle cx="18" cy="16" r="2"/></symbol>
-  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 6h6m4 0h8M3 12h12m4 0h2M3 18h3m4 0h11M9 3v6m6 0v6m-9 0v6"/></symbol>
-  <symbol id="i-photo" viewBox="0 0 24 24"><rect x="6" y="2" width="16" height="16" rx="2"/><circle cx="11" cy="7" r="1.5"/><path d="m10 18 8-8 4 4M2 7v13a2 2 0 0 0 2 2h13"/></symbol>
-  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 14c0-2-3-3-3-6a6 6 0 0 1 12 0c0 3-3 4-3 6m-6 4h6m-5 4h4"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 5h5m4 0h9M3 12h11m4 0h3M3 19h2m4 0h12M8 3v4m6 3v4m-9 3v4"/></symbol>
+  <symbol id="i-photos" viewBox="0 0 24 24"><rect x="6" y="3" width="15" height="15" rx="2"/><circle cx="11" cy="8" r="1.4"/><path d="M3 7v12q0 2 2 2h12m4-8-4-3-8 8"/></symbol>
+  <symbol id="i-idea" viewBox="0 0 24 24"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9ZM10 21h4"/></symbol>
   <symbol id="i-issue" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></symbol>
-  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 4v5h5M3 9a9 9 0 1 1 0 6m9-8v5l4 2"/></symbol>
-  <symbol id="i-new-repo" viewBox="0 0 24 24"><path d="M4 20h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-8L9 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2Zm8-10v7m-3.5-3.5h7"/></symbol>
-  <symbol id="i-branch" viewBox="0 0 24 24"><path d="M6 3v12m3 3q9 0 9-9"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/></symbol>
-  <symbol id="i-pr" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v12m12-6V9a3 3 0 0 0-3-3h-2m3-3-3 3 3 3"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l4 2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20q-2 0-2-2V6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2ZM12 10v7m-3.5-3.5h7"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 17a9 9 0 1 1 3 3l-6 2ZM9 12h.1m3 0h.1m3 0h.1"/></symbol>
+  <symbol id="i-spinner" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9"/></symbol>
+  <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 3h14M5 21h14M6 3v4l12 10v4M18 3v4L6 17v4"/></symbol>
+  <symbol id="i-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12M18 9q0 8-9 9"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
-  <symbol id="i-wait" viewBox="0 0 24 24"><path d="M22 12a10 10 0 0 1-14 9l-6 1 1-6a10 10 0 1 1 19-4ZM8 12h.1m4 0h.1m4 0h.1"/></symbol>
-  <symbol id="i-spin" viewBox="0 0 24 24"><path d="M22 12A10 10 0 1 1 12 2"/></symbol>
-  <symbol id="i-keys" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/></symbol>
-  <symbol id="i-ship" viewBox="0 0 24 24"><path d="M7 13Q11 2 22 2q0 11-11 15l-4-4Zm3-6H5l-3 5 5 1m10 1v5l-5 3-1-5m-5-1q-3 0-4 6 6-1 6-4"/><circle cx="16" cy="8" r="2"/></symbol>
+  <symbol id="i-pr" viewBox="0 0 24 24"><circle cx="6" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M6 8v13M13 5q5 0 5 5v6"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M9 15h6"/></symbol>
+  <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M8 13Q12 2 22 2q0 10-11 14Zm2-4H5l-3 4h6m7 1v5l-4 3v-6m-5 1q-3 0-3 4 4 0 4-3"/><circle cx="16" cy="8" r="1.6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 21V4m-7 7 7-7 7 7"/></symbol>
 </svg>
 
 <header class="top">
@@ -771,6 +836,8 @@ footer .r a:hover { color: var(--amber); }
           </div>
         </div>
       </div>
+
+      <div class="phone" id="heroPhone" aria-hidden="true"></div>
     </div>
   </div>
 </section>
@@ -1143,60 +1210,66 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
   <div class="wrap">
     <span class="plate">hagos phone</span>
     <h2>Manage agents from your phone</h2>
-    <p class="sub">Start a task, watch the terminal and answer questions while you’re out. The web app runs on your tailnet. On iPhone and iPad, the native app lets you switch between your work and home Macs and choose which alerts to get from each.</p>
+    <p class="sub">Start a task, watch the terminal and answer questions while you’re out. The web app runs on your tailnet. On iPhone and iPad, the native app lets you switch between your work and home Macs and choose which alerts to get from each. Preview the web app in light, dark or E Ink mode.</p>
 
+    <div role="group" aria-label="Preview the phone app theme" class="themes">
+      <label><input type="radio" name="theme" id="light" checked><svg aria-hidden="true"><use href="#i-sun"/></svg> Light</label>
+      <label><input type="radio" name="theme" id="dark"><svg aria-hidden="true"><use href="#i-moon"/></svg> Dark</label>
+      <label><input type="radio" name="theme" id="eink"><svg aria-hidden="true"><use href="#i-book"/></svg> E Ink</label>
+    </div>
     <div class="phones">
       <figure>
-        <div class="phone dashboard" aria-hidden="true"><div class="scr">
+        <div class="phone" aria-hidden="true"><div class="scr pa">
           <div class="status"><span>9:41</span><svg><use href="#i-status"/></svg></div>
-          <div class="pa">
-            <div class="row title"><img src="apple-touch-icon.png" alt="">Hagos<span class="end"><svg><use href="#i-sun"/></svg><svg><use href="#i-more"/></svg></span></div>
-            <div class="composer">
-              <div class="prompt"><span class="task">ENG-140</span><span class="hint">Describe the outcome or paste an issue link…</span></div>
-              <div class="row tools">
-                <span><svg><use href="#i-folder"/></svg><b class="repo-name">myapp</b><svg><use href="#i-down"/></svg></span>
-                <svg><use href="#i-settings"/></svg><svg><use href="#i-photo"/></svg>
+          <div class="app dashboard">
+            <header>
+              <img src="apple-touch-icon.png" alt=""><b>Hagos</b>
+              <span class="icon"><svg aria-hidden="true"><use href="#i-bell"/></svg></span><span class="icon ink-only"><svg aria-hidden="true"><use href="#i-refresh"/></svg></span>
+              <span class="icon light-only"><svg aria-hidden="true"><use href="#i-sun"/></svg></span><span class="icon dark-only"><svg aria-hidden="true"><use href="#i-moon"/></svg></span><span class="icon ink-only"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
+              <span class="icon"><svg aria-hidden="true"><use href="#i-more"/></svg></span>
+            </header>
+            <div class="compose">
+              <div class="task">ENG-140</div>
+              <div class="tools"><span class="grow"><svg aria-hidden="true"><use href="#i-repo"/></svg> <span class="repo-name">myapp</span> <svg class="chevron" aria-hidden="true"><use href="#i-down"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-sliders"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-photos"/></svg></span></div>
+              <div class="actions"><span><svg aria-hidden="true"><use href="#i-idea"/></svg> Save draft</span><span class="build">Build</span></div>
+              <div class="quick"><span><svg aria-hidden="true"><use href="#i-issue"/></svg> Issues</span><span><svg aria-hidden="true"><use href="#i-history"/></svg> Reuse</span><span><svg aria-hidden="true"><use href="#i-folder"/></svg> New repo</span></div>
+            </div>
+            <div class="heading">Agents <span class="total">4</span><span class="loop"><svg aria-hidden="true"><use href="#i-plus"/></svg> Add loop</span><span class="icon"><svg aria-hidden="true"><use href="#i-search"/></svg></span></div>
+            <div class="filters">
+              <span class="selected">All</span><span>Needs you <b class="blocked">1</b></span><span>Working <b class="running">2</b></span><span>Loops <b>1</b></span>
+            </div>
+            <div class="repo"><svg aria-hidden="true"><use href="#i-repo"/></svg> myapp <svg class="chevron" aria-hidden="true"><use href="#i-down"/></svg>
+              <div class="counts">
+                <span class="blocked"><svg class="ink-only" aria-hidden="true"><use href="#i-chat"/></svg> 1</span><span class="working"><svg class="ink-only" aria-hidden="true"><use href="#i-hourglass"/></svg> <b class="running">2</b></span><span class="done"><svg class="ink-only" aria-hidden="true"><use href="#i-done"/></svg> 1</span>
               </div>
-              <div class="row actions"><span><svg><use href="#i-bulb"/></svg>Save draft</span><span class="build">Build</span></div>
-              <div class="row quick">
-                <span><svg><use href="#i-issue"/></svg>Issues</span>
-                <span><svg><use href="#i-history"/></svg>Reuse</span>
-                <span><svg><use href="#i-new-repo"/></svg>New repo</span>
-              </div>
+              <span class="icon"><svg aria-hidden="true"><use href="#i-plus"/></svg></span>
             </div>
-            <div class="row heading">
-              <b>Agents</b><span class="total">4</span>
-              <span class="end"><svg><use href="#i-plus"/></svg>Add loop</span><svg><use href="#i-search"/></svg>
-            </div>
-            <div class="filters"><span class="selected">All</span><span>Needs you <b class="blocked">1</b></span><span>Working <b class="working-count">2</b></span><span>Loops 1</span></div>
-            <div class="row repo">
-              <svg><use href="#i-folder"/></svg>myapp<svg><use href="#i-down"/></svg>
-              <span class="end blocked">1</span><span class="working working-count">2</span><span class="done">1</span><svg><use href="#i-plus"/></svg>
-            </div>
-            <div class="list">
-              <div class="agent new">
-                <div class="row"><img class="kind" src="vendors/claude.svg" alt=""><b>eng-123</b></div>
-                <div class="desc">Fix checkout totals with discounts</div>
-                <div class="row meta"><span class="working"><svg><use href="#i-spin"/></svg>Working</span><span class="tag findings">2 findings</span><span class="age">1m ago</span></div>
-                <div class="row ref"><svg><use href="#i-branch"/></svg>haplydev/eng-123</div>
+            <div class="agents">
+              <div class="agent arrival">
+                <div class="grow">
+                  <div class="row"><img class="kind" src="vendors/claude.svg" alt="">eng-123</div>
+                  Fix checkout totals with discounts
+                  <div class="meta"><span class="working"><svg class="spin" aria-hidden="true"><use href="#i-spinner"/></svg> <svg class="ink-only" aria-hidden="true"><use href="#i-hourglass"/></svg> Working</span><span class="tag findings">2 findings</span><time>4m ago</time></div>
+                  <div class="ref"><svg aria-hidden="true"><use href="#i-branch"/></svg> haplydev/eng-123</div>
+                </div><svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
               </div>
               <div class="agent waiting">
-                <div class="row"><span class="tag">pi</span><b>fix-auth</b></div>
-                <div class="desc">Refresh tokens before they expire</div>
-                <div class="row meta"><span class="blocked"><svg><use href="#i-wait"/></svg>Needs you</span><span class="tag blocked"><svg><use href="#i-clock"/></svg>#408</span><span class="age">8m ago</span></div>
-                <div class="row ref"><svg><use href="#i-branch"/></svg>haplydev/fix-auth</div>
+                <div class="grow">
+                  <div class="row"><span class="tag">pi</span>fix-auth</div>
+                  Refresh tokens before they expire
+                  <div class="meta"><span class="blocked"><svg aria-hidden="true"><use href="#i-chat"/></svg> Needs you</span><span class="tag blocked"><svg aria-hidden="true"><use href="#i-clock"/></svg> #408</span><time>9m ago</time></div>
+                  <div class="ref"><svg aria-hidden="true"><use href="#i-branch"/></svg> haplydev/fix-auth</div>
+                </div><svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
               </div>
               <div class="agent">
-                <div class="row"><img class="kind" src="vendors/codex.svg" alt=""><b>gh-30</b></div>
-                <div class="desc">Login fails on Safari</div>
-                <div class="row meta"><span class="working"><svg><use href="#i-spin"/></svg>Working</span><span class="age">12m ago</span></div>
-                <div class="row ref"><svg><use href="#i-branch"/></svg>haplydev/gh-30</div>
+                <div class="grow">
+                  <div class="row"><img class="kind" src="vendors/codex.svg" alt="">gh-30</div>
+                  Fix login on Safari
+                  <div class="meta"><span class="working"><svg class="spin" aria-hidden="true"><use href="#i-spinner"/></svg> <svg class="ink-only" aria-hidden="true"><use href="#i-hourglass"/></svg> Working</span><time>11m ago</time></div>
+                  <div class="ref"><svg aria-hidden="true"><use href="#i-branch"/></svg> haplydev/gh-30</div>
+                </div><svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
               </div>
-              <div class="agent">
-                <div class="row"><img class="kind" src="vendors/antigravity.svg" alt=""><b>sentry-4x</b></div>
-                <div class="desc">Fix the cart drawer</div>
-                <div class="row meta"><span class="done">Done</span><span class="tag done">#411</span><span class="tag done">clean</span><span class="age">21m ago</span></div>
-              </div>
+              <div class="agent"><div class="row"><img class="kind" src="vendors/antigravity.svg" alt="">sentry-4x</div></div>
             </div>
           </div>
         </div></div>
@@ -1204,47 +1277,43 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
       </figure>
 
       <figure>
-        <div class="phone" aria-hidden="true"><div class="scr terminal">
+        <div class="phone" aria-hidden="true"><div class="scr pa terminal">
           <div class="status"><span>9:41</span><svg><use href="#i-status"/></svg></div>
-          <div class="pa av">
-            <header class="row">
-              <svg viewBox="0 0 24 24"><path d="m15 4-8 8 8 8"/></svg>
-              <div class="info">
-                <b>fix-auth</b>
-                <div class="row meta">
-                  <span class="blocked"><svg><use href="#i-wait"/></svg>Needs you</span>
-                  <span class="tag blocked"><svg><use href="#i-clock"/></svg>#408</span>
-                  <span class="tag">pi</span><span class="truncate">myapp · haplydev/fix-auth</span>
-                </div>
+          <div class="app agent-view">
+            <header><svg class="back" aria-hidden="true"><use href="#i-back"/></svg>
+              <div class="grow">
+                <strong>fix-auth</strong>
+                <div class="meta"><span class="blocked"><svg aria-hidden="true"><use href="#i-chat"/></svg> Needs you</span><span class="tag blocked"><svg aria-hidden="true"><use href="#i-clock"/></svg> #408</span><span class="tag">pi</span><span class="path">myapp · haplydev/fix-auth</span></div>
               </div>
-              <span class="pr"><svg><use href="#i-pr"/></svg>PR</span>
+              <span class="icon ink-only"><svg aria-hidden="true"><use href="#i-refresh"/></svg></span><span class="pr"><svg aria-hidden="true"><use href="#i-pr"/></svg> PR</span>
             </header>
-            <div class="screen"><div><span class="c-g">⏺</span> I'll refresh the token a minute before it
+<div class="screen"><div><span class="intro"><span class="c-g">⏺</span> I'll refresh the token a minute before it
   expires, and retry once on a 401.
 
-<span class="c-g">⏺</span> <b>Update</b>(src/auth/session.ts)
-  <span class="c-f">⎿</span>  Updated with 6 additions
-     <span class="c-f">42</span>   const exp = token.expiresAt
-     <span class="c-f">43</span> <span class="c-r">-</span> if (Date.now() &gt; exp) {
-     <span class="c-f">43</span> <span class="c-g">+</span> if (Date.now() &gt; exp - 60_000) {
-     <span class="c-f">44</span>     await refresh()
+</span><span class="c-g">⏺</span> <b>Update</b>(src/auth/session.ts)
+  <span class="c-f">⎿</span>  Added 1 line, removed 1 line
+  <span class="c-f">42</span>   const exp = token.expiresAt
+  <span class="c-f">43</span> <span class="c-r">-</span> if (now &gt; exp) {
+  <span class="c-f">43</span> <span class="c-g">+</span> if (now &gt; exp - 60_000) {
+  <span class="c-f">44</span>     await refresh()
 
-<span class="c-p">──────────────────────────────────────────</span>
+<span class="c-p">────────────────────────────────</span>
  <b>Bash command</b>
 
    pnpm test src/auth
    <span class="c-f">Run the auth tests</span>
 
  Do you want to proceed?
- <span class="c-p">❯ 1. Yes</span>
-   2. Yes, and don't ask again
-   3. No
+<span class="c-p">❯ 1. Yes</span>
+  2. Yes, and don't ask again
+  3. No
 </div></div>
             <div class="keys">
-              <span><svg><use href="#i-keys"/></svg></span><span id="key1">1</span><span>2</span><span>3</span><span>/</span>
-              <span class="ship"><svg><use href="#i-ship"/></svg>Ship it</span><span><svg><use href="#i-more"/></svg></span>
+              <span>Enter</span><span>Esc</span><span id="key1">1</span><span>2</span><span>3</span><span>↑</span>
+              <span>↓</span><span>Tab</span><span>⇧←</span><span>⇧→</span><span>y</span><span>n</span>
             </div>
-            <div class="reply"><svg><use href="#i-photo"/></svg><div class="row">Answer…<svg class="end" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></div></div>
+            <div class="toolbar"><span class="active"><svg aria-hidden="true"><use href="#i-keyboard"/></svg></span><span>/</span><span class="ship"><svg aria-hidden="true"><use href="#i-rocket"/></svg> Ship it</span><span><svg aria-hidden="true"><use href="#i-more"/></svg></span></div>
+            <div class="reply"><span class="icon"><svg aria-hidden="true"><use href="#i-photos"/></svg></span><div class="answer">Answer…<span><svg aria-hidden="true"><use href="#i-up"/></svg></span></div></div>
           </div>
         </div></div>
         <figcaption><span class="plate">Reply</span><br>See the agent's screen. Tap 1 to say yes, or type an answer.</figcaption>
@@ -1269,11 +1338,11 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
     </div>
 
     <dl class="dl">
-      <div><dt><span class="lamp amber"></span>New work &amp; photos</dt><dd>Type or dictate a task and attach screenshots or photos. Use the sliders to pick the harness, model, effort and machine.</dd></div>
+      <div><dt><span class="lamp amber"></span>New work &amp; photos</dt><dd>Type or dictate an issue ID, link or prompt and attach screenshots or photos. Pick a repo and use the sliders to choose the harness, model, effort and machine.</dd></div>
       <div><dt><span class="lamp blue"></span>Issues &amp; new repos</dt><dd>Pick a GitHub issue, add any notes and tap Build. Or create a new repo on your Mac and optionally on GitHub.</dd></div>
       <div><dt><span class="lamp blue"></span>Keys, replies &amp; slash</dt><dd>Enter, Esc, 1–3, arrows, y/n for permission prompts, photo replies, and a <code>/</code> picker for the agent's slash commands and skills.</dd></div>
       <div><dt><span class="lamp green"></span>Actions &amp; PR viewer</dt><dd>Ask an agent to ship, rebase, share, merge or destroy. Read the PR as GitHub renders it, with zoomable images, also on private repos.</dd></div>
-      <div><dt><span class="lamp amber"></span>Loops &amp; cleanup</dt><dd>Last result, cost and next run. Run a template once, pause a loop or draft a new one with Claude. Clean up merged worktrees across all repos.</dd></div>
+      <div><dt><span class="lamp amber"></span>Loops &amp; cleanup</dt><dd>Check the prompt, last result, cost and next run. Run a template once in any repo, set a schedule or pause a loop. Clean up merged worktrees across all repos.</dd></div>
       <div><dt><span class="lamp green"></span>Merged PRs feed</dt><dd>See your newest merged PRs across every repo, so work that auto-merged while you were away is always easy to find.</dd></div>
       <div><dt><span class="lamp green"></span>Share sheet &amp; Siri</dt><dd>A Shortcut starts work right from the Linear, Sentry or GitHub app on your phone.</dd></div>
       <div><dt><span class="lamp blue"></span>Digest, Ask &amp; Smoke</dt><dd>Read the morning summary with PR screenshots, ask questions about your code, and inspect post-deploy Smoke results.</dd></div>
@@ -1605,23 +1674,23 @@ function onView(el, fn, threshold = .3) {
   io.observe(el);
 }
 
-// Lay out the phone before scrolling to the demo. Only the animation waits for it.
-const stage = $("#screens .stage");
-const heroPhone = $("#phone .dashboard").cloneNode(true);
-heroPhone.querySelector(".task").textContent = "";
-heroPhone.querySelector(".repo-name").textContent = "Auto";
-heroPhone.querySelector(".findings").remove();
-heroPhone.querySelector(".new .age").textContent = "Just now";
-function showHeroAgent(started) {
-  heroPhone.querySelector(".agent.new").hidden = !started;
-  heroPhone.querySelector(".total").textContent = started ? 4 : 3;
-  heroPhone.querySelectorAll(".working-count").forEach(n => n.textContent = started ? 2 : 1);
+// Both previews use the same dashboard. In the first one ENG-123
+// arrives with the workspace, before the reviewer has any findings.
+const hero = $("#heroPhone");
+hero.append($("#phone .pa").cloneNode(true));
+hero.querySelector(".task").textContent = "";
+hero.querySelector(".repo-name").textContent = "Auto";
+hero.querySelector(".findings").remove();
+hero.querySelector(".arrival time").textContent = "Just now";
+function showArrival(started) {
+  hero.querySelector(".arrival").hidden = !started;
+  hero.querySelector(".total").textContent = started ? 4 : 3;
+  hero.querySelectorAll(".running").forEach(n => n.textContent = started ? 2 : 1);
 }
-showHeroAgent(false);
-stage.append(heroPhone);
+showArrival(false);
 
-// The terminal starts an agent, and Herdr's sidebar and the phone pick it up.
-onView(stage, async () => {
+// two screens: the terminal starts an agent, and Herdr's sidebar and the phone pick it up.
+onView($("#screens .stage"), async () => {
   const term = $("#heroTerm");
   const lines = [
     ["$ hagos ENG-123", 200],
@@ -1640,6 +1709,7 @@ onView(stage, async () => {
   const side = $("#heroSide");
   for (;;) {
     side.querySelectorAll(".new").forEach(n => n.remove());
+    showArrival(false);
     await sleep(500);
     await play(term, lines, {});
     const ws = document.createElement("div");
@@ -1647,10 +1717,9 @@ onView(stage, async () => {
     ws.innerHTML = `<span class="d working"></span>eng-123`;
     side.append(ws);
     await sleep(500);
-    showHeroAgent(true);
+    showArrival(true);
     if (calm) return;
     await sleep(6500);
-    showHeroAgent(false);
   }
 }, .25);
 
@@ -1867,18 +1936,24 @@ onView($("#talkTerm"), () => {
 
 // phone: the task box types, the 1 key gets pressed, a notification drops in.
 onView($("#phone"), async () => {
-  const box = $("#phone .task"), key = $("#key1"), notes = $("#notes");
+  const box = $("#phone .task"), key = $("#key1"), notes = $("#notes"), ink = $("#eink");
   const tasks = ["ENG-140", "https://sentry.io/issues/4821…", "Make the empty state friendlier", "#52"];
-  if (calm) { box.textContent = tasks[0]; return; }
+  if (calm) return;
+  const themes = $("#phone .themes");
+  themes.addEventListener("change", () => {
+    if (ink.checked) box.textContent = tasks[0];
+  });
   for (let n = 0; ; n++) {
+    if (ink.checked) await new Promise(resolve => themes.addEventListener("change", resolve, { once: true }));
     const t = tasks[n % tasks.length];
-    for (let i = 1; i <= t.length; i++) { box.textContent = t.slice(0, i); await sleep(55); }
+    for (let i = 1; i <= t.length && !ink.checked; i++) { box.textContent = t.slice(0, i); await sleep(55); }
     await sleep(900);
-    key.classList.add("hit"); await sleep(180); key.classList.remove("hit");
+    if (ink.checked) continue;
+    key.classList.add("hit"); await sleep(260); key.classList.remove("hit");
     const first = notes.firstElementChild;
     first.classList.remove("in"); void first.offsetWidth; first.classList.add("in");
     await sleep(2400);
-    for (let i = t.length; i >= 0; i--) { box.textContent = t.slice(0, i); await sleep(18); }
+    for (let i = t.length; i >= 0 && !ink.checked; i--) { box.textContent = t.slice(0, i); await sleep(18); }
     await sleep(300);
   }
 }, .15);

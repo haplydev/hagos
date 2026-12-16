@@ -1337,8 +1337,10 @@ func (a *app) launchHere(task Task) error {
 	return nil
 }
 
+var uniqueTail = regexp.MustCompile(`-[a-z]{2}[0-9]{2}$`)
+
 // uniqueSuffix is "-" and 2 letters and 2 digits (-ab12). The shape is
-// fixed so agentBaseName and taskless know it from a word like -flow.
+// fixed so uniqueTail, agentBaseName and taskless know it from a word like -flow.
 func uniqueSuffix() string {
 	l := func() byte { return 'a' + byte(rand.IntN(26)) }
 	d := func() byte { return '0' + byte(rand.IntN(10)) }
