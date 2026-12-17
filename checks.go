@@ -24,6 +24,7 @@ type checkCommit struct {
 	Commit struct {
 		OID    string `json:"oid"`
 		Rollup struct {
+			State    string `json:"state"`
 			Contexts struct {
 				PageInfo struct {
 					HasNextPage bool `json:"hasNextPage"`

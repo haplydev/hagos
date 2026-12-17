@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -76,53 +76,97 @@ type mergeFacts struct {
 	findings  string          // the last review's findings on this code, "" for none
 }
 
-// blocker is why the PR must not merge now, or "" when it is settled.
-func (f mergeFacts) blocker() string {
+// A reason goes to the watch log. Only a wait with a next step needs
+// the owner. Give an unexplained GitHub block time to clear on its own.
+type mergeBlock struct {
+	reason, next string
+	after        time.Duration
+}
+
+const (
+	githubBlockDelay = 15 * time.Minute
+	mergeWaitStale   = 3 * feedbackEvery // allow a missed fetch
+)
+
+// blocker is why the PR must not merge now, or the zero value when settled.
+func (f mergeFacts) blocker() mergeBlock {
 	// With auto_fix_checks we also know about optional checks, even if
 	// the PR's merge state already says CLEAN.
 	if failed, pending := f.pull.failedChecks(); pending {
-		return "checks are still running"
+		return mergeBlock{reason: "checks are still running"}
 	} else if len(failed) > 0 {
-		return config.Plural(len(failed), "check") + " failed"
+		// Give auto_fix_checks a turn before asking the owner.
+		return mergeBlock{reason: config.Plural(len(failed), "check") + " failed",
+			next: "Check the failures and ask the agent to fix them.", after: feedbackEvery}
 	}
 	switch {
 	case f.pull.IsDraft:
-		return "it is a draft"
+		return mergeBlock{reason: "it is a draft", next: "Mark the PR ready for review."}
 	case f.feedback > 0:
-		return "the agent has not had all PR comments"
+		return mergeBlock{reason: "the agent has not had all PR comments"}
 	case f.agentBusy:
-		return "the agent is not done"
+		return mergeBlock{reason: "the agent is not done"}
 	case f.prAhead:
-		return "the PR has commits the worktree does not have (Update branch on GitHub?): pull them"
+		return mergeBlock{reason: "the PR has new commits, possibly from Update branch on GitHub",
+			next: "Ask the agent to pull them into the worktree."}
 	case f.head != f.pull.HeadRefOid:
-		return "the branch has commits that are not pushed"
+		return mergeBlock{reason: "the branch has commits that are not pushed", next: "Ask the agent to run hagos ship."}
 	case f.dirty:
-		return "the worktree has uncommitted changes"
+		return mergeBlock{reason: "the worktree has uncommitted changes", next: "Review the changes with the agent before shipping."}
 	case f.replies:
-		return "the agent's replies to PR comments are not posted yet"
+		return mergeBlock{reason: "the agent's replies to PR comments are not posted yet", next: "Ask the agent to run hagos ship to post them."}
 	case f.reviewDue:
-		return "a review is running or due"
+		return mergeBlock{reason: "a review is running or due"}
 	case f.findings != "":
-		return "the last review found " + f.findings
-	case f.pull.MergeStateStatus != "CLEAN" && f.pull.MergeStateStatus != "HAS_HOOKS":
-		// Checks running or failed, threads unresolved, conflicts, ...
-		return "GitHub cannot merge it yet (" + strings.ToLower(f.pull.MergeStateStatus) + ")"
+		return mergeBlock{reason: "the last review found " + f.findings, next: "Ask the agent to address the findings."}
+	case f.pull.MergeStateStatus == "CLEAN" || f.pull.MergeStateStatus == "HAS_HOOKS":
+		return mergeBlock{}
 	}
-	return ""
+	switch f.pull.MergeStateStatus {
+	case "DIRTY":
+		return mergeBlock{reason: "the PR has merge conflicts", next: "Ask the agent to resolve the conflicts."}
+	case "BEHIND":
+		return mergeBlock{reason: "the PR is behind its base branch", next: "Ask the agent to merge the base branch and ship."}
+	}
+	// Without auto_fix_checks, the rollup can explain a GitHub block.
+	// It does not change what Hagos merges.
+	if len(f.pull.Commits.Nodes) > 0 {
+		switch f.pull.Commits.Nodes[0].Commit.Rollup.State {
+		case "PENDING", "EXPECTED":
+			return mergeBlock{reason: "checks are still running"}
+		case "FAILURE", "ERROR":
+			return mergeBlock{reason: "PR checks failed", next: "Check the failures and ask the agent to fix them."}
+		}
+	}
+	state := config.FirstNonEmpty(f.pull.MergeStateStatus, "UNKNOWN")
+	return mergeBlock{reason: "GitHub cannot merge it yet (" + strings.ToLower(state) + ")",
+		next: "Check the merge requirements on GitHub.", after: githubBlockDelay}
 }
 
 // Per worktree path, only for prFeedback's goroutine (under feedbackRunning):
 var (
-	// mergeTried is the PR commit GitHub refused to merge (or the setup
-	// cannot merge): not tried again until the next push.
-	mergeTried = map[string]string{}
+	// A refusal is final until the next push. Keep why for the phone, too.
+	mergeTried = map[string]mergeRefusal{}
 	// mergeTold is the PR commit you were told a merge failed for. An error
 	// that may pass (network, GitHub 5xx) is tried again at the next fetch,
 	// but told only once.
 	mergeTold = map[string]string{}
-	// mergeWait is why a marked PR waits, as last printed to the watch log.
-	mergeWait = map[string]string{}
 )
+
+type mergeRefusal struct {
+	url, head, reason string
+}
+
+// prFeedback is the only writer. The phone reads immutable observations
+// without taking feedbackRunning, which can be held across many gh calls.
+var mergeWait sync.Map // worktree path → mergeObservation
+
+type mergeObservation struct {
+	url, branch, head, pane string
+	number                  int
+	block                   mergeBlock
+	since, at               time.Time // first and latest observation of this wait
+}
 
 // mergeError is a failed merge. final: GitHub refused, or the repo cannot
 // merge this way; trying again before the next push does not help.
@@ -137,19 +181,28 @@ func (e *mergeError) Error() string { return e.msg }
 // pull was fetched just now; feedback is what the agent has not had of it.
 // It tells whether it merged.
 func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback, author *mux.Agent, settled bool, feedback int) bool {
-	if markedForMerge(t.path) != url || mergeTried[t.path] == pull.HeadRefOid {
+	if markedForMerge(t.path) != url || pull.HeadRefOid == "" {
+		mergeWait.Delete(t.path)
+		return false
+	}
+	w := mergeObservation{url: url, number: pull.Number, branch: t.branch, head: pull.HeadRefOid}
+	if author != nil {
+		w.pane = author.PaneID
+	}
+	if tried := mergeTried[t.path]; tried.url == url && tried.head == w.head {
+		w.refused(t.path, tried.reason)
 		return false
 	}
 	// First what GitHub and the agent say, so git runs only when that is
 	// settled: not every minute while CI runs.
 	f := mergeFacts{pull: pull, feedback: feedback, agentBusy: author != nil && !settled, head: pull.HeadRefOid}
-	if a.mergeWaits(t, label, f.blocker()) {
+	if w.mergeWaits(t.path, label, f.blocker()) {
 		return false
 	}
-	f.head, _ = git.Run(t.path, "rev-parse", "HEAD")
+	f.head, _ = git.RunCtx(t.path, "rev-parse", "HEAD")
 	if f.head != pull.HeadRefOid {
 		// Not an ancestor of HEAD (or not here at all): pushed by someone else.
-		_, err := git.Run(t.path, "merge-base", "--is-ancestor", pull.HeadRefOid, "HEAD")
+		_, err := git.RunCtx(t.path, "merge-base", "--is-ancestor", pull.HeadRefOid, "HEAD")
 		f.prAhead = err != nil
 	}
 	f.dirty = len(changedFiles(t)) > 0
@@ -159,15 +212,16 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	if state := reviewState(t, false); strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings") {
 		f.findings = state
 	}
-	if a.mergeWaits(t, label, f.blocker()) {
+	if w.mergeWaits(t.path, label, f.blocker()) {
 		return false
 	}
-	delete(mergeWait, t.path) // if it waits again after this try, say so again
+	mergeWait.Delete(t.path)
 	name := filepath.Base(t.path)
 	method, err := mergePR(t.path, url, pull)
 	if err != nil {
 		if me, ok := errors.AsType[*mergeError](err); ok && me.final {
-			mergeTried[t.path] = pull.HeadRefOid
+			mergeTried[t.path] = mergeRefusal{url, w.head, me.msg}
+			w.refused(t.path, me.msg)
 		}
 		if mergeTold[t.path] != pull.HeadRefOid {
 			mergeTold[t.path] = pull.HeadRefOid
@@ -184,18 +238,35 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	return true
 }
 
-// mergeWaits prints why a marked PR waits to the watch log, when the
-// reason changes, so a PR that waits for long says why. It tells whether
-// there is a reason.
-func (a *app) mergeWaits(t *target, label, reason string) bool {
-	if reason == "" {
+func (w mergeObservation) refused(path, reason string) {
+	w.block = mergeBlock{reason: config.Truncate(reason, 400), next: "Check the PR and merge it on GitHub."}
+	w.record(path, time.Now())
+}
+
+// mergeWaits records every observation but logs only changes. A clear
+// first pass still has to check the worktree before clearing a wait.
+func (w mergeObservation) mergeWaits(path, label string, block mergeBlock) bool {
+	if block.reason == "" {
 		return false
 	}
-	if reason != mergeWait[t.path] {
-		fmt.Printf("%s  %s: not merged yet: %s\n", time.Now().Format("15:04:05"), label, reason)
-		mergeWait[t.path] = reason
+	w.block = block
+	now := time.Now()
+	if w.record(path, now) {
+		fmt.Printf("%s  %s: not merged yet: %s\n", now.Format("15:04:05"), label, block.reason)
 	}
 	return true
+}
+
+func (w mergeObservation) record(path string, now time.Time) bool {
+	prev, _ := mergeWait.Load(path)
+	old, _ := prev.(mergeObservation)
+	w.since, w.at = now, now
+	if old.url == w.url && old.head == w.head && old.branch == w.branch && old.pane == w.pane &&
+		old.block == w.block && now.Sub(old.at) <= mergeWaitStale {
+		w.since = old.since
+	}
+	mergeWait.Store(path, w)
+	return old.url != w.url || old.block.reason != w.block.reason
 }
 
 // mergePR merges a PR GitHub says can merge (CLEAN), but only the commit
@@ -226,9 +297,7 @@ func mergePR(dir, url string, pull *ghPullFeedback) (string, error) {
 	const mutation = `mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!) {
   mergePullRequest(input: {pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head}) { clientMutationId }
 }`
-	cmd := exec.Command("gh", "api", "graphql", "-f", "query="+mutation, "-f", "id="+pull.ID, "-f", "method="+method, "-f", "head="+pull.HeadRefOid)
-	cmd.Dir = dir
-	if out, err := cmd.Output(); err != nil {
+	if out, err := ghOutput(dir, "api", "graphql", "-f", "query="+mutation, "-f", "id="+pull.ID, "-f", "method="+method, "-f", "head="+pull.HeadRefOid); err != nil {
 		return "", &mergeError{msg: strings.TrimSpace(strings.TrimPrefix(git.GHError(err), "gh:")), final: refused(out)}
 	}
 	return strings.ToLower(method), nil

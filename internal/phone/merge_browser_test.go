@@ -1,0 +1,39 @@
+package phone
+
+import "testing"
+
+func TestNeedsYouStalledMerge(t *testing.T) {
+	testMobilePage(t, mobileStub+`<script>
+const stalled={...agent, name:"behind", status:"idle", machine:"mac", prNumber:319,
+  mergeWait:{since:new Date(Date.now()-22*60000).toISOString(),
+    reason:"The PR has new commits",next:"Pull them into the worktree."}};
+state.agents=[stalled, {...agent, name:"quiet", pane:"w2", status:"done", prNumber:18}];
+</script>`, mobileHelpers+`
+    await until(()=>$(".agent"),"agents");
+    await click(".filters .blocked");
+    check($(".filters .blocked span").textContent==="1"&&document.title==="(1) Hagos","idle merge missing from Needs you");
+    check(document.querySelectorAll(".agent").length===1&&$(".status.idle"),"wrong agents or lost real status");
+    check($(".repoName").textContent===repo&&!$(".group.quiet")&&$(".counts .blocked"),"repo still quiet");
+    const text=$("#agents").textContent;
+    for(const part of ["mac","#319","22m","The PR has new commits","Pull them into the worktree."]){
+      check(text.includes(part),"missing "+part+" in "+text);
+    }
+    for(const sel of ["#home",".wrap","#agents .card",".mergeWait"]){
+      check($(sel).scrollWidth<=$(sel).clientWidth+1,"horizontal overflow "+sel);
+    }
+    check($(".agent").hash==="#a/w1%3Ap1%40mac","wrong agent link");
+    await click('#agents a[href="#a/w1%3Ap1%40mac/pr"]');
+    await until(()=>$("#prText")?.textContent==="Hello","PR");
+    await click("#prBack");
+    await until(()=>!$("#prView"),"back from PR");
+    stalled.status="blocked";
+    window.dispatchEvent(new Event("online"));
+    await until(()=>$(".status.blocked"),"blocked agent");
+    check($(".filters .blocked span").textContent==="1","counted the same agent twice");
+    delete stalled.mergeWait;
+    stalled.status="working";
+    window.dispatchEvent(new Event("online"));
+    await until(()=>$("#agents").textContent.includes("All caught up"),"wait to clear");
+    check($(".filters .blocked span").textContent==="0"&&document.title==="Hagos","stale count");
+`+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
+}

@@ -117,14 +117,14 @@ func saveFeedback(worktree string, st feedbackState) {
 
 var prURLPath = regexp.MustCompile(`github\.com/([^/]+)/([^/]+)/pull/([0-9]+)`)
 
-const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comments: Boolean!, $checks: Boolean!, $endCursor: String) {
+const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comments: Boolean!, $rollup: Boolean!, $checks: Boolean!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $n) {
-      id author { login } isDraft state headRefName
+      id number author { login } isDraft state headRefName
       mergeable mergeStateStatus baseRefName headRefOid
       repository { squashMergeAllowed rebaseMergeAllowed }
-      commits(last: 1) @include(if: $checks) { nodes { commit {
-        oid statusCheckRollup { contexts(first: 100, after: $endCursor) {
+      commits(last: 1) @include(if: $rollup) { nodes { commit {
+        oid statusCheckRollup { state contexts(first: 100, after: $endCursor) @include(if: $checks) {
           pageInfo { hasNextPage endCursor }
           nodes {
             ... on CheckRun { name status conclusion url }
@@ -156,6 +156,7 @@ type ghNote struct {
 
 type ghPullFeedback struct {
 	ID          string `json:"id"`
+	Number      int    `json:"number"`
 	State       string `json:"state"`
 	HeadRefName string `json:"headRefName"`
 	Commits     struct {
@@ -194,7 +195,7 @@ type ghPullFeedback struct {
 }
 
 type feedbackFields struct {
-	comments, checks bool
+	comments, checks, merge bool
 }
 
 func fetchPullFeedback(dir, prURL string, fields feedbackFields) (*ghPullFeedback, error) {
@@ -203,11 +204,12 @@ func fetchPullFeedback(dir, prURL string, fields feedbackFields) (*ghPullFeedbac
 		return nil, fmt.Errorf("not a GitHub pull request: %s", prURL)
 	}
 	args := []string{"api", "graphql", "-f", "query=" + feedbackQuery, "-f", "owner=" + m[1], "-f", "repo=" + m[2], "-F", "n=" + m[3],
+		"-F", "rollup=" + strconv.FormatBool(fields.merge || fields.checks),
 		"-F", "comments=" + strconv.FormatBool(fields.comments), "-F", "checks=" + strconv.FormatBool(fields.checks)}
 	if fields.checks {
 		args = append(args, "--paginate")
 	}
-	out, err := ghRead(dir, args...)
+	out, err := ghOutput(dir, args...)
 	if err != nil {
 		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return nil, fmt.Errorf("gh api graphql: %s", strings.TrimSpace(string(ee.Stderr)))
@@ -341,7 +343,7 @@ func mayPush(dir, slug, login string) bool {
 // admin, write (maintain too), read (triage too) or none. Only someone who
 // may push to the repo can ask.
 var askPermission = func(dir, slug, login string) (string, error) {
-	out, err := ghRead(dir, "api", "repos/"+slug+"/collaborators/"+login+"/permission", "--jq", ".permission")
+	out, err := ghOutput(dir, "api", "repos/"+slug+"/collaborators/"+login+"/permission", "--jq", ".permission")
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -809,11 +811,24 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			return
 		}
 		live := map[string]bool{}
+		// Retain waits only for the same open, marked PR. A review or
+		// the author can start work even between two GitHub fetches.
+		type watchedPR struct {
+			url, head string
+			busy      bool
+		}
+		watching := map[string]watchedPR{}
 		defer func() { // worktrees that are gone
 			maps.DeleteFunc(feedbackChecks, func(path string, _ *prCheck) bool { return !live[path] })
-			for _, m := range []map[string]string{mergeTried, mergeTold, mergeWait} {
-				maps.DeleteFunc(m, func(path string, _ string) bool { return !live[path] })
-			}
+			maps.DeleteFunc(mergeTried, func(path string, _ mergeRefusal) bool { return !live[path] })
+			maps.DeleteFunc(mergeTold, func(path string, _ string) bool { return !live[path] })
+			mergeWait.Range(func(path, value any) bool {
+				pr, wait := watching[path.(string)], value.(mergeObservation)
+				if pr.url != wait.url || pr.head != wait.head || (pr.busy && wait.block.next != "") {
+					mergeWait.Delete(path)
+				}
+				return true
+			})
 		}()
 		for _, w := range wss {
 			if w.Worktree == nil || !w.Worktree.IsLinked {
@@ -826,7 +841,11 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			}
 			feedbackOn := t.cfg.PRFeedbackOn()
 			checksOn := t.cfg.FixChecksOn()
-			mergeOn := t.cfg.AutoMergeOn() && markedForMerge(t.path) != ""
+			marked := ""
+			if t.cfg.AutoMergeOn() {
+				marked = markedForMerge(t.path)
+			}
+			mergeOn := marked != ""
 			if !(feedbackOn || checksOn || mergeOn) || t.branch == "" {
 				continue
 			}
@@ -844,7 +863,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 					if watchSkips(t.path, found) {
 						continue
 					}
-					pull, err := fetchPullFeedback(t.path, found.URL, feedbackFields{comments: feedbackOn, checks: checksOn})
+					pull, err := fetchPullFeedback(t.path, found.URL, feedbackFields{comments: feedbackOn, checks: checksOn, merge: mergeOn})
 					if err != nil {
 						fmt.Printf("%s  %s: PR feedback: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
 						continue
@@ -893,8 +912,11 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			}
 			label := config.FirstNonEmpty(w.Label, filepath.Base(t.path))
 			name := filepath.Base(t.path)
-			settled := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
-				time.Since(look.since[author.PaneID+"|"+author.Kind]) >= authorSettle
+			idle := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done")
+			settled := idle && time.Since(look.since[author.PaneID+"|"+author.Kind]) >= authorSettle
+			if c.url == marked {
+				watching[t.path] = watchedPR{url: marked, head: c.pull.HeadRefOid, busy: author != nil && !idle}
+			}
 			if feedbackOn && fetched {
 				a.tellHeld(t, label, name, c.pull)
 			}
@@ -908,7 +930,9 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 					}
 				}
 			}
-			if mergeOn && fetched {
+			// Reading a reply changes done to idle and restarts authorSettle.
+			// Keep the last observation for this head until we can check again.
+			if mergeOn && fetched && (!idle || settled) {
 				// Only on what GitHub said just now, so no comment from the
 				// last minute is missed; at most once a minute.
 				waiting := len(items)

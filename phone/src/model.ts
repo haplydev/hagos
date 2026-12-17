@@ -11,10 +11,14 @@ export interface Agent {
   pr?: string;
   prNumber?: number;
   prStatus?: string;
+  mergeWait?: { reason: string; next: string; since: string };
   url?: string;
   main?: boolean;
   started?: string;
   issue?: string;
+}
+export function needsYou(a: Agent) {
+  return a.status === 'blocked' || !!a.mergeWait;
 }
 export interface Loop {
   key: string;
