@@ -15,12 +15,12 @@ func TestMergeBlocker(t *testing.T) {
 	settled := func() mergeFacts {
 		return mergeFacts{pull: &ghPullFeedback{HeadRefOid: "abc", MergeStateStatus: "CLEAN"}, head: "abc"}
 	}
-	if got := settled().blocker(); got != "" {
+	if got := settled().blocker().reason; got != "" {
 		t.Fatalf("settled PR: %q", got)
 	}
 	hooks := settled()
 	hooks.pull.MergeStateStatus = "HAS_HOOKS" // GitHub Enterprise: mergeable, with pre-receive hooks
-	if got := hooks.blocker(); got != "" {
+	if got := hooks.blocker().reason; got != "" {
 		t.Errorf("HAS_HOOKS: %q", got)
 	}
 	for _, c := range []struct {
@@ -42,7 +42,7 @@ func TestMergeBlocker(t *testing.T) {
 	} {
 		f := settled()
 		c.change(&f)
-		if got := f.blocker(); !strings.Contains(got, c.want) {
+		if got := f.blocker().reason; !strings.Contains(got, c.want) {
 			t.Errorf("blocker = %q, want %q", got, c.want)
 		}
 	}
@@ -163,6 +163,9 @@ func TestMergeIfSettled(t *testing.T) {
 	if merge(cleanPull(head), true, 0) || !strings.Contains(out, "not pushed") {
 		t.Errorf("merged, or wrong reason, with a commit that is not pushed:\n%s", out)
 	}
+	if pr := waitingPR(tg.path, tg.branch, ""); pr == nil || !strings.Contains(pr.Wait.Next, "hagos ship") {
+		t.Errorf("no next step for an unpushed commit: %+v", pr)
+	}
 	gitOut(t, tg.path, "reset", "-q", "--hard", head)
 	os.WriteFile(filepath.Join(tg.path, "c.txt"), []byte("c\n"), 0o644)
 	if merge(cleanPull(head), true, 0) || !strings.Contains(out, "uncommitted") {
@@ -185,6 +188,9 @@ func TestMergeIfSettled(t *testing.T) {
 	}
 	if markedForMerge(tg.path) != "" {
 		t.Error("the mark stays after the merge")
+	}
+	if pr := waitingPR(tg.path, tg.branch, ""); pr != nil {
+		t.Errorf("merged PR left a wait: %+v", pr)
 	}
 	if _, err := os.Stat(checkFixesFile(url)); !os.IsNotExist(err) {
 		t.Errorf("merged PR left attempt state: %v", err)
@@ -259,9 +265,9 @@ func TestRefused(t *testing.T) {
 }
 
 func forgetMerge(path string) {
-	for _, m := range []map[string]string{mergeTried, mergeTold, mergeWait} {
-		delete(m, path)
-	}
+	delete(mergeTried, path)
+	delete(mergeTold, path)
+	mergeWait.Delete(path)
 }
 
 // A failed merge is told once. When GitHub refused, or the repo cannot
@@ -304,6 +310,10 @@ func TestMergeFails(t *testing.T) {
 			}
 			if strings.Contains(out, "Merge it on GitHub") {
 				t.Errorf("told twice:\n%s", out)
+			}
+			pr := waitingPR(tg.path, tg.branch, "")
+			if (pr != nil) == c.again || (pr != nil && !strings.Contains(pr.Wait.Reason, c.want)) {
+				t.Errorf("only a final refusal should need the owner: %+v", pr)
 			}
 			if markedForMerge(tg.path) == "" {
 				t.Error("the mark went, so the next push is not merged")

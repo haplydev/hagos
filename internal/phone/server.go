@@ -48,6 +48,15 @@ type PRSummary struct {
 	Number int
 	URL    string
 	Status string
+	Head   string
+	Wait   *MergeWait
+}
+
+// MergeWait is a stalled auto-merge observed by the worktree's watch.
+type MergeWait struct {
+	Reason string    `json:"reason"`
+	Next   string    `json:"next"`
+	Since  time.Time `json:"since"`
 }
 
 // GCItem is one worktree shown in the phone's GC view.
@@ -72,6 +81,7 @@ type Deps struct {
 	DescribeWork    func(kind, title, path string) string
 	ReadTaskJSON    func(worktree string) *fleet.EventTask
 	FindPR          func(path, branch string) *PRSummary
+	WaitingPR       func(path, branch, pane string) *PRSummary
 	LostWork        func(r *git.Repo, cfg config.Config) []string
 	StartDestroy    func(self, repo string, args []string, delay string) error
 	ShowPhotos      func(h mux.Mux, ag mux.Agent, rels []string)
@@ -466,22 +476,23 @@ func (rm *Server) lookUpOwner() string {
 
 // Agent is one active agent row returned in GET /api/state.
 type Agent struct {
-	Pane        string `json:"pane"`
-	Name        string `json:"name"`
-	Repo        string `json:"repo"`
-	Branch      string `json:"branch"`
-	Kind        string `json:"kind"`
-	Status      string `json:"status"`
-	Description string `json:"description"`
-	Review      string `json:"review"`
-	URL         string `json:"url,omitempty"` // when shared on the tailnet
-	PR          string `json:"pr,omitempty"`  // the branch's pull request
-	PRNumber    int    `json:"prNumber,omitempty"`
-	PRStatus    string `json:"prStatus,omitempty"` // see PRStatus
-	Main        bool   `json:"main,omitempty"`     // runs in the repo's main checkout, so no destroy
-	Started     string `json:"started,omitempty"`  // when the agent started, RFC 3339
-	Issue       string `json:"issue,omitempty"`    // the GitHub issue it was started on: #30 or owner/name#30
-	Machine     string `json:"machine,omitempty"`  // another machine it runs on; Pane is then pane@machine
+	Pane        string     `json:"pane"`
+	Name        string     `json:"name"`
+	Repo        string     `json:"repo"`
+	Branch      string     `json:"branch"`
+	Kind        string     `json:"kind"`
+	Status      string     `json:"status"`
+	Description string     `json:"description"`
+	Review      string     `json:"review"`
+	URL         string     `json:"url,omitempty"` // when shared on the tailnet
+	PR          string     `json:"pr,omitempty"`  // the branch's pull request
+	PRNumber    int        `json:"prNumber,omitempty"`
+	PRStatus    string     `json:"prStatus,omitempty"` // see PRStatus
+	MergeWait   *MergeWait `json:"mergeWait,omitempty"`
+	Main        bool       `json:"main,omitempty"`    // runs in the repo's main checkout, so no destroy
+	Started     string     `json:"started,omitempty"` // when the agent started, RFC 3339
+	Issue       string     `json:"issue,omitempty"`   // the GitHub issue it was started on: #30 or owner/name#30
+	Machine     string     `json:"machine,omitempty"` // another machine it runs on; Pane is then pane@machine
 }
 
 func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -1041,14 +1052,33 @@ func (rm *Server) agents() ([]Agent, error) {
 					}
 					p.Review = rm.deps.ReviewState(r, cfg, reviewing[ag.WorkspaceID])
 				}
-				if pr := rm.branchPR(r.Checkout, r.Branch); pr != nil {
-					p.PR, p.PRNumber, p.PRStatus = pr.URL, pr.Number, pr.Status
+				if pr := rm.agentPR(r.Checkout, r.Branch, ag, reviewing[ag.WorkspaceID]); pr != nil {
+					p.PR, p.PRNumber, p.PRStatus, p.MergeWait = pr.URL, pr.Number, pr.Status, pr.Wait
 				}
 			}
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// agentPR joins the watch's observation with the phone's cached PR. The
+// watch may know the PR first, but never reuse a wait across a push or PR.
+func (rm *Server) agentPR(path, branch string, ag mux.Agent, reviewing bool) *PRSummary {
+	pr := rm.branchPR(path, branch)
+	if rm.deps.WaitingPR == nil || reviewing || (ag.AgentStatus != "idle" && ag.AgentStatus != "done") {
+		return pr
+	}
+	wait := rm.deps.WaitingPR(path, branch, ag.PaneID)
+	if pr == nil {
+		return wait
+	}
+	if wait == nil || pr.URL != wait.URL || pr.Head != wait.Head || pr.Status == "closed" || pr.Status == "merged" {
+		return pr
+	}
+	summary := *pr
+	summary.Wait = wait.Wait
+	return &summary
 }
 
 // branchPR is the branch's newest PR, or nil. gh is slow, so it answers

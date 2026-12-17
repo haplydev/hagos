@@ -931,6 +931,31 @@ button.primary,
 .agent .kind {
   margin-top: 2px;
 }
+.mergeWait {
+  display: grid;
+  gap: 5px;
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--signal) 8%, transparent);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.mergeWait .line {
+  gap: 4px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.mergeWait time {
+  margin-left: auto;
+  color: var(--dim);
+  font-weight: 460;
+}
+.mergeWait:active {
+  background: var(--soft);
+}
 .desc {
   font-size: 14px;
   line-height: 1.4;

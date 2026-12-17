@@ -68,6 +68,8 @@ It does not turn on GitHub's auto-merge: that merged as soon as the checks passe
 
 While a marked PR waits, the watch output (`hagos watch`) says why, each time the reason changes. When a merge fails, it tells you why, once; when GitHub refused, it tries again after the next push, and when GitHub did not answer, hit a rate limit or a timeout, or said to try again, at the next look. The PR stays open. With `auto_ship` too, the agent opens the PR and Hagos merges it without anyone looking at it, unless branch protection requires an approving review.
 
+The [phone app](local-names-and-phone.md#phone) shows stalled merges under **Needs you**. If someone clicks **Update branch** on GitHub, for example, the watch may find that the worktree needs to pull the new commits. It reports that as soon as it sees it. Running checks and reviews stay quiet. If GitHub blocks a merge without a clear reason, the watch waits until it sees the same block on the same commit for 15 minutes. The notice clears when work resumes or the PR closes. Restarting the watch resets the timer.
+
 ## Autonomy
 
 `autonomy` is the most unattended work may do in a repo: an agent that ships by itself, a loop, a plugin, the watch service. It is a ceiling over the other settings, which still say whether a thing runs:

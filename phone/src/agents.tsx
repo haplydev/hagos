@@ -31,6 +31,7 @@ import {
   ago,
   agentLink,
   int,
+  needsYou,
   statuses,
   statusOf,
   store,
@@ -123,7 +124,7 @@ export function Status({ status }: { status: string }) {
 }
 
 function AgentRow({ agent: a }: { agent: Agent }) {
-  return (
+  const row = (
     <a href={agentLink(a.pane)} className={`agent row ${statusOf(a.status)}`}>
       <div className="fill">
         <div className="line">
@@ -156,6 +157,27 @@ function AgentRow({ agent: a }: { agent: Agent }) {
       </div>
       <LuChevronRight className="chevron" />
     </a>
+  );
+  const wait = a.mergeWait;
+  if (!wait) {
+    return row;
+  }
+  return (
+    <div>
+      {row}
+      <a className="mergeWait" href={`${agentLink(a.pane)}/pr`}>
+        <strong className="line blocked">
+          <LuGitMerge /> Auto-merge stalled
+          <time dateTime={wait.since}>{ago(wait.since)}</time>
+        </strong>
+        <span>
+          {wait.reason} {wait.next}
+        </span>
+        <b className="line">
+          Open PR{a.prNumber ? ` #${int(a.prNumber)}` : ''} <LuChevronRight />
+        </b>
+      </a>
+    </div>
   );
 }
 function Clean() {
@@ -245,15 +267,13 @@ function RepoGroup({
   const { state, start, eink } = useHub();
   const unread = group.loops.reduce((sum, l) => sum + (l.unread || 0), 0);
   const active =
-    group.agents.some(
-      (a) => a.status === 'working' || a.status === 'blocked',
-    ) ||
+    group.agents.some((a) => a.status === 'working' || needsYou(a)) ||
     group.loops.some((l) => l.busy > 0) ||
     unread > 0;
   const totals = new Map<string, number>();
   for (const a of group.agents) {
     if (!a.main || a.status === 'blocked') {
-      const k = statusOf(a.status);
+      const k = needsYou(a) ? 'blocked' : statusOf(a.status);
       totals.set(k, (totals.get(k) || 0) + 1);
     }
   }
@@ -337,7 +357,11 @@ export function Agents() {
     return groups.get(repo)!;
   }
   for (const a of agents) {
-    if (filter !== 'all' && a.status !== filter) {
+    if (
+      filter === 'blocked'
+        ? !needsYou(a)
+        : filter !== 'all' && a.status !== filter
+    ) {
       continue;
     }
     if (
@@ -350,6 +374,8 @@ export function Agents() {
         a.kind,
         a.repo,
         a.issue,
+        a.mergeWait?.reason,
+        a.mergeWait?.next,
         a.prNumber && `#${a.prNumber}`,
       ]
         .join(' ')
@@ -389,11 +415,7 @@ export function Agents() {
   const n = agents.filter((a) => !a.main).length;
   const filters: [string, string, number?][] = [
     ['all', 'All'],
-    [
-      'blocked',
-      'Needs you',
-      agents.filter((a) => a.status === 'blocked').length,
-    ],
+    ['blocked', 'Needs you', agents.filter(needsYou).length],
     [
       'working',
       'Working',

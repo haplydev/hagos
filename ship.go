@@ -348,8 +348,8 @@ var viewer struct {
 	login string
 }
 
-// ghRead bounds the GitHub lookups shared by ship, feedback and the watch.
-func ghRead(dir string, args ...string) ([]byte, error) {
+// ghOutput bounds the GitHub calls shared by ship, feedback and the watch.
+func ghOutput(dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "gh", args...)
@@ -369,7 +369,7 @@ func viewerLogin(dir string) (string, error) {
 	if viewer.login != "" {
 		return viewer.login, nil
 	}
-	out, err := ghRead(dir, "api", "user", "--jq", ".login")
+	out, err := ghOutput(dir, "api", "user", "--jq", ".login")
 	if err != nil {
 		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("gh api user: %s", strings.TrimSpace(string(ee.Stderr)))
@@ -418,7 +418,7 @@ func (pr *pullRequest) status() string {
 
 // findPR returns the newest PR for a branch, or nil.
 func findPR(dir, branch string) *pullRequest {
-	out, err := ghRead(dir, "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision,isDraft,author", "--limit", "1")
+	out, err := ghOutput(dir, "pr", "list", "--head", branch, "--state", "all", "--json", "number,state,url,headRefOid,reviewDecision,isDraft,author", "--limit", "1")
 	if err != nil {
 		return nil
 	}

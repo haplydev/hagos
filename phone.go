@@ -17,6 +17,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
@@ -73,8 +76,9 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 			if pr == nil {
 				return nil
 			}
-			return &phone.PRSummary{Number: pr.Number, URL: pr.URL, Status: pr.status()}
+			return &phone.PRSummary{Number: pr.Number, URL: pr.URL, Status: pr.status(), Head: pr.HeadOid}
 		},
+		WaitingPR: waitingPR,
 		LostWork: func(r *git.Repo, cfg config.Config) []string {
 			return lostWork(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, false)
 		},
@@ -127,6 +131,30 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		Name:    fleet.LocalName,
 		Version: version,
 	})
+}
+
+// waitingPR only reads what the watch has seen. An unexplained block
+// needs a fresh observation after the grace period, not just an old timer.
+func waitingPR(path, branch, pane string) *phone.PRSummary {
+	v, ok := mergeWait.Load(path)
+	if !ok {
+		return nil
+	}
+	w := v.(mergeObservation)
+	if w.branch != branch || w.pane != pane || w.block.next == "" ||
+		w.at.Sub(w.since) < w.block.after || time.Since(w.at) > mergeWaitStale {
+		return nil
+	}
+	reason := w.block.reason
+	first, n := utf8.DecodeRuneInString(reason)
+	reason = string(unicode.ToUpper(first)) + reason[n:]
+	if !strings.HasSuffix(reason, ".") {
+		reason += "."
+	}
+	return &phone.PRSummary{
+		Number: w.number, URL: w.url, Head: w.head, Status: "open",
+		Wait: &phone.MergeWait{Reason: reason, Next: w.block.next, Since: w.since},
+	}
 }
 
 // nodeAPI is this machine's node API (see fleet.APIServer): what `hagos

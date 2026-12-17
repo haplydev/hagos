@@ -23,7 +23,10 @@ func fakeNode(t *testing.T) (*httptest.Server, *[]string) {
 		asked = append(asked, fmt.Sprintf("%s %s %s %s", r.Method, r.URL.RequestURI(), r.Header.Get("Content-Type"), body))
 		switch {
 		case r.URL.Path == "/v1/phone/api/state":
-			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","status":"blocked"},{"pane":"w9:p9","name":"far","machine":"vm-2"}]}`)
+			fmt.Fprint(w, `{"agents":[{"pane":"w1:p1","name":"eng-1","status":"blocked"},
+				{"pane":"w2:p1","name":"eng-2","status":"idle","prNumber":319,
+				 "mergeWait":{"reason":"Unpushed commits.","next":"Ship.","since":"2026-12-15T08:00:00Z"}},
+				{"pane":"w9:p9","name":"far","machine":"vm-2"}]}`)
 		case strings.HasSuffix(r.URL.Path, "/pr/file"):
 			// As a node whose answer lacks the headers (an older build, or
 			// one that was taken over): an SVG with a script.
@@ -56,8 +59,13 @@ func TestRemoteAgents(t *testing.T) {
 		agents = rm.remoteAgents() // the first call only starts the fetch
 	}
 	// vm-1 is a hub too: the agents of its other machines are not shown.
-	if len(agents) != 1 || agents[0].Pane != "w1:p1@vm-1" || agents[0].Machine != "vm-1" || agents[0].Status != "blocked" {
+	if len(agents) != 2 || agents[0].Pane != "w1:p1@vm-1" || agents[0].Machine != "vm-1" || agents[0].Status != "blocked" {
 		t.Fatalf("agents = %+v (asked %q)", agents, *asked)
+	}
+	a := agents[1]
+	if a.Pane != "w2:p1@vm-1" || a.PRNumber != 319 || a.MergeWait == nil || a.MergeWait.Next != "Ship." ||
+		a.MergeWait.Since.Format(time.RFC3339) != "2026-12-15T08:00:00Z" {
+		t.Errorf("remote merge wait: %+v", a)
 	}
 	if got := rm.machineNames(); strings.Join(got, " ") != fleet.LocalName()+" vm-1" {
 		t.Errorf("machines = %v", got)

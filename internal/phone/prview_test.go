@@ -1,6 +1,32 @@
 package phone
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/haplydev/hagos/internal/mux"
+)
+
+func TestAgentPRWait(t *testing.T) {
+	wait := &PRSummary{Number: 7, URL: "pr/7", Head: "abc", Wait: &MergeWait{Reason: "Unpushed commits."}}
+	rm := New(Deps{
+		FindPR:    func(string, string) *PRSummary { t.Error("made another PR lookup"); return nil },
+		WaitingPR: func(string, string, string) *PRSummary { return wait },
+	})
+	for _, pr := range []PRSummary{
+		{URL: "pr/7", Head: "abc", Status: "approved"},
+		{URL: "pr/7", Head: "abc", Status: "closed"},
+		{URL: "pr/7", Head: "abc", Status: "merged"},
+		{URL: "pr/7", Head: "def", Status: "open"},
+		{URL: "pr/8", Head: "abc", Status: "open"},
+	} {
+		rm.prs = map[string]prCache{"work": {pr: &pr, checked: time.Now()}}
+		got := rm.agentPR("work", "feat", mux.Agent{AgentStatus: "done"}, false)
+		if got.Status != pr.Status || (got.Wait != nil) != (pr.Status == "approved") || pr.Wait != nil {
+			t.Errorf("watch and cached PR disagreed: got %+v, cache %+v", got, pr)
+		}
+	}
+}
 
 func TestProxyRepoFiles(t *testing.T) {
 	const base = "api/agents/p1/pr/file"

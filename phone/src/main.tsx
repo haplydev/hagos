@@ -39,7 +39,14 @@ import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
 import { Composer } from './composer';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
 import { Jobs, LoopSheet, LoopPromptSheet } from './loops';
-import { store, type Hub, type Loop, type Repeat, type Start } from './model';
+import {
+  needsYou,
+  store,
+  type Hub,
+  type Loop,
+  type Repeat,
+  type Start,
+} from './model';
 import { follow, navigate, route, useHash } from './navigation';
 import { Bell } from './notifications';
 import {
@@ -195,7 +202,7 @@ function App({
   );
   const data = state.data || empty;
   const archive = useArchive(visible);
-  const waiting = data.agents.filter((a) => a.status === 'blocked').length;
+  const waiting = data.agents.filter(needsYou).length;
   useEffect(() => {
     document.title = waiting ? `(${waiting}) Hagos` : 'Hagos';
   }, [waiting]);
