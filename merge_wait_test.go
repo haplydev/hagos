@@ -100,13 +100,14 @@ esac
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { forgetMerge(wt); delete(feedbackChecks, wt) })
+	var since map[string]time.Time
 	look := func(fresh bool) {
 		if fresh {
 			delete(feedbackChecks, wt)
 		}
 		agents, _ := h.Agents()
 		a.prFeedback(wss, func() *watchLook {
-			return &watchLook{at: time.Now(), agents: agents, reviewTabs: map[string]bool{"t2": true}}
+			return &watchLook{at: time.Now(), agents: agents, since: since, reviewTabs: map[string]bool{"t2": true}}
 		})
 		feedbackRunning.Lock()
 		defer feedbackRunning.Unlock()
@@ -126,11 +127,21 @@ esac
 		}
 		return state.Agents[0]
 	}
+	h.status["t1"] = "done"
 	look(true)
 	ag := row()
-	if ag.Status != "idle" || ag.PRNumber != 319 || ag.PR != url || ag.MergeWait == nil || !strings.Contains(ag.MergeWait.Next, "pull") {
-		t.Fatalf("idle author with newer PR: %+v", ag)
+	if ag.Status != "done" || ag.PRNumber != 319 || ag.PR != url || ag.MergeWait == nil || !strings.Contains(ag.MergeWait.Next, "pull") {
+		t.Fatalf("finished author with newer PR: %+v", ag)
 	}
+	h.status["t1"] = "idle" // the user read the reply
+	since = map[string]time.Time{"p-t1|": time.Now()}
+	for _, fresh := range []bool{false, true} {
+		look(fresh)
+		if read := row(); read.Status != "idle" || read.MergeWait == nil || !read.MergeWait.Since.Equal(ag.MergeWait.Since) {
+			t.Fatalf("reading the reply reset the wait (fresh=%v): %+v", fresh, read)
+		}
+	}
+	since = nil
 	look(true)
 	if again := row().MergeWait; again == nil || !again.Since.Equal(ag.MergeWait.Since) {
 		t.Fatalf("lost the wait on refresh: %+v", again)

@@ -814,8 +814,8 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 		// Retain waits only for the same open, marked PR. A review or
 		// the author can start work even between two GitHub fetches.
 		type watchedPR struct {
-			url  string
-			busy bool
+			url, head string
+			busy      bool
 		}
 		watching := map[string]watchedPR{}
 		defer func() { // worktrees that are gone
@@ -824,7 +824,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			maps.DeleteFunc(mergeTold, func(path string, _ string) bool { return !live[path] })
 			mergeWait.Range(func(path, value any) bool {
 				pr, wait := watching[path.(string)], value.(mergeObservation)
-				if pr.url != wait.url || (pr.busy && wait.block.next != "") {
+				if pr.url != wait.url || pr.head != wait.head || (pr.busy && wait.block.next != "") {
 					mergeWait.Delete(path)
 				}
 				return true
@@ -912,10 +912,10 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			}
 			label := config.FirstNonEmpty(w.Label, filepath.Base(t.path))
 			name := filepath.Base(t.path)
-			settled := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done") &&
-				time.Since(look.since[author.PaneID+"|"+author.Kind]) >= authorSettle
+			idle := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done")
+			settled := idle && time.Since(look.since[author.PaneID+"|"+author.Kind]) >= authorSettle
 			if c.url == marked {
-				watching[t.path] = watchedPR{url: marked, busy: author != nil && !settled}
+				watching[t.path] = watchedPR{url: marked, head: c.pull.HeadRefOid, busy: author != nil && !idle}
 			}
 			if feedbackOn && fetched {
 				a.tellHeld(t, label, name, c.pull)
@@ -930,7 +930,9 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 					}
 				}
 			}
-			if mergeOn && fetched {
+			// Reading a reply changes done to idle and restarts authorSettle.
+			// Keep the last observation for this head until we can check again.
+			if mergeOn && fetched && (!idle || settled) {
 				// Only on what GitHub said just now, so no comment from the
 				// last minute is missed; at most once a minute.
 				waiting := len(items)
