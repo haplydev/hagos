@@ -49,11 +49,12 @@
 # account = "work"                # only machines with this account take this repo's work
 # api_listen = "127.0.0.1:8401"   # extra listen address on the hub (behind TLS / Tailscale Funnel) for --tunnel machines without Tailscale; not synced to nodes
 #
-# [machines.vm-1]                 # another machine, by its label in `herdr machine list`
+# [machines.vm-1]                 # label in `herdr machine list`. Use [machines.local] for this machine
 # group = "hetzner"               # --on hetzner picks the least busy of the group
 # account = "personal"            # the Claude account it uses; machine sync gives it that account's tokens
-# max_agents = 8                  # it takes no more; work goes elsewhere, or waits in the queue
-# max_working = 3                 # agents working at once (idle and done ones leave room); [machines.local] for this machine
+# max_agents = 8                  # all agents, including idle and done
+# max_working = 3                 # only agents at work
+#                                 # --on vm-1 skips both limits. So does --now unless you use --detach.
 # sleeps = true                   # a laptop: picked last
 # repos = ["myapp"]               # the repos it takes (default: all it has)
 #
