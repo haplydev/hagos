@@ -368,6 +368,7 @@ type worktreeInfo struct {
 	// The settings for the worktree's PR feedback and auto review, from the
 	// config files and the worktree's -c, as the watch service reads them.
 	AutoPRFeedback   bool     `json:"auto_pr_feedback"` // on, and autonomy is pr or more
+	AutoFixChecks    bool     `json:"auto_fix_checks"`
 	PRFeedbackBots   []string `json:"pr_feedback_bots"` // the bots whose comments count; empty: all bots
 	AutoReview       bool     `json:"auto_review"`
 	AutoReviewRounds int      `json:"auto_review_rounds"` // the most automatic rounds per branch
@@ -466,7 +467,7 @@ func (a *app) info(args []string) error {
 	in := worktreeInfo{Name: name, Machine: fleet.LocalName(), Pool: fleet.ThisPool(), Repo: t.repo.Name, Path: t.path, Branch: t.branch,
 		Base: reviewBase(t), Vars: config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name), Prompts: t.cfg.Prompts,
 		GitHub: git.RepoSlug(t.repo.Primary), Task: readTaskJSON(t.path), Autonomy: t.cfg.AutonomyLevel(), PlanGate: t.cfg.PlanGateLevel(),
-		AutoPRFeedback: t.cfg.PRFeedbackOn(), PRFeedbackBots: slices.Clone(t.cfg.PRFeedbackBots), AutoReview: t.cfg.AutoReview,
+		AutoPRFeedback: t.cfg.PRFeedbackOn(), AutoFixChecks: t.cfg.FixChecksOn(), PRFeedbackBots: slices.Clone(t.cfg.PRFeedbackBots), AutoReview: t.cfg.AutoReview,
 		AutoReviewRounds: t.cfg.AutoRounds, Reviewing: a.reviewerRunning(t), ReviewWaiting: reviewWaiting(t)}
 	if in.PRFeedbackBots == nil {
 		in.PRFeedbackBots = []string{}

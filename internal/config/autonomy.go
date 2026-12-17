@@ -71,6 +71,9 @@ func (c Config) AutoMergeOn() bool { return c.AutoMerge && c.Allows(AutonomyAuto
 // agent: auto_pr_feedback, and the level allows it.
 func (c Config) PRFeedbackOn() bool { return c.AutoPRFeedback && c.Allows(AutonomyPR) }
 
+// FixChecksOn requires the same autonomy as answering PR comments.
+func (c Config) FixChecksOn() bool { return c.AutoFixChecks && c.Allows(AutonomyPR) }
+
 // OverAutonomy lists the settings of the repo that ask for more than its
 // autonomy level, and what they do instead. hagos config and doctor
 // show them.
@@ -85,6 +88,9 @@ func (c Config) OverAutonomy() []string {
 	}
 	if c.AutoPRFeedback && !c.PRFeedbackOn() {
 		out = append(out, fmt.Sprintf("auto_pr_feedback = true is off under autonomy = %s (it needs pr)", level))
+	}
+	if c.AutoFixChecks && !c.FixChecksOn() {
+		out = append(out, fmt.Sprintf("auto_fix_checks = true is off under autonomy = %s (it needs pr)", level))
 	}
 	for _, name := range SortedKeys(c.Loops) {
 		l := c.Loops[name]

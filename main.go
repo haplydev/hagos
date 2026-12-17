@@ -205,6 +205,8 @@ Usage:
                                    and serve the local names; --install runs it
                                    at login (--uninstall); --trust trusts its
                                    https CA in your keychain (--untrust)
+                                   With auto_fix_checks = true, send failed
+                                   PR checks to the authoring agent
 
 Inside a worktree, [name] can be left out: the command uses that worktree.
 Elsewhere, leaving it out opens a picker.

@@ -35,7 +35,7 @@ const (
 	FromPRText     = "pr_text"     // hagos ship's PR text
 	FromReview     = "review"      // review findings
 	FromReviewer   = "reviewer"    // the prompt a reviewer starts with
-	FromFeedback   = "feedback"    // PR comments and merge conflicts
+	FromFeedback   = "feedback"    // PR comments, merge conflicts and failed checks
 	FromPrompt     = "prompt"      // hagos prompt (plugins too)
 	FromPhone      = "phone"       // the phone's Actions sheet and Ship it
 	FromPick       = "pick"        // notes from the element picker in the app

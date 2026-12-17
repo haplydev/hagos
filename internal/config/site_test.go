@@ -28,7 +28,7 @@ func TestSiteAutonomyText(t *testing.T) {
 		if want := level + `: "` + autonomyText[level] + `"`; !strings.Contains(site, want) {
 			t.Errorf("site/index.html does not have the text for %s: %s", level, want)
 		}
-		c := Config{Autonomy: level, AutonomyFrom: "config.toml [repos.myapp]", AutoShip: "true", AutoMerge: true, AutoPRFeedback: true}
+		c := Config{Autonomy: level, AutonomyFrom: "config.toml [repos.myapp]", AutoShip: "true", AutoMerge: true, AutoPRFeedback: true, AutoFixChecks: true}
 		if want := "(from config.toml [repos.myapp]): unattended work ${text[level]}"; !strings.HasPrefix(c.AutonomyLine(), level+" "+strings.TrimSuffix(want, "${text[level]}")) || !strings.Contains(site, want) {
 			t.Errorf("hagos config prints %q, the site builds it from %q", c.AutonomyLine(), want)
 		}

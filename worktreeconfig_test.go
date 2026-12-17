@@ -466,7 +466,7 @@ func TestPRFeedbackPerWorktree(t *testing.T) {
 	for _, p := range []string{wt, other} {
 		wss = append(wss, mux.Workspace{WorkspaceID: p, Worktree: &mux.WorkspaceWorktree{CheckoutPath: p, IsLinked: true}})
 	}
-	a.prFeedback(wss, nil, nil, nil)
+	a.prFeedback(wss, func() *watchLook { return &watchLook{} })
 	feedbackRunning.Lock() // waits for its goroutine
 	defer feedbackRunning.Unlock()
 	data, _ := os.ReadFile(log)
