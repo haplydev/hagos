@@ -833,6 +833,7 @@ button.primary:disabled {
   color: var(--dim);
   width: 18px;
 }
+/* A SegmentedControl, in the app's own look. */
 .filters {
   gap: 3px;
   padding: 3px;
@@ -841,11 +842,12 @@ button.primary:disabled {
   overflow-x: auto;
   scrollbar-width: none;
 }
-.filters button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.filters::before {
+  display: none;
+}
+.filters label {
   flex: auto;
+  flex-wrap: nowrap;
   white-space: nowrap;
   gap: 5px;
   color: var(--dim);
@@ -859,17 +861,20 @@ button.primary:disabled {
     background-color 0.18s,
     scale 0.2s var(--ease);
 }
-.filters button span {
+.filters label > span + span {
+  min-width: 0;
+  padding: 0;
+  background: none;
   font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  font-weight: inherit;
 }
-.filters button.blocked span {
+.filters .blocked > span + span {
   color: var(--blocked);
 }
-.filters button.blocked[data-count='0'] span {
+.filters .blocked.none > span + span {
   color: var(--faint);
 }
-.filters button[aria-pressed='true'] {
+.filters label[data-checked='true'] {
   color: var(--text);
   font-weight: 600;
   background: light-dark(#fff, #3b404a);
@@ -878,11 +883,11 @@ button.primary:disabled {
     0 1px 1px #16192b0f,
     inset 0 0.5px 0 light-dark(#fff, #ffffff18);
 }
-.filters button[aria-pressed='true'].blocked {
+.filters label[data-checked='true'].blocked {
   background: var(--signal);
   color: #201809;
 }
-.filters button[aria-pressed='true'].blocked span {
+.filters label[data-checked='true'].blocked > span + span {
   color: inherit;
 }
 .search {
@@ -1663,7 +1668,7 @@ body:has(dialog[open]) #home {
   .filters {
     gap: 0;
   }
-  .filters button {
+  .filters label {
     padding-inline: 4px;
     font-size: 12px;
     gap: 3px;

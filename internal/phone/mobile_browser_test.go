@@ -80,6 +80,7 @@ const mobileCheck = mobileHelpers + `
     check($("#agentCount").textContent==="1","main checkout counted");
     await click(".filters .blocked");
     check(document.querySelectorAll(".agent").length===1&&$(".agent.blocked"),"blocked filter");
+    check($(".filters").getAttribute("role")==="radiogroup"&&$(".filters .blocked input[type=radio]").checked&&document.querySelectorAll(".filters input:checked").length===1,"filters are not one radio group");
     await click(".toggle");
     check($(".toggle").ariaExpanded==="false","cannot collapse a filtered group");
     await click(".filters .all");

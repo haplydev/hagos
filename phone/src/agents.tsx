@@ -1,3 +1,4 @@
+import { Segment, SegmentedControl } from '@devmoods/ui';
 import { useState } from 'react';
 import {
   LuCheck,
@@ -470,24 +471,29 @@ export function Agents() {
           }
         />
       )}
-      <div className="filters" role="group" aria-label="Show work">
+      <SegmentedControl
+        className="filters"
+        aria-label="Show work"
+        size="s"
+        fullWidth
+        value={filter}
+        onChange={(key) => {
+          setFilter(key);
+          setTemporary(new Set());
+          haptic();
+        }}
+      >
         {filters.map(([key, title, count]) => (
-          <button
+          <Segment
             key={key}
-            aria-pressed={key === filter}
-            className={key}
-            data-count={count}
-            onClick={() => {
-              setFilter(key);
-              setTemporary(new Set());
-              haptic();
-            }}
+            value={key}
+            className={count === 0 ? `${key} none` : key}
+            count={count}
           >
             {title}
-            {count !== undefined && <span>{count}</span>}
-          </button>
+          </Segment>
         ))}
-      </div>
+      </SegmentedControl>
       <div id="agents">
         {!!templates.length && <LoopTemplates names={templates} />}
         {showLoops && !!groups.size && (
