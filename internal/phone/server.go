@@ -112,6 +112,9 @@ type Deps struct {
 	// Machines are all machines and how they are, as hagos machine list
 	// shows them, for GET /api/machines. nil: none.
 	Machines func() []MachineRow
+	// Queue is the queue (hagos queue), oldest first, for GET /api/state.
+	// nil: no queue.
+	Queue func() ([]QueueItem, error)
 	// Usage reads this machine's plan limits, as hagos usage shows them,
 	// for GET /api/usage. nil: none.
 	Usage func() []usage.PlanLimits
@@ -199,6 +202,7 @@ type Job struct {
 	Warn     []string  `json:"warnings,omitempty"` // "!!" lines from prepare and the like
 	Started  time.Time `json:"started"`
 	RepoOnly bool      `json:"repoOnly,omitempty"` // a new repo with no agent to start
+	Queue    int       `json:"queue,omitempty"`    // its number in the queue, when queued
 
 	// A new loop template that Claude writes: its name, the draft once
 	// done, and whether it is saved.
@@ -530,6 +534,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		pages = append(pages, rm.deps.Pages()...)
 	}
 	loops, templates := rm.loopState()
+	queue, queueErr := rm.queueState()
 	writeJSON(w, map[string]any{
 		"agents":        agents,
 		"repos":         rm.repoNames(),
@@ -543,6 +548,8 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"drafts":        drafts(), // ideas kept for later, newest first
 		"loops":         loops,
 		"loopTemplates": templates,
+		"queue":         queue,             // work that waits for room, oldest first
+		"queueError":    queueErr,          // why the queue could not be read; "" when it could
 		"pages":         pages,             // the phone shows a link to each
 		"machines":      rm.machineNames(), // where new work can go; none: only here
 	})
@@ -1765,7 +1772,7 @@ func StartArgs(text, repo, harnessArg, model, effort string, ship bool, isNonPro
 
 var worktreeLine = regexp.MustCompile(`(?m)^\s*worktree\s+(\S+)`)
 
-var queuedLine = regexp.MustCompile(`(?m)^Queued as #[0-9]+`)
+var queuedLine = regexp.MustCompile(`(?m)^Queued as #([0-9]+)`)
 
 // run starts the work like `hagos ...` in a terminal tab would: through
 // an interactive login shell, so prepare commands get what your shell setup
@@ -1796,8 +1803,9 @@ func (rm *Server) run(j *Job, args []string) {
 		if err != nil {
 			j.Status = "failed"
 			j.Log += "\n" + err.Error()
-		} else if queuedLine.MatchString(j.Log) {
+		} else if m := queuedLine.FindStringSubmatch(j.Log); m != nil {
 			j.Status = "queued" // waits for room; not started yet
+			j.Queue, _ = strconv.Atoi(m[1])
 		} else {
 			j.Status = "done"
 		}

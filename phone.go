@@ -123,6 +123,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		LoopRepeat:   func(id string) (phone.LoopRepeat, error) { return loopRepeat(a.cfg, id) },
 		Remotes:      remotes,
 		Machines:     pa.machineRows,
+		Queue:        phoneQueue,
 		Usage: func() []usage.PlanLimits {
 			_, limits := usage.Collect(usage.DefaultSources(), usage.CachePath())
 			return limits
