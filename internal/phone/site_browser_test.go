@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // Check both copies of the dashboard and compare the expanded keyboard
@@ -26,6 +28,15 @@ func TestSitePhoneDemo(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var kindList []string
+	for _, h := range harness.All() {
+		kindList = append(kindList, h.Kind)
+	}
+	kinds, err := json.Marshal(kindList)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
     const keys = Array.from(document.querySelectorAll("#phone .keys span"), el => el.textContent);
     check(JSON.stringify(keys) === JSON.stringify(`+string(want)+`), "wrong phone keyboard: " + keys);
@@ -35,6 +46,9 @@ func TestSitePhoneDemo(t *testing.T) {
       check(dashboard.querySelector(".filters .blocked")?.textContent === "1", "missing Needs you count in " + demo);
       check($(demo + " .section .n").textContent === "1", "agent count leaked into drafts count in " + demo);
     }
+    const kinds = `+string(kinds)+`;
+    const textKinds = Array.from(document.querySelectorAll("#heroPhone .tag, #phone .tag"), el => el.textContent).filter(k => kinds.includes(k));
+    check(!textKinds.length, "harness shown as a text tag, not its logo: " + textKinds);
     const sheet = $("#phone .sheet");
     check(sheet?.classList.contains("open") && sheet.textContent.includes("Save draft") && sheet.textContent.includes("Build"), "missing open New work sheet");
     check(!$("#heroPhone .sheet"), "hero phone kept the New work sheet");
