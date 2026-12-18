@@ -1304,7 +1304,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
               <div class="sheet-head"><b>New work</b><span class="close"><svg aria-hidden="true"><use href="#i-x"/></svg></span></div>
               <div class="compose">
                 <div class="task">ENG-140</div>
-                <div class="tools"><span class="grow"><svg aria-hidden="true"><use href="#i-repo"/></svg> <span class="repo-name">myapp</span> <svg class="chevron" aria-hidden="true"><use href="#i-down"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-sliders"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-photos"/></svg></span></div>
+                <div class="tools"><span class="grow"><svg aria-hidden="true"><use href="#i-repo"/></svg> myapp <svg class="chevron" aria-hidden="true"><use href="#i-down"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-sliders"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-photos"/></svg></span></div>
                 <div class="actions"><span><svg aria-hidden="true"><use href="#i-idea"/></svg> Save draft</span><span class="build">Build</span></div>
               </div>
               <div class="quick"><span><svg aria-hidden="true"><use href="#i-issue"/></svg> Issues</span><span><svg aria-hidden="true"><use href="#i-history"/></svg> Reuse</span><span><svg aria-hidden="true"><use href="#i-folder"/></svg> New repo</span></div>
@@ -2065,7 +2065,6 @@ onView($("#phone"), async () => {
   });
   for (let n = 0; ; n++) {
     if (ink.checked) await new Promise(resolve => themes.addEventListener("change", resolve, { once: true }));
-    if (ink.checked) continue;
     sheet.classList.remove("open");
     await sleep(1400);
     if (ink.checked) continue;
