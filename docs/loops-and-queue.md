@@ -27,7 +27,7 @@ The watch service tries queued work in order, including work from the phone app.
 - `hagos queue start 4` starts #4 now, in your terminal, also when the machine is full. `--now` does the same when you start work: `hagos --now "add dark mode"`.
 - `hagos queue rm 4` drops it (`rm --all`: all of them).
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
-- On the phone, work that went in the queue shows `Queued`.
+- The phone app shows the queue on its home page, under **Queue**, when something waits: each item's status, repo, machine, how long it has waited, and why it waits or failed. Starting and dropping items is done with `hagos queue` in a terminal.
 
 Naming a machine with `--on vm-1` or `--on local` skips both limits. With [a group, a pool or `--on any`](machines.md#where-work-goes), Hagos still checks for room. A [pool](machines.md#pools-machines-made-for-the-queue) can make a machine for waiting work.
 

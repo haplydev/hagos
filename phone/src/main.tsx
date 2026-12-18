@@ -33,7 +33,7 @@ import { Agents } from './agents';
 import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
 import { Composer, Drafts, RepoSheet } from './composer';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
-import { Jobs, LoopSheet, LoopPromptSheet } from './loops';
+import { Jobs, LoopSheet, LoopPromptSheet, Queue } from './loops';
 import {
   needsYou,
   store,
@@ -178,6 +178,7 @@ function Conn({ error }: { error?: RequestError }) {
 const empty: Hub = {
   agents: [],
   jobs: [],
+  queue: [],
   loops: [],
   loopTemplates: [],
   drafts: [],
@@ -378,6 +379,7 @@ function App({
                 <>
                   <Drafts open={compose} />
                   <Jobs />
+                  <Queue />
                   <Agents />
                   <Recent archive={archive} />
                 </>

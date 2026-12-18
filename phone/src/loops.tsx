@@ -3,6 +3,7 @@ import { useState } from 'react';
 import {
   LuArrowUpRight,
   LuChevronDown,
+  LuHourglass,
   LuLoaderCircle,
   LuPause,
   LuPlay,
@@ -610,6 +611,7 @@ export function Jobs() {
   const jobs = state.jobs.filter(
     (j) =>
       !hidden.includes(j.id) &&
+      !movedOn(j, state.queueError) &&
       (!['done', 'queued'].includes(j.status) ||
         j.warnings?.length ||
         (j.draft && !j.saved) ||
@@ -628,6 +630,72 @@ export function Jobs() {
       {jobs.map((j) => (
         <JobCard key={j.id} job={j} dismiss={() => dismiss(j.id)} />
       ))}
+    </section>
+  );
+}
+
+// movedOn tells whether a start that went in the queue is shown elsewhere:
+// in the Queue section while it waits, then under Agents once it started.
+// Its status here stays "queued", so it is hidden for good. When the queue
+// could not be read, it stays here.
+function movedOn(j: Job, queueError?: string) {
+  return j.status === 'queued' && !!j.queue && !queueError;
+}
+const queueLabels: Record<string, string> = {
+  waiting: 'Waiting',
+  starting: 'Starting',
+  failed: 'Failed',
+};
+// Queue shows the work that waits for room on a machine (hagos queue).
+export function Queue() {
+  const { state } = useHub();
+  const items = state.queue;
+  if (!items.length && !state.queueError) {
+    return null;
+  }
+  const failed = items.filter((q) => q.status === 'failed');
+  return (
+    <section id="queue">
+      <h2 className="sectionTitle">
+        <LuHourglass />
+        Queue {!!items.length && <span>{items.length}</span>}
+      </h2>
+      <Failure text={state.queueError} />
+      {!!items.length && (
+        <div className="list card">
+          {items.map((q) => (
+            <div className="queued" key={q.id} data-queue={q.id}>
+              <div className="line">
+                <strong className="fill clamp">{q.task}</strong>
+                <span
+                  className={`tag ${q.status === 'failed' ? 'danger' : ''}`}
+                >
+                  {q.status === 'starting' && (
+                    <LuLoaderCircle className="spin" />
+                  )}
+                  {queueLabels[q.status] || q.status}
+                </span>
+              </div>
+              <small>
+                {[`#${q.id}`, q.repo, q.on && `on ${q.on}`, ago(q.added)]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
+              {q.failed ? (
+                <Failure text={`Could not start: ${q.failed}`} />
+              ) : (
+                q.waits && <small className="why">Waits: {q.waits}</small>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {!!failed.length && (
+        <small className="queueHint">
+          In a terminal, hagos queue start {failed[0].id} tries again and hagos
+          queue rm {failed[0].id} drops it.
+        </small>
+      )}
     </section>
   );
 }

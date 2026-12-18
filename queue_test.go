@@ -16,6 +16,7 @@ import (
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/loop"
 	"github.com/haplydev/hagos/internal/mux"
+	"github.com/haplydev/hagos/internal/phone"
 )
 
 // agentsMux is a Mux with a fixed list of agents.
@@ -468,5 +469,33 @@ func TestQueueImportUnreadable(t *testing.T) {
 	_ = os.Remove(file)
 	if st := testQueue(t); len(st.Items) != 0 {
 		t.Errorf("queue = %+v", st.Items)
+	}
+}
+
+func TestPhoneQueue(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	if items, err := phoneQueue(); err != nil || items == nil || len(items) != 0 {
+		t.Fatalf("empty queue = %v, %v; want []", items, err)
+	}
+	added := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	if err := updateQueue(func(st *queueState) {
+		st.Last = 2
+		st.Items = []*queueItem{
+			{ID: 1, Added: added, Repo: "me/app", On: "vm-1", Task: "fix it", Args: []string{"--", "fix it"}, Waits: "vm-1 is offline", Job: "ab12"},
+			{ID: 2, Added: added, Repo: "me/app", Task: "loop audit", Loop: "me/app/audit", Failed: "no repo"},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := phoneQueue()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []phone.QueueItem{
+		{ID: 1, Added: added, Repo: "me/app", On: "vm-1", Task: "fix it", Status: "waiting", Waits: "vm-1 is offline"},
+		{ID: 2, Added: added, Repo: "me/app", Task: "loop audit", Status: "failed", Failed: "no repo"},
+	}
+	if !reflect.DeepEqual(items, want) {
+		t.Errorf("phoneQueue() = %+v\nwant %+v", items, want)
 	}
 }
