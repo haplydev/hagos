@@ -14,7 +14,7 @@ import {
 import { api, RequestError, useAction } from './api';
 import { ago, store, type Start, type Hub, type Draft } from './model';
 import { usePhotos, useTextarea } from './photos';
-import { calm, haptic } from './platform';
+import { calm } from './platform';
 import { Failure, Sheet, useHub, useUI, type Option } from './ui';
 
 const oldKinds = new Map([
@@ -169,7 +169,6 @@ function useTuning(state: Hub, main: boolean) {
             checked={ship}
             onChange={(e) => {
               setShip(e.currentTarget.checked);
-              haptic();
             }}
           >
             Open a PR when done
@@ -753,7 +752,6 @@ export function RepoSheet({ close }: { close: () => void }) {
               checked={github}
               onChange={(e) => {
                 setGithub(e.currentTarget.checked);
-                haptic();
               }}
             >
               Create a private GitHub repo too

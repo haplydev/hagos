@@ -89,6 +89,21 @@ const shellCheck = `<script>
     out.more = [...document.querySelectorAll("#sheetBox > button")].map(b => b.textContent);
     $("#sheetNo").click();
     await wait(0);
+    if (BRIDGE === "ok") {
+      // A Switch ticks once, through the app. Without the app's handler,
+      // Safari would tick too, for the input's switch attribute.
+      $(".composeShortcut").click();
+      await wait(50);
+      $("#tuneBtn").click();
+      await wait(50);
+      const before = window.__sent.length;
+      $("#ship").click();
+      await wait(50);
+      out.switchTicks = window.__sent.slice(before).map(m => m.type);
+      out.webTick = !!document.querySelector("input[switch]");
+      $("#composeSheet .close").click();
+      await wait(50);
+    }
     $("#hubs").click();
     location.hash = "#a/" + encodeURIComponent("w1:p1");
     await wait(3000);
@@ -178,6 +193,8 @@ type shellSeen struct {
 	DocHiddenPolls, DocResumePolls       int
 	DocLaterPolls                        int
 	FitsKeyboard, CanSwipe               bool
+	SwitchTicks                          []string
+	WebTick                              bool
 	Sent                                 []string
 	Hello                                *struct {
 		Version  int
@@ -303,6 +320,9 @@ func TestShellBridge(t *testing.T) {
 	}
 	if res.SW {
 		t.Error("the page set up Web Push in the iOS app")
+	}
+	if strings.Join(res.SwitchTicks, ",") != "haptic" || res.WebTick {
+		t.Errorf("toggling a Switch sent %q and web tick = %v, want one haptic through the app", res.SwitchTicks, res.WebTick)
 	}
 	if !res.FitsKeyboard || !res.CanSwipe {
 		t.Errorf("fits keyboard and ignores swipe = %v, can swipe after closing = %v", res.FitsKeyboard, res.CanSwipe)

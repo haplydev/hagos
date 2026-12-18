@@ -96,6 +96,8 @@ export async function hello() {
   }
 }
 let tick: HTMLLabelElement | undefined;
+// Also the HapticsProvider handler, so Switch and PullToRefresh tick
+// through the app too.
 export function haptic() {
   if (enabled.includes('haptic')) {
     void bridge?.postMessage({ type: 'haptic' }).catch(() => {});
