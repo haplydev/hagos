@@ -468,6 +468,7 @@ export function Composer({
                 id="saveDraft"
                 type="button"
                 variant="outlined"
+                intent="neutral"
                 startIcon={<LuLightbulb />}
                 disabled={!text.trim() || busy}
                 onClick={() => action.run(save)}

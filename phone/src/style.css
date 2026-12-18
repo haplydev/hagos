@@ -637,10 +637,10 @@ button.primary,
   box-shadow: inset 0 -1px 1px #9b52002e;
   border: 0;
 }
+/* intent="neutral", with the app's softer border. */
 #saveDraft,
 #mergedMore,
 #issuesList button[data-issue] {
-  color: var(--text);
   border-color: var(--line-strong);
 }
 #saveDraft {
