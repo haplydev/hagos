@@ -203,25 +203,44 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 }
 .pa .app { width: 366px; height: 732px; transform-origin: top left; transform: scale(calc((var(--width) - 18) / 366)); font-size: 16px; }
 .pa svg, .themes svg, .desktop svg { width: 1.25em; height: 1.25em; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.pa :where(header, .tools, .actions, .quick, .heading, .filters, .repo, .counts, .agent, .meta, .ref, .toolbar, .reply, .answer, .row, .dashboard span, header span, .keys span, .toolbar span, .reply span) { display: flex; align-items: center; gap: 6px; }
+.pa :where(header, .tools, .actions, .quick, .heading, .filters, .repo, .counts, .agent, .meta, .ref, .toolbar, .reply, .answer, .row, .home span, header span, .keys span, .toolbar span, .reply span) { display: flex; align-items: center; gap: 6px; }
 .pa .grow { flex: 1; min-width: 0; }
-.pa .dashboard { padding: 0 16px; mask-image: linear-gradient(#000 94%, transparent 98%); }
+.pa .home { position: relative; }
+.pa .dashboard { height: 100%; overflow: hidden; padding: 0 16px; mask-image: linear-gradient(#000 94%, transparent 98%); }
 .pa header { height: 56px; margin-right: -10px; gap: 2px; }
 .pa header > img { width: 29px; border-radius: 9px; }
 .pa header b { margin: 0 auto 0 7px; font-size: 21px; letter-spacing: -.8px; }
 .pa .icon { width: 44px; height: 44px; justify-content: center; font-size: 17px; color: var(--dim); }
-.pa .compose, .pa .agents { background: var(--card); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
-.pa .compose { margin-top: 12px; padding: 14px 10px 0; border-radius: 23px; box-shadow: 0 2px 4px #121b3210, 0 8px 24px #121b3204; }
-.pa .compose:has(.task:not(:empty)) { border-color: var(--signal); box-shadow: 0 0 0 3px #ffb61e21; }
-.pa .task { padding: 0 6px; height: 46px; line-height: 1.45; }
+.pa .agents, .pa .draft { background: var(--card); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+.pa .section { display: flex; align-items: center; gap: 6px; margin: 4px 0 11px; font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
+.pa .section .n { color: var(--faint); font-size: 13px; font-weight: 500; }
+.pa .draft { display: flex; align-items: center; padding: 12px 16px; line-height: 1.35; }
+.pa .draft small { display: block; margin-top: 2px; color: var(--dim); font-size: 14px; }
+.pa .draft > svg { color: var(--dim); }
+.pa .fab { position: absolute; right: 16px; bottom: 30px; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--signal); color: #18160d; box-shadow: 0 7px 26px #080c191f, 0 1px 3px #080c1920; transition: transform .2s; }
+.pa .fab svg { width: 23px; height: 23px; }
+.pa .fab.hit { transform: scale(.9); }
+.pa .sheet { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; background: light-dark(#070b1552, #00000080); opacity: 0; transition: opacity .25s; }
+.pa .sheet.open { opacity: 1; }
+.pa > .status { transition: background .25s; }
+.pa:has(.sheet.open) > .status { background: light-dark(#070b1552, #00000080); }
+.pa .panel { background: var(--card); border-top: 1px solid var(--line); border-radius: 28px 28px 0 0; box-shadow: 0 -8px 44px #0508161f; padding: 0 16px 46px; transform: translateY(100%); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
+.pa .sheet.open .panel { transform: none; }
+.pa .sheet-head { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 16px 0 6px; font-size: 21px; letter-spacing: -.02em; }
+.pa .sheet-head::before { content: ""; position: absolute; top: 7px; left: calc(50% - 18px); width: 36px; height: 4px; border-radius: 4px; background: var(--strong); }
+.pa .close { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--soft); color: var(--dim); }
+.pa .close svg { width: 18px; height: 18px; }
+.pa .compose { margin-top: 10px; padding: 14px 12px 12px; border-radius: 18px; background: var(--soft); }
+.pa .task { padding: 0 4px; height: 46px; line-height: 1.45; }
 .pa .task:empty::before { content: "Describe the outcome or paste an issue link…"; color: var(--faint); }
 .pa .task:empty ~ .actions { opacity: .64; }
-.pa .tools { margin: 6px 0 6px 7px; gap: 0; font-size: 14px; font-weight: 570; }
+.pa .tools { margin: 6px 0 8px 2px; gap: 0; font-size: 14px; font-weight: 570; }
 .pa .chevron { width: 15px; color: var(--faint); }
 .pa .actions { gap: 8px; }
-.pa .actions span { flex: 1; justify-content: center; height: 44px; border-radius: 15px; font-size: 15px; font-weight: 650; letter-spacing: -.02em; border: 1px solid var(--strong); }
+.pa .actions span { flex: 1; justify-content: center; height: 44px; border-radius: 15px; font-size: 15px; font-weight: 650; letter-spacing: -.02em; border: 1px solid var(--strong); background: var(--card); transition: transform .15s; }
 .pa .actions .build { background: var(--signal); color: #241904; border: 0; }
-.pa .quick { border-top: 1px solid var(--line); margin: 9px -10px 0; height: 47px; color: var(--dim); font-size: 13px; font-weight: 560; }
+.pa .actions .hit { transform: scale(.94); }
+.pa .quick { justify-content: center; gap: 4px; margin-top: 8px; height: 44px; color: var(--dim); font-size: 13px; font-weight: 560; }
 .pa .quick span { flex: 1; justify-content: center; }
 .pa .heading { margin: 19px -9px 8px 0; font-size: 26px; letter-spacing: -.035em; font-weight: 700; }
 .pa .total { margin-right: auto; color: var(--faint); font-size: 18px; font-weight: 520; }
@@ -289,10 +308,13 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
   --bg: white; --card: white; --soft: white; --text: black; --dim: #222; --faint: #444; --line: #777; --strong: black;
   --signal: black; --blocked: black; --working: black; --bad: black;
   .ink-only { display: flex; }
-  .compose { border-color: black; box-shadow: none; }
+  .compose { background: white; border: 1px solid var(--line); }
+  .draft > svg, .close { color: black; }
+  .panel { border: 1px solid black; box-shadow: none; }
+  .fab { background: black; color: white; box-shadow: none; }
   .filters, .tag, .keys span, .toolbar span { background: white; border: 1px solid var(--line); }
   .loop, .counts .done, .screen span { color: black; }
-  .filters .selected, .build, .toolbar .active, .toolbar .ship { background: black; color: white; }
+  .filters .selected, .actions .build, .toolbar .active, .toolbar .ship { background: black; color: white; }
   .kind { filter: grayscale(1) brightness(0); }
   .counts span::before, .spin { display: none; }
   .counts, .meta { font-size: 14px; }
@@ -373,6 +395,12 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .url svg { width: 13px; height: 13px; flex: none; color: #1a7f37; }
 .page { margin-top: 10px; border: 1px solid var(--rule); border-radius: 3px; padding: 10px; font: 600 11px var(--sans); color: var(--ink-3); display: flex; flex-direction: column; gap: 6px; background: #fff; }
 .page i { display: block; height: 7px; border-radius: 2px; background: var(--enamel-2); }
+/* The element picker (internal/proxy/pick.js) on the demo page. */
+.page { position: relative; }
+.page .picked { outline: 2px solid #8250df; outline-offset: 2px; background: #8250df1f; }
+.page .note { align-self: flex-start; display: flex; align-items: center; gap: 8px; margin: 1px 0; padding: 5px 5px 5px 9px; border: 1px solid #d0d7de; border-radius: 6px; box-shadow: 0 4px 12px #0000001f; font: 12px system-ui, sans-serif; color: #1f2328; }
+.page .note b { padding: 2px 7px; border-radius: 5px; background: #8250df; color: #fff; font-weight: 500; }
+.page .pick { position: absolute; right: 8px; bottom: 8px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #8250df; color: #fff; font: 600 11px system-ui, sans-serif; }
 .rev { border-left: 4px solid var(--amber); padding: 6px 10px; background: #fff; font: 11px/1.55 var(--mono); white-space: pre-wrap; border-radius: 0 3px 3px 0; }
 .rev b { font-size: 10px; letter-spacing: .1em; color: var(--ink-3); }
 .cmt { font: 12.5px/1.45 var(--sans); white-space: normal; border: 1px solid var(--rule); border-radius: 4px; background: #fff; overflow: hidden; }
@@ -729,6 +757,8 @@ footer .r a:hover { color: var(--amber); }
   <symbol id="i-pr" viewBox="0 0 24 24"><circle cx="6" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M6 8v13M13 5q5 0 5 5v6"/></symbol>
   <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M9 15h6"/></symbol>
   <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M8 13Q12 2 22 2q0 10-11 14Zm2-4H5l-3 4h6m7 1v5l-4 3v-6m-5 1q-3 0-3 4 4 0 4-3"/><circle cx="16" cy="8" r="1.6"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M13 21h8M21 7a3 3 0 0 0-4-4L4 16q-.6.5-.7 1L2 21.5q-.1.6.5.5l4.5-1.3q.5-.1 1-.6Z"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 21V4m-7 7 7-7 7 7"/></symbol>
 </svg>
 
@@ -963,12 +993,12 @@ footer .r a:hover { color: var(--amber); }
         <div class="cap"><b>Separate Git worktrees</b><span>No stash, no waiting. Pick Claude Code, Codex, Pi or Antigravity with <code>-H</code>, <code>-m provider/model</code> and <code>-c</code> per-worktree options.</span></div>
       </div>
       <div class="card">
-        <div class="cbar"><span>Ports &amp; local names</span><i class="lamp green"></i></div>
+        <div class="cbar"><span>Dev server &amp; notes</span><i class="lamp green"></i></div>
         <div class="demo">
           <div class="url"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>eng-123.myapp.local</div>
-          <div class="page"><span>PORT=3010 · VITE_PORT=5183</span><i style="width:72%"></i><i style="width:90%"></i><i style="width:48%"></i></div>
+          <div class="page"><span>PORT=3010 · VITE_PORT=5183</span><i style="width:72%"></i><i class="picked" style="width:90%"></i><span class="note">Too close to the title <b>Send to the agent</b></span><i style="width:48%"></i><b class="pick">2</b></div>
         </div>
-        <div class="cap"><b>Own ports and HTTPS names</b><span>Each slot moves the app's ports and publishes a <code>.local</code> HTTPS name with no <code>/etc/hosts</code> or sudo. Shared services stay put, or each worktree gets <a href="#database">its own database</a>.</span></div>
+        <div class="cap"><b>Own ports, names and notes</b><span>Each slot moves the app's ports and gets a <code>.local</code> HTTPS name with no <code>/etc/hosts</code> or sudo. In the running app, click an element and write a note. The agent gets it with the HTML, CSS and a screenshot.</span></div>
       </div>
       <div class="card">
         <div class="cbar"><span>Review</span><i class="lamp amber"></i></div>
@@ -1221,19 +1251,15 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
       <figure>
         <div class="phone" aria-hidden="true"><div class="scr pa">
           <div class="status"><span>9:41</span><svg><use href="#i-status"/></svg></div>
-          <div class="app dashboard">
+          <div class="app home"><div class="dashboard">
             <header>
               <img src="apple-touch-icon.png" alt=""><b>Hagos</b>
               <span class="icon"><svg aria-hidden="true"><use href="#i-bell"/></svg></span><span class="icon ink-only"><svg aria-hidden="true"><use href="#i-refresh"/></svg></span>
               <span class="icon light-only"><svg aria-hidden="true"><use href="#i-sun"/></svg></span><span class="icon dark-only"><svg aria-hidden="true"><use href="#i-moon"/></svg></span><span class="icon ink-only"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
               <span class="icon"><svg aria-hidden="true"><use href="#i-more"/></svg></span>
             </header>
-            <div class="compose">
-              <div class="task">ENG-140</div>
-              <div class="tools"><span class="grow"><svg aria-hidden="true"><use href="#i-repo"/></svg> <span class="repo-name">myapp</span> <svg class="chevron" aria-hidden="true"><use href="#i-down"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-sliders"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-photos"/></svg></span></div>
-              <div class="actions"><span><svg aria-hidden="true"><use href="#i-idea"/></svg> Save draft</span><span class="build">Build</span></div>
-              <div class="quick"><span><svg aria-hidden="true"><use href="#i-issue"/></svg> Issues</span><span><svg aria-hidden="true"><use href="#i-history"/></svg> Reuse</span><span><svg aria-hidden="true"><use href="#i-folder"/></svg> New repo</span></div>
-            </div>
+            <div class="section"><svg aria-hidden="true"><use href="#i-idea"/></svg> Drafts <span class="n">1</span></div>
+            <div class="draft"><div class="grow">Make the empty state friendlier<small>myapp · 1h ago</small></div><svg aria-hidden="true"><use href="#i-x"/></svg></div>
             <div class="heading">Agents <span class="total">4</span><span class="loop"><svg aria-hidden="true"><use href="#i-plus"/></svg> Add loop</span><span class="icon"><svg aria-hidden="true"><use href="#i-search"/></svg></span></div>
             <div class="filters">
               <span class="selected">All</span><span>Needs you <b class="blocked">1</b></span><span>Working <b class="running">2</b></span><span>Loops <b>1</b></span>
@@ -1272,8 +1298,21 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
               <div class="agent"><div class="row"><img class="kind" src="vendors/antigravity.svg" alt="">sentry-4x</div></div>
             </div>
           </div>
+          <span class="fab"><svg aria-hidden="true"><use href="#i-pen"/></svg></span>
+          <div class="sheet open">
+            <div class="panel">
+              <div class="sheet-head"><b>New work</b><span class="close"><svg aria-hidden="true"><use href="#i-x"/></svg></span></div>
+              <div class="compose">
+                <div class="task">ENG-140</div>
+                <div class="tools"><span class="grow"><svg aria-hidden="true"><use href="#i-repo"/></svg> myapp <svg class="chevron" aria-hidden="true"><use href="#i-down"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-sliders"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-photos"/></svg></span></div>
+                <div class="actions"><span><svg aria-hidden="true"><use href="#i-idea"/></svg> Save draft</span><span class="build">Build</span></div>
+              </div>
+              <div class="quick"><span><svg aria-hidden="true"><use href="#i-issue"/></svg> Issues</span><span><svg aria-hidden="true"><use href="#i-history"/></svg> Reuse</span><span><svg aria-hidden="true"><use href="#i-folder"/></svg> New repo</span></div>
+            </div>
+          </div>
+          </div>
         </div></div>
-        <figcaption><span class="plate">Start work</span><br>Save a draft or tap Build. Filter the list to see just the agents that need you.</figcaption>
+        <figcaption><span class="plate">Start work</span><br>Tap the pen, then Build or Save draft. Filter the list to see just the agents that need you.</figcaption>
       </figure>
 
       <figure>
@@ -1338,7 +1377,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
     </div>
 
     <dl class="dl">
-      <div><dt><span class="lamp amber"></span>New work &amp; photos</dt><dd>Type or dictate an issue ID, link or prompt and attach screenshots or photos. Pick a repo and use the sliders to choose the harness, model, effort and machine.</dd></div>
+      <div><dt><span class="lamp amber"></span>New work &amp; photos</dt><dd>The pen opens New work from anywhere on the list, and saved drafts wait at the top. Type or dictate an issue ID, link or prompt and attach screenshots or photos. Pick a repo and use the sliders to choose the harness, model, effort and machine.</dd></div>
       <div><dt><span class="lamp blue"></span>Issues &amp; new repos</dt><dd>Pick a GitHub issue, add any notes and tap Build. Or create a new repo on your Mac and optionally on GitHub.</dd></div>
       <div><dt><span class="lamp blue"></span>Keys, replies &amp; slash</dt><dd>Enter, Esc, 1–3, arrows, y/n for permission prompts, photo replies, and a <code>/</code> picker for the agent's slash commands and skills.</dd></div>
       <div><dt><span class="lamp green"></span>Actions &amp; PR viewer</dt><dd>Ask an agent to ship, rebase, share, merge or destroy. Read the PR as GitHub renders it, with zoomable images, also on private repos.</dd></div>
@@ -1723,8 +1762,7 @@ function onView(el, fn, threshold = .3) {
 // arrives with the workspace, before the reviewer has any findings.
 const hero = $("#heroPhone");
 hero.append($("#phone .pa").cloneNode(true));
-hero.querySelector(".task").textContent = "";
-hero.querySelector(".repo-name").textContent = "Auto";
+hero.querySelector(".sheet").remove();
 hero.querySelector(".findings").remove();
 hero.querySelector(".arrival time").textContent = "Just now";
 function showArrival(started) {
@@ -1875,7 +1913,7 @@ const SHOW = {
     ],
     h: "Real names, real HTTPS",
     p: "Each worktree is a name, not a port. The watch service publishes it with mDNS and sends it to the right port.",
-    li: ["No <code>/etc/hosts</code>, no sudo", "HTTPS: trust the CA once with <code>watch --trust</code>, then set <code>https = true</code>", "<code>{url}</code> in your config follows the name"],
+    li: ["No <code>/etc/hosts</code>, no sudo", "HTTPS: trust the CA once with <code>watch --trust</code>, then set <code>https = true</code>", "<code>{url}</code> in your config follows the name", "Click an element in the app, write a note, and the agent gets it with the HTML, CSS and a screenshot"],
   },
   ship: {
     lines: [
@@ -2013,27 +2051,39 @@ onView($("#talkTerm"), () => {
   play($("#talkTerm"), [...lines.map(l => [l, l.startsWith('<span class="you">') ? 500 : 260]), () => token.stop = true], token);
 });
 
-// phone: the task box types, the 1 key gets pressed, a notification drops in.
+// phone: the pen opens the New work sheet, a task types in, Build closes it,
+// the 1 key gets pressed and a notification drops in. In E Ink the sheet stays open.
 onView($("#phone"), async () => {
-  const box = $("#phone .task"), key = $("#key1"), notes = $("#notes"), ink = $("#eink");
+  const sheet = $("#phone .sheet"), box = $("#phone .task"), fab = $("#phone .fab"), build = $("#phone .build");
+  const key = $("#key1"), notes = $("#notes"), ink = $("#eink");
   const tasks = ["ENG-140", "https://sentry.io/issues/4821…", "Make the empty state friendlier", "#52"];
   if (calm) return;
+  const press = async el => { el.classList.add("hit"); await sleep(220); el.classList.remove("hit"); };
   const themes = $("#phone .themes");
   themes.addEventListener("change", () => {
-    if (ink.checked) box.textContent = tasks[0];
+    if (ink.checked) { box.textContent = tasks[0]; sheet.classList.add("open"); }
   });
   for (let n = 0; ; n++) {
     if (ink.checked) await new Promise(resolve => themes.addEventListener("change", resolve, { once: true }));
+    sheet.classList.remove("open");
+    await sleep(1400);
+    if (ink.checked) continue;
+    box.textContent = "";
+    await press(fab);
+    sheet.classList.add("open");
+    await sleep(500);
     const t = tasks[n % tasks.length];
     for (let i = 1; i <= t.length && !ink.checked; i++) { box.textContent = t.slice(0, i); await sleep(55); }
-    await sleep(900);
+    await sleep(1100);
     if (ink.checked) continue;
-    key.classList.add("hit"); await sleep(260); key.classList.remove("hit");
+    await press(build);
+    if (ink.checked) continue;
+    sheet.classList.remove("open");
+    await sleep(600);
+    await press(key);
     const first = notes.firstElementChild;
     first.classList.remove("in"); void first.offsetWidth; first.classList.add("in");
     await sleep(2400);
-    for (let i = t.length; i >= 0 && !ink.checked; i--) { box.textContent = t.slice(0, i); await sleep(18); }
-    await sleep(300);
   }
 }, .15);
 </script>
