@@ -300,6 +300,101 @@ func TestMobileWorkAndNavigation(t *testing.T) {
 	testMobilePage(t, mobileStub, mobileCheck, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
 
+func TestMobilePolishAndGestures(t *testing.T) {
+	const stub = mobileStub + `<script>
+localStorage.setItem("theme", "dark");
+state.repoDirs = ["~/dev"];
+state.drafts = [{id: 1, text: "Check alignment", repo: "other", created: new Date().toISOString()}];
+state.loops = [{key: "other/audit", repo: "other", owner: "other", name: "audit", on: true, can_run: true, schedule: "daily"}];
+const origFetch = window.fetch;
+window.fetch = async (path, opts) => {
+  if (path.startsWith("api/merged")) {
+    return new Response(JSON.stringify({
+      prs: [{title: "Merged PR", number: 10, url: "https://example.com/10", repo: "other", additions: 12, deletions: 4, mergedAt: new Date().toISOString()}],
+      next: "cursor-2",
+    }));
+  }
+  return origFetch(path, opts);
+};
+</script>`
+	const check = mobileHelpers + `
+    await until(() => $(".agent") && $(".loop"), "agents and loops");
+
+    // 1. Dark mode @devmoods/ui form controls use dark surface tokens, not pure black,
+    //    and multiline sheet fields disable the desktop resize handle.
+    await click("#tuneBtn");
+    const selectBg = getComputedStyle($("#kind")).backgroundColor;
+    check(selectBg !== "rgb(0, 0, 0)", "dark select fell back to pure black: " + selectBg);
+    await click("#newRepo");
+    await until(() => $("#repoTask"), "new repo sheet");
+    check(getComputedStyle($("#repoTask")).resize === "none", "sheet textarea still resizable");
+    check(getComputedStyle($("#repoTask")).backgroundColor !== "rgb(0, 0, 0)", "dark textarea fell back to pure black");
+
+    // 2. Sheet body pull-to-dismiss: dragging down at scrollTop=0 closes; cancelling
+    //    or starting on a form field leaves the sheet open.
+    const body = $("#repoSheet .sheetBody");
+    const sheetTouch = (type, y, target = body) => {
+      const finger = new Touch({identifier: 1, target, clientX: 160, clientY: y});
+      target.dispatchEvent(new TouchEvent(type, {touches: type === "touchend" ? [] : [finger], bubbles: true, cancelable: true}));
+    };
+    sheetTouch("touchstart", 200, $("#repoName"));
+    sheetTouch("touchmove", 360, $("#repoName"));
+    sheetTouch("touchend", 360, $("#repoName"));
+    await wait(30);
+    check($("#repoSheet")?.open, "drag on input closed the sheet");
+    sheetTouch("touchstart", 200);
+    sheetTouch("touchmove", 340);
+    body.dispatchEvent(new TouchEvent("touchcancel", {touches: []}));
+    await wait(30);
+    check($("#repoSheet")?.open, "cancelled sheet drag closed the sheet");
+    sheetTouch("touchstart", 200);
+    sheetTouch("touchmove", 350);
+    sheetTouch("touchend", 350);
+    await until(() => !$("#repoSheet"), "body drag did not close sheet");
+
+    // 3. Action sheet options do not overflow a 320px sheet body and do not shrink on press.
+    await click('#home header [aria-label="More"]');
+    await until(() => $("#sheetBox .option"), "more sheet");
+    const sheetBody = $("#sheet .sheetBody");
+    check(sheetBody.scrollWidth <= sheetBody.clientWidth + 1, "action sheet overflowed horizontally");
+    const css = $("style");
+    const origCSS = css.textContent;
+    css.textContent = origCSS.replaceAll(":active", ":focus-within") + "*{transition:none!important}";
+    const opt = $("#sheetBox .option");
+    opt.focus();
+    check(getComputedStyle(opt).scale === "none", "full-width sheet option shrank on press");
+    css.textContent = origCSS;
+    await click("#sheetNo");
+    await until(() => !$("#sheet"), "more sheet closed");
+
+    // 4. Loop chevron aligns with agent chevron in the same repo card.
+    const loopCard = $(".loop").closest(".card");
+    const agentChevron = loopCard.querySelector(".agent .chevron").getBoundingClientRect();
+    const loopChevron = loopCard.querySelector(".loopBody .chevron").getBoundingClientRect();
+    check(Math.abs(agentChevron.right - loopChevron.right) <= 1, "loop chevron misaligned with agent chevron");
+
+    // 5. Merged page Show more button is centered, not stuck on the left.
+    await click("#mergedAll");
+    await until(() => $("#mergedMore"), "merged more button");
+    const moreRect = $("#mergedMore").getBoundingClientRect();
+    const wrapRect = $("#mergedBody .wrap").getBoundingClientRect();
+    const moreCenter = (moreRect.left + moreRect.right) / 2;
+    const wrapCenter = (wrapRect.left + wrapRect.right) / 2;
+    check(Math.abs(moreCenter - wrapCenter) <= 2, "Show more button not centered: " + moreCenter + " vs " + wrapCenter);
+    await click("#mergedBack");
+    await until(() => !$("#mergedView"), "back from merged");
+
+    // 6. Expanded terminal keypad has uniform row and column gaps.
+    await click(".agent");
+    await until(() => $("#screen"), "terminal");
+    await click(".keyboardToggle");
+    const keysStyle = getComputedStyle($("#keys"));
+    check(keysStyle.rowGap === keysStyle.columnGap && parseFloat(keysStyle.rowGap) >= 5,
+      "uneven expanded keypad gaps: " + keysStyle.rowGap + " / " + keysStyle.columnGap);
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=320,640", "--force-prefers-reduced-motion")
+}
+
 func testMobilePage(t *testing.T, stub, check string, flags ...string) {
 	t.Helper()
 	testBrowserPage(t, "../../phone/index.html", stub, check, flags...)

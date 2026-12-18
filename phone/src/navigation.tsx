@@ -81,7 +81,7 @@ export function follow(event: React.MouseEvent) {
   navigate(hash);
 }
 
-const ease = 'cubic-bezier(.25,.8,.2,1)';
+const ease = 'cubic-bezier(0.32, 0.72, 0, 1)';
 let closing = false;
 export async function closePage(el: HTMLElement) {
   if (closing) {
@@ -170,7 +170,11 @@ export function Page({
         if (!dx) {
           return;
         }
-        if (!cancel && (dx > innerWidth * 0.33 || velocity > 0.45)) {
+        if (
+          !cancel &&
+          velocity >= -0.25 &&
+          (dx > innerWidth * 0.33 || (dx > 24 && velocity > 0.45))
+        ) {
           void closePage(el);
           return;
         }
@@ -225,7 +229,13 @@ export function Page({
           if (e.cancelable) {
             e.preventDefault();
           }
-          drag.velocity = (dx - drag.dx) / Math.max(1, e.timeStamp - drag.at);
+          const dt = e.timeStamp - drag.at;
+          if (dt > 0) {
+            const instant = (dx - drag.dx) / dt;
+            drag.velocity = drag.dx
+              ? drag.velocity * 0.4 + instant * 0.6
+              : instant;
+          }
           drag.at = e.timeStamp;
           drag.dx = dx;
           el.style.transform = `translateX(${dx}px)`;

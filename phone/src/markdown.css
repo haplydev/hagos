@@ -2,7 +2,7 @@
   max-width: 720px;
   margin: 0 auto;
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 .md,
@@ -33,7 +33,7 @@
   color: var(--text);
   font-weight: 700;
   text-transform: none;
-  letter-spacing: 0;
+  letter-spacing: -0.015em;
   line-height: 1.25;
 }
 .md h1 {
@@ -59,7 +59,12 @@
 }
 .md .contains-task-list {
   list-style: none;
-  padding-left: 4px;
+  padding-left: 2px;
+}
+.md input[type='checkbox'] {
+  margin-right: 6px;
+  vertical-align: -2px;
+  accent-color: var(--accent);
 }
 .md img,
 .md video {
@@ -79,11 +84,11 @@
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 .md pre {
-  padding: 10px 12px;
+  padding: 12px 14px;
   overflow: auto;
   font-size: 12.5px;
-  line-height: 1.45;
-  border-radius: 8px;
+  line-height: 1.48;
+  border-radius: 10px;
   background: var(--card);
   border: 1px solid var(--line);
 }

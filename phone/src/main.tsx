@@ -5,7 +5,6 @@ import './markdown.css';
 import './eink.css';
 import {
   createTheme,
-  convertToDarkTheme,
   LocaleProvider,
   PullToRefresh,
   Skeleton,
@@ -50,6 +49,7 @@ import {
 import { follow, navigate, route, useHash } from './navigation';
 import { Bell } from './notifications';
 import {
+  haptic,
   hello,
   switchHub,
   useHubName,
@@ -73,9 +73,36 @@ const base = {
 };
 const light = createTheme({
   ...base,
-  colors: { primary: '#273349', secondary: '#de9000' },
+  colors: {
+    primary: '#305eb6',
+    secondary: '#de9000',
+    base: '#f4f5f7',
+    surface: '#ffffff',
+    primaryText: '#171a22',
+    formsBackground: '#ffffff',
+    formsBackgroundHover: '#ffffff',
+    formsBackgroundFocus: '#ffffff',
+    formsBorder: '#d9dde5',
+    formsBorderHover: '#b8bfcc',
+    formsText: '#171a22',
+  },
 });
-const dark = convertToDarkTheme(light);
+const dark = createTheme({
+  ...base,
+  colors: {
+    primary: '#91bbff',
+    secondary: '#ffb61e',
+    base: '#101216',
+    surface: '#1b1e24',
+    primaryText: '#f5f6f9',
+    formsBackground: '#22262e',
+    formsBackgroundHover: '#272b33',
+    formsBackgroundFocus: '#272b33',
+    formsBorder: '#383d47',
+    formsBorderHover: '#4d5565',
+    formsText: '#f5f6f9',
+  },
+});
 const ink = createTheme({
   ...base,
   colors: {
@@ -343,7 +370,14 @@ function App({
               <LuEllipsis />
             </button>
           </header>
-          <PullToRefresh as="main" disabled={!home} onRefresh={refresh}>
+          <PullToRefresh
+            as="main"
+            disabled={!home}
+            onRefresh={() => {
+              haptic();
+              return refresh();
+            }}
+          >
             <div className="wrap">
               {state.error && (
                 <Failure text={state.error.message} retry={refresh} />

@@ -95,38 +95,154 @@ export function Sheet({
   description?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const drag = useRef<{ top: number; at: number } | undefined>(undefined);
-  function release(event: React.PointerEvent) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const drag = useRef<
+    { top: number; at: number; dy: number; velocity: number } | undefined
+  >(undefined);
+  function trackDrag(
+    state: { at: number; dy: number; velocity: number },
+    dy: number,
+    at: number,
+  ) {
+    const dt = at - state.at;
+    if (dt > 0) {
+      const instant = (dy - state.dy) / dt;
+      state.velocity = state.dy
+        ? state.velocity * 0.4 + instant * 0.6
+        : instant;
+    }
+    state.at = at;
+    state.dy = dy;
+    ref.current!.style.transform = `translateY(${dy}px)`;
+  }
+  function finishDrag(dy: number, velocity: number, dismissable: boolean) {
     const d = ref.current!;
+    if (
+      dismissable &&
+      !busyRef.current &&
+      velocity >= -0.25 &&
+      (dy > 100 || (dy > 35 && velocity > 0.45))
+    ) {
+      closeRef.current();
+      return;
+    }
+    d.style.transform = '';
+    if (dy !== 0 && !calm()) {
+      d.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], {
+        duration: 240,
+        easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
+      });
+    }
+  }
+  function release(event: React.PointerEvent) {
     if (!drag.current) {
       return;
     }
-    const distance = event.clientY - drag.current.top;
-    const speed = distance / Math.max(1, event.timeStamp - drag.current.at);
+    const { dy, velocity } = drag.current;
     drag.current = undefined;
-    d.style.transform = '';
-    if (
-      event.type === 'pointerup' &&
-      !busy &&
-      (distance > 100 || (distance > 35 && speed > 0.45))
-    ) {
-      onClose();
-    } else if (distance > 0 && !calm()) {
-      d.animate(
-        [{ transform: `translateY(${distance}px)` }, { transform: 'none' }],
-        {
-          duration: 220,
-          easing: 'ease-out',
-        },
-      );
-    }
+    finishDrag(dy, velocity, event.type === 'pointerup');
   }
   useLayoutEffect(() => {
     const d = ref.current!;
+    const body = bodyRef.current!;
     d.showModal();
     const first = d.querySelector<HTMLElement>('[data-focus]');
     first?.focus({ preventScroll: true });
-    return () => d.close();
+    const controller = new AbortController();
+    const { signal } = controller;
+    let touch:
+      | {
+          x: number;
+          y: number;
+          at: number;
+          dy: number;
+          velocity: number;
+          active: boolean;
+        }
+      | undefined;
+    function endTouch(cancel: boolean) {
+      if (!touch) {
+        return;
+      }
+      const { dy, velocity, active } = touch;
+      touch = undefined;
+      if (active) {
+        finishDrag(dy, velocity, !cancel);
+      }
+    }
+    body.addEventListener(
+      'touchstart',
+      (e) => {
+        endTouch(true);
+        const t = e.touches[0];
+        const target =
+          e.target instanceof Element
+            ? e.target
+            : (e.target as Node | null)?.parentElement;
+        if (
+          busyRef.current ||
+          e.touches.length !== 1 ||
+          body.scrollTop > 0 ||
+          target?.closest('input, textarea, select')
+        ) {
+          return;
+        }
+        for (let el = target; el && el !== body; el = el.parentElement) {
+          if (el.scrollTop > 0) {
+            return;
+          }
+        }
+        touch = {
+          x: t.clientX,
+          y: t.clientY,
+          at: e.timeStamp,
+          dy: 0,
+          velocity: 0,
+          active: false,
+        };
+      },
+      { passive: true, signal },
+    );
+    body.addEventListener(
+      'touchmove',
+      (e) => {
+        if (!touch) {
+          return;
+        }
+        if (busyRef.current || e.touches.length !== 1) {
+          endTouch(true);
+          return;
+        }
+        const t = e.touches[0];
+        const dy = t.clientY - touch.y;
+        const dx = t.clientX - touch.x;
+        if (!touch.active) {
+          if (Math.hypot(dx, dy) < 8) {
+            return;
+          }
+          if (dy <= 0 || Math.abs(dx) > dy || body.scrollTop > 0) {
+            touch = undefined;
+            return;
+          }
+          touch.active = true;
+        }
+        if (e.cancelable) {
+          e.preventDefault();
+        }
+        trackDrag(touch, Math.max(0, dy), e.timeStamp);
+      },
+      { passive: false, signal },
+    );
+    body.addEventListener('touchend', () => endTouch(false), { signal });
+    body.addEventListener('touchcancel', () => endTouch(true), { signal });
+    return () => {
+      controller.abort();
+      d.close();
+    };
   }, []);
   return (
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Backdrop taps complement Escape (onCancel) and the Close button.
@@ -160,11 +276,24 @@ export function Sheet({
               return;
             }
             e.currentTarget.setPointerCapture(e.pointerId);
-            drag.current = { top: e.clientY, at: e.timeStamp };
+            drag.current = {
+              top: e.clientY,
+              at: e.timeStamp,
+              dy: 0,
+              velocity: 0,
+            };
           }}
           onPointerMove={(e) => {
             if (drag.current && e.isPrimary) {
-              ref.current!.style.transform = `translateY(${Math.max(0, e.clientY - drag.current.top)}px)`;
+              if (busyRef.current) {
+                const { dy, velocity } = drag.current;
+                drag.current = undefined;
+                finishDrag(dy, velocity, false);
+                return;
+              }
+              const raw = e.clientY - drag.current.top;
+              const dy = raw < 0 ? -Math.pow(-raw, 0.5) : raw;
+              trackDrag(drag.current, dy, e.timeStamp);
             }
           }}
           onPointerUp={release}
@@ -183,7 +312,7 @@ export function Sheet({
             <LuX />
           </button>
         </div>
-        <div className="sheetBody">
+        <div className="sheetBody" ref={bodyRef}>
           {description && <div className="explain">{description}</div>}
           {children}
         </div>

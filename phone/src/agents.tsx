@@ -471,6 +471,7 @@ export function Agents() {
             key={key}
             aria-pressed={key === filter}
             className={key}
+            data-count={count}
             onClick={() => {
               setFilter(key);
               setTemporary(new Set());
