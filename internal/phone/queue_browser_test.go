@@ -13,7 +13,7 @@ state.jobs = [
 state.queue = [
   {id:1, added:iso(now-50000), repo:"other", task:"Queued from the phone", status:"waiting"},
   {id:2, added:iso(now-3600000), repo, on:"vm-1", task:"<img src=x onerror=window.pwned=1>" + " word".repeat(80), status:"waiting", waits:"vm-1 is offline " + "x".repeat(200)},
-  {id:3, added:iso(now-120000), repo:"other", task:"loop audit", loop:"other/audit", status:"starting"},
+  {id:3, added:iso(now-120000), repo:"other", task:"loop audit", status:"starting"},
   {id:4, added:iso(now-120000), repo:"other", task:"Broken start", status:"failed", failed:"repo other is not on this machine"},
 ];
 </script>`

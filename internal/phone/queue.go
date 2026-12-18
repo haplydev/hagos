@@ -13,7 +13,6 @@ type QueueItem struct {
 	Status string    `json:"status"`           // waiting, starting, failed
 	Waits  string    `json:"waits,omitempty"`  // why it waits, when not for room
 	Failed string    `json:"failed,omitempty"` // why it could not start
-	Loop   string    `json:"loop,omitempty"`   // a due run of this loop (repo/loop)
 }
 
 // queueState is the queue for GET /api/state, and the error when it could

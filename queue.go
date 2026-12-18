@@ -480,7 +480,6 @@ func phoneQueue() ([]phone.QueueItem, error) {
 			Status: it.status(),
 			Waits:  it.Waits,
 			Failed: it.Failed,
-			Loop:   it.Loop,
 		})
 	}
 	return items, nil

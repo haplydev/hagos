@@ -493,7 +493,7 @@ func TestPhoneQueue(t *testing.T) {
 	}
 	want := []phone.QueueItem{
 		{ID: 1, Added: added, Repo: "me/app", On: "vm-1", Task: "fix it", Status: "waiting", Waits: "vm-1 is offline"},
-		{ID: 2, Added: added, Repo: "me/app", Task: "loop audit", Status: "failed", Failed: "no repo", Loop: "me/app/audit"},
+		{ID: 2, Added: added, Repo: "me/app", Task: "loop audit", Status: "failed", Failed: "no repo"},
 	}
 	if !reflect.DeepEqual(items, want) {
 		t.Errorf("phoneQueue() = %+v\nwant %+v", items, want)

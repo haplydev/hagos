@@ -66,7 +66,6 @@ export interface QueueItem {
   status: string;
   waits?: string;
   failed?: string;
-  loop?: string;
 }
 export interface Draft {
   id: number;
