@@ -21,7 +21,6 @@ import {
   webURL,
   type Job,
   type Loop,
-  type QueueItem,
   type Repeat,
 } from './model';
 import { haptic } from './platform';
@@ -612,7 +611,7 @@ export function Jobs() {
   const jobs = state.jobs.filter(
     (j) =>
       !hidden.includes(j.id) &&
-      !inQueue(j, state.queue) &&
+      !movedOn(j, state.queueError) &&
       (!['done', 'queued'].includes(j.status) ||
         j.warnings?.length ||
         (j.draft && !j.saved) ||
@@ -635,16 +634,12 @@ export function Jobs() {
   );
 }
 
-// inQueue tells whether the Queue section shows this start. Queue numbers
-// start again at 1 once the queue is empty, so the item must also be newer
-// than the start.
-function inQueue(j: Job, queue: QueueItem[]) {
-  return (
-    j.status === 'queued' &&
-    queue.some(
-      (q) => q.id === j.queue && Date.parse(q.added) >= Date.parse(j.started),
-    )
-  );
+// movedOn tells whether a start that went in the queue is shown elsewhere:
+// in the Queue section while it waits, then under Agents once it started.
+// Its status here stays "queued", so it is hidden for good. When the queue
+// could not be read, it stays here.
+function movedOn(j: Job, queueError?: string) {
+  return j.status === 'queued' && !!j.queue && !queueError;
 }
 const queueLabels: Record<string, string> = {
   waiting: 'Waiting',
