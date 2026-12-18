@@ -30,6 +30,7 @@
   button:active,
   a.link:active {
     scale: none;
+    transform: none;
   }
   #home > header,
   #dock,
@@ -67,6 +68,10 @@
   #startGo,
   #send,
   #latest {
+    --Button-color: black;
+    --Button-hoverColor: black;
+    --Button-activeColor: black;
+    --Button-textColor: white;
     background: black;
     color: white;
     box-shadow: none;
@@ -103,6 +108,9 @@
   #screen {
     font-size: 16px;
     border-block: 1px solid black;
+  }
+  .controls {
+    border-top: 0;
   }
   #screen .bar {
     box-shadow: inset 4px 0 black;

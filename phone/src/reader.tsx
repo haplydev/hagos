@@ -262,8 +262,10 @@ export function Reader({ pane }: { pane: string }) {
             <PRTag number={pr.number} status={pr.status} />
             {pr.draft && <span>Draft</span>}
             <span className="approved">+{int(pr.additions)}</span>
-            <span className="danger">−{int(pr.deletions)}</span>{' '}
-            {int(pr.changedFiles)} {pr.changedFiles === 1 ? 'file' : 'files'}
+            <span className="danger">−{int(pr.deletions)}</span>
+            <span>
+              {int(pr.changedFiles)} {pr.changedFiles === 1 ? 'file' : 'files'}
+            </span>
           </>
         )
       }

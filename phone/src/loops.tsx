@@ -22,6 +22,7 @@ import {
   type Loop,
   type Repeat,
 } from './model';
+import { haptic } from './platform';
 import { Failure, Sheet, useHub, useUI, type Option } from './ui';
 
 const onceWarning =
@@ -268,6 +269,7 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
   const path = loopPath(l);
   function toggle() {
     setOpen(!open);
+    haptic();
     if (!open && l.unread) {
       void api(`${path}read`, {}).then(refresh, fail);
     }

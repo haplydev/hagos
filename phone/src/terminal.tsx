@@ -346,12 +346,13 @@ export function Terminal({
         {!stick && (
           <button
             id="latest"
-            onClick={() =>
+            onClick={() => {
+              haptic();
               pre.current?.scrollTo({
                 top: pre.current.scrollHeight,
                 behavior: calm() ? 'auto' : 'smooth',
-              })
-            }
+              });
+            }}
           >
             <LuArrowDown /> Latest
           </button>
