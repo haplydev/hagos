@@ -96,7 +96,11 @@ export function haptic() {
     return;
   }
   if (navigator.vibrate) {
-    navigator.vibrate(8);
+    // Chrome blocks vibrate before the first tap and logs a warning, for
+    // example on a pull to refresh right after the page opened.
+    if (navigator.userActivation?.hasBeenActive ?? true) {
+      navigator.vibrate(8);
+    }
     return;
   }
   if (!tick) {

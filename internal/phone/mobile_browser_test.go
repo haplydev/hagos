@@ -78,12 +78,19 @@ const mobileHelpers = `<script>
 const mobileCheck = mobileHelpers + `
     await until(()=>$(".agent"),"agents");
     check($("#agentCount").textContent==="1","main checkout counted");
+    // Before the first real tap Chrome blocks vibrate and logs a warning.
+    const buzzes=[];let tapped=false;
+    navigator.vibrate=(ms)=>{buzzes.push(ms);return true;};
+    Object.defineProperty(navigator,"userActivation",{configurable:true,get:()=>({hasBeenActive:tapped,isActive:false})});
     await click(".filters .blocked");
+    check(buzzes.length===0,"vibrate ran before the first tap");
     check(document.querySelectorAll(".agent").length===1&&$(".agent.blocked"),"blocked filter");
     check($(".filters").getAttribute("role")==="radiogroup"&&$(".filters .blocked input[type=radio]").checked&&document.querySelectorAll(".filters input:checked").length===1,"filters are not one radio group");
     await click(".toggle");
     check($(".toggle").ariaExpanded==="false","cannot collapse a filtered group");
+    tapped=true;
     await click(".filters .all");
+    check(buzzes.join()==="8","a filter tap after a tap vibrated "+JSON.stringify(buzzes));
     await click('[aria-label="Search agents"]');
     await input(".search input","wont-match");
     check(!$(".agent"),"search did not filter");
