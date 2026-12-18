@@ -79,9 +79,14 @@ export function Review({ agent: a }: { agent: Agent }) {
     </span>
   ) : null;
 }
+// Harness names, as the composer uses them, to their Herdr kinds.
+const kindOfName: Record<string, string> = {
+  'claude-code': 'claude',
+  antigravity: 'agy',
+  'pi-coding-agent': 'pi',
+};
 export function Kind({ kind }: { kind: string }) {
-  const key =
-    kind === 'claude-code' ? 'claude' : kind === 'antigravity' ? 'agy' : kind;
+  const key = Object.hasOwn(kindOfName, kind) ? kindOfName[kind] : kind;
   return Object.hasOwn(kindIcons, key) ? (
     <svg
       className={`kind ${key}`}
