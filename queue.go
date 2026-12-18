@@ -21,6 +21,7 @@ import (
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/loop"
+	"github.com/haplydev/hagos/internal/phone"
 	"github.com/haplydev/hagos/internal/store"
 )
 
@@ -460,6 +461,29 @@ func (a *app) queueCmd(args []string) error {
 		return a.queueStartNow(ids[0])
 	}
 	return fmt.Errorf("unknown queue command %q (list, start <n>, rm <n>... or rm --all)", sub)
+}
+
+// phoneQueue is the queue for the phone app, as hagos queue lists it.
+func phoneQueue() ([]phone.QueueItem, error) {
+	st, err := loadQueue()
+	if err != nil {
+		return nil, err
+	}
+	items := make([]phone.QueueItem, 0, len(st.Items))
+	for _, it := range st.Items {
+		items = append(items, phone.QueueItem{
+			ID:     it.ID,
+			Added:  it.Added,
+			Repo:   it.Repo,
+			On:     it.On,
+			Task:   it.Task,
+			Status: it.status(),
+			Waits:  it.Waits,
+			Failed: it.Failed,
+			Loop:   it.Loop,
+		})
+	}
+	return items, nil
 }
 
 func queueIDs(args []string) ([]int, error) {

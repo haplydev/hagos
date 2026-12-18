@@ -53,6 +53,20 @@ export interface Job {
   loop?: string;
   draft?: string;
   saved?: boolean;
+  queue?: number;
+}
+// Work that waits in the queue (hagos queue) for room on a machine, or a
+// due loop run that waits for its turn.
+export interface QueueItem {
+  id: number;
+  added: string;
+  repo: string;
+  on?: string;
+  task: string;
+  status: string;
+  waits?: string;
+  failed?: string;
+  loop?: string;
 }
 export interface Draft {
   id: number;
@@ -65,6 +79,8 @@ export interface Hub {
   loops: Loop[];
   loopTemplates: string[];
   jobs: Job[];
+  queue: QueueItem[];
+  queueError?: string;
   drafts: Draft[];
   pages: { plugin: string; title: string; href: string }[];
   repos: string[];

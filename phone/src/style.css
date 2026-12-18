@@ -784,6 +784,27 @@ button.primary:disabled {
   white-space: pre-wrap;
   border-radius: 10px;
 }
+.queued {
+  padding: 12px 16px;
+  font-size: 15px;
+}
+.queued .line {
+  align-items: flex-start;
+  gap: 10px;
+}
+.queued .line .tag {
+  margin-top: 2px;
+  flex: none;
+}
+.queued .failure {
+  margin: 8px 0 0;
+}
+.queued .why {
+  overflow-wrap: anywhere;
+}
+.queueHint {
+  margin: 8px 4px 0;
+}
 .job a,
 .explain a,
 .md a {
