@@ -40,12 +40,15 @@
     -webkit-backdrop-filter: none;
     box-shadow: none;
   }
-  .compose,
   .panel {
     border: 1px solid black;
     box-shadow: none;
   }
-  .compose:focus-within,
+  .sheet .composer {
+    background: white;
+    border: 1px solid var(--line);
+  }
+  .sheet .composer:focus-within,
   .replyBox:focus-within {
     outline: 2px solid black;
   }
@@ -75,6 +78,10 @@
     background: black;
     color: white;
     box-shadow: none;
+  }
+  .composeShortcut.hasDraft:after {
+    background: black;
+    border-color: white;
   }
   #send:disabled {
     background: var(--soft);

@@ -87,13 +87,31 @@ const mobileCheck = mobileHelpers + `
     await input(".search input","wont-match");
     check(!$(".agent"),"search did not filter");
     await click('[aria-label="Close search"]');
+    check(!$("#task")&&$(".composeShortcut"),"composer should start closed behind floating button");
+    await click(".composeShortcut");
+    check($("#composeSheet")?.open&&document.activeElement===$("#task"),"compose button did not open and focus composer sheet");
     check($("#task").placeholder.startsWith("Describe the outcome"),"missing outcome prompt");
     await input("#task","Ship me");
     await input("#repo",repo);
     await click("#tuneBtn");
     await input("#model","gpt"); await input("#effort","high"); await input("#machine","vm-1");
     await click("#ship");
-    for(const sel of ["#home",".wrap",".card",".tools",".fields"]){
+    const draftCanvas=document.createElement("canvas");
+    draftCanvas.width=3; draftCanvas.height=2;
+    const draftBytes=Uint8Array.from(atob(draftCanvas.toDataURL().split(",")[1]),c=>c.charCodeAt(0));
+    const draftClip=new DataTransfer();
+    draftClip.items.add(new File([draftBytes],"shot.png",{type:"image/png"}));
+    $("#task").dispatchEvent(new ClipboardEvent("paste",{clipboardData:draftClip,bubbles:true,cancelable:true}));
+    await until(()=>$("#taskPhotos button"),"composer photo");
+    await click("#composeSheet .close");
+    check(!$("#composeSheet")&&$(".composeShortcut.hasDraft"),"closing composer lost draft indicator");
+    await click(".composeShortcut");
+    check($("#task").value==="Ship me"&&$("#repo").value===repo&&$("#taskPhotos button"),"reopening composer lost text, repo or photo");
+    await click("#tuneBtn");
+    check($("#model").value==="gpt"&&$("#effort").value==="high"&&$("#machine").value==="vm-1"&&$("#ship").checked,"reopening composer lost tuning picks");
+    await click("#taskPhotos button");
+    await until(()=>!$("#taskPhotos"),"removed composer photo");
+    for(const sel of ["#home",".wrap",".card","#composeSheet .sheetBody",".tools",".fields"]){
       const el=$(sel);check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);
     }
     const isBuildButton=el=>el?.textContent==="Build"&&!el.querySelector("svg");
@@ -104,9 +122,11 @@ const mobileCheck = mobileHelpers + `
     await wait(100);
     check(mobilePosts.length===1&&$("#task").value==="Ship me"&&!$("#start").disabled,"failed start lost text or submitted twice");
     await click("#start");
-    await until(()=>$("#task").value==="","retry to finish");
+    await until(()=>!$("#composeSheet"),"retry to finish");
+    check(!$(".composeShortcut.hasDraft"),"draft indicator remained after submit");
     const start=mobilePosts[1][1];
     check(start.text==="Ship me"&&start.repo===repo&&start.ship&&start.model==="gpt"&&start.effort==="high"&&start.machine==="vm-1","wrong options "+JSON.stringify(start));
+    await click(".composeShortcut");
     await click("#issues");
     await click("#issuesRepos a");
     await click('[data-issue="19"]');
@@ -180,11 +200,13 @@ const mobileCheck = mobileHelpers + `
     check(mobilePosts.length===beforeFailure+1&&mobilePosts.at(-1)[0]==="api/drafts"&&$("#task").value==="edited idea","failed save lost text or started work");
     const beforeSave=mobilePosts.length;
     await click("#saveDraft");
-    await until(()=>!$("#task").value,"replacement draft");
+    await until(()=>!$("#composeSheet"),"replacement draft");
     const [url, replacement]=mobilePosts.at(-1);
     check(mobilePosts.length===beforeSave+1&&url==="api/drafts"&&replacement.text==="edited idea"&&replacement.repo==="other","lost draft repo after poll");
+    await click(".composeShortcut");
     await input("#task","new idea");
     await click("#saveDraft");
+    await until(()=>!$("#composeSheet"),"fresh draft");
     check(mobilePosts.at(-1)[1].text==="new idea"&&!mobilePosts.at(-1)[1].repo,"fresh draft inherited a repo");
     const count=mobilePosts.length;
     await click("#gc");
@@ -322,11 +344,12 @@ window.fetch = async (path, opts) => {
 
     // 1. Dark mode @devmoods/ui form controls use dark surface tokens, not pure black,
     //    and multiline sheet fields disable the desktop resize handle.
+    await click(".composeShortcut");
     await click("#tuneBtn");
     const selectBg = getComputedStyle($("#kind")).backgroundColor;
     check(selectBg !== "rgb(0, 0, 0)", "dark select fell back to pure black: " + selectBg);
     await click("#newRepo");
-    await until(() => $("#repoTask"), "new repo sheet");
+    await until(() => $("#repoTask") && !$("#composeSheet"), "new repo sheet");
     check(getComputedStyle($("#repoTask")).resize === "none", "sheet textarea still resizable");
     check(getComputedStyle($("#repoTask")).backgroundColor !== "rgb(0, 0, 0)", "dark textarea fell back to pure black");
 

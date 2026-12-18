@@ -91,6 +91,18 @@ function useTuning(state: Hub, main: boolean) {
     .join(' · ');
   const id = (s: string) =>
     main ? s : `start${s[0].toUpperCase()}${s.slice(1)}`;
+  function savePicks(p: Picks) {
+    store.set('kind', p.agent);
+    store.set(`model:${p.agent}`, p.model);
+    store.set(`effort:${p.agent}`, p.effort);
+    store.set('machine', p.machine);
+  }
+  function update(next: Picks) {
+    set(next);
+    if (main) {
+      savePicks(valid(state, next));
+    }
+  }
   function select(
     name: keyof Picks,
     label: string,
@@ -107,7 +119,7 @@ function useTuning(state: Hub, main: boolean) {
         value={picks[name]}
         onChange={(e) => {
           const value = e.target.value;
-          set(
+          update(
             name === 'agent'
               ? { ...preferred(state, value), machine }
               : { ...picks, [name]: value },
@@ -119,18 +131,15 @@ function useTuning(state: Hub, main: boolean) {
       </Select>
     );
   }
-  function remember() {
-    store.set('kind', agent);
-    store.set(`model:${agent}`, model);
-    store.set(`effort:${agent}`, effort);
-    store.set('machine', machine);
-  }
   return {
     picks,
     ship: main ? ship : undefined,
-    remember,
+    remember: () => savePicks(picks),
     reuse: (h: Past) => {
-      set({ ...h, agent: available(state.kinds, kindName(h.agent)) || agent });
+      update({
+        ...h,
+        agent: available(state.kinds, kindName(h.agent)) || agent,
+      });
       if (h.ship !== undefined) {
         setShip(h.ship);
       }
@@ -194,9 +203,11 @@ async function saveDraft(text: string, draft: Draft | undefined, repo: string) {
 export function Composer({
   start,
   close,
+  onNewRepo,
 }: {
   start?: Start;
-  close?: () => void;
+  close: () => void;
+  onNewRepo?: () => void;
 }) {
   const { state, refresh } = useHub();
   const { toast, fail, choose, ask } = useUI();
@@ -210,11 +221,17 @@ export function Composer({
   const photos = usePhotos(
     start ? 'start' : 'task',
     action.busy,
-    start ? JSON.stringify([start.repo, issue?.number]) : undefined,
+    start ? JSON.stringify([start.repo, issue?.number]) : 'task',
   );
   const busy = action.busy || photos.busy;
   const [selected, select] = useState(() => store.get('repo'));
   const repo = start ? start.repo : available(state.repos, selected);
+  function pickRepo(value: string) {
+    select(value);
+    if (!start) {
+      store.set('repo', value);
+    }
+  }
   const tune = useTuning(state, !start);
   const [source, setSource] = useState(() => ({
     id: start ? 0 : Number(store.get('fromDraft')) || 0,
@@ -228,7 +245,6 @@ export function Composer({
     window.addEventListener('taskhistory', reload);
     return () => window.removeEventListener('taskhistory', reload);
   }, []);
-  const [newRepo, showRepo] = useState(false);
   function edit(value: string) {
     update(value);
     if (!issue) {
@@ -302,7 +318,7 @@ export function Composer({
       edit('');
       mark();
       box.current?.blur();
-      close?.();
+      close();
       toast(r.message);
       void refresh();
     } catch (e) {
@@ -320,17 +336,6 @@ export function Composer({
       void refresh();
     }
   }
-  async function load(d: Draft) {
-    if (d.id !== source.id) {
-      await preserve();
-      edit(d.text);
-      mark(d.id, d.repo);
-      if (d.repo && state.repos.includes(d.repo)) {
-        select(d.repo);
-      }
-    }
-    focus();
-  }
   async function save() {
     if (!text.trim() || busy) {
       return;
@@ -339,26 +344,12 @@ export function Composer({
     edit('');
     mark();
     box.current?.blur();
+    if (!photos.count) {
+      close();
+    }
     toast(
       photos.count ? 'Draft saved. Photos stay in the task box.' : r.message,
     );
-    void refresh();
-  }
-  async function remove(d: Draft) {
-    if (
-      !(await ask(
-        'Remove this draft?',
-        d.text.length > 200 ? `${d.text.slice(0, 200)}…` : d.text,
-        'Remove',
-        true,
-      ))
-    ) {
-      return;
-    }
-    await api(`api/drafts/${d.id}/delete`, {});
-    if (d.id === source.id) {
-      mark();
-    }
     void refresh();
   }
   async function reuse() {
@@ -413,7 +404,7 @@ export function Composer({
     edit(h.text);
     mark();
     if (!h.repo || state.repos.includes(h.repo)) {
-      select(h.repo);
+      pickRepo(h.repo);
     }
     tune.reuse(h);
     focus();
@@ -436,7 +427,7 @@ export function Composer({
           autoCapitalize="sentences"
           ref={box}
           value={text}
-          data-focus={start ? '' : undefined}
+          data-focus=""
           onInput={(e) => edit(e.currentTarget.value)}
           onPaste={photos.paste}
           onKeyDown={(e) => {
@@ -461,7 +452,7 @@ export function Composer({
                 id="repo"
                 aria-label="Repo"
                 value={repo}
-                onChange={(e) => select(e.target.value)}
+                onChange={(e) => pickRepo(e.target.value)}
               >
                 <option value="">
                   {state.defaultRepo ? `Auto (${state.defaultRepo})` : 'Auto'}
@@ -506,7 +497,7 @@ export function Composer({
         id="startSheet"
         title={issue ? `#${issue.number} ${issue.title}` : 'New work'}
         busy={busy}
-        onClose={close!}
+        onClose={close}
         description={
           <>
             {start.repo}{' '}
@@ -527,84 +518,147 @@ export function Composer({
     );
   }
   return (
-    <>
-      <section className="compose card">
-        {form}
-        {((state.gh && !!state.repos.length) ||
-          !!state.repoDirs.length ||
-          !!history.length) && (
-          <div className="quick">
-            {state.gh && state.repos.length > 0 && (
-              <a id="issues" href="#issues">
-                <LuCircleDot />
-                Issues
-              </a>
-            )}
-            {!!history.length && (
-              <button
-                id="reuse"
-                disabled={busy}
-                onClick={() => action.run(reuse)}
-              >
-                <LuHistory />
-                Reuse
-              </button>
-            )}
-            {!!state.repoDirs.length && (
-              <button
-                id="newRepo"
-                disabled={busy}
-                onClick={() => showRepo(true)}
-              >
-                <LuFolderPlus />
-                New repo
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-      {newRepo && <RepoSheet close={() => showRepo(false)} />}
-      {!!state.drafts.length && (
-        <section id="draftsWrap">
-          <h2 className="sectionTitle">
-            <LuLightbulb />
-            Drafts <span>{state.drafts.length}</span>
-          </h2>
-          <div className="list card" id="drafts">
-            {state.drafts.map((d) => (
-              <div className="row" key={d.id}>
-                <button
-                  className={`fill draft${d === draft ? ' on' : ''}`}
-                  disabled={busy}
-                  data-draft={d.id}
-                  onClick={() => action.run(() => load(d))}
-                >
-                  <span className="clamp">{d.text}</span>
-                  <small>
-                    {[d === draft && 'Editing', d.repo, ago(d.created)]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </small>
-                </button>
-                <button
-                  className="icon"
-                  aria-label="Remove this draft"
-                  data-drop={d.id}
-                  disabled={busy}
-                  onClick={() => action.run(() => remove(d))}
-                >
-                  <LuX />
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
+    <Sheet id="composeSheet" title="New work" busy={busy} onClose={close}>
+      {form}
+      {((state.gh && !!state.repos.length) ||
+        !!state.repoDirs.length ||
+        !!history.length) && (
+        <div className="quick">
+          {state.gh && state.repos.length > 0 && (
+            <a id="issues" href="#issues" onClick={close}>
+              <LuCircleDot />
+              Issues
+            </a>
+          )}
+          {!!history.length && (
+            <button
+              id="reuse"
+              type="button"
+              disabled={busy}
+              onClick={() => action.run(reuse)}
+            >
+              <LuHistory />
+              Reuse
+            </button>
+          )}
+          {!!state.repoDirs.length && (
+            <button
+              id="newRepo"
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                close();
+                onNewRepo?.();
+              }}
+            >
+              <LuFolderPlus />
+              New repo
+            </button>
+          )}
+        </div>
       )}
-    </>
+    </Sheet>
   );
 }
 
-function RepoSheet({ close }: { close: () => void }) {
+export function Drafts({ open }: { open: () => void }) {
+  const { state, refresh } = useHub();
+  const { toast, fail, ask } = useUI();
+  const action = useAction(fail);
+  const editing = Number(store.get('fromDraft')) || 0;
+  function apply(d: Draft) {
+    store.set('task', d.text);
+    store.set('fromDraft', String(d.id));
+    store.set('fromDraftRepo', d.repo || '');
+    if (d.repo && state.repos.includes(d.repo)) {
+      store.set('repo', d.repo);
+    }
+    open();
+  }
+  function load(d: Draft) {
+    if (d.id === editing) {
+      open();
+      return;
+    }
+    const text = store.get('task');
+    const current = state.drafts.find((x) => x.id === editing);
+    const sourceRepo = store.get('fromDraftRepo');
+    const draftRepo = current
+      ? current.repo || ''
+      : text.trim()
+        ? sourceRepo
+        : '';
+    if (!text.trim() || text.trim() === current?.text) {
+      apply(d);
+      return;
+    }
+    void action.run(async () => {
+      await saveDraft(text.trim(), current, draftRepo);
+      toast('Saved your previous text as a draft');
+      void refresh();
+      apply(d);
+    });
+  }
+  async function remove(d: Draft) {
+    if (
+      !(await ask(
+        'Remove this draft?',
+        d.text.length > 200 ? `${d.text.slice(0, 200)}…` : d.text,
+        'Remove',
+        true,
+      ))
+    ) {
+      return;
+    }
+    await api(`api/drafts/${d.id}/delete`, {});
+    if (d.id === editing) {
+      store.set('fromDraft', '');
+      store.set('fromDraftRepo', '');
+    }
+    void refresh();
+  }
+  if (!state.drafts.length) {
+    return null;
+  }
+  return (
+    <section id="draftsWrap">
+      <h2 className="sectionTitle">
+        <LuLightbulb />
+        Drafts <span>{state.drafts.length}</span>
+      </h2>
+      <div className="list card" id="drafts">
+        {state.drafts.map((d) => (
+          <div className="row" key={d.id}>
+            <button
+              className={`fill draft${d.id === editing ? ' on' : ''}`}
+              disabled={action.busy}
+              data-draft={d.id}
+              onClick={() => load(d)}
+            >
+              <span className="clamp">{d.text}</span>
+              <small>
+                {[d.id === editing && 'Editing', d.repo, ago(d.created)]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </small>
+            </button>
+            <button
+              className="icon"
+              aria-label="Remove this draft"
+              data-drop={d.id}
+              disabled={action.busy}
+              onClick={() => action.run(() => remove(d))}
+            >
+              <LuX />
+            </button>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function RepoSheet({ close }: { close: () => void }) {
   const { state, refresh } = useHub();
   const { toast } = useUI();
   const action = useAction();

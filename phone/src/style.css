@@ -423,6 +423,17 @@ h2 {
   width: 23px;
   height: 23px;
 }
+.composeShortcut.hasDraft:after {
+  position: absolute;
+  content: '';
+  top: 2px;
+  right: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+}
 #home:has(:is(input, textarea):focus) :is(#dock, .composeShortcut) {
   opacity: 0;
   pointer-events: none;
@@ -528,19 +539,6 @@ a.row:active,
   color: var(--accent);
 }
 
-.compose {
-  border-radius: 23px;
-  box-shadow:
-    0 2px 4px #121b3210,
-    0 8px 24px #121b3204;
-  transition:
-    border-color 0.18s,
-    box-shadow 0.2s;
-}
-.compose:focus-within {
-  border-color: var(--signal);
-  box-shadow: 0 0 0 3px #ffb61e21;
-}
 .composer {
   padding: 14px 12px 12px;
 }
@@ -797,6 +795,10 @@ button.primary:disabled {
 .heading,
 .sectionTitle {
   margin: 19px 0 8px;
+}
+.wrap > :first-child > :is(.heading, .sectionTitle):first-child,
+.wrap > :is(.heading, .sectionTitle):first-child {
+  margin-top: 4px;
 }
 .heading {
   justify-content: space-between;
@@ -1613,6 +1615,11 @@ body:has(dialog[open]) #home {
 }
 .sheet .composer .tools > .icon:first-child {
   margin-left: -8px;
+}
+.sheet .quick {
+  border-top: 0;
+  margin-top: 8px;
+  padding: 2px 0 0;
 }
 @media (min-width: 580px) {
   .sheet {
