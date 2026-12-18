@@ -14,9 +14,6 @@ declare global {
       };
     };
   }
-  interface Navigator {
-    standalone?: boolean;
-  }
 }
 export const bridge = window.webkit?.messageHandlers?.hagos;
 const features = ['visibility', 'switcher', 'haptic'];
@@ -40,11 +37,6 @@ export function useVisible() {
       (!enabled.includes('visibility') || shown !== false),
   );
 }
-export const standalone = !!(
-  bridge ||
-  navigator.standalone ||
-  matchMedia('(display-mode: standalone)').matches
-);
 export const calm = () =>
   document.documentElement.dataset.theme === 'eink' ||
   matchMedia('(prefers-reduced-motion: reduce)').matches;

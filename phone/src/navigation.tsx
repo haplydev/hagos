@@ -1,3 +1,4 @@
+import { useHotkeys, useIsStandalone } from '@devmoods/ui';
 import {
   useLayoutEffect,
   useRef,
@@ -7,7 +8,7 @@ import {
 import { LuChevronLeft } from 'react-icons/lu';
 
 import { agentLink } from './model';
-import { calm, standalone } from './platform';
+import { bridge, calm } from './platform';
 
 function subscribe(cb: () => void) {
   window.addEventListener('hashchange', cb);
@@ -126,6 +127,8 @@ export function Page({
   under?: boolean;
 }) {
   const ref = useRef<HTMLElement>(null);
+  // The iOS app and a Home Screen app have no back gesture of their own.
+  const swipeBack = useIsStandalone() || !!bridge;
   useLayoutEffect(() => {
     const el = ref.current!;
     if (!calm() && !el.inert) {
@@ -134,119 +137,118 @@ export function Page({
         easing: ease,
       });
     }
+  }, []);
+  // Escape leaves a text field first, then the page. The hook waits while
+  // a sheet or the PR reader is open, and during IME composition.
+  useHotkeys(
+    'escape',
+    (e) => {
+      if (
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLInputElement
+      ) {
+        e.target.blur();
+      } else {
+        void closePage(ref.current!);
+      }
+    },
+    { enabled: !under, ignoreInputs: false },
+  );
+  useLayoutEffect(() => {
+    if (!swipeBack) {
+      return;
+    }
+    const el = ref.current!;
     const controller = new AbortController();
     const { signal } = controller;
-    window.addEventListener(
-      'keydown',
+    let drag:
+      | { x: number; y: number; dx: number; at: number; velocity: number }
+      | undefined;
+    function release(cancel: boolean) {
+      if (!drag) {
+        return;
+      }
+      const { dx, velocity } = drag;
+      drag = undefined;
+      if (!dx) {
+        return;
+      }
+      if (
+        !cancel &&
+        velocity >= -0.25 &&
+        (dx > innerWidth * 0.33 || (dx > 24 && velocity > 0.45))
+      ) {
+        void closePage(el);
+        return;
+      }
+      el.style.transform = '';
+      if (!calm()) {
+        el.animate(
+          [{ transform: `translateX(${dx}px)` }, { transform: 'none' }],
+          {
+            duration: 220,
+            easing: ease,
+          },
+        );
+      }
+    }
+    el.addEventListener(
+      'touchstart',
       (e) => {
+        release(true);
+        const t = e.touches[0];
         if (
-          e.key !== 'Escape' ||
-          el.inert ||
-          document.querySelector('dialog[open]')
+          !(e.target as Element).closest('dialog') &&
+          e.touches.length === 1 &&
+          t.clientX < 28 &&
+          !document.documentElement.classList.contains('keyboard')
         ) {
-          return;
-        }
-        if (
-          e.target instanceof HTMLTextAreaElement ||
-          e.target instanceof HTMLInputElement
-        ) {
-          e.target.blur();
-        } else {
-          void closePage(el);
+          drag = {
+            x: t.clientX,
+            y: t.clientY,
+            at: e.timeStamp,
+            dx: 0,
+            velocity: 0,
+          };
         }
       },
-      { signal },
+      { passive: true, signal },
     );
-    if (standalone) {
-      let drag:
-        | { x: number; y: number; dx: number; at: number; velocity: number }
-        | undefined;
-      function release(cancel: boolean) {
+    el.addEventListener(
+      'touchmove',
+      (e) => {
         if (!drag) {
           return;
         }
-        const { dx, velocity } = drag;
-        drag = undefined;
-        if (!dx) {
+        const dx = Math.max(0, e.touches[0].clientX - drag.x),
+          dy = e.touches[0].clientY - drag.y;
+        if (!drag.dx && Math.hypot(dx, dy) < 8) {
           return;
         }
-        if (
-          !cancel &&
-          velocity >= -0.25 &&
-          (dx > innerWidth * 0.33 || (dx > 24 && velocity > 0.45))
-        ) {
-          void closePage(el);
+        if (!drag.dx && Math.abs(dy) > dx) {
+          drag = undefined;
           return;
         }
-        el.style.transform = '';
-        if (!calm()) {
-          el.animate(
-            [{ transform: `translateX(${dx}px)` }, { transform: 'none' }],
-            {
-              duration: 220,
-              easing: ease,
-            },
-          );
+        if (e.cancelable) {
+          e.preventDefault();
         }
-      }
-      el.addEventListener(
-        'touchstart',
-        (e) => {
-          release(true);
-          const t = e.touches[0];
-          if (
-            !(e.target as Element).closest('dialog') &&
-            e.touches.length === 1 &&
-            t.clientX < 28 &&
-            !document.documentElement.classList.contains('keyboard')
-          ) {
-            drag = {
-              x: t.clientX,
-              y: t.clientY,
-              at: e.timeStamp,
-              dx: 0,
-              velocity: 0,
-            };
-          }
-        },
-        { passive: true, signal },
-      );
-      el.addEventListener(
-        'touchmove',
-        (e) => {
-          if (!drag) {
-            return;
-          }
-          const dx = Math.max(0, e.touches[0].clientX - drag.x),
-            dy = e.touches[0].clientY - drag.y;
-          if (!drag.dx && Math.hypot(dx, dy) < 8) {
-            return;
-          }
-          if (!drag.dx && Math.abs(dy) > dx) {
-            drag = undefined;
-            return;
-          }
-          if (e.cancelable) {
-            e.preventDefault();
-          }
-          const dt = e.timeStamp - drag.at;
-          if (dt > 0) {
-            const instant = (dx - drag.dx) / dt;
-            drag.velocity = drag.dx
-              ? drag.velocity * 0.4 + instant * 0.6
-              : instant;
-          }
-          drag.at = e.timeStamp;
-          drag.dx = dx;
-          el.style.transform = `translateX(${dx}px)`;
-        },
-        { passive: false, signal },
-      );
-      el.addEventListener('touchend', () => release(false), { signal });
-      el.addEventListener('touchcancel', () => release(true), { signal });
-    }
+        const dt = e.timeStamp - drag.at;
+        if (dt > 0) {
+          const instant = (dx - drag.dx) / dt;
+          drag.velocity = drag.dx
+            ? drag.velocity * 0.4 + instant * 0.6
+            : instant;
+        }
+        drag.at = e.timeStamp;
+        drag.dx = dx;
+        el.style.transform = `translateX(${dx}px)`;
+      },
+      { passive: false, signal },
+    );
+    el.addEventListener('touchend', () => release(false), { signal });
+    el.addEventListener('touchcancel', () => release(true), { signal });
     return () => controller.abort();
-  }, []);
+  }, [swipeBack]);
   return (
     <section ref={ref} id={id} className="page" inert={under}>
       <header className="topbar">

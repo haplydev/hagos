@@ -275,7 +275,20 @@ const mobileCheck = mobileHelpers + `
     finishReply();
     await until(()=>!$("#send").disabled,"send to finish");
     check($("#msg").value==="my next reply"&&localStorage.getItem("draft:w2:p1")==="my next reply","old send lost the next draft");
-    await click("#back");
+    // Escape waits for an open sheet and an IME, leaves the field, then the page.
+    const esc = (el,options) => el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true,...options}));
+    await click("#more");
+    esc($("#sheetBox button"));
+    await wait(30);
+    check($("#agentView")&&$("#sheet")?.open,"Escape behind a sheet closed the page");
+    await click("#sheetNo");
+    $("#msg").focus();
+    esc($("#msg"),{isComposing:true});
+    check(document.activeElement===$("#msg"),"Escape for the IME left the field");
+    esc($("#msg"));
+    check(document.activeElement!==$("#msg")&&$("#agentView"),"Escape in the field did not just leave it");
+    esc(document.body);
+    await until(()=>!$("#agentView"),"Escape to close the page");
     // A repo can start more work while its completed agents stay in the list.
     const archive="archive/"+repo;
     state.agents.push({name:"finished",repo:archive,pane:"w3:p1",status:"done"});
