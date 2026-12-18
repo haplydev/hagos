@@ -103,6 +103,22 @@ export function Sheet({
   const drag = useRef<
     { top: number; at: number; dy: number; velocity: number } | undefined
   >(undefined);
+  function trackDrag(
+    state: { at: number; dy: number; velocity: number },
+    dy: number,
+    at: number,
+  ) {
+    const dt = at - state.at;
+    if (dt > 0) {
+      const instant = (dy - state.dy) / dt;
+      state.velocity = state.dy
+        ? state.velocity * 0.4 + instant * 0.6
+        : instant;
+    }
+    state.at = at;
+    state.dy = dy;
+    ref.current!.style.transform = `translateY(${dy}px)`;
+  }
   function finishDrag(dy: number, velocity: number, dismissable: boolean) {
     const d = ref.current!;
     if (
@@ -197,7 +213,7 @@ export function Sheet({
         if (!touch) {
           return;
         }
-        if (busyRef.current) {
+        if (busyRef.current || e.touches.length !== 1) {
           endTouch(true);
           return;
         }
@@ -217,17 +233,7 @@ export function Sheet({
         if (e.cancelable) {
           e.preventDefault();
         }
-        const clamped = Math.max(0, dy);
-        const dt = e.timeStamp - touch.at;
-        if (dt > 0) {
-          const instant = (clamped - touch.dy) / dt;
-          touch.velocity = touch.dy
-            ? touch.velocity * 0.4 + instant * 0.6
-            : instant;
-        }
-        touch.at = e.timeStamp;
-        touch.dy = clamped;
-        d.style.transform = `translateY(${clamped}px)`;
+        trackDrag(touch, Math.max(0, dy), e.timeStamp);
       },
       { passive: false, signal },
     );
@@ -287,16 +293,7 @@ export function Sheet({
               }
               const raw = e.clientY - drag.current.top;
               const dy = raw < 0 ? -Math.pow(-raw, 0.5) : raw;
-              const dt = e.timeStamp - drag.current.at;
-              if (dt > 0) {
-                const instant = (dy - drag.current.dy) / dt;
-                drag.current.velocity = drag.current.dy
-                  ? drag.current.velocity * 0.4 + instant * 0.6
-                  : instant;
-              }
-              drag.current.at = e.timeStamp;
-              drag.current.dy = dy;
-              ref.current!.style.transform = `translateY(${dy}px)`;
+              trackDrag(drag.current, dy, e.timeStamp);
             }
           }}
           onPointerUp={release}

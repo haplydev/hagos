@@ -330,8 +330,8 @@ window.fetch = async (path, opts) => {
     check(getComputedStyle($("#repoTask")).resize === "none", "sheet textarea still resizable");
     check(getComputedStyle($("#repoTask")).backgroundColor !== "rgb(0, 0, 0)", "dark textarea fell back to pure black");
 
-    // 2. Sheet body pull-to-dismiss: dragging down at scrollTop=0 closes; cancelling,
-    //    dragging while scrolled down, or starting on an input leaves the sheet open.
+    // 2. Sheet body pull-to-dismiss: dragging down at scrollTop=0 closes; cancelling
+    //    or starting on a form field leaves the sheet open.
     const body = $("#repoSheet .sheetBody");
     const sheetTouch = (type, y, target = body) => {
       const finger = new Touch({identifier: 1, target, clientX: 160, clientY: y});
