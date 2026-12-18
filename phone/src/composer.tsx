@@ -167,9 +167,7 @@ function useTuning(state: Hub, main: boolean) {
             id="ship"
             labelPosition="start"
             checked={ship}
-            onChange={(e) => {
-              setShip(e.currentTarget.checked);
-            }}
+            onChange={(e) => setShip(e.currentTarget.checked)}
           >
             Open a PR when done
           </Switch>
@@ -751,9 +749,7 @@ export function RepoSheet({ close }: { close: () => void }) {
               id="repoGH"
               labelPosition="start"
               checked={github}
-              onChange={(e) => {
-                setGithub(e.currentTarget.checked);
-              }}
+              onChange={(e) => setGithub(e.currentTarget.checked)}
             >
               Create a private GitHub repo too
             </Switch>
