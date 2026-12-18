@@ -91,6 +91,18 @@ function useTuning(state: Hub, main: boolean) {
     .join(' · ');
   const id = (s: string) =>
     main ? s : `start${s[0].toUpperCase()}${s.slice(1)}`;
+  function savePicks(p: Picks) {
+    store.set('kind', p.agent);
+    store.set(`model:${p.agent}`, p.model);
+    store.set(`effort:${p.agent}`, p.effort);
+    store.set('machine', p.machine);
+  }
+  function update(next: Picks) {
+    set(next);
+    if (main) {
+      savePicks(valid(state, next));
+    }
+  }
   function select(
     name: keyof Picks,
     label: string,
@@ -107,7 +119,7 @@ function useTuning(state: Hub, main: boolean) {
         value={picks[name]}
         onChange={(e) => {
           const value = e.target.value;
-          set(
+          update(
             name === 'agent'
               ? { ...preferred(state, value), machine }
               : { ...picks, [name]: value },
@@ -119,18 +131,15 @@ function useTuning(state: Hub, main: boolean) {
       </Select>
     );
   }
-  function remember() {
-    store.set('kind', agent);
-    store.set(`model:${agent}`, model);
-    store.set(`effort:${agent}`, effort);
-    store.set('machine', machine);
-  }
   return {
     picks,
     ship: main ? ship : undefined,
-    remember,
+    remember: () => savePicks(picks),
     reuse: (h: Past) => {
-      set({ ...h, agent: available(state.kinds, kindName(h.agent)) || agent });
+      update({
+        ...h,
+        agent: available(state.kinds, kindName(h.agent)) || agent,
+      });
       if (h.ship !== undefined) {
         setShip(h.ship);
       }
@@ -217,6 +226,12 @@ export function Composer({
   const busy = action.busy || photos.busy;
   const [selected, select] = useState(() => store.get('repo'));
   const repo = start ? start.repo : available(state.repos, selected);
+  function pickRepo(value: string) {
+    select(value);
+    if (!start) {
+      store.set('repo', value);
+    }
+  }
   const tune = useTuning(state, !start);
   const [source, setSource] = useState(() => ({
     id: start ? 0 : Number(store.get('fromDraft')) || 0,
@@ -389,7 +404,7 @@ export function Composer({
     edit(h.text);
     mark();
     if (!h.repo || state.repos.includes(h.repo)) {
-      select(h.repo);
+      pickRepo(h.repo);
     }
     tune.reuse(h);
     focus();
@@ -437,7 +452,7 @@ export function Composer({
                 id="repo"
                 aria-label="Repo"
                 value={repo}
-                onChange={(e) => select(e.target.value)}
+                onChange={(e) => pickRepo(e.target.value)}
               >
                 <option value="">
                   {state.defaultRepo ? `Auto (${state.defaultRepo})` : 'Auto'}

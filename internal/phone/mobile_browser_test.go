@@ -92,6 +92,10 @@ const mobileCheck = mobileHelpers + `
     check($("#composeSheet")?.open&&document.activeElement===$("#task"),"compose button did not open and focus composer sheet");
     check($("#task").placeholder.startsWith("Describe the outcome"),"missing outcome prompt");
     await input("#task","Ship me");
+    await input("#repo",repo);
+    await click("#tuneBtn");
+    await input("#model","gpt"); await input("#effort","high"); await input("#machine","vm-1");
+    await click("#ship");
     const draftCanvas=document.createElement("canvas");
     draftCanvas.width=3; draftCanvas.height=2;
     const draftBytes=Uint8Array.from(atob(draftCanvas.toDataURL().split(",")[1]),c=>c.charCodeAt(0));
@@ -102,13 +106,11 @@ const mobileCheck = mobileHelpers + `
     await click("#composeSheet .close");
     check(!$("#composeSheet")&&$(".composeShortcut.hasDraft"),"closing composer lost draft indicator");
     await click(".composeShortcut");
-    check($("#task").value==="Ship me"&&$("#taskPhotos button"),"reopening composer lost text or photo");
+    check($("#task").value==="Ship me"&&$("#repo").value===repo&&$("#taskPhotos button"),"reopening composer lost text, repo or photo");
+    await click("#tuneBtn");
+    check($("#model").value==="gpt"&&$("#effort").value==="high"&&$("#machine").value==="vm-1"&&$("#ship").checked,"reopening composer lost tuning picks");
     await click("#taskPhotos button");
     await until(()=>!$("#taskPhotos"),"removed composer photo");
-    await input("#repo",repo);
-    await click("#tuneBtn");
-    await input("#model","gpt"); await input("#effort","high"); await input("#machine","vm-1");
-    await click("#ship");
     for(const sel of ["#home",".wrap",".card","#composeSheet .sheetBody",".tools",".fields"]){
       const el=$(sel);check(el.scrollWidth<=el.clientWidth+1,"horizontal overflow "+sel);
     }
