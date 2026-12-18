@@ -53,7 +53,7 @@ $ hagos drafts
 - `hagos drafts` lists them, newest first (`-o json` for programs). A draft of more than one line shows its first line and `…`; `hagos drafts show 1` prints all of it.
 - `hagos drafts start 3` starts it like `hagos --work "<text>"` would (a question too: you start it to work on it), with the options you give: `hagos drafts start 3 --repo myapp -H codex --ship`. Without `--repo` it uses the draft's repo, else Hagos picks one as usual. The draft is gone once the work starts (or goes in the queue). When the start fails, it is put back with its number, so no idea is lost. Two starts of the same draft at once start it once.
 - `hagos drafts rm 3` removes it (`rm --all`: all of them).
-- On the **phone**, tap **Save draft** to keep the text of a new idea for later. Tap a draft below the box to edit it. The phone saves any text already in the box as a draft first. Tap **Save draft** again to keep your edits with the original draft’s repo, even if another device removed the draft. Or pick the repo and tap **Build**. × removes a draft. The iOS app shows the same page.
+- On the **phone**, tap **Save draft** to keep the text of a new idea for later. Tap a draft at the top of the list to edit it in New work. The phone saves any text already in the box as a draft first. Tap **Save draft** again to keep your edits with the original draft’s repo, even if another device removed the draft. Or pick the repo and tap **Build**. × removes a draft. The iOS app shows the same page.
 - **Mac app:** in the prompter, `⌘S` (or **Draft**) saves the text as a draft and closes it.
 
 Drafts live in Hagos' state database, `~/.local/state/hagos/state.db`, on the machine with the watch service (the hub), so the CLI, the phone and the Mac app see the same ones.

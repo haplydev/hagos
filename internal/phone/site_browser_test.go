@@ -31,9 +31,13 @@ func TestSitePhoneDemo(t *testing.T) {
     check(JSON.stringify(keys) === JSON.stringify(`+string(want)+`), "wrong phone keyboard: " + keys);
     for (const demo of ["#heroPhone", "#phone"]) {
       const dashboard = $(demo + " .dashboard");
-      check(dashboard && dashboard.textContent.includes("Save draft") && dashboard.textContent.includes("Build"), "missing task actions in " + demo);
+      check(dashboard && $(demo + " .fab"), "missing New work button in " + demo);
       check(dashboard.querySelector(".filters .blocked")?.textContent === "1", "missing Needs you count in " + demo);
+      check($(demo + " .section .n").textContent === "1", "agent count leaked into drafts count in " + demo);
     }
+    const sheet = $("#phone .sheet");
+    check(sheet?.classList.contains("open") && sheet.textContent.includes("Save draft") && sheet.textContent.includes("Build"), "missing open New work sheet");
+    check(!$("#heroPhone .sheet"), "hero phone kept the New work sheet");
     const shown = s => $("#phone " + s).getBoundingClientRect().width > 0;
     const background = s => getComputedStyle($(s)).backgroundColor;
     const light = background("#phone .pa");
