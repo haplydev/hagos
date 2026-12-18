@@ -35,6 +35,9 @@ interface Photo {
 }
 let nextPhotoId = 0;
 const retained = new Map<string, Photo[]>();
+export function hasRetainedPhotos(key: string) {
+  return (retained.get(key)?.length || 0) > 0;
+}
 export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
   const [list, setList] = useState<Photo[]>(
     () => (retainKey && retained.get(retainKey)) || [],

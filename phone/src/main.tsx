@@ -12,13 +12,8 @@ import {
   ToastProvider,
   useMedia,
 } from '@devmoods/ui';
-import {
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
   LuBookOpen,
@@ -35,7 +30,7 @@ import {
 
 import { Agents } from './agents';
 import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
-import { Composer } from './composer';
+import { Composer, Drafts, RepoSheet } from './composer';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
 import { Jobs, LoopSheet, LoopPromptSheet } from './loops';
 import {
@@ -48,6 +43,7 @@ import {
 } from './model';
 import { follow, navigate, route, useHash } from './navigation';
 import { Bell } from './notifications';
+import { hasRetainedPhotos } from './photos';
 import {
   haptic,
   hello,
@@ -210,11 +206,11 @@ function App({
   const hash = useHash();
   const { pane, repo, pr, merged, repeat } = route(hash);
   const home = !pane && repo === undefined && !merged;
+  const [composing, setComposing] = useState(false);
+  const [newRepo, setNewRepo] = useState(false);
   const [start, setStart] = useState<Start>();
   const [loop, setLoop] = useState<Repeat>();
   const [prompt, setPrompt] = useState<Loop | string>();
-  const [scrolled, setScrolled] = useState(false);
-  const main = useRef<HTMLDivElement>(null);
   const state = usePoll(
     visible,
     readState,
@@ -234,6 +230,8 @@ function App({
     document.title = waiting ? `(${waiting}) Hagos` : 'Hagos';
   }, [waiting]);
   useEffect(() => {
+    setComposing(false);
+    setNewRepo(false);
     setStart(undefined);
     setLoop(undefined);
     setPrompt(undefined);
@@ -263,20 +261,11 @@ function App({
     }
   }, [merged]);
   const got = !!state.data;
-  useEffect(() => {
-    const task = document.getElementById('new');
-    if (!task) {
-      return;
-    }
-    const observer = new IntersectionObserver(([entry]) =>
-      setScrolled(!entry.isIntersecting),
-    );
-    observer.observe(task);
-    return () => observer.disconnect();
-  }, [got]);
+  const hasDraft = Boolean(
+    store.get('task').trim() || hasRetainedPhotos('task'),
+  );
   function compose() {
-    main.current?.scrollTo(0, 0);
-    document.getElementById('task')?.focus();
+    flushSync(() => setComposing(true));
   }
   async function refresh() {
     await Promise.all([state.refresh(), archive.refresh()]);
@@ -347,7 +336,7 @@ function App({
       }}
     >
       <div role="presentation" onClick={follow}>
-        <div id="home" inert={!home} ref={main}>
+        <div id="home" inert={!home}>
           <header>
             <div className="brand">
               <img alt="" src="icon-180.png" />
@@ -385,14 +374,13 @@ function App({
               {!got ? (
                 !state.error && (
                   <div className="loading">
-                    <Skeleton height={145} />
                     <Skeleton width="40%" height={30} />
                     <Skeleton height={230} />
                   </div>
                 )
               ) : (
                 <>
-                  <Composer />
+                  <Drafts open={compose} />
                   <Jobs />
                   <Agents />
                   <Recent archive={archive} />
@@ -423,9 +411,9 @@ function App({
               <LuEllipsis />
             </button>
           </nav>
-          {scrolled && (
+          {got && (
             <button
-              className="composeShortcut"
+              className={`composeShortcut${hasDraft ? ' hasDraft' : ''}`}
               aria-label="New work"
               onClick={compose}
             >
@@ -454,6 +442,13 @@ function App({
           />
         )}
         {pane && pr && <Reader key={`pr:${pane}`} pane={pane} />}
+        {composing && (
+          <Composer
+            close={() => setComposing(false)}
+            onNewRepo={() => setNewRepo(true)}
+          />
+        )}
+        {newRepo && <RepoSheet close={() => setNewRepo(false)} />}
         {start && (
           <Composer
             key={`start:${start.repo}`}

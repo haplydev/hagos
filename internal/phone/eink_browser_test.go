@@ -35,8 +35,10 @@ func TestEInkTheme(t *testing.T) {
     check(style("#home").backgroundColor==="rgb(255, 255, 255)" && style("#home").colorScheme==="light","dark OS overrode paper");
     check(style(".working .status svg").animationName==="none","working icon still spins");
     check($(".counts .working svg") && $(".counts .blocked svg"),"counts depend on color");
+    await click(".composeShortcut");
     await input("#task","New task");
     check(style("#start").color==="rgb(255, 255, 255)" && style("#start").backgroundColor==="rgb(0, 0, 0)","unreadable Build button");
+    await click("#composeSheet .close");
     const before=states;
     agent.name="refreshed";
     await click('[aria-label="Refresh dashboard"]');

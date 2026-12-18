@@ -29,6 +29,8 @@ const draftsCheck = `<script>
   try {
     for (let i = 0; i < 200 && !document.querySelector("[data-draft]"); i++) await wait(50);
     const box = $("#drafts");
+    $(".composeShortcut").click();
+    await wait(0);
     out.list = {
       pwned: window.pwned ?? null,
       text: box.textContent,
@@ -43,20 +45,23 @@ const draftsCheck = `<script>
     await wait(0);
     out.saveEnabled = !$("#saveDraft").disabled;
     out.saveLabel = $("#saveDraft").innerText.trim();
+    $("#composeSheet .close").click();
+    await wait(0);
     box.querySelector('[data-draft="1"]').click();
-    for (let i = 0; i < 100 && task.value !== "plain idea"; i++) await wait(50);
-    out.loaded = { task: task.value, repo: $("#repo").value, on: !!box.querySelector('[data-draft="1"].on') };
-    task.value = "plain idea, better";
-    task.dispatchEvent(new Event("input", { bubbles: true }));
+    for (let i = 0; i < 100 && $("#task")?.value !== "plain idea"; i++) await wait(50);
+    out.loaded = { task: $("#task").value, repo: $("#repo").value, on: !!box.querySelector('[data-draft="1"].on') };
+    const loadedTask = $("#task");
+    loadedTask.value = "plain idea, better";
+    loadedTask.dispatchEvent(new Event("input", { bubbles: true }));
     await wait(0);
     $("#saveDraft").click();
-    for (let i = 0; i < 100 && task.value !== ""; i++) await wait(50);
-    out.saved = { task: task.value };
+    for (let i = 0; i < 100 && $("#composeSheet"); i++) await wait(50);
+    out.saved = { task: localStorage.getItem("task") || "" };
     box.querySelector('[data-draft="1"]').click();
-    for (let i = 0; i < 100 && task.value !== "plain idea"; i++) await wait(50);
+    for (let i = 0; i < 100 && $("#task")?.value !== "plain idea"; i++) await wait(50);
     $("#new").requestSubmit();
-    for (let i = 0; i < 100 && task.value !== ""; i++) await wait(50);
-    out.started = { task: task.value, on: !!box.querySelector(".on") };
+    for (let i = 0; i < 100 && $("#composeSheet"); i++) await wait(50);
+    out.started = { task: localStorage.getItem("task") || "", on: !!box.querySelector(".on") };
   } catch (e) {
     out.error = String(e);
   }
