@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -136,6 +137,7 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comment
         comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } } } }
       reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url createdAt lastEditedAt } }
       comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } }
+      timelineItems(itemTypes: [COMMENT_DELETED_EVENT], last: 50) @include(if: $comments) { nodes { ... on CommentDeletedEvent { createdAt deletedCommentAuthor { login __typename } } } }
     }
   }
 }`
@@ -169,6 +171,14 @@ type ghThread struct {
 	} `json:"comments"`
 }
 
+// ghDelete is a PR comment someone deleted: when, and whose it was (nil:
+// a deleted account). GitHub keeps these for PR comments, not for review
+// comments.
+type ghDelete struct {
+	At     time.Time `json:"createdAt"`
+	Author *ghAuthor `json:"deletedCommentAuthor"`
+}
+
 type ghPullFeedback struct {
 	ID          string `json:"id"`
 	Number      int    `json:"number"`
@@ -199,6 +209,11 @@ type ghPullFeedback struct {
 	Comments struct {
 		Nodes []ghNote `json:"nodes"`
 	} `json:"comments"`
+	// Deletes are deleted PR comments; onlyWriters keeps those of people
+	// who may not push.
+	Deletes struct {
+		Nodes []ghDelete `json:"nodes"`
+	} `json:"timelineItems"`
 }
 
 type feedbackFields struct {
@@ -228,7 +243,11 @@ func fetchPullFeedback(dir, prURL string, fields feedbackFields) (*ghPullFeedbac
 		return nil, fmt.Errorf("unexpected answer from GitHub for %s: %w", prURL, err)
 	}
 	onlyWriters(pr, dir, m[1]+"/"+m[2])
-	keepRelays(dir, pr)
+	if fields.comments {
+		if err := keepRelays(prURL, pr); err != nil {
+			return nil, err
+		}
+	}
 	return pr, nil
 }
 
@@ -278,7 +297,8 @@ func decodePullFeedback(out []byte) (*ghPullFeedback, error) {
 // how someone is tied to the repo, not what they may do: a member of the
 // org may only read it, as may a collaborator. GitHub is asked once per
 // person (the PR's author needs no asking); when it cannot tell, they do
-// not count.
+// not count. Of the deleted comments, it keeps those of people who may not
+// push (and of deleted accounts).
 func onlyWriters(pr *ghPullFeedback, dir, slug string) {
 	may := map[string]bool{}
 	check := func(n *ghNote) {
@@ -305,6 +325,20 @@ func onlyWriters(pr *ghPullFeedback, dir, slug string) {
 	for i := range pr.Comments.Nodes {
 		check(&pr.Comments.Nodes[i])
 	}
+	pr.Deletes.Nodes = slices.DeleteFunc(pr.Deletes.Nodes, func(d ghDelete) bool {
+		if !strangerDelete(pr, d) {
+			return true
+		}
+		if d.Author == nil {
+			return false
+		}
+		ok, asked := may[d.Author.Login]
+		if !asked {
+			ok = mayPush(dir, slug, d.Author.Login)
+			may[d.Author.Login] = ok
+		}
+		return ok
+	})
 }
 
 // pushers keeps, per repo and login, whether GitHub said they may push,
@@ -390,6 +424,8 @@ func isHeld(pr *ghPullFeedback, n ghNote) bool {
 //   - it names someone (@login) who is not trusted on the PR: bots start
 //     their answer with @caller, and this still holds when the caller
 //     deleted the call;
+//   - it was written before someone who may not push deleted a PR
+//     comment (Deletes): that may have been the call;
 //   - it was held before (known: from keepRelays), as a deleted call is
 //     gone from GitHub.
 //
@@ -419,8 +455,14 @@ func markRelays(pr *ghPullFeedback, known []int64) {
 		}
 	}
 	mentions := map[string]*regexp.Regexp{}
+	deletedAfter := func(n ghNote) bool {
+		return slices.ContainsFunc(pr.Deletes.Nodes, func(d ghDelete) bool {
+			return strangerDelete(pr, d) && (n.At.IsZero() || d.At.IsZero() || n.At.Before(d.At))
+		})
+	}
 	for _, n := range notes {
-		if isBot(*n) && (slices.Contains(known, n.ID) || slices.ContainsFunc(mentioned(n.Body), func(l string) bool { return !named[l] })) {
+		if isBot(*n) && (slices.Contains(known, n.ID) || deletedAfter(*n) ||
+			slices.ContainsFunc(mentioned(n.Body), func(l string) bool { return !named[l] })) {
 			n.Relay = true
 		}
 	}
@@ -469,35 +511,78 @@ func markRelays(pr *ghPullFeedback, known []int64) {
 	}
 }
 
-// relaysFile keeps the IDs of the bots' notes that were held as relays, so
-// they stay held when the stranger deletes the call that made them one.
-const relaysFile = ".hagos/pr-relays.json"
-
-// keepRelays marks the PR's relays (markRelays), with the ones held before
-// in the worktree, and adds the new ones to relaysFile.
-func keepRelays(worktree string, pr *ghPullFeedback) {
-	var known []int64
-	if data, err := git.ReadIn(worktree, relaysFile); err == nil {
-		_ = json.Unmarshal(data, &known)
+// strangerDelete tells whether a deleted comment may have been a
+// stranger's: a person's other than the PR's author, or a deleted
+// account's. Bots delete their own old comments often.
+func strangerDelete(pr *ghPullFeedback, d ghDelete) bool {
+	if d.Author == nil {
+		return true
 	}
-	markRelays(pr, known)
-	all := slices.Clone(known)
-	for _, n := range slices.Concat(pr.Reviews.Nodes, pr.Comments.Nodes) {
-		if n.Relay && !slices.Contains(all, n.ID) {
-			all = append(all, n.ID)
+	return d.Author.Typename != "Bot" && !strings.HasSuffix(d.Author.Login, "[bot]") && d.Author.Login != pr.Author.Login
+}
+
+// relays are the IDs of a PR's bot notes that were held as relays, kept so
+// they stay held when the stranger deletes the call. They live in the
+// state folder, not in the worktree: the agent can not change them, and
+// they outlive a worktree made again.
+type relays struct {
+	PR  string  `json:"pr"`
+	IDs []int64 `json:"ids"`
+}
+
+func relaysFile(prURL string) string {
+	return filepath.Join(config.StateDir(), "pr-relays", fmt.Sprintf("%x.json", sha256.Sum256([]byte(prURL))))
+}
+
+// keepRelays marks the PR's relays (markRelays), with the ones held before,
+// and adds the new ones to relaysFile, under pr-relays.lock, as the watch
+// and hagos feedback may both do it at once. A file it can not read is an
+// error: without it, an answer to a deleted call would reach the agent.
+func keepRelays(prURL string, pr *ghPullFeedback) error {
+	dir := filepath.Dir(relaysFile(prURL))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(config.StateDir(), "pr-relays.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	st := relays{PR: prURL}
+	path := relaysFile(prURL)
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &st); err != nil || st.PR != prURL {
+			return fmt.Errorf("cannot read the held bot comments in %s: remove it to start over", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	markRelays(pr, st.IDs)
+	n := len(st.IDs)
+	add := func(note ghNote) {
+		if note.Relay && !slices.Contains(st.IDs, note.ID) {
+			st.IDs = append(st.IDs, note.ID)
 		}
 	}
 	for _, th := range pr.ReviewThreads.Nodes {
 		for _, c := range th.Comments.Nodes {
-			if c.Relay && !slices.Contains(all, c.ID) {
-				all = append(all, c.ID)
-			}
+			add(c)
 		}
 	}
-	if len(all) > len(known) {
-		data, _ := json.Marshal(all)
-		_ = git.WriteIn(worktree, relaysFile, append(data, '\n'), 0o644)
+	for _, note := range slices.Concat(pr.Reviews.Nodes, pr.Comments.Nodes) {
+		add(note)
 	}
+	if len(st.IDs) == n {
+		return nil
+	}
+	data, _ := json.Marshal(st)
+	if err := config.WriteFileAtomic(path, data, 0o600); err != nil {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	return nil
 }
 
 // codeSpans are fenced code blocks and inline code: an @ in them is code
@@ -1056,7 +1141,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 				feedbackChecks[t.path] = c
 				if found := findPR(t.path, t.branch); found != nil {
 					if found.State != "OPEN" {
-						forgetCheckFixes(found.URL, found.State)
+						forgetPRState(found.URL, found.State)
 						continue
 					}
 					if watchSkips(t.path, found) {
@@ -1068,7 +1153,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 						continue
 					}
 					if pull.State != "OPEN" || pull.HeadRefName != t.branch {
-						forgetCheckFixes(found.URL, pull.State)
+						forgetPRState(found.URL, pull.State)
 						continue
 					}
 					c.url, c.pull, fetched = found.URL, pull, true

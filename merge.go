@@ -232,7 +232,7 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 		return false
 	}
 	_ = git.RemoveIn(t.path, mergeFile)
-	forgetCheckFixes(url, "MERGED")
+	forgetPRState(url, "MERGED")
 	fmt.Printf("%s  %s: merged %s (%s)\n", time.Now().Format("15:04:05"), label, url, method)
 	notify(label+": merged", url, "Glass", name)
 	return true
