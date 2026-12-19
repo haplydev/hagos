@@ -133,9 +133,9 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comment
         } }
       } } }
       reviewThreads(first: 100) @include(if: $comments) { nodes { isResolved path line originalLine
-        comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url createdAt } } } }
-      reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url createdAt } }
-      comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url createdAt } }
+        comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url createdAt updatedAt } } } }
+      reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url createdAt updatedAt } }
+      comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url createdAt updatedAt } }
     }
   }
 }`
@@ -146,13 +146,14 @@ type ghAuthor struct {
 }
 
 type ghNote struct {
-	ID     int64     `json:"databaseId"`
-	Author *ghAuthor `json:"author"`
-	Assoc  string    `json:"authorAssociation"` // OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, ...
-	Body   string    `json:"body"`
-	URL    string    `json:"url"`
-	State  string    `json:"state"`
-	At     time.Time `json:"createdAt"`
+	ID      int64     `json:"databaseId"`
+	Author  *ghAuthor `json:"author"`
+	Assoc   string    `json:"authorAssociation"` // OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, ...
+	Body    string    `json:"body"`
+	URL     string    `json:"url"`
+	State   string    `json:"state"`
+	At      time.Time `json:"createdAt"`
+	Updated time.Time `json:"updatedAt"` // the last edit, or the same as At
 	// Relay: a bot's note that may answer someone who cannot change the
 	// repo (markRelays), so it is held like theirs.
 	Relay bool `json:"-"`
@@ -382,8 +383,9 @@ func isHeld(pr *ghPullFeedback, n ghNote) bool {
 // (AI reviewers) answer anyone who calls them, so a stranger could ask one
 // to write their orders to the agent. A bot's note is held when it comes
 // after a held note in the same thread, or after a held note anywhere
-// that calls a bot: names it (@login) or gives a /command. When GitHub
-// gives no time, the bot's note counts as after.
+// that calls a bot: names it (@login) or gives a /command. A bot's note
+// counts by its last edit, as a bot may also rewrite an old note when
+// asked; when GitHub gives no time, it counts as after.
 func markRelays(pr *ghPullFeedback) {
 	var calls []ghNote
 	isBot := func(n ghNote) bool { return n.Author != nil && !isPerson(n) }
@@ -408,12 +410,22 @@ func markRelays(pr *ghPullFeedback) {
 	if len(calls) == 0 {
 		return
 	}
+	mentions := map[string]*regexp.Regexp{}
 	mark := func(n *ghNote) {
 		if n.Relay || !isBot(*n) {
 			return
 		}
+		at := n.Updated
+		if at.IsZero() {
+			at = n.At
+		}
+		re, ok := mentions[n.Author.Login]
+		if !ok {
+			re = botMention(n.Author.Login)
+			mentions[n.Author.Login] = re
+		}
 		n.Relay = slices.ContainsFunc(calls, func(c ghNote) bool {
-			return (c.At.IsZero() || n.At.IsZero() || n.At.After(c.At)) && callsBot(c.Body, n.Author.Login)
+			return (c.At.IsZero() || at.IsZero() || at.After(c.At)) && callsBot(c.Body, re)
 		})
 	}
 	for i := range pr.ReviewThreads.Nodes {
@@ -433,14 +445,16 @@ func markRelays(pr *ghPullFeedback) {
 // (/review, /gemini review).
 var slashCommand = regexp.MustCompile(`(?m)^\s*/[A-Za-z]`)
 
-// callsBot tells whether body calls the bot login: names it (@login, with
-// or without [bot], in any case) or gives any /command.
-func callsBot(body, login string) bool {
-	if slashCommand.MatchString(body) {
-		return true
-	}
-	name := regexp.QuoteMeta(strings.TrimSuffix(login, "[bot]"))
-	return name != "" && regexp.MustCompile(`(?i)(^|[^\w-])@`+name+`(\[bot\])?($|[^\w-])`).MatchString(body)
+// botMention matches the bot login named in a text: @login, with or
+// without [bot], in any case.
+func botMention(login string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(^|[^\w-])@` + regexp.QuoteMeta(strings.TrimSuffix(login, "[bot]")) + `(\[bot\])?($|[^\w-])`)
+}
+
+// callsBot tells whether body calls a bot: names it (mention, from
+// botMention) or gives any /command.
+func callsBot(body string, mention *regexp.Regexp) bool {
+	return slashCommand.MatchString(body) || mention.MatchString(body)
 }
 
 func noteLogin(a *ghAuthor) string {

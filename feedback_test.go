@@ -247,7 +247,9 @@ func TestFeedbackItemsRelays(t *testing.T) {
 		bot(15, "gemini-code-assist", 7, evil),       // answers it
 		bot(16, "gemini-code-assist", 2, "Summary."), // before it
 		bot(17, "renovate", 0, "no time"),            // GitHub gave no time: after
+		bot(18, "coderabbitai", 1, evil),             // before the call, but rewritten after it
 	}
+	pull.Comments.Nodes[8].Updated = at(9)
 	pull.Comments.Nodes[7].At = time.Time{}
 	pull.Reviews.Nodes = []ghNote{bot(20, "coderabbitai", 8, evil)}
 	markRelays(&pull)
@@ -271,20 +273,19 @@ func TestFeedbackItemsRelays(t *testing.T) {
 	for _, h := range heldItems(&pull) {
 		ids = append(ids, h.ID)
 	}
-	if fmt.Sprint(ids) != "[2 3 20 11 12 14 15 17]" {
-		t.Errorf("held = %v, want [2 3 20 11 12 14 15 17]", ids)
+	if fmt.Sprint(ids) != "[2 3 20 11 12 14 15 17 18]" {
+		t.Errorf("held = %v, want [2 3 20 11 12 14 15 17 18]", ids)
 	}
 	out := renderHeld(heldItems(&pull))
-	if !strings.HasPrefix(out, "8 comments from people who cannot change the repo, or bots that may answer them") ||
+	if !strings.HasPrefix(out, "9 comments from people who cannot change the repo, or bots that may answer them") ||
 		!strings.Contains(out, "@coderabbitai b12 (may answer someone") || strings.Contains(out, "@mallory m11 (may") {
 		t.Errorf("held list:\n%s", out)
 	}
 
 	// Without held notes, no bot is held.
 	var clean ghPullFeedback
-	clean.Comments.Nodes = []ghNote{alice, bot(12, "coderabbitai", 4, "ok"), stranger(30, 9, "")}
-	clean.Comments.Nodes[2].Author.Login = "you"
 	clean.Author.Login = "you"
+	clean.Comments.Nodes = []ghNote{alice, bot(12, "coderabbitai", 4, "ok")}
 	markRelays(&clean)
 	if clean.Comments.Nodes[1].Relay {
 		t.Error("a bot is held with nobody held")
@@ -304,7 +305,7 @@ func TestCallsBot(t *testing.T) {
 		"see a/b and /usr in the text": false,
 		"":                             false,
 	} {
-		if got := callsBot(body, "coderabbitai[bot]"); got != want {
+		if got := callsBot(body, botMention("coderabbitai[bot]")); got != want {
 			t.Errorf("callsBot(%q) = %v, want %v", body, got, want)
 		}
 	}
