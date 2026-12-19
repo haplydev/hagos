@@ -8,8 +8,8 @@ Config files, per-worktree options, port allocation, shell completion, `hagos do
 
 - `--local` writes `<repo>/hagos.toml` instead, to share with the team. `--yes` skips the question.
 - The old file is kept as `.bak`.
-- If the repo has config already, init asks first: improve it (Claude starts from it and keeps what you wrote), or start over.
-- If the home config has `[repos.<name>]` and you run `config init --local`, Hagos offers to copy that section to `<repo>/hagos.toml` as it is, without Claude. The other way works too: `config init` without `--local` offers to copy `<repo>/hagos.toml` to the home config. The file you copy from is not changed.
+- If the repo has config already, init asks first: improve it (the agent starts from it and keeps what you wrote), or start over.
+- If the home config has `[repos.<name>]` and you run `config init --local`, Hagos offers to copy that section to `<repo>/hagos.toml` as it is, without an agent. The other way works too: `config init` without `--local` offers to copy `<repo>/hagos.toml` to the home config. The file you copy from is not changed.
 
 `hagos config` prints the config in use for the current repo (`--repo NAME` for another), merged from all files, and lists the files it came from. `hagos config edit` opens `~/.config/hagos/config.toml` in `$VISUAL` or `$EDITOR`.
 
@@ -51,7 +51,7 @@ node = "24"
 
 Then each new worktree runs `mise install` before `prepare`. It puts the tools' folders (`mise bin-paths`) first in PATH for `prepare` and the agent's tabs, also when the watch service starts the work. When `mise install` fails, the start fails. It is quick when the tools are there already. `mise = false` in the repo's config skips it, for a repo whose `.tool-versions` is for asdf.
 
-Without mise, your Mac gives a warning and the start goes on. `hagos doctor` tells you too. A fleet's Linux machine instead gets mise (in `~/.local/bin`, from mise's own installer) the first time a worktree there needs it. Its shims go in PATH in `~/.bashrc`, so you get the tools over ssh too: a shim runs the version that the repo of the folder lists. There, a repo with a `package.json` also gets Node (`mise use --global node@lts`) when the machine has none, even if the repo lists no tools or only pnpm. A new pool machine has no Node, while your Mac may have it from elsewhere.
+Without mise, a machine outside a fleet (like your Mac) gives a warning and the start goes on. `hagos doctor` tells you too. A fleet's Linux machine instead gets mise (in `~/.local/bin`, from mise's own installer) the first time a worktree there needs it. Its shims go in PATH in `~/.bashrc`, so you get the tools over ssh too: a shim runs the version that the repo of the folder lists. There, a repo with a `package.json` also gets Node (`mise use --global node@lts`) when the machine has none, even if the repo lists no tools or only pnpm. A new pool machine has no Node, while your Mac may have it from elsewhere.
 
 ## Completion
 
