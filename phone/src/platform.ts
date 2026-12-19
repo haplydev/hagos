@@ -14,9 +14,6 @@ declare global {
       };
     };
   }
-  interface Navigator {
-    standalone?: boolean;
-  }
 }
 export const bridge = window.webkit?.messageHandlers?.hagos;
 const features = ['visibility', 'switcher', 'haptic'];
@@ -40,11 +37,6 @@ export function useVisible() {
       (!enabled.includes('visibility') || shown !== false),
   );
 }
-export const standalone = !!(
-  bridge ||
-  navigator.standalone ||
-  matchMedia('(display-mode: standalone)').matches
-);
 export const calm = () =>
   document.documentElement.dataset.theme === 'eink' ||
   matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -96,13 +88,19 @@ export async function hello() {
   }
 }
 let tick: HTMLLabelElement | undefined;
+// Also the HapticsProvider handler, so Switch and PullToRefresh tick
+// through the app too.
 export function haptic() {
   if (enabled.includes('haptic')) {
     void bridge?.postMessage({ type: 'haptic' }).catch(() => {});
     return;
   }
   if (navigator.vibrate) {
-    navigator.vibrate(8);
+    // Chrome blocks vibrate before the first tap and logs a warning, for
+    // example on a pull to refresh right after the page opened.
+    if (navigator.userActivation?.hasBeenActive ?? true) {
+      navigator.vibrate(8);
+    }
     return;
   }
   if (!tick) {

@@ -63,7 +63,7 @@
   #keys button:active {
     background: var(--soft);
   }
-  .filters button[aria-pressed='true'],
+  .filters label[data-checked='true'],
   .keyboardToggle[aria-expanded='true'],
   .composeShortcut,
   button.primary,

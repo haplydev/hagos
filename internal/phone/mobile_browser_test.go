@@ -78,11 +78,19 @@ const mobileHelpers = `<script>
 const mobileCheck = mobileHelpers + `
     await until(()=>$(".agent"),"agents");
     check($("#agentCount").textContent==="1","main checkout counted");
+    // Before the first real tap Chrome blocks vibrate and logs a warning.
+    const buzzes=[];let tapped=false;
+    navigator.vibrate=(ms)=>{buzzes.push(ms);return true;};
+    Object.defineProperty(navigator,"userActivation",{configurable:true,get:()=>({hasBeenActive:tapped,isActive:false})});
     await click(".filters .blocked");
+    check(buzzes.length===0,"vibrate ran before the first tap");
     check(document.querySelectorAll(".agent").length===1&&$(".agent.blocked"),"blocked filter");
+    check($(".filters").getAttribute("role")==="radiogroup"&&$(".filters .blocked input[type=radio]").checked&&document.querySelectorAll(".filters input:checked").length===1,"filters are not one radio group");
     await click(".toggle");
     check($(".toggle").ariaExpanded==="false","cannot collapse a filtered group");
+    tapped=true;
     await click(".filters .all");
+    check(buzzes.join()==="8","a filter tap after a tap vibrated "+JSON.stringify(buzzes));
     await click('[aria-label="Search agents"]');
     await input(".search input","wont-match");
     check(!$(".agent"),"search did not filter");
@@ -274,7 +282,20 @@ const mobileCheck = mobileHelpers + `
     finishReply();
     await until(()=>!$("#send").disabled,"send to finish");
     check($("#msg").value==="my next reply"&&localStorage.getItem("draft:w2:p1")==="my next reply","old send lost the next draft");
-    await click("#back");
+    // Escape waits for an open sheet and an IME, leaves the field, then the page.
+    const esc = (el,options) => el.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true,...options}));
+    await click("#more");
+    esc($("#sheetBox button"));
+    await wait(30);
+    check($("#agentView")&&$("#sheet")?.open,"Escape behind a sheet closed the page");
+    await click("#sheetNo");
+    $("#msg").focus();
+    esc($("#msg"),{isComposing:true});
+    check(document.activeElement===$("#msg"),"Escape for the IME left the field");
+    esc($("#msg"));
+    check(document.activeElement!==$("#msg")&&$("#agentView"),"Escape in the field did not just leave it");
+    esc(document.body);
+    await until(()=>!$("#agentView"),"Escape to close the page");
     // A repo can start more work while its completed agents stay in the list.
     const archive="archive/"+repo;
     state.agents.push({name:"finished",repo:archive,pane:"w3:p1",status:"done"});

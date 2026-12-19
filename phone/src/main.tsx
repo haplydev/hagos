@@ -5,6 +5,7 @@ import './markdown.css';
 import './eink.css';
 import {
   createTheme,
+  HapticsProvider,
   LocaleProvider,
   PullToRefresh,
   Skeleton,
@@ -144,11 +145,13 @@ function Root() {
   return (
     <LocaleProvider locale="en-GB">
       <ThemeProvider theme={theme.id === 'eink' ? ink : night ? dark : light}>
-        <ToastProvider>
-          <ActionsProvider>
-            <App theme={theme} setTheme={setTheme} />
-          </ActionsProvider>
-        </ToastProvider>
+        <HapticsProvider haptic={haptic}>
+          <ToastProvider>
+            <ActionsProvider>
+              <App theme={theme} setTheme={setTheme} />
+            </ActionsProvider>
+          </ToastProvider>
+        </HapticsProvider>
       </ThemeProvider>
     </LocaleProvider>
   );
@@ -360,14 +363,7 @@ function App({
               <LuEllipsis />
             </button>
           </header>
-          <PullToRefresh
-            as="main"
-            disabled={!home}
-            onRefresh={() => {
-              haptic();
-              return refresh();
-            }}
-          >
+          <PullToRefresh as="main" disabled={!home} onRefresh={refresh}>
             <div className="wrap">
               {state.error && (
                 <Failure text={state.error.message} retry={refresh} />

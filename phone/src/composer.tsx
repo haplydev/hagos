@@ -14,7 +14,7 @@ import {
 import { api, RequestError, useAction } from './api';
 import { ago, store, type Start, type Hub, type Draft } from './model';
 import { usePhotos, useTextarea } from './photos';
-import { calm, haptic } from './platform';
+import { calm } from './platform';
 import { Failure, Sheet, useHub, useUI, type Option } from './ui';
 
 const oldKinds = new Map([
@@ -167,10 +167,7 @@ function useTuning(state: Hub, main: boolean) {
             id="ship"
             labelPosition="start"
             checked={ship}
-            onChange={(e) => {
-              setShip(e.currentTarget.checked);
-              haptic();
-            }}
+            onChange={(e) => setShip(e.currentTarget.checked)}
           >
             Open a PR when done
           </Switch>
@@ -469,6 +466,7 @@ export function Composer({
                 id="saveDraft"
                 type="button"
                 variant="outlined"
+                intent="neutral"
                 startIcon={<LuLightbulb />}
                 disabled={!text.trim() || busy}
                 onClick={() => action.run(save)}
@@ -751,10 +749,7 @@ export function RepoSheet({ close }: { close: () => void }) {
               id="repoGH"
               labelPosition="start"
               checked={github}
-              onChange={(e) => {
-                setGithub(e.currentTarget.checked);
-                haptic();
-              }}
+              onChange={(e) => setGithub(e.currentTarget.checked)}
             >
               Create a private GitHub repo too
             </Switch>

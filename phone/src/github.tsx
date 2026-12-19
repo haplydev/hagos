@@ -209,6 +209,7 @@ export function ArchivePage({ archive: a }: { archive: History }) {
             <Button
               id="mergedMore"
               variant="outlined"
+              intent="neutral"
               isPending={a.busy}
               onClick={a.loadMore}
             >
@@ -499,6 +500,7 @@ export function IssueList({
                   ) : (
                     <Button
                       variant="outlined"
+                      intent="neutral"
                       size="s"
                       data-issue={i.number}
                       disabled={starting}
