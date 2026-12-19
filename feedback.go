@@ -133,9 +133,9 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comment
         } }
       } } }
       reviewThreads(first: 100) @include(if: $comments) { nodes { isResolved path line originalLine
-        comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url createdAt updatedAt } } } }
-      reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url createdAt updatedAt } }
-      comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url createdAt updatedAt } }
+        comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } } } }
+      reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url createdAt lastEditedAt } }
+      comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } }
     }
   }
 }`
@@ -146,14 +146,14 @@ type ghAuthor struct {
 }
 
 type ghNote struct {
-	ID      int64     `json:"databaseId"`
-	Author  *ghAuthor `json:"author"`
-	Assoc   string    `json:"authorAssociation"` // OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, ...
-	Body    string    `json:"body"`
-	URL     string    `json:"url"`
-	State   string    `json:"state"`
-	At      time.Time `json:"createdAt"`
-	Updated time.Time `json:"updatedAt"` // the last edit, or the same as At
+	ID     int64     `json:"databaseId"`
+	Author *ghAuthor `json:"author"`
+	Assoc  string    `json:"authorAssociation"` // OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE, ...
+	Body   string    `json:"body"`
+	URL    string    `json:"url"`
+	State  string    `json:"state"`
+	At     time.Time `json:"createdAt"`
+	Edited time.Time `json:"lastEditedAt"` // zero when never edited
 	// Relay: a bot's note that may answer someone who cannot change the
 	// repo (markRelays), so it is held like theirs.
 	Relay bool `json:"-"`
@@ -228,7 +228,7 @@ func fetchPullFeedback(dir, prURL string, fields feedbackFields) (*ghPullFeedbac
 		return nil, fmt.Errorf("unexpected answer from GitHub for %s: %w", prURL, err)
 	}
 	onlyWriters(pr, dir, m[1]+"/"+m[2])
-	markRelays(pr)
+	keepRelays(dir, pr)
 	return pr, nil
 }
 
@@ -381,64 +381,157 @@ func isHeld(pr *ghPullFeedback, n ghNote) bool {
 
 // markRelays marks the bots' notes that may answer a held note. Some bots
 // (AI reviewers) answer anyone who calls them, so a stranger could ask one
-// to write their orders to the agent. A bot's note is held when it comes
-// after a held note in the same thread, or after a held note anywhere
-// that calls a bot: names it (@login) or gives a /command. A bot's note
-// counts by its last edit, as a bot may also rewrite an old note when
-// asked; when GitHub gives no time, it counts as after.
-func markRelays(pr *ghPullFeedback) {
-	var calls []ghNote
-	isBot := func(n ghNote) bool { return n.Author != nil && !isPerson(n) }
-	for i := range pr.ReviewThreads.Nodes {
-		held := false
-		for j := range pr.ReviewThreads.Nodes[i].Comments.Nodes {
-			c := &pr.ReviewThreads.Nodes[i].Comments.Nodes[j]
-			if held && isBot(*c) {
-				c.Relay = true
-			}
-			if isHeld(pr, *c) {
-				held = true
-				calls = append(calls, *c)
-			}
-		}
-	}
-	for _, n := range slices.Concat(pr.Reviews.Nodes, pr.Comments.Nodes) {
-		if isHeld(pr, n) {
-			calls = append(calls, n)
-		}
-	}
-	if len(calls) == 0 {
-		return
-	}
-	mentions := map[string]*regexp.Regexp{}
-	mark := func(n *ghNote) {
-		if n.Relay || !isBot(*n) {
-			return
-		}
-		at := n.Updated
-		if at.IsZero() {
-			at = n.At
-		}
-		re, ok := mentions[n.Author.Login]
-		if !ok {
-			re = botMention(n.Author.Login)
-			mentions[n.Author.Login] = re
-		}
-		n.Relay = slices.ContainsFunc(calls, func(c ghNote) bool {
-			return (c.At.IsZero() || at.IsZero() || at.After(c.At)) && callsBot(c.Body, re)
-		})
-	}
+// to write their orders to the agent. A bot's note is held when:
+//
+//   - it comes after a held note in the same thread;
+//   - it comes after a held note anywhere that calls a bot: names it
+//     (@login), gives a /command, or is a person's that was edited (the
+//     edit may have taken the call out after the bot answered);
+//   - it names someone (@login) who is not trusted on the PR: bots start
+//     their answer with @caller, and this still holds when the caller
+//     deleted the call;
+//   - it was held before (known: from keepRelays), as a deleted call is
+//     gone from GitHub.
+//
+// A bot's note counts by its last edit, as a bot may also rewrite an old
+// note when asked; when GitHub gives no time, it counts as after. A bot's
+// note that is held calls other bots in turn, so this goes on until
+// nothing new is held.
+func markRelays(pr *ghPullFeedback, known []int64) {
+	var notes []*ghNote
 	for i := range pr.ReviewThreads.Nodes {
 		for j := range pr.ReviewThreads.Nodes[i].Comments.Nodes {
-			mark(&pr.ReviewThreads.Nodes[i].Comments.Nodes[j])
+			notes = append(notes, &pr.ReviewThreads.Nodes[i].Comments.Nodes[j])
 		}
 	}
 	for i := range pr.Reviews.Nodes {
-		mark(&pr.Reviews.Nodes[i])
+		notes = append(notes, &pr.Reviews.Nodes[i])
 	}
 	for i := range pr.Comments.Nodes {
-		mark(&pr.Comments.Nodes[i])
+		notes = append(notes, &pr.Comments.Nodes[i])
 	}
+	isBot := func(n ghNote) bool { return n.Author != nil && !isPerson(n) }
+	// Who a bot may name: the PR's author, trusted people, and bots.
+	named := map[string]bool{strings.ToLower(pr.Author.Login): true}
+	for _, n := range notes {
+		if isBot(*n) || trustedPerson(pr, *n) {
+			named[strings.ToLower(strings.TrimSuffix(n.Author.Login, "[bot]"))] = true
+		}
+	}
+	mentions := map[string]*regexp.Regexp{}
+	for _, n := range notes {
+		if isBot(*n) && (slices.Contains(known, n.ID) || slices.ContainsFunc(mentioned(n.Body), func(l string) bool { return !named[l] })) {
+			n.Relay = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		hold := func(n *ghNote) {
+			if !n.Relay {
+				n.Relay, changed = true, true
+			}
+		}
+		for i := range pr.ReviewThreads.Nodes {
+			held := false
+			for j := range pr.ReviewThreads.Nodes[i].Comments.Nodes {
+				c := &pr.ReviewThreads.Nodes[i].Comments.Nodes[j]
+				if held && isBot(*c) {
+					hold(c)
+				}
+				held = held || isHeld(pr, *c)
+			}
+		}
+		var calls []ghNote
+		for _, n := range notes {
+			if isHeld(pr, *n) {
+				calls = append(calls, *n)
+			}
+		}
+		for _, n := range notes {
+			if n.Relay || !isBot(*n) {
+				continue
+			}
+			at := n.Edited
+			if at.IsZero() {
+				at = n.At
+			}
+			re, ok := mentions[n.Author.Login]
+			if !ok {
+				re = botMention(n.Author.Login)
+				mentions[n.Author.Login] = re
+			}
+			if slices.ContainsFunc(calls, func(c ghNote) bool {
+				return (c.At.IsZero() || at.IsZero() || at.After(c.At)) && ((!isBot(c) && !c.Edited.IsZero()) || callsBot(c.Body, re))
+			}) {
+				hold(n)
+			}
+		}
+	}
+}
+
+// relaysFile keeps the IDs of the bots' notes that were held as relays, so
+// they stay held when the stranger deletes the call that made them one.
+const relaysFile = ".hagos/pr-relays.json"
+
+// keepRelays marks the PR's relays (markRelays), with the ones held before
+// in the worktree, and adds the new ones to relaysFile.
+func keepRelays(worktree string, pr *ghPullFeedback) {
+	var known []int64
+	if data, err := git.ReadIn(worktree, relaysFile); err == nil {
+		_ = json.Unmarshal(data, &known)
+	}
+	markRelays(pr, known)
+	all := slices.Clone(known)
+	for _, n := range slices.Concat(pr.Reviews.Nodes, pr.Comments.Nodes) {
+		if n.Relay && !slices.Contains(all, n.ID) {
+			all = append(all, n.ID)
+		}
+	}
+	for _, th := range pr.ReviewThreads.Nodes {
+		for _, c := range th.Comments.Nodes {
+			if c.Relay && !slices.Contains(all, c.ID) {
+				all = append(all, c.ID)
+			}
+		}
+	}
+	if len(all) > len(known) {
+		data, _ := json.Marshal(all)
+		_ = git.WriteIn(worktree, relaysFile, append(data, '\n'), 0o644)
+	}
+}
+
+// codeSpans are fenced code blocks and inline code: an @ in them is code
+// (a decorator, an npm scope), not a person.
+var codeSpans = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`")
+
+// mentioned are the logins a text names (@login), lower case, without
+// [bot]. An @ inside a word (an email), inside code, or followed by a /
+// (@org/team, @types/node) names nobody.
+func mentioned(body string) []string {
+	body = codeSpans.ReplaceAllString(body, " ")
+	isLogin := func(c byte) bool {
+		return c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	var logins []string
+	for i := 0; i < len(body); i++ {
+		if body[i] != '@' || (i > 0 && (isLogin(body[i-1]) || body[i-1] == '_' || body[i-1] == '.' || body[i-1] == '@')) {
+			continue
+		}
+		j := i + 1
+		for j < len(body) && isLogin(body[j]) {
+			j++
+		}
+		login := body[i+1 : j]
+		if strings.HasPrefix(body[j:], "[bot]") {
+			j += len("[bot]")
+		}
+		if login == "" || login[0] == '-' || (j < len(body) && (body[j] == '/' || body[j] == '_')) {
+			continue
+		}
+		logins = append(logins, strings.ToLower(login))
+		i = j - 1
+	}
+	return logins
 }
 
 // slashCommand is a line that starts with a /command, as bots take them
