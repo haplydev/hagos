@@ -4,11 +4,16 @@ Config files, per-worktree options, port allocation, shell completion, `hagos do
 
 ## Config
 
-`hagos config init` sets up a new repo: Claude studies it read-only (dependencies, dev server, ports, database, settings a second copy needs), drafts a `[repos.<name>]` section with a comment on each choice, Hagos checks that it loads, shows it and asks before writing it to the home config (`--local` writes `<repo>/hagos.toml` instead, to share with the team; `--yes` skips the question). It takes a few minutes. The old file is kept as `.bak`. If the repo already has config, init first asks whether to improve it (Claude starts from it and keeps what you wrote) or start over. If the home config has `[repos.<name>]` and you run `config init --local`, Hagos offers to copy that section to `<repo>/hagos.toml` as it is, without Claude. The other way works too: `config init` without `--local` offers to copy `<repo>/hagos.toml` into the home config. The file you copy from is not changed.
+`hagos config init` sets up a new repo. Claude studies the repo read-only: dependencies, dev server, ports, database, and the settings a second copy needs. It drafts a `[repos.<name>]` section with a comment on each choice. Hagos checks that it loads, shows it, and asks before it writes it to the home config. It takes a minute or two. Without Claude Code, or when the repo's harness is `agy`, Antigravity does it.
 
-`hagos config` prints the config in use for the current repo (`--repo NAME` for another), merged from all files, and lists the files it came from. `hagos config edit` opens the home config in `$EDITOR`.
+- `--local` writes `<repo>/hagos.toml` instead, to share with the team. `--yes` skips the question.
+- The old file is kept as `.bak`.
+- If the repo has config already, init asks first: improve it (Claude starts from it and keeps what you wrote), or start over.
+- If the home config has `[repos.<name>]` and you run `config init --local`, Hagos offers to copy that section to `<repo>/hagos.toml` as it is, without Claude. The other way works too: `config init` without `--local` offers to copy `<repo>/hagos.toml` to the home config. The file you copy from is not changed.
 
-Config lives in `~/.config/hagos/config.toml` (top level for all repos, `[repos.<name>]` sections per repo) and `<repo>/hagos.toml`, which wins. The repo file can also be called `.hagos.toml`, if you want it hidden. When a repo has both, only `hagos.toml` is read, and `hagos doctor` tells you. `config init --local` writes to the one the repo has, and to `hagos.toml` when it has none. A Hagos from before this change only reads `.hagos.toml`. So on a machine that runs one, a `hagos.toml` that lowers `autonomy` or makes `plan_gate` stricter does nothing, and agents there get more freedom than the repo wants: update every machine (`hagos machine sync --all`) before you use `hagos.toml`, or keep `.hagos.toml`. One worktree can have its own options on top (`-c`, below). See [`examples/config.toml`](../examples/config.toml) for all keys and an example repo setup. Keep your own repo setups in the home folder config, not in this repo.
+`hagos config` prints the config in use for the current repo (`--repo NAME` for another), merged from all files, and lists the files it came from. `hagos config edit` opens `~/.config/hagos/config.toml` in `$VISUAL` or `$EDITOR`.
+
+Config lives in `~/.config/hagos/config.toml` (top level for all repos, `[repos.<name>]` sections per repo) and `<repo>/hagos.toml`, which wins. The repo file can also be called `.hagos.toml`, if you want it hidden. When a repo has both, only `hagos.toml` is read, and `hagos doctor` tells you. `config init --local` writes to the one the repo has, and to `hagos.toml` when it has none. A Hagos older than v0.1.0 only reads `.hagos.toml`. On a machine that runs one, `autonomy` and `plan_gate` in a `hagos.toml` do nothing, so agents there get more freedom than the repo wants. Update every machine (`hagos machine sync --all`) before you use `hagos.toml`, or keep `.hagos.toml`. One worktree can have its own options on top (`-c`, below). See [`examples/config.toml`](../examples/config.toml) for all keys and an example repo setup. Keep your own repo setups in the home folder config, not in this repo.
 
 A repo's home config can also have a file of its own: `~/.config/hagos/repos/<name>.toml`, with the keys of `[repos.<name>]` at its top level (`[ports]` in place of `[repos.<name>.ports]`), as in `hagos.toml`. It is the same as the section in `config.toml`, so a repo has one or the other, not both. Plugins and pools stay at the top level of `config.toml`. Once the `repos` folder is there, `hagos config init` and `hagos loop add` write a new repo to its own file. Machine sync sends the files along as `[repos.<name>]` sections.
 
@@ -26,7 +31,7 @@ These keys are for the machine or the whole repo, so `-c` refuses them: `plugins
 
 ### Template placeholders
 
-Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{url}` (`https://eng-123.myapp.local`, or `http://` without `https = true`, or the tailnet address while shared), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's env files, and in prompts `{id}` and `{notes}`.
+Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{url}` (`https://eng-123.myapp.local`, or `http://` without `https = true`, or the tailnet address while shared), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's `env_file` and `copy` files, and in prompts `{id}` and `{notes}`. Some prompts have more: see `[prompts]` in [`examples/config.toml`](../examples/config.toml).
 
 ## Ports
 
@@ -44,7 +49,9 @@ go = "1.27"
 node = "24"
 ```
 
-Then each new worktree runs `mise install` before `prepare`, and puts the tools' folders (`mise bin-paths`) first in PATH for `prepare` and the agent's tabs, also when the watch service starts the work. When it fails, the start fails. It is quick when the tools are there already. `mise = false` in the repo's config skips it, for a repo whose `.tool-versions` is for asdf. A fleet's Linux machine gets mise (in `~/.local/bin`, from mise's own installer) the first time a worktree there needs it (elsewhere, like your Mac, a missing mise gives a warning and the start goes on), with its shims in PATH in `~/.bashrc`, so you over ssh get the tools too: a shim runs the version the repo of the folder lists. There, a repo with a `package.json` also gets Node (`mise use --global node@lts`) when the machine has none, also when it lists no tools or only pnpm: your Mac may have Node from elsewhere, a new pool machine has none. `hagos doctor` says when a repo lists tools and mise is missing.
+Then each new worktree runs `mise install` before `prepare`. It puts the tools' folders (`mise bin-paths`) first in PATH for `prepare` and the agent's tabs, also when the watch service starts the work. When `mise install` fails, the start fails. It is quick when the tools are there already. `mise = false` in the repo's config skips it, for a repo whose `.tool-versions` is for asdf.
+
+Without mise, your Mac gives a warning and the start goes on. `hagos doctor` tells you too. A fleet's Linux machine instead gets mise (in `~/.local/bin`, from mise's own installer) the first time a worktree there needs it. Its shims go in PATH in `~/.bashrc`, so you get the tools over ssh too: a shim runs the version that the repo of the folder lists. There, a repo with a `package.json` also gets Node (`mise use --global node@lts`) when the machine has none, even if the repo lists no tools or only pnpm. A new pool machine has no Node, while your Mac may have it from elsewhere.
 
 ## Completion
 
@@ -52,11 +59,21 @@ zsh completion comes with Homebrew and `make install` (`~/.local/share/zsh/site-
 
 ## Doctor
 
-`hagos doctor` checks the setup and prints a fix for each problem: the tools and their versions (Herdr and its server, the agents, gh and its login, fzf, terminal-notifier), that the config loads and its repos exist, the watch service (running, starts at login, runs this build), the proxy and name lookups, the usage proxy when Claude Code uses it, Antigravity's `statusLine` hook when installed, that the newest session logs of each harness still parse (cost and replies; a harness update can change them), HTTPS trust (keychain, Firefox, command line tools), the agent skill, Tailscale and the phone app, shell completion, and inside a repo its origin, ports, dev command and the commands `prepare`/`setup` use. It changes nothing. Handy on a new machine.
+`hagos doctor` checks the setup and prints a fix for each problem. It changes nothing. Handy on a new machine. It checks:
+
+- the tools and their versions: Herdr and its server, the agents, gh and its login, fzf, terminal-notifier, hunk
+- that the config loads and its repos exist
+- the watch service (running, starts at login, runs this build), the proxy and name lookups, HTTPS trust (keychain, Firefox, command line tools), and Chrome for the element picker's screenshots
+- the usage proxy when Claude Code uses it, and Antigravity's `statusLine` hook when installed
+- that the newest session logs of each harness still parse (cost and replies; a harness update can change them)
+- your plugins, the agent skill, iOS notifications, Tailscale and the phone app, other machines, and shell completion
+- inside a repo: its origin, autonomy, ports, dev command, and the commands `prepare` and `setup` use
+
+`hagos doctor --all` runs it on every machine.
 
 ## Logs
 
-`hagos logs` prints the last 50 lines of the watch service's log. `hagos logs usage` shows the usage proxy's and `hagos logs destroy` the log of destroys that ran in the background. `-f` prints new lines as they come (Ctrl-C stops), `--all` the whole log, and `--on <machine>` shows another machine's. On macOS the logs are in `~/Library/Logs/hagos-<name>.log`, on Linux in `~/.local/state/hagos/`; there the watch service runs under systemd, so `hagos logs` reads its log with `journalctl`. It needs no Herdr or config, so it works when those are broken.
+`hagos logs` prints the last 50 lines of the watch service's log. `hagos logs usage` shows the usage proxy's and `hagos logs destroy` the log of destroys that ran in the background. `-f` prints new lines as they come (Ctrl-C stops), `--all` the whole log, and `--on <machine>` shows another machine's. On macOS the logs are in `~/Library/Logs/hagos-<name>.log`, on Linux in `~/.local/state/hagos/`. When systemd runs the watch service (Linux, after `hagos watch --install`), `hagos logs` reads its log with `journalctl`. It needs no Herdr or config, so it works when those are broken.
 
 ## Migrating from agentctl
 
