@@ -95,13 +95,17 @@ func checkFixesFile(prURL string) string {
 }
 
 // A missing worktree or a failed GitHub lookup doesn't mean the PR ended.
-// Only discard the retry limit when GitHub confirms it closed or merged.
-func forgetCheckFixes(prURL, state string) {
+// Only discard the retry limit and the held bot comments (relaysFile) when
+// GitHub confirms it closed or merged.
+func forgetPRState(prURL, state string) {
 	if prURL == "" || (state != "MERGED" && state != "CLOSED") {
 		return
 	}
 	if err := os.Remove(checkFixesFile(prURL)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		fmt.Printf("%s  %s: removing check history: %v\n", time.Now().Format("15:04:05"), prURL, err)
+	}
+	if err := os.Remove(relaysFile(prURL)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		fmt.Printf("%s  %s: removing held bot comments: %v\n", time.Now().Format("15:04:05"), prURL, err)
 	}
 }
 

@@ -32,6 +32,7 @@ That is all. Everything else is files.
 | `loops/<repo>/<loop>.json` | each loop's last results | same | `loops.lock`, plain write (not atomic) |
 | `worktrees/*.toml` | `-c` options per worktree | CLI | atomic write; one file per worktree |
 | `pr-checks/<sha256>.json` | commits sent for check fixes and last notified commit per reason, keyed by a hash of the PR URL | watch | atomic write, 0600. The watch or worktree archive removes it on a confirmed merge or close. |
+| `pr-relays/<sha256>.json` | bots' PR comments held as answers to strangers, so they stay held when the stranger deletes the call; keyed by a hash of the PR URL | watch, `hagos feedback`, `hagos ship` | `pr-relays.lock` (flock), atomic write, 0600. Removed with `pr-checks/` on a confirmed merge or close. |
 | `cost-cache.json` | cost per agent log | CLI, watch | atomic write; last writer wins |
 | `usage-cache.json` (9.7 MB) | tokens per agent log | `hagos usage` | read and written whole each time |
 | `claude-limits.json`, `agy-limits.json`, `usage-off` | usage limits | usage proxy | files |

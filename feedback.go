@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
@@ -33,9 +34,9 @@ import (
 //     posted for the agent (bots only when in pr_feedback_bots, or all bots
 //     when that list is empty). People count when they may change the
 //     repo (the owner, or members and collaborators who may push) or
-//     opened the PR; what others
-//     write is only listed (held), so a stranger's comment on a public repo
-//     does not start work.
+//     opened the PR; what others write is only listed (held), so a
+//     stranger's comment on a public repo does not start work. A bot's
+//     comment that may answer them is held too (markRelays).
 //  2. They go into .hagos/pr-feedback.md, and the agent is asked to act
 //     on them: fix, commit, and write one reply per item into
 //     .hagos/pr-replies.json. It posts nothing on GitHub itself; it
@@ -133,9 +134,10 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comment
         } }
       } } }
       reviewThreads(first: 100) @include(if: $comments) { nodes { isResolved path line originalLine
-        comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url } } } }
-      reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url } }
-      comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url } }
+        comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } } } }
+      reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url createdAt lastEditedAt } }
+      comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } }
+      timelineItems(itemTypes: [COMMENT_DELETED_EVENT], last: 50) @include(if: $comments) { nodes { ... on CommentDeletedEvent { createdAt deletedCommentAuthor { login __typename } } } }
     }
   }
 }`
@@ -152,6 +154,29 @@ type ghNote struct {
 	Body   string    `json:"body"`
 	URL    string    `json:"url"`
 	State  string    `json:"state"`
+	At     time.Time `json:"createdAt"`
+	Edited time.Time `json:"lastEditedAt"` // zero when never edited
+	// Relay: a bot's note that may answer someone who cannot change the
+	// repo (markRelays), so it is held like theirs.
+	Relay bool `json:"-"`
+}
+
+type ghThread struct {
+	IsResolved   bool   `json:"isResolved"`
+	Path         string `json:"path"`
+	Line         int    `json:"line"`
+	OriginalLine int    `json:"originalLine"`
+	Comments     struct {
+		Nodes []ghNote `json:"nodes"`
+	} `json:"comments"`
+}
+
+// ghDelete is a PR comment someone deleted: when, and whose it was (nil:
+// a deleted account). GitHub keeps these for PR comments, not for review
+// comments.
+type ghDelete struct {
+	At     time.Time `json:"createdAt"`
+	Author *ghAuthor `json:"deletedCommentAuthor"`
 }
 
 type ghPullFeedback struct {
@@ -176,15 +201,7 @@ type ghPullFeedback struct {
 	BaseRefName   string `json:"baseRefName"`
 	HeadRefOid    string `json:"headRefOid"` // the PR's last commit
 	ReviewThreads struct {
-		Nodes []struct {
-			IsResolved   bool   `json:"isResolved"`
-			Path         string `json:"path"`
-			Line         int    `json:"line"`
-			OriginalLine int    `json:"originalLine"`
-			Comments     struct {
-				Nodes []ghNote `json:"nodes"`
-			} `json:"comments"`
-		} `json:"nodes"`
+		Nodes []ghThread `json:"nodes"`
 	} `json:"reviewThreads"`
 	Reviews struct {
 		Nodes []ghNote `json:"nodes"`
@@ -192,6 +209,11 @@ type ghPullFeedback struct {
 	Comments struct {
 		Nodes []ghNote `json:"nodes"`
 	} `json:"comments"`
+	// Deletes are deleted PR comments; onlyWriters keeps those of people
+	// who may not push.
+	Deletes struct {
+		Nodes []ghDelete `json:"nodes"`
+	} `json:"timelineItems"`
 }
 
 type feedbackFields struct {
@@ -221,6 +243,11 @@ func fetchPullFeedback(dir, prURL string, fields feedbackFields) (*ghPullFeedbac
 		return nil, fmt.Errorf("unexpected answer from GitHub for %s: %w", prURL, err)
 	}
 	onlyWriters(pr, dir, m[1]+"/"+m[2])
+	if fields.comments {
+		if err := keepRelays(prURL, pr); err != nil {
+			return nil, err
+		}
+	}
 	return pr, nil
 }
 
@@ -270,7 +297,8 @@ func decodePullFeedback(out []byte) (*ghPullFeedback, error) {
 // how someone is tied to the repo, not what they may do: a member of the
 // org may only read it, as may a collaborator. GitHub is asked once per
 // person (the PR's author needs no asking); when it cannot tell, they do
-// not count.
+// not count. Of the deleted comments, it keeps those of people who may not
+// push (and of deleted accounts).
 func onlyWriters(pr *ghPullFeedback, dir, slug string) {
 	may := map[string]bool{}
 	check := func(n *ghNote) {
@@ -297,6 +325,20 @@ func onlyWriters(pr *ghPullFeedback, dir, slug string) {
 	for i := range pr.Comments.Nodes {
 		check(&pr.Comments.Nodes[i])
 	}
+	pr.Deletes.Nodes = slices.DeleteFunc(pr.Deletes.Nodes, func(d ghDelete) bool {
+		if !strangerDelete(pr, d) {
+			return true
+		}
+		if d.Author == nil {
+			return false
+		}
+		ok, asked := may[d.Author.Login]
+		if !asked {
+			ok = mayPush(dir, slug, d.Author.Login)
+			may[d.Author.Login] = ok
+		}
+		return ok
+	})
 }
 
 // pushers keeps, per repo and login, whether GitHub said they may push,
@@ -364,10 +406,233 @@ func trustedPerson(pr *ghPullFeedback, n ghNote) bool {
 }
 
 // isHeld tells whether no agent may read the note's text: a person's who may
-// not change the repo, or one whose author is gone (a deleted account
-// shows as ghost, and anyone can comment and then delete it).
+// not change the repo, one whose author is gone (a deleted account
+// shows as ghost, and anyone can comment and then delete it), or a bot's
+// that may answer them (Relay).
 func isHeld(pr *ghPullFeedback, n ghNote) bool {
-	return (n.Author == nil || isPerson(n)) && !trustedPerson(pr, n)
+	return n.Relay || ((n.Author == nil || isPerson(n)) && !trustedPerson(pr, n))
+}
+
+// markRelays marks the bots' notes that may answer a held note. Some bots
+// (AI reviewers) answer anyone who calls them, so a stranger could ask one
+// to write their orders to the agent. A bot's note is held when:
+//
+//   - it comes after a held note in the same thread;
+//   - it comes after a held note anywhere that calls a bot: names it
+//     (@login), gives a /command, or is a person's that was edited (the
+//     edit may have taken the call out after the bot answered);
+//   - it names someone (@login) who is not trusted on the PR: bots start
+//     their answer with @caller, and this still holds when the caller
+//     deleted the call;
+//   - it was written before someone who may not push deleted a PR
+//     comment (Deletes): that may have been the call;
+//   - it was held before (known: from keepRelays), as a deleted call is
+//     gone from GitHub.
+//
+// A bot's note counts by its last edit, as a bot may also rewrite an old
+// note when asked; when GitHub gives no time, it counts as after. A bot's
+// note that is held calls other bots in turn, so this goes on until
+// nothing new is held.
+func markRelays(pr *ghPullFeedback, known []int64) {
+	var notes []*ghNote
+	for i := range pr.ReviewThreads.Nodes {
+		for j := range pr.ReviewThreads.Nodes[i].Comments.Nodes {
+			notes = append(notes, &pr.ReviewThreads.Nodes[i].Comments.Nodes[j])
+		}
+	}
+	for i := range pr.Reviews.Nodes {
+		notes = append(notes, &pr.Reviews.Nodes[i])
+	}
+	for i := range pr.Comments.Nodes {
+		notes = append(notes, &pr.Comments.Nodes[i])
+	}
+	isBot := func(n ghNote) bool { return n.Author != nil && !isPerson(n) }
+	// Who a bot may name: the PR's author, trusted people, and bots.
+	named := map[string]bool{strings.ToLower(pr.Author.Login): true}
+	for _, n := range notes {
+		if isBot(*n) || trustedPerson(pr, *n) {
+			named[strings.ToLower(strings.TrimSuffix(n.Author.Login, "[bot]"))] = true
+		}
+	}
+	mentions := map[string]*regexp.Regexp{}
+	deletedAfter := func(n ghNote) bool {
+		return slices.ContainsFunc(pr.Deletes.Nodes, func(d ghDelete) bool {
+			return strangerDelete(pr, d) && (n.At.IsZero() || d.At.IsZero() || n.At.Before(d.At))
+		})
+	}
+	for _, n := range notes {
+		if isBot(*n) && (slices.Contains(known, n.ID) || deletedAfter(*n) ||
+			slices.ContainsFunc(mentioned(n.Body), func(l string) bool { return !named[l] })) {
+			n.Relay = true
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		hold := func(n *ghNote) {
+			if !n.Relay {
+				n.Relay, changed = true, true
+			}
+		}
+		for i := range pr.ReviewThreads.Nodes {
+			held := false
+			for j := range pr.ReviewThreads.Nodes[i].Comments.Nodes {
+				c := &pr.ReviewThreads.Nodes[i].Comments.Nodes[j]
+				if held && isBot(*c) {
+					hold(c)
+				}
+				held = held || isHeld(pr, *c)
+			}
+		}
+		var calls []ghNote
+		for _, n := range notes {
+			if isHeld(pr, *n) {
+				calls = append(calls, *n)
+			}
+		}
+		for _, n := range notes {
+			if n.Relay || !isBot(*n) {
+				continue
+			}
+			at := n.Edited
+			if at.IsZero() {
+				at = n.At
+			}
+			re, ok := mentions[n.Author.Login]
+			if !ok {
+				re = botMention(n.Author.Login)
+				mentions[n.Author.Login] = re
+			}
+			if slices.ContainsFunc(calls, func(c ghNote) bool {
+				return (c.At.IsZero() || at.IsZero() || at.After(c.At)) && ((!isBot(c) && !c.Edited.IsZero()) || callsBot(c.Body, re))
+			}) {
+				hold(n)
+			}
+		}
+	}
+}
+
+// strangerDelete tells whether a deleted comment may have been a
+// stranger's: a person's other than the PR's author, or a deleted
+// account's. Bots delete their own old comments often.
+func strangerDelete(pr *ghPullFeedback, d ghDelete) bool {
+	if d.Author == nil {
+		return true
+	}
+	return d.Author.Typename != "Bot" && !strings.HasSuffix(d.Author.Login, "[bot]") && d.Author.Login != pr.Author.Login
+}
+
+// relays are the IDs of a PR's bot notes that were held as relays, kept so
+// they stay held when the stranger deletes the call. They live in the
+// state folder, not in the worktree: the agent can not change them, and
+// they outlive a worktree made again.
+type relays struct {
+	PR  string  `json:"pr"`
+	IDs []int64 `json:"ids"`
+}
+
+func relaysFile(prURL string) string {
+	return filepath.Join(config.StateDir(), "pr-relays", fmt.Sprintf("%x.json", sha256.Sum256([]byte(prURL))))
+}
+
+// keepRelays marks the PR's relays (markRelays), with the ones held before,
+// and adds the new ones to relaysFile, under pr-relays.lock, as the watch
+// and hagos feedback may both do it at once. A file it can not read is an
+// error: without it, an answer to a deleted call would reach the agent.
+func keepRelays(prURL string, pr *ghPullFeedback) error {
+	dir := filepath.Dir(relaysFile(prURL))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	lock, err := os.OpenFile(filepath.Join(config.StateDir(), "pr-relays.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	st := relays{PR: prURL}
+	path := relaysFile(prURL)
+	if data, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(data, &st); err != nil || st.PR != prURL {
+			return fmt.Errorf("cannot read the held bot comments in %s: remove it to start over", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	markRelays(pr, st.IDs)
+	n := len(st.IDs)
+	add := func(note ghNote) {
+		if note.Relay && !slices.Contains(st.IDs, note.ID) {
+			st.IDs = append(st.IDs, note.ID)
+		}
+	}
+	for _, th := range pr.ReviewThreads.Nodes {
+		for _, c := range th.Comments.Nodes {
+			add(c)
+		}
+	}
+	for _, note := range slices.Concat(pr.Reviews.Nodes, pr.Comments.Nodes) {
+		add(note)
+	}
+	if len(st.IDs) == n {
+		return nil
+	}
+	data, _ := json.Marshal(st)
+	if err := config.WriteFileAtomic(path, data, 0o600); err != nil {
+		return fmt.Errorf("held bot comments: %w", err)
+	}
+	return nil
+}
+
+// codeSpans are fenced code blocks and inline code: an @ in them is code
+// (a decorator, an npm scope), not a person.
+var codeSpans = regexp.MustCompile("(?s)```.*?```|`[^`\n]*`")
+
+// mentioned are the logins a text names (@login), lower case, without
+// [bot]. An @ inside a word (an email), inside code, or followed by a /
+// (@org/team, @types/node) names nobody.
+func mentioned(body string) []string {
+	body = codeSpans.ReplaceAllString(body, " ")
+	isLogin := func(c byte) bool {
+		return c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	var logins []string
+	for i := 0; i < len(body); i++ {
+		if body[i] != '@' || (i > 0 && (isLogin(body[i-1]) || body[i-1] == '_' || body[i-1] == '.' || body[i-1] == '@')) {
+			continue
+		}
+		j := i + 1
+		for j < len(body) && isLogin(body[j]) {
+			j++
+		}
+		login := body[i+1 : j]
+		if strings.HasPrefix(body[j:], "[bot]") {
+			j += len("[bot]")
+		}
+		if login == "" || login[0] == '-' || (j < len(body) && (body[j] == '/' || body[j] == '_')) {
+			continue
+		}
+		logins = append(logins, strings.ToLower(login))
+		i = j - 1
+	}
+	return logins
+}
+
+// slashCommand is a line that starts with a /command, as bots take them
+// (/review, /gemini review).
+var slashCommand = regexp.MustCompile(`(?m)^\s*/[A-Za-z]`)
+
+// botMention matches the bot login named in a text: @login, with or
+// without [bot], in any case.
+func botMention(login string) *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(^|[^\w-])@` + regexp.QuoteMeta(strings.TrimSuffix(login, "[bot]")) + `(\[bot\])?($|[^\w-])`)
+}
+
+// callsBot tells whether body calls a bot: names it (mention, from
+// botMention) or gives any /command.
+func callsBot(body string, mention *regexp.Regexp) bool {
+	return slashCommand.MatchString(body) || mention.MatchString(body)
 }
 
 func noteLogin(a *ghAuthor) string {
@@ -378,8 +643,11 @@ func noteLogin(a *ghAuthor) string {
 }
 
 // heldLine stands in, in the agent's file, for a comment of someone who
-// may not change the repo.
+// may not change the repo, or of a bot that may answer them.
 func heldLine(n ghNote) string {
+	if n.Relay {
+		return "@" + noteLogin(n.Author) + ": (not shown: it may answer someone who cannot change this repo; a person reads it on GitHub)"
+	}
 	return "@" + noteLogin(n.Author) + ": (not shown: @" + noteLogin(n.Author) + " cannot change this repo; a person reads it on GitHub)"
 }
 
@@ -392,7 +660,7 @@ func heldLine(n ghNote) string {
 func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackItem {
 	counts := func(n ghNote) bool {
 		a := n.Author
-		if a == nil || isOwnReply(n.Body) {
+		if a == nil || n.Relay || isOwnReply(n.Body) {
 			return false
 		}
 		if isPerson(n) {
@@ -444,23 +712,27 @@ func feedbackItems(pr *ghPullFeedback, sent []int64, bots []string) []feedbackIt
 	return items
 }
 
-// heldNote is a comment no agent gets: its author may not change the repo.
+// heldNote is a comment no agent gets: its author may not change the
+// repo, or it is a bot's that may answer them (Relay).
 type heldNote struct {
 	ID     int64
 	Author string
 	URL    string
+	Relay  bool
 }
 
-// heldItems are the comments of people who may not change the repo, in
-// open threads, reviews and PR comments. They never go to an agent, as
-// anyone can comment on a public repo; a person reads them on GitHub and
-// passes on what is right. Only their links are listed, not their text, as
-// an agent may run hagos feedback itself.
+// heldItems are the comments of people who may not change the repo, and
+// of bots that may answer them, in open threads, reviews and PR comments.
+// They never go to an agent, as anyone can comment on a public repo; a
+// person reads them on GitHub and passes on what is right. Only their
+// links are listed, not their text, as an agent may run hagos feedback
+// itself. replyMark does not hide one: Hagos posts as you, and anyone can
+// write the mark.
 func heldItems(pr *ghPullFeedback) []heldNote {
 	var held []heldNote
 	add := func(n ghNote) {
-		if isHeld(pr, n) && !isOwnReply(n.Body) && strings.TrimSpace(n.Body) != "" && n.State != "PENDING" {
-			held = append(held, heldNote{ID: n.ID, Author: noteLogin(n.Author), URL: n.URL})
+		if isHeld(pr, n) && strings.TrimSpace(n.Body) != "" && n.State != "PENDING" {
+			held = append(held, heldNote{ID: n.ID, Author: noteLogin(n.Author), URL: n.URL, Relay: n.Relay})
 		}
 	}
 	for _, th := range pr.ReviewThreads.Nodes {
@@ -476,6 +748,14 @@ func heldItems(pr *ghPullFeedback) []heldNote {
 	return held
 }
 
+// heldFrom says who held comments are from: bots too, when relays.
+func heldFrom(relays bool) string {
+	if relays {
+		return "people who cannot change the repo, or bots that may answer them"
+	}
+	return "people who cannot change the repo"
+}
+
 // renderHeld lists held comments for a person: who, and the link.
 func renderHeld(held []heldNote) string {
 	if len(held) == 0 {
@@ -486,10 +766,14 @@ func renderHeld(held []heldNote) string {
 	if len(held) == 1 {
 		them = "it"
 	}
-	fmt.Fprintf(&b, "%s from people who cannot change the repo, so no agent gets %s. Read %s on GitHub, and tell the agent yourself what is right:\n",
-		config.Plural(len(held), "comment"), them, them)
+	fmt.Fprintf(&b, "%s from %s, so no agent gets %s. Read %s on GitHub, and tell the agent yourself what is right:\n",
+		config.Plural(len(held), "comment"), heldFrom(slices.ContainsFunc(held, func(h heldNote) bool { return h.Relay })), them, them)
 	for _, h := range held {
-		fmt.Fprintf(&b, "  @%s %s\n", h.Author, h.URL)
+		if h.Relay {
+			fmt.Fprintf(&b, "  @%s %s (may answer someone who cannot change the repo)\n", h.Author, h.URL)
+		} else {
+			fmt.Fprintf(&b, "  @%s %s\n", h.Author, h.URL)
+		}
 	}
 	return b.String()
 }
@@ -857,7 +1141,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 				feedbackChecks[t.path] = c
 				if found := findPR(t.path, t.branch); found != nil {
 					if found.State != "OPEN" {
-						forgetCheckFixes(found.URL, found.State)
+						forgetPRState(found.URL, found.State)
 						continue
 					}
 					if watchSkips(t.path, found) {
@@ -869,7 +1153,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 						continue
 					}
 					if pull.State != "OPEN" || pull.HeadRefName != t.branch {
-						forgetCheckFixes(found.URL, pull.State)
+						forgetPRState(found.URL, pull.State)
 						continue
 					}
 					c.url, c.pull, fetched = found.URL, pull, true
@@ -989,9 +1273,11 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 func (a *app) tellHeld(t *target, label, name string, pull *ghPullFeedback) {
 	st := loadFeedback(t.path)
 	var fresh []int64
+	relays := false
 	for _, h := range heldItems(pull) {
 		if !slices.Contains(st.Notified, h.ID) {
 			fresh = append(fresh, h.ID)
+			relays = relays || h.Relay
 		}
 	}
 	if len(fresh) == 0 {
@@ -999,7 +1285,7 @@ func (a *app) tellHeld(t *target, label, name string, pull *ghPullFeedback) {
 	}
 	st.Notified = append(st.Notified, fresh...)
 	saveFeedback(t.path, st)
-	a.tell(label+": "+config.Plural(len(fresh), "PR comment")+" for you", "From people who cannot change the repo, so no agent gets them. hagos feedback "+name+" --show lists them.", "Ping", name)
+	a.tell(label+": "+config.Plural(len(fresh), "PR comment")+" for you", "From "+heldFrom(relays)+", so no agent gets them. hagos feedback "+name+" --show lists them.", "Ping", name)
 }
 
 // --- replies, posted by ship ---
