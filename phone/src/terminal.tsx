@@ -268,7 +268,6 @@ export function Terminal({
   return (
     <Page
       id="agentView"
-      under={under}
       title={agent?.name || 'Terminal'}
       sub={
         stopped ? (
@@ -546,7 +545,7 @@ function Reply({
     }
     toast(r.message);
     if (here()) {
-      back();
+      void back();
     }
     setTimeout(refresh, 1500);
   }

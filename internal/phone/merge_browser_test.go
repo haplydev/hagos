@@ -24,8 +24,9 @@ state.agents=[stalled, {...agent, name:"quiet", pane:"w2", status:"done", prNumb
     check($(".agent").hash==="#a/w1%3Ap1%40mac","wrong agent link");
     await click('#agents a[href="#a/w1%3Ap1%40mac/pr"]');
     await until(()=>$("#prText")?.textContent==="Hello","PR");
+    check(!$("#agentView"),"PR opened from dashboard inserted a terminal behind it");
     await click("#prBack");
-    await until(()=>!$("#prView"),"back from PR");
+    await until(()=>!$("#prView")&&!location.hash,"back from PR to dashboard");
     stalled.status="blocked";
     window.dispatchEvent(new Event("online"));
     await until(()=>$(".status.blocked"),"blocked agent");
