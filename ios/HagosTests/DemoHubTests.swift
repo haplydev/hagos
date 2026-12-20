@@ -44,6 +44,15 @@ struct DemoHubTests {
         #expect(issues?.isEmpty == false)
         let none = try json(get("api/issues?repo=other%2Frepo"))["issues"] as? [Any]
         #expect(none?.isEmpty == true)
+        // Every loop's Prompt button gets its prompt.
+        let loops = try #require(try json(get("api/state"))["loops"] as? [[String: Any]])
+        #expect(!loops.isEmpty)
+        for loop in loops {
+            let key = try #require(loop["key"] as? String)
+            let prompt = try json(get("api/loops/\(key)/prompt"))["prompt"] as? String
+            #expect(prompt?.isEmpty == false, "\(key)")
+        }
+        #expect(get("api/loops/other/repo/nope/prompt").status == 404)
         #expect(get("api/nothing").status == 404)
         #expect(get("api/agents/nobody/screen").status == 404)
     }

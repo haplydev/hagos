@@ -64,6 +64,11 @@ nonisolated enum DemoHub {
         case "/api/loops/choices": return .json(["loops": [] as [Any]])
         default: break
         }
+        // Each loop row has a Prompt button: api/loops/<key>/prompt.
+        if path.hasPrefix("/api/loops/"), path.hasSuffix("/prompt"),
+           let prompt = loopPrompts[String(path.dropFirst("/api/loops/".count).dropLast("/prompt".count))] {
+            return .json(["prompt": prompt])
+        }
         // api/agents/<pane>/screen, /pr and /commands.
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         if parts.count == 5, parts[1] == "api", parts[2] == "agents",
@@ -152,6 +157,12 @@ nonisolated enum DemoHub {
             "machines": [] as [Any], "gh": true,
         ]
     }
+
+    /// The prompt of each loop in state, by key.
+    static let loopPrompts = [
+        "acme/app/dependencies": "Update outdated packages, run the tests, and open one pull request with the changes.",
+        "acme/server/flaky-tests": "Find tests that failed and then passed on main this week. Fix the cause, or open an issue for each.",
+    ]
 
     static func usage(_ now: Date) -> [String: Any] {
         ["plans": [
