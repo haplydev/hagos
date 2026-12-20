@@ -1,0 +1,19 @@
+Hagos runs your coding agents on your own Mac. This app puts them in your pocket.
+
+See at a glance which agent needs you, which is still working and which is done. Read an agent's screen, answer its question, look at its pull request, and start new work from an issue or a few words. Switch between a work Mac and a home Mac in one tap.
+
+WHAT YOU CAN DO
+• See every agent, grouped by repo, and filter to the ones that need you
+• Answer an agent, send it a photo, or press a key for it
+• Read pull requests
+• Start new work from an issue or a short description
+• Run, pause and read loops: agents that run on a schedule
+• Keep an eye on your plan limits
+
+YOUR MACHINES, YOUR NETWORK
+The app talks only to the machines you add, over your own Tailscale network. There is no account and no server in between, and the app collects no data.
+
+TRY IT FIRST
+No Mac with Hagos yet? Tap "Try the demo" to look around with made-up agents.
+
+To use it for real, install Hagos on your Mac from hagos.dev, run "hagos phone" and scan the QR code it prints. Hagos is free and open source.

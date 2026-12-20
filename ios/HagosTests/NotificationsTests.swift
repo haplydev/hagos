@@ -191,4 +191,26 @@ struct NotificationsTests {
         let otherBuild = PushClient(probe: probe, env: "production", bundleID: "dev.hagos.ios")
         await #expect(throws: PushClient.Problem.self) { try await otherBuild.check(address) }
     }
+
+    @Test func canSendNeedsKeyForThisBuild() {
+        let id = String(repeating: "a", count: 64)
+        let info = HubInfo(name: "Work", version: "1", features: ["apns-v1"], apns: ["production": "dev.hagos.ios"], apnsHubID: id)
+        let client = PushClient(env: "production", bundleID: "dev.hagos.ios")
+        #expect(client.canSend(info))
+        // A hub of someone outside the team: no key at all.
+        #expect(!client.canSend(HubInfo(name: "Work", version: "1", features: [])))
+        // A key for another app, or for the other environment.
+        #expect(!PushClient(env: "production", bundleID: "com.example.hagos").canSend(info))
+        #expect(!PushClient(env: "sandbox", bundleID: "dev.hagos.ios").canSend(info))
+        // A build without the push entitlement.
+        #expect(!PushClient(env: "", bundleID: "dev.hagos.ios").canSend(info))
+        var bad = info
+        bad.apnsHubID = "not hex"
+        #expect(!client.canSend(bad))
+        bad.apnsHubID = nil
+        #expect(!client.canSend(bad))
+        bad = info
+        bad.features = []
+        #expect(!client.canSend(bad))
+    }
 }

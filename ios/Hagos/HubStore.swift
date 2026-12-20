@@ -16,6 +16,12 @@ nonisolated struct Hub: Codable, Identifiable, Hashable, Sendable {
     /// From before GET /api/hub.
     var legacy: Bool
     var alerts: AlertSettings?
+    /// The hub's last answer said it can send alerts to this app
+    /// (`PushClient.canSend`). Nil before that answer, as for a hub saved
+    /// by an older app. Only such a hub, or one with alerts on, gets a bell.
+    var push: Bool?
+
+    var showsBell: Bool { alerts != nil || push == true }
 }
 
 /// The hubs, which one is selected, and the website data stores still to
@@ -55,13 +61,13 @@ final class HubStore {
     /// twice, even when two scans finish together: the hub there is
     /// selected and returned.
     @discardableResult
-    func add(_ address: HubAddress, name: String, pending: Bool = false, legacy: Bool = false) -> Hub {
+    func add(_ address: HubAddress, name: String, pending: Bool = false, legacy: Bool = false, push: Bool? = nil) -> Hub {
         if let old = hub(at: address) {
             selectedID = old.id
             save()
             return old
         }
-        let hub = Hub(id: UUID(), address: address, name: Self.name(name, for: address), pending: pending, legacy: legacy)
+        let hub = Hub(id: UUID(), address: address, name: Self.name(name, for: address), pending: pending, legacy: legacy, push: push)
         hubs.append(hub)
         selectedID = hub.id
         save()
@@ -82,15 +88,16 @@ final class HubStore {
 
     /// What the hub said when it was last checked. A hub saved while it did
     /// not answer got the machine's name; it takes the hub's own name, unless
-    /// you renamed it.
-    func checked(_ id: UUID, legacy: Bool, name: String) {
+    /// you renamed it. push: whether it can send alerts to this app.
+    func checked(_ id: UUID, legacy: Bool, name: String, push: Bool = false) {
         guard let i = hubs.firstIndex(where: { $0.id == id }) else { return }
-        guard hubs[i].pending || hubs[i].legacy != legacy else { return }
+        guard hubs[i].pending || hubs[i].legacy != legacy || hubs[i].push != push else { return }
         if hubs[i].pending, hubs[i].name == hubs[i].address.machine, !plainText(name, max: 40).isEmpty {
             hubs[i].name = Self.name(name, for: hubs[i].address)
         }
         hubs[i].pending = false
         hubs[i].legacy = legacy
+        hubs[i].push = push
         save()
     }
 

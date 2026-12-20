@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- The privacy policy for the Hagos app on the App Store (its privacy URL,
+     ios/fastlane/metadata/en-US/privacy_url.txt) and for this site. Keep it
+     true to the code: ios/Hagos/PrivacyInfo.xcprivacy says the same. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy · Hagos</title>
+<meta name="description" content="Hagos collects no data. The app talks only to the hubs you add.">
+<meta name="theme-color" content="#13171d">
+<link rel="icon" href="/favicon.ico" sizes="48x48">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<style>
+html, body { margin: 0; background: #f3f0ea; color: #15181e; }
+body { font: 17px/1.6 "Schibsted Grotesk", system-ui, sans-serif; padding: 56px 24px 80px; border-top: 3px solid #c44910; }
+main { max-width: 640px; margin: 0 auto; }
+.plate { display: inline-flex; align-items: center; gap: 10px; color: #a83f09; font: 600 12px "IBM Plex Mono", monospace; letter-spacing: .085em; text-transform: uppercase; }
+.plate::before { content: ""; width: 21px; height: 2px; background: #c44910; }
+h1 { font-size: clamp(34px, 8vw, 52px); line-height: 1.09; letter-spacing: -.04em; margin: 16px 0 12px; }
+h2 { font-size: 21px; letter-spacing: -.02em; margin: 36px 0 8px; }
+p, li { color: #2c313a; }
+ul { padding-left: 22px; }
+.lead { font-size: 20px; color: #15181e; }
+.date { color: #5b616b; font-size: 15px; }
+a { color: #a83f09; text-underline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <a class="plate" href="/" style="text-decoration:none">Hagos · Privacy</a>
+  <h1>Your data stays with you.</h1>
+  <p class="lead">Hagos collects no data about you. There is no account, no ads, no tracking and no analytics in the app.</p>
+  <p class="date">Last changed 20 December 2026.</p>
+
+  <h2>The app for iPhone and iPad</h2>
+  <p>The app talks only to the hubs you add: your own machines that run Hagos, over your own Tailscale network. We run no server it talks to.</p>
+  <ul>
+    <li><strong>On your device:</strong> the list of hubs and their names, each hub's sign-in, drafts and history, and the keys for notifications (in the Keychain). Removing a hub deletes its data.</li>
+    <li><strong>On your hubs:</strong> what you type and the photos you send to agents go to the hub you send them to, and nowhere else.</li>
+    <li><strong>Notifications:</strong> if you turn them on for a hub, that hub gets this device's push token and a key. The hub encrypts each alert with that key and sends it through Apple's push service. The app decrypts it on your device, so Apple does not see what the alert says.</li>
+    <li><strong>Camera:</strong> used only when you scan a hub's QR code or take a photo to send to an agent.</li>
+    <li><strong>The demo:</strong> runs inside the app with made-up data. Nothing is sent anywhere.</li>
+  </ul>
+  <p>Apple may collect crash reports and App Store data under <a href="https://www.apple.com/legal/privacy/">Apple's privacy policy</a>. If you chose to share crash reports with developers, we may see them, and use them only to fix the app.</p>
+
+  <h2>The command-line tool</h2>
+  <p>Hagos runs on your machines and is open source. It sends nothing to us. It talks to the services you set up, like GitHub, your coding agents and Tailscale, under their own terms.</p>
+
+  <h2>This website</h2>
+  <p>hagos.dev counts page views with Umami, which sets no cookies and does not follow you to other sites.</p>
+
+  <h2>Questions</h2>
+  <p>Open an issue at <a href="https://github.com/haplydev/hagos/issues">github.com/haplydev/hagos</a>. If this policy changes, the new version is here, with a new date.</p>
+</main>
+<script defer data-website-id="5f2637b9-ebd8-4b02-a935-50bb683381f6" src="/analytics.js"></script>
+</body>
+</html>

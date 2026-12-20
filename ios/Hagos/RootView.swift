@@ -1,5 +1,6 @@
 import SafariServices
 import SwiftUI
+import WebKit
 
 /// Add when there are no hubs; else the selected hub's page.
 struct RootView: View {
@@ -8,7 +9,9 @@ struct RootView: View {
     var body: some View {
         @Bindable var model = model
         Group {
-            if let hub = model.store.selected {
+            if let demo = model.demo {
+                DemoScreen(page: demo)
+            } else if let hub = model.store.selected {
                 HubScreen(hub: hub, page: model.page(for: hub))
                     .id(hub.id)
             } else {
@@ -19,6 +22,9 @@ struct RootView: View {
         }
         .sheet(isPresented: $model.showHubs) {
             HubsSheet()
+        }
+        .sheet(isPresented: $model.showDemoInfo) {
+            DemoSheet()
         }
         .sheet(item: $model.safari) { link in
             SafariView(url: link.url).ignoresSafeArea()
@@ -43,7 +49,7 @@ struct HubScreen: View {
                 HubBar(hub: hub, page: page)
             }
             ZStack {
-                HubWebContainer(page: page)
+                HubWebContainer(webView: page.webView)
                     .ignoresSafeArea(.all, edges: bar ? [.bottom, .horizontal] : .all)
                     .allowsHitTesting(page.phase == .ready)
                     .accessibilityHidden(page.phase != .ready)
@@ -103,7 +109,7 @@ private struct HubLoading: View {
 }
 
 /// Reuse the system launch screen so the mark stays put as SwiftUI takes over.
-private struct LaunchArtwork: UIViewControllerRepresentable {
+struct LaunchArtwork: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
         UIStoryboard(name: "LaunchScreen", bundle: .main).instantiateInitialViewController() ?? UIViewController()
     }
@@ -181,10 +187,10 @@ struct HubProblem: View {
     }
 }
 
-/// Holds the selected hub's web view. Only that one is in the window, so
-/// WebKit treats the others as hidden too.
+/// Holds the selected hub's web view, or the demo's. Only that one is in
+/// the window, so WebKit treats the others as hidden too.
 struct HubWebContainer: UIViewRepresentable {
-    let page: HubPage
+    let webView: WKWebView
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
@@ -193,7 +199,7 @@ struct HubWebContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) {
-        let web = page.webView
+        let web = webView
         guard web.superview !== view else { return }
         for sub in view.subviews { sub.removeFromSuperview() }
         web.frame = view.bounds

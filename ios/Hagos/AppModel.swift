@@ -10,6 +10,11 @@ final class AppModel {
     var showHubs = false
     /// A link to another site, open in Safari's sheet.
     var safari: SafariLink?
+    /// The demo hub, while it is on screen in place of your hubs.
+    private(set) var demo: DemoPage? {
+        didSet { updateShown() }
+    }
+    var showDemoInfo = false
     /// A tapped link is being offered to the app that claims it.
     @ObservationIgnored private var opening = false
     /// The app is in front. Pages poll only then.
@@ -63,14 +68,32 @@ final class AppModel {
         return page
     }
 
-    func add(_ address: HubAddress, name: String, pending: Bool, legacy: Bool) {
+    func add(_ address: HubAddress, name: String, pending: Bool, legacy: Bool, info: HubInfo? = nil) {
         let before = store.selectedID
-        store.add(address, name: name, pending: pending, legacy: legacy)
+        store.add(address, name: name, pending: pending, legacy: legacy, push: info.map(notifications.client.canSend))
         selected(from: before)
+    }
+
+    /// Shows the demo hub (DemoHub) in place of your hubs.
+    func startDemo() {
+        showHubs = false
+        guard demo == nil else { return }
+        let page = DemoPage()
+        page.showInfo = { [weak self] in self?.showDemoInfo = true }
+        demo = page
+    }
+
+    /// Back to your hubs, or to adding the first one. The demo's page and
+    /// what was typed in it go.
+    func endDemo() {
+        showDemoInfo = false
+        demo?.close()
+        demo = nil
     }
 
     func openNotification(_ message: PushMessage?) {
         safari = nil
+        endDemo()
         guard let message, let hub = store.hubs.first(where: { $0.alerts?.id == message.id }) else {
             showHubs = true
             return
@@ -154,14 +177,14 @@ final class AppModel {
 
     private func updateShown() {
         for (id, page) in pages {
-            page.setShown(active && id == store.selectedID)
+            page.setShown(active && demo == nil && id == store.selectedID)
         }
     }
 }
 
 extension AppModel: HubPageOwner {
     func isShown(_ page: HubPage) -> Bool {
-        active && page.hubID == store.selectedID && pages[page.hubID] === page
+        active && demo == nil && page.hubID == store.selectedID && pages[page.hubID] === page
     }
 
     func showSwitcher(from page: HubPage) {
@@ -190,7 +213,8 @@ extension AppModel: HubPageOwner {
 
     func checked(_ page: HubPage, _ result: ProbeResult) {
         switch result {
-        case .hub(let info): store.checked(page.hubID, legacy: false, name: info.name)
+        case .hub(let info):
+            store.checked(page.hubID, legacy: false, name: info.name, push: notifications.client.canSend(info))
         case .legacy: store.checked(page.hubID, legacy: true, name: "")
         default: break
         }

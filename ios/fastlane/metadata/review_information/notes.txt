@@ -1,0 +1,9 @@
+Hagos is a companion app for Hagos, a free, open-source tool that runs AI coding agents on the user's own computer (https://hagos.dev, source: https://github.com/haplydev/hagos). The app connects to that computer, called a hub, over the user's private Tailscale network. A reviewer cannot reach a real hub, so the app has a built-in demo.
+
+HOW TO REVIEW
+1. Open the app. On the first screen, tap "Try the demo".
+2. The demo runs fully inside the app with made-up agents and needs no network. Tap an agent to read its screen, open the pull request of "rate-limit-uploads", and look at the loops, issues and plan limits.
+3. Actions that would change something (start work, answer an agent) show a note that this is a demo.
+4. Tap "Demo" at the bottom left to see what the demo is and to leave it.
+
+There is no account or sign-in. The camera is used only to scan the QR code that "hagos phone" prints on the user's computer, and for photos the user sends to an agent. Notifications are offered only for hubs that are set up to send them, so they are not part of the demo.

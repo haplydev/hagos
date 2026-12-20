@@ -235,4 +235,26 @@ struct AppModelTests {
         #expect(opener.asked.isEmpty)
         #expect(model.safari == nil)
     }
+
+    @Test func demoHidesYourHubAndGoesAway() async {
+        let opener = FakeOpener()
+        let (model, page) = model(opener)
+        #expect(model.isShown(page))
+        model.showHubs = true
+        model.startDemo()
+        let demo = model.demo
+        #expect(demo != nil && !model.showHubs)
+        // Your hub's page stops polling while the demo is on screen.
+        #expect(!model.isShown(page))
+        model.startDemo()
+        #expect(model.demo === demo)
+        model.showDemoInfo = true
+        model.endDemo()
+        #expect(model.demo == nil && !model.showDemoInfo)
+        #expect(model.isShown(page))
+        // A tapped alert leaves the demo too.
+        model.startDemo()
+        model.openNotification(nil)
+        #expect(model.demo == nil && model.showHubs)
+    }
 }

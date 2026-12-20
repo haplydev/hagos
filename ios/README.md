@@ -108,7 +108,27 @@ git tag ios-0.1.1 && git push origin ios-0.1.1   # the new version. Push the tag
 git push
 ```
 
-The archive signs by hand with the match profiles (fastlane passes the team, bundle ID and profile to `xcodebuild`); the project itself signs automatically, so Simulator and personal-team builds need none of this. No App Store texts, screenshots or review yet: TestFlight only.
+The archive signs by hand with the match profiles (fastlane passes the team, bundle ID and profile to `xcodebuild`); the project itself signs automatically, so Simulator and personal-team builds need none of this.
+
+## Release to the App Store
+
+A build goes to the App Store only after it is on TestFlight and a person sends it to review. Nothing here runs by itself.
+
+The store texts and review notes are in `fastlane/metadata` (name, subtitle, description, keywords, privacy and support URLs, categories, `review_information/notes.txt`). The privacy URL is [hagos.dev/privacy.html](../site/privacy.html): deploy the site first. App Review cannot reach a hub, so the notes send the reviewer to **Try the demo**. Keep them true to the demo (`Hagos/DemoHub.swift`).
+
+Once, in [App Store Connect](https://appstoreconnect.apple.com/apps), for Hagos: the review contact (name, email, phone), the age rating, the price (free), and App Privacy: **Data Not Collected** (`Hagos/PrivacyInfo.xcprivacy` says the same). Export compliance is answered by `ITSAppUsesNonExemptEncryption = NO` in the build: the app uses only Apple's own encryption (HTTPS, CryptoKit).
+
+Screenshots: take them on a device in the demo, in light mode, and put them in `fastlane/screenshots/en-US/`. App Store Connect needs a 6.9" iPhone set (1320 × 2868, from an iPhone Pro Max) and a 13" iPad set (2064 × 2752), as the app runs on iPad. Never use the Simulator for them.
+
+From `ios/`, with the same `fastlane/.env` as for provisioning:
+
+```sh
+export BUNDLE_PATH=vendor/bundle
+mise exec -- bundle exec fastlane metadata   # texts, review notes and any screenshots
+mise exec -- bundle exec fastlane review     # send this version's build to App Review
+```
+
+`review` picks the build with the project's `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`, so run it on the commit the iOS Publish workflow tagged `ios-<version>`, after TestFlight has processed that build. When Apple approves it, press **Release** in App Store Connect. A first public version is a good time for `ios/release major` (1.0.0).
 
 ## Files
 
@@ -117,7 +137,7 @@ The archive signs by hand with the match profiles (fastlane passes the team, bun
 | `HagosApp.swift`, `RootView.swift` | The app, the selected hub's screen, the bar for pages without the bridge, the problem screen |
 | `LaunchScreen.storyboard`, `Assets.xcassets` | The launch screen and its track and lamp artwork. The connection screen reuses the storyboard until the page is ready. |
 | `AppModel.swift` | The hubs' pages: made when first shown, released when hidden without visibility support or when memory runs low, website data deleted on remove. Tapped links to other sites: from the app's own page in the app that claims them (a PR in the GitHub app), else in Safari's sheet |
-| `Notifications.swift`, `NotificationSettings.swift`, `AlertSettings.swift` | Device registration, per-hub controls, sync and taps |
+| `Notifications.swift`, `NotificationSettings.swift`, `AlertSettings.swift` | Device registration, per-hub controls, sync and taps. The bell shows only for a hub with a push key for this build (`PushClient.canSend`) |
 | `Shared/PushMessage.swift`, `HagosNotify/NotificationService.swift` | Shared Keychain keys and local notification decryption |
 | `HubStore.swift` | The hubs and the selection, in UserDefaults. One hub per origin |
 | `HubAddress.swift` | Reads the address `hagos phone` prints; refuses anything else |
@@ -125,6 +145,8 @@ The archive signs by hand with the match profiles (fastlane passes the team, bun
 | `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler |
 | `Bridge.swift`, `Navigation.swift` | Which messages the bridge takes, from where, and where a page may go |
 | `AddHubView.swift`, `ScanSheet.swift`, `HubsSheet.swift` | Add (paste or QR), and the hub list |
+| `DemoHub.swift`, `DemoPage.swift` | The demo hub: the hub's phone page (`phone/index.html`, copied into the app at build time) with made-up agents, served inside the app at `hagos-demo://demo/`. Reads get fixed answers, changes a note. Its data store is not kept |
+| `PrivacyInfo.xcprivacy` (also in `HagosNotify/`) | The privacy manifests: no tracking, no data collected, UserDefaults for the hub list |
 | `AppIcon.icon` | The app icon, an Icon Composer file: the track, lamp and glow of `assets/icon.svg` as layers, so iOS 26 draws them in glass and in its dark, clear and tinted looks. Older iOS gets a flat picture of it, which Xcode makes. Open it in Icon Composer (in Xcode's Applications folder) to see each look. `make icons` does not touch it |
 
 The Simulator uses the Mac's network, so with Tailscale on the Mac it should reach `https://<host>.<tailnet>.ts.net:8400`; this is not tested yet (step 1 of the plan). In debug builds Safari's Web Inspector can inspect each hub's page (Develop → Simulator).

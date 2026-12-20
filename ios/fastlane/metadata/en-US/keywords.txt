@@ -1,0 +1,1 @@
+coding,agents,ai,developer,pull request,code review,terminal,worktree,automation,remote,dev tools

@@ -2,6 +2,7 @@
 # Exercise the real lanes without signing in, contacting Apple or writing to match.
 require "fastlane"
 require "match"
+require "deliver"
 require "sigh/options"
 require "spaceship"
 require "tempfile"
@@ -57,3 +58,40 @@ raise "Expected Push Notifications on Hagos once" unless enabled.map(&:capabilit
 raise "Unexpected profile scope" unless calls.all? { |c| c[:type] == "appstore" && c[:app_identifier] == [app_id, notify_id] }
 raise "Profile renewal must be explicit" unless calls.map { |c| c[:force] } == [true, false]
 raise "Forced renewal could replace a shared certificate" unless calls.first[:renew_expired_certs] == false
+
+# The App Store page lanes: the version from the project, the build only
+# when submitting, never released by themselves, and no screenshots step
+# while there are none.
+uploads = []
+lanes.define_singleton_method(:upload_to_app_store) do |**options|
+  # Unknown or wrongly typed options fail here as they would in deliver.
+  FastlaneCore::Configuration.create(Deliver::Options.available_options, options.reject { |k, _| k == :api_key })
+  uploads << options
+end
+ENV["APP_STORE_CONNECT_P8_PATH"] = "/unused.p8"
+lanes.define_singleton_method(:app_store_connect_api_key) { |**_| { key_id: "TESTKEY123" } }
+Dir.chdir("fastlane") do
+  project = File.read("../Hagos.xcodeproj/project.pbxproj")
+  version = project[/MARKETING_VERSION = (.+);/, 1]
+  build = project[/CURRENT_PROJECT_VERSION = (.+);/, 1]
+  lanes.runner.execute(:metadata, :ios)
+  lanes.runner.execute(:review, :ios)
+  meta, review = uploads
+  raise "Expected two uploads, got #{uploads.size}" unless uploads.size == 2
+  raise "Unexpected version #{meta[:app_version]}" unless meta[:app_version] == version && review[:app_version] == version
+  raise "metadata must not pick or submit a build" unless meta[:build_number].nil? && meta[:submit_for_review] == false
+  raise "review must submit build #{build}" unless review[:build_number] == build && review[:submit_for_review] == true
+  raise "A release must wait for a person" unless uploads.all? { |u| u[:automatic_release] == false && u[:skip_binary_upload] }
+  shots = !Dir.glob("screenshots/*/*.{png,jpg,jpeg}").empty?
+  raise "Screenshots step does not match fastlane/screenshots" unless uploads.all? { |u| u[:skip_screenshots] == !shots }
+  %w[name subtitle description keywords privacy_url support_url].each do |field|
+    text = File.read("metadata/en-US/#{field}.txt").strip
+    raise "metadata/en-US/#{field}.txt is empty" if text.empty?
+  end
+  limits = { "name" => 30, "subtitle" => 30, "keywords" => 100, "promotional_text" => 170, "description" => 4000 }
+  limits.each do |field, max|
+    n = File.read("metadata/en-US/#{field}.txt").strip.length
+    raise "metadata/en-US/#{field}.txt has #{n} characters, App Store Connect takes #{max}" if n > max
+  end
+end
+puts "App Store lanes OK"
