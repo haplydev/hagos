@@ -1,0 +1,79 @@
+import Foundation
+import Testing
+@testable import Hagos
+
+struct DemoHubTests {
+    let page = Data("<!doctype html>".utf8)
+
+    private func get(_ path: String) -> DemoHub.Answer {
+        DemoHub.answer(method: "GET", url: URL(string: path, relativeTo: DemoHub.root)!.absoluteURL, page: page)
+    }
+
+    private func json(_ answer: DemoHub.Answer) throws -> [String: Any] {
+        try #require(JSONSerialization.jsonObject(with: answer.body) as? [String: Any])
+    }
+
+    @Test func servesThePhonePage() {
+        let root = get("/")
+        #expect(root.status == 200 && root.body == page && root.type.hasPrefix("text/html"))
+        // Built without the page: a plain error, not a blank screen.
+        #expect(DemoHub.answer(method: "GET", url: DemoHub.root, page: nil).status == 404)
+    }
+
+    @Test func stateHasEachKindOfAgent() throws {
+        let state = try json(get("api/state"))
+        let agents = try #require(state["agents"] as? [[String: Any]])
+        #expect(Set(agents.compactMap { $0["status"] as? String }) == ["blocked", "working", "done"])
+        for key in ["loops", "jobs", "queue", "drafts", "pages", "repos", "kinds", "machines"] {
+            #expect(state[key] is [Any], "\(key) is not a list")
+        }
+        // Each agent's screen answers, and only the one with a PR has one.
+        for agent in agents {
+            let pane = try #require(agent["pane"] as? String)
+            let path = "api/agents/\(pane.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)"
+            #expect(get(path + "/screen").status == 200)
+            #expect(get(path + "/pr").status == (agent["prNumber"] == nil ? 404 : 200))
+        }
+    }
+
+    @Test func readsAnswer() throws {
+        for path in ["api/usage", "api/issues/counts", "api/merged", "api/gc", "api/loops/choices?repo=acme%2Fapp"] {
+            #expect(get(path).status == 200, "\(path)")
+        }
+        let issues = try json(get("api/issues?repo=acme%2Fapp"))["issues"] as? [Any]
+        #expect(issues?.isEmpty == false)
+        let none = try json(get("api/issues?repo=other%2Frepo"))["issues"] as? [Any]
+        #expect(none?.isEmpty == true)
+        // Every loop's Prompt button gets its prompt.
+        let loops = try #require(try json(get("api/state"))["loops"] as? [[String: Any]])
+        #expect(!loops.isEmpty)
+        for loop in loops {
+            let key = try #require(loop["key"] as? String)
+            let prompt = try json(get("api/loops/\(key)/prompt"))["prompt"] as? String
+            #expect(prompt?.isEmpty == false, "\(key)")
+        }
+        #expect(get("api/loops/other/repo/nope/prompt").status == 404)
+        #expect(get("api/nothing").status == 404)
+        #expect(get("api/agents/nobody/screen").status == 404)
+    }
+
+    @Test func changesAreRefused() {
+        for path in ["api/start", "api/drafts", "api/agents/w1%3Ap1/prompt", "api/agents/w1%3Ap1/destroy", "api/gc"] {
+            let answer = DemoHub.answer(method: "POST", url: URL(string: path, relativeTo: DemoHub.root)!.absoluteURL, page: page)
+            #expect(answer.status == 403, "\(path)")
+            #expect(String(decoding: answer.body, as: UTF8.self) == DemoHub.refusal)
+        }
+        let seen = DemoHub.answer(method: "POST", url: URL(string: "hagos-demo://demo/api/agents/w3%3Ap1/seen")!, page: page)
+        #expect(seen.status == 200)
+        #expect(DemoHub.answer(method: "DELETE", url: DemoHub.root, page: page).status == 405)
+    }
+
+    @Test func onlyTheDemoHost() {
+        for url in ["hagos-demo://other/", "hagos-demo://demo:8080/", "hagos-demo://me@demo/", "https://demo/"] {
+            #expect(!DemoHub.isDemo(URL(string: url)), "\(url)")
+            #expect(DemoHub.answer(method: "GET", url: URL(string: url)!, page: page).status == 404, "\(url)")
+        }
+        #expect(DemoHub.isDemo(URL(string: "hagos-demo://demo/#a/w1%3Ap1")))
+        #expect(DemoHub.isDemo(URL(string: "HAGOS-DEMO://DEMO/")))
+    }
+}

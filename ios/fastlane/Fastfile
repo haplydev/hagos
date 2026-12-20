@@ -1,4 +1,4 @@
-# TestFlight builds of the iOS app. Run the lanes from ios/:
+# TestFlight builds and the App Store page of the iOS app. Run the lanes from ios/:
 #   BUNDLE_PATH=vendor/bundle mise exec -- bundle exec fastlane <lane>
 # How releases work is in ios/README.md.
 
@@ -87,6 +87,49 @@ platform :ios do
     ipa = File.expand_path(options[:ipa] || "Hagos.ipa", "..")
     sh("python3", "../verify_apns.py", "production", ipa)
     upload_to_testflight(api_key: connect_api_key, ipa: ipa, skip_waiting_for_build_processing: true)
+  end
+
+  # The App Store page: the texts and review notes in fastlane/metadata, and
+  # the screenshots in fastlane/screenshots when there are any. It changes no
+  # build. A person runs it; no workflow does.
+  desc "Upload the App Store texts, review notes and any screenshots"
+  lane :metadata do
+    store_page(submit: false)
+  end
+
+  # Sends the build of the project's version and build number, which must be
+  # on TestFlight already, to App Review. Once Apple approves it, it waits
+  # for a person to press Release in App Store Connect.
+  desc "Submit the project's version and build for App Review"
+  lane :review do
+    store_page(submit: true)
+  end
+
+  private_lane :store_page do |options|
+    # Lanes run in fastlane/; deliver's paths are from ios/.
+    project = File.read("../Hagos.xcodeproj/project.pbxproj")
+    version = project[/MARKETING_VERSION = (\d+\.\d+(?:\.\d+)?);/, 1]
+    build = project[/CURRENT_PROJECT_VERSION = (\d+);/, 1]
+    UI.user_error!("No MARKETING_VERSION or CURRENT_PROJECT_VERSION in Hagos.xcodeproj") unless version && build
+    screenshots = !Dir.glob("screenshots/*/*.{png,jpg,jpeg}").empty?
+    upload_to_app_store(
+      api_key: require_api_key,
+      app_identifier: BUNDLE_ID,
+      app_version: version,
+      build_number: options[:submit] ? build : nil,
+      platform: "ios",
+      metadata_path: "./fastlane/metadata",
+      screenshots_path: "./fastlane/screenshots",
+      skip_binary_upload: true,
+      skip_screenshots: !screenshots,
+      overwrite_screenshots: screenshots,
+      force: true, # no HTML preview to confirm in a browser
+      submit_for_review: options[:submit],
+      automatic_release: false,
+      # Precheck cannot read in-app purchases with an API key, and there are none.
+      precheck_include_in_app_purchases: false,
+      submission_information: { add_id_info_uses_idfa: false }
+    )
   end
 
   # Uploading needs an App Store Connect API key (or an app-specific password).

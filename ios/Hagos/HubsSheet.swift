@@ -22,14 +22,17 @@ struct HubsSheet: View {
                                 HubRow(hub: hub, selected: hub.id == model.store.selectedID)
                             }
                             .buttonStyle(.plain)
-                            Button {
-                                notifications = hub.id
-                            } label: {
-                                Image(systemName: hub.alerts == nil ? "bell" : "bell.fill")
-                                    .frame(minWidth: 44, minHeight: 44)
+                            // Only a hub with a push key for this app can send alerts.
+                            if hub.showsBell {
+                                Button {
+                                    notifications = hub.id
+                                } label: {
+                                    Image(systemName: hub.alerts == nil ? "bell" : "bell.fill")
+                                        .frame(minWidth: 44, minHeight: 44)
+                                }
+                                .buttonStyle(.borderless)
+                                .accessibilityLabel("Notifications for \(hub.name)")
                             }
-                            .buttonStyle(.borderless)
-                            .accessibilityLabel("Notifications for \(hub.name)")
                         }
                         .swipeActions {
                             Button("Remove", role: .destructive) { removing = hub }
@@ -41,7 +44,9 @@ struct HubsSheet: View {
                         }
                     }
                 } footer: {
-                    Text("Tap a bell to manage notifications for that hub on this device.")
+                    if model.store.hubs.contains(where: \.showsBell) {
+                        Text("Tap a bell to manage notifications for that hub on this device.")
+                    }
                 }
                 Section {
                     NavigationLink {

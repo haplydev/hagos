@@ -62,6 +62,17 @@ nonisolated struct PushClient: Sendable {
         Problem("Update Hagos on this hub and configure \(env) push for \(bundleID). Run hagos phone apns --help on the hub.")
     }
 
+    /// The hub can send alerts to this build: it has a push key for this
+    /// bundle ID and APNs environment. Only then does the app offer its
+    /// bell. A hub needs the app's own team key for that, so a hub of
+    /// someone outside the Hagos team has none until a relay exists
+    /// (docs/ios-app-plan.md).
+    func canSend(_ info: HubInfo) -> Bool {
+        guard !env.isEmpty, info.features.contains("apns-v1"), info.apns[env] == bundleID,
+              let id = info.apnsHubID else { return false }
+        return id.utf8.count == 64 && id.allSatisfy(\.isHexDigit)
+    }
+
     func check(_ address: HubAddress) async throws -> String {
         guard !env.isEmpty else {
             throw Problem("This build has no push entitlement. Use a push-enabled build of Hagos.")
@@ -69,10 +80,7 @@ nonisolated struct PushClient: Sendable {
         let result = await probe.probe(address)
         switch result {
         case .hub(let info):
-            guard info.features.contains("apns-v1"), info.apns[env] == bundleID,
-                  let id = info.apnsHubID, id.utf8.count == 64, id.allSatisfy(\.isHexDigit) else {
-                throw setupProblem
-            }
+            guard canSend(info), let id = info.apnsHubID else { throw setupProblem }
             return id
         // A pending change can outlast a Tailscale reconnect or a hub
         // restart. Each retry must pass the whole probe before registering.

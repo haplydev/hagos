@@ -104,6 +104,33 @@ struct HubStoreTests {
         #expect(store.hub(id: other.id)?.name == "x")
     }
 
+    @Test func bellOnlyForHubThatCanSend() {
+        let store = HubStore(defaults: defaults)
+        // Saved by an older app, or not asked yet: no bell.
+        let w = store.add(work, name: "Work")
+        #expect(store.hub(id: w.id)?.push == nil && store.hub(id: w.id)?.showsBell == false)
+        store.checked(w.id, legacy: false, name: "", push: true)
+        #expect(store.hub(id: w.id)?.showsBell == true)
+        #expect(HubStore(defaults: defaults).hub(id: w.id)?.push == true)
+        // The hub lost its key: the bell goes, unless alerts are on, so
+        // you can still turn them off.
+        store.checked(w.id, legacy: false, name: "", push: false)
+        #expect(store.hub(id: w.id)?.showsBell == false)
+        store.setAlerts(w.id, AlertSettings())
+        #expect(store.hub(id: w.id)?.showsBell == true)
+        let h = store.add(home, name: "Home", push: true)
+        #expect(store.hub(id: h.id)?.showsBell == true)
+    }
+
+    @Test func hubSavedWithoutPushStillLoads() throws {
+        // A hub saved before push was kept: the field is missing.
+        let saved = #"{"hubs":[{"id":"00000000-0000-0000-0000-000000000001","address":{"host":"work.tail1.ts.net","port":8400},"name":"Work","pending":false,"legacy":false}],"cleanup":[]}"#
+        defaults.set(Data(saved.utf8), forKey: "hubs.v1")
+        let store = HubStore(defaults: defaults)
+        #expect(store.hubs.map(\.name) == ["Work"])
+        #expect(store.hubs.first?.push == nil)
+    }
+
     @Test func brokenSaveStartsEmpty() {
         defaults.set(Data("not json".utf8), forKey: "hubs.v1")
         let store = HubStore(defaults: defaults)

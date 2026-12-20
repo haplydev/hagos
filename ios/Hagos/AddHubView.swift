@@ -61,6 +61,11 @@ struct AddHubView: View {
             if let address {
                 found(address)
             }
+            Section {
+                Button("Try the demo", systemImage: "play.circle") { model.startDemo() }
+            } footer: {
+                Text("No hub yet? See Hagos with made-up agents. Nothing leaves this device.")
+            }
         }
         .navigationTitle(first ? "" : "Add a hub")
         .navigationBarTitleDisplayMode(.inline)
@@ -140,7 +145,9 @@ struct AddHubView: View {
     }
 
     private func add(_ address: HubAddress, pending: Bool, legacy: Bool) {
-        model.add(address, name: name, pending: pending, legacy: legacy)
+        var info: HubInfo?
+        if case .hub(let i)? = result { info = i }
+        model.add(address, name: name, pending: pending, legacy: legacy, info: info)
         done(select: nil)
     }
 
