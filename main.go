@@ -177,8 +177,9 @@ Usage:
                                    reply)
   hagos config [edit]           show the config in use here (merged, with its
                                    files), or open the home config
-  hagos config init             let Claude study the repo and draft its config
-                                   (--local: <repo>/hagos.toml, --yes); copies
+  hagos config init             let Claude (or Antigravity) study the repo and
+                                   draft its config (--local:
+                                   <repo>/hagos.toml, --yes); copies
                                    an existing home or local config the other way
   hagos usage                   tokens, cost and plan limits of Claude Code,
                                    Codex, Pi and Antigravity on this machine,
