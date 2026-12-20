@@ -14,6 +14,7 @@ import {
 } from 'react-icons/lu';
 
 import { api, message, useAction, usePoll } from './api';
+import { available, options } from './composer';
 import {
   ago,
   agentLink,
@@ -39,7 +40,7 @@ interface Agent {
 }
 const noAgent: Agent = { harness: '', model: '', effort: '' };
 // agentBody is what the loop calls get: nothing without a harness, so
-// a server from before this keeps working.
+// the loop keeps its own.
 const agentBody = (a: Agent) => (a.harness ? a : {});
 
 // AgentFields picks the harness, model and effort, like the composer.
@@ -60,22 +61,14 @@ function AgentFields({
     return null;
   }
   const { models, efforts } = state.choices?.[value.harness] || {};
-  const known = (items: string[] | undefined, v: string) =>
-    items?.includes(v) ? v : '';
   function pick(harness: string) {
     const c = state.choices?.[harness];
     onChange({
       harness,
-      model: known(c?.models, store.get(`model:${harness}`)),
-      effort: known(c?.efforts, store.get(`effort:${harness}`)),
+      model: available(c?.models, store.get(`model:${harness}`)),
+      effort: available(c?.efforts, store.get(`effort:${harness}`)),
     });
   }
-  const options = (items: string[]) =>
-    items.map((i) => (
-      <option key={i} value={i}>
-        {i}
-      </option>
-    ));
   return (
     <>
       <Select

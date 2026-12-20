@@ -23,9 +23,9 @@ const oldKinds = new Map([
   ['agy', 'antigravity'],
 ]);
 const kindName = (agent: string) => oldKinds.get(agent) || agent;
-const available = (items: string[] | undefined, value: string) =>
+export const available = (items: string[] | undefined, value: string) =>
   items?.includes(value) ? value : '';
-const options = (items: string[]) =>
+export const options = (items: string[]) =>
   items.map((i) => (
     <option key={i} value={i}>
       {i}
