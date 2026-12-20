@@ -38,7 +38,8 @@ type UsageWindow struct {
 
 // usageTTL is how long the limits are kept: reading them looks at every
 // session log on the machine (most from a cache), which takes about a
-// second, and the Mac app asks while its panel is open.
+// second, and the Mac app asks while its panel is open, the phone app
+// while it is in front.
 const usageTTL = 30 * time.Second
 
 func (rm *Server) handleUsage(w http.ResponseWriter, r *http.Request) {

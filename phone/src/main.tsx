@@ -63,6 +63,7 @@ import {
   useUI,
   type Option,
 } from './ui';
+import { UsageSection, useUsage } from './usage';
 
 const base = {
   fonts: { base: '-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif' },
@@ -229,6 +230,7 @@ function App({
   );
   const data = state.data || empty;
   const archive = useArchive(visible);
+  const usage = useUsage(visible, eink);
   const waiting = data.agents.filter(needsYou).length;
   useEffect(() => {
     document.title = waiting ? `(${waiting}) Hagos` : 'Hagos';
@@ -272,7 +274,7 @@ function App({
     flushSync(() => setComposing(true));
   }
   async function refresh() {
-    await Promise.all([state.refresh(), archive.refresh()]);
+    await Promise.all([state.refresh(), archive.refresh(), usage.refresh()]);
   }
   async function pickTheme() {
     const i = await choose(
@@ -381,6 +383,7 @@ function App({
                   <Jobs />
                   <Queue />
                   <Agents />
+                  <UsageSection usage={usage.data} />
                   <Recent archive={archive} />
                 </>
               )}

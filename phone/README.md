@@ -22,4 +22,5 @@ Keep static assets such as icons at the top level of `phone/` and include them i
 - `main.tsx` mounts the dashboard. `navigation.tsx` handles hash links and back gestures. `platform.ts` owns the iOS bridge and visual viewport.
 - `api.ts` handles timeouts, polling and cancellation. Keep requests relative to the hub. Only poll a visible page.
 - `composer.tsx` handles new work, drafts, reuse and new repos. `photos.tsx` also serves replies. `loops.tsx` handles loops, recent starts and the queue.
+- `usage.tsx` shows the plan limits (`api/usage`), as the Mac app does.
 - `agents.tsx`, `terminal.tsx`, `reader.tsx` and `github.tsx` show agents, terminal screens, PRs, the merged archive and issues. Treat screen lines and PR bodies as untrusted, including when read from a cache.
