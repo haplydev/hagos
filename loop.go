@@ -156,6 +156,10 @@ func (a *app) loopCmd(args []string) error {
 	if len(args) > 0 {
 		sub, args = args[0], args[1:]
 	}
+	agent := loop.Agent{Harness: a.o.harness, Model: a.o.model, Effort: a.o.effort}
+	if !agent.IsZero() && sub != "run" {
+		return fmt.Errorf("-H, -m and -e go with hagos loop run, not loop %s", sub)
+	}
 	lf := &loop.Finder{Cfg: a.cfg}
 	defs, errs := lf.Defs(a.r)
 	switch sub {
@@ -224,10 +228,6 @@ func (a *app) loopCmd(args []string) error {
 	}
 	if a.o.output != "" && (a.o.output != "json" || sub != "show") {
 		return fmt.Errorf("unknown output format %q (supported: json, with list and show)", a.o.output)
-	}
-	agent := loop.Agent{Harness: a.o.harness, Model: a.o.model, Effort: a.o.effort}
-	if !agent.IsZero() && sub != "run" {
-		return fmt.Errorf("-H, -m and -e go with hagos loop run, not loop %s", sub)
 	}
 	d, err := a.findLoop(defs, args[0])
 	if sub == "run" && (err != nil || !d.Loop.IsOn()) {

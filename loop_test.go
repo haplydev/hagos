@@ -60,8 +60,10 @@ func TestLoopRunAgentFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &app{cfg: cfg, o: options{model: "anthropic/haiku"}}
-	if err := a.loopCmd([]string{"pause", "app/deps"}); err == nil || !strings.Contains(err.Error(), "go with hagos loop run") {
-		t.Errorf("pause -m: %v", err)
+	for _, sub := range []string{"pause", "add", "list", "claim"} {
+		if err := a.loopCmd([]string{sub, "app/deps"}); err == nil || !strings.Contains(err.Error(), "go with hagos loop run") {
+			t.Errorf("%s -m: %v", sub, err)
+		}
 	}
 	if err := a.loopCmd([]string{"run", "app/deps"}); err == nil || !strings.Contains(err.Error(), "[repos.app.loops.deps]") {
 		t.Errorf("run -m of a loop that is on: %v", err)
