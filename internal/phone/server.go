@@ -709,17 +709,24 @@ func (rm *Server) handleLoopTurn(w http.ResponseWriter, r *http.Request) {
 
 // handleLoopOnce starts one independent run. A tap in Templates sends
 // template=true. Older pages and repo rows select the repo's loop first.
+// harness, model and effort, when sent, replace the loop's for this run
+// (loop.Def.WithAgent).
 func (rm *Server) handleLoopOnce(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Repo     string `json:"repo"`
 		Name     string `json:"name"`
 		Template bool   `json:"template"`
+		agentBody
 	}
 	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || body.Name == "" {
 		http.Error(w, `send {"repo", "name"}`, http.StatusBadRequest)
 		return
 	}
 	d, err := rm.onceLoop(body.Repo, body.Name, body.Template)
+	if err == nil {
+		d = d.WithAgent(body.agent())
+		err = d.CheckAgent()
+	}
 	var args []string
 	if err == nil {
 		args, err = loop.OnceArgs(d, time.Now())
@@ -770,6 +777,7 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 		Want  string    `json:"want"`
 		Every string    `json:"every"`
 		At    time.Time `json:"at"`
+		agentBody
 	}
 	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Repo == "" || strings.TrimSpace(body.Want) == "" {
 		http.Error(w, `send {"repo", "name", "want"}`, http.StatusBadRequest)
@@ -788,6 +796,11 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 	var often loop.Often
 	if err == nil {
 		often, err = loop.NewOften(repo, body.Name, body.Every, body.At.Local())
+	}
+	agent := body.agent()
+	if err == nil && !agent.IsZero() {
+		cfg, _ := config.Load(repo)
+		err = loop.Def{Cfg: cfg}.WithAgent(agent).CheckAgent()
 	}
 	var j *Job
 	helper := ""
@@ -809,7 +822,7 @@ func (rm *Server) handleLoopNew(w http.ResponseWriter, r *http.Request) {
 		// A hung helper must not keep the job running for good.
 		ctx, cancel := context.WithTimeout(context.Background(), loopDraftTimeout)
 		defer cancel()
-		text, err := loop.DraftTemplate(ctx, repo, body.Name, strings.TrimSpace(body.Want), often, jobWriter{rm, j}, rm.deps.LoopTemplate)
+		text, err := loop.DraftTemplate(ctx, repo, body.Name, strings.TrimSpace(body.Want), often, agent, jobWriter{rm, j}, rm.deps.LoopTemplate)
 		rm.update(func() {
 			if err != nil {
 				j.Status = "failed"
@@ -1688,6 +1701,17 @@ type harnessBody struct {
 }
 
 func (b harnessBody) harness() string { return harness.Name(config.FirstNonEmpty(b.Harness, b.Agent)) }
+
+// agentBody is the harness, model and effort the phone picked for a loop.
+type agentBody struct {
+	Harness string `json:"harness"`
+	Model   string `json:"model"`
+	Effort  string `json:"effort"`
+}
+
+func (b agentBody) agent() loop.Agent {
+	return loop.Agent{Harness: harness.Name(b.Harness), Model: b.Model, Effort: b.Effort}
+}
 
 // StartJob runs Hagos with args, as a job the phone can follow.
 func (rm *Server) StartJob(text, repo, harnessArg string, args []string) *Job {

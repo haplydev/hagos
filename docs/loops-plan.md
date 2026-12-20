@@ -142,6 +142,7 @@ hagos loop show sentry      # the newest result (report), marks it read; --all f
 hagos loop run sentry       # start now (still keeps max_open and max_waiting)
 hagos loop run sentry 3     # 3 runs now, also past max_open and max_waiting
 hagos loop run myapp/ux     # a loop that is off, or a template: one run, the loop stays off
+hagos loop run myapp/ux -H codex -m openai/gpt-5.2-codex   # that one run with another harness and model
 hagos loop pause sentry     # and resume
 ```
 

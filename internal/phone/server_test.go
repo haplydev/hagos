@@ -276,6 +276,17 @@ func TestPhoneLoopTemplates(t *testing.T) {
 	if !slices.Contains(args, "opus") {
 		t.Errorf("lost the repo's model: %q", args)
 	}
+	// The harness and model you pick replace the loop's for this run.
+	run(`{"repo":"owner/app","name":"audit","template":true,"harness":"codex","model":"openai/gpt-5.2-codex"}`, "Audit the deps.")
+	if i := slices.Index(args, "--harness"); i < 0 || args[i+1] != "codex" || !slices.Contains(args, "openai/gpt-5.2-codex") || slices.Contains(args, "opus") {
+		t.Errorf("picked harness and model: %q", args)
+	}
+	if j := rm.jobs[len(rm.jobs)-1]; j.Harness != "codex" {
+		t.Errorf("job harness = %q", j.Harness)
+	}
+	if rec := once(`{"repo":"owner/app","name":"audit","template":true,"harness":"claude-code","model":"openai/gpt-5.2-codex"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a model the harness cannot run: %d %s", rec.Code, rec.Body)
+	}
 	orig = base + "prompt = \"Repo prompt.\"\n"
 	write(path, orig)
 	run(template, "Audit the deps.")
@@ -296,8 +307,8 @@ func TestPhoneLoopTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	reject(template, "cannot open template")
-	if len(rm.jobs) != 4 {
-		t.Errorf("started %d jobs, want only the four valid requests", len(rm.jobs))
+	if len(rm.jobs) != 5 {
+		t.Errorf("started %d jobs, want only the five valid requests", len(rm.jobs))
 	}
 }
 
@@ -542,13 +553,19 @@ func TestPhoneLoopRepeatAndOften(t *testing.T) {
 		t.Errorf("unknown id: %d %s", rec.Code, rec.Body)
 	}
 
+	harness, model := "", ""
 	body := func(every string) string {
-		b, _ := json.Marshal(map[string]any{"repo": repo, "name": "review", "want": rep.Prompt, "every": every, "at": rep.At})
+		b, _ := json.Marshal(map[string]any{"repo": repo, "name": "review", "want": rep.Prompt, "every": every, "at": rep.At, "harness": harness, "model": model})
 		return string(b)
 	}
 	if rec := call(rm, "POST", "/api/loops/new", body("hourly")); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "day, week, merge") {
 		t.Errorf("hourly: %d %s", rec.Code, rec.Body)
 	}
+	harness, model = "claude-code", "openai/gpt-5.2-codex"
+	if rec := call(rm, "POST", "/api/loops/new", body("week")); rec.Code != http.StatusBadRequest {
+		t.Errorf("a model the harness cannot run: %d %s", rec.Code, rec.Body)
+	}
+	harness, model = "claude", "anthropic/haiku"
 	if rec := call(rm, "POST", "/api/loops/new", body("week")); rec.Code != 200 {
 		t.Fatalf("week: %d %s", rec.Code, rec.Body)
 	}
@@ -557,7 +574,7 @@ func TestPhoneLoopRepeatAndOften(t *testing.T) {
 		var j Job
 		rm.update(func() { j = *rm.jobs[len(rm.jobs)-1] })
 		if j.Status == "done" {
-			if want := "+++\nbackoff = true\nat = [\"09:00\"]\ndays = [\"tue\"]\n+++\nReview the components.\n"; j.Draft != want {
+			if want := "+++\nbackoff = true\nat = [\"09:00\"]\ndays = [\"tue\"]\nharness = \"claude-code\"\nmodel = \"anthropic/haiku\"\n+++\nReview the components.\n"; j.Draft != want {
 				t.Errorf("draft = %q, want %q", j.Draft, want)
 			}
 			break

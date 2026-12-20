@@ -206,7 +206,7 @@ func (a *app) loopCmd(args []string) error {
 		return nil
 	case "show", "run", "pause", "resume":
 	default:
-		return errors.New("usage: hagos loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] | pause <loop> | resume <loop> | suggest [<id> [<name>]] | claim <what>]")
+		return errors.New("usage: hagos loop [list | add <loop> | remove <loop> | show <loop> [--all] | run <loop> [n] [-H harness] [-m model] [-e effort] | pause <loop> | resume <loop> | suggest [<id> [<name>]] | claim <what>]")
 	}
 	count := 0 // loop run <loop> <n>
 	if sub == "run" && len(args) == 2 {
@@ -218,12 +218,16 @@ func (a *app) loopCmd(args []string) error {
 	}
 	if len(args) != 1 {
 		if sub == "run" {
-			return errors.New("usage: hagos loop run <loop> [n]")
+			return errors.New("usage: hagos loop run <loop> [n] [-H harness] [-m model] [-e effort]")
 		}
 		return fmt.Errorf("usage: hagos loop %s <loop>", sub)
 	}
 	if a.o.output != "" && (a.o.output != "json" || sub != "show") {
 		return fmt.Errorf("unknown output format %q (supported: json, with list and show)", a.o.output)
+	}
+	agent := loop.Agent{Harness: a.o.harness, Model: a.o.model, Effort: a.o.effort}
+	if !agent.IsZero() && sub != "run" {
+		return fmt.Errorf("-H, -m and -e go with hagos loop run, not loop %s", sub)
 	}
 	d, err := a.findLoop(defs, args[0])
 	if sub == "run" && (err != nil || !d.Loop.IsOn()) {
@@ -241,10 +245,18 @@ func (a *app) loopCmd(args []string) error {
 		if count > 1 {
 			return fmt.Errorf("%s is not on, so it runs once; turn it on with hagos loop add %s to start %d runs", d.Key(), d.Key(), count)
 		}
+		d = d.WithAgent(agent)
+		if err := d.CheckAgent(); err != nil {
+			return err
+		}
 		return a.runLoopOnce(d)
 	}
 	if err != nil {
 		return err
+	}
+	if !agent.IsZero() {
+		// A run of a loop that is on is one of its runs, with its settings.
+		return fmt.Errorf("%s is on, so its runs use its own harness and model; set harness, model and effort in [repos.%s.loops.%s] to change them", d.Key(), d.Repo.Name, d.Name)
 	}
 	// From the hub, the command goes to the machine that runs the loop,
 	// which has its state and results.

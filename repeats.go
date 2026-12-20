@@ -296,7 +296,7 @@ func (a *app) loopSuggest(args []string) error {
 	if err != nil {
 		return err
 	}
-	text, err := loop.DraftTemplate(context.Background(), r, name, strings.TrimSpace(ev.Task.Text), often, os.Stdout, deps)
+	text, err := loop.DraftTemplate(context.Background(), r, name, strings.TrimSpace(ev.Task.Text), often, loop.Agent{}, os.Stdout, deps)
 	if err != nil {
 		return err
 	}

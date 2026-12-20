@@ -19,7 +19,13 @@ import {
 } from 'react-icons/lu';
 
 import { message, useAction } from './api';
-import { type Start, type Repeat, type Hub, type Loop } from './model';
+import {
+  type Start,
+  type Repeat,
+  type Hub,
+  type Loop,
+  type Once,
+} from './model';
 import { calm, haptic } from './platform';
 
 export type Option = [
@@ -54,6 +60,7 @@ export const HubContext = createContext<{
   start: (s: Start) => void;
   newLoop: (r: Repeat) => void;
   viewPrompt: (target: Loop | string) => void;
+  runOnce: (o: Once) => void;
 } | null>(null);
 export const useHub = () => useContext(HubContext)!;
 

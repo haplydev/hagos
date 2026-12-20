@@ -242,15 +242,29 @@ const mobileCheck = mobileHelpers + `
     check($(template).scrollWidth<=$(template).clientWidth+1,"template overflow");
     await click(template);
     await click("#sheetBox button:nth-child(3)");
-    check($("#sheet").textContent.includes("me/empty")&&$("#sheet").textContent.includes("tokens"),"missing target or cost");
-    await click("#sheetNo");
+    await until(()=>$("#onceSheet"),"run once sheet");
+    check($("#onceSheet").textContent.includes("me/empty")&&$("#onceSheet").textContent.includes("tokens"),"missing target or cost");
+    check($("#onceHarness").value===""&&!$("#onceModel"),"run once must start with the loop's own harness");
+    await click("#onceSheet .close");
     check(mobilePosts.length===beforeLoop,"cancel started a loop");
     await click(template);
     await click("#sheetBox button:nth-child(3)");
-    $("#sheetBox button").click();$("#sheetBox button")?.click();
+    await until(()=>$("#onceSheet"),"run once sheet");
+    $("#onceGo").click();$("#onceGo")?.click();
     await until(()=>mobilePosts.length>beforeLoop,"one-off run");
+    await until(()=>!$("#onceSheet"),"run once sheet closed");
     const [oncePath,once]=mobilePosts.at(-1);
-    check(mobilePosts.length===beforeLoop+1&&oncePath==="api/loops/once"&&once.repo==="me/empty"&&once.name==="check-the-long-template-name"&&once.template===true,"wrong one-off "+JSON.stringify(mobilePosts.slice(beforeLoop)));
+    check(mobilePosts.length===beforeLoop+1&&oncePath==="api/loops/once"&&once.repo==="me/empty"&&once.name==="check-the-long-template-name"&&once.template===true&&!("harness" in once),"wrong one-off "+JSON.stringify(mobilePosts.slice(beforeLoop)));
+    // A harness and model you pick go with the run.
+    await click(template);
+    await click("#sheetBox button:nth-child(3)");
+    await until(()=>$("#onceSheet"),"run once sheet");
+    await input("#onceHarness","codex");
+    await input("#onceModel","gpt");
+    await click("#onceGo");
+    await until(()=>mobilePosts.length>beforeLoop+1,"one-off run with a harness");
+    const picked=mobilePosts.at(-1)[1];
+    check(picked.harness==="codex"&&picked.model==="gpt"&&picked.template===true,"wrong picks "+JSON.stringify(picked));
     await click('[aria-label="Close search"]');
     // The same template stays available when a loop is on. With one
     // repo we go straight to confirmation. Run now remains separate.
@@ -259,11 +273,12 @@ const mobileCheck = mobileHelpers + `
     window.dispatchEvent(new Event("online"));
     await until(()=>$("[data-loop-act=run]"),"configured loop");
     await click("[data-template=audit]");
-    check($("#sheet").textContent.includes("me/empty")&&$("#sheetBox button").textContent==="Run once","wrong single-repo confirmation");
-    await click("#sheetNo");
+    await until(()=>$("#onceSheet"),"single-repo run once sheet");
+    check($("#onceSheet").textContent.includes("me/empty")&&$("#onceGo").textContent==="Run once","wrong single-repo confirmation");
+    await click("#onceSheet .close");
     await click("[data-loop-act=run]");
     await click("#sheetBox button");
-    check(mobilePosts.length===beforeLoop+2&&mobilePosts.at(-1)[0]==="api/loops/empty/audit/run","Run now must still use the scheduler");
+    check(mobilePosts.length===beforeLoop+3&&mobilePosts.at(-1)[0]==="api/loops/empty/audit/run","Run now must still use the scheduler");
     await click(".filters .all");
     await click(".agent.working");
     await click('[data-key="esc"]');

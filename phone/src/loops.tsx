@@ -21,6 +21,7 @@ import {
   webURL,
   type Job,
   type Loop,
+  type Once,
   type Repeat,
 } from './model';
 import { haptic } from './platform';
@@ -28,16 +29,173 @@ import { Failure, Sheet, useHub, useUI, type Option } from './ui';
 
 const onceWarning =
   'A new agent starts in a new worktree and uses tokens. No schedules will change.';
+
+// Agent is the harness, model and effort picked for a loop. No harness
+// keeps the loop's own (or the repo's, for a new loop).
+interface Agent {
+  harness: string;
+  model: string;
+  effort: string;
+}
+const noAgent: Agent = { harness: '', model: '', effort: '' };
+// agentBody is what the loop calls get: nothing without a harness, so
+// a server from before this keeps working.
+const agentBody = (a: Agent) => (a.harness ? a : {});
+
+// AgentFields picks the harness, model and effort, like the composer.
+// A harness starts with the model and effort last used with it there.
+function AgentFields({
+  id,
+  none,
+  value,
+  onChange,
+}: {
+  id: string;
+  none: string;
+  value: Agent;
+  onChange: (a: Agent) => void;
+}) {
+  const { state } = useHub();
+  if (!state.kinds.length) {
+    return null;
+  }
+  const { models, efforts } = state.choices?.[value.harness] || {};
+  const known = (items: string[] | undefined, v: string) =>
+    items?.includes(v) ? v : '';
+  function pick(harness: string) {
+    const c = state.choices?.[harness];
+    onChange({
+      harness,
+      model: known(c?.models, store.get(`model:${harness}`)),
+      effort: known(c?.efforts, store.get(`effort:${harness}`)),
+    });
+  }
+  const options = (items: string[]) =>
+    items.map((i) => (
+      <option key={i} value={i}>
+        {i}
+      </option>
+    ));
+  return (
+    <>
+      <Select
+        label="Harness"
+        id={`${id}Harness`}
+        value={value.harness}
+        onChange={(e) => pick(e.target.value)}
+      >
+        <option value="">{none}</option>
+        {options(state.kinds)}
+      </Select>
+      {value.harness && !!models?.length && (
+        <Select
+          label="Model"
+          id={`${id}Model`}
+          value={value.model}
+          onChange={(e) => onChange({ ...value, model: e.target.value })}
+        >
+          <option value="">Default model</option>
+          {options(models)}
+        </Select>
+      )}
+      {value.harness && !!efforts?.length && (
+        <Select
+          label="Effort"
+          id={`${id}Effort`}
+          value={value.effort}
+          onChange={(e) => onChange({ ...value, effort: e.target.value })}
+        >
+          <option value="">Default effort</option>
+          {options(efforts)}
+        </Select>
+      )}
+    </>
+  );
+}
+
+// loopAgent is how a loop's own harness, model and effort read.
+const loopAgent = (l?: Loop) =>
+  l ? [l.harness, l.model, l.effort].filter(Boolean).join(' · ') : '';
+
+// RunOnceSheet starts one run of a loop, with the harness and model you
+// pick: by default the loop's own.
+export function RunOnceSheet({
+  once,
+  close,
+}: {
+  once: Once;
+  close: () => void;
+}) {
+  const { refresh } = useHub();
+  const { toast } = useUI();
+  const action = useAction();
+  const [agent, setAgent] = useState(noAgent);
+  const own = loopAgent(once.loop);
+  async function submit() {
+    if (once.draft) {
+      // Save and run once: a second tap after a failed start finds it
+      // saved.
+      await api(`api/loops/new/${encodeURIComponent(once.draft)}`, {});
+      void refresh();
+    }
+    const r = await api('api/loops/once', {
+      repo: once.repo,
+      name: once.name,
+      template: once.template,
+      ...agentBody(agent),
+    });
+    close();
+    toast(r.message);
+    void refresh();
+  }
+  return (
+    <Sheet
+      id="onceSheet"
+      title={`Run ${once.name} once?`}
+      onClose={close}
+      busy={action.busy}
+      description={
+        <>
+          {once.repo} · {onceWarning}
+        </>
+      }
+    >
+      <form
+        id="onceForm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void action.run(submit);
+        }}
+      >
+        <fieldset className="fields" disabled={action.busy}>
+          <AgentFields
+            id="once"
+            none={own ? `The loop's own (${own})` : "The loop's own"}
+            value={agent}
+            onChange={setAgent}
+          />
+          <Failure text={action.error} />
+          <Button
+            type="submit"
+            className="primary"
+            id="onceGo"
+            isPending={action.busy}
+          >
+            Run once
+          </Button>
+        </fieldset>
+      </form>
+    </Sheet>
+  );
+}
+
 function useLoops() {
-  const { state, refresh, newLoop } = useHub();
+  const { state, refresh, newLoop, runOnce } = useHub();
   const { choose, ask, toast, fail } = useUI();
   const action = useAction(fail);
   function finish(r: { message: string }) {
     toast(r.message);
     void refresh();
-  }
-  async function once(repo: string, name: string, template?: boolean) {
-    finish(await api('api/loops/once', { repo, name, template }));
   }
   async function turn(repo: string, name: string, on: boolean) {
     const args = { repo, name, on };
@@ -76,11 +234,8 @@ function useLoops() {
   }
   async function runTemplate(name: string) {
     const repo = await pickRepo(`Run ${name} once`);
-    if (
-      repo &&
-      (await ask(`Run ${name} once?`, `${repo}\n\n${onceWarning}`, 'Run once'))
-    ) {
-      await once(repo, name, true);
+    if (repo) {
+      runOnce({ repo, name, template: true });
     }
   }
   async function add() {
@@ -126,23 +281,19 @@ function useLoops() {
       await turn(repo, name, true);
     }
     if (k === 1) {
-      await once(repo, name);
+      runOnce({ repo, name });
     }
   }
   async function save(j: Job, act: string) {
     const name = j.loop!;
-    if (
-      act === 'once' &&
-      !(await ask(`Run ${name} once?`, onceWarning, 'Run once'))
-    ) {
+    if (act === 'once') {
+      runOnce({ repo: j.repo, name, draft: j.id }); // it saves first
       return;
     }
     const r = await api(`api/loops/new/${encodeURIComponent(j.id)}`, {});
     try {
       if (act === 'on') {
         await turn(j.repo, name, true);
-      } else if (act === 'once') {
-        await once(j.repo, name);
       } else {
         finish(r);
       }
@@ -151,7 +302,7 @@ function useLoops() {
       fail(`Template saved. ${message(e)}`);
     }
   }
-  return { ...action, turn, add, save, once, runTemplate, finish };
+  return { ...action, turn, add, save, runOnce, runTemplate, finish };
 }
 
 export function AddLoop() {
@@ -291,9 +442,7 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
       return a.turn(l.repo, l.name, key === 'add');
     }
     if (key === 'once') {
-      if (await ask(`Run ${l.name} once?`, onceWarning, 'Run once')) {
-        await a.once(l.repo, l.name);
-      }
+      a.runOnce({ repo: l.repo, name: l.name, loop: l });
       return;
     }
     if (
@@ -319,6 +468,7 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
     l.next,
     l.skipped,
     l.machine,
+    loopAgent(l),
     l.busy > 0 && `${l.busy} running`,
     l.prs > 0 && `${l.prs} open PR${l.prs === 1 ? '' : 's'}`,
     costs,
@@ -407,6 +557,7 @@ export function LoopSheet({
   const { repo, at } = repeat;
   const [name, setName] = useState(repeat.name ?? store.get('loopName'));
   const [want, setWant] = useState(repeat.prompt ?? store.get('loopWant'));
+  const [agent, setAgent] = useState(noAgent);
   const slug = name
     .trim()
     .toLowerCase()
@@ -421,6 +572,7 @@ export function LoopSheet({
       want: want.trim(),
       every,
       at,
+      ...agentBody(agent),
     });
     if (!at) {
       store.set('loopWant', '');
@@ -491,6 +643,12 @@ export function LoopSheet({
             <option value="week">Every week</option>
             <option value="merge">After each merge</option>
           </Select>
+          <AgentFields
+            id="loop"
+            none="The repo's harness"
+            value={agent}
+            onChange={setAgent}
+          />
           <Failure text={action.error} />
           <Button
             type="submit"

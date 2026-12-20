@@ -152,7 +152,7 @@ func TestDraftTemplateOften(t *testing.T) {
 		},
 	}
 	r := &git.Repo{Primary: t.TempDir(), Name: "app"}
-	text, err := DraftTemplate(context.Background(), r, "review", "Review the components", Often{Every: "day", At: oftenAt}, io.Discard, deps)
+	text, err := DraftTemplate(context.Background(), r, "review", "Review the components", Often{Every: "day", At: oftenAt}, Agent{}, io.Discard, deps)
 	if err != nil || text != "+++\nbackoff = true\nat = [\"09:00\"]\n+++\nReview the components.\n" {
 		t.Fatalf("draft = %q, %v", text, err)
 	}
@@ -160,7 +160,7 @@ func TestDraftTemplateOften(t *testing.T) {
 		t.Errorf("asked %d times:\n%s", len(asked), strings.Join(asked, "\n---\n"))
 	}
 	// Without a schedule, the helper must give one.
-	if _, err := DraftTemplate(context.Background(), r, "review", "x", Often{}, io.Discard, deps); err == nil || !strings.Contains(err.Error(), "every or at") {
+	if _, err := DraftTemplate(context.Background(), r, "review", "x", Often{}, Agent{}, io.Discard, deps); err == nil || !strings.Contains(err.Error(), "every or at") {
 		t.Errorf("no schedule: %v", err)
 	}
 }
