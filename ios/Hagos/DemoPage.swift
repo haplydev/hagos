@@ -84,6 +84,12 @@ extension DemoPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         DemoHub.isDemo(action.request.url) ? .allow : .cancel
     }
+
+    /// WebKit ended the page, often while the app was in the background:
+    /// load it again, as it needs nothing from outside.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.load(URLRequest(url: DemoHub.root))
+    }
 }
 
 extension DemoPage: WKUIDelegate {
