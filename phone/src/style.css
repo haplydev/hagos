@@ -1798,3 +1798,59 @@ body:has(dialog[open]) #home {
     margin: 1px;
   }
 }
+.plan {
+  padding: 12px 16px;
+  font-size: 15px;
+}
+.plan > .line small {
+  margin: 0;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.windows {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr));
+  gap: 10px 14px;
+  margin-top: 8px;
+}
+.window {
+  min-width: 0;
+  --ProgressBar-background: var(--soft);
+  --ProgressBar-color: var(--done);
+}
+.window.none {
+  align-self: center;
+  color: var(--faint);
+}
+.window[data-level='high'] {
+  --ProgressBar-color: var(--blocked);
+}
+.window[data-level='full'] {
+  --ProgressBar-color: var(--bad);
+}
+.window .line {
+  font-size: 12px;
+  color: var(--dim);
+  margin-bottom: 5px;
+}
+.window .line strong {
+  color: var(--text);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.window [role='progressbar'] {
+  height: 5px;
+}
+.window small {
+  font-size: 12px;
+  color: var(--faint);
+  margin-top: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+.usageHint {
+  margin: 8px 4px 0;
+  overflow-wrap: anywhere;
+}
