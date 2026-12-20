@@ -6,11 +6,11 @@ import { api, type RequestError, usePoll } from './api';
 
 // GET /api/usage: this machine's plan limits, as hagos usage and the Mac
 // app show them.
-export interface Usage {
+interface Usage {
   plans: UsagePlan[];
   hint: string;
 }
-export interface UsagePlan {
+interface UsagePlan {
   tool: string;
   title: string;
   status: string;
@@ -18,7 +18,7 @@ export interface UsagePlan {
   seen?: number;
   windows: UsageWindow[];
 }
-export interface UsageWindow {
+interface UsageWindow {
   name: string;
   title: string;
   used: number;
@@ -36,7 +36,7 @@ const list = (v: unknown): Record<string, unknown>[] =>
 
 // An older or broken hub must not break the dashboard: take only what has
 // the right shape.
-export function parseUsage(data: unknown): Usage {
+function parseUsage(data: unknown): Usage {
   const d = (data && typeof data === 'object' ? data : {}) as Record<
     string,
     unknown
@@ -66,18 +66,15 @@ async function readUsage(signal: AbortSignal) {
 
 // The hub keeps the limits for 30 seconds: reading them takes about a
 // second. A hub from before /api/usage answers 404: then stop asking.
-export function usageDelay(eink: boolean) {
-  return (_: Usage | undefined, err?: RequestError) =>
-    err?.status === 404 ? undefined : eink || err ? 60000 : 30000;
-}
-
 export function useUsage(active: boolean, eink: boolean) {
-  return usePoll(active, readUsage, usageDelay(eink));
+  return usePoll(active, readUsage, (_, err?: RequestError) =>
+    err?.status === 404 ? undefined : eink || err ? 60000 : 30000,
+  );
 }
 
 // When a limit resets, short, as hagos usage writes it: 16:00 today,
 // Thu 12:00 within a week, else 2 Dec, 14:05.
-export function shortWhen(t: number, now = Date.now()) {
+function shortWhen(t: number, now = Date.now()) {
   const d = new Date(t);
   const hm = { hour: '2-digit', minute: '2-digit' } as const;
   if (d.toDateString() === new Date(now).toDateString()) {
@@ -114,7 +111,7 @@ function minutes(name: string) {
 
 // The windows of all plans, shortest first: the columns, as in the Mac app.
 // A plan without one of them shows a dash there.
-export function usageColumns(plans: UsagePlan[]) {
+function usageColumns(plans: UsagePlan[]) {
   const seen = new Map<string, string>();
   for (const p of plans) {
     for (const w of p.windows) {
@@ -171,11 +168,7 @@ export function UsageSection({ usage }: { usage?: Usage }) {
                     const w = p.windows.find((x) => x.name === c.name);
                     if (!w) {
                       return (
-                        <div
-                          className="window none"
-                          key={c.name}
-                          aria-label={`No ${c.title} limit`}
-                        >
+                        <div className="window none" key={c.name}>
                           –
                         </div>
                       );
