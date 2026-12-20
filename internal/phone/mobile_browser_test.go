@@ -157,7 +157,7 @@ const mobileCheck = mobileHelpers + `
     await until(()=>$("#prText")?.textContent==="Hello","PR");
     await click("#prBack");
     await until(()=>!$("#prView"),"back to terminal");
-    check(document.querySelectorAll("#agentView").length===1&&!$("#agentView").inert&&$("#msg").value==="/plan /src/x","back left a duplicate terminal or dropped reply");
+    check(document.querySelectorAll("#agentView").length===1&&!$("#agentView").closest("[inert]")&&$("#msg").value==="/plan /src/x","back left a duplicate terminal or dropped reply");
     await click("#send");
     await until(()=>!$("#msg").value,"reply");
     await click(".keyboardToggle");
@@ -184,11 +184,11 @@ const mobileCheck = mobileHelpers + `
     const reply=mobilePosts.at(-1)[1];
     check(!reply.text&&reply.photos?.length===1&&reply.photos[0].data.startsWith("/9j/")&&!$("#msgPhotos"),"photo-only reply");
     await click("#back");
-    await until(()=>$("#issuesList"),"back to issues");
+    await until(()=>!$("#agentView")&&$("#issuesList"),"back to issues");
+    await click("#projectBack");
+    await until(()=>!$("#issuesList")&&$("#issuesRepos"),"back to repos");
     await click("#issuesBack");
-    await until(()=>$("#issuesRepos"),"back to repos");
-    await click("#issuesBack");
-    await until(()=>!$("#issuesView")&&!$("#home").inert,"home");
+    await until(()=>!$("#issuesView")&&!$("#home").closest("[inert]"),"home");
     // A draft can disappear from the next state poll while we edit it.
     // The replacement belongs to its original repo, even if the picker
     // has since changed. A fresh idea must not inherit that repo.
@@ -356,6 +356,113 @@ const mobileEnd = `
 
 func TestMobileWorkAndNavigation(t *testing.T) {
 	testMobilePage(t, mobileStub, mobileCheck, "--window-size=320,640", "--force-prefers-reduced-motion")
+}
+
+// Synthetic pointer events have no hardware pointer for Chrome to capture.
+const edgeDrag = `
+Element.prototype.setPointerCapture = () => {};
+function drag(page, end) {
+  const pointer = (type, clientX) => page.dispatchEvent(new PointerEvent(type, {
+    pointerType: "touch", isPrimary: true, pointerId: 1, clientX, clientY: 100, bubbles: true, cancelable: true,
+  }));
+  pointer("pointerdown", 5);
+  pointer("pointermove", 145);
+  const moved = page.getBoundingClientRect().left > 100;
+  pointer(end, 145);
+  return moved;
+}
+`
+
+func TestMobileNestedSwipeBack(t *testing.T) {
+	const stub = mobileStub + `<script>
+Object.defineProperty(navigator, "standalone", {value: true});
+const fetchMobile = window.fetch;
+window.fetch = async (path, opts) => {
+  if (path !== "api/issues/counts") return fetchMobile(path, opts);
+  const repos = Array.from({length: 30}, (_, i) => ({repo:"owner/project-"+i, open:1}));
+  repos.push({repo, open:2});
+  return new Response(JSON.stringify({repos}));
+};
+</script>`
+	const check = mobileHelpers + edgeDrag + `
+    await click(".composeShortcut");
+    await click("#issues");
+    await until(() => $("#issuesRepos"), "issues overview");
+    const overview = $("#issuesBody");
+    await input("#issuesBody input", "owner");
+    overview.scrollTop = 300;
+    await click("#issuesRepos a:last-child");
+    await until(() => $("#issuesList"), "project");
+    const project = $("#issuesList").closest(".page");
+    const visible = el => getComputedStyle(el).visibility === "visible";
+    check(overview.isConnected && overview.closest("[inert]") && visible(overview), "missing Issues behind project");
+    check(!visible($("#home")), "dashboard showing through Issues");
+    check(drag(project, "pointercancel"), "project did not follow the drag");
+    check(project.getBoundingClientRect().left === 0 && location.hash.startsWith("#issues/"), "cancel popped project");
+    await click("#issuesList a[href^='#a/']");
+    await click("#aLink a");
+    await until(() => $("#prView"), "PR");
+    check(project.isConnected && overview.isConnected && visible($("#agentView")), "lost a parent under PR");
+    for (const [page, parent] of [[$("#prView"), $("#agentView")], [$("#agentView"), project], [project, overview]]) {
+      check(visible(parent) && parent.closest("[inert]"), "wrong page behind " + page.id);
+      check(drag(page, "pointerup"), "no swipe on " + page.id);
+      await until(() => !page.isConnected, "pop " + page.id);
+      check(parent.isConnected && !parent.closest("[inert]"), "remounted or skipped parent of " + page.id);
+    }
+    check(location.hash === "#issues" && overview.scrollTop === 300 && $("#issuesBody input").value === "owner", "lost overview state");
+    history.forward();
+    await until(() => $("#issuesList"), "browser Forward to project");
+    check(overview.isConnected && overview.closest("[inert]"), "Forward lost overview");
+    history.back();
+    await until(() => !$("#issuesList"), "browser Back to overview");
+    await click("#issuesBack");
+    await until(() => !$("#issuesView"), "home");
+
+    // A project opened straight from its repo has no overview behind it.
+    await click("#agents .add");
+    await click(".repoIssues");
+    await until(() => $("#issuesList"), "direct project");
+    check(!$("#issuesRepos") && visible($("#home")), "invented an overview for a direct link");
+    await click("#projectBack");
+    await until(() => !location.hash && !$("#issuesList"), "direct project to home");
+
+    // An external PR link has no recorded parent. Its fallback is the terminal.
+    const terminalHash = "#a/" + encodeURIComponent(agent.pane);
+    location.hash = terminalHash + "/pr";
+    await until(() => $("#prView"), "PR deep link");
+    const terminal = $("#agentView");
+    check(visible(terminal) && drag($("#prView"), "pointerup"), "missing terminal behind PR");
+    await until(() => !$("#prView"), "swipe from deep link");
+    check(terminal.isConnected && location.hash === terminalHash, "deep link replaced terminal");
+    await click("#back");
+    await until(() => !location.hash && !$("#agentView"), "deep link to home");
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-reduced-motion")
+}
+
+func TestMobileBackHistory(t *testing.T) {
+	testMobilePage(t, mobileStub, mobileHelpers+edgeDrag+`
+    await click(".composeShortcut");
+    await click("#issues");
+    await click("#issuesRepos a");
+    await until(() => $("#projectView"), "project");
+    check(!drag($("#projectView"), "pointercancel"), "intercepted native browser gesture");
+
+    // The browser may ignore a traversal. Don't pop twice while waiting,
+    // and allow another attempt if no popstate ever arrives.
+    const back = history.back.bind(history);
+    let calls = 0;
+    history.back = () => { calls++; };
+    $("#projectBack").click();
+    $("#projectBack").click();
+    check(calls === 1, "duplicate Back requests");
+    await wait(1800);
+    history.back = back;
+    await click("#projectBack");
+    await until(() => location.hash === "#issues", "retry after blocked Back");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true}));
+    await until(() => !location.hash, "Escape to dashboard");
+`+mobileEnd, "--window-size=390,844")
 }
 
 func TestMobilePolishAndGestures(t *testing.T) {

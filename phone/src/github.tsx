@@ -251,9 +251,15 @@ function usePosition(key: string) {
   }, [key]);
   return body;
 }
-export function Overview({ agents }: { agents: Agent[] }) {
+export function Overview({
+  agents,
+  active,
+}: {
+  agents: Agent[];
+  active: boolean;
+}) {
   const { data, error, refresh } = usePoll(
-    useVisible(),
+    useVisible() && active,
     async (signal) => {
       const counts = await api<Counts>(
         'api/issues/counts',
@@ -361,18 +367,20 @@ export function Overview({ agents }: { agents: Agent[] }) {
   );
 }
 export function IssueList({
+  active,
   repo,
   agents,
   jobs,
   start,
 }: {
+  active: boolean;
   repo: string;
   agents: Agent[];
   jobs: Job[];
   start: (s: Start) => void;
 }) {
   const { data, error, refresh } = usePoll(
-    useVisible(),
+    useVisible() && active,
     async (signal) => {
       const issues = await api<Issues>(
         `api/issues?repo=${encodeURIComponent(repo)}`,
@@ -404,7 +412,7 @@ export function IssueList({
   );
   return (
     <Page
-      id="issuesView"
+      id="projectView"
       title={repo}
       sub={
         data ? `${list.length}${data.more ? '+' : ''} open issues` : 'Issues'
@@ -423,7 +431,7 @@ export function IssueList({
         )
       }
     >
-      <div className="scroll" id="issuesBody" ref={usePosition(repo)}>
+      <div className="scroll" id="projectBody" ref={usePosition(repo)}>
         <div className="wrap">
           <Failure text={error?.message} retry={() => refresh()} />
           {!error && !data && <Skeleton height={90} />}

@@ -135,29 +135,21 @@ const shellCheck = `<script>
       // A keyboard shrinks the visual viewport and can pan it down. The
       // terminal should follow it, and ignore edge drags until it closes.
       const page = $("#agentView");
-      function drag() {
-        function touch(type, x) {
-          const finger = new Touch({identifier: 1, target: page, clientX: x, clientY: 50});
-          page.dispatchEvent(new TouchEvent(type, {touches: [finger], cancelable: true}));
-        }
-        touch("touchstart", 5);
-        touch("touchmove", 80);
-        const moved = !!page.style.transform;
-        page.dispatchEvent(new TouchEvent("touchcancel"));
-        return moved;
-      }
+      ` + edgeDrag + `
       const v = window.visualViewport;
       Object.defineProperties(v, {
         height: {configurable: true, value: innerHeight - 200},
         offsetTop: {configurable: true, value: 20}
       });
       v.dispatchEvent(new Event("resize"));
+      await wait(30);
       const bounds = page.getBoundingClientRect();
-      out.fitsKeyboard = bounds.top === v.offsetTop && bounds.height === v.height && !drag();
+      out.fitsKeyboard = bounds.top === v.offsetTop && bounds.height === v.height && !drag(page, "pointercancel");
       delete v.height;
       delete v.offsetTop;
       v.dispatchEvent(new Event("resize"));
-      out.canSwipe = page.getBoundingClientRect().height === v.height && drag();
+      await wait(30);
+      out.canSwipe = page.getBoundingClientRect().height === v.height && drag(page, "pointercancel");
     }
     out.sent = window.__sent.map(m => m.type);
     out.hello = window.__sent.find(m => m.type === "hello") || null;

@@ -7,10 +7,12 @@ import {
   createTheme,
   HapticsProvider,
   LocaleProvider,
+  MobileNavigationStack,
   PullToRefresh,
   Skeleton,
   ThemeProvider,
   ToastProvider,
+  useIsStandalone,
   useMedia,
 } from '@devmoods/ui';
 import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
@@ -43,10 +45,11 @@ import {
   type Repeat,
   type Start,
 } from './model';
-import { follow, navigate, route, useHash } from './navigation';
+import { back, follow, navigate, useNavigation } from './navigation';
 import { Bell } from './notifications';
 import { hasRetainedPhotos } from './photos';
 import {
+  bridge,
   haptic,
   hello,
   switchHub,
@@ -203,15 +206,16 @@ function App({
   const eink = theme.id === 'eink';
   const visible = useVisible();
   const hub = useHubName();
-  useViewport();
+  const keyboard = useViewport();
+  // Only the iOS app and a Home Screen app lack a native back gesture.
+  const swipeBack = useIsStandalone() || !!bridge;
   // Let the app uncover the page as soon as the dashboard has mounted.
   useLayoutEffect(() => {
     void hello();
   }, []);
   const { choose, fail } = useUI();
-  const hash = useHash();
-  const { pane, repo, pr, merged, repeat } = route(hash);
-  const home = !pane && repo === undefined && !merged;
+  const { hash, routes, merged, repeat } = useNavigation();
+  const home = routes.length === 0;
   const [composing, setComposing] = useState(false);
   const [newRepo, setNewRepo] = useState(false);
   const [start, setStart] = useState<Start>();
@@ -332,7 +336,124 @@ function App({
       void pickTheme();
     }
   }
-  const agent = data.agents.find((a) => a.pane === pane);
+  const dashboard = (
+    <div id="home">
+      <header>
+        <div className="brand">
+          <img alt="" src="icon-180.png" />
+          Hagos
+        </div>
+        {!hub && <Conn error={state.error} />}
+        <Bell />
+        {eink && !hub && (
+          <RefreshButton label="Refresh dashboard" refresh={refresh} />
+        )}
+        <button
+          id="theme"
+          className="icon"
+          aria-label={`Theme: ${theme.label}`}
+          onClick={pickTheme}
+        >
+          <theme.Icon />
+        </button>
+        <button className="icon" aria-label="More" onClick={more}>
+          <LuEllipsis />
+        </button>
+      </header>
+      <PullToRefresh as="main" disabled={!home} onRefresh={refresh}>
+        <div className="wrap">
+          {state.error && (
+            <Failure text={state.error.message} retry={refresh} />
+          )}
+          {!got ? (
+            !state.error && (
+              <div className="loading">
+                <Skeleton width="40%" height={30} />
+                <Skeleton height={230} />
+              </div>
+            )
+          ) : (
+            <>
+              <Drafts open={compose} />
+              <Jobs />
+              <Queue />
+              <Agents />
+              <UsageSection usage={usage.data} />
+              <Recent archive={archive} />
+            </>
+          )}
+        </div>
+      </PullToRefresh>
+      <nav id="dock" hidden={!hub} aria-label="Hub">
+        {hub && <Conn error={state.error} />}
+        <button
+          id="hubs"
+          hidden={!hub}
+          aria-label={`Switch hub, now ${hub}`}
+          onClick={switchHub}
+        >
+          <span id="hubName">{hub}</span>
+          <LuChevronsUpDown />
+        </button>
+        {eink && hub && (
+          <RefreshButton label="Refresh dashboard" refresh={refresh} />
+        )}
+        <button id="dockMore" className="icon" aria-label="More" onClick={more}>
+          <LuEllipsis />
+        </button>
+      </nav>
+      {got && (
+        <button
+          className={`composeShortcut${hasDraft ? ' hasDraft' : ''}`}
+          aria-label="New work"
+          onClick={compose}
+        >
+          <LuPenLine />
+        </button>
+      )}
+    </div>
+  );
+  const views = [{ key: 'home', content: dashboard }];
+  for (const page of routes) {
+    const { key, pane, repo, pr } = page;
+    const active = page === routes.at(-1);
+    if (repo === '') {
+      views.push({
+        key,
+        content: <Overview agents={data.agents} active={active} />,
+      });
+    } else if (repo) {
+      views.push({
+        key,
+        content: (
+          <IssueList
+            active={active}
+            repo={repo}
+            agents={data.agents}
+            jobs={data.jobs}
+            start={setStart}
+          />
+        ),
+      });
+    } else if (page.merged) {
+      views.push({ key, content: <ArchivePage archive={archive} /> });
+    } else if (pane && pr) {
+      views.push({ key, content: <Reader pane={pane} /> });
+    } else if (pane) {
+      const agent = data.agents.find((a) => a.pane === pane);
+      views.push({
+        key,
+        content: (
+          <Terminal
+            pane={pane}
+            agent={agent}
+            under={!active}
+            gone={got && !agent && !state.error}
+          />
+        ),
+      });
+    }
+  }
   return (
     <HubContext
       value={{
@@ -346,107 +467,12 @@ function App({
       }}
     >
       <div role="presentation" onClick={follow}>
-        <div id="home" inert={!home}>
-          <header>
-            <div className="brand">
-              <img alt="" src="icon-180.png" />
-              Hagos
-            </div>
-            {!hub && <Conn error={state.error} />}
-            <Bell />
-            {eink && !hub && (
-              <RefreshButton label="Refresh dashboard" refresh={refresh} />
-            )}
-            <button
-              id="theme"
-              className="icon"
-              aria-label={`Theme: ${theme.label}`}
-              onClick={pickTheme}
-            >
-              <theme.Icon />
-            </button>
-            <button className="icon" aria-label="More" onClick={more}>
-              <LuEllipsis />
-            </button>
-          </header>
-          <PullToRefresh as="main" disabled={!home} onRefresh={refresh}>
-            <div className="wrap">
-              {state.error && (
-                <Failure text={state.error.message} retry={refresh} />
-              )}
-              {!got ? (
-                !state.error && (
-                  <div className="loading">
-                    <Skeleton width="40%" height={30} />
-                    <Skeleton height={230} />
-                  </div>
-                )
-              ) : (
-                <>
-                  <Drafts open={compose} />
-                  <Jobs />
-                  <Queue />
-                  <Agents />
-                  <UsageSection usage={usage.data} />
-                  <Recent archive={archive} />
-                </>
-              )}
-            </div>
-          </PullToRefresh>
-          <nav id="dock" hidden={!hub} aria-label="Hub">
-            {hub && <Conn error={state.error} />}
-            <button
-              id="hubs"
-              hidden={!hub}
-              aria-label={`Switch hub, now ${hub}`}
-              onClick={switchHub}
-            >
-              <span id="hubName">{hub}</span>
-              <LuChevronsUpDown />
-            </button>
-            {eink && hub && (
-              <RefreshButton label="Refresh dashboard" refresh={refresh} />
-            )}
-            <button
-              id="dockMore"
-              className="icon"
-              aria-label="More"
-              onClick={more}
-            >
-              <LuEllipsis />
-            </button>
-          </nav>
-          {got && (
-            <button
-              className={`composeShortcut${hasDraft ? ' hasDraft' : ''}`}
-              aria-label="New work"
-              onClick={compose}
-            >
-              <LuPenLine />
-            </button>
-          )}
-        </div>
-        {repo === '' && <Overview agents={data.agents} />}
-        {repo && (
-          <IssueList
-            key={`issues:${repo}`}
-            repo={repo}
-            agents={data.agents}
-            jobs={data.jobs}
-            start={setStart}
-          />
-        )}
-        {merged && <ArchivePage archive={archive} />}
-        {pane && (
-          <Terminal
-            key={`terminal:${pane}`}
-            pane={pane}
-            agent={agent}
-            under={!!pr}
-            gone={got && !agent && !state.error}
-          />
-        )}
-        {pane && pr && <Reader key={`pr:${pane}`} pane={pane} />}
+        <MobileNavigationStack
+          className="navigation"
+          views={views}
+          onBack={back}
+          swipeBack={swipeBack && !keyboard}
+        />
         {composing && (
           <Composer
             close={() => setComposing(false)}

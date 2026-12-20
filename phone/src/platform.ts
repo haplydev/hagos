@@ -1,4 +1,4 @@
-import { useLayoutEffect, useSyncExternalStore } from 'react';
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 
 interface Hello {
   version: number;
@@ -118,6 +118,7 @@ export function haptic() {
 // A WKWebView can move and shrink its visual viewport when the keyboard
 // opens. Keep both the reply and any open action sheet inside that region.
 export function useViewport() {
+  const [keyboard, setKeyboard] = useState(false);
   useLayoutEffect(() => {
     const v = window.visualViewport;
     if (!v) {
@@ -136,7 +137,9 @@ export function useViewport() {
         '--below',
         `${Math.max(0, innerHeight - v.height - v.offsetTop)}px`,
       );
-      root.classList.toggle('keyboard', innerHeight - v.height > 120);
+      setKeyboard(
+        root.classList.toggle('keyboard', innerHeight - v.height > 120),
+      );
     }
     fit();
     v.addEventListener('resize', fit);
@@ -148,4 +151,5 @@ export function useViewport() {
       document.removeEventListener('visibilitychange', fit);
     };
   }, []);
+  return keyboard;
 }

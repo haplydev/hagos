@@ -1,14 +1,8 @@
-import { useHotkeys, useIsStandalone } from '@devmoods/ui';
-import {
-  useLayoutEffect,
-  useRef,
-  useSyncExternalStore,
-  type ReactNode,
-} from 'react';
+import { useHotkeys } from '@devmoods/ui';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { LuChevronLeft } from 'react-icons/lu';
 
 import { agentLink } from './model';
-import { bridge, calm } from './platform';
 
 function subscribe(cb: () => void) {
   window.addEventListener('hashchange', cb);
@@ -17,9 +11,6 @@ function subscribe(cb: () => void) {
     window.removeEventListener('hashchange', cb);
     window.removeEventListener('popstate', cb);
   };
-}
-export function useHash() {
-  return useSyncExternalStore(subscribe, () => location.hash);
 }
 export function route(hash: string) {
   try {
@@ -42,26 +33,77 @@ export function route(hash: string) {
   }
   return {};
 }
+// The same project can open from the dashboard or from Issues. Keep
+// the actual trail in each history entry, including across reloads and
+// Forward. Older entries have only the immediate parent.
+function parents(): string[] {
+  const { parent, ancestors } = history.state ?? {};
+  if (typeof parent !== 'string') {
+    return [];
+  }
+  return Array.isArray(ancestors) &&
+    ancestors.every((s) => typeof s === 'string')
+    ? [...ancestors, parent]
+    : [parent];
+}
+
+export function useNavigation() {
+  const hash = useSyncExternalStore(subscribe, () => location.hash);
+  const current = route(hash);
+  const trail = parents();
+  // A PR deep link has no history entry for its terminal. Back replaces
+  // the link with the terminal, so show that same terminal during a drag.
+  if (!trail.length && current.pane && current.pr) {
+    trail.push(agentLink(current.pane));
+  }
+  const routes = [...trail, hash]
+    .map((key) => ({ key, ...route(key) }))
+    .filter((page) => page.pane || page.merged || page.repo !== undefined);
+  return { hash, routes, repeat: current.repeat, merged: current.merged };
+}
+
 export function navigate(hash: string, replace = false) {
   const url = location.pathname + location.search + hash;
   if (replace) {
     history.replaceState(null, '', url);
   } else if (hash !== location.hash) {
-    history.pushState({ parent: location.hash }, '', url);
+    history.pushState({ parent: location.hash, ancestors: parents() }, '', url);
   }
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
+// A swipe has already slid the page away. Keep it there until the
+// browser reports the pop, and coalesce Back requests while we wait.
+let pendingBack: Promise<void> | undefined;
 export function back() {
-  const { pane, pr } = route(location.hash);
-  if (typeof history.state?.parent === 'string') {
-    history.back();
-  } else {
-    navigate(pane && pr ? agentLink(pane) : '', true);
+  if (pendingBack) {
+    return pendingBack;
   }
+  if (!parents().length) {
+    const { pane, pr } = route(location.hash);
+    navigate(pane && pr ? agentLink(pane) : '', true);
+    return;
+  }
+  pendingBack = new Promise<void>((resolve) => {
+    // A blocked traversal may never fire popstate. Let the stack recover.
+    const timer = window.setTimeout(finish, 1500);
+    const unsubscribe = subscribe(finish);
+    function finish() {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    }
+    try {
+      history.back();
+    } catch {
+      finish();
+    }
+  }).finally(() => {
+    pendingBack = undefined;
+  });
+  return pendingBack;
 }
 
-// Handle in-app links only. Record the actual parent so back from an
-// agent can return to an issue, even after visiting the agent's PR.
+// Handle in-app links only.
 export function follow(event: React.MouseEvent) {
   if (
     event.defaultPrevented ||
@@ -82,64 +124,21 @@ export function follow(event: React.MouseEvent) {
   navigate(hash);
 }
 
-const ease = 'cubic-bezier(0.32, 0.72, 0, 1)';
-let closing = false;
-export async function closePage(el: HTMLElement) {
-  if (closing) {
-    return;
-  }
-  closing = true;
-  const from = location.hash;
-  if (!calm()) {
-    await el
-      .animate(
-        [
-          { transform: getComputedStyle(el).transform },
-          { transform: 'translateX(100%)' },
-        ],
-        {
-          duration: 245,
-          easing: ease,
-          fill: 'forwards',
-        },
-      )
-      .finished.catch(() => {});
-  }
-  if (from === location.hash) {
-    back();
-  }
-  closing = false;
-}
-
 export function Page({
   id,
   title,
   sub,
   actions,
   children,
-  under = false,
 }: {
   id: string;
   title: ReactNode;
   sub?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
-  under?: boolean;
 }) {
-  const ref = useRef<HTMLElement>(null);
-  // The iOS app and a Home Screen app have no back gesture of their own.
-  const swipeBack = useIsStandalone() || !!bridge;
-  useLayoutEffect(() => {
-    const el = ref.current!;
-    if (!calm() && !el.inert) {
-      el.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], {
-        duration: 315,
-        easing: ease,
-      });
-    }
-  }, []);
-  // Escape leaves a text field first, then the page. The hook waits while
-  // a sheet or the PR reader is open, and during IME composition.
+  // Escape leaves a text field first, then the page. The hook waits in
+  // covered views, while a sheet is open and during IME composition.
   useHotkeys(
     'escape',
     (e) => {
@@ -149,114 +148,19 @@ export function Page({
       ) {
         e.target.blur();
       } else {
-        void closePage(ref.current!);
+        void back();
       }
     },
-    { enabled: !under, ignoreInputs: false },
+    { ignoreInputs: false },
   );
-  useLayoutEffect(() => {
-    if (!swipeBack) {
-      return;
-    }
-    const el = ref.current!;
-    const controller = new AbortController();
-    const { signal } = controller;
-    let drag:
-      | { x: number; y: number; dx: number; at: number; velocity: number }
-      | undefined;
-    function release(cancel: boolean) {
-      if (!drag) {
-        return;
-      }
-      const { dx, velocity } = drag;
-      drag = undefined;
-      if (!dx) {
-        return;
-      }
-      if (
-        !cancel &&
-        velocity >= -0.25 &&
-        (dx > innerWidth * 0.33 || (dx > 24 && velocity > 0.45))
-      ) {
-        void closePage(el);
-        return;
-      }
-      el.style.transform = '';
-      if (!calm()) {
-        el.animate(
-          [{ transform: `translateX(${dx}px)` }, { transform: 'none' }],
-          {
-            duration: 220,
-            easing: ease,
-          },
-        );
-      }
-    }
-    el.addEventListener(
-      'touchstart',
-      (e) => {
-        release(true);
-        const t = e.touches[0];
-        if (
-          !(e.target as Element).closest('dialog') &&
-          e.touches.length === 1 &&
-          t.clientX < 28 &&
-          !document.documentElement.classList.contains('keyboard')
-        ) {
-          drag = {
-            x: t.clientX,
-            y: t.clientY,
-            at: e.timeStamp,
-            dx: 0,
-            velocity: 0,
-          };
-        }
-      },
-      { passive: true, signal },
-    );
-    el.addEventListener(
-      'touchmove',
-      (e) => {
-        if (!drag) {
-          return;
-        }
-        const dx = Math.max(0, e.touches[0].clientX - drag.x),
-          dy = e.touches[0].clientY - drag.y;
-        if (!drag.dx && Math.hypot(dx, dy) < 8) {
-          return;
-        }
-        if (!drag.dx && Math.abs(dy) > dx) {
-          drag = undefined;
-          return;
-        }
-        if (e.cancelable) {
-          e.preventDefault();
-        }
-        const dt = e.timeStamp - drag.at;
-        if (dt > 0) {
-          const instant = (dx - drag.dx) / dt;
-          drag.velocity = drag.dx
-            ? drag.velocity * 0.4 + instant * 0.6
-            : instant;
-        }
-        drag.at = e.timeStamp;
-        drag.dx = dx;
-        el.style.transform = `translateX(${dx}px)`;
-      },
-      { passive: false, signal },
-    );
-    el.addEventListener('touchend', () => release(false), { signal });
-    el.addEventListener('touchcancel', () => release(true), { signal });
-    return () => controller.abort();
-  }, [swipeBack]);
   return (
-    <section ref={ref} id={id} className="page" inert={under}>
+    <section id={id} className="page">
       <header className="topbar">
         <button
           className="icon back"
           aria-label="Back"
           id={id === 'agentView' ? 'back' : id.replace('View', 'Back')}
-          onClick={() => closePage(ref.current!)}
+          onClick={back}
         >
           <LuChevronLeft />
         </button>
