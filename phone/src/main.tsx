@@ -33,12 +33,13 @@ import { Agents } from './agents';
 import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
 import { Composer, Drafts, RepoSheet } from './composer';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
-import { Jobs, LoopSheet, LoopPromptSheet, Queue } from './loops';
+import { Jobs, LoopSheet, LoopPromptSheet, Queue, RunOnceSheet } from './loops';
 import {
   needsYou,
   store,
   type Hub,
   type Loop,
+  type Once,
   type Repeat,
   type Start,
 } from './model';
@@ -216,6 +217,7 @@ function App({
   const [start, setStart] = useState<Start>();
   const [loop, setLoop] = useState<Repeat>();
   const [prompt, setPrompt] = useState<Loop | string>();
+  const [once, setOnce] = useState<Once>();
   const state = usePoll(
     visible,
     readState,
@@ -241,6 +243,7 @@ function App({
     setStart(undefined);
     setLoop(undefined);
     setPrompt(undefined);
+    setOnce(undefined);
   }, [hash]);
   useEffect(() => {
     if (repeat) {
@@ -338,6 +341,7 @@ function App({
         start: setStart,
         newLoop: setLoop,
         viewPrompt: setPrompt,
+        runOnce: setOnce,
         eink,
       }}
     >
@@ -460,6 +464,13 @@ function App({
         {loop && <LoopSheet repeat={loop} close={() => setLoop(undefined)} />}
         {prompt && (
           <LoopPromptSheet target={prompt} close={() => setPrompt(undefined)} />
+        )}
+        {once && (
+          <RunOnceSheet
+            key={`${once.repo}/${once.name}`}
+            once={once}
+            close={() => setOnce(undefined)}
+          />
         )}
       </div>
     </HubContext>

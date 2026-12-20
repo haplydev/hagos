@@ -39,6 +39,18 @@ export interface Loop {
   week: string;
   last_kind?: string;
   last?: { text: string; started: string; pr?: string };
+  harness?: string;
+  model?: string;
+  effort?: string;
+}
+// Once is a loop to run once: a configured loop (loop), a template
+// (template), or the draft of a new template, saved first (draft).
+export interface Once {
+  repo: string;
+  name: string;
+  template?: boolean;
+  loop?: Loop;
+  draft?: string;
 }
 export interface Job {
   id: string;

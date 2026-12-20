@@ -57,6 +57,48 @@ window.fetch = async (path,opts) => {
 	testMobilePage(t, stub, check, "--window-size=320,640")
 }
 
+// A loop shows its own harness and model. Run once starts with them, and
+// sends the harness you pick instead. New loop sends the one you pick.
+func TestLoopAgentInThePage(t *testing.T) {
+	const stub = mobileStub + `<script>
+state.repos = ["app"];
+state.loops = [{key:"app/deps", repo:"app", owner:"app", name:"deps", on:false,
+  can_run:false, schedule:"every 24h", harness:"codex", model:"gpt"}];
+const fetchOther = window.fetch;
+window.fetch = async (path,opts) => {
+  if(opts.method === "GET" && path === "api/loops/choices?repo=app") return Response.json({loops:[]});
+  return fetchOther(path,opts);
+};
+</script>`
+	const check = mobileHelpers + `
+    await click(".filters .loops");
+    await until(()=>$(".loop"),"loop row");
+    check($(".loop .loopBody small").textContent.includes("codex · gpt"),"row lacks the loop's harness and model");
+    await click("[data-loop-act=once]");
+    await until(()=>$("#onceSheet"),"run once sheet");
+    check($("#onceHarness option").textContent.includes("(codex · gpt)"),"no loop's own in the picker: "+$("#onceHarness option").textContent);
+    await input("#onceHarness","claude-code");
+    check(!$("#onceModel"),"model picker for a harness without models");
+    await click("#onceGo");
+    await until(()=>mobilePosts.length===1,"run once");
+    const [path,body]=mobilePosts[0];
+    check(path==="api/loops/once"&&body.repo==="app"&&body.name==="deps"&&body.harness==="claude-code"&&body.model===""&&body.effort==="","wrong run once "+JSON.stringify(body));
+    await until(()=>!$("#onceSheet"),"sheet closed");
+    await click("#addLoop");
+    await until(()=>$("#loopSheet"),"new loop sheet");
+    check($("#loopHarness").value==="","new loop must start with the repo's harness");
+    await input("#loopName","ux");
+    await input("#loopWant","Make the UX better");
+    await input("#loopHarness","codex");
+    await input("#loopModel","gpt");
+    await click("#loopGo");
+    await until(()=>mobilePosts.length===2,"new loop");
+    const nl=mobilePosts[1][1];
+    check(mobilePosts[1][0]==="api/loops/new"&&nl.name==="ux"&&nl.harness==="codex"&&nl.model==="gpt","wrong new loop "+JSON.stringify(nl));
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=320,640")
+}
+
 // repeatCheck runs in the page, opened at #repeat/<id> as a "Make it a
 // loop?" notification opens it: it waits for the New loop sheet, notes
 // what it shows, picks After each merge and sends it.

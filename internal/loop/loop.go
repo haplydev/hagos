@@ -1508,6 +1508,9 @@ type Row struct {
 	Last     *Result `json:"last,omitempty"`
 	LastKind string  `json:"last_kind,omitempty"`
 	Skipped  string  `json:"skipped,omitempty"` // skipped 14:05: check failed (exit 1), when the check skipped the last time
+	Harness  string  `json:"harness,omitempty"` // the loop's own harness, model and effort; "": the repo's, the harness's
+	Model    string  `json:"model,omitempty"`
+	Effort   string  `json:"effort,omitempty"`
 }
 
 // Rows builds loop summary rows for defs using cached run state and costs.
@@ -1521,7 +1524,8 @@ func Rows(defs []Def, costs *usage.CostCache) []Row {
 			e = &Entry{}
 		}
 		machine, here, _ := d.Machine()
-		r := Row{Key: d.Key(), Name: d.Name, Repo: d.Repo.Name, Schedule: d.Loop.Schedule(), Paused: e.Paused, On: d.Loop.IsOn(), CanRun: d.CanRun()}
+		r := Row{Key: d.Key(), Name: d.Name, Repo: d.Repo.Name, Schedule: d.Loop.Schedule(), Paused: e.Paused, On: d.Loop.IsOn(), CanRun: d.CanRun(),
+			Harness: d.Loop.HarnessName(), Model: d.Loop.Model, Effort: d.Loop.Effort}
 		if d.Repo.Primary != "" {
 			r.Owner = git.OwnerName(d.Repo.Primary)
 		}

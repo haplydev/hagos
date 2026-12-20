@@ -52,7 +52,7 @@ func MakeTemplate(r *git.Repo, name string, deps TemplateDeps) error {
 		return errors.New("nothing changed")
 	}
 
-	text, err := DraftTemplate(context.Background(), r, name, want, Often{}, os.Stdout, deps)
+	text, err := DraftTemplate(context.Background(), r, name, want, Often{}, Agent{}, os.Stdout, deps)
 	if err != nil {
 		return err
 	}
@@ -100,10 +100,11 @@ func CheckNew(r *git.Repo, name string, helperHarness func(config.Config) string
 }
 
 // DraftTemplate asks Claude or Antigravity, in r, for a template for a
-// loop that does what want says. often, when set, is the schedule: it goes
-// in the draft over what the helper wrote. When the draft is not valid, it
-// asks once more with the problem. out gets what goes on.
-func DraftTemplate(ctx context.Context, r *git.Repo, name, want string, often Often, out io.Writer, deps TemplateDeps) (string, error) {
+// loop that does what want says. often, when set, is the schedule, and
+// agent the harness, model and effort: they go in the draft over what the
+// helper wrote. When the draft is not valid, it asks once more with the
+// problem. out gets what goes on.
+func DraftTemplate(ctx context.Context, r *git.Repo, name, want string, often Often, agent Agent, out io.Writer, deps TemplateDeps) (string, error) {
 	if deps.AskHelper == nil {
 		return "", errors.New("no template helper configured")
 	}
@@ -115,8 +116,10 @@ func DraftTemplate(ctx context.Context, r *git.Repo, name, want string, often Of
 	if helper == "" {
 		helper = "claude"
 	}
-	if w := often.Want(); w != "" {
-		want += "\n\n" + w
+	for _, w := range []string{often.Want(), agent.Want()} {
+		if w != "" {
+			want += "\n\n" + w
+		}
 	}
 	prompt := TemplatePrompt(r, name, want)
 	displayName := helper
@@ -133,6 +136,9 @@ func DraftTemplate(ctx context.Context, r *git.Repo, name, want string, often Of
 		}
 		text = ExtractTemplate(answer)
 		set, err := SetOften(text, often)
+		if err == nil {
+			set, err = SetAgent(set, agent)
+		}
 		if err == nil {
 			text = set
 			err = CheckTemplate(text)

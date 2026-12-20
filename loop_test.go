@@ -1,6 +1,11 @@
 package main
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,5 +35,47 @@ func TestLoopStartArgsParse(t *testing.T) {
 	o, err := parseArgs(s.Args(""))
 	if err != nil || o.labels[loop.LabelKey] != "myapp/ux" {
 		t.Errorf("parseArgs: %v, labels %v", err, o.labels)
+	}
+}
+
+// -H, -m and -e go with a run once of loop run. A loop that is on runs
+// with its own settings, so loop run says how to change them.
+func TestLoopRunAgentFlags(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", filepath.Join(dir, "app")).CombinedOutput(); err != nil {
+		t.Skipf("git init: %v %s", err, out)
+	}
+	cfgPath := filepath.Join(home, "hagos", "config.toml")
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	toml := fmt.Sprintf("repos_dirs = [%q]\n\n[repos.app.loops.deps]\nevery = \"24h\"\nprompt = \"Upgrade.\"\n", dir)
+	if err := os.WriteFile(cfgPath, []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{cfg: cfg, o: options{model: "anthropic/haiku"}}
+	for _, sub := range []string{"pause", "add", "list", "claim"} {
+		if err := a.loopCmd([]string{sub, "app/deps"}); err == nil || !strings.Contains(err.Error(), "go with hagos loop run") {
+			t.Errorf("%s -m: %v", sub, err)
+		}
+	}
+	if err := a.loopCmd([]string{"run", "app/deps"}); err == nil || !strings.Contains(err.Error(), "[repos.app.loops.deps]") {
+		t.Errorf("run -m of a loop that is on: %v", err)
+	}
+	a.o = options{harness: "claude-code", model: "openai/gpt-5.2-codex"}
+	if err := os.WriteFile(cfgPath, []byte(toml+"on = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if a.cfg, err = config.Load(nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.loopCmd([]string{"run", "app/deps"}); err == nil || !strings.Contains(err.Error(), "anthropic models only") {
+		t.Errorf("run once with a model the harness cannot run: %v", err)
 	}
 }

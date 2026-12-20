@@ -127,6 +127,12 @@ func (o Often) Want() string {
 // the helper may have set for it.
 func SetOften(text string, o Often) (string, error) {
 	lines, drop := o.keys()
+	return setKeys(text, lines, drop)
+}
+
+// setKeys writes lines in a template's settings, and takes out the keys
+// in drop that were there. No lines: text as it is.
+func setKeys(text string, lines, drop []string) (string, error) {
 	if lines == nil {
 		return text, nil
 	}
