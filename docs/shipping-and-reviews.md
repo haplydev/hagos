@@ -83,7 +83,7 @@ The [phone app](local-names-and-phone.md#phone) shows stalled merges under **Nee
 - `local`: the agent works in its worktree, and never pushes, opens a PR or comments on GitHub. `auto_ship` and a loop's `ship` do nothing (a loop run makes a report), autopilot leaves the agent alone, and a fleet machine does not push its work in progress to origin ([Machines](machines.md)).
 - `draft`: it may push and open draft PRs. `auto_ship = true` opens a draft. The renovate plugin may comment (`release_notes`) and approve (`approve`), both as you. Note: when Renovate automerges its PRs and the branch needs one approving review, that approval is the last gate, so the PR merges without you looking at it. Leave `approve` off if merges must wait for you.
 - `pr`: it may open ready PRs, answer PR comments (`auto_pr_feedback`) and fix failed checks (`auto_fix_checks`). The renovate plugin may start fix agents.
-- `automerge`: Hagos may also merge its PRs (`auto_merge`). Ripple can approve its own trusted upgrades through a separate account (`approve_as`).
+- `automerge`: Hagos may also merge its PRs (`auto_merge`). Ripple can approve trusted upgrades through a separate account (`approve_as`) when the base branch dismisses stale approvals on push.
 
 Not set is `automerge`, so a config from before it works as it did. Set it at the top level for all repos, and in `[repos.<name>]` for one; there it can go up or down. The repo's own `hagos.toml` and `-c` can only lower it: the repo and the agent can write those, and must not give themselves more. It is a limit for agents that follow Hagos, not a sandbox: an agent with a shell can still call `git push` or `gh` itself.
 

@@ -13,6 +13,11 @@ import (
 
 const approveConfig = `{"packages":["@devmoods/*"],"repos":["delemarked"],"approve_as":"hagos-bot"}`
 
+const (
+	classicDismissal = `"branchProtectionRule":{"dismissesStaleReviews":true}`
+	rulesetDismissal = `"rules":{"nodes":[{"type":"REQUIRED_STATUS_CHECKS"},{"type":"PULL_REQUEST","parameters":{"dismissStaleReviewsOnPush":true}}]}`
+)
+
 func TestApproveRipple(t *testing.T) {
 	f := setup(t)
 	f.origin = "git@github.com:team/app.git"
@@ -47,6 +52,7 @@ func TestApproveRipple(t *testing.T) {
 		"work":{"commits":[{"sha":%q}],"uncommitted":0}}`, branch, head)
 	good := fmt.Sprintf(`{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[{
 		"number":12,"state":"OPEN","viewerDidAuthor":true,"isDraft":false,"isCrossRepository":false,
+		"baseRef":{`+classicDismissal+`},
 		"headRefName":%q,"headRefOid":%q,"baseRefName":"main","baseRefOid":%q,"reviewDecision":"REVIEW_REQUIRED",
 		"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":{"state":"SUCCESS","contexts":{"totalCount":2}}}}]},
 		"reviews":{"totalCount":1,"nodes":[{"author":{"login":"reviewplease"},"state":"COMMENTED","commit":{"oid":%q}}]},
@@ -76,7 +82,16 @@ func TestApproveRipple(t *testing.T) {
 	}
 	t.Setenv("HAGOS_PLUGIN_ON", "true")
 
+	// The same rule must be in force on the last look before posting.
+	off := strings.Replace(good, classicDismissal, `"branchProtectionRule":{"dismissesStaleReviews":false}`, 1)
+	f.pulls = []string{good, off}
+	if _, log, err := runRound(t, f, c); err != nil || len(f.posts) != 0 || !strings.Contains(log, "dismiss stale") {
+		t.Fatalf("rule disabled during check: %v, %v\n%s", f.posts, err, log)
+	}
+
 	for _, test := range []struct{ old, next, reason string }{
+		{classicDismissal, `"branchProtectionRule":null`, "dismiss stale"},
+		{classicDismissal, `"rules":{"nodes":[{"type":"PULL_REQUEST","parameters":{"dismissStaleReviewsOnPush":false}}]}`, "dismiss stale"},
 		{`"isDraft":false`, `"isDraft":true`, "ready PR"},
 		{`"viewerDidAuthor":true`, `"viewerDidAuthor":false`, "not your PR"},
 		{`"isCrossRepository":false`, `"isCrossRepository":true`, "not your PR"},
@@ -131,7 +146,8 @@ func TestApproveRipple(t *testing.T) {
 	}
 
 	f.postErr = nil
-	f.pulls = []string{good, good}
+	withRuleset := strings.Replace(good, classicDismissal, rulesetDismissal, 1)
+	f.pulls = []string{withRuleset, withRuleset}
 	starts, log, err = runRound(t, f, c)
 	want := "api --hostname github.com --method POST repos/team/app/pulls/12/reviews -f event=APPROVE -f commit_id=" + head
 	if err != nil || len(starts) != 0 || len(f.posts) != 2 || f.posts[1] != want || !strings.Contains(log, "approved "+head) {
@@ -150,6 +166,55 @@ func TestApproveRipple(t *testing.T) {
 	st, loadErr := loadState()
 	if err != nil || loadErr != nil || len(st.Reviews) != 0 || len(f.posts) != 2 {
 		t.Fatalf("after merge: %+v, %v, %v", st, err, loadErr)
+	}
+}
+
+func TestApprovalRulesDoctor(t *testing.T) {
+	f := setup(t)
+	f.origin = "git@github.com:team/app.git"
+	f.active, f.reviewer = "owner", "hagos-bot"
+	f.repos[1].Autonomy = "automerge"
+	c := cfg(t, approveConfig)
+
+	for _, test := range []struct {
+		rule string
+		ok   bool
+	}{
+		{classicDismissal, true},
+		{rulesetDismissal, true},
+		{`"branchProtectionRule":null,"rules":{"nodes":[]}`, false},
+	} {
+		f.pulls = []string{`{"data":{"r0":{"defaultBranchRef":{"name":"trunk",` + test.rule + `}}}}`}
+		lines := doctor(t.Context(), f.world(), c)
+		found := false
+		for _, l := range lines {
+			if strings.Contains(l.Text, "delemarked") && strings.Contains(l.Text, "trunk") {
+				found = true
+				if l.OK != test.ok || (!l.OK && !strings.Contains(l.Fix, "Dismiss stale")) {
+					t.Errorf("rule %s: %+v", test.rule, l)
+				}
+			}
+		}
+		if !found || len(f.posts) != 0 {
+			t.Fatalf("doctor: %+v, posts %v", lines, f.posts)
+		}
+	}
+}
+
+func TestDoctorRulesPartialAnswer(t *testing.T) {
+	f := setup(t)
+	f.origin = "git@github.com:team/app.git"
+	f.pulls = []string{`{"data":{
+		"r0":{"defaultBranchRef":{"name":"main",` + classicDismissal + `}},
+		"r1":null
+	},"errors":[{"path":["r1"],"message":"not found"}]}`}
+
+	lines := f.world().doctorRules(t.Context(), f.repos[:2])
+	if len(lines) != 2 || !lines[0].OK || lines[1].OK || !strings.Contains(lines[1].Text, "cannot read") {
+		t.Fatalf("partial rules: %+v", lines)
+	}
+	if f.count("gh api graphql") != 1 {
+		t.Fatalf("expected one batched lookup: %v", f.calls)
 	}
 }
 

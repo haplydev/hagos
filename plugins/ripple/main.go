@@ -23,7 +23,7 @@ import (
 const usage = `hagos-ripple: the hagos plugin that carries a library change over to the apps that use it
 
   hagos-ripple check     preview upgrades and approvals (starts and posts nothing)
-  hagos-ripple doctor    check npm, Hagos, the config and any approval account
+  hagos-ripple doctor    check npm, Hagos, the config, approval account and branch rules
   hagos-ripple watch     look for new versions and handle approvals every poll seconds
   hagos-ripple describe  what this plugin can do
 
@@ -37,7 +37,8 @@ Run them as hagos plugin ripple <command>. Turn it on in
   ship = false                 # like --ship
   # approve_as = "hagos-bot"   # separate gh login for trusted upgrades, off by default
 
-Approvals need autonomy = "automerge". See docs/plugins.md for the rules.
+Approvals need autonomy = "automerge" and a branch rule that dismisses
+stale approvals on push. See docs/plugins.md for the rules.
 `
 
 // config is [plugins.ripple], which Hagos gives as JSON.
@@ -205,15 +206,23 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if len(cfg.Packages) > 0 {
 		uses := w.scanRepos(ctx, repos, cfg)
 		apps := 0
+		var reviewApps []repo
 		for _, u := range uses {
-			if len(u.Deps) > 0 && cfg.app(u.Name) {
-				apps++
-				if cfg.ApproveAs != "" && u.Autonomy != "automerge" {
-					lines = append(lines, doctorLine{Text: u.Name + ": approvals need autonomy = automerge", Fix: "leave approvals to a person here or change the repo's autonomy"})
-				}
+			if len(u.Deps) == 0 || !cfg.app(u.Name) {
+				continue
 			}
+			apps++
+			if cfg.ApproveAs == "" {
+				continue
+			}
+			if u.Autonomy != "automerge" {
+				lines = append(lines, doctorLine{Text: u.Name + ": approvals need autonomy = automerge", Fix: "leave approvals to a person here or change the repo's autonomy"})
+				continue
+			}
+			reviewApps = append(reviewApps, u.repo)
 		}
 		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("follows %d packages, used by %d apps", len(watched(uses, cfg)), apps)})
+		lines = append(lines, w.doctorRules(ctx, reviewApps)...)
 	}
 	if cfg.ApproveAs != "" {
 		if _, err := w.reviewer(ctx, cfg.ApproveAs); err != nil {

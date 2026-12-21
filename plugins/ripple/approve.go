@@ -151,6 +151,7 @@ const pullQuery = `query($owner: String!, $repo: String!, $branch: String!) {
     pullRequests(headRefName: $branch, first: 2) {
       nodes {
         number state viewerDidAuthor isDraft isCrossRepository headRefName headRefOid baseRefName baseRefOid
+        baseRef { ` + reviewRuleFields + ` }
         reviewDecision
         commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 1) { totalCount } } } } }
         reviews(last: 100) { totalCount nodes { author { login } state commit { oid } } }
@@ -164,6 +165,7 @@ type pull struct {
 	Number                                                                  int
 	State, HeadRefName, HeadRefOid, BaseRefName, BaseRefOid, ReviewDecision string
 	ViewerDidAuthor, IsDraft, IsCrossRepository                             bool
+	BaseRef                                                                 reviewRules
 	Commits                                                                 struct {
 		Nodes []struct {
 			Commit struct {
@@ -230,6 +232,8 @@ func (p *pull) ready(branch, login string) error {
 		return fmt.Errorf("not your PR from the original branch")
 	case p.ReviewDecision != "REVIEW_REQUIRED":
 		return fmt.Errorf("GitHub review decision is %q", p.ReviewDecision)
+	case !p.BaseRef.dismissesStale():
+		return fmt.Errorf("cannot confirm that rules on %s dismiss stale approvals on push", p.BaseRefName)
 	case !shaRe.MatchString(p.HeadRefOid) || !shaRe.MatchString(p.BaseRefOid) || len(p.Commits.Nodes) != 1:
 		return fmt.Errorf("missing PR commits")
 	}
@@ -288,7 +292,8 @@ func (w *world) approve(ctx context.Context, gh, branch, login, token string, ch
 	if err != nil {
 		return err
 	}
-	if p == nil || p.Number != checked.Number || p.HeadRefOid != checked.HeadRefOid || p.BaseRefOid != checked.BaseRefOid {
+	if p == nil || p.Number != checked.Number || p.HeadRefOid != checked.HeadRefOid ||
+		p.BaseRefName != checked.BaseRefName || p.BaseRefOid != checked.BaseRefOid {
 		return fmt.Errorf("the PR moved since it was checked")
 	}
 	if err := p.ready(branch, login); err != nil {
