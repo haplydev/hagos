@@ -4,5 +4,8 @@
     <key>aps-environment</key>
     <string>$(HAGOS_APNS)</string>
     <key>keychain-access-groups</key>
-    <array><string>$(AppIdentifierPrefix)$(HAGOS_BUNDLE_ID).notifications</string></array>
+    <array>
+        <string>$(AppIdentifierPrefix)$(HAGOS_BUNDLE_ID).notifications</string>
+        <string>$(AppIdentifierPrefix)$(HAGOS_BUNDLE_ID).sharing</string>
+    </array>
 </dict></plist>

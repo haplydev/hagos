@@ -18,12 +18,22 @@ class SigningTests(unittest.TestCase):
         self.app = self.archive / "Products/Applications/Hagos.app"
         self.service = self.app / "PlugIns/HagosNotify.appex"
         self.service.mkdir(parents=True)
+        self.share = self.app / "PlugIns/HagosShare.appex"
+        self.share.mkdir()
         self.signatures = {}
         for bundle, identifier in [
             (self.app, apns.APP),
             (self.service, apns.APP + ".notify"),
+            (self.share, apns.APP + ".share"),
         ]:
             info = {"CFBundleIdentifier": identifier}
+            if bundle == self.app:
+                info["HagosShareGroup"] = apns.SHARING
+            if bundle == self.share:
+                info["NSExtension"] = {
+                    "NSExtensionPointIdentifier": "com.apple.share-services",
+                    "NSExtensionPrincipalClass": "HagosShare.ShareViewController",
+                }
             if bundle == self.service:
                 info["NSExtension"] = {
                     "NSExtensionPointIdentifier": "com.apple.usernotifications.service",
@@ -37,6 +47,8 @@ class SigningTests(unittest.TestCase):
                 "com.apple.developer.team-identifier": apns.TEAM,
                 "keychain-access-groups": [apns.GROUP],
             }
+        self.signatures[self.app]["keychain-access-groups"].append(apns.SHARING)
+        self.signatures[self.share]["keychain-access-groups"] = [apns.SHARING]
         self.signatures[self.app]["aps-environment"] = "production"
         codesign = patch.object(apns, "run", side_effect=self.codesign)
         codesign.start()
@@ -61,13 +73,23 @@ class SigningTests(unittest.TestCase):
     def test_wrong_default_group(self):
         for bundle in self.signatures:
             with self.subTest(bundle=bundle.name):
+                saved = self.signatures[bundle]["keychain-access-groups"]
                 self.signatures[bundle]["keychain-access-groups"] = [
                     "private",
                     apns.GROUP,
                 ]
                 with self.assertRaisesRegex(ValueError, bundle.name + ".*Keychain"):
                     apns.verify(self.archive, "production")
-                self.signatures[bundle]["keychain-access-groups"] = [apns.GROUP]
+                self.signatures[bundle]["keychain-access-groups"] = saved
+
+    def test_share_is_isolated(self):
+        self.signatures[self.share]["keychain-access-groups"].append(apns.GROUP)
+        with self.assertRaisesRegex(ValueError, "HagosShare.*Keychain"):
+            apns.verify(self.app, "production")
+
+        self.share.rename(self.app / "HagosShare.appex")
+        with self.assertRaisesRegex(ValueError, "Missing HagosShare"):
+            apns.verify(self.app, "production")
 
     def test_extension(self):
         self.signatures[self.service]["application-identifier"] = "other"

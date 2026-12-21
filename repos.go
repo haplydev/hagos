@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,8 +23,9 @@ import (
 // pickRepo decides which repo to use when Hagos runs outside one:
 //  1. --repo NAME|PATH
 //  2. the issue ID belongs to exactly one repo
-//  3. a picker (fzf, or a numbered list) with default_repo first
-//  4. default_repo, when there is no terminal to ask in
+//  3. a configured phrase in the request or plugin input
+//  4. a picker (fzf, or a numbered list) with default_repo first
+//  5. default_repo, when there is no terminal to ask in
 func pickRepo(cfg config.Config, flag string, task Task) (*git.Repo, error) {
 	repos := config.KnownRepos(cfg)
 	if flag != "" {
@@ -34,9 +36,14 @@ func pickRepo(cfg config.Config, flag string, task Task) (*git.Repo, error) {
 	}
 
 	candidates := repos
-	owners := issueRepos(repos, task)
-	if len(owners) == 1 {
-		fmt.Fprintf(os.Stderr, "%s belongs to %s\n", task.ID, owners[0].Name)
+	owners, reason, err := matchRepos(cfg, repos, task)
+	if err != nil {
+		if !interactive() {
+			return nil, err
+		}
+		fmt.Fprintln(os.Stderr, err)
+	} else if len(owners) == 1 {
+		fmt.Fprintf(os.Stderr, "%s belongs to %s\n", reason, owners[0].Name)
 		return git.Find(owners[0].Path)
 	} else if len(owners) > 1 && task.Kind != "github" {
 		candidates = owners
@@ -64,6 +71,54 @@ func pickRepo(cfg config.Config, flag string, task Task) (*git.Repo, error) {
 	return git.Find(kr.Path)
 }
 
+// matchRepos is shared by starts and the share sheet preview. Explicit
+// repos and a plugin's repo hint (after checking issue ownership) have
+// already been handled by the caller. Never turn input text into a path.
+func matchRepos(cfg config.Config, repos []config.KnownRepo, task Task) ([]config.KnownRepo, string, error) {
+	if owners := issueRepos(repos, task); len(owners) > 0 {
+		return owners, task.ID, nil
+	}
+	if len(cfg.RepoRoutes) == 0 {
+		return nil, "", nil
+	}
+
+	text := task.Notes + "\n" + task.routeText
+	if task.Plugin == "" {
+		text += "\n" + task.ID
+	}
+	var match *config.KnownRepo
+	var reason string
+	for _, phrase := range config.SortedKeys(cfg.RepoRoutes) {
+		// Literal, case insensitive, bounded by punctuation or whitespace.
+		re, err := regexp.Compile(`(?i)(^|[^\pL\pN_])` + regexp.QuoteMeta(phrase) + `($|[^\pL\pN_])`)
+		if err != nil {
+			return nil, "", fmt.Errorf("check [repo_routes]: %w", err)
+		}
+		if !re.MatchString(text) {
+			continue
+		}
+		name := cfg.RepoRoutes[phrase]
+		found := false
+		for _, kr := range repos {
+			if kr.Name != name && git.OwnerName(kr.Path) != name {
+				continue
+			}
+			if match != nil && match.Path != kr.Path {
+				return nil, "", errors.New("more than one repo matches [repo_routes]; pick a repo or pass --repo")
+			}
+			found = true
+			match, reason = &kr, phrase
+		}
+		if !found {
+			return nil, "", fmt.Errorf("no known repo %q for %q in [repo_routes]; check hagos repos", name, phrase)
+		}
+	}
+	if match == nil {
+		return nil, "", nil
+	}
+	return []config.KnownRepo{*match}, reason, nil
+}
+
 // issueRepos lists the repos task's issue belongs to; none for a task
 // that is no issue.
 func issueRepos(repos []config.KnownRepo, task Task) []config.KnownRepo {
@@ -83,7 +138,7 @@ func githubOwners(repos []config.KnownRepo, ownerRepo string) []config.KnownRepo
 	}
 	var owners []config.KnownRepo
 	for _, kr := range repos {
-		origin, err := git.Run(kr.Path, "remote", "get-url", "origin")
+		origin, err := git.RunCtx(kr.Path, "remote", "get-url", "origin")
 		if err != nil {
 			continue
 		}
@@ -100,7 +155,12 @@ func githubOwners(repos []config.KnownRepo, ownerRepo string) []config.KnownRepo
 // the repo's linear_teams or sentry_projects, or starts with the repo name
 // (Sentry short IDs start with the project name: MYAPP-2TB, MYAPP-JS-19E).
 func issueOwners(repos []config.KnownRepo, id string) []config.KnownRepo {
-	prefix := strings.ToUpper(id[:strings.LastIndex(id, "-")])
+	// A URL can carry any value in the issue segment.
+	dash := strings.LastIndex(id, "-")
+	if dash < 1 || dash == len(id)-1 {
+		return nil
+	}
+	prefix := strings.ToUpper(id[:dash])
 	// Configured teams/projects beat name matches, and a longer name beats a
 	// shorter one: MYAPP-ADMIN-1A is myapp-admin, not myapp.
 	var owners []config.KnownRepo

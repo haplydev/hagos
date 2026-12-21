@@ -182,7 +182,7 @@ final class Notifications {
 /// Install the notification delegate before launch completes, including
 /// when an alert tap launched the app.
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    let model = AppModel(store: HubStore())
+    let model = AppModel(store: HubStore(publish: ShareHub.save))
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self

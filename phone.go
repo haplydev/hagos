@@ -64,6 +64,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		Mux:             pa.h,
 		Subcommands:     subcommands,
 		IsNonPromptTask: isNonPromptWord,
+		RepoChoices:     phoneRepoChoices,
 		ReviewTabIDs:    pa.reviewTabIDs,
 		ReviewState: func(r *git.Repo, cfg config.Config, reviewing bool) string {
 			return reviewState(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, reviewing)
@@ -389,4 +390,57 @@ Use production for TestFlight and sandbox for development. Run on each trusted h
 	}
 	fmt.Printf("APNs %s is configured for %s. In Hagos, open Hubs and tap the bell next to this hub.\n", c.Env, c.BundleID)
 	return nil
+}
+
+// phoneRepoChoices previews a start without running plugins, creating
+// jobs or saving attachments. Use the same argument split as /api/start.
+func phoneRepoChoices(text string) (phone.RepoChoices, error) {
+	var out phone.RepoChoices
+	args, err := phone.StartArgs(text, "", "", "", "", false, isNonPromptWord, subcommands)
+	if err != nil {
+		return out, err
+	}
+	cfg, err := config.Load(nil)
+	if err != nil {
+		return out, err
+	}
+	task := parseTask(args[1:], "", cfg) // after "--"
+	repos := config.KnownRepos(cfg)
+	counts := map[string]int{}
+	for _, kr := range repos {
+		counts[git.OwnerName(kr.Path)]++
+	}
+	out.Repos = []string{}
+	for name, n := range counts {
+		if n == 1 {
+			out.Repos = append(out.Repos, name)
+		}
+	}
+	slices.Sort(out.Repos)
+
+	owners, reason, err := matchRepos(cfg, repos, task)
+	switch {
+	case err != nil:
+		out.Reason = err.Error()
+	case len(owners) == 1:
+		out.Repo, out.Reason = git.OwnerName(owners[0].Path), "Matched "+reason
+	case len(owners) > 1:
+		out.Reason = "More than one repo owns this issue."
+	case task.Kind == "link":
+		out.Reason = "Pick a repo. Links are opened only when you start work."
+	default:
+		for _, kr := range repos {
+			if kr.Name == cfg.DefaultRepo {
+				if out.Repo != "" {
+					out.Repo, out.Reason = "", "More than one repo has the default name."
+					break
+				}
+				out.Repo, out.Reason = git.OwnerName(kr.Path), "Hub default"
+			}
+		}
+	}
+	if out.Repo != "" && counts[out.Repo] != 1 {
+		out.Repo, out.Reason = "", "More than one checkout has the same name."
+	}
+	return out, nil
 }

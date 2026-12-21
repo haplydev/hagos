@@ -56,8 +56,23 @@ You don't have to `cd` into a repo first. Outside a repo, Hagos picks one like t
 
 1. `--repo myapp` (a name, or a path)
 2. from the issue ID: Sentry short IDs start with the project name (`MYAPP-2TB` → myapp), and `linear_teams` / `sentry_projects` in a repo's config map other prefixes
-3. otherwise it asks, with fzf when installed (a numbered list if not). `default_repo` is listed first, so Enter picks it
-4. with no terminal to ask in (a script), it uses `default_repo`
+3. a plugin’s repo hint, such as a [Slack channel mapping](plugins.md#slack)
+4. if no issue owner or plugin hint was found, a phrase in `[repo_routes]`
+5. otherwise it asks, with fzf when installed (a numbered list if not). `default_repo` is listed first, so Enter picks it
+6. with no terminal to ask in (a script), it uses `default_repo`
+
+To send requests about the same product to the same repo, put a table at the top level of `~/.config/hagos/config.toml` on the hub. For example, these rules send “Fix Pay Now on iPad” and “shop.example.com is down” to the same checkout.
+
+```toml
+[repo_routes]
+"pay now" = "org/shop"
+"shop.example.com" = "org/shop"
+"staff portal" = "admin"
+```
+
+Each key matches a literal phrase regardless of case. A letter, digit or underscore immediately before or after it prevents a match. Hagos looks in the task text, including the URL or issue ID for ordinary starts, and in text supplied by plugins, including messages in a Slack thread. The [iOS share sheet](local-names-and-phone.md#phone) uses the text you review, so include the product name in a screenshot caption.
+
+Use a folder name or `owner/name` from `hagos repos`. Multiple matches must agree on one known checkout. If they disagree, the name is ambiguous or a matching rule names a missing repo, Hagos asks you to choose. An unattended start stops with an error even if you have a default. With no matching rule the usual picker or default still applies. The rules stay on this machine.
 
 Repos are found under `repos_dirs` (default `~/dev`, `~/src`, `~/code`, `~/projects`, four levels deep), plus any `[repos.<name>] path`. `hagos repos` lists them: how many agents run in each, its worktrees, its autonomy level, and where its config is (`home` for a `[repos.<name>]` section, `local` for `<repo>/hagos.toml` or `.hagos.toml`, `home+local` for both).
 

@@ -6,9 +6,14 @@ HAGOS_TEAM =
 
 #include? "Local.xcconfig"
 
+// The share sheet gets its own Keychain group even without APNs.
+HAGOS_ENTITLEMENTS_ = Config/HagosShare.entitlements
+
 // One setting controls signing and the APNs endpoint the app registers for.
 // Leave it unset for builds without Push Notifications.
 HAGOS_ENTITLEMENTS_development = Config/$(TARGET_NAME).entitlements
 HAGOS_ENTITLEMENTS_production = Config/$(TARGET_NAME).entitlements
+HAGOS_NOTIFY_ENTITLEMENTS_development = Config/HagosNotify.entitlements
+HAGOS_NOTIFY_ENTITLEMENTS_production = Config/HagosNotify.entitlements
 HAGOS_FLAGS_development = APNS_SANDBOX
 HAGOS_FLAGS_production = APNS_PRODUCTION

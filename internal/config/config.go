@@ -70,6 +70,7 @@ type Config struct {
 	Prompts        map[string]string `toml:"prompts,omitempty"`
 	ReposDirs      []string          `toml:"repos_dirs,omitempty"`
 	DefaultRepo    string            `toml:"default_repo,omitempty"`
+	RepoRoutes     map[string]string `toml:"repo_routes,omitempty"`   // phrases to repos, for starts outside a checkout
 	NewReposDir    string            `toml:"new_repos_dir,omitempty"` // where the phone makes new repos (default: where most of your repos are)
 	Path           string            `toml:"path,omitempty"`          // in [repos.<name>]: where the repo lives
 
@@ -176,8 +177,9 @@ func Load(r *git.Repo) (Config, error) {
 	// every machine the hub's config went to, or every machine would start
 	// the same work (and send the same digest).
 	cfg.Plugins = nil
-	// The same for pools and api_listen: only the hub uses them, not the
+	// The same for repo_routes, pools and api_listen: only the hub uses them, not the
 	// machines its config went to. (hubOnly: a hub does not send them.)
+	cfg.RepoRoutes = nil
 	cfg.Pools = nil
 	cfg.APIListen = ""
 	cfg.layer = "own"
@@ -283,6 +285,9 @@ func (cfg *Config) applyHome(global string, r *git.Repo) ([]string, error) {
 		}
 	}
 	for _, name := range SortedKeys(tables) {
+		if _, ok := tables[name]["repo_routes"]; ok {
+			return nil, fmt.Errorf("%s: repos.%s: put [repo_routes] at the top level", global, name)
+		}
 		if _, ok := tables[name]["plugins"]; ok {
 			return nil, fmt.Errorf("%s: repos.%s: plugins are for all repos: put [plugins.<name>] at the top level", global, name)
 		}
@@ -348,6 +353,9 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			}
 			continue
 		}
+		if key == "repo_routes" && c.layer == "local" {
+			return errors.New("put [repo_routes] at the top level of the home config")
+		}
 		if key == "plugins" && c.layer == "local" {
 			return errors.New("plugins belong in the home config, not in " + c.from() + ": a repo must not make you run programs")
 		}
@@ -395,6 +403,13 @@ func (c *Config) apply(md toml.MetaData, raw map[string]toml.Primitive) error {
 			iter := fresh.Elem().MapRange()
 			for iter.Next() {
 				field.SetMapIndex(iter.Key(), iter.Value())
+			}
+			if key == "repo_routes" {
+				for phrase, repo := range c.RepoRoutes {
+					if strings.TrimSpace(phrase) == "" || strings.TrimSpace(repo) == "" {
+						return errors.New("repo_routes needs a nonempty phrase and repo for each entry")
+					}
+				}
 			}
 			if key == "ports" {
 				c.PortsSet = true

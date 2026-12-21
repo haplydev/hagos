@@ -50,6 +50,10 @@
 # account = "work"                # only machines with this account take this repo's work
 # api_listen = "127.0.0.1:8401"   # extra listen address on the hub (behind TLS / Tailscale Funnel) for --tunnel machines without Tailscale; not synced to nodes
 #
+# [repo_routes]                   # outside a repo, after issue and plugin matches, before default_repo
+# "pay now" = "org/shop"          # words in a task, a screenshot caption or a Slack thread
+# "shop.example.com" = "org/shop"
+#
 # [machines.vm-1]                 # label in `herdr machine list`. Use [machines.local] for this machine
 # group = "hetzner"               # --on hetzner picks the least busy of the group
 # account = "personal"            # the Claude account it uses; machine sync gives it that account's tokens

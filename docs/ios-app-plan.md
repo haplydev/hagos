@@ -31,7 +31,7 @@ A **hub** is one machine whose watch service serves `hagos phone`. Its fleet alr
         (its own web app)    (its own web app)
 ```
 
-**Native (Swift)** owns the hub list, navigation, offline screen, APNs and the notification extension. **Web** owns the agents, replies, new work, PRs, issues, loops and plugin pages. The small bridge between them has to work when either side upgrades first.
+**Native (Swift)** owns the hub list, navigation, offline screen, APNs, notification extension and share sheet. **Web** owns the agents, replies, new work, PRs, issues, loops and plugin pages. The small bridge between them has to work when either side upgrades first.
 
 ## Add a hub
 
@@ -165,7 +165,7 @@ Accept only the app root, an agent fragment with one valid encoded pane, or an e
 ## The iOS project
 
 - Add `ios/` beside `mac/`, with a SwiftUI shell and `WKWebView` in `UIViewRepresentable`. Use synchronized folders, no packages and an initial iOS 26 target. Share the envelope decoder and route validation between app and extension.
-- Start with `Hagos` and `HagosTests`. Keep a build without push or shared entitlements for the Simulator and personal teams. For the push build embed `HagosNotify`, enable Push Notifications on the app and match App Group and Keychain groups on both targets. [Push needs a paid team](https://developer.apple.com/forums/thread/718388).
+- Start with `Hagos` and `HagosTests`. The share sheet and app have a dedicated Keychain group for the verified hub list even in builds without push. For the push build embed `HagosNotify`, enable Push Notifications on the app and match App Group and Keychain groups on both targets. [Push needs a paid team](https://developer.apple.com/forums/thread/718388).
 - Check in an example configuration. Keep team and bundle IDs in ignored `ios/Local.xcconfig` with Simulator defaults. Set `NSCameraUsageDescription` for QR and photo capture. Enable `isInspectable` only in debug builds.
 - Propose `make ios` and `make ios-test` for the Simulator with full Xcode. Keep Go and Chrome tests in `make check`. Run the iOS tests separately until CI has the SDK.
 
@@ -178,7 +178,9 @@ Accept only the app root, an agent fragment with one valid encoded pane, or an e
 5. **Device delivery.** With the app closed, get a named alert from each hub. Test cold and warm taps for local and remote panes, a digest, a gone agent and a hub on the other tailnet. Check foreground presentation, denied permission, locked phone, extension timeout, pause and removal. Repeat for TestFlight before distributing it.
 6. **Counts.** Verify the summary triggers no remote fetch. Compare with the web header for review tabs, blocked main checkouts and remote agents. Two hubs with 2 and 1 blocked agents give 3. Answer two on one hub, then deliver its old push twice. The badge stays at 1. Remove the other hub and it clears. Cover partial, unknown and stale counts.
 
-Later options include a share sheet extension for starting work, quick actions, App Intents, a widget or Live Activity and an App Store build with a relay.
+The [share extension](local-names-and-phone.md#phone) starts work from images, text and links. It asks the selected hub for repo choices with `POST /api/route` and submits the confirmed repo, text and any images with `POST /api/start`.
+
+Later options include quick actions, App Intents, a widget or Live Activity and an App Store build with a relay.
 
 ## Later: dictation and the Watch
 

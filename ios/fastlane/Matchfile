@@ -1,5 +1,5 @@
 # Shared with Sillyfie and ninjagains: the same MATCH_PASSWORD and deploy key.
 git_url "git@github.com:hanse/ninjagains-certificates.git"
-app_identifier ["dev.hagos.ios", "dev.hagos.ios.notify"]
+app_identifier ["dev.hagos.ios", "dev.hagos.ios.notify", "dev.hagos.ios.share"]
 type "appstore"
 renew_expired_certs true

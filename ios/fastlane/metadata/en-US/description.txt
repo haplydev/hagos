@@ -7,6 +7,7 @@ WHAT YOU CAN DO
 • Answer an agent, send it a photo, or press a key for it
 • Read pull requests
 • Start new work from an issue or a short description
+• Share screenshots, text or a link to Hagos and choose the repo
 • Run, pause and read loops: agents that run on a schedule
 • Keep an eye on your plan limits
 

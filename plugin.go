@@ -209,13 +209,14 @@ func (p plugin) describe() (pluginInfo, error) {
 // resolved is what a plugin's resolve made of a link. It is cached, so work
 // that waits in the queue or starts on another machine needs no second call.
 type resolved struct {
-	URL     string    `json:"url"`
-	Plugin  string    `json:"plugin"`
-	At      time.Time `json:"at"`
-	Title   string    `json:"title"`   // for the branch name and hagos list
-	Repo    string    `json:"repo"`    // a hint, where Hagos would otherwise pick the repo
-	Context string    `json:"context"` // Markdown, written to .hagos/context.md
-	Prompt  string    `json:"prompt"`  // optional; else core's own
+	URL       string    `json:"url"`
+	Plugin    string    `json:"plugin"`
+	At        time.Time `json:"at"`
+	Title     string    `json:"title"`                // for the branch name and hagos list
+	Repo      string    `json:"repo"`                 // a hint, where Hagos would otherwise pick the repo
+	RouteText string    `json:"route_text,omitempty"` // input for [repo_routes], never a prompt
+	Context   string    `json:"context"`              // Markdown, written to .hagos/context.md
+	Prompt    string    `json:"prompt"`               // optional; else core's own
 	// Task is optional: an issue core knows (ENG-123, owner/repo#12, a
 	// Linear, Sentry or GitHub issue link) the plugin found in what it
 	// read. The work is then that issue, with the context next to it.
@@ -228,11 +229,12 @@ type resolved struct {
 // here is the repo the work goes to, when that is known, or nil.
 func (r resolved) task(notes string, cfg config.Config, here *git.Repo) Task {
 	if t, ok := r.issueTask(cfg, here); ok {
+		t.routeText = r.RouteText
 		t.Notes, t.Plugin, t.Context, t.Link = notes, r.Plugin, r.Context, r.URL
 		return t
 	}
 	return Task{Kind: "plugin", Plugin: r.Plugin, ID: r.URL, Title: r.Title, Notes: notes,
-		Context: r.Context, PluginPrompt: r.Prompt}
+		Context: r.Context, PluginPrompt: r.Prompt, routeText: r.RouteText}
 }
 
 // repo is the repo for task, which r made: the one repo the issue it found

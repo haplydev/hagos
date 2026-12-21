@@ -75,6 +75,7 @@ type Deps struct {
 	Mux             mux.Mux
 	Subcommands     map[string]bool
 	IsNonPromptTask func(word string) bool
+	RepoChoices     func(text string) (RepoChoices, error)
 	ReviewTabIDs    func(wss []mux.Workspace, agents []mux.Agent) map[string]bool
 	ReviewState     func(r *git.Repo, cfg config.Config, reviewing bool) string
 	CfgFor          func(r *git.Repo) config.Config

@@ -163,17 +163,28 @@ nonisolated func plainText(_ s: String, max: Int) -> String {
 /// A URLSession that never follows redirects and keeps nothing between
 /// requests.
 nonisolated final class NoRedirects: NSObject, URLSessionTaskDelegate, Sendable {
-    static let session: URLSession = {
+    static let session = makeSession(timeout: 15)
+    private static let uploadSession = makeSession(timeout: 90)
+
+    private static func makeSession(timeout: TimeInterval) -> URLSession {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = 8
-        config.timeoutIntervalForResource = 15
+        config.timeoutIntervalForResource = timeout
         config.waitsForConnectivity = false
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-    }()
+    }
 
     static let fetch: HubProbe.Fetch = { req in
+        try await response(for: req, using: session)
+    }
+
+    static let upload: HubProbe.Fetch = { req in
+        try await response(for: req, using: uploadSession)
+    }
+
+    private static func response(for req: URLRequest, using session: URLSession) async throws -> (Data, HTTPURLResponse) {
         let (data, resp) = try await session.data(for: req)
         guard let http = resp as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard data.count <= HubProbe.maxBody else { throw URLError(.dataLengthExceedsMaximum) }

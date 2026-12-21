@@ -228,8 +228,8 @@ Examples:
 
 Options:
   --here              use the current checkout and branch, no new worktree
-  -r, --repo NAME     repo to use when not inside one (default: from the issue ID,
-                      or pick from a list)
+  -r, --repo NAME     repo for new work (outside a repo, Hagos checks the issue,
+                      plugin hint and [repo_routes] before asking)
   -b, --branch NAME   branch for the new worktree (default: from the task); one
                       only origin has is fetched and started from there
   --base REF          base for a new branch (default: origin's default branch);
@@ -783,7 +783,7 @@ func run(argv []string) error {
 		}
 		return parseTask(o.args, o.forceKind, cfg)
 	}
-	// Outside a repo (or with --repo), pick one: by flag, by issue ID, or ask.
+	// Outside a repo (or with --repo), pick one: by flag, issue, plugin, text or picker.
 	if repoErr != nil || o.repo != "" {
 		task := taskFor(cfg, nil) // the repo is not chosen yet
 		if res != nil && o.repo == "" {
