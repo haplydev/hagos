@@ -16,9 +16,10 @@ import (
 // world is what the plugin reads outside itself: Hagos, npm, gh and
 // git. Tests replace run.
 type world struct {
-	run   func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
-	ghAs  func(ctx context.Context, token string, args ...string) (string, error)
-	trees map[string]treeCache // what a repo's package.json files say, by folder, while its commit stays
+	run          func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
+	ghAs         func(ctx context.Context, token string, args ...string) (string, error)
+	trees        map[string]treeCache // what a repo's package.json files say, by folder, while its commit stays
+	approvalWait map[string]string    // last watch message for each branch still waiting
 }
 
 func newWorld() *world { return &world{run: execRun, ghAs: ghAs} }

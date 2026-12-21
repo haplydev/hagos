@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,13 +12,23 @@ import (
 	"time"
 )
 
+var errAlreadyApproved = errors.New("already approved")
+
 // Only consider branches this watcher asked Hagos to start. Look them up
 // even on quiet npm rounds. Hagos' list may have no PR cache, and a job
 // may have gone to a different machine.
 func (r *round) approvals(ctx context.Context, apps map[string]use) {
 	if r.cfg.ApproveAs == "" {
 		r.st.Reviews = nil
+		r.w.approvalWait = nil
 		return
+	}
+
+	// Only carry forward reasons that still apply this round. A new push
+	// after approval can make the same wait worth reporting again.
+	previous := r.w.approvalWait
+	if !r.dryRun {
+		r.w.approvalWait = make(map[string]string)
 	}
 	var token string
 	var authErr error
@@ -25,6 +36,17 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 		task := r.st.Reviews[branch]
 		app := apps[task.App]
 		key := task.App + " " + branch
+		waitf := func(format string, args ...any) {
+			line := key + ": " + fmt.Sprintf(format, args...)
+			if !r.dryRun {
+				r.w.approvalWait[branch] = line
+				if previous[branch] == line {
+					return
+				}
+			}
+			r.logf("%s", line)
+		}
+
 		if !task.trusted(r.cfg, app) || time.Since(task.Started) > 30*24*time.Hour {
 			r.logf("%s: no approval, upgrade expired or no longer allowed by packages, repos or autonomy", key)
 			delete(r.st.Reviews, branch)
@@ -32,7 +54,7 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 		}
 		p, err := r.w.pull(ctx, task.GitHub, branch)
 		if err != nil {
-			r.logf("%s: cannot check PR: %v", key, err)
+			waitf("cannot check PR: %v", err)
 			continue
 		}
 		if p == nil {
@@ -40,7 +62,7 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 				r.logf("%s: no approval, no PR after a day", key)
 				delete(r.st.Reviews, branch)
 			} else {
-				r.logf("%s: waiting for a PR", key)
+				waitf("waiting for a PR")
 			}
 			continue
 		}
@@ -50,15 +72,19 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 		}
 		key = fmt.Sprintf("%s#%d", task.GitHub, p.Number)
 		if err := p.ready(branch, r.cfg.ApproveAs); err != nil {
-			r.logf("%s: no approval, %v", key, err)
+			if err == errAlreadyApproved {
+				r.skipf("%s: %v", key, err)
+			} else {
+				waitf("no approval, %v", err)
+			}
 			continue
 		}
 		if err := r.w.checkWork(ctx, branch, task, p.HeadRefOid); err != nil {
-			r.logf("%s: no approval, %v", key, err)
+			waitf("no approval, %v", err)
 			continue
 		}
 		if err := r.w.checkUpgrade(ctx, app.Path, task, p.BaseRefOid, p.HeadRefOid); err != nil {
-			r.logf("%s: no approval, %v", key, err)
+			waitf("no approval, %v", err)
 			continue
 		}
 		if r.dryRun {
@@ -69,11 +95,13 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 			token, authErr = r.w.reviewer(ctx, r.cfg.ApproveAs)
 		}
 		if authErr != nil {
-			r.logf("%s: no approval, %v", key, authErr)
+			waitf("no approval, %v", authErr)
 			continue
 		}
 		if err := r.w.approve(ctx, task.GitHub, branch, r.cfg.ApproveAs, token, p); err != nil {
-			r.logf("%s: not approved: %v", key, err)
+			if err != errAlreadyApproved {
+				waitf("not approved: %v", err)
+			}
 			continue
 		}
 		r.logf("%s: approved %s as %s", key, p.HeadRefOid, r.cfg.ApproveAs)
@@ -254,6 +282,8 @@ func (p *pull) ready(branch, login string) error {
 		return fmt.Errorf("not an open, ready PR")
 	case !p.ViewerDidAuthor || p.IsCrossRepository || p.HeadRefName != branch:
 		return fmt.Errorf("not your PR from the original branch")
+	case p.ReviewDecision == "APPROVED":
+		return errAlreadyApproved
 	case p.ReviewDecision != "REVIEW_REQUIRED":
 		return fmt.Errorf("GitHub review decision is %q", p.ReviewDecision)
 	case !p.BaseRef.dismissesStale():

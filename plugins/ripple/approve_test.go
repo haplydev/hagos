@@ -97,7 +97,6 @@ func TestApproveRipple(t *testing.T) {
 		{`"isCrossRepository":false`, `"isCrossRepository":true`, "not your PR"},
 		{branch, "other-branch", "original branch"},
 		{`"baseRefName":"main"`, `"baseRefName":"other"`, "default branch"},
-		{"REVIEW_REQUIRED", "APPROVED", "review decision"},
 		{"REVIEW_REQUIRED", "CHANGES_REQUESTED", "review decision"},
 		{"SUCCESS", "PENDING", "green checks"},
 		{"SUCCESS", "FAILURE", "green checks"},
@@ -131,6 +130,14 @@ func TestApproveRipple(t *testing.T) {
 		}
 	}
 	f.info = info
+
+	// Someone else approved between inspection and posting.
+	approved := strings.Replace(good, "REVIEW_REQUIRED", "APPROVED", 1)
+	f.pulls = []string{good, approved}
+	_, log, err = runRound(t, f, c)
+	if err != nil || len(f.posts) != 0 || log != "" {
+		t.Fatalf("approved during check: %v, %v\n%s", f.posts, err, log)
+	}
 
 	f.pulls = []string{good, strings.ReplaceAll(good, head, sha2)}
 	_, log, err = runRound(t, f, c)
@@ -166,6 +173,48 @@ func TestApproveRipple(t *testing.T) {
 	st, loadErr := loadState()
 	if err != nil || loadErr != nil || len(st.Reviews) != 0 || len(f.posts) != 2 {
 		t.Fatalf("after merge: %+v, %v, %v", st, err, loadErr)
+	}
+}
+
+func TestApprovalWaitLog(t *testing.T) {
+	const branch = "ripple/upgrade-test"
+	task := reviewTask{App: "app", GitHub: "team/app", Packages: map[string]string{"ui": "1.2.3"}, Started: time.Now()}
+	st := &state{Reviews: map[string]reviewTask{branch: task}}
+	apps := map[string]use{"app": {repo: repo{Name: "app", Autonomy: "automerge"}}}
+	c := cfg(t, `{"packages":["ui"],"approve_as":"hagos-bot"}`)
+	f := &fake{}
+	w := f.world()
+
+	const noPR = `{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[]}}}}`
+	const approved = `{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[{
+		"number":12,"state":"OPEN","viewerDidAuthor":true,"headRefName":"` + branch + `","headRefOid":"` + sha1 + `",
+		"baseRefName":"main","reviewDecision":"APPROVED","reviews":{"totalCount":1,"nodes":[
+			{"author":{"login":"hagos-bot"},"state":"APPROVED","commit":{"oid":"` + sha1 + `"}}]}
+	}]}}}}`
+	waiting := strings.Replace(approved, "APPROVED", "REVIEW_REQUIRED", 1)
+	for i, test := range []struct {
+		pull  string
+		check bool
+		want  string
+	}{
+		{noPR, false, "waiting for a PR"},
+		{noPR, false, ""},
+		{noPR, true, "waiting for a PR"},
+		{waiting, false, "dismiss stale"},
+		{waiting, false, ""},
+		{approved, false, ""},
+		{approved, true, "already approved"},
+		{strings.Replace(waiting, sha1, sha2, 1), false, "dismiss stale"},
+	} {
+		f.pulls = []string{test.pull}
+		var log bytes.Buffer
+		r := round{w: w, cfg: c, st: st, log: &log, dryRun: test.check}
+
+		r.approvals(t.Context(), apps)
+
+		if (test.want == "") != (log.Len() == 0) || !strings.Contains(log.String(), test.want) || len(f.posts) != 0 {
+			t.Errorf("poll %d: want %q, got %q, posts %v", i, test.want, log.String(), f.posts)
+		}
 	}
 }
 
