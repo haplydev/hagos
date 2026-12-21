@@ -72,7 +72,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		DescribeWork: describeWork,
 		ReadTaskJSON: readTaskJSON,
 		FindPR: func(path, branch string) *phone.PRSummary {
-			pr := findPR(path, branch)
+			pr := a.watchPR(path, branch)
 			if pr == nil {
 				return nil
 			}

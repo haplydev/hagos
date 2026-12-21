@@ -378,10 +378,9 @@ func TestMergedPRsKept(t *testing.T) {
 	events.set(map[string][]string{"fake": {"merged"}})
 	t.Cleanup(func() { events.set(map[string][]string{}) })
 	pr := ghPR{Number: 7, State: "OPEN", URL: "https://github.com/o/app/pull/7", Title: "Fix it"}
-	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
-	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+	stubPRs(t, func(slug string, branches []string) (map[string]ghPR, error) {
 		return map[string]ghPR{"you/a": pr}, nil
-	}
+	})
 	prLooks = newPRLookLog()
 	t.Cleanup(func() { prLooks = newPRLookLog() })
 	a := fleet.RemoteWorktree{Name: "a", Path: "/w/a", Repo: "app", GitHub: "o/app", Branch: "you/a"}
@@ -401,7 +400,7 @@ func TestMergedPRsKept(t *testing.T) {
 	}
 
 	pr.State, pr.MergeCommit.OID = "MERGED", strings.Repeat("c", 40)
-	ew.prs = map[string]prLook{}
+	ew.prs = &prPoller{}
 	ew.check(nil, nil, nil) // merged, and auto gc removed it
 	evs := loadEventQueue("fake")
 	if len(evs) != 1 || evs[0].PR.Commit != pr.MergeCommit.OID {

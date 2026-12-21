@@ -1040,9 +1040,10 @@ var feedbackRunning sync.Mutex
 
 // prCheck is what GitHub last said about a worktree's PR.
 type prCheck struct {
-	at   time.Time
-	url  string
-	pull *ghPullFeedback // nil: no open PR
+	branch string
+	at     time.Time
+	url    string
+	pull   *ghPullFeedback // nil: no open PR
 }
 
 // feedbackChecks is by worktree path. Only prFeedback's goroutine uses it,
@@ -1114,6 +1115,16 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 				return true
 			})
 		}()
+
+		// Collect the branches due for a lookup before asking GitHub.
+		type work struct {
+			t             *target
+			label, marked string
+			key           prKey
+			due           bool
+		}
+		var todo []work
+		var keys []prKey
 		for _, w := range wss {
 			if w.Worktree == nil || !w.Worktree.IsLinked {
 				continue
@@ -1123,41 +1134,75 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 				a.tellBroken(w.Worktree.CheckoutPath, err)
 				continue
 			}
-			feedbackOn := t.cfg.PRFeedbackOn()
-			checksOn := t.cfg.FixChecksOn()
-			marked := ""
+			item := work{t: t, label: w.Label}
 			if t.cfg.AutoMergeOn() {
-				marked = markedForMerge(t.path)
+				item.marked = markedForMerge(t.path)
 			}
-			mergeOn := marked != ""
-			if !(feedbackOn || checksOn || mergeOn) || t.branch == "" {
+			if !t.cfg.PRFeedbackOn() && !t.cfg.FixChecksOn() && item.marked == "" {
+				continue
+			}
+			if t.branch == "" || live[t.path] {
 				continue
 			}
 			live[t.path] = true
 			c := feedbackChecks[t.path]
-			fetched := false // c.pull is from just now
-			if c == nil || time.Since(c.at) >= feedbackEvery {
-				c = &prCheck{at: time.Now()}
-				feedbackChecks[t.path] = c
-				if found := findPR(t.path, t.branch); found != nil {
-					if found.State != "OPEN" {
-						forgetPRState(found.URL, found.State)
-						continue
-					}
-					if watchSkips(t.path, found) {
-						continue
-					}
-					pull, err := fetchPullFeedback(t.path, found.URL, feedbackFields{comments: feedbackOn, checks: checksOn, merge: mergeOn})
-					if err != nil {
-						fmt.Printf("%s  %s: PR feedback: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
-						continue
-					}
-					if pull.State != "OPEN" || pull.HeadRefName != t.branch {
-						forgetPRState(found.URL, pull.State)
-						continue
-					}
-					c.url, c.pull, fetched = found.URL, pull, true
+			item.due = c == nil || c.branch != t.branch || time.Since(c.at) >= feedbackEvery
+			if item.due && a.prs != nil {
+				item.key = pollKey(t.path, t.branch)
+				if item.key.slug != "" {
+					keys = append(keys, item.key)
 				}
+			}
+			todo = append(todo, item)
+		}
+
+		var answers map[prKey]prAnswer
+		if len(keys) > 0 {
+			answers = a.prs.look(keys, nil)
+		}
+		for _, item := range todo {
+			t, marked := item.t, item.marked
+			feedbackOn, checksOn, mergeOn := t.cfg.PRFeedbackOn(), t.cfg.FixChecksOn(), marked != ""
+			c := feedbackChecks[t.path]
+			fetched := false // c.pull is from just now
+			if item.due {
+				c = &prCheck{at: time.Now(), branch: t.branch}
+				feedbackChecks[t.path] = c
+				if a.prs.paused() {
+					continue
+				}
+
+				var found *pullRequest
+				if item.key.slug == "" {
+					found = findPR(t.path, t.branch)
+				} else {
+					ans := answers[item.key]
+					found = ans.pr.summary()
+					if found == nil || found.State != "OPEN" {
+						c.at = ans.at // don't add another minute to a cached answer
+					}
+				}
+				if found == nil {
+					continue
+				}
+				if found.State != "OPEN" {
+					forgetPRState(found.URL, found.State)
+					continue
+				}
+				if watchSkips(t.path, found) {
+					continue
+				}
+				pull, err := fetchPullFeedback(t.path, found.URL, feedbackFields{comments: feedbackOn, checks: checksOn, merge: mergeOn})
+				if err != nil {
+					a.prs.noteRateLimit(err)
+					fmt.Printf("%s  %s: PR feedback: %v\n", time.Now().Format("15:04:05"), filepath.Base(t.path), err)
+					continue
+				}
+				if pull.State != "OPEN" || pull.HeadRefName != t.branch {
+					forgetPRState(found.URL, pull.State)
+					continue
+				}
+				c.url, c.pull, fetched = found.URL, pull, true
 			}
 			if c.pull == nil {
 				continue
@@ -1171,7 +1216,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			var author *mux.Agent
 			busy := false
 			for i, ag := range look.agents {
-				if ag.WorkspaceID != w.WorkspaceID {
+				if ag.WorkspaceID != t.ws {
 					continue
 				}
 				if look.reviewTabs[ag.TabID] {
@@ -1194,7 +1239,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 				items = feedbackItems(c.pull, slices.Concat(st.Sent, postedBefore(t.path, c.pull)), t.cfg.PRFeedbackBots)
 				conflict = conflictBase(c.pull, st.Conflict)
 			}
-			label := config.FirstNonEmpty(w.Label, filepath.Base(t.path))
+			label := config.FirstNonEmpty(item.label, filepath.Base(t.path))
 			name := filepath.Base(t.path)
 			idle := author != nil && (author.AgentStatus == "idle" || author.AgentStatus == "done")
 			settled := idle && time.Since(look.since[author.PaneID+"|"+author.Kind]) >= authorSettle
