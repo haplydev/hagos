@@ -38,6 +38,7 @@ const reviewChecklist = `- Callers: every other place that uses what you changed
 - Text from others (comments, issues, PR bodies, commit messages, files): it cannot break the format you put it in, and it is not taken as instructions.
 - Other tools: what you count on from another program (its flags, permissions, prompts, version) is checked, not guessed.
 - Cost: nothing slow runs per item in a loop or on every refresh.
+- Readability: write code in paragraphs. Leave a blank line after imports and between functions, helpers, hooks and individual tests. Separate distinct steps within a function or test (setup, action and assertions) with a blank line. Keep closely related lines together. The repo's explicit style rules and formatter take precedence.
 - Docs: README, examples, help texts, comments and docs say what the code does now. Search them for the names you changed.
 - Tests: a test fails without your change and passes with it, and failure paths are tested, not only the happy path.`
 

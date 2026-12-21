@@ -43,7 +43,12 @@ func TestSelfReviewAsksTheAuthor(t *testing.T) {
 	if len(h.prompts) != 1 || !strings.HasPrefix(h.prompts[0], "w1:p1: ") {
 		t.Fatalf("prompts = %v", h.prompts)
 	}
-	for _, want := range []string{"git diff ", "...HEAD", "- Failure paths:", "- Docs:", selfReviewFile, "for simplicity", "leftovers from earlier attempts", `"- Simpler:"`} {
+
+	for _, want := range []string{
+		"git diff ", "...HEAD", reviewChecklist,
+		"for simplicity", "leftovers from earlier attempts",
+		selfReviewFile, `"- Simpler:"`,
+	} {
 		if !strings.Contains(h.prompts[0], want) {
 			t.Errorf("prompt misses %q:\n%s", want, h.prompts[0])
 		}
@@ -131,12 +136,27 @@ func TestSelfReviewConfig(t *testing.T) {
 	if !cfg.SelfReview {
 		t.Fatal("self review is off by default")
 	}
+
 	task := parseTask([]string{"ENG-1"}, "linear", cfg)
 	if p := task.Prompt(cfg, nil, nil); !strings.Contains(p, reviewChecklist) {
 		t.Errorf("task prompt has no checklist:\n%s", p)
 	}
-	if !strings.Contains(config.Expand(defaultReviewPrompt, map[string]string{"checklist": reviewChecklist}), "- Twice and at once:") {
+
+	reviewer := config.Expand(defaultReviewPrompt, map[string]string{"checklist": reviewChecklist})
+	if !strings.Contains(reviewer, reviewChecklist) {
 		t.Error("the reviewer does not get the checklist")
+	}
+	if !strings.Contains(defaultReviewPrompt, "Flag dense code") || !strings.Contains(defaultReviewPrompt, "explicit style rules") {
+		t.Error("the reviewer should flag dense code while respecting the repo's style rules")
+	}
+
+	for _, want := range []string{
+		"- Failure paths:", "- Twice and at once:", "- Docs:",
+		"- Readability:", "blank line", "setup, action and assertions", "explicit style rules",
+	} {
+		if !strings.Contains(reviewChecklist, want) {
+			t.Errorf("checklist misses %q", want)
+		}
 	}
 
 	os.WriteFile(filepath.Join(repo, ".hagos.toml"), []byte("self_review = false\n"), 0o644)
@@ -144,7 +164,7 @@ func TestSelfReviewConfig(t *testing.T) {
 	if cfg.SelfReview {
 		t.Error("self_review = false is still on")
 	}
-	if p := task.Prompt(cfg, nil, nil); strings.Contains(p, "- Callers:") {
+	if p := task.Prompt(cfg, nil, nil); strings.Contains(p, "- Callers:") || strings.Contains(p, "- Readability:") {
 		t.Errorf("self_review = false still has the checklist:\n%s", p)
 	}
 	if out := config.Format(cfg); !strings.Contains(out, "self_review = false\n") {
