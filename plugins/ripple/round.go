@@ -99,7 +99,7 @@ func (r *round) run(ctx context.Context) error {
 	for _, u := range uses {
 		byName[u.Name] = u
 		for _, msg := range u.skipped {
-			r.logf("%s: %s", u.Name, msg)
+			r.skipf("%s: %s", u.Name, msg)
 		}
 		if u.err != nil {
 			r.logf("%s: cannot scan, will retry next poll: %v", u.Name, u.err)

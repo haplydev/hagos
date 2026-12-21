@@ -1087,9 +1087,17 @@ func TestCheckoutSkipsInvalidPaths(t *testing.T) {
 	if err != nil || len(starts) != 1 || starts[0].Repo != "app" || f.count("npm view @devmoods/outside") != 0 {
 		t.Fatalf("starts = %+v, %v\n%s", starts, err, log)
 	}
+	if strings.Contains(log, "skipping") {
+		t.Errorf("watch logged skipped paths:\n%s", log)
+	}
+
+	var out bytes.Buffer
+	if err := run(t.Context(), f.world(), []string{"check"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{`skipping "package.json"`, `skipping "changed/package.json"`} {
-		if !strings.Contains(log, want) {
-			t.Errorf("missing %q in %s", want, log)
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("check has no %q:\n%s", want, out.String())
 		}
 	}
 }
