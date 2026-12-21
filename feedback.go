@@ -1168,6 +1168,10 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 			if item.due {
 				c = &prCheck{at: time.Now(), branch: t.branch}
 				feedbackChecks[t.path] = c
+				if a.prs.paused() {
+					continue
+				}
+
 				var found *pullRequest
 				if item.key.slug == "" {
 					found = findPR(t.path, t.branch)
@@ -1185,7 +1189,7 @@ func (a *app) prFeedback(wss []mux.Workspace, latest func() *watchLook) {
 					forgetPRState(found.URL, found.State)
 					continue
 				}
-				if a.prs.paused() || watchSkips(t.path, found) {
+				if watchSkips(t.path, found) {
 					continue
 				}
 				pull, err := fetchPullFeedback(t.path, found.URL, feedbackFields{comments: feedbackOn, checks: checksOn, merge: mergeOn})

@@ -25,6 +25,20 @@ cache_ttl=60
 cache_dir="${TMPDIR:-/tmp}/hagos-pr-status"
 mkdir -p "$cache_dir"
 
+# The sidebar runs detached, outside Herdr's tab bar timeout. Keep
+# the timer in the parent since gh can catch SIGALRM itself.
+bounded() {
+	perl -e '
+		my $seconds = shift;
+		my $pid = fork() // exit 1;
+		if (!$pid) { exec @ARGV; exit 1 }
+		$SIG{ALRM} = sub { kill "KILL", $pid };
+		alarm $seconds;
+		waitpid $pid, 0;
+		exit($? ? 1 : 0);
+	' "$@"
+}
+
 # lookup DIR: sets branch and cache for the git checkout at DIR.
 lookup() {
 	root=$(git -C "$1" rev-parse --show-toplevel 2>/dev/null) || return 1
@@ -38,7 +52,7 @@ lookup() {
 batch=
 fetch() {
 	if [ -z "$batch" ] || ! pr=$(printf '%s\n' "$batch" | jq -er --arg dir "$dir" --arg branch "$branch" '.[$dir][$branch] // empty'); then
-		pr=$(cd "$root" && perl -e 'alarm 8; exec @ARGV' gh pr view "$branch" --json state,reviewDecision,number,url \
+		pr=$(cd "$root" && bounded 8 gh pr view "$branch" --json state,reviewDecision,number,url \
 			-q '[.state, (if .reviewDecision == "" then "-" else .reviewDecision end), .number, .url] | map(tostring) | join(" ")' 2>/dev/null)
 	fi
 	printf '%s\n' "$pr" >"$cache.tmp.$$" && mv "$cache.tmp.$$" "$cache"
@@ -62,7 +76,7 @@ is_stale() {
 
 sidebar() {
 	tokens="pr_ok pr_wait pr_changes pr_open pr_merged pr_closed"
-	workspaces=$(perl -e 'alarm 10; exec @ARGV' "$herdr" workspace list) || return
+	workspaces=$(bounded 10 "$herdr" workspace list) || return
 	batch=$(printf '%s\n' "$workspaces" | PATH="$HOME/.local/bin:$PATH" hagos --herdr-prs 2>/dev/null) || batch=
 	printf '%s\n' "$workspaces" | jq -r '.result.workspaces[] | select(.worktree) | .workspace_id + " " + .worktree.checkout_path' |
 		while read -r ws dir; do
@@ -83,7 +97,7 @@ sidebar() {
 			for t in $tokens; do
 				[ "$t" = "${token:-}" ] && [ $# -gt 0 ] || set -- "$@" --clear-token "$t"
 			done
-			perl -e 'alarm 10; exec @ARGV' "$herdr" workspace report-metadata "$ws" --source hagos-pr-status "$@" >/dev/null
+			bounded 10 "$herdr" workspace report-metadata "$ws" --source hagos-pr-status "$@" >/dev/null
 			token=
 		done
 }

@@ -430,6 +430,11 @@ type worktreeState struct {
 	// The merge commit of a merged PR.
 	PRCommit string `json:"prCommit,omitempty"`
 	PRBase   string `json:"prBase,omitempty"` // the branch the PR merges into
+
+	// Only a successful lookup this round can authorize auto gc. The
+	// previous PR state survives a failure for diffEvents, but this
+	// timestamp is never read back from events.json.
+	prCheckedAt time.Time
 }
 
 func (w worktreeState) key() string { return w.Machine + "|" + w.Path }
@@ -725,6 +730,9 @@ func (ew *eventWatcher) autoGC(cur map[string]worktreeState) {
 		if w.Machine != fleet.LocalName() || !ew.gcPaths[w.Path] || prEndReason(w.PR, w.PRState) == "" {
 			continue
 		}
+		if time.Since(w.prCheckedAt) >= prLookEvery || w.prCheckedAt.Before(w.Born) {
+			continue
+		}
 		ended[w.Path] = endedPR{ghPR{Number: w.PR, State: w.PRState, URL: w.PRURL, Title: w.PRTitle}, w.Branch}
 		news = news || ew.gcLast[w.Path] != fmt.Sprintf("%d %s", w.PR, w.PRState)
 	}
@@ -839,12 +847,14 @@ func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeS
 	maps.DeleteFunc(looked, func(_ string, t time.Time) bool { return t.IsZero() })
 
 	set := func(w *worktreeState) {
+		w.prCheckedAt = time.Time{}
 		a, ok := answers[prKey{w.GitHub, w.Branch}]
 		if !ok || a.err != nil {
 			return
 		}
 		pr := a.pr
 		if pr.Number != 0 {
+			w.prCheckedAt = a.at
 			w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit, w.PRBase = pr.Number, pr.State, pr.URL, pr.Title, pr.MergeCommit.OID, pr.BaseRefName
 		}
 	}

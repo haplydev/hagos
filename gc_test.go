@@ -372,6 +372,16 @@ func TestAutoGCLookupFails(t *testing.T) {
 	if len(got) != 1 || got[0]["/w/a"].State != "MERGED" {
 		t.Errorf("gc ran with %v, want /w/a merged", got)
 	}
+
+	// The worktree stayed (e.g. an unread reply). Even though the
+	// event log remembers MERGED, don't remove it on a failed refresh.
+	fail = true
+	ew.gcAt = time.Now().Add(-prLookEvery)
+	ew.prs = &prPoller{}
+	ew.check(nil, local, nil)
+	if len(got) != 1 {
+		t.Errorf("gc ran on a stale merge after a failed lookup: %v", got)
+	}
 }
 
 // The fake tells seen from unseen like the backend it stands for.

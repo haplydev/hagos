@@ -180,7 +180,7 @@ func (a *app) watchPR(dir, branch string) *pullRequest {
 		if ok && time.Since(ans.at) < prLookEvery {
 			return ans.pr.summary()
 		}
-		if k.slug != "" && p.paused() {
+		if p.paused() {
 			return nil
 		}
 	}
