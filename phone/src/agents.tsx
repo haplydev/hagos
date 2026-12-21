@@ -492,8 +492,9 @@ export function Agents() {
           <Segment
             key={key}
             value={key}
-            className={count === 0 ? `${key} none` : key}
+            className={`filter ${key}Filter`}
             count={count}
+            intent={key === 'blocked' && count ? 'warning' : undefined}
           >
             {title}
           </Segment>

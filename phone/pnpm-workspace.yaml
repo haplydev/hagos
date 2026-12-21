@@ -1,4 +1,4 @@
 minimumReleaseAgeExclude:
-  - '@devmoods/ui@2.28.0'
+  - '@devmoods/ui@2.29.0'
 allowBuilds:
   esbuild: true

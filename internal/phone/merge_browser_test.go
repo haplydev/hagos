@@ -10,8 +10,8 @@ const stalled={...agent, name:"behind", status:"idle", machine:"mac", prNumber:3
 state.agents=[stalled, {...agent, name:"quiet", pane:"w2", status:"done", prNumber:18}];
 </script>`, mobileHelpers+`
     await until(()=>$(".agent"),"agents");
-    await click(".filters .blocked");
-    check($(".filters .blocked span + span").textContent==="1"&&document.title==="(1) Hagos","idle merge missing from Needs you");
+    await click(".filters .blockedFilter");
+    check($(".filters .blockedFilter span + span").textContent==="1"&&document.title==="(1) Hagos","idle merge missing from Needs you");
     check(document.querySelectorAll(".agent").length===1&&$(".status.idle"),"wrong agents or lost real status");
     check($(".repoName").textContent===repo&&!$(".group.quiet")&&$(".counts .blocked"),"repo still quiet");
     const text=$("#agents").textContent;
@@ -30,11 +30,11 @@ state.agents=[stalled, {...agent, name:"quiet", pane:"w2", status:"done", prNumb
     stalled.status="blocked";
     window.dispatchEvent(new Event("online"));
     await until(()=>$(".status.blocked"),"blocked agent");
-    check($(".filters .blocked span + span").textContent==="1","counted the same agent twice");
+    check($(".filters .blockedFilter span + span").textContent==="1","counted the same agent twice");
     delete stalled.mergeWait;
     stalled.status="working";
     window.dispatchEvent(new Event("online"));
     await until(()=>$("#agents").textContent.includes("All caught up"),"wait to clear");
-    check($(".filters .blocked span + span").textContent==="0"&&document.title==="Hagos","stale count");
+    check($(".filters .blockedFilter span + span").textContent==="0"&&document.title==="Hagos","stale count");
 `+mobileEnd, "--window-size=320,640", "--force-prefers-reduced-motion")
 }

@@ -69,9 +69,40 @@ import {
 } from './ui';
 import { UsageSection, useUsage } from './usage';
 
+// The filters on the dashboard. The CSS variables come from style.css,
+// and eink.css sets its own.
+const segmentedControl = {
+  background: 'light-dark(#e7eaef, #20232b)',
+  shadow: 'none',
+  radius: '15px',
+  inset: '3px',
+  height: { s: '44px' },
+  fontSize: { s: '13px' },
+  fontWeight: 500,
+  letterSpacing: '-0.01em',
+  paddingInline: '7px',
+  flex: 'auto',
+  text: 'var(--dim)',
+  checked: {
+    background: 'light-dark(#fff, #3b404a)',
+    text: 'var(--text)',
+    fontWeight: 600,
+    shadow:
+      '0 1px 3px #16192b1f, 0 1px 1px #16192b0f, inset 0 0.5px 0 light-dark(#fff, #ffffff18)',
+  },
+  count: {
+    background: 'transparent',
+    fontSize: '12px',
+    // As heavy as the label: style.css makes it 600 when chosen.
+    fontWeight: 500,
+    padding: '0',
+    minWidth: '0',
+  },
+};
 const base = {
   fonts: { base: '-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif' },
   borderRadius: { m: '14px', s: '10px' },
+  segmentedControl,
 };
 const light = createTheme({
   ...base,
@@ -87,6 +118,10 @@ const light = createTheme({
     formsBorder: '#d9dde5',
     formsBorderHover: '#b8bfcc',
     formsText: '#171a22',
+    // --signal and --blocked in style.css, for the Needs you filter.
+    warning: '#ffb61e',
+    warningText: '#995100',
+    onWarning: '#201809',
   },
 });
 const dark = createTheme({
@@ -103,6 +138,9 @@ const dark = createTheme({
     formsBorder: '#383d47',
     formsBorderHover: '#4d5565',
     formsText: '#f5f6f9',
+    warning: '#ffb61e',
+    warningText: '#ffbf4b',
+    onWarning: '#201809',
   },
 });
 const ink = createTheme({
@@ -115,6 +153,20 @@ const ink = createTheme({
     formsText: '#000000',
     formsBorder: '#555555',
     formsBorderHover: '#000000',
+    warning: '#000000',
+    warningText: '#000000',
+    onWarning: '#ffffff',
+  },
+  segmentedControl: {
+    ...segmentedControl,
+    background: '#ffffff',
+    shadow: 'inset 0 0 0 1px var(--line)',
+    checked: {
+      ...segmentedControl.checked,
+      background: '#000000',
+      text: '#ffffff',
+      shadow: 'none',
+    },
   },
 });
 const themes = [
@@ -475,6 +527,8 @@ function App({
           className="navigation"
           views={views}
           onBack={back}
+          // A browser animates its own Back gesture.
+          animate={swipeBack}
           swipeBack={swipeBack && !keyboard}
         />
         {composing && (

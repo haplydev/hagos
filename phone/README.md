@@ -19,7 +19,7 @@ The Go tests check the source fingerprint and exercise the built page in headles
 
 Keep static assets such as icons at the top level of `phone/` and include them in the `go:embed` list in `phone.go`. Run `go test . -run TestPhoneAssetsEmbedded` from the repo root to check the list. The page loads over the tailnet without a CDN. On reload, the browser can revalidate its private copy against the hub's ETag.
 
-- `main.tsx` gives the dashboard and its open pages to `MobileNavigationStack`. `navigation.tsx` keeps the route history so a swipe reveals the page that opened the current one. The iOS and Home Screen apps use the stack's swipe gesture. Browsers keep their native gesture. `platform.ts` owns the iOS bridge and visual viewport.
+- `main.tsx` gives the dashboard and its open pages to `MobileNavigationStack`. `navigation.tsx` keeps the route history so a swipe reveals the page that opened the current one. The iOS and Home Screen apps use the stack's swipe gesture and page slides. Browsers keep their native gesture, which has its own animation, so pages change there without a slide. `platform.ts` owns the iOS bridge and visual viewport.
 - `api.ts` handles timeouts, polling and cancellation. Keep requests relative to the hub. Only poll a visible page.
 - `composer.tsx` handles new work, drafts, reuse and new repos. `photos.tsx` also serves replies. `loops.tsx` handles loops, recent starts and the queue.
 - `usage.tsx` shows the plan limits (`api/usage`), as the Mac app does.

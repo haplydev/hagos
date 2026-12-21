@@ -52,7 +52,6 @@
   .replyBox:focus-within {
     outline: 2px solid black;
   }
-  .filters,
   .replyBox,
   .keyBar button,
   #keys button {
@@ -63,7 +62,6 @@
   #keys button:active {
     background: var(--soft);
   }
-  .filters label[data-checked='true'],
   .keyboardToggle[aria-expanded='true'],
   .composeShortcut,
   button.primary,
