@@ -120,7 +120,7 @@ func setup() error {
 	fmt.Print(`Turn the plugin on in ~/.config/hagos/config.toml (hagos config edit):
 
   [plugins.slack]
-  channels = { "team-checkout" = "myapp" }   # channel → repo; else default_repo
+  channels = { "team-checkout" = "myapp" }   # channel → repo, before [repo_routes] and default_repo
 
 The watch service picks it up within a minute. React with :eyes: on a
 post, and an agent starts on its thread.

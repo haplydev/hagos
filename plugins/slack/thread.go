@@ -12,9 +12,10 @@ import (
 
 // resolved is what resolve answers Hagos.
 type resolved struct {
-	Title   string `json:"title"`
-	Repo    string `json:"repo,omitempty"`
-	Context string `json:"context"`
+	Title     string `json:"title"`
+	RouteText string `json:"route_text,omitempty"`
+	Repo      string `json:"repo,omitempty"`
+	Context   string `json:"context"`
 	// Task is the Linear, Sentry or GitHub issue the thread is about, if
 	// it names one: Hagos then works on that issue, with the thread as
 	// context, and picks the repo from the issue before Repo.
@@ -84,11 +85,17 @@ func resolve(c *client, cfg config, s string) (resolved, error) {
 	if err := remember(threadsFile(), threadsKept, l.Channel+"/"+root); err != nil {
 		return resolved{}, err
 	}
+	// Route on what people wrote, without our headings, author names or file names.
+	var messages []string
+	for _, m := range msgs {
+		messages = append(messages, m.Text)
+	}
 	return resolved{
-		Title:   title(c, msgs[0].Text),
-		Repo:    cfg.repoFor(ch),
-		Context: threadMarkdown(c, ch, s, l.TS, msgs),
-		Task:    threadIssue(msgs, l.TS),
+		RouteText: strings.Join(messages, "\n"),
+		Title:     title(c, msgs[0].Text),
+		Repo:      cfg.repoFor(ch),
+		Context:   threadMarkdown(c, ch, s, l.TS, msgs),
+		Task:      threadIssue(msgs, l.TS),
 	}, nil
 }
 

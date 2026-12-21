@@ -15,6 +15,7 @@ def lanes.is_ci = false
 ids = Spaceship::ConnectAPI::BundleId
 app_id = "dev.hagos.ios"
 notify_id = "#{app_id}.notify"
+share_id = "#{app_id}.share"
 app = ids.new("app", { "identifier" => app_id })
 apps = { app_id => app }
 created = []
@@ -53,9 +54,9 @@ Tempfile.create(["test key", ".p8"]) do |file|
   ENV["APP_STORE_CONNECT_API_KEY"] = Base64.strict_encode64(File.binread(file.path))
   lanes.runner.execute(:certificates, :ios)
 end
-raise "Unexpected registrations" unless created == [["HagosNotify", "IOS", notify_id]]
+raise "Unexpected registrations" unless created == [["HagosNotify", "IOS", notify_id], ["HagosShare", "IOS", share_id]]
 raise "Expected Push Notifications on Hagos once" unless enabled.map(&:capability_type) == ["PUSH_NOTIFICATIONS"]
-raise "Unexpected profile scope" unless calls.all? { |c| c[:type] == "appstore" && c[:app_identifier] == [app_id, notify_id] }
+raise "Unexpected profile scope" unless calls.all? { |c| c[:type] == "appstore" && c[:app_identifier] == [app_id, notify_id, share_id] }
 raise "Profile renewal must be explicit" unless calls.map { |c| c[:force] } == [true, false]
 raise "Forced renewal could replace a shared certificate" unless calls.first[:renew_expired_certs] == false
 

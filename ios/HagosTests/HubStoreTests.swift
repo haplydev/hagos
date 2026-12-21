@@ -28,6 +28,30 @@ struct HubStoreTests {
         #expect(again.selectedID == w.id)
     }
 
+    @Test func shareDestinationsFollowVerifiedHubs() {
+        var shared: [ShareHub] = []
+        let store = HubStore(defaults: defaults) { shared = $0 }
+        let w = store.add(work, name: "Work", pending: true)
+        let h = store.add(home, name: "Home", legacy: true)
+        #expect(shared.isEmpty)
+
+        store.checked(w.id, legacy: false, name: "Work")
+        store.checked(h.id, legacy: false, name: "Home")
+        #expect(shared.map(\.id) == [h.id, w.id])
+        store.select(w.id)
+        store.rename(w.id, to: "Office")
+        #expect(shared.first == ShareHub(id: w.id, name: "Office", address: work))
+
+        var upgraded: [ShareHub] = []
+        _ = HubStore(defaults: defaults) { upgraded = $0 }
+        #expect(upgraded == shared)
+
+        store.remove(w.id)
+        #expect(shared.map(\.id) == [h.id])
+        store.remove(h.id)
+        #expect(shared.isEmpty)
+    }
+
     @Test func sameAddressOnce() throws {
         let store = HubStore(defaults: defaults)
         let a = store.add(work, name: "Work")

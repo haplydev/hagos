@@ -7,6 +7,7 @@ default_platform(:ios)
 TEAM_ID = "E898QEXY2Z"
 BUNDLE_ID = "dev.hagos.ios"
 NOTIFY_ID = "#{BUNDLE_ID}.notify"
+SHARE_ID = "#{BUNDLE_ID}.share"
 
 platform :ios do
   before_all do
@@ -15,28 +16,29 @@ platform :ios do
 
   # Apple's API cannot make the app itself, only the bundle id: the app is
   # made once on the website (ios/README.md). That needs no fastlane login.
-  desc "Register Hagos and HagosNotify and enable Push Notifications on the app"
+  desc "Register Hagos, HagosNotify and HagosShare and enable Push Notifications on the app"
   lane :register do
     require_api_key
     ids = Spaceship::ConnectAPI::BundleId
     platform = Spaceship::ConnectAPI::BundleIdPlatform::IOS
     app = ids.find(BUNDLE_ID) || ids.create(name: "Hagos", platform: platform, identifier: BUNDLE_ID)
     ids.find(NOTIFY_ID) || ids.create(name: "HagosNotify", platform: platform, identifier: NOTIFY_ID)
+    ids.find(SHARE_ID) || ids.create(name: "HagosShare", platform: platform, identifier: SHARE_ID)
 
     push = Spaceship::ConnectAPI::BundleIdCapability::Type::PUSH_NOTIFICATIONS
     unless app.get_capabilities.any? { |capability| capability.capability_type == push }
       app.create_capability(push)
     end
-    UI.success("Registered #{BUNDLE_ID} with Push Notifications and #{NOTIFY_ID} as its service extension")
-    UI.important("After a capability change, refresh both profiles with the certificates lane and force:true.")
+    UI.success("Registered #{BUNDLE_ID} with Push Notifications and extensions #{NOTIFY_ID} and #{SHARE_ID}")
+    UI.important("After a capability change, refresh all three profiles with the certificates lane and force:true.")
     UI.important("Now make the app on https://appstoreconnect.apple.com/apps if it is not there: New App, iOS, Hagos, #{BUNDLE_ID}, SKU hagos")
   end
 
-  desc "Provision Hagos and HagosNotify. Use force:true to regenerate profiles after a capability change"
+  desc "Provision Hagos, HagosNotify and HagosShare. Use force:true to regenerate profiles after a capability change"
   lane :certificates do |options|
     # A forced profile refresh must leave the shared distribution certificate alone.
     force = options[:force].to_s == "true"
-    match(type: "appstore", api_key: require_api_key, app_identifier: [BUNDLE_ID, NOTIFY_ID],
+    match(type: "appstore", api_key: require_api_key, app_identifier: [BUNDLE_ID, NOTIFY_ID, SHARE_ID],
           readonly: false, force: force, renew_expired_certs: !force)
   end
 
@@ -53,7 +55,7 @@ platform :ios do
       scheme: "Hagos",
       configuration: "Release",
       export_method: "app-store",
-      export_options: { provisioningProfiles: profiles.slice(BUNDLE_ID, NOTIFY_ID) },
+      export_options: { provisioningProfiles: profiles.slice(BUNDLE_ID, NOTIFY_ID, SHARE_ID) },
       xcargs: [
         "HAGOS_TEAM=#{TEAM_ID}",
         "HAGOS_BUNDLE_ID=#{BUNDLE_ID}",
@@ -61,11 +63,12 @@ platform :ios do
         "CODE_SIGN_IDENTITY='iPhone Distribution'",
         "HAGOS_APNS=production",
         "HAGOS_APP_PROFILE='#{profiles.fetch(BUNDLE_ID)}'",
-        "HAGOS_NOTIFY_PROFILE='#{profiles.fetch(NOTIFY_ID)}'"
+        "HAGOS_NOTIFY_PROFILE='#{profiles.fetch(NOTIFY_ID)}'",
+        "HAGOS_SHARE_PROFILE='#{profiles.fetch(SHARE_ID)}'"
       ].join(" "),
       clean: true
     )
-    # Export can re-sign the app. Check both signatures before any upload.
+    # Export can re-sign the app. Check all signatures before any upload.
     sh("python3", "../verify_apns.py", "production", lane_context[SharedValues::XCODEBUILD_ARCHIVE], ipa)
     ipa
   end

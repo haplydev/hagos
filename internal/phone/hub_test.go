@@ -128,3 +128,38 @@ func TestHubName(t *testing.T) {
 		}
 	}
 }
+
+func TestRouteOnlyPreviewsOnHub(t *testing.T) {
+	var calls int
+	rm := New(Deps{RepoChoices: func(text string) (RepoChoices, error) {
+		calls++
+		if text != "check the cart" {
+			t.Errorf("preview text %q", text)
+		}
+		return RepoChoices{Repos: []string{"o/app"}, Repo: "o/app", Reason: "Matched cart"}, nil
+	}})
+	hub := http.NewServeMux()
+	rm.hubRoutes(hub)
+	const valid = `{"text":"check the cart"}`
+
+	for _, tc := range []struct {
+		handler http.Handler
+		body    string
+		want    int
+	}{
+		{hub, valid, 200},
+		{hub, "{", 400},
+		{hub, `{"text":"` + strings.Repeat("a", 65536) + `"}`, 400},
+		{rm.Mux(), valid, 404},
+	} {
+		rec := httptest.NewRecorder()
+		tc.handler.ServeHTTP(rec, httptest.NewRequest("POST", "/api/route", strings.NewReader(tc.body)))
+
+		if rec.Code != tc.want || tc.want == 200 && !strings.Contains(rec.Body.String(), `"repo":"o/app"`) {
+			t.Errorf("route: %d %s, want %d", rec.Code, rec.Body, tc.want)
+		}
+	}
+	if calls != 1 || len(rm.jobs) != 0 {
+		t.Errorf("got %d previews and %d starts", calls, len(rm.jobs))
+	}
+}

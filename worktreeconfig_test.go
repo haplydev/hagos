@@ -73,7 +73,7 @@ func TestParseSetting(t *testing.T) {
 func TestSettingsRefused(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
 	r, _ := git.Find(wt)
-	for _, kv := range []string{"plugins.slack.on=true", "machines.vm-1.max_agents=1", `repos_dirs=["~/x"]`, "default_repo=x",
+	for _, kv := range []string{"plugins.slack.on=true", "machines.vm-1.max_agents=1", `repos_dirs=["~/x"]`, "default_repo=x", "repo_routes.cart=app",
 		"new_repos_dir=x", "worktree_dir=x", "loops.ux.on=true", "proxy_port=1", "https_port=1", "account=work", "default_machine=vm-1",
 		"repos.x.auto_review=true", "path=x", "backend=rex", "env_file=x"} {
 		key, _, _ := strings.Cut(kv, "=")

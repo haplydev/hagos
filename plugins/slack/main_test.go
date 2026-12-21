@@ -118,6 +118,10 @@ func TestResolve(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(r.RouteText, "Checkout fails") || !strings.Contains(r.RouteText, "on iOS") ||
+		strings.Contains(r.RouteText, "Kari Nordmann") || strings.Contains(r.RouteText, "team-checkout") || strings.Contains(r.RouteText, "shot.png") {
+		t.Errorf("routing input = %q", r.RouteText)
+	}
 	// The first message links ENG-1: that is the work, with the thread as context.
 	if r.Title != "Checkout fails on *Safari* for @Ola" || r.Repo != "myapp" || r.Task != "https://linear.app/x/issue/ENG-1" {
 		t.Errorf("resolved = %+v", r)

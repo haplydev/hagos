@@ -11,9 +11,9 @@ Needs full Xcode with an iOS 26 Simulator. The app runs on iPhone and iPad with 
 
 ## Signing for a phone
 
-The defaults build for the Simulator without a team. For a phone, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (ignored by git) and set your team ID and a bundle ID. Leave `HAGOS_APNS` unset for a personal team. This builds without push or shared entitlements. Then open `Hagos.xcodeproj` in Xcode and run it on the phone. Tailscale must be on, with the account of the hub's tailnet.
+The defaults build for the Simulator without a team. For a phone, copy `Config/Local.example.xcconfig` to `Config/Local.xcconfig` (ignored by git) and set your team ID and a bundle ID. Leave `HAGOS_APNS` unset for a personal team. This builds without push. The app and its `.share` extension use a separate Keychain group for the verified hub list. Then open `Hagos.xcodeproj` in Xcode and run it on the phone. Tailscale must be on, with the account of the hub's tailnet.
 
-For native notifications, use a paid team. For the Hagos team, [register the IDs and refresh the profiles](#provision-hagos-and-hagosnotify), then set these values in `Config/Local.xcconfig`. For another team, use your own app ID, register its `.notify` extension too and enable Push Notifications on the app ID.
+For native notifications, use a paid team. For the Hagos team, [register the IDs and refresh the profiles](#provision-hagos-hagosnotify-and-hagosshare), then set these values in `Config/Local.xcconfig`. For another team, use your own app ID, register its `.notify` and `.share` extensions too and enable Push Notifications on the app ID.
 
 ```xcconfig
 HAGOS_TEAM = E898QEXY2Z
@@ -27,7 +27,11 @@ HAGOS_APNS = development
 python3 verify_apns.py development "/path/to/Debug-iphoneos/Hagos.app"
 ```
 
-The checker reads the signed entitlements on both targets. It checks the app's `aps-environment`, the embedded notification service and the [default Keychain group](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) where Hagos saves the decryption keys. The TestFlight lanes run the production check automatically.
+The checker verifies all three targets and checks that only the app and HagosShare have the hub list group. It checks the app's `aps-environment`, the embedded notification service and the [default Keychain group](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps) where Hagos saves the decryption keys. The TestFlight lanes run the production check automatically.
+
+### Verify sharing on a device
+
+Open Hagos with two connected hubs. Share a screenshot to Hagos, enter a task and tap **Find repo**. Check the repo suggestion against the hub’s `[repo_routes]`. Switching hubs or editing the text must clear the suggestion. Pick a repo, tap **Start** and confirm that one job appears on that hub with the screenshot. Try six photos, a web link, text, an offline hub, a hub without `/api/route` and cancelling after the preview. Remove a hub and check that it disappears from the share sheet.
 
 ### Verify delivery on a device
 
@@ -53,9 +57,9 @@ Check short-lived senders alongside the watch service. Enable **Other hub and pl
 printf '%s\n' '{"title":"Hagos delivery check","body":"CLI notification"}' | hagos notify
 ```
 
-## Provision Hagos and HagosNotify
+## Provision Hagos, HagosNotify and HagosShare
 
-Use a Mac with write access over SSH to `hanse/ninjagains-certificates` and its existing match password. CI has read-only access. A missing `AppStore_dev.hagos.ios.notify.mobileprovision` in CI needs a profile refresh here.
+Use a Mac with write access over SSH to `hanse/ninjagains-certificates` and its existing match password. CI has read-only access. Before the first release with HagosShare, register the new ID and refresh the profiles here, including `AppStore_dev.hagos.ios.share.mobileprovision`.
 
 For [App ID registration](https://developer.apple.com/help/account/identifiers/register-an-app-id) and [App Store profile creation](https://developer.apple.com/help/account/provisioning-profiles/create-an-app-store-provisioning-profile), use an [App Store Connect team API key](https://developer.apple.com/help/app-store-connect/get-started/app-store-connect-api/) with **Admin** access for team `E898QEXY2Z`. An Account Holder or Admin can create one under **Users and Access → Integrations → Team Keys**. This key has access across the team. Keep it on the signing Mac outside the repo. Use separate APNs keys for delivery.
 
@@ -77,15 +81,15 @@ mise exec -- bundle exec fastlane certificates force:true
 mise exec -- bundle exec fastlane build
 ```
 
-- `register` creates missing IDs for `dev.hagos.ios` and `dev.hagos.ios.notify` and enables Push Notifications on the app only. It can be rerun after an interruption. For a first release, also create Hagos in [App Store Connect](https://appstoreconnect.apple.com/apps) with bundle ID `dev.hagos.ios` and SKU `hagos`.
-- Use `certificates force:true` once after a capability change. It refreshes just the two Hagos App Store profiles and leaves renewal of the shared distribution certificate to routine provisioning with `certificates`.
+- `register` creates missing IDs for `dev.hagos.ios`, `dev.hagos.ios.notify` and `dev.hagos.ios.share` and enables Push Notifications on the app only. It can be rerun after an interruption. For a first release, also create Hagos in [App Store Connect](https://appstoreconnect.apple.com/apps) with bundle ID `dev.hagos.ios` and SKU `hagos`.
+- Use `certificates force:true` once after a capability change. It refreshes just the three Hagos App Store profiles and leaves renewal of the shared distribution certificate to routine provisioning with `certificates`.
 - `build` creates a signed archive and IPA without uploading. It checks both with `verify_apns.py production`. The `upload` lane checks the downloaded IPA again before sending it to TestFlight.
 
 To test locally without Apple credentials, run `mise exec -- bundle exec ruby fastlane/test_signing.rb` with the same `BUNDLE_PATH` and `python3 -B -m unittest test_verify_apns` from `ios/`.
 
 ## Release to TestFlight
 
-Complete [provisioning](#provision-hagos-and-hagosnotify) and [sandbox delivery checks](#verify-delivery-on-a-device) first. Install a production APNs key on each trusted TestFlight hub. The release lane sets `HAGOS_APNS=production`.
+Complete [provisioning](#provision-hagos-hagosnotify-and-hagosshare) and [sandbox delivery checks](#verify-delivery-on-a-device) first. Install a production APNs key on each trusted TestFlight hub. The release lane sets `HAGOS_APNS=production`.
 
 Without a terminal: in GitHub, go to Actions → iOS Release → Run workflow, and pick patch, minor or major. It opens a PR that bumps the version. Merge it.
 
@@ -139,14 +143,15 @@ mise exec -- bundle exec fastlane review     # send this version's build to App 
 | `AppModel.swift` | The hubs' pages: made when first shown, released when hidden without visibility support or when memory runs low, website data deleted on remove. Tapped links to other sites: from the app's own page in the app that claims them (a PR in the GitHub app), else in Safari's sheet |
 | `Notifications.swift`, `NotificationSettings.swift`, `AlertSettings.swift` | Device registration, per-hub controls, sync and taps. The bell shows only for a hub with a push key for this build (`PushClient.canSend`) |
 | `Shared/PushMessage.swift`, `HagosNotify/NotificationService.swift` | Shared Keychain keys and local notification decryption |
+| `HagosShare/ShareViewController.swift`, `Sharing/Share*.swift` | Share sheet, input resizing, verified hubs and requests |
 | `HubStore.swift` | The hubs and the selection, in UserDefaults. One hub per origin |
-| `HubAddress.swift` | Reads the address `hagos phone` prints; refuses anything else |
-| `HubProbe.swift` | `GET /api/hub`, the manifest check for older hubs, and what each answer means |
+| `Sharing/HubAddress.swift` | Reads the address `hagos phone` prints; refuses anything else |
+| `Sharing/HubProbe.swift` | `GET /api/hub`, the manifest check for older hubs, and what each answer means |
 | `HubPage.swift` | One hub's `WKWebView`, with its own `WKWebsiteDataStore`, and the bridge handler |
 | `Bridge.swift`, `Navigation.swift` | Which messages the bridge takes, from where, and where a page may go |
 | `AddHubView.swift`, `ScanSheet.swift`, `HubsSheet.swift` | Add (paste or QR), and the hub list |
 | `DemoHub.swift`, `DemoPage.swift` | The demo hub: the hub's phone page (`phone/index.html`, copied into the app at build time) with made-up agents, served inside the app at `hagos-demo://demo/`. Reads get fixed answers, changes a note. Its data store is not kept |
-| `PrivacyInfo.xcprivacy` (also in `HagosNotify/`) | The privacy manifests: no tracking, no data collected, UserDefaults for the hub list |
+| `PrivacyInfo.xcprivacy` (also in `HagosNotify/` and `HagosShare/`) | The privacy manifests: no tracking, no data collected, UserDefaults for the hub list |
 | `AppIcon.icon` | The app icon, an Icon Composer file: the track, lamp and glow of `assets/icon.svg` as layers, so iOS 26 draws them in glass and in its dark, clear and tinted looks. Older iOS gets a flat picture of it, which Xcode makes. Open it in Icon Composer (in Xcode's Applications folder) to see each look. `make icons` does not touch it |
 
 The Simulator uses the Mac's network, so with Tailscale on the Mac it should reach `https://<host>.<tailnet>.ts.net:8400`; this is not tested yet (step 1 of the plan). In debug builds Safari's Web Inspector can inspect each hub's page (Develop → Simulator).

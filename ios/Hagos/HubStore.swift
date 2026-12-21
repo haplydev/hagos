@@ -37,9 +37,11 @@ final class HubStore {
     private(set) var retired: [String: HubAddress] = [:]
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let publish: ([ShareHub]) -> Void
     private static let key = "hubs.v1"
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, publish: @escaping ([ShareHub]) -> Void = { _ in }) {
+        self.publish = publish
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.key),
            let saved = try? JSONDecoder().decode(Saved.self, from: data) {
@@ -48,6 +50,19 @@ final class HubStore {
             retired = saved.retired ?? [:]
             selectedID = hubs.contains { $0.id == saved.selected } ? saved.selected : hubs.first?.id
         }
+        publishHubs()
+    }
+
+    /// Only verified hubs. Put the selected one first, also on the first
+    /// launch after installing the extension over an existing app.
+    private func publishHubs() {
+        var shared = hubs.filter { !$0.pending && !$0.legacy }.map {
+            ShareHub(id: $0.id, name: $0.name, address: $0.address)
+        }
+        if let index = shared.firstIndex(where: { $0.id == selectedID }) {
+            shared.insert(shared.remove(at: index), at: 0)
+        }
+        publish(shared)
     }
 
     var selected: Hub? { hubs.first { $0.id == selectedID } }
@@ -159,6 +174,7 @@ final class HubStore {
     private func save() {
         if let data = try? JSONEncoder().encode(Saved(hubs: hubs, selected: selectedID, cleanup: cleanup, retired: retired)) {
             defaults.set(data, forKey: Self.key)
+            publishHubs()
         }
     }
 }

@@ -10,6 +10,7 @@ from xml.parsers.expat import ExpatError
 TEAM = "E898QEXY2Z"
 APP = "dev.hagos.ios"
 GROUP = f"{TEAM}.{APP}.notifications"
+SHARING = f"{TEAM}.{APP}.sharing"
 
 
 def run(*args):
@@ -53,13 +54,29 @@ def signed_target(bundle, identifier, environment=None):
         )
     # PushSecret.save doesn't specify an access group. The first one wins.
     groups = entitlements.get("keychain-access-groups")
-    if not isinstance(groups, list) or not groups or groups[0] != GROUP:
-        raise ValueError(f"{bundle.name} must use {GROUP} as its first Keychain group")
+    expected = {
+        APP: [GROUP, SHARING],
+        APP + ".notify": [GROUP],
+        APP + ".share": [SHARING],
+    }
+    if groups != expected[identifier]:
+        raise ValueError(f"{bundle.name} has incorrect Keychain groups or order")
     return info
 
 
 def verify_app(app, environment):
-    signed_target(app, APP, environment)
+    app_info = signed_target(app, APP, environment)
+    if app_info.get("HagosShareGroup") != SHARING:
+        raise ValueError("HagosShareGroup must match the shared hub list Keychain group")
+    share = signed_target(app / "PlugIns/HagosShare.appex", APP + ".share")
+    extension = share.get("NSExtension")
+    if (
+        not isinstance(extension, dict)
+        or extension.get("NSExtensionPointIdentifier") != "com.apple.share-services"
+        or extension.get("NSExtensionPrincipalClass") != "HagosShare.ShareViewController"
+    ):
+        raise ValueError("HagosShare must be a share extension")
+
     info = signed_target(app / "PlugIns/HagosNotify.appex", APP + ".notify")
     extension = info.get("NSExtension")
     if (
@@ -101,5 +118,5 @@ if __name__ == "__main__":
         except ValueError as error:
             parser.exit(1, f"APNs signing check failed for {build.name}. {error}\n")
         print(
-            f"{build.name} passed. APNs {args.environment}, HagosNotify and shared Keychain group verified."
+            f"{build.name} passed. APNs {args.environment}, HagosNotify, HagosShare and Keychain groups verified."
         )

@@ -3,7 +3,7 @@ import Testing
 @testable import Hagos
 
 /// A fake hub: answers by path, and keeps what was asked.
-private nonisolated final class FakeHub: @unchecked Sendable {
+nonisolated final class FakeHub: @unchecked Sendable {
     var answers: [String: (Int, String, String)] = [:] // path: status, content type, body
     var error: URLError?
     var redirectTo: String?

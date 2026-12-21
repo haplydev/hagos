@@ -32,6 +32,7 @@ type Task struct {
 	// A link a plugin resolved (plugin.go).
 	Plugin       string // the plugin's name
 	Context      string // what it found, for .hagos/context.md
+	routeText    string // text the plugin supplied for repo selection only
 	PluginPrompt string // its own prompt, or ""
 	Link         string // the plugin's link, when the task is an issue it found there
 

@@ -29,6 +29,9 @@ const maxHubName = 40
 // not the node API, which serves Mux under /v1/phone/ to other hubs.
 func (rm *Server) hubRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/hub", rm.handleHub)
+	if rm.deps.RepoChoices != nil {
+		m.HandleFunc("POST /api/route", rm.handleRoute)
+	}
 	m.HandleFunc("POST /api/push/apns", registerDevice)
 	m.HandleFunc("POST /api/push/apns/remove", removeDevice)
 }
@@ -81,4 +84,29 @@ func hubName(s string) string {
 		n++
 	}
 	return b.String()
+}
+
+// RepoChoices is a preview. The caller confirms a repo with /api/start.
+type RepoChoices struct {
+	Repos  []string `json:"repos"`
+	Repo   string   `json:"repo"`
+	Reason string   `json:"reason"`
+}
+
+func (rm *Server) handleRoute(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text string `json:"text"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "send a short task as JSON", http.StatusBadRequest)
+		return
+	}
+
+	choices, err := rm.deps.RepoChoices(body.Text)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, choices)
 }

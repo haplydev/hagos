@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		4B0000000000000000000001 /* HagosNotify.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 4B0000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4D0000000000000000000001 /* HagosShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 4D0000000000000000000002; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		4C0000000000000000000001 /* index.html in Resources */ = {isa = PBXBuildFile; fileRef = 4C0000000000000000000002 /* index.html */; };
 /* End PBXBuildFile section */
 
@@ -17,7 +18,7 @@
 			buildActionMask = 2147483647;
 			dstPath = "";
 			dstSubfolderSpec = 13;
-			files = (4B0000000000000000000001, );
+			files = (4B0000000000000000000001, 4D0000000000000000000001, );
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -38,6 +39,13 @@
 			remoteGlobalIDString = 4B0000000000000000000010;
 			remoteInfo = HagosNotify;
 		};
+		4D0000000000000000000004 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4A0000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = 4D0000000000000000000010;
+			remoteInfo = HagosShare;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
@@ -46,6 +54,7 @@
 		4A0000000000000000000009 /* Hagos.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Hagos.xcconfig; sourceTree = "<group>"; };
 		4A000000000000000000000A /* Local.example.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Local.example.xcconfig; sourceTree = "<group>"; };
 		4B0000000000000000000002 /* HagosNotify.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HagosNotify.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		4D0000000000000000000002 /* HagosShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HagosShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C0000000000000000000002 /* index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = index.html; path = ../phone/index.html; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -61,7 +70,9 @@
 			sourceTree = "<group>";
 		};
 		4B0000000000000000000006 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+		4D0000000000000000000006 /* Sharing */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Sharing; sourceTree = "<group>"; };
 		4B0000000000000000000007 /* HagosNotify */ = {isa = PBXFileSystemSynchronizedRootGroup; path = HagosNotify; sourceTree = "<group>"; };
+		4D0000000000000000000007 /* HagosShare */ = {isa = PBXFileSystemSynchronizedRootGroup; path = HagosShare; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -89,8 +100,10 @@
 				4C0000000000000000000002 /* index.html */,
 				4A0000000000000000000005 /* Hagos */,
 				4B0000000000000000000006 /* Shared */,
+				4D0000000000000000000006 /* Sharing */,
 				4A0000000000000000000006 /* HagosTests */,
 				4B0000000000000000000007 /* HagosNotify */,
+				4D0000000000000000000007 /* HagosShare */,
 				4A0000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -101,6 +114,7 @@
 				4A0000000000000000000007 /* Hagos.app */,
 				4A0000000000000000000008 /* HagosTests.xctest */,
 				4B0000000000000000000002 /* HagosNotify.appex */,
+				4D0000000000000000000002 /* HagosShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -130,10 +144,12 @@
 			);
 			dependencies = (
 				4B0000000000000000000005,
+				4D0000000000000000000005,
 			);
 			fileSystemSynchronizedGroups = (
 				4A0000000000000000000005 /* Hagos */,
 				4B0000000000000000000006 /* Shared */,
+				4D0000000000000000000006 /* Sharing */,
 			);
 			name = Hagos;
 			packageProductDependencies = (
@@ -180,6 +196,21 @@
 			productReference = 4B0000000000000000000002;
 			productType = "com.apple.product-type.app-extension";
 		};
+		4D0000000000000000000010 /* HagosShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4D0000000000000000000012;
+			buildPhases = (4D0000000000000000000011, 4D0000000000000000000020, );
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (
+				4D0000000000000000000006 /* Sharing */,
+				4D0000000000000000000007 /* HagosShare */,
+			);
+			name = HagosShare;
+			productName = HagosShare;
+			productReference = 4D0000000000000000000002;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -216,6 +247,7 @@
 				4A0000000000000000000010 /* Hagos */,
 				4A0000000000000000000020 /* HagosTests */,
 				4B0000000000000000000010 /* HagosNotify */,
+				4D0000000000000000000010 /* HagosShare */,
 			);
 		};
 /* End PBXProject section */
@@ -237,6 +269,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		4B0000000000000000000020 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		4D0000000000000000000020 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -255,6 +288,7 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		4B0000000000000000000011 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		4D0000000000000000000011 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -264,6 +298,7 @@
 			targetProxy = 4A0000000000000000000025 /* PBXContainerItemProxy */;
 		};
 		4B0000000000000000000005 = {isa = PBXTargetDependency; target = 4B0000000000000000000010; targetProxy = 4B0000000000000000000004; };
+		4D0000000000000000000005 = {isa = PBXTargetDependency; target = 4D0000000000000000000010; targetProxy = 4D0000000000000000000004; };
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
@@ -335,6 +370,7 @@
 				DEVELOPMENT_TEAM = "$(HAGOS_TEAM)";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Hagos.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Hagos;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Hagos uses the camera to scan the QR code hagos phone prints, and for photos you send to agents.";
@@ -367,6 +403,7 @@
 				DEVELOPMENT_TEAM = "$(HAGOS_TEAM)";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/Hagos.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Hagos;
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Hagos uses the camera to scan the QR code hagos phone prints, and for photos you send to agents.";
@@ -425,7 +462,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = "$(HAGOS_ENTITLEMENTS_$(HAGOS_APNS))";
+				CODE_SIGN_ENTITLEMENTS = "$(HAGOS_NOTIFY_ENTITLEMENTS_$(HAGOS_APNS))";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 399;
 				DEVELOPMENT_TEAM = "$(HAGOS_TEAM)";
@@ -443,11 +480,32 @@
 			};
 			name = Debug;
 		};
+		4D0000000000000000000013 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/HagosShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 399;
+				DEVELOPMENT_TEAM = "$(HAGOS_TEAM)";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/HagosShare.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Hagos;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(HAGOS_BUNDLE_ID).share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(HAGOS_SHARE_PROFILE)";
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		4B0000000000000000000014 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = "$(HAGOS_ENTITLEMENTS_$(HAGOS_APNS))";
+				CODE_SIGN_ENTITLEMENTS = "$(HAGOS_NOTIFY_ENTITLEMENTS_$(HAGOS_APNS))";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 399;
 				DEVELOPMENT_TEAM = "$(HAGOS_TEAM)";
@@ -461,6 +519,27 @@
 				PROVISIONING_PROFILE_SPECIFIER = "$(HAGOS_NOTIFY_PROFILE)";
 				SKIP_INSTALL = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		4D0000000000000000000014 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = Config/HagosShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 399;
+				DEVELOPMENT_TEAM = "$(HAGOS_TEAM)";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Config/HagosShare.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Hagos;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 0.2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(HAGOS_BUNDLE_ID).share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PROVISIONING_PROFILE_SPECIFIER = "$(HAGOS_SHARE_PROFILE)";
+				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
@@ -498,6 +577,12 @@
 		4B0000000000000000000012 = {
 			isa = XCConfigurationList;
 			buildConfigurations = (4B0000000000000000000013, 4B0000000000000000000014, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4D0000000000000000000012 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (4D0000000000000000000013, 4D0000000000000000000014, );
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
