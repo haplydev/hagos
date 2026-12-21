@@ -160,8 +160,8 @@ func (r *round) run(ctx context.Context) error {
 	if r.dryRun {
 		return nil
 	}
-	// Only now: a crash before this starts the same work again next time,
-	// and Hagos skips what it started already (the key).
+	// Advance versions only after printing every start. After a crash
+	// Hagos skips replayed keys, and we still know their original branches.
 	for pkg, n := range found {
 		r.st.Versions[pkg] = n.Version
 	}
@@ -303,17 +303,7 @@ func (r *round) start(ctx context.Context, repo repo, ups []upgrade) error {
 		case gh == "":
 			r.logf("%s: no approval, cannot identify origin on github.com", app)
 		default:
-			// Bind the request to a fresh branch, even across the queue
-			// and on machines where Hagos picks a different branch prefix.
-			s.Branch = "ripple/upgrade-" + strings.ToLower(rand.Text()[:16])
-			task := reviewTask{App: app, GitHub: gh, Started: time.Now(), Packages: map[string]string{}}
-			for _, up := range ups {
-				task.Packages[up.pkg] = up.Version
-			}
-			if r.st.Reviews == nil {
-				r.st.Reviews = map[string]reviewTask{}
-			}
-			r.st.Reviews[s.Branch] = task
+			s.Branch = r.st.reviewBranch(app, gh, ups)
 		}
 	}
 
@@ -321,11 +311,39 @@ func (r *round) start(ctx context.Context, repo repo, ups []upgrade) error {
 		r.logf("%s: would start an agent (ripple=%s): %s", app, label, s.Start)
 		return nil
 	}
+	if s.Branch != "" {
+		// Hagos may accept the line even if this round never finishes.
+		// Save the branch while the upgrade is still pending for replay.
+		if err := r.st.save(); err != nil {
+			return fmt.Errorf("%s: cannot save the Ripple approval branch before starting: %w", app, err)
+		}
+	}
 	r.logf("%s: start an agent for %s", app, strings.Join(names, ", "))
 	if err := r.out.Encode(s); err != nil {
 		return fmt.Errorf("%w: %v", errOutput, err)
 	}
 	return nil
+}
+
+// Reuse the original random branch when replaying the same app and
+// package versions. Hagos starts only the first line for that key.
+func (st *state) reviewBranch(app, gh string, ups []upgrade) string {
+	packages := make(map[string]string, len(ups))
+	for _, up := range ups {
+		packages[up.pkg] = up.Version
+	}
+	for branch, task := range st.Reviews {
+		if task.App == app && strings.EqualFold(task.GitHub, gh) && maps.Equal(task.Packages, packages) {
+			return branch
+		}
+	}
+
+	if st.Reviews == nil {
+		st.Reviews = map[string]reviewTask{}
+	}
+	branch := "ripple/upgrade-" + strings.ToLower(rand.Text()[:16])
+	st.Reviews[branch] = reviewTask{App: app, GitHub: gh, Started: time.Now(), Packages: packages}
+	return branch
 }
 
 // prompt is the task for the app's agent. Everything in it comes from

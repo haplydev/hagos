@@ -116,7 +116,21 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 			}
 			continue
 		}
-		r.logf("%s: approved %s as %s", key, p.HeadRefOid, r.cfg.ApproveAs)
+
+		// A push can race the POST even with commit_id. The review is
+		// already on GitHub, so warn instead of treating it as a failed POST.
+		current, err := r.w.pull(ctx, task.GitHub, branch)
+		switch {
+		case err != nil:
+			r.logf("%s: WARNING: posted approval for %s but cannot verify the PR head: %v. Check the review on GitHub", key, p.HeadRefOid, err)
+		case !current.sameRevision(p):
+			r.logf("%s: WARNING: the PR changed while posting approval for %s. Check the review on GitHub", key, p.HeadRefOid)
+		default:
+			r.logf("%s: approved %s as %s", key, p.HeadRefOid, r.cfg.ApproveAs)
+		}
+		if current != nil && current.Number == p.Number && (current.State == "CLOSED" || current.State == "MERGED") {
+			delete(r.st.Reviews, branch)
+		}
 	}
 }
 
@@ -351,6 +365,11 @@ func (w *world) reviewer(ctx context.Context, login string) (string, error) {
 	return token, nil
 }
 
+func (p *pull) sameRevision(checked *pull) bool {
+	return p != nil && p.Number == checked.Number && p.HeadRefName == checked.HeadRefName &&
+		p.HeadRefOid == checked.HeadRefOid && p.BaseRefName == checked.BaseRefName && p.BaseRefOid == checked.BaseRefOid
+}
+
 // Recheck after inspecting the diff and pin the approval to that commit.
 // GitHub's reviews also deduplicate retries after an ambiguous POST.
 func (w *world) approve(ctx context.Context, gh, branch, login, token string, checked *pull) error {
@@ -358,8 +377,7 @@ func (w *world) approve(ctx context.Context, gh, branch, login, token string, ch
 	if err != nil {
 		return err
 	}
-	if p == nil || p.Number != checked.Number || p.HeadRefOid != checked.HeadRefOid ||
-		p.BaseRefName != checked.BaseRefName || p.BaseRefOid != checked.BaseRefOid {
+	if !p.sameRevision(checked) {
 		return fmt.Errorf("the PR moved since it was checked")
 	}
 	if err := p.ready(branch, login); err != nil {

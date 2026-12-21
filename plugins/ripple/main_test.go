@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -422,6 +423,66 @@ func TestOutputErrorKeepsState(t *testing.T) {
 	st, _ = loadState()
 	if st.Versions["@devmoods/ui"] != "2.23.0" {
 		t.Errorf("state = %v", st.Versions)
+	}
+}
+
+func TestApprovalStartReplay(t *testing.T) {
+	f := setup(t)
+	f.origin = "git@github.com:team/app.git"
+	f.repos = f.repos[1:2]
+	f.repos[0].Autonomy = "automerge"
+	c := cfg(t, approveConfig)
+	saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
+	st, err := loadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Hagos sees the line, but the round never reaches its final save.
+	var line, log bytes.Buffer
+	r := round{w: f.world(), cfg: c, st: st, out: json.NewEncoder(io.MultiWriter(&line, brokenWriter{})), log: &log}
+	if err := r.run(t.Context()); !errors.Is(err, errOutput) {
+		t.Fatalf("output: %v, %s", err, log.String())
+	}
+	var first start
+	if err := json.Unmarshal(line.Bytes(), &first); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := loadState()
+	if err != nil || first.Branch == "" || saved.Reviews[first.Branch].App != first.Repo || saved.Versions["@devmoods/ui"] != "2.23.0" {
+		t.Fatalf("after interruption: %v, %v, %v", first.Branch, saved, err)
+	}
+
+	f.pulls = []string{`{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[]}}}}`}
+	starts, _, err := runRound(t, f, c)
+	if err != nil || len(starts) != 1 || starts[0].Key != first.Key || starts[0].Branch != first.Branch {
+		t.Fatalf("replay of %s: %v, %v", first.Branch, starts, err)
+	}
+	after, err := loadState()
+	if err != nil || len(after.Reviews) != 1 || !after.Reviews[first.Branch].Started.Equal(saved.Reviews[first.Branch].Started) {
+		t.Fatalf("after replay: %v, %v", after, err)
+	}
+}
+
+func TestApprovalStartNeedsState(t *testing.T) {
+	// A file in place of the state directory prevents a save.
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HAGOS_PLUGIN_STATE", blocked)
+	f := &fake{origin: "git@github.com:team/app.git"}
+	var out bytes.Buffer
+	r := round{w: f.world(), st: &state{}, cfg: cfg(t, approveConfig), log: io.Discard, out: json.NewEncoder(&out)}
+	app := repo{Name: "delemarked", Autonomy: "automerge"}
+	ups := []upgrade{{pkg: "@devmoods/ui", Version: "2.24.0"}}
+
+	if err := r.start(t.Context(), app, ups); err == nil || !strings.Contains(err.Error(), "cannot save") || out.Len() != 0 {
+		t.Fatalf("unrecorded start: %v, %s", err, out.String())
+	}
+	r.dryRun = true
+	if err := r.start(t.Context(), app, ups); err != nil || out.Len() != 0 {
+		t.Fatalf("preview should not save or start work: %v, %s", err, out.String())
 	}
 }
 

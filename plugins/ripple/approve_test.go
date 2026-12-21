@@ -172,10 +172,25 @@ func TestApproveRipple(t *testing.T) {
 
 	f.postErr = nil
 	withRuleset := strings.Replace(good, classicDismissal, rulesetDismissal, 1)
-	f.pulls = []string{withRuleset, withRuleset}
-	starts, log, err = runRound(t, f, c)
 	want := "api --hostname github.com --method POST repos/team/app/pulls/12/reviews -f event=APPROVE -f commit_id=" + head
-	if err != nil || len(starts) != 0 || len(f.posts) != 2 || f.posts[1] != want || !strings.Contains(log, "approved "+head) {
+	for _, test := range []struct{ after, warning string }{
+		{strings.ReplaceAll(approved, head, sha2), "PR changed"},
+		{`{"errors":[{"message":"try later"}]}`, "cannot verify"},
+	} {
+		trial := *f
+		trial.posts = nil
+		trial.pulls = []string{good, good, test.after}
+		_, log, err := runRound(t, &trial, c)
+		if err != nil || len(trial.posts) != 1 || trial.posts[0] != want ||
+			!strings.Contains(log, "WARNING") || !strings.Contains(log, test.warning) || !strings.Contains(log, head) {
+			t.Errorf("after posting: %v, %v\n%s", trial.posts, err, log)
+		}
+	}
+
+	f.pulls = []string{withRuleset, withRuleset, approved}
+	starts, log, err = runRound(t, f, c)
+	if err != nil || len(starts) != 0 || len(f.posts) != 2 || f.posts[1] != want ||
+		!strings.Contains(log, "approved "+head) || strings.Contains(log, "WARNING") || len(f.pulls) != 0 {
 		t.Fatalf("retry: %v, %v, %v\n%s", starts, f.posts, err, log)
 	}
 
