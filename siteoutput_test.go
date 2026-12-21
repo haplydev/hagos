@@ -55,6 +55,7 @@ func TestSiteDemoOutput(t *testing.T) {
 	// Static <pre> blocks: one printed line may be wrapped over several
 	// lines there, so also try it joined with the lines after it.
 	pre := regexp.MustCompile(`(?s)<pre[^>]*>(.*?)</pre>`)
+	checkedPre := 0
 	for _, m := range pre.FindAllStringSubmatch(string(site), -1) {
 		lines := strings.Split(m[1], "\n")
 		for i := range lines {
@@ -62,7 +63,7 @@ func TestSiteDemoOutput(t *testing.T) {
 			if !isOutput(line) {
 				continue
 			}
-			checked++
+			checkedPre++
 			ok := printed(line)
 			for j := i + 1; !ok && j < len(lines) && j < i+4; j++ {
 				next := clean(lines[j])
@@ -78,7 +79,10 @@ func TestSiteDemoOutput(t *testing.T) {
 		}
 	}
 	if checked == 0 {
-		t.Error("found no demo output lines in site/index.html; did the demos move?")
+		t.Error("found no demo output lines in JS strings in site/index.html; did the demos move?")
+	}
+	if checkedPre == 0 {
+		t.Error("found no demo output lines in <pre> blocks in site/index.html; did the demos move?")
 	}
 }
 

@@ -16,14 +16,16 @@ var notInStorageDoc = map[string]bool{
 	"herdr-config.toml": true,
 	"next-last":         true,
 	"plain":             true,
+	"queue.json":        true,
 	"ssh-%C":            true,
 	"variants":          true,
 }
 
 // TestStateFilesInStorageDoc fails when the code writes a file or folder
 // right under the state folder (filepath.Join(config.StateDir(), "name"))
-// that docs/storage.md does not name. The row says what the file is, who
-// writes it, and what removes it, so nothing stays behind for good.
+// that docs/storage.md does not name in a table row. The row says what the
+// file is and who writes it, and its last column what removes it, so nothing
+// stays behind for good.
 func TestStateFilesInStorageDoc(t *testing.T) {
 	doc, err := os.ReadFile("docs/storage.md")
 	if err != nil {
@@ -57,11 +59,11 @@ func TestStateFilesInStorageDoc(t *testing.T) {
 		t.Fatal("found no filepath.Join(config.StateDir(), ...) calls; did StateDir move?")
 	}
 	for name, path := range found {
-		// `name`, or a path in it: `name/...`
-		listed := regexp.MustCompile("`" + regexp.QuoteMeta(name) + "[`/]").Match(doc)
+		// `name`, or a path in it (`name/...`), in a table row, not in prose.
+		listed := regexp.MustCompile("(?m)^\\|.*`" + regexp.QuoteMeta(name) + "[`/]").Match(doc)
 		switch {
 		case !listed && !notInStorageDoc[name]:
-			t.Errorf("%s writes %q in the state folder, but docs/storage.md does not list it. Add a row: what it is, who writes it, and what removes it.", path, name)
+			t.Errorf("%s writes %q in the state folder, but docs/storage.md does not list it. Add a row to its table, and in the last column say what removes it.", path, name)
 		case listed && notInStorageDoc[name]:
 			t.Errorf("docs/storage.md now lists %q: take it out of notInStorageDoc", name)
 		}
