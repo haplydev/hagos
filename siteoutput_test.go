@@ -29,23 +29,60 @@ func TestSiteDemoOutput(t *testing.T) {
 	formats := printFormats(t)
 	tag := regexp.MustCompile(`<[^>]*>`)
 	strs := regexp.MustCompile("`[^`]*`|\"(?:[^\"\\\\\n]|\\\\.)*\"")
+	// ${...} in a JS template is a value, as a verb is in a format.
+	value := regexp.MustCompile(`\$\{[^}]*\}`)
+	clean := func(s string) string {
+		s = value.ReplaceAllString(s, "X")
+		return strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(s, ""))), " ")
+	}
+	printed := func(line string) bool {
+		return slices.ContainsFunc(formats, func(re *regexp.Regexp) bool { return re.MatchString(line) })
+	}
+	isOutput := func(line string) bool {
+		return slices.ContainsFunc(siteOutputStarts, func(p string) bool { return strings.HasPrefix(line, p) })
+	}
 	checked := 0
 	for _, s := range strs.FindAllString(string(site), -1) {
-		s = s[1 : len(s)-1]
-		if strings.Contains(s, "${") {
-			continue
-		}
-		line := strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(s, ""))), " ")
-		if !slices.ContainsFunc(siteOutputStarts, func(p string) bool { return strings.HasPrefix(line, p) }) {
+		line := clean(s[1 : len(s)-1])
+		if !isOutput(line) {
 			continue
 		}
 		checked++
-		if !slices.ContainsFunc(formats, func(re *regexp.Regexp) bool { return re.MatchString(line) }) {
+		if !printed(line) {
 			t.Errorf("site/index.html shows %q, but hagos never prints that. Copy the real line from its fmt.Printf.", line)
 		}
 	}
+	// Static <pre> blocks: one printed line may be wrapped over several
+	// lines there, so also try it joined with the lines after it.
+	pre := regexp.MustCompile(`(?s)<pre[^>]*>(.*?)</pre>`)
+	checkedPre := 0
+	for _, m := range pre.FindAllStringSubmatch(string(site), -1) {
+		lines := strings.Split(m[1], "\n")
+		for i := range lines {
+			line := clean(lines[i])
+			if !isOutput(line) {
+				continue
+			}
+			checkedPre++
+			ok := printed(line)
+			for j := i + 1; !ok && j < len(lines) && j < i+4; j++ {
+				next := clean(lines[j])
+				if next == "" || strings.HasPrefix(next, "$ ") || isOutput(next) {
+					break
+				}
+				line += " " + next
+				ok = printed(line)
+			}
+			if !ok {
+				t.Errorf("a <pre> in site/index.html shows %q, but hagos never prints that. Copy the real line from its fmt.Printf.", clean(lines[i]))
+			}
+		}
+	}
 	if checked == 0 {
-		t.Error("found no demo output lines in site/index.html; did the demos move?")
+		t.Error("found no demo output lines in JS strings in site/index.html; did the demos move?")
+	}
+	if checkedPre == 0 {
+		t.Error("found no demo output lines in <pre> blocks in site/index.html; did the demos move?")
 	}
 }
 
