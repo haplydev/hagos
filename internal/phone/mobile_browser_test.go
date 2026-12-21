@@ -82,14 +82,14 @@ const mobileCheck = mobileHelpers + `
     const buzzes=[];let tapped=false;
     navigator.vibrate=(ms)=>{buzzes.push(ms);return true;};
     Object.defineProperty(navigator,"userActivation",{configurable:true,get:()=>({hasBeenActive:tapped,isActive:false})});
-    await click(".filters .blocked");
+    await click(".filters .blockedFilter");
     check(buzzes.length===0,"vibrate ran before the first tap");
     check(document.querySelectorAll(".agent").length===1&&$(".agent.blocked"),"blocked filter");
-    check($(".filters").getAttribute("role")==="radiogroup"&&$(".filters .blocked input[type=radio]").checked&&document.querySelectorAll(".filters input:checked").length===1,"filters are not one radio group");
+    check($(".filters").getAttribute("role")==="radiogroup"&&$(".filters .blockedFilter input[type=radio]").checked&&document.querySelectorAll(".filters input:checked").length===1,"filters are not one radio group");
     await click(".toggle");
     check($(".toggle").ariaExpanded==="false","cannot collapse a filtered group");
     tapped=true;
-    await click(".filters .all");
+    await click(".filters .allFilter");
     check(buzzes.join()==="8","a filter tap after a tap vibrated "+JSON.stringify(buzzes));
     await click('[aria-label="Search agents"]');
     await input(".search input","wont-match");
@@ -230,7 +230,7 @@ const mobileCheck = mobileHelpers + `
     state.loopTemplates=["audit","build","deps","lint","review","scan","test","check-the-long-template-name"];
     state.repos.push("me/empty");
     window.dispatchEvent(new Event("online"));
-    await click(".filters .loops");
+    await click(".filters .loopsFilter");
     await until(()=>$("[data-template=audit]"),"shared templates");
     await click(".templates [aria-expanded=false]");
     check(document.querySelectorAll("[data-template]").length===8,"missing templates");
@@ -279,7 +279,7 @@ const mobileCheck = mobileHelpers + `
     await click("[data-loop-act=run]");
     await click("#sheetBox button");
     check(mobilePosts.length===beforeLoop+3&&mobilePosts.at(-1)[0]==="api/loops/empty/audit/run","Run now must still use the scheduler");
-    await click(".filters .all");
+    await click(".filters .allFilter");
     await click(".agent.working");
     await click('[data-key="esc"]');
     check($("#sheet")?.textContent.includes("Interrupt"),"no interrupt warning");
@@ -358,6 +358,18 @@ func TestMobileWorkAndNavigation(t *testing.T) {
 	testMobilePage(t, mobileStub, mobileCheck, "--window-size=320,640", "--force-prefers-reduced-motion")
 }
 
+// slides lists the page slides of the stack, like "push" or "pop". A new
+// page mounts with its slide, so a push shows when the slide ends.
+const slideLog = `
+const slides = [];
+new MutationObserver(records => {
+  for (const r of records) {
+    const slide = r.oldValue || r.target.dataset.slide;
+    if (slide) slides.push(slide);
+  }
+}).observe($(".navigation"), {subtree: true, attributeFilter: ["data-slide"], attributeOldValue: true});
+`
+
 // Synthetic pointer events have no hardware pointer for Chrome to capture.
 const edgeDrag = `
 Element.prototype.setPointerCapture = () => {};
@@ -384,17 +396,18 @@ window.fetch = async (path, opts) => {
   return new Response(JSON.stringify({repos}));
 };
 </script>`
-	const check = mobileHelpers + edgeDrag + `
+	const check = mobileHelpers + edgeDrag + slideLog + `
     await click(".composeShortcut");
     await click("#issues");
     await until(() => $("#issuesRepos"), "issues overview");
+    check(slides.join() === "push", "the app did not slide in Issues: " + slides);
     const overview = $("#issuesBody");
     await input("#issuesBody input", "owner");
     overview.scrollTop = 300;
     await click("#issuesRepos a:last-child");
     await until(() => $("#issuesList"), "project");
     const project = $("#issuesList").closest(".page");
-    const visible = el => getComputedStyle(el).visibility === "visible";
+    const visible = el => el.checkVisibility({opacityProperty: true, visibilityProperty: true});
     check(overview.isConnected && overview.closest("[inert]") && visible(overview), "missing Issues behind project");
     check(!visible($("#home")), "dashboard showing through Issues");
     check(drag(project, "pointercancel"), "project did not follow the drag");
@@ -441,7 +454,7 @@ window.fetch = async (path, opts) => {
 }
 
 func TestMobileBackHistory(t *testing.T) {
-	testMobilePage(t, mobileStub, mobileHelpers+edgeDrag+`
+	testMobilePage(t, mobileStub, mobileHelpers+edgeDrag+slideLog+`
     await click(".composeShortcut");
     await click("#issues");
     await click("#issuesRepos a");
@@ -462,6 +475,8 @@ func TestMobileBackHistory(t *testing.T) {
     await until(() => location.hash === "#issues", "retry after blocked Back");
     document.body.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true, cancelable:true}));
     await until(() => !location.hash, "Escape to dashboard");
+    // The browser animates its own Back gesture.
+    check(!slides.length, "slid pages in a browser: " + slides);
 `+mobileEnd, "--window-size=390,844")
 }
 

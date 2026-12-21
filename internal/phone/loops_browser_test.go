@@ -39,7 +39,7 @@ window.fetch = async (path,opts) => {
 };
 </script>`
 	const check = mobileHelpers + `
-    await click(".filters .loops");
+    await click(".filters .loopsFilter");
     check(reads===0,"loaded prompts with the dashboard");
     await click(".loop [data-loop-act=prompt]");
     check($("#promptSheet .failure")?.textContent.includes("Missing prompt file"),"missing error");
@@ -71,7 +71,7 @@ window.fetch = async (path,opts) => {
 };
 </script>`
 	const check = mobileHelpers + `
-    await click(".filters .loops");
+    await click(".filters .loopsFilter");
     await until(()=>$(".loop"),"loop row");
     check($(".loop .loopBody small").textContent.includes("codex · gpt"),"row lacks the loop's harness and model");
     await click("[data-loop-act=once]");
