@@ -280,9 +280,11 @@ function App({
   function compose() {
     flushSync(() => setComposing(true));
   }
+
   async function refresh() {
     await Promise.all([state.refresh(), archive.refresh(), usage.refresh()]);
   }
+
   async function pickTheme() {
     const i = await choose(
       'Theme',
@@ -298,6 +300,7 @@ function App({
       setTheme(themes[i]);
     }
   }
+
   async function more() {
     const pages = data.pages.filter((p) => {
       try {
@@ -414,6 +417,7 @@ function App({
     </div>
   );
   const views = [{ key: 'home', content: dashboard }];
+
   for (const page of routes) {
     const { key, pane, repo, pr } = page;
     const active = page === routes.at(-1);

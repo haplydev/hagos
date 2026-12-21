@@ -42,6 +42,7 @@ export function useArchive(active: boolean) {
       signal,
     );
     const byURL = new Map(last.current.prs.map((p) => [p.url, p]));
+
     for (const p of page.prs || []) {
       byURL.set(p.url, p);
     }
@@ -101,6 +102,7 @@ function dayName(iso: string) {
     year: day.getFullYear() === today.getFullYear() ? undefined : 'numeric',
   });
 }
+
 function Merges({
   list,
   recent = false,
@@ -147,6 +149,7 @@ function Merges({
     </div>
   );
 }
+
 export function Recent({ archive }: { archive: History }) {
   if (!archive.list.length && !archive.next) {
     return null;
@@ -168,9 +171,11 @@ export function Recent({ archive }: { archive: History }) {
     </section>
   );
 }
+
 export function ArchivePage({ archive: a }: { archive: History }) {
   const groups = useMemo(() => {
     const days = new Map<string, Merged[]>();
+
     for (const p of a.list) {
       const key = dayName(p.mergedAt);
       if (!days.has(key)) {
@@ -251,6 +256,7 @@ function usePosition(key: string) {
   }, [key]);
   return body;
 }
+
 export function Overview({
   agents,
   active,
@@ -284,6 +290,7 @@ export function Overview({
     ...all.filter((c) => !available(c)),
   ];
   const working = new Map<string, number>();
+
   for (const a of agents) {
     if (!a.main && a.issue?.startsWith('#')) {
       working.set(a.repo, (working.get(a.repo) || 0) + 1);
@@ -366,6 +373,7 @@ export function Overview({
     </Page>
   );
 }
+
 export function IssueList({
   active,
   repo,

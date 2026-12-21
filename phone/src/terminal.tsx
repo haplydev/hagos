@@ -73,6 +73,7 @@ function color(c?: string) {
   }
   return typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined;
 }
+
 function run(r: Run, i: number, eink: boolean) {
   if (!r || typeof r !== 'object') {
     return null;
@@ -443,10 +444,12 @@ function Reply({
   const photos = usePhotos('msg', busy);
   const base = agentPath(pane);
   const here = () => route(location.hash).pane === pane && box.current !== null;
+
   function edit(value: string) {
     update(value);
     store.set(key, value);
   }
+
   async function submit() {
     const value = text.trim();
     if (busy || photos.busy || (!value && !photos.count)) {
@@ -476,6 +479,7 @@ function Reply({
       haptic();
     }
   }
+
   async function press(k: string) {
     if (
       k === 'esc' &&
@@ -496,6 +500,7 @@ function Reply({
     await api(`${base}/keys`, { keys: [k] });
     sent('key');
   }
+
   async function prompt(value: string) {
     if (!here()) {
       return;
@@ -504,6 +509,7 @@ function Reply({
     sent('prompt');
     toast('Sent');
   }
+
   async function destroy() {
     if (
       !agent ||
@@ -549,6 +555,7 @@ function Reply({
     }
     setTimeout(refresh, 1500);
   }
+
   async function more() {
     const icons = [LuGitBranch, LuShare2, LuGitMerge];
     const options = prompts.map<Option>(([label, , warn], i) => [
@@ -575,6 +582,7 @@ function Reply({
       await prompt(value);
     }
   }
+
   async function slash() {
     interface Command {
       name: string;

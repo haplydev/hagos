@@ -38,6 +38,7 @@ const retained = new Map<string, Photo[]>();
 export function hasRetainedPhotos(key: string) {
   return (retained.get(key)?.length || 0) > 0;
 }
+
 export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
   const [list, setList] = useState<Photo[]>(
     () => (retainKey && retained.get(retainKey)) || [],
@@ -56,6 +57,7 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
     }
     setList(next);
   }
+
   async function add(files: File[]) {
     if (disabled || reading.current) {
       return;
@@ -63,6 +65,7 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
     reading.current = true;
     setBusy(true);
     const next = [...list];
+
     for (const f of files) {
       if (next.length >= 6) {
         fail('At most 6 photos at a time');
@@ -78,6 +81,7 @@ export function usePhotos(id: string, disabled: boolean, retainKey?: string) {
     reading.current = false;
     setBusy(false);
   }
+
   function paste(e: ClipboardEvent) {
     const files = [...e.clipboardData.files].filter((f) =>
       f.type.startsWith('image/'),

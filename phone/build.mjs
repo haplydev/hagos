@@ -19,6 +19,7 @@ const output = (ext) => outputFiles.find((f) => f.path.endsWith(ext)).text;
 // TestPhoneBuildCurrent checks this without needing Node in Go builds.
 const hash = createHash('sha256');
 const inputs = await readFile('build-inputs.txt', 'utf8');
+
 for (const file of [
   ...inputs.trim().split(/\s+/),
   // Match os.ReadDir's byte order, including for non-ASCII filenames.

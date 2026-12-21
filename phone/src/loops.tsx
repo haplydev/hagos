@@ -190,6 +190,7 @@ function useLoops() {
     toast(r.message);
     void refresh();
   }
+
   async function turn(repo: string, name: string, on: boolean) {
     const args = { repo, name, on };
     const r = await api<{ message: string; confirm?: string }>('api/loops', {
@@ -211,6 +212,7 @@ function useLoops() {
       finish(r);
     }
   }
+
   async function pickRepo(title: string) {
     const repos = state.repos;
     if (repos.length <= 1) {
@@ -225,12 +227,14 @@ function useLoops() {
       return repos[index];
     }
   }
+
   async function runTemplate(name: string) {
     const repo = await pickRepo(`Run ${name} once`);
     if (repo) {
       runOnce({ repo, name, template: true });
     }
   }
+
   async function add() {
     const repo = await pickRepo('Add a loop');
     if (!repo) {
@@ -277,6 +281,7 @@ function useLoops() {
       runOnce({ repo, name });
     }
   }
+
   async function save(j: Job, act: string) {
     const name = j.loop!;
     if (act === 'once') {
@@ -419,6 +424,7 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
       void api(`${path}read`, {}).then(refresh, fail);
     }
   }
+
   async function act(key: string) {
     if (
       key === 'remove' &&
@@ -672,6 +678,7 @@ function log(j: Job) {
       : [];
   return [...errors, ...(errors.length ? ['…'] : []), ...last].join('\n');
 }
+
 function JobCard({ job: j, dismiss }: { job: Job; dismiss: () => void }) {
   const { state } = useHub();
   const a = useLoops();

@@ -71,6 +71,7 @@ export function PRTag({
     </span>
   );
 }
+
 export function Review({ agent: a }: { agent: Agent }) {
   return a.review && a.review !== '-' ? (
     <span
@@ -102,6 +103,7 @@ export function Kind({ kind }: { kind: string }) {
     <span className="tag">{kind}</span>
   ) : null;
 }
+
 function StatusIcon({ status: key }: { status: string }) {
   const { eink } = useHub();
   if (eink && key === 'working') {
@@ -119,6 +121,7 @@ function StatusIcon({ status: key }: { status: string }) {
             : LuCircleDashed;
   return <Icon className={key === 'working' ? 'spin' : ''} />;
 }
+
 export function Status({ status }: { status: string }) {
   const key = statusOf(status);
   return (
@@ -186,6 +189,7 @@ function AgentRow({ agent: a }: { agent: Agent }) {
     </div>
   );
 }
+
 function Clean() {
   const { refresh } = useHub();
   const { ask, toast, fail } = useUI();
@@ -277,6 +281,7 @@ function RepoGroup({
     group.loops.some((l) => l.busy > 0) ||
     unread > 0;
   const totals = new Map<string, number>();
+
   for (const a of group.agents) {
     if (!a.main || a.status === 'blocked') {
       const k = needsYou(a) ? 'blocked' : statusOf(a.status);

@@ -23,8 +23,10 @@ const oldKinds = new Map([
   ['agy', 'antigravity'],
 ]);
 const kindName = (agent: string) => oldKinds.get(agent) || agent;
+
 export const available = (items: string[] | undefined, value: string) =>
   items?.includes(value) ? value : '';
+
 export const options = (items: string[]) =>
   items.map((i) => (
     <option key={i} value={i}>
@@ -59,6 +61,7 @@ function preferred(
     machine: store.get('machine'),
   };
 }
+
 function valid(state: Hub, p: Picks) {
   const agent = available(state.kinds, p.agent) || preferred(state).agent;
   const choices = state.choices?.[agent];
@@ -69,6 +72,7 @@ function valid(state: Hub, p: Picks) {
     machine: available(state.machines, p.machine),
   };
 }
+
 function useTuning(state: Hub, main: boolean) {
   const [raw, set] = useState(() => preferred(state));
   const [open, expand] = useState(false);
@@ -91,18 +95,21 @@ function useTuning(state: Hub, main: boolean) {
     .join(' · ');
   const id = (s: string) =>
     main ? s : `start${s[0].toUpperCase()}${s.slice(1)}`;
+
   function savePicks(p: Picks) {
     store.set('kind', p.agent);
     store.set(`model:${p.agent}`, p.model);
     store.set(`effort:${p.agent}`, p.effort);
     store.set('machine', p.machine);
   }
+
   function update(next: Picks) {
     set(next);
     if (main) {
       savePicks(valid(state, next));
     }
   }
+
   function select(
     name: keyof Picks,
     label: string,
@@ -275,6 +282,7 @@ export function Composer({
       });
     });
   }
+
   async function submit() {
     const task = text.trim();
     if (!task || busy) {
@@ -326,6 +334,7 @@ export function Composer({
       throw e;
     }
   }
+
   async function preserve() {
     if (text.trim() && text.trim() !== draft?.text) {
       await saveDraft(text.trim(), draft, draftRepo);
@@ -333,6 +342,7 @@ export function Composer({
       void refresh();
     }
   }
+
   async function save() {
     if (!text.trim() || busy) {
       return;
@@ -349,6 +359,7 @@ export function Composer({
     );
     void refresh();
   }
+
   async function reuse() {
     const actions = history.map<Option>((h) => [
       h.text,
@@ -573,6 +584,7 @@ export function Drafts({ open }: { open: () => void }) {
     }
     open();
   }
+
   function load(d: Draft) {
     if (d.id === editing) {
       open();
@@ -597,6 +609,7 @@ export function Drafts({ open }: { open: () => void }) {
       apply(d);
     });
   }
+
   async function remove(d: Draft) {
     if (
       !(await ask(

@@ -22,13 +22,16 @@ let shown: boolean | undefined;
 let hub = '';
 const events = new EventTarget();
 const emit = () => events.dispatchEvent(new Event('change'));
+
 const subscribe = (cb: () => void) => {
   events.addEventListener('change', cb);
   return () => events.removeEventListener('change', cb);
 };
+
 export function useHubName() {
   return useSyncExternalStore(subscribe, () => hub);
 }
+
 export function useVisible() {
   return useSyncExternalStore(
     subscribe,
@@ -37,6 +40,7 @@ export function useVisible() {
       (!enabled.includes('visibility') || shown !== false),
   );
 }
+
 export const calm = () =>
   document.documentElement.dataset.theme === 'eink' ||
   matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -57,6 +61,7 @@ export function switchHub() {
     void bridge?.postMessage({ type: 'switcher' }).catch(() => {});
   }
 }
+
 export async function hello() {
   if (!bridge) {
     return;

@@ -26,11 +26,13 @@ interface UsageWindow {
 }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
 // Go writes a time it does not have as year 1.
 function time(v: unknown) {
   const t = Date.parse(str(v));
   return Number.isFinite(t) && t > Date.UTC(2000, 0) ? t : undefined;
 }
+
 const list = (v: unknown): Record<string, unknown>[] =>
   Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : [];
 
@@ -113,6 +115,7 @@ function minutes(name: string) {
 // A plan without one of them shows a dash there.
 function usageColumns(plans: UsagePlan[]) {
   const seen = new Map<string, string>();
+
   for (const p of plans) {
     for (const w of p.windows) {
       if (!seen.has(w.name)) {
