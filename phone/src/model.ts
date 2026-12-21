@@ -152,6 +152,7 @@ export const statuses = new Map([
 export function statusOf(status: string) {
   return statuses.has(status) ? status : 'unknown';
 }
+
 export function ago(iso?: string) {
   const s = Math.max(0, (Date.now() - Date.parse(iso || '')) / 1000);
   if (!Number.isFinite(s)) {
@@ -168,11 +169,15 @@ export function ago(iso?: string) {
   }
   return `${Math.round(s / 86400)}d ago`;
 }
+
 export const webURL = (url?: string) =>
   typeof url === 'string' && /^https?:\/\/\S+$/i.test(url) ? url : undefined;
+
 export const int = (n: number) => (Number.isSafeInteger(n) ? n : 0);
+
 export const agentPath = (pane: string) =>
   `api/agents/${encodeURIComponent(pane)}`;
+
 export const agentLink = (pane: string) => `#a/${encodeURIComponent(pane)}`;
 export const store = {
   get(key: string) {

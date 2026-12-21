@@ -72,9 +72,11 @@ export function Zoom({
     el.style.transform = `translate(${x}px,${y}px) scale(${scale})`;
     dialog.current!.style.backgroundColor = `rgba(0,0,0,${scale === 1 ? Math.max(0.35, 1 - Math.abs(y) / 300) : 1})`;
   }
+
   function begin(e: React.TouchEvent) {
     gesture.current = { origin: position(e.touches), from: z.current };
   }
+
   function move(e: React.TouchEvent) {
     if (!gesture.current) {
       return;
@@ -84,6 +86,7 @@ export function Zoom({
     const scale = Math.min(6, Math.max(1, (from.scale * p.d) / origin.d));
     draw(scale, p, from, origin);
   }
+
   function end(e: React.TouchEvent) {
     if (e.touches.length) {
       begin(e);
@@ -158,6 +161,7 @@ function clean(html: string) {
       continue;
     }
     const attrs = new Map([...el.attributes].map((a) => [a.name, a.value]));
+
     for (const a of [...el.attributes]) {
       el.removeAttributeNode(a);
     }

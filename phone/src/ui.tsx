@@ -126,6 +126,7 @@ export function Sheet({
     state.dy = dy;
     ref.current!.style.transform = `translateY(${dy}px)`;
   }
+
   function finishDrag(dy: number, velocity: number, dismissable: boolean) {
     const d = ref.current!;
     if (
@@ -145,6 +146,7 @@ export function Sheet({
       });
     }
   }
+
   function release(event: React.PointerEvent) {
     if (!drag.current) {
       return;
@@ -327,6 +329,7 @@ export function Sheet({
     </dialog>
   );
 }
+
 function ActionSheet({
   choice,
   done,
@@ -372,6 +375,7 @@ function ActionSheet({
     </Sheet>
   );
 }
+
 export function ActionsProvider({ children }: { children: ReactNode }) {
   const notify = useToast();
   const [choice, setChoice] = useState<Choice>();
@@ -396,6 +400,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
         current.current = { title, text, options, resolve };
         setChoice(current.current);
       });
+
     function toast(title: string) {
       haptic();
       notify({
@@ -404,6 +409,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
         intent: 'success',
       });
     }
+
     function fail(e: unknown) {
       notify({ title: message(e), duration: 5500, intent: 'error' });
     }
@@ -421,6 +427,7 @@ export function ActionsProvider({ children }: { children: ReactNode }) {
     </UI>
   );
 }
+
 export function Search({
   value,
   set,
@@ -448,6 +455,7 @@ export function Search({
     </label>
   );
 }
+
 export function Failure({
   text,
   retry,

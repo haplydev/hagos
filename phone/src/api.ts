@@ -126,6 +126,7 @@ export function usePoll<T>(
       clearTimeout(timer);
       ctl?.abort();
     };
+
     async function run(ms = 0) {
       stop();
       if (ms) {

@@ -12,6 +12,7 @@ function subscribe(cb: () => void) {
     window.removeEventListener('popstate', cb);
   };
 }
+
 export function route(hash: string) {
   try {
     const agent = hash.match(/^#a\/([^/]+)(\/pr)?$/);
@@ -33,6 +34,7 @@ export function route(hash: string) {
   }
   return {};
 }
+
 // The same project can open from the dashboard or from Issues. Keep
 // the actual trail in each history entry, including across reloads and
 // Forward. Older entries have only the immediate parent.
