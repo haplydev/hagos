@@ -156,6 +156,9 @@ func TestQueuePluginRun(t *testing.T) {
 	}
 
 	it := testQueue(t).Items[0]
+	if it.Title != a.resolved.Title {
+		t.Errorf("saved title = %q, want %q", it.Title, a.resolved.Title)
+	}
 	if it.Task != link || !reflect.DeepEqual(it.Args, argv) {
 		t.Fatalf("start changed: %+v", it)
 	}
@@ -208,7 +211,7 @@ func TestQueueWithoutPluginTitle(t *testing.T) {
 	// Older queues have only the original task. Only a run link at the
 	// start of a task stands for a plugin run.
 	for _, tc := range []struct{ task, want string }{
-		{"https://hagos.invalid/lessons/hanse-app-905e85-2026-12-21", "lessons: weekly review"},
+		{"https://hagos.invalid/lessons/hanse-app-905e85-2026-12-21", "lessons: rules and checks from earlier work"},
 		{"https://hagos.invalid/smoke/app-12 check login", "smoke: app-12 check login"},
 		{"https://hagos.invalid/lessons/", "https://hagos.invalid/lessons/"},
 		{"https://hagos.invalid/lessons/ fix it", "https://hagos.invalid/lessons/ fix it"},

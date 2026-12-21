@@ -330,11 +330,11 @@ func (it *queueItem) displayTask() string {
 		return it.Task
 	}
 
-	// Smoke already starts its titles with "smoke: ". Older queue entries
-	// have no title, and a lessons run ID is just a repo, hash and date.
+	// Smoke already starts its titles with "smoke: ". For older Lessons
+	// entries, match the title from resolve in plugins/lessons/weekly.go.
 	title := strings.TrimPrefix(it.Title, name+": ")
 	if title == "" && name == "lessons" {
-		title = "weekly review"
+		title = "rules and checks from earlier work"
 	}
 	return Task{Kind: "plugin", Plugin: name, Title: title, ID: id, Notes: notes}.Summary()
 }
