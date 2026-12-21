@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,28 +16,41 @@ import (
 
 // fake plays Hagos, npm and gh. git is the real one.
 type fake struct {
-	repos   []repo
-	list    string // hagos list -o json --all
-	queue   string // hagos queue list -o json
-	listErr error
-	readErr error
-	npm     map[string]string // "pkg@version" → npm view --json output
-	npmErr  map[string]error
-	prs     map[string]string // "owner/name commit" → PR number
-	ghErr   error
-	calls   []string
+	repos    []repo
+	list     string // hagos list -o json --all
+	queue    string // hagos queue list -o json
+	listErr  error
+	readErr  error
+	npm      map[string]string // "pkg@version" → npm view --json output
+	npmErr   map[string]error
+	prs      map[string]string // "owner/name commit" → PR number
+	ghErr    error
+	calls    []string
+	origin   string // GitHub URL. Fetch still uses the test repo.
+	info     string
+	pulls    []string
+	pullErr  error // gh can return partial GraphQL data and exit nonzero
+	active   string
+	reviewer string
+	posts    []string
+	postErr  error
 }
 
 func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	switch name {
 	case "git":
+		if f.origin != "" && strings.Join(args, " ") == "remote get-url origin" {
+			return f.origin, nil
+		}
 		if args[0] == "cat-file" && f.readErr != nil {
 			return "", f.readErr
 		}
 		return execRun(ctx, dir, stdin, name, args...)
 	case "hagos":
 		switch args[0] {
+		case "info":
+			return f.info, nil
 		case "list":
 			return firstNonEmpty(f.list, "[]"), f.listErr
 		case "queue":
@@ -60,6 +74,19 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 		if f.ghErr != nil {
 			return "", f.ghErr
 		}
+		switch args[1] {
+		case "user":
+			return f.active, nil
+		case "token":
+			return "test-token\n", nil
+		case "graphql":
+			if len(f.pulls) == 0 {
+				return "", errors.New("unexpected GraphQL call")
+			}
+			out := f.pulls[0]
+			f.pulls = f.pulls[1:]
+			return out, f.pullErr
+		}
 		// gh api repos/<owner>/<name>/commits/<sha>/pulls
 		p := strings.Split(args[1], "/")
 		return f.prs[p[1]+"/"+p[2]+" "+p[4]] + "\n", nil
@@ -67,7 +94,18 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 	return "", errors.New("unknown program " + name)
 }
 
-func (f *fake) world() *world { return &world{run: f.run} }
+func (f *fake) ghAs(_ context.Context, token string, args ...string) (string, error) {
+	if token != "test-token" {
+		return "", errors.New("wrong token")
+	}
+	if args[1] == "user" {
+		return f.reviewer, nil
+	}
+	f.posts = append(f.posts, strings.Join(args, " "))
+	return "", f.postErr
+}
+
+func (f *fake) world() *world { return &world{run: f.run, ghAs: f.ghAs} }
 
 // realWorld runs git for real, for tests of the scan alone.
 func realWorld() *world { return &world{run: execRun} }
@@ -393,6 +431,68 @@ func TestOutputErrorKeepsState(t *testing.T) {
 	}
 }
 
+func TestApprovalStartReplay(t *testing.T) {
+	f := setup(t)
+	f.origin = "git@github.com:team/app.git"
+	f.repos = f.repos[1:2]
+	f.repos[0].Autonomy = "automerge"
+	c := cfg(t, approveConfig)
+	saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
+	st, err := loadState()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Hagos sees the line, but the round never reaches its final save.
+	var line, log bytes.Buffer
+	r := round{w: f.world(), cfg: c, st: st, out: json.NewEncoder(io.MultiWriter(&line, brokenWriter{})), log: &log}
+	if err := r.run(t.Context()); !errors.Is(err, errOutput) {
+		t.Fatalf("output: %v, %s", err, log.String())
+	}
+	var first start
+	if err := json.Unmarshal(line.Bytes(), &first); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := loadState()
+	if err != nil || first.Branch == "" || saved.Reviews[first.Branch].App != first.Repo ||
+		saved.Versions["@devmoods/ui"] != "2.23.0" || len(saved.Consumers) != 0 {
+		t.Fatalf("after interruption: %v, %v, %v", first.Branch, saved, err)
+	}
+
+	f.pulls = []string{`{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[]}}}}`}
+	starts, _, err := runRound(t, f, c)
+	if err != nil || len(starts) != 1 || starts[0].Key != first.Key || starts[0].Branch != first.Branch {
+		t.Fatalf("replay of %s: %v, %v", first.Branch, starts, err)
+	}
+	after, err := loadState()
+	if err != nil || len(after.Reviews) != 1 || !after.Reviews[first.Branch].Started.Equal(saved.Reviews[first.Branch].Started) ||
+		after.Versions["@devmoods/ui"] != "2.24.0" || !after.Consumers["@devmoods/ui"][first.Repo] {
+		t.Fatalf("after replay: %v, %v", after, err)
+	}
+}
+
+func TestApprovalStartNeedsState(t *testing.T) {
+	// A file in place of the state directory prevents a save.
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HAGOS_PLUGIN_STATE", blocked)
+	f := &fake{origin: "git@github.com:team/app.git"}
+	var out bytes.Buffer
+	r := round{w: f.world(), st: &state{}, cfg: cfg(t, approveConfig), log: io.Discard, out: json.NewEncoder(&out)}
+	app := repo{Name: "delemarked", Autonomy: "automerge"}
+	ups := []upgrade{{pkg: "@devmoods/ui", Version: "2.24.0"}}
+
+	if err := r.start(t.Context(), app, ups); err == nil || !strings.Contains(err.Error(), "cannot save") || out.Len() != 0 {
+		t.Fatalf("unrecorded start: %v, %s", err, out.String())
+	}
+	r.dryRun = true
+	if err := r.start(t.Context(), app, ups); err != nil || out.Len() != 0 {
+		t.Fatalf("preview should not save or start work: %v, %s", err, out.String())
+	}
+}
+
 // check says what it would do, prints no work and saves nothing.
 func TestCheckStartsNothing(t *testing.T) {
 	f := setup(t)
@@ -462,6 +562,7 @@ func TestLoadConfig(t *testing.T) {
 }
 
 func TestWatchNeedsPackages(t *testing.T) {
+	t.Setenv("HAGOS_PLUGIN_ON", "")
 	t.Setenv("HAGOS_PLUGIN_CONFIG", `{}`)
 	err := run(context.Background(), (&fake{}).world(), []string{"watch"}, &bytes.Buffer{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "no packages") {
@@ -900,6 +1001,35 @@ func TestCatchUpAfterUpgrade(t *testing.T) {
 	starts, log, err = runRound(t, f, c)
 	if err != nil || len(starts) != 0 {
 		t.Errorf("second round = %+v, %v\n%s", starts, err, log)
+	}
+}
+
+func TestStandaloneCatchUpTracksApproval(t *testing.T) {
+	f := setup(t)
+	f.origin = "git@github.com:team/app.git"
+	app := writeRepo(t, t.TempDir(), "delemarked", map[string]string{
+		"phone/package.json": `{"dependencies":{"@devmoods/ui":"2.23.0"}}`,
+	})
+	app.Autonomy = "automerge"
+	f.repos = []repo{app}
+	c := cfg(t, approveConfig)
+	saveVersions(t, map[string]string{"@devmoods/ui": "2.24.0"})
+
+	starts, log, err := runRound(t, f, c)
+	if err != nil || len(starts) != 1 || starts[0].Branch == "" || !strings.Contains(log, "catching up") {
+		t.Fatalf("catch-up: %v, %v\n%s", starts, err, log)
+	}
+	branch := starts[0].Branch
+
+	// With no new release, still look for the PR without starting another agent.
+	f.pulls = []string{`{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[]}}}}`}
+	starts, log, err = runRound(t, f, c)
+	if err != nil || len(starts) != 0 || !strings.Contains(log, branch+": waiting for a PR") {
+		t.Fatalf("next poll: %v, %v\n%s", starts, err, log)
+	}
+	st, err := loadState()
+	if err != nil || !st.Consumers["@devmoods/ui"][app.Name] || st.Reviews[branch].Packages["@devmoods/ui"] != "2.24.0" {
+		t.Fatalf("tracking: %v, %v", st, err)
 	}
 }
 

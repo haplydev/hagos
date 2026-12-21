@@ -22,7 +22,7 @@ A plugin can do four things:
 - [Whiteboard](#whiteboard) — explain a branch's change on Whiteboard
 - [Renovate](#renovate) — fix, approve and review Renovate PRs
 - [Autopilot](#autopilot) — answer routine stops and judge `plan_gate` plans
-- [Ripple](#ripple) — upgrade apps when your npm libraries publish a new version
+- [Ripple](#ripple) — upgrade apps and optionally approve trusted npm updates
 - [Lessons](#lessons) — turn recurring review findings and corrections into checks and rules
 - [Budget](#budget) — pause loops near plan limits and alert on expensive worktrees
 - [Inbox](#inbox) — start work on GitHub issues by label or assignment
@@ -172,6 +172,7 @@ packages = ["@devmoods/*"]                        # names, or @scope/*: each pac
 repos = ["delemarked", "asset-management"]        # only these apps; default every repo Hagos knows
 poll = 600                                        # seconds between looks at npm; the default
 ship = false                                      # like --ship
+# approve_as = "hagos-bot"                        # optional second gh login, off by default
 ```
 
 - Every 10 minutes Ripple asks npm (`npm view`, so your `.npmrc` counts) for the `latest` version of the packages you name and the ones your apps use in each scope. The first successful poll for a package records its version and the repos using it. The next release starts work.
@@ -186,6 +187,24 @@ ship = false                                      # like --ship
 - `hagos plugin ripple check` lists matching dependencies by repo, version spec and file, even between releases. It previews the next poll, including catch-up work, without starting agents or saving state. Try it with `on = false` before turning Ripple on. With `@scope/*` and no `repos`, a library used in many repos can start many agents. Renovate may open a PR for the same version. Tell it to leave your own scope alone if the agents should do it.
 
 Put `[plugins.ripple]` in one machine's own config only, or each machine starts the agents.
+
+### Approve trusted Ripple upgrades
+
+If reviewplease leaves a comment because the PR changes dependencies, Ripple can supply the approving review. It never merges a PR itself. The repo's [auto merge](shipping-and-reviews.md#auto-merge) settings and GitHub branch rules still apply.
+
+1. Choose a separate GitHub account with write access to the apps. [Authors cannot approve their own PRs](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews). On the machine running Ripple, sign in to the reviewer account with `gh auth login --hostname github.com`, then switch back with `gh auth switch --hostname github.com --user YOUR_LOGIN`. Keep your own account active. Ripple gets the reviewer's token with [`gh auth token --user`](https://cli.github.com/manual/gh_auth_token) and uses it only for that account's calls.
+2. Set `approve_as` to the second login in `[plugins.ripple]`. Only include packages and scopes you trust in `packages`, and use `repos` to limit the apps. Both the repo and the worktree need `autonomy = "automerge"`. On the default branch, enable [Dismiss stale pull request approvals when new commits are pushed](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) in classic protection or an active ruleset.
+3. Run `hagos plugin ripple doctor` to check the logins and the default branch rules of eligible apps. For apps at `local`, `draft` or `pr`, doctor reports that Ripple skips approvals and the check passes. `hagos plugin ripple check` previews upgrade starts and pending approvals without posting. The watch log reports why each branch is waiting on the first poll and whenever the reason changes. It stays quiet while GitHub shows the PR as approved.
+
+Only new starts with approvals enabled qualify. Before asking Hagos to start an eligible upgrade, Ripple saves the app, a fresh `ripple/upgrade-…` branch and the exact versions outside the worktree. If the watcher stops mid-round, it reuses the recorded branch when retrying the same upgrade.
+
+On each poll Ripple checks the PR against that record and the current config. If the app disappears from `hagos repos` or its autonomy falls below `automerge`, Ripple waits and checks again. It drops upgrades excluded by `repos` or `packages`, closed and merged PRs, starts with no PR after a day and records older than 30 days.
+
+- The PR must be yours, from that branch in the same repo to the default branch, ready for review and still waiting for approval. Checks on the head commit must be green, with no outstanding requests for changes or unresolved review threads. Ripple does not wait for a specific bot to comment.
+- The worktree must be clean, with its latest non-merge commit at the PR head. Ripple checks the committed diff. Only version bumps to the requested versions in existing `package.json` files (exact, `^` or `~`) and edits to existing npm, pnpm, Yarn or Bun text lockfiles in the same directory or a parent directory qualify. App code, scripts, unrelated manifest changes and lockfile-only PRs need a person.
+- Ripple checks added lockfile lines for Git and local sources such as `github:`, `file:`, `link:`, Yarn’s [`exec:` protocol](https://yarnpkg.com/protocol/exec) and pnpm directory resolutions. Those changes, escaped text and unrecognized URLs need a person. Ripple accepts HTTPS downloads in `resolved`, `tarball` or Bun package entries only when the same lockfile already used that download host and port. **You still trust transitive dependency changes.** The line check does not verify package contents or reconstruct the dependency graph.
+- Ripple checks the base branch rules when it inspects the PR and again before submitting a [review tied to the inspected commit](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request). It skips approval if it cannot confirm stale approvals will be dismissed. If that login already reviewed the commit, it leaves any further approvals to others.
+- A push can land while GitHub processes the review. After posting, Ripple reads the PR again. If the PR changed or Ripple cannot verify the commit, the watch log warns you to check the review on GitHub. Ripple cannot prevent a concurrent push and does not withdraw the review.
 
 ## Lessons
 

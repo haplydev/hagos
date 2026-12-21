@@ -5,16 +5,45 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
+	"time"
 )
 
 // state remembers the latest npm version and the apps we have already
-// considered for it, plus upgrades waiting for earlier ripple work.
+// considered for it, plus pending upgrades and branches tracked for review.
 type state struct {
 	Versions map[string]string `json:"versions"`
 	// Package → app → already considered. A false entry defers the
 	// migration check until that app can be scanned. Absent apps are new.
 	Consumers map[string]map[string]bool      `json:"consumers,omitempty"`
 	Pending   map[string]map[string]pendingUp `json:"pending,omitempty"` // app → package → upgrade
+	Reviews   map[string]reviewTask           `json:"reviews,omitempty"` // branch → upgrade started by this watcher
+}
+
+// A worktree can write its own labels. Keep the actual request here,
+// outside the worktree, including packages that did not fit the label.
+type reviewTask struct {
+	App      string            `json:"app"`
+	GitHub   string            `json:"github"`
+	Packages map[string]string `json:"packages"`
+	Started  time.Time         `json:"started"`
+}
+
+// Only one watch may start upgrades or submit reviews at a time. The OS
+// releases the directory lock even if the watcher is killed.
+func lockWatch() (*os.File, error) {
+	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
+		return nil, err
+	}
+	dir, err := os.Open(stateDir())
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		dir.Close()
+		return nil, fmt.Errorf("cannot lock ripple state (another watch running?): %w", err)
+	}
+	return dir, nil
 }
 
 // pendingUp is an upgrade an app has not got yet. It keeps what npm said,

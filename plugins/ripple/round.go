@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ type start struct {
 	Start  string            `json:"start"`
 	Key    string            `json:"key"`
 	Repo   string            `json:"repo"`
+	Branch string            `json:"branch,omitempty"`
 	Ship   bool              `json:"ship,omitempty"`
 	Labels map[string]string `json:"labels"`
 }
@@ -28,6 +30,12 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 	if len(cfg.Packages) == 0 {
 		return errNoPackages
 	}
+	lock, err := lockWatch()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
 	fmt.Fprintf(log, "following %s on npm every %ds\n", strings.Join(cfg.Packages, ", "), cfg.Poll)
 	enc := json.NewEncoder(out)
 	for {
@@ -114,7 +122,9 @@ func (r *round) run(ctx context.Context) error {
 	}
 
 	apps := watched(uses, r.cfg)
-	before := maps.Clone(r.st.Versions)
+	// An approval branch is saved before its start is printed. Keep the
+	// previous poll's versions and consumers on disk until all starts succeed.
+	versions := maps.Clone(r.st.Versions)
 	consumers := map[string]map[string]bool{}
 	fresh := map[string]bool{} // app+" "+pkg added this round
 	for _, pkg := range slices.Sorted(maps.Keys(apps)) {
@@ -127,8 +137,9 @@ func (r *round) run(ctx context.Context) error {
 			consumers[pkg] = r.st.Consumers[pkg] // retry new consumers next time
 			continue
 		}
-		consumers[pkg] = r.consider(pkg, rel, apps[pkg], fresh)
+		consumers[pkg] = r.consider(pkg, rel, apps[pkg], fresh, versions)
 	}
+	r.approvals(ctx, byName)
 	if err := r.startPending(ctx, byName, fresh); err != nil {
 		return err
 	}
@@ -141,9 +152,9 @@ func (r *round) run(ctx context.Context) error {
 
 	// Remember the baseline even for apps we couldn't scan. When a new
 	// release arrives, leave them out so they can catch up on recovery.
-	for pkg, v := range r.st.Versions {
-		_, seen := parseVersion(before[pkg])
-		if !r.cfg.follows(pkg) || (seen && v != before[pkg]) {
+	for pkg, v := range versions {
+		_, seen := parseVersion(r.st.Versions[pkg])
+		if !r.cfg.follows(pkg) || (seen && v != r.st.Versions[pkg]) {
 			continue
 		}
 		if _, polled := consumers[pkg]; !polled {
@@ -166,8 +177,8 @@ func (r *round) run(ctx context.Context) error {
 		}
 	}
 
-	// Only now: a crash before this starts the same work again next time,
-	// and Hagos skips what it started already (the key).
+	// After a crash Hagos skips replayed keys and Ripple reuses their branches.
+	r.st.Versions = versions
 	r.st.Consumers = consumers
 	return r.st.save()
 }
@@ -186,7 +197,7 @@ func (r *round) showUses(u use) {
 
 // consider records which apps saw this release. A package's first poll
 // sets a baseline. A later poll can find an app that missed the release.
-func (r *round) consider(pkg string, rel release, apps []use, fresh map[string]bool) map[string]bool {
+func (r *round) consider(pkg string, rel release, apps []use, fresh map[string]bool, versions map[string]string) map[string]bool {
 	current := map[string]bool{}
 	for _, u := range apps {
 		current[u.Name] = true
@@ -199,14 +210,14 @@ func (r *round) consider(pkg string, rel release, apps []use, fresh map[string]b
 	switch {
 	case !ok:
 		r.skipf("%s: %s on npm; noted, an agent starts with the next version", pkg, rel.Version)
-		r.st.Versions[pkg] = rel.Version
+		versions[pkg] = rel.Version
 		return current
 	case latest.less(seen):
 		r.skipf("%s: %s on npm is older than %s", pkg, rel.Version, seen)
 		return previous
 	case newRelease:
 		r.logf("%s: new version %s (was %s)", pkg, rel.Version, seen)
-		r.st.Versions[pkg] = rel.Version
+		versions[pkg] = rel.Version
 	default:
 		r.skipf("%s: %s on npm, no new version", pkg, rel.Version)
 	}
@@ -325,7 +336,7 @@ func (r *round) startPending(ctx context.Context, apps map[string]use, fresh map
 		if len(ups) == 0 {
 			continue
 		}
-		if err := r.start(ctx, app, ups); err != nil {
+		if err := r.start(ctx, u.repo, ups); err != nil {
 			return err
 		}
 		for _, up := range ups {
@@ -364,17 +375,24 @@ func watched(uses []use, cfg config) map[string][]use {
 // labelMax is how long a label may be (Hagos takes 200 bytes).
 const labelMax = 200
 
-// start prints the start of one agent in app, for all its upgrades.
-func (r *round) start(ctx context.Context, app string, ups []upgrade) error {
-	var names []string
-	for _, up := range ups {
-		names = append(names, up.pkg+"@"+up.Version)
-	}
+func rippleLabel(names []string) string {
 	label := strings.Join(names, ",")
 	if len(label) > labelMax {
 		label = names[0] + fmt.Sprintf(",+%d more", len(names)-1)
 		label = label[:min(len(label), labelMax)] // npm names are ASCII
 	}
+	return label
+}
+
+// start prints the start of one agent in app, for all its upgrades.
+func (r *round) start(ctx context.Context, repo repo, ups []upgrade) error {
+	app := repo.Name
+	var names []string
+	for _, up := range ups {
+		names = append(names, up.pkg+"@"+up.Version)
+	}
+	label := rippleLabel(names)
+
 	s := start{
 		Start:  r.prompt(ctx, ups),
 		Key:    "ripple " + app + " " + strings.Join(names, " "),
@@ -382,15 +400,56 @@ func (r *round) start(ctx context.Context, app string, ups []upgrade) error {
 		Ship:   r.cfg.Ship,
 		Labels: map[string]string{"ripple": label},
 	}
+
+	if r.cfg.ApproveAs != "" {
+		gh := r.w.origin(ctx, repo.Path)
+		switch {
+		case repo.Autonomy != "automerge":
+			r.logf("%s: no approval, autonomy = %q (needs automerge)", app, repo.Autonomy)
+		case gh == "":
+			r.logf("%s: no approval, cannot identify origin on github.com", app)
+		default:
+			s.Branch = r.st.reviewBranch(app, gh, ups)
+		}
+	}
+
 	if r.dryRun {
 		r.logf("%s: would start an agent (ripple=%s): %s", app, label, s.Start)
 		return nil
+	}
+	if s.Branch != "" {
+		// Hagos may accept the line even if this round never finishes.
+		// Save the branch while the upgrade is still pending for replay.
+		if err := r.st.save(); err != nil {
+			return fmt.Errorf("%s: cannot save the Ripple approval branch before starting: %w", app, err)
+		}
 	}
 	r.logf("%s: start an agent for %s", app, strings.Join(names, ", "))
 	if err := r.out.Encode(s); err != nil {
 		return fmt.Errorf("%w: %v", errOutput, err)
 	}
 	return nil
+}
+
+// Reuse the original random branch when replaying the same app and
+// package versions. Hagos starts only the first line for that key.
+func (st *state) reviewBranch(app, gh string, ups []upgrade) string {
+	packages := make(map[string]string, len(ups))
+	for _, up := range ups {
+		packages[up.pkg] = up.Version
+	}
+	for branch, task := range st.Reviews {
+		if task.App == app && strings.EqualFold(task.GitHub, gh) && maps.Equal(task.Packages, packages) {
+			return branch
+		}
+	}
+
+	if st.Reviews == nil {
+		st.Reviews = map[string]reviewTask{}
+	}
+	branch := "ripple/upgrade-" + strings.ToLower(rand.Text()[:16])
+	st.Reviews[branch] = reviewTask{App: app, GitHub: gh, Started: time.Now(), Packages: packages}
+	return branch
 }
 
 // prompt is the task for the app's agent. Everything in it comes from

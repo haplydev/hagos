@@ -22,9 +22,9 @@ import (
 
 const usage = `hagos-ripple: the hagos plugin that carries a library change over to the apps that use it
 
-  hagos-ripple check     list dependencies by repo and file and preview upgrades (starts nothing)
-  hagos-ripple doctor    check npm, Hagos and the config
-  hagos-ripple watch     look for new versions and apps every poll seconds (the watch service runs it)
+  hagos-ripple check     list dependencies by repo and file, preview upgrades and approvals
+  hagos-ripple doctor    check npm, Hagos, the config, approval account and branch rules
+  hagos-ripple watch     check for new versions, new apps and approvals every poll seconds
   hagos-ripple describe  what this plugin can do
 
 Run them as hagos plugin ripple <command>. Turn it on in
@@ -35,18 +35,24 @@ Run them as hagos plugin ripple <command>. Turn it on in
   repos = []                   # only these apps (names as hagos repos shows them); default all
   poll = 600                   # seconds between looks at npm; default 600
   ship = false                 # like --ship
+  # approve_as = "hagos-bot"   # separate gh login for trusted upgrades, off by default
 
 Ripple reads tracked package.json files in the root, declared workspaces
 and standalone projects up to four folders down. The first poll for each
 package records its version. Apps discovered later catch up if behind.
+The check command starts no agents and posts no approvals.
+
+Approvals need autonomy = "automerge" and a branch rule that dismisses
+stale approvals on push. See docs/plugins.md for the rules.
 `
 
 // config is [plugins.ripple], which Hagos gives as JSON.
 type config struct {
-	Packages []string `json:"packages"` // names, or @scope/*
-	Repos    []string `json:"repos"`    // only these apps; empty is all
-	Poll     int      `json:"poll"`     // seconds between rounds
-	Ship     bool     `json:"ship"`
+	Packages  []string `json:"packages"` // names, or @scope/*
+	Repos     []string `json:"repos"`    // only these apps; empty is all
+	Poll      int      `json:"poll"`     // seconds between rounds
+	Ship      bool     `json:"ship"`
+	ApproveAs string   `json:"approve_as"` // separate GitHub login, empty disables approvals
 }
 
 // npmNameRe is an npm package name, scoped or not. Names go into the
@@ -54,6 +60,7 @@ type config struct {
 var (
 	npmNameRe  = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$`)
 	npmScopeRe = regexp.MustCompile(`^@[a-z0-9][a-z0-9._~-]*/\*$`)
+	loginRe    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$`)
 )
 
 func loadConfig() (config, error) {
@@ -82,6 +89,10 @@ func loadConfig() (config, error) {
 		}
 	}
 	c.Repos = repos
+	c.ApproveAs = strings.TrimSpace(c.ApproveAs)
+	if c.ApproveAs != "" && !loginRe.MatchString(c.ApproveAs) {
+		return c, fmt.Errorf("approve_as: use the GitHub login of a separate reviewer account")
+	}
 	if c.Poll <= 0 {
 		c.Poll = 600
 	}
@@ -138,6 +149,9 @@ func run(ctx context.Context, w *world, args []string, stdout, stderr io.Writer)
 	case "describe":
 		return json.NewEncoder(stdout).Encode(map[string]any{"hooks": []string{"watch", "doctor"}})
 	case "watch":
+		if os.Getenv("HAGOS_PLUGIN_ON") == "false" {
+			return fmt.Errorf("ripple is off: enable [plugins.ripple] to watch, or use hagos plugin ripple check")
+		}
 		return watch(ctx, w, cfg, stdout, stderr)
 	case "check":
 		if len(cfg.Packages) == 0 {
@@ -197,6 +211,7 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	if len(cfg.Packages) > 0 {
 		uses := w.scanRepos(ctx, repos, cfg)
 		apps := 0
+		var reviewApps []repo
 		for _, u := range uses {
 			if !cfg.app(u.Name) {
 				continue
@@ -207,11 +222,32 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 			if u.err != nil {
 				lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: cannot scan: %v", u.Name, u.err)})
 			}
-			if len(u.Deps) > 0 {
-				apps++
+			if len(u.Deps) == 0 {
+				continue
+			}
+			apps++
+			if cfg.ApproveAs == "" {
+				continue
+			}
+			switch u.Autonomy {
+			case "automerge":
+				reviewApps = append(reviewApps, u.repo)
+			case "local", "draft", "pr":
+				lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("%s: skipping approvals at autonomy = %q (needs automerge)", u.Name, u.Autonomy)})
+			default:
+				lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: unrecognized repo autonomy %q", u.Name, u.Autonomy),
+					Fix: "check the repo's autonomy setting and update Hagos if hagos repos -o json omits it"})
 			}
 		}
 		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("follows %d packages, used by %d apps", len(watched(uses, cfg)), apps)})
+		lines = append(lines, w.doctorRules(ctx, reviewApps)...)
+	}
+	if cfg.ApproveAs != "" {
+		if _, err := w.reviewer(ctx, cfg.ApproveAs); err != nil {
+			lines = append(lines, doctorLine{Text: err.Error(), Fix: "check gh auth status for github.com and set approve_as to a separate login with write access"})
+		} else {
+			lines = append(lines, doctorLine{OK: true, Text: "reviews trusted upgrades as " + cfg.ApproveAs})
+		}
 	}
 	return lines
 }
