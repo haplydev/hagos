@@ -1,6 +1,6 @@
 // Command hagos-ripple is the hagos plugin that carries a library
 // change over to the apps that use it. It looks for new versions of the npm
-// packages you name, finds the repos whose package.json uses them, and
+// packages you name, finds the repos whose projects use them, and
 // starts one agent per app to upgrade, read what changed, and fix what
 // breaks. It talks to Hagos as docs/plugins-plan.md says, and does not
 // import Hagos.
@@ -22,9 +22,9 @@ import (
 
 const usage = `hagos-ripple: the hagos plugin that carries a library change over to the apps that use it
 
-  hagos-ripple check     preview upgrades and approvals (starts and posts nothing)
+  hagos-ripple check     list dependencies by repo and file, preview upgrades and approvals
   hagos-ripple doctor    check npm, Hagos, the config, approval account and branch rules
-  hagos-ripple watch     look for new versions and handle approvals every poll seconds
+  hagos-ripple watch     check for new versions, new apps and approvals every poll seconds
   hagos-ripple describe  what this plugin can do
 
 Run them as hagos plugin ripple <command>. Turn it on in
@@ -36,6 +36,11 @@ Run them as hagos plugin ripple <command>. Turn it on in
   poll = 600                   # seconds between looks at npm; default 600
   ship = false                 # like --ship
   # approve_as = "hagos-bot"   # separate gh login for trusted upgrades, off by default
+
+Ripple reads tracked package.json files in the root, declared workspaces
+and standalone projects up to four folders down. The first poll for each
+package records its version. Apps discovered later catch up if behind.
+The check command starts no agents and posts no approvals.
 
 Approvals need autonomy = "automerge" and a branch rule that dismisses
 stale approvals on push. See docs/plugins.md for the rules.
@@ -208,7 +213,16 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 		apps := 0
 		var reviewApps []repo
 		for _, u := range uses {
-			if len(u.Deps) == 0 || !cfg.app(u.Name) {
+			if !cfg.app(u.Name) {
+				continue
+			}
+			for _, msg := range u.skipped {
+				lines = append(lines, doctorLine{Text: u.Name + ": " + msg})
+			}
+			if u.err != nil {
+				lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: cannot scan: %v", u.Name, u.err)})
+			}
+			if len(u.Deps) == 0 {
 				continue
 			}
 			apps++

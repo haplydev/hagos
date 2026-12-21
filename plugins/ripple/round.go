@@ -58,8 +58,8 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 	}
 }
 
-// round looks at npm once, and starts an agent in each app that uses a
-// package with a new version.
+// round checks npm once and starts upgrades for new releases and newly
+// discovered consumers.
 type round struct {
 	w      *world
 	cfg    config
@@ -102,70 +102,170 @@ func (r *round) run(ctx context.Context) error {
 	uses := r.w.scanRepos(ctx, repos, r.cfg)
 	slices.SortFunc(uses, func(a, b use) int { return strings.Compare(a.Name, b.Name) })
 
-	// New versions on npm.
-	found := map[string]pendingUp{}
-	for _, pkg := range slices.Sorted(maps.Keys(watched(uses, r.cfg))) {
+	byName := map[string]use{}
+	var failed []string
+	for _, u := range uses {
+		byName[u.Name] = u
+		for _, msg := range u.skipped {
+			r.skipf("%s: %s", u.Name, msg)
+		}
+		if u.err != nil {
+			r.logf("%s: cannot scan, will retry next poll: %v", u.Name, u.err)
+			if r.cfg.app(u.Name) {
+				failed = append(failed, u.Name)
+			}
+			continue
+		}
+		if r.dryRun {
+			r.showUses(u)
+		}
+	}
+
+	apps := watched(uses, r.cfg)
+	// An approval branch is saved before its start is printed. Keep the
+	// previous poll's versions and consumers on disk until all starts succeed.
+	versions := maps.Clone(r.st.Versions)
+	consumers := map[string]map[string]bool{}
+	fresh := map[string]bool{} // app+" "+pkg added this round
+	for _, pkg := range slices.Sorted(maps.Keys(apps)) {
 		rel, err := r.w.npmRelease(ctx, pkg, "latest")
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			r.logf("%s: %v", pkg, err) // the other packages still get their turn
+			r.logf("%s: %v", pkg, err)
+			consumers[pkg] = r.st.Consumers[pkg] // retry new consumers next time
 			continue
 		}
-		latest, _ := parseVersion(rel.Version)
-		seen, ok := parseVersion(r.st.Versions[pkg])
-		switch {
-		case !ok:
-			// The first look: what is on npm now is old news.
-			r.skipf("%s: %s on npm; noted, an agent starts with the next version", pkg, rel.Version)
-			r.st.Versions[pkg] = rel.Version
-		case !seen.less(latest):
-			r.skipf("%s: %s on npm, no new version", pkg, rel.Version)
-		default:
-			r.logf("%s: new version %s (was %s)", pkg, rel.Version, seen)
-			found[pkg] = pendingUp{Version: rel.Version, From: seen.String(), GitHead: rel.GitHead, GitHub: rel.GitHub}
-		}
-	}
-
-	// Each app that uses one gets it, now or when its earlier ripple work
-	// for that package is done.
-	fresh := map[string]bool{} // app+" "+pkg added this round
-	byName := map[string]use{}
-	for _, u := range uses {
-		byName[u.Name] = u
-		for _, pkg := range slices.Sorted(maps.Keys(u.Deps)) {
-			n, ok := found[pkg]
-			switch {
-			case !ok:
-				continue
-			case !r.cfg.app(u.Name):
-				r.skipf("%s: uses %s, but is not in repos", u.Name, pkg)
-				continue
-			}
-			latest, _ := parseVersion(n.Version)
-			if have, ok := specVersion(u.Deps[pkg]); ok && !have.less(latest) {
-				r.skipf("%s: has %s %s already", u.Name, pkg, u.Deps[pkg])
-				continue
-			}
-			r.st.want(u.Name, pkg, n)
-			fresh[u.Name+" "+pkg] = true
-		}
+		consumers[pkg] = r.consider(pkg, rel, apps[pkg], fresh, versions)
 	}
 	r.approvals(ctx, byName)
 	if err := r.startPending(ctx, byName, fresh); err != nil {
 		return err
 	}
-
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if r.dryRun {
 		return nil
 	}
-	// Advance versions only after printing every start. After a crash
-	// Hagos skips replayed keys, and we still know their original branches.
-	for pkg, n := range found {
-		r.st.Versions[pkg] = n.Version
+
+	// Remember the baseline even for apps we couldn't scan. When a new
+	// release arrives, leave them out so they can catch up on recovery.
+	for pkg, v := range versions {
+		_, seen := parseVersion(r.st.Versions[pkg])
+		if !r.cfg.follows(pkg) || (seen && v != r.st.Versions[pkg]) {
+			continue
+		}
+		if _, polled := consumers[pkg]; !polled {
+			consumers[pkg] = map[string]bool{} // last visible app in a scope went away
+		}
+		if consumers[pkg] == nil {
+			continue // npm failed and there is no consumer history yet
+		}
+		previous := r.st.Consumers[pkg]
+		for _, app := range failed {
+			handled, recorded := previous[app]
+			switch {
+			case !seen:
+				consumers[pkg][app] = true // the first poll is quiet for every app
+			case previous == nil:
+				consumers[pkg][app] = false // defer the old scanner check
+			case recorded:
+				consumers[pkg][app] = handled
+			}
+		}
 	}
+
+	// After a crash Hagos skips replayed keys and Ripple reuses their branches.
+	r.st.Versions = versions
+	r.st.Consumers = consumers
 	return r.st.save()
+}
+
+func (r *round) showUses(u use) {
+	suffix := ""
+	if !r.cfg.app(u.Name) {
+		suffix = " (not in repos)"
+	}
+	for _, pkg := range slices.Sorted(maps.Keys(u.sources)) {
+		for _, d := range u.sources[pkg] {
+			r.logf("%s: uses %s %q in %q%s", u.Name, pkg, d.spec, d.file, suffix)
+		}
+	}
+}
+
+// consider records which apps saw this release. A package's first poll
+// sets a baseline. A later poll can find an app that missed the release.
+func (r *round) consider(pkg string, rel release, apps []use, fresh map[string]bool, versions map[string]string) map[string]bool {
+	current := map[string]bool{}
+	for _, u := range apps {
+		current[u.Name] = true
+	}
+
+	latest, _ := parseVersion(rel.Version)
+	seen, ok := parseVersion(r.st.Versions[pkg])
+	previous := r.st.Consumers[pkg]
+	newRelease := seen.less(latest)
+	switch {
+	case !ok:
+		r.skipf("%s: %s on npm; noted, an agent starts with the next version", pkg, rel.Version)
+		versions[pkg] = rel.Version
+		return current
+	case latest.less(seen):
+		r.skipf("%s: %s on npm is older than %s", pkg, rel.Version, seen)
+		return previous
+	case newRelease:
+		r.logf("%s: new version %s (was %s)", pkg, rel.Version, seen)
+		versions[pkg] = rel.Version
+	default:
+		r.skipf("%s: %s on npm, no new version", pkg, rel.Version)
+	}
+
+	for _, u := range apps {
+		have, known := specVersion(u.Deps[pkg])
+		if known && !have.less(latest) {
+			r.skipf("%s: has %s %s already", u.Name, pkg, have)
+			continue
+		}
+
+		from := seen.String()
+		if !newRelease {
+			// An older pending upgrade can predate a failed scan. Replace
+			// it with the release the app missed while it was unavailable.
+			handled, recorded := previous[u.Name]
+			if handled || r.st.Pending[u.Name][pkg].Version == rel.Version {
+				continue
+			}
+			if (previous == nil || recorded) && u.previouslyBehind(pkg, latest) {
+				continue
+			}
+			if !known {
+				r.skipf("%s: cannot tell whether %s %q needs to catch up", u.Name, pkg, u.Deps[pkg])
+				continue
+			}
+			from = have.String()
+			r.logf("%s: newly discovered, catching up on %s %s", u.Name, pkg, rel.Version)
+		}
+
+		r.st.want(u.Name, pkg, pendingUp{Version: rel.Version, From: from, GitHead: rel.GitHead, GitHub: rel.GitHub})
+		fresh[u.Name+" "+pkg] = true
+	}
+	return current
+}
+
+// Older state files only tracked versions. Avoid replaying upgrades the
+// old scanner would have requested for the root or its workspaces.
+func (u use) previouslyBehind(pkg string, latest version) bool {
+	for _, d := range u.sources[pkg] {
+		if d.standalone {
+			continue
+		}
+		if v, ok := specVersion(d.spec); !ok || v.less(latest) {
+			return true
+		}
+	}
+	return false
 }
 
 // startPending starts the upgrades that wait, in each app whose earlier
@@ -185,6 +285,8 @@ func (r *round) startPending(ctx context.Context, apps map[string]use, fresh map
 		for _, pkg := range slices.Sorted(maps.Keys(r.st.Pending[app])) {
 			p := r.st.Pending[app][pkg]
 			switch {
+			case u.err != nil && r.cfg.app(app) && r.cfg.follows(pkg):
+				continue // keep it until the scan succeeds
 			case !known || !r.cfg.app(app) || u.Deps[pkg] == "":
 				r.logf("%s: no longer uses %s (or is not in repos); %s is dropped", app, pkg, p.Version)
 				r.st.done(app, pkg)
@@ -210,6 +312,10 @@ func (r *round) startPending(ctx context.Context, apps map[string]use, fresh map
 			r.logf("%s: %v (going on with what origin had)", app, err)
 		} else {
 			u = r.w.scan(ctx, u.repo, r.cfg)
+			if u.err != nil {
+				r.logf("%s: cannot scan after fetch, will retry next poll: %v", app, u.err)
+				continue
+			}
 		}
 		var ups []upgrade
 		for _, pkg := range ready {
@@ -247,19 +353,19 @@ func (p pendingUp) valid() bool {
 	return okV && okF && (p.GitHead == "" || shaRe.MatchString(p.GitHead)) && (p.GitHub == "" || githubRepo(p.GitHub) == p.GitHub)
 }
 
-// watched is the packages to ask npm about: the ones the config names,
-// and each one of a scope that an app uses.
-func watched(uses []use, cfg config) map[string]bool {
-	pkgs := map[string]bool{}
+// watched groups eligible apps by package. Always ask npm about packages
+// named explicitly, even when no apps use them yet.
+func watched(uses []use, cfg config) map[string][]use {
+	pkgs := map[string][]use{}
 	for _, p := range cfg.Packages {
 		if npmNameRe.MatchString(p) {
-			pkgs[p] = true
+			pkgs[p] = nil
 		}
 	}
 	for _, u := range uses {
 		if cfg.app(u.Name) {
 			for p := range u.Deps {
-				pkgs[p] = true
+				pkgs[p] = append(pkgs[p], u)
 			}
 		}
 	}
@@ -362,7 +468,7 @@ func (r *round) prompt(ctx context.Context, ups []upgrade) string {
 		}
 		libs = append(libs, up.pkg)
 	}
-	parts = append(parts, "Read what changed. Fix what breaks, and use the new things where they help.",
+	parts = append(parts, "Check every project in this repo that uses these packages. Read what changed. Fix what breaks, and use the new things where they help.",
 		fmt.Sprintf("If you find a bug in %s, fix it in the library: start work in its repo with Hagos, and do not work around it here.", strings.Join(libs, " or ")))
 	return strings.Join(parts, " ")
 }

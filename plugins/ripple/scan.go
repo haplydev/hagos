@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -11,13 +12,21 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // use is what one repo has of the packages we follow.
 type use struct {
 	repo
-	Own  map[string]bool   // packages the repo itself makes (a package.json's name)
-	Deps map[string]string // followed package → the version spec, from npm
+	Deps    map[string]string // followed package → oldest version spec in this repo
+	sources map[string][]dependency
+	skipped []string
+	err     error // an unavailable tree must not look like an empty repo
+}
+
+type dependency struct {
+	file, spec string
+	standalone bool // invisible to the old scanner, which needed a root package.json
 }
 
 // scanRepos reads each repo's package.json files.
@@ -29,13 +38,21 @@ func (w *world) scanRepos(ctx context.Context, repos []repo, cfg config) []use {
 	return uses
 }
 
-// scan reads the repo's package.json files: the root one and its
-// workspaces' (pnpm-workspace.yaml, or workspaces in package.json).
+// scan groups the repo's projects into one upgrade per package.
 func (w *world) scan(ctx context.Context, r repo, cfg config) use {
-	u := use{repo: r, Own: map[string]bool{}, Deps: map[string]string{}}
-	for _, m := range w.manifests(ctx, r.Path) {
+	u := use{repo: r, Deps: map[string]string{}, sources: map[string][]dependency{}}
+	src := &source{dir: r.Path}
+	ms, err := w.manifests(ctx, src)
+	u.skipped = src.skipped
+	if err != nil {
+		u.err = err
+		return u
+	}
+
+	own := map[string]bool{}
+	for _, m := range ms {
 		if m.Name != "" {
-			u.Own[m.Name] = true
+			own[m.Name] = true
 		}
 		for _, deps := range []map[string]string{m.Dependencies, m.DevDependencies, m.OptionalDependencies} {
 			for pkg, spec := range deps {
@@ -44,8 +61,7 @@ func (w *world) scan(ctx context.Context, r repo, cfg config) use {
 				if !npmNameRe.MatchString(pkg) || !cfg.follows(pkg) || !fromNpm(spec) {
 					continue
 				}
-				// Two workspaces with two versions: the oldest one says
-				// what needs the upgrade.
+				u.sources[pkg] = append(u.sources[pkg], dependency{m.file, spec, m.standalone})
 				if old, ok := u.Deps[pkg]; ok && !older(spec, old) {
 					continue
 				}
@@ -55,14 +71,17 @@ func (w *world) scan(ctx context.Context, r repo, cfg config) use {
 	}
 	// A library's own packages are not its dependencies, even when one of
 	// its workspaces uses another at a version.
-	for pkg := range u.Own {
+	for pkg := range own {
 		delete(u.Deps, pkg)
+		delete(u.sources, pkg)
 	}
 	return u
 }
 
 // manifest is the part of package.json we read.
 type manifest struct {
+	file                 string
+	standalone           bool
 	Name                 string            `json:"name"`
 	Dependencies         map[string]string `json:"dependencies"`
 	DevDependencies      map[string]string `json:"devDependencies"`
@@ -70,8 +89,8 @@ type manifest struct {
 	Workspaces           json.RawMessage   `json:"workspaces"`
 }
 
-// maxManifests is how many package.json files one repo may have, and
-// maxDepth how many folders ** in a workspace pattern stands for.
+// Bound the number of nested manifests and how many folders ** matches
+// in workspace patterns and in the search for standalone projects.
 const (
 	maxManifests = 200
 	maxDepth     = 4
@@ -91,15 +110,17 @@ var defaultRefs = []string{"origin/HEAD", "origin/main", "origin/master"}
 // source is where a repo's files are read: a commit of origin's default
 // branch, or the checkout when the repo has no origin.
 type source struct {
-	dir    string
-	commit string   // "" for the checkout
-	files  []string // the package.json and pnpm-workspace.yaml files in it, slash paths
+	dir     string
+	commit  string   // "" for the checkout
+	files   []string // the package.json and pnpm-workspace.yaml files in it, slash paths
+	skipped []string // diagnostics for unusable paths in the checkout
 }
 
 // manifests is the repo's package.json files that can be read, the root
 // one first. A commit already read is not read again: in a quiet round
 // that is one git call per repo.
-func (w *world) manifests(ctx context.Context, dir string) []manifest {
+func (w *world) manifests(ctx context.Context, src *source) ([]manifest, error) {
+	dir := src.dir
 	var commit string
 	for _, ref := range defaultRefs {
 		if out, err := w.run(ctx, dir, "", "git", "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
@@ -108,9 +129,9 @@ func (w *world) manifests(ctx context.Context, dir string) []manifest {
 		}
 	}
 	if c, ok := w.trees[dir]; ok && commit != "" && c.commit == commit {
-		return c.manifests
+		return c.manifests, nil
 	}
-	src := &source{dir: dir, commit: commit}
+	src.commit = commit
 	var out string
 	var err error
 	if commit != "" {
@@ -119,65 +140,153 @@ func (w *world) manifests(ctx context.Context, dir string) []manifest {
 		out, err = w.run(ctx, dir, "", "git", "ls-files", "-z")
 	}
 	if err != nil {
-		return nil // not a git repo: Hagos knows none of those
+		return nil, err
 	}
 	for p := range strings.SplitSeq(out, "\x00") {
-		if (path.Base(p) == "package.json" && !slices.Contains(strings.Split(p, "/"), "node_modules")) || p == "pnpm-workspace.yaml" {
-			src.files = append(src.files, p)
+		if path.Base(p) != "package.json" && p != "pnpm-workspace.yaml" {
+			continue
 		}
+		// git cat-file --batch reads one request per line.
+		if strings.ContainsAny(p, "\r\n") || slices.Contains(strings.Split(p, "/"), "node_modules") {
+			continue
+		}
+		src.files = append(src.files, p)
 	}
-	ms := w.readManifests(ctx, src)
+	ms, err := w.readManifests(ctx, src)
+	if err != nil {
+		return nil, err
+	}
 	if commit != "" {
 		if w.trees == nil {
 			w.trees = map[string]treeCache{}
 		}
 		w.trees[dir] = treeCache{commit: commit, manifests: ms}
 	}
-	return ms
+	return ms, nil
 }
 
-func (w *world) readManifests(ctx context.Context, src *source) []manifest {
-	if !slices.Contains(src.files, "package.json") {
-		return nil
-	}
-	first := w.read(ctx, src, []string{"package.json", "pnpm-workspace.yaml"})
-	var root manifest
-	if json.Unmarshal(first[0], &root) != nil {
-		return nil
-	}
-	list := []manifest{root}
-	var more []string
-	patterns := workspacePatterns(root, first[1])
+func (w *world) readManifests(ctx context.Context, src *source) ([]manifest, error) {
+	var top []string
 	for _, f := range src.files {
-		if f == "package.json" || path.Base(f) != "package.json" || len(more) >= maxManifests {
+		if !strings.Contains(f, "/") {
+			top = append(top, f)
+		}
+	}
+	first, err := w.read(ctx, src, top)
+	if err != nil {
+		return nil, err
+	}
+
+	var list []manifest
+	var root manifest
+	var yaml []byte
+	for i, data := range first {
+		if top[i] == "pnpm-workspace.yaml" {
+			yaml = data
+		} else if json.Unmarshal(data, &root) == nil {
+			root.file = top[i]
+			list = append(list, root)
+		} else {
+			root = manifest{}
+		}
+	}
+	patterns := workspacePatterns(root, yaml)
+
+	// Give declared workspaces first pick of the limit. Independent apps
+	// like phone/package.json need neither a root manifest nor a workspace.
+	var workspaces, projects []string
+	for _, f := range src.files {
+		if !strings.Contains(f, "/") {
 			continue
 		}
 		dir := path.Dir(f)
-		if slices.ContainsFunc(patterns, func(p string) bool { return matchWorkspace(p, dir) }) {
-			more = append(more, f)
+		member, excluded := workspace(dir, patterns)
+		if excluded {
+			continue
+		}
+		if member {
+			workspaces = append(workspaces, f)
+		} else if len(projects) < maxManifests && standaloneProject(dir) {
+			projects = append(projects, f)
+		}
+		if len(workspaces) == maxManifests {
+			break
 		}
 	}
-	for _, data := range w.read(ctx, src, more) {
+	more := append(workspaces, projects...)
+	more = more[:min(len(more), maxManifests)]
+	rest, err := w.read(ctx, src, more)
+	if err != nil {
+		return nil, err
+	}
+	for i, data := range rest {
 		var m manifest
 		if json.Unmarshal(data, &m) == nil {
+			m.file = more[i]
+			m.standalone = root.file == "" || i >= len(workspaces)
 			list = append(list, m)
 		}
 	}
-	return list
+	return list, nil
 }
 
-// read gives the files' contents, nil for one that cannot be read: from
-// the commit with one git cat-file, or from the checkout.
-func (w *world) read(ctx context.Context, src *source, files []string) [][]byte {
+// A negated workspace pattern also rules out standalone discovery.
+func workspace(dir string, patterns []string) (member, excluded bool) {
+	for _, p := range patterns {
+		pattern, negated := strings.CutPrefix(strings.TrimSpace(p), "!")
+		if matchWorkspace(pattern, dir) {
+			if negated {
+				return false, true
+			}
+			member = true
+		}
+	}
+	return member, false
+}
+
+func standaloneProject(dir string) bool {
+	parts := strings.Split(dir, "/")
+	if len(parts) > maxDepth {
+		return false
+	}
+	for _, part := range parts {
+		switch strings.ToLower(part) {
+		case "example", "examples", "fixture", "fixtures", "__fixtures__", "testdata",
+			"vendor", "third_party", "third-party", ".yarn", ".pnpm", ".pnpm-store":
+			return false
+		}
+	}
+	return true
+}
+
+// read gets the tracked files from the commit with one git cat-file,
+// or from the checkout when there is no origin.
+func (w *world) read(ctx context.Context, src *source, files []string) ([][]byte, error) {
 	data := make([][]byte, len(files))
 	if len(files) == 0 {
-		return data
+		return data, nil
 	}
 	if src.commit == "" {
-		for i, f := range files {
-			data[i], _ = os.ReadFile(filepath.Join(src.dir, filepath.FromSlash(f)))
+		root, err := os.OpenRoot(src.dir)
+		if err != nil {
+			return nil, err
 		}
-		return data
+		defer root.Close()
+		for i, f := range files {
+			b, err := root.ReadFile(filepath.FromSlash(f))
+			if err == nil {
+				data[i] = b
+				continue
+			}
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if !invalidCheckoutPath(root, err) {
+				return nil, err
+			}
+			src.skipped = append(src.skipped, fmt.Sprintf("skipping %q: %v", f, errors.Unwrap(err)))
+		}
+		return data, nil
 	}
 	var in strings.Builder
 	for _, f := range files {
@@ -185,30 +294,36 @@ func (w *world) read(ctx context.Context, src *source, files []string) [][]byte 
 	}
 	out, err := w.run(ctx, src.dir, in.String(), "git", "cat-file", "--batch")
 	if err != nil {
-		return data
+		return nil, err
 	}
-	// Each object is "<oid> <type> <size>\n<content>\n", or
-	// "<name> missing\n".
+	// All requests are tracked files from this tree. A missing or truncated
+	// "<oid> blob <size>\n<content>\n" would poison the cache for this commit.
 	for i := range files {
 		header, rest, ok := strings.Cut(out, "\n")
-		if !ok {
-			break
-		}
 		f := strings.Fields(header)
-		if len(f) != 3 {
-			out = rest
-			continue
+		if !ok || len(f) != 3 || f[1] != "blob" {
+			return nil, fmt.Errorf("git cat-file: cannot read %q", files[i])
 		}
 		size, err := strconv.Atoi(f[2])
-		if err != nil || size < 0 || size > len(rest) {
-			break
+		if err != nil || size < 0 || size >= len(rest) || rest[size] != '\n' {
+			return nil, fmt.Errorf("git cat-file: incomplete data for %q", files[i])
 		}
-		if f[1] == "blob" {
-			data[i] = []byte(rest[:size])
-		}
-		out = strings.TrimPrefix(rest[size:], "\n")
+		data[i] = []byte(rest[:size])
+		out = rest[size+1:]
 	}
-	return data
+	return data, nil
+}
+
+// A tracked path may no longer name a file inside the checkout. Other
+// failures (permissions, I/O) should retry the scan with its history intact.
+func invalidCheckoutPath(root *os.Root, err error) bool {
+	if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR) || errors.Is(err, syscall.ELOOP) {
+		return true
+	}
+	// os.Root doesn't export its escape error. Ask the same root for it
+	// instead of depending on the error text or following the link ourselves.
+	_, escape := root.Stat("..")
+	return errors.Is(err, errors.Unwrap(escape))
 }
 
 // workspacePatterns is the repo's workspace globs, from pnpm-workspace.yaml

@@ -71,8 +71,14 @@ func (w *world) checkUpgrade(ctx context.Context, dir string, task reviewTask, b
 	}
 
 	paths := slices.Concat(files, locks)
-	before := w.read(ctx, &source{dir: dir, commit: common}, paths)
-	after := w.read(ctx, &source{dir: dir, commit: head}, paths)
+	before, err := w.read(ctx, &source{dir: dir, commit: common}, paths)
+	if err != nil {
+		return fmt.Errorf("cannot read the upgrade's merge base: %w", err)
+	}
+	after, err := w.read(ctx, &source{dir: dir, commit: head}, paths)
+	if err != nil {
+		return fmt.Errorf("cannot read the upgrade's head commit: %w", err)
+	}
 	seen := map[string]bool{}
 	for i, file := range files {
 		if err := task.checkManifest(before[i], after[i], seen); err != nil {

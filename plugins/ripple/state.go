@@ -9,13 +9,15 @@ import (
 	"time"
 )
 
-// state is the newest version of each package the plugin has seen on npm
-// (a version newer than that is news), and the upgrades that wait for an
-// earlier ripple agent in the same app to finish.
+// state remembers the latest npm version and the apps we have already
+// considered for it, plus pending upgrades and branches tracked for review.
 type state struct {
-	Versions map[string]string               `json:"versions"`
-	Pending  map[string]map[string]pendingUp `json:"pending,omitempty"` // app → package → upgrade
-	Reviews  map[string]reviewTask           `json:"reviews,omitempty"` // branch → upgrade started by this watcher
+	Versions map[string]string `json:"versions"`
+	// Package → app → already considered. A false entry defers the
+	// migration check until that app can be scanned. Absent apps are new.
+	Consumers map[string]map[string]bool      `json:"consumers,omitempty"`
+	Pending   map[string]map[string]pendingUp `json:"pending,omitempty"` // app → package → upgrade
+	Reviews   map[string]reviewTask           `json:"reviews,omitempty"` // branch → upgrade started by this watcher
 }
 
 // A worktree can write its own labels. Keep the actual request here,
@@ -48,7 +50,7 @@ func lockWatch() (*os.File, error) {
 // so starting it later asks npm nothing.
 type pendingUp struct {
 	Version string `json:"version"`
-	From    string `json:"from"` // the version seen before it
+	From    string `json:"from"` // previously seen release, or the app's version for catch-up
 	GitHead string `json:"git_head,omitempty"`
 	GitHub  string `json:"github,omitempty"`
 }
@@ -97,11 +99,17 @@ func (st *state) save() error {
 	if err := os.MkdirAll(stateDir(), 0o700); err != nil {
 		return err
 	}
-	data, _ := json.Marshal(st)
-	tmp := stateFile() + ".tmp"
-	defer os.Remove(tmp)
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(stateDir(), "state-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, stateFile())
+	defer os.Remove(tmp.Name())
+	if err := json.NewEncoder(tmp).Encode(st); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), stateFile())
 }

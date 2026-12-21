@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -37,6 +38,9 @@ func TestUpgradeDiff(t *testing.T) {
 			t.Errorf("want %q, got %v", want, err)
 		}
 	}
+	f.readErr = errors.New("temporary read failure")
+	check("temporary read failure")
+	f.readErr = nil
 	check("")
 
 	task.Packages["absent"] = "2.0.0"
