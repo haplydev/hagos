@@ -16,7 +16,7 @@ Second-agent reviews, self reviews, opening and updating pull requests, handling
 
 Before `hagos ship` opens a new PR, it asks the agent that wrote the code to read its whole diff again as a strict reviewer. The checklist covers other callers of what changed, failure paths that leave things half done, running twice or at once, edge values, text from other people, guesses about other tools, slow work in loops, readability, docs that no longer match, and tests that only cover the happy path.
 
-For readability, the checklist asks for a blank line after imports, between functions, helpers, hooks and tests, and between distinct steps within them. For example, a test can group setup, action and assertions into three paragraphs. The default reviewer flags code where steps or tests run together even if the formatter accepts it, and skips isolated style nits.
+For readability, the checklist asks for a blank line after imports, between functions, helpers, hooks and tests, and between distinct steps within them. For example, a test can group setup, action and assertions into three paragraphs. The default reviewer flags code where steps or tests run together even if the formatter accepts it, and skips isolated style nits. The repo's explicit style rules and formatter take precedence.
 
 The author then goes over the whole change once more for simplicity, sharing code where it makes sense and removing dead code, leftovers from earlier attempts and shortcuts.
 

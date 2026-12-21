@@ -146,13 +146,13 @@ func TestSelfReviewConfig(t *testing.T) {
 	if !strings.Contains(reviewer, reviewChecklist) {
 		t.Error("the reviewer does not get the checklist")
 	}
-	if !strings.Contains(reviewer, "Flag dense code") {
-		t.Error("the reviewer needs to distinguish dense code from style nits")
+	if !strings.Contains(defaultReviewPrompt, "Flag dense code") || !strings.Contains(defaultReviewPrompt, "explicit style rules") {
+		t.Error("the reviewer should flag dense code while respecting the repo's style rules")
 	}
 
 	for _, want := range []string{
 		"- Failure paths:", "- Twice and at once:", "- Docs:",
-		"- Readability:", "blank line", "setup, action and assertions",
+		"- Readability:", "blank line", "setup, action and assertions", "explicit style rules",
 	} {
 		if !strings.Contains(reviewChecklist, want) {
 			t.Errorf("checklist misses %q", want)

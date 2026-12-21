@@ -33,7 +33,9 @@ var defaultReviewPrompt = `Review the changes on branch {branch} like a careful 
 
 What to review: the commits since {base} (git diff {base}...HEAD) and any uncommitted changes (git diff HEAD, git status).{issue}{earlier}
 
-Look for bugs, missed edge cases, missing or weak tests, security problems, performance traps, and code that does not follow this repo's conventions (see CLAUDE.md / AGENTS.md if present). Flag dense code when distinct steps or tests run together, even if the formatter accepts it. Skip isolated style nits.
+Look for bugs, missed edge cases, missing or weak tests, security problems, performance traps, and code that does not follow this repo's conventions (see CLAUDE.md / AGENTS.md if present).
+
+Flag dense code when distinct steps or tests run together, even if the formatter accepts it. Respect the repo's explicit style rules and skip isolated style nits.
 
 Go through this list for each place the change touches:
 
