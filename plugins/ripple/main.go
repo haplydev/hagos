@@ -215,11 +215,15 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 			if cfg.ApproveAs == "" {
 				continue
 			}
-			if u.Autonomy != "automerge" {
-				lines = append(lines, doctorLine{Text: u.Name + ": approvals need autonomy = automerge", Fix: "leave approvals to a person here or change the repo's autonomy"})
-				continue
+			switch u.Autonomy {
+			case "automerge":
+				reviewApps = append(reviewApps, u.repo)
+			case "local", "draft", "pr":
+				lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("%s: skipping approvals at autonomy = %q (needs automerge)", u.Name, u.Autonomy)})
+			default:
+				lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: unrecognized repo autonomy %q", u.Name, u.Autonomy),
+					Fix: "check the repo's autonomy setting and update Hagos if hagos repos -o json omits it"})
 			}
-			reviewApps = append(reviewApps, u.repo)
 		}
 		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("follows %d packages, used by %d apps", len(watched(uses, cfg)), apps)})
 		lines = append(lines, w.doctorRules(ctx, reviewApps)...)

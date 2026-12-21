@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -281,6 +282,34 @@ func TestRulesReadError(t *testing.T) {
 
 		if (len(st.Reviews) != 0) != test.keep || !strings.Contains(log.String(), test.reason) || len(f.posts) != 0 {
 			t.Errorf("%s %s: %d records, posts %v, log %s", test.state, test.path, len(st.Reviews), f.posts, log.String())
+		}
+	}
+}
+
+func TestApprovalAutonomyDoctor(t *testing.T) {
+	f := setup(t)
+	f.active, f.reviewer = "owner", "hagos-bot"
+	f.origin = "git@github.com:team/app.git"
+	f.repos = f.repos[1:2]
+	c := cfg(t, approveConfig)
+	w := f.world()
+
+	for _, level := range []string{"local", "draft", "pr", "", "unknown"} {
+		f.repos[0].Autonomy = level
+		lines := doctor(t.Context(), w, c)
+
+		i := slices.IndexFunc(lines, func(l doctorLine) bool { return strings.HasPrefix(l.Text, "delemarked:") })
+		if i < 0 || f.count("gh api graphql") != 0 {
+			t.Fatalf("autonomy %q: lines %v, calls %v", level, lines, f.calls)
+		}
+		line := lines[i]
+		if level == "" || level == "unknown" {
+			if line.OK || line.Fix == "" {
+				t.Errorf("unrecognized autonomy %q: %+v", level, line)
+			}
+		} else if !line.OK || line.Fix != "" || !strings.Contains(line.Text, fmt.Sprintf("autonomy = %q", level)) ||
+			!strings.Contains(line.Text, "automerge") {
+			t.Errorf("autonomy %q should be informational: %+v", level, line)
 		}
 	}
 }
