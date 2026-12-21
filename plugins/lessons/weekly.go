@@ -477,8 +477,15 @@ func resolve(url string) (*resolved, error) {
 	if err != nil {
 		return nil, err
 	}
+	if run.Slot.IsZero() {
+		return nil, fmt.Errorf("lessons run %s has no scheduled date", id)
+	}
+
+	// Hagos reopens branches by title. Keep the scheduled date up front
+	// so it survives shortening and only retries share a week's branch.
+	title := run.Slot.Format(time.DateOnly) + " rules and checks"
 	prompt := strings.NewReplacer("{repo_name}", run.Repo, "{summary}", run.summary()).Replace(agentPrompt)
-	return &resolved{Title: "rules and checks from earlier work", Repo: run.Local, Context: contextFile(*run), Prompt: strings.TrimSpace(prompt)}, nil
+	return &resolved{Title: title, Repo: run.Local, Context: contextFile(*run), Prompt: strings.TrimSpace(prompt)}, nil
 }
 
 func loadRun(id string) (*lessonRun, error) {

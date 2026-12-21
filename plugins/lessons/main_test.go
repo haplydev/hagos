@@ -582,6 +582,50 @@ func TestContextFileFence(t *testing.T) {
 	}
 }
 
+// Hagos names the branch from the plugin and title. A late start or a
+// retry must use the scheduled date, even when two runs start on one day.
+func TestResolveWeeklyBranch(t *testing.T) {
+	setup(t, "")
+	slot := time.Date(2026, 12, 14, 0, 0, 0, 0, time.FixedZone("CET", 3600))
+	next := slot.AddDate(0, 0, 7)
+
+	for _, week := range []time.Time{slot, next} {
+		id := runID("o/app", week)
+		run := lessonRun{ID: id, Repo: "o/app", Local: "app", Slot: week, Made: next}
+		if err := writeJSON(runFile(id), run); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	check := func(week time.Time, date string) {
+		t.Helper()
+
+		res, err := resolve(runURLPrefix + runID("o/app", week))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if want := date + " rules and checks"; res.Title != want {
+			t.Errorf("title = %q, want %q", res.Title, want)
+		}
+	}
+
+	check(slot, "2026-12-14")
+	check(next, "2026-12-21")
+	check(slot, "2026-12-14")
+}
+
+func TestResolveWithoutSlot(t *testing.T) {
+	setup(t, "")
+	if err := writeJSON(runFile("missing-slot"), lessonRun{Repo: "o/app"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := resolve(runURLPrefix + "missing-slot"); err == nil {
+		t.Error("a run with no scheduled date would reuse the same branch")
+	}
+}
+
 func TestResolveRefusesOtherURLs(t *testing.T) {
 	setup(t, "")
 	os.MkdirAll(filepath.Join(stateDir(), "runs"), 0o700)
