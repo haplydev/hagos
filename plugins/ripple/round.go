@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ type start struct {
 	Start  string            `json:"start"`
 	Key    string            `json:"key"`
 	Repo   string            `json:"repo"`
+	Branch string            `json:"branch,omitempty"`
 	Ship   bool              `json:"ship,omitempty"`
 	Labels map[string]string `json:"labels"`
 }
@@ -28,6 +30,12 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 	if len(cfg.Packages) == 0 {
 		return errNoPackages
 	}
+	lock, err := lockWatch()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
 	fmt.Fprintf(log, "following %s on npm every %ds\n", strings.Join(cfg.Packages, ", "), cfg.Poll)
 	enc := json.NewEncoder(out)
 	for {
@@ -144,6 +152,7 @@ func (r *round) run(ctx context.Context) error {
 			fresh[u.Name+" "+pkg] = true
 		}
 	}
+	r.approvals(ctx, byName)
 	if err := r.startPending(ctx, byName, fresh); err != nil {
 		return err
 	}
@@ -221,7 +230,7 @@ func (r *round) startPending(ctx context.Context, apps map[string]use, fresh map
 		if len(ups) == 0 {
 			continue
 		}
-		if err := r.start(ctx, app, ups); err != nil {
+		if err := r.start(ctx, u.repo, ups); err != nil {
 			return err
 		}
 		for _, up := range ups {
@@ -260,17 +269,24 @@ func watched(uses []use, cfg config) map[string]bool {
 // labelMax is how long a label may be (Hagos takes 200 bytes).
 const labelMax = 200
 
-// start prints the start of one agent in app, for all its upgrades.
-func (r *round) start(ctx context.Context, app string, ups []upgrade) error {
-	var names []string
-	for _, up := range ups {
-		names = append(names, up.pkg+"@"+up.Version)
-	}
+func rippleLabel(names []string) string {
 	label := strings.Join(names, ",")
 	if len(label) > labelMax {
 		label = names[0] + fmt.Sprintf(",+%d more", len(names)-1)
 		label = label[:min(len(label), labelMax)] // npm names are ASCII
 	}
+	return label
+}
+
+// start prints the start of one agent in app, for all its upgrades.
+func (r *round) start(ctx context.Context, repo repo, ups []upgrade) error {
+	app := repo.Name
+	var names []string
+	for _, up := range ups {
+		names = append(names, up.pkg+"@"+up.Version)
+	}
+	label := rippleLabel(names)
+
 	s := start{
 		Start:  r.prompt(ctx, ups),
 		Key:    "ripple " + app + " " + strings.Join(names, " "),
@@ -278,6 +294,29 @@ func (r *round) start(ctx context.Context, app string, ups []upgrade) error {
 		Ship:   r.cfg.Ship,
 		Labels: map[string]string{"ripple": label},
 	}
+
+	if r.cfg.ApproveAs != "" {
+		gh := r.w.origin(ctx, repo.Path)
+		switch {
+		case repo.Autonomy != "automerge":
+			r.logf("%s: no approval, autonomy = %q (needs automerge)", app, repo.Autonomy)
+		case gh == "":
+			r.logf("%s: no approval, cannot identify origin on github.com", app)
+		default:
+			// Bind the request to a fresh branch, even across the queue
+			// and on machines where Hagos picks a different branch prefix.
+			s.Branch = "ripple/upgrade-" + strings.ToLower(rand.Text()[:16])
+			task := reviewTask{App: app, GitHub: gh, Started: time.Now(), Packages: map[string]string{}}
+			for _, up := range ups {
+				task.Packages[up.pkg] = up.Version
+			}
+			if r.st.Reviews == nil {
+				r.st.Reviews = map[string]reviewTask{}
+			}
+			r.st.Reviews[s.Branch] = task
+		}
+	}
+
 	if r.dryRun {
 		r.logf("%s: would start an agent (ripple=%s): %s", app, label, s.Start)
 		return nil

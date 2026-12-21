@@ -22,9 +22,9 @@ import (
 
 const usage = `hagos-ripple: the hagos plugin that carries a library change over to the apps that use it
 
-  hagos-ripple check     show the packages, their versions and the apps that use them (starts nothing)
-  hagos-ripple doctor    check npm, Hagos and the config
-  hagos-ripple watch     look for new versions every poll seconds (the watch service runs it)
+  hagos-ripple check     preview upgrades and approvals (starts and posts nothing)
+  hagos-ripple doctor    check npm, Hagos, the config and any approval account
+  hagos-ripple watch     look for new versions and handle approvals every poll seconds
   hagos-ripple describe  what this plugin can do
 
 Run them as hagos plugin ripple <command>. Turn it on in
@@ -35,14 +35,18 @@ Run them as hagos plugin ripple <command>. Turn it on in
   repos = []                   # only these apps (names as hagos repos shows them); default all
   poll = 600                   # seconds between looks at npm; default 600
   ship = false                 # like --ship
+  # approve_as = "hagos-bot"   # separate gh login for trusted upgrades, off by default
+
+Approvals need autonomy = "automerge". See docs/plugins.md for the rules.
 `
 
 // config is [plugins.ripple], which Hagos gives as JSON.
 type config struct {
-	Packages []string `json:"packages"` // names, or @scope/*
-	Repos    []string `json:"repos"`    // only these apps; empty is all
-	Poll     int      `json:"poll"`     // seconds between rounds
-	Ship     bool     `json:"ship"`
+	Packages  []string `json:"packages"` // names, or @scope/*
+	Repos     []string `json:"repos"`    // only these apps; empty is all
+	Poll      int      `json:"poll"`     // seconds between rounds
+	Ship      bool     `json:"ship"`
+	ApproveAs string   `json:"approve_as"` // separate GitHub login, empty disables approvals
 }
 
 // npmNameRe is an npm package name, scoped or not. Names go into the
@@ -50,6 +54,7 @@ type config struct {
 var (
 	npmNameRe  = regexp.MustCompile(`^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$`)
 	npmScopeRe = regexp.MustCompile(`^@[a-z0-9][a-z0-9._~-]*/\*$`)
+	loginRe    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,38}$`)
 )
 
 func loadConfig() (config, error) {
@@ -78,6 +83,10 @@ func loadConfig() (config, error) {
 		}
 	}
 	c.Repos = repos
+	c.ApproveAs = strings.TrimSpace(c.ApproveAs)
+	if c.ApproveAs != "" && !loginRe.MatchString(c.ApproveAs) {
+		return c, fmt.Errorf("approve_as: use the GitHub login of a separate reviewer account")
+	}
 	if c.Poll <= 0 {
 		c.Poll = 600
 	}
@@ -134,6 +143,9 @@ func run(ctx context.Context, w *world, args []string, stdout, stderr io.Writer)
 	case "describe":
 		return json.NewEncoder(stdout).Encode(map[string]any{"hooks": []string{"watch", "doctor"}})
 	case "watch":
+		if os.Getenv("HAGOS_PLUGIN_ON") == "false" {
+			return fmt.Errorf("ripple is off: enable [plugins.ripple] to watch, or use hagos plugin ripple check")
+		}
 		return watch(ctx, w, cfg, stdout, stderr)
 	case "check":
 		if len(cfg.Packages) == 0 {
@@ -196,9 +208,19 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 		for _, u := range uses {
 			if len(u.Deps) > 0 && cfg.app(u.Name) {
 				apps++
+				if cfg.ApproveAs != "" && u.Autonomy != "automerge" {
+					lines = append(lines, doctorLine{Text: u.Name + ": approvals need autonomy = automerge", Fix: "leave approvals to a person here or change the repo's autonomy"})
+				}
 			}
 		}
 		lines = append(lines, doctorLine{OK: true, Text: fmt.Sprintf("follows %d packages, used by %d apps", len(watched(uses, cfg)), apps)})
+	}
+	if cfg.ApproveAs != "" {
+		if _, err := w.reviewer(ctx, cfg.ApproveAs); err != nil {
+			lines = append(lines, doctorLine{Text: err.Error(), Fix: "check gh auth status for github.com and set approve_as to a separate login with write access"})
+		} else {
+			lines = append(lines, doctorLine{OK: true, Text: "reviews trusted upgrades as " + cfg.ApproveAs})
+		}
 	}
 	return lines
 }

@@ -1,0 +1,227 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+const approveConfig = `{"packages":["@devmoods/*"],"repos":["delemarked"],"approve_as":"hagos-bot"}`
+
+func TestApproveRipple(t *testing.T) {
+	f := setup(t)
+	f.origin = "git@github.com:team/app.git"
+	f.active, f.reviewer = "owner", "hagos-bot"
+	f.repos = f.repos[1:2]
+	f.repos[0].Autonomy = "automerge"
+	app := f.repos[0]
+	c := cfg(t, approveConfig)
+	saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
+
+	starts, log, err := runRound(t, f, c)
+	if err != nil || len(starts) != 1 || !strings.HasPrefix(starts[0].Branch, "ripple/") {
+		t.Fatalf("starts: %v, %v\n%s", starts, err, log)
+	}
+	branch := starts[0].Branch
+	ref := func() string {
+		t.Helper()
+		out, err := execRun(t.Context(), app.Path, "", "git", "rev-parse", "HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(out)
+	}
+	base := ref()
+	git(t, app.Path, "switch", "-qc", branch)
+	writeFiles(t, app.Path, map[string]string{"package.json": `{"name":"delemarked","dependencies":{"@devmoods/ui":"^2.24.0","react":"19.0.0"}}`})
+	git(t, app.Path, "commit", "-qam", "upgrade ui")
+	head := ref()
+
+	f.info = fmt.Sprintf(`{"repo":"delemarked","branch":%q,"github":"team/app","autonomy":"automerge",
+		"task":{"labels":{"plugin":"ripple","ripple":"@devmoods/ui@2.24.0"}},"agent":{"status":"done"},
+		"work":{"commits":[{"sha":%q}],"uncommitted":0}}`, branch, head)
+	good := fmt.Sprintf(`{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[{
+		"number":12,"state":"OPEN","viewerDidAuthor":true,"isDraft":false,"isCrossRepository":false,
+		"headRefName":%q,"headRefOid":%q,"baseRefName":"main","baseRefOid":%q,"reviewDecision":"REVIEW_REQUIRED",
+		"commits":{"nodes":[{"commit":{"oid":%q,"statusCheckRollup":{"state":"SUCCESS","contexts":{"totalCount":2}}}}]},
+		"reviews":{"totalCount":1,"nodes":[{"author":{"login":"reviewplease"},"state":"COMMENTED","commit":{"oid":%q}}]},
+		"reviewThreads":{"totalCount":0,"nodes":[]}
+	}]}}}}`, branch, head, base, head, head)
+
+	// API errors keep the upgrade for another poll.
+	f.pulls = []string{`{"errors":[{"message":"try later"}]}`}
+	if _, log, err := runRound(t, f, c); err != nil || !strings.Contains(log, "cannot check PR") || len(f.posts) > 0 {
+		t.Fatalf("failed lookup: %v, %v\n%s", f.posts, err, log)
+	}
+
+	// Preview even while disabled. No writes to GitHub or the state file.
+	t.Setenv("HAGOS_PLUGIN_ON", "false")
+	before, _ := os.ReadFile(stateFile())
+	f.pulls = []string{good}
+	var out bytes.Buffer
+	if err := run(t.Context(), f.world(), []string{"check"}, &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := os.ReadFile(stateFile())
+	if !strings.Contains(out.String(), "would approve "+head+" as hagos-bot") || len(f.posts) != 0 || !bytes.Equal(before, after) {
+		t.Fatalf("check: %s, posts = %v", out.String(), f.posts)
+	}
+	if err := run(t.Context(), f.world(), []string{"watch"}, &out, &out); err == nil || !strings.Contains(err.Error(), "off") {
+		t.Fatalf("watch when off: %v", err)
+	}
+	t.Setenv("HAGOS_PLUGIN_ON", "true")
+
+	for _, test := range []struct{ old, next, reason string }{
+		{`"isDraft":false`, `"isDraft":true`, "ready PR"},
+		{`"viewerDidAuthor":true`, `"viewerDidAuthor":false`, "not your PR"},
+		{`"isCrossRepository":false`, `"isCrossRepository":true`, "not your PR"},
+		{branch, "other-branch", "original branch"},
+		{`"baseRefName":"main"`, `"baseRefName":"other"`, "default branch"},
+		{"REVIEW_REQUIRED", "APPROVED", "review decision"},
+		{"REVIEW_REQUIRED", "CHANGES_REQUESTED", "review decision"},
+		{"SUCCESS", "PENDING", "green checks"},
+		{"SUCCESS", "FAILURE", "green checks"},
+		{`"totalCount":2`, `"totalCount":0`, "green checks"},
+		{"COMMENTED", "CHANGES_REQUESTED", "changes requested"},
+		{`"totalCount":0,"nodes":[]`, `"totalCount":1,"nodes":[{"isResolved":false}]`, "unresolved"},
+		{`"totalCount":1`, `"totalCount":101`, "incomplete reviews"},
+		{"reviewplease", "Hagos-Bot", "already reviewed"},
+		{head, "bogus", "missing PR commits"},
+	} {
+		f.pulls = []string{strings.Replace(good, test.old, test.next, 1)}
+		_, log, err := runRound(t, f, c)
+		if err != nil || len(f.posts) != 0 || !strings.Contains(log, test.reason) {
+			t.Errorf("with %s: posts %v, %v\n%s", test.next, f.posts, err, log)
+		}
+	}
+
+	info := f.info
+	for _, test := range []struct{ old, next, reason string }{
+		{"automerge", "pr", "worktree autonomy"},
+		{head, sha3, "latest commit"},
+		{"done", "working", "not done"},
+		{`"plugin":"ripple"`, `"plugin":"other"`, "worktree does not match"},
+		{"@devmoods/ui@2.24.0", "@devmoods/ui@2.24.1", "worktree does not match"},
+	} {
+		f.info = strings.Replace(info, test.old, test.next, 1)
+		f.pulls = []string{good}
+		_, log, err := runRound(t, f, c)
+		if err != nil || len(f.posts) != 0 || !strings.Contains(log, test.reason) {
+			t.Errorf("work with %s: posts %v, %v\n%s", test.next, f.posts, err, log)
+		}
+	}
+	f.info = info
+
+	f.pulls = []string{good, strings.ReplaceAll(good, head, sha2)}
+	_, log, err = runRound(t, f, c)
+	if err != nil || len(f.posts) != 0 || !strings.Contains(log, "moved") {
+		t.Fatalf("push during check: %v, %v\n%s", f.posts, err, log)
+	}
+
+	f.pulls = []string{good, good}
+	f.postErr = errors.New("network down test-token")
+	_, log, err = runRound(t, f, c)
+	if err != nil || !strings.Contains(log, "network down") || strings.Contains(log, "test-token") {
+		t.Fatalf("failed approval: %v\n%s", err, log)
+	}
+
+	f.postErr = nil
+	f.pulls = []string{good, good}
+	starts, log, err = runRound(t, f, c)
+	want := "api --hostname github.com --method POST repos/team/app/pulls/12/reviews -f event=APPROVE -f commit_id=" + head
+	if err != nil || len(starts) != 0 || len(f.posts) != 2 || f.posts[1] != want || !strings.Contains(log, "approved "+head) {
+		t.Fatalf("retry: %v, %v, %v\n%s", starts, f.posts, err, log)
+	}
+
+	// Two approvals required, or our review dismissed: no repeat.
+	f.pulls = []string{strings.ReplaceAll(good, "reviewplease", "hagos-bot")}
+	_, log, err = runRound(t, f, c)
+	if err != nil || len(f.posts) != 2 || !strings.Contains(log, "already reviewed") {
+		t.Fatalf("already approved: %v, %v\n%s", f.posts, err, log)
+	}
+
+	f.pulls = []string{strings.Replace(good, "OPEN", "MERGED", 1)}
+	_, _, err = runRound(t, f, c)
+	st, loadErr := loadState()
+	if err != nil || loadErr != nil || len(st.Reviews) != 0 || len(f.posts) != 2 {
+		t.Fatalf("after merge: %+v, %v, %v", st, err, loadErr)
+	}
+}
+
+func TestApprovalAccount(t *testing.T) {
+	f := setup(t)
+	f.active = "owner"
+	c := cfg(t, approveConfig)
+	for _, login := range []string{"Owner", "another", ""} {
+		f.reviewer = login
+		if _, err := f.world().reviewer(t.Context(), c.ApproveAs); err == nil || strings.Contains(err.Error(), "test-token") {
+			t.Errorf("reviewer %q: %v", login, err)
+		}
+	}
+	f.active = "HAGOS-BOT"
+	if _, err := f.world().reviewer(t.Context(), c.ApproveAs); err == nil || !strings.Contains(err.Error(), "must differ") {
+		t.Errorf("same login: %v", err)
+	}
+	f.active, f.reviewer = "owner", "hagos-bot"
+	lines := doctor(t.Context(), f.world(), c)
+	if last := lines[len(lines)-1]; !last.OK || !strings.Contains(last.Text, "hagos-bot") || len(f.posts) != 0 {
+		t.Errorf("doctor: %+v, posts %v", lines, f.posts)
+	}
+
+	t.Setenv("HAGOS_PLUGIN_CONFIG", `{"approve_as":"--help"}`)
+	if _, err := loadConfig(); err == nil {
+		t.Error("accepted a flag as a login")
+	}
+}
+
+func TestApprovalScope(t *testing.T) {
+	f := setup(t)
+	c := cfg(t, approveConfig)
+	task := reviewTask{App: "delemarked", GitHub: "team/app", Packages: map[string]string{"@devmoods/ui": "2.24.0"}, Started: time.Now()}
+	app := realWorld().scan(t.Context(), f.repos[1], c)
+	app.Autonomy = "automerge"
+	if !task.trusted(c, app) {
+		t.Fatal("expected a trusted upgrade")
+	}
+	for _, level := range []string{"", "local", "draft", "pr", "unknown"} {
+		app.Autonomy = level
+		if task.trusted(c, app) {
+			t.Errorf("trusted autonomy %q", level)
+		}
+	}
+	app.Autonomy = "automerge"
+	c.Repos = []string{"other"}
+	if task.trusted(c, app) {
+		t.Error("trusted an excluded app")
+	}
+	c.Repos = nil
+	task.Packages["other"] = "1.0.0"
+	if task.trusted(c, app) {
+		t.Error("trusted mixed packages")
+	}
+
+	st := &state{Reviews: map[string]reviewTask{"ripple/upgrade-test": task}}
+	r := round{w: f.world(), st: st, log: &bytes.Buffer{}}
+	r.approvals(context.Background(), map[string]use{task.App: app})
+	if len(st.Reviews) != 0 || len(f.calls) != 0 {
+		t.Errorf("disabled approvals: %v, calls %v", st.Reviews, f.calls)
+	}
+}
+
+func TestOnlyOneRippleWatch(t *testing.T) {
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	first, err := lockWatch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if second, err := lockWatch(); err == nil {
+		second.Close()
+		t.Error("a second watch acquired the lock")
+	}
+}

@@ -1,0 +1,303 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Only consider branches this watcher asked Hagos to start. Look them up
+// even on quiet npm rounds. Hagos' list may have no PR cache, and a job
+// may have gone to a different machine.
+func (r *round) approvals(ctx context.Context, apps map[string]use) {
+	if r.cfg.ApproveAs == "" {
+		r.st.Reviews = nil
+		return
+	}
+	var token string
+	var authErr error
+	for _, branch := range slices.Sorted(maps.Keys(r.st.Reviews)) {
+		task := r.st.Reviews[branch]
+		app := apps[task.App]
+		key := task.App + " " + branch
+		if !task.trusted(r.cfg, app) || time.Since(task.Started) > 30*24*time.Hour {
+			r.logf("%s: no approval, upgrade expired or no longer allowed by packages, repos or autonomy", key)
+			delete(r.st.Reviews, branch)
+			continue
+		}
+		p, err := r.w.pull(ctx, task.GitHub, branch)
+		if err != nil {
+			r.logf("%s: cannot check PR: %v", key, err)
+			continue
+		}
+		if p == nil {
+			if time.Since(task.Started) > 24*time.Hour {
+				r.logf("%s: no approval, no PR after a day", key)
+				delete(r.st.Reviews, branch)
+			} else {
+				r.logf("%s: waiting for a PR", key)
+			}
+			continue
+		}
+		if p.State == "CLOSED" || p.State == "MERGED" {
+			delete(r.st.Reviews, branch)
+			continue
+		}
+		key = fmt.Sprintf("%s#%d", task.GitHub, p.Number)
+		if err := p.ready(branch, r.cfg.ApproveAs); err != nil {
+			r.logf("%s: no approval, %v", key, err)
+			continue
+		}
+		if err := r.w.checkWork(ctx, branch, task, p.HeadRefOid); err != nil {
+			r.logf("%s: no approval, %v", key, err)
+			continue
+		}
+		if err := r.w.checkUpgrade(ctx, app.Path, task, p.BaseRefOid, p.HeadRefOid); err != nil {
+			r.logf("%s: no approval, %v", key, err)
+			continue
+		}
+		if r.dryRun {
+			r.logf("%s: would approve %s as %s", key, p.HeadRefOid, r.cfg.ApproveAs)
+			continue
+		}
+		if token == "" && authErr == nil {
+			token, authErr = r.w.reviewer(ctx, r.cfg.ApproveAs)
+		}
+		if authErr != nil {
+			r.logf("%s: no approval, %v", key, authErr)
+			continue
+		}
+		if err := r.w.approve(ctx, task.GitHub, branch, r.cfg.ApproveAs, token, p); err != nil {
+			r.logf("%s: not approved: %v", key, err)
+			continue
+		}
+		r.logf("%s: approved %s as %s", key, p.HeadRefOid, r.cfg.ApproveAs)
+	}
+}
+
+func (t reviewTask) trusted(c config, app use) bool {
+	if app.Name != t.App || !c.app(t.App) || app.Autonomy != "automerge" || len(t.Packages) == 0 ||
+		t.GitHub == "" || githubRepo(t.GitHub) != t.GitHub {
+		return false
+	}
+	for pkg, v := range t.Packages {
+		if !npmNameRe.MatchString(pkg) || !c.follows(pkg) || !versionRe.MatchString(v) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w *world) origin(ctx context.Context, dir string) string {
+	out, err := w.run(ctx, dir, "", "git", "remote", "get-url", "origin")
+	if err != nil {
+		return ""
+	}
+	url := strings.TrimSpace(out)
+	if !strings.HasPrefix(url, "git@github.com:") && !strings.HasPrefix(url, "https://github.com/") && !strings.HasPrefix(url, "ssh://git@github.com/") {
+		return ""
+	}
+	return githubRepo(url)
+}
+
+// Ask the machine doing the work about its own autonomy (including -c)
+// and compare its latest non-merge commit with the PR's actual head.
+func (w *world) checkWork(ctx context.Context, branch string, task reviewTask, head string) error {
+	out, err := w.run(ctx, "", "", hagos(), "info", task.App+"/"+branch, "-o", "json")
+	if err != nil {
+		return err
+	}
+	var info struct {
+		Repo, Branch, GitHub, Autonomy string
+		Task                           struct{ Labels map[string]string }
+		Agent                          struct{ Status string }
+		Reviewing                      bool
+		ReviewWaiting                  bool `json:"review_waiting"`
+		Work                           struct {
+			Commits     []struct{ SHA string }
+			Uncommitted int
+		}
+	}
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		return fmt.Errorf("hagos info: %w", err)
+	}
+
+	var names []string
+	for _, pkg := range slices.Sorted(maps.Keys(task.Packages)) {
+		names = append(names, pkg+"@"+task.Packages[pkg])
+	}
+	switch {
+	case info.Repo != task.App || info.Branch != branch || !strings.EqualFold(info.GitHub, task.GitHub) ||
+		info.Task.Labels["plugin"] != "ripple" || info.Task.Labels["ripple"] != rippleLabel(names):
+		return fmt.Errorf("the Ripple worktree does not match")
+	case info.Autonomy != "automerge":
+		return fmt.Errorf("worktree autonomy = %q (needs automerge)", info.Autonomy)
+	case info.Reviewing || info.ReviewWaiting || info.Agent.Status == "working" || info.Agent.Status == "blocked":
+		return fmt.Errorf("the agent or reviewer is not done")
+	case info.Work.Uncommitted != 0 || len(info.Work.Commits) == 0 || info.Work.Commits[0].SHA != head:
+		return fmt.Errorf("the worktree is dirty or its latest commit differs from the PR head")
+	}
+	return nil
+}
+
+const pullQuery = `query($owner: String!, $repo: String!, $branch: String!) {
+  repository(owner: $owner, name: $repo) {
+    defaultBranchRef { name }
+    pullRequests(headRefName: $branch, first: 2) {
+      nodes {
+        number state viewerDidAuthor isDraft isCrossRepository headRefName headRefOid baseRefName baseRefOid
+        reviewDecision
+        commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 1) { totalCount } } } } }
+        reviews(last: 100) { totalCount nodes { author { login } state commit { oid } } }
+        reviewThreads(first: 100) { totalCount nodes { isResolved } }
+      }
+    }
+  }
+}`
+
+type pull struct {
+	Number                                                                  int
+	State, HeadRefName, HeadRefOid, BaseRefName, BaseRefOid, ReviewDecision string
+	ViewerDidAuthor, IsDraft, IsCrossRepository                             bool
+	Commits                                                                 struct {
+		Nodes []struct {
+			Commit struct {
+				OID               string
+				StatusCheckRollup struct {
+					State    string
+					Contexts struct{ TotalCount int }
+				}
+			}
+		}
+	}
+	Reviews struct {
+		TotalCount int
+		Nodes      []struct {
+			Author struct{ Login string }
+			State  string
+			Commit struct{ OID string }
+		}
+	}
+	ReviewThreads struct {
+		TotalCount int
+		Nodes      []struct{ IsResolved bool }
+	}
+}
+
+func (w *world) pull(ctx context.Context, gh, branch string) (*pull, error) {
+	owner, repo, _ := strings.Cut(gh, "/")
+	out, err := w.run(ctx, "", "", "gh", "api", "graphql", "--hostname", "github.com", "-f", "query="+pullQuery,
+		"-f", "owner="+owner, "-f", "repo="+repo, "-f", "branch="+branch)
+	if err != nil {
+		return nil, err
+	}
+	var res struct {
+		Data struct {
+			Repository struct {
+				DefaultBranchRef struct{ Name string }
+				PullRequests     struct{ Nodes []pull }
+			}
+		}
+		Errors []json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		return nil, err
+	}
+	r := res.Data.Repository
+	if len(res.Errors) > 0 || r.DefaultBranchRef.Name == "" || r.PullRequests.Nodes == nil {
+		return nil, fmt.Errorf("incomplete response from GitHub")
+	}
+	if len(r.PullRequests.Nodes) == 0 {
+		return nil, nil
+	}
+	p := &r.PullRequests.Nodes[0]
+	if len(r.PullRequests.Nodes) != 1 || (p.State == "OPEN" && p.BaseRefName != r.DefaultBranchRef.Name) {
+		return nil, fmt.Errorf("expected one PR against the default branch")
+	}
+	return p, nil
+}
+
+func (p *pull) ready(branch, login string) error {
+	switch {
+	case p.Number <= 0 || p.State != "OPEN" || p.IsDraft:
+		return fmt.Errorf("not an open, ready PR")
+	case !p.ViewerDidAuthor || p.IsCrossRepository || p.HeadRefName != branch:
+		return fmt.Errorf("not your PR from the original branch")
+	case p.ReviewDecision != "REVIEW_REQUIRED":
+		return fmt.Errorf("GitHub review decision is %q", p.ReviewDecision)
+	case !shaRe.MatchString(p.HeadRefOid) || !shaRe.MatchString(p.BaseRefOid) || len(p.Commits.Nodes) != 1:
+		return fmt.Errorf("missing PR commits")
+	}
+	c := p.Commits.Nodes[0].Commit
+	if c.OID != p.HeadRefOid || c.StatusCheckRollup.State != "SUCCESS" || c.StatusCheckRollup.Contexts.TotalCount == 0 {
+		return fmt.Errorf("waiting for green checks on the head commit")
+	}
+	if p.Reviews.Nodes == nil || len(p.Reviews.Nodes) != p.Reviews.TotalCount ||
+		p.ReviewThreads.Nodes == nil || len(p.ReviewThreads.Nodes) != p.ReviewThreads.TotalCount {
+		return fmt.Errorf("incomplete reviews or review threads")
+	}
+	for _, thread := range p.ReviewThreads.Nodes {
+		if !thread.IsResolved {
+			return fmt.Errorf("an unresolved review thread")
+		}
+	}
+	for _, review := range p.Reviews.Nodes {
+		if review.Commit.OID == p.HeadRefOid && strings.EqualFold(review.Author.Login, login) {
+			return fmt.Errorf("%s already reviewed this commit", login)
+		}
+		if review.State == "CHANGES_REQUESTED" {
+			return fmt.Errorf("changes requested")
+		}
+	}
+	return nil
+}
+
+// gh can use an environment token instead of the selected login. Check
+// both identities before giving the reviewer a write.
+func (w *world) reviewer(ctx context.Context, login string) (string, error) {
+	who := []string{"api", "user", "--hostname", "github.com", "--jq", ".login"}
+	active, err := w.run(ctx, "", "", "gh", who...)
+	if err != nil || strings.TrimSpace(active) == "" {
+		return "", fmt.Errorf("cannot identify the active gh login on github.com")
+	}
+	if strings.EqualFold(strings.TrimSpace(active), login) {
+		return "", fmt.Errorf("approve_as must differ from the active gh login (%s)", login)
+	}
+
+	out, err := w.run(ctx, "", "", "gh", "auth", "token", "--hostname", "github.com", "--user", login)
+	token := strings.TrimSpace(out)
+	if err != nil || token == "" {
+		return "", fmt.Errorf("cannot get a gh token for %s", login)
+	}
+	actual, err := w.ghAs(ctx, token, who...)
+	if err != nil || !strings.EqualFold(strings.TrimSpace(actual), login) {
+		return "", fmt.Errorf("cannot verify the gh token belongs to %s", login)
+	}
+	return token, nil
+}
+
+// Recheck after inspecting the diff and pin the approval to that commit.
+// GitHub's reviews also deduplicate retries after an ambiguous POST.
+func (w *world) approve(ctx context.Context, gh, branch, login, token string, checked *pull) error {
+	p, err := w.pull(ctx, gh, branch)
+	if err != nil {
+		return err
+	}
+	if p == nil || p.Number != checked.Number || p.HeadRefOid != checked.HeadRefOid || p.BaseRefOid != checked.BaseRefOid {
+		return fmt.Errorf("the PR moved since it was checked")
+	}
+	if err := p.ready(branch, login); err != nil {
+		return err
+	}
+	_, err = w.ghAs(ctx, token, "api", "--hostname", "github.com", "--method", "POST",
+		"repos/"+gh+"/pulls/"+strconv.Itoa(p.Number)+"/reviews", "-f", "event=APPROVE", "-f", "commit_id="+p.HeadRefOid)
+	if err != nil {
+		return fmt.Errorf("%s", strings.ReplaceAll(err.Error(), token, "[redacted]"))
+	}
+	return nil
+}

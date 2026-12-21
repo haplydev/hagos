@@ -17,21 +17,34 @@ import (
 // git. Tests replace run.
 type world struct {
 	run   func(ctx context.Context, dir, stdin, name string, args ...string) (string, error)
+	ghAs  func(ctx context.Context, token string, args ...string) (string, error)
 	trees map[string]treeCache // what a repo's package.json files say, by folder, while its commit stays
 }
 
-func newWorld() *world { return &world{run: execRun} }
+func newWorld() *world { return &world{run: execRun, ghAs: ghAs} }
 
 // callTimeout is how long one npm or gh call may take.
 const callTimeout = 60 * time.Second
 
 // execRun runs a program and gives its stdout, or an error with its stderr.
 func execRun(ctx context.Context, dir, stdin, name string, args ...string) (string, error) {
+	return runEnv(ctx, dir, stdin, nil, name, args...)
+}
+
+// ghAs scopes the reviewer's token to this child. Never switch gh's
+// active account, put the token on the command line or log its output.
+func ghAs(ctx context.Context, token string, args ...string) (string, error) {
+	return runEnv(ctx, "", "", []string{"GH_TOKEN=" + token}, "gh", args...)
+}
+
+func runEnv(ctx context.Context, dir, stdin string, env []string, name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GH_PROMPT_DISABLED=1", "NO_UPDATE_NOTIFIER=1", "npm_config_update_notifier=false")
+	cmd.Env = append(cmd.Env, env...)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -69,8 +82,9 @@ func hagos() string {
 
 // repo is one repo Hagos knows.
 type repo struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Autonomy string `json:"autonomy"`
 }
 
 // repos is the repos Hagos knows, each name once.

@@ -434,7 +434,7 @@ var bundledPlugins = map[string]string{
 	"lessons":    "turns review findings and PR comments into checks and CLAUDE.md rules",
 	"ntfy":       "sends the notifications to an ntfy topic",
 	"renovate":   "fixes, approves and comments on Renovate PRs",
-	"ripple":     "carries a new library version over to the apps that use it",
+	"ripple":     "upgrades apps to new npm releases and can approve trusted upgrades",
 	"sentry":     "starts work on new and regressed Sentry issues",
 	"slack":      "starts work on a Slack thread when you react with 👀",
 	"smoke":      "checks the app's pages in Chrome after a deploy",

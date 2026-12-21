@@ -22,7 +22,7 @@ A plugin can do four things:
 - [Whiteboard](#whiteboard) — explain a branch's change on Whiteboard
 - [Renovate](#renovate) — fix, approve and review Renovate PRs
 - [Autopilot](#autopilot) — answer routine stops and judge `plan_gate` plans
-- [Ripple](#ripple) — upgrade apps when your npm libraries publish a new version
+- [Ripple](#ripple) — upgrade apps and optionally approve trusted npm updates
 - [Lessons](#lessons) — turn recurring review findings and corrections into checks and rules
 - [Budget](#budget) — pause loops near plan limits and alert on expensive worktrees
 - [Inbox](#inbox) — start work on GitHub issues by label or assignment
@@ -172,6 +172,7 @@ packages = ["@devmoods/*"]                        # names, or @scope/*: each pac
 repos = ["delemarked", "asset-management"]        # only these apps; default every repo Hagos knows
 poll = 600                                        # seconds between looks at npm; the default
 ship = false                                      # like --ship
+# approve_as = "hagos-bot"                        # optional second gh login, off by default
 ```
 
 - It asks npm (`npm view`, so your `.npmrc` counts) for the `latest` version of each package, every 10 minutes: the ones you name, and each one of a scope that your apps use. The first time it only notes what is there; the next version starts work.
@@ -182,6 +183,20 @@ ship = false                                      # like --ship
 - `hagos plugin ripple check` shows the versions on npm, the apps, and the agents the next new version would start, and starts nothing. Run it before you turn it on (it works with `on = false` in the table): with `@scope/*` and no `repos`, a library that many repos use starts many agents. Renovate may open a PR for the same version; tell it to leave your own scope alone if the agents should do it.
 
 Put `[plugins.ripple]` in one machine's own config only, or each machine starts the agents.
+
+### Approve trusted Ripple upgrades
+
+If reviewplease leaves a comment because the PR changes dependencies, Ripple can supply the approving review. It never merges a PR itself. The repo's [auto merge](shipping-and-reviews.md#auto-merge) settings and GitHub branch rules still apply.
+
+1. Choose a separate GitHub account with write access to the apps. [Authors cannot approve their own PRs](https://docs.github.com/en/pull-requests/how-tos/review-pull-requests/approving-a-pull-request-with-required-reviews). On the machine running Ripple, sign in to the reviewer account with `gh auth login --hostname github.com`, then switch back with `gh auth switch --hostname github.com --user YOUR_LOGIN`. Keep your own account active. Ripple gets the reviewer's token with [`gh auth token --user`](https://cli.github.com/manual/gh_auth_token) and uses it only for that account's calls.
+2. Set `approve_as` to the second login in `[plugins.ripple]`. Only include packages and scopes you trust in `packages`, and use `repos` to limit the apps. Both the repo and the worktree need `autonomy = "automerge"`. Enable dismissal of stale approvals in the GitHub branch rule so new pushes need a fresh review.
+3. Run `hagos plugin ripple doctor` to check the logins. `hagos plugin ripple check` previews upgrade starts and pending approvals without posting. The watch log gives the reason when an approval waits.
+
+Only new starts with approvals enabled qualify. Ripple records the app, a fresh `ripple/upgrade-…` branch and the exact versions outside the worktree. On each poll it checks the PR against that record and the current config. It forgets closed and merged PRs, starts with no PR after a day and records older than 30 days.
+
+- The PR must be yours, from that branch in the same repo to the default branch, ready for review and still waiting for approval. Checks on the head commit must be green, with no outstanding requests for changes or unresolved review threads. Ripple does not wait for a specific bot to comment.
+- The worktree must be clean, with its latest non-merge commit at the PR head. Ripple checks the committed diff. Only version bumps to the requested versions in existing `package.json` files (exact, `^` or `~`) and edits to existing npm, pnpm, Yarn or Bun text lockfiles in the same directory or a parent directory qualify. **This trusts the lockfile edits too**, including transitive dependency changes. App code, scripts, unrelated manifest changes and lockfile-only PRs need a person.
+- Ripple rechecks the PR before submitting a [review tied to the inspected commit](https://docs.github.com/en/rest/pulls/reviews#create-a-review-for-a-pull-request). If that login already reviewed the commit, it leaves any further approvals to others.
 
 ## Lessons
 

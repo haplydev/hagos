@@ -14,24 +14,36 @@ import (
 
 // fake plays Hagos, npm and gh. git is the real one.
 type fake struct {
-	repos   []repo
-	list    string // hagos list -o json --all
-	queue   string // hagos queue list -o json
-	listErr error
-	npm     map[string]string // "pkg@version" → npm view --json output
-	npmErr  map[string]error
-	prs     map[string]string // "owner/name commit" → PR number
-	ghErr   error
-	calls   []string
+	repos    []repo
+	list     string // hagos list -o json --all
+	queue    string // hagos queue list -o json
+	listErr  error
+	npm      map[string]string // "pkg@version" → npm view --json output
+	npmErr   map[string]error
+	prs      map[string]string // "owner/name commit" → PR number
+	ghErr    error
+	calls    []string
+	origin   string // GitHub URL. Fetch still uses the test repo.
+	info     string
+	pulls    []string
+	active   string
+	reviewer string
+	posts    []string
+	postErr  error
 }
 
 func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	switch name {
 	case "git":
+		if f.origin != "" && strings.Join(args, " ") == "remote get-url origin" {
+			return f.origin, nil
+		}
 		return execRun(ctx, dir, stdin, name, args...)
 	case "hagos":
 		switch args[0] {
+		case "info":
+			return f.info, nil
 		case "list":
 			return firstNonEmpty(f.list, "[]"), f.listErr
 		case "queue":
@@ -55,6 +67,19 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 		if f.ghErr != nil {
 			return "", f.ghErr
 		}
+		switch args[1] {
+		case "user":
+			return f.active, nil
+		case "token":
+			return "test-token\n", nil
+		case "graphql":
+			if len(f.pulls) == 0 {
+				return "", errors.New("unexpected GraphQL call")
+			}
+			out := f.pulls[0]
+			f.pulls = f.pulls[1:]
+			return out, nil
+		}
 		// gh api repos/<owner>/<name>/commits/<sha>/pulls
 		p := strings.Split(args[1], "/")
 		return f.prs[p[1]+"/"+p[2]+" "+p[4]] + "\n", nil
@@ -62,7 +87,18 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 	return "", errors.New("unknown program " + name)
 }
 
-func (f *fake) world() *world { return &world{run: f.run} }
+func (f *fake) ghAs(_ context.Context, token string, args ...string) (string, error) {
+	if token != "test-token" {
+		return "", errors.New("wrong token")
+	}
+	if args[1] == "user" {
+		return f.reviewer, nil
+	}
+	f.posts = append(f.posts, strings.Join(args, " "))
+	return "", f.postErr
+}
+
+func (f *fake) world() *world { return &world{run: f.run, ghAs: f.ghAs} }
 
 // realWorld runs git for real, for tests of the scan alone.
 func realWorld() *world { return &world{run: execRun} }
@@ -457,6 +493,7 @@ func TestLoadConfig(t *testing.T) {
 }
 
 func TestWatchNeedsPackages(t *testing.T) {
+	t.Setenv("HAGOS_PLUGIN_ON", "")
 	t.Setenv("HAGOS_PLUGIN_CONFIG", `{}`)
 	err := run(context.Background(), (&fake{}).world(), []string{"watch"}, &bytes.Buffer{}, &bytes.Buffer{})
 	if err == nil || !strings.Contains(err.Error(), "no packages") {
