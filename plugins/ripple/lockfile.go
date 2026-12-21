@@ -22,7 +22,15 @@ var lockDownload = regexp.MustCompile(`(?i)(?:` + lockField + `|` + bunURL + `)(
 // fields and escapes that could hide a protocol for a person to review.
 var otherLockSource = regexp.MustCompile(`(?i)` + lockField +
 	`|\\|://|(?:^|[\s"'])//|git@[^/\s:]+:` +
+	`|(?:^|[^\w.-])exec:\S` +
 	`|(?:^|[^\w.-])(?:git(?:\+[\w.-]+)?|github|gitlab|bitbucket|gist|ssh|file|link|portal|patch|workspace|https?|data):`)
+
+// pnpm can put the type and path on separate lines. Without a directory
+// resolution, a directory key can just name a registry dependency.
+var (
+	directoryType = regexp.MustCompile(`(?im)(?:^|[\s,{])["']?type["']?\s*:\s*["']?directory(?:$|[\s,"'}])`)
+	directoryPath = regexp.MustCompile(`(?i)(?:^|[\s,{])["']?directory["']?\s*:`)
+)
 
 // Count old lines so copying an existing non-registry source also needs review.
 func checkLockSources(before, after []byte) error {
@@ -43,10 +51,14 @@ func checkLockSources(before, after []byte) error {
 			origins[strings.ToLower(match[1])] = true
 		}
 	}
+	hasDirectories := directoryType.Match(after)
 	for line := range strings.SplitSeq(string(after), "\n") {
 		if old[line] > 0 {
 			old[line]--
 			continue
+		}
+		if hasDirectories && (directoryType.MatchString(line) || directoryPath.MatchString(line)) {
+			return fmt.Errorf("lockfile source uses a local directory")
 		}
 		if strings.Contains(line, "://") {
 			for _, match := range lockDownload.FindAllStringSubmatch(line, -1) {

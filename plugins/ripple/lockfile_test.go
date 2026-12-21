@@ -31,6 +31,10 @@ version: link:../existing`
 	for _, added := range []string{
 		`version: link:../existing`,
 		`"dep": "file:../local"`,
+		`resolution: "pkg@exec:./gen.js"`,
+		`"pkg@exec:./gen.js":`,
+		`resolution: {directory: ../pkg, type: directory}`,
+		`resolution: {"type": "directory", "directory": "./pkg"}`,
 		`dep@github:owner/name:`,
 		`"pkg": ["pkg@github:owner/name", "https://registry.example/pkg-2.tgz", {}, "sha512-abc"]`,
 		`version: git+ssh://git@host/pkg.git`,
@@ -52,5 +56,17 @@ version: link:../existing`
 	}
 	if checkLockSources(nil, []byte(old)) == nil || checkLockSources([]byte(old), nil) == nil {
 		t.Error("accepted an unreadable lockfile")
+	}
+}
+
+func TestLockDirectoryChanges(t *testing.T) {
+	const old = "resolution:\n  type: directory\n  directory: ../pkg"
+	if err := checkLockSources([]byte(old), []byte(strings.Replace(old, "../pkg", "../other", 1))); err == nil {
+		t.Error("accepted a changed local directory with an unchanged type")
+	}
+
+	const packages = "dependencies:\n  exec: 1.0.0\n  directory: 2.0.0\n  cross-exec: 3.0.0"
+	if err := checkLockSources([]byte("dependencies:"), []byte(packages)); err != nil {
+		t.Errorf("ordinary registry dependencies: %v", err)
 	}
 }
