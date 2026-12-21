@@ -26,6 +26,7 @@ type fake struct {
 	origin   string // GitHub URL. Fetch still uses the test repo.
 	info     string
 	pulls    []string
+	pullErr  error // gh can return partial GraphQL data and exit nonzero
 	active   string
 	reviewer string
 	posts    []string
@@ -78,7 +79,7 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 			}
 			out := f.pulls[0]
 			f.pulls = f.pulls[1:]
-			return out, nil
+			return out, f.pullErr
 		}
 		// gh api repos/<owner>/<name>/commits/<sha>/pulls
 		p := strings.Split(args[1], "/")

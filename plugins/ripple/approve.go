@@ -195,9 +195,6 @@ func (w *world) pull(ctx context.Context, gh, branch string) (*pull, error) {
 	owner, repo, _ := strings.Cut(gh, "/")
 	out, err := w.run(ctx, "", "", "gh", "api", "graphql", "--hostname", "github.com", "-f", "query="+pullQuery,
 		"-f", "owner="+owner, "-f", "repo="+repo, "-f", "branch="+branch)
-	if err != nil {
-		return nil, err
-	}
 	var res struct {
 		Data struct {
 			Repository struct {
@@ -205,13 +202,40 @@ func (w *world) pull(ctx context.Context, gh, branch string) (*pull, error) {
 				PullRequests     struct{ Nodes []pull }
 			}
 		}
-		Errors []json.RawMessage
+		Errors []struct{ Path []any }
 	}
-	if err := json.Unmarshal([]byte(out), &res); err != nil {
+	parseErr := json.Unmarshal([]byte(out), &res)
+	if err != nil && (parseErr != nil || len(res.Errors) == 0) {
 		return nil, err
 	}
+	if parseErr != nil {
+		return nil, parseErr
+	}
+
 	r := res.Data.Repository
-	if len(res.Errors) > 0 || r.DefaultBranchRef.Name == "" || r.PullRequests.Nodes == nil {
+	// gh exits nonzero even when only the rules were unreadable. Use a
+	// partial answer solely to retire a known closed or merged PR.
+	if len(res.Errors) > 0 {
+		for _, problem := range res.Errors {
+			path := problem.Path
+			if len(path) < 5 || path[0] != "repository" || path[1] != "pullRequests" ||
+				path[2] != "nodes" || path[3] != float64(0) || path[4] != "baseRef" {
+				if err != nil {
+					return nil, err
+				}
+				return nil, fmt.Errorf("incomplete response from GitHub")
+			}
+		}
+		if nodes := r.PullRequests.Nodes; len(nodes) == 1 {
+			p := &nodes[0]
+			if p.Number > 0 && p.HeadRefName == branch && (p.State == "CLOSED" || p.State == "MERGED") {
+				return p, nil
+			}
+		}
+		return nil, fmt.Errorf("cannot read base branch rules, check the active gh login's access to %s", gh)
+	}
+
+	if r.DefaultBranchRef.Name == "" || r.PullRequests.Nodes == nil {
 		return nil, fmt.Errorf("incomplete response from GitHub")
 	}
 	if len(r.PullRequests.Nodes) == 0 {

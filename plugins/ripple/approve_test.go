@@ -169,6 +169,38 @@ func TestApproveRipple(t *testing.T) {
 	}
 }
 
+func TestRulesReadError(t *testing.T) {
+	task := reviewTask{App: "app", GitHub: "team/app", Packages: map[string]string{"ui": "1.2.3"}, Started: time.Now()}
+	c := cfg(t, `{"packages":["ui"],"approve_as":"hagos-bot"}`)
+	app := repo{Name: "app", Autonomy: "automerge"}
+	apps := map[string]use{"app": {repo: app}}
+	const partial = `{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[{
+		"number":12,"state":%q,"headRefName":"ripple/upgrade-test","baseRefName":"main","baseRef":null
+	}]}}},"errors":[{"path":["repository","pullRequests","nodes",0,%s]}]}`
+
+	for _, test := range []struct {
+		state, path string
+		keep        bool
+		reason      string
+	}{
+		{"OPEN", `"baseRef","branchProtectionRule"`, true, "cannot read base branch rules"},
+		{"MERGED", `"baseRef","rules","nodes",0,"parameters"`, false, ""},
+		{"CLOSED", `"baseRef"`, false, ""},
+		{"CLOSED", `"state"`, true, "cannot check PR"},
+	} {
+		f := &fake{pulls: []string{fmt.Sprintf(partial, test.state, test.path)}, pullErr: errors.New("gh: forbidden")}
+		st := &state{Reviews: map[string]reviewTask{"ripple/upgrade-test": task}}
+		var log bytes.Buffer
+		r := round{w: f.world(), cfg: c, st: st, log: &log}
+
+		r.approvals(t.Context(), apps)
+
+		if (len(st.Reviews) != 0) != test.keep || !strings.Contains(log.String(), test.reason) || len(f.posts) != 0 {
+			t.Errorf("%s %s: %d records, posts %v, log %s", test.state, test.path, len(st.Reviews), f.posts, log.String())
+		}
+	}
+}
+
 func TestApprovalRulesDoctor(t *testing.T) {
 	f := setup(t)
 	f.origin = "git@github.com:team/app.git"
@@ -204,6 +236,7 @@ func TestApprovalRulesDoctor(t *testing.T) {
 func TestDoctorRulesPartialAnswer(t *testing.T) {
 	f := setup(t)
 	f.origin = "git@github.com:team/app.git"
+	f.pullErr = errors.New("gh: not found")
 	f.pulls = []string{`{"data":{
 		"r0":{"defaultBranchRef":{"name":"main",` + classicDismissal + `}},
 		"r1":null
