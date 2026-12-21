@@ -57,7 +57,8 @@ func TestStateFilesInStorageDoc(t *testing.T) {
 		t.Fatal("found no filepath.Join(config.StateDir(), ...) calls; did StateDir move?")
 	}
 	for name, path := range found {
-		listed := strings.Contains(string(doc), "`"+name)
+		// `name`, or a path in it: `name/...`
+		listed := regexp.MustCompile("`" + regexp.QuoteMeta(name) + "[`/]").Match(doc)
 		switch {
 		case !listed && !notInStorageDoc[name]:
 			t.Errorf("%s writes %q in the state folder, but docs/storage.md does not list it. Add a row: what it is, who writes it, and what removes it.", path, name)
