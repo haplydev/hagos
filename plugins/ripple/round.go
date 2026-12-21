@@ -95,10 +95,17 @@ func (r *round) run(ctx context.Context) error {
 	slices.SortFunc(uses, func(a, b use) int { return strings.Compare(a.Name, b.Name) })
 
 	byName := map[string]use{}
+	var failed []string
 	for _, u := range uses {
 		byName[u.Name] = u
+		for _, msg := range u.skipped {
+			r.logf("%s: %s", u.Name, msg)
+		}
 		if u.err != nil {
 			r.logf("%s: cannot scan, will retry next poll: %v", u.Name, u.err)
+			if r.cfg.app(u.Name) {
+				failed = append(failed, u.Name)
+			}
 			continue
 		}
 		if r.dryRun {
@@ -132,19 +139,29 @@ func (r *round) run(ctx context.Context) error {
 		return nil
 	}
 
-	// Forget apps that stopped using a package, even the last one in a
-	// scope. A failed scan keeps the previous record for the same version.
-	// If npm advanced meanwhile, the app can catch up when it returns.
-	for pkg, v := range before {
-		if !r.cfg.follows(pkg) || v != r.st.Versions[pkg] {
+	// Remember the baseline even for apps we couldn't scan. When a new
+	// release arrives, leave them out so they can catch up on recovery.
+	for pkg, v := range r.st.Versions {
+		_, seen := parseVersion(before[pkg])
+		if !r.cfg.follows(pkg) || (seen && v != before[pkg]) {
 			continue
 		}
 		if _, polled := consumers[pkg]; !polled {
-			consumers[pkg] = map[string]bool{}
+			consumers[pkg] = map[string]bool{} // last visible app in a scope went away
 		}
-		for app := range r.st.Consumers[pkg] {
-			if byName[app].err != nil && r.cfg.app(app) {
-				consumers[pkg][app] = true
+		if consumers[pkg] == nil {
+			continue // npm failed and there is no consumer history yet
+		}
+		previous := r.st.Consumers[pkg]
+		for _, app := range failed {
+			handled, recorded := previous[app]
+			switch {
+			case !seen:
+				consumers[pkg][app] = true // the first poll is quiet for every app
+			case previous == nil:
+				consumers[pkg][app] = false // defer the old scanner check
+			case recorded:
+				consumers[pkg][app] = handled
 			}
 		}
 	}
@@ -205,10 +222,11 @@ func (r *round) consider(pkg string, rel release, apps []use, fresh map[string]b
 		if !newRelease {
 			// An older pending upgrade can predate a failed scan. Replace
 			// it with the release the app missed while it was unavailable.
-			if previous[u.Name] || r.st.Pending[u.Name][pkg].Version == rel.Version {
+			handled, recorded := previous[u.Name]
+			if handled || r.st.Pending[u.Name][pkg].Version == rel.Version {
 				continue
 			}
-			if previous == nil && u.previouslyBehind(pkg, latest) {
+			if (previous == nil || recorded) && u.previouslyBehind(pkg, latest) {
 				continue
 			}
 			if !known {

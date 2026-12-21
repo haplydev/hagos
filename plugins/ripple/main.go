@@ -198,10 +198,16 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 		uses := w.scanRepos(ctx, repos, cfg)
 		apps := 0
 		for _, u := range uses {
-			if u.err != nil && cfg.app(u.Name) {
+			if !cfg.app(u.Name) {
+				continue
+			}
+			for _, msg := range u.skipped {
+				lines = append(lines, doctorLine{Text: u.Name + ": " + msg})
+			}
+			if u.err != nil {
 				lines = append(lines, doctorLine{Text: fmt.Sprintf("%s: cannot scan: %v", u.Name, u.err)})
 			}
-			if len(u.Deps) > 0 && cfg.app(u.Name) {
+			if len(u.Deps) > 0 {
 				apps++
 			}
 		}

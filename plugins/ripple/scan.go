@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // use is what one repo has of the packages we follow.
@@ -18,6 +20,7 @@ type use struct {
 	repo
 	Deps    map[string]string // followed package → oldest version spec in this repo
 	sources map[string][]dependency
+	skipped []string
 	err     error // an unavailable tree must not look like an empty repo
 }
 
@@ -38,7 +41,9 @@ func (w *world) scanRepos(ctx context.Context, repos []repo, cfg config) []use {
 // scan groups the repo's projects into one upgrade per package.
 func (w *world) scan(ctx context.Context, r repo, cfg config) use {
 	u := use{repo: r, Deps: map[string]string{}, sources: map[string][]dependency{}}
-	ms, err := w.manifests(ctx, r.Path)
+	src := &source{dir: r.Path}
+	ms, err := w.manifests(ctx, src)
+	u.skipped = src.skipped
 	if err != nil {
 		u.err = err
 		return u
@@ -105,15 +110,17 @@ var defaultRefs = []string{"origin/HEAD", "origin/main", "origin/master"}
 // source is where a repo's files are read: a commit of origin's default
 // branch, or the checkout when the repo has no origin.
 type source struct {
-	dir    string
-	commit string   // "" for the checkout
-	files  []string // the package.json and pnpm-workspace.yaml files in it, slash paths
+	dir     string
+	commit  string   // "" for the checkout
+	files   []string // the package.json and pnpm-workspace.yaml files in it, slash paths
+	skipped []string // diagnostics for unusable paths in the checkout
 }
 
 // manifests is the repo's package.json files that can be read, the root
 // one first. A commit already read is not read again: in a quiet round
 // that is one git call per repo.
-func (w *world) manifests(ctx context.Context, dir string) ([]manifest, error) {
+func (w *world) manifests(ctx context.Context, src *source) ([]manifest, error) {
+	dir := src.dir
 	var commit string
 	for _, ref := range defaultRefs {
 		if out, err := w.run(ctx, dir, "", "git", "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err == nil {
@@ -124,7 +131,7 @@ func (w *world) manifests(ctx context.Context, dir string) ([]manifest, error) {
 	if c, ok := w.trees[dir]; ok && commit != "" && c.commit == commit {
 		return c.manifests, nil
 	}
-	src := &source{dir: dir, commit: commit}
+	src.commit = commit
 	var out string
 	var err error
 	if commit != "" {
@@ -266,10 +273,18 @@ func (w *world) read(ctx context.Context, src *source, files []string) ([][]byte
 		}
 		defer root.Close()
 		for i, f := range files {
-			data[i], err = root.ReadFile(filepath.FromSlash(f))
-			if err != nil && !os.IsNotExist(err) {
+			b, err := root.ReadFile(filepath.FromSlash(f))
+			if err == nil {
+				data[i] = b
+				continue
+			}
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if !invalidCheckoutPath(root, err) {
 				return nil, err
 			}
+			src.skipped = append(src.skipped, fmt.Sprintf("skipping %q: %v", f, errors.Unwrap(err)))
 		}
 		return data, nil
 	}
@@ -297,6 +312,18 @@ func (w *world) read(ctx context.Context, src *source, files []string) ([][]byte
 		out = rest[size+1:]
 	}
 	return data, nil
+}
+
+// A tracked path may no longer name a file inside the checkout. Other
+// failures (permissions, I/O) should retry the scan with its history intact.
+func invalidCheckoutPath(root *os.Root, err error) bool {
+	if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR) || errors.Is(err, syscall.ELOOP) {
+		return true
+	}
+	// os.Root doesn't export its escape error. Ask the same root for it
+	// instead of depending on the error text or following the link ourselves.
+	_, escape := root.Stat("..")
+	return errors.Is(err, errors.Unwrap(escape))
 }
 
 // workspacePatterns is the repo's workspace globs, from pnpm-workspace.yaml

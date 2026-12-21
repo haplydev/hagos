@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -562,7 +563,7 @@ func TestWorkspaceStaysInRepo(t *testing.T) {
 	root := t.TempDir()
 	writeRepo(t, root, "outside", map[string]string{"package.json": `{"dependencies":{"@devmoods/ui":"1.0.0"}}`})
 	r := writeRepo(t, root, "app", map[string]string{"package.json": `{"workspaces":["../outside","/etc","../*"]}`})
-	if got, err := realWorld().manifests(t.Context(), r.Path); err != nil || len(got) != 1 {
+	if got, err := realWorld().manifests(t.Context(), &source{dir: r.Path}); err != nil || len(got) != 1 {
 		t.Errorf("read %d manifests, want only the root", len(got))
 	}
 	// workspaces as {"packages": [...]} (yarn) works too.
@@ -570,7 +571,7 @@ func TestWorkspaceStaysInRepo(t *testing.T) {
 		"package.json":          `{"workspaces":{"packages":["apps/*"]}}`,
 		"apps/web/package.json": `{"dependencies":{"@devmoods/ui":"1.0.0"}}`,
 	})
-	if got, err := realWorld().manifests(t.Context(), r.Path); err != nil || len(got) != 2 {
+	if got, err := realWorld().manifests(t.Context(), &source{dir: r.Path}); err != nil || len(got) != 2 {
 		t.Errorf("yarn: read %d manifests, want 2", len(got))
 	}
 	// ** looks maxDepth folders down, not further.
@@ -579,7 +580,7 @@ func TestWorkspaceStaysInRepo(t *testing.T) {
 		"packages/a/b/c/package.json":     `{}`,
 		"packages/a/b/c/d/e/package.json": `{}`,
 	})
-	if got, err := realWorld().manifests(t.Context(), r.Path); err != nil || len(got) != 2 {
+	if got, err := realWorld().manifests(t.Context(), &source{dir: r.Path}); err != nil || len(got) != 2 {
 		t.Errorf("deep: read %d manifests, want 2", len(got))
 	}
 }
@@ -675,10 +676,10 @@ func TestNoOrigin(t *testing.T) {
 	})
 	git(t, dir, "init", "-q", "-b", "main")
 	git(t, dir, "add", "package.json", "apps/web/package.json")
-	if got, err := realWorld().manifests(t.Context(), dir); err != nil || len(got) != 2 {
+	if got, err := realWorld().manifests(t.Context(), &source{dir: dir}); err != nil || len(got) != 2 {
 		t.Errorf("read %d manifests, want 2 (the untracked one left out)", len(got))
 	}
-	if got, err := realWorld().manifests(t.Context(), t.TempDir()); err == nil || len(got) != 0 {
+	if got, err := realWorld().manifests(t.Context(), &source{dir: t.TempDir()}); err == nil || len(got) != 0 {
 		t.Errorf("no git repo: %d manifests", len(got))
 	}
 }
@@ -1004,5 +1005,106 @@ func TestFailedSaveRemovesTempFile(t *testing.T) {
 	files, err := os.ReadDir(stateDir())
 	if err != nil || len(files) != 1 || files[0].Name() != "state.json" {
 		t.Errorf("left files: %v, %v", files, err)
+	}
+}
+
+func TestFailedInitialScan(t *testing.T) {
+	for _, tc := range []struct {
+		name, packages string
+		upgrade        bool
+	}{
+		{"first poll", "@devmoods/ui", false},
+		{"old state", "@devmoods/ui", true},
+		{"old state without visible consumers", "@devmoods/*", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			f.repos = append(f.repos[1:4], writeRepo(t, t.TempDir(), "hagos", map[string]string{
+				"phone/package.json": `{"dependencies":{"@devmoods/ui":"2.23.0"}}`,
+			}))
+			c := config{Packages: []string{tc.packages}}
+			if tc.upgrade {
+				saveVersions(t, map[string]string{"@devmoods/ui": "2.24.0"})
+			}
+
+			f.readErr = errors.New("unavailable")
+			for range 2 {
+				if starts, log, err := runRound(t, f, c); err != nil || len(starts) != 0 {
+					t.Fatalf("failed scan: %+v, %v\n%s", starts, err, log)
+				}
+			}
+
+			f.readErr = nil
+			starts, log, err := runRound(t, f, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.upgrade {
+				if len(starts) != 1 || starts[0].Repo != "hagos" {
+					t.Fatalf("only the standalone project should catch up:\n%s", log)
+				}
+			} else if len(starts) != 0 {
+				t.Fatalf("first poll should stay quiet on recovery:\n%s", log)
+			}
+
+			if starts, log, err := runRound(t, f, c); err != nil || len(starts) != 0 {
+				t.Errorf("next round: %+v, %v\n%s", starts, err, log)
+			}
+		})
+	}
+}
+
+func TestCheckoutSkipsInvalidPaths(t *testing.T) {
+	gitEnv(t)
+	t.Setenv("HAGOS", "")
+	t.Setenv("HAGOS_PLUGIN_STATE", t.TempDir())
+	dir := t.TempDir()
+	outside := t.TempDir()
+	writeFiles(t, outside, map[string]string{
+		"package.json": `{"dependencies":{"@devmoods/outside":"1.0.0"}}`,
+	})
+	writeFiles(t, dir, map[string]string{
+		"app/package.json":     `{"dependencies":{"@devmoods/ui":"2.23.0"}}`,
+		"changed/package.json": `{}`,
+	})
+	if err := os.Symlink(filepath.Join(outside, "package.json"), filepath.Join(dir, "package.json")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "init", "-q", "-b", "main")
+	git(t, dir, "add", "-A")
+	if err := os.Rename(filepath.Join(dir, "changed"), filepath.Join(dir, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, dir, map[string]string{"changed": "now a file"})
+
+	f := &fake{repos: []repo{{Name: "app", Path: dir}}, npm: map[string]string{
+		"@devmoods/ui@latest": npmJSON("2.24.0", "", ""),
+	}}
+	c := cfg(t, `{"packages":["@devmoods/*"]}`)
+	saveVersions(t, map[string]string{"@devmoods/ui": "2.23.0"})
+
+	starts, log, err := runRound(t, f, c)
+	if err != nil || len(starts) != 1 || starts[0].Repo != "app" || f.count("npm view @devmoods/outside") != 0 {
+		t.Fatalf("starts = %+v, %v\n%s", starts, err, log)
+	}
+	for _, want := range []string{`skipping "package.json"`, `skipping "changed/package.json"`} {
+		if !strings.Contains(log, want) {
+			t.Errorf("missing %q in %s", want, log)
+		}
+	}
+}
+
+func TestCheckoutReadFailuresRetry(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	for _, cause := range []error{syscall.EACCES, syscall.EIO} {
+		err := &os.PathError{Op: "open", Path: "package.json", Err: cause}
+		if invalidCheckoutPath(root, err) {
+			t.Errorf("%v should fail the scan", err)
+		}
 	}
 }

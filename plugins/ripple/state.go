@@ -10,9 +10,11 @@ import (
 // state remembers the latest npm version and the apps we have already
 // considered for it, plus upgrades waiting for earlier ripple work.
 type state struct {
-	Versions  map[string]string               `json:"versions"`
-	Consumers map[string]map[string]bool      `json:"consumers,omitempty"` // package → apps
-	Pending   map[string]map[string]pendingUp `json:"pending,omitempty"`   // app → package → upgrade
+	Versions map[string]string `json:"versions"`
+	// Package → app → already considered. A false entry defers the
+	// migration check until that app can be scanned. Absent apps are new.
+	Consumers map[string]map[string]bool      `json:"consumers,omitempty"`
+	Pending   map[string]map[string]pendingUp `json:"pending,omitempty"` // app → package → upgrade
 }
 
 // pendingUp is an upgrade an app has not got yet. It keeps what npm said,
