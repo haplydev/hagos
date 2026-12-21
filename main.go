@@ -515,6 +515,10 @@ func looseApp(o options) (*app, error) {
 }
 
 func run(argv []string) error {
+	// A flag so an older Hagos rejects it instead of starting work.
+	if len(argv) == 1 && argv[0] == "--herdr-prs" {
+		return herdrPRs(os.Stdin, os.Stdout)
+	}
 	o, err := parseArgs(argv)
 	if err != nil {
 		return err
@@ -848,6 +852,7 @@ func run(argv []string) error {
 }
 
 type app struct {
+	prs    *prPoller // shared by the watch service
 	o      options
 	r      *git.Repo
 	cfg    config.Config

@@ -16,7 +16,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -507,27 +506,10 @@ func saveEventState(st eventState) error {
 	return config.WriteFileAtomic(eventStateFile(), data, 0o600)
 }
 
-// ghPR is a branch's newest PR as GitHub has it.
-type ghPR struct {
-	Number      int    `json:"number"`
-	State       string `json:"state"`
-	URL         string `json:"url"`
-	Title       string `json:"title"`
-	BaseRefName string `json:"baseRefName"` // the branch it merges into
-	MergeCommit struct {
-		OID string `json:"oid"`
-	} `json:"mergeCommit"` // a merged PR's commit on the base branch; empty else
-}
-
-type prLook struct {
-	at       time.Time
-	byBranch map[string]ghPR // every branch asked about; Number 0 is no PR
-}
-
 // eventWatcher finds the events, every 10 seconds in the watch service.
 type eventWatcher struct {
 	running sync.Mutex
-	prs     map[string]prLook // by GitHub owner/name
+	prs     *prPoller
 	warned  map[string]bool
 	merged  map[string]bool // repo#number: merged PRs kept in the table of merged PRs
 
@@ -542,7 +524,7 @@ type eventWatcher struct {
 }
 
 func newEventWatcher() *eventWatcher {
-	return &eventWatcher{prs: map[string]prLook{}, warned: map[string]bool{}, merged: map[string]bool{}}
+	return &eventWatcher{prs: &prPoller{}, warned: map[string]bool{}, merged: map[string]bool{}}
 }
 
 // tick looks for events beside the watch loop: git and gh take a while.
@@ -614,7 +596,7 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	// deployed event needs the merged PRs), deploys come in, or auto gc:
 	// then only for its worktrees, and it gives no PR events.
 	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load()
-	var looked map[string]time.Time // the repos asked about now, and when
+	var looked map[string]time.Time // when GitHub was asked about each repo
 	start := time.Now()
 	switch {
 	case wantPRs:
@@ -819,66 +801,59 @@ func prEventsBetween(o, c worktreeState) []pluginEvent {
 	return nil
 }
 
-// lookUpPRs fills in each worktree's PR: one GitHub call per repo, at most
-// once a minute. A repo with a worktree that just went is asked at once,
-// so a PR that auto gc removed after its merge still gives merged, and so
-// is one a deploy waits for (prLooks.ask). looked are the repos GitHub
-// answered for now, with when it was asked.
-func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeState) (looked map[string]time.Time) {
-	looked = map[string]time.Time{}
-	branches := map[string][]string{}
-	now := map[string]bool{}
+// lookUpPRs fills in each worktree's PR. Ask at once for a repo with
+// a worktree that just went (so a PR auto gc removed still gives merged)
+// or one a deploy waits for. A deploy needs an answer for every branch
+// of its repo, with the time GitHub was asked, even for cached answers.
+func (ew *eventWatcher) lookUpPRs(cur map[string]worktreeState, gone []worktreeState) map[string]time.Time {
+	force := map[string]bool{}
+	var keys []prKey
+	add := func(w worktreeState) {
+		if w.GitHub != "" && w.Branch != "" {
+			keys = append(keys, prKey{w.GitHub, w.Branch})
+			if _, ok := force[w.GitHub]; !ok {
+				force[w.GitHub] = prLooks.takeAsk(w.GitHub)
+			}
+		}
+	}
 	for _, w := range cur {
-		if w.GitHub != "" && w.Branch != "" && !slices.Contains(branches[w.GitHub], w.Branch) {
-			branches[w.GitHub] = append(branches[w.GitHub], w.Branch)
+		add(w)
+	}
+	for _, w := range gone {
+		add(w)
+		if w.PRState == "" || w.PRState == "OPEN" {
+			force[w.GitHub] = true
 		}
 	}
-	for _, g := range gone {
-		if g.GitHub != "" && g.Branch != "" {
-			if !slices.Contains(branches[g.GitHub], g.Branch) {
-				branches[g.GitHub] = append(branches[g.GitHub], g.Branch)
-			}
-			if g.PRState == "" || g.PRState == "OPEN" {
-				now[g.GitHub] = true
-			}
+
+	answers := ew.prs.look(keys, force)
+	looked := map[string]time.Time{}
+	for k, a := range answers {
+		if a.err != nil {
+			ew.warnOnce("events: PRs of " + k.slug + ": " + a.err.Error())
+			looked[k.slug] = time.Time{}
+		} else if at, ok := looked[k.slug]; !ok || a.at.Before(at) {
+			looked[k.slug] = a.at
 		}
 	}
-	for _, slug := range config.SortedKeys(branches) {
-		look := ew.prs[slug]
-		fresh := now[slug] || prLooks.takeAsk(slug) || time.Since(look.at) >= prLookEvery ||
-			slices.ContainsFunc(branches[slug], func(b string) bool { _, ok := look.byBranch[b]; return !ok })
-		if fresh {
-			start := time.Now()
-			found, err := lookupPRs(slug, branches[slug])
-			if err != nil {
-				ew.warnOnce("events: PRs of " + slug + ": " + err.Error())
-			} else {
-				look = prLook{at: time.Now(), byBranch: found}
-				ew.prs[slug] = look
-				looked[slug] = start
-			}
+	maps.DeleteFunc(looked, func(_ string, t time.Time) bool { return t.IsZero() })
+
+	set := func(w *worktreeState) {
+		a, ok := answers[prKey{w.GitHub, w.Branch}]
+		if !ok || a.err != nil {
+			return
 		}
-		set := func(w *worktreeState) {
-			if pr, ok := look.byBranch[w.Branch]; ok && pr.Number != 0 {
-				w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit, w.PRBase = pr.Number, pr.State, pr.URL, pr.Title, pr.MergeCommit.OID, pr.BaseRefName
-			}
-		}
-		for key, w := range cur {
-			if w.GitHub == slug {
-				set(&w)
-				cur[key] = w
-			}
-		}
-		for i := range gone {
-			if gone[i].GitHub == slug {
-				set(&gone[i])
-			}
+		pr := a.pr
+		if pr.Number != 0 {
+			w.PR, w.PRState, w.PRURL, w.PRTitle, w.PRCommit, w.PRBase = pr.Number, pr.State, pr.URL, pr.Title, pr.MergeCommit.OID, pr.BaseRefName
 		}
 	}
-	for slug := range ew.prs {
-		if _, ok := branches[slug]; !ok {
-			delete(ew.prs, slug)
-		}
+	for key, w := range cur {
+		set(&w)
+		cur[key] = w
+	}
+	for i := range gone {
+		set(&gone[i])
 	}
 	return looked
 }
@@ -905,51 +880,6 @@ func (ew *eventWatcher) warnOnce(msg string) {
 		ew.warned[msg] = true
 		logf("%s", msg)
 	}
-}
-
-// lookupPRs asks GitHub for the newest PR of each branch in one repo (a
-// variable for tests). Each branch asked about is in the answer.
-var lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
-	owner, name, _ := strings.Cut(slug, "/")
-	out := map[string]ghPR{}
-	for chunk := range slices.Chunk(branches, 50) {
-		var q strings.Builder
-		q.WriteString("query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {")
-		for i, b := range chunk {
-			quoted, _ := json.Marshal(b)
-			fmt.Fprintf(&q, " b%d: pullRequests(headRefName: %s, first: 1, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number state url title baseRefName mergeCommit { oid } } }", i, quoted)
-		}
-		q.WriteString(" } }")
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		data, err := exec.CommandContext(ctx, "gh", "api", "graphql", "-f", "query="+q.String(),
-			"-f", "owner="+owner, "-f", "name="+name).Output()
-		cancel()
-		if err != nil {
-			var ee *exec.ExitError
-			if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-				return nil, errors.New(config.LastLine(strings.TrimSpace(string(ee.Stderr))))
-			}
-			return nil, err
-		}
-		var resp struct {
-			Data struct {
-				Repository map[string]struct {
-					Nodes []ghPR `json:"nodes"`
-				} `json:"repository"`
-			} `json:"data"`
-		}
-		if err := json.Unmarshal(data, &resp); err != nil {
-			return nil, err
-		}
-		for i, b := range chunk {
-			var pr ghPR
-			if nodes := resp.Data.Repository[fmt.Sprintf("b%d", i)].Nodes; len(nodes) > 0 {
-				pr = nodes[0]
-			}
-			out[b] = pr
-		}
-	}
-	return out, nil
 }
 
 // startTask is the task in what was typed to start work, for a failed

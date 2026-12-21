@@ -7,7 +7,7 @@
 #       Prints the focused pane's PR URL. Also starts "sidebar" in the
 #       background once a minute.
 #   hagos-pr-status.sh sidebar
-#       Asks GitHub about every workspace's branch and reports "#42" as
+#       Looks up workspace branches together and reports "#42" as
 #       workspace tokens for the sidebar: $pr_ok, $pr_wait, $pr_changes,
 #       $pr_open, $pr_merged or $pr_closed.
 #   hagos-pr-status.sh refresh DIR
@@ -32,11 +32,15 @@ lookup() {
 	cache="$cache_dir/$(printf '%s@%s' "$root" "$branch" | tr '/ ' '__')"
 }
 
-# fetch: asks GitHub about $branch from $root. gh fails when the branch has
-# no PR; that caches as empty.
+# The sidebar has a batch of answers, including empty ones for branches
+# without PRs. Fall back for a single refresh, an older Hagos or a repo
+# where gh has to choose the remote.
+batch=
 fetch() {
-	pr=$(cd "$root" && gh pr view "$branch" --json state,reviewDecision,number,url \
-		-q '[.state, (if .reviewDecision == "" then "-" else .reviewDecision end), .number, .url] | map(tostring) | join(" ")' 2>/dev/null)
+	if [ -z "$batch" ] || ! pr=$(printf '%s\n' "$batch" | jq -er --arg dir "$dir" --arg branch "$branch" '.[$dir][$branch] // empty'); then
+		pr=$(cd "$root" && perl -e 'alarm 8; exec @ARGV' gh pr view "$branch" --json state,reviewDecision,number,url \
+			-q '[.state, (if .reviewDecision == "" then "-" else .reviewDecision end), .number, .url] | map(tostring) | join(" ")' 2>/dev/null)
+	fi
 	printf '%s\n' "$pr" >"$cache.tmp.$$" && mv "$cache.tmp.$$" "$cache"
 }
 
@@ -58,7 +62,9 @@ is_stale() {
 
 sidebar() {
 	tokens="pr_ok pr_wait pr_changes pr_open pr_merged pr_closed"
-	"$herdr" workspace list | jq -r '.result.workspaces[] | select(.worktree) | .workspace_id + " " + .worktree.checkout_path' |
+	workspaces=$(perl -e 'alarm 10; exec @ARGV' "$herdr" workspace list) || return
+	batch=$(printf '%s\n' "$workspaces" | PATH="$HOME/.local/bin:$PATH" hagos --herdr-prs 2>/dev/null) || batch=
+	printf '%s\n' "$workspaces" | jq -r '.result.workspaces[] | select(.worktree) | .workspace_id + " " + .worktree.checkout_path' |
 		while read -r ws dir; do
 			set --
 			if lookup "$dir"; then
@@ -77,7 +83,7 @@ sidebar() {
 			for t in $tokens; do
 				[ "$t" = "${token:-}" ] && [ $# -gt 0 ] || set -- "$@" --clear-token "$t"
 			done
-			"$herdr" workspace report-metadata "$ws" --source hagos-pr-status "$@" >/dev/null
+			perl -e 'alarm 10; exec @ARGV' "$herdr" workspace report-metadata "$ws" --source hagos-pr-status "$@" >/dev/null
 			token=
 		done
 }

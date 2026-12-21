@@ -190,6 +190,8 @@ func (a *app) watch() error {
 	// The phone app shows the agents of the other machines too. Next to
 	// it, the hooks other programs call: a deploy tool's deploys.
 	deploys := newDeployRunner()
+	eventsWatch := newEventWatcher()
+	a.prs = eventsWatch.prs
 	rm := newPhoneServer(a, fw.Online, newDeployHook(a.cfg, deploys).handler())
 	// On a share, only you get the element picker, as with the phone app.
 	rt.Owner = rm.OwnerLogin
@@ -249,7 +251,6 @@ func (a *app) watch() error {
 	})
 	deploys.start(ctx)
 
-	eventsWatch := newEventWatcher()
 	if seesUnseen(a.h) {
 		// Auto gc right after a PR ends. Not with Rex: it does not tell
 		// if you have seen the agent's last reply, so there only the

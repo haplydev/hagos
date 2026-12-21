@@ -59,7 +59,7 @@ func newLoopRunner(a *app) *loop.Runner {
 			emitEvent(loopRunToPluginEvent(ev))
 		},
 		FindPR: func(worktree, branch string) *loop.PRInfo {
-			pr := findPR(worktree, branch)
+			pr := a.watchPR(worktree, branch)
 			if pr == nil {
 				return nil
 			}

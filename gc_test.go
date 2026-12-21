@@ -78,17 +78,14 @@ func gcWatcher(t *testing.T, a *app, state *string) (ew *eventWatcher, lookups, 
 	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{})
 	lookups, runs = new(int), new(int)
-	defer func(f func(string, []string) (map[string]ghPR, error)) {
-		t.Cleanup(func() { lookupPRs = f })
-	}(lookupPRs)
-	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+	stubPRs(t, func(slug string, branches []string) (map[string]ghPR, error) {
 		*lookups++
 		out := map[string]ghPR{}
 		for _, b := range branches {
 			out[b] = ghPR{Number: 12, State: *state}
 		}
 		return out, nil
-	}
+	})
 	ew = newEventWatcher()
 	ew.gc = func(ended map[string]endedPR) bool {
 		*runs++
@@ -121,7 +118,7 @@ func TestAutoGCRightAfterMerge(t *testing.T) {
 		t.Fatalf("gc ran %d times for an open PR", *runs)
 	}
 	state = "MERGED"
-	ew.prs = map[string]prLook{} // a minute later
+	ew.prs = &prPoller{} // a minute later
 	ew.check(nil, localFeat(primary, wt), nil)
 	if config.DirExists(wt) {
 		t.Fatal("the worktree of a merged PR is still there")
@@ -320,15 +317,14 @@ func TestAutoGCLooksUpOnlyItsWorktrees(t *testing.T) {
 	events.set(map[string][]string{"fake": {"destroyed"}})
 	t.Cleanup(func() { events.set(map[string][]string{}) })
 	var asked []string
-	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
-	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+	stubPRs(t, func(slug string, branches []string) (map[string]ghPR, error) {
 		asked = append(asked, slug+":"+strings.Join(branches, ","))
 		out := map[string]ghPR{}
 		for _, b := range branches {
 			out[b] = ghPR{Number: 1, State: "OPEN"}
 		}
 		return out, nil
-	}
+	})
 	ew := newEventWatcher()
 	ew.gc = func(map[string]endedPR) bool { return true }
 	ew.gcPaths = map[string]bool{"/w/a": true}
@@ -351,14 +347,13 @@ func TestAutoGCLookupFails(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("HAGOS_MACHINE", "mac")
 	events.set(map[string][]string{})
-	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
 	state, fail := "OPEN", false
-	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+	stubPRs(t, func(slug string, branches []string) (map[string]ghPR, error) {
 		if fail {
 			return nil, errors.New("gh: not logged in")
 		}
 		return map[string]ghPR{"you/a": {Number: 4, State: state}}, nil
-	}
+	})
 	ew := newEventWatcher()
 	var got []map[string]endedPR
 	ew.gc = func(ended map[string]endedPR) bool { got = append(got, ended); return true }
@@ -366,12 +361,13 @@ func TestAutoGCLookupFails(t *testing.T) {
 	local := []fleet.RemoteWorktree{{Name: "a", Path: "/w/a", GitHub: "o/r", Branch: "you/a"}}
 	ew.check(nil, local, nil)
 	state, fail = "MERGED", true
-	ew.prs = map[string]prLook{}
+	ew.prs = &prPoller{}
 	ew.check(nil, local, nil)
 	if len(got) != 0 {
 		t.Fatalf("gc ran with %v while GitHub could not be asked", got)
 	}
 	fail = false
+	ew.prs = &prPoller{} // a minute later
 	ew.check(nil, local, nil)
 	if len(got) != 1 || got[0]["/w/a"].State != "MERGED" {
 		t.Errorf("gc ran with %v, want /w/a merged", got)

@@ -80,15 +80,14 @@ func TestEventWatcher(t *testing.T) {
 	t.Cleanup(func() { events.set(map[string][]string{}) })
 	prs := map[string]ghPR{}
 	asked := 0
-	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
-	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+	stubPRs(t, func(slug string, branches []string) (map[string]ghPR, error) {
 		asked++
 		out := map[string]ghPR{}
 		for _, b := range branches {
 			out[b] = prs[b]
 		}
 		return out, nil
-	}
+	})
 	queued := func() string {
 		s := eventTypes(loadEventQueue("fake"))
 		_ = saveEventQueue("fake", nil)
@@ -121,7 +120,7 @@ func TestEventWatcher(t *testing.T) {
 
 	// a gets a PR. GitHub is asked once a minute, unless a branch is new.
 	prs["you/a"] = ghPR{Number: 7, State: "OPEN", URL: "https://github.com/o/myapp/pull/7", Title: "Fix it"}
-	ew.prs = map[string]prLook{}
+	ew.prs = &prPoller{}
 	ew.check(vm(true, b, c), []fleet.RemoteWorktree{a}, nil)
 	evs := loadEventQueue("fake")
 	if got := queued(); got != "pr:a" {
@@ -374,14 +373,13 @@ func TestPullOnMerge(t *testing.T) {
 	events.set(map[string][]string{"fake": {"merged"}})
 	t.Cleanup(func() { events.set(map[string][]string{}) })
 	prs := map[string]ghPR{}
-	defer func(f func(string, []string) (map[string]ghPR, error)) { lookupPRs = f }(lookupPRs)
-	lookupPRs = func(slug string, branches []string) (map[string]ghPR, error) {
+	stubPRs(t, func(slug string, branches []string) (map[string]ghPR, error) {
 		out := map[string]ghPR{}
 		for _, b := range branches {
 			out[b] = prs[b]
 		}
 		return out, nil
-	}
+	})
 	var pulls []string
 	fail := false
 	defer func(f func(string, string) (bool, error)) { pullBranch = f }(pullBranch)
@@ -400,7 +398,7 @@ func TestPullOnMerge(t *testing.T) {
 	vm := []fleet.MachineState{{Machine: fleet.Machine{Name: "vm-1"}, Online: true}}
 	vm[0].Event.Worktrees = &[]fleet.RemoteWorktree{wt("d")}
 	ew := newEventWatcher()
-	look := func(local ...fleet.RemoteWorktree) { ew.prs = map[string]prLook{}; ew.check(vm, local, nil) } // a minute later
+	look := func(local ...fleet.RemoteWorktree) { ew.prs = &prPoller{}; ew.check(vm, local, nil) } // a minute later
 
 	for _, b := range []string{"you/a", "you/b", "you/c", "you/d"} {
 		prs[b] = ghPR{Number: len(prs) + 1, State: "OPEN", BaseRefName: "main"}
