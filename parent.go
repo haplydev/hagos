@@ -124,7 +124,7 @@ func (a *app) childRoom(me string, adding int) error {
 	if q, err := loadQueue(); err == nil {
 		for _, it := range q.Items {
 			if it.Failed == "" && queuedWith(it.Args, mine) {
-				kids = append(kids, "queued "+it.Task)
+				kids = append(kids, "queued "+it.displayTask())
 			}
 		}
 	}
@@ -253,7 +253,7 @@ func (a *app) waitCmd(args []string) error {
 		if q, err := loadQueue(); err == nil {
 			for _, it := range q.Items {
 				if it.Failed == "" && queuedWith(it.Args, a.o.labels) {
-					working = append(working, "queued: "+it.Task)
+					working = append(working, "queued: "+it.displayTask())
 				}
 			}
 		}

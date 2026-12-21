@@ -49,7 +49,8 @@ type queueItem struct {
 	Primary  string    `json:"primary,omitempty"` // the repo here; "" when only another machine has it
 	On       string    `json:"on,omitempty"`      // --on as given
 	Args     []string  `json:"args"`              // Hagos' arguments, without --on, --repo and --session
-	Task     string    `json:"task"`
+	Task     string    `json:"task"`              // original text for --detach and failed events
+	Title    string    `json:"title,omitempty"`   // display title for an internal plugin run
 	Starting time.Time `json:"starting,omitzero"`
 	Failed   string    `json:"failed,omitempty"` // why it could not start; the watch service leaves it then
 	Waits    string    `json:"waits,omitempty"`  // why it waits, when not for room (machines down, a broken config)
@@ -295,13 +296,53 @@ func queueArgs(argv []string) []string {
 	return out
 }
 
-// enqueue puts new work that found no room in the queue.
-func (a *app) enqueue(argv []string, repo, primary string, why *fleet.NoRoomError) error {
+const pluginRunPrefix = "https://hagos.invalid/"
+
+// newQueueItem keeps the plugin's title with the work. Listing the queue
+// should not need the plugin or its (possibly expired) resolve cache.
+func (a *app) newQueueItem(argv []string, repo, primary string) *queueItem {
 	task := strings.Join(a.o.args, " ")
 	if task == "" && a.o.branch != "" {
 		task = "-b " + a.o.branch
 	}
-	it := &queueItem{Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, Args: queueArgs(argv), Task: config.FirstNonEmpty(task, "(no task)")}
+
+	it := &queueItem{
+		Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on,
+		Args: queueArgs(argv), Task: config.FirstNonEmpty(task, "(no task)"),
+	}
+	if r := a.resolved; r != nil && strings.HasPrefix(r.URL, pluginRunPrefix) {
+		it.Title = printable(oneLine(r.Title))
+	}
+	return it
+}
+
+// displayTask shows a plugin's internal run link like hagos list, keeping
+// real links and ordinary prompts as typed.
+func (it *queueItem) displayTask() string {
+	run, ok := strings.CutPrefix(it.Task, pluginRunPrefix)
+	if !ok {
+		return it.Task
+	}
+
+	link, notes, _ := strings.Cut(run, " ")
+	name, id, _ := strings.Cut(link, "/")
+	if !pluginNameRe.MatchString(name) || !pluginNameRe.MatchString(id) {
+		return it.Task
+	}
+
+	// Smoke already starts its titles with "smoke: ". Older queue entries
+	// have no title, and a lessons run ID is just a repo, hash and date.
+	title := strings.TrimPrefix(it.Title, name+": ")
+	if title == "" && name == "lessons" {
+		title = "weekly review"
+	}
+	return Task{Kind: "plugin", Plugin: name, Title: title, ID: id, Notes: notes}.Summary()
+}
+
+// enqueue puts new work that found no room in the queue.
+func (a *app) enqueue(argv []string, repo, primary string, why *fleet.NoRoomError) error {
+	it := a.newQueueItem(argv, repo, primary)
+
 	ahead := 0
 	if err := updateQueue(func(st *queueState) {
 		st.Last++
@@ -354,12 +395,10 @@ func (a *app) detach(argv []string, repo, primary string) error {
 	if !watchServiceRunning() {
 		return errors.New("--detach needs the watch service, which starts the work (hagos watch --install)")
 	}
-	task := strings.Join(a.o.args, " ")
-	if task == "" && a.o.branch != "" {
-		task = "-b " + a.o.branch
-	}
-	it := &queueItem{Added: time.Now(), Repo: repo, Primary: primary, On: a.o.on, Args: queueArgs(argv),
-		Task: config.FirstNonEmpty(task, "(no task)"), Job: "j" + strconv.FormatInt(time.Now().UnixNano(), 36), Labels: a.o.labels}
+
+	it := a.newQueueItem(argv, repo, primary)
+	it.Job, it.Labels = "j"+strconv.FormatInt(time.Now().UnixNano(), 36), a.o.labels
+
 	if err := updateQueue(func(st *queueState) {
 		st.Last++
 		it.ID = st.Last
@@ -476,7 +515,7 @@ func phoneQueue() ([]phone.QueueItem, error) {
 			Added:  it.Added,
 			Repo:   it.Repo,
 			On:     it.On,
-			Task:   it.Task,
+			Task:   it.displayTask(),
 			Status: it.status(),
 			Waits:  it.Waits,
 			Failed: it.Failed,
@@ -514,7 +553,7 @@ func (a *app) queueList() error {
 	fmt.Fprintln(tw, "#\tSTATUS\tQUEUED\tREPO\tON\tTASK")
 	var failed []string
 	for _, it := range st.Items {
-		fmt.Fprintf(tw, "%d\t%s\t%s ago\t%s\t%s\t%s\n", it.ID, it.status(), config.ShortDuration(now.Sub(it.Added)), it.Repo, config.OrDash(it.On), truncate(oneLine(it.Task), 60))
+		fmt.Fprintf(tw, "%d\t%s\t%s ago\t%s\t%s\t%s\n", it.ID, it.status(), config.ShortDuration(now.Sub(it.Added)), it.Repo, config.OrDash(it.On), truncate(oneLine(it.displayTask()), 60))
 		if it.Failed != "" {
 			failed = append(failed, fmt.Sprintf("#%d could not start: %s", it.ID, it.Failed))
 		} else if it.Waits != "" {
@@ -864,7 +903,7 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) {
 	if m.Cfg.Limited() {
 		qr.lastStart = time.Now()
 	}
-	summary := oneLine(it.Task)
+	summary := oneLine(it.displayTask())
 	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, summary)
 	out, err := config.HagosInShell(args).CombinedOutput()
 	if m.Cfg.Limited() {

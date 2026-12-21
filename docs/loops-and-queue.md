@@ -23,7 +23,7 @@ Queued as #4 (3 ahead of it). The watch service starts it when there is room.
 
 The watch service tries queued work in order, including work from the phone app. If one task has to wait, another can start on a machine that has room. After a start on a machine with limits, the watch service waits a minute for the new agent to count as working. You get a notification when work starts.
 
-- `hagos queue` lists it: number, status, how long it has waited, repo and task. `hagos list` says how many wait.
+- `hagos queue` lists the number, status, wait time, repo and task. For Lessons and Smoke runs, the phone app and `hagos queue` show the plugin's title in place of its internal link. `hagos list` says how many wait.
 - `hagos queue start 4` starts #4 now, in your terminal, also when the machine is full. `--now` does the same when you start work: `hagos --now "add dark mode"`.
 - `hagos queue rm 4` drops it (`rm --all`: all of them).
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
