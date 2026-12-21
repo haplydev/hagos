@@ -70,8 +70,9 @@ func (w *world) checkUpgrade(ctx context.Context, dir string, task reviewTask, b
 		}
 	}
 
-	before := w.read(ctx, &source{dir: dir, commit: common}, files)
-	after := w.read(ctx, &source{dir: dir, commit: head}, files)
+	paths := slices.Concat(files, locks)
+	before := w.read(ctx, &source{dir: dir, commit: common}, paths)
+	after := w.read(ctx, &source{dir: dir, commit: head}, paths)
 	seen := map[string]bool{}
 	for i, file := range files {
 		if err := task.checkManifest(before[i], after[i], seen); err != nil {
@@ -81,6 +82,11 @@ func (w *world) checkUpgrade(ctx context.Context, dir string, task reviewTask, b
 	for pkg, v := range task.Packages {
 		if !seen[pkg] {
 			return fmt.Errorf("missing upgrade to %s@%s", pkg, v)
+		}
+	}
+	for i, lock := range locks {
+		if err := checkLockSources(before[len(files)+i], after[len(files)+i]); err != nil {
+			return fmt.Errorf("%q: %w", lock, err)
 		}
 	}
 	return nil

@@ -9,7 +9,7 @@ func TestUpgradeDiff(t *testing.T) {
 	app := writeRepo(t, t.TempDir(), "app", map[string]string{
 		"package.json":          `{"dependencies":{"@team/ui":"^1.9.0"},"workspaces":["apps/*"]}`,
 		"apps/web/package.json": `{"devDependencies":{"utils":"2.0.0"}}`,
-		"pnpm-lock.yaml":        "old lock\n",
+		"pnpm-lock.yaml":        "resolution: {tarball: https://registry.example/ui-1.9.0.tgz}\n",
 		"other/yarn.lock":       "unchanged",
 		"app.js":                "before",
 	})
@@ -19,7 +19,7 @@ func TestUpgradeDiff(t *testing.T) {
 	files := map[string]string{
 		"package.json":          `{"dependencies":{"@team/ui":"^1.10.0"},"workspaces":["apps/*"]}`,
 		"apps/web/package.json": `{"devDependencies":{"utils":"2.0.1"}}`,
-		"pnpm-lock.yaml":        "new lock\n",
+		"pnpm-lock.yaml":        "resolution: {tarball: https://registry.example/ui-1.10.0.tgz}\n",
 	}
 	// The checkout stays on the old version, as when a node shipped the PR.
 	merge(t, app, files)
@@ -45,6 +45,14 @@ func TestUpgradeDiff(t *testing.T) {
 	f.origin = "git@github.com:other/app.git"
 	check("origin changed")
 	f.origin = "git@github.com:team/app.git"
+
+	merge(t, app, map[string]string{"pnpm-lock.yaml": "resolution: {tarball: https://other.example/ui-1.10.0.tgz}\n"})
+	git(t, app.Path, "fetch", "-q", "origin")
+	check("lockfile source")
+
+	merge(t, app, map[string]string{"pnpm-lock.yaml": "version: git+https://registry.example/ui.git\n"})
+	git(t, app.Path, "fetch", "-q", "origin")
+	check("lockfile source")
 
 	merge(t, app, map[string]string{"other/yarn.lock": "not related to the upgrade"})
 	git(t, app.Path, "fetch", "-q", "origin")

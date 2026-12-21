@@ -65,6 +65,24 @@ func TestApproveRipple(t *testing.T) {
 		t.Fatalf("failed lookup: %v, %v\n%s", f.posts, err, log)
 	}
 
+	// A missing repo or a config load failure must not lose the upgrade.
+	for _, test := range []struct {
+		repos  []repo
+		reason string
+	}{
+		{nil, "missing from hagos repos"},
+		{[]repo{{Name: app.Name, Path: app.Path, Autonomy: "local"}}, `autonomy = "local"`},
+	} {
+		f.repos = test.repos
+		f.pulls = []string{good}
+		_, log, err := runRound(t, f, c)
+		st, loadErr := loadState()
+		if err != nil || loadErr != nil || len(st.Reviews) != 1 || len(f.posts) != 0 || !strings.Contains(log, test.reason) {
+			t.Fatalf("repo unavailable: %v, %v, %v, %v\n%s", st, f.posts, err, loadErr, log)
+		}
+	}
+	f.repos = []repo{app}
+
 	// Preview even while disabled. No writes to GitHub or the state file.
 	t.Setenv("HAGOS_PLUGIN_ON", "false")
 	before, _ := os.ReadFile(stateFile())
@@ -168,6 +186,8 @@ func TestApproveRipple(t *testing.T) {
 		t.Fatalf("already approved: %v, %v\n%s", f.posts, err, log)
 	}
 
+	// Even with the app missing, a merged PR must retire the record.
+	f.repos = nil
 	f.pulls = []string{strings.Replace(good, "OPEN", "MERGED", 1)}
 	_, _, err = runRound(t, f, c)
 	st, loadErr := loadState()
@@ -331,29 +351,34 @@ func TestApprovalScope(t *testing.T) {
 	c := cfg(t, approveConfig)
 	task := reviewTask{App: "delemarked", GitHub: "team/app", Packages: map[string]string{"@devmoods/ui": "2.24.0"}, Started: time.Now()}
 	app := realWorld().scan(t.Context(), f.repos[1], c)
-	app.Autonomy = "automerge"
-	if !task.trusted(c, app) {
+	if !task.allowed(c) {
 		t.Fatal("expected a trusted upgrade")
 	}
+	st := &state{Reviews: map[string]reviewTask{"ripple/upgrade-test": task}}
+	var log bytes.Buffer
+	r := round{w: f.world(), st: st, cfg: c, log: &log}
 	for _, level := range []string{"", "local", "draft", "pr", "unknown"} {
 		app.Autonomy = level
-		if task.trusted(c, app) {
-			t.Errorf("trusted autonomy %q", level)
+		f.pulls = []string{`{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[
+			{"number":12,"state":"OPEN","baseRefName":"main","headRefName":"ripple/upgrade-test"}]}}}}`}
+		log.Reset()
+		r.approvals(t.Context(), map[string]use{task.App: app})
+		if len(st.Reviews) != 1 || !strings.Contains(log.String(), "repo autonomy") || len(f.posts) != 0 {
+			t.Errorf("autonomy %q: %v, posts %v, log %s", level, st.Reviews, f.posts, log.String())
 		}
 	}
-	app.Autonomy = "automerge"
 	c.Repos = []string{"other"}
-	if task.trusted(c, app) {
+	if task.allowed(c) {
 		t.Error("trusted an excluded app")
 	}
 	c.Repos = nil
 	task.Packages["other"] = "1.0.0"
-	if task.trusted(c, app) {
+	if task.allowed(c) {
 		t.Error("trusted mixed packages")
 	}
 
-	st := &state{Reviews: map[string]reviewTask{"ripple/upgrade-test": task}}
-	r := round{w: f.world(), st: st, log: &bytes.Buffer{}}
+	f.calls = nil
+	r.cfg.ApproveAs = ""
 	r.approvals(context.Background(), map[string]use{task.App: app})
 	if len(st.Reviews) != 0 || len(f.calls) != 0 {
 		t.Errorf("disabled approvals: %v, calls %v", st.Reviews, f.calls)

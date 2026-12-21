@@ -47,8 +47,8 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 			r.logf("%s", line)
 		}
 
-		if !task.trusted(r.cfg, app) || time.Since(task.Started) > 30*24*time.Hour {
-			r.logf("%s: no approval, upgrade expired or no longer allowed by packages, repos or autonomy", key)
+		if time.Since(task.Started) > 30*24*time.Hour || !task.allowed(r.cfg) {
+			r.logf("%s: no approval, upgrade expired or no longer allowed by packages or repos", key)
 			delete(r.st.Reviews, branch)
 			continue
 		}
@@ -71,12 +71,24 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 			continue
 		}
 		key = fmt.Sprintf("%s#%d", task.GitHub, p.Number)
-		if err := p.ready(branch, r.cfg.ApproveAs); err != nil {
-			if errors.Is(err, errAlreadyApproved) {
-				r.skipf("%s: %v", key, err)
-			} else {
-				waitf("no approval, %v", err)
-			}
+		readyErr := p.ready(branch, r.cfg.ApproveAs)
+		if errors.Is(readyErr, errAlreadyApproved) {
+			r.skipf("%s: %v", key, readyErr)
+			continue
+		}
+
+		// hagos repos reports local if it cannot load the repo config.
+		// Keep checking for closure, but wait to review until it recovers.
+		if app.Name != task.App {
+			waitf("no approval, app missing from hagos repos")
+			continue
+		}
+		if app.Autonomy != "automerge" {
+			waitf("no approval, repo autonomy = %q (needs automerge)", app.Autonomy)
+			continue
+		}
+		if readyErr != nil {
+			waitf("no approval, %v", readyErr)
 			continue
 		}
 		if err := r.w.checkWork(ctx, branch, task, p.HeadRefOid); err != nil {
@@ -108,8 +120,8 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 	}
 }
 
-func (t reviewTask) trusted(c config, app use) bool {
-	if app.Name != t.App || !c.app(t.App) || app.Autonomy != "automerge" || len(t.Packages) == 0 ||
+func (t reviewTask) allowed(c config) bool {
+	if t.App == "" || !c.app(t.App) || len(t.Packages) == 0 ||
 		t.GitHub == "" || githubRepo(t.GitHub) != t.GitHub {
 		return false
 	}
