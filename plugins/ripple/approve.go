@@ -72,7 +72,7 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 		}
 		key = fmt.Sprintf("%s#%d", task.GitHub, p.Number)
 		if err := p.ready(branch, r.cfg.ApproveAs); err != nil {
-			if err == errAlreadyApproved {
+			if errors.Is(err, errAlreadyApproved) {
 				r.skipf("%s: %v", key, err)
 			} else {
 				waitf("no approval, %v", err)
@@ -99,7 +99,7 @@ func (r *round) approvals(ctx context.Context, apps map[string]use) {
 			continue
 		}
 		if err := r.w.approve(ctx, task.GitHub, branch, r.cfg.ApproveAs, token, p); err != nil {
-			if err != errAlreadyApproved {
+			if !errors.Is(err, errAlreadyApproved) {
 				waitf("not approved: %v", err)
 			}
 			continue
