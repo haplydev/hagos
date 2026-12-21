@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -122,6 +123,105 @@ func TestQueueListMultilineTask(t *testing.T) {
 	}
 	if args := testQueue(t).Items[0].Args; !reflect.DeepEqual(args, []string{"--", task}) {
 		t.Errorf("queued arguments = %q", args)
+	}
+}
+
+func TestQueuePluginRun(t *testing.T) {
+	fakeStarts(t)
+	const link = "https://hagos.invalid/lessons/hanse-app-905e85-2026-12-21"
+	const want = "lessons: rules and checks from earlier work"
+	argv := []string{"--label", "plugin=lessons", "--", link}
+	o, err := parseArgs(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{o: o, resolved: &resolved{Plugin: "lessons", URL: link, Title: "rules and checks from earlier work"}}
+
+	if err := a.enqueue(argv, "app", "", &fleet.NoRoomError{Msg: "full"}); err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := phoneQueue()
+	if err != nil || len(items) != 1 || items[0].Task != want {
+		t.Errorf("phone queue = %+v, %v, want %q", items, err, want)
+	}
+
+	out := captureStdout(t, func() {
+		if err := a.queueList(); err != nil {
+			t.Error(err)
+		}
+	})
+	if !strings.Contains(out, want) || strings.Contains(out, "hagos.invalid") {
+		t.Errorf("queue list = %q", out)
+	}
+
+	it := testQueue(t).Items[0]
+	if it.Title != a.resolved.Title {
+		t.Errorf("saved title = %q, want %q", it.Title, a.resolved.Title)
+	}
+	if it.Task != link || !reflect.DeepEqual(it.Args, argv) {
+		t.Fatalf("start changed: %+v", it)
+	}
+
+	(&queueRunner{a: a}).fail(it, "no room", "")
+	events, err := readEventLog(0)
+	if err != nil || len(events) != 1 || events[0].Start != link {
+		t.Errorf("failed event = %+v, %v, want original link", events, err)
+	}
+}
+
+func TestQueueDetachedPluginRun(t *testing.T) {
+	log := fakeStarts(t)
+	unlock, err := watchLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+
+	const link = "https://hagos.invalid/smoke/app-12"
+	argv := []string{"--detach", "-o", "json", "--", link, "check login"}
+	o, err := parseArgs(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &app{o: o, resolved: &resolved{Plugin: "smoke", URL: link, Title: "smoke: deploy\n123 broke\t/home\x1b"}}
+
+	out := captureStdout(t, func() {
+		if err := a.detach(argv, "app", ""); err != nil {
+			t.Error(err)
+		}
+	})
+	var job detachOutput
+	if err := json.Unmarshal([]byte(out), &job); err != nil || job.Task != link+" check login" {
+		t.Errorf("detach output = %q, %v", out, err)
+	}
+
+	out = captureStdout(t, func() {
+		(&queueRunner{a: &app{h: agentsMux{}}}).startNext()
+	})
+	if !strings.Contains(out, "Started from the queue (app · smoke: deploy 123 broke /home check login)") || strings.Contains(out, "hagos.invalid") {
+		t.Errorf("start notification = %q", out)
+	}
+	if data, err := os.ReadFile(log); err != nil || !strings.Contains(string(data), link) || !strings.Contains(string(data), "check login") {
+		t.Errorf("start arguments = %q, %v", data, err)
+	}
+}
+
+func TestQueueWithoutPluginTitle(t *testing.T) {
+	// Older queues have only the original task. Only a run link at the
+	// start of a task stands for a plugin run.
+	for _, tc := range []struct{ task, want string }{
+		{"https://hagos.invalid/lessons/hanse-app-905e85-2026-12-21", "lessons: rules and checks from earlier work"},
+		{"https://hagos.invalid/smoke/app-12 check login", "smoke: app-12 check login"},
+		{"https://hagos.invalid/lessons/", "https://hagos.invalid/lessons/"},
+		{"https://hagos.invalid/lessons/ fix it", "https://hagos.invalid/lessons/ fix it"},
+		{"https://hagos.invalid.example/lessons/abc", "https://hagos.invalid.example/lessons/abc"},
+		{"explain https://hagos.invalid/lessons/abc", "explain https://hagos.invalid/lessons/abc"},
+	} {
+		it := queueItem{Task: tc.task}
+		if got := it.displayTask(); got != tc.want {
+			t.Errorf("task %q shown as %q, want %q", tc.task, got, tc.want)
+		}
 	}
 }
 
