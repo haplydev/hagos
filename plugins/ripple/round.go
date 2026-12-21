@@ -203,7 +203,9 @@ func (r *round) consider(pkg string, rel release, apps []use, fresh map[string]b
 
 		from := seen.String()
 		if !newRelease {
-			if previous[u.Name] || r.st.Pending[u.Name][pkg].Version != "" {
+			// An older pending upgrade can predate a failed scan. Replace
+			// it with the release the app missed while it was unavailable.
+			if previous[u.Name] || r.st.Pending[u.Name][pkg].Version == rel.Version {
 				continue
 			}
 			if previous == nil && u.previouslyBehind(pkg, latest) {

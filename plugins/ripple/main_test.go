@@ -941,7 +941,7 @@ func TestCatchUpNewConsumer(t *testing.T) {
 func TestScanFailureKeepsHistoryUntilRecovery(t *testing.T) {
 	f := setup(t)
 	f.repos = f.repos[1:2]
-	c := cfg(t, `{"packages":["@devmoods/*"]}`)
+	c := cfg(t, `{"packages":["@devmoods/ui"]}`)
 	st := &state{
 		Versions:  map[string]string{"@devmoods/ui": "2.24.0"},
 		Consumers: map[string]map[string]bool{"@devmoods/ui": {"delemarked": true}},
@@ -961,6 +961,12 @@ func TestScanFailureKeepsHistoryUntilRecovery(t *testing.T) {
 		t.Fatalf("lost history: %+v, %v", st, err)
 	}
 
+	// A named package is still polled while the app is unreadable.
+	f.npm["@devmoods/ui@latest"] = npmJSON("2.25.0", "", "")
+	if starts, _, err := runRound(t, f, c); err != nil || len(starts) != 0 {
+		t.Fatalf("release during outage: %+v, %v", starts, err)
+	}
+
 	w := f.world()
 	if u := w.scan(t.Context(), f.repos[0], c); u.err == nil {
 		t.Fatal("expected a read failure")
@@ -971,7 +977,7 @@ func TestScanFailureKeepsHistoryUntilRecovery(t *testing.T) {
 	}
 
 	starts, log, err = runRound(t, f, c)
-	if err != nil || len(starts) != 1 || starts[0].Repo != "delemarked" {
+	if err != nil || len(starts) != 1 || starts[0].Labels["ripple"] != "@devmoods/ui@2.25.0" {
 		t.Fatalf("recovery: %+v, %v\n%s", starts, err, log)
 	}
 
