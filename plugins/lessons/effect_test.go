@@ -323,7 +323,7 @@ func TestWeeklyRunWhenTheFactsCallFails(t *testing.T) {
 	}
 }
 
-// A branch that was running when the rule landed has the old CLAUDE.md:
+// A branch that was running when the rule landed has the old AGENTS.md:
 // its findings after the merge do not count as "the rule did not stop it".
 func TestWorkStartedBeforeTheRuleIsNotSince(t *testing.T) {
 	cfg := setup(t, "")

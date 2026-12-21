@@ -243,7 +243,7 @@ func (w *world) notify(ctx context.Context, title, body string) error {
 }
 
 // ask gives the model prompt with data on stdin, and its answer. No tools,
-// no MCP servers, no CLAUDE.md, hooks or plugins, and no session left
+// no MCP servers, no AGENTS.md, hooks or plugins, and no session left
 // behind: it only reads the data.
 func (w *world) ask(ctx context.Context, model, prompt, data string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)

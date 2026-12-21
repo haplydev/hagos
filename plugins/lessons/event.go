@@ -282,7 +282,7 @@ const replyMark = "<!-- hagos:reply -->"
 const oldReplyMark = "<!-- agentctl:reply -->"
 
 // trusted are the people whose PR comments count: not anyone who can
-// comment on a public repo, as the weekly agent edits CLAUDE.md with them.
+// comment on a public repo, as the weekly agent edits AGENTS.md with them.
 var trusted = []string{"OWNER", "MEMBER", "COLLABORATOR"}
 
 // commentFindings are the comments the reviewing bots left on the PR, and

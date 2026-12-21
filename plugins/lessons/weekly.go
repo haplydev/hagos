@@ -203,7 +203,7 @@ func planWeek(ctx context.Context, w *world, cfg config, rs *repoState) (week, e
 
 // sinceRules is groups with the kinds that have a rule cut to the work
 // that started after the rule: the findings before it are what the rule
-// was for, and a branch that started before it had the old CLAUDE.md.
+// was for, and a branch that started before it had the old AGENTS.md.
 func sinceRules(rs *repoState, groups []group) []group {
 	var out []group
 	for _, g := range groups {

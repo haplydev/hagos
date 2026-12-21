@@ -65,7 +65,7 @@ type repoState struct {
 	Rules []rule `json:"rules,omitempty"`
 	// Branches are when the work on each branch started: the started
 	// event, or the first finding on it. A branch that started before a
-	// rule landed has the old CLAUDE.md, so the rule could not stop it.
+	// rule landed has the old AGENTS.md, so the rule could not stop it.
 	Branches map[string]time.Time `json:"branches,omitempty"`
 }
 
@@ -353,7 +353,7 @@ func (rs *repoState) forget(branch string) bool {
 }
 
 // after tells if f is of work that started after the rule landed: work
-// that started before has the old CLAUDE.md.
+// that started before has the old AGENTS.md.
 func (rs *repoState) after(f finding, r *rule) bool { return !rs.workStart(f).Before(r.Landed) }
 
 // land keeps that the rule for kind landed at, from weekly run run. The

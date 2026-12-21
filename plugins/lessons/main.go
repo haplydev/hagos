@@ -1,11 +1,11 @@
 // Command hagos-lessons is the hagos plugin that turns review findings
-// into checks and rules in CLAUDE.md. It keeps what the reviews of agents'
+// into checks and rules in AGENTS.md. It keeps what the reviews of agents'
 // branches found, what bots and people said on their PRs, what you told the
 // agents and what they had to find out (learned.md), per repo. The facts and
 // your corrections are notes the next agents can get at once. Once a week it
 // groups them with a cheap model and starts an agent per repo with the kinds
 // of mistakes that came up most, the facts several agents found and your
-// corrections: "Add a check, or else a rule in CLAUDE.md". When that PR is
+// corrections: "Add a check, or else a rule in AGENTS.md". When that PR is
 // merged it keeps when each kind's rule landed, and the next weeks show if
 // the kind still comes up. It talks to Hagos as docs/plugins-plan.md
 // says, and does not import Hagos.
@@ -24,7 +24,7 @@ import (
 	"time"
 )
 
-const usage = `hagos-lessons: the hagos plugin that turns review findings into checks and rules in CLAUDE.md
+const usage = `hagos-lessons: the hagos plugin that turns review findings into checks and rules in AGENTS.md
 
   hagos-lessons show [repo]   the findings kept per repo, or the ones of one repo not yet used,
                                  if the rules of earlier weeks worked, and the rules suggested
