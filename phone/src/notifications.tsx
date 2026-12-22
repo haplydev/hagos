@@ -102,7 +102,7 @@ export function Bell() {
     }
     const i = await choose(
       'Notifications',
-      paused ? pausedText(until) : 'On for this phone',
+      paused ? pausedText(until) : 'On for this device',
       opts.map(([label]) => [label]),
     );
     if (i < 0) {

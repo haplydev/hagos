@@ -133,7 +133,7 @@ func runDraftsPage(t *testing.T, missing bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin, "--headless=new", "--disable-gpu", "--no-first-run",
-		"--no-default-browser-check", "--user-data-dir="+t.TempDir(),
+		"--no-default-browser-check", "--user-data-dir="+t.TempDir(), "--window-size=500,844",
 		"--virtual-time-budget=20000", "--dump-dom", srv.URL+"/").Output()
 	if err != nil {
 		t.Fatalf("chrome: %v", err)

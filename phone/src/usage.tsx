@@ -6,7 +6,7 @@ import { api, type RequestError, usePoll } from './api';
 
 // GET /api/usage: this machine's plan limits, as hagos usage and the Mac
 // app show them.
-interface Usage {
+export interface Usage {
   plans: UsagePlan[];
   hint: string;
 }

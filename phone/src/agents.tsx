@@ -1,5 +1,6 @@
-import { Segment, SegmentedControl } from '@devmoods/ui';
-import { useState } from 'react';
+import { Segment, SegmentedControl, useHotkeys } from '@devmoods/ui';
+import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import {
   LuCheck,
   LuChevronDown,
@@ -133,8 +134,13 @@ export function Status({ status }: { status: string }) {
 }
 
 function AgentRow({ agent: a }: { agent: Agent }) {
+  const { pane } = useHub();
   const row = (
-    <a href={agentLink(a.pane)} className={`agent row ${statusOf(a.status)}`}>
+    <a
+      href={agentLink(a.pane)}
+      className={`agent row ${statusOf(a.status)}`}
+      aria-current={a.pane === pane ? 'page' : undefined}
+    >
       <div className="fill">
         <div className="line">
           <Kind kind={a.kind} />
@@ -343,7 +349,9 @@ function RepoGroup({
 export function Agents() {
   const {
     state: { agents, loops, loopTemplates, repos },
+    wide,
   } = useHub();
+  const box = useRef<HTMLElement>(null);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState<string | null>(null);
   const [collapsed, collapse] = useState(
@@ -423,6 +431,23 @@ export function Agents() {
     }
     haptic();
   }
+
+  useHotkeys(
+    '/',
+    () => {
+      flushSync(() => setSearch((s) => s ?? ''));
+      box.current?.querySelector<HTMLElement>('.search input')?.focus();
+    },
+    { enabled: wide },
+  );
+
+  // Only for keys pressed in the list, so Escape in a page still leaves it.
+  useHotkeys('escape', () => setSearch(null), {
+    enabled: wide && search !== null,
+    target: box,
+    ignoreInputs: false,
+  });
+
   const n = agents.filter((a) => !a.main).length;
   const filters: [string, string, number?][] = [
     ['all', 'All'],
@@ -435,7 +460,7 @@ export function Agents() {
     ['loops', 'Loops', loops.length || undefined],
   ];
   return (
-    <section>
+    <section ref={box}>
       <div className="heading">
         <h1 className="fill">
           {showLoops ? (
@@ -449,6 +474,7 @@ export function Agents() {
         {!!repos.length && <AddLoop />}
         <button
           className="icon"
+          title={wide && search === null ? 'Search (/)' : undefined}
           aria-label={
             search !== null
               ? 'Close search'
@@ -552,7 +578,7 @@ export function Agents() {
                 Show all work
               </button>
             ) : (
-              <span>Start a task above or from your Mac.</span>
+              <span>Start a task here or from your Mac.</span>
             )}
           </div>
         )}

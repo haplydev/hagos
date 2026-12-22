@@ -58,6 +58,9 @@ export const useUI = () => useContext(UI)!;
 export const HubContext = createContext<{
   state: Hub;
   eink: boolean;
+  // The list stays beside the pages, and pane is the agent open there.
+  wide: boolean;
+  pane?: string;
   refresh: () => Promise<void>;
   start: (s: Start) => void;
   newLoop: (r: Repeat) => void;

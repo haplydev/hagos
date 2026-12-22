@@ -1,6 +1,11 @@
 import { useHotkeys } from '@devmoods/ui';
-import { useSyncExternalStore, type ReactNode } from 'react';
-import { LuChevronLeft } from 'react-icons/lu';
+import {
+  createContext,
+  useContext,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
+import { LuChevronLeft, LuX } from 'react-icons/lu';
 
 import { agentLink } from './model';
 
@@ -59,7 +64,8 @@ export function useNavigation() {
     trail.push(agentLink(current.pane));
   }
   const routes = [...trail, hash]
-    .map((key) => ({ key, ...route(key) }))
+    // first: nothing in the app opened this page, so nothing to go back to.
+    .map((key, i) => ({ key, first: i === 0, ...route(key) }))
     .filter((page) => page.pane || page.merged || page.repo !== undefined);
   return { hash, routes, repeat: current.repeat, merged: current.merged };
 }
@@ -73,6 +79,17 @@ export function navigate(hash: string, replace = false) {
   }
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
+
+// Opens a page from the list that stays beside the pages on a wide screen.
+// It starts a new trail, so the pages you looked at before do not pile up
+// under it. The browser's own Back still goes to them.
+export function show(hash: string) {
+  if (hash !== location.hash) {
+    history.pushState(null, '', location.pathname + location.search + hash);
+    window.dispatchEvent(new HashChangeEvent('hashchange'));
+  }
+}
+
 // A swipe has already slid the page away. Keep it there until the
 // browser reports the pop, and coalesce Back requests while we wait.
 let pendingBack: Promise<void> | undefined;
@@ -105,8 +122,9 @@ export function back() {
   return pendingBack;
 }
 
-// Handle in-app links only.
-export function follow(event: React.MouseEvent) {
+// Handle in-app links only. Returns the page it went to. With wide, links
+// outside the pages (the list, a sheet) start a new trail.
+export function follow(event: React.MouseEvent, wide: boolean) {
   if (
     event.defaultPrevented ||
     event.metaKey ||
@@ -123,8 +141,19 @@ export function follow(event: React.MouseEvent) {
     return;
   }
   event.preventDefault();
-  navigate(hash);
+  if (wide && !link?.closest('.navigation')) {
+    show(hash);
+  } else {
+    navigate(hash);
+  }
+  return hash;
 }
+
+// The button that leaves a page: back to the one before, or close for a
+// page beside another. None for a page opened from the list on a wide
+// screen: the list is still there.
+export type Leave = 'back' | 'close' | 'none';
+export const LeaveContext = createContext<Leave>('back');
 
 export function Page({
   id,
@@ -139,8 +168,11 @@ export function Page({
   actions?: ReactNode;
   children: ReactNode;
 }) {
+  const leave = useContext(LeaveContext);
   // Escape leaves a text field first, then the page. The hook waits in
-  // covered views, while a sheet is open and during IME composition.
+  // covered views, while a sheet is open and during IME composition. With
+  // two pages side by side only one of the hooks runs, and Back closes the
+  // last page.
   useHotkeys(
     'escape',
     (e) => {
@@ -158,14 +190,16 @@ export function Page({
   return (
     <section id={id} className="page">
       <header className="topbar">
-        <button
-          className="icon back"
-          aria-label="Back"
-          id={id === 'agentView' ? 'back' : id.replace('View', 'Back')}
-          onClick={back}
-        >
-          <LuChevronLeft />
-        </button>
+        {leave !== 'none' && (
+          <button
+            className={`icon ${leave}`}
+            aria-label={leave === 'close' ? 'Close' : 'Back'}
+            id={id === 'agentView' ? 'back' : id.replace('View', 'Back')}
+            onClick={back}
+          >
+            {leave === 'close' ? <LuX /> : <LuChevronLeft />}
+          </button>
+        )}
         <div className="fill">
           <h1>{title}</h1>
           {sub && <div className="sub">{sub}</div>}
