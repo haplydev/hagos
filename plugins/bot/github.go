@@ -314,6 +314,30 @@ func (c *client) issue(ctx context.Context, ownerName string, number int) (is *i
 	return res.Repository.Issue, res.Repository.NameWithOwner, nil
 }
 
+// involved finds an issue or PR that someone else wrote and that changed
+// since then, where the bot is assigned, mentioned or commented, or "". The
+// change may be a new label, long after someone asked the bot.
+func (c *client) involved(ctx context.Context, since time.Time) (link string, err error) {
+	var res struct {
+		Search struct {
+			Nodes []struct {
+				URL string `json:"url"`
+			} `json:"nodes"`
+		} `json:"search"`
+	}
+	query := "involves:" + c.login + " -author:" + c.login + " updated:>=" + since.UTC().Format("2006-01-02")
+	if err := c.graphql(ctx, `query($q: String!) {
+  search(type: ISSUE, query: $q, first: 1) { nodes { ... on Issue { url } ... on PullRequest { url } } }
+}`, map[string]any{"q": query}, &res); err != nil {
+		return "", err
+	}
+
+	if len(res.Search.Nodes) == 0 {
+		return "", nil
+	}
+	return res.Search.Nodes[0].URL, nil
+}
+
 // The reactions the bot answers with.
 const (
 	eyes     = "EYES"     // taken

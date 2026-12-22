@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 )
 
 // doctorLine is one line of `doctor`, as hagos doctor reads it.
@@ -52,11 +53,35 @@ func doctor(ctx context.Context, w *world, cfg config) []doctorLine {
 	case !hasScope(scopes, "repo"):
 		return append(lines, bad(fmt.Sprintf("the login of %s lacks the scope repo (it has: %s)", login, firstNonEmpty(scopes, "none GitHub tells")), loginFix))
 	}
-	if _, err := bot.notifications(ctx, w.now(), ""); err != nil {
-		return append(lines, bad("cannot read the notifications of "+login+": "+err.Error(), loginFix))
-	}
-	lines = append(lines, good("reads the notifications of %s", login))
+	lines = append(lines, doctorNotifications(ctx, bot, w.now().Add(-notifiedWindow)))
 	return append(lines, doctorRepos(ctx, w, bot, cfg)...)
+}
+
+// notifiedWindow is how far back doctor looks for a notification.
+const notifiedWindow = 30 * 24 * time.Hour
+
+// doctorNotifications tells whether GitHub gives the bot notifications. The
+// API does not show the setting. But when someone assigned or mentioned the
+// bot and its list is empty, they are probably off, and the bot sees nothing.
+func doctorNotifications(ctx context.Context, bot *client, since time.Time) doctorLine {
+	const settingFix = `logged in to GitHub as the bot: Settings → Notifications → "Participating, @mentions and custom": turn "On GitHub" on (email can be off). Then ask the bot something new, also when it was on already: GitHub does not send the old ones, and doctor needs one to see that it works`
+
+	n, err := bot.notifications(ctx, since, "")
+	if err != nil {
+		return doctorLine{Text: "cannot read the notifications of " + bot.login + ": " + err.Error(), Fix: loginFix}
+	}
+	if len(n.Threads) > 0 {
+		return doctorLine{OK: true, Text: "reads the notifications of " + bot.login}
+	}
+
+	link, err := bot.involved(ctx, since)
+	switch {
+	case err != nil:
+		return doctorLine{Text: bot.login + " has no notifications, and GitHub does not say if it should: " + err.Error(), Fix: "try again: hagos plugin bot doctor"}
+	case link != "":
+		return doctorLine{Text: bot.login + " has no notifications, not for " + link + " either: they are probably off, and then it sees nothing people ask", Fix: settingFix}
+	}
+	return doctorLine{OK: true, Text: "can read the notifications of " + bot.login + ", but it has none yet. They must be on in its GitHub settings"}
 }
 
 const loginFix = "gh auth login --hostname github.com, as the bot; then gh auth switch back to your own login"
