@@ -16,7 +16,7 @@ The [iOS plan](ios-app-plan.md) (2026-12-12): a native switcher for two hubs, in
 
 ## GitHub bot
 
-From [bot-plan.md](bot-plan.md) (2026-12-12): a plugin that reads the notifications of a GitHub user of your own (hagos-bot), so assigning an issue to it or `@hagos-bot <text>` in a comment starts work, and the bot answers with reactions. Later also as a GitHub App you make yourself (no paid seat), with webhooks as an option. No issue yet; steps 1 to 4 need almost no change in core.
+From [bot-plan.md](bot-plan.md) (2026-12-12). Steps 1 and 2 are built: assigning an issue to a GitHub user of your own, or mentioning it in a comment, starts work ([Bot](plugins.md#bot)). Left: mentions on PRs (step 3), reviews (step 4), and the bot opening the PRs itself (step 7). Later also a GitHub App you make yourself (no paid seat), with webhooks as an option. No issue yet.
 
 ## Fleet that scales
 

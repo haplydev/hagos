@@ -189,7 +189,7 @@ func (r *round) startAll(ctx context.Context, found []candidate) error {
 		dk := doneKey(c.key, c.split)
 		switch {
 		case !c.split && busy[strings.ToLower(c.key)] != "":
-			r.logf("%s: %s, but %s works on it already", c.key, c.why, busy[strings.ToLower(c.key)])
+			r.logf("%s: %s, but it has work already (%s)", c.key, c.why, busy[strings.ToLower(c.key)])
 		case c.split && !c.repo.allows("pr"):
 			// The agent opens issues and comments, which local and draft
 			// do not allow. Not done: raise autonomy and touch the issue

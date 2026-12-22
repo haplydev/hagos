@@ -4,6 +4,7 @@ bin/
 # go build in a plugin folder writes the plugin binary there, named as the folder
 /plugins/ask/ask
 /plugins/autopilot/autopilot
+/plugins/bot/bot
 /plugins/budget/budget
 /plugins/digest/digest
 /plugins/inbox/inbox

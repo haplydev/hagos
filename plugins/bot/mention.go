@@ -1,0 +1,82 @@
+package main
+
+import (
+	"regexp"
+	"strings"
+)
+
+// replyMark ends every comment Hagos posts, the bot's too. An agent posts
+// as you, so a comment with the mark is no request.
+const replyMark = "<!-- hagos:reply -->"
+
+var (
+	htmlComment = regexp.MustCompile(`(?s)<!--.*?(?:-->|$)`)
+	backticks   = regexp.MustCompile("`+")
+	fence       = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
+)
+
+// mentions tells whether body asks the bot for something: @login as a word
+// of its own, outside code, quotes and HTML comments. rest is what follows
+// the first mention on its line.
+func mentions(body, login string) (rest string, ok bool) {
+	re := regexp.MustCompile(`(?i)(?:^|[^\w@/.+-])@` + regexp.QuoteMeta(login) + `(?:$|[^\w/-])`)
+	for line := range strings.SplitSeq(ownText(body), "\n") {
+		if at := re.FindStringIndex(line); at != nil {
+			from := at[0] + strings.Index(line[at[0]:], "@") + 1 + len(login)
+			return strings.TrimSpace(line[from:]), true
+		}
+	}
+	return "", false
+}
+
+// ownText is what the writer says in body: without code, quoted lines and
+// HTML comments, which only show or repeat a mention.
+func ownText(body string) string {
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+
+	var lines []string
+	open := "" // the fence the code block began with
+	for line := range strings.SplitSeq(body, "\n") {
+		m := fence.FindStringSubmatch(line)
+		switch {
+		case open != "":
+			if m != nil && m[1][0] == open[0] && len(m[1]) >= len(open) && strings.TrimSpace(m[2]) == "" {
+				open = ""
+			}
+			line = ""
+		case m != nil && !(m[1][0] == '`' && strings.Contains(m[2], "`")):
+			open, line = m[1], ""
+		case strings.HasPrefix(strings.TrimLeft(line, " \t"), ">"):
+			line = ""
+		}
+		lines = append(lines, line)
+	}
+
+	return htmlComment.ReplaceAllString(withoutCodeSpans(strings.Join(lines, "\n")), " ")
+}
+
+// withoutCodeSpans takes `code` out of text. A span ends at the next run of
+// as many backticks as it began with; without one it is no code.
+func withoutCodeSpans(text string) string {
+	var b strings.Builder
+	runs := backticks.FindAllStringIndex(text, -1)
+	at := 0
+	for i := 0; i < len(runs); i++ {
+		size := runs[i][1] - runs[i][0]
+		for j := i + 1; j < len(runs); j++ {
+			if runs[j][1]-runs[j][0] == size {
+				b.WriteString(text[at:runs[i][0]])
+				b.WriteString(" ")
+				at, i = runs[j][1], j
+				break
+			}
+		}
+	}
+	return b.String() + text[at:]
+}
+
+// isSplit tells whether the mention is the split command: the word alone.
+// "split the parser in two files" is a request like any other.
+func isSplit(rest string) bool {
+	return strings.EqualFold(strings.Trim(rest, " \t:,.!"), "split")
+}

@@ -26,6 +26,7 @@ A plugin can do four things:
 - [Lessons](#lessons) — turn recurring review findings and corrections into checks and rules
 - [Budget](#budget) — pause loops near plan limits and alert on expensive worktrees
 - [Inbox](#inbox) — start work on GitHub issues by label or assignment
+- [Bot](#bot) — start work by assigning or mentioning a GitHub user of your own
 - [Sentry](#sentry) — start work on new or regressed Sentry issues
 - [Smoke](#smoke) — check deployed pages in headless Chrome and fix breakages
 
@@ -278,10 +279,46 @@ poll = 60                    # seconds between looks; the default
 - **`agent:split`** starts an agent that reads the issue, makes smaller issues that can each be merged on their own, comments the list on the issue, and changes no code. No `--ship`. It opens issues on GitHub as you, so it needs `autonomy = "pr"` or more for the repo; below that you get a notification once. Raise it and comment on the issue, and the split starts. The split runs when `agent:split` is the newest reason; a later `agent` label or assignment starts the work, also with the old split label still on. The new issues are yours: with `mine = true` each of them starts too.
 - **`mine`** is off by default. Agents and loops that open issues with `gh` do it as you, so with it on, every issue they open starts at once.
 - **Only your own labels and assignments count**, as the issue's timeline says who made them. Anyone with triage rights can set a label, and an issue template sets its labels for any author, also outside people on a public repo: with `others = true` each of those starts a `--ship` agent on your machine, with their issue text as the task. Turn it on only where you trust everyone who can label.
-- An issue that already has a worktree (you started it by hand, or from the phone) is left alone. The work has the label `inbox=owner/name#N`. `--ship` follows the repo's `autonomy`, as for any plugin.
+- An issue that already has a worktree or waits in the queue (you started it by hand or from the phone, or the [bot](#bot) did) is left alone. The work has the label `inbox=owner/name#N`. `--ship` follows the repo's `autonomy`, as for any plugin.
 - `hagos plugin inbox check` shows what the issues of the last 24 hours would start, and why it skips the rest, and starts nothing. What it started goes to the watch log.
 
 It needs `gh` logged in on the machine with the watch service. Put `[plugins.inbox]` in one machine's own config only, or each machine starts the issues.
+
+## Bot
+
+`hagos-bot` comes with Hagos. Give Hagos a GitHub user of its own. Assign an issue to that user, or write `@my-bot fix the empty list case` in a comment, and an agent starts on the issue within a minute or two, as `owner/name#N` with `--ship`. The bot answers with reactions: 👀 when it takes the work, 🚀 when there is a PR, 😕 when it can't.
+
+```toml
+[plugins.bot]
+login = "my-bot"      # the bot's GitHub login, also logged in to gh on this machine
+allow = []            # people besides you who may ask, by login
+allow_write = false   # also anyone who can push to the repo
+ship = true           # like --ship; the default
+repos = []            # only these repos: names as hagos repos shows them, or owner/name; default all
+poll = 60             # seconds between looks, or more when GitHub asks for it; the default
+max_per_hour = 10     # the most agents it starts in an hour; the default
+```
+
+**Setup.** Make a GitHub account for the bot (GitHub allows one free machine account per person). `gh auth login --hostname github.com` as the bot, then `gh auth switch --hostname github.com --user <your login>`: your own login must stay the active one, since it does the work. Add the bot to your repos on GitHub, with write access (a member of the org needs only read to be assigned). In the bot's notification settings, leave "On GitHub" on for mentions, and turn email off. `hagos plugin bot setup <login>` checks it all and prints the config.
+
+| On GitHub | What happens |
+|---|---|
+| Assign an issue to the bot | Work on the issue |
+| `@my-bot <text>` in a comment, or in the text of a new issue | Work on the issue, and the agent reads what you wrote as the request |
+| `@my-bot split`, with nothing after it on the line | An agent splits the issue into smaller ones, as inbox's `agent:split`. Needs `autonomy = "pr"` |
+| The same on an issue an agent works on | The comment goes to that agent. When it is busy, the bot tries again for a day |
+| `@my-bot` on a PR | Nothing starts, and you get a notification. Comments on an agent's PR go to it with `hagos feedback` |
+
+- **Who may ask.** Only you (`gh`'s login), unless `allow` or `allow_write` lets in more. For an assignment it counts who made it, and for a text someone else edited, both people. Other people get no answer. What they wrote goes to the watch log only as "may not start work".
+- **What counts as a mention.** The name as a word of its own. Not in code, in quoted lines or in HTML comments, and not in what an agent posted as you (`<!-- hagos:reply -->`).
+- **Only what comes after it starts.** What people asked before the plugin's first round starts nothing. A Mac that slept catches up when it wakes.
+- **Once.** Each comment and assignment starts once, also after an edit or a restart. An issue assigned and mentioned at the same time gets one agent. An issue with work in a worktree or in the queue gets no second one, also not from [inbox](#inbox).
+- **When it can't,** it writes a short comment with what to do (the issue is closed, the repo is not on this machine, the start failed). The error itself stays on your machine, as a notification. Comments need `autonomy = "draft"` or more; under `local` you get the notification instead. Reactions always come.
+- **`max_per_hour`** holds back a flood. The rest waits, for a day at most, and you get one notification.
+- **Cost.** One call a round when nothing is new, which does not count against the bot's rate limit. The bot's login reads notifications and posts reactions and comments. The agent pushes and opens the PR as you.
+- `hagos plugin bot check` shows what the last 24 hours would start, and why not the rest, and starts and posts nothing. `hagos plugin bot doctor` says which of your repos the bot can work in. What it did goes to the watch log.
+
+Put `[plugins.bot]` in one machine's own config only, or each machine starts the work. What is planned next (PRs, reviews): [bot-plan.md](bot-plan.md).
 
 ## Sentry
 

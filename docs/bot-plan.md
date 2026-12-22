@@ -1,6 +1,18 @@
 # Plan: a GitHub user that starts work (hagos-bot)
 
-Written 2026-12-12. Not built yet. Goal: talk to Hagos on GitHub through a GitHub user of its own, [hagos-bot](https://github.com/hagos-bot). Assign an issue to it, or write `@hagos-bot fix the empty list case` in a comment, and the hub starts an agent, as if you typed it on the phone. The bot answers on GitHub with reactions, and with a comment when it can't do what you ask.
+Written 2026-12-12. Steps 1 and 2 are built (2026-12-22): `plugins/bot/`, see [Bot](plugins.md#bot). Where the build differs from the plan below:
+
+- **No pasted token.** The bot is logged in to `gh` next to you, and the plugin asks `gh auth token --user <login>`, as ripple's `approve_as` does. The notifications API also takes that OAuth token, with the scope `repo`. So `setup` only checks and explains, and writes no config.
+- **`ETag`, not `Last-Modified`.** GitHub answered 200 to `If-Modified-Since` (tested 2026-12-22), and 304 to `If-None-Match`.
+- **Nothing is marked as read.** A mention that comes between reading a thread and marking it would be lost. The plugin asks for all notifications since the last look, read or not, and keeps when each was updated.
+- **The reason is not used.** `participating=true` gives assignments too (tested), and the plugin reads the issue to see what is new.
+- **One GraphQL call per thread** reads the issue, its last 100 comments and its assignments.
+- **`split` must be alone on its line.** "split the parser in two files" is a request.
+- **A closed issue is refused**, with a comment.
+- **A mention on a PR** gives you a notification, until step 3.
+- **`hagos feedback name@machine` works already** (step 3 says it does not): `route.go` sends it on.
+
+Goal: talk to Hagos on GitHub through a GitHub user of its own, [hagos-bot](https://github.com/hagos-bot). Assign an issue to it, or write `@hagos-bot fix the empty list case` in a comment, and the hub starts an agent, as if you typed it on the phone. The bot answers on GitHub with reactions, and with a comment when it can't do what you ask.
 
 ## Today
 
@@ -104,7 +116,7 @@ This is for the user. The App polls per repo instead (step 5), or gets webhooks.
 
 - **Keys.** Each start has a key: `owner/name#12 c<comment id>`, `owner/name#12 assigned <event id>`. Core keeps the last 1000 keys per plugin, so a restart, a retry or a notification seen twice starts nothing twice.
 - **Handoffs have no core keys.** Core's keys (`markStarted` in pluginwatch.go) only cover start lines, not `hagos feedback` or `hagos prompt`. And `?since=` filters on `updated_at`, so an edited comment comes back. So the plugin keeps its own set of comment IDs it has started or handed off, and saves it before it marks the thread read. That set is what makes a restart, a retry, a notification seen twice or an edited comment do nothing twice.
-- **Inbox and the bot on one issue.** Both check `hagos list -o json` for work on the issue, but work still in the queue isn't there. So both also read `hagos queue list -o json`. (Inbox lacks this today; fix it in step 2.) Don't turn on inbox's `assigned` for issues you assign to the bot; it means assigned to you.
+- **Inbox and the bot on one issue.** Both check `hagos list -o json` for work on the issue, but work still in the queue isn't there. So both also read `hagos queue list -o json`. (Built.) Don't turn on inbox's `assigned` for issues you assign to the bot; it means assigned to you.
 - **Two hubs with one bot token** would both start each request. One hub per bot; `doctor` can't see the other hub, so the README says it.
 - **One issue, several triggers** in one round (assigned and mentioned in the body): one start. The body's key is `owner/name#12 body`.
 - **A flood** (50 mentions, a script gone wrong): at most `max_per_hour` starts (default 10). The rest waits in the state file for the next hour, with one notification on the hub. The queue limits what runs at once, as for all work.

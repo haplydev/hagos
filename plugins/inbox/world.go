@@ -243,10 +243,15 @@ func (w *world) search(ctx context.Context, queries []string) (string, []page, e
 	return viewer.Login, pages, nil
 }
 
-// busyIssues is the GitHub issues (lower-case owner/name#N) that have a
-// worktree whose PR is not merged or closed: work you started by hand,
-// from the phone, or a loop.
+// busyIssues is the GitHub issues (lower-case owner/name#N) that have work,
+// and where: a worktree whose PR is not merged or closed, or a place in the
+// queue. You started it by hand or from the phone, or the bot plugin or a
+// loop did.
 func (w *world) busyIssues(ctx context.Context) (map[string]string, error) {
+	busy, err := w.queuedIssues(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out, err := w.run(ctx, "", "", hagos(), "list", "-o", "json", "--all")
 	if err != nil {
 		return nil, err
@@ -266,7 +271,6 @@ func (w *world) busyIssues(ctx context.Context) (map[string]string, error) {
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
 		return nil, fmt.Errorf("hagos list -o json: %w", err)
 	}
-	busy := map[string]string{}
 	for _, r := range rows {
 		if !r.IsWorktree || r.Task == nil || r.Task.Kind != "github" || (r.PR != nil && (strings.EqualFold(r.PR.State, "merged") || strings.EqualFold(r.PR.State, "closed"))) {
 			continue
@@ -281,4 +285,57 @@ func (w *world) busyIssues(ctx context.Context) (map[string]string, error) {
 		busy[strings.ToLower(id)] = r.Name
 	}
 	return busy, nil
+}
+
+var (
+	issueRef  = regexp.MustCompile(`^([\w.-]+/[\w.-]+)?#([0-9]+)$`)
+	issueLink = regexp.MustCompile(`^https://github\.com/([\w.-]+/[\w.-]+)/issues/([0-9]+)`)
+)
+
+// queuedIssues is the GitHub issues that wait in Hagos' queue. One that
+// could not start is no work.
+func (w *world) queuedIssues(ctx context.Context) (map[string]string, error) {
+	out, err := w.run(ctx, "", "", hagos(), "queue", "list", "-o", "json")
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		ID      int      `json:"id"`
+		Task    string   `json:"task"`
+		Primary string   `json:"primary"` // the repo's checkout here
+		Args    []string `json:"args"`
+		Failed  string   `json:"failed"`
+	}
+	if err := json.Unmarshal([]byte(out), &rows); err != nil {
+		return nil, fmt.Errorf("hagos queue list -o json: %w", err)
+	}
+
+	queued := map[string]string{}
+	for _, r := range rows {
+		if r.Failed != "" {
+			continue
+		}
+		task, _, _ := strings.Cut(r.Task, " ")
+		for i, a := range r.Args {
+			// The bot plugin's work has a link as its task, and the issue in its label.
+			if v, ok := strings.CutPrefix(a, "bot="); ok && i > 0 && r.Args[i-1] == "--label" {
+				task = v
+			}
+		}
+		m := issueRef.FindStringSubmatch(task)
+		if m == nil {
+			m = issueLink.FindStringSubmatch(task)
+		}
+		if m == nil {
+			continue
+		}
+		in := m[1]
+		if in == "" && r.Primary != "" {
+			in = w.github(ctx, r.Primary)
+		}
+		if in != "" {
+			queued[strings.ToLower(in+"#"+m[2])] = fmt.Sprintf("#%d in the queue", r.ID)
+		}
+	}
+	return queued, nil
 }
