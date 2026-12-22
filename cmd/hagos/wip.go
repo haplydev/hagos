@@ -310,13 +310,16 @@ func wipBranch(primary, branch, ref string) (string, error) {
 	return commit, nil
 }
 
+// resumeNoteStart is how resumeNote starts (see splitTask).
+const resumeNoteStart = "This work was started on "
+
 // resumeNote goes before the task of work that hagos resume started.
 func (a *app) resumeNote() string {
 	if a.o.wip == "" {
 		return ""
 	}
 	machine, _, _ := git.SplitWipRef(a.o.wip)
-	return fmt.Sprintf("This work was started on %s, which is gone. Its commits are on this branch, and the work it had not committed is here, not committed (git status, git log). What it was started with is in .hagos/. Look at all of that first, then go on with the task.\n\n", machine)
+	return fmt.Sprintf(resumeNoteStart+"%s, which is gone. Its commits are on this branch, and the work it had not committed is here, not committed (git status, git log). What it was started with is in .hagos/. Look at all of that first, then go on with the task.\n\n", machine)
 }
 
 const resumeUsage = `usage:

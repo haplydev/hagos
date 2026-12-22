@@ -33,7 +33,8 @@ var attachmentLink = regexp.MustCompile(`^https://github\.com/user-attachments/a
 var errNoMedia = errors.New("not a picture, video or sound the app can show")
 
 // mediaType says what data is by its bytes, or "" for anything the app does
-// not show. Not SVG or HTML: those can have scripts.
+// not show. Not SVG or HTML: those can have scripts
+// (handleMedia lets an SVG from the repo through).
 func mediaType(data []byte) string {
 	switch typ := http.DetectContentType(data); typ {
 	case "image/jpeg", "image/png", "image/gif", "image/webp", "video/mp4", "video/webm", "audio/mpeg", "audio/wave":
@@ -70,10 +71,9 @@ func (rm *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "send ?src=", http.StatusBadRequest)
 		return
 	case attachmentLink.MatchString(src):
-		data, err = fetchAttachment(r.Context(), src)
+		data, err = ghMedia(r.Context(), src)
 	case strings.HasPrefix(src, "https://"):
-		rm.sendLinkedFile(w, r, src)
-		return
+		data, err = rm.fetchLinkedFile(r, src)
 	default:
 		data, err = readMedia(ag.Cwd, src)
 	}
@@ -87,6 +87,9 @@ func (rm *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	}
 
 	typ := mediaType(data)
+	if typ == "" && repoFileURL.MatchString(src) && strings.HasSuffix(strings.TrimSuffix(src, "?raw=true"), ".svg") {
+		typ = "image/svg+xml" // as handlePRFile: fileCSP stops its scripts
+	}
 	if typ == "" {
 		http.Error(w, errNoMedia.Error(), http.StatusUnsupportedMediaType)
 		return
@@ -100,29 +103,26 @@ func (rm *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(data)
 }
 
-// sendLinkedFile sends the image in the agent's repo that link names, as
-// handlePRFile does. Files in other repos do not go through the Mac.
-func (rm *Server) sendLinkedFile(w http.ResponseWriter, r *http.Request, link string) {
+// fetchLinkedFile gets the file in the agent's repo that link names. Files
+// in other repos do not go through the Mac.
+func (rm *Server) fetchLinkedFile(r *http.Request, link string) ([]byte, error) {
 	g := repoFileURL.FindStringSubmatch(link)
 	if g == nil {
-		http.Error(w, "not a link the Mac fetches", http.StatusNotFound)
-		return
-	}
-	_, slug, err := rm.agentRepo(r.PathValue("pane"))
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusNotFound)
-		return
-	}
-	if !strings.EqualFold(g[1]+g[2], slug) {
-		http.Error(w, "a file in another repo", http.StatusNotFound)
-		return
+		return nil, errors.New("not a link the Mac fetches")
 	}
 	path, err := url.PathUnescape(g[4])
-	if err != nil {
-		http.Error(w, "a bad link", http.StatusBadRequest)
-		return
+	if err != nil || strings.Contains("/"+path+"/", "/../") {
+		return nil, errors.New("a bad link")
 	}
-	sendRepoFile(w, r, slug, g[3], path)
+
+	_, slug, err := rm.agentRepo(r.PathValue("pane"))
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(g[1]+g[2], slug) {
+		return nil, errors.New("a file in another repo")
+	}
+	return ghMedia(r.Context(), repoFileArgs(slug, g[3], path)...)
 }
 
 // readMedia reads path in dir, or a full path to a file in dir. It never
@@ -160,12 +160,12 @@ func readMedia(dir, path string) ([]byte, error) {
 
 func tooBig() error { return fmt.Errorf("over %d MB: too big to show here", maxMedia>>20) }
 
-// fetchAttachment gets a GitHub attachment with gh, which may read those of
-// your private repos.
-func fetchAttachment(ctx context.Context, link string) ([]byte, error) {
+// ghMedia gets a file from GitHub with gh api, which may read those of your
+// private repos.
+func ghMedia(ctx context.Context, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "api", link)
+	cmd := exec.CommandContext(ctx, "gh", append([]string{"api"}, args...)...)
 	// A process gh started can keep the pipe open after the timeout.
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer

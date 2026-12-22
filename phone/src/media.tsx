@@ -25,7 +25,9 @@ const attachment =
   /^https:\/\/github\.com\/user-attachments\/assets\/[0-9a-f-]+$/i;
 const repoFile =
   /^https:\/\/(?:github\.com\/[\w.-]+\/[\w.-]+\/(?:blob|raw)|raw\.githubusercontent\.com\/[\w.-]+\/[\w.-]+)\/[^?#]+(?:\?raw=true)?$/;
-const github = /^https:\/\/[\w-]+\.githubusercontent\.com\//;
+// Where GitHub keeps what people add to a comment. Not all of its hosts:
+// camo.githubusercontent.com gets pictures from any other site.
+const github = /^https:\/\/(?:private-)?user-images\.githubusercontent\.com\//;
 const playable = /\.(?:mp4|m4v|mov|webm|mp3|wav)(?:\?[^#]*)?$/i;
 const mediaFile = /\.(?:png|jpe?g|gif|webp|mp4|m4v|mov|webm|mp3|wav)$/i;
 
@@ -50,13 +52,21 @@ function hostOf(src: string) {
   }
 }
 
-function Player({ src, type }: { src: string; type: string }) {
+function Player({
+  src,
+  type,
+  failed,
+}: {
+  src: string;
+  type: string;
+  failed: () => void;
+}) {
   if (type.startsWith('audio/')) {
     // oxlint-disable-next-line jsx-a11y/media-has-caption -- Nobody wrote captions for these.
-    return <audio controls src={src} />;
+    return <audio controls src={src} onError={failed} />;
   }
   // oxlint-disable-next-line jsx-a11y/media-has-caption -- Nobody wrote captions for these.
-  return <video controls playsInline src={src} />;
+  return <video controls playsInline src={src} onError={failed} />;
 }
 
 // What a failed file shows: its name, as a link when it is on the web.
@@ -100,19 +110,19 @@ function Image({ src, alt, failed }: Picture & { failed: () => void }) {
 // from a server that sends parts of it, which other machines can not.
 function Fetched({
   path,
-  src,
   alt,
+  failed,
 }: {
   path: string;
-  src: string;
   alt: string;
+  failed: () => void;
 }) {
-  const [state, setState] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [loading, setLoading] = useState(false);
   const [file, setFile] = useState<{ url: string; type: string }>();
   useEffect(() => () => URL.revokeObjectURL(file?.url ?? ''), [file]);
 
   async function load() {
-    setState('loading');
+    setLoading(true);
     try {
       const r = await fetch(path, { signal: AbortSignal.timeout(120_000) });
       if (!r.ok) {
@@ -121,29 +131,26 @@ function Fetched({
       const blob = await r.blob();
       setFile({ url: URL.createObjectURL(blob), type: blob.type });
     } catch {
-      setState('failed');
+      failed();
     }
   }
 
-  if (state === 'failed') {
-    return <Missing src={src} alt={alt} />;
-  }
   if (!file) {
     return (
       <button
         className="showMedia"
-        disabled={state === 'loading'}
+        disabled={loading}
         onClick={() => void load()}
       >
         <LuPlay />
-        {state === 'loading' ? 'Loading…' : `Show ${alt || 'attachment'}`}
+        {loading ? 'Loading…' : `Show ${alt || 'attachment'}`}
       </button>
     );
   }
   return file.type.startsWith('image/') ? (
-    <Image src={file.url} alt={alt} failed={() => setState('failed')} />
+    <Image src={file.url} alt={alt} failed={failed} />
   ) : (
-    <Player src={file.url} type={file.type} />
+    <Player src={file.url} type={file.type} failed={failed} />
   );
 }
 
@@ -166,17 +173,13 @@ export function Media({
   const plays = playable.test(src);
 
   if (from === 'hub') {
-    if (plays || !picture) {
-      return <Fetched path={path!} src={src} alt={alt} />;
-    }
     // The hub only gets files of the agent's own repo. Another repo's may
     // be public.
-    return (
-      <Image
-        src={path!}
-        alt={alt}
-        failed={() => setFrom(repoFile.test(src) ? 'ask' : 'none')}
-      />
+    const failed = () => setFrom(repoFile.test(src) ? 'ask' : 'none');
+    return plays || !picture ? (
+      <Fetched path={path!} alt={alt} failed={failed} />
+    ) : (
+      <Image src={path!} alt={alt} failed={failed} />
     );
   }
   if (from === 'ask') {
@@ -190,9 +193,17 @@ export function Media({
   if (from === 'none') {
     return <Missing src={src} alt={alt} />;
   }
+
+  // GitHub answers /blob/ with a page about the file.
+  const file = repoFile.test(src) ? src.replace('/blob/', '/raw/') : src;
+  const failed = () => setFrom('none');
   return plays ? (
-    <Player src={src} type={/\.(?:mp3|wav)/i.test(src) ? 'audio/' : 'video/'} />
+    <Player
+      src={file}
+      type={/\.(?:mp3|wav)/i.test(src) ? 'audio/' : 'video/'}
+      failed={failed}
+    />
   ) : (
-    <Image src={src} alt={alt} failed={() => setFrom('none')} />
+    <Image src={file} alt={alt} failed={failed} />
   );
 }

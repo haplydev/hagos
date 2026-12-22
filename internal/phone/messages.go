@@ -22,7 +22,8 @@ type Message struct {
 	// agent's uploads folder. Text is then without the note about them.
 	Shots []string `json:"shots,omitempty"`
 	// Card is set when Hagos wrote the prompt. Text is then all of it, with
-	// a task's prompt file in place of the line that names the file.
+	// a task's prompt file in place of the line that names the file, and
+	// what was asked for (Card.Text) first.
 	Card *Card `json:"card,omitempty"`
 }
 

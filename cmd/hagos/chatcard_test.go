@@ -97,8 +97,53 @@ func TestSplitTask(t *testing.T) {
 	if task, notes := splitTask(noAttributionNote + "\n\n" + attachNoteStart + "a.png"); task != "" || !strings.HasPrefix(notes, noAttributionNote) {
 		t.Errorf("only notes: %q, %q", task, notes)
 	}
+	// Words after a quoted note are yours, also when Hagos added no note.
+	if task, notes := splitTask(quoted); task != quoted || notes != "" {
+		t.Errorf("a note only quoted: %q, %q", task, notes)
+	}
+	// Out of order: Hagos adds the ship note after this one.
+	if task, _ := splitTask(ask + "\n\n" + shipNote + "x`\n\n" + noAttributionNote); task != ask+"\n\n"+shipNote+"x`" {
+		t.Errorf("a quoted note right before Hagos' own: %q", task)
+	}
 	if task, notes := splitTask(ask + "\n"); task != ask || notes != "" {
 		t.Errorf("no notes: %q, %q", task, notes)
+	}
+}
+
+// The built-in prompts for issues and links say how to work: that is not
+// what you asked for. Your own [prompts] are.
+func TestSplitIssueTask(t *testing.T) {
+	cfg := config.Default()
+	cfg.SelfReview = true
+	vars := map[string]string{"branch": "you/eng-1"}
+
+	for _, c := range []struct {
+		task Task
+		want string
+	}{
+		{Task{Kind: "linear", ID: "ENG-1"}, "Work on Linear issue ENG-1."},
+		{Task{Kind: "sentry", ID: "APP-1"}, "Investigate Sentry issue APP-1."},
+		{Task{Kind: "issue", ID: "ENG-1"}, "Work on issue ENG-1."},
+		{Task{Kind: "github", ID: "#12", Notes: "only the API\n\nand its docs"}, "Work on GitHub issue #12.\n\nExtra instructions: only the API\n\nand its docs"},
+		{Task{Kind: "link", ID: "https://x.dev/1"}, "Work on what this link is about: https://x.dev/1"},
+		{Task{Kind: "plugin", Plugin: "slack", ID: "https://x.dev/1", Context: "a thread"}, "Work on what this link is about: https://x.dev/1"},
+		{Task{Kind: "linear", ID: "ENG-1", Plugin: "slack", Link: "https://x.dev/1", Context: "a thread"}, "Work on Linear issue ENG-1."},
+	} {
+		prompt := c.task.Prompt(cfg, vars, map[string]string{"PORT": "8120"})
+		for _, resumed := range []string{"", (&app{o: options{wip: "refs/hagos/wip/vm-1/you/eng-1"}}).resumeNote()} {
+			task, notes := splitTask(resumed + prompt)
+			if task != c.want {
+				t.Errorf("%s: task = %q, want %q", c.task.Kind, task, c.want)
+			}
+			if got, want := len(strings.Fields(task+" "+notes)), len(strings.Fields(resumed+prompt)); got != want {
+				t.Errorf("%s: %d words, want all %d", c.task.Kind, got, want)
+			}
+		}
+	}
+
+	cfg.Prompts = map[string]string{"linear": "Do {id}.\n\nAsk me first."}
+	if task, _ := splitTask(Task{Kind: "linear", ID: "ENG-1"}.Prompt(cfg, vars, nil)); task != "Do ENG-1.\n\nAsk me first." {
+		t.Errorf("own [prompts]: %q", task)
 	}
 }
 

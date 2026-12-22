@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -70,6 +71,9 @@ func Record(worktree, from, text string) error {
 	}
 	err = git.InRoot(worktree, func(root *os.Root) error {
 		if err := root.MkdirAll(filepath.Dir(File), 0o755); err != nil {
+			return err
+		}
+		if err := regular(root); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		// os.Root on macOS sometimes says "no such file" when two make
@@ -135,10 +139,23 @@ func Sources(worktree string) map[string]string {
 	return out
 }
 
+// regular says why the list can not be opened. The agent can write in that
+// folder, and opening a pipe hangs until someone opens its other end.
+func regular(root *os.Root) error {
+	info, err := root.Stat(File)
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a file", File)
+	}
+	return err
+}
+
 // each calls f with each entry in worktree's list, in order. Lines that are
 // not an entry are skipped.
 func each(worktree string, f func(Entry)) {
 	_ = git.InRoot(worktree, func(root *os.Root) error {
+		if err := regular(root); err != nil {
+			return err
+		}
 		file, err := root.Open(File)
 		if err != nil {
 			return err

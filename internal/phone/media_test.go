@@ -74,6 +74,8 @@ func TestMedia(t *testing.T) {
 echo "$*" >> "`+log+`"
 case "$*" in
 *assets/0a1b*|*contents/docs/x.png*) printf '\211PNG\r\n\032\n0000' ;;
+*contents/docs/v.mp4*) printf '\000\000\000\024ftypisom' ;;
+*contents/docs/x.svg*) printf '<svg/>' ;;
 *assets/dead*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
 *) printf '<html>' ;;
 esac
@@ -104,6 +106,7 @@ esac
 		{assets + "dead", 502},
 		{assets + "beef", 415},
 		{"https://github.com/other/private/blob/main/docs/x.png", 404},
+		{"https://github.com/you/myapp/raw/main/..%2F..%2F..%2Fuser", 404},
 		{"https://evil.dev/x.png", 404},
 		{"http://169.254.169.254/x.png", 404},
 		{"--hostname=evil.dev", 404},
@@ -118,8 +121,17 @@ esac
 		}
 	}
 
+	// A video and an SVG in the repo.
+	for file, typ := range map[string]string{"v.mp4": "video/mp4", "x.svg": "image/svg+xml", "y.svg.txt": ""} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/agents/w1:p1/media?src="+url.QueryEscape("https://github.com/you/myapp/raw/main/docs/"+file), nil))
+		if got := w.Header().Get("Content-Type"); (typ != "" && got != typ) || (typ == "") != (w.Code == http.StatusUnsupportedMediaType) || (typ != "" && w.Header().Get("Content-Security-Policy") != fileCSP) {
+			t.Errorf("%s: %d %q, want %q", file, w.Code, got, typ)
+		}
+	}
+
 	asked, _ := os.ReadFile(log)
-	if n := strings.Count(string(asked), "\n"); n != 4 || strings.Contains(string(asked), "evil") || strings.Contains(string(asked), "other/private") {
+	if n := strings.Count(string(asked), "\n"); n != 7 || strings.Contains(string(asked), "evil") || strings.Contains(string(asked), "other/private") {
 		t.Errorf("gh was asked %d times:\n%s", n, asked)
 	}
 

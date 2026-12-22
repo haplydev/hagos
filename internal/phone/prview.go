@@ -203,6 +203,12 @@ const fileCSP = "default-src 'none'; img-src 'self'; media-src 'self'; style-src
 
 var commitRef = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// repoFileArgs are the arguments of gh api for a file in a repo on GitHub.
+func repoFileArgs(slug, ref, path string) []string {
+	return []string{"-H", "Accept: application/vnd.github.raw",
+		fmt.Sprintf("repos/%s/contents/%s?%s", slug, EscapePath(path), url.Values{"ref": {ref}}.Encode())}
+}
+
 // handlePRFile sends an image from the agent's repo, ?ref=&path=, as
 // ProxyRepoFiles links to it.
 func (rm *Server) handlePRFile(w http.ResponseWriter, r *http.Request) {
@@ -215,11 +221,7 @@ func (rm *Server) handlePRFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	sendRepoFile(w, r, slug, r.URL.Query().Get("ref"), r.URL.Query().Get("path"))
-}
-
-// sendRepoFile sends the image path at ref in the repo slug on GitHub.
-func sendRepoFile(w http.ResponseWriter, r *http.Request, slug, ref, path string) {
+	ref, path := r.URL.Query().Get("ref"), r.URL.Query().Get("path")
 	if ref == "" || path == "" || strings.HasPrefix(path, "/") || strings.Contains("/"+path+"/", "/../") {
 		http.Error(w, "send ?ref=&path=", http.StatusBadRequest)
 		return
@@ -230,8 +232,7 @@ func sendRepoFile(w http.ResponseWriter, r *http.Request, slug, ref, path string
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	endpoint := fmt.Sprintf("repos/%s/contents/%s?%s", slug, EscapePath(path), url.Values{"ref": {ref}}.Encode())
-	data, err := exec.CommandContext(ctx, "gh", "api", "-H", "Accept: application/vnd.github.raw", endpoint).Output()
+	data, err := exec.CommandContext(ctx, "gh", append([]string{"api"}, repoFileArgs(slug, ref, path)...)...).Output()
 	if err != nil {
 		http.Error(w, "could not get the file from GitHub: "+git.GHError(err), http.StatusBadGateway)
 		return

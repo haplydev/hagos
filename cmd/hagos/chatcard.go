@@ -89,12 +89,13 @@ func (c *chatLog) addCard(msg *phone.Message) {
 	}
 }
 
-// addTaskCard makes msg the task prompt an agent started with.
+// addTaskCard makes msg the task prompt an agent started with. What was
+// asked for comes first in its text, so the app can fold the rest.
 func addTaskCard(msg *phone.Message, prompt string) {
 	task, notes := splitTask(prompt)
 	card := &phone.Card{Kind: phone.CardTask}
 	card.Text, _ = chatText(task)
-	msg.Text, msg.Card = prompt, card
+	msg.Text, msg.Card = strings.TrimSpace(task+"\n\n"+notes), card
 
 	// The attach note is the last one.
 	if i := strings.LastIndex(notes, attachNoteStart); i >= 0 {
@@ -104,19 +105,67 @@ func addTaskCard(msg *phone.Message, prompt string) {
 	}
 }
 
-// splitTask splits a task prompt in what was asked for and the notes Hagos
-// adds after it (Task.Prompt, attachNote). Each note counts where it is
-// last: a task can quote one.
+// taskNotes find the notes Hagos adds after a task, in the order it adds
+// them (Task.Prompt, attachNote). Each is one paragraph; the self review's
+// has its list in a second one.
+var taskNotes = func() []*regexp.Regexp {
+	notes := []*regexp.Regexp{regexp.MustCompile(`^The \S+` + regexp.QuoteMeta(foundNote))}
+	for _, start := range []string{autoReviewNote, selfReviewNote, noAttributionNote, shipNote, contextNote, poolMachineStart, planGateNote, attachNoteStart} {
+		notes = append(notes, regexp.MustCompile("^"+regexp.QuoteMeta(start)))
+	}
+	return notes
+}()
+
+// taskTemplates match the built-in prompts for issues and links: what the
+// work is about, and then a paragraph on how to do it.
+var taskTemplates = func() []*regexp.Regexp {
+	placeholder := regexp.MustCompile(`\\\{\w+\\\}`)
+	var out []*regexp.Regexp
+	for _, tmpl := range defaultPrompts {
+		about, how, ok := strings.Cut(tmpl, "\n\n")
+		if !ok {
+			continue // only {notes}: your words
+		}
+		line := func(text string) string {
+			return "(" + placeholder.ReplaceAllLiteralString(regexp.QuoteMeta(text), `[^\n]+`) + ")"
+		}
+		out = append(out, regexp.MustCompile("^"+line(about)+"\n\n"+line(how)+`(?:\n\n|$)`))
+	}
+	return out
+}()
+
+// splitTask splits a task prompt in what was asked for and what Hagos adds:
+// the notes after it, how to work on an issue, and the note that the work
+// was started before. A note counts only at the end, and in the order Hagos
+// adds them, so a task can quote one.
 func splitTask(prompt string) (task, notes string) {
-	// Work with only photos has no words before the notes.
-	prompt = "\n\n" + strings.TrimSpace(prompt)
-	at := len(prompt)
-	for _, note := range []string{autoReviewNote, selfReviewNote, noAttributionNote, shipNote, contextNote, poolMachineStart, planGateNote, attachNoteStart} {
-		if i := strings.LastIndex(prompt, "\n\n"+note); i >= 0 {
-			at = min(at, i)
+	parts := strings.Split(strings.TrimSpace(prompt), "\n\n")
+	end := len(parts)
+	for last := len(taskNotes); end > 0; {
+		start := end - 1
+		if start > 0 && strings.HasPrefix(parts[start], "- ") && strings.HasPrefix(parts[start-1], selfReviewNote) {
+			start--
+		}
+		n := slices.IndexFunc(taskNotes, func(re *regexp.Regexp) bool { return re.MatchString(parts[start]) })
+		if n < 0 || n >= last {
+			break
+		}
+		end, last = start, n
+	}
+	task = strings.Join(parts[:end], "\n\n")
+	added := parts[end:]
+
+	if first, rest, ok := strings.Cut(task, "\n\n"); ok && strings.HasPrefix(first, resumeNoteStart) {
+		task, added = rest, append([]string{first}, added...)
+	}
+	for _, re := range taskTemplates {
+		if m := re.FindStringSubmatch(task); m != nil {
+			task = strings.TrimSpace(m[1] + "\n\n" + task[len(m[0]):])
+			added = append([]string{m[2]}, added...)
+			break
 		}
 	}
-	return strings.TrimSpace(prompt[:at]), strings.TrimSpace(prompt[at:])
+	return task, strings.TrimSpace(strings.Join(added, "\n\n"))
 }
 
 // feedbackCard is the card of a prompt about a PR: comments, merge
