@@ -125,6 +125,67 @@ func TestPhoneLoopTurn(t *testing.T) {
 	}
 }
 
+// The loop editor reads and changes a repo's loop and a template. A
+// change that cannot work answers 400 and leaves the files as they were.
+func TestPhoneLoopEdit(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	os.MkdirAll(filepath.Dir(loop.TemplatePath("ux")), 0o755)
+	conf := filepath.Join(config.ConfigHome(), "config.toml")
+	os.WriteFile(conf, []byte("[repos.app.loops.ux]\nprompt_file = \"loops/ux.md\"\n"), 0o644)
+	os.WriteFile(loop.TemplatePath("ux"), []byte("+++\nevery = \"72h\"\n+++\nImprove the UX.\n"), 0o644)
+	rm := New(Deps{})
+	call := func(method, path, body string, status int) map[string]any {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		rm.Mux().ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if rec.Code != status {
+			t.Fatalf("%s %s: %d %s, want %d", method, path, rec.Code, rec.Body, status)
+		}
+		out := map[string]any{"error": rec.Body.String()}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out
+	}
+	read := func(path string) string { b, _ := os.ReadFile(path); return string(b) }
+
+	s := call("GET", "/api/loops/app/ux/settings", "", 200)
+	if s["template"] != "ux" || fmt.Sprint(s["inherited"]) != "map[every:72h]" || fmt.Sprint(s["mine"]) != "map[prompt_file:loops/ux.md]" {
+		t.Errorf("settings: %v", s)
+	}
+	msg := call("POST", "/api/loops/app/ux/settings", `{"every": "2h", "at": null, "days": null}`, 200)["message"]
+	if !strings.Contains(fmt.Sprint(msg), "every 2h") || !strings.Contains(read(conf), "every = \"2h\"") {
+		t.Errorf("edit: %v\n%s", msg, read(conf))
+	}
+	before := read(conf)
+	if e := call("POST", "/api/loops/app/ux/settings", `{"every": "soon"}`, 400)["error"]; !strings.Contains(fmt.Sprint(e), "soon") || read(conf) != before {
+		t.Errorf("bad every: %v\n%s", e, read(conf))
+	}
+	call("POST", "/api/loops/app/ux/settings", `["every"]`, 400)
+	call("POST", "/api/loops/app/nope/settings", `{"every": "2h"}`, 404)
+
+	tm := call("GET", "/api/loop-templates/ux", "", 200)
+	if fmt.Sprint(tm["used_by"]) != "[app/ux]" || tm["prompt"] != "Improve the UX." || fmt.Sprint(tm["mine"]) != "map[every:72h]" {
+		t.Errorf("template: %v", tm)
+	}
+	call("POST", "/api/loop-templates/ux", `{"every": "24h", "prompt": "Fix one screen."}`, 200)
+	if read(loop.TemplatePath("ux")) != "+++\nevery = \"24h\"\n+++\nFix one screen.\n" {
+		t.Errorf("template edit:\n%s", read(loop.TemplatePath("ux")))
+	}
+	call("POST", "/api/loop-templates/ux", `{"every": null}`, 400)
+	call("GET", "/api/loop-templates/gone", "", 404)
+	call("POST", "/api/loop-templates/gone", `{"every": "1h"}`, 404)
+	call("GET", "/api/loop-templates/..%2Fconfig", "", 400)
+
+	if e := call("POST", "/api/loop-templates/ux/remove", "", 400)["error"]; !strings.Contains(fmt.Sprint(e), "app/ux") {
+		t.Errorf("remove in use: %v", e)
+	}
+	call("POST", "/api/loops", `{"repo":"app","name":"ux","force":true}`, 200)
+	call("POST", "/api/loop-templates/ux/remove", "", 200)
+	if _, err := os.Stat(loop.TemplatePath("ux")); !os.IsNotExist(err) {
+		t.Error("template not removed")
+	}
+}
+
 func TestPhoneLoopPrompt(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_STATE_HOME", t.TempDir())

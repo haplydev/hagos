@@ -69,6 +69,14 @@ nonisolated enum DemoHub {
            let prompt = loopPrompts[String(path.dropFirst("/api/loops/".count).dropLast("/prompt".count))] {
             return .json(["prompt": prompt])
         }
+        // And an Edit button: api/loops/<key>/settings. Saving is refused.
+        if path.hasPrefix("/api/loops/"), path.hasSuffix("/settings") {
+            let key = String(path.dropFirst("/api/loops/".count).dropLast("/settings".count))
+            if var mine = loopSchedules[key], let prompt = loopPrompts[key] {
+                mine["prompt"] = prompt
+                return .json(["file": "~/.config/hagos/config.toml", "mine": mine, "on": true])
+            }
+        }
         // api/agents/<pane>/screen, /messages, /pr, /merge and /commands.
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         if parts.count == 5, parts[1] == "api", parts[2] == "agents",
@@ -185,6 +193,12 @@ nonisolated enum DemoHub {
         "acme/app/dependencies": "Update outdated packages, run the tests, and open one pull request with the changes.",
         "acme/server/flaky-tests": "Find tests that failed and then passed on main this week. Fix the cause, or open an issue for each.",
     ]
+
+    /// The schedules of the loops, as their tables in config.toml set them.
+    static var loopSchedules: [String: [String: Any]] { [
+        "acme/app/dependencies": ["at": ["02:00"]],
+        "acme/server/flaky-tests": ["at": ["06:00"], "days": ["mon"]],
+    ] }
 
     static func usage(_ now: Date) -> [String: Any] {
         ["plans": [

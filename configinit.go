@@ -149,7 +149,7 @@ func (a *app) configInit() error {
 		if err := config.WriteTOML(dest, text); err != nil {
 			return err
 		}
-	} else if _, err := config.WriteHomeRepo(r.Name, section); err != nil {
+	} else if _, err := config.WriteHomeRepo(r.Name, existing, section); err != nil {
 		return err
 	}
 	fmt.Printf("Wrote %s. Check the result with: hagos config -r %s\n", config.Tilde(dest), r.Name)
@@ -222,7 +222,7 @@ func (a *app) copyToHome(r *git.Repo, existing, localText string) (bool, error) 
 		}
 	}
 
-	if _, err := config.WriteHomeRepo(r.Name, section); err != nil {
+	if _, err := config.WriteHomeRepo(r.Name, existing, section); err != nil {
 		return true, err
 	}
 	fmt.Printf("Copied to %s. %s is not changed and still wins where both set a key; delete it if the home config should apply.\n", config.Tilde(home), config.Tilde(local))

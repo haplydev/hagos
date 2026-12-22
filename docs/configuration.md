@@ -4,7 +4,7 @@ Config files, per-worktree options, port allocation, shell completion, `hagos do
 
 ## Config
 
-`hagos config init` sets up a new repo. Claude studies the repo read-only: dependencies, dev server, ports, database, and the settings a second copy needs. It drafts a `[repos.<name>]` section with a comment on each choice. Hagos checks that it loads, shows it, and asks before it writes it to the home config. It takes a minute or two. Without Claude Code, or when the repo's harness is `agy`, Antigravity does it.
+`hagos config init` sets up a new repo. Claude studies the repo read-only: dependencies, dev server, ports, database, and the settings a second copy needs. It drafts a `[repos.<name>]` section with a comment on each choice. Hagos checks that it loads, shows it, and asks before it writes it to the home config. When the repo's home config changed while it ran (say the phone's loop editor saved a loop), it writes nothing and asks you to run it again. It takes a minute or two. Without Claude Code, or when the repo's harness is `agy`, Antigravity does it.
 
 - `--local` writes `<repo>/hagos.toml` instead, to share with the team. `--yes` skips the question.
 - The old file is kept as `.bak`.

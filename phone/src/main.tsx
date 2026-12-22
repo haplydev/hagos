@@ -35,6 +35,7 @@ import { Agents } from './agents';
 import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
 import { Composer, Drafts, RepoSheet } from './composer';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
+import { LoopEditSheet } from './loopedit';
 import { Jobs, LoopSheet, LoopPromptSheet, Queue, RunOnceSheet } from './loops';
 import {
   needsYou,
@@ -273,6 +274,7 @@ function App({
   const [start, setStart] = useState<Start>();
   const [loop, setLoop] = useState<Repeat>();
   const [prompt, setPrompt] = useState<Loop | string>();
+  const [edit, setEdit] = useState<Loop | string>();
   const [once, setOnce] = useState<Once>();
   const state = usePoll(
     visible,
@@ -299,6 +301,7 @@ function App({
     setStart(undefined);
     setLoop(undefined);
     setPrompt(undefined);
+    setEdit(undefined);
     setOnce(undefined);
   }, [hash]);
   useEffect(() => {
@@ -518,6 +521,7 @@ function App({
         start: setStart,
         newLoop: setLoop,
         viewPrompt: setPrompt,
+        editLoop: setEdit,
         runOnce: setOnce,
         eink,
       }}
@@ -548,6 +552,13 @@ function App({
         {loop && <LoopSheet repeat={loop} close={() => setLoop(undefined)} />}
         {prompt && (
           <LoopPromptSheet target={prompt} close={() => setPrompt(undefined)} />
+        )}
+        {edit && (
+          <LoopEditSheet
+            key={typeof edit === 'string' ? `template:${edit}` : edit.key}
+            target={edit}
+            close={() => setEdit(undefined)}
+          />
         )}
         {once && (
           <RunOnceSheet
