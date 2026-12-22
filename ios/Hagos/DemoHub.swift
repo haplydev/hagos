@@ -69,12 +69,19 @@ nonisolated enum DemoHub {
            let prompt = loopPrompts[String(path.dropFirst("/api/loops/".count).dropLast("/prompt".count))] {
             return .json(["prompt": prompt])
         }
-        // api/agents/<pane>/screen, /pr and /commands.
+        // api/agents/<pane>/screen, /messages, /pr and /commands.
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         if parts.count == 5, parts[1] == "api", parts[2] == "agents",
            let agent = agents.first(where: { $0.pane == parts[3] }) {
             switch parts[4] {
             case "screen": return .json(["status": agent.status, "lines": agent.screen.map { ["runs": [["t": $0]]] }])
+            case "messages":
+                // As a hub answers for Codex, whose logs it can not read.
+                guard agent.kind != "codex" else {
+                    return .json(["status": agent.status, "messages": [] as [Any], "more": 0, "unsupported": true])
+                }
+                return .json(["status": agent.status, "more": 0,
+                              "messages": agent.messages.map { ["from": $0.from, "text": $0.text] }])
             case "pr":
                 guard let pr = agent.pr else { return .text(404, "No pull request") }
                 return .json(pr)
@@ -94,6 +101,8 @@ nonisolated enum DemoHub {
         var minutes: Double
         var pr: [String: Any]?
         var screen: [String]
+        /// What the Chat tab shows: who said it (you, agent), and what.
+        var messages: [(from: String, text: String)] = []
     }
 
     static var agents: [Agent] { [
@@ -106,6 +115,9 @@ nonisolated enum DemoHub {
                 "",
                 "Keep ?next= (only for our own",
                 "pages), or always open /home?",
+              ], messages: [
+                ("you", "After sign-in, open the page I came from."),
+                ("agent", "Two places send you on after sign-in:\n\n1. `session.ts` keeps `?next=`\n2. `router.ts` always opens `/home`\n\nKeep `?next=` (only for our own pages), or always open /home?"),
               ]),
         Agent(pane: "w2:p1", name: "dark-mode-settings", repo: "acme/ios", kind: "codex", status: "working",
               description: "Adds a dark mode switch to Settings", minutes: 9, pr: nil, screen: [
@@ -122,6 +134,11 @@ nonisolated enum DemoHub {
               screen: [
                 "Opened pull request #142.",
                 "All checks passed.",
+              ], messages: [
+                ("you", "Limit uploads to 20 a minute per user."),
+                ("agent", "Done. Uploads now stop at 20 a minute per user, with a clear error and a `Retry-After` header."),
+                ("you", "ship it"),
+                ("agent", "Opened pull request #142. All checks passed."),
               ]),
     ] }
 

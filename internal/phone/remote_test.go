@@ -98,6 +98,9 @@ func TestRemoteAgentRequests(t *testing.T) {
 	if rec := call("GET", "/api/agents/w1:p1@vm-1/upload/photo%201.jpg", ""); rec.Code != 200 {
 		t.Errorf("upload: %d %s", rec.Code, rec.Body)
 	}
+	if rec := call("GET", "/api/agents/w1:p1@vm-1/messages", ""); rec.Code != 200 {
+		t.Errorf("messages: %d %s", rec.Code, rec.Body)
+	}
 	// The node's answer comes through as it is: the phone asks before a destroy that loses work.
 	if rec := call("POST", "/api/agents/w1:p1@vm-1/destroy", `{}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not pushed") {
 		t.Errorf("destroy: %d %s", rec.Code, rec.Body)
@@ -110,6 +113,7 @@ func TestRemoteAgentRequests(t *testing.T) {
 	want := []string{
 		`POST /v1/phone/api/agents/w1:p1/prompt application/json {"text":"go on"}`,
 		`GET /v1/phone/api/agents/w1:p1/upload/photo%201.jpg  `,
+		`GET /v1/phone/api/agents/w1:p1/messages  `,
 		`POST /v1/phone/api/agents/w1:p1/destroy application/json {}`,
 		`POST /v1/phone/api/agents/w1:p1/seen application/json {"reply":"term_a:7"}`,
 	}
@@ -120,7 +124,7 @@ func TestRemoteAgentRequests(t *testing.T) {
 		t.Errorf("a machine the watch does not reach: %d %s", rec.Code, rec.Body)
 	}
 	// A pane of this machine stays here (no herdr in this test: gone).
-	if rec := call("GET", "/api/agents/w1:p1/screen", ""); rec.Code != 404 || !strings.Contains(rec.Body.String(), "agent is gone") || len(*asked) != 4 {
+	if rec := call("GET", "/api/agents/w1:p1/screen", ""); rec.Code != 404 || !strings.Contains(rec.Body.String(), "agent is gone") || len(*asked) != 5 {
 		t.Errorf("a local pane: %d %s", rec.Code, rec.Body)
 	}
 }

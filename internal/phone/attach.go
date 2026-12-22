@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -200,4 +201,27 @@ func PhotoPrompt(text string, rels []string) string {
 		return what
 	}
 	return text + " (" + what + ")"
+}
+
+// photoNote is the note PhotoPrompt adds: after the text in brackets, or
+// all of it.
+var photoNote = regexp.MustCompile(`(?s)^(?:(.*) \()?Photos? from the phone, look at (?:it|them): ([^\s)]+(?: [^\s)]+)*)(\)?)$`)
+
+// SplitPhotoPrompt undoes PhotoPrompt: the text you wrote, and the photos'
+// names in the uploads folder. A prompt without the note, or with a path
+// that is not a picture in the uploads folder, comes back as it is.
+func SplitPhotoPrompt(prompt string) (text string, names []string) {
+	m := photoNote.FindStringSubmatch(prompt)
+	// Brackets go with text before the note, and only then.
+	if m == nil || (m[1] != "") != (m[3] != "") || (m[3] == "" && strings.HasPrefix(prompt, " (")) {
+		return prompt, nil
+	}
+	for rel := range strings.FieldsSeq(m[2]) {
+		u := UploadRe.FindStringSubmatch(rel)
+		if u == nil || u[0] != rel {
+			return prompt, nil
+		}
+		names = append(names, u[1])
+	}
+	return m[1], names
 }

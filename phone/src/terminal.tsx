@@ -1,4 +1,4 @@
-import { isDeepEqual } from '@devmoods/ui';
+import { isDeepEqual, Segment, SegmentedControl } from '@devmoods/ui';
 import {
   memo,
   useEffect,
@@ -6,15 +6,17 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type RefObject,
 } from 'react';
 import {
-  LuArrowDown,
   LuArrowUp,
   LuArrowUpRight,
   LuEllipsis,
   LuGitPullRequest,
   LuLoaderCircle,
+  LuMessagesSquare,
   LuRocket,
+  LuTerminal,
   LuTrash2,
   LuKeyboard,
   LuGitMerge,
@@ -31,13 +33,29 @@ import {
   useAction,
   usePoll,
 } from './api';
+import { ChatView, type Chat } from './chat';
 import keys from './keys.json';
-import { agentLink, agentPath, store, webURL, type Agent } from './model';
+import {
+  agentLink,
+  agentPath,
+  store,
+  uploadName,
+  webURL,
+  type Agent,
+} from './model';
 import { Page, back, route } from './navigation';
 import { usePhotos, useTextarea } from './photos';
-import { calm, haptic, useVisible } from './platform';
+import { haptic, useVisible } from './platform';
 import { Zoom, type Picture } from './reader';
-import { RefreshButton, useHub, useUI, type Option } from './ui';
+import {
+  Latest,
+  RefreshButton,
+  atEnd,
+  useHub,
+  useStickToEnd,
+  useUI,
+  type Option,
+} from './ui';
 
 interface Run {
   t: string;
@@ -63,10 +81,10 @@ interface Screen {
   reply?: string;
 }
 const screens = new Map<string, Screen>();
+const chats = new Map<string, Chat>();
 // Replies the hub has been told were shown, by pane and reply. Auto gc on
 // the hub counts them as seen, as Herdr does when you look at the desk.
 const shown = new Set<string>();
-const upload = /^[\w.-]+\.(?:jpe?g|png|gif|webp)$/i;
 function color(c?: string) {
   if (c === 'screen' || c === 'screen-text') {
     return `var(--${c})`;
@@ -135,7 +153,7 @@ const Lines = memo(function Lines({
         const indent =
           Number.isInteger(l.hang) && l.hang! > 0 ? Math.min(l.hang!, 16) : 0;
         const shots = Array.isArray(l.shots)
-          ? l.shots.filter((n) => typeof n === 'string' && upload.test(n))
+          ? l.shots.filter((n) => typeof n === 'string' && uploadName.test(n))
           : [];
         return (
           <div
@@ -174,60 +192,69 @@ const Lines = memo(function Lines({
   );
 });
 
-export function Terminal({
-  pane,
-  agent,
-  gone,
-  under,
-}: {
-  pane: string;
-  agent?: Agent;
-  gone: boolean;
-  under: boolean;
-}) {
-  const { eink, refresh } = useHub();
-  const [zoom, setZoom] = useState<Picture>();
-  const [stick, setStick] = useState(true);
-  const pre = useRef<HTMLPreElement>(null);
-  const active = useVisible() && !gone;
-  // The last screen this view loaded itself, not one from the cache.
-  const fresh = useRef<Screen>(undefined);
-  const screen = usePoll(
+// What GET screen and GET messages both answer.
+interface View {
+  status?: string;
+  reply?: string;
+}
+
+// Polls one of the agent's views while it shows, and keeps the last
+// answers for a few agents, so a view opened again shows at once.
+function useAgentPoll<T extends View>(
+  cache: Map<string, T>,
+  pane: string,
+  path: string,
+  active: boolean,
+  clean: (data: T, prev?: T) => void,
+) {
+  const { eink } = useHub();
+  // The last answer this view loaded itself, not one from the cache.
+  const fresh = useRef<T>(undefined);
+  const poll = usePoll(
     active,
     async (signal) => {
-      const data = await api<Screen>(
-        `${agentPath(pane)}/screen`,
+      const data = await api<T>(
+        `${agentPath(pane)}/${path}`,
         undefined,
         10000,
         signal,
       );
-      if (!Array.isArray(data.lines)) {
-        data.lines = [];
+      if (!data || typeof data !== 'object') {
+        throw new RequestError('Invalid response from your Mac');
       }
-      const prev = screens.get(pane);
-      if (prev && isDeepEqual(prev.lines, data.lines)) {
-        data.lines = prev.lines;
-      }
+      clean(data, cache.get(pane));
       if (!signal.aborted) {
         fresh.current = data;
-        screens.delete(pane);
-        screens.set(pane, data);
-        if (screens.size > 12) {
-          screens.delete(screens.keys().next().value!);
+        cache.delete(pane);
+        cache.set(pane, data);
+        if (cache.size > 12) {
+          cache.delete(cache.keys().next().value!);
         }
       }
       return data;
     },
     eink ? einkPollMs : 2500,
-    screens.get(pane),
+    cache.get(pane),
   );
-  // A done agent's reply counts as seen once a fresh load of it is on
-  // screen in this view: not from the cache, not after a failed load, and
-  // not under another page or in the background. The hub refuses a reply
-  // that is no longer the agent's last.
+  return { ...poll, fresh };
+}
+
+// A done agent's reply counts as seen once a fresh load of it is on
+// screen in this view: not from the cache, not after a failed load, and
+// not under another page, in the background or in the other tab. The hub
+// refuses a reply that is no longer the agent's last.
+function useSeen(
+  pane: string,
+  poll: {
+    data?: View;
+    error?: RequestError;
+    fresh: RefObject<View | undefined>;
+  },
+  active: boolean,
+) {
+  const { data: d, error, fresh } = poll;
   useEffect(() => {
-    const d = screen.data;
-    if (!active || under || screen.error || !d || d !== fresh.current) {
+    if (!active || error || !d || d !== fresh.current) {
       return;
     }
     if (d.status !== 'done' || typeof d.reply !== 'string' || !d.reply) {
@@ -249,23 +276,73 @@ export function Terminal({
         }
       },
     );
-  }, [screen.data, screen.error, active, under, pane]);
-  const stopped = gone || screen.error?.status === 404;
-  const lines = screen.data?.lines;
-  useLayoutEffect(() => {
-    if (!stick) {
-      return;
+  }, [d, error, fresh, active, pane]);
+}
+
+type Mode = 'chat' | 'terminal';
+// The tab you chose last, for every agent.
+const modeKey = 'agentMode';
+
+export function Terminal({
+  pane,
+  agent,
+  gone,
+  under,
+}: {
+  pane: string;
+  agent?: Agent;
+  gone: boolean;
+  under: boolean;
+}) {
+  const { eink, refresh } = useHub();
+  const [mode, setMode] = useState<Mode>(() =>
+    store.get(modeKey) === 'chat' ? 'chat' : 'terminal',
+  );
+  const [zoom, setZoom] = useState<Picture>();
+  const [stick, setStick] = useState(true);
+  const active = useVisible() && !gone;
+  const screen = useAgentPoll(
+    screens,
+    pane,
+    'screen',
+    active && mode === 'terminal',
+    (data, prev) => {
+      if (!Array.isArray(data.lines)) {
+        data.lines = [];
+      }
+      if (prev && isDeepEqual(prev.lines, data.lines)) {
+        data.lines = prev.lines;
+      }
+    },
+  );
+  const chat = useAgentPoll(
+    chats,
+    pane,
+    'messages',
+    active && mode === 'chat',
+    (data, prev) => {
+      if (!Array.isArray(data.messages)) {
+        data.messages = [];
+      }
+      if (prev && isDeepEqual(prev.messages, data.messages)) {
+        data.messages = prev.messages;
+      }
+    },
+  );
+  useSeen(pane, screen, active && !under && mode === 'terminal');
+  useSeen(pane, chat, active && !under && mode === 'chat');
+  const view = mode === 'chat' ? chat : screen;
+  const stopped = gone || view.error?.status === 404;
+  const status = view.data?.status || agent?.status || 'unknown';
+
+  // keep: the tab you chose. The notes in Chat open Terminal only for now.
+  function show(m: Mode, keep: boolean) {
+    setMode(m);
+    setStick(true);
+    if (keep) {
+      store.set(modeKey, m);
     }
-    const el = pre.current!;
-    const fit = () => {
-      el.scrollTop = el.scrollHeight;
-    };
-    fit();
-    const obs = new ResizeObserver(fit);
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [stick, lines]);
-  const status = screen.data?.status || agent?.status || 'unknown';
+  }
   return (
     <Page
       id="agentView"
@@ -293,9 +370,9 @@ export function Terminal({
         <div id="aLink">
           {eink && !gone && (
             <RefreshButton
-              label="Refresh terminal"
+              label={mode === 'chat' ? 'Refresh messages' : 'Refresh terminal'}
               refresh={async () => {
-                await Promise.all([screen.refresh(), refresh()]);
+                await Promise.all([view.refresh(), refresh()]);
               }}
             />
           )}
@@ -323,44 +400,55 @@ export function Terminal({
         </div>
       }
     >
-      <div className="terminal">
-        <pre
-          id="screen"
-          ref={pre}
-          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to focus the scrollable terminal.
-          tabIndex={0}
-          aria-label="Terminal output"
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+      <div className="modes">
+        <SegmentedControl
+          aria-label="Show"
+          size="s"
+          fullWidth
+          value={mode}
+          onChange={(m) => {
+            show(m as Mode, true);
+            haptic();
           }}
         >
-          {lines?.length ? (
-            <Lines lines={lines} pane={pane} eink={eink} zoom={setZoom} />
-          ) : (
-            <span className="placeholder">
-              {!lines && !stopped ? 'Loading…' : 'Nothing on screen yet.'}
+          <Segment value="chat" className="chatMode">
+            <span className="mode">
+              <LuMessagesSquare />
+              Chat
             </span>
-          )}
-        </pre>
-        {!stick && (
-          <button
-            id="latest"
-            onClick={() => {
-              haptic();
-              pre.current?.scrollTo({
-                top: pre.current.scrollHeight,
-                behavior: calm() ? 'auto' : 'smooth',
-              });
-            }}
-          >
-            <LuArrowDown /> Latest
-          </button>
-        )}
+          </Segment>
+          <Segment value="terminal" className="terminalMode">
+            <span className="mode">
+              <LuTerminal />
+              Terminal
+            </span>
+          </Segment>
+        </SegmentedControl>
       </div>
-      {screen.error && !stopped && (
-        <button id="note" onClick={() => screen.refresh()}>
-          {screen.error.message} · Retrying
+      {mode === 'chat' ? (
+        <ChatView
+          pane={pane}
+          chat={chat.data}
+          loading={!stopped}
+          status={status}
+          stick={stick}
+          setStick={setStick}
+          zoom={setZoom}
+          terminal={() => show('terminal', false)}
+        />
+      ) : (
+        <ScreenView
+          pane={pane}
+          lines={screen.data?.lines}
+          stopped={stopped}
+          stick={stick}
+          setStick={setStick}
+          zoom={setZoom}
+        />
+      )}
+      {view.error && !stopped && (
+        <button id="note" onClick={() => view.refresh()}>
+          {view.error.message} · Retrying
         </button>
       )}
       <Reply
@@ -373,11 +461,52 @@ export function Terminal({
           if (kind === 'prompt') {
             setStick(true);
           }
-          void screen.refresh(kind === 'prompt' ? 500 : 350);
+          void view.refresh(kind === 'prompt' ? 500 : 350);
         }}
       />
       {zoom && <Zoom picture={zoom} close={() => setZoom(undefined)} />}
     </Page>
+  );
+}
+
+function ScreenView({
+  pane,
+  lines,
+  stopped,
+  stick,
+  setStick,
+  zoom,
+}: {
+  pane: string;
+  lines?: Line[];
+  stopped: boolean;
+  stick: boolean;
+  setStick: (stick: boolean) => void;
+  zoom: (picture: Picture) => void;
+}) {
+  const { eink } = useHub();
+  const pre = useRef<HTMLPreElement>(null);
+  useStickToEnd(pre, stick, lines);
+  return (
+    <div className="terminal">
+      <pre
+        id="screen"
+        ref={pre}
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Keyboard users need to focus the scrollable terminal.
+        tabIndex={0}
+        aria-label="Terminal output"
+        onScroll={(e) => setStick(atEnd(e.currentTarget))}
+      >
+        {lines?.length ? (
+          <Lines lines={lines} pane={pane} eink={eink} zoom={zoom} />
+        ) : (
+          <span className="placeholder">
+            {!lines && !stopped ? 'Loading…' : 'Nothing on screen yet.'}
+          </span>
+        )}
+      </pre>
+      {!stick && <Latest view={pre} />}
+    </div>
   );
 }
 

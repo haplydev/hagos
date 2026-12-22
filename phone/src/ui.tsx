@@ -7,9 +7,11 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { type IconType } from 'react-icons';
 import {
+  LuArrowDown,
   LuChevronRight,
   LuHourglass,
   LuRefreshCw,
@@ -474,4 +476,52 @@ export function Failure({
       )}
     </div>
   ) : null;
+}
+
+// Keeps a scrolled view at its end while stick is on: when content
+// changes, and when the view or inner (what it holds) changes size, as
+// when the keyboard opens or a picture loads.
+export function useStickToEnd(
+  view: RefObject<HTMLElement | null>,
+  stick: boolean,
+  content: unknown,
+  inner?: RefObject<HTMLElement | null>,
+) {
+  useLayoutEffect(() => {
+    const el = view.current;
+    if (!stick || !el) {
+      return;
+    }
+    const fit = () => {
+      el.scrollTop = el.scrollHeight;
+    };
+    fit();
+    const obs = new ResizeObserver(fit);
+    obs.observe(el);
+    if (inner?.current) {
+      obs.observe(inner.current);
+    }
+    return () => obs.disconnect();
+  }, [view, inner, stick, content]);
+}
+
+// Whether a scrolled view is at its end, give or take a line.
+export const atEnd = (el: HTMLElement) =>
+  el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+
+export function Latest({ view }: { view: RefObject<HTMLElement | null> }) {
+  return (
+    <button
+      id="latest"
+      onClick={() => {
+        haptic();
+        view.current?.scrollTo({
+          top: view.current.scrollHeight,
+          behavior: calm() ? 'auto' : 'smooth',
+        });
+      }}
+    >
+      <LuArrowDown /> Latest
+    </button>
+  );
 }
