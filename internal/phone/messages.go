@@ -17,6 +17,7 @@ type Message struct {
 	Text      string    `json:"text"`
 	At        time.Time `json:"at,omitzero"`         // zero when the log does not say
 	Truncated bool      `json:"truncated,omitempty"` // Text is only the start of it
+	Progress  bool      `json:"progress,omitempty"`  // update before the final answer
 	// Shots are the photos you sent with it from the phone, by name in the
 	// agent's uploads folder. Text is then without the note about them.
 	Shots []string `json:"shots,omitempty"`
@@ -25,8 +26,8 @@ type Message struct {
 // handleMessages answers {"status", "messages", "more"}: the agent's
 // messages, oldest first, and how many older ones were left out.
 // "unsupported" is true when Hagos can not read the logs of the agent's
-// harness (Codex). "reply" is as in GET screen, but only when the last
-// message is the agent's, so Chat shows the reply the app marks as seen.
+// harness. "reply" is as in GET screen, but only when the last message
+// is an answer. A progress update alone does not count as seen.
 func (rm *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	ag, ok := rm.agentFor(r.PathValue("pane"))
 	if !ok {
@@ -63,7 +64,7 @@ func (rm *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	if !readable {
 		ans["unsupported"] = true
 	}
-	answered := readable && len(msgs) > 0 && msgs[len(msgs)-1].From == "agent"
+	answered := readable && len(msgs) > 0 && msgs[len(msgs)-1].From == "agent" && !msgs[len(msgs)-1].Progress
 	if reply := ag.Reply(); ag.AgentStatus == "done" && reply != "" && answered {
 		ans["reply"] = reply
 	}

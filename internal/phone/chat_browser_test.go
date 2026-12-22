@@ -124,3 +124,33 @@ func TestChatTab(t *testing.T) {
     await until(() => sub() === "This agent has stopped." && $("#msg").disabled, "a gone agent stopped");
 `+mobileEnd, "--window-size=390,844")
 }
+
+// Codex's progress is live until there's a final answer. It can still
+// be read afterwards, including when there are enough updates to scroll.
+func TestChatProgress(t *testing.T) {
+	testMobilePage(t, mobileStub+chatStub, mobileHelpers+`
+    localStorage.setItem("agentMode", "chat");
+    const updates = [
+      {from: "you", text: "Fix it"},
+      {from: "agent", progress: true, text: "Looking."},
+      {from: "agent", progress: true, text: "Testing. ".repeat(300)},
+    ];
+    chatAnswer = {status: "working", messages: updates};
+    location.hash = "#a/" + encodeURIComponent("w1:p1@mac");
+    await until(() => $("#messages .typing"), "progress in Chat");
+    const thread = $("#messages .thread");
+    check(thread.querySelectorAll(":scope > .bubble").length === 3 && !thread.querySelector("details"), "hid live updates");
+
+    chatAnswer = {status: "done", messages: [...updates, {from: "agent", text: "Fixed."}]};
+    await until(() => $("#messages summary"), "the progress summary");
+    const details = thread.querySelector("details");
+    check(!details.open && details.querySelector("summary").textContent === "2 progress updates", "updates not folded");
+    check(thread.lastElementChild.textContent === "Fixed.", "missing answer");
+    await click("#messages summary");
+    await until(() => details.open && $("#latest"), "expanded updates");
+    check(details.querySelector(".bubble").textContent === "Looking.", "missing progress");
+    check($("#messages").scrollTop < 40, "expanding jumped to the bottom");
+    await click("#messages summary");
+    await until(() => !details.open && !$("#latest"), "back at the answer");
+`+mobileEnd, "--window-size=390,844")
+}

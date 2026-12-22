@@ -1,5 +1,5 @@
 import { memo, useMemo, useRef, type ReactNode } from 'react';
-import { LuTerminal } from 'react-icons/lu';
+import { LuChevronRight, LuTerminal } from 'react-icons/lu';
 
 import { agentPath, uploadName, webURL } from './model';
 import { type Picture } from './reader';
@@ -14,13 +14,15 @@ export interface Message {
   text: string;
   at?: string;
   truncated?: boolean;
+  // An update from the agent while it works on its answer.
+  progress?: boolean;
   shots?: string[];
 }
 export interface Chat {
   messages: Message[];
   // How many older messages the hub left out.
   more?: number;
-  // The hub can't read the logs of this agent's harness (Codex).
+  // The hub can't read the logs of this agent's harness.
   unsupported?: boolean;
   status?: string;
   reply?: string;
@@ -231,6 +233,58 @@ export function ChatView({
   } else if (!messages.length) {
     body = <p className="placeholder">No messages yet.</p>;
   } else {
+    // Show progress as it arrives. Once there's an answer, keep the
+    // updates together just above it, a tap away. An interrupted run
+    // without an answer stays visible.
+    const rows: ReactNode[] = [];
+    let updates: ReactNode[] = [];
+    for (const [i, m] of messages.entries()) {
+      const next = messages[i + 1];
+      const progress = m.from === 'agent' && m.progress === true;
+      const bubble = (
+        <Bubble
+          key={more + i}
+          message={m}
+          last={progress || m.from !== next?.from}
+          pane={pane}
+          zoom={zoom}
+        />
+      );
+      if (!progress) {
+        rows.push(bubble);
+        continue;
+      }
+
+      updates.push(bubble);
+      if (next?.from !== 'agent') {
+        rows.push(...updates);
+      } else if (next.progress !== true) {
+        rows.push(
+          <details
+            key={`updates-${more + i}`}
+            className="updates"
+            onToggle={() => {
+              if (view.current) {
+                setStick(atEnd(view.current));
+              }
+            }}
+          >
+            {/* Keep the summary in place while the thread grows. */}
+            <summary onClick={() => setStick(false)}>
+              <LuChevronRight />
+              {updates.length === 1
+                ? '1 progress update'
+                : `${updates.length} progress updates`}
+            </summary>
+            {updates}
+          </details>,
+        );
+      } else {
+        continue;
+      }
+      updates = [];
+    }
+
     body = (
       <>
         {more > 0 && (
@@ -240,16 +294,7 @@ export function ChatView({
               : `${more} older messages are not shown.`}
           </p>
         )}
-        {messages.map((m, i) => (
-          <Bubble
-            // oxlint-disable-next-line react/no-array-index-key -- A message keeps its place in the log, also when older ones drop off.
-            key={more + i}
-            message={m}
-            last={m.from !== messages[i + 1]?.from}
-            pane={pane}
-            zoom={zoom}
-          />
-        ))}
+        {rows}
       </>
     );
   }
