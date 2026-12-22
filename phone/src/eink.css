@@ -126,6 +126,34 @@
   #screen a {
     text-decoration-color: currentColor;
   }
+  .modes,
+  .chat,
+  .bubble.agent,
+  .typing {
+    background: white;
+  }
+  .bubble {
+    border: 1px solid black;
+    font-size: 17px;
+  }
+  .bubble.you {
+    background: var(--soft);
+    color: black;
+    border-width: 2px;
+  }
+  .bubble.agent a,
+  .waits {
+    color: black;
+  }
+  .bubble .cut,
+  .bubble time,
+  .bubble.you .cut,
+  .bubble.you time {
+    color: var(--dim);
+  }
+  .typing span {
+    background: black;
+  }
   .refresh span {
     display: none;
   }

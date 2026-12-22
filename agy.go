@@ -10,7 +10,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +54,52 @@ func agyLogReply(path, sent string) (turn logTurn, ok bool) {
 		}
 	}
 	return turn, ok
+}
+
+// agyRequest is the tag Antigravity puts around each prompt in its log.
+var agyRequest = regexp.MustCompile(`</?USER_REQUEST>`)
+
+// agyReadLogFrom is readLogFrom for an Antigravity transcript: its prompts
+// (USER_INPUT) and answers (PLANNER_RESPONSE), each step with its index as
+// id.
+func agyReadLogFrom(path string, from int64, f func(logMessage)) int64 {
+	file, err := os.Open(path)
+	if err != nil {
+		return from
+	}
+	defer file.Close()
+	if _, err := file.Seek(from, io.SeekStart); err != nil {
+		return from
+	}
+
+	end := from
+	r := bufio.NewReaderSize(file, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		whole := err == nil
+		if bytes.Contains(line, []byte(`"USER_INPUT"`)) || bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`)) {
+			var s usage.AgyStep
+			if json.Unmarshal(line, &s) == nil {
+				whole = true
+				at, _ := time.Parse(time.RFC3339, s.CreatedAt)
+				id := "step-" + strconv.Itoa(s.StepIndex)
+				switch text := strings.TrimSpace(s.Content); {
+				case text == "":
+				case s.Type == "USER_INPUT":
+					f(logMessage{role: "user", id: id, text: strings.TrimSpace(agyRequest.ReplaceAllString(text, "")), at: at})
+				case s.Type == "PLANNER_RESPONSE":
+					f(logMessage{role: "assistant", id: id, text: text, at: at, full: true})
+				}
+			}
+		}
+		if whole {
+			end += int64(len(line))
+		}
+		if err != nil {
+			break
+		}
+	}
+	return end
 }
 
 // helperHarness picks the CLI Hagos uses for read-only repo helper tasks

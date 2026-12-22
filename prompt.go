@@ -266,6 +266,10 @@ type logMessage struct {
 	text string
 	meta bool      // a note the harness added itself (meta, compact summary)
 	at   time.Time // zero when the log does not say
+	// full: text is all of message id so far, so a later line with that
+	// id takes its place (an Antigravity step that is logged again).
+	// Else a later line adds to it (Claude Code logs a block per line).
+	full bool
 }
 
 // readLog calls f for each message with text in a Claude Code or Pi
@@ -275,14 +279,27 @@ type logMessage struct {
 // {"type":"message","message":{...}}. Both have message.role and
 // message.content, and a timestamp. A log it can not open has no messages.
 func readLog(path string, f func(logMessage)) {
+	readLogFrom(path, 0, f)
+}
+
+// readLogFrom is readLog from byte from on. It returns where it stopped:
+// after the last whole line, so a line the harness is still writing is read
+// again the next time.
+func readLogFrom(path string, from int64, f func(logMessage)) int64 {
 	file, err := os.Open(path)
 	if err != nil {
-		return
+		return from
 	}
 	defer file.Close()
+	if _, err := file.Seek(from, io.SeekStart); err != nil {
+		return from
+	}
+
+	end := from
 	r := bufio.NewReaderSize(file, 1<<20)
 	for {
 		line, err := r.ReadBytes('\n')
+		whole := err == nil
 		if bytes.Contains(line, []byte(`"assistant"`)) || bytes.Contains(line, []byte(`"user"`)) {
 			var e struct {
 				Sidechain bool   `json:"isSidechain"`
@@ -295,17 +312,23 @@ func readLog(path string, f func(logMessage)) {
 					Content json.RawMessage `json:"content"`
 				} `json:"message"`
 			}
-			if json.Unmarshal(line, &e) == nil && !e.Sidechain {
-				if text := contentText(e.Message.Content); text != "" {
+			if json.Unmarshal(line, &e) == nil {
+				// A whole line the harness has not ended with a newline yet.
+				whole = true
+				if text := contentText(e.Message.Content); text != "" && !e.Sidechain {
 					at, _ := time.Parse(time.RFC3339, e.Timestamp)
 					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at})
 				}
 			}
 		}
+		if whole {
+			end += int64(len(line))
+		}
 		if err != nil {
 			break
 		}
 	}
+	return end
 }
 
 // isPrompt tells a prompt from the other user messages with text that

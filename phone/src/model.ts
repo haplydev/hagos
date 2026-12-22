@@ -170,6 +170,9 @@ export function ago(iso?: string) {
   return `${Math.round(s / 86400)}d ago`;
 }
 
+// A picture in an agent's uploads folder, as the hub names it.
+export const uploadName = /^[\w.-]+\.(?:jpe?g|png|gif|webp)$/i;
+
 export const webURL = (url?: string) =>
   typeof url === 'string' && /^https?:\/\/\S+$/i.test(url) ? url : undefined;
 

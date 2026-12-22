@@ -12,8 +12,11 @@ type harnessHooks struct {
 	reply func(path, sent string) (logTurn, bool)
 	// prompts are the prompts in a session log, for your_messages.
 	prompts func(path string) []logPrompt
-	trust   func(primary, worktree string, on bool)
-	title   func(dir string) string
+	// chat reads the messages in a session log from byte from on, for the
+	// phone's Chat tab (chat.go), and returns where it stopped.
+	chat  func(path string, from int64, f func(logMessage)) int64
+	trust func(primary, worktree string, on bool)
+	title func(dir string) string
 }
 
 var mainHarnessHooks = map[string]harnessHooks{
@@ -21,16 +24,19 @@ var mainHarnessHooks = map[string]harnessHooks{
 		logs:    usage.JSONLLogs(usage.ClaudeLogDir),
 		reply:   logReply,
 		prompts: logPrompts,
+		chat:    readLogFrom,
 	},
 	"pi": {
 		logs:    usage.JSONLLogs(usage.PiLogDir),
 		reply:   logReply,
 		prompts: logPrompts,
+		chat:    readLogFrom,
 	},
 	"agy": {
 		logs:    usage.AgyLogFiles,
 		reply:   agyLogReply,
 		prompts: agyLogPrompts,
+		chat:    agyReadLogFrom,
 		trust:   agyTrust,
 		title:   usage.AgyTitle,
 	},

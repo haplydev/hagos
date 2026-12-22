@@ -91,6 +91,12 @@ type Deps struct {
 	UnlockGC        func()
 	GCPlan          func() (remove, keep []GCItem)
 	GCRemove        func(path string) error
+	// Messages reads what you and ag said to each other, from its newest
+	// session log, for the Chat tab: oldest first, at most a few hundred,
+	// and more is how many older ones were left out. The slice is the
+	// caller's. readable is false when Hagos can not read the logs of ag's
+	// harness (Codex). nil: no chat.
+	Messages func(ag mux.Agent) (msgs []Message, more int, readable bool)
 	// SawReply notes that the phone showed ag's last finished reply
 	// (ag.Reply), so auto gc counts it as seen. live are all the agents
 	// there are now. nil: not kept.
@@ -273,6 +279,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	// An agent on another machine (pane@machine) is that machine's to answer.
 	fixed := func(rest string) func(*http.Request) string { return func(*http.Request) string { return rest } }
 	m.HandleFunc("GET /api/agents/{pane}/screen", rm.onMachine(rm.handleScreen, fixed("screen")))
+	m.HandleFunc("GET /api/agents/{pane}/messages", rm.onMachine(rm.handleMessages, fixed("messages")))
 	m.HandleFunc("GET /api/agents/{pane}/pr", rm.onMachine(rm.handlePR, fixed("pr")))
 	m.HandleFunc("GET /api/agents/{pane}/pr/file", rm.onMachine(rm.handlePRFile, fixed("pr/file")))
 	m.HandleFunc("GET /api/agents/{pane}/upload/{name}", rm.onMachine(rm.handleUpload, func(r *http.Request) string {

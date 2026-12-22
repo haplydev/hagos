@@ -24,6 +24,7 @@ import (
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/phone"
 	"github.com/haplydev/hagos/internal/transcripts"
 	"github.com/haplydev/hagos/internal/usage"
@@ -86,6 +87,16 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		StartDestroy: startDestroy,
 		ShowPhotos:   showPhotos,
 		SawReply:     markSeen,
+		Messages: func(ag mux.Agent) ([]phone.Message, int, bool) {
+			// The repo's own config, which may have its own review prompt.
+			return chatMessages(ag.Kind, ag.Cwd, func() string {
+				cfg := pa.cfg
+				if r, err := git.Find(ag.Cwd); err == nil {
+					cfg = pa.cfgFor(r)
+				}
+				return reviewMark(cfg)
+			})
+		},
 		EmitFailed: func(repo, text, errMsg string) {
 			emitEvent(pluginEvent{
 				Type:    "failed",

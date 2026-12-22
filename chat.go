@@ -1,0 +1,232 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"slices"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/haplydev/hagos/internal/phone"
+)
+
+// The phone's Chat tab (internal/phone/messages.go) shows what you and an
+// agent said to each other: the prompts and the text of the answers in the
+// agent's newest session log that has any, not a reviewer's. The app asks
+// every few seconds, so each log stays read here, and a log that only grew
+// is read on from where the last read stopped.
+
+const (
+	chatMax        = 200  // messages the app gets: the newest
+	chatTextMax    = 8000 // characters of one message the app gets: its start
+	chatTried      = 8    // newest logs read for one with messages, reviewers' not counted
+	chatReviewsMax = 500  // reviewers' logs remembered
+	chatLogsMax    = 24   // logs kept read
+	// chatKeep is how long a log stays read after the app last asked for
+	// it. A log that is gone (the worktree was removed) goes then too.
+	chatKeep = 10 * time.Minute
+	// chatTailLen is how many bytes before the end of what was read are
+	// kept, to tell a log that grew from one that was written again.
+	chatTailLen = 512
+)
+
+// chatLog is what was read of one session log.
+type chatLog struct {
+	size  int64
+	mod   time.Time
+	end   int64  // read up to here
+	tail  []byte // the last bytes before end
+	first string // the first prompt: tells a reviewer's log
+	// author: first was checked, and it is not a reviewer's log.
+	author bool
+	msgs   []phone.Message
+	more   int // older messages left out of msgs
+	// lastID is the id of the agent's last message, so that its next
+	// block joins it.
+	lastID string
+	used   time.Time
+}
+
+var (
+	chatMu   sync.Mutex
+	chatLogs = map[string]*chatLog{}
+	// chatReviews are the logs found to be a reviewer's. They stay one, so
+	// they are not read again.
+	chatReviews = map[string]bool{}
+)
+
+// chatMessages are the messages in the newest session log of the agent of
+// kind in dir that has any, skipping reviewers' logs (isReviewerSession).
+// review gives the repo's reviewMark. It is slow (it reads the repo's
+// config), so it is only called for a log not checked before, at most
+// once, and without chatMu held. readable is false when Hagos can not read
+// kind's logs (Codex).
+func chatMessages(kind, dir string, review func() string) (msgs []phone.Message, more int, readable bool) {
+	hooks := hooksFor(kind)
+	if hooks.logs == nil || hooks.chat == nil {
+		return nil, 0, false
+	}
+	if dir == "" {
+		return nil, 0, true
+	}
+
+	chatMu.Lock()
+	defer chatMu.Unlock()
+	for p, c := range chatLogs {
+		if time.Since(c.used) > chatKeep {
+			delete(chatLogs, p)
+		}
+	}
+	if len(chatReviews) > chatReviewsMax {
+		clear(chatReviews)
+	}
+
+	mark, marked := "", false
+	tried := 0
+	for _, path := range newestLogs(hooks.logs(dir, false), time.Time{}) {
+		if chatReviews[path] {
+			continue
+		}
+		c := readChat(path, hooks.chat)
+		if c.first != "" && !c.author && !marked {
+			// review runs git: the other agents' chats do not wait for it.
+			// The deferred Lock holds also when review panics.
+			func() {
+				chatMu.Unlock()
+				defer chatMu.Lock()
+				mark = review()
+			}()
+			marked = true
+			c = readChat(path, hooks.chat) // it may have changed meanwhile
+		}
+		if c.first != "" && !c.author {
+			if isReviewerSession(c.first, mark, dir) {
+				chatReviews[path] = true
+				delete(chatLogs, path)
+				continue
+			}
+			c.author = true
+		}
+		if len(c.msgs) > 0 {
+			return slices.Clone(c.msgs), c.more, true
+		}
+		if tried++; tried == chatTried {
+			break
+		}
+	}
+	return nil, 0, true
+}
+
+// readChat reads path on from where the last read of it stopped, or all
+// of it when it is new to us or was written again. Call with chatMu held.
+func readChat(path string, read func(string, int64, func(logMessage)) int64) *chatLog {
+	info, err := os.Stat(path)
+	if err != nil {
+		delete(chatLogs, path)
+		return &chatLog{}
+	}
+
+	c := chatLogs[path]
+	if c != nil && info.Size() == c.size && info.ModTime().Equal(c.mod) {
+		c.used = time.Now()
+		return c
+	}
+	if c == nil || !c.grew(path, info.Size()) {
+		c = &chatLog{}
+		chatLogs[path] = c
+	}
+	c.end = read(path, c.end, c.add)
+	c.size, c.mod, c.used = info.Size(), info.ModTime(), time.Now()
+	c.tail = readTail(path, c.end)
+
+	if len(chatLogs) > chatLogsMax {
+		oldest := ""
+		for p, l := range chatLogs {
+			if oldest == "" || l.used.Before(chatLogs[oldest].used) {
+				oldest = p
+			}
+		}
+		delete(chatLogs, oldest)
+	}
+	return c
+}
+
+// grew tells whether path, now size bytes, still starts with what c read
+// of it: it is no shorter and has the same bytes before c.end.
+func (c *chatLog) grew(path string, size int64) bool {
+	if size < c.end {
+		return false
+	}
+	return bytes.Equal(readTail(path, c.end), c.tail)
+}
+
+// readTail is the chatTailLen bytes of path before end, or nil.
+func readTail(path string, end int64) []byte {
+	n := min(end, chatTailLen)
+	if n == 0 {
+		return nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	b := make([]byte, n)
+	if _, err := f.ReadAt(b, end-n); err != nil {
+		return nil
+	}
+	return b
+}
+
+// add adds what the log says next: a prompt, or (a block of) an answer.
+// The harness's own notes, slash commands and messages you did not type
+// (isPrompt, typedText) are left out.
+func (c *chatLog) add(m logMessage) {
+	switch m.role {
+	case "user":
+		if !isPrompt(m.text, m.meta) {
+			return
+		}
+		if c.first == "" {
+			c.first = m.text
+		}
+		c.lastID = ""
+		if text := typedText(m.text); text != "" {
+			c.push(phone.Message{From: "you", Text: text, At: m.at})
+		}
+	case "assistant":
+		if n := len(c.msgs); n > 0 && m.id != "" && m.id == c.lastID {
+			last := &c.msgs[n-1]
+			switch {
+			case m.full:
+				last.Text, last.Truncated = chatText(m.text)
+			case !last.Truncated:
+				last.Text, last.Truncated = chatText(last.Text + "\n\n" + m.text)
+			}
+			last.At = m.at
+			return
+		}
+		c.lastID = m.id
+		c.push(phone.Message{From: "agent", Text: m.text, At: m.at})
+	}
+}
+
+// push adds msg, and leaves out the oldest message when there are more
+// than chatMax.
+func (c *chatLog) push(msg phone.Message) {
+	msg.Text, msg.Truncated = chatText(msg.Text)
+	c.msgs = append(c.msgs, msg)
+	if len(c.msgs) > chatMax {
+		c.msgs = c.msgs[1:]
+		c.more++
+	}
+}
+
+// chatText is the start of text the app gets, and whether that is not all.
+func chatText(text string) (string, bool) {
+	if utf8.RuneCountInString(text) <= chatTextMax {
+		return text, false
+	}
+	return string([]rune(text)[:chatTextMax]), true
+}
