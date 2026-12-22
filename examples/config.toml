@@ -1,8 +1,17 @@
 # ~/.config/hagos/config.toml
 #
 # Top level keys apply to all repos. [repos.<dir name>] overrides them for one
-# repo, and <repo>/hagos.toml (or .hagos.toml) overrides both. hagos -c key=value sets one
-# for a single worktree. Everything is optional.
+# repo, and <repo>/hagos.toml (or .hagos.toml) overrides both (not for loops:
+# there your keys win). hagos -c key=value sets most keys for one worktree.
+# Only the top level of this file can have [repo_routes], [plugins] and [pools].
+#
+# Everything is optional. The values are examples: the comment says the default,
+# and a true/false key with no default in its comment is off.
+#
+# Placeholders in prepare, setup, teardown, dev, [env] and [files]: {n} (the
+# worktree's slot, when it has ports or [env]), each port ({PORT}), {url}, {host},
+# {branch}, {slug}, {repo}, {primary}, {worktree} and {env.NAME}
+# (docs/configuration.md#template-placeholders). For [prompts], see there.
 
 # repos_dirs = ["~/dev", "~/src", "~/code", "~/projects"]  # where to find repos from anywhere
 # default_repo = "myapp"          # listed first in the repo picker; used when there is no terminal
@@ -12,16 +21,17 @@
 # agent_args = []                 # extra args for the agent, e.g. ["--permission-mode", "acceptEdits"]
 # branch_prefix = "you/"          # default: "<your login name>/"; "" for none
 # worktree_dir = ".worktrees"     # relative to the repo, or absolute / ~ ({repo} = repo dir name)
-# base = "origin/main"            # default: fresh fetch of origin's default branch
-# review_harness = "codex"        # harness for `hagos review` (default: codex if installed, else claude-code)
+# base = "origin/main"            # what new branches start from, not fetched first (default: origin's default branch, fetched)
+# review_harness = "codex"        # harness for `hagos review` (default: codex; claude-code when codex wrote the code or is not installed)
 # review_args = []                # extra args for the review agent
 # auto_review = true              # the watch service reviews each new commit, findings go to the author
-# auto_review_rounds = 2          # max automatic rounds per branch
+# auto_review_rounds = 2          # max automatic rounds per branch (default 2)
 # auto_ship = true                # tell the agent to run hagos ship when done ("draft": a draft PR); --ship / --no-ship per task
 # auto_merge = true              # the watch merges a new PR once it is settled: checks pass, comments handled
 # autonomy = "pr"                 # the most unattended work may do: local, draft, pr or automerge (the default);
-#                                 # auto_ship, auto_merge, auto_pr_feedback, auto_fix_checks, loops and plugins stay under it
-# max_children = 5               # child agents one agent may start and have at once (docs/workflow.md#parent-agents); 0: none
+#                                 # auto_ship, auto_merge, auto_pr_feedback, auto_fix_checks, loops and plugins stay under it;
+#                                 # hagos.toml can only lower it
+# max_children = 5               # child agents one agent may have at once (default 5; 0: none), see docs/workflow.md#parent-agents
 # plan_gate = "unattended"        # the agent writes .hagos/plan.md first and waits: off (the default),
 #                                 # unattended (loop and plugin work) or all; hagos.toml can only make it stricter
 # auto_pr_feedback = true         # the watch service hands new PR comments to the agent
@@ -29,6 +39,7 @@
 # pr_feedback_bots = ["coderabbitai"]  # only these bots' PR comments go to the agent (not set: all bots)
 # pr_description = "commits"      # ship makes the PR text from the commits (default "agent": the agent writes it)
 # self_review = false             # ship does not ask the agent to review its own change before a new PR (default true)
+# auto_gc = true                  # the watch service removes worktrees whose PR is merged or closed, or that have no work
 # pull_on_merge = false           # the watch service does not pull the main checkout's branch after a PR merges into it (default true)
 # dev = "npm run dev"             # `hagos dev` runs this in a "dev" tab
 # web_port = "PORT"               # port var the app answers on; gives http://<agent>.<repo>.local
@@ -37,14 +48,14 @@
 # proxy_localhost = true          # send the app Host: localhost:<port>, for apps that only accept localhost (Storybook)
 # https = true                    # open the names over https ({url} becomes https://...); trust the CA with hagos watch --trust
 # https_port = 443                # port of the https proxy
-# prepare = []                    # commands run before herdr opens the worktree (blocking)
-# setup = []                      # commands run in the "shell" tab
-# mise = true                     # mise install in new worktrees when the repo lists tools (docs/configuration.md, Tools)
+# prepare = []                    # commands run before the agent starts; one that fails stops the start
+# setup = []                      # commands run in the "shell" tab while the agent starts
+# mise = true                     # mise install in new worktrees when the repo lists tools (default true; docs/configuration.md#tools)
 # teardown = []                   # commands run by hagos destroy
 # env_file = ".env"               # gets the port vars in each worktree
 # copy = [".env", ".env.local"]   # copied from the primary checkout before ports are set
 # port_stride = 10                # slot N gets base + N * stride
-# linear_teams = ["ENG"]          # IDs with these prefixes are Linear issues of this repo
+# linear_teams = ["ENG"]          # IDs with these prefixes are Linear issues of this repo; other IDs like ABC-123 are then Sentry's
 # sentry_projects = ["MYAPP"]     # IDs with these prefixes are Sentry issues of this repo
 # default_machine = "hetzner"     # where new work goes: a machine, a group, "any" or "local" (default)
 # account = "work"                # only machines with this account take this repo's work
@@ -54,7 +65,9 @@
 # "pay now" = "org/shop"          # words in a task, a screenshot caption or a Slack thread
 # "shop.example.com" = "org/shop"
 #
-# [machines.vm-1]                 # label in `herdr machine list`. Use [machines.local] for this machine
+# [machines.vm-1]                 # hagos machine add writes this. Use [machines.local] for this machine
+# target = "me@vm-1"              # the ssh target (default: the one `herdr machine list` has for this label)
+# session = "work"                # the herdr session there (default: the default one)
 # group = "hetzner"               # --on hetzner picks the least busy of the group
 # account = "personal"            # the Claude account it uses; machine sync gives it that account's tokens
 # max_agents = 8                  # all agents, including idle and done
@@ -79,14 +92,17 @@
 # prompt = "Fix the top Sentry issue."  # or prompt_file = "loops/sentry.md" (relative to ~/.config/hagos)
 # harness = "pi-coding-agent"     # default: the repo's harness
 # model = "anthropic/opus"        # provider/model (default: the harness's own)
+# effort = "high"                 # how hard it thinks, like --effort (default: the harness's own)
 # machine = "vm-1"                # or a group; default: default_machine, else the machine whose own config.toml has the loop
-# free_at = "pr"                  # when a run stops blocking the next: idle, pr (default), gone
-# max_open = 1                    # busy runs
-# max_waiting = 3                 # open PRs and unread reports from this loop
+# free_at = "pr"                  # when a run stops blocking the next: idle, pr or gone (default: pr; idle with ship = false)
+# max_open = 1                    # busy runs at once (default 1)
+# max_waiting = 3                 # no new run while this many PRs and unread reports of the loop wait (default 3)
 # ship = "draft"                  # true (default: a ready PR), draft, or false (a report, no PR)
 # backoff = true                  # run less often while runs find nothing
 # check = "gh issue list --label bug --json number --jq length | grep -qv '^0$'"  # before each run, in the primary checkout: not exit 0 (or over 1m) skips it
 # on = true                       # turns on a loop from <repo>/hagos.toml; false turns one off
+#
+# Four of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
 #
 # [plugins.digest]                # a summary each morning of what changed in your repos (docs/plugins.md#digest)
 # at = ["07:00"]                  # when it is sent (default 07:00); days = ["mon", ...] like loops
@@ -111,21 +127,32 @@
 # [ports]                         # set this to turn off auto-detection from .env files
 # PORT = 3000
 #
-# [prompts]                       # override prompts: linear, sentry, issue, prompt, link, review ({base}, {issue}, {checklist}), fix, board, pr ({base}, {issue}, {pr_file}),
-#                                 # self_review ({base}, {checklist}, {self_review_file}, {learned_file}), feedback ({pr_url}, {file}), conflict ({pr_url}, {base})
+# [prompts]                       # your own text for a prompt. Next to its own placeholders, a prompt can use the ones at
+#                                 # the top of this file: new work all of them; review, self_review and pr not {n} and ports
+#                                 # - new work: linear, sentry, github, issue (Linear or Sentry), link, or a plugin's name
+#                                 #   like slack: {id}, {notes}. github also {issue_command}, a plugin also {context_file}
+#                                 # - prompt (work you describe yourself): {notes}, which it must have
+#                                 # - review: {base}, {issue}, {earlier}, {checklist}, and {review_file}, where the findings must go
+#                                 # - self_review: {base}, {checklist}, {self_review_file}, {learned_file}
+#                                 # - pr: {base}, {issue}, {pr_file}. board (whiteboard plugin): {base}, {issue}
+#                                 # - feedback: only {pr_url}, {file}. conflict: only {pr_url}, {base}
+#                                 # - fix: no placeholders; the findings are in .hagos/review.md
 # sentry = "Fix Sentry issue {id}. ..."
 
 # Example: a web app with an API, a Vite frontend and a Postgres database.
 # Each worktree gets its own ports and its own copy of the local database.
 [repos.myapp]
+# path = "~/work/myapp"           # only for a repo that is not under repos_dirs
 linear_teams = ["ENG"]
 port_stride = 1
 # Commands run in the worktree before any shell opens there.
 prepare = [
   "npm ci --no-audit --no-fund",
-  # Postgres copies a database that nothing is connected to. With Postgres 18
-  # and file_copy_method = clone (APFS, btrfs, XFS) the copy is instant.
-  "psql -d postgres -c 'CREATE DATABASE myapp_wt{n} TEMPLATE myapp_dev' || echo '!! Could not copy myapp_dev (is something connected to it?)'",
+  # Also works while myapp_dev is in use, and with TimescaleDB.
+  "createdb myapp_wt{n} && pg_dump --no-owner -f /tmp/myapp_wt{n}.sql myapp_dev && psql -v ON_ERROR_STOP=1 -d myapp_wt{n} -f /tmp/myapp_wt{n}.sql && rm -f /tmp/myapp_wt{n}.sql",
+  # Faster, but only from a database nothing is connected to:
+  # "psql -d postgres -c 'CREATE DATABASE myapp_wt{n} TEMPLATE myapp_template'",
+  # With Postgres 18 and file_copy_method = clone (APFS, btrfs, XFS) it is instant.
 ]
 teardown = [
   "dropdb --if-exists myapp_wt{n}",
