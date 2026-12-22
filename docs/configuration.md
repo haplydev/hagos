@@ -31,7 +31,7 @@ These keys are for the machine or the whole repo, so `-c` refuses them: `plugins
 
 ### Template placeholders
 
-Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{url}` (`https://eng-123.myapp.local`, or `http://` without `https = true`, or the tailnet address while shared), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's `env_file` and `copy` files, and in prompts `{id}` and `{notes}`. Some prompts have more: see `[prompts]` in [`examples/config.toml`](../examples/config.toml).
+Templates in `prepare`, `setup`, `teardown`, `dev`, `[env]`, `[files]` and `[prompts]`: `{n}`, `{host}` (`eng-123.myapp.local`), `{url}` (`https://eng-123.myapp.local`, or `http://` without `https = true`, or the tailnet address while shared), `{branch}`, `{slug}`, `{repo}`, `{primary}`, `{worktree}`, each port name (`{PORT}`), `{env.NAME}` from the primary checkout's `env_file` and `copy` files, and in prompts `{id}` and `{notes}`. Which ones a prompt has depends on the prompt: see `[prompts]` in [`examples/config.toml`](../examples/config.toml).
 
 ## Ports
 
