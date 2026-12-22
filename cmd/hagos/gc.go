@@ -344,7 +344,10 @@ func (a *app) autoGC(ended map[string]endedPR) bool {
 	}
 	goSafe("auto gc", func() {
 		defer gcRunning.Unlock()
-		a.autoGCLocked(ended)
+
+		// A parent can have children on a machine added since the start.
+		fresh := &app{o: a.o, cfg: a.freshConfig(), h: a.h}
+		fresh.autoGCLocked(ended)
 	})
 	return true
 }

@@ -250,11 +250,17 @@ func inviteList() error {
 // takenNames are the names a machine that joins here cannot have, from the
 // config as it is now.
 func (a *app) takenNames() []string {
-	cfg := a.cfg
+	return fleet.TakenNames(a.freshConfig())
+}
+
+// freshConfig is the global config as it is now. The watch service runs for
+// days, and a.cfg is the one it started with: a machine or repo added since
+// must count. While the config does not load (half edited), it is a.cfg.
+func (a *app) freshConfig() config.Config {
 	if fresh, err := config.Load(&git.Repo{}); err == nil {
-		cfg = fresh
+		return fresh
 	}
-	return fleet.TakenNames(cfg)
+	return a.cfg
 }
 
 type joinOptions struct {

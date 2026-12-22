@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -487,6 +488,45 @@ func TestGCKeepsParentOfRemote(t *testing.T) {
 
 	fleet.SaveRows("vm-1", nil)
 	wantRemoved(t, a, wt)
+}
+
+// The watch service runs with the config it started with. A child on a
+// machine added since keeps its parent, with auto gc and on the phone.
+func TestGCSeesMachineAddedSince(t *testing.T) {
+	a, _, primary, wt, run := autoGCEnv(t, "herdr")
+	mergedAndDeleted(primary, run)
+	file := filepath.Join(config.ConfigHome(), "config.toml")
+	text := "repos_dirs = []\n[repos.repo]\npath = \"" + primary + "\"\n[machines.vm-1]\ntarget = \"vm-1.invalid\"\n"
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{parentLabel: "feat", parentRepoLabel: git.OwnerName(primary)}
+	fleet.SaveRows("vm-1", []fleet.ListRow{{Name: "far", Repo: "repo", Path: "/w/far", IsWorktree: true, Task: &fleet.EventTask{Labels: labels}}})
+	autoGC := func() {
+		t.Helper()
+		if !a.autoGC(nil) {
+			t.Fatal("auto gc did not start")
+		}
+		gcRunning.Lock() // until it is done
+		defer gcRunning.Unlock()
+	}
+
+	rec := httptest.NewRecorder()
+	newPhoneServer(a, nil, nil).Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/api/gc", nil))
+	if !strings.Contains(rec.Body.String(), "1 of its children still works: far@vm-1") {
+		t.Errorf("the phone's gc: %s", rec.Body)
+	}
+
+	autoGC()
+	if !config.DirExists(wt) {
+		t.Fatal("auto gc removed a parent with a child on a new machine")
+	}
+
+	fleet.SaveRows("vm-1", nil)
+	autoGC()
+	if config.DirExists(wt) {
+		t.Error("auto gc kept a parent whose child is gone")
+	}
 }
 
 // When the queue cannot be read, nobody knows if children wait in it.
