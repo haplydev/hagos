@@ -2,6 +2,7 @@ import '@devmoods/ui/global.css';
 import '@devmoods/ui/styles.css';
 import './style.css';
 import './markdown.css';
+import './wide.css';
 import './eink.css';
 import {
   createTheme,
@@ -15,7 +16,14 @@ import {
   useIsStandalone,
   useMedia,
 } from '@devmoods/ui';
-import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {
@@ -46,7 +54,15 @@ import {
   type Repeat,
   type Start,
 } from './model';
-import { back, follow, navigate, useNavigation } from './navigation';
+import {
+  back,
+  follow,
+  LeaveContext,
+  navigate,
+  route,
+  show,
+  useNavigation,
+} from './navigation';
 import { Bell } from './notifications';
 import { hasRetainedPhotos } from './photos';
 import {
@@ -55,6 +71,7 @@ import {
   hello,
   switchHub,
   useHubName,
+  useRoom,
   useVisible,
   useViewport,
 } from './platform';
@@ -69,6 +86,7 @@ import {
   type Option,
 } from './ui';
 import { UsageSection, useUsage } from './usage';
+import { HomePane, useShortcuts } from './wide';
 
 // The filters on the dashboard. The CSS variables come from style.css,
 // and eink.css sets its own.
@@ -260,6 +278,8 @@ function App({
   const visible = useVisible();
   const hub = useHubName();
   const keyboard = useViewport();
+  const { wide, roomy } = useRoom();
+  const side = useRef<HTMLElement>(null);
   // Only the iOS app and a Home Screen app lack a native back gesture.
   const swipeBack = useIsStandalone() || !!bridge;
   // Let the app uncover the page as soon as the dashboard has mounted.
@@ -270,6 +290,7 @@ function App({
   const { hash, routes, merged, repeat } = useNavigation();
   const home = routes.length === 0;
   const [composing, setComposing] = useState(false);
+  const [composerKey, setComposerKey] = useState(0);
   const [newRepo, setNewRepo] = useState(false);
   const [start, setStart] = useState<Start>();
   const [loop, setLoop] = useState<Repeat>();
@@ -332,8 +353,43 @@ function App({
   const hasDraft = Boolean(
     store.get('task').trim() || hasRetainedPhotos('task'),
   );
+  // On a wide screen the task box is in the page beside the list.
   function compose() {
-    flushSync(() => setComposing(true));
+    if (!wide) {
+      flushSync(() => setComposing(true));
+      return;
+    }
+    flushSync(() => show(''));
+    document.getElementById('task')?.focus();
+  }
+  useShortcuts(wide, side, compose);
+  const openPane = wide ? routes.at(-1)?.pane : undefined;
+  // Also after a reload, or from an issue: show where the open agent is.
+  useEffect(() => {
+    if (openPane && got) {
+      side.current
+        ?.querySelector('.agent[aria-current]')
+        ?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [openPane, got]);
+
+  function openDraft() {
+    flushSync(() => setComposerKey((n) => n + 1));
+    compose();
+  }
+
+  function click(event: React.MouseEvent) {
+    if (!wide) {
+      follow(event, false);
+      return;
+    }
+    const to = flushSync(() => follow(event, true));
+    const { pane, pr } = route(to ?? '');
+    // Type a reply at once. By touch this would open the keyboard over the
+    // page you came to read.
+    if (pane && !pr && !matchMedia('(pointer: coarse)').matches) {
+      document.getElementById('msg')?.focus();
+    }
   }
 
   async function refresh() {
@@ -417,8 +473,19 @@ function App({
         <button className="icon" aria-label="More" onClick={more}>
           <LuEllipsis />
         </button>
+        {wide && got && (
+          <button
+            className={`newWork${hasDraft && !home ? ' hasDraft' : ''}`}
+            title="New work (N)"
+            aria-current={home ? 'page' : undefined}
+            onClick={compose}
+          >
+            <LuPenLine />
+            New work
+          </button>
+        )}
       </header>
-      <PullToRefresh as="main" disabled={!home} onRefresh={refresh}>
+      <PullToRefresh as="main" disabled={!home && !wide} onRefresh={refresh}>
         <div className="wrap">
           {state.error && (
             <Failure text={state.error.message} retry={refresh} />
@@ -432,12 +499,16 @@ function App({
             )
           ) : (
             <>
-              <Drafts open={compose} />
+              {!wide && <Drafts open={compose} />}
               <Jobs />
               <Queue />
               <Agents />
-              <UsageSection usage={usage.data} />
-              <Recent archive={archive} />
+              {!wide && (
+                <>
+                  <UsageSection usage={usage.data} />
+                  <Recent archive={archive} />
+                </>
+              )}
             </>
           )}
         </div>
@@ -460,7 +531,7 @@ function App({
           <LuEllipsis />
         </button>
       </nav>
-      {got && (
+      {got && !wide && (
         <button
           className={`composeShortcut${hasDraft ? ' hasDraft' : ''}`}
           aria-label="New work"
@@ -471,47 +542,70 @@ function App({
       )}
     </div>
   );
-  const views = [{ key: 'home', content: dashboard }];
+  const homePane = (
+    <HomePane
+      ready={got}
+      composerKey={composerKey}
+      onDraft={openDraft}
+      onNewRepo={() => setNewRepo(true)}
+      usage={usage.data}
+      archive={archive}
+    />
+  );
+  const views = [{ key: 'home', content: wide ? homePane : dashboard }];
 
-  for (const page of routes) {
+  for (const [i, page] of routes.entries()) {
     const { key, pane, repo, pr } = page;
-    const active = page === routes.at(-1);
+    // With room for both, an agent's PR opens beside it, in the same view.
+    if (roomy && pr && routes[i - 1]?.pane === pane) {
+      continue;
+    }
+    const next = routes[i + 1];
+    const beside = roomy && !!pane && !pr && next?.pane === pane && next.pr;
+    const active = page === routes.at(-1) || beside;
+    let content: ReactNode;
     if (repo === '') {
-      views.push({
-        key,
-        content: <Overview agents={data.agents} active={active} />,
-      });
+      content = <Overview agents={data.agents} active={active} />;
     } else if (repo) {
-      views.push({
-        key,
-        content: (
-          <IssueList
-            active={active}
-            repo={repo}
-            agents={data.agents}
-            jobs={data.jobs}
-            start={setStart}
-          />
-        ),
-      });
+      content = (
+        <IssueList
+          active={active}
+          repo={repo}
+          agents={data.agents}
+          jobs={data.jobs}
+          start={setStart}
+        />
+      );
     } else if (page.merged) {
-      views.push({ key, content: <ArchivePage archive={archive} /> });
+      content = <ArchivePage archive={archive} />;
     } else if (pane && pr) {
-      views.push({ key, content: <Reader pane={pane} /> });
+      content = <Reader pane={pane} />;
     } else if (pane) {
       const agent = data.agents.find((a) => a.pane === pane);
-      views.push({
-        key,
-        content: (
+      content = (
+        <>
           <Terminal
             pane={pane}
             agent={agent}
             under={!active}
             gone={got && !agent && !state.error}
           />
-        ),
-      });
+          {beside && (
+            <LeaveContext value="close">
+              <Reader pane={pane} />
+            </LeaveContext>
+          )}
+        </>
+      );
     }
+    views.push({
+      key,
+      content: (
+        <LeaveContext value={wide && page.first ? 'none' : 'back'}>
+          {content}
+        </LeaveContext>
+      ),
+    });
   }
   return (
     <HubContext
@@ -524,9 +618,16 @@ function App({
         editLoop: setEdit,
         runOnce: setOnce,
         eink,
+        wide,
+        pane: openPane,
       }}
     >
-      <div role="presentation" onClick={follow}>
+      <div role="presentation" className="split" onClick={click}>
+        {wide && (
+          <aside className="side" aria-label="Agents" ref={side}>
+            {dashboard}
+          </aside>
+        )}
         <MobileNavigationStack
           className="navigation"
           views={views}
@@ -535,7 +636,7 @@ function App({
           animate={swipeBack}
           swipeBack={swipeBack && !keyboard}
         />
-        {composing && (
+        {composing && !wide && (
           <Composer
             close={() => setComposing(false)}
             onNewRepo={() => setNewRepo(true)}

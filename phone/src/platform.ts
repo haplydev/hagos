@@ -1,3 +1,4 @@
+import { useMedia } from '@devmoods/ui';
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 
 interface Hello {
@@ -39,6 +40,23 @@ export function useVisible() {
       document.visibilityState === 'visible' &&
       (!enabled.includes('visibility') || shown !== false),
   );
+}
+
+// Room for the list beside a page: an iPad, or a desktop window that is not
+// too narrow. A phone on its side is wide enough too, but too low. So look at
+// the screen's size, which does not change when a keyboard opens.
+const screenSize = '(min-device-width: 600px) and (min-device-height: 600px)';
+const wideQuery = `(min-width: 740px) and ${screenSize}`;
+// Room for a pull request beside its agent as well.
+const roomyQuery = `(min-width: 1240px) and ${screenSize}`;
+
+// Also sets the class wide on the page, for the styles in wide.css.
+export function useRoom() {
+  const [wide, roomy] = useMedia([wideQuery, roomyQuery]);
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('wide', wide);
+  }, [wide]);
+  return { wide, roomy };
 }
 
 export const calm = () =>

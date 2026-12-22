@@ -81,7 +81,7 @@ export function useArchive(active: boolean) {
   }
   return { list, busy, error, next: data?.next, refresh, loadMore };
 }
-type History = ReturnType<typeof useArchive>;
+export type History = ReturnType<typeof useArchive>;
 
 function dayName(iso: string) {
   const day = new Date(iso),

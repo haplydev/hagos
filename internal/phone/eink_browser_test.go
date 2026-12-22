@@ -73,7 +73,7 @@ func TestEInkTheme(t *testing.T) {
     const normal=states;
     await wait(4500);
     check(states===normal+1,"normal polling did not resume");
-  `+mobileEnd, "--window-size=820,1120", "--force-dark-mode")
+  `+mobileEnd, "--window-size=700,1120", "--force-dark-mode")
 }
 
 func TestEInkSavedTheme(t *testing.T) {

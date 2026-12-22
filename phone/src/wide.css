@@ -1,0 +1,262 @@
+/* iPads and desktop windows: the list stays at the left, and what you open
+   shows beside it. useRoom (platform.ts) sets .wide. */
+.wide {
+  --side: clamp(320px, 27vw, 400px);
+
+  .split {
+    position: fixed;
+    inset: var(--top, 0) 0 auto;
+    height: var(--height, 100dvh);
+    display: grid;
+    grid-template: minmax(0, 1fr) / var(--side) minmax(0, 1fr);
+  }
+  .navigation {
+    position: relative;
+    inset: auto;
+    height: 100%;
+    min-width: 0;
+  }
+  .side {
+    --left: max(14px, env(safe-area-inset-left));
+    --right: 14px;
+    position: relative;
+    min-width: 0;
+    border-right: 1px solid var(--line);
+    z-index: 1;
+  }
+
+  /* The list. Rows are as on a phone, but closer together. */
+  #home,
+  #home > header {
+    background: var(--side-bg);
+  }
+  #home {
+    scroll-padding-block: calc(120px + var(--safe)) 12px;
+  }
+  &.app #home {
+    scroll-padding-block: calc(76px + var(--safe)) calc(88px + var(--bottom));
+  }
+  #home > header {
+    flex-wrap: wrap;
+    box-shadow: none;
+  }
+  #home .wrap {
+    padding: 10px var(--right) calc(28px + var(--bottom)) var(--left);
+  }
+  &.app #home .wrap {
+    padding-bottom: calc(96px + var(--bottom));
+  }
+  #dock {
+    position: absolute;
+    max-width: calc(100% - var(--left) - var(--right));
+  }
+  .newWork {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1 0 100%;
+    min-height: 44px;
+    margin-top: 2px;
+    padding: 0 13px;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-align: left;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 14px;
+  }
+  .newWork svg {
+    color: var(--blocked);
+  }
+  .newWork.hasDraft:after {
+    content: '';
+    margin-left: auto;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .newWork[aria-current] {
+    background: var(--selected);
+    border-color: transparent;
+  }
+  &.app #home > header {
+    padding: calc(8px + var(--safe)) var(--right) 6px var(--left);
+  }
+  &.app #home > header > .newWork {
+    display: flex;
+  }
+  .side .heading :is(h1, h2) {
+    font-size: 20px;
+  }
+  .side .filters {
+    --segmented-control-padding-inline: 4px;
+    --segmented-control-font-size-s: 12.5px;
+  }
+  .side .filter {
+    column-gap: 4px;
+  }
+  .side .card {
+    border-radius: 16px;
+  }
+  .side .agent {
+    padding: 12px 14px;
+  }
+  .side .agentName {
+    font-size: 15px;
+  }
+  .side .desc {
+    margin: 3px 0 0 23px;
+    font-size: 13.5px;
+    -webkit-line-clamp: 1;
+  }
+  .side .agent :is(.meta, .branch) {
+    margin-left: 23px;
+    margin-top: 5px;
+  }
+  .side .agent .chevron {
+    display: none;
+  }
+  .side :is(.loopActions button svg, .templates .option .link svg) {
+    display: none;
+  }
+  .side .agent[aria-current] {
+    background: var(--selected);
+  }
+
+  /* The page beside it. */
+  /* The stack focuses the page Escape uncovers. A ring around all of it only
+     disturbs: the next Tab shows where you are. */
+  .navigation [data-dmk-navigation-view]:focus-visible {
+    outline: none;
+  }
+  .navigation .topbar {
+    max-width: none;
+  }
+  #screen,
+  #messages {
+    padding-inline: 24px max(24px, env(safe-area-inset-right));
+  }
+  /* The line above the reply box goes all the way across. */
+  .controls {
+    max-width: none;
+    padding-inline: max(14px, 50% - 400px);
+  }
+  #homePane .wrap {
+    max-width: 1000px;
+    padding-top: clamp(20px, 7dvh, 72px);
+  }
+  #homePane h1 {
+    margin-bottom: 16px;
+    font-size: 28px;
+  }
+  #homePane .composer {
+    padding: 18px 16px 14px;
+  }
+  #homePane #task {
+    min-height: 5.8em;
+    font-size: 17px;
+  }
+  #homePane .taskActions {
+    flex: none;
+  }
+  #homePane #draftsWrap {
+    margin-top: 28px;
+  }
+  .columns {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+    align-items: start;
+    gap: 0 24px;
+    margin-top: 10px;
+  }
+  .columns :is(.heading, .sectionTitle) {
+    align-items: center;
+    min-height: 44px;
+    margin: 12px 0 6px;
+  }
+  .columns h2 {
+    font-size: 18px;
+  }
+  .shortcuts {
+    margin: 28px 0 0;
+    font-size: 13px;
+    color: var(--faint);
+    text-align: center;
+  }
+  .shortcuts kbd {
+    display: inline-block;
+    min-width: 1.7em;
+    margin-left: 12px;
+    padding: 1px 6px;
+    font: inherit;
+    font-size: 12px;
+    text-align: center;
+    background: var(--card);
+    border: 1px solid var(--line-strong);
+    border-radius: 6px;
+  }
+  .shortcuts kbd + kbd {
+    margin-left: 0;
+  }
+
+  /* An agent and its PR side by side. */
+  .navigation :has(> .page + .page) {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+  .page + .page {
+    border-left: 1px solid var(--line);
+  }
+
+  /* Sheets are dialogs in the middle of the window. */
+  .sheet {
+    inset: var(--top, 0px) 0 var(--below, 0px);
+    width: min(100% - 40px, 560px);
+    height: fit-content;
+    margin: auto;
+  }
+  .sheet[open] {
+    animation: open 0.2s var(--ease);
+  }
+  .panel {
+    border: 1px solid var(--line);
+    border-radius: 22px;
+    box-shadow: 0 18px 60px #05081640;
+  }
+  .sheetHead:before {
+    display: none;
+  }
+}
+@keyframes open {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* A mouse shows what it is over. Touch screens keep a hover after a tap. */
+@media (hover: hover) {
+  .icon:hover:not(:disabled),
+  .quick > *:hover:not(:disabled),
+  a.row:hover:not([aria-current]),
+  .row:has(> a.fill:hover),
+  .option:hover:not(:disabled),
+  .loop:has(> .loopBody:hover),
+  .draft:hover:not(:disabled) {
+    background: var(--hover);
+  }
+  .link:hover:not(:disabled),
+  .toggle:hover {
+    opacity: 0.7;
+  }
+  .keyBar button:hover:not(:disabled, #shipIt, [aria-expanded='true']) {
+    background: var(--line);
+  }
+}
+@media (pointer: coarse) {
+  .shortcuts {
+    display: none;
+  }
+}

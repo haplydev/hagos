@@ -208,10 +208,13 @@ export function Composer({
   start,
   close,
   onNewRepo,
+  inline = false,
 }: {
   start?: Start;
   close: () => void;
   onNewRepo?: () => void;
+  // In the page itself, not in a sheet.
+  inline?: boolean;
 }) {
   const { state, refresh } = useHub();
   const { toast, fail, choose, ask } = useUI();
@@ -386,7 +389,7 @@ export function Composer({
       if (
         await ask(
           'Clear history?',
-          'Only the list on this phone will be removed.',
+          'Only the list on this device will be removed.',
           'Clear',
           true,
         )
@@ -526,8 +529,8 @@ export function Composer({
       </Sheet>
     );
   }
-  return (
-    <Sheet id="composeSheet" title="New work" busy={busy} onClose={close}>
+  const content = (
+    <>
       {form}
       {((state.gh && !!state.repos.length) ||
         !!state.repoDirs.length ||
@@ -566,6 +569,14 @@ export function Composer({
           )}
         </div>
       )}
+    </>
+  );
+  if (inline) {
+    return content;
+  }
+  return (
+    <Sheet id="composeSheet" title="New work" busy={busy} onClose={close}>
+      {content}
     </Sheet>
   );
 }

@@ -15,6 +15,9 @@
   --merged: light-dark(#7641be, #be9afa);
   --bad: light-dark(#b93236, #ff8888);
   --accent: light-dark(#305eb6, #91bbff);
+  --hover: light-dark(#171a220a, #ffffff0d);
+  --selected: light-dark(#305eb61a, #91bbff24);
+  --side-bg: light-dark(#eceef2, #0b0d10);
   --screen: #0d1016;
   --screen-text: #e1e7f1;
   --ease: cubic-bezier(0.32, 0.72, 0, 1);
