@@ -35,12 +35,12 @@ func TestSiteShots(t *testing.T) {
 	for _, f := range files {
 		name := filepath.Base(f)
 		if !shown[name] {
-			t.Errorf("site/index.html does not show site/shots/%s: remove it, also from assets/phone-shots/shoot.mjs", name)
+			t.Errorf("site/index.html does not show site/shots/%s: remove it, also from assets/phone-shots/screens.mjs", name)
 		}
 		delete(shown, name)
 	}
 	for name := range shown {
-		t.Errorf("site/index.html shows shots/%s, which is not in site/shots. Add it to assets/phone-shots/shoot.mjs and run make phone-shots.", name)
+		t.Errorf("site/index.html shows shots/%s, which is not in site/shots. Add it to assets/phone-shots/screens.mjs and run make phone-shots.", name)
 	}
 }
 
