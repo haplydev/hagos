@@ -3,6 +3,7 @@ import { LuArrowUpRight, LuX } from 'react-icons/lu';
 
 import { PRTag } from './agents';
 import { api, usePoll } from './api';
+import { MergeBox } from './merge';
 import { agentPath, int, webURL, type PR } from './model';
 import { Page } from './navigation';
 import { calm, useVisible } from './platform';
@@ -294,6 +295,9 @@ export function Reader({ pane }: { pane: string }) {
             <h2 className="prTitle">{String(pr.title)}</h2>
           ) : (
             !error && 'Loading…'
+          )}
+          {pr && pr.status !== 'merged' && pr.status !== 'closed' && (
+            <MergeBox pane={pane} refresh={refresh} />
           )}
           {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events -- Delegate clicks from links and images in the sanitized PR. */}
           <article

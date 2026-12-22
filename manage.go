@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -876,12 +877,22 @@ func ownFiles(cfg config.Config) []string {
 // name, a link to .hagos that an early build of the rename left in git's
 // sight, so gc took the worktree for one with work in it).
 func changedFiles(t *target) []string {
+	files, _ := lookChanged(context.Background(), t)
+	return files
+}
+
+// lookChanged is changedFiles for when it matters that git could not tell.
+func lookChanged(ctx context.Context, t *target) ([]string, error) {
 	ours := map[string]bool{}
 	for _, f := range ownFiles(t.cfg) {
 		ours[f] = true
 	}
 	// Not git.Run(): it trims the output, and the leading space of " M file" matters.
-	out, _ := exec.Command("git", "-C", t.path, "status", "--porcelain", "-z").Output()
+	out, err := exec.CommandContext(ctx, "git", "-C", t.path, "status", "--porcelain", "-z").Output()
+	if err != nil {
+		return nil, err
+	}
+
 	var files []string
 	entries := strings.Split(string(out), "\x00")
 	for i := 0; i < len(entries); i++ {
@@ -898,7 +909,7 @@ func changedFiles(t *target) []string {
 		}
 		files = append(files, path)
 	}
-	return files
+	return files, nil
 }
 
 // reviewState says whether a worktree needs a review: "-" (no changes),

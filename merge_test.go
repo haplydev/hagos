@@ -32,7 +32,8 @@ func TestMergeBlocker(t *testing.T) {
 		{func(f *mergeFacts) { f.agentBusy = true }, "agent is not done"},
 		{func(f *mergeFacts) { f.head = "def" }, "not pushed"},
 		{func(f *mergeFacts) { f.head = "" }, "not pushed"}, // git failed
-		{func(f *mergeFacts) { f.dirty = true }, "uncommitted"},
+		{func(f *mergeFacts) { f.dirty = []string{"a.go"} }, "uncommitted"},
+		{func(f *mergeFacts) { f.unread = true }, "git status failed"},
 		{func(f *mergeFacts) { f.replies = true }, "replies"},
 		{func(f *mergeFacts) { f.reviewDue = true }, "review"},
 		{func(f *mergeFacts) { f.findings = "2 findings" }, "2 findings"},

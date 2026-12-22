@@ -139,6 +139,17 @@ export interface PR {
   deletions: number;
   changedFiles: number;
 }
+// Whether the PR can merge now (GET merge). It can when it is open and
+// nothing blocks it. notes do not stop it.
+export interface MergeState {
+  number: number;
+  state: string;
+  head: string;
+  base: string;
+  method: string;
+  blocks: { reason: string; next?: string }[];
+  notes?: string[];
+}
 export interface Merged extends Pick<
   PR,
   'title' | 'number' | 'url' | 'additions' | 'deletions'

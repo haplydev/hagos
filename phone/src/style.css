@@ -1240,6 +1240,45 @@ button.primary:disabled {
   line-height: 1.22;
   letter-spacing: -0.022em;
 }
+.mergeBox {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 22px;
+  padding: 14px 16px 16px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mergeBox .line {
+  gap: 7px;
+  font-size: 15px;
+}
+.mergeBox ul {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+.mergeBox p {
+  margin: 0;
+  color: var(--dim);
+}
+.mergeBox small,
+.mergeNote {
+  display: block;
+  font-size: 13px;
+}
+.mergeBox small {
+  color: var(--dim);
+}
+.mergeNote {
+  margin-top: 6px;
+  color: var(--text);
+}
+#mergeWhy:empty {
+  display: none;
+}
 .md ul {
   list-style: disc;
 }
