@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/proxy"
 )
@@ -108,21 +109,21 @@ var errHiddenAnswer = errors.New("hidden answer")
 // while the app is on ::1. Then it connects to host:port, as the share's
 // upstream does, and the process that answers must be in dir too, or it
 // gives errHiddenAnswer.
-func appAnswers(ls []listener, partial bool, dir string, skip []string, host string, port int) (bool, error) {
+func appAnswers(ls []devenv.Listener, partial bool, dir string, skip []string, host string, port int) (bool, error) {
 	if !appOwnsPort(ls, dir, skip, port) {
 		return false, nil
 	}
 	if !partial {
 		return true, nil
 	}
-	if l, ok := whoAnswersFn(host, port); !ok || !appOwnsPort([]listener{l}, dir, skip, port) {
+	if l, ok := whoAnswersFn(host, port); !ok || !appOwnsPort([]devenv.Listener{l}, dir, skip, port) {
 		return false, errHiddenAnswer
 	}
 	return true, nil
 }
 
-// whoAnswersFn is whoAnswers; tests replace it.
-var whoAnswersFn = whoAnswers
+// whoAnswersFn is devenv.WhoAnswers; tests replace it.
+var whoAnswersFn = devenv.WhoAnswers
 
 // appOwnsPort tells whether the app in dir owns port: a process working in
 // dir listens on it, and no other process does. A process in one of the
@@ -134,7 +135,7 @@ var whoAnswersFn = whoAnswers
 // on 127.0.0.1, where tailscale serve goes (or on whichever address of
 // localhost the watch proxy reaches first, with proxy_localhost). ls must
 // hold every listener; see appAnswers when it may not.
-func appOwnsPort(ls []listener, dir string, skip []string, port int) bool {
+func appOwnsPort(ls []devenv.Listener, dir string, skip []string, port int) bool {
 	inside := func(cwd, dir string) bool {
 		if cwd == "" {
 			return false
@@ -146,10 +147,10 @@ func appOwnsPort(ls []listener, dir string, skip []string, port int) bool {
 	}
 	owns := false
 	for _, l := range ls {
-		if !slices.Contains(l.ports, port) {
+		if !slices.Contains(l.Ports, port) {
 			continue
 		}
-		if !inside(l.cwd, dir) || slices.ContainsFunc(skip, func(s string) bool { return inside(l.cwd, s) }) {
+		if !inside(l.CWD, dir) || slices.ContainsFunc(skip, func(s string) bool { return inside(l.CWD, s) }) {
 			return false
 		}
 		owns = true
@@ -258,7 +259,7 @@ func freeSharePort() int {
 		used[st.Port] = true
 	}
 	for p := shareFirstPort; p <= shareLastPort; p++ {
-		if !used[p] && !portBusy(p) {
+		if !used[p] && !devenv.PortBusy(p) {
 			return p
 		}
 	}
@@ -370,7 +371,7 @@ func (a *app) share(args []string, on bool) error {
 	if viaProxy {
 		dialHost = "localhost"
 	}
-	ls, partial := listeners()
+	ls, partial := devenv.Listeners()
 	if owns, err := appAnswers(ls, partial, t.path, skip, dialHost, webPort); errors.Is(err, errHiddenAnswer) {
 		return fmt.Errorf("the dev server of %s listens on port %d (its %s), but on %s:%d a program Hagos cannot see answers, or nothing does (lsof without root does not show other users' programs); stop the other program, or have the dev server listen on %s, then share it again",
 			name, webPort, t.cfg.WebPort, dialHost, webPort, dialHost)
@@ -469,13 +470,13 @@ func unserve(port int) error {
 // url, so the app uses that address.
 func applyURL(t *target, url string) error {
 	envPath := filepath.Join(t.path, t.cfg.EnvFile)
-	fileEnv := readEnv(envPath)
+	fileEnv := devenv.ReadEnv(envPath)
 	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
 	vars["url"] = url
-	setNumber(vars, "n", fileEnv[slotVar])
+	devenv.SetNumber(vars, "n", fileEnv[devenv.SlotVar])
 	for k, v := range fileEnv {
 		if _, isPort := t.cfg.Ports[k]; isPort {
-			setNumber(vars, k, v)
+			devenv.SetNumber(vars, k, v)
 		}
 	}
 	update := map[string]string{}
@@ -485,7 +486,7 @@ func applyURL(t *target, url string) error {
 		}
 	}
 	if len(update) > 0 {
-		if err := writeEnv(t.path, t.cfg.EnvFile, update); err != nil {
+		if err := devenv.WriteEnv(t.path, t.cfg.EnvFile, update); err != nil {
 			return err
 		}
 	}
@@ -500,7 +501,7 @@ func (a *app) restartDev(t *target) error {
 		return nil
 	}
 	ports := map[int]bool{}
-	env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
+	env := devenv.ReadEnv(filepath.Join(t.path, t.cfg.EnvFile))
 	for k := range t.cfg.Ports {
 		if p, err := strconv.Atoi(env[k]); err == nil {
 			ports[p] = true
@@ -514,15 +515,15 @@ func (a *app) restartDev(t *target) error {
 			_ = a.h.TabClose(tab.TabID)
 		}
 	}
-	ls, _ := listeners() // only the worktree's own processes matter here
+	ls, _ := devenv.Listeners() // only the worktree's own processes matter here
 	for _, l := range ls {
-		if l.cwd != t.path && !strings.HasPrefix(l.cwd, t.path+"/") {
+		if l.CWD != t.path && !strings.HasPrefix(l.CWD, t.path+"/") {
 			continue
 		}
-		for _, p := range l.ports {
+		for _, p := range l.Ports {
 			if ports[p] {
 				running = true
-				_ = syscall.Kill(l.pid, syscall.SIGTERM)
+				_ = syscall.Kill(l.PID, syscall.SIGTERM)
 				break
 			}
 		}

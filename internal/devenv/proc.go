@@ -1,4 +1,4 @@
-package main
+package devenv
 
 import (
 	"os"
@@ -58,13 +58,13 @@ func procListenInodes() map[string]int {
 	return out
 }
 
-// procListeners is listeners() for Linux.
-func procListeners() []listener {
+// procListeners is Listeners() for Linux.
+func procListeners() []Listener {
 	inodes := procListenInodes()
 	if len(inodes) == 0 {
 		return nil
 	}
-	var list []listener
+	var list []Listener
 	found := map[string]bool{}
 	for pid, cwd := range procCwds() {
 		fds, err := os.ReadDir(filepath.Join("/proc", strconv.Itoa(pid), "fd"))
@@ -72,7 +72,7 @@ func procListeners() []listener {
 			continue
 		}
 		seen := map[int]bool{}
-		l := listener{pid: pid, cwd: cwd}
+		l := Listener{PID: pid, CWD: cwd}
 		for _, fd := range fds {
 			link, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(pid), "fd", fd.Name()))
 			if err != nil || !strings.HasPrefix(link, "socket:[") {
@@ -83,22 +83,22 @@ func procListeners() []listener {
 				found[inode] = true
 				if !seen[port] {
 					seen[port] = true
-					l.ports = append(l.ports, port)
+					l.Ports = append(l.Ports, port)
 				}
 			}
 		}
-		if len(l.ports) > 0 {
+		if len(l.Ports) > 0 {
 			list = append(list, l)
 		}
 	}
 	// The rest are other users' processes: who they are is not known.
-	others := listener{}
+	others := Listener{}
 	for inode, port := range inodes {
-		if !found[inode] && !slices.Contains(others.ports, port) {
-			others.ports = append(others.ports, port)
+		if !found[inode] && !slices.Contains(others.Ports, port) {
+			others.Ports = append(others.Ports, port)
 		}
 	}
-	if len(others.ports) > 0 {
+	if len(others.Ports) > 0 {
 		list = append(list, others)
 	}
 	return list

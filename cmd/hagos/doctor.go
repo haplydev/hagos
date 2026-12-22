@@ -20,6 +20,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/cdp"
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/harness"
@@ -764,7 +765,7 @@ func (d *doctorReport) checkRepo(r *git.Repo, cfg config.Config) {
 	}
 	bases := cfg.Ports
 	if !cfg.PortsSet {
-		bases = detectPorts(r, cfg)
+		bases = devenv.DetectPorts(r, cfg)
 	}
 	if len(bases) == 0 {
 		d.warn("no ports to move per worktree: parallel dev servers will clash", "set [ports] in the config")

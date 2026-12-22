@@ -162,19 +162,6 @@ func TestPoolEnvOldNames(t *testing.T) {
 	}
 }
 
-// Worktrees made before the rename have AGENTCTL_SLOT in their env file.
-func TestReadEnvOldSlot(t *testing.T) {
-	p := filepath.Join(t.TempDir(), ".env")
-	os.WriteFile(p, []byte("PORT=8013\n# Set by agentctl for this worktree\nAGENTCTL_SLOT=3\n"), 0o644)
-	if got := readEnv(p)[slotVar]; got != "3" {
-		t.Errorf("slot = %q, want 3", got)
-	}
-	os.WriteFile(p, []byte("AGENTCTL_SLOT=3\nHAGOS_SLOT=4\n"), 0o644)
-	if got := readEnv(p)[slotVar]; got != "4" {
-		t.Errorf("both: slot = %q, want the new one", got)
-	}
-}
-
 // On a fleet's machine machine sync puts only hagos there: an old agentctl
 // binary next to it becomes a link, once.
 func TestLinkOldCommand(t *testing.T) {

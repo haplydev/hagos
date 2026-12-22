@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/mux"
@@ -79,7 +80,7 @@ func (c *routeCache) routes(wss []mux.Workspace, agents []mux.Agent) map[string]
 	// file, else the configured base port, which is what main runs on).
 	for _, kr := range c.repos {
 		cfg := c.configFor(kr.Path, kr.Path)
-		port, err := strconv.Atoi(readEnv(filepath.Join(kr.Path, cfg.EnvFile))[cfg.WebPort])
+		port, err := strconv.Atoi(devenv.ReadEnv(filepath.Join(kr.Path, cfg.EnvFile))[cfg.WebPort])
 		if err != nil {
 			if port = cfg.Ports[cfg.WebPort]; port == 0 {
 				continue
@@ -103,7 +104,7 @@ func (c *routeCache) routes(wss []mux.Workspace, agents []mux.Agent) map[string]
 		if cfg.WebPort == "" {
 			continue
 		}
-		port, err := strconv.Atoi(readEnv(filepath.Join(path, cfg.EnvFile))[cfg.WebPort])
+		port, err := strconv.Atoi(devenv.ReadEnv(filepath.Join(path, cfg.EnvFile))[cfg.WebPort])
 		if err != nil {
 			continue
 		}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/loop"
@@ -257,7 +258,7 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 
 	// Finding ports takes a few hundred ms (lsof); do it while the rest runs.
 	listeningCh := make(chan map[string][]int, 1)
-	go func() { listeningCh <- listeningByDir() }()
+	go func() { listeningCh <- devenv.ListeningByDir() }()
 	var listening map[string][]int
 	gotListening := false
 	costs := usage.LoadCostCache()
@@ -279,8 +280,8 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 			if l := loop.OfBranch(gr.Branch); l != "" {
 				r.Description = strings.TrimSuffix("loop:"+l+" "+r.Description, " -")
 			}
-			env := readEnv(filepath.Join(gr.Checkout, cfg.EnvFile))
-			r.Slot = config.OrDash(env[slotVar])
+			env := devenv.ReadEnv(filepath.Join(gr.Checkout, cfg.EnvFile))
+			r.Slot = config.OrDash(env[devenv.SlotVar])
 			var set []string
 			for _, k := range config.SortedKeys(cfg.Ports) {
 				if v, ok := env[k]; ok {
@@ -298,9 +299,9 @@ func (a *app) listRows(all bool) ([]fleet.ListRow, error) {
 			web, _ := strconv.Atoi(env[cfg.WebPort])
 			var inUse []int
 			if gr.Checkout == gr.Primary {
-				inUse = portsIn(map[string][]int{gr.Checkout: listening[gr.Checkout]}, gr.Checkout, web)
+				inUse = devenv.PortsIn(map[string][]int{gr.Checkout: listening[gr.Checkout]}, gr.Checkout, web)
 			} else {
-				inUse = portsIn(listening, gr.Checkout, web)
+				inUse = devenv.PortsIn(listening, gr.Checkout, web)
 			}
 			if len(inUse) > 0 {
 				var ps []string
@@ -723,7 +724,7 @@ func (a *app) removeWorktree(t *target, keepBranch bool, why string) error {
 	// Some dev servers (Caddy) leave the terminal's process group and survive
 	// the workspace closing. Stop whatever still runs inside the worktree,
 	// except shared daemons other agents use (see sharedDaemon).
-	stopped, spared, stopErr := stopProcessesIn(t.path)
+	stopped, spared, stopErr := devenv.StopProcessesIn(t.path)
 	if stopErr != nil {
 		fmt.Fprintf(os.Stderr, "warning: %v\n", stopErr)
 	}
@@ -796,14 +797,14 @@ func (a *app) removeFiles(t *target, keepBranch bool) error {
 // teardownVars are the placeholders for teardown commands, with the values
 // of the worktree's env file that are safe to put in a shell command.
 func teardownVars(t *target) map[string]string {
-	env := readEnv(filepath.Join(t.path, t.cfg.EnvFile))
+	env := devenv.ReadEnv(filepath.Join(t.path, t.cfg.EnvFile))
 	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, filepath.Base(t.path))
-	setNumber(vars, "n", env[slotVar])
+	devenv.SetNumber(vars, "n", env[devenv.SlotVar])
 	for k := range t.cfg.Ports {
-		setNumber(vars, k, env[k])
+		devenv.SetNumber(vars, k, env[k])
 	}
 	for k, v := range env {
-		if shellSafe.MatchString(v) {
+		if devenv.ShellSafe(v) {
 			vars["env."+k] = v
 			continue
 		}
