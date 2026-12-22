@@ -41,7 +41,6 @@ window.fetch = async (path, opts) => {
     return answer({message:"ok"});
   }
   if(path==="api/state")return answer(state);
-  if(path==="api/gc")return answer({remove:[{repo:"other",name:"old",why:"merged",path:"/old"}], keep:[{repo:"other",name:"live",why:"working",path:"/live"}]});
   if(path==="api/merged")return answer({prs:[]});
   if(path==="api/issues/counts")return answer({repos:[{repo,open:2}]});
   if(path.startsWith("api/issues?"))return answer({issues:[{number:18,title:"Fix <img> styles",pane:agent.pane},{number:19,title:"Fix another"}]});
@@ -216,14 +215,6 @@ const mobileCheck = mobileHelpers + `
     await click("#saveDraft");
     await until(()=>!$("#composeSheet"),"fresh draft");
     check(mobilePosts.at(-1)[1].text==="new idea"&&!mobilePosts.at(-1)[1].repo,"fresh draft inherited a repo");
-    const count=mobilePosts.length;
-    await click("#gc");
-    check($("#sheet").textContent.includes("live")&&$("#sheet").textContent.includes("old"),"missing cleanup preview");
-    await click("#sheetNo");
-    check(mobilePosts.length===count,"cancel sent cleanup");
-    await click("#gc");
-    await click("#sheetBox button");
-    check(mobilePosts.at(-1)[0]==="api/gc"&&mobilePosts.at(-1)[1].paths.join(",")==="/old","wrong cleanup paths");
     // No configured loops. Pick a shared template and a repo with no
     // agents, cancel the confirmation, then run it once.
     const beforeLoop=mobilePosts.length;
@@ -574,6 +565,111 @@ window.fetch = async (path, opts) => {
       "uneven expanded keypad gaps: " + keysStyle.rowGap + " / " + keysStyle.columnGap);
 ` + mobileEnd
 	testMobilePage(t, stub, check, "--window-size=320,640", "--force-prefers-reduced-motion")
+}
+
+// Clean up is in the More menu. Its sheet says what it waits for, as the
+// check of all worktrees can take many seconds or fail.
+func TestMobileCleanUp(t *testing.T) {
+	const stub = mobileStub + `<script>
+const old = {repo: "other", name: "old", why: "merged", path: "/old"};
+const live = {repo: "other", name: "<b>live</b>", why: "working", path: "/live"};
+const checks = [];
+const removals = [];
+const fetchOther = window.fetch;
+window.fetch = (path, opts) => {
+  if (path !== "api/gc") {
+    return fetchOther(path, opts);
+  }
+  return new Promise((resolve) => {
+    const answer = (body, status = 200) => resolve(new Response(typeof body === "string" ? body : JSON.stringify(body), {status}));
+    if (opts.method === "POST") {
+      removals.push({paths: JSON.parse(opts.body).paths.join(), answer});
+    } else {
+      checks.push(answer);
+    }
+  });
+};
+</script>`
+	const check = mobileHelpers + `
+    const text = () => $("#cleanSheet")?.textContent ?? "";
+    const open = async () => {
+      await click('#home header [aria-label="More"]');
+      const item = [...document.querySelectorAll("#sheetBox button")].find((b) => b.textContent.startsWith("Clean up"));
+      check(item, "no Clean up in the More menu");
+      item.click();
+      await until(() => $("#cleanSheet")?.open && !$("#sheet"), "clean up sheet");
+    };
+    await until(() => $(".agent"), "agents");
+    check(!$("#home main").textContent.includes("Clean up"), "Clean up is still in the list");
+
+    // 1. The sheet opens at once, and says that it checks.
+    await open();
+    await until(() => checks.length === 1, "first check");
+    check(text().includes("Checking all worktrees") && !$("#cleanGo"), "no word about the check: " + text());
+
+    // 2. Another clean up runs: say so, and ask again until it is done.
+    checks[0]("already cleaning up", 409);
+    await until(() => text().includes("Waiting for another clean up"), "word about the other clean up");
+    check(!$("#cleanSheet .failure"), "waiting looks like a failure");
+    await until(() => checks.length === 2, "second check");
+
+    // 3. A failed check has its reason and Retry.
+    checks[1]("gh is down", 500);
+    await until(() => $("#cleanSheet .failure")?.textContent.includes("gh is down"), "failed check");
+    await click("#cleanSheet .failure button");
+    await until(() => checks.length === 3, "check after Retry");
+    check(!$("#cleanSheet .failure") && text().includes("Checking all worktrees"), "Retry shows the old failure");
+
+    // 4. The plan shows both lists as text. Close removes nothing.
+    checks[2]({remove: [old], keep: [live]});
+    await until(() => $("#cleanGo"), "plan");
+    check(text().includes("old (other) · merged") && text().includes("<b>live</b> (other) · working"), "wrong plan: " + text());
+    check(text().indexOf("Their agents stop") < text().indexOf("Kept"), "reads as if the kept agents stop: " + text());
+    check($("#cleanGo").textContent === "Remove 1 worktree", "wrong button: " + $("#cleanGo").textContent);
+    await click("#cleanSheet .close");
+    check(!$("#cleanSheet") && !removals.length, "Close removed worktrees");
+
+    // 5. Two taps remove once, and only what the sheet showed.
+    await open();
+    await until(() => checks.length === 4, "check of the second sheet");
+    checks[3]({remove: [old, {...old, name: "older", path: "/older"}], keep: []});
+    await until(() => $("#cleanGo"), "second plan");
+    check($("#cleanGo").textContent === "Remove 2 worktrees" && !text().includes("Kept"), "wrong second plan: " + text());
+    $("#cleanGo").click();
+    $("#cleanGo").click();
+    await until(() => $("#cleanGo").disabled && text().includes("Removing 2 worktrees"), "removal under way");
+    check(removals.length === 1 && removals[0].paths === "/old,/older", "wrong removal " + JSON.stringify(removals));
+
+    // 6. A removal that fails says why, and checks again.
+    removals[0].answer("nothing to remove any more", 409);
+    await until(() => text().includes("nothing to remove any more"), "failed removal");
+    await until(() => checks.length === 5, "check after a failed removal");
+    check(!$("#cleanGo"), "old plan can still be removed");
+    checks[4]({remove: [], keep: [live]});
+    await until(() => text().includes("Nothing to clean up."), "empty plan");
+    check(text().includes("Kept") && !$("#cleanGo"), "wrong empty plan: " + text());
+    await click("#cleanSheet .close");
+
+    // 7. A removal that works closes the sheet and says so.
+    await open();
+    await until(() => checks.length === 6, "last check");
+    checks[5]({remove: [old], keep: []});
+    await click("#cleanGo");
+    removals[1].answer({message: "Removing 1 worktree(s)."});
+    await until(() => !$("#cleanSheet"), "sheet to close");
+    await until(() => document.body.textContent.includes("Removing 1 worktree(s)."), "toast");
+
+    // 8. The reason of a failed removal shows also when another page opened.
+    await open();
+    await until(() => checks.length === 7, "check before another page");
+    checks[6]({remove: [old], keep: []});
+    await click("#cleanGo");
+    location.hash = "#issues";
+    await until(() => $("#issuesView") && !$("#cleanSheet"), "another page");
+    removals[2].answer("the disk is full", 500);
+    await until(() => document.body.textContent.includes("the disk is full"), "reason on another page");
+` + mobileEnd
+	testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-reduced-motion")
 }
 
 func testMobilePage(t *testing.T, stub, check string, flags ...string) {
