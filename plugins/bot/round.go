@@ -61,6 +61,7 @@ type round struct {
 	log    io.Writer
 	dryRun bool // only say what it would do, and why it skips the rest
 
+	began time.Time     // an ask found before this has waited
 	since time.Time     // asks from before this start nothing
 	pause time.Duration // how long GitHub asks to wait
 	you   string        // gh's login, once asked
@@ -103,6 +104,7 @@ func watch(ctx context.Context, w *world, cfg config, out, log io.Writer) error 
 
 func (r *round) run(ctx context.Context) error {
 	now := r.w.now()
+	r.began = now
 	if r.st.Since.IsZero() {
 		r.st.Since, r.st.Cursor = now, now
 		r.logf("first run: only what people ask from now on starts work")
@@ -124,13 +126,14 @@ func check(ctx context.Context, w *world, cfg config, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	from := w.now().Add(-checkWindow)
+	now := w.now()
+	from := now.Add(-checkWindow)
 	if st.Since.IsZero() {
 		fmt.Fprintln(out, "The watch has not run yet. It starts only what people ask after its first round, so not what is below.")
 	}
 	st.Cursor, st.ETag, st.Threads = from, "", map[string]time.Time{}
 
-	r := &round{w: w, bot: w.bot(cfg.Login), cfg: cfg, st: st, log: out, dryRun: true, since: from}
+	r := &round{w: w, bot: w.bot(cfg.Login), cfg: cfg, st: st, log: out, dryRun: true, began: now, since: from}
 	if err := r.look(ctx); err != nil {
 		return err
 	}
@@ -482,7 +485,7 @@ func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 	}
 
 	// What waited was read a while ago: a PR may have closed the issue since.
-	if slices.ContainsFunc(asks, func(a ask) bool { return a.Why != "" }) {
+	if slices.ContainsFunc(asks, func(a ask) bool { return a.Found.Before(r.began) }) {
 		ownerName, n, _ := strings.Cut(first.Issue, "#")
 		number, _ := strconv.Atoi(n)
 		is, _, err := r.bot.issue(ctx, ownerName, number)

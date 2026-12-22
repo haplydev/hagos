@@ -713,6 +713,27 @@ func TestAskThatWaitedUntilTheIssueClosed(t *testing.T) {
 	}
 }
 
+// Hagos did not answer in the round that found the ask, so nothing says why
+// it waits.
+func TestAskFromAFailedRoundOnAnIssueThatClosed(t *testing.T) {
+	f := newFake(t)
+	is := f.issue(12)
+	f.first(botConfig)
+
+	f.list = "not JSON"
+	f.says(12, 77, "hanse", "@my-bot fix")
+	if starts, _, _, err := f.roundErr(botConfig); err == nil || len(starts) != 0 {
+		t.Fatalf("starts = %+v, err = %v", starts, err)
+	}
+
+	f.now = f.now.Add(time.Minute)
+	f.list, is.State = "[]", "CLOSED"
+	starts, _, _ := f.round(botConfig)
+	if len(starts) != 0 || len(f.posts) != 2 || f.posts[0] != "CONFUSED C_77" || !strings.Contains(f.posts[1], "issue is closed") {
+		t.Errorf("starts = %+v, posts = %q", starts, f.posts)
+	}
+}
+
 func TestAskThatWaitedStartsOnAnOpenIssue(t *testing.T) {
 	f := newFake(t)
 	f.issue(12)
