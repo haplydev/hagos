@@ -141,13 +141,15 @@ func parseGitHub(s, force string, cfg config.Config) (Task, bool) {
 // Number is a GitHub issue's number.
 func (t Task) Number() string { return t.ID[strings.LastIndex(t.ID, "#")+1:] }
 
-// githubView is the gh command that shows the issue.
+// githubView is the gh command that shows the issue and its comments. Two
+// calls: with its output piped, as an agent runs it, gh shows only the
+// comments with --comments, and nothing when there are none.
 func (t Task) githubView() string {
-	cmd := "gh issue view " + t.Number() + " --comments"
+	cmd := "gh issue view " + t.Number()
 	if t.Repo != "" {
 		cmd += " -R " + t.Repo
 	}
-	return cmd
+	return cmd + " && " + cmd + " --comments"
 }
 
 // lookupTitle fills in a GitHub issue's title, for the branch name. It is

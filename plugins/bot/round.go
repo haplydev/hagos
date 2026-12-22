@@ -28,6 +28,8 @@ const (
 	checkWindow = 24 * time.Hour
 )
 
+const closedText = "This issue is closed. Open it again, then ask me in a new comment."
+
 var errOutput = errors.New("Hagos stopped reading")
 
 // start is one line for Hagos' watch service.
@@ -384,7 +386,7 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 	case !known || !r.cfg.watches(x, gh):
 		return r.refuse(ctx, asks, !known || x.allows("draft"), "I can't work in this repo: it is not set up on the machine that runs me.")
 	case last.Closed:
-		return r.refuse(ctx, asks, x.allows("draft"), "This issue is closed. Open it again, then ask me in a new comment.")
+		return r.refuse(ctx, asks, x.allows("draft"), closedText)
 	case first.Split && !x.allows("pr"):
 		return r.refuse(ctx, asks, x.allows("draft"), "A split opens issues here, and the `autonomy` of this repo does not allow that. It needs `pr`.")
 	case now.Sub(first.Found) > giveUp:
@@ -462,7 +464,8 @@ func (r *round) notify(title, body string) error {
 	return nil
 }
 
-// start starts an agent on the issue, unless max_per_hour is reached.
+// start starts an agent on the issue, unless max_per_hour is reached, or
+// the issue closed while the asks waited.
 func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 	first := asks[0]
 	now := r.w.now()
@@ -476,6 +479,19 @@ func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 			}
 		}
 		return r.wait(asks, why)
+	}
+
+	// What waited was read a while ago: a PR may have closed the issue since.
+	if slices.ContainsFunc(asks, func(a ask) bool { return a.Why != "" }) {
+		ownerName, n, _ := strings.Cut(first.Issue, "#")
+		number, _ := strconv.Atoi(n)
+		is, _, err := r.bot.issue(ctx, ownerName, number)
+		if err != nil {
+			return r.wait(asks, "is the issue still open: "+err.Error())
+		}
+		if is.State != "OPEN" {
+			return r.refuse(ctx, asks, x.allows("draft"), closedText)
+		}
 	}
 
 	req := request{ID: first.ID, Issue: first.Issue, Repo: x.Name, Split: first.Split, Comment: x.allows("draft"), Asks: asks}

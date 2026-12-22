@@ -1597,8 +1597,12 @@ func TestParseGitHub(t *testing.T) {
 	if b := gh.Branch(time.Now()); b != "gh-30-login-fails-on-safari" {
 		t.Errorf("branch = %q", b)
 	}
-	if p := gh.Prompt(config.Default(), nil, nil); !strings.Contains(p, "gh issue view 30 --comments -R o/r") {
+	// --comments alone leaves out the issue's own text when gh is piped.
+	if p := gh.Prompt(config.Default(), nil, nil); !strings.Contains(p, "`gh issue view 30 -R o/r && gh issue view 30 -R o/r --comments`") {
 		t.Errorf("prompt:\n%s", p)
+	}
+	if got := (Task{Kind: "github", ID: "#30"}).githubView(); got != "gh issue view 30 && gh issue view 30 --comments" {
+		t.Errorf("githubView = %q", got)
 	}
 	if s := gh.Summary(); s != "GitHub o/r#30 Login fails on Safari" {
 		t.Errorf("summary = %q", s)
