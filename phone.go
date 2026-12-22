@@ -81,6 +81,12 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 			return &phone.PRSummary{Number: pr.Number, URL: pr.URL, Status: pr.status(), Head: pr.HeadOid}
 		},
 		WaitingPR: waitingPR,
+		MergeLook: func(ag mux.Agent, r *git.Repo) (*phone.MergeState, error) {
+			return pa.mergeLook(pa.agentTarget(ag, r), a.buttonPR(r.Checkout, r.Branch))
+		},
+		Merge: func(ag mux.Agent, r *git.Repo, head string) (phone.MergeResult, error) {
+			return pa.mergeByHand(pa.agentTarget(ag, r), a.buttonPR(r.Checkout, r.Branch), head)
+		},
 		LostWork: func(r *git.Repo, cfg config.Config) []string {
 			return lostWork(&target{repo: r, cfg: cfg, path: r.Checkout, branch: r.Branch}, false)
 		},
@@ -158,16 +164,20 @@ func waitingPR(path, branch, pane string) *phone.PRSummary {
 		w.at.Sub(w.since) < w.block.after || time.Since(w.at) > mergeWaitStale {
 		return nil
 	}
-	reason := w.block.reason
+	return &phone.PRSummary{
+		Number: w.number, URL: w.url, Head: w.head, Status: "open",
+		Wait: &phone.MergeWait{Reason: sentence(w.block.reason), Next: w.block.next, Since: w.since},
+	}
+}
+
+// sentence makes a reason a sentence of its own.
+func sentence(reason string) string {
 	first, n := utf8.DecodeRuneInString(reason)
 	reason = string(unicode.ToUpper(first)) + reason[n:]
 	if !strings.HasSuffix(reason, ".") {
 		reason += "."
 	}
-	return &phone.PRSummary{
-		Number: w.number, URL: w.url, Head: w.head, Status: "open",
-		Wait: &phone.MergeWait{Reason: reason, Next: w.block.next, Since: w.since},
-	}
+	return reason
 }
 
 // nodeAPI is this machine's node API (see fleet.APIServer): what `hagos

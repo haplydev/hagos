@@ -70,16 +70,21 @@ type mergeFacts struct {
 	agentBusy bool            // the author works, waits for you, or went idle less than authorSettle ago
 	head      string          // the worktree's HEAD
 	prAhead   bool            // the PR has commits HEAD does not (Update branch on GitHub)
-	dirty     bool            // uncommitted changes
+	dirty     []string        // files with uncommitted changes
 	replies   bool            // replies to PR comments written, but not posted: the agent has not shipped
 	reviewDue bool            // a review runs, or auto review is to start one for HEAD
 	findings  string          // the last review's findings on this code, "" for none
+
+	// needChecks: only merge with green checks on GitHub. For the Merge
+	// button; the watch wants required checks instead (mergePR).
+	needChecks bool
 }
 
 // A reason goes to the watch log. Only a wait with a next step needs
 // the owner. Give an unexplained GitHub block time to clear on its own.
 type mergeBlock struct {
 	reason, next string
+	detail       string // which files or checks, for the Merge button
 	after        time.Duration
 }
 
@@ -89,58 +94,173 @@ const (
 )
 
 // blocker is why the PR must not merge now, or the zero value when settled.
+// It has no detail: a wait is the same wait when another file changes.
 func (f mergeFacts) blocker() mergeBlock {
-	// With auto_fix_checks we also know about optional checks, even if
-	// the PR's merge state already says CLEAN.
-	if failed, pending := f.pull.failedChecks(); pending {
-		return mergeBlock{reason: "checks are still running"}
-	} else if len(failed) > 0 {
-		// Give auto_fix_checks a turn before asking the owner.
-		return mergeBlock{reason: config.Plural(len(failed), "check") + " failed",
-			next: "Check the failures and ask the agent to fix them.", after: feedbackEvery}
-	}
-	switch {
-	case f.pull.IsDraft:
-		return mergeBlock{reason: "it is a draft", next: "Mark the PR ready for review."}
-	case f.feedback > 0:
-		return mergeBlock{reason: "the agent has not had all PR comments"}
-	case f.agentBusy:
-		return mergeBlock{reason: "the agent is not done"}
-	case f.prAhead:
-		return mergeBlock{reason: "the PR has new commits, possibly from Update branch on GitHub",
-			next: "Ask the agent to pull them into the worktree."}
-	case f.head != f.pull.HeadRefOid:
-		return mergeBlock{reason: "the branch has commits that are not pushed", next: "Ask the agent to run hagos ship."}
-	case f.dirty:
-		return mergeBlock{reason: "the worktree has uncommitted changes", next: "Review the changes with the agent before shipping."}
-	case f.replies:
-		return mergeBlock{reason: "the agent's replies to PR comments are not posted yet", next: "Ask the agent to run hagos ship to post them."}
-	case f.reviewDue:
-		return mergeBlock{reason: "a review is running or due"}
-	case f.findings != "":
-		return mergeBlock{reason: "the last review found " + f.findings, next: "Ask the agent to address the findings."}
-	case f.pull.MergeStateStatus == "CLEAN" || f.pull.MergeStateStatus == "HAS_HOOKS":
+	all := f.blockers()
+	if len(all) == 0 {
 		return mergeBlock{}
 	}
-	switch f.pull.MergeStateStatus {
-	case "DIRTY":
-		return mergeBlock{reason: "the PR has merge conflicts", next: "Ask the agent to resolve the conflicts."}
-	case "BEHIND":
-		return mergeBlock{reason: "the PR is behind its base branch", next: "Ask the agent to merge the base branch and ship."}
-	}
-	// Without auto_fix_checks, the rollup can explain a GitHub block.
-	// It does not change what Hagos merges.
-	if len(f.pull.Commits.Nodes) > 0 {
-		switch f.pull.Commits.Nodes[0].Commit.Rollup.State {
-		case "PENDING", "EXPECTED":
-			return mergeBlock{reason: "checks are still running"}
-		case "FAILURE", "ERROR":
-			return mergeBlock{reason: "PR checks failed", next: "Check the failures and ask the agent to fix them."}
+
+	b := all[0]
+	b.detail = ""
+	return b
+}
+
+// blockers are all the reasons the PR must not merge now.
+func (f mergeFacts) blockers() []mergeBlock {
+	var out []mergeBlock
+	add := func(stops bool, b mergeBlock) {
+		if stops {
+			out = append(out, b)
 		}
 	}
+
+	// With auto_fix_checks we also know about optional checks, even if
+	// the PR's merge state already says CLEAN.
+	failed, pending := f.pull.failedChecks()
+	add(pending, mergeBlock{reason: "checks are still running"})
+	// Give auto_fix_checks a turn before asking the owner.
+	add(len(failed) > 0, mergeBlock{reason: config.Plural(len(failed), "check") + " failed", detail: checkNames(failed),
+		next: "Check the failures and ask the agent to fix them.", after: feedbackEvery})
+
+	add(f.pull.IsDraft, mergeBlock{reason: "it is a draft", next: "Mark the PR ready for review."})
+	add(f.feedback > 0, mergeBlock{reason: "the agent has not had all PR comments"})
+	add(f.agentBusy, mergeBlock{reason: "the agent is not done"})
+	add(f.prAhead, mergeBlock{reason: "the PR has new commits, possibly from Update branch on GitHub",
+		next: "Ask the agent to pull them into the worktree."})
+	add(!f.prAhead && f.head != f.pull.HeadRefOid, mergeBlock{reason: "the branch has commits that are not pushed", next: "Ask the agent to run hagos ship."})
+	add(len(f.dirty) > 0, mergeBlock{reason: "the worktree has uncommitted changes", detail: shortList(f.dirty),
+		next: "Review the changes with the agent before shipping."})
+	add(f.replies, mergeBlock{reason: "the agent's replies to PR comments are not posted yet", next: "Ask the agent to run hagos ship to post them."})
+	add(f.reviewDue, mergeBlock{reason: "a review is running or due"})
+	add(f.findings != "", mergeBlock{reason: "the last review found " + f.findings, next: "Ask the agent to address the findings."})
+
+	checksTold := pending || len(failed) > 0
+	return append(out, f.githubBlockers(checksTold)...)
+}
+
+// githubBlockers are the reasons in the PR's merge state. checksTold: the
+// checks are a reason already.
+func (f mergeFacts) githubBlockers(checksTold bool) []mergeBlock {
+	if f.pull.InMergeQueue {
+		return []mergeBlock{{reason: "it is in GitHub's merge queue"}}
+	}
+
 	state := config.FirstNonEmpty(f.pull.MergeStateStatus, "UNKNOWN")
-	return mergeBlock{reason: "GitHub cannot merge it yet (" + strings.ToLower(state) + ")",
-		next: "Check the merge requirements on GitHub.", after: githubBlockDelay}
+	clean := state == "CLEAN" || state == "HAS_HOOKS"
+	if clean && !f.needChecks {
+		return nil
+	}
+
+	var out []mergeBlock
+	switch state {
+	case "DIRTY":
+		out = append(out, mergeBlock{reason: "the PR has merge conflicts", next: "Ask the agent to resolve the conflicts."})
+	case "BEHIND":
+		out = append(out, mergeBlock{reason: "the PR is behind its base branch", next: "Ask the agent to merge the base branch and ship."})
+	}
+
+	// Without auto_fix_checks, the rollup can explain a GitHub block.
+	// It does not change what the watch merges.
+	if !checksTold {
+		switch rollup := f.pull.rollupState(); {
+		case rollup == "PENDING" || rollup == "EXPECTED":
+			out = append(out, mergeBlock{reason: "checks are still running"})
+		case rollup == "FAILURE" || rollup == "ERROR":
+			out = append(out, mergeBlock{reason: "PR checks failed", next: "Check the failures and ask the agent to fix them."})
+		case rollup != "SUCCESS" && f.needChecks:
+			out = append(out, mergeBlock{reason: "GitHub has no checks for the last commit, so nothing says it is green",
+				next: "Wait for them to start. If the repo has no checks, merge it on GitHub."})
+		}
+	}
+
+	if clean || len(out) > 0 || checksTold || f.pull.IsDraft {
+		return out
+	}
+	return []mergeBlock{f.pull.unexplainedBlock(state)}
+}
+
+// unexplainedBlock is why GitHub does not merge a PR with green checks and
+// no conflicts, as far as we can tell. Bots may still approve or resolve
+// by themselves, so the watch gives it time.
+func (p *ghPullFeedback) unexplainedBlock(state string) mergeBlock {
+	b := mergeBlock{after: githubBlockDelay}
+	open := p.openThreads()
+	switch {
+	case state == "UNKNOWN":
+		b.reason = "GitHub cannot merge it yet (it is still checking)"
+		b.next = "Wait a moment. If it stays like this, look at the PR on GitHub."
+	case p.ReviewDecision == "REVIEW_REQUIRED":
+		b.reason, b.next = "the PR needs an approving review", "Ask someone to review it on GitHub."
+	case p.ReviewDecision == "CHANGES_REQUESTED":
+		b.reason, b.next = "a reviewer asked for changes", "Ask the agent to make them, then ask for a new review."
+	case open > 0:
+		b.reason = "GitHub blocks it, and " + openThreadsText(open)
+		b.next = "Resolve what is done on GitHub."
+	default:
+		b.reason = "GitHub cannot merge it yet (" + strings.ToLower(state) + ")"
+		b.next = "Check the merge requirements on GitHub."
+	}
+	return b
+}
+
+// openThreads counts the review threads nobody has resolved.
+func (p *ghPullFeedback) openThreads() int {
+	n := 0
+	for _, th := range p.ReviewThreads.Nodes {
+		if !th.IsResolved {
+			n++
+		}
+	}
+	return n
+}
+
+func openThreadsText(n int) string {
+	if n == 1 {
+		return "1 review thread is not resolved"
+	}
+	return fmt.Sprintf("%d review threads are not resolved", n)
+}
+
+// checkNames names the checks. Anyone who runs a check picks its name.
+func checkNames(checks []ghCheck) string {
+	var names []string
+	for _, c := range checks {
+		name := config.FirstNonEmpty(c.Name, c.Context, "unnamed check")
+		names = append(names, config.Truncate(strings.Join(strings.Fields(name), " "), 60))
+	}
+	return shortList(names)
+}
+
+// shortList is the first 3 names, and how many more there are.
+func shortList(names []string) string {
+	if len(names) <= 3 {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:3], ", "), len(names)-3)
+}
+
+// readWorktree adds what git and Hagos' files say of the worktree. author
+// tells whether an agent works there, which auto review needs.
+func (f *mergeFacts) readWorktree(t *target, author bool) {
+	pr := f.pull.HeadRefOid
+	f.head, _ = git.RunCtx(t.path, "rev-parse", "HEAD")
+	if f.head != pr {
+		// Pushed by someone else when git does not know the PR's commit, or
+		// when HEAD is in it. After a rebase neither holds: HEAD is not pushed.
+		_, unknown := git.RunCtx(t.path, "cat-file", "-e", pr+"^{commit}")
+		_, notIn := git.RunCtx(t.path, "merge-base", "--is-ancestor", "HEAD", pr)
+		f.prAhead = unknown != nil || notIn == nil
+	}
+
+	f.dirty = changedFiles(t)
+	f.replies = len(pendingReplies(t.path)) > 0
+
+	st := loadAuto(t.path)
+	f.reviewDue = st.Pending || (t.cfg.AutoReview && author && st.ReviewedHead != f.head && st.Rounds < t.cfg.AutoRounds)
+	if state := reviewState(t, false); strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings") {
+		f.findings = state
+	}
 }
 
 // Per worktree path, only for prFeedback's goroutine (under feedbackRunning):
@@ -199,23 +319,18 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 	if w.mergeWaits(t.path, label, f.blocker()) {
 		return false
 	}
-	f.head, _ = git.RunCtx(t.path, "rev-parse", "HEAD")
-	if f.head != pull.HeadRefOid {
-		// Not an ancestor of HEAD (or not here at all): pushed by someone else.
-		_, err := git.RunCtx(t.path, "merge-base", "--is-ancestor", pull.HeadRefOid, "HEAD")
-		f.prAhead = err != nil
-	}
-	f.dirty = len(changedFiles(t)) > 0
-	f.replies = len(pendingReplies(t.path)) > 0
-	st := loadAuto(t.path)
-	f.reviewDue = st.Pending || (t.cfg.AutoReview && author != nil && st.ReviewedHead != f.head && st.Rounds < t.cfg.AutoRounds)
-	if state := reviewState(t, false); strings.HasSuffix(state, "finding") || strings.HasSuffix(state, "findings") {
-		f.findings = state
-	}
+	f.readWorktree(t, author != nil)
 	if w.mergeWaits(t.path, label, f.blocker()) {
 		return false
 	}
 	mergeWait.Delete(t.path)
+
+	merging.Lock()
+	defer merging.Unlock()
+	if markedForMerge(t.path) != url {
+		return false // you merged it on the phone just now
+	}
+
 	name := filepath.Base(t.path)
 	method, err := mergePR(t.path, url, pull)
 	if err != nil {
@@ -231,11 +346,19 @@ func (a *app) mergeIfSettled(t *target, label, url string, pull *ghPullFeedback,
 		}
 		return false
 	}
-	_ = git.RemoveIn(t.path, mergeFile)
-	forgetPRState(url, "MERGED")
+	forgetMerged(t.path, url)
 	fmt.Printf("%s  %s: merged %s (%s)\n", time.Now().Format("15:04:05"), label, url, method)
 	notify(label+": merged", url, "Glass", name)
 	return true
+}
+
+// merging lets one merge run at a time: the watch's, or the Merge button's.
+var merging sync.Mutex
+
+// forgetMerged removes what Hagos kept for the open PR at url, now merged.
+func forgetMerged(worktree, url string) {
+	_ = git.RemoveIn(worktree, mergeFile)
+	forgetPRState(url, "MERGED")
 }
 
 func (w mergeObservation) refused(path, reason string) {

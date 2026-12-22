@@ -83,14 +83,19 @@ type Deps struct {
 	ReadTaskJSON    func(worktree string) *fleet.EventTask
 	FindPR          func(path, branch string) *PRSummary
 	WaitingPR       func(path, branch, pane string) *PRSummary
-	LostWork        func(r *git.Repo, cfg config.Config) []string
-	StartDestroy    func(self, repo string, args []string, delay string) error
-	ShowPhotos      func(h mux.Mux, ag mux.Agent, rels []string)
-	EmitFailed      func(repo, text, errMsg string)
-	TryLockGC       func() bool
-	UnlockGC        func()
-	GCPlan          func() (remove, keep []GCItem)
-	GCRemove        func(path string) error
+	// MergeLook tells whether the PR of ag's branch can merge now, and
+	// Merge merges it when it can and its last commit is still head
+	// (merge.go). nil: no Merge button.
+	MergeLook    func(ag mux.Agent, r *git.Repo) (*MergeState, error)
+	Merge        func(ag mux.Agent, r *git.Repo, head string) (MergeResult, error)
+	LostWork     func(r *git.Repo, cfg config.Config) []string
+	StartDestroy func(self, repo string, args []string, delay string) error
+	ShowPhotos   func(h mux.Mux, ag mux.Agent, rels []string)
+	EmitFailed   func(repo, text, errMsg string)
+	TryLockGC    func() bool
+	UnlockGC     func()
+	GCPlan       func() (remove, keep []GCItem)
+	GCRemove     func(path string) error
 	// Messages reads what you and ag said to each other, from its newest
 	// session log, for the Chat tab: oldest first, at most a few hundred,
 	// and more is how many older ones were left out. The slice is the
@@ -282,6 +287,10 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("GET /api/agents/{pane}/messages", rm.onMachine(rm.handleMessages, fixed("messages")))
 	m.HandleFunc("GET /api/agents/{pane}/pr", rm.onMachine(rm.handlePR, fixed("pr")))
 	m.HandleFunc("GET /api/agents/{pane}/pr/file", rm.onMachine(rm.handlePRFile, fixed("pr/file")))
+	if rm.deps.MergeLook != nil && rm.deps.Merge != nil {
+		m.HandleFunc("GET /api/agents/{pane}/merge", rm.onMachine(rm.handleMergeState, fixed("merge")))
+		m.HandleFunc("POST /api/agents/{pane}/merge", rm.onMachine(rm.handleMerge, fixed("merge")))
+	}
 	m.HandleFunc("GET /api/agents/{pane}/upload/{name}", rm.onMachine(rm.handleUpload, func(r *http.Request) string {
 		return "upload/" + url.PathEscape(r.PathValue("name"))
 	}))

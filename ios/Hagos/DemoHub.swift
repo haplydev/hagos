@@ -69,7 +69,7 @@ nonisolated enum DemoHub {
            let prompt = loopPrompts[String(path.dropFirst("/api/loops/".count).dropLast("/prompt".count))] {
             return .json(["prompt": prompt])
         }
-        // api/agents/<pane>/screen, /messages, /pr and /commands.
+        // api/agents/<pane>/screen, /messages, /pr, /merge and /commands.
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         if parts.count == 5, parts[1] == "api", parts[2] == "agents",
            let agent = agents.first(where: { $0.pane == parts[3] }) {
@@ -85,6 +85,11 @@ nonisolated enum DemoHub {
             case "pr":
                 guard let pr = agent.pr else { return .text(404, "No pull request") }
                 return .json(pr)
+            case "merge":
+                guard let pr = agent.pr else { return .text(404, "No pull request") }
+                return .json(["number": pr["number"] ?? 0, "state": "open", "head": String(repeating: "0", count: 40),
+                              "base": "main", "method": "squash",
+                              "blocks": [["reason": "The PR needs an approving review.", "next": "Ask someone to review it on GitHub."]]])
             case "commands": return .json(["commands": [["name": "plan", "about": "Make a plan first"]]])
             default: break
             }

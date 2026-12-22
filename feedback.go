@@ -122,7 +122,7 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comment
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $n) {
       id number author { login } isDraft state headRefName
-      mergeable mergeStateStatus baseRefName headRefOid
+      mergeable mergeStateStatus baseRefName headRefOid reviewDecision isInMergeQueue
       repository { squashMergeAllowed rebaseMergeAllowed }
       commits(last: 1) @include(if: $rollup) { nodes { commit {
         oid statusCheckRollup { state contexts(first: 100, after: $endCursor) @include(if: $checks) {
@@ -133,8 +133,8 @@ const feedbackQuery = `query($owner: String!, $repo: String!, $n: Int!, $comment
           }
         } }
       } } }
-      reviewThreads(first: 100) @include(if: $comments) { nodes { isResolved path line originalLine
-        comments(first: 50) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } } } }
+      reviewThreads(first: 100) { nodes { isResolved path line originalLine
+        comments(first: 50) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } } } }
       reviews(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation state body url createdAt lastEditedAt } }
       comments(first: 100) @include(if: $comments) { nodes { databaseId author { login __typename } authorAssociation body url createdAt lastEditedAt } }
       timelineItems(itemTypes: [COMMENT_DELETED_EVENT], last: 50) @include(if: $comments) { nodes { ... on CommentDeletedEvent { createdAt deletedCommentAuthor { login __typename } } } }
@@ -194,12 +194,15 @@ type ghPullFeedback struct {
 	// threads resolved, no conflicts. BLOCKED, UNSTABLE, BEHIND, DIRTY, ...
 	// when not.
 	MergeStateStatus string `json:"mergeStateStatus"`
+	ReviewDecision   string `json:"reviewDecision"` // APPROVED, REVIEW_REQUIRED, CHANGES_REQUESTED, or "" when no review is needed
+	InMergeQueue     bool   `json:"isInMergeQueue"`
 	Repo             struct {
 		Squash bool `json:"squashMergeAllowed"`
 		Rebase bool `json:"rebaseMergeAllowed"`
 	} `json:"repository"`
-	BaseRefName   string `json:"baseRefName"`
-	HeadRefOid    string `json:"headRefOid"` // the PR's last commit
+	BaseRefName string `json:"baseRefName"`
+	HeadRefOid  string `json:"headRefOid"` // the PR's last commit
+	// Without comments asked for, the threads have none.
 	ReviewThreads struct {
 		Nodes []ghThread `json:"nodes"`
 	} `json:"reviewThreads"`

@@ -33,6 +33,7 @@ struct DemoHubTests {
             let path = "api/agents/\(pane.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)"
             #expect(get(path + "/screen").status == 200)
             #expect(get(path + "/pr").status == (agent["prNumber"] == nil ? 404 : 200))
+            #expect(get(path + "/merge").status == (agent["prNumber"] == nil ? 404 : 200))
             // The Chat tab: messages, or a note that the hub can not read them (Codex).
             let chat = try json(get(path + "/messages"))
             let messages = try #require(chat["messages"] as? [[String: Any]])
@@ -63,7 +64,7 @@ struct DemoHubTests {
     }
 
     @Test func changesAreRefused() {
-        for path in ["api/start", "api/drafts", "api/agents/w1%3Ap1/prompt", "api/agents/w1%3Ap1/destroy", "api/gc"] {
+        for path in ["api/start", "api/drafts", "api/agents/w1%3Ap1/prompt", "api/agents/w1%3Ap1/destroy", "api/agents/w3%3Ap1/merge", "api/gc"] {
             let answer = DemoHub.answer(method: "POST", url: URL(string: path, relativeTo: DemoHub.root)!.absoluteURL, page: page)
             #expect(answer.status == 403, "\(path)")
             #expect(String(decoding: answer.body, as: UTF8.self) == DemoHub.refusal)

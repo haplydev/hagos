@@ -74,7 +74,21 @@ It does not turn on GitHub's auto-merge: that merged as soon as the checks passe
 
 While a marked PR waits, the watch output (`hagos watch`) says why, each time the reason changes. When a merge fails, it tells you why, once; when GitHub refused, it tries again after the next push, and when GitHub did not answer, hit a rate limit or a timeout, or said to try again, at the next look. The PR stays open. With `auto_ship` too, the agent opens the PR and Hagos merges it without anyone looking at it, unless branch protection requires an approving review. For trusted npm upgrades, [Ripple](plugins.md#approve-trusted-ripple-upgrades) can supply that review using a separate GitHub account.
 
-The [phone app](local-names-and-phone.md#phone) shows stalled merges under **Needs you**. If someone clicks **Update branch** on GitHub, for example, the watch may find that the worktree needs to pull the new commits. It reports that as soon as it sees it. Running checks and reviews stay quiet. If GitHub blocks a merge without a clear reason, the watch waits until it sees the same block on the same commit for 15 minutes. The notice clears when work resumes or the PR closes. Restarting the watch resets the timer.
+The [phone app](local-names-and-phone.md#phone) shows stalled merges under **Needs you**. If someone clicks **Update branch** on GitHub, for example, the watch may find that the worktree needs to pull the new commits. It reports that as soon as it sees it. Running checks and reviews stay quiet. If GitHub blocks a merge for a missing review, an open review thread or no clear reason, the watch waits until it sees the same block on the same commit for 15 minutes. The notice clears when work resumes or the PR closes. Restarting the watch resets the timer.
+
+## Merge button
+
+The PR page of an agent in the [phone app](local-names-and-phone.md#phone) has a merge button, so you do not need GitHub's app to merge. It works without `auto_merge` and at any `autonomy` level: you merge, not Hagos. The button is on only when:
+
+- the checks on the PR's last commit are done and green on GitHub, also the ones that are not required. A commit with no checks does not count as green, so in a repo without checks you merge on GitHub;
+- GitHub can merge the PR: not a draft, no conflicts, not behind its base branch, and with the reviews its rules ask for;
+- no agent in the worktree works or waits for your answer, and no review runs or is due (`auto_review`);
+- the worktree has no uncommitted changes and no commits that are not pushed, and the PR has no commits the worktree lacks;
+- the agent's replies to PR comments are posted, and with `auto_pr_feedback` the agent has had every comment.
+
+When it is off, the page lists every reason, with the files or checks it is about and what to do. It looks again every 15 seconds while the page is open. Findings of the last review, a reviewer who asked for changes and open review threads do not turn the button off when GitHub's rules allow the merge. You see them before you merge.
+
+The button asks first. Then the machine the agent runs on checks everything again and runs `gh pr merge` for exactly the commit you saw, so a push in between stops it. It squashes when the repo allows that, else it rebases, and makes a merge commit only when the repo allows nothing else. With a merge queue, GitHub merges the PR later, and the app says so.
 
 ## Autonomy
 
