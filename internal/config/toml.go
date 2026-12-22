@@ -300,3 +300,110 @@ func keepSpace(h, repl string) string {
 	start, end := strings.Index(h, "["), strings.LastIndex(h, "]")+1
 	return h[:start] + repl + h[end:]
 }
+
+// Statements splits TOML text into its lines, but keeps a value that goes
+// over more lines (a multi-line string, an array) in one piece with the
+// key it belongs to. Joined with "\n" they are text again.
+func Statements(text string) []string {
+	strs := StringRanges(text)
+	var out []string
+	start, depth := 0, 0
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case InString(strs, i):
+		case c == '#':
+			if j := strings.IndexByte(text[i:], '\n'); j >= 0 {
+				i += j - 1
+			} else {
+				i = len(text)
+			}
+		case c == '[' || c == '{':
+			depth++
+		case c == ']' || c == '}':
+			depth = max(depth-1, 0)
+		case c == '\n' && depth == 0:
+			out = append(out, text[start:i])
+			start = i + 1
+		}
+	}
+	return append(out, text[start:])
+}
+
+// SetKeys sets keys in body: the key = value lines of one table, or of a
+// template's settings. set holds TOML values, like `"2h"` or `["09:00"]`,
+// by key; "" takes the key out. A key body has changes in place, so the
+// comments around it stay; a new key goes after the last one, before any
+// [table] in body.
+func SetKeys(body string, set [][2]string) string {
+	value := map[string]string{}
+	for _, kv := range set {
+		value[kv[0]] = kv[1]
+	}
+	var out []string
+	done := map[string]bool{}
+	at := -1 // where new keys go
+	parts := Statements(body)
+	for i, part := range parts {
+		trim := strings.TrimSpace(part)
+		if strings.HasPrefix(trim, "[") {
+			if at < 0 {
+				at = len(out)
+			}
+			out = append(out, parts[i:]...)
+			break
+		}
+		key, _, ok := strings.Cut(part, "=")
+		key = strings.TrimSpace(key)
+		v, change := value[key]
+		switch {
+		case !ok || strings.HasPrefix(trim, "#"):
+			out = append(out, part)
+			continue
+		case !change:
+			out = append(out, part)
+		case v == "":
+			done[key] = true
+			continue
+		default:
+			done[key] = true
+			out = append(out, key+" = "+v)
+		}
+		at = len(out)
+	}
+	if at < 0 {
+		at = len(out)
+		for at > 0 && strings.TrimSpace(out[at-1]) == "" {
+			at--
+		}
+	}
+	var add []string
+	for _, kv := range set {
+		if kv[1] != "" && !done[kv[0]] {
+			add = append(add, kv[0]+" = "+kv[1])
+			done[kv[0]] = true
+		}
+	}
+	return strings.Join(slices.Insert(out, at, add...), "\n")
+}
+
+// SetTableKeys sets keys in the [table] table of text, like SetKeys. A
+// table text does not have goes after [parent] and its subtables, or at
+// the end.
+func SetTableKeys(text, table, parent string, set [][2]string) string {
+	s, e, ok := TableBounds(text, table)
+	if !ok {
+		section := strings.TrimRight("["+table+"]\n"+SetKeys("", set), "\n")
+		if _, pe, ok := TableBounds(text, parent); ok {
+			if rest := text[pe:]; strings.TrimSpace(rest) != "" {
+				return text[:pe] + "\n\n" + section + rest
+			}
+			return text[:pe] + "\n\n" + section + "\n"
+		}
+		return ReplaceTable(text, table, section)
+	}
+	// The header match can take blank lines below it along.
+	sec := text[s:e]
+	h := HeaderLocs(sec)[0][1]
+	head, body := strings.TrimRight(sec[:h], "\n"), strings.TrimLeft(sec[h:], "\n")
+	return text[:s] + strings.TrimRight(head+"\n"+SetKeys(body, set), "\n") + text[e:]
+}

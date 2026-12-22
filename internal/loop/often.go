@@ -143,30 +143,12 @@ func setKeys(text string, lines, drop []string) (string, error) {
 		return "", fmt.Errorf("it must start with the settings between %s lines", config.FrontMatter)
 	}
 	var keep []string
-	skip := "" // the end of a value that goes over more lines
-	for line := range strings.SplitSeq(strings.TrimRight(front, "\n"), "\n") {
-		if front == "" {
-			break
-		}
-		if skip != "" {
-			if strings.Contains(line, skip) {
-				skip = ""
+	if front != "" {
+		for _, part := range config.Statements(strings.TrimRight(front, "\n")) {
+			key, _, ok := strings.Cut(part, "=")
+			if !ok || strings.HasPrefix(strings.TrimSpace(part), "#") || !slices.Contains(drop, strings.TrimSpace(key)) {
+				keep = append(keep, part)
 			}
-			continue
-		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok || !slices.Contains(drop, strings.TrimSpace(key)) {
-			keep = append(keep, line)
-			continue
-		}
-		value = strings.TrimSpace(value)
-		switch {
-		case strings.HasPrefix(value, `"""`) && strings.Count(value, `"""`) == 1:
-			skip = `"""`
-		case strings.HasPrefix(value, "'''") && strings.Count(value, "'''") == 1:
-			skip = "'''"
-		case strings.HasPrefix(value, "[") && !strings.Contains(value, "]"):
-			skip = "]"
 		}
 	}
 	// Before any [table]: a key after one would be in it.

@@ -43,6 +43,20 @@ export interface Loop {
   model?: string;
   effort?: string;
 }
+// LoopSettings is what the loop editor gets for a repo's loop (your
+// keys and what it has without them) or a template (its keys and prompt).
+export interface LoopSettings {
+  file: string;
+  mine: Record<string, unknown>;
+  inherited?: Record<string, unknown>;
+  on?: boolean;
+  template?: string;
+  prompt_file?: string;
+  repo_harness?: string;
+  default_machine?: string;
+  prompt?: string;
+  used_by?: string[];
+}
 // Once is a loop to run once: a configured loop (loop), a template
 // (template), or the draft of a new template, saved first (draft).
 export interface Once {
