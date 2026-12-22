@@ -299,7 +299,7 @@ func TestChatMessagesCodex(t *testing.T) {
 	setup := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /work\n..."},{"type":"input_text","text":"<environment_context>...</environment_context>"}]}}
 {"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"instructions"}]}}
 `
-	first := meta + setup + `{"timestamp":"2026-12-22T10:00:00.123Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix it"},{"type":"input_image","image_url":"data:..."},{"type":"input_text","text":"please"}]}}
+	first := meta + setup + `{"timestamp":"2026-12-22T10:00:00.123Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix it"},{"type":"input_text","text":"<image name=[Image #1] path=\"/tmp/pasted.png\">"},{"type":"input_image","image_url":"data:..."},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"please"}]}}
 {"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"fix it"},{"type":"text","text":"please"}]}}}
 {"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"private"}]}}
 {"type":"response_item","payload":{"type":"function_call_output","output":"text"}}
@@ -350,6 +350,26 @@ not JSON
 	}
 	if !msgs[1].Progress || msgs[2].Progress {
 		t.Errorf("progress flags: %v", msgs)
+	}
+}
+
+// Codex puts shell output and the labels around pasted images into
+// user-role messages. Check image labels even with user provenance.
+func TestChatCodexUserBlocks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	writeLines(t, path,
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<user_shell_command>\n<command>pwd</command>\n<result>/tmp</result>\n</user_shell_command>"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #12]>"},{"type":"input_image","image_url":"data:..."},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"like this"}],"internal_chat_message_metadata_passthrough":{"content_item_metadata":[{"provenance":{"type":"user"}},{"provenance":{"type":"user"}},{"provenance":{"type":"user"}},{"provenance":{"type":"user"}}]}}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"like this"}]}}}`,
+		// Literal tags in a conversation about markup are still text.
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"</image>"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"<image name=[Image #1]>"}]}}`)
+
+	var chat chatLog
+	codexReadLogFrom(path, 0, chat.add)
+
+	if got := chatTexts(chat.msgs); got != "you: like this | you: </image> | agent: <image name=[Image #1]>" {
+		t.Errorf("messages = %q", got)
 	}
 }
 

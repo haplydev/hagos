@@ -209,6 +209,17 @@ func (m codexMessage) chatText() logMessage {
 			if block.Type != "input_text" && block.Type != "text" {
 				continue
 			}
+			// The response item wraps a pasted image in text labels,
+			// sometimes including a local path. The event omits them.
+			// Check the neighboring block so literal tags stay visible.
+			if text == "</image>" && i > 0 && m.Content[i-1].Type == "input_image" {
+				continue
+			}
+			if strings.HasPrefix(text, "<image name=[Image #") && strings.HasSuffix(text, ">") &&
+				i+1 < len(m.Content) && m.Content[i+1].Type == "input_image" {
+				continue
+			}
+
 			// The model also receives AGENTS.md and harness context as
 			// user input. Older logs lack provenance, but mark these
 			// blocks in the text itself.
@@ -218,6 +229,7 @@ func (m codexMessage) chatText() logMessage {
 				}
 			} else if strings.HasPrefix(text, "# AGENTS.md instructions") ||
 				strings.HasPrefix(text, "<environment_context>") ||
+				strings.HasPrefix(text, "<user_shell_command>") ||
 				strings.HasPrefix(text, "<turn_aborted>") ||
 				strings.HasPrefix(text, "<subagent_notification>") ||
 				strings.HasPrefix(text, "<skill>") {
