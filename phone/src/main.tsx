@@ -86,7 +86,7 @@ import {
   type Option,
 } from './ui';
 import { UsageSection, useUsage } from './usage';
-import { HomePane, useShortcuts } from './wide';
+import { HomePane, SideEdge, useShortcuts } from './wide';
 
 // The filters on the dashboard. The CSS variables come from style.css,
 // and eink.css sets its own.
@@ -278,7 +278,7 @@ function App({
   const visible = useVisible();
   const hub = useHubName();
   const keyboard = useViewport();
-  const { wide, roomy } = useRoom();
+  const { wide, roomy, side: sideChosen, chooseSide } = useRoom();
   const side = useRef<HTMLElement>(null);
   // Only the iOS app and a Home Screen app lack a native back gesture.
   const swipeBack = useIsStandalone() || !!bridge;
@@ -639,6 +639,7 @@ function App({
             {dashboard}
           </aside>
         )}
+        {wide && <SideEdge chosen={sideChosen} choose={chooseSide} />}
         <MobileNavigationStack
           className="navigation"
           views={views}
