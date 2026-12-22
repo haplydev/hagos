@@ -219,12 +219,24 @@ type Listener struct {
 	Ports []int
 }
 
-// runOutput runs a command and gives its standard output, so that share and
-// dev cannot hang on it. Tests replace it.
+// outputTimeout is how long runOutput waits. Tests make it shorter.
+var outputTimeout = 15 * time.Second
+
+// runOutput runs a command and gives its standard output, so that share, dev
+// and destroy cannot hang on it. After a timeout the error is a
+// context.DeadlineExceeded, and the output may be cut off anywhere. Tests
+// replace it.
 var runOutput = func(name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), outputTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).Output()
+
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second // a child that holds the output open does not keep us waiting
+	out, err := cmd.Output()
+	if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("no answer in %s: %w", outputTimeout, ctx.Err())
+	}
+	return out, err
 }
 
 // portsByPID maps a process ID to the TCP ports it listens on.

@@ -1,9 +1,10 @@
 package devenv
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -32,10 +33,15 @@ func sharedDaemon(argv []string) bool {
 
 // StopProcessesIn sends SIGTERM (then SIGKILL) to processes whose working
 // directory is dir or below it. Shared daemons and their own helpers are
-// left running (spared). When the process table cannot be
-// read, nothing is stopped and err says why.
+// left running (spared). When the working folders or the process table cannot
+// be read, nothing is stopped and err says why.
 func StopProcessesIn(dir string) (stopped, spared int, err error) {
-	inside := insideDir(dir, processCwds())
+	cwds, err := processCwds()
+	if err != nil {
+		return 0, 0, fmt.Errorf("could not see which processes run in the worktree, so none are stopped (stop them yourself if needed): %w", err)
+	}
+
+	inside := insideDir(dir, cwds)
 	if len(inside) == 0 {
 		return 0, 0, nil // no ps or /proc walk when nothing runs there
 	}
@@ -135,21 +141,30 @@ func stopProcesses(pids []int) {
 }
 
 // processCwds maps each of your processes to its working folder.
-func processCwds() map[int]string {
+func processCwds() (map[int]string, error) {
 	if onLinux() {
-		return procCwds()
+		return procCwds(), nil
 	}
-	out, err := exec.Command("lsof", "-d", "cwd", "-Fpn").Output()
-	if err != nil && len(out) == 0 {
-		return nil
+	return macCwds()
+}
+
+// macCwds is processCwds for macOS. lsof can end with an error and still
+// have listed the processes, so then its output counts. Not after a timeout:
+// the list may stop in the middle of a folder, and /r/fix-2 cut off to /r/fix
+// is another worktree.
+func macCwds() (map[int]string, error) {
+	out, err := runOutput("lsof", "-d", "cwd", "-Fpn")
+	if err != nil && (len(out) == 0 || errors.Is(err, context.DeadlineExceeded)) {
+		return nil, fmt.Errorf("lsof: %w", err)
 	}
+
 	cwds := map[int]string{}
 	for pid, cwd := range parseLsofCwds(out) {
 		if n, err := strconv.Atoi(pid); err == nil {
 			cwds[n] = cwd
 		}
 	}
-	return cwds
+	return cwds, nil
 }
 
 // processTable reads the parent and arguments of every process: from
@@ -160,13 +175,18 @@ func readProcessTable() (map[int]proc, error) {
 	if onLinux() {
 		return procTable()
 	}
+	return macProcessTable()
+}
+
+// macProcessTable is processTable for macOS.
+func macProcessTable() (map[int]proc, error) {
 	// comm is argv[0] whole, also with spaces in it; args is the command
 	// line, which starts with it.
-	comm, err := exec.Command("ps", "-axww", "-o", "pid=,ppid=,comm=").Output()
+	comm, err := runOutput("ps", "-axww", "-o", "pid=,ppid=,comm=")
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
-	args, err := exec.Command("ps", "-axww", "-o", "pid=,args=").Output()
+	args, err := runOutput("ps", "-axww", "-o", "pid=,args=")
 	if err != nil {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
