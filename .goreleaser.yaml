@@ -28,7 +28,7 @@ before:
 builds:
   - &build
     id: hagos
-    main: .
+    main: ./cmd/hagos
     binary: hagos
     goos: [darwin]
     goarch: [arm64, amd64]

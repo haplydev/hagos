@@ -23,7 +23,7 @@ func TestGitNetworkCallsHaveTimeout(t *testing.T) {
 		"fetch": true, "push": true, "pull": true, "ls-remote": true, "clone": true, // network
 		"merge": true, "rebase": true, "commit": true, "cherry-pick": true, "am": true, // hooks
 	}
-	out, err := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.go").Output()
+	out, err := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":/*.go").Output()
 	if err != nil {
 		t.Skipf("not a git checkout: %v", err)
 	}

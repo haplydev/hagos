@@ -140,6 +140,8 @@ See [`examples/config.toml`](examples/config.toml) for a full commented configur
 
 ## Development
 
+The `hagos` command is in `cmd/hagos/`, the packages it uses in `internal/`, and the plugins in `plugins/`.
+
 ```sh
 make test    # run all Go tests
 make fmt     # format all Go files

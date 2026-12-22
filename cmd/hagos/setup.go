@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/haplydev/hagos"
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/usage"
 )
@@ -22,17 +22,7 @@ import (
 // services again with this build. make install runs it; after brew install
 // and brew upgrade you run it, as Homebrew only puts the programs in place.
 
-// The Claude Code mods (claude-plugin/): every session draws reviews as a
-// card (hagos-review) and uploaded photos under the prompt that names them
-// (hagos-photos), and in a worktree /hagos destroy runs hagos destroy
-// without the model (hagos-destroy). Not the tests, and not the types
-// folder, which is made on your machine for the editor.
-//
-//go:embed claude-plugin/.claude-plugin/marketplace.json claude-plugin/*/.claude-plugin/plugin.json
-//go:embed claude-plugin/*/hooks claude-plugin/*/README.md claude-plugin/*/tsconfig.json
-var claudeMods embed.FS
-
-// claudeModNames are the mods in claudeMods, as Claude Code names them.
+// claudeModNames are the mods in hagos.ClaudeMods, as Claude Code names them.
 var claudeModNames = []string{"hagos-review", "hagos-photos", "hagos-destroy"}
 
 func setupCmd(args []string) error {
@@ -89,7 +79,7 @@ func setupHerdrOnMac() error {
 	if err := os.MkdirAll(filepath.Dir(example), 0o755); err != nil {
 		return err
 	}
-	if err := config.WriteFileAtomic(example, []byte(herdrConfigExample), 0o644); err != nil {
+	if err := config.WriteFileAtomic(example, []byte(hagos.HerdrConfigExample), 0o644); err != nil {
 		return err
 	}
 	cfg, err := os.ReadFile(filepath.Join(dir, "config.toml"))
@@ -181,11 +171,11 @@ func writeClaudeMods(dir string) error {
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	err = fs.WalkDir(claudeMods, "claude-plugin", func(path string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(hagos.ClaudeMods, "claude-plugin", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		data, err := claudeMods.ReadFile(path)
+		data, err := hagos.ClaudeMods.ReadFile(path)
 		if err != nil {
 			return err
 		}

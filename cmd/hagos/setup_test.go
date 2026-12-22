@@ -8,13 +8,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/haplydev/hagos"
 )
 
 // The mods Claude Code installs come with the binary (a Homebrew install
 // has no checkout): each with its plugin.json and hooks, and no tests.
 func TestClaudeModsEmbedded(t *testing.T) {
 	var files []string
-	_ = fs.WalkDir(claudeMods, ".", func(path string, d fs.DirEntry, err error) error {
+	_ = fs.WalkDir(hagos.ClaudeMods, ".", func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
 			files = append(files, path)
 		}
@@ -35,7 +37,7 @@ func TestClaudeModsEmbedded(t *testing.T) {
 		}
 	}
 	// Every mod the marketplace names is one we install.
-	market, _ := claudeMods.ReadFile("claude-plugin/.claude-plugin/marketplace.json")
+	market, _ := hagos.ClaudeMods.ReadFile("claude-plugin/.claude-plugin/marketplace.json")
 	for _, m := range claudeModNames {
 		if !strings.Contains(string(market), `"`+m+`"`) {
 			t.Errorf("marketplace.json does not name %s", m)
@@ -60,7 +62,7 @@ func TestWriteClaudeMods(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "hagos-old")); !os.IsNotExist(err) {
 		t.Errorf("an old file is still there: %v", err)
 	}
-	want, _ := claudeMods.ReadFile("claude-plugin/hagos-review/hooks/hooks.json")
+	want, _ := hagos.ClaudeMods.ReadFile("claude-plugin/hagos-review/hooks/hooks.json")
 	if got, err := os.ReadFile(filepath.Join(dir, "hagos-review", "hooks", "hooks.json")); err != nil || string(got) != string(want) {
 		t.Errorf("hooks.json = %q, %v", got, err)
 	}

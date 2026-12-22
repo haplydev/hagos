@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,12 +14,10 @@ import (
 	"time"
 
 	"github.com/BurntSushi/toml"
+	"github.com/haplydev/hagos"
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
 )
-
-//go:embed examples/config.toml
-var exampleConfig string
 
 // configInit asks Claude to study a repo and draft its hagos config, checks
 // the draft, shows it and (after a yes) writes it: as [repos.<name>] in the
@@ -286,7 +283,7 @@ Configs this user already has for other repos (follow their style where it fits)
 Study this repo: how dependencies are installed, how the dev server is started, which ports it listens on and where they are set (env files, mise.toml/mise.*.toml, package.json, docker-compose files, Caddyfile, Procfile, mprocs.yaml, Makefile, justfile, bin/ scripts, README, AGENTS.md, CLAUDE.md), which settings a second copy needs to run next to the first, and which database it uses. Look for existing worktree scripts in the repo and match their scheme. Only use commands and files that exist. Shared services (one Postgres, Redis, RabbitMQ) stay shared: do not move their ports. Never copy secret values into the config.
 
 Answer with only one TOML block for [repos.%[1]s] and its sub-tables ([repos.%[1]s.ports], [repos.%[1]s.env], [repos.%[1]s.files]). Put a short comment above each non-obvious choice saying why. Leave out keys where the default is right.%[5]s`,
-		r.Name, r.Primary, exampleConfig, examples, start)
+		r.Name, r.Primary, hagos.ExampleConfig, examples, start)
 }
 
 // askClaude runs Claude read-only in the repo and returns its answer. It

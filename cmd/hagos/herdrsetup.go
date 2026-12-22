@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/haplydev/hagos"
 	"github.com/haplydev/hagos/internal/config"
 )
 
@@ -18,21 +18,12 @@ import (
 // them too: Herdr runs the tab bar's command entries on the server, so the
 // PR link of a workspace on a machine comes from that machine.
 
-//go:embed herdr/hagos-pr-status.sh
-var herdrPRStatusScript []byte
-
-//go:embed herdr/hagos-destroy.sh
-var herdrDestroyScript []byte
-
-//go:embed herdr/config.toml
-var herdrConfigExample string
-
 // machineHerdrConfig is herdr/config.toml for a machine of the fleet: from
 // its [ui] on, without the key that opens the PR in a browser, which a
 // machine without a screen cannot do.
 func machineHerdrConfig() string {
 	// The header's comment names [ui] too: the table starts on its own line.
-	s := herdrConfigExample[strings.Index(herdrConfigExample, "\n[ui]\n")+1:]
+	s := hagos.HerdrConfigExample[strings.Index(hagos.HerdrConfigExample, "\n[ui]\n")+1:]
 	var out []string
 	for block := range strings.SplitSeq(s, "\n\n") {
 		if strings.Contains(block, "gh pr view --web") {
@@ -83,7 +74,7 @@ func writeHerdrScripts() (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	for name, data := range map[string][]byte{"hagos-pr-status.sh": herdrPRStatusScript, "hagos-destroy.sh": herdrDestroyScript} {
+	for name, data := range map[string][]byte{"hagos-pr-status.sh": hagos.HerdrPRStatusScript, "hagos-destroy.sh": hagos.HerdrDestroyScript} {
 		path := filepath.Join(dir, name)
 		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) {
 			continue

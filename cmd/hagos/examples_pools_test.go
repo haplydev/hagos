@@ -48,7 +48,7 @@ esac
 	if err := os.WriteFile(filepath.Join(dir, "fly"), []byte(fly), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("sh", "examples/pools/fly.sh", "destroy")
+	cmd := exec.Command("sh", "../../examples/pools/fly.sh", "destroy")
 	cmd.Env = append([]string{
 		"PATH=" + dir + string(os.PathListSeparator) + os.Getenv("PATH"),
 		"FLY_APP=pool-app", "HAGOS_NAME=fly-abc123", "HAGOS_POOL=fly",
@@ -108,7 +108,7 @@ func TestFlyPoolDestroy(t *testing.T) {
 }
 
 func TestFlyPoolNeedsApp(t *testing.T) {
-	cmd := exec.Command("sh", "examples/pools/fly.sh", "destroy")
+	cmd := exec.Command("sh", "../../examples/pools/fly.sh", "destroy")
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HAGOS_NAME=fly-abc123"}
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "FLY_APP") {
@@ -195,7 +195,7 @@ func TestModalPoolDestroy(t *testing.T) {
 			}
 			log := filepath.Join(dir, "log")
 			// python3 itself, not uv: no download, and the fake modal is found.
-			cmd := exec.Command(python, "examples/pools/modal-pool.py", "destroy")
+			cmd := exec.Command(python, "../../examples/pools/modal-pool.py", "destroy")
 			cmd.Env = append([]string{
 				"PATH=" + os.Getenv("PATH"), "PYTHONPATH=" + dir, "FAKE_LOG=" + log,
 				"FAKE_SANDBOXES=" + tc.sandboxes, "HAGOS_NAME=modal-abc123", "HAGOS_POOL=modal",

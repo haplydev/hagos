@@ -8,7 +8,7 @@ install: dist
 	@# Build next to the target and move it into place: overwriting a binary in
 	@# place makes macOS kill the new one (OS_REASON_CODESIGNING).
 	@mkdir -p $(HOME)/.local/bin
-	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.hagos.new .
+	go build -ldflags "$(LDFLAGS)" -o $(HOME)/.local/bin/.hagos.new ./cmd/hagos
 	@# Plugins (docs/plugins-plan.md). They only run when the config names them.
 	@for p in $(PLUGINS); do \
 		echo "go build ./plugins/$$p"; \
@@ -50,7 +50,7 @@ install: dist
 dist:
 	@mkdir -p $(DIST)
 	@for p in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64; do \
-		GOOS=$${p%/*} GOARCH=$${p#*/} CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(DIST)/hagos-$${p%/*}-$${p#*/} . || exit 1; \
+		GOOS=$${p%/*} GOARCH=$${p#*/} CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o $(DIST)/hagos-$${p%/*}-$${p#*/} ./cmd/hagos || exit 1; \
 	done
 
 # What a release has besides the Mac builds GoReleaser makes: Hagos for a
@@ -60,9 +60,9 @@ RELEASE_EXTRAS := build/release
 release-extras:
 	@rm -rf $(RELEASE_EXTRAS) && mkdir -p $(RELEASE_EXTRAS)/dist $(RELEASE_EXTRAS)/completions
 	@for a in amd64 arm64; do \
-		GOOS=linux GOARCH=$$a CGO_ENABLED=0 go build -trimpath -ldflags "-s -w $(LDFLAGS)" -o $(RELEASE_EXTRAS)/dist/hagos-linux-$$a . || exit 1; \
+		GOOS=linux GOARCH=$$a CGO_ENABLED=0 go build -trimpath -ldflags "-s -w $(LDFLAGS)" -o $(RELEASE_EXTRAS)/dist/hagos-linux-$$a ./cmd/hagos || exit 1; \
 	done
-	go run . completion zsh > $(RELEASE_EXTRAS)/completions/_hagos
+	go run ./cmd/hagos completion zsh > $(RELEASE_EXTRAS)/completions/_hagos
 
 # The Mac app for a release, for both CPUs: build/app/Hagos.zip, which
 # GoReleaser adds to the release for the hagos-app cask. release.yml builds it on a Mac
