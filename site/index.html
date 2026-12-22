@@ -183,7 +183,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 
 /* The frame around a screen. The app screens are pictures of the real phone
    app (make phone-shots); JS adds the status bar, or the lock screen's clock. */
-.phone { --width: 276; width: calc(var(--width) * 1px); flex: none; padding: 8px; border-radius: 16% / 7.6%; border: 1px solid #555c66; background: var(--edge); box-shadow: inset 0 0 0 2px #272c33, 0 12px 24px #06080b26; }
+.phone { width: 276px; flex: none; padding: 8px; border-radius: 16% / 7.6%; border: 1px solid #555c66; background: var(--edge); box-shadow: inset 0 0 0 2px #272c33, 0 12px 24px #06080b26; }
 .phone .scr { container-type: inline-size; position: relative; aspect-ratio: 393 / 852; border-radius: 14% / 6.6%; overflow: hidden; color: #000; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: normal; }
 .phone .shot { display: block; width: 100%; height: 100%; background: #f4f5f7; }
 .phone .status { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 0 7.5cqw 0 10cqw; height: 15cqw; font-size: 4.3cqw; font-weight: 650; }
@@ -442,7 +442,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .strip-nav button:first-child svg { transform: scaleX(-1); }
 .strip { --edge-space: max(24px, calc(50vw - 546px)); display: flex; gap: 36px; margin: 28px calc(50% - 50vw) 0; padding: 4px var(--edge-space) 26px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: var(--edge-space); }
 .strip:focus-visible { outline-offset: -2px; }
-.strip figure { flex: none; width: 276px; margin: 0; scroll-snap-align: start; }
+.strip figure { flex: none; width: min-content; margin: 0; scroll-snap-align: start; }
 .strip figcaption { margin-top: 20px; font-size: 15px; color: var(--on-board); }
 .strip figcaption b { display: block; margin-bottom: 4px; font: 650 19px/1.3 var(--sans); letter-spacing: -.03em; color: var(--track); }
 .dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 32px; margin-top: 44px; }
@@ -788,10 +788,10 @@ footer .r a:hover { color: var(--amber); }
     <h2>You take a few steps. Agents take the rest.</h2>
     <p class="sub">Pick a workflow and go through it step by step. The orange steps are yours.</p>
     <div class="flow-tabs" role="group" aria-label="Pick a workflow">
-      <button aria-pressed="true" data-flow="bug">Fix a bug from your phone<small>From a photo to a merged PR</small></button>
-      <button aria-pressed="false" data-flow="error">Catch an error in production<small>From Sentry to a checked deploy</small></button>
-      <button aria-pressed="false" data-flow="designs">Compare three designs<small>Try them live, keep the best</small></button>
-      <button aria-pressed="false" data-flow="night">Work while you sleep<small>A loop at night, a summary at 07:00</small></button>
+      <button aria-pressed="true" aria-controls="flow-bug">Fix a bug from your phone<small>From a photo to a merged PR</small></button>
+      <button aria-pressed="false" aria-controls="flow-error">Catch an error in production<small>From Sentry to a checked deploy</small></button>
+      <button aria-pressed="false" aria-controls="flow-designs">Compare three designs<small>Try them live, keep the best</small></button>
+      <button aria-pressed="false" aria-controls="flow-night">Work while you sleep<small>A loop at night, a summary at 07:00</small></button>
     </div>
 
     <ol class="flow" id="flow-bug" aria-label="Fix a bug from your phone">
@@ -882,7 +882,7 @@ auto_fix_checks  = <span class="c-y">true</span></pre></div>
         <div class="view">
           <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — sentry-myapp-js-19e</span></div>
 <pre class="term"><span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos feedback)
-  <span class="c-f">⎿</span>  2 new comments on #417
+  <span class="c-f">⎿</span>  # Comments on <span class="c-b">https://github.com/acme/myapp/pull/417</span>
 <span class="c-g">⏺</span> Fixed both, and wrote my replies.
 <span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos ship)
   <span class="c-f">⎿</span>  Pushed. The PR is already open: <span class="c-b">https://github.com/acme/myapp/pull/417</span>
@@ -1875,9 +1875,11 @@ onView($("#screens .stage"), async () => {
   }
 
   flows.forEach(flow => {
+    const steps = [...flow.children];
+
     // The line from each step to the next: straight on the same side, a
     // curve when the work changes hands.
-    const steps = [...flow.children], side = li => li.matches(".you") ? 0 : 100;
+    const side = li => li.matches(".you") ? 0 : 100;
     steps.slice(0, -1).forEach((li, i) => {
       const from = side(li), to = side(steps[i + 1]);
       li.querySelector("button").insertAdjacentHTML("afterbegin", `<svg class="rail" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M${from} 0C${from} 60 ${to} 40 ${to} 100"/></svg>`);
@@ -1889,8 +1891,11 @@ onView($("#screens .stage"), async () => {
       const li = e.target.closest("button")?.parentElement;
       if (!li) return;
       walk.stop = true;
+
+      // The step above may close: keep this one where you tapped it.
+      const top = li.getBoundingClientRect().top;
       openStep(flow, steps.indexOf(li));
-      if (!wide.matches) li.scrollIntoView({ block: "nearest" });
+      scrollBy({ top: li.getBoundingClientRect().top - top, behavior: "instant" });
     });
   });
 
@@ -2138,7 +2143,7 @@ onView($("#talkTerm"), () => {
     "",
     ...from("People left comments on your pull request…", "the watch service"),
     run("hagos feedback"),
-    out("2 new comments on #412"),
+    out(`# Comments on <span class="c-b">https://github.com/acme/myapp/pull/412</span>`),
     say("Fixed both, and wrote my replies."),
     run("hagos ship"),
     out(`Pushed. The PR is already open: <span class="c-b">https://github.com/acme/myapp/pull/412</span>`),

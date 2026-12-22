@@ -89,3 +89,20 @@ func TestSiteWorkflows(t *testing.T) {
     }
   `+mobileEnd, "--window-size=1200,900", "--force-prefers-reduced-motion")
 }
+
+// On a narrow window the picture opens under its step, so the step you tap
+// must not move when the one above it closes.
+func TestSiteWorkflowsNarrow(t *testing.T) {
+	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
+    const steps = Array.from(document.querySelectorAll("#flow-bug > li"));
+    check(steps[0].querySelector(".view").getBoundingClientRect().top >= steps[0].querySelector("button").getBoundingClientRect().bottom, "the picture is not under its step");
+
+    const step = steps[3], button = step.querySelector("button");
+    button.scrollIntoView({ block: "center", behavior: "instant" });
+    const before = button.getBoundingClientRect().top;
+    button.click();
+    await new Promise(done => setTimeout(done, 200));
+    const after = button.getBoundingClientRect().top;
+    check(step.matches(".on") && Math.abs(after - before) < 2, "the step moved from " + before + " to " + after);
+  `+mobileEnd, "--window-size=500,900", "--force-prefers-reduced-motion")
+}

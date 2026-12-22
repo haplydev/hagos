@@ -8,10 +8,11 @@ import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promi
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { answer, checkoutPage, now, pages } from './hub.mjs';
 
-const root = new URL('../../', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const chromePath =
   process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
@@ -199,7 +200,6 @@ async function takeShot(chrome, { url, width, height, inset, before, code, forma
     await tab('Page.addScriptToEvaluateOnNewDocument', { source: before });
   }
   await tab('Page.navigate', { url });
-
   const { exceptionDetails } = await tab('Runtime.evaluate', {
     expression: `(async () => {
       while (!location.href.startsWith('http') || document.readyState !== 'complete') {
@@ -215,6 +215,7 @@ async function takeShot(chrome, { url, width, height, inset, before, code, forma
   if (exceptionDetails) {
     throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
   }
+
   const { data } = await tab('Page.captureScreenshot', format);
   await chrome.send('Target.disposeBrowserContext', { browserContextId });
   return Buffer.from(data, 'base64');
