@@ -19,6 +19,8 @@
 
 Give Hagos an issue or describe what you want to build. It coordinates your coding agents and lets you answer their questions from your Mac or phone. You choose how far they go on their own, from drafting a plan to merging a pull request.
 
+[Watch the Mac and iPhone demo (24 seconds)](https://github.com/user-attachments/assets/c039fe6c-2ecf-41a2-b8b5-1f70b76ff7ac)
+
 <table>
   <tr>
     <td width="33%">🌳 <b>Separate Git worktrees</b><br>from an issue ID, URL or plain text</td>
