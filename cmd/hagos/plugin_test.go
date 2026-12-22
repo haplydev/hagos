@@ -809,11 +809,11 @@ func TestPluginRowsNoHints(t *testing.T) {
 
 // TestBundledPlugins keeps the list in step with plugins/ and the Makefile.
 func TestBundledPlugins(t *testing.T) {
-	entries, err := os.ReadDir("plugins")
+	entries, err := os.ReadDir("../../plugins")
 	if err != nil {
 		t.Fatal(err)
 	}
-	makefile, err := os.ReadFile("Makefile")
+	makefile, err := os.ReadFile("../../Makefile")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -823,13 +823,13 @@ func TestBundledPlugins(t *testing.T) {
 			makePlugins = strings.Fields(list)
 		}
 	}
-	release, err := os.ReadFile(".goreleaser.yaml")
+	release, err := os.ReadFile("../../.goreleaser.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	dirs := map[string]bool{}
 	for _, e := range entries {
-		if _, err := os.Stat(filepath.Join("plugins", e.Name(), "main.go")); e.IsDir() && err == nil {
+		if _, err := os.Stat(filepath.Join("../../plugins", e.Name(), "main.go")); e.IsDir() && err == nil {
 			dirs[e.Name()] = true
 		}
 	}

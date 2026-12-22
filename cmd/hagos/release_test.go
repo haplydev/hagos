@@ -20,7 +20,7 @@ func TestReleaseTag(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	script, err := filepath.Abs(".github/release-tag")
+	script, err := filepath.Abs("../../.github/release-tag")
 	if err != nil {
 		t.Fatal(err)
 	}

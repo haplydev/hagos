@@ -19,6 +19,8 @@ Run `make check` before you push or run `hagos ship`. It runs the same Go checks
 
 ## Notes on this repo
 
+- The `hagos` command is in `cmd/hagos/`. Go files named here without a folder are there. The only Go file in the root is `embed.go`. It holds the files from the repo that are built into the command, as `go:embed` cannot read `../`.
+- Tests run in their package's folder. A test that reads the repo needs `../../` (`:/` for `git ls-files`), or it checks only that folder and still passes.
 - The website is https://hagos.dev. Its files are in `site/`.
 - `internal/config/site_test.go` and `internal/harness/site_test.go` check text in `site/index.html` against the code (autonomy, harnesses). Change the site and the code together. Quick run: `go test ./internal/config ./internal/harness -run TestSite`.
 - The terminal demos in `site/index.html` copy real output lines (from `ship.go`, `feedback.go`, `manage.go`, `loop.go`, `dev.go`, `gc.go`, and plugin output like `plugins/digest/digest.go`). Copy from the `fmt.Printf`, do not write your own. `TestSiteDemoOutput` checks only lines that start like `Opened`, `Queued` or `Kept`; check the rest by hand.

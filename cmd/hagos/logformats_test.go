@@ -13,7 +13,7 @@ import (
 // The sample logs of each harness are in internal/usage/testdata. last_reply
 // and hagos prompt read the agent's answer from them.
 func fixture(name ...string) string {
-	return filepath.Join(append([]string{"internal", "usage", "testdata"}, name...)...)
+	return filepath.Join(append([]string{"..", "..", "internal", "usage", "testdata"}, name...)...)
 }
 
 func agyFixture(name string) string {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/BurntSushi/toml"
+	"github.com/haplydev/hagos"
 )
 
 func TestMachineHerdrConfig(t *testing.T) {
@@ -44,7 +45,7 @@ func TestSetupHerdr(t *testing.T) {
 	if err := setupHerdr(); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string][]byte{"hagos-pr-status.sh": herdrPRStatusScript, "hagos-destroy.sh": herdrDestroyScript} {
+	for name, want := range map[string][]byte{"hagos-pr-status.sh": hagos.HerdrPRStatusScript, "hagos-destroy.sh": hagos.HerdrDestroyScript} {
 		info, err := os.Stat(filepath.Join(dir, name))
 		got, _ := os.ReadFile(filepath.Join(dir, name))
 		if err != nil || info.Mode()&0o111 == 0 || !bytes.Equal(got, want) {
@@ -81,7 +82,7 @@ func TestSetupHerdr(t *testing.T) {
 	if out := captureStdout(t, func() { _ = setupHerdr() }); out != "" {
 		t.Errorf("hint for a config that has both: %q", out)
 	}
-	if got, _ := os.ReadFile(filepath.Join(dir, "hagos-pr-status.sh")); !bytes.Equal(got, herdrPRStatusScript) {
+	if got, _ := os.ReadFile(filepath.Join(dir, "hagos-pr-status.sh")); !bytes.Equal(got, hagos.HerdrPRStatusScript) {
 		t.Error("old script not updated")
 	}
 }

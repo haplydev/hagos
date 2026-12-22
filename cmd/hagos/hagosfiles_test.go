@@ -11,7 +11,7 @@ import (
 // folder holds one worktree's task, review, PR text and PR replies; hagos
 // ship reads them from there, and they must not go into a commit.
 func TestNoHagosFilesCommitted(t *testing.T) {
-	out, err := exec.Command("git", "ls-files", "--cached", "--", ".hagos/").Output()
+	out, err := exec.Command("git", "ls-files", "--cached", "--", ":/.hagos/").Output()
 	if err != nil {
 		t.Skipf("not a git checkout: %v", err)
 	}

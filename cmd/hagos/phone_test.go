@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/haplydev/hagos"
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/mux"
@@ -52,11 +53,11 @@ func TestNewPhoneServerServesEmbeddedApp(t *testing.T) {
 
 func TestPhoneAssetsEmbedded(t *testing.T) {
 	// Only the web assets at the top level of phone/ belong in the binary.
-	files, err := os.ReadDir("phone")
+	files, err := os.ReadDir("../../phone")
 	if err != nil {
 		t.Fatal(err)
 	}
-	inputs, err := os.ReadFile("phone/build-inputs.txt")
+	inputs, err := os.ReadFile("../../phone/build-inputs.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,13 +67,13 @@ func TestPhoneAssetsEmbedded(t *testing.T) {
 		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		_, err := fs.Stat(phoneFS, "phone/"+name)
+		_, err := fs.Stat(hagos.PhoneFiles, "phone/"+name)
 		if file.IsDir() || name == "README.md" || name == "build-inputs.txt" || slices.Contains(buildFiles, name) {
 			if err == nil {
 				t.Errorf("phone/%s should not be served", name)
 			}
 		} else if err != nil {
-			t.Errorf("phone/%s is unaccounted for. List build files in phone/build-inputs.txt and public assets in phone.go", name)
+			t.Errorf("phone/%s is unaccounted for. List build files in phone/build-inputs.txt and public assets in embed.go", name)
 		}
 	}
 }

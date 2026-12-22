@@ -27,17 +27,18 @@ var notInStorageDoc = map[string]bool{
 // file is and who writes it, and its last column what removes it, so nothing
 // stays behind for good.
 func TestStateFilesInStorageDoc(t *testing.T) {
-	doc, err := os.ReadFile("docs/storage.md")
+	doc, err := os.ReadFile("../../docs/storage.md")
 	if err != nil {
 		t.Fatal(err)
 	}
 	join := regexp.MustCompile(`filepath\.Join\((?:config\.)?StateDir\(\),\s*"([^"]+)"`)
 	found := map[string]string{}
-	err = filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+	const root = "../.."
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && path != "." && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "build") {
+		if d.IsDir() && path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "node_modules" || d.Name() == "build") {
 			return filepath.SkipDir
 		}
 		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

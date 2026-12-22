@@ -22,7 +22,7 @@ var siteOutputStarts = []string{"Opened ", "Pushed", "Posted ", "Updated the PR"
 // TestSiteDemoOutput checks the terminal demos in site/index.html against
 // the fmt.Print formats in this package.
 func TestSiteDemoOutput(t *testing.T) {
-	site, err := os.ReadFile("site/index.html")
+	site, err := os.ReadFile("../../site/index.html")
 	if err != nil {
 		t.Fatal(err)
 	}

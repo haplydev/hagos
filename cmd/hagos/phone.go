@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"embed"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,6 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/haplydev/hagos"
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
@@ -29,9 +29,6 @@ import (
 	"github.com/haplydev/hagos/internal/transcripts"
 	"github.com/haplydev/hagos/internal/usage"
 )
-
-//go:embed phone/index.html phone/icon-*.png phone/manifest.webmanifest phone/sw.js
-var phoneFS embed.FS
 
 func toPhoneGCItems(items []gcItem) []phone.GCItem {
 	out := make([]phone.GCItem, 0, len(items))
@@ -53,7 +50,7 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 	// Its own app value: handlers run next to the watch loop, with r == nil
 	// so gcPlan covers all repos.
 	pa := &app{o: a.o, cfg: a.cfg, h: a.h}
-	static, _ := fs.Sub(phoneFS, "phone")
+	static, _ := fs.Sub(hagos.PhoneFiles, "phone")
 
 	var gcMu sync.Mutex
 	gcTargets := map[string]*target{}

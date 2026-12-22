@@ -1,26 +1,12 @@
 package main
 
 import (
-	_ "embed"
 	"os"
 	"path/filepath"
 
+	"github.com/haplydev/hagos"
 	"github.com/haplydev/hagos/internal/harness"
 )
-
-// The Hagos skill tells Claude inside Hagos worktrees what it can do
-// for you (destroy itself, ship, review, dev). Hagos keeps it installed
-// in ~/.claude/skills/hagos and up to date with this build.
-
-//go:embed skill/SKILL.md
-var skillText string
-
-// The Hagos extension gives harnesses that take one (pi) a /destroy
-// command that runs hagos destroy without asking the model. Claude Code
-// gets /hagos destroy from the hagos-destroy mod (hagos setup).
-//
-//go:embed pi-extension/hagos.ts
-var extensionText string
 
 // skillPaths are where the harnesses look for user skills (all take the
 // same SKILL.md format), for those that are set up.
@@ -56,10 +42,10 @@ type agentFile struct{ path, text string }
 func agentFiles() []agentFile {
 	var files []agentFile
 	for _, p := range skillPaths() {
-		files = append(files, agentFile{p, skillText})
+		files = append(files, agentFile{p, hagos.SkillText})
 	}
 	for _, p := range extensionPaths() {
-		files = append(files, agentFile{p, extensionText})
+		files = append(files, agentFile{p, hagos.ExtensionText})
 	}
 	return files
 }

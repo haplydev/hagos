@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/haplydev/hagos"
 	"github.com/haplydev/hagos/internal/mux"
 )
 
@@ -273,7 +274,7 @@ func TestHerdrPRScript(t *testing.T) {
 	calls := fakePollGH(t, "echo 'OPEN - 3 https://github.com/o/r/pull/3'")
 
 	// The script normally puts Homebrew before PATH. Keep the fakes first.
-	script := strings.Replace(string(herdrPRStatusScript), "/opt/homebrew/bin:/usr/local/bin:", "", 1)
+	script := strings.Replace(string(hagos.HerdrPRStatusScript), "/opt/homebrew/bin:/usr/local/bin:", "", 1)
 	run := func() {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
