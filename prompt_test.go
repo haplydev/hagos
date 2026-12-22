@@ -324,7 +324,7 @@ func TestLatestReply(t *testing.T) {
 		t.Errorf("no logs: %+v, want nil", got)
 	}
 	if got := latestReply("codex", wt, review); got != nil {
-		t.Errorf("codex, whose logs Hagos does not read: %+v, want nil", got)
+		t.Errorf("codex has no last_reply: %+v, want nil", got)
 	}
 
 	write("old.jsonl", time.Hour,

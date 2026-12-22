@@ -132,7 +132,7 @@ func (a *app) cannotPrompt(t *target, author *mux.Agent, retry string) error {
 // lastReply is the text of the agent's answer to sent, from a session log
 // of the worktree written since `since`. A reviewer of the same harness
 // logs to the same folder, so only a log with our prompt in it counts.
-// Only harnesses whose logs Hagos reads (Claude Code, Pi, Antigravity)
+// Only harnesses with a reply hook (Claude Code, Pi, Antigravity)
 // have one; else "".
 func lastReply(kind, worktree, sent string, since time.Time) string {
 	if promptMark(sent) == "" {
@@ -190,7 +190,7 @@ type infoReply struct {
 
 // latestReply is the agent's answer to the last prompt in the newest
 // session log of the worktree, skipping the logs of reviewers
-// (isReviewerSession). nil when the harness has no log Hagos reads,
+// (isReviewerSession). nil when the harness has no reply hook,
 // or the agent has not answered the last prompt yet. While the agent works,
 // it is what it has said so far.
 func latestReply(kind, worktree, review string) *infoReply {
@@ -259,7 +259,7 @@ func logReply(path, sent string) (turn logTurn, ok bool) {
 	return turn, ok
 }
 
-// logMessage is a message with text in a Claude Code or Pi session log.
+// logMessage is a message with text in a session log.
 type logMessage struct {
 	role string // user, assistant
 	id   string // the message id: Claude Code logs each content block of a message on its own line
@@ -269,7 +269,9 @@ type logMessage struct {
 	// full: text is all of message id so far, so a later line with that
 	// id takes its place (an Antigravity step that is logged again).
 	// Else a later line adds to it (Claude Code logs a block per line).
-	full bool
+	full     bool
+	format   string // which Codex record carried the message
+	progress bool   // a Codex update before the final answer
 }
 
 // readLog calls f for each message with text in a Claude Code or Pi
@@ -286,20 +288,7 @@ func readLog(path string, f func(logMessage)) {
 // after the last whole line, so a line the harness is still writing is read
 // again the next time.
 func readLogFrom(path string, from int64, f func(logMessage)) int64 {
-	file, err := os.Open(path)
-	if err != nil {
-		return from
-	}
-	defer file.Close()
-	if _, err := file.Seek(from, io.SeekStart); err != nil {
-		return from
-	}
-
-	end := from
-	r := bufio.NewReaderSize(file, 1<<20)
-	for {
-		line, err := r.ReadBytes('\n')
-		whole := err == nil
+	return readLogLines(path, from, func(line []byte) {
 		if bytes.Contains(line, []byte(`"assistant"`)) || bytes.Contains(line, []byte(`"user"`)) {
 			var e struct {
 				Sidechain bool   `json:"isSidechain"`
@@ -313,15 +302,33 @@ func readLogFrom(path string, from int64, f func(logMessage)) int64 {
 				} `json:"message"`
 			}
 			if json.Unmarshal(line, &e) == nil {
-				// A whole line the harness has not ended with a newline yet.
-				whole = true
 				if text := contentText(e.Message.Content); text != "" && !e.Sidechain {
 					at, _ := time.Parse(time.RFC3339, e.Timestamp)
 					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at})
 				}
 			}
 		}
-		if whole {
+	})
+}
+
+// readLogLines returns the offset after the last complete JSONL record.
+// A writer can finish a record before it writes its newline.
+func readLogLines(path string, from int64, f func([]byte)) int64 {
+	file, err := os.Open(path)
+	if err != nil {
+		return from
+	}
+	defer file.Close()
+	if _, err := file.Seek(from, io.SeekStart); err != nil {
+		return from
+	}
+
+	end := from
+	r := bufio.NewReaderSize(file, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		if err == nil || (len(line) != 0 && json.Valid(line)) {
+			f(line)
 			end += int64(len(line))
 		}
 		if err != nil {
@@ -404,7 +411,7 @@ type worktreeInfo struct {
 
 	// LastReply is what the author agent answered its last prompt, from its
 	// session log. Left out when it has not answered yet, or its harness
-	// has no log Hagos reads (Codex, and harnesses Hagos does not know).
+	// has no reply hook (Codex and harnesses Hagos does not know).
 	LastReply *infoReply `json:"last_reply,omitempty"`
 }
 

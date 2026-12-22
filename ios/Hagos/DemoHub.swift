@@ -84,10 +84,6 @@ nonisolated enum DemoHub {
             switch parts[4] {
             case "screen": return .json(["status": agent.status, "lines": agent.screen.map { ["runs": [["t": $0]]] }])
             case "messages":
-                // As a hub answers for Codex, whose logs it can not read.
-                guard agent.kind != "codex" else {
-                    return .json(["status": agent.status, "messages": [] as [Any], "more": 0, "unsupported": true])
-                }
                 return .json(["status": agent.status, "more": 0,
                               "messages": agent.messages.map { ["from": $0.from, "text": $0.text] }])
             case "pr":
@@ -132,6 +128,11 @@ nonisolated enum DemoHub {
                 "Reading SettingsView.swift",
                 "Adding Appearance: System, Light, Dark",
                 "Running tests: 42 passed",
+              ], messages: [
+                ("you", "Let me switch to dark mode in Settings."),
+                ("agent", "I added **Appearance** with System, Light and Dark options. System follows the phone’s setting."),
+                ("you", "Will it remember my choice?"),
+                ("agent", "Yes, it saves your choice on the device. All 42 tests passed. I’m checking the first launch too."),
               ]),
         Agent(pane: "w3:p1", name: "rate-limit-uploads", repo: "acme/server", kind: "claude-code", status: "done",
               description: "Limits uploads to 20 a minute per user", minutes: 95,

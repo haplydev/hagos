@@ -95,7 +95,7 @@ func typedText(text string) string {
 // (isReviewerSession), the first prompt of its first
 // session (the task) and the prompts in sent.jsonl. At most
 // yourMessagesMax; more is how many were left out. nil when the harness
-// has no log Hagos reads (Codex) or you wrote nothing.
+// has no prompts hook (Codex) or you wrote nothing.
 func yourMessages(kind, worktree, review string) (msgs []yourMessage, more int) {
 	hooks := hooksFor(kind)
 	if hooks.logs == nil || hooks.prompts == nil {

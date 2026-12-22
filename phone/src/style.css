@@ -1496,6 +1496,39 @@ button.primary:disabled {
   color: #241904b0;
   text-align: right;
 }
+/* Completed Codex turns keep the updates beside a timeline. */
+.updates summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  width: fit-content;
+  padding-right: 12px;
+  color: var(--dim);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  list-style: none;
+}
+.updates summary::-webkit-details-marker {
+  display: none;
+}
+.updates[open] summary svg {
+  transform: rotate(90deg);
+}
+.updates .bubble.agent {
+  margin: 0 0 0 8px;
+  padding: 3px 0 12px 14px;
+  border: 0;
+  border-left: 2px solid var(--line-strong);
+  border-radius: 0;
+  color: var(--dim);
+  background: none;
+}
+.updates .bubble:last-child {
+  margin-bottom: 10px;
+  padding-bottom: 3px;
+}
 .typing {
   align-self: flex-start;
   display: flex;

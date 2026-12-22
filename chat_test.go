@@ -20,6 +20,7 @@ func chatEnv(t *testing.T) (wt, logDir string) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	chatMu.Lock()
 	chatLogs, chatReviews = map[string]*chatLog{}, map[string]bool{}
 	chatMu.Unlock()
@@ -79,8 +80,8 @@ func TestChatMessages(t *testing.T) {
 		return reviewMark(cfg)
 	}
 
-	if msgs, _, readable := chatMessages("codex", wt, review); readable || msgs != nil {
-		t.Errorf("codex: %v %v, want not readable", msgs, readable)
+	if msgs, _, readable := chatMessages("unknown", wt, review); readable || msgs != nil {
+		t.Errorf("unknown: %v %v, want not readable", msgs, readable)
 	}
 	if msgs, more, readable := chatMessages("claude", wt, review); !readable || msgs != nil || more != 0 {
 		t.Errorf("no logs: %v %d %v, want none, readable", msgs, more, readable)
@@ -270,5 +271,196 @@ func TestChatMessagesAgy(t *testing.T) {
 	want := "you: fix the totals | agent: Let me check the totals. | agent: Fixed."
 	if got := chatTexts(msgs); got != want || !readable {
 		t.Errorf("messages = %q, %v; want %q", got, readable, want)
+	}
+}
+
+// Codex keeps every worktree's sessions together, in folders by date.
+// The newest author's messages appear once even when both copies are logged.
+func TestChatMessagesCodex(t *testing.T) {
+	wt, _ := chatEnv(t)
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	day := filepath.Join(home, "sessions", "2026", "12", "22")
+	if err := os.MkdirAll(day, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Even on a filesystem with coarse timestamps, the first file
+	// below must change the folder's modification time.
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(day, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if msgs, more, readable := chatMessages("codex", wt, noMark); !readable || len(msgs) != 0 || more != 0 {
+		t.Fatalf("no sessions: %v %d %v", msgs, more, readable)
+	}
+
+	meta := fmt.Sprintf(`{"type":"session_meta","payload":{"cwd":%q,"source":"cli","thread_source":"user"}}`+"\n", wt)
+	setup := `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"# AGENTS.md instructions for /work\n..."},{"type":"input_text","text":"<environment_context>...</environment_context>"}]}}
+{"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"instructions"}]}}
+`
+	first := meta + setup + `{"timestamp":"2026-12-22T10:00:00.123Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"fix it"},{"type":"input_text","text":"<image name=[Image #1] path=\"/tmp/pasted.png\">"},{"type":"input_image","image_url":"data:..."},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"please"}]}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"fix it"},{"type":"text","text":"please"}]}}}
+{"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"private"}]}}
+{"type":"response_item","payload":{"type":"function_call_output","output":"text"}}
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","aggregated_output":"output"}}}
+{"timestamp":"2026-12-22T10:00:01Z","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"commentary","content":[{"type":"Text","text":"Checking."}]}}}
+`
+	path := filepath.Join(day, "rollout-1.jsonl")
+	writeChatLog(t, path, time.Minute, first)
+	writeChatLog(t, filepath.Join(day, "old.jsonl"), time.Hour, meta+
+		`{"type":"event_msg","payload":{"type":"user_message","message":"old"}}`+"\n")
+
+	// These are all newer. None can supply the author's chat.
+	other := `{"type":"event_msg","payload":{"type":"user_message","message":"wrong session"}}` + "\n"
+	writeChatLog(t, filepath.Join(day, "neighbor.jsonl"), 0, strings.Replace(meta, wt, wt+"-2", 1)+other)
+	writeChatLog(t, filepath.Join(day, "subagent.jsonl"), 0, strings.Replace(meta, `"cli"`, `{"subagent":{"thread_spawn":{}}}`, 1)+other)
+	writeChatLog(t, filepath.Join(day, "guardian.jsonl"), 0, strings.Replace(meta, `"thread_source":"user"`, `"thread_source":"guardian_review"`, 1)+other)
+	writeChatLog(t, filepath.Join(day, "missing-meta.jsonl"), 0, other)
+	writeChatLog(t, filepath.Join(day, "review.jsonl"), 0, meta+setup+
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Your task is in .hagos/prompt-review-eng-1-0a1b2c3d.md. Read it and do what it says."}]}}`+"\n"+other)
+	writeChatLog(t, filepath.Join(day, "setup.jsonl"), 0, meta+setup)
+
+	msgs, more, readable := chatMessages("codex", wt, noMark)
+	if got := chatTexts(msgs); got != "you: fix it\n\nplease | agent: Checking." || !readable || more != 0 {
+		t.Fatalf("messages = %q, %v, %d", got, readable, more)
+	}
+	if msgs[0].At.Nanosecond() != 123000000 || msgs[1].At.Second() != 1 {
+		t.Errorf("timestamps = %v, %v", msgs[0].At, msgs[1].At)
+	}
+
+	// Across polls, the second copy of the update and a partial line
+	// must not appear.
+	next := `{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Checking."}]}}
+{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"generated context"}],"internal_chat_message_metadata_passthrough":{"content_item_metadata":[{"provenance":{"type":"harness"}}]}}}
+not JSON
+{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","phase":"final_answer","content":[{"type":"Text","text":"Done."}]}}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"Done."}]}}
+`
+	writeChatLog(t, path, 0, first+next[:strings.Index(next, "Done.")])
+	msgs, _, _ = chatMessages("codex", wt, noMark)
+	if len(msgs) != 2 {
+		t.Fatalf("with a partial line: %q", chatTexts(msgs))
+	}
+
+	writeChatLog(t, path, 0, first+next)
+	msgs, _, _ = chatMessages("codex", wt, noMark)
+	if got := chatTexts(msgs); got != "you: fix it\n\nplease | agent: Checking. | agent: Done." {
+		t.Fatalf("after append: %q", got)
+	}
+	if !msgs[1].Progress || msgs[2].Progress {
+		t.Errorf("progress flags: %v", msgs)
+	}
+}
+
+// Codex puts shell output and the labels around pasted images into
+// user-role messages. Check image labels even with user provenance.
+func TestChatCodexUserBlocks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	writeLines(t, path,
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<user_shell_command>\n<command>pwd</command>\n<result>/tmp</result>\n</user_shell_command>"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<image name=[Image #12]>"},{"type":"input_image","image_url":"data:..."},{"type":"input_text","text":"</image>"},{"type":"input_text","text":"like this"}],"internal_chat_message_metadata_passthrough":{"content_item_metadata":[{"provenance":{"type":"user"}},{"provenance":{"type":"user"}},{"provenance":{"type":"user"}},{"provenance":{"type":"user"}}]}}}`,
+		`{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"like this"}]}}}`,
+		// Literal tags in a conversation about markup are still text.
+		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"</image>"}]}}`,
+		`{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"<image name=[Image #1]>"}]}}`)
+
+	var chat chatLog
+	codexReadLogFrom(path, 0, chat.add)
+
+	if got := chatTexts(chat.msgs); got != "you: like this | you: </image> | agent: <image name=[Image #1]>" {
+		t.Errorf("messages = %q", got)
+	}
+}
+
+// Older logs can have just response items or just message events.
+func TestChatMessagesCodexFormats(t *testing.T) {
+	wt, _ := chatEnv(t)
+	root := filepath.Join(usage.CodexHome(), "sessions")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	meta := fmt.Sprintf(`{"type":"session_meta","payload":{"cwd":%q}}`+"\n", wt)
+	path := filepath.Join(root, "rollout.jsonl")
+	writeChatLog(t, path, time.Hour, meta[:18])
+	if msgs, _, _ := chatMessages("codex", wt, noMark); len(msgs) != 0 {
+		t.Fatalf("partial header: %v", msgs)
+	}
+
+	items := meta + `{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}
+{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}}`
+	writeChatLog(t, path, time.Minute, items)
+	if msgs, _, _ := chatMessages("codex", wt, noMark); chatTexts(msgs) != "you: hi | agent: hello" {
+		t.Errorf("response items: %q", chatTexts(msgs))
+	}
+
+	// A session resumed with another version can use a different
+	// format. The older records must not hide new prompts and answers.
+	writeChatLog(t, path, 0, items+"\n"+`{"type":"event_msg","payload":{"type":"user_message","message":"more"}}
+{"type":"event_msg","payload":{"type":"agent_message","message":"ok"}}
+`)
+	if msgs, _, _ := chatMessages("codex", wt, noMark); chatTexts(msgs) != "you: hi | agent: hello | you: more | agent: ok" {
+		t.Errorf("resumed session: %q", chatTexts(msgs))
+	}
+
+	writeChatLog(t, path, 0, meta+`{"type":"event_msg","payload":{"type":"user_message","message":"go"}}
+{"type":"event_msg","payload":{"type":"user_message","message":"go"}}
+{"type":"event_msg","payload":{"type":"agent_message","message":"ok"}}
+{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"ok"}}
+`)
+	if msgs, _, _ := chatMessages("codex", wt, noMark); chatTexts(msgs) != "you: go | you: go | agent: ok" {
+		t.Errorf("message events: %q", chatTexts(msgs))
+	}
+
+	writeChatLog(t, path, 0, strings.Replace(meta, wt, wt+"-2", 1)+
+		`{"type":"event_msg","payload":{"type":"agent_message","message":"other worktree"}}`+"\n")
+	if msgs, _, _ := chatMessages("codex", wt, noMark); len(msgs) != 0 {
+		t.Errorf("replaced by another session: %q", chatTexts(msgs))
+	}
+}
+
+// Each new session can be in a new day folder. Two phones asking at once
+// must see the same conversation, including through a worktree symlink.
+func TestChatCodexIndex(t *testing.T) {
+	wt, _ := chatEnv(t)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(wt, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	root := filepath.Join(usage.CodexHome(), "sessions", "2026", "12")
+	for _, day := range []string{"21", "22"} {
+		folder := filepath.Join(root, day)
+		if err := os.MkdirAll(folder, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		log := fmt.Sprintf(`{"type":"session_meta","payload":{"cwd":%q}}
+{"type":"event_msg","payload":{"type":"user_message","message":%q}}
+`, wt, day)
+		age := time.Duration(0)
+		if day == "21" {
+			age = time.Hour
+			old := time.Now().Add(-age)
+			if err := os.Chtimes(root, old, old); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeChatLog(t, filepath.Join(folder, "rollout.jsonl"), age, log)
+
+		done := make(chan string, 2)
+		for _, dir := range []string{wt, alias} {
+			go func() {
+				msgs, _, _ := chatMessages("codex", dir, noMark)
+				done <- chatTexts(msgs)
+			}()
+		}
+		for range 2 {
+			if got := <-done; got != "you: "+day {
+				t.Errorf("day %s: %q", day, got)
+			}
+		}
 	}
 }
