@@ -145,6 +145,93 @@ func TestWidePRBesideAgent(t *testing.T) {
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }
 
+// TestWideLeaveAgentWithPR has the iOS app on a big iPad, with the PR beside
+// its agent. They share one view, so a swipe must not take both away. When
+// the agent is destroyed, its page goes too, not only the PR.
+func TestWideLeaveAgentWithPR(t *testing.T) {
+	const stub = wideStub + `<script>
+window.webkit = {messageHandlers: {hagos: {postMessage: async () => ({version: 1, features: ["switcher"], hub: {name: "work"}})}}};
+</script>`
+	testMobilePage(t, stub, wideHelpers+edgeDrag+`
+    const pr = "#a/" + encodeURIComponent("w1:p1") + "/pr";
+    const swipe = page => {
+      const start = page.getBoundingClientRect().left;
+      const pointer = (type, x) => page.dispatchEvent(new PointerEvent(type, {
+        pointerType: "touch", isPrimary: true, pointerId: 1, clientX: start + x, clientY: 100, bubbles: true, cancelable: true,
+      }));
+      pointer("pointerdown", 5);
+      pointer("pointermove", 145);
+      const moved = page.getBoundingClientRect().left - start;
+      pointer("pointerup", 145);
+      return moved;
+    };
+    const pick = async (what, title) => {
+      const option = () => [...document.querySelectorAll("#sheetBox button")].find(b => b.textContent.trim() === what);
+      await until(() => $("#sheet")?.textContent.includes(title) && option(), title);
+      option().click();
+    };
+    const destroy = async () => {
+      mobilePosts.length = 0;
+      await click("#more");
+      await pick("Destroy", "Rebase on main");
+      await pick("Destroy", "Destroy alpha?");
+      await until(() => mobilePosts.at(-1)?.[0].endsWith("/destroy"), "destroy");
+    };
+
+    await open("alpha");
+    await click("#aLink a");
+    await until(() => $("#prText")?.textContent === "Hello", "PR");
+    check(swipe($("#agentView")) === 0, "a swipe moves the agent and its PR");
+    await wait(300);
+    check(seen("#agentView") && seen("#prView") && location.hash === pr, "a swipe closed a page");
+
+    await destroy();
+    await until(() => seen("#homePane"), "new work after destroy");
+    check(!$("#agentView") && !$("#prView") && !location.hash, "still on the destroyed agent");
+
+    // Also from a direct link to the PR.
+    location.hash = pr;
+    await until(() => seen("#prView") && seen("#agentView"), "PR link");
+    await destroy();
+    await until(() => seen("#homePane"), "new work after destroy from a link");
+`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
+}
+
+// TestWideDraftWhileSending: the task box and the drafts are on one page, so
+// the one must wait while the other sends or saves the text.
+func TestWideDraftWhileSending(t *testing.T) {
+	const stub = wideStub + `<script>
+let finish;
+const fetchWide = window.fetch;
+window.fetch = async (path, opts) => {
+  if (path === "api/start" || path === "api/drafts") await new Promise(r => finish = r);
+  return fetchWide(path, opts);
+};
+</script>`
+	testMobilePage(t, stub, wideHelpers+`
+    const locked = () => $('[data-draft="7"]').disabled && $('[data-drop="7"]').disabled;
+    await input("#task", "First task");
+    await click("#start");
+    await until(() => finish, "the start");
+    check(locked(), "you can open or remove a draft while a task is sent");
+
+    finish();
+    finish = undefined;
+    await until(() => !$("#task").value, "the task box to empty");
+    await until(() => !locked(), "the drafts to open again");
+
+    await input("#task", "Half a thought");
+    await click('[data-draft="7"]');
+    await until(() => finish, "the save");
+    check($("#task").matches(":disabled") && $("#start").matches(":disabled"), "you can type or start while the text is saved");
+
+    finish();
+    await until(() => $("#task").value === "Saved idea", "the draft in the task box");
+    check(!$("#task").matches(":disabled") && document.activeElement === $("#task"), "the task box is not ready");
+    check(mobilePosts.filter(([path]) => path === "api/drafts").length === 1, "saved more than once");
+`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
+}
+
 func TestWidePRCoversAgent(t *testing.T) {
 	testMobilePage(t, wideStub, wideHelpers+`
     // Not enough room for three columns: the PR takes the agent's place.
@@ -209,6 +296,28 @@ func TestWideShortcuts(t *testing.T) {
     await until(() => seen("#homePane"), "new work");
     check(document.activeElement === $("#task"), "the task box has no focus");
 `+mobileEnd, "--window-size=1100,800", "--force-prefers-reduced-motion")
+}
+
+// TestWideTouchKeyboard: an iPad's main pointer is touch, also with a
+// keyboard. A tap must not open the keyboard on the screen, but Enter on an
+// agent goes to the reply box.
+func TestWideTouchKeyboard(t *testing.T) {
+	const stub = `<script>
+const realMatchMedia = window.matchMedia.bind(window);
+window.matchMedia = q => q === "(pointer: coarse)" ? {matches: true} : realMatchMedia(q);
+</script>` + wideStub
+	testMobilePage(t, stub, wideHelpers+`
+    const press = (name, detail) => row(name).dispatchEvent(new MouseEvent("click", {detail, bubbles: true, cancelable: true}));
+    press("alpha", 1);
+    await until(() => current() === "alpha" && $("#msg"), "a tap to open the agent");
+    await wait(50);
+    check(document.activeElement !== $("#msg"), "a tap opens the keyboard");
+
+    key("j", document.body);
+    await until(() => current() === "beta", "J to the next agent");
+    press("beta", 0);
+    await until(() => document.activeElement === $("#msg"), "Enter to the reply box");
+`+mobileEnd, "--window-size=1180,820", "--force-prefers-reduced-motion")
 }
 
 // TestWideApp has the iOS app on an iPad: no header, the hub's name at the

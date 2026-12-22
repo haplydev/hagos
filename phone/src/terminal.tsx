@@ -690,6 +690,10 @@ function Reply({
       r = await api(`${base}/destroy`, { force: true }, 30000);
     }
     toast(r.message);
+    // Its PR can be open beside or over it. Leave that page first.
+    if (here() && route(location.hash).pr) {
+      await back();
+    }
     if (here()) {
       void back();
     }

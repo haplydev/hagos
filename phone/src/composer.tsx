@@ -1,5 +1,11 @@
 import { Button, Input, Select, Switch } from '@devmoods/ui';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useState,
+} from 'react';
 import {
   LuChevronDown,
   LuCircleDot,
@@ -204,17 +210,28 @@ async function saveDraft(text: string, draft: Draft | undefined, repo: string) {
   return api('api/drafts', body);
 }
 
+// Tells the parent when busy changes.
+function useBusy(busy: boolean, onBusy?: (busy: boolean) => void) {
+  const report = useEffectEvent(() => onBusy?.(busy));
+  useLayoutEffect(() => report(), [busy]);
+}
+
 export function Composer({
   start,
   close,
   onNewRepo,
   inline = false,
+  disabled = false,
+  onBusy,
 }: {
   start?: Start;
   close: () => void;
   onNewRepo?: () => void;
   // In the page itself, not in a sheet.
   inline?: boolean;
+  disabled?: boolean;
+  // Told when it starts and stops sending, saving or reading photos.
+  onBusy?: (busy: boolean) => void;
 }) {
   const { state, refresh } = useHub();
   const { toast, fail, choose, ask } = useUI();
@@ -227,10 +244,11 @@ export function Composer({
   const box = useTextarea(text);
   const photos = usePhotos(
     start ? 'start' : 'task',
-    action.busy,
+    action.busy || disabled,
     start ? JSON.stringify([start.repo, issue?.number]) : 'task',
   );
   const busy = action.busy || photos.busy;
+  useBusy(busy, onBusy);
   const [selected, select] = useState(() => store.get('repo'));
   const repo = start ? start.repo : available(state.repos, selected);
   function pickRepo(value: string) {
@@ -429,7 +447,7 @@ export function Composer({
         void action.run(submit);
       }}
     >
-      <fieldset disabled={action.busy}>
+      <fieldset disabled={action.busy || disabled}>
         <textarea
           id={start ? 'startTask' : 'task'}
           aria-label="Task"
@@ -581,10 +599,19 @@ export function Composer({
   );
 }
 
-export function Drafts({ open }: { open: () => void }) {
+export function Drafts({
+  open,
+  disabled = false,
+  onBusy,
+}: {
+  open: () => void;
+  disabled?: boolean;
+  onBusy?: (busy: boolean) => void;
+}) {
   const { state, refresh } = useHub();
   const { toast, fail, ask } = useUI();
   const action = useAction(fail);
+  useBusy(action.busy, onBusy);
   const editing = Number(store.get('fromDraft')) || 0;
   function apply(d: Draft) {
     store.set('task', d.text);
@@ -653,7 +680,7 @@ export function Drafts({ open }: { open: () => void }) {
           <div className="row" key={d.id}>
             <button
               className={`fill draft${d.id === editing ? ' on' : ''}`}
-              disabled={action.busy}
+              disabled={action.busy || disabled}
               data-draft={d.id}
               onClick={() => load(d)}
             >
@@ -668,7 +695,7 @@ export function Drafts({ open }: { open: () => void }) {
               className="icon"
               aria-label="Remove this draft"
               data-drop={d.id}
-              disabled={action.busy}
+              disabled={action.busy || disabled}
               onClick={() => action.run(() => remove(d))}
             >
               <LuX />

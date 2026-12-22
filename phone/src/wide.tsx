@@ -1,5 +1,5 @@
 import { Skeleton, useHotkeys } from '@devmoods/ui';
-import { type RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 
 import { Composer, Drafts } from './composer';
 import { Recent, type History } from './github';
@@ -24,6 +24,12 @@ export function HomePane({
   usage?: Usage;
   archive: History;
 }) {
+  // The task box and the drafts share the text, so the one waits while the
+  // other sends or saves it. The box with the draft in it has a new key, and
+  // is ready at once.
+  const [sending, setSending] = useState(false);
+  const [savingKey, setSavingKey] = useState<number>();
+
   return (
     <section id="homePane" className="page">
       <div className="scroll">
@@ -35,11 +41,17 @@ export function HomePane({
                 <Composer
                   key={composerKey}
                   inline
+                  disabled={savingKey === composerKey}
+                  onBusy={setSending}
                   close={() => {}}
                   onNewRepo={onNewRepo}
                 />
               </div>
-              <Drafts open={onDraft} />
+              <Drafts
+                open={onDraft}
+                disabled={sending}
+                onBusy={(busy) => setSavingKey(busy ? composerKey : undefined)}
+              />
               <div className="columns">
                 <Recent archive={archive} />
                 <UsageSection usage={usage} />

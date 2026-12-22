@@ -394,8 +394,10 @@ function App({
     const to = flushSync(() => follow(event, true));
     const { pane, pr } = route(to ?? '');
     // Type a reply at once. By touch this would open the keyboard over the
-    // page you came to read.
-    if (pane && !pr && !matchMedia('(pointer: coarse)').matches) {
+    // page you came to read. Enter is a click with detail 0: an iPad with a
+    // keyboard is still a touch screen.
+    const byKey = event.detail === 0;
+    if (pane && !pr && (byKey || !matchMedia('(pointer: coarse)').matches)) {
       document.getElementById('msg')?.focus();
     }
   }
@@ -563,15 +565,15 @@ function App({
   );
   const views = [{ key: 'home', content: wide ? homePane : dashboard }];
 
-  for (const [i, page] of routes.entries()) {
+  // With room for both, an agent's PR opens beside it, in the same view.
+  const last = routes.at(-1);
+  const under = routes.at(-2);
+  const prBeside = roomy && !!last?.pr && under?.pane === last.pane;
+
+  for (const page of prBeside ? routes.slice(0, -1) : routes) {
     const { key, pane, repo, pr } = page;
-    // With room for both, an agent's PR opens beside it, in the same view.
-    if (roomy && pr && routes[i - 1]?.pane === pane) {
-      continue;
-    }
-    const next = routes[i + 1];
-    const beside = roomy && !!pane && !pr && next?.pane === pane && next.pr;
-    const active = page === routes.at(-1) || beside;
+    const beside = prBeside && page === under;
+    const active = page === last || beside;
     let content: ReactNode;
     if (repo === '') {
       content = <Overview agents={data.agents} active={active} />;
@@ -643,7 +645,8 @@ function App({
           onBack={back}
           // A browser animates its own Back gesture.
           animate={swipeBack}
-          swipeBack={swipeBack && !keyboard}
+          // A swipe would take the agent away with its PR. The PR has Close.
+          swipeBack={swipeBack && !keyboard && !prBeside}
         />
         {composing && (
           <Composer
