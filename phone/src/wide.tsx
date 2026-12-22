@@ -1,9 +1,16 @@
 import { Skeleton, useHotkeys } from '@devmoods/ui';
-import { useState, type RefObject } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 
 import { Composer, Drafts } from './composer';
 import { Recent, type History } from './github';
 import { show } from './navigation';
+import { sideWidth } from './platform';
 import { UsageSection, type Usage } from './usage';
 
 // The page beside the list when nothing is open: new work, and what the
@@ -68,6 +75,110 @@ export function HomePane({
         </div>
       </div>
     </section>
+  );
+}
+
+function onResize(cb: () => void) {
+  window.addEventListener('resize', cb);
+  return () => window.removeEventListener('resize', cb);
+}
+
+const windowWidth = () => document.documentElement.clientWidth;
+
+// The edge between the list and the page. Drag it, or use the arrow keys, to
+// make the list wider or narrower. A double-click goes back to the default.
+// It sets --side for wide.css itself, so a drag does not render the whole app.
+export function SideEdge({
+  chosen,
+  choose,
+}: {
+  chosen?: number;
+  choose: (width?: number) => void;
+}) {
+  const room = useSyncExternalStore(onResize, windowWidth);
+  const [dragged, setDragged] = useState<number>();
+  // from is where the pointer would be with a list of no width.
+  const drag = useRef<{ pointer: number; from: number; width?: number }>(
+    undefined,
+  );
+  const { min, max, width } = sideWidth(dragged ?? chosen, room);
+
+  useLayoutEffect(() => {
+    document.documentElement.style.setProperty('--side', `${width}px`);
+  }, [width]);
+
+  function grab(e: React.PointerEvent) {
+    // On a Mac, Control and a click open the menu.
+    if (!e.isPrimary || e.button || e.ctrlKey) {
+      return;
+    }
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { pointer: e.pointerId, from: e.clientX - width };
+  }
+
+  function move(e: React.PointerEvent) {
+    const d = drag.current;
+    if (d?.pointer !== e.pointerId) {
+      return;
+    }
+    const to = sideWidth(e.clientX - d.from, windowWidth()).width;
+    // A click is not a choice: the list still follows the window.
+    if (d.width !== undefined || to !== width) {
+      d.width = to;
+      setDragged(to);
+    }
+  }
+
+  function release(e: React.PointerEvent) {
+    const d = drag.current;
+    if (d?.pointer !== e.pointerId) {
+      return;
+    }
+    drag.current = undefined;
+    setDragged(undefined);
+    if (d.width !== undefined) {
+      choose(d.width);
+    }
+  }
+
+  function press(e: React.KeyboardEvent) {
+    // Alt and an arrow is Back in the browser.
+    if (e.altKey || e.ctrlKey || e.metaKey) {
+      return;
+    }
+    const to = {
+      ArrowLeft: width - 16,
+      ArrowRight: width + 16,
+      Home: min,
+      End: max,
+    }[e.key];
+    if (to !== undefined) {
+      e.preventDefault();
+      choose(sideWidth(to, room).width);
+    }
+  }
+
+  return (
+    <div
+      className={`sideEdge${dragged === undefined ? '' : ' dragging'}`}
+      role="separator"
+      aria-label="Width of the list"
+      aria-orientation="vertical"
+      aria-valuemin={min}
+      aria-valuemax={max}
+      aria-valuenow={width}
+      aria-valuetext={`${width} pixels`}
+      title="Drag to resize, double-click to reset"
+      tabIndex={0}
+      // Keeps the focus where you type, and selects no text.
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={grab}
+      onPointerMove={move}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onDoubleClick={() => choose()}
+      onKeyDown={press}
+    />
   );
 }
 

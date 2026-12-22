@@ -1,6 +1,8 @@
 import { useMedia } from '@devmoods/ui';
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
 
+import { store } from './model';
+
 interface Hello {
   version: number;
   features: string[];
@@ -47,16 +49,51 @@ export function useVisible() {
 // the screen's size, which does not change when a keyboard opens.
 const screenSize = '(min-device-width: 600px) and (min-device-height: 600px)';
 const wideQuery = `(min-width: 740px) and ${screenSize}`;
-// Room for a pull request beside its agent as well.
-const roomyQuery = `(min-width: 1240px) and ${screenSize}`;
 
-// Also sets the class wide on the page, for the styles in wide.css.
+// The list beside the pages, in px. You can drag its edge between these, and
+// the page keeps at least pageMin. Below sideMin the filters' names are cut.
+const sideMin = 300;
+const sideMax = 640;
+const pageMin = 420;
+const clamp = (min: number, value: number, max: number) =>
+  Math.max(min, Math.min(value, max));
+
+// The list's width in a window. Until you choose one it follows the window.
+export function sideWidth(chosen: number | undefined, windowWidth: number) {
+  const max = clamp(sideMin, windowWidth - pageMin, sideMax);
+  const wanted = chosen ?? clamp(320, windowWidth * 0.27, 400);
+  return { min: sideMin, max, width: Math.round(clamp(sideMin, wanted, max)) };
+}
+
+function savedSide() {
+  const saved = Number(store.get('side'));
+  return saved ? clamp(sideMin, saved, sideMax) : undefined;
+}
+
+// Room for a pull request beside its agent as well. A wide list takes that
+// room away, and a narrow one gives it.
+const roomyFrom = (chosen?: number) =>
+  chosen === undefined ? 1240 : chosen + 840;
+
+// Also sets the class wide on the page, for the styles in wide.css. side is
+// the list's width you chose, if you did.
 export function useRoom() {
-  const [wide, roomy] = useMedia([wideQuery, roomyQuery]);
+  const [side, setSide] = useState(savedSide);
+  const [wide, roomy] = useMedia([
+    wideQuery,
+    `(min-width: ${roomyFrom(side)}px) and ${screenSize}`,
+  ]);
+
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('wide', wide);
   }, [wide]);
-  return { wide, roomy };
+
+  function chooseSide(width?: number) {
+    store.set('side', width ? String(width) : '');
+    setSide(width);
+  }
+
+  return { wide, roomy, side, chooseSide };
 }
 
 export const calm = () =>

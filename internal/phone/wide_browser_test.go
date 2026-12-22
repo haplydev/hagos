@@ -233,6 +233,136 @@ window.fetch = async (path, opts) => {
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }
 
+// sideHelpers drags the edge of the list. Synthetic pointer events have no
+// hardware pointer for Chrome to capture.
+const sideHelpers = `
+    Element.prototype.setPointerCapture = () => {};
+    const edge = $(".sideEdge");
+    const width = () => Math.round($(".side").getBoundingClientRect().width);
+    const pointer = (type, clientX, options) => edge.dispatchEvent(new PointerEvent(type, {
+      pointerType: "mouse", isPrimary: true, pointerId: 1, clientX, clientY: 300, bubbles: true, cancelable: true, ...options,
+    }));
+    const drag = async (to, end = "pointerup") => {
+      pointer("pointerdown", width());
+      pointer("pointermove", to);
+      await wait(50);
+      // A canceled pointer has no position.
+      pointer(end, end === "pointercancel" ? 0 : to);
+      await wait(50);
+    };
+`
+
+func TestWideResizeList(t *testing.T) {
+	testMobilePage(t, wideStub, wideHelpers+sideHelpers+`
+    const saved = () => localStorage.getItem("side");
+    const values = () => [edge.ariaValueMin, edge.ariaValueNow, edge.ariaValueMax].join();
+    check(width() === 389 && values() === "300,389,640", "wrong default: " + width() + " in " + values());
+
+    // A click is not a choice, and neither are other buttons and fingers.
+    pointer("pointerdown", 389);
+    pointer("pointermove", 389);
+    pointer("pointerup", 389);
+    for (const other of [{button: 2}, {ctrlKey: true}, {isPrimary: false}]) {
+      pointer("pointerdown", 389, other);
+      pointer("pointermove", 500, other);
+      pointer("pointerup", 500, other);
+    }
+    await wait(50);
+    check(width() === 389 && saved() === null, "a click changed the width to " + width());
+
+    // The list follows the pointer, and the page takes the rest.
+    pointer("pointerdown", 391);
+    pointer("pointermove", 502);
+    await until(() => width() === 500, "the list to follow the pointer");
+    check(saved() === null && edge.matches(".dragging"), "saved before the end of the drag");
+    pointer("pointermove", 700, {pointerId: 2});
+    pointer("pointermove", 452);
+    pointer("pointerup", 452);
+    await until(() => saved() === "450", "the saved width");
+    check(width() === 450 && !edge.matches(".dragging"), "wrong width after the drag: " + width());
+    check(Math.abs($("#homePane").getBoundingClientRect().left - 450) <= 1, "the page is not beside the list");
+    pointer("pointermove", 600);
+    await wait(50);
+    check(width() === 450, "the list moves after the drag");
+
+    await drag(520, "pointercancel");
+    check(width() === 520 && saved() === "520", "a canceled drag lost the width: " + width());
+    await drag(1400);
+    check(width() === 640 && values() === "300,640,640", "wider than the limit: " + width());
+    await drag(-50);
+    check(width() === 300 && values() === "300,300,640", "narrower than the limit: " + width());
+    for (const s of ["#home", ".side .wrap", ".side .card"]) {
+      check($(s).scrollWidth <= $(s).clientWidth + 1, "horizontal overflow " + s);
+    }
+    for (const label of document.querySelectorAll(".side .filters label span")) {
+      check(!label.clientWidth || label.scrollWidth <= label.clientWidth + 1, "a filter's name is cut: " + label.textContent);
+    }
+
+    // Keys move it too. Alt and an arrow is Back in the browser.
+    edge.focus();
+    const steps = [];
+    for (const k of ["ArrowRight", "ArrowRight", "ArrowLeft", "End", "ArrowRight", "Home", "ArrowLeft"]) {
+      check(!key(k, edge), k + " also does something else");
+      await wait(50);
+      steps.push(width());
+    }
+    check(steps.join() === "316,332,316,640,640,300,300", "wrong steps " + steps);
+    check(edge.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", altKey: true, bubbles: true, cancelable: true})), "took Alt and an arrow");
+    await wait(50);
+    check(width() === 300 && saved() === "300", "Alt and an arrow changed the width");
+
+    // You keep your place in a reply while you drag.
+    await open("alpha");
+    check(!edge.dispatchEvent(new MouseEvent("mousedown", {bubbles: true, cancelable: true})), "a drag takes the focus");
+
+    edge.dispatchEvent(new MouseEvent("dblclick", {bubbles: true}));
+    await until(() => width() === 389, "the default width");
+    check(saved() === null, "the default is saved as a choice");
+`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
+}
+
+// TestWideResizeWithPR: a wide list takes the room for a PR beside its
+// agent, and only at the end of the drag.
+func TestWideResizeWithPR(t *testing.T) {
+	testMobilePage(t, wideStub, wideHelpers+sideHelpers+`
+    await open("alpha");
+    await click("#aLink a");
+    await until(() => seen("#prView") && seen("#agentView"), "PR beside the agent");
+    const agentView = $("#agentView");
+
+    pointer("pointerdown", width());
+    pointer("pointermove", 640);
+    await wait(50);
+    check(width() === 640 && seen("#agentView"), "the PR moved during the drag");
+    pointer("pointerup", 640);
+    await until(() => seen("#prView") && !seen("#agentView"), "the PR to cover the agent");
+    check($("#prBack").ariaLabel === "Back", "no Back to the agent");
+
+    await drag(600);
+    await until(() => seen("#prView") && seen("#agentView"), "the PR beside the agent again");
+    check($("#agentView") === agentView, "a resize remounts the agent");
+`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
+}
+
+// TestWideSavedWidth starts with a width from another window size, or with
+// something that is not a width.
+func TestWideSavedWidth(t *testing.T) {
+	for saved, want := range map[string]string{
+		"450":   "450",
+		"600":   "480",
+		"-5":    "300",
+		"wrong": "320",
+	} {
+		t.Run(saved, func(t *testing.T) {
+			testMobilePage(t, wideStub+`<script>localStorage.setItem("side", "`+saved+`")</script>`, wideHelpers+sideHelpers+`
+    check(width() === `+want+`, "wrong width: " + width());
+    check($("#homePane").getBoundingClientRect().width >= 419, "the page is too narrow");
+    check(localStorage.getItem("side") === "`+saved+`", "a small window changed the saved width");
+`+mobileEnd, "--window-size=900,800", "--force-prefers-reduced-motion")
+		})
+	}
+}
+
 func TestWidePRCoversAgent(t *testing.T) {
 	testMobilePage(t, wideStub, wideHelpers+`
     // Not enough room for three columns: the PR takes the agent's place.
