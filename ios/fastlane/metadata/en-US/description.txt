@@ -17,4 +17,4 @@ The app talks only to the machines you add, over your own Tailscale network. The
 TRY IT FIRST
 No Mac with Hagos yet? Tap "Try the demo" to look around with made-up agents.
 
-To use it for real, install Hagos on your Mac from hagos.dev, run "hagos phone" and scan the QR code it prints. Hagos is free and open source.
+To use it for real, install Hagos on your Mac from hagos.dev, run "hagos phone" and scan the QR code it prints. Hagos is free.

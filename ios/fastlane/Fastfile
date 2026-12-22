@@ -92,12 +92,14 @@ platform :ios do
     upload_to_testflight(api_key: connect_api_key, ipa: ipa, skip_waiting_for_build_processing: true)
   end
 
-  # The App Store page: the texts and review notes in fastlane/metadata, and
-  # the screenshots in fastlane/screenshots when there are any. It changes no
-  # build. A person runs it; no workflow does.
-  desc "Upload the App Store texts, review notes and any screenshots"
-  lane :metadata do
-    store_page(submit: false)
+  # The App Store page: the texts and review notes in fastlane/metadata, the
+  # age rating in fastlane/rating.json, and the screenshots in
+  # fastlane/screenshots when there are any. It changes no build. A person runs
+  # it; no workflow does. version:1.0.0 fills in the page of a version that
+  # ios/release has not made yet.
+  desc "Upload the App Store texts, age rating, review notes and any screenshots"
+  lane :metadata do |options|
+    store_page(submit: false, version: options[:version])
   end
 
   # Sends the build of the project's version and build number, which must be
@@ -114,6 +116,8 @@ platform :ios do
     version = project[/MARKETING_VERSION = (\d+\.\d+(?:\.\d+)?);/, 1]
     build = project[/CURRENT_PROJECT_VERSION = (\d+);/, 1]
     UI.user_error!("No MARKETING_VERSION or CURRENT_PROJECT_VERSION in Hagos.xcodeproj") unless version && build
+    version = options[:version].to_s if options[:version]
+    UI.user_error!("version is '#{version}', not like 1.2.3") unless version.match?(/\A\d+\.\d+(\.\d+)?\z/)
     screenshots = !Dir.glob("screenshots/*/*.{png,jpg,jpeg}").empty?
     upload_to_app_store(
       api_key: require_api_key,
@@ -123,6 +127,7 @@ platform :ios do
       platform: "ios",
       metadata_path: "./fastlane/metadata",
       screenshots_path: "./fastlane/screenshots",
+      app_rating_config_path: "./fastlane/rating.json",
       skip_binary_upload: true,
       skip_screenshots: !screenshots,
       overwrite_screenshots: screenshots,

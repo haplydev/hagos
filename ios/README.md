@@ -118,19 +118,21 @@ The archive signs by hand with the match profiles (fastlane passes the team, bun
 
 A build goes to the App Store only after it is on TestFlight and a person sends it to review. Nothing here runs by itself.
 
-The store texts and review notes are in `fastlane/metadata` (name, subtitle, description, keywords, privacy and support URLs, categories, `review_information/notes.txt`). The privacy URL is [hagos.dev/privacy.html](../site/privacy.html): deploy the site first. App Review cannot reach a hub, so the notes send the reviewer to **Try the demo**. Keep them true to the demo (`Hagos/DemoHub.swift`).
+The store texts and review notes are in `fastlane/metadata` (name, subtitle, description, keywords, privacy and support URLs, categories, copyright, `review_information/notes.txt`), and the age rating (4+) in `fastlane/rating.json`. The privacy URL is [hagos.dev/privacy.html](../site/privacy.html): deploy the site first. App Review cannot reach a hub, so the notes send the reviewer to **Try the demo**. Keep them true to the demo (`Hagos/DemoHub.swift`).
 
-Once, in [App Store Connect](https://appstoreconnect.apple.com/apps), for Hagos: the review contact (name, email, phone), the age rating, the price (free), and App Privacy: **Data Not Collected** (`Hagos/PrivacyInfo.xcprivacy` says the same). Export compliance is answered by `ITSAppUsesNonExemptEncryption = NO` in the build: the app uses only Apple's own encryption (HTTPS, CryptoKit).
+Once, in [App Store Connect](https://appstoreconnect.apple.com/apps), for Hagos: the review contact (name, email, phone), the price (free), the countries, Content Rights, and App Privacy: **Data Not Collected** (`Hagos/PrivacyInfo.xcprivacy` says the same). Export compliance is answered by `ITSAppUsesNonExemptEncryption = NO` in the build: the app uses only Apple's own encryption (HTTPS, CryptoKit).
 
-Screenshots: take them on a device in the demo, in light mode, and put them in `fastlane/screenshots/en-US/`. App Store Connect needs a 6.9" iPhone set (1320 × 2868, from an iPhone Pro Max) and a 13" iPad set (2064 × 2752), as the app runs on iPad. Never use the Simulator for them.
+Screenshots: run `make store-shots` in the repo (10 s, needs a Mac and Chrome), look at them and commit them. It draws the real phone page with the site's made-up hub in the two sizes App Store Connect needs, 6.9" iPhone (1320 × 2868) and 13" iPad (2064 × 2752), and writes `fastlane/screenshots/en-US/`. Captions and screens are in `assets/phone-shots/store.mjs`. Do it again when a screen in them changes. Never use the Simulator for them.
 
 From `ios/`, with the same `fastlane/.env` as for provisioning:
 
 ```sh
 export BUNDLE_PATH=vendor/bundle
-mise exec -- bundle exec fastlane metadata   # texts, review notes and any screenshots
+mise exec -- bundle exec fastlane metadata   # texts, age rating, review notes and screenshots
 mise exec -- bundle exec fastlane review     # send this version's build to App Review
 ```
+
+`metadata` renames the page's version to the project's. To fill in the page before `ios/release` has made the version, add `version:1.0.0`. Fill in the review contact on the website first: Apple refuses the review notes without it, and the lane then stops before the screenshots. If it keeps printing `Server error got 500` while it uploads them, Apple's server failed on one: stop the lane and run it again, it replaces them all.
 
 `review` picks the build with the project's `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`, so run it on the commit the iOS Publish workflow tagged `ios-<version>`, after TestFlight has processed that build. When Apple approves it, press **Release** in App Store Connect. A first public version is a good time for `ios/release major` (1.0.0).
 
