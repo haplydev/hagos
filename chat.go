@@ -45,7 +45,9 @@ type chatLog struct {
 	// lastID is the id of the agent's last message, so that its next
 	// block joins it.
 	lastID string
-	used   time.Time
+	// Codex record formats seen for the last message, even across polls.
+	formats []string
+	used    time.Time
 }
 
 var (
@@ -61,14 +63,23 @@ var (
 // review gives the repo's reviewMark. It is slow (it reads the repo's
 // config), so it is only called for a log not checked before, at most
 // once, and without chatMu held. readable is false when Hagos can not read
-// kind's logs (Codex).
+// kind's logs.
 func chatMessages(kind, dir string, review func() string) (msgs []phone.Message, more int, readable bool) {
 	hooks := hooksFor(kind)
-	if hooks.logs == nil || hooks.chat == nil {
+	if hooks.chat == nil || (hooks.chatLogs == nil && hooks.logs == nil) {
 		return nil, 0, false
 	}
 	if dir == "" {
 		return nil, 0, true
+	}
+
+	// Finding Codex sessions can take a while the first time. Other
+	// agents can still refresh their chats while the index is built.
+	var paths []string
+	if hooks.chatLogs != nil {
+		paths = hooks.chatLogs(dir)
+	} else {
+		paths = hooks.logs(dir, false)
 	}
 
 	chatMu.Lock()
@@ -84,7 +95,7 @@ func chatMessages(kind, dir string, review func() string) (msgs []phone.Message,
 
 	mark, marked := "", false
 	tried := 0
-	for _, path := range newestLogs(hooks.logs(dir, false), time.Time{}) {
+	for _, path := range newestLogs(paths, time.Time{}) {
 		if chatReviews[path] {
 			continue
 		}
@@ -193,7 +204,7 @@ func (c *chatLog) add(m logMessage) {
 		}
 		c.lastID = ""
 		if text := typedText(m.text); text != "" {
-			c.push(phone.Message{From: "you", Text: text, At: m.at})
+			c.push(phone.Message{From: "you", Text: text, At: m.at}, m.format)
 		}
 	case "assistant":
 		if n := len(c.msgs); n > 0 && m.id != "" && m.id == c.lastID {
@@ -208,14 +219,30 @@ func (c *chatLog) add(m logMessage) {
 			return
 		}
 		c.lastID = m.id
-		c.push(phone.Message{From: "agent", Text: m.text, At: m.at})
+		c.push(phone.Message{From: "agent", Text: m.text, At: m.at, Progress: m.progress}, m.format)
 	}
 }
 
 // push adds msg, and leaves out the oldest message when there are more
 // than chatMax.
-func (c *chatLog) push(msg phone.Message) {
+func (c *chatLog) push(msg phone.Message, format string) {
 	msg.Text, msg.Truncated = chatText(msg.Text)
+
+	// Codex can log the same message both as a response item and as
+	// a UI event. Only join adjacent copies in different formats.
+	// Repeating the same prompt in the same format starts a new turn.
+	if format != "" {
+		if n := len(c.msgs); n > 0 && !slices.Contains(c.formats, format) {
+			last := &c.msgs[n-1]
+			if last.From == msg.From && last.Text == msg.Text && last.Truncated == msg.Truncated {
+				c.formats = append(c.formats, format)
+				last.Progress = last.Progress || msg.Progress
+				return
+			}
+		}
+		c.formats = append(c.formats[:0], format)
+	}
+
 	c.msgs = append(c.msgs, msg)
 	if len(c.msgs) > chatMax {
 		c.msgs = c.msgs[1:]

@@ -12,6 +12,9 @@ type harnessHooks struct {
 	reply func(path, sent string) (logTurn, bool)
 	// prompts are the prompts in a session log, for your_messages.
 	prompts func(path string) []logPrompt
+	// chatLogs finds sessions for a harness with Chat but no reply hook.
+	// Other harnesses use logs(dir, false).
+	chatLogs func(dir string) []string
 	// chat reads the messages in a session log from byte from on, for the
 	// phone's Chat tab (chat.go), and returns where it stopped.
 	chat  func(path string, from int64, f func(logMessage)) int64
@@ -25,6 +28,10 @@ var mainHarnessHooks = map[string]harnessHooks{
 		reply:   logReply,
 		prompts: logPrompts,
 		chat:    readLogFrom,
+	},
+	"codex": {
+		chatLogs: codexChatLogs,
+		chat:     codexReadLogFrom,
 	},
 	"pi": {
 		logs:    usage.JSONLLogs(usage.PiLogDir),

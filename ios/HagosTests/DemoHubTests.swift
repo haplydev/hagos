@@ -33,11 +33,12 @@ struct DemoHubTests {
             let path = "api/agents/\(pane.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)"
             #expect(get(path + "/screen").status == 200)
             #expect(get(path + "/pr").status == (agent["prNumber"] == nil ? 404 : 200))
-            // The Chat tab: messages, or a note that the hub can not read them (Codex).
+            // Each demo agent has a conversation in Chat.
             let chat = try json(get(path + "/messages"))
             let messages = try #require(chat["messages"] as? [[String: Any]])
-            #expect((chat["unsupported"] as? Bool ?? false) == (agent["kind"] as? String == "codex"))
-            #expect(messages.isEmpty == (chat["unsupported"] != nil), "\(pane)")
+            #expect(chat["unsupported"] == nil)
+            #expect(messages.first?["from"] as? String == "you", "\(pane)")
+            #expect(messages.last?["from"] as? String == "agent", "\(pane)")
         }
     }
 

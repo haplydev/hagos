@@ -152,7 +152,7 @@ func TestPlanReady(t *testing.T) {
 		t.Error("your answer in the log does not count")
 	}
 	if !planReady("codex", wt) {
-		t.Error("codex: its logs are not read, so only sent.jsonl counts")
+		t.Error("codex: only sent.jsonl counts for the plan gate")
 	}
 	os.Remove(filepath.Join(logDir, "s2.jsonl"))
 

@@ -20,9 +20,8 @@ func CodexHome() string {
 }
 
 // codexExpand keeps a finished turn's steps on the screen. By default
-// Codex folds them into one "Worked for" line when the turn ends, and the
-// phone can only show what is on the screen, so the whole run was gone from
-// it. Claude Code leaves them, which is why its runs read well there.
+// Codex folds them into one "Worked for" line when the turn ends. Keeping
+// the steps helps on the phone's Terminal tab. Chat reads the log instead.
 const codexExpand = "tui.collapse_turn_details=false"
 
 // CodexArgs are the arguments every Codex agent gets: codexExpand, when

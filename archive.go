@@ -68,8 +68,8 @@ type archived struct {
 	LastReply *infoReply       `json:"last_reply,omitempty"`
 	// YourMessages is what you wrote to the agent after its first prompt,
 	// from its session logs: the prompts Hagos sent (sent.jsonl) are
-	// left out. Left out when you wrote nothing, or its harness has no log
-	// Hagos reads (Codex).
+	// left out. Left out when you wrote nothing or the harness has no
+	// prompts hook (Codex).
 	YourMessages []yourMessage `json:"your_messages,omitempty"`
 	Sessions     []string      `json:"sessions,omitempty"` // the agent's session logs; the harness may delete them later
 	// Transcripts are Hagos' own copies of every session log that ran

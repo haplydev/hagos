@@ -95,7 +95,7 @@ type Deps struct {
 	// session log, for the Chat tab: oldest first, at most a few hundred,
 	// and more is how many older ones were left out. The slice is the
 	// caller's. readable is false when Hagos can not read the logs of ag's
-	// harness (Codex). nil: no chat.
+	// harness. nil: no chat.
 	Messages func(ag mux.Agent) (msgs []Message, more int, readable bool)
 	// SawReply notes that the phone showed ag's last finished reply
 	// (ag.Reply), so auto gc counts it as seen. live are all the agents

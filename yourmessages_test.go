@@ -106,7 +106,7 @@ func TestYourMessages(t *testing.T) {
 	}
 
 	if msgs, _ := yourMessages("codex", wt, review); msgs != nil {
-		t.Errorf("codex, whose logs Hagos does not read: %v", msgs)
+		t.Errorf("codex has no your_messages: %v", msgs)
 	}
 }
 

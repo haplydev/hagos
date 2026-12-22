@@ -103,7 +103,7 @@ func readPlan(worktree string) *infoPlan {
 // planWaits tells whether the agent of worktree waits for an answer to
 // the plan it wrote at `at`: no commit since, and no prompt since, neither
 // one Hagos sent (sent.jsonl) nor one in the agent's session logs. A
-// harness whose logs Hagos does not read (Codex) only has sent.jsonl,
+// harness with no prompts hook (Codex) only has sent.jsonl,
 // so what you type there is not seen. review is reviewMark: a reviewer's
 // session in the same folder does not count.
 func planWaits(kind, worktree, review string, at time.Time) bool {
