@@ -1251,6 +1251,11 @@ func (e *KeysError) Error() string { return e.Msg }
 // Turn is loop add and loop remove for r, and says what it did. Remove
 // asks first (a *KeysError) when the table sets more, unless force.
 func Turn(r *git.Repo, name string, on, force bool) (string, error) {
+	unlock, err := config.LockHome()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	cfg, err := config.Load(r)
 	if err != nil {
 		return "", err
@@ -1275,54 +1280,39 @@ func Turn(r *git.Repo, name string, on, force bool) (string, error) {
 		return "", fmt.Errorf("%s has no loop called %s; %s", r.Name, name, strings.Join(has, "; "))
 	}
 
-	path, own := config.HomeRepoFile(r.Name)
-	data, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
+	h, err := readHome(r.Name)
+	if err != nil {
 		return "", err
 	}
-	text := string(data)
-	if own { // edit it as the [repos.<name>] it stands for
-		text = config.FromLocal(text, r.Name)
-	}
-	table, parent := "repos."+config.TOMLKey(r.Name)+".loops."+config.TOMLKey(name), "repos."+config.TOMLKey(r.Name)
+	table, parent := loopTable(r.Name, name)
 	switch {
 	case on && !ok:
-		text = addTable(text, table, parent, "prompt_file = "+config.TOMLString(filepath.ToSlash(templateFile)))
+		h.text = addTable(h.text, table, parent, "prompt_file = "+config.TOMLString(filepath.ToSlash(templateFile)))
 	case on && l.IsOn():
 		return fmt.Sprintf("%s is already on (%s)", key, l.Schedule()), nil
 	case on:
-		text = turnOnTable(text, table, parent)
+		h.text = turnOnTable(h.text, table, parent)
 	default:
-		s, e, found := config.TableBounds(text, table)
+		s, e, found := config.TableBounds(h.text, table)
 		if !found {
 			if l.IsOn() {
 				return "", fmt.Errorf("%s is on in %s, which machine sync writes; take it out of the home config on the Mac that syncs", key, config.HubConfigFile)
 			}
 			return key + " is not on", nil
 		}
-		if more := loopKeys(text[s:e], r.Name, name); len(more) > 0 && !force {
+		if more := loopKeys(h.text[s:e], r.Name, name); len(more) > 0 && !force {
 			shown := table
-			if own {
+			if h.own {
 				shown = "loops." + config.TOMLKey(name)
 			}
-			return "", &KeysError{Msg: fmt.Sprintf("[%s] in %s also sets %s", shown, config.Tilde(path), strings.Join(more, ", "))}
+			return "", &KeysError{Msg: fmt.Sprintf("[%s] in %s also sets %s", shown, config.Tilde(h.path), strings.Join(more, ", "))}
 		}
-		text = config.RemoveTable(text, table)
+		h.text = config.RemoveTable(h.text, table)
 	}
-	if own {
-		text = config.ToLocal(text, r.Name)
-		// ToLocal heads it with a comment; keep the file as it was.
-		if head := "# hagos config for " + r.Name + "\n"; !strings.HasPrefix(string(data), head) {
-			text = strings.TrimLeft(strings.TrimPrefix(text, head), "\n")
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := h.write(); err != nil {
 		return "", err
 	}
-	if err := config.WriteTOML(path, text); err != nil {
-		return "", err
-	}
-
+	path := h.path
 	if cfg, err = config.Load(r); err != nil {
 		return "", err
 	}

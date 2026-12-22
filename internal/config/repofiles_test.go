@@ -68,13 +68,24 @@ func TestRepoFiles(t *testing.T) {
 	}
 
 	// Writes go to the repo's own file, without the prefix.
-	path, err := WriteHomeRepo("lib", "[repos.lib]\nport_stride = 4\n")
+	old := HomeRepoText("lib")
+	path, err := WriteHomeRepo("lib", old, "[repos.lib]\nport_stride = 4\n")
 	if err != nil || path != RepoFile("lib") {
 		t.Fatalf("WriteHomeRepo: %s, %v", path, err)
 	}
 	if data, _ := os.ReadFile(path); strings.Contains(string(data), "[repos.lib]") || !strings.Contains(string(data), "port_stride = 4") {
 		t.Errorf("lib.toml:\n%s", data)
 	}
+
+	// A section that changed since it was read stays.
+	before, _ := os.ReadFile(path)
+	if _, err := WriteHomeRepo("lib", old, "[repos.lib]\nport_stride = 6\n"); err == nil || !strings.Contains(err.Error(), "changed while this ran") {
+		t.Errorf("stale write: %v", err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != string(before) {
+		t.Errorf("a stale write changed lib.toml:\n%s", data)
+	}
+
 	// A repo in config.toml stays there; a new one gets a file of its own.
 	if path, own := HomeRepoFile("other"); own || filepath.Base(path) != "config.toml" {
 		t.Errorf("other goes to %s", path)

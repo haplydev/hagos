@@ -85,9 +85,19 @@ func HomeRepoText(name string) string {
 
 // WriteHomeRepo writes the home config of repo name: section is its
 // [repos.<name>] section. It goes to HomeRepoFile, without the
-// [repos.<name>] prefix in a file of its own. It gives the path written.
-func WriteHomeRepo(name, section string) (string, error) {
+// [repos.<name>] prefix in a file of its own. old is the section as the
+// caller read it (HomeRepoText): when it changed since, say the phone's
+// loop editor wrote it, nothing is written. It gives the path written.
+func WriteHomeRepo(name, old, section string) (string, error) {
 	path, own := HomeRepoFile(name)
+	unlock, err := LockHome()
+	if err != nil {
+		return path, err
+	}
+	defer unlock()
+	if HomeRepoText(name) != old {
+		return path, fmt.Errorf("the config of %s in %s changed while this ran; nothing written: run it again", name, Tilde(path))
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return path, err
 	}

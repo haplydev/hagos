@@ -321,6 +321,21 @@ function loopPath(l: Loop) {
   return `api/loops/${l.key.split('/').map(encodeURIComponent).join('/')}/`;
 }
 
+function EditButton({ target }: { target: Loop | string }) {
+  const { editLoop } = useHub();
+  const name = typeof target === 'string' ? `template ${target}` : target.key;
+  return (
+    <button
+      className="link"
+      data-loop-act="edit"
+      aria-label={`Edit ${name}`}
+      onClick={() => editLoop(target)}
+    >
+      Edit
+    </button>
+  );
+}
+
 function PromptButton({ target }: { target: Loop | string }) {
   const { viewPrompt } = useHub();
   const name = typeof target === 'string' ? `template ${target}` : target.key;
@@ -394,6 +409,7 @@ export function LoopTemplates({ names }: { names: string[] }) {
               </span>
             </button>
             <PromptButton target={name} />
+            <EditButton target={name} />
           </div>
         ))}
         {more && (
@@ -519,6 +535,7 @@ export function LoopRow({ loop: l }: { loop: Loop }) {
           </>
         )}
         <PromptButton target={l} />
+        <EditButton target={l} />
         {webURL(l.last?.pr) && (
           <a
             className="link"

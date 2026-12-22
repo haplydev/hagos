@@ -50,21 +50,26 @@ struct DemoHubTests {
         #expect(issues?.isEmpty == false)
         let none = try json(get("api/issues?repo=other%2Frepo"))["issues"] as? [Any]
         #expect(none?.isEmpty == true)
-        // Every loop's Prompt button gets its prompt.
+        // Every loop's Prompt button gets its prompt, and its Edit button
+        // its settings.
         let loops = try #require(try json(get("api/state"))["loops"] as? [[String: Any]])
         #expect(!loops.isEmpty)
         for loop in loops {
             let key = try #require(loop["key"] as? String)
             let prompt = try json(get("api/loops/\(key)/prompt"))["prompt"] as? String
             #expect(prompt?.isEmpty == false, "\(key)")
+            let mine = try json(get("api/loops/\(key)/settings"))["mine"] as? [String: Any]
+            #expect(mine?["at"] != nil && mine?["prompt"] as? String == prompt, "\(key)")
         }
         #expect(get("api/loops/other/repo/nope/prompt").status == 404)
+        #expect(get("api/loops/other/repo/nope/settings").status == 404)
         #expect(get("api/nothing").status == 404)
         #expect(get("api/agents/nobody/screen").status == 404)
     }
 
     @Test func changesAreRefused() {
-        for path in ["api/start", "api/drafts", "api/agents/w1%3Ap1/prompt", "api/agents/w1%3Ap1/destroy", "api/gc"] {
+        for path in ["api/start", "api/drafts", "api/agents/w1%3Ap1/prompt", "api/agents/w1%3Ap1/destroy", "api/gc",
+                     "api/loops/acme/app/dependencies/settings", "api/loop-templates/x/remove"] {
             let answer = DemoHub.answer(method: "POST", url: URL(string: path, relativeTo: DemoHub.root)!.absoluteURL, page: page)
             #expect(answer.status == 403, "\(path)")
             #expect(String(decoding: answer.body, as: UTF8.self) == DemoHub.refusal)

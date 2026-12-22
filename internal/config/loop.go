@@ -42,6 +42,7 @@ type LoopConfig struct {
 	set     map[string]bool // keys any config file set: the prompt file's defaults do not change them
 	tmplErr string          // the prompt file's defaults cannot be read
 	skipped []string        // keys of hub.toml this Hagos does not know: the loop does not run
+	under   *LoopConfig     // the loop without this machine's own config (see Inherited)
 }
 
 // applyLoops merges [loops.<loop>] key by key, so the home config can turn
@@ -71,6 +72,16 @@ func (c *Config) applyLoops(md toml.MetaData, p toml.Primitive) error {
 		}
 		if err := l.apply(md, loops[name], c.layer == "local", skipKey); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
+		}
+		if c.layer != "own" {
+			// The same keys again, as if this machine's own config had
+			// none. The errors were for the apply above to find.
+			var u LoopConfig
+			if l.under != nil {
+				u = *l.under
+			}
+			_ = u.apply(md, loops[name], c.layer == "local", func(string) bool { return true })
+			l.under = &u
 		}
 		switch c.layer {
 		case "hub":
@@ -274,6 +285,21 @@ func (l LoopConfig) AgentArgs() []string {
 	}
 	return args
 }
+
+// Inherited is the loop without this machine's own config (config.toml
+// and the repo files): what hub.toml and the repo's hagos.toml set, filled
+// in from the prompt file's defaults. It is what a key you leave out of
+// your own config comes to.
+func (l LoopConfig) Inherited() LoopConfig {
+	if l.under == nil {
+		return LoopConfig{}
+	}
+	return *l.under
+}
+
+// SetElsewhere reports whether hub.toml or the repo's hagos.toml sets key
+// for the loop.
+func (l LoopConfig) SetElsewhere(key string) bool { return l.under != nil && l.under.set[key] }
 
 // TemplateErr returns any error encountered reading the prompt file's front matter.
 func (l LoopConfig) TemplateErr() string { return l.tmplErr }

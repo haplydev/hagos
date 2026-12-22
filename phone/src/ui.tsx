@@ -62,6 +62,8 @@ export const HubContext = createContext<{
   start: (s: Start) => void;
   newLoop: (r: Repeat) => void;
   viewPrompt: (target: Loop | string) => void;
+  // editLoop opens the loop editor for a repo's loop, or a template by name.
+  editLoop: (target: Loop | string) => void;
   runOnce: (o: Once) => void;
 } | null>(null);
 export const useHub = () => useContext(HubContext)!;

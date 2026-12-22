@@ -296,6 +296,11 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("GET /api/jobs/{id}", rm.handleJob)
 	m.HandleFunc("POST /api/loops/{repo}/{name}/{action}", rm.handleLoop)
 	m.HandleFunc("GET /api/loops/{repo}/{name}/prompt", rm.handleLoopPrompt)
+	m.HandleFunc("GET /api/loops/{repo}/{name}/settings", rm.handleLoopSettings)
+	m.HandleFunc("POST /api/loops/{repo}/{name}/settings", rm.handleLoopEdit)
+	m.HandleFunc("GET /api/loop-templates/{name}", rm.handleTemplateSettings)
+	m.HandleFunc("POST /api/loop-templates/{name}", rm.handleTemplateEdit)
+	m.HandleFunc("POST /api/loop-templates/{name}/remove", rm.handleTemplateRemove)
 	m.HandleFunc("GET /api/loops/templates/{name}", rm.handleLoopPrompt)
 	m.HandleFunc("GET /api/loops/choices", rm.handleLoopChoices)
 	m.HandleFunc("POST /api/loops", rm.handleLoopTurn)
@@ -650,6 +655,108 @@ func (rm *Server) handleLoop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"message": msg})
+}
+
+// handleLoopSettings is what the loop editor shows for a repo's loop:
+// the keys of your table, and what the loop has without them.
+func (rm *Server) handleLoopSettings(w http.ResponseWriter, r *http.Request) {
+	d, ok := rm.configuredLoop(w, r)
+	if !ok {
+		return
+	}
+	s, err := loop.SettingsOf(d)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, s)
+}
+
+// handleLoopEdit changes a repo's loop in your home config (loop.Edit).
+// The body has the keys to change: {"every": "2h", "model": null}.
+func (rm *Server) handleLoopEdit(w http.ResponseWriter, r *http.Request) {
+	var values loop.Values
+	if json.NewDecoder(r.Body).Decode(&values) != nil {
+		http.Error(w, `send the keys to change, like {"every": "2h"}`, http.StatusBadRequest)
+		return
+	}
+	d, ok := rm.configuredLoop(w, r)
+	if !ok {
+		return
+	}
+	msg, err := loop.Edit(d.Repo, d.Name, values)
+	rm.loopsMu.Lock()
+	rm.loopsAt = time.Time{} // show the change on the next poll
+	rm.loopsMu.Unlock()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fmt.Printf("phone loop: %s\n", strings.ReplaceAll(msg, "\n", "; "))
+	writeJSON(w, map[string]string{"message": msg})
+}
+
+// loopDefs are the configured loops, for which ones use a template.
+func (rm *Server) loopDefs() ([]loop.Def, []error) {
+	rm.loopsMu.Lock()
+	defer rm.loopsMu.Unlock()
+	return rm.finder.Defs(nil)
+}
+
+// handleTemplateSettings is what the loop editor shows for a template:
+// its settings, its prompt and the loops that use it.
+func (rm *Server) handleTemplateSettings(w http.ResponseWriter, r *http.Request) {
+	defs, _ := rm.loopDefs()
+	s, err := loop.TemplateSettings(r.PathValue("name"), defs)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		http.Error(w, "there is no template "+r.PathValue("name"), http.StatusNotFound)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	default:
+		writeJSON(w, s)
+	}
+}
+
+// handleTemplateEdit changes a template's settings and prompt
+// (loop.EditTemplate), for every repo that uses it.
+func (rm *Server) handleTemplateEdit(w http.ResponseWriter, r *http.Request) {
+	var values loop.Values
+	if json.NewDecoder(r.Body).Decode(&values) != nil {
+		http.Error(w, `send the keys to change, like {"every": "2h"}`, http.StatusBadRequest)
+		return
+	}
+	msg, err := loop.EditTemplate(r.PathValue("name"), values, rm.loopDefs)
+	rm.templateChanged()
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		http.Error(w, "there is no template "+r.PathValue("name"), http.StatusNotFound)
+	case err != nil:
+		http.Error(w, err.Error(), http.StatusBadRequest)
+	default:
+		fmt.Printf("phone loop: %s\n", msg)
+		writeJSON(w, map[string]string{"message": msg})
+	}
+}
+
+// handleTemplateRemove deletes a template that no loop uses.
+func (rm *Server) handleTemplateRemove(w http.ResponseWriter, r *http.Request) {
+	msg, err := loop.RemoveTemplate(r.PathValue("name"), rm.loopDefs)
+	rm.templateChanged()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fmt.Printf("phone loop: %s\n", msg)
+	writeJSON(w, map[string]string{"message": msg})
+}
+
+// templateChanged shows a changed template on the next poll: its name,
+// and the schedules of the loops that use it.
+func (rm *Server) templateChanged() {
+	rm.loopsMu.Lock()
+	rm.loopsAt = time.Time{}
+	rm.loopsMu.Unlock()
 }
 
 // loopRepo finds the repo for the phone's loop calls: a loop's repo, or
