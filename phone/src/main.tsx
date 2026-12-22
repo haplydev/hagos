@@ -362,7 +362,15 @@ function App({
     flushSync(() => show(''));
     document.getElementById('task')?.focus();
   }
+
+  // The window got wider with the sheet open. Its text is in the page now, so
+  // do not open the sheet again when the window gets narrow.
+  if (wide && composing) {
+    setComposing(false);
+  }
+
   useShortcuts(wide, side, compose);
+
   const openPane = wide ? routes.at(-1)?.pane : undefined;
   // Also after a reload, or from an issue: show where the open agent is.
   useEffect(() => {
@@ -542,7 +550,8 @@ function App({
       )}
     </div>
   );
-  const homePane = (
+  // Before the first answer, a failure shows in the list.
+  const homePane = (got || !state.error) && (
     <HomePane
       ready={got}
       composerKey={composerKey}
@@ -636,7 +645,7 @@ function App({
           animate={swipeBack}
           swipeBack={swipeBack && !keyboard}
         />
-        {composing && !wide && (
+        {composing && (
           <Composer
             close={() => setComposing(false)}
             onNewRepo={() => setNewRepo(true)}

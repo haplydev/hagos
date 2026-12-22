@@ -125,7 +125,10 @@
     background: var(--selected);
   }
 
-  /* The page beside it. */
+  /* The page beside it. The color shows when the view is empty. */
+  .navigation [data-dmk-navigation-view] {
+    background: var(--bg);
+  }
   /* The stack focuses the page Escape uncovers. A ring around all of it only
      disturbs: the next Tab shows where you are. */
   .navigation [data-dmk-navigation-view]:focus-visible {

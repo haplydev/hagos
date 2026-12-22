@@ -431,6 +431,7 @@ export function Agents() {
     }
     haptic();
   }
+
   useHotkeys(
     '/',
     () => {
@@ -439,12 +440,14 @@ export function Agents() {
     },
     { enabled: wide },
   );
+
   // Only for keys pressed in the list, so Escape in a page still leaves it.
   useHotkeys('escape', () => setSearch(null), {
     enabled: wide && search !== null,
     target: box,
     ignoreInputs: false,
   });
+
   const n = agents.filter((a) => !a.main).length;
   const filters: [string, string, number?][] = [
     ['all', 'All'],

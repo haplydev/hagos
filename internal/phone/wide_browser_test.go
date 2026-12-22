@@ -120,13 +120,13 @@ func TestWidePRBesideAgent(t *testing.T) {
     await click("#aLink a");
     await until(() => $("#prText")?.textContent === "Hello", "PR");
     check(seen("#agentView") && seen("#prView") && $("#agentView") === agentView, "the PR covers or remounts the agent");
+    check(agentView.getBoundingClientRect().right <= $("#prView").getBoundingClientRect().left + 1, "the PR lies over the agent");
+    check($("#prView .topbar .close") && !$("#back"), "wrong buttons");
 
     // You can read the agent next to its PR, so its reply counts as read.
     doneReply = "term_a:1";
     await wait(3000);
     check(seenPosts() === 1, "a reply beside the PR is not marked as read");
-    check(agentView.getBoundingClientRect().right <= $("#prView").getBoundingClientRect().left + 1, "the PR lies over the agent");
-    check($("#prView .topbar .close") && !$("#back"), "wrong buttons");
 
     await click("#prView .topbar .close");
     await until(() => !$("#prView"), "closed PR");
@@ -153,9 +153,11 @@ func TestWidePRCoversAgent(t *testing.T) {
     await until(() => $("#prText")?.textContent === "Hello", "PR");
     check(seen("#home") && seen("#prView") && !seen("#agentView"), "the PR does not cover the agent");
     check($("#prBack").ariaLabel === "Back", "no Back to the agent");
+
     doneReply = "term_a:1";
     await wait(3000);
     check(!seenPosts(), "a reply under the PR is marked as read");
+
     await click("#prBack");
     await until(() => seen("#agentView"), "back to the agent");
     await wait(3000);
@@ -244,4 +246,34 @@ func TestWideEInk(t *testing.T) {
     const selected = getComputedStyle(row("alpha")).backgroundColor;
     check(selected !== getComputedStyle(row("beta")).backgroundColor, "the open agent is not marked on paper");
 `+mobileEnd, "--window-size=820,1120")
+}
+
+// TestWideNoAnswer starts while the hub is down. When it is back, its names
+// are as long as they get.
+func TestWideNoAnswer(t *testing.T) {
+	const stub = wideStub + `<script>
+let down = true;
+const long = "very-long-name-".repeat(14);
+state.agents = [{name: long, repo: long, pane: "w1:p1", status: "blocked", desc: long, branch: "haplydev/" + long, machine: long, pr: "https://example.com", prNumber: 123456}];
+state.repos = [long];
+state.drafts = [{id: 7, text: long, repo: long, created: new Date().toISOString()}];
+const fetchWide = window.fetch;
+window.fetch = async (path, opts) => path === "api/state" && down ? new Response("Hub is down", {status: 503}) : fetchWide(path, opts);
+</script>`
+	testMobilePage(t, stub, mobileHelpers+`
+    await until(() => $(".side .failure"), "the error");
+    check($(".side .failure").textContent.includes("Hub is down"), "the list does not say why");
+    check(!$("#homePane") && !$(".newWork"), "the page at the right still loads, or offers new work");
+
+    down = false;
+    await click(".side .failure button");
+    await until(() => $(".side .agent") && $("#homePane #task"), "the list and the task box");
+    check(!$(".failure"), "the error stayed");
+
+    const fits = s => check($(s).scrollWidth <= $(s).clientWidth + 1, "horizontal overflow " + s);
+    [".side", "#home", ".side .wrap", ".side .card", "#homePane .scroll", "#homePane .wrap"].forEach(fits);
+    $(".side .agent").click();
+    await until(() => $("#agentView"), "agent");
+    ["#agentView", "#agentView .topbar"].forEach(fits);
+`+mobileEnd, "--window-size=820,1120", "--force-prefers-reduced-motion")
 }

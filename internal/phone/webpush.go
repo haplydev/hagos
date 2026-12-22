@@ -101,14 +101,14 @@ func AddSub(sub Sub) (Sub, error) {
 	return sub, SaveSubs(append(subs, sub))
 }
 
-// PauseSub stops pushes to one phone until until; zero turns them on.
+// PauseSub stops pushes to one device until until; zero turns them on.
 func PauseSub(endpoint string, until time.Time) error {
 	webPushMu.Lock()
 	defer webPushMu.Unlock()
 	subs := LoadSubs()
 	i := slices.IndexFunc(subs, func(s Sub) bool { return s.Endpoint == endpoint })
 	if i < 0 {
-		return errors.New("this phone does not get notifications; tap Notify me")
+		return errors.New("this device does not get notifications; tap Notify me")
 	}
 	subs[i].Paused = until
 	return SaveSubs(subs)
