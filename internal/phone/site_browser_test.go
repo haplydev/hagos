@@ -1,68 +1,108 @@
 package phone
 
 import (
-	"encoding/json"
 	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
-
-	"github.com/haplydev/hagos/internal/harness"
 )
 
-// Check both copies of the dashboard and compare the expanded keyboard
-// with the keys the real phone app shows.
+// TestSiteShots checks that the site has each picture of the phone app it
+// shows, in all themes, and no picture that nothing shows.
+func TestSiteShots(t *testing.T) {
+	site, err := os.ReadFile("../../site/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	shown := map[string]bool{}
+	for _, m := range regexp.MustCompile(`src="shots/([^"]+)"`).FindAllSubmatch(site, -1) {
+		shown[string(m[1])] = true
+	}
+	for _, m := range regexp.MustCompile(`data-shot="([^"]+)"`).FindAllSubmatch(site, -1) {
+		for _, theme := range []string{"light", "dark", "eink"} {
+			shown[string(m[1])+"-"+theme+".webp"] = true
+		}
+	}
+	if len(shown) == 0 {
+		t.Fatal("site/index.html shows no pictures from site/shots")
+	}
+
+	files, err := filepath.Glob("../../site/shots/*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		name := filepath.Base(f)
+		if !shown[name] {
+			t.Errorf("site/index.html does not show site/shots/%s: remove it, also from assets/phone-shots/shoot.mjs", name)
+		}
+		delete(shown, name)
+	}
+	for name := range shown {
+		t.Errorf("site/index.html shows shots/%s, which is not in site/shots. Add it to assets/phone-shots/shoot.mjs and run make phone-shots.", name)
+	}
+}
+
+// TestSitePhoneDemo switches the theme of the phone pictures.
 func TestSitePhoneDemo(t *testing.T) {
-	data, err := os.ReadFile("../../phone/src/keys.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var keys [][2]string
-	if err := json.Unmarshal(data, &keys); err != nil {
-		t.Fatal(err)
-	}
-	var labels []string
-	for _, k := range keys {
-		labels = append(labels, k[0])
-	}
-	want, err := json.Marshal(labels)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var kindList []string
-	for _, h := range harness.All() {
-		kindList = append(kindList, h.Kind)
-	}
-	kinds, err := json.Marshal(kindList)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
-    const keys = Array.from(document.querySelectorAll("#phone .keys span"), el => el.textContent);
-    check(JSON.stringify(keys) === JSON.stringify(`+string(want)+`), "wrong phone keyboard: " + keys);
-    for (const demo of ["#heroPhone", "#phone"]) {
-      const dashboard = $(demo + " .dashboard");
-      check(dashboard && $(demo + " .fab"), "missing New work button in " + demo);
-      check(dashboard.querySelector(".filters .blocked")?.textContent === "1", "missing Needs you count in " + demo);
-      check($(demo + " .section .n").textContent === "1", "agent count leaked into drafts count in " + demo);
+    const shots = Array.from(document.querySelectorAll("#phone [data-shot]"));
+    const all = theme => shots.every(img => img.getAttribute("src") === "shots/" + img.dataset.shot + "-" + theme + ".webp");
+    check(shots.length > 0 && all("light"), "the phone does not start in light");
+
+    for (const theme of ["dark", "eink", "light"]) {
+      await click("#" + theme);
+      check(all(theme), "wrong pictures for " + theme);
+      check($("#heroPhone img").getAttribute("src") === "shots/before-light.webp", theme + " leaked to the hero phone");
     }
-    const kinds = `+string(kinds)+`;
-    const textKinds = Array.from(document.querySelectorAll("#heroPhone .tag, #phone .tag"), el => el.textContent).filter(k => kinds.includes(k));
-    check(!textKinds.length, "harness shown as a text tag, not its logo: " + textKinds);
-    const sheet = $("#phone .sheet");
-    check(sheet?.classList.contains("open") && sheet.textContent.includes("Save draft") && sheet.textContent.includes("Build"), "missing open New work sheet");
-    check(!$("#heroPhone .sheet"), "hero phone kept the New work sheet");
-    const shown = s => $("#phone " + s).getBoundingClientRect().width > 0;
-    const background = s => getComputedStyle($(s)).backgroundColor;
-    const light = background("#phone .pa");
-    check(shown(".light-only") && !shown(".dark-only") && !shown(".ink-only"), "wrong light controls");
-    await click("#dark");
-    check(background("#phone .pa") !== light && background("#heroPhone .pa") === light, "dark theme leaked or did not apply");
-    check(shown(".dark-only") && !shown(".light-only") && !shown(".ink-only"), "wrong dark controls");
-    await click("#eink");
-    check(shown(".counts .ink-only") && !shown(".spin"), "E Ink counts still rely on color");
-    check(background("#phone .screen") === "rgb(255, 255, 255)", "dark E Ink terminal");
-    await click("#light");
-    check(background("#phone .pa") === light && !shown(".ink-only"), "theme did not reset");
+
+    const screens = document.querySelectorAll(".phone .scr").length;
+    check(document.querySelectorAll(".phone .status").length === screens, "a phone has no status bar, or two");
   `+mobileEnd, "--window-size=1200,900", "--force-prefers-reduced-motion")
+}
+
+// TestSiteWorkflows picks each workflow and goes through its steps.
+func TestSiteWorkflows(t *testing.T) {
+	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
+    const tabs = Array.from(document.querySelectorAll(".flow-tabs button"));
+    const flows = Array.from(document.querySelectorAll(".flow"));
+    const visible = el => el.getBoundingClientRect().height > 0;
+    check(tabs.length > 1 && tabs.length === flows.length, "not one tab per workflow");
+
+    for (const [i, tab] of tabs.entries()) {
+      tab.click();
+      check(flows.filter(visible).length === 1 && visible(flows[i]), "wrong workflow for tab " + i);
+      check(tabs.filter(t => t.getAttribute("aria-pressed") === "true").length === 1 && tab.getAttribute("aria-pressed") === "true", "wrong tab is on: " + i);
+
+      const steps = Array.from(flows[i].children);
+      check(steps[0].matches(".on"), "workflow " + i + " does not start at its first step");
+      check(flows[i].querySelectorAll(".rail").length === steps.length - 1, "missing lines in workflow " + i);
+
+      for (const [k, step] of steps.entries()) {
+        const button = step.querySelector("button");
+        button.click();
+        const open = steps.filter(s => visible(s.querySelector(".view")));
+        check(open.length === 1 && open[0] === step, "wrong picture for step " + k + " of workflow " + i);
+        check(steps.filter(s => s.querySelector("button").getAttribute("aria-expanded") === "true").length === 1 && button.getAttribute("aria-expanded") === "true", "wrong step is open: " + k);
+      }
+    }
+  `+mobileEnd, "--window-size=1200,900", "--force-prefers-reduced-motion")
+}
+
+// On a narrow window the picture opens under its step, so the step you tap
+// must not move when the one above it closes.
+func TestSiteWorkflowsNarrow(t *testing.T) {
+	testBrowserPage(t, "../../site/index.html", "", mobileHelpers+`
+    const steps = Array.from(document.querySelectorAll("#flow-bug > li"));
+    check(steps[0].querySelector(".view").getBoundingClientRect().top >= steps[0].querySelector("button").getBoundingClientRect().bottom, "the picture is not under its step");
+
+    const step = steps[3], button = step.querySelector("button");
+    button.scrollIntoView({ block: "center", behavior: "instant" });
+    const before = button.getBoundingClientRect().top;
+    button.click();
+    await new Promise(done => setTimeout(done, 200));
+    const after = button.getBoundingClientRect().top;
+    check(step.matches(".on") && Math.abs(after - before) < 2, "the step moved from " + before + " to " + after);
+  `+mobileEnd, "--window-size=500,900", "--force-prefers-reduced-motion")
 }

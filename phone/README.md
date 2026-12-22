@@ -15,6 +15,8 @@ Oxfmt and Oxlint use the shared `@devmoods/oxc` settings. Run `pnpm format --che
 
 Commit `phone/index.html` with the source changes. The build type-checks the app and bundles the code and CSS into that one file. CI and the Release workflow check formatting and lint, rebuild with the frozen lockfile and compare the bytes with the committed page. Local Go builds and the watch service need no JS toolchain.
 
+https://hagos.dev shows pictures of this app. When you change how a screen looks, run `make phone-shots` after the build, look at the new pictures in `site/shots/` and commit them.
+
 The Go tests check the source fingerprint and exercise the built page in headless Chrome against fake hubs. Add new top-level build inputs to `build-inputs.txt`. The build and Go tests both hash this list of files followed by the files in `src/`.
 
 Keep static assets such as icons at the top level of `phone/` and include them in the `go:embed` list in `phone.go`. Run `go test . -run TestPhoneAssetsEmbedded` from the repo root to check the list. The page loads over the tailnet without a CDN. On reload, the browser can revalidate its private copy against the hub's ETag.
