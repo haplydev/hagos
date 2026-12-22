@@ -696,18 +696,18 @@ func (rm *Server) handleLoopEdit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"message": msg})
 }
 
-// templateDefs are the configured loops, for which ones use a template.
-func (rm *Server) templateDefs() []loop.Def {
+// loopDefs are the configured loops, for which ones use a template.
+func (rm *Server) loopDefs() ([]loop.Def, []error) {
 	rm.loopsMu.Lock()
 	defer rm.loopsMu.Unlock()
-	defs, _ := rm.finder.Defs(nil)
-	return defs
+	return rm.finder.Defs(nil)
 }
 
 // handleTemplateSettings is what the loop editor shows for a template:
 // its settings, its prompt and the loops that use it.
 func (rm *Server) handleTemplateSettings(w http.ResponseWriter, r *http.Request) {
-	s, err := loop.TemplateSettings(r.PathValue("name"), rm.templateDefs())
+	defs, _ := rm.loopDefs()
+	s, err := loop.TemplateSettings(r.PathValue("name"), defs)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		http.Error(w, "there is no template "+r.PathValue("name"), http.StatusNotFound)
@@ -726,7 +726,7 @@ func (rm *Server) handleTemplateEdit(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `send the keys to change, like {"every": "2h"}`, http.StatusBadRequest)
 		return
 	}
-	msg, err := loop.EditTemplate(r.PathValue("name"), values)
+	msg, err := loop.EditTemplate(r.PathValue("name"), values, rm.loopDefs)
 	rm.templateChanged()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -741,11 +741,7 @@ func (rm *Server) handleTemplateEdit(w http.ResponseWriter, r *http.Request) {
 
 // handleTemplateRemove deletes a template that no loop uses.
 func (rm *Server) handleTemplateRemove(w http.ResponseWriter, r *http.Request) {
-	msg, err := loop.RemoveTemplate(r.PathValue("name"), func() ([]loop.Def, []error) {
-		rm.loopsMu.Lock()
-		defer rm.loopsMu.Unlock()
-		return rm.finder.Defs(nil)
-	})
+	msg, err := loop.RemoveTemplate(r.PathValue("name"), rm.loopDefs)
 	rm.templateChanged()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

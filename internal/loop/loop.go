@@ -1251,8 +1251,11 @@ func (e *KeysError) Error() string { return e.Msg }
 // Turn is loop add and loop remove for r, and says what it did. Remove
 // asks first (a *KeysError) when the table sets more, unless force.
 func Turn(r *git.Repo, name string, on, force bool) (string, error) {
-	homeMu.Lock()
-	defer homeMu.Unlock()
+	unlock, err := config.LockHome()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	cfg, err := config.Load(r)
 	if err != nil {
 		return "", err

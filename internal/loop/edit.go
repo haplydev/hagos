@@ -12,11 +12,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/BurntSushi/toml"
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/harness"
 )
 
 // The phone's loop editor changes the settings of a repo's loop, in your
@@ -25,10 +25,6 @@ import (
 // Editable are the keys of a loop the editor changes, in the order new
 // ones are written.
 var Editable = []string{"every", "at", "days", "prompt", "harness", "model", "effort", "machine", "ship", "free_at", "max_open", "max_waiting", "backoff", "check"}
-
-// homeMu lets one change of the home config or a template run at a time
-// in this process (the phone sends them at once from two tabs).
-var homeMu sync.Mutex
 
 // Values are new settings of a loop by key, as JSON values: "2h",
 // ["09:00"], 3, true. null, "" and [] take the key out.
@@ -155,6 +151,55 @@ func schedule(set [][2]string, l config.LoopConfig, repo bool) ([][2]string, err
 	return append([][2]string{{"every", every}, {"at", at}, {"days", days}}, out...), nil
 }
 
+// agent makes a harness of your own replace the model and effort the loop
+// gets from elsewhere, as a harness for one run does (Def.WithAgent): with
+// your harness, a model or effort you leave out is set empty when
+// hub.toml, hagos.toml or the template has one. With the harness the loop
+// gets anyway, those empty keys go again. mine is your table as it is.
+func agent(set [][2]string, l config.LoopConfig, mine map[string]any, repoHarness string) [][2]string {
+	value := map[string]string{}
+	for _, kv := range set {
+		value[kv[0]] = kv[1]
+	}
+	own, _ := mine["harness"].(string)
+	if lit, ok := value["harness"]; ok {
+		own = unquote(lit)
+	}
+	inh := l.Inherited()
+	differs := own != "" && harness.Name(own) != harness.Name(config.FirstNonEmpty(inh.Harness, repoHarness))
+
+	for _, kf := range [][2]string{{"model", inh.Model}, {"effort", inh.Effort}} {
+		k, from := kf[0], kf[1]
+		lit, inSet := value[k]
+		cur, inMine := mine[k]
+		switch {
+		case differs && from != "" && (inSet && lit == "" || !inSet && !inMine):
+			set = put(set, k, `""`)
+		case !differs && !inSet && inMine && cur == "":
+			set = put(set, k, "")
+		}
+	}
+	return set
+}
+
+// put sets key in set to v.
+func put(set [][2]string, key, v string) [][2]string {
+	for i, kv := range set {
+		if kv[0] == key {
+			set[i][1] = v
+			return set
+		}
+	}
+	return append(set, [2]string{key, v})
+}
+
+// unquote is the text of a TOML string literal.
+func unquote(lit string) string {
+	var v struct{ V string }
+	_, _ = toml.Decode("V = "+lit, &v)
+	return v.V
+}
+
 // checkValues says why the values in set cannot work, before they are
 // written: they are checked as a template's settings.
 func checkValues(set [][2]string) error {
@@ -231,6 +276,19 @@ func (h *homeFile) undo() error {
 	return errors.Join(err, bakErr)
 }
 
+// table is the keys of loop name in the file: your table, or nil.
+func (h *homeFile) table(name string) (map[string]any, error) {
+	var raw struct {
+		Repos map[string]struct {
+			Loops map[string]map[string]any `toml:"loops"`
+		} `toml:"repos"`
+	}
+	if _, err := toml.Decode(h.text, &raw); err != nil {
+		return nil, fmt.Errorf("%s: %w", config.Tilde(h.path), err)
+	}
+	return raw.Repos[h.repo].Loops[name], nil
+}
+
 // loopTable is the [repos.<repo>.loops.<name>] table of loop name, and the
 // table a new one goes after.
 func loopTable(repo, name string) (tbl, parent string) {
@@ -251,8 +309,11 @@ func Edit(r *git.Repo, name string, values Values) (string, error) {
 	if len(set) == 0 {
 		return "Nothing to change", nil
 	}
-	homeMu.Lock()
-	defer homeMu.Unlock()
+	unlock, err := config.LockHome()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	cfg, err := config.Load(r)
 	if err != nil {
 		return "", err
@@ -262,9 +323,22 @@ func Edit(r *git.Repo, name string, values Values) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("%s has no loop called %s", r.Name, name)
 	}
+	if why := readOnly(key, l); why != "" {
+		return "", errors.New(why)
+	}
+	h, err := readHome(r.Name)
+	if err != nil {
+		return "", err
+	}
+	mine, err := h.table(name)
+	if err != nil {
+		return "", err
+	}
+
 	if set, err = schedule(set, l, true); err != nil {
 		return "", err
 	}
+	set = agent(set, l, mine, cfg.Harness)
 	if err := checkValues(set); err != nil {
 		return "", err
 	}
@@ -278,10 +352,6 @@ func Edit(r *git.Repo, name string, values Values) (string, error) {
 		set = append([][2]string{{"on", "false"}}, set...)
 	}
 
-	h, err := readHome(r.Name)
-	if err != nil {
-		return "", err
-	}
 	tbl, parent := loopTable(r.Name, name)
 	h.text = config.SetTableKeys(h.text, tbl, parent, set)
 	if err := h.write(); err != nil {
@@ -305,6 +375,16 @@ func Edit(r *git.Repo, name string, values Values) (string, error) {
 		msg += fmt.Sprintf("\nIt runs on %s: hagos machine sync sends it there", m)
 	}
 	return msg, nil
+}
+
+// readOnly says why the editor cannot change loop l on this machine, or
+// "". A loop only hub.toml has runs where the hub says: a table here would
+// make it run on this machine too.
+func readOnly(key string, l config.LoopConfig) string {
+	if l.IsHome() && !l.IsOwn() {
+		return fmt.Sprintf("%s comes from %s, which hagos machine sync writes: change it on the Mac that syncs", key, config.HubConfigFile)
+	}
+	return ""
 }
 
 // loaded is loop name of r as the config has it now, with a harness,
@@ -334,6 +414,7 @@ type Settings struct {
 	DefaultMachine string         `json:"default_machine,omitempty"` // the machine without one of its own
 	Prompt         string         `json:"prompt,omitempty"`          // a template's prompt
 	UsedBy         []string       `json:"used_by,omitempty"`         // the loops that use a template
+	ReadOnly       string         `json:"read_only,omitempty"`       // why the editor cannot change it here
 }
 
 // SettingsOf is what the editor shows for loop d: the keys of your table
@@ -343,21 +424,18 @@ func SettingsOf(d Def) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	var raw struct {
-		Repos map[string]struct {
-			Loops map[string]map[string]any `toml:"loops"`
-		} `toml:"repos"`
-	}
-	if _, err := toml.Decode(h.text, &raw); err != nil {
-		return Settings{}, fmt.Errorf("%s: %w", config.Tilde(h.path), err)
+	mine, err := h.table(d.Name)
+	if err != nil {
+		return Settings{}, err
 	}
 	s := Settings{
 		File:           config.Tilde(h.path),
-		Mine:           shown(raw.Repos[d.Repo.Name].Loops[d.Name]),
+		Mine:           shown(mine),
 		Inherited:      inherited(d.Loop.Inherited()),
 		On:             d.Loop.IsOn(),
 		RepoHarness:    d.Cfg.Harness,
 		DefaultMachine: d.Cfg.DefaultMachine,
+		ReadOnly:       readOnly(d.Key(), d.Loop),
 	}
 	if d.Loop.PromptFile != "" {
 		s.PromptFile = config.Tilde(d.Loop.PromptPath())
@@ -406,11 +484,38 @@ func templateOf(l config.LoopConfig) string {
 func TemplateUsers(name string, defs []Def) []string {
 	users := []string{}
 	for _, d := range defs {
-		if d.Loop.PromptFile != "" && config.SamePath(d.Loop.PromptPath(), TemplatePath(name)) {
+		if usesTemplate(d, name) {
 			users = append(users, d.Key())
 		}
 	}
 	return users
+}
+
+func usesTemplate(d Def, name string) bool {
+	return d.Loop.PromptFile != "" && config.SamePath(d.Loop.PromptPath(), TemplatePath(name))
+}
+
+// problems are why the loops that use template name cannot run, and the
+// configs that do not load, as "<loop>: <why>" lines.
+func problems(name string, defs func() ([]Def, []error)) []string {
+	all, errs := defs()
+	var out []string
+	for _, err := range errs {
+		out = append(out, err.Error())
+	}
+	for _, d := range all {
+		if !usesTemplate(d, name) {
+			continue
+		}
+		p := d.Problem()
+		if err := d.CheckAgent(); err != nil && p == "" {
+			p = err.Error()
+		}
+		if p != "" {
+			out = append(out, d.Key()+": "+p)
+		}
+	}
+	return out
 }
 
 // TemplateSettings is what the editor shows for template name: its
@@ -439,9 +544,10 @@ func TemplateSettings(name string, defs []Def) (Settings, error) {
 
 // EditTemplate changes the settings of template name, and its prompt
 // when values has one. A key you take out goes back to the default. The
-// file must still be a template that works (CheckTemplate). It says what
-// it did.
-func EditTemplate(name string, values Values) (string, error) {
+// file must still be a template that works (CheckTemplate), and the loops
+// in defs that use it must not get a new problem: else the file goes back
+// as it was. defs runs inside the lock. It says what it did.
+func EditTemplate(name string, values Values, defs func() ([]Def, []error)) (string, error) {
 	if err := CheckName(name); err != nil {
 		return "", err
 	}
@@ -469,8 +575,11 @@ func EditTemplate(name string, values Values) (string, error) {
 		return "", err
 	}
 
-	homeMu.Lock()
-	defer homeMu.Unlock()
+	unlock, err := config.LockHome()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	path := TemplatePath(name)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -488,9 +597,21 @@ func EditTemplate(name string, values Values) (string, error) {
 	if err := CheckTemplate(text); err != nil {
 		return "", fmt.Errorf("not saved: %w", err)
 	}
+
+	before := problems(name, defs)
 	if err := config.WriteFileAtomic(path, []byte(text), 0o644); err != nil {
 		return "", err
 	}
+	for _, p := range problems(name, defs) {
+		if slices.Contains(before, p) {
+			continue
+		}
+		if err := config.WriteFileAtomic(path, data, 0o644); err != nil {
+			return "", fmt.Errorf("%s; putting %s back failed too: %v", p, config.Tilde(path), err)
+		}
+		return "", fmt.Errorf("not saved, a loop that uses it would break: %s", p)
+	}
+
 	l := config.LoopConfig{PromptFile: path}
 	l.ApplyTemplate()
 	return fmt.Sprintf("Saved %s: %s", config.Tilde(path), l.Schedule()), nil
@@ -503,8 +624,11 @@ func RemoveTemplate(name string, defs func() ([]Def, []error)) (string, error) {
 	if err := CheckName(name); err != nil {
 		return "", err
 	}
-	homeMu.Lock()
-	defer homeMu.Unlock()
+	unlock, err := config.LockHome()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
 	all, errs := defs()
 	if len(errs) > 0 {
 		return "", fmt.Errorf("cannot tell if a loop uses template %s, so it stays: %w", name, errors.Join(errs...))

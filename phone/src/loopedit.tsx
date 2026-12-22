@@ -64,7 +64,9 @@ const times = (s: string) => s.split(/[\s,]+/).filter(Boolean);
 const inWeek = (days: string[]) =>
   weekdays.map(([d]) => d).filter((d) => days.includes(d));
 
-function formOf(mine: Values, template: boolean): Form {
+// formOf is the form for your keys. With times of your own and no days,
+// the loop runs on the days it inherits: they show as picked.
+function formOf(mine: Values, inherited: Values, template: boolean): Form {
   const at = list(mine.at);
   return {
     ...(Object.fromEntries(plain.map((k) => [k, text(mine[k])])) as Record<
@@ -74,7 +76,7 @@ function formOf(mine: Values, template: boolean): Form {
     mode: mine.every ? 'every' : at.length ? 'at' : template ? 'every' : '',
     every: text(mine.every),
     at: at.join(', '),
-    days: inWeek(list(mine.days)),
+    days: inWeek(list(mine.days ?? (at.length ? inherited.days : []))),
   };
 }
 
@@ -166,20 +168,23 @@ export function LoopEditSheet({
       }
       onClose={close}
     >
-      {busy && !data ? (
+      {data?.read_only ? (
+        <p className="hint" id="editReadOnly">
+          {data.read_only}
+        </p>
+      ) : data ? (
+        // A reload that fails (back online) keeps what you typed.
+        <EditForm
+          settings={data}
+          path={path}
+          name={name}
+          template={template}
+          close={close}
+        />
+      ) : busy ? (
         <div role="status">Loading settings…</div>
-      ) : error ? (
-        <Failure text={older(error)} retry={refresh} />
       ) : (
-        data && (
-          <EditForm
-            settings={data}
-            path={path}
-            name={name}
-            template={template}
-            close={close}
-          />
-        )
+        error && <Failure text={older(error)} retry={refresh} />
       )}
     </Sheet>
   );
@@ -201,7 +206,11 @@ function EditForm({
   const { state, refresh, editLoop } = useHub();
   const { ask, toast } = useUI();
   const [start] = useState(() =>
-    formOf(template ? { ...s.mine, prompt: s.prompt } : s.mine, template),
+    formOf(
+      template ? { ...s.mine, prompt: s.prompt } : s.mine,
+      s.inherited ?? {},
+      template,
+    ),
   );
   const [form, setForm] = useState(start);
   const action = useAction();

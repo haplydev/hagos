@@ -56,6 +56,7 @@ export interface LoopSettings {
   default_machine?: string;
   prompt?: string;
   used_by?: string[];
+  read_only?: string;
 }
 // Once is a loop to run once: a configured loop (loop), a template
 // (template), or the draft of a new template, saved first (draft).

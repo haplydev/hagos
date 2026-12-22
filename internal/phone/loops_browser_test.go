@@ -101,14 +101,24 @@ window.fetch = async (path,opts) => {
 
 // The loop editor shows your keys, with what the loop has without them as
 // the default, and sends only what you changed. A template has its own
-// editor, and one no loop uses can be removed. An older hub says so.
+// editor, and one no loop uses can be removed. An older hub says so, and
+// so does one where machine sync owns the loop. A reload that fails keeps
+// what you typed.
 func TestLoopEditInThePage(t *testing.T) {
 	const stub = mobileStub + `<script>
 state.repos = ["app"];
 state.loopTemplates = ["gone", "old", "ux"];
-state.loops = [{key:"app/ux", repo:"app", owner:"app", name:"ux", on:true, can_run:true, schedule:"at 07:00 on sat"}];
+state.loops = [{key:"app/ux", repo:"app", owner:"app", name:"ux", on:true, can_run:true, schedule:"at 07:00 on sat"},
+  {key:"app/deps", repo:"app", owner:"app", name:"deps", on:true, can_run:true, schedule:"at 08:00 on sat"},
+  {key:"app/synced", repo:"app", owner:"app", name:"synced", on:true, can_run:false, schedule:"every 24h"}];
+let offline = false;
 const fetchOther = window.fetch;
 window.fetch = async (path,opts) => {
+  if(offline && opts.method === "GET" && path.endsWith("/settings")) throw new TypeError("Load failed");
+  if(opts.method === "GET" && path === "api/loops/app/deps/settings") return Response.json({
+    file:"~/.config/hagos/config.toml", mine:{at:["08:00"], prompt:"Deps."}, inherited:{days:["sat"]}, on:true});
+  if(opts.method === "GET" && path === "api/loops/app/synced/settings") return Response.json({
+    file:"~/.config/hagos/config.toml", mine:{}, on:true, read_only:"app/synced comes from hub.toml, which hagos machine sync writes: change it on the Mac that syncs"});
   if(opts.method === "GET" && path === "api/loops/app/ux/settings") return Response.json({
     file:"~/.config/hagos/config.toml", mine:{prompt_file:"loops/ux.md", model:"gpt"},
     inherited:{at:["07:00"], days:["sat"], model:"opus", max_waiting:1}, on:true, template:"ux",
@@ -125,7 +135,7 @@ window.fetch = async (path,opts) => {
     await click(".filters .loopsFilter");
     const open = async s => { await click(s); await until(()=>$("#editForm"),"editor for "+s); };
     const save = async n => { await click("#editSave"); await until(()=>!$("#editSheet"),"editor closed"); check(mobilePosts.length===n,"posts: "+JSON.stringify(mobilePosts)); };
-    await open(".loop [data-loop-act=edit]");
+    await open('[aria-label="Edit app/ux"]');
     check($("#editSheet").textContent.includes("saved in ~/.config/hagos/config.toml"),"no file");
     check($("#editOften").value===""&&$("#editOften option").textContent==="Default (at 07:00 on sat)","schedule default: "+$("#editOften option").textContent);
     check($("#edit-model").value==="gpt"&&$("#edit-model option").textContent==="Default (opus)","model");
@@ -134,7 +144,7 @@ window.fetch = async (path,opts) => {
     await save(0);
 
     // Another harness drops a model it does not have.
-    await open(".loop [data-loop-act=edit]");
+    await open('[aria-label="Edit app/ux"]');
     await input("#edit-harness","claude-code");
     check(!$("#edit-model"),"the model of codex stays with claude-code");
     await input("#edit-harness","codex");
@@ -143,7 +153,33 @@ window.fetch = async (path,opts) => {
     await click("#editSheet .close");
     await until(()=>!$("#editSheet"),"editor closed");
 
-    await open(".loop [data-loop-act=edit]");
+    // Back online, the reload fails: the form and what you typed stay.
+    await open('[aria-label="Edit app/ux"]');
+    await input("#editCheck","make test");
+    offline = true;
+    window.dispatchEvent(new Event("online"));
+    await new Promise(r=>setTimeout(r,300));
+    check($("#editCheck")&&$("#editCheck").value==="make test"&&!$("#editSheet .failure"),"a failed reload took the form");
+    offline = false;
+    await click("#editSheet .close");
+    await until(()=>!$("#editSheet"),"editor closed");
+
+    // Your own time with the template's days: they show, and go along.
+    await open('[aria-label="Edit app/deps"]');
+    check($("#editOften").value==="at"&&$("[data-day=sat]").ariaPressed==="true","inherited day not shown");
+    await input("#editAt","09:00");
+    await save(1);
+    check(JSON.stringify(mobilePosts.at(-1)[1])==='{"every":null,"at":["09:00"],"days":["sat"]}',"own time: "+JSON.stringify(mobilePosts.at(-1)[1]));
+    mobilePosts.length=0;
+
+    // Machine sync owns it: no form, the reason.
+    await click('[aria-label="Edit app/synced"]');
+    await until(()=>$("#editReadOnly"),"read only");
+    check(!$("#editForm")&&$("#editReadOnly").textContent.includes("machine sync"),"synced loop");
+    await click("#editSheet .close");
+    await until(()=>!$("#editSheet"),"editor closed");
+
+    await open('[aria-label="Edit app/ux"]');
     await input("#editOften","every");
     await input("#editEvery"," 2h ");
     await input("#edit-model","");
@@ -152,7 +188,7 @@ window.fetch = async (path,opts) => {
     let [path,body]=mobilePosts.at(-1);
     check(path==="api/loops/app/ux/settings"&&JSON.stringify(body)==='{"every":"2h","at":null,"days":null,"model":null,"max_open":2}',"edit: "+path+" "+JSON.stringify(body));
 
-    await open(".loop [data-loop-act=edit]");
+    await open('[aria-label="Edit app/ux"]');
     await input("#editOften","at");
     await input("#editAt","09:00, 14:00");
     await click("[data-day=sat]");
@@ -167,7 +203,7 @@ window.fetch = async (path,opts) => {
     body=mobilePosts.at(-1)[1];
     check(JSON.stringify(body)==='{"every":null,"at":["09:00","14:00"],"days":["mon","sat"]}',"at: "+JSON.stringify(body));
 
-    await open(".loop [data-loop-act=edit]");
+    await open('[aria-label="Edit app/ux"]');
     await click("#editTemplate");
     await until(()=>$("#editPrompt"),"template editor");
     check($("#editSheet").textContent.includes("used by app/ux")&&!$("#editRemove"),"a template in use can be removed");

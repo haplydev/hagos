@@ -88,6 +88,11 @@ func HomeRepoText(name string) string {
 // [repos.<name>] prefix in a file of its own. It gives the path written.
 func WriteHomeRepo(name, section string) (string, error) {
 	path, own := HomeRepoFile(name)
+	unlock, err := LockHome()
+	if err != nil {
+		return path, err
+	}
+	defer unlock()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return path, err
 	}

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/haplydev/hagos/internal/git"
 )
@@ -32,10 +33,19 @@ func TestStatements(t *testing.T) {
 func TestSetKeys(t *testing.T) {
 	body := "# when\nat = [\n  \"07:00\",\n]\nmodel = \"x\" # cheap\n\n[extra]\nmodel = \"y\""
 	got := SetKeys(body, [][2]string{{"every", `"2h"`}, {"at", ""}, {"model", `"z"`}, {"days", ""}})
-	want := "# when\nmodel = \"z\"\nevery = \"2h\"\n\n[extra]\nmodel = \"y\""
+	want := "# when\nmodel = \"z\" # cheap\nevery = \"2h\"\n\n[extra]\nmodel = \"y\""
 	if got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
+
+	// The comment at the end of a line stays, not one in a string or the
+	// old array.
+	body = "check = \"a # b\" # c\nat = [\n  \"07:00\", # early\n] # d"
+	got = SetKeys(body, [][2]string{{"check", `"e"`}, {"at", `["09:00"]`}})
+	if want := "check = \"e\" # c\nat = [\"09:00\"] # d"; got != want {
+		t.Errorf("comments:\n%s\nwant\n%s", got, want)
+	}
+
 	if got := SetKeys("", [][2]string{{"every", `"2h"`}, {"model", ""}}); got != "every = \"2h\"\n" {
 		t.Errorf("empty: %q", got)
 	}
@@ -97,4 +107,27 @@ func TestLoopInherited(t *testing.T) {
 	if !l.SetElsewhere("max_open") || !l.SetElsewhere("backoff") || l.SetElsewhere("every") || l.SetElsewhere("model") {
 		t.Error("SetElsewhere: only the keys of hagos.toml")
 	}
+}
+
+// One change of the home config at a time, also from another open file
+// (another process): the second one gives up with a reason.
+func TestLockHome(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	lockWait = 100 * time.Millisecond
+	t.Cleanup(func() { lockWait = 10 * time.Second })
+
+	unlock, err := LockHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LockHome(); err == nil || !strings.Contains(err.Error(), "another hagos") {
+		t.Errorf("second: %v", err)
+	}
+
+	unlock()
+	again, err := LockHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	again()
 }

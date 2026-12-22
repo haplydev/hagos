@@ -332,8 +332,8 @@ func Statements(text string) []string {
 // SetKeys sets keys in body: the key = value lines of one table, or of a
 // template's settings. set holds TOML values, like `"2h"` or `["09:00"]`,
 // by key; "" takes the key out. A key body has changes in place, so the
-// comments around it stay; a new key goes after the last one, before any
-// [table] in body.
+// comments around it and at the end of its line stay; a new key goes
+// after the last one, before any [table] in body.
 func SetKeys(body string, set [][2]string) string {
 	value := map[string]string{}
 	for _, kv := range set {
@@ -366,7 +366,7 @@ func SetKeys(body string, set [][2]string) string {
 			continue
 		default:
 			done[key] = true
-			out = append(out, key+" = "+v)
+			out = append(out, key+" = "+v+lineComment(part))
 		}
 		at = len(out)
 	}
@@ -384,6 +384,32 @@ func SetKeys(body string, set [][2]string) string {
 		}
 	}
 	return strings.Join(slices.Insert(out, at, add...), "\n")
+}
+
+// lineComment is the comment after the value of key = value statement
+// part, with a space before it, or "". Comments inside a multi-line array
+// go with the old value.
+func lineComment(part string) string {
+	strs := StringRanges(part)
+	depth := 0
+	for i := strings.IndexByte(part, '=') + 1; i < len(part); i++ {
+		switch c := part[i]; {
+		case InString(strs, i):
+		case c == '#' && depth == 0:
+			return " " + part[i:]
+		case c == '#':
+			j := strings.IndexByte(part[i:], '\n')
+			if j < 0 {
+				return ""
+			}
+			i += j
+		case c == '[' || c == '{':
+			depth++
+		case c == ']' || c == '}':
+			depth = max(depth-1, 0)
+		}
+	}
+	return ""
 }
 
 // SetTableKeys sets keys in the [table] table of text, like SetKeys. A
