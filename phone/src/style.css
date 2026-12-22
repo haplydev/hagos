@@ -1385,10 +1385,13 @@ button.primary:disabled {
 .placeholder {
   color: #a4adbb;
 }
-/* Chat and Terminal: the two tabs of the agent page. */
+/* Chat and Terminal: the two tabs of the agent page. Lower than the
+   filters. On touch screens the control still takes taps 44px tall, and
+   keeps room for that above and below. */
 .modes {
+  --segmented-control-height-s: 34px;
   flex: none;
-  padding: 0 var(--right) 8px var(--left);
+  padding: 4px var(--right) 4px var(--left);
   background: var(--card);
   border-bottom: 1px solid var(--line);
 }
@@ -1396,8 +1399,9 @@ button.primary:disabled {
   max-width: 420px;
   margin: 0 auto;
 }
+/* Not inline-flex: that makes the line taller, and the text sits too high. */
 .mode {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 5px;
 }
