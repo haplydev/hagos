@@ -41,6 +41,14 @@ func TestChatTab(t *testing.T) {
     await until(() => $("#screen") && $(".modes"), "the agent page");
     check($(".modes .terminalMode input").checked, "the page did not open with Terminal");
 
+    const tabs = $(".modes [role=radiogroup]").getBoundingClientRect();
+    check(Math.abs(tabs.height - 34) < 0.5, "the tabs are " + tabs.height + "px tall");
+    for (const tab of document.querySelectorAll(".modes .mode")) {
+      const box = tab.getBoundingClientRect();
+      const off = box.top + box.height / 2 - (tabs.top + tabs.height / 2);
+      check(Math.abs(off) < 0.5, tab.textContent + " is " + off + "px off the middle");
+    }
+
     await click(".modes .chatMode");
     await until(() => $("#messages .bubble"), "bubbles");
     check(!$("#screen"), "the terminal stays with Chat open");
