@@ -520,7 +520,8 @@ func TestSplit(t *testing.T) {
 	if len(starts) != 1 || starts[0].Ship || starts[0].Labels["bot-split"] != "hanse/app#12" {
 		t.Fatalf("starts = %+v", starts)
 	}
-	if r := resolveStart(t, starts[0]); r.Task != "" || !strings.Contains(r.Prompt, "Split GitHub issue hanse/app#12") || r.Title != "split #12 Crash on empty list" {
+	if r := resolveStart(t, starts[0]); r.Task != "" || !strings.Contains(r.Prompt, "Split GitHub issue hanse/app#12") || r.Title != "split #12 Crash on empty list" ||
+		!strings.Contains(r.Prompt, "`gh issue view 12 -R hanse/app && gh issue view 12 -R hanse/app --comments`") {
 		t.Errorf("resolved = %+v", r)
 	}
 }
@@ -688,6 +689,73 @@ func TestSecondAskWhileTheFirstStarts(t *testing.T) {
 		t.Fatalf("starts = %+v", starts)
 	}
 	f.queue = strings.Replace(f.queue, `"id":4`, `"id":4,"failed":"no such repo"`, 1)
+	if starts, _, _ := f.round(botConfig); len(starts) != 1 {
+		t.Errorf("starts = %+v", starts)
+	}
+}
+
+// The agent is told of no comment while it works. When its PR merges first,
+// the issue is closed by the time the comment gets its turn.
+func TestAskThatWaitedUntilTheIssueClosed(t *testing.T) {
+	const working = `[{"name":"gh-12-crash","github":"hanse/app","is_worktree":true,"task":{"kind":"github","id":"#12"},"pr":{"state":"open"}}]`
+	f := newFake(t)
+	is := f.issue(12)
+	f.list = working
+	f.first(botConfig)
+
+	f.promptErr = errors.New("hagos prompt: the agent in gh-12-crash is still working")
+	f.says(12, 77, "hanse", "@my-bot also fix nil")
+	f.round(botConfig)
+
+	// The PR merged. GitHub does not answer about the issue: it waits.
+	f.now = f.now.Add(10 * time.Minute)
+	f.list, is.State = strings.Replace(working, `"open"`, `"merged"`, 1), "CLOSED"
+	f.down["hanse/app#12"] = "INTERNAL"
+	if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "waits: is the issue still open") {
+		t.Fatalf("starts = %+v, log = %s", starts, log)
+	}
+	f.wantPosts()
+
+	delete(f.down, "hanse/app#12")
+	f.now = f.now.Add(time.Minute)
+	starts, _, _ := f.round(botConfig)
+	if len(starts) != 0 || len(f.posts) != 2 || f.posts[0] != "CONFUSED C_77" || !strings.Contains(f.posts[1], "issue is closed") {
+		t.Errorf("starts = %+v, posts = %q", starts, f.posts)
+	}
+}
+
+// Hagos did not answer in the round that found the ask, so nothing says why
+// it waits.
+func TestAskFromAFailedRoundOnAnIssueThatClosed(t *testing.T) {
+	f := newFake(t)
+	is := f.issue(12)
+	f.first(botConfig)
+
+	f.list = "not JSON"
+	f.says(12, 77, "hanse", "@my-bot fix")
+	if starts, _, _, err := f.roundErr(botConfig); err == nil || len(starts) != 0 {
+		t.Fatalf("starts = %+v, err = %v", starts, err)
+	}
+
+	f.now = f.now.Add(time.Minute)
+	f.list, is.State = "[]", "CLOSED"
+	starts, _, _ := f.round(botConfig)
+	if len(starts) != 0 || len(f.posts) != 2 || f.posts[0] != "CONFUSED C_77" || !strings.Contains(f.posts[1], "issue is closed") {
+		t.Errorf("starts = %+v, posts = %q", starts, f.posts)
+	}
+}
+
+func TestAskThatWaitedStartsOnAnOpenIssue(t *testing.T) {
+	f := newFake(t)
+	f.issue(12)
+	f.queue = `[{"id":4,"task":"#12","primary":"/r/app"}]`
+	f.first(botConfig)
+
+	f.says(12, 77, "hanse", "@my-bot also fix nil")
+	f.round(botConfig)
+
+	f.now = f.now.Add(10 * time.Minute)
+	f.queue = "[]"
 	if starts, _, _ := f.round(botConfig); len(starts) != 1 {
 		t.Errorf("starts = %+v", starts)
 	}

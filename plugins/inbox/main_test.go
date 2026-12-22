@@ -236,7 +236,7 @@ func TestSplitLabel(t *testing.T) {
 	}
 	s := starts[0]
 	if s.Key != "hanse/app#7 split" || s.Ship || s.Repo != "app" || !strings.HasPrefix(s.Start, "Split GitHub issue hanse/app#7 ") ||
-		!strings.Contains(s.Start, "gh issue view 7 -R hanse/app --comments") || !strings.Contains(s.Start, "Do not change code") {
+		!strings.Contains(s.Start, "`gh issue view 7 -R hanse/app && gh issue view 7 -R hanse/app --comments`") || !strings.Contains(s.Start, "Do not change code") {
 		t.Errorf("split start = %+v", s)
 	}
 	// lib has autonomy draft: a split opens issues, which needs pr.
