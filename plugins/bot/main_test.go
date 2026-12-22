@@ -125,7 +125,7 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 		}
 		answer(nil, f.postErr)
 	case strings.Contains(q.Query, "search("):
-		if q.Variables["q"] != "involves:my-bot updated:>=2026-11-22" {
+		if q.Variables["q"] != "involves:my-bot -author:my-bot updated:>=2026-11-22" {
 			f.t.Errorf("searched for %v", q.Variables["q"])
 		}
 		nodes := []map[string]string{}

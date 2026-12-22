@@ -62,9 +62,9 @@ const notifiedWindow = 30 * 24 * time.Hour
 
 // doctorNotifications tells whether GitHub gives the bot notifications. The
 // API does not show the setting. But when someone assigned or mentioned the
-// bot and its list is empty, they are off, and the bot sees nothing.
+// bot and its list is empty, they are probably off, and the bot sees nothing.
 func doctorNotifications(ctx context.Context, bot *client, since time.Time) doctorLine {
-	const settingFix = `logged in to GitHub as the bot: Settings → Notifications → "Participating, @mentions and custom": turn "On GitHub" on (email can be off). Then ask the bot again: GitHub does not send the old ones`
+	const settingFix = `logged in to GitHub as the bot: Settings → Notifications → "Participating, @mentions and custom": turn "On GitHub" on (email can be off). Then ask the bot something new, also when it was on already: GitHub does not send the old ones, and doctor needs one to see that it works`
 
 	n, err := bot.notifications(ctx, since, "")
 	if err != nil {
@@ -79,7 +79,7 @@ func doctorNotifications(ctx context.Context, bot *client, since time.Time) doct
 	case err != nil:
 		return doctorLine{Text: bot.login + " has no notifications, and GitHub does not say if it should: " + err.Error(), Fix: "try again: hagos plugin bot doctor"}
 	case link != "":
-		return doctorLine{Text: "GitHub gives " + bot.login + " no notifications, not for " + link + " either, so it sees nothing people ask", Fix: settingFix}
+		return doctorLine{Text: bot.login + " has no notifications, not for " + link + " either: they are probably off, and then it sees nothing people ask", Fix: settingFix}
 	}
 	return doctorLine{OK: true, Text: "can read the notifications of " + bot.login + ", but it has none yet. They must be on in its GitHub settings"}
 }
