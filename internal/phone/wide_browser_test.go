@@ -224,10 +224,11 @@ window.fetch = async (path, opts) => {
     await click('[data-draft="7"]');
     await until(() => finish, "the save");
     check($("#task").matches(":disabled") && $("#start").matches(":disabled"), "you can type or start while the text is saved");
+    check($("#reuse").disabled, "you can reuse a task while the text is saved");
 
     finish();
     await until(() => $("#task").value === "Saved idea", "the draft in the task box");
-    check(!$("#task").matches(":disabled") && document.activeElement === $("#task"), "the task box is not ready");
+    check(!$("#task").matches(":disabled") && !$("#reuse").disabled && document.activeElement === $("#task"), "the task box is not ready");
     check(mobilePosts.filter(([path]) => path === "api/drafts").length === 1, "saved more than once");
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }

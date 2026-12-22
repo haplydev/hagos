@@ -564,7 +564,7 @@ export function Composer({
             <button
               id="reuse"
               type="button"
-              disabled={busy}
+              disabled={busy || disabled}
               onClick={() => action.run(reuse)}
             >
               <LuHistory />
