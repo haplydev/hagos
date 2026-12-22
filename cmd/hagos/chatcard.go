@@ -108,7 +108,8 @@ func addTaskCard(msg *phone.Message, prompt string) {
 // adds after it (Task.Prompt, attachNote). Each note counts where it is
 // last: a task can quote one.
 func splitTask(prompt string) (task, notes string) {
-	prompt = strings.TrimSpace(prompt)
+	// Work with only photos has no words before the notes.
+	prompt = "\n\n" + strings.TrimSpace(prompt)
 	at := len(prompt)
 	for _, note := range []string{autoReviewNote, selfReviewNote, noAttributionNote, shipNote, contextNote, poolMachineStart, planGateNote, attachNoteStart} {
 		if i := strings.LastIndex(prompt, "\n\n"+note); i >= 0 {

@@ -94,6 +94,9 @@ func TestSplitTask(t *testing.T) {
 	if task, _ := splitTask(quoted + "\n\n" + noAttributionNote); task != quoted {
 		t.Errorf("a quoted note: %q", task)
 	}
+	if task, notes := splitTask(noAttributionNote + "\n\n" + attachNoteStart + "a.png"); task != "" || !strings.HasPrefix(notes, noAttributionNote) {
+		t.Errorf("only notes: %q, %q", task, notes)
+	}
 	if task, notes := splitTask(ask + "\n"); task != ask || notes != "" {
 		t.Errorf("no notes: %q, %q", task, notes)
 	}

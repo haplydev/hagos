@@ -36,6 +36,9 @@ func TestRecordAndHashes(t *testing.T) {
 	if err := Record(wt, FromPhone, "ship it"); err != nil {
 		t.Fatal(err)
 	}
+	if from := Sources(wt); len(from) != 2 || from[Hash("ship it")] != FromPhone {
+		t.Errorf("Sources = %v", from)
+	}
 	got := Hashes(wt)
 	// herdr and the harness may change line breaks and spaces.
 	for _, text := range []string{"Fix the bug. Then ship it.", " Fix the bug.\nThen ship it.\n", "ship it"} {

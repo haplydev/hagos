@@ -173,6 +173,7 @@ func TestChatCards(t *testing.T) {
       {from: "you", text: "A reviewer looked", card: {kind: "review", items: [{title: "Off by one", severity: "high", where: "a.go:1"}]}},
       {from: "you", text: "from a newer Hagos", card: {kind: "constructor"}},
       {from: "you", text: "odd", card: "x"},
+      {from: "you", text: "Only notes", shots: ["b.png"], card: {kind: "task"}},
       {from: "agent", text: "not a card", card: {kind: "review"}},
     ]};
     location.hash = "#a/" + encodeURIComponent("w1:p1@mac");
@@ -197,6 +198,10 @@ func TestChatCards(t *testing.T) {
     check(cards[0].querySelectorAll("li button").length === 1, "which comments fold");
     await click(".promptCard li button");
     check(!cards[0].querySelector(".short") && cards[0].querySelector("li button").textContent === "Show less", "not all of the comment");
+
+    // Work with only photos: the notes are not your words.
+    const photo = document.querySelectorAll(".bubble.you")[3];
+    check(photo.querySelector(".shots img") && photo.querySelector("details").textContent === "Instructions from HagosOnly notes", "only photos: " + photo.innerHTML);
 
     const plain = [...document.querySelectorAll(".bubble > .text")].map(b => b.textContent);
     check(plain.join() === "Fix it,Done.,from a newer Hagos,odd,not a card", "bubbles: " + plain);

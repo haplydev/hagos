@@ -154,14 +154,16 @@ func (rm *Server) handlePR(w http.ResponseWriter, r *http.Request) {
 		HTML: ProxyRepoFiles(n.BodyHTML, slug, "api/agents/"+url.PathEscape(pane)+"/pr/file")})
 }
 
-// repoFileLink is a src or href with a link to a file in a repo on GitHub:
+// repoFile is a link to a file in a repo on GitHub:
 // github.com/o/r/blob/<ref>/<path>?raw=true, .../raw/<ref>/<path>, or
 // raw.githubusercontent.com/o/r/<ref>/<path>. The ref is one path segment,
 // as in hagos upload's old links, which name a commit.
-var repoFileLink = regexp.MustCompile(`\b(src|href)="https://(?:github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)|raw\.githubusercontent\.com/([\w.-]+/[\w.-]+))/([^/"?#]+)/([^"?#]+)(?:\?raw=true)?"`)
+const repoFile = `https://(?:github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)|raw\.githubusercontent\.com/([\w.-]+/[\w.-]+))/([^/"?#]+)/([^"?#]+)(?:\?raw=true)?`
 
-// repoFileURL is the same link on its own.
-var repoFileURL = regexp.MustCompile(`^https://(?:github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)|raw\.githubusercontent\.com/([\w.-]+/[\w.-]+))/([^/"?#]+)/([^"?#]+)(?:\?raw=true)?$`)
+var (
+	repoFileLink = regexp.MustCompile(`\b(src|href)="` + repoFile + `"`)
+	repoFileURL  = regexp.MustCompile(`^` + repoFile + `$`)
+)
 
 // ProxyRepoFiles points the links to images in repo slug at base, which
 // serves them from the Mac. Other links stay as they are.

@@ -117,11 +117,9 @@ func Last(worktree string) time.Time {
 // list; lines that are not an entry are skipped.
 func Hashes(worktree string) map[string]bool {
 	out := map[string]bool{}
-	each(worktree, func(e Entry) {
-		if e.SHA256 != "" {
-			out[e.SHA256] = true
-		}
-	})
+	for hash := range Sources(worktree) {
+		out[hash] = true
+	}
 	return out
 }
 

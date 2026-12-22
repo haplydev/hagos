@@ -103,7 +103,7 @@ const Bubble = memo(function Bubble({
   }
 
   // The hub sends the whole prompt, which starts with what you asked for.
-  const text = card?.text || all;
+  const text = card ? (card.text ?? '') : all;
   const notes = all.startsWith(text) ? all.slice(text.length).trim() : all;
   const cut = m.truncated && (
     <div className="cut">Cut short. The terminal may have the rest.</div>
