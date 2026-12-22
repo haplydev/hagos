@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -381,6 +382,219 @@ func TestAutoGCLookupFails(t *testing.T) {
 	ew.check(nil, local, nil)
 	if len(got) != 1 {
 		t.Errorf("gc ran on a stale merge after a failed lookup: %v", got)
+	}
+}
+
+// mergedPlan is what auto gc plans for wt once its PR is merged.
+func mergedPlan(a *app, wt string) (remove, keep []gcItem) {
+	return a.gcPlan(gcScope{ended: map[string]endedPR{wt: {ghPR{Number: 12, State: "MERGED"}, "you/feat"}}, keepUnseen: true})
+}
+
+// wantKept checks that wt stays after its merge, and why.
+func wantKept(t *testing.T, a *app, wt, why string) {
+	t.Helper()
+	remove, keep := mergedPlan(a, wt)
+	if len(remove) != 0 || len(keep) != 1 || keep[0].reason != why {
+		t.Errorf("remove %v, keep %v; want kept: %s", remove, keep, why)
+	}
+}
+
+// wantRemoved checks that wt can go after its merge.
+func wantRemoved(t *testing.T, a *app, wt string) {
+	t.Helper()
+	remove, keep := mergedPlan(a, wt)
+	if len(remove) != 1 || remove[0].reason != "PR #12 merged" || len(keep) != 0 {
+		t.Errorf("remove %v, keep %v; want removed", remove, keep)
+	}
+}
+
+// addChild makes a worktree in primary that wt's agent started.
+func addChild(t *testing.T, primary, name string, run func(string, ...string)) string {
+	t.Helper()
+	child := filepath.Join(primary, ".worktrees", name)
+	run(primary, "worktree", "add", "-q", "-b", "you/"+name, child)
+	taskWithLabel(t, child, parentLabel, "feat")
+	return child
+}
+
+// A merged parent stays while it has children, and goes with the first
+// auto gc after the last one is gone.
+func TestGCKeepsParent(t *testing.T) {
+	a, _, primary, wt, run := autoGCEnv(t, "herdr")
+	one := addChild(t, primary, "one", run)
+	two := addChild(t, primary, "two", run)
+
+	wantKept(t, a, wt, "PR #12 merged, but 2 of its children still work: one, two")
+	run(primary, "worktree", "remove", "--force", one)
+	wantKept(t, a, wt, "PR #12 merged, but 1 of its children still works: two")
+
+	mergedAndDeleted(primary, run)
+	a.o.all, a.o.dryRun = true, true
+	out := captureStdout(t, func() {
+		if err := a.gc(); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, kept, _ := strings.Cut(out, "KEEP"); !strings.Contains(kept, "branch deleted on origin, but 1 of its children still works: two") {
+		t.Errorf("hagos gc does not say why it stays:\n%s", out)
+	}
+
+	a.autoGCLocked(nil)
+	if !config.DirExists(wt) {
+		t.Fatal("auto gc removed a parent whose child is still there")
+	}
+	run(primary, "worktree", "remove", "--force", two)
+	a.autoGCLocked(nil)
+	if config.DirExists(wt) {
+		t.Error("auto gc kept a parent whose children are gone")
+	}
+}
+
+// A child in the queue counts, one that could not start does not.
+func TestGCKeepsParentOfQueued(t *testing.T) {
+	a, _, _, wt, _ := autoGCEnv(t, "herdr")
+	change := func(f func(st *queueState)) {
+		t.Helper()
+		if err := updateQueue(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	change(func(st *queueState) {
+		st.Items = []*queueItem{{ID: 7, Repo: "forms", Args: []string{"--label=parent=feat", "part two"}}}
+	})
+	wantKept(t, a, wt, "PR #12 merged, but 1 of its children still works: queued #7 (forms)")
+
+	change(func(st *queueState) { st.Items[0].Failed = "no such repo" })
+	wantRemoved(t, a, wt)
+
+	change(func(st *queueState) { st.Items = nil })
+	wantRemoved(t, a, wt)
+}
+
+// A child on another machine counts by the last rows the hub has of it.
+func TestGCKeepsParentOfRemote(t *testing.T) {
+	a, _, primary, wt, _ := autoGCEnv(t, "herdr")
+	a.cfg.Machines = map[string]config.MachineConfig{"vm-1": {Target: "vm-1.invalid"}}
+	labels := map[string]string{parentLabel: "feat", parentRepoLabel: git.OwnerName(primary)}
+	row := fleet.ListRow{Name: "far", Repo: "repo", Path: "/w/far", IsWorktree: true, Task: &fleet.EventTask{Labels: labels}}
+
+	fleet.SaveRows("vm-1", []fleet.ListRow{row, row}) // two agents in it
+	wantKept(t, a, wt, "PR #12 merged, but 1 of its children still works: far@vm-1")
+
+	labels[parentRepoLabel] = "someone/else"
+	fleet.SaveRows("vm-1", []fleet.ListRow{row})
+	wantRemoved(t, a, wt)
+
+	fleet.SaveRows("vm-1", nil)
+	wantRemoved(t, a, wt)
+
+	// Rows that cannot be read: nobody knows. No file: it had none yet.
+	file := fleet.RowsCachePath("vm-1")
+	if err := os.WriteFile(file, []byte(`[{"name": "fa`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	remove, keep := mergedPlan(a, wt)
+	if len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, "cannot tell if its children still work: the last rows of vm-1: "+file) {
+		t.Errorf("broken rows: remove %v, keep %v", remove, keep)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved(t, a, wt)
+}
+
+// The watch service runs with the config it started with. A child on a
+// machine added since keeps its parent, with auto gc and on the phone.
+func TestGCSeesMachineAddedSince(t *testing.T) {
+	a, _, primary, wt, run := autoGCEnv(t, "herdr")
+	mergedAndDeleted(primary, run)
+	file := filepath.Join(config.ConfigHome(), "config.toml")
+	text := "repos_dirs = []\n[repos.repo]\npath = \"" + primary + "\"\n[machines.vm-1]\ntarget = \"vm-1.invalid\"\n"
+	if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	labels := map[string]string{parentLabel: "feat", parentRepoLabel: git.OwnerName(primary)}
+	fleet.SaveRows("vm-1", []fleet.ListRow{{Name: "far", Repo: "repo", Path: "/w/far", IsWorktree: true, Task: &fleet.EventTask{Labels: labels}}})
+	autoGC := func() {
+		t.Helper()
+		if !a.autoGC(nil) {
+			t.Fatal("auto gc did not start")
+		}
+		gcRunning.Lock() // until it is done
+		defer gcRunning.Unlock()
+	}
+
+	rec := httptest.NewRecorder()
+	newPhoneServer(a, nil, nil).Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/api/gc", nil))
+	if !strings.Contains(rec.Body.String(), "1 of its children still works: far@vm-1") {
+		t.Errorf("the phone's gc: %s", rec.Body)
+	}
+
+	autoGC()
+	if !config.DirExists(wt) {
+		t.Fatal("auto gc removed a parent with a child on a new machine")
+	}
+
+	fleet.SaveRows("vm-1", nil)
+	autoGC()
+	if config.DirExists(wt) {
+		t.Error("auto gc kept a parent whose child is gone")
+	}
+}
+
+// When the queue cannot be read, nobody knows if children wait in it.
+func TestGCQueueUnreadable(t *testing.T) {
+	a, _, _, wt, _ := autoGCEnv(t, "herdr")
+	if err := os.MkdirAll(queueJSON(), 0o755); err != nil { // a folder: not a file to read
+		t.Fatal(err)
+	}
+
+	remove, keep := mergedPlan(a, wt)
+	if len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, "cannot tell if its children still work: the queue: ") {
+		t.Errorf("remove %v, keep %v", remove, keep)
+	}
+}
+
+// destroy by hand removes a parent, and names the children that go on.
+func TestDestroyNamesChildren(t *testing.T) {
+	a, _, primary, wt, run := autoGCEnv(t, "herdr")
+	child := addChild(t, primary, "one", run)
+	want := "1 of its children goes on without it: one\n"
+
+	for _, dryRun := range []bool{true, false} {
+		a.o.dryRun = dryRun
+		out := captureStdout(t, func() {
+			if err := a.destroy([]string{wt}); err != nil {
+				t.Error(err)
+			}
+		})
+		if !strings.Contains(out, want) {
+			t.Errorf("dry run %v: no %q in:\n%s", dryRun, want, out)
+		}
+		if config.DirExists(wt) != dryRun {
+			t.Errorf("dry run %v: worktree there %v", dryRun, config.DirExists(wt))
+		}
+	}
+	if !config.DirExists(child) {
+		t.Error("the child is gone too")
+	}
+}
+
+// A queue that cannot be read does not stop a destroy by hand.
+func TestDestroyQueueUnreadable(t *testing.T) {
+	a, _, _, wt, _ := autoGCEnv(t, "herdr")
+	if err := os.MkdirAll(queueJSON(), 0o755); err != nil { // a folder: not a file to read
+		t.Fatal(err)
+	}
+
+	out := captureStdout(t, func() {
+		if err := a.destroy([]string{wt}); err != nil {
+			t.Error(err)
+		}
+	})
+	if config.DirExists(wt) || strings.Contains(out, "without it") {
+		t.Errorf("worktree there %v:\n%s", config.DirExists(wt), out)
 	}
 }
 

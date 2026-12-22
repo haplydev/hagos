@@ -443,7 +443,8 @@ func (a *app) goTo(args []string) error {
 
 // destroy stops the agent (by closing its workspace), runs teardown,
 // removes the worktree and deletes the branch. Without --force it refuses
-// when work would be lost; with it, it saves that work in a ref first.
+// when work would be lost; with it, it saves that work in a ref first. The
+// agents this one started go on, and it says which.
 func (a *app) destroy(args []string) error {
 	// Run by destroyLater: give the agent that asked a moment to answer.
 	if d, err := time.ParseDuration(config.Getenv("HAGOS_DESTROY_DELAY")); err == nil {
@@ -480,6 +481,13 @@ func (a *app) destroy(args []string) error {
 		}
 		return fmt.Errorf("%s has work that would be lost:\n  %s\nCommit and push it, or run again with --force (it saves the work in a ref first)",
 			config.Tilde(t.path), strings.Join(problems, "\n  "))
+	}
+	all, err := a.allChildren()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not look for all its children: %v\n", err)
+	}
+	if kids := childrenOf(t, all); len(kids) > 0 {
+		fmt.Println(childrenText(kids, "goes on without it", "go on without it"))
 	}
 	if a.o.dryRun {
 		if len(problems) > 0 {

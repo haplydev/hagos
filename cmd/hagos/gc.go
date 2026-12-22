@@ -27,8 +27,8 @@ type gcItem struct {
 // gc removes worktrees whose work is finished: the PR was merged or closed,
 // or the branch is gone on origin. It also offers worktrees where nothing
 // was ever done, and loop reports you have read (unread ones stay). It
-// never touches uncommitted changes or a busy agent, and asks before
-// removing anything.
+// never touches uncommitted changes, a busy agent, or one whose children
+// (parent.go) are still there, and asks before removing anything.
 func (a *app) gc() error {
 	remove, keep := a.gcPlan(gcScope{})
 	if len(remove) == 0 && len(keep) == 0 {
@@ -120,6 +120,8 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 	agents, _ := a.h.Agents()
 	cwd, _ := os.Getwd()
 	loops := loop.Load()
+	// Once, and only when a worktree could go.
+	children := sync.OnceValues(a.allChildren)
 
 	for _, r := range repos {
 		if r.Linked() {
@@ -190,6 +192,8 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 			// Loop runs and work a plugin started are done by themselves:
 			// nobody looks at their agent, so it stays done.
 			unseen := len(done) > 0 && !unattended(t.path, loops) && a.unseenReply(t.ws, done)
+			all, childErr := children()
+			kids := childrenOf(t, all)
 			switch {
 			case config.SamePath(cwd, t.path) || strings.HasPrefix(cwd, t.path+"/"):
 				keep = append(keep, gcItem{t, reason + ", but you are inside it"})
@@ -199,6 +203,11 @@ func (a *app) gcPlan(s gcScope) (remove, keep []gcItem) {
 				keep = append(keep, gcItem{t, reason + ", but its options do not load: " + cfgErr.Error()})
 			case len(changedFiles(t)) > 0:
 				keep = append(keep, gcItem{t, reason + ", but it has uncommitted changes"})
+			case len(kids) > 0:
+				keep = append(keep, gcItem{t, reason + ", but " + childrenText(kids, "still works", "still work")})
+			case childErr != nil:
+				why := strings.Join(strings.Fields(childErr.Error()), " ") // one line of the table
+				keep = append(keep, gcItem{t, reason + ", but Hagos cannot tell if its children still work: " + why})
 			case unseen && s.keepUnseen:
 				keep = append(keep, gcItem{t, reason + ", but " + gcUnseen})
 			case unseen:
@@ -335,7 +344,10 @@ func (a *app) autoGC(ended map[string]endedPR) bool {
 	}
 	goSafe("auto gc", func() {
 		defer gcRunning.Unlock()
-		a.autoGCLocked(ended)
+
+		// A parent can have children on a machine added since the start.
+		fresh := &app{o: a.o, cfg: a.freshConfig(), h: a.h}
+		fresh.autoGCLocked(ended)
 	})
 	return true
 }

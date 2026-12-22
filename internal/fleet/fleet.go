@@ -736,7 +736,8 @@ func RowsCachePath(machine string) string {
 	return filepath.Join(config.StateDir(), "fleet", config.Slugify(machine, 60)+".json")
 }
 
-// SaveRows writes cached list rows for machine.
+// SaveRows writes cached list rows for machine. In one step: gc reads them
+// at any time, and half a file would look like no rows.
 func SaveRows(machine string, rows []ListRow) {
 	data, err := json.Marshal(rows)
 	if err != nil {
@@ -744,17 +745,34 @@ func SaveRows(machine string, rows []ListRow) {
 	}
 	path := RowsCachePath(machine)
 	if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
-		_ = os.WriteFile(path, data, 0o644)
+		_ = config.WriteFileAtomic(path, data, 0o644)
 	}
 }
 
-// CachedRows reads the last cached list rows for machine.
+// CachedRows reads the last cached list rows for machine: none when they
+// cannot be read.
 func CachedRows(machine string) []ListRow {
-	var rows []ListRow
-	if data, err := os.ReadFile(RowsCachePath(machine)); err == nil {
-		_ = json.Unmarshal(data, &rows)
-	}
+	rows, _ := ReadCachedRows(machine)
 	return rows
+}
+
+// ReadCachedRows is CachedRows for who must know when the rows cannot be
+// read. No file is no error: the hub has had no rows from machine yet.
+func ReadCachedRows(machine string) ([]ListRow, error) {
+	path := RowsCachePath(machine)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var rows []ListRow
+	if err := json.Unmarshal(data, &rows); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return rows, nil
 }
 
 // --- names: eng-123@vm-1 ---

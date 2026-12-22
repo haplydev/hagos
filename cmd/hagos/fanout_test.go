@@ -122,7 +122,7 @@ func TestFanoutTargets(t *testing.T) {
 
 func TestQueueFanout(t *testing.T) {
 	fanoutEnv(t)
-	src := &fanoutSource{Name: "gh-30-x", Repo: "fetch", Branch: "you/gh-30-x", Diff: "diff --git a/x b/x\n+one\n"}
+	src := &fanoutSource{Name: "gh-30-x", Repo: "fetch", Primary: "/r/o/fetch", Branch: "you/gh-30-x", Diff: "diff --git a/x b/x\n+one\n"}
 	targets := []fanoutTarget{{Repo: "forms", Primary: "/r/forms"}, {Repo: "json-rpc", Primary: "/r/json-rpc"}}
 	a := &app{cfg: config.Default()}
 	out := captureStdout(t, func() {
@@ -143,14 +143,14 @@ func TestQueueFanout(t *testing.T) {
 			t.Errorf("item %d: %+v", i, it)
 		}
 		jobs[it.Job] = true
-		if it.Labels[parentLabel] != "gh-30-x" || it.Labels[fanoutLabel] != "gh-30-x" {
+		if it.Labels[parentLabel] != "gh-30-x" || it.Labels[parentRepoLabel] != "o/fetch" || it.Labels[fanoutLabel] != "gh-30-x" {
 			t.Errorf("labels: %v", it.Labels)
 		}
 		o, err := parseArgs(it.Args)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if o.labels[parentLabel] != "gh-30-x" || o.branch != "gh-30-x" || len(o.args) != 1 || !strings.HasPrefix(o.args[0], "Make the same change") {
+		if o.labels[parentLabel] != "gh-30-x" || o.labels[parentRepoLabel] != "o/fetch" || o.branch != "gh-30-x" || len(o.args) != 1 || !strings.HasPrefix(o.args[0], "Make the same change") {
 			t.Errorf("args %q: %+v", it.Args, o)
 		}
 		if len(o.attach) != 1 {
@@ -219,6 +219,19 @@ func TestQueueFanoutFailsWhole(t *testing.T) {
 	left, _ := filepath.Glob(filepath.Join(config.StateDir(), "phone-photos", "*"))
 	if len(left) != 0 {
 		t.Errorf("left behind: %v", left)
+	}
+}
+
+// Removed work has no checkout to name its repo by.
+func TestFanoutParentRepo(t *testing.T) {
+	for want, src := range map[string]*fanoutSource{
+		"src/fetch": {Repo: "fetch", Primary: "/home/me/src/fetch", GitHub: "o/fetch"},
+		"o/fetch":   {Repo: "fetch", GitHub: "o/fetch"},
+		"fetch":     {Repo: "fetch"},
+	} {
+		if got := src.parentRepo(); got != want {
+			t.Errorf("parentRepo = %q, want %q", got, want)
+		}
 	}
 }
 

@@ -113,7 +113,9 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		TryLockGC: gcRunning.TryLock,
 		UnlockGC:  gcRunning.Unlock,
 		GCPlan: func() (remove, keep []phone.GCItem) {
-			rem, kp := pa.gcPlan(gcScope{})
+			// A parent can have children on a machine added since the start.
+			fresh := &app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}
+			rem, kp := fresh.gcPlan(gcScope{})
 			gcMu.Lock()
 			gcTargets = make(map[string]*target, len(rem))
 			for _, it := range rem {

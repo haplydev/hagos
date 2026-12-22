@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,21 +14,27 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 // Parent agents (#144): an agent splits a big task, starts children with
 // Hagos, waits for them with hagos wait, and joins the work. A start
 // from inside an agent's worktree is a child of that agent: it gets the
-// label parent=<the worktree>, and limits keep a parent from starting
-// without end.
+// labels parent=<the worktree> and parent_repo=<its repo>, and limits keep
+// a parent from starting without end. gc keeps a parent while it has
+// children.
 
 const (
 	parentLabel = "parent"
-	// The agent's env: its own parent, and its autonomy, for the starts
-	// it makes.
-	parentEnv      = "HAGOS_PARENT"
-	autonomyEnv    = "HAGOS_AUTONOMY"
-	maxChildrenEnv = "HAGOS_MAX_CHILDREN"
+	// The parent's repo, as git.OwnerName: two repos can have a worktree
+	// with the same name. Older work does not have it.
+	parentRepoLabel = "parent_repo"
+	// The agent's env: its repo, its own parent, and its autonomy, for the
+	// starts it makes.
+	worktreeRepoEnv = "HAGOS_WORKTREE_REPO"
+	parentEnv       = "HAGOS_PARENT"
+	autonomyEnv     = "HAGOS_AUTONOMY"
+	maxChildrenEnv  = "HAGOS_MAX_CHILDREN"
 	// A child that started this long ago may still be starting: its row
 	// shows no agent or idle until its first turn.
 	childSettle = 2 * time.Minute
@@ -48,9 +55,9 @@ func isStart(o options) bool {
 }
 
 // childArgs are argv for a start made inside an agent's worktree: with
-// the label parent=<that worktree>, unless it has one, and no more
-// autonomy than the agent has. A child cannot start children. argv is as
-// it was outside an agent.
+// the labels parent=<that worktree> and parent_repo=<its repo>, unless it
+// has a parent label, and no more autonomy than the agent has. A child
+// cannot start children. argv is as it was outside an agent.
 func childArgs(argv []string, o options) ([]string, error) {
 	if !childStart(argv, o) {
 		return argv, nil
@@ -61,6 +68,9 @@ func childArgs(argv []string, o options) ([]string, error) {
 	var extra []string
 	if o.labels[parentLabel] == "" {
 		extra = append(extra, "--label="+parentLabel+"="+parentName())
+		if repo := config.Getenv(worktreeRepoEnv); repo != "" { // not in an agent an older Hagos started
+			extra = append(extra, "--label="+parentRepoLabel+"="+repo)
+		}
 	}
 	if level := config.Getenv(autonomyEnv); level != "" && !o.here {
 		own, _ := o.set["autonomy"].(string)
@@ -85,6 +95,9 @@ func childStart(argv []string, o options) bool {
 func (a *app) childEnv(env map[string]string, task Task) {
 	if p := task.Labels[parentLabel]; p != "" {
 		env[parentEnv] = p
+	}
+	if a.r != nil {
+		env[worktreeRepoEnv] = git.OwnerName(a.r.Primary)
 	}
 	env[autonomyEnv] = a.cfg.AutonomyLevel()
 	env[maxChildrenEnv] = strconv.Itoa(a.cfg.MaxChildren)
@@ -299,6 +312,138 @@ func queuedWith(args []string, labels map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// childWork is work an agent started: a worktree, or a start in the queue.
+type childWork struct {
+	name   string // the worktree, or "queued #12 (web)"
+	repo   string // the folder name of the repo a worktree is in
+	path   string // a worktree on this machine
+	labels map[string]string
+}
+
+// allChildren is all work with a parent label: worktrees on this machine,
+// those in the last rows the hub has of its other machines (it asks none of
+// them), and starts in the queue that did not fail. With an error the list
+// can miss some.
+func (a *app) allChildren() ([]childWork, error) {
+	var all []childWork
+	var errs []error
+	add := func(c childWork) {
+		if c.labels[parentLabel] != "" {
+			all = append(all, c)
+		}
+	}
+
+	// The queue first: a start that leaves it meanwhile has its worktree
+	// by then.
+	q, err := loadQueue()
+	if err != nil {
+		errs = append(errs, fmt.Errorf("the queue: %w", err))
+	} else {
+		for _, it := range q.Items {
+			if it.Failed != "" {
+				continue
+			}
+			labels := it.Labels
+			if o, err := parseArgs(it.Args); err == nil {
+				labels = o.labels
+			}
+			add(childWork{name: fmt.Sprintf("queued #%d (%s)", it.ID, it.Repo), labels: labels})
+		}
+	}
+
+	repos := config.KnownRepos(a.cfg)
+	if a.r != nil && !slices.ContainsFunc(repos, func(kr config.KnownRepo) bool { return config.SamePath(kr.Path, a.r.Primary) }) {
+		repos = append(repos, config.KnownRepo{Name: a.r.Name, Path: a.r.Primary})
+	}
+	for _, kr := range repos {
+		if !hasWorktrees(kr.Path) {
+			continue
+		}
+		r := &git.Repo{Checkout: kr.Path, Primary: kr.Path, Name: kr.Name}
+		wts, err := r.Worktrees()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("the worktrees of %s: %w", r.Name, err))
+			continue
+		}
+		for _, wt := range wts {
+			if config.SamePath(wt.Path, r.Primary) {
+				continue
+			}
+			if task := readTaskJSON(wt.Path); task != nil {
+				add(childWork{name: filepath.Base(wt.Path), repo: r.Name, path: wt.Path, labels: task.Labels})
+			}
+		}
+	}
+
+	for _, m := range fleet.RemoteMachines(a.cfg) {
+		rows, err := fleet.ReadCachedRows(m.Name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("the last rows of %s: %w", m.Name, err))
+			continue
+		}
+		seen := map[string]bool{} // a worktree with two agents has two rows
+		for _, r := range rows {
+			if !r.IsWorktree || r.Task == nil || seen[r.Path] {
+				continue
+			}
+			seen[r.Path] = true
+			add(childWork{name: r.Name + "@" + m.Name, repo: r.Repo, labels: r.Task.Labels})
+		}
+	}
+	return all, errors.Join(errs...)
+}
+
+// hasWorktrees says if the main checkout primary can have linked worktrees.
+// It does not run git: most repos have none, and to ask git in all of them
+// makes destroy wait a second or two.
+func hasWorktrees(primary string) bool {
+	info, err := os.Stat(filepath.Join(primary, ".git"))
+	if err != nil {
+		return false // no repo (any more)
+	}
+	return !info.IsDir() || config.DirExists(filepath.Join(primary, ".git", "worktrees"))
+}
+
+// childrenOf names the ones of all that the agent in t started: with their
+// repo when it is another one than t's.
+func childrenOf(t *target, all []childWork) []string {
+	me, repo := filepath.Base(t.path), git.OwnerName(t.repo.Primary)
+
+	// Without parent_repo (older work) the name is all there is. A fanout
+	// often gives its children the parent's own name, so a worktree whose
+	// parent has its name is one of them, not the parent of the others.
+	// Else they would keep each other for good.
+	byName := true
+	if task := readTaskJSON(t.path); task != nil && task.Labels[parentLabel] == me {
+		byName = false
+	}
+
+	var names []string
+	for _, c := range all {
+		if c.labels[parentLabel] != me || (c.path != "" && config.SamePath(c.path, t.path)) {
+			continue
+		}
+		if r := c.labels[parentRepoLabel]; (r == "" && !byName) || (r != "" && !strings.EqualFold(r, repo)) {
+			continue
+		}
+		name := c.name
+		if c.repo != "" && c.repo != t.repo.Name {
+			name = c.repo + "/" + name
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// childrenText is "2 of its children still work: a, b".
+func childrenText(names []string, one, more string) string {
+	verb := more
+	if len(names) == 1 {
+		verb = one
+	}
+	return fmt.Sprintf("%d of its children %s: %s", len(names), verb, strings.Join(names, ", "))
 }
 
 func labelText(labels map[string]string) string {

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
 )
 
 func TestChildArgs(t *testing.T) {
@@ -31,12 +34,19 @@ func TestChildArgs(t *testing.T) {
 	// In the agent's tab: a child, with no more autonomy.
 	t.Setenv(agentEnvVar, "1")
 	t.Setenv(autonomyEnv, "draft")
+	t.Setenv(worktreeRepoEnv, "")
 	got, err := childArgs(argv, parse(argv...))
 	if want := []string{"--label=parent=big-task", "-c", "autonomy=draft", "fix the login"}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("child of an agent an older Hagos started: %q %v, want %q", got, err, want)
+	}
+
+	t.Setenv(worktreeRepoEnv, "o/web")
+	got, err = childArgs(argv, parse(argv...))
+	if want := []string{"--label=parent=big-task", "--label=parent_repo=o/web", "-c", "autonomy=draft", "fix the login"}; err != nil || !slices.Equal(got, want) {
 		t.Fatalf("child: %q %v, want %q", got, err, want)
 	}
 	o := parse(got...)
-	if o.labels[parentLabel] != "big-task" || o.args[0] != "fix the login" {
+	if o.labels[parentLabel] != "big-task" || o.labels[parentRepoLabel] != "o/web" || o.args[0] != "fix the login" {
 		t.Errorf("parsed: %+v", o)
 	}
 	cfg := config.Config{Autonomy: "automerge"}
@@ -188,10 +198,10 @@ func TestCheckChildren(t *testing.T) {
 }
 
 func TestChildEnv(t *testing.T) {
-	a := &app{cfg: config.Config{Autonomy: "pr"}}
+	a := &app{cfg: config.Config{Autonomy: "pr"}, r: &git.Repo{Primary: "/src/o/web"}}
 	env := map[string]string{}
 	a.childEnv(env, Task{Labels: map[string]string{parentLabel: "big"}})
-	if env[parentEnv] != "big" || env[autonomyEnv] != "pr" {
+	if env[parentEnv] != "big" || env[autonomyEnv] != "pr" || env[worktreeRepoEnv] != "o/web" {
 		t.Errorf("env = %v", env)
 	}
 	env = map[string]string{}
@@ -226,5 +236,42 @@ func TestQueuedWith(t *testing.T) {
 	}
 	if !hasLabels(&fleet.EventTask{Labels: map[string]string{"a": "1", "b": "2"}}, map[string]string{"a": "1"}) || hasLabels(nil, map[string]string{"a": "1"}) {
 		t.Error("hasLabels")
+	}
+}
+
+func TestChildrenOf(t *testing.T) {
+	wt := filepath.Join(t.TempDir(), "o", "web", ".worktrees", "big")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	tg := &target{repo: &git.Repo{Primary: filepath.Dir(filepath.Dir(wt)), Name: "web"}, path: wt}
+	work := func(name, repo, parent, parentRepo string) childWork {
+		return childWork{name: name, repo: repo, labels: map[string]string{parentLabel: parent, parentRepoLabel: parentRepo}}
+	}
+	self := work("big", "web", "big", "")
+	self.path = wt
+	all := []childWork{
+		self,
+		work("a", "web", "big", "o/web"),
+		work("b", "forms", "big", "O/Web"),
+		work("old", "web", "big", ""),
+		work("namesake", "web", "big", "other/web"),
+		work("other", "web", "small", "o/web"),
+	}
+
+	if got, want := childrenOf(tg, all), []string{"a", "forms/b", "old"}; !slices.Equal(got, want) {
+		t.Errorf("children = %q, want %q", got, want)
+	}
+
+	// A child of a namesake (a fanout names them alike): the older work
+	// with that parent are its siblings. They must not keep each other.
+	taskWithLabel(t, wt, parentLabel, "big")
+	if got, want := childrenOf(tg, all), []string{"a", "forms/b"}; !slices.Equal(got, want) {
+		t.Errorf("children of a child = %q, want %q", got, want)
+	}
+
+	if got := childrenText([]string{"a"}, "still works", "still work"); got != "1 of its children still works: a" {
+		t.Errorf("one child: %q", got)
 	}
 }

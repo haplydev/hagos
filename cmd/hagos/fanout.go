@@ -21,10 +21,10 @@ import (
 
 // hagos fanout (#278): the same change in other repos, from one example.
 // Each repo gets new work with the first worktree's task and its diff,
-// as children of that worktree (label parent=<it>), so hagos list shows
-// them under it and hagos wait --label parent=<it> waits for all of them.
-// The starts go in the queue, so ten repos do not start ten agents at
-// once.
+// as children of that worktree (labels parent=<it> and parent_repo=<its
+// repo>), so hagos list shows them under it and hagos wait --label
+// parent=<it> waits for all of them. The starts go in the queue, so ten
+// repos do not start ten agents at once.
 
 const (
 	fanoutLabel   = "fanout"
@@ -34,13 +34,22 @@ const (
 
 // fanoutSource is the work a fanout copies.
 type fanoutSource struct {
-	Name   string // its worktree folder: the parent label of the new work
-	Repo   string
-	GitHub string // owner/name, or ""
-	Branch string
-	PR     *archivedPR
-	Task   *fleet.EventTask
-	Diff   string
+	Name    string // its worktree folder: the parent label of the new work
+	Repo    string
+	Primary string // its repo's main checkout; "" for removed work
+	GitHub  string // owner/name, or ""
+	Branch  string
+	PR      *archivedPR
+	Task    *fleet.EventTask
+	Diff    string
+}
+
+// parentRepo is the parent_repo label of the new work.
+func (s *fanoutSource) parentRepo() string {
+	if s.Primary != "" {
+		return git.OwnerName(s.Primary)
+	}
+	return config.FirstNonEmpty(s.GitHub, s.Repo)
 }
 
 // fanoutTarget is a repo the change goes to.
@@ -87,8 +96,8 @@ func (a *app) fanoutCmd(args []string) error {
 	}
 	prompt := fanoutPrompt(src)
 	if a.o.dryRun {
-		fmt.Printf("from      %s (%s)\nexample   %s, %d lines of diff\nrepos     %s\nlabels    parent=%s fanout=%s\n\n%s\n",
-			src.Name, src.Repo, src.example(), strings.Count(src.Diff, "\n"), targetNames(targets), src.Name, src.Name, prompt)
+		fmt.Printf("from      %s (%s)\nexample   %s, %d lines of diff\nrepos     %s\nlabels    parent=%s parent_repo=%s fanout=%s\n\n%s\n",
+			src.Name, src.Repo, src.example(), strings.Count(src.Diff, "\n"), targetNames(targets), src.Name, src.parentRepo(), src.Name, prompt)
 		return nil
 	}
 	return a.queueFanout(src, targets, prompt)
@@ -102,7 +111,7 @@ func (a *app) fanoutSource(name string) (*fanoutSource, error) {
 		if config.SamePath(t.path, t.repo.Primary) {
 			return nil, fmt.Errorf("%s is the main checkout of %s: hagos fanout copies a worktree's change", config.Tilde(t.path), t.repo.Name)
 		}
-		src := &fanoutSource{Name: filepath.Base(t.path), Repo: t.repo.Name, GitHub: git.RepoSlug(t.repo.Primary),
+		src := &fanoutSource{Name: filepath.Base(t.path), Repo: t.repo.Name, Primary: t.repo.Primary, GitHub: git.RepoSlug(t.repo.Primary),
 			Branch: t.branch, PR: branchPR(t.path, t.branch)}
 		src.Task = startedTask(src)
 		// What is in the worktree now, also not committed yet: the work may
@@ -387,12 +396,12 @@ func (a *app) queueFanout(src *fanoutSource, targets []fanoutTarget, prompt stri
 		return fmt.Errorf("keep the diff for the new work: %w", err)
 	}
 	diff := paths[0]
-	labels := map[string]string{parentLabel: src.Name, fanoutLabel: src.Name}
+	labels := map[string]string{parentLabel: src.Name, parentRepoLabel: src.parentRepo(), fanoutLabel: src.Name}
 	branch := src.Branch[strings.LastIndex(src.Branch, "/")+1:]
 	var items []*queueItem
 	now := time.Now()
 	for i, t := range targets {
-		argv := []string{"--label", parentLabel + "=" + src.Name, "--label", fanoutLabel + "=" + src.Name, "--attach", diff}
+		argv := []string{"--label", parentLabel + "=" + src.Name, "--label", parentRepoLabel + "=" + src.parentRepo(), "--label", fanoutLabel + "=" + src.Name, "--attach", diff}
 		if branch != "" {
 			argv = append(argv, "-b", branch)
 		}
