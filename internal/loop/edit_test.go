@@ -295,14 +295,14 @@ func TestEditTemplate(t *testing.T) {
 }
 
 // A template change that breaks a loop that uses it goes back: the loop's
-// own days need the template's at, and its own harness has no model the
-// template names.
+// own days need the template's at, its own harness has no model the
+// template names, and the template's harness has no model the loop names.
 func TestEditTemplateBreaksLoop(t *testing.T) {
-	r, _ := editHome(t, "[repos.app.loops.nightly]\nprompt_file = \"loops/ux.md\"\ndays = [\"mon\"]\n\n[repos.app.loops.late]\nprompt_file = \"loops/ux.md\"\nharness = \"codex\"\n")
+	r, _ := editHome(t, "[repos.app.loops.nightly]\nprompt_file = \"loops/ux.md\"\ndays = [\"mon\"]\n\n[repos.app.loops.late]\nprompt_file = \"loops/ux.md\"\nharness = \"codex\"\n\n[repos.app.loops.picky]\nprompt_file = \"loops/ux.md\"\nmodel = \"anthropic/claude-opus-4-5\"\n")
 	path := TemplatePath("ux")
 	before := read(path)
 
-	for _, bad := range []string{`{"every": "2h", "at": null, "days": null}`, `{"model": "anthropic/claude-opus-4-5"}`} {
+	for _, bad := range []string{`{"every": "2h", "at": null, "days": null}`, `{"model": "anthropic/claude-opus-4-5"}`, `{"harness": "codex"}`} {
 		_, err := EditTemplate("ux", values(t, bad), defsOf(r))
 		if err == nil || !strings.Contains(err.Error(), "would break") {
 			t.Errorf("%s: %v", bad, err)
