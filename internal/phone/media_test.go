@@ -130,8 +130,21 @@ esac
 		}
 	}
 
+	// Kept on the phone when it can not change: else each look asks gh.
+	commit := strings.Repeat("0a", 20)
+	for src, kept := range map[string]bool{
+		assets + "0a1b": true, "https://github.com/you/myapp/blob/" + commit + "/docs/x.png": true,
+		"https://github.com/you/myapp/blob/main/docs/x.png": false, "shots/a b.png": false,
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/agents/w1:p1/media?src="+url.QueryEscape(src), nil))
+		if got := strings.Contains(w.Header().Get("Cache-Control"), "immutable"); w.Code != 200 || got != kept {
+			t.Errorf("%s: %d, kept %v, want %v", src, w.Code, got, kept)
+		}
+	}
+
 	asked, _ := os.ReadFile(log)
-	if n := strings.Count(string(asked), "\n"); n != 7 || strings.Contains(string(asked), "evil") || strings.Contains(string(asked), "other/private") {
+	if n := strings.Count(string(asked), "\n"); n != 10 || strings.Contains(string(asked), "evil") || strings.Contains(string(asked), "other/private") {
 		t.Errorf("gh was asked %d times:\n%s", n, asked)
 	}
 

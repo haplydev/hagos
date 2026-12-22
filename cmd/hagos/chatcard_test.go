@@ -68,7 +68,7 @@ func TestSplitTask(t *testing.T) {
 	ask := "Make the button blue.\n\n- also when it is off\n\nWhen you are done, tell me."
 
 	prompt := Task{Kind: "prompt", Notes: ask}.Prompt(cfg, vars, ports)
-	for _, note := range []string{autoReviewNote, selfReviewNote, noAttributionNote, shipNote, contextNote} {
+	for _, note := range []string{autoReviewNote, selfReviewNote, noAttributionNote, fmt.Sprintf(shipNote, "hagos ship"), fmt.Sprintf(contextNote, "you/eng-1")} {
 		if !strings.Contains(prompt, "\n\n"+note) {
 			t.Errorf("the prompt has no %q", note)
 		}
@@ -80,7 +80,8 @@ func TestSplitTask(t *testing.T) {
 
 	// Each note alone.
 	for _, note := range []string{
-		autoReviewNote, selfReviewTaskNote(true), noAttributionNote, shipNote + "hagos ship`", contextNote + "x)",
+		autoReviewNote, selfReviewTaskNote(true), noAttributionNote, fmt.Sprintf(shipNote, "hagos ship --draft"), fmt.Sprintf(contextNote, "x"),
+		fmt.Sprintf(foundNote, "slack", "https://x.dev/1", contextFile),
 		fmt.Sprintf(poolMachineNote, "hetzner"), planGateNote, attachNoteStart + ".hagos/uploads/a.png",
 	} {
 		note = strings.TrimSpace(note)
@@ -101,8 +102,19 @@ func TestSplitTask(t *testing.T) {
 	if task, notes := splitTask(quoted); task != quoted || notes != "" {
 		t.Errorf("a note only quoted: %q, %q", task, notes)
 	}
+	// Your own words that start like a note.
+	for _, own := range []string{
+		"Fix it.\n\nWhen you are done, commit your work and run `make test`",
+		"Fix it.\n\nWhen you finish a piece of work, commit it with a clear message.",
+		"This work was started on Monday.\n\nFinish it.",
+	} {
+		if task, notes := splitTask(own + "\n\n" + noAttributionNote); task != own || notes != noAttributionNote {
+			t.Errorf("own words: %q, %q", task, notes)
+		}
+	}
 	// Out of order: Hagos adds the ship note after this one.
-	if task, _ := splitTask(ask + "\n\n" + shipNote + "x`\n\n" + noAttributionNote); task != ask+"\n\n"+shipNote+"x`" {
+	ship := fmt.Sprintf(shipNote, "hagos ship")
+	if task, _ := splitTask(ask + "\n\n" + ship + "\n\n" + noAttributionNote); task != ask+"\n\n"+ship {
 		t.Errorf("a quoted note right before Hagos' own: %q", task)
 	}
 	if task, notes := splitTask(ask + "\n"); task != ask || notes != "" {

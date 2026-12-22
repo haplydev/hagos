@@ -97,8 +97,10 @@ func (rm *Server) handleMedia(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", typ)
 	w.Header().Set("Content-Security-Policy", fileCSP)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if attachmentLink.MatchString(src) {
-		w.Header().Set("Cache-Control", "private, max-age=604800, immutable") // an attachment never changes
+	// An attachment never changes, nor does a file at a commit.
+	link := repoFileURL.FindStringSubmatch(src)
+	if attachmentLink.MatchString(src) || (link != nil && commitRef.MatchString(link[3])) {
+		w.Header().Set("Cache-Control", "private, max-age=604800, immutable")
 	}
 	_, _ = w.Write(data)
 }

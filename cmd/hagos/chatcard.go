@@ -109,12 +109,19 @@ func addTaskCard(msg *phone.Message, prompt string) {
 // them (Task.Prompt, attachNote). Each is one paragraph; the self review's
 // has its list in a second one.
 var taskNotes = func() []*regexp.Regexp {
-	notes := []*regexp.Regexp{regexp.MustCompile(`^The \S+` + regexp.QuoteMeta(foundNote))}
-	for _, start := range []string{autoReviewNote, selfReviewNote, noAttributionNote, shipNote, contextNote, poolMachineStart, planGateNote, attachNoteStart} {
-		notes = append(notes, regexp.MustCompile("^"+regexp.QuoteMeta(start)))
+	var notes []*regexp.Regexp
+	for _, start := range []string{foundNote, autoReviewNote, selfReviewNote, noAttributionNote, shipNote, contextNote, poolNote, planGateNote, attachNoteStart} {
+		notes = append(notes, noteRe(start))
 	}
 	return notes
 }()
+
+var resumeNoteRe = noteRe(resumeNoteStart)
+
+// noteRe matches a paragraph that starts with the format start.
+func noteRe(start string) *regexp.Regexp {
+	return regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(start), "%s", `[^\n]+`))
+}
 
 // taskTemplates match the built-in prompts for issues and links: what the
 // work is about, and then a paragraph on how to do it.
@@ -155,7 +162,7 @@ func splitTask(prompt string) (task, notes string) {
 	task = strings.Join(parts[:end], "\n\n")
 	added := parts[end:]
 
-	if first, rest, ok := strings.Cut(task, "\n\n"); ok && strings.HasPrefix(first, resumeNoteStart) {
+	if first, rest, ok := strings.Cut(task, "\n\n"); ok && resumeNoteRe.MatchString(first) {
 		task, added = rest, append([]string{first}, added...)
 	}
 	for _, re := range taskTemplates {
