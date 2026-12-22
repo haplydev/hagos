@@ -41,7 +41,7 @@
     position: absolute;
     inset: 0 auto 0 2px;
     width: 3px;
-    background: var(--accent);
+    background: var(--line-strong);
     opacity: 0;
     transition: opacity 0.15s;
   }
@@ -50,6 +50,10 @@
   }
   .sideEdge:is(.dragging, :focus-visible):before {
     opacity: 1;
+  }
+  /* Darker, as with keys there is no pointer that shows where you are. */
+  .sideEdge:focus-visible:before {
+    background: var(--faint);
   }
 
   /* The list. Rows are as on a phone, but closer together. */
