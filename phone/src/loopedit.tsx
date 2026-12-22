@@ -285,8 +285,12 @@ function EditForm({
       )}
     </Select>
   );
-  // The model and effort it inherits are for the harness it inherits.
-  const ownHarness = harness !== inhHarness;
+  // What an empty model or effort comes to, as the hub saves it: picking
+  // a harness of your own leaves the inherited ones out, and picking the
+  // inherited one brings them back. Else an empty key in your table
+  // (model = "") keeps them out.
+  const inherits = (k: 'model' | 'effort') =>
+    form.harness !== start.harness ? harness === inhHarness : s.mine[k] !== '';
   const same = (items: string[]) => items.map((i): [string, string] => [i, i]);
   const or = (v: unknown, none: string) =>
     text(v) ? `Default (${text(v)})` : none;
@@ -372,14 +376,14 @@ function EditForm({
           pick(
             'model',
             'Model',
-            or(ownHarness ? undefined : inh.model, 'Default model'),
+            or(inherits('model') ? inh.model : undefined, 'Default model'),
             same(models),
           )}
         {(!!efforts.length || !!form.effort) &&
           pick(
             'effort',
             'Effort',
-            or(ownHarness ? undefined : inh.effort, 'Default effort'),
+            or(inherits('effort') ? inh.effort : undefined, 'Default effort'),
             same(efforts),
           )}
         {(!!state.machines.length || !!form.machine) &&

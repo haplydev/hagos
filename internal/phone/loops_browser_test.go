@@ -116,7 +116,7 @@ const fetchOther = window.fetch;
 window.fetch = async (path,opts) => {
   if(offline && opts.method === "GET" && path.endsWith("/settings")) throw new TypeError("Load failed");
   if(opts.method === "GET" && path === "api/loops/app/deps/settings") return Response.json({
-    file:"~/.config/hagos/config.toml", mine:{at:["08:00"], prompt:"Deps."}, inherited:{days:["sat"]}, on:true});
+    file:"~/.config/hagos/config.toml", mine:{at:["08:00"], prompt:"Deps.", harness:"codex"}, inherited:{days:["sat"], effort:"high"}, repo_harness:"claude-code", on:true});
   if(opts.method === "GET" && path === "api/loops/app/synced/settings") return Response.json({
     file:"~/.config/hagos/config.toml", mine:{}, on:true, read_only:"app/synced comes from hub.toml, which hagos machine sync writes: change it on the Mac that syncs"});
   if(opts.method === "GET" && path === "api/loops/app/ux/settings") return Response.json({
@@ -167,6 +167,7 @@ window.fetch = async (path,opts) => {
     // Your own time with the template's days: they show, and go along.
     await open('[aria-label="Edit app/deps"]');
     check($("#editOften").value==="at"&&$("[data-day=sat]").ariaPressed==="true","inherited day not shown");
+    check($("#edit-effort option").textContent==="Default (high)","your harness keeps the inherited effort: "+$("#edit-effort option").textContent);
     await input("#editAt","09:00");
     await save(1);
     check(JSON.stringify(mobilePosts.at(-1)[1])==='{"every":null,"at":["09:00"],"days":["sat"]}',"own time: "+JSON.stringify(mobilePosts.at(-1)[1]));

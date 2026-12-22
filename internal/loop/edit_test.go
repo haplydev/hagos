@@ -183,6 +183,24 @@ func TestEditOffLoop(t *testing.T) {
 	}
 }
 
+// An edit that leaves the harness alone keeps the model and effort the
+// loop gets from the template, also with a harness of your own.
+func TestEditKeepsInheritedAgent(t *testing.T) {
+	conf := "harness = \"codex\"\n\n[repos.app.loops.ux]\nprompt_file = \"loops/ux.md\"\nharness = \"claude-code\"\n"
+	r, path := editHome(t, conf)
+	os.WriteFile(TemplatePath("ux"), []byte("+++\nat = [\"09:00\"]\nmodel = \"opus\"\neffort = \"max\"\n+++\nImprove the UX.\n"), 0o644)
+
+	if _, err := Edit(r, "ux", values(t, `{"max_open": 2}`)); err != nil {
+		t.Fatal(err)
+	}
+	if want := conf + "max_open = 2\n"; read(path) != want {
+		t.Errorf("file:\n%s\nwant\n%s", read(path), want)
+	}
+	if l := loadLoop(t, r, "ux"); l.Model != "opus" || l.Effort != "max" {
+		t.Errorf("model %q, effort %q", l.Model, l.Effort)
+	}
+}
+
 // A loop only hub.toml has stays as machine sync wrote it: a table here
 // would run it on this machine too.
 func TestEditHubLoop(t *testing.T) {
