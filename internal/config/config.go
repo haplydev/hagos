@@ -244,6 +244,13 @@ func (cfg *Config) applyLocal(local string) error {
 func (cfg *Config) loopTemplates() {
 	for name, l := range cfg.Loops {
 		l.ApplyTemplate()
+		var u LoopConfig
+		if l.under != nil {
+			u = *l.under
+		}
+		u.PromptFile = l.PromptFile
+		u.ApplyTemplate()
+		l.under = &u
 		cfg.Loops[name] = l
 	}
 }

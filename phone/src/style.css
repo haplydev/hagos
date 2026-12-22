@@ -1084,6 +1084,9 @@ button.primary:disabled {
 .templates .line {
   padding-right: 16px;
 }
+.templates .line > .link + .link {
+  margin-left: 6px;
+}
 .templates .option {
   padding: 5px 8px 5px 16px;
   gap: 8px;
@@ -1149,7 +1152,8 @@ button.primary:disabled {
   color: var(--bad);
 }
 @media (max-width: 420px) {
-  .loopActions button svg {
+  .loopActions button svg,
+  .templates .option .link svg {
     display: none;
   }
 }
@@ -1995,4 +1999,41 @@ body:has(dialog[open]) #home {
 .usageHint {
   margin: 8px 4px 0;
   overflow-wrap: anywhere;
+}
+.days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.days button {
+  flex: 1;
+  min-width: 40px;
+  padding: 7px 0;
+  border-radius: 9px;
+  font-size: 14px;
+  background: var(--soft);
+}
+.days button[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--bg);
+}
+.fields .hint {
+  color: var(--dim);
+  font-size: 13px;
+  margin-top: -8px;
+}
+.fields p.hint {
+  margin: 0;
+  line-height: 1.4;
+}
+#editTemplate {
+  justify-self: start;
+  margin-top: -14px;
+  color: var(--accent);
+  font-size: 14px;
+}
+#editRemove {
+  justify-self: center;
+  color: var(--bad);
+  font-size: 14px;
 }

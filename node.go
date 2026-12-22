@@ -762,6 +762,7 @@ func nodeUninstall() error {
 	}
 	_ = os.Remove(hubSecretsPath())
 	_ = os.Remove(filepath.Join(config.ConfigHome(), "secrets.lock"))
+	_ = os.Remove(filepath.Join(config.ConfigHome(), config.HomeLockFile))
 	_ = os.Remove(filepath.Join(config.ConfigHome(), config.HubConfigFile))
 	if err := fleet.RemoveHubs(); err != nil {
 		return err

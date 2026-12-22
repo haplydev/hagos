@@ -621,9 +621,35 @@ func (a *app) cloneMissing(m fleet.Machine, info *fleet.NodeInfo) error {
 	return nil
 }
 
+// removeMachineConfig takes [machines.<name>] out of the home config.
+func removeMachineConfig(name string) error {
+	unlock, err := config.LockHome()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	path := filepath.Join(config.ConfigHome(), "config.toml")
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if text := config.RemoveTable(string(data), "machines."+config.TOMLKey(name)); text != string(data) {
+		return config.WriteTOML(path, text)
+	}
+	return nil
+}
+
 // saveMachineConfig writes group and account into [machines.<name>] of the
 // home config, keeping the rest of the file as it is.
 func saveMachineConfig(name string, set map[string]string) error {
+	unlock, err := config.LockHome()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	path := filepath.Join(config.ConfigHome(), "config.toml")
 	data, _ := os.ReadFile(path)
 	text := string(data)
@@ -811,13 +837,8 @@ func (a *app) machineRemove(args []string) error {
 		}
 	}
 	_ = os.Remove(fleet.RowsCachePath(m.Name))
-	path := filepath.Join(config.ConfigHome(), "config.toml")
-	if data, err := os.ReadFile(path); err == nil {
-		if text := config.RemoveTable(string(data), "machines."+config.TOMLKey(m.Name)); text != string(data) {
-			if err := config.WriteTOML(path, text); err != nil {
-				fmt.Printf("! %v\n", err)
-			}
-		}
+	if err := removeMachineConfig(m.Name); err != nil {
+		fmt.Printf("! %v\n", err)
 	}
 	fmt.Printf("Removed %s from the fleet.", m.Name)
 	if !purge {
