@@ -177,7 +177,6 @@ h2 {
 .sectionTitle,
 .tools,
 .quick,
-.manage,
 .search,
 .repoHead,
 .toggle,
@@ -681,8 +680,7 @@ button.primary:disabled {
   color: var(--dim);
   font-size: 13px;
 }
-.quick svg,
-.manage svg {
+.quick svg {
   width: 16px;
   height: 16px;
 }
@@ -1063,16 +1061,8 @@ button.primary:disabled {
   height: 13px;
 }
 
-.manage {
-  justify-content: space-between;
-  margin: 8px 3px;
-}
-.manage .link,
 .loopActions .link {
   font-size: 13px;
-}
-#gc {
-  margin-left: auto;
 }
 #addLoop,
 .templates .link {

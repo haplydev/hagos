@@ -36,11 +36,13 @@ import {
   LuMoon,
   LuPenLine,
   LuRefreshCw,
+  LuSparkles,
   LuSun,
 } from 'react-icons/lu';
 
 import { Agents } from './agents';
 import { api, einkPollMs, readState, usePoll, type RequestError } from './api';
+import { CleanSheet } from './clean';
 import { Composer, Drafts, RepoSheet } from './composer';
 import { ArchivePage, IssueList, Overview, Recent, useArchive } from './github';
 import { LoopEditSheet } from './loopedit';
@@ -297,6 +299,7 @@ function App({
   const [prompt, setPrompt] = useState<Loop | string>();
   const [edit, setEdit] = useState<Loop | string>();
   const [once, setOnce] = useState<Once>();
+  const [cleaning, setCleaning] = useState(false);
   const state = usePoll(
     visible,
     readState,
@@ -324,6 +327,7 @@ function App({
     setPrompt(undefined);
     setEdit(undefined);
     setOnce(undefined);
+    setCleaning(false);
   }, [hash]);
   useEffect(() => {
     if (repeat) {
@@ -434,30 +438,31 @@ function App({
         return false;
       }
     });
-    const options = pages.map<Option>((p) => [
-      p.title,
-      false,
-      `${p.plugin} plugin`,
-      LuFileText,
-    ]);
+    const items: [Option, () => void][] = [
+      ...pages.map<[Option, () => void]>((p) => [
+        [p.title, false, `${p.plugin} plugin`, LuFileText],
+        () => {
+          location.href = p.href;
+        },
+      ]),
+      [
+        ['Clean up', false, 'Remove worktrees that are done', LuSparkles],
+        () => setCleaning(true),
+      ],
+      [
+        ['Reload the app', false, "Loads this hub's page again", LuRefreshCw],
+        () => location.reload(),
+      ],
+      [['Theme', false, theme.label, theme.Icon], () => void pickTheme()],
+    ];
+
     const i = await choose(
       'More',
       `Hagos Web ${document.documentElement.dataset.version}`,
-      [
-        ...options,
-        ['Reload the app', false, "Loads this hub's page again", LuRefreshCw],
-        ['Theme', false, theme.label, theme.Icon],
-      ],
+      items.map(([option]) => option),
     );
-    if (i < 0) {
-      return;
-    }
-    if (i < pages.length) {
-      location.href = pages[i].href;
-    } else if (i === pages.length) {
-      location.reload();
-    } else {
-      void pickTheme();
+    if (i >= 0) {
+      items[i][1]();
     }
   }
   const dashboard = (
@@ -681,6 +686,7 @@ function App({
             close={() => setOnce(undefined)}
           />
         )}
+        {cleaning && <CleanSheet close={() => setCleaning(false)} />}
       </div>
     </HubContext>
   );

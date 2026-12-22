@@ -21,12 +21,10 @@ import {
   LuPlus,
   LuRepeat2,
   LuSearch,
-  LuSparkles,
   LuTerminal,
   LuX,
 } from 'react-icons/lu';
 
-import { api, useAction } from './api';
 import { kindIcons } from './icons';
 import { AddLoop, LoopRow, LoopTemplates } from './loops';
 import {
@@ -41,7 +39,7 @@ import {
   type Loop,
 } from './model';
 import { haptic } from './platform';
-import { Search, useHub, useUI } from './ui';
+import { Search, useHub } from './ui';
 
 const prStates = new Map([
   ['approved', ['Approved', LuCheck] as const],
@@ -193,75 +191,6 @@ function AgentRow({ agent: a }: { agent: Agent }) {
         </b>
       </a>
     </div>
-  );
-}
-
-function Clean() {
-  const { refresh } = useHub();
-  const { ask, toast, fail } = useUI();
-  const action = useAction(fail);
-  async function clean() {
-    interface Item {
-      name: string;
-      repo: string;
-      why: string;
-      path: string;
-    }
-    const plan = await api<{ remove: Item[]; keep: Item[] }>(
-      'api/gc',
-      undefined,
-      90000,
-    );
-    const line = (i: Item) => `${i.name} (${i.repo}) · ${i.why}`;
-    const kept = plan.keep.length
-      ? `\n\nKept\n${plan.keep.map(line).join('\n')}`
-      : '';
-    const n = plan.remove.length;
-    if (!n) {
-      toast(
-        plan.keep.length
-          ? `Nothing to clean up. ${plan.keep.length} kept, still in use.`
-          : 'Nothing to clean up.',
-      );
-      return;
-    }
-    if (
-      !(await ask(
-        `Remove ${n} worktree${n === 1 ? '' : 's'}?`,
-        `${plan.remove.map(line).join('\n')}${kept}\n\nTheir agents stop, teardown runs and branches go.`,
-        `Remove ${n}`,
-        true,
-      ))
-    ) {
-      return;
-    }
-    const r = await api(
-      'api/gc',
-      { paths: plan.remove.map((i) => i.path) },
-      90000,
-    );
-    toast(r.message);
-    setTimeout(refresh, 1500);
-  }
-  return (
-    <button
-      className="link"
-      id="gc"
-      disabled={action.busy}
-      onClick={() => action.run(clean)}
-    >
-      {action.busy ? (
-        <>
-          <LuLoaderCircle className="spin" />
-          Checking
-        </>
-      ) : (
-        <>
-          <LuSparkles />
-          Clean up
-        </>
-      )}
-    </button>
   );
 }
 
@@ -583,11 +512,6 @@ export function Agents() {
           </div>
         )}
       </div>
-      {!showLoops && (
-        <div className="manage">
-          <Clean />
-        </div>
-      )}
     </section>
   );
 }
