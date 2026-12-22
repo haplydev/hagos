@@ -201,6 +201,19 @@ func TestEditKeepsInheritedAgent(t *testing.T) {
 	}
 }
 
+// Picking a harness of your own writes the model and effort empty, also
+// one nothing has yet: a template changed later does not give it one.
+func TestEditHarnessPinsAgent(t *testing.T) {
+	r, path := editHome(t, "[repos.app.loops.ux]\nprompt_file = \"loops/ux.md\"\n")
+
+	if _, err := Edit(r, "ux", values(t, `{"harness": "codex"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if want := "[repos.app.loops.ux]\nprompt_file = \"loops/ux.md\"\nharness = \"codex\"\nmodel = \"\"\neffort = \"\"\n"; read(path) != want {
+		t.Errorf("file:\n%s\nwant\n%s", read(path), want)
+	}
+}
+
 // A loop only hub.toml has stays as machine sync wrote it: a table here
 // would run it on this machine too.
 func TestEditHubLoop(t *testing.T) {

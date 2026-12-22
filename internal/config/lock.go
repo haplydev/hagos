@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// HomeLockFile is the file in ConfigHome that LockHome locks.
+const HomeLockFile = ".lock"
+
 // lockWait is how long LockHome waits for another change to end.
 var lockWait = 10 * time.Second
 
@@ -22,7 +25,7 @@ func LockHome() (unlock func(), err error) {
 	if err := os.MkdirAll(ConfigHome(), 0o755); err != nil {
 		return nil, err
 	}
-	f, err := os.OpenFile(filepath.Join(ConfigHome(), ".lock"), os.O_CREATE|os.O_RDWR, 0o644)
+	f, err := os.OpenFile(filepath.Join(ConfigHome(), HomeLockFile), os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}

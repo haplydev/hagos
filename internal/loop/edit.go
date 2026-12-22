@@ -154,11 +154,11 @@ func schedule(set [][2]string, l config.LoopConfig, repo bool) ([][2]string, err
 // agent makes a harness of your own replace the model and effort the loop
 // gets from elsewhere, as a harness for one run does (Def.WithAgent).
 // When set picks your harness, a model or effort you leave out is set
-// empty when hub.toml, hagos.toml or the template has one; when it picks
-// the harness the loop gets anyway, those empty keys go again. A model or
-// effort you take out with your harness is set empty too. An edit that
-// leaves harness, model and effort alone leaves them as they are. mine is
-// your table as it is.
+// empty, also when nothing has one yet, so a template changed later does
+// not give it one; when set picks the harness the loop gets anyway, those
+// empty keys go again. A model or effort you take out with your harness
+// is set empty too. An edit that leaves harness, model and effort alone
+// leaves them as they are. mine is your table as it is.
 func agent(set [][2]string, l config.LoopConfig, mine map[string]any, repoHarness string) [][2]string {
 	value := map[string]string{}
 	for _, kv := range set {
@@ -172,12 +172,11 @@ func agent(set [][2]string, l config.LoopConfig, mine map[string]any, repoHarnes
 	inh := l.Inherited()
 	differs := own != "" && harness.Name(own) != harness.Name(config.FirstNonEmpty(inh.Harness, repoHarness))
 
-	for _, kf := range [][2]string{{"model", inh.Model}, {"effort", inh.Effort}} {
-		k, from := kf[0], kf[1]
+	for _, k := range []string{"model", "effort"} {
 		lit, inSet := value[k]
 		cur, inMine := mine[k]
 		switch {
-		case differs && from != "" && (inSet && lit == "" || picked && !inSet && !inMine):
+		case differs && (inSet && lit == "" || picked && !inSet && !inMine):
 			set = put(set, k, `""`)
 		case !differs && picked && !inSet && inMine && cur == "":
 			set = put(set, k, "")
