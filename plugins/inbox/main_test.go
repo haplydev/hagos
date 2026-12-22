@@ -22,6 +22,7 @@ type fake struct {
 	count   int     // issueCount; default len(issues)
 	ghErr   error
 	listErr error
+	queue   string // hagos queue list -o json
 	now     time.Time
 	calls   []string
 	queries []string
@@ -45,6 +46,11 @@ func (f *fake) run(ctx context.Context, dir, stdin, name string, args ...string)
 				return "[]", nil
 			}
 			return f.list, nil
+		case "queue":
+			if f.queue == "" {
+				return "[]", nil
+			}
+			return f.queue, nil
 		case "repos":
 			b, _ := json.Marshal(map[string]any{"repos": f.repos})
 			return string(b), nil
@@ -418,7 +424,7 @@ func TestBusyIssueIsLeft(t *testing.T) {
 	if len(starts) != 1 || starts[0].Key != "hanse/app#8" {
 		t.Fatalf("starts = %v, want hanse/app#8 only (its work is merged)\n%s", starts, log)
 	}
-	if !strings.Contains(log, "gh-5-x works on it already") {
+	if !strings.Contains(log, "it has work already (gh-5-x)") {
 		t.Errorf("log:\n%s", log)
 	}
 }
@@ -569,5 +575,31 @@ func TestDescribe(t *testing.T) {
 	}
 	if strings.TrimSpace(out.String()) != `{"hooks":["watch","doctor"]}` {
 		t.Errorf("describe = %s", out.String())
+	}
+}
+
+func TestIssueInTheQueueIsLeftAlone(t *testing.T) {
+	for _, c := range []struct {
+		name, queue string
+		want        int
+	}{
+		{"typed in the repo", `[{"id":4,"task":"#5","primary":"/r/app"}]`, 0},
+		{"typed with the repo", `[{"id":4,"task":"Hanse/app#5 use a map"}]`, 0},
+		{"a link", `[{"id":4,"task":"https://github.com/hanse/app/issues/5"}]`, 0},
+		{"from the bot plugin", `[{"id":4,"task":"https://hagos.invalid/bot/c1","args":["--label","plugin=bot","--label","bot=hanse/app#5"]}]`, 0},
+		{"another issue", `[{"id":4,"task":"#5","primary":"/r/lib"},{"id":5,"task":"hanse/app#55"}]`, 1},
+		{"one that could not start", `[{"id":4,"task":"hanse/app#5","failed":"no such branch"}]`, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFake(t)
+			f.round(t, "") // the first look
+			f.now = f.now.Add(time.Minute)
+			f.queue = c.queue
+			f.issues = []issue{issueAt("hanse/app", 5, t0.Add(-time.Hour), "hanse").labeled("agent", f.now)}
+
+			if starts, log := f.round(t, ""); len(starts) != c.want {
+				t.Errorf("starts = %+v\n%s", starts, log)
+			}
+		})
 	}
 }

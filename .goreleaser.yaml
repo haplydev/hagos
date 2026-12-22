@@ -46,6 +46,7 @@ builds:
   - { <<: *build, id: budget, main: ./plugins/budget, binary: hagos-budget }
   - { <<: *build, id: digest, main: ./plugins/digest, binary: hagos-digest }
   - { <<: *build, id: inbox, main: ./plugins/inbox, binary: hagos-inbox }
+  - { <<: *build, id: bot, main: ./plugins/bot, binary: hagos-bot }
   - { <<: *build, id: sentry, main: ./plugins/sentry, binary: hagos-sentry }
   - { <<: *build, id: ask, main: ./plugins/ask, binary: hagos-ask }
   - { <<: *build, id: smoke, main: ./plugins/smoke, binary: hagos-smoke }
@@ -120,6 +121,7 @@ homebrew_casks:
       - hagos-budget
       - hagos-digest
       - hagos-inbox
+      - hagos-bot
       - hagos-sentry
       - hagos-ask
       - hagos-smoke

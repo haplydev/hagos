@@ -2,7 +2,7 @@
 VERSION := $(shell git log -1 --format=%cd --date=format:%Y%m%d.%H%M 2>/dev/null)-$(shell git describe --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -X main.version=$(VERSION)
 DIST := $(HOME)/.local/share/hagos/dist
-PLUGINS := slack ntfy whiteboard renovate autopilot ripple lessons budget digest inbox sentry ask smoke
+PLUGINS := slack ntfy whiteboard renovate autopilot ripple lessons budget digest inbox bot sentry ask smoke
 
 install: dist
 	@# Build next to the target and move it into place: overwriting a binary in

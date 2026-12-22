@@ -430,6 +430,7 @@ func (a *app) pluginCmd(args []string) error {
 var bundledPlugins = map[string]string{
 	"ask":        "answers questions about the code of all your repos (hagos ask)",
 	"autopilot":  "answers the easy stops of loop and plugin work, and judges plans",
+	"bot":        "starts work when you assign or @mention a GitHub user of your own",
 	"budget":     "pauses loops when a plan limit is near full",
 	"digest":     "a morning summary of what changed in your repos (hagos digest)",
 	"inbox":      "starts work on GitHub issues labelled agent or assigned to you",
