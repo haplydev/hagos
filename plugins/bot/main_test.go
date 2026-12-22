@@ -24,17 +24,19 @@ type fake struct {
 	now time.Time
 
 	// GitHub
-	threads  []thread          // newest first, as GitHub gives them
-	issues   map[string]*issue // by owner/name#N
-	down     map[string]string // owner/name#N → the GraphQL error type its read gives
-	postErr  string            // the GraphQL error type each write gives
-	scopes   string
-	whose    string   // the login the bot's token belongs to
-	visible  []string // repos the bot sees; all can assign it but the ones in noAssign
-	noAssign []string
-	posts    []string // "EYES node", "comment node: text"
-	reads    int      // issue reads
-	unchangd int      // 304 answers
+	threads   []thread          // newest first, as GitHub gives them
+	issues    map[string]*issue // by owner/name#N
+	down      map[string]string // owner/name#N → the GraphQL error type its read gives
+	postErr   string            // the GraphQL error type each write gives
+	searchErr string            // the one a search gives
+	scopes    string
+	whose     string   // the login the bot's token belongs to
+	visible   []string // repos the bot sees; all can assign it but the ones in noAssign
+	noAssign  []string
+	posts     []string // "EYES node", "comment node: text"
+	involved  string   // what a search for the bot finds
+	reads     int      // issue reads
+	unchangd  int      // 304 answers
 
 	// the machine
 	you       string
@@ -122,6 +124,15 @@ func (f *fake) graphql(rw http.ResponseWriter, r *http.Request) {
 			f.posts = append(f.posts, post)
 		}
 		answer(nil, f.postErr)
+	case strings.Contains(q.Query, "search("):
+		if q.Variables["q"] != "involves:my-bot updated:>=2026-11-22" {
+			f.t.Errorf("searched for %v", q.Variables["q"])
+		}
+		nodes := []map[string]string{}
+		if f.involved != "" {
+			nodes = append(nodes, map[string]string{"url": f.involved})
+		}
+		answer(map[string]any{"search": map[string]any{"nodes": nodes}}, f.searchErr)
 	case strings.Contains(q.Query, "assignableUsers"):
 		data, kind := map[string]any{}, ""
 		for i := 0; q.Variables[fmt.Sprintf("o%d", i)] != nil; i++ {
@@ -924,8 +935,14 @@ func TestDoctor(t *testing.T) {
 		want         []string
 		ok           bool
 	}{
-		{"fine", botConfig, func(*fake) {}, []string{"takes requests from hanse", "reads the notifications", "assigned and mentioned in hanse/app", "cannot see 1 other"}, true},
+		{"fine", botConfig, func(f *fake) {
+			f.issue(12)
+			f.touched(12)
+		}, []string{"takes requests from hanse", "reads the notifications", "assigned and mentioned in hanse/app", "cannot see 1 other"}, true},
 		{"mentions only", botConfig, func(f *fake) { f.noAssign = f.visible }, []string{"can be mentioned, not assigned"}, true},
+		{"nobody asked yet", botConfig, func(*fake) {}, []string{"has none yet"}, true},
+		{"notifications off", botConfig, func(f *fake) { f.involved = "https://github.com/hanse/app/issues/12" }, []string{"no notifications, not for https://github.com/hanse/app/issues/12"}, false},
+		{"search fails", botConfig, func(f *fake) { f.searchErr = "RATE_LIMITED" }, []string{"does not say if it should"}, false},
 		{"no login set", `{}`, func(*fake) {}, []string{"set login"}, false},
 		{"not logged in", botConfig, func(f *fake) { f.noToken = true }, []string{"gh has no login for my-bot"}, false},
 		{"another's token", botConfig, func(f *fake) { f.whose = "hanse" }, []string{"belongs to hanse"}, false},

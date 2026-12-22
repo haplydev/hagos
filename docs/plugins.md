@@ -316,7 +316,7 @@ max_per_hour = 10     # the most agents it starts in an hour; the default
 - **When it can't,** it writes a short comment with what to do (the issue is closed, the repo is not on this machine, the start failed). The error itself stays on your machine, as a notification. Comments need `autonomy = "draft"` or more; under `local` you get the notification instead. Reactions always come.
 - **`max_per_hour`** holds back a flood. The rest waits, for a day at most, and you get one notification.
 - **Cost.** One call a round when nothing is new, which does not count against the bot's rate limit. The bot's login reads notifications and posts reactions and comments. The agent pushes and opens the PR as you.
-- `hagos plugin bot check` shows what the last 24 hours would start, and why not the rest, and starts and posts nothing. `hagos plugin bot doctor` says which of your repos the bot can work in. What it did goes to the watch log.
+- `hagos plugin bot check` shows what the last 24 hours would start, and why not the rest, and starts and posts nothing. `hagos plugin bot doctor` says which of your repos the bot can work in, and warns when someone asked the bot something but GitHub gives it no notifications. What it did goes to the watch log.
 
 Put `[plugins.bot]` in one machine's own config only, or each machine starts the work. What is planned next (PRs, reviews): [bot-plan.md](bot-plan.md).
 
