@@ -175,7 +175,8 @@ export function SideEdge({
       onPointerDown={grab}
       onPointerMove={move}
       onPointerUp={release}
-      onPointerCancel={release}
+      // Also when the browser cancels the drag.
+      onLostPointerCapture={release}
       onDoubleClick={() => choose()}
       onKeyDown={press}
     />

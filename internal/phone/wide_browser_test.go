@@ -247,7 +247,7 @@ const sideHelpers = `
       pointer("pointermove", to);
       await wait(50);
       // A canceled pointer has no position.
-      pointer(end, end === "pointercancel" ? 0 : to);
+      pointer(end, end === "pointerup" ? to : 0);
       await wait(50);
     };
 `
@@ -256,7 +256,7 @@ func TestWideResizeList(t *testing.T) {
 	testMobilePage(t, wideStub, wideHelpers+sideHelpers+`
     const saved = () => localStorage.getItem("side");
     const values = () => [edge.ariaValueMin, edge.ariaValueNow, edge.ariaValueMax].join();
-    check(width() === 389 && values() === "300,389,640", "wrong default: " + width() + " in " + values());
+    check(width() === 389 && values() === "320,389,640", "wrong default: " + width() + " in " + values());
 
     // A click is not a choice, and neither are other buttons and fingers.
     pointer("pointerdown", 389);
@@ -285,17 +285,14 @@ func TestWideResizeList(t *testing.T) {
     await wait(50);
     check(width() === 450, "the list moves after the drag");
 
-    await drag(520, "pointercancel");
+    await drag(520, "lostpointercapture");
     check(width() === 520 && saved() === "520", "a canceled drag lost the width: " + width());
     await drag(1400);
-    check(width() === 640 && values() === "300,640,640", "wider than the limit: " + width());
+    check(width() === 640 && values() === "320,640,640", "wider than the limit: " + width());
     await drag(-50);
-    check(width() === 300 && values() === "300,300,640", "narrower than the limit: " + width());
+    check(width() === 320 && values() === "320,320,640", "narrower than the limit: " + width());
     for (const s of ["#home", ".side .wrap", ".side .card"]) {
       check($(s).scrollWidth <= $(s).clientWidth + 1, "horizontal overflow " + s);
-    }
-    for (const label of document.querySelectorAll(".side .filters label span")) {
-      check(!label.clientWidth || label.scrollWidth <= label.clientWidth + 1, "a filter's name is cut: " + label.textContent);
     }
 
     // Keys move it too. Alt and an arrow is Back in the browser.
@@ -306,10 +303,10 @@ func TestWideResizeList(t *testing.T) {
       await wait(50);
       steps.push(width());
     }
-    check(steps.join() === "316,332,316,640,640,300,300", "wrong steps " + steps);
+    check(steps.join() === "336,352,336,640,640,320,320", "wrong steps " + steps);
     check(edge.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowRight", altKey: true, bubbles: true, cancelable: true})), "took Alt and an arrow");
     await wait(50);
-    check(width() === 300 && saved() === "300", "Alt and an arrow changed the width");
+    check(width() === 320 && saved() === "320", "Alt and an arrow changed the width");
 
     // You keep your place in a reply while you drag.
     await open("alpha");
@@ -344,13 +341,34 @@ func TestWideResizeWithPR(t *testing.T) {
 `+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
 }
 
+// TestWideNarrowList has the smallest list, with two digits in each filter.
+func TestWideNarrowList(t *testing.T) {
+	const stub = wideStub + `<script>
+localStorage.setItem("side", "1");
+const many = (n, make) => Array.from({length: n}, (_, i) => make(i));
+state.agents.push(
+  ...many(12, i => ({name:"blocked-" + i, repo:"app", pane:"b" + i, status:"blocked"})),
+  ...many(12, i => ({name:"working-" + i, repo:"app", pane:"c" + i, status:"working"})),
+);
+state.loops = many(12, i => ({key:"app/loop-" + i, repo:"app", name:"loop-" + i, on:true}));
+</script>`
+	testMobilePage(t, stub, wideHelpers+sideHelpers+`
+    const names = [...document.querySelectorAll(".side .filters label")].map(l => l.textContent).join();
+    check(width() === 320 && /13.*13.*12/.test(names), "wrong list: " + width() + " with " + names);
+
+    for (const label of document.querySelectorAll(".side .filters label span")) {
+      check(!label.clientWidth || label.scrollWidth <= label.clientWidth + 1, "a filter's name is cut: " + label.textContent);
+    }
+`+mobileEnd, "--window-size=1440,900", "--force-prefers-reduced-motion")
+}
+
 // TestWideSavedWidth starts with a width from another window size, or with
 // something that is not a width.
 func TestWideSavedWidth(t *testing.T) {
 	for saved, want := range map[string]string{
 		"450":   "450",
 		"600":   "480",
-		"-5":    "300",
+		"-5":    "320",
 		"wrong": "320",
 	} {
 		t.Run(saved, func(t *testing.T) {

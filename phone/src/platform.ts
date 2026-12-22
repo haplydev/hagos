@@ -51,8 +51,9 @@ const screenSize = '(min-device-width: 600px) and (min-device-height: 600px)';
 const wideQuery = `(min-width: 740px) and ${screenSize}`;
 
 // The list beside the pages, in px. You can drag its edge between these, and
-// the page keeps at least pageMin. Below sideMin the filters' names are cut.
-const sideMin = 300;
+// the page keeps at least pageMin. Below sideMin the filters' names are cut
+// when the counts have two digits, and the header needs two rows.
+const sideMin = 320;
 const sideMax = 640;
 const pageMin = 420;
 const clamp = (min: number, value: number, max: number) =>
@@ -61,7 +62,7 @@ const clamp = (min: number, value: number, max: number) =>
 // The list's width in a window. Until you choose one it follows the window.
 export function sideWidth(chosen: number | undefined, windowWidth: number) {
   const max = clamp(sideMin, windowWidth - pageMin, sideMax);
-  const wanted = chosen ?? clamp(320, windowWidth * 0.27, 400);
+  const wanted = chosen ?? clamp(sideMin, windowWidth * 0.27, 400);
   return { min: sideMin, max, width: Math.round(clamp(sideMin, wanted, max)) };
 }
 
