@@ -137,12 +137,13 @@ Hagos installs a small `hagos` skill for Claude Code (`~/.claude/skills/hagos`),
 
 An agent can split a big task: start a few agents with `hagos "<part of the task>"` from its own worktree, wait for them, and join the work. A start from inside an agent's tab is that agent's child:
 
-- It gets the label `parent=<the agent's worktree>`. `hagos list` shows children under their parent (`└ name`), and `--label parent=<name>` on `list` and `events` gives only them.
+- It gets the labels `parent=<the agent's worktree>` and `parent_repo=<its repo>` (the last two folders of the main checkout, like `haplydev/hagos`), as two repos can have a worktree with the same name. `hagos list` shows children under their parent (`└ name`), and `--label parent=<name>` on `list` and `events` gives only them.
 - `hagos wait --label parent=<name>` waits until none of them works (each is done, waits for an answer, or is gone, and none is queued), then lists them with branch and PR (`-o json` for the rows of `list -o json`). A child that started less than 2 minutes ago and has not worked yet counts as working: it may still be starting. A machine that does not answer is waited for when it had some of them (in this wait, or in the rows the hub last got from it); for another one it prints a warning and goes on. It gives up after `--timeout` (2h by default); run it again to go on. A child that waits for an answer ends the wait too, so the parent can look.
 - Limits, against an agent that starts without end (guards, not a sandbox):
   - `max_children` (5 by default, 0 for none) children at once, live worktrees and queued starts. Remove the ones that are done to start more. The parent's limit is the one from its start: its worktree's config or `-c` cannot raise it. Two starts at the same moment both see the same count, so it can be passed by one or two.
   - A child starts no children of its own.
   - A child never gets more autonomy than its parent: its start gets `-c autonomy=<the parent's level>`, and a higher `-c autonomy` of its own is refused.
+- `hagos gc` and auto gc keep a parent while it has children: a worktree that is still there (also when its own work is done), or a start in the queue that did not fail. `hagos gc` shows it under KEEP: `PR #337 merged, but 2 of its children still work: a, b`. For children on other machines the hub looks at the last rows it got from them. When the last child is gone, the next auto gc takes the parent. Children without `parent_repo` (from an older Hagos) count by the name alone.
 - A bare `hagos`, `--help` and `version` in an agent's tab are what they always were.
 - Your own starts from the shell tab of a worktree are not children: only the agent's tab counts.
 
@@ -159,7 +160,7 @@ hagos fanout eng-123 --repos 'fetch,forms,devmoods/json-rpc'
 - Each repo gets new work with the first worktree's diff as an attached file: "Make the same change in this repo as PR … made in …". Where a repo is different, its agent does what fits there and says so in the PR.
 - It also says what the first task was, from its `started` event (kept 30 days): a copy of the worktree's `.hagos/task.json` taken when the watch first saw it, mostly in its agent's first seconds. Its agent can write that file, so it is not trusted: an issue goes as its ID only (`GitHub issue owner/repo#30`), as in a normal start: its title is someone else's text. A prompt you typed goes as background, not as instructions.
 - The diff is what is in the worktree now, also what is not committed yet (new files too), so it works while the first one still runs. Hagos' own files in the worktree (the env file, `copy` and `files`) are left out, also when the repo does not ignore them. Once its PR is merged (or the worktree is removed, and the archive has its PR), it is the PR's diff, from `gh pr diff`. Up to 1 MB.
-- The new work is the first worktree's children: labels `parent=<name>` and `fanout=<name>`. `hagos list` shows them under it, and `hagos wait --label parent=<name>` waits for all of them.
+- The new work is the first worktree's children: labels `parent=<name>`, `parent_repo=<its repo>` and `fanout=<name>`. `hagos list` shows them under it, and `hagos wait --label parent=<name>` waits for all of them.
 - The starts go in the queue, all at once or none, and the watch service starts them when there is room (`max_agents`, `max_working`), so ten repos do not start ten agents at once. It needs the watch service.
 - Each branch is named as the first one's (with your `branch_prefix`).
 - Run it again with more repos: the ones that have it already (a worktree, or a start in the queue) are left out.
@@ -187,6 +188,8 @@ hagos variants 3 "Make the pricing page more convincing"
 ## Destroy
 
 `hagos destroy eng-123` closes the Herdr workspace (which stops the agent), stops processes still running in the worktree (some dev servers, like Caddy, survive their tab closing; the Codex app-server is left alone, as agents in other worktrees use it, even when it was started from this one), runs `teardown`, removes the worktree and deletes the branch. It refuses when there are uncommitted changes or commits that only exist on that branch (commits in a merged PR are fine, also after origin deleted the branch); `--force` destroys anyway, but first saves that work as a commit in `refs/hagos/destroyed/<name>-<time>` in the repo, deleted after 30 days. destroy prints how to get it back (`git branch <branch> <ref>`). `--keep-branch` keeps the branch. It also stops a share.
+
+It also removes a [parent](#parent-agents) whose children are still there. They go on, and destroy (also with `--dry-run`) says which: `2 of its children go on without it: a, b`.
 
 **From inside a worktree** (often by its own agent):
 

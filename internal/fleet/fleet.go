@@ -736,7 +736,8 @@ func RowsCachePath(machine string) string {
 	return filepath.Join(config.StateDir(), "fleet", config.Slugify(machine, 60)+".json")
 }
 
-// SaveRows writes cached list rows for machine.
+// SaveRows writes cached list rows for machine. In one step: gc reads them
+// at any time, and half a file would look like no rows.
 func SaveRows(machine string, rows []ListRow) {
 	data, err := json.Marshal(rows)
 	if err != nil {
@@ -744,7 +745,7 @@ func SaveRows(machine string, rows []ListRow) {
 	}
 	path := RowsCachePath(machine)
 	if os.MkdirAll(filepath.Dir(path), 0o755) == nil {
-		_ = os.WriteFile(path, data, 0o644)
+		_ = config.WriteFileAtomic(path, data, 0o644)
 	}
 }
 
