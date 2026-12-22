@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/harness"
@@ -112,7 +113,7 @@ var secretNames = []string{
 }
 
 func readSecrets() map[string]string {
-	return readEnv(secretsPath())
+	return devenv.ReadEnv(secretsPath())
 }
 
 // loadSecrets puts this machine's tokens in Hagos' own environment, so

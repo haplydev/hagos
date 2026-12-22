@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/git"
 )
 
@@ -149,9 +150,9 @@ func TestPortSlotsAtOnce(t *testing.T) {
 		if errs[i] != nil {
 			t.Fatal(errs[i])
 		}
-		if slots[env[slotVar]] {
-			t.Errorf("slot %s given twice: %v", env[slotVar], envs)
+		if slots[env[devenv.SlotVar]] {
+			t.Errorf("slot %s given twice: %v", env[devenv.SlotVar], envs)
 		}
-		slots[env[slotVar]] = true
+		slots[env[devenv.SlotVar]] = true
 	}
 }

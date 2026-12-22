@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/phone"
 )
@@ -268,12 +269,12 @@ func TestFreeSharePortSkipsRecords(t *testing.T) {
 func TestAppOwnsPort(t *testing.T) {
 	primary := t.TempDir()
 	wt := filepath.Join(primary, ".worktrees", "feat")
-	ls := []listener{
-		{pid: 1, cwd: wt, ports: []int{3001, 8080}},
-		{pid: 2, cwd: "/usr/local/var/postgres", ports: []int{5432}},
-		{pid: 3, cwd: filepath.Join(primary, "web"), ports: []int{3000}},
-		{pid: 4, cwd: wt, ports: []int{5432}},
-		{pid: 5, cwd: "", ports: []int{8080}}, // another user's
+	ls := []devenv.Listener{
+		{PID: 1, CWD: wt, Ports: []int{3001, 8080}},
+		{PID: 2, CWD: "/usr/local/var/postgres", Ports: []int{5432}},
+		{PID: 3, CWD: filepath.Join(primary, "web"), Ports: []int{3000}},
+		{PID: 4, CWD: wt, Ports: []int{5432}},
+		{PID: 5, CWD: "", Ports: []int{8080}}, // another user's
 	}
 	cases := []struct {
 		dir  string

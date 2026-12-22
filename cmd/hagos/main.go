@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/harness"
@@ -927,7 +928,7 @@ func (a *app) launch(task Task) error {
 	}
 	bases := a.cfg.Ports
 	if !a.cfg.PortsSet {
-		bases = detectPorts(a.r, a.cfg)
+		bases = devenv.DetectPorts(a.r, a.cfg)
 	}
 
 	if a.o.dryRun {
@@ -1070,7 +1071,7 @@ func (a *app) launch(task Task) error {
 		if err != nil {
 			return leftBehind(err)
 		}
-		n, ports, err := allocatePorts(a.r, a.cfg, bases, path)
+		n, ports, err := devenv.AllocatePorts(a.r, a.cfg, bases, path)
 		if err != nil {
 			unlock()
 			return leftBehind(err)
@@ -1081,11 +1082,11 @@ func (a *app) launch(task Task) error {
 			portEnv[k] = strconv.Itoa(p)
 			env[k] = strconv.Itoa(p)
 		}
-		env[slotVar] = vars["n"]
+		env[devenv.SlotVar] = vars["n"]
 		for k, v := range a.cfg.Env {
 			env[k] = config.Expand(v, vars)
 		}
-		err = writeEnv(path, a.cfg.EnvFile, env)
+		err = devenv.WriteEnv(path, a.cfg.EnvFile, env)
 		unlock()
 		if err != nil {
 			return leftBehind(err)
@@ -1242,16 +1243,16 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		}
 	}
 
-	envFile := readEnv(filepath.Join(path, a.cfg.EnvFile))
+	envFile := devenv.ReadEnv(filepath.Join(path, a.cfg.EnvFile))
 	env, portEnv := map[string]string{}, map[string]string{}
 	vars := config.TemplateVars(a.r, a.cfg, path, branch, filepath.Base(path))
-	if n, ok := envFile[slotVar]; ok {
-		env[slotVar] = n
-		setNumber(vars, "n", n)
+	if n, ok := envFile[devenv.SlotVar]; ok {
+		env[devenv.SlotVar] = n
+		devenv.SetNumber(vars, "n", n)
 		for k := range a.cfg.Ports {
 			if v, ok := envFile[k]; ok {
 				env[k], portEnv[k] = v, v
-				setNumber(vars, k, v)
+				devenv.SetNumber(vars, k, v)
 			}
 		}
 		for k := range a.cfg.Env {
@@ -1659,6 +1660,16 @@ func describe(t Task, branch string) string {
 		return fmt.Sprintf("GitHub issue %s (branch %s)", t.ID, branch)
 	}
 	return "branch " + branch
+}
+
+// copyFile copies src to name in a worktree.
+func copyFile(src, worktree, name string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	info, _ := os.Stat(src)
+	return git.WriteIn(worktree, name, data, info.Mode().Perm())
 }
 
 func formatEnv(env map[string]string) string {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 )
 
 // configCmd prints the config Hagos uses here (defaults merged with every
@@ -52,7 +53,7 @@ func (a *app) configCmd(args []string) error {
 		}
 	}
 	if a.r != nil && a.o.repo == "" && !cfg.PortsSet {
-		if ports := detectPorts(a.r, cfg); len(ports) > 0 {
+		if ports := devenv.DetectPorts(a.r, cfg); len(ports) > 0 {
 			fmt.Println("# [ports] is not set; found in the repo's env files:")
 			for _, k := range config.SortedKeys(ports) {
 				fmt.Printf("#   %s = %d\n", k, ports[k])

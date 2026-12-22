@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/loop"
@@ -326,7 +327,7 @@ func TestFakeFleet(t *testing.T) {
 		if err != nil || info.Mode().Perm() != 0o600 {
 			t.Fatalf("secrets.env: %v %v", info, err)
 		}
-		if env := readEnv(filepath.Join(home, ".config", "hagos", "secrets.env")); env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat01-abc" {
+		if env := devenv.ReadEnv(filepath.Join(home, ".config", "hagos", "secrets.env")); env["CLAUDE_CODE_OAUTH_TOKEN"] != "sk-ant-oat01-abc" {
 			t.Errorf("secrets = %v", env)
 		}
 		rc, _ := os.ReadFile(filepath.Join(home, ".bashrc"))

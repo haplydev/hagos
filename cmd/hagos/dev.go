@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/proxy"
 )
@@ -55,7 +56,7 @@ func (a *app) dev(args []string) error {
 	}
 	name := filepath.Base(t.path)
 	vars := config.TemplateVars(t.repo, t.cfg, t.path, t.branch, name)
-	setNumber(vars, "n", fileEnv[slotVar])
+	devenv.SetNumber(vars, "n", fileEnv[devenv.SlotVar])
 	env := map[string]string{}
 	for k, base := range t.cfg.Ports {
 		v, ok := fileEnv[k]
@@ -64,7 +65,7 @@ func (a *app) dev(args []string) error {
 		}
 		if ok {
 			env[k] = v
-			setNumber(vars, k, v)
+			devenv.SetNumber(vars, k, v)
 		}
 	}
 	for k := range t.cfg.Env {
@@ -72,8 +73,8 @@ func (a *app) dev(args []string) error {
 			env[k] = v
 		}
 	}
-	if n := fileEnv[slotVar]; n != "" {
-		env[slotVar] = n
+	if n := fileEnv[devenv.SlotVar]; n != "" {
+		env[devenv.SlotVar] = n
 	}
 	// Older worktrees may miss newer [files]; they are safe to rewrite.
 	if err := config.WriteFiles(t.repo, t.cfg, t.path, vars); err != nil {
@@ -111,7 +112,7 @@ func (a *app) dev(args []string) error {
 	}
 	// A dev tab whose app does not answer has stopped or failed (for example
 	// started before the worktree had its ports): replace it.
-	if tabID != "" && port > 0 && !portBusy(port) {
+	if tabID != "" && port > 0 && !devenv.PortBusy(port) {
 		_ = a.h.TabClose(tabID)
 		fmt.Printf("The old dev tab was not serving port %d; starting it again\n", port)
 		tabID = ""
@@ -188,9 +189,9 @@ func (a *app) openWhenUp(t *target, browser string, port int, url, local string)
 func ensurePorts(t *target) (map[string]string, error) {
 	envPath := filepath.Join(t.path, t.cfg.EnvFile)
 	if t.path == t.repo.Primary {
-		return readEnv(envPath), nil // never give the main checkout worktree ports
+		return devenv.ReadEnv(envPath), nil // never give the main checkout worktree ports
 	}
-	fileEnv := readEnv(envPath)
+	fileEnv := devenv.ReadEnv(envPath)
 	missing := map[string]int{}
 	for k, base := range t.cfg.Ports {
 		if _, ok := fileEnv[k]; !ok {
@@ -206,16 +207,16 @@ func ensurePorts(t *target) (map[string]string, error) {
 	}
 	defer unlock()
 	env := map[string]string{}
-	n, err := strconv.Atoi(fileEnv[slotVar])
+	n, err := strconv.Atoi(fileEnv[devenv.SlotVar])
 	if err != nil || n < 1 {
 		var ports map[string]int
-		if n, ports, err = allocatePorts(t.repo, t.cfg, t.cfg.Ports, t.path); err != nil {
+		if n, ports, err = devenv.AllocatePorts(t.repo, t.cfg, t.cfg.Ports, t.path); err != nil {
 			return nil, err
 		}
 		for k := range missing {
 			env[k] = strconv.Itoa(ports[k])
 		}
-		env[slotVar] = strconv.Itoa(n)
+		env[devenv.SlotVar] = strconv.Itoa(n)
 	} else {
 		for k, base := range missing {
 			env[k] = strconv.Itoa(base + n*max(t.cfg.PortStride, 1))
@@ -230,12 +231,12 @@ func ensurePorts(t *target) (map[string]string, error) {
 			env[k] = config.Expand(v, vars)
 		}
 	}
-	if err := writeEnv(t.path, t.cfg.EnvFile, env); err != nil {
+	if err := devenv.WriteEnv(t.path, t.cfg.EnvFile, env); err != nil {
 		return nil, err
 	}
 	_ = t.repo.ExcludePath(t.path, t.cfg.EnvFile)
 	fmt.Printf("Gave %s its own ports: %s\n", filepath.Base(t.path), formatEnv(env))
-	return readEnv(envPath), nil
+	return devenv.ReadEnv(envPath), nil
 }
 
 // openApp opens the app in the browser the config names. Ladybird opens in

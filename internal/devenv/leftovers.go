@@ -1,4 +1,4 @@
-package main
+package devenv
 
 import (
 	"fmt"
@@ -30,11 +30,11 @@ func sharedDaemon(argv []string) bool {
 	return len(argv) > 1 && filepath.Base(argv[0]) == "codex" && argv[1] == "app-server"
 }
 
-// stopProcessesIn sends SIGTERM (then SIGKILL) to processes whose working
+// StopProcessesIn sends SIGTERM (then SIGKILL) to processes whose working
 // directory is dir or below it. Shared daemons and their own helpers are
 // left running (spared). When the process table cannot be
 // read, nothing is stopped and err says why.
-func stopProcessesIn(dir string) (stopped, spared int, err error) {
+func StopProcessesIn(dir string) (stopped, spared int, err error) {
 	inside := insideDir(dir, processCwds())
 	if len(inside) == 0 {
 		return 0, 0, nil // no ps or /proc walk when nothing runs there

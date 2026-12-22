@@ -18,6 +18,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/haplydev/hagos/internal/config"
+	"github.com/haplydev/hagos/internal/devenv"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/phone"
@@ -899,7 +900,7 @@ func loadTokensFile(account, path string) (map[string]string, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("the tokens of %s: %w", account, err)
 	}
-	return parseEnv(data), nil
+	return devenv.ParseEnv(data), nil
 }
 
 // keychainNotFound is the exit status of security find-generic-password
@@ -908,7 +909,7 @@ const keychainNotFound = 44
 
 func storeToken(account, name, value string) error {
 	if runtime.GOOS != "darwin" {
-		cur := readEnv(tokensFile(account))
+		cur := devenv.ReadEnv(tokensFile(account))
 		if value == "" {
 			delete(cur, name)
 		} else {

@@ -1,4 +1,4 @@
-package main
+package devenv
 
 import (
 	"bufio"
@@ -23,6 +23,15 @@ const (
 	fakeProcEnv   = "HAGOS_TEST_FAKE_PROC"
 	fakeHelperEnv = "HAGOS_TEST_FAKE_HELPER"
 )
+
+func TestMain(m *testing.M) {
+	if mode := os.Getenv(fakeProcEnv); mode != "" {
+		runFakeProc(mode) // a stand-in process for TestStopProcessesIn...
+		return
+	}
+
+	os.Exit(m.Run())
+}
 
 func runFakeProc(mode string) {
 	if mode == "daemon" {
@@ -288,12 +297,12 @@ func TestStopProcessesInSparesCodexDaemon(t *testing.T) {
 	leftover := start(filepath.Join(wt, "web"), "sleep", "sleep", "300")
 	outside := start(other, "sleep", "sleep", "300")
 
-	stopped, spared, err := stopProcessesIn(wt)
+	stopped, spared, err := StopProcessesIn(wt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stopped != 3 || spared != 3 {
-		t.Errorf("stopProcessesIn = %d stopped, %d spared; want 3 stopped, 3 spared", stopped, spared)
+		t.Errorf("StopProcessesIn = %d stopped, %d spared; want 3 stopped, 3 spared", stopped, spared)
 	}
 	gone := func(s started) bool {
 		select {
@@ -349,12 +358,12 @@ func TestStopProcessesInStopsNothingWithoutTable(t *testing.T) {
 	processTable = func() (map[int]proc, error) { return nil, errors.New("ps: not found") }
 	t.Cleanup(func() { processTable = old })
 
-	stopped, spared, err := stopProcessesIn(wt)
+	stopped, spared, err := StopProcessesIn(wt)
 	if err == nil || !strings.Contains(err.Error(), "1 process(es) in the worktree are left running") || !strings.Contains(err.Error(), "ps: not found") {
 		t.Errorf("err = %v", err)
 	}
 	if stopped != 0 || spared != 0 {
-		t.Errorf("stopProcessesIn = %d stopped, %d spared; want 0, 0", stopped, spared)
+		t.Errorf("StopProcessesIn = %d stopped, %d spared; want 0, 0", stopped, spared)
 	}
 	select {
 	case <-done:

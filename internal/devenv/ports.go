@@ -1,4 +1,7 @@
-package main
+// Package devenv is what a worktree has of its own to run in: its env file
+// with a port slot, the ports its programs listen on, and the processes
+// still running in it.
+package devenv
 
 import (
 	"context"
@@ -17,16 +20,17 @@ import (
 	"github.com/haplydev/hagos/internal/git"
 )
 
-const slotVar = "HAGOS_SLOT"
+// SlotVar is the env variable with a worktree's port slot.
+const SlotVar = "HAGOS_SLOT"
 
-// oldSlotVar is slotVar's name before the rename. Worktrees made then have
+// oldSlotVar is SlotVar's name before the rename. Worktrees made then have
 // it in their env file, and keep their slot.
 const oldSlotVar = "AGENTCTL_SLOT"
 
 // The env file of a worktree is in the worktree, where the agent or the branch
-// can change it, and its values end up in shell commands. setNumber only takes
-// a slot or port that is a plain number; shellSafe values need no quoting.
-func setNumber(vars map[string]string, k, v string) {
+// can change it, and its values end up in shell commands. SetNumber only takes
+// a slot or port that is a plain number; ShellSafe values need no quoting.
+func SetNumber(vars map[string]string, k, v string) {
 	if _, err := strconv.Atoi(v); err == nil {
 		vars[k] = v
 	}
@@ -34,17 +38,20 @@ func setNumber(vars map[string]string, k, v string) {
 
 var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]*$`)
 
+// ShellSafe says if v can go in a shell command without quotes.
+func ShellSafe(v string) bool { return shellSafe.MatchString(v) }
+
 var envLine = regexp.MustCompile(`^\s*(export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$`)
 
-// readEnv parses a dotenv file (KEY=VALUE, optional "export", # comments).
+// ReadEnv parses a dotenv file (KEY=VALUE, optional "export", # comments).
 // A file it cannot read gives none.
-func readEnv(path string) map[string]string {
+func ReadEnv(path string) map[string]string {
 	data, _ := os.ReadFile(path)
-	return parseEnv(data)
+	return ParseEnv(data)
 }
 
-// parseEnv parses the text of a dotenv file.
-func parseEnv(data []byte) map[string]string {
+// ParseEnv parses the text of a dotenv file.
+func ParseEnv(data []byte) map[string]string {
 	env := map[string]string{}
 	for line := range strings.SplitSeq(string(data), "\n") {
 		m := envLine.FindStringSubmatch(line)
@@ -53,9 +60,9 @@ func parseEnv(data []byte) map[string]string {
 		}
 		env[m[2]] = strings.Trim(strings.TrimSpace(m[3]), `"'`)
 	}
-	if _, ok := env[slotVar]; !ok {
+	if _, ok := env[SlotVar]; !ok {
 		if n, ok := env[oldSlotVar]; ok {
-			env[slotVar] = n
+			env[SlotVar] = n
 		}
 	}
 	return env
@@ -65,14 +72,14 @@ func parseEnv(data []byte) map[string]string {
 // per worktree, so auto-detection skips them.
 var sharedService = regexp.MustCompile(`(?i)PG|POSTGRES|DB|DATABASE|REDIS|MYSQL|MONGO|RABBIT|AMQP|KAFKA|SMTP|SFTP|SSH|ELASTIC|MEMCACHE`)
 
-// detectPorts finds *_PORT / PORT variables in the primary checkout's env
+// DetectPorts finds *_PORT / PORT variables in the primary checkout's env
 // files and uses their values as base ports.
-func detectPorts(r *git.Repo, cfg config.Config) map[string]int {
+func DetectPorts(r *git.Repo, cfg config.Config) map[string]int {
 	ports := map[string]int{}
 	files := append([]string{}, cfg.Copy...)
 	files = append(files, cfg.EnvFile, ".env.example", ".env.sample", ".env.development")
 	for _, name := range files {
-		for k, v := range readEnv(filepath.Join(r.Primary, name)) {
+		for k, v := range ReadEnv(filepath.Join(r.Primary, name)) {
 			if k != "PORT" && !strings.HasSuffix(k, "_PORT") {
 				continue
 			}
@@ -89,7 +96,7 @@ func detectPorts(r *git.Repo, cfg config.Config) map[string]int {
 	return ports
 }
 
-func portBusy(p int) bool {
+func PortBusy(p int) bool {
 	c, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", p), 150*time.Millisecond)
 	if err == nil {
 		c.Close()
@@ -103,10 +110,10 @@ func portBusy(p int) bool {
 	return false
 }
 
-// allocatePorts picks the lowest slot N >= 1 where base+N*stride is free for
+// AllocatePorts picks the lowest slot N >= 1 where base+N*stride is free for
 // every port: not listening now, and not claimed by another worktree's env
 // file (it may just be stopped).
-func allocatePorts(r *git.Repo, cfg config.Config, bases map[string]int, skip string) (int, map[string]int, error) {
+func AllocatePorts(r *git.Repo, cfg config.Config, bases map[string]int, skip string) (int, map[string]int, error) {
 	claimed := map[int]bool{}
 	slots := map[int]bool{}
 	wts, _ := r.Worktrees()
@@ -114,8 +121,8 @@ func allocatePorts(r *git.Repo, cfg config.Config, bases map[string]int, skip st
 		if wt.Path == skip {
 			continue
 		}
-		env := readEnv(filepath.Join(wt.Path, cfg.EnvFile))
-		if n, err := strconv.Atoi(env[slotVar]); err == nil {
+		env := ReadEnv(filepath.Join(wt.Path, cfg.EnvFile))
+		if n, err := strconv.Atoi(env[SlotVar]); err == nil {
 			slots[n] = true
 		}
 		for k := range bases {
@@ -133,7 +140,7 @@ func allocatePorts(r *git.Repo, cfg config.Config, bases map[string]int, skip st
 		ok := true
 		for k, base := range bases {
 			p := base + n*stride
-			if p > 65535 || claimed[p] || portBusy(p) {
+			if p > 65535 || claimed[p] || PortBusy(p) {
 				ok = false
 				break
 			}
@@ -146,10 +153,10 @@ func allocatePorts(r *git.Repo, cfg config.Config, bases map[string]int, skip st
 	return 0, nil, fmt.Errorf("no free port slot found for %v", config.SortedKeys(bases))
 }
 
-// writeEnv sets vars in the dotenv file name in a worktree: existing lines
+// WriteEnv sets vars in the dotenv file name in a worktree: existing lines
 // are updated in place (keeping "export"), new ones are appended in an
 // Hagos block.
-func writeEnv(worktree, name string, vars map[string]string) error {
+func WriteEnv(worktree, name string, vars map[string]string) error {
 	data, err := git.ReadIn(worktree, name)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -201,24 +208,15 @@ func quoteEnv(v string) string {
 	return v
 }
 
-// copyFile copies src to name in a worktree.
-func copyFile(src, worktree, name string) error {
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return err
-	}
-	info, _ := os.Stat(src)
-	return git.WriteIn(worktree, name, data, info.Mode().Perm())
-}
-
 // netstat -anv lines end the process column with "name:pid" before a 5-digit
 // hex state; the local address ends with ".port".
 var listenLine = regexp.MustCompile(`^tcp(?:4|6|46)\s+\d+\s+\d+\s+(\S+)\s+\S+\s+LISTEN\s.*:(\d+)\s+[0-9a-f]{5}\s`)
 
-type listener struct {
-	pid   int
-	cwd   string // "" when Hagos may not see it (another user's process)
-	ports []int
+// Listener is a process that listens on TCP ports.
+type Listener struct {
+	PID   int
+	CWD   string // "" when Hagos may not see it (another user's process)
+	Ports []int
 }
 
 // runOutput runs a command and gives its standard output, so that share and
@@ -298,21 +296,21 @@ func parseLsofCwds(out []byte) map[string]string {
 	return cwds
 }
 
-// listeners finds the processes listening on TCP ports and their working
+// Listeners finds the processes listening on TCP ports and their working
 // folders. netstat finds the listeners quickly; lsof then only looks up the
 // working folders of those processes. partial is true when the list may
 // leave out other users' and root's listeners.
-func listeners() (list []listener, partial bool) {
+func Listeners() (list []Listener, partial bool) {
 	if onLinux() {
 		return procListeners(), false
 	}
 	return macListeners()
 }
 
-// macListeners is listeners() for macOS. netstat on macOS 27 lists no
+// macListeners is Listeners() for macOS. netstat on macOS 27 lists no
 // sockets at all; then lsof finds the listeners too. lsof is slower, and
 // without root it leaves out other users' and root's processes: partial.
-func macListeners() (list []listener, partial bool) {
+func macListeners() (list []Listener, partial bool) {
 	var byPID portsByPID
 	if out, err := runOutput("netstat", "-anv", "-p", "tcp"); err == nil {
 		byPID = parseNetstat(out)
@@ -333,12 +331,12 @@ func macListeners() (list []listener, partial bool) {
 	// -b -w: skip calls that can block and warnings; about twice as fast.
 	cwds := lsofCwds(pids)
 	for _, pid := range pids {
-		l := listener{cwd: cwds[pid]}
-		l.pid, _ = strconv.Atoi(pid)
+		l := Listener{CWD: cwds[pid]}
+		l.PID, _ = strconv.Atoi(pid)
 		for port := range byPID[pid] {
-			l.ports = append(l.ports, port)
+			l.Ports = append(l.Ports, port)
 		}
-		sort.Ints(l.ports)
+		sort.Ints(l.Ports)
 		list = append(list, l)
 	}
 	return list, partial
@@ -351,14 +349,14 @@ func lsofCwds(pids []string) map[string]string {
 	return parseLsofCwds(out)
 }
 
-// whoAnswers connects to host:port, as the share's upstream does, and finds
+// WhoAnswers connects to host:port, as the share's upstream does, and finds
 // the process that accepted the connection: a listener list can miss a
 // process (see macListeners), this cannot. It is false when Hagos cannot see
 // that process. Only macOS (lsof).
-func whoAnswers(host string, port int) (listener, bool) {
+func WhoAnswers(host string, port int) (Listener, bool) {
 	c, err := net.DialTimeout("tcp", net.JoinHostPort(host, strconv.Itoa(port)), 2*time.Second)
 	if err != nil {
-		return listener{}, false
+		return Listener{}, false
 	}
 	defer c.Close()
 	// localhost may have gone to ::1: lsof writes [::1]:port, like JoinHostPort.
@@ -379,28 +377,28 @@ func whoAnswers(host string, port int) (listener, bool) {
 				if err != nil || n == os.Getpid() {
 					continue
 				}
-				return listener{pid: n, cwd: lsofCwds([]string{pid})[pid], ports: []int{port}}, true
+				return Listener{PID: n, CWD: lsofCwds([]string{pid})[pid], Ports: []int{port}}, true
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return listener{}, false
+	return Listener{}, false
 }
 
-// listeningByDir maps each working folder to the TCP ports that processes
+// ListeningByDir maps each working folder to the TCP ports that processes
 // running in it listen on.
-func listeningByDir() map[string][]int {
+func ListeningByDir() map[string][]int {
 	byDir := map[string][]int{}
-	ls, _ := listeners()
+	ls, _ := Listeners()
 	for _, l := range ls {
-		byDir[l.cwd] = append(byDir[l.cwd], l.ports...)
+		byDir[l.CWD] = append(byDir[l.CWD], l.Ports...)
 	}
 	return byDir
 }
 
-// portsIn lists the ports used by processes in dir or below it, the web port
+// PortsIn lists the ports used by processes in dir or below it, the web port
 // first, then the rest in order.
-func portsIn(byDir map[string][]int, dir string, webPort int) []int {
+func PortsIn(byDir map[string][]int, dir string, webPort int) []int {
 	seen := map[int]bool{}
 	var ports []int
 	for d, ps := range byDir {
