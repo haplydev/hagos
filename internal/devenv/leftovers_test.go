@@ -2,8 +2,10 @@ package devenv
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -341,26 +343,32 @@ func TestStopProcessesInSparesCodexDaemon(t *testing.T) {
 	}
 }
 
-// Without the process table a daemon cannot be told from a leftover, so
-// nothing is stopped.
-func TestStopProcessesInStopsNothingWithoutTable(t *testing.T) {
-	wt := t.TempDir()
+// startSleep starts a process in dir, stopped after the test. done closes
+// when it is gone.
+func startSleep(t *testing.T, dir string) (pid int, done chan struct{}) {
+	t.Helper()
 	c := exec.Command("sleep", "300")
-	c.Dir = wt
+	c.Dir = dir
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan struct{})
+
+	done = make(chan struct{})
 	go func() { _ = c.Wait(); close(done) }()
 	t.Cleanup(func() { _ = c.Process.Kill(); <-done })
+	return c.Process.Pid, done
+}
 
-	old := processTable
-	processTable = func() (map[int]proc, error) { return nil, errors.New("ps: not found") }
-	t.Cleanup(func() { processTable = old })
+// stopsNothing checks that StopProcessesIn(dir) fails with wants in its
+// error, and leaves the process of done running.
+func stopsNothing(t *testing.T, dir string, done chan struct{}, wants ...string) {
+	t.Helper()
+	stopped, spared, err := StopProcessesIn(dir)
 
-	stopped, spared, err := StopProcessesIn(wt)
-	if err == nil || !strings.Contains(err.Error(), "1 process(es) in the worktree are left running") || !strings.Contains(err.Error(), "ps: not found") {
-		t.Errorf("err = %v", err)
+	for _, want := range wants {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("err = %v, want %q in it", err, want)
+		}
 	}
 	if stopped != 0 || spared != 0 {
 		t.Errorf("StopProcessesIn = %d stopped, %d spared; want 0, 0", stopped, spared)
@@ -369,5 +377,87 @@ func TestStopProcessesInStopsNothingWithoutTable(t *testing.T) {
 	case <-done:
 		t.Error("the process was stopped")
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// Without the process table a daemon cannot be told from a leftover, so
+// nothing is stopped.
+func TestStopProcessesInStopsNothingWithoutTable(t *testing.T) {
+	wt := t.TempDir()
+	_, done := startSleep(t, wt)
+
+	old := processTable
+	processTable = func() (map[int]proc, error) { return nil, errors.New("ps: not found") }
+	t.Cleanup(func() { processTable = old })
+
+	stopsNothing(t, wt, done, "1 process(es) in the worktree are left running", "ps: not found")
+}
+
+// errTimeout is what runOutput gives after a timeout.
+var errTimeout = fmt.Errorf("no answer in 15s: %w", context.DeadlineExceeded)
+
+// lsof listed a process in the worktree, then hung: the list is not trusted.
+func TestStopProcessesInStopsNothingAfterTimeout(t *testing.T) {
+	if onLinux() {
+		t.Skip("Linux reads /proc, not lsof")
+	}
+	wt := t.TempDir()
+	pid, done := startSleep(t, wt)
+	fakeCommands(t, map[string]string{"lsof cwd": fmt.Sprintf("p%d\nfcwd\nn%s\n", pid, wt)}, map[string]error{"lsof cwd": errTimeout})
+
+	stopsNothing(t, wt, done, "none are stopped", "lsof: no answer in 15s")
+}
+
+func TestMacCwds(t *testing.T) {
+	list := "p4242\nfcwd\nn/r/.worktrees/a\np71362\nfcwd\nn/\n"
+	want := map[int]string{4242: "/r/.worktrees/a", 71362: "/"}
+	exit1 := errors.New("exit status 1")
+	tests := []struct {
+		name string
+		out  string
+		err  error
+		want map[int]string // nil: an error
+	}{
+		{"works", list, nil, want},
+		{"an error, but it listed them", list, exit1, want},
+		{"an error and no list", "", exit1, nil},
+		{"a timeout, cut off in a folder", "p4242\nfcwd\nn/r/.worktrees/a", errTimeout, nil},
+		{"a timeout and no list", "", errTimeout, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeCommands(t, map[string]string{"lsof cwd": tt.out}, map[string]error{"lsof cwd": tt.err})
+
+			got, err := macCwds()
+
+			if !maps.Equal(got, tt.want) {
+				t.Errorf("macCwds = %v, want %v", got, tt.want)
+			}
+			if wantErr := tt.want == nil; (err != nil) != wantErr {
+				t.Errorf("err = %v, want an error: %v", err, wantErr)
+			}
+		})
+	}
+}
+
+// ps runs two times, and each one can hang.
+func TestMacProcessTableTimeout(t *testing.T) {
+	for _, hangs := range []string{"pid=,ppid=,comm=", "pid=,args="} {
+		t.Run(hangs, func(t *testing.T) {
+			old := runOutput
+			runOutput = func(_ string, args ...string) ([]byte, error) {
+				if slices.Contains(args, hangs) {
+					return []byte("    1 "), errTimeout
+				}
+				return []byte("    1     0 /sbin/launchd\n"), nil
+			}
+			t.Cleanup(func() { runOutput = old })
+
+			table, err := macProcessTable()
+
+			if table != nil || !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), "ps: ") {
+				t.Errorf("macProcessTable = %v, %v; want no table and a timeout", table, err)
+			}
+		})
 	}
 }

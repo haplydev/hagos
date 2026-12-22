@@ -1,6 +1,7 @@
 package devenv
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -9,7 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/git"
@@ -131,6 +134,38 @@ func fakeCommands(t *testing.T, outs map[string]string, errs map[string]error) *
 	}
 	t.Cleanup(func() { runOutput = old })
 	return &calls
+}
+
+// The command hangs, and its child holds the output open after the kill.
+func TestRunOutputTimeout(t *testing.T) {
+	old := outputTimeout
+	outputTimeout = time.Second
+	t.Cleanup(func() { outputTimeout = old })
+
+	start := time.Now()
+	out, err := runOutput("sh", "-c", "sleep 60 & echo $!; wait")
+	took := time.Since(start)
+
+	child, convErr := strconv.Atoi(strings.TrimSpace(string(out)))
+	if convErr != nil {
+		t.Fatalf("out = %q, want the pid of the child", out)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "no answer in 1s") {
+		t.Errorf("err = %v, want a timeout", err)
+	}
+	if took > 20*time.Second {
+		t.Errorf("it took %s", took)
+	}
+}
+
+// A command that fails by itself is no timeout.
+func TestRunOutputError(t *testing.T) {
+	out, err := runOutput("sh", "-c", "echo list; exit 1")
+
+	if string(out) != "list\n" || err == nil || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("runOutput = %q, %v; want the output and exit status 1", out, err)
+	}
 }
 
 func TestMacListeners(t *testing.T) {
