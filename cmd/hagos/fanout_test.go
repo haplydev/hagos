@@ -222,6 +222,19 @@ func TestQueueFanoutFailsWhole(t *testing.T) {
 	}
 }
 
+// Removed work has no checkout to name its repo by.
+func TestFanoutParentRepo(t *testing.T) {
+	for want, src := range map[string]*fanoutSource{
+		"src/fetch": {Repo: "fetch", Primary: "/home/me/src/fetch", GitHub: "o/fetch"},
+		"o/fetch":   {Repo: "fetch", GitHub: "o/fetch"},
+		"fetch":     {Repo: "fetch"},
+	} {
+		if got := src.parentRepo(); got != want {
+			t.Errorf("parentRepo = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestQueueFanoutFromAgent(t *testing.T) {
 	fanoutEnv(t)
 	t.Setenv("HAGOS_WORKTREE", "gh-30-x")

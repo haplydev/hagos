@@ -56,8 +56,8 @@ func isStart(o options) bool {
 
 // childArgs are argv for a start made inside an agent's worktree: with
 // the labels parent=<that worktree> and parent_repo=<its repo>, unless it
-// has a parent label, and no more autonomy than the agent has. A child cannot start children. argv is as
-// it was outside an agent.
+// has a parent label, and no more autonomy than the agent has. A child
+// cannot start children. argv is as it was outside an agent.
 func childArgs(argv []string, o options) ([]string, error) {
 	if !childStart(argv, o) {
 		return argv, nil
@@ -390,8 +390,9 @@ func (a *app) allChildren() ([]childWork, error) {
 	return all, errors.Join(errs...)
 }
 
-// hasWorktrees says if the main checkout primary can have linked worktrees,
-// without git: most repos have none, and git in each takes a second or two.
+// hasWorktrees says if the main checkout primary can have linked worktrees.
+// It does not run git: most repos have none, and to ask git in all of them
+// makes destroy wait a second or two.
 func hasWorktrees(primary string) bool {
 	info, err := os.Stat(filepath.Join(primary, ".git"))
 	if err != nil {

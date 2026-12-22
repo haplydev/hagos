@@ -527,5 +527,22 @@ func TestDestroyNamesChildren(t *testing.T) {
 	}
 }
 
+// A queue that cannot be read does not stop a destroy by hand.
+func TestDestroyQueueUnreadable(t *testing.T) {
+	a, _, _, wt, _ := autoGCEnv(t, "herdr")
+	if err := os.MkdirAll(queueJSON(), 0o755); err != nil { // a folder: not a file to read
+		t.Fatal(err)
+	}
+
+	out := captureStdout(t, func() {
+		if err := a.destroy([]string{wt}); err != nil {
+			t.Error(err)
+		}
+	})
+	if config.DirExists(wt) || strings.Contains(out, "without it") {
+		t.Errorf("worktree there %v:\n%s", config.DirExists(wt), out)
+	}
+}
+
 // The fake tells seen from unseen like the backend it stands for.
 func (m *agentMux) TellsSeen() bool { return m.name == "herdr" }
