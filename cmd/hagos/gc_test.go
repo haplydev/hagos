@@ -488,6 +488,20 @@ func TestGCKeepsParentOfRemote(t *testing.T) {
 
 	fleet.SaveRows("vm-1", nil)
 	wantRemoved(t, a, wt)
+
+	// Rows that cannot be read: nobody knows. No file: it had none yet.
+	file := fleet.RowsCachePath("vm-1")
+	if err := os.WriteFile(file, []byte(`[{"name": "fa`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	remove, keep := mergedPlan(a, wt)
+	if len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, "cannot tell if its children still work: the last rows of vm-1: "+file) {
+		t.Errorf("broken rows: remove %v, keep %v", remove, keep)
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	wantRemoved(t, a, wt)
 }
 
 // The watch service runs with the config it started with. A child on a

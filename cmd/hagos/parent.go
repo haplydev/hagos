@@ -378,8 +378,13 @@ func (a *app) allChildren() ([]childWork, error) {
 	}
 
 	for _, m := range fleet.RemoteMachines(a.cfg) {
+		rows, err := fleet.ReadCachedRows(m.Name)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("the last rows of %s: %w", m.Name, err))
+			continue
+		}
 		seen := map[string]bool{} // a worktree with two agents has two rows
-		for _, r := range fleet.CachedRows(m.Name) {
+		for _, r := range rows {
 			if !r.IsWorktree || r.Task == nil || seen[r.Path] {
 				continue
 			}
