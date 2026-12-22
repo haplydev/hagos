@@ -59,8 +59,9 @@ var (
 // chatMessages are the messages in the newest session log of the agent of
 // kind in dir that has any, skipping reviewers' logs (isReviewerSession).
 // review gives the repo's reviewMark. It is slow (it reads the repo's
-// config), so it is only called for a log not checked before, and at most
-// once. readable is false when Hagos can not read kind's logs (Codex).
+// config), so it is only called for a log not checked before, at most
+// once, and without chatMu held. readable is false when Hagos can not read
+// kind's logs (Codex).
 func chatMessages(kind, dir string, review func() string) (msgs []phone.Message, more int, readable bool) {
 	hooks := hooksFor(kind)
 	if hooks.logs == nil || hooks.chat == nil {
@@ -88,10 +89,18 @@ func chatMessages(kind, dir string, review func() string) (msgs []phone.Message,
 			continue
 		}
 		c := readChat(path, hooks.chat)
+		if c.first != "" && !c.author && !marked {
+			// review runs git: the other agents' chats do not wait for it.
+			// The deferred Lock holds also when review panics.
+			func() {
+				chatMu.Unlock()
+				defer chatMu.Lock()
+				mark = review()
+			}()
+			marked = true
+			c = readChat(path, hooks.chat) // it may have changed meanwhile
+		}
 		if c.first != "" && !c.author {
-			if !marked {
-				mark, marked = review(), true
-			}
 			if isReviewerSession(c.first, mark, dir) {
 				chatReviews[path] = true
 				delete(chatLogs, path)

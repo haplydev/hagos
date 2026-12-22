@@ -70,6 +70,12 @@ func TestChatMessages(t *testing.T) {
 	looked := 0
 	review := func() string {
 		looked++
+		// It runs git: other agents' chats must not wait for it.
+		if !chatMu.TryLock() {
+			t.Error("the review mark is looked up with chatMu held")
+		} else {
+			chatMu.Unlock()
+		}
 		return reviewMark(cfg)
 	}
 
