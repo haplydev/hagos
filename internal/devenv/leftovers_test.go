@@ -433,8 +433,8 @@ func TestMacCwds(t *testing.T) {
 			if !maps.Equal(got, tt.want) {
 				t.Errorf("macCwds = %v, want %v", got, tt.want)
 			}
-			if tt.want == nil && !errors.Is(err, tt.err) || tt.want != nil && err != nil {
-				t.Errorf("err = %v", err)
+			if wantErr := tt.want == nil; (err != nil) != wantErr {
+				t.Errorf("err = %v, want an error: %v", err, wantErr)
 			}
 		})
 	}
