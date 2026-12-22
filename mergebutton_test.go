@@ -248,6 +248,22 @@ func TestMergeButtonUnfinishedWork(t *testing.T) {
 	}
 }
 
+// When git cannot tell, the work may not be in the PR.
+func TestMergeButtonGitFails(t *testing.T) {
+	e := newButtonEnv(t)
+	index := strings.TrimSpace(gitOut(t, e.tg.path, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+	if err := os.WriteFile(index, []byte("broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := reasons(e.look(t)); got != "Hagos cannot see if all work is committed (git status failed)." {
+		t.Errorf("reasons: %q", got)
+	}
+	if _, err := e.merge(); err == nil || e.merges(t) != "" {
+		t.Errorf("merged: %v", err)
+	}
+}
+
 func TestMergeByHand(t *testing.T) {
 	e := newButtonEnv(t)
 	if err := markForMerge(e.tg, buttonURL); err != nil {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +72,7 @@ type mergeFacts struct {
 	head      string          // the worktree's HEAD
 	prAhead   bool            // the PR has commits HEAD does not (Update branch on GitHub)
 	dirty     []string        // files with uncommitted changes
+	unread    bool            // git could not tell which files changed
 	replies   bool            // replies to PR comments written, but not posted: the agent has not shipped
 	reviewDue bool            // a review runs, or auto review is to start one for HEAD
 	findings  string          // the last review's findings on this code, "" for none
@@ -129,6 +131,7 @@ func (f mergeFacts) blockers() []mergeBlock {
 	add(f.prAhead, mergeBlock{reason: "the PR has new commits, possibly from Update branch on GitHub",
 		next: "Ask the agent to pull them into the worktree."})
 	add(!f.prAhead && f.head != f.pull.HeadRefOid, mergeBlock{reason: "the branch has commits that are not pushed", next: "Ask the agent to run hagos ship."})
+	add(f.unread, mergeBlock{reason: "Hagos cannot see if all work is committed (git status failed)", next: "Run git status in the worktree."})
 	add(len(f.dirty) > 0, mergeBlock{reason: "the worktree has uncommitted changes", detail: shortList(f.dirty),
 		next: "Review the changes with the agent before shipping."})
 	add(f.replies, mergeBlock{reason: "the agent's replies to PR comments are not posted yet", next: "Ask the agent to run hagos ship to post them."})
@@ -253,7 +256,14 @@ func (f *mergeFacts) readWorktree(t *target, author bool) {
 		f.prAhead = unknown != nil || notIn == nil
 	}
 
-	f.dirty = changedFiles(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var err error
+	if f.dirty, err = lookChanged(ctx, t); err != nil {
+		f.unread = true
+		return // the rest needs git status too
+	}
+
 	f.replies = len(pendingReplies(t.path)) > 0
 
 	st := loadAuto(t.path)
