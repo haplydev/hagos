@@ -33,7 +33,8 @@ func TestSiteDemoOutput(t *testing.T) {
 	value := regexp.MustCompile(`\$\{[^}]*\}`)
 	clean := func(s string) string {
 		s = value.ReplaceAllString(s, "X")
-		return strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(s, ""))), " ")
+		s = strings.Join(strings.Fields(html.UnescapeString(tag.ReplaceAllString(s, ""))), " ")
+		return strings.TrimPrefix(s, "⎿ ") // what a command printed, in an agent's chat
 	}
 	printed := func(line string) bool {
 		return slices.ContainsFunc(formats, func(re *regexp.Regexp) bool { return re.MatchString(line) })

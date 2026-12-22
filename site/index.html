@@ -159,7 +159,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .ws.on { background: var(--t-bar); color: var(--t-text); }
 .ws .d { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--t-faint); }
 .ws .pr { margin-left: auto; font-size: 11px; color: var(--t-faint); }
-.ws.new, #heroPhone .arrival { animation: slidein .45s ease-out; }
+.ws.new { animation: slidein .45s ease-out; }
 @keyframes slidein { from { opacity: 0; transform: translateX(-8px); } }
 .d.working { background: var(--amber) !important; animation: pulse 1.6s ease-in-out infinite; }
 .d.blocked { background: var(--blue) !important; }
@@ -180,169 +180,85 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .stage .win { flex: 1; min-width: 0; }
 .stage .tabs { padding-right: 24px; }
 .stage .phone { margin: 36px 0 0 -16px; z-index: 1; }
-.stage .phone:empty { display: none; }
 
-/* Each screen is twice as tall as it is wide, plus the 40px status bar.
-   The frame adds 9px to each edge. Scale the app and keyboard together. */
-.phone { --width: 276; width: calc(var(--width) * 1px); height: calc(var(--width) * 2px + 22px); flex: none; padding: 8px; border-radius: 16% / 8%; border: 1px solid #555c66; background: var(--edge); box-shadow: inset 0 0 0 2px #272c33, 0 12px 24px #06080b26; }
-.phone .scr { container-type: size; position: relative; height: 100%; border-radius: 14% / 7%; overflow: hidden; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: normal; }
-.phone .status { display: flex; align-items: center; justify-content: space-between; padding: 0 7.5cqw 0 10cqw; height: 40px; font-size: 4.3cqw; font-weight: 650; }
+/* The frame around a screen. The app screens are pictures of the real phone
+   app (make phone-shots); JS adds the status bar, or the lock screen's clock. */
+.phone { --width: 276; width: calc(var(--width) * 1px); flex: none; padding: 8px; border-radius: 16% / 7.6%; border: 1px solid #555c66; background: var(--edge); box-shadow: inset 0 0 0 2px #272c33, 0 12px 24px #06080b26; }
+.phone .scr { container-type: inline-size; position: relative; aspect-ratio: 393 / 852; border-radius: 14% / 6.6%; overflow: hidden; color: #000; font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: normal; }
+.phone .shot { display: block; width: 100%; height: 100%; background: #f4f5f7; }
+.phone .status { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; padding: 0 7.5cqw 0 10cqw; height: 15cqw; font-size: 4.3cqw; font-weight: 650; }
 .phone .status::before { content: ""; position: absolute; left: 34%; width: 32%; height: 9cqw; background: #000; border-radius: 99px; }
 .phone .status svg { width: 18cqw; height: 5cqw; }
 .phone .scr::after { content: ""; position: absolute; bottom: 2cqw; left: 33%; width: 34%; height: 1.3cqw; background: currentColor; border-radius: 9px; }
 .phone .scr, .desktop { -webkit-text-size-adjust: none; text-size-adjust: none; }
+.themes svg, .strip-nav svg, .desktop svg { width: 1.25em; height: 1.25em; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
-/* Dashboard and agent view in phone/src/style.css. */
-.pa {
-  --bg: light-dark(#f4f5f7, #101216); --card: light-dark(white, #1b1e24); --soft: light-dark(#f1f3f6, #272b33);
-  --line: light-dark(#e6e8ed, #2c3038); --strong: light-dark(#d9dde5, #383d47);
-  --text: light-dark(#171a22, #f5f6f9); --dim: light-dark(#555e70, #b1b7c3); --faint: light-dark(#686f80, #989fae);
-  --signal: #ffb61e; --blocked: light-dark(#995100, #ffbf4b); --working: light-dark(#1761c4, #72b3ff);
-  --bad: light-dark(#b93236, #ff8888); --done: light-dark(#00a34a, #41f58f);
-  background: var(--bg); color: var(--text);
-}
-.pa .app { width: 366px; height: 732px; transform-origin: top left; transform: scale(calc((var(--width) - 18) / 366)); font-size: 16px; }
-.pa svg, .themes svg, .desktop svg { width: 1.25em; height: 1.25em; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.pa :where(header, .tools, .actions, .quick, .heading, .filters, .repo, .counts, .agent, .meta, .ref, .toolbar, .reply, .answer, .row, .home span, header span, .keys span, .toolbar span, .reply span) { display: flex; align-items: center; gap: 6px; }
-.pa .grow { flex: 1; min-width: 0; }
-.pa .home { position: relative; }
-.pa .dashboard { height: 100%; overflow: hidden; padding: 0 16px; mask-image: linear-gradient(#000 94%, transparent 98%); }
-.pa header { height: 56px; margin-right: -10px; gap: 2px; }
-.pa header > img { width: 29px; border-radius: 9px; }
-.pa header b { margin: 0 auto 0 7px; font-size: 21px; letter-spacing: -.8px; }
-.pa .icon { width: 44px; height: 44px; justify-content: center; font-size: 17px; color: var(--dim); }
-.pa .agents, .pa .draft { background: var(--card); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
-.pa .section { display: flex; align-items: center; gap: 6px; margin: 4px 0 11px; font-size: 18px; font-weight: 700; letter-spacing: -.02em; }
-.pa .section .n { color: var(--faint); font-size: 13px; font-weight: 500; }
-.pa .draft { display: flex; align-items: center; padding: 12px 16px; line-height: 1.35; }
-.pa .draft small { display: block; margin-top: 2px; color: var(--dim); font-size: 14px; }
-.pa .draft > svg { color: var(--dim); }
-.pa .fab { position: absolute; right: 16px; bottom: 30px; display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--signal); color: #18160d; box-shadow: 0 7px 26px #080c191f, 0 1px 3px #080c1920; transition: transform .2s; }
-.pa .fab svg { width: 23px; height: 23px; }
-.pa .fab.hit { transform: scale(.9); }
-.pa .sheet { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; background: light-dark(#070b1552, #00000080); opacity: 0; transition: opacity .25s; }
-.pa .sheet.open { opacity: 1; }
-.pa > .status { transition: background .25s; }
-.pa:has(.sheet.open) > .status { background: light-dark(#070b1552, #00000080); }
-.pa .panel { background: var(--card); border-top: 1px solid var(--line); border-radius: 28px 28px 0 0; box-shadow: 0 -8px 44px #0508161f; padding: 0 16px 46px; transform: translateY(100%); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
-.pa .sheet.open .panel { transform: none; }
-.pa .sheet-head { position: relative; display: flex; align-items: center; justify-content: space-between; padding: 16px 0 6px; font-size: 21px; letter-spacing: -.02em; }
-.pa .sheet-head::before { content: ""; position: absolute; top: 7px; left: calc(50% - 18px); width: 36px; height: 4px; border-radius: 4px; background: var(--strong); }
-.pa .close { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--soft); color: var(--dim); }
-.pa .close svg { width: 18px; height: 18px; }
-.pa .compose { margin-top: 10px; padding: 14px 12px 12px; border-radius: 18px; background: var(--soft); }
-.pa .task { padding: 0 4px; height: 46px; line-height: 1.45; }
-.pa .task:empty::before { content: "Describe the outcome or paste an issue link…"; color: var(--faint); }
-.pa .task:empty ~ .actions { opacity: .64; }
-.pa .tools { margin: 6px 0 8px 2px; gap: 0; font-size: 14px; font-weight: 570; }
-.pa .chevron { width: 15px; color: var(--faint); }
-.pa .actions { gap: 8px; }
-.pa .actions span { flex: 1; justify-content: center; height: 44px; border-radius: 15px; font-size: 15px; font-weight: 650; letter-spacing: -.02em; border: 1px solid var(--strong); background: var(--card); transition: transform .15s; }
-.pa .actions .build { background: var(--signal); color: #241904; border: 0; }
-.pa .actions .hit { transform: scale(.94); }
-.pa .quick { justify-content: center; gap: 4px; margin-top: 8px; height: 44px; color: var(--dim); font-size: 13px; font-weight: 560; }
-.pa .quick span { flex: 1; justify-content: center; }
-.pa .heading { margin: 19px -9px 8px 0; font-size: 26px; letter-spacing: -.035em; font-weight: 700; }
-.pa .total { margin-right: auto; color: var(--faint); font-size: 18px; font-weight: 520; }
-.pa .loop { font-size: 14px; letter-spacing: -.015em; color: light-dark(#305eb6, #91bbff); font-weight: 560; }
-.pa .filters { gap: 3px; padding: 3px; border-radius: 15px; background: light-dark(#e7eaef, #20232b); color: var(--dim); font-size: 13px; font-weight: 550; }
-.pa .filters span { flex: auto; justify-content: center; height: 38px; gap: 5px; }
-.pa .filters .selected { border-radius: 12px; color: var(--text); background: light-dark(white, #3b404a); box-shadow: 0 1px 4px #16192b20; }
-.pa .filters b { font-size: 12px; font-weight: inherit; }
-.pa .blocked { color: var(--blocked); }
-.pa .working { color: var(--working); }
-.pa .repo { margin: 12px -9px 2px 0; font-size: 15px; font-weight: 610; }
-.pa .counts { margin-left: auto; gap: 10px; font-size: 12px; }
-.pa .counts span::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
-.pa .counts .blocked::before { background: var(--signal); }
-.pa .counts .done { color: light-dark(#097449, #55d5a3); }
-.pa .counts .done::before { width: 12px; height: 12px; background: var(--done); }
-.pa .agent { padding: 15px 16px; position: relative; font-size: 14px; color: var(--dim); }
-.pa .agent:not([hidden]) + .agent { border-top: 1px solid var(--line); }
-.pa .agent[hidden] { display: none; }
-.pa .waiting::before { content: ""; position: absolute; inset: 18px auto 18px 0; width: 3px; border-radius: 0 4px 4px 0; background: var(--signal); }
-.pa .agent .row { line-height: 1.3; font-size: 16px; color: var(--text); font-weight: 620; letter-spacing: -.025em; margin-bottom: 5px; gap: 8px; }
-.pa .kind { width: 17px; height: 17px; }
-.pa .meta .kind { width: 13px; height: 13px; }
-.pa .meta { font-size: 12px; white-space: nowrap; margin-top: 9px; font-weight: 550; }
-.pa .meta span { gap: 4px; }
-.pa .meta svg { width: 14px; height: 14px; }
-.pa .tag { font-size: 11.5px; border-radius: 7px; padding: 3px 7px; background: color-mix(in srgb, currentColor 8%, transparent); }
-.pa .findings { color: var(--bad); }
-.pa time { margin-left: auto; color: var(--faint); font-weight: 460; }
-.pa .ref { margin-top: 7px; font: 11.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); }
-.pa .spin { animation: turn 1.45s linear infinite; }
-@keyframes turn { to { transform: rotate(360deg); } }
+/* eng-123 comes in: the picture with it fades in over the one without. */
+#heroPhone .shot + .shot { position: absolute; inset: 0; opacity: 0; transition: opacity .5s; }
+#heroPhone.arrived .shot + .shot { opacity: 1; }
 
-.pa.terminal { background: var(--card); }
-.pa .agent-view { display: flex; flex-direction: column; padding-bottom: 28px; }
-.pa .agent-view header { margin: 0 16px 0 4px; height: 58px; font-size: 17px; gap: 7px; }
-.pa .back { margin: 0 8px; width: 27px; height: 27px; }
-.pa .agent-view .meta { margin-top: 3px; }
-.pa .agent-view .tag { padding: 2px 5px; }
-.pa .path { display: block; color: var(--dim); overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
-.pa .pr { font-size: 14px; color: var(--dim); font-weight: 560; }
-.pa .screen { flex: 1; background: #0d1016; color: #e1e7f1; padding: 12px 13px; white-space: pre-wrap; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
-.pa .keys { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px 5px; margin: 6px 10px; }
-.pa .keys span, .pa .toolbar span { height: 44px; border-radius: 11px; justify-content: center; background: var(--soft); font: 560 14px ui-monospace, SFMono-Regular, Menlo, monospace; }
-.pa .keys .hit { background: var(--signal); color: #241904; transform: scale(.94); }
-.pa .toolbar, .pa .reply { margin: 0 10px; gap: 5px; }
-.pa .toolbar span { min-width: 42px; font: 560 17px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
-.pa .toolbar .active { background: var(--text); color: var(--card); margin-right: auto; }
-.pa .toolbar .ship { background: var(--text); color: var(--card); padding: 0 10px; font-size: 13px; }
-.pa .reply { margin-top: 6px; }
-.pa .answer { flex: 1; border-radius: 22px; border: 1px solid var(--line); background: var(--soft); height: 44px; padding: 4px 4px 4px 14px; color: var(--faint); }
-.pa .answer span { margin-left: auto; justify-content: center; border-radius: 50%; background: var(--strong); color: var(--dim); width: 35px; height: 35px; }
-
-/* The theme preview only affects the two app screens. */
-.themes { display: flex; width: fit-content; margin: 32px auto 0; gap: 4px; padding: 4px; border-radius: 7px; background: var(--plate); border: 1px solid var(--bezel); }
+/* The theme switch changes all pictures in the phone section. */
+.themes, .strip-nav { display: flex; width: fit-content; gap: 4px; padding: 4px; border-radius: 7px; background: var(--plate); border: 1px solid var(--bezel); }
 .themes label { display: flex; gap: 7px; align-items: center; padding: 10px 14px; border-radius: 4px; color: var(--on-board); font: 500 13px var(--mono); cursor: pointer; }
 .themes input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .themes label:hover { color: white; }
 .themes label:has(:focus-visible) { outline: 2px solid white; }
 .themes label:has(:checked) { background: var(--board-2); color: var(--amber); }
-.pa .dark-only, .pa .ink-only { display: none; }
-#phone:has(#dark:checked) .pa { color-scheme: dark; }
-#phone:has(#dark:checked) .dark-only { display: flex; }
-#phone:has(:is(#dark, #eink):checked) .light-only { display: none; }
-#phone:has(#eink:checked) .pa {
-  --bg: white; --card: white; --soft: white; --text: black; --dim: #222; --faint: #444; --line: #777; --strong: black;
-  --signal: black; --blocked: black; --working: black; --bad: black;
-  .ink-only { display: flex; }
-  .compose { background: white; border: 1px solid var(--line); }
-  .draft > svg, .close { color: black; }
-  .panel { border: 1px solid black; box-shadow: none; }
-  .fab { background: black; color: white; box-shadow: none; }
-  .filters, .tag, .keys span, .toolbar span { background: white; border: 1px solid var(--line); }
-  .loop, .counts .done, .screen span { color: black; }
-  .filters .selected, .actions .build, .toolbar .active, .toolbar .ship { background: black; color: white; }
-  .kind { filter: grayscale(1) brightness(0); }
-  .counts span::before, .spin { display: none; }
-  .counts, .meta { font-size: 14px; }
-  .blocked, .findings { font-weight: 750; }
-  .agent-view header { flex-wrap: wrap; height: auto; row-gap: 0; }
-  .agent-view .grow { display: contents; }
-  .agent-view strong { margin-right: auto; }
-  .agent-view .meta { order: 1; width: 100%; margin: 0 0 7px 12px; }
-  .screen { background: white; color: black; border-block: 1px solid black; font-size: 16px; line-height: 1.4; padding-inline: 9px; overflow-wrap: anywhere; }
-  .screen .intro { display: none; }
-  .answer span { background: #ddd; }
-}
-.phone .scr.lock { color: #fff; background: linear-gradient(175deg, var(--lock-top) 0%, var(--board) 60%, var(--plate) 100%); }
-.lock .time { text-align: center; margin-top: 18px; }
+#phone:has(#dark:checked) .strip .scr { color: #fff; }
+.phone .scr.lock, .strip .scr.lock { color: #fff; background: linear-gradient(175deg, var(--lock-top) 0%, var(--board) 60%, var(--plate) 100%); }
+.lock .time { text-align: center; padding-top: 22cqw; }
 .lock .time .dt { font-size: 13px; font-weight: 600; opacity: .85; }
 .lock .time .tm { font-size: 66px; font-weight: 700; letter-spacing: -2px; line-height: 1.05; }
 .notes { position: absolute; left: 9px; right: 9px; bottom: 50px; display: flex; flex-direction: column; gap: 7px; }
 .nt { display: flex; gap: 9px; padding: 10px 11px; border-radius: 17px; background: rgba(245, 245, 247, .88); color: #111; align-items: flex-start; }
 .nt img { width: 26px; height: 26px; border-radius: 7px; flex: none; margin-top: 1px; }
-.nt .b { flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.3; }
+.nt .b { flex: 1; min-width: 0; font-size: 11.5px; line-height: 1.3; overflow-wrap: anywhere; }
 .nt .b b { display: flex; justify-content: space-between; }
 .nt .b b small { font-weight: 400; color: rgba(0, 0, 0, .5); }
 .nt .b span { color: rgba(0, 0, 0, .7); }
-.nt.in { animation: drop .5s ease-out both; }
-@keyframes drop { from { opacity: 0; transform: translateY(-12px); } }
 .lock .bars { position: absolute; bottom: 14px; left: 0; right: 0; display: flex; justify-content: space-between; padding: 0 30px; }
 .lock .bars svg { width: 36px; height: 36px; padding: 8px; border-radius: 50%; background: rgba(255, 255, 255, .16); fill: currentColor; }
+
+/* Typical workflows: the steps on the left, joined by a line that goes between
+   your side and theirs. What you see at the chosen step is on the right. */
+.flow-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 36px; }
+.flow-tabs button { padding: 14px 16px; border-radius: var(--radius); border: 1px solid var(--bezel); background: var(--plate); color: var(--track); font: 600 16px/1.3 var(--sans); letter-spacing: -.02em; text-align: left; cursor: pointer; }
+.flow-tabs button:hover { border-color: var(--on-board-3); }
+.flow-tabs button[aria-pressed="true"] { border-color: var(--amber); }
+.flow-tabs small { display: block; margin-top: 3px; font: 400 14px/1.4 var(--sans); letter-spacing: 0; color: var(--on-board-2); }
+.flow { list-style: none; position: relative; min-height: 640px; margin: 32px 0 0; padding: 0; }
+.flow[hidden] { display: none; }
+.flow li { width: 50%; }
+.flow li > button { position: relative; display: grid; grid-template-columns: 92px minmax(0, 1fr); width: 100%; padding: 13px 18px 15px 0; border: 0; border-radius: 10px; background: none; color: var(--on-board); font: 15.5px/1.5 var(--sans); letter-spacing: -.01em; text-align: left; cursor: pointer; }
+.flow li > button:hover, .flow .on > button { background: linear-gradient(90deg, transparent 80px, var(--tile) 92px); }
+.flow .who { display: block; font: 600 11.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--on-board-2); }
+.flow .you .who { color: var(--amber); }
+.flow button b { display: block; margin: 2px 0; font: 650 20px/1.3 var(--sans); letter-spacing: -.03em; color: var(--track); }
+.flow code, .band-board .sub code { background: var(--plate); border-color: var(--bezel); color: var(--track); }
+.flow .node { position: relative; z-index: 1; display: grid; place-items: center; width: 36px; height: 36px; margin: 3px 0 0 44px; border-radius: 50%; border: 1px solid var(--on-board-3); background: var(--board-2); }
+.flow .node img { width: 20px; height: 20px; border-radius: 5px; }
+.flow .node svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.flow .you .node { margin-left: 0; background: var(--amber); border-color: var(--amber); color: #241904; }
+.flow .rail { position: absolute; left: 18px; top: 34px; width: 44px; height: 100%; overflow: visible; fill: none; stroke: var(--on-board-3); stroke-width: 2.5; }
+.flow .rail path { vector-effect: non-scaling-stroke; }
+.flow li:has(~ .on) .rail { stroke: var(--amber); }
+.flow .view { display: none; position: absolute; top: 0; right: 0; width: 46%; height: 640px; align-content: center; justify-items: center; }
+.flow .on .view { display: grid; animation: show .35s ease-out; }
+@keyframes show { from { opacity: 0; transform: translateY(8px); } }
+.flow .win { width: 100%; }
+.flow pre.term { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; }
+/* The page where you pick a variant (variantspage.go). */
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: #fff; color: #222; font: 11px/1.4 system-ui, sans-serif; }
+.trio > div { border-left: 1px solid #e5e5e5; }
+.trio > div:first-child { border: 0; }
+.trio .head { padding: 9px; border-bottom: 1px solid #e5e5e5; }
+.trio .head b { display: block; min-height: 2.6em; margin: 0; font: 600 12px/1.3 system-ui, sans-serif; letter-spacing: 0; color: #222; }
+.trio .head span { display: inline-block; margin-top: 8px; padding: 3px 9px; border: 1px solid #b9bdc4; border-radius: 4px; background: #f3f3f3; }
+.trio .app { display: grid; align-content: start; gap: 7px; height: 190px; padding: 12px 9px; }
+.trio i { display: block; height: 8px; border-radius: 3px; background: #dfe3ea; }
+.trio i.big { height: 46px; }
+.trio i.cta { width: 60%; height: 14px; background: #3457d5; }
+.trio .cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
 
 /* how it works */
 .steps { list-style: none; padding: 0; margin: 30px 0 0; counter-reset: s; position: relative; }
@@ -519,13 +435,17 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .mac-panel .panel-foot span { padding: 2px 5px; border: 1px solid #ffffff17; background: #ffffff12; border-radius: 4px; }
 .mac-panel .panel-foot svg { margin-left: auto; width: 18px; }
 
-/* phone section */
-.phones { display: flex; justify-content: center; gap: 44px; margin-top: 32px; align-items: flex-start; }
-.phones .phone { --width: 288; }
-.phones figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 20px; }
-.phones figcaption { text-align: center; max-width: 270px; font-size: 15px; color: var(--on-board); }
-.phones figcaption .plate { margin-bottom: 10px; }
-.dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 32px; margin-top: 64px; }
+/* phone section: a strip of screens to scroll sideways, over the full width */
+.strip-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-top: 32px; }
+.strip-nav button { display: grid; place-items: center; width: 42px; min-height: 38px; border: 0; border-radius: 4px; background: none; color: var(--on-board); cursor: pointer; }
+.strip-nav button:hover { background: var(--board-2); color: var(--amber); }
+.strip-nav button:first-child svg { transform: scaleX(-1); }
+.strip { --edge-space: max(24px, calc(50vw - 546px)); display: flex; gap: 36px; margin: 28px calc(50% - 50vw) 0; padding: 4px var(--edge-space) 26px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: var(--edge-space); }
+.strip:focus-visible { outline-offset: -2px; }
+.strip figure { flex: none; width: 276px; margin: 0; scroll-snap-align: start; }
+.strip figcaption { margin-top: 20px; font-size: 15px; color: var(--on-board); }
+.strip figcaption b { display: block; margin-bottom: 4px; font: 650 19px/1.3 var(--sans); letter-spacing: -.03em; color: var(--track); }
+.dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 32px; margin-top: 44px; }
 .dl div { padding: 16px 0; border-top: 1px solid var(--tile); }
 .dl dt { font: 650 19px/1.3 var(--sans); letter-spacing: -.03em; color: var(--track); display: flex; gap: 10px; align-items: center; }
 .dl dd { margin: 4px 0 0; color: var(--on-board); font-size: 15px; }
@@ -569,6 +489,7 @@ h2 { font-size: clamp(36px, 4.6vw, 54px); line-height: 1.09; margin: 16px 0 18px
 .wf-item b { color: var(--ink); font-weight: 600; }
 .code { background: var(--paper-2); border: 1px solid var(--rule); border-radius: 3px; padding: 12px 14px; font: 12.5px/1.6 var(--mono); white-space: pre; overflow-x: auto; margin: 0; }
 .code + .code { margin-top: 10px; }
+.codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .code .k { color: #5b3fb3; font-weight: 600; } .code .s { color: #1d7a3e; } .code .n { color: var(--accent); font-weight: 600; } .code .c { color: var(--ink-3); } .code .p { color: var(--ink-3); }
 
 /* Command reference */
@@ -636,9 +557,12 @@ footer .r a:hover { color: var(--amber); }
   .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hx { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .split.fleet { grid-template-columns: minmax(0, 1fr); }
-  .phones { gap: 20px; }
-  .phones .phone { --width: 240; }
-  .phones figure { max-width: 240px; }
+  /* The picture goes under its step. */
+  .flow-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .flow { min-height: 0; }
+  .flow li { position: relative; width: auto; }
+  .flow li > button { position: static; }
+  .flow .view { position: relative; z-index: 1; width: auto; height: auto; padding: 8px 0 20px 92px; }
   .dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 920px) {
@@ -652,10 +576,7 @@ footer .r a:hover { color: var(--amber); }
   .branch .task { grid-column: 1 / -1; padding-left: 38px; }
 }
 @media (max-width: 820px) {
-  .phones { flex-direction: column; align-items: center; gap: 40px; }
-  .phones .phone { --width: 288; }
-  .phones figure { max-width: none; }
-  .duo, .cmds, .auto-facts, .wf-grid { grid-template-columns: minmax(0, 1fr); }
+  .duo, .cmds, .auto-facts, .wf-grid, .codes { grid-template-columns: minmax(0, 1fr); }
   .wf-item:nth-child(2) { border-top: 1px solid var(--rule); }
   .cmds div:nth-child(2) { border-top: 1px solid var(--plate-line); }
   .cmds div:nth-child(odd) { border-right: 0; }
@@ -686,6 +607,15 @@ footer .r a:hover { color: var(--amber); }
   .herdr .term, .tw .term { font-size: 12px; padding: 12px; }
   .side { display: none; }
   .gallery, .dl { grid-template-columns: minmax(0, 1fr); }
+  .flow-tabs { gap: 8px; }
+  .flow-tabs button { padding: 11px 12px; font-size: 15px; }
+  .flow-tabs small { font-size: 13px; }
+  .flow li > button { grid-template-columns: 78px minmax(0, 1fr); padding-right: 8px; }
+  .flow .node { margin-left: 30px; }
+  .flow .rail { width: 30px; }
+  .flow .view { padding-left: 0; }
+  .strip { --edge-space: 16px; gap: 22px; }
+  .strip-nav { display: none; }
   .hx { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .hx .other { grid-column: 1 / -1; }
   .levels button { grid-template-columns: 10px minmax(0, 1fr); }
@@ -731,48 +661,27 @@ footer .r a:hover { color: var(--amber); }
     <use href="#i-wifi" x="23" width="24" height="20"/>
     <use href="#i-battery" x="46" y="2" width="28" height="16"/>
   </symbol>
-  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M4 18c3-6 1-9 3-12a6 6 0 0 1 10 0c2 3 0 6 3 12ZM10 21q2 2 4 0"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M11 3a9 9 0 1 0 10 10A8 8 0 0 1 11 3Z"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6Q9 3 2 4v15q7-1 10 2 3-3 10-2V4q-7-1-10 2v15"/></symbol>
-  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 14-3l3 4M3 14l3 4a8.5 8.5 0 0 0 14-3"/></symbol>
   <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
-  <symbol id="i-repo" viewBox="0 0 24 24"><path d="M7 20H4q-2 0-2-2V6q0-2 2-2h5l3 3h8q2 0 2 2v4M13 15v6m0-3h3l2 2"/><circle cx="13" cy="13" r="2"/><circle cx="20" cy="20" r="2"/></symbol>
-  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 5h5m4 0h9M3 12h11m4 0h3M3 19h2m4 0h12M8 3v4m6 3v4m-9 3v4"/></symbol>
-  <symbol id="i-photos" viewBox="0 0 24 24"><rect x="6" y="3" width="15" height="15" rx="2"/><circle cx="11" cy="8" r="1.4"/><path d="M3 7v12q0 2 2 2h12m4-8-4-3-8 8"/></symbol>
-  <symbol id="i-idea" viewBox="0 0 24 24"><path d="M9 17c0-4-4-4-4-9a7 7 0 0 1 14 0c0 5-4 5-4 9ZM10 21h4"/></symbol>
-  <symbol id="i-issue" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="1"/></symbol>
-  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l4 2"/></symbol>
-  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M4 20q-2 0-2-2V6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2ZM12 10v7m-3.5-3.5h7"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 5 5"/></symbol>
-  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 17a9 9 0 1 1 3 3l-6 2ZM9 12h.1m3 0h.1m3 0h.1"/></symbol>
-  <symbol id="i-spinner" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9"/></symbol>
-  <symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 3h14M5 21h14M6 3v4l12 10v4M18 3v4L6 17v4"/></symbol>
-  <symbol id="i-done" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m8 12 3 3 5-6"/></symbol>
-  <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="18" cy="6" r="3"/><path d="M6 3v12M18 9q0 8-9 9"/></symbol>
+  <symbol id="i-you" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21q1-7 8-7t8 7"/></symbol>
   <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
-  <symbol id="i-back" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
-  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
   <symbol id="i-pr" viewBox="0 0 24 24"><circle cx="6" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M6 8v13M13 5q5 0 5 5v6"/></symbol>
-  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M9 15h6"/></symbol>
-  <symbol id="i-rocket" viewBox="0 0 24 24"><path d="M8 13Q12 2 22 2q0 10-11 14Zm2-4H5l-3 4h6m7 1v5l-4 3v-6m-5 1q-3 0-3 4 4 0 4-3"/><circle cx="16" cy="8" r="1.6"/></symbol>
-  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M13 21h8M21 7a3 3 0 0 0-4-4L4 16q-.6.5-.7 1L2 21.5q-.1.6.5.5l4.5-1.3q.5-.1 1-.6Z"/></symbol>
-  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
-  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 21V4m-7 7 7-7 7 7"/></symbol>
 </svg>
 
 <header class="top">
   <div class="wrap">
     <a class="brand" href="#"><img src="icon.svg" alt="">Hagos</a>
     <nav>
+      <a href="#workflows">Workflows</a>
       <a href="#how">How it works</a>
       <a href="#anywhere">Agents &amp; fleet</a>
       <a href="#features">Features</a>
       <a href="#mac">Mac</a>
       <a href="#phone">Phone</a>
-      <a href="#workflows">Workflows</a>
+      <a href="#loops">Loops</a>
       <a href="#autonomy">Autonomy</a>
     </nav>
     <a class="btn" href="#build">Build your own</a>
@@ -790,7 +699,7 @@ footer .r a:hover { color: var(--amber); }
         <p class="lead">Tell Hagos what you want to build. Let one agent write the code and another review it. Try the result on your Mac or phone, then ask for changes or say “ship it.”</p>
         <div class="cta">
           <a class="btn" href="#build">Build your own <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6"/></svg></a>
-          <a class="btn out" href="#how">How it works</a>
+          <a class="btn out" href="#workflows">See how it works</a>
         </div>
       </div>
     </div>
@@ -846,7 +755,7 @@ footer .r a:hover { color: var(--amber); }
   <div class="wrap">
     <span class="plate">Terminal, apps and cloud</span>
     <h2>TUI, app or cloud? Get all three.</h2>
-    <p class="sub">Follow each task in the terminal with separate tabs for the agent, shell and live diff. Check PR status in your <a href="#mac">Mac menu bar</a> or read the agent’s terminal on your <a href="#phone">phone</a>. The work runs on this Mac or on <a href="#anywhere">cloud machines</a> that boot when work waits. Your phone, other machines and shared links connect over <a href="https://tailscale.com">Tailscale</a> on your own tailnet.</p>
+    <p class="sub">Follow each task in the terminal with separate tabs for the agent, shell and live diff. Check PR status in your <a href="#mac">Mac menu bar</a> or chat with the agent on your <a href="#phone">phone</a>. The work runs on this Mac or on <a href="#anywhere">cloud machines</a> that boot when work waits. Your phone, other machines and shared links connect over <a href="https://tailscale.com">Tailscale</a> on your own tailnet.</p>
     <div class="stage">
       <div class="win">
         <div class="bar"><i></i><i></i><i></i><span class="t">herdr — myapp</span></div>
@@ -865,8 +774,241 @@ footer .r a:hover { color: var(--amber); }
         </div>
       </div>
 
-      <div class="phone" id="heroPhone" aria-hidden="true"></div>
+      <div class="phone" id="heroPhone" aria-hidden="true"><div class="scr">
+        <img class="shot" src="shots/before-light.webp" width="393" height="852" loading="lazy" alt="">
+        <img class="shot" src="shots/home-light.webp" width="393" height="852" loading="lazy" alt="">
+      </div></div>
     </div>
+  </div>
+</section>
+
+<section id="workflows" class="board band-board">
+  <div class="wrap">
+    <span class="plate">Typical workflows</span>
+    <h2>You take a few steps. Agents take the rest.</h2>
+    <p class="sub">Pick a workflow and go through it step by step. The orange steps are yours.</p>
+    <div class="flow-tabs" role="group" aria-label="Pick a workflow">
+      <button aria-pressed="true" data-flow="bug">Fix a bug from your phone<small>From a photo to a merged PR</small></button>
+      <button aria-pressed="false" data-flow="error">Catch an error in production<small>From Sentry to a checked deploy</small></button>
+      <button aria-pressed="false" data-flow="designs">Compare three designs<small>Try them live, keep the best</small></button>
+      <button aria-pressed="false" data-flow="night">Work while you sleep<small>A loop at night, a summary at 07:00</small></button>
+    </div>
+
+    <ol class="flow" id="flow-bug" aria-label="Fix a bug from your phone">
+      <li class="you on">
+        <button aria-expanded="true"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Send a photo of the bug</b>Tap the pen, add the photo and a few words, turn on “Open a PR when done” and tap Build. Or share it to Hagos from another app.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr"><img class="shot" src="shots/new-light.webp" width="393" height="852" loading="lazy" alt="New work in the phone app, with a task, a photo and the model to use"></div></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Makes a place to work</b>A new worktree with its own branch, ports, <code>.env</code> and database. Then the agent starts.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">myapp</span></div>
+<pre class="term">Creating worktree <span class="c-d">~/dev/myapp/.worktrees/eng-123</span> on branch <span class="c-p">haplydev/eng-123</span>
+<span class="c-g">$</span> <span class="c-d">pnpm install --frozen-lockfile</span>
+
+<span class="bold">claude</span> is starting on <span class="c-o">ENG-123</span> Fix checkout totals with discounts
+  <span class="c-d">worktree</span>   ~/dev/myapp/.worktrees/eng-123
+  <span class="c-d">ports</span>      PORT=3010 VITE_PORT=5183
+  <span class="c-d">url</span>        <span class="c-b">https://eng-123.myapp.local</span></pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="vendors/claude.svg" alt=""></span><span><span class="who">Claude Code</span><b>Finds the cause, and asks</b>When it needs an answer, you get an alert. Until then, do something else.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr lock"><div class="notes">
+              <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>now</small></b>eng-123 needs your input<br><span>myapp · haplydev/eng-123 · claude</span></div></div>
+              <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>4m ago</small></b>sentry-4x is done<br><span>myapp · haplydev/sentry-4x · agy</span></div></div>
+            </div></div></div>
+        </div>
+      </li>
+      <li class="you">
+        <button aria-expanded="false"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Answer in Chat</b>Read the question and write back, like any other chat.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr"><img class="shot" src="shots/chat-light.webp" width="393" height="852" loading="lazy" alt="Chat with the agent about the discount bug"></div></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="vendors/codex.svg" alt=""></span><span><span class="who">Codex</span><b>Reviews the change</b>With <code>auto_review</code>, a second model reads each new commit. Claude fixes what it finds.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">.hagos/review.md</span></div>
+<pre class="term"><span class="c-pk bold">## 1. Discount applied twice on refunds</span>  <span class="c-r">high</span>
+   <span class="c-d">src/cart/totals.ts:48</span>
+   Fix: apply the discount once, in computeTotal().
+
+<span class="c-pk bold">## 2. Rounding drift when splitting line tax</span>  <span class="c-y">medium</span>
+   <span class="c-d">src/cart/tax.ts:91</span></pre></div>
+        </div>
+      </li>
+      <li class="you">
+        <button aria-expanded="false"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Look, and merge</b>The PR has a picture of the result. Tap merge when it is ready.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr"><img class="shot" src="shots/pr-light.webp" width="393" height="852" loading="lazy" alt="Pull request 412 in the phone app, ready to merge"></div></div>
+        </div>
+      </li>
+    </ol>
+
+    <ol class="flow" id="flow-error" aria-label="Catch an error in production" hidden>
+      <li class="on">
+        <button aria-expanded="true"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Sees the error first</b>The Sentry plugin looks every 5 minutes. A new error with enough events starts an agent.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">~/.config/hagos/config.toml</span></div>
+<pre class="term"><span class="c-p">[plugins.sentry]</span>
+projects   = { <span class="c-g">"acme/myapp-web"</span> = <span class="c-g">"myapp"</span> }
+min_events = <span class="c-y">10</span>
+
+<span class="c-p">[repos.myapp]</span>
+auto_pr_feedback = <span class="c-y">true</span>
+auto_fix_checks  = <span class="c-y">true</span></pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="vendors/claude.svg" alt=""></span><span><span class="who">Claude Code</span><b>Fixes the cause</b>It reads the error, writes a test that fails, fixes it and opens a PR.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — sentry-myapp-js-19e</span></div>
+<pre class="term"><span class="c-g">⏺</span> cart.items is undefined when the cart is empty and the drawer opens.
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(pnpm test src/cart/drawer.test.ts)
+  <span class="c-f">⎿</span>  1 failed: opens with an empty cart
+<span class="c-g">⏺</span> The test fails as in Sentry. Now the fix.
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(pnpm test src/cart)
+  <span class="c-f">⎿</span>  18 passed
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos ship)
+  <span class="c-f">⎿</span>  Opened a PR: <span class="c-b">https://github.com/acme/myapp/pull/417</span></pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Sends back what is not right</b>PR comments, merge conflicts and red checks go to the same agent, until all is green.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — sentry-myapp-js-19e</span></div>
+<pre class="term"><span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos feedback)
+  <span class="c-f">⎿</span>  2 new comments on #417
+<span class="c-g">⏺</span> Fixed both, and wrote my replies.
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos ship)
+  <span class="c-f">⎿</span>  Pushed. The PR is already open: <span class="c-b">https://github.com/acme/myapp/pull/417</span>
+  <span class="c-f">⎿</span>  Posted 2 replies on <span class="c-b">https://github.com/acme/myapp/pull/417</span></pre></div>
+        </div>
+      </li>
+      <li class="you">
+        <button aria-expanded="false"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Say yes</b>Merge from your phone when the checks are green. Until then, you see what it waits for.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr"><img class="shot" src="shots/sentry-light.webp" width="393" height="852" loading="lazy" alt="Pull request 417 in the phone app, with a check that still runs"></div></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Checks the live app</b>When your deploy tool says it is live, Smoke opens your pages in Chrome. If one is broken, a new agent starts on it.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr lock"><div class="notes">
+              <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>now</small></b>acme/myapp: the deploy broke /cart<br><span>/cart: answered 500<br>An agent works on it.</span></div></div>
+              <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>38m ago</small></b>sentry-myapp-js-19e is done<br><span>myapp · haplydev/sentry-myapp-js-19e · claude</span></div></div>
+            </div></div></div>
+        </div>
+      </li>
+    </ol>
+
+    <ol class="flow" id="flow-designs" aria-label="Compare three designs" hidden>
+      <li class="you on">
+        <button aria-expanded="true"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Ask for three</b>One task, two to five agents. Say what you want, not how.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
+<pre class="term"><span class="c-g">$</span> hagos variants 3 "redesign the pricing page"
+Queued 3 variants of "redesign the pricing page" as <span class="c-p">redesign-the-pricing-page</span> (#5 #6 #7). The watch service starts them when there is room.
+When all are done, Hagos starts their apps and tells you; pick one on <span class="c-b">https://variants.myapp.local/redesign-the-pricing-page</span></pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="vendors/claude.svg" alt=""></span><span><span class="who">Claude Code</span><b>Goes three ways</b>Each agent reads the plans of the ones before it, and takes another way. Nothing is pushed.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — redesign-the-pricing-page-v2</span></div>
+<pre class="term"><span class="c-g">⏺</span> <span class="bold">Read</span>(../redesign-the-pricing-page-v1/.hagos/plan.md)
+  <span class="c-f">⎿</span>  One table with all plans
+<span class="c-g">⏺</span> Variant 1 makes a table. I go for three cards with one price each.
+<span class="c-g">⏺</span> <span class="bold">Write</span>(.hagos/plan.md)
+  <span class="c-f">⎿</span>  Three cards, one price</pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Opens them side by side</b>When all are done, their apps start, and you get one page with all three. They are live, so click around.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">variants.myapp.local</span></div>
+          <div class="trio">
+            <div><div class="head"><b>1 One table with all plans</b>done<br><span>Pick 1</span></div><div class="app"><i style="width:70%"></i><i></i><i></i><i></i><i></i><i></i><i class="cta"></i></div></div>
+            <div><div class="head"><b>2 Three cards, one price</b>done<br><span>Pick 2</span></div><div class="app"><i style="width:50%"></i><div class="cols"><i class="big"></i><i class="big"></i><i class="big"></i></div><i></i><i style="width:80%"></i><i class="cta"></i></div></div>
+            <div><div class="head"><b>3 Ask for the team size first</b>done<br><span>Pick 3</span></div><div class="app"><i class="big"></i><i class="cta"></i><i style="width:60%"></i><i></i></div></div>
+          </div></div>
+        </div>
+      </li>
+      <li class="you">
+        <button aria-expanded="false"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Pick one</b>Write what you want to change, also what to take from the others.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">zsh — ~/dev/myapp</span></div>
+<pre class="term"><span class="c-g">$</span> hagos variants pick redesign-the-pricing-page 2 "add annual toggle, then ship"
+Removing <span class="c-d">redesign-the-pricing-page-v1</span>
+Removing <span class="c-d">redesign-the-pricing-page-v3</span>
+Kept <span class="c-g">redesign-the-pricing-page-v2</span>, and sent your note to <span class="bold">claude</span> there.</pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="vendors/claude.svg" alt=""></span><span><span class="who">Claude Code</span><b>Finishes it</b>It follows your note and opens the PR. The other two are saved in Git for 30 days.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — redesign-the-pricing-page-v2</span></div>
+<pre class="term"><span class="c-b">› add annual toggle, then ship</span>
+<span class="c-g">⏺</span> Added a toggle for monthly and annual prices.
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos upload before.png after.png)
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos ship)
+  <span class="c-f">⎿</span>  Opened a PR: <span class="c-b">https://github.com/acme/myapp/pull/418</span></pre></div>
+        </div>
+      </li>
+    </ol>
+
+    <ol class="flow" id="flow-night" aria-label="Work while you sleep" hidden>
+      <li class="you on">
+        <button aria-expanded="true"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Write the job once</b>What to do and how often. Make the loop in <code>config.toml</code> or on your phone, and change it there too.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr"><img class="shot" src="shots/loop-light.webp" width="393" height="852" loading="lazy" alt="The editor for the triage loop in the phone app"></div></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Runs it when there is work</b>Your <code>check</code> command runs first. When it says no, no agent starts, and it costs nothing.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">~/.config/hagos/config.toml</span></div>
+<pre class="term"><span class="c-p">[repos.myapp.loops.triage]</span>
+every   = <span class="c-g">"2h"</span>
+check   = <span class="c-g">"gh issue list --label bug --limit 1 --json number --jq length | grep -qv '^0$'"</span>
+prompt  = <span class="c-g">"Reproduce the oldest bug issue with a failing test, then fix it."</span>
+backoff = <span class="c-y">true</span>   <span class="c-f"># finds nothing? wait longer</span></pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="vendors/claude.svg" alt=""></span><span><span class="who">Claude Code</span><b>Takes the oldest bug</b>Each run starts in a clean worktree and knows what the last runs did.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">claude — loop-triage-1113-0200</span></div>
+<pre class="term"><span class="c-g">⏺</span> #388 is the oldest bug: a webhook is handled twice when two retries come at once.
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(go test ./webhook -run TestRetry -race)
+  <span class="c-f">⎿</span>  DATA RACE
+<span class="c-g">⏺</span> I can repeat it. Now the fix.
+<span class="c-g">⏺</span> <span class="bold">Bash</span>(hagos ship)
+  <span class="c-f">⎿</span>  Opened a PR: <span class="c-b">https://github.com/acme/myapp/pull/415</span></pre></div>
+        </div>
+      </li>
+      <li>
+        <button aria-expanded="false"><span class="node"><img src="icon.svg" alt=""></span><span><span class="who">Hagos</span><b>Merges, if you let it</b>Only with <code>autonomy = "automerge"</code> and <code>auto_merge</code> on. Else the PR waits for you.</span></button>
+        <div class="view">
+          <div class="win"><div class="bar"><i></i><i></i><i></i><span class="t">hagos watch</span></div>
+<pre class="term"><span class="c-f">02:31:07</span>  loop-triage-1113-0200: not merged yet: <span class="c-y">checks are still running</span>
+<span class="c-f">02:44:07</span>  loop-triage-1113-0200: merged <span class="c-b">https://github.com/acme/myapp/pull/415</span> (squash)</pre></div>
+        </div>
+      </li>
+      <li class="you">
+        <button aria-expanded="false"><span class="node"><svg aria-hidden="true"><use href="#i-you"/></svg></span><span><span class="who">You</span><b>Read it with your coffee</b>One short summary of what merged, in all repos. Tap it to see the pictures from the PRs.</span></button>
+        <div class="view">
+          <div class="phone"><div class="scr lock"><div class="notes">
+              <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>2h ago</small></b>12 changes in 3 repos<br><span>You keep your cart when you log in, and webhooks run once.</span></div></div>
+              <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>7h ago</small></b>loop-triage-1113-0200: merged<br><span>https://github.com/acme/myapp/pull/415</span></div></div>
+            </div></div></div>
+        </div>
+      </li>
+    </ol>
   </div>
 </section>
 
@@ -987,8 +1129,9 @@ footer .r a:hover { color: var(--amber); }
 <div class="demo"><div>myapp/
 ├─ .worktrees/
 │  ├─ eng-123     <span class="dim">claude · opus</span>
-│  ├─ fix-auth    <span class="dim">pi · anthropic/opus</span>
-│  └─ gh-30       <span class="dim">codex · gpt-5.2</span>
+│  ├─ fix-auth    <span class="dim">claude · opus</span>
+│  ├─ gh-30       <span class="dim">codex · gpt-5.2</span>
+│  └─ add-search  <span class="dim">pi · anthropic/opus</span>
 ├─ src/
 └─ .env         <span class="dim">never touched</span></div></div>
         <div class="cap"><b>Separate Git worktrees</b><span>No stash, no waiting. Pick Claude Code, Codex, Pi or Antigravity with <code>-H</code>, <code>-m provider/model</code> and <code>-c</code> per-worktree options.</span></div>
@@ -1037,7 +1180,7 @@ checkout-v2   working  -
       </div>
       <div class="card">
         <div class="cbar"><span>Notifications</span><i class="lamp blue"></i></div>
-        <div class="demo"><div class="mac"><img src="apple-touch-icon.png" alt=""><div><b>fix-auth needs you</b><br>Bash command: pnpm test src/auth</div></div><div class="mac"><img src="apple-touch-icon.png" alt=""><div><b>eng-123 is done</b><br>Fixed both review findings.</div></div></div>
+        <div class="demo"><div class="mac"><img src="apple-touch-icon.png" alt=""><div><b>fix-auth needs your input</b><br>myapp · haplydev/fix-auth · claude</div></div><div class="mac"><img src="apple-touch-icon.png" alt=""><div><b>eng-123 is done</b><br>myapp · haplydev/eng-123 · claude</div></div></div>
         <div class="cap"><b>Knows when you are needed</b><span>Click a notification to jump straight to the pane, or step through agents with <code>hagos next</code>. Agents also get a skill so you can just say "ship it" or "destroy yourself".</span></div>
       </div>
       <div class="card">
@@ -1179,7 +1322,7 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
       <div class="menubar">
         <span class="active"><svg class="mark"><use href="#i-mark"/></svg></span>
         <svg class="battery"><use href="#i-battery"/></svg><svg><use href="#i-wifi"/></svg><svg><use href="#i-search"/></svg>
-        Thu 30 Oct &nbsp;9:41
+        Fri 13 Nov &nbsp;9:41
       </div>
       <div class="mac-panel">
         <header class="row">
@@ -1241,152 +1384,65 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
   <div class="wrap">
     <span class="plate">hagos phone</span>
     <h2>Manage agents from your phone</h2>
-    <p class="sub">Start a task, watch the terminal and answer questions while you’re out. The web app runs on your tailnet. On iPhone and iPad, the native app lets you switch between your work and home Macs and choose which alerts to get from each. Preview the web app in light, dark or E Ink mode.</p>
+    <p class="sub">Start a task, chat with the agent and merge the PR while you’re out. The web app runs on your tailnet. On iPhone and iPad, the native app lets you switch between your work and home Macs and choose which alerts to get from each.</p>
 
-    <div role="group" aria-label="Preview the phone app theme" class="themes">
-      <label><input type="radio" name="theme" id="light" checked><svg aria-hidden="true"><use href="#i-sun"/></svg> Light</label>
-      <label><input type="radio" name="theme" id="dark"><svg aria-hidden="true"><use href="#i-moon"/></svg> Dark</label>
-      <label><input type="radio" name="theme" id="eink"><svg aria-hidden="true"><use href="#i-book"/></svg> E Ink</label>
+    <div class="strip-head">
+      <div role="group" aria-label="Theme of the phone app" class="themes">
+        <label><input type="radio" name="theme" id="light" checked><svg aria-hidden="true"><use href="#i-sun"/></svg> Light</label>
+        <label><input type="radio" name="theme" id="dark"><svg aria-hidden="true"><use href="#i-moon"/></svg> Dark</label>
+        <label><input type="radio" name="theme" id="eink"><svg aria-hidden="true"><use href="#i-book"/></svg> E Ink</label>
+      </div>
+      <div class="strip-nav" role="group" aria-label="Scroll the screens">
+        <button aria-label="Back"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+        <button aria-label="Forward"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+      </div>
     </div>
-    <div class="phones">
+    <div class="strip" role="region" aria-label="Screens of the phone app" tabindex="0">
       <figure>
-        <div class="phone" aria-hidden="true"><div class="scr pa">
-          <div class="status"><span>9:41</span><svg><use href="#i-status"/></svg></div>
-          <div class="app home"><div class="dashboard">
-            <header>
-              <img src="apple-touch-icon.png" alt=""><b>Hagos</b>
-              <span class="icon"><svg aria-hidden="true"><use href="#i-bell"/></svg></span><span class="icon ink-only"><svg aria-hidden="true"><use href="#i-refresh"/></svg></span>
-              <span class="icon light-only"><svg aria-hidden="true"><use href="#i-sun"/></svg></span><span class="icon dark-only"><svg aria-hidden="true"><use href="#i-moon"/></svg></span><span class="icon ink-only"><svg aria-hidden="true"><use href="#i-book"/></svg></span>
-              <span class="icon"><svg aria-hidden="true"><use href="#i-more"/></svg></span>
-            </header>
-            <div class="section"><svg aria-hidden="true"><use href="#i-idea"/></svg> Drafts <span class="n">1</span></div>
-            <div class="draft"><div class="grow">Make the empty state friendlier<small>myapp · 1h ago</small></div><svg aria-hidden="true"><use href="#i-x"/></svg></div>
-            <div class="heading">Agents <span class="total">4</span><span class="loop"><svg aria-hidden="true"><use href="#i-plus"/></svg> Add loop</span><span class="icon"><svg aria-hidden="true"><use href="#i-search"/></svg></span></div>
-            <div class="filters">
-              <span class="selected">All</span><span>Needs you <b class="blocked">1</b></span><span>Working <b class="running">2</b></span><span>Loops <b>1</b></span>
-            </div>
-            <div class="repo"><svg aria-hidden="true"><use href="#i-repo"/></svg> myapp <svg class="chevron" aria-hidden="true"><use href="#i-down"/></svg>
-              <div class="counts">
-                <span class="blocked"><svg class="ink-only" aria-hidden="true"><use href="#i-chat"/></svg> 1</span><span class="working"><svg class="ink-only" aria-hidden="true"><use href="#i-hourglass"/></svg> <b class="running">2</b></span><span class="done"><svg class="ink-only" aria-hidden="true"><use href="#i-done"/></svg> 1</span>
-              </div>
-              <span class="icon"><svg aria-hidden="true"><use href="#i-plus"/></svg></span>
-            </div>
-            <div class="agents">
-              <div class="agent arrival">
-                <div class="grow">
-                  <div class="row"><img class="kind" src="vendors/claude.svg" alt="">eng-123</div>
-                  Fix checkout totals with discounts
-                  <div class="meta"><span class="working"><svg class="spin" aria-hidden="true"><use href="#i-spinner"/></svg> <svg class="ink-only" aria-hidden="true"><use href="#i-hourglass"/></svg> Working</span><span class="tag findings">2 findings</span><time>4m ago</time></div>
-                  <div class="ref"><svg aria-hidden="true"><use href="#i-branch"/></svg> haplydev/eng-123</div>
-                </div><svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
-              </div>
-              <div class="agent waiting">
-                <div class="grow">
-                  <div class="row"><img class="kind pi-logo" src="vendors/pi.svg" alt="">fix-auth</div>
-                  Refresh tokens before they expire
-                  <div class="meta"><span class="blocked"><svg aria-hidden="true"><use href="#i-chat"/></svg> Needs you</span><span class="tag blocked"><svg aria-hidden="true"><use href="#i-clock"/></svg> #408</span><time>9m ago</time></div>
-                  <div class="ref"><svg aria-hidden="true"><use href="#i-branch"/></svg> haplydev/fix-auth</div>
-                </div><svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
-              </div>
-              <div class="agent">
-                <div class="grow">
-                  <div class="row"><img class="kind" src="vendors/codex.svg" alt="">gh-30</div>
-                  Fix login on Safari
-                  <div class="meta"><span class="working"><svg class="spin" aria-hidden="true"><use href="#i-spinner"/></svg> <svg class="ink-only" aria-hidden="true"><use href="#i-hourglass"/></svg> Working</span><time>11m ago</time></div>
-                  <div class="ref"><svg aria-hidden="true"><use href="#i-branch"/></svg> haplydev/gh-30</div>
-                </div><svg class="chevron" aria-hidden="true"><use href="#i-right"/></svg>
-              </div>
-              <div class="agent"><div class="row"><img class="kind" src="vendors/antigravity.svg" alt="">sentry-4x</div></div>
-            </div>
-          </div>
-          <span class="fab"><svg aria-hidden="true"><use href="#i-pen"/></svg></span>
-          <div class="sheet open">
-            <div class="panel">
-              <div class="sheet-head"><b>New work</b><span class="close"><svg aria-hidden="true"><use href="#i-x"/></svg></span></div>
-              <div class="compose">
-                <div class="task">ENG-140</div>
-                <div class="tools"><span class="grow"><svg aria-hidden="true"><use href="#i-repo"/></svg> myapp <svg class="chevron" aria-hidden="true"><use href="#i-down"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-sliders"/></svg></span><span class="icon"><svg aria-hidden="true"><use href="#i-photos"/></svg></span></div>
-                <div class="actions"><span><svg aria-hidden="true"><use href="#i-idea"/></svg> Save draft</span><span class="build">Build</span></div>
-              </div>
-              <div class="quick"><span><svg aria-hidden="true"><use href="#i-issue"/></svg> Issues</span><span><svg aria-hidden="true"><use href="#i-history"/></svg> Reuse</span><span><svg aria-hidden="true"><use href="#i-folder"/></svg> New repo</span></div>
-            </div>
-          </div>
-          </div>
-        </div></div>
-        <figcaption><span class="plate">Start work</span><br>Tap the pen, then Build or Save draft. Filter the list to see just the agents that need you.</figcaption>
+        <div class="phone"><div class="scr"><img class="shot" data-shot="home" src="shots/home-light.webp" width="393" height="852" loading="lazy" alt="The list of agents in the phone app"></div></div>
+        <figcaption><b>See who needs you</b>All agents by repo, and the queue. Filter the list to just the ones that wait for you.</figcaption>
       </figure>
-
       <figure>
-        <div class="phone" aria-hidden="true"><div class="scr pa terminal">
-          <div class="status"><span>9:41</span><svg><use href="#i-status"/></svg></div>
-          <div class="app agent-view">
-            <header><svg class="back" aria-hidden="true"><use href="#i-back"/></svg>
-              <div class="grow">
-                <strong>fix-auth</strong>
-                <div class="meta"><span class="blocked"><svg aria-hidden="true"><use href="#i-chat"/></svg> Needs you</span><span class="tag blocked"><svg aria-hidden="true"><use href="#i-clock"/></svg> #408</span><img class="kind pi-logo" src="vendors/pi.svg" alt=""><span class="path">myapp · haplydev/fix-auth</span></div>
-              </div>
-              <span class="icon ink-only"><svg aria-hidden="true"><use href="#i-refresh"/></svg></span><span class="pr"><svg aria-hidden="true"><use href="#i-pr"/></svg> PR</span>
-            </header>
-<div class="screen"><div><span class="intro"><span class="c-g">⏺</span> I'll refresh the token a minute before it
-  expires, and retry once on a 401.
-
-</span><span class="c-g">⏺</span> <b>Update</b>(src/auth/session.ts)
-  <span class="c-f">⎿</span>  Added 1 line, removed 1 line
-  <span class="c-f">42</span>   const exp = token.expiresAt
-  <span class="c-f">43</span> <span class="c-r">-</span> if (now &gt; exp) {
-  <span class="c-f">43</span> <span class="c-g">+</span> if (now &gt; exp - 60_000) {
-  <span class="c-f">44</span>     await refresh()
-
-<span class="c-p">────────────────────────────────</span>
- <b>Bash command</b>
-
-   pnpm test src/auth
-   <span class="c-f">Run the auth tests</span>
-
- Do you want to proceed?
-<span class="c-p">❯ 1. Yes</span>
-  2. Yes, and don't ask again
-  3. No
-</div></div>
-            <div class="keys">
-              <span>Enter</span><span>Esc</span><span id="key1">1</span><span>2</span><span>3</span><span>↑</span>
-              <span>↓</span><span>Tab</span><span>⇧←</span><span>⇧→</span><span>y</span><span>n</span>
-            </div>
-            <div class="toolbar"><span class="active"><svg aria-hidden="true"><use href="#i-keyboard"/></svg></span><span>/</span><span class="ship"><svg aria-hidden="true"><use href="#i-rocket"/></svg> Ship it</span><span><svg aria-hidden="true"><use href="#i-more"/></svg></span></div>
-            <div class="reply"><span class="icon"><svg aria-hidden="true"><use href="#i-photos"/></svg></span><div class="answer">Answer…<span><svg aria-hidden="true"><use href="#i-up"/></svg></span></div></div>
-          </div>
-        </div></div>
-        <figcaption><span class="plate">Reply</span><br>See the agent's screen. Tap 1 to say yes, or type an answer.</figcaption>
+        <div class="phone"><div class="scr"><img class="shot" data-shot="new" src="shots/new-light.webp" width="393" height="852" loading="lazy" alt="New work in the phone app"></div></div>
+        <figcaption><b>Start work</b>Type or dictate, add photos, and pick the model and machine. Or save it as a draft.</figcaption>
       </figure>
-
       <figure>
-        <div class="phone" aria-hidden="true"><div class="scr lock">
-          <div class="status"><span></span><svg><use href="#i-status"/></svg></div>
-          <div class="time"><div class="dt">Thursday 30 October</div><div class="tm">9:41</div></div>
-          <div class="notes" id="notes">
-            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>now</small></b>fix-auth needs you<br><span>Bash command: pnpm test src/auth</span></div></div>
-            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>4m ago</small></b>eng-123 is done<br><span>Fixed both review findings and committed.</span></div></div>
-            <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>2h ago</small></b>12 changes in 3 repos<br><span>Checkout totals are right with discounts again.</span></div></div>
-          </div>
-          <div class="bars">
-            <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M7 2h10v3H7zm0 4h10l-2 5v9a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-9zm5 6a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8"/></svg>
-            <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2m8 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10"/><circle cx="12" cy="13" r="3.5"/></svg>
-          </div>
-        </div></div>
-        <figcaption><span class="plate">Push</span><br>Get an alert when an agent needs you or finishes. Pause alerts for an hour or until 08:00.</figcaption>
+        <div class="phone"><div class="scr"><img class="shot" data-shot="chat" src="shots/chat-light.webp" width="393" height="852" loading="lazy" alt="The Chat tab of an agent"></div></div>
+        <figcaption><b>Chat with an agent</b>Its answers without the tool calls. See its progress while it works.</figcaption>
+      </figure>
+      <figure>
+        <div class="phone"><div class="scr"><img class="shot" data-shot="terminal" src="shots/terminal-light.webp" width="393" height="852" loading="lazy" alt="The Terminal tab of an agent that asks for permission"></div></div>
+        <figcaption><b>Or use its terminal</b>The real screen, with the keys you need. Tap 1 to say yes.</figcaption>
+      </figure>
+      <figure>
+        <div class="phone"><div class="scr"><img class="shot" data-shot="pr" src="shots/pr-light.webp" width="393" height="852" loading="lazy" alt="A pull request that is ready to merge"></div></div>
+        <figcaption><b>Merge the PR</b>Read it with pictures. Merge when it is ready, or see what it waits for.</figcaption>
+      </figure>
+      <figure>
+        <div class="phone"><div class="scr"><img class="shot" data-shot="loop" src="shots/loop-light.webp" width="393" height="852" loading="lazy" alt="The editor for a loop"></div></div>
+        <figcaption><b>Change a loop</b>Set the schedule, model and limits. Run it once, or pause it.</figcaption>
+      </figure>
+      <figure>
+        <div class="phone"><div class="scr"><img class="shot" data-shot="limits" src="shots/limits-light.webp" width="393" height="852" loading="lazy" alt="Plan limits and merged pull requests"></div></div>
+        <figcaption><b>Check limits and merges</b>How much of your plans you have used, and what was merged today.</figcaption>
+      </figure>
+      <figure>
+        <div class="phone"><div class="scr lock"><div class="notes">
+          <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>now</small></b>fix-auth needs your input<br><span>myapp · haplydev/fix-auth · claude</span></div></div>
+          <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>4m ago</small></b>eng-123 is done<br><span>myapp · haplydev/eng-123 · claude</span></div></div>
+          <div class="nt"><img src="apple-touch-icon.png" alt=""><div class="b"><b>Hagos <small>2h ago</small></b>12 changes in 3 repos<br><span>You keep your cart when you log in, and webhooks run once.</span></div></div>
+        </div></div></div>
+        <figcaption><b>Get an alert</b>When an agent needs you or is done. Pause alerts for an hour or until 08:00.</figcaption>
       </figure>
     </div>
 
     <dl class="dl">
-      <div><dt><span class="lamp amber"></span>New work &amp; photos</dt><dd>The pen opens New work from anywhere on the list, and saved drafts wait at the top. Type or dictate an issue ID, link or prompt and attach screenshots or photos. Pick a repo and use the sliders to choose the harness, model, effort and machine.</dd></div>
+      <div><dt><span class="lamp blue"></span>Share sheet &amp; Siri</dt><dd>Share screenshots, text or a link to Hagos on iPhone or iPad. Check the suggested repo before starting work. Siri Shortcuts work too.</dd></div>
       <div><dt><span class="lamp blue"></span>Issues &amp; new repos</dt><dd>Pick a GitHub issue, add any notes and tap Build. Or create a new repo on your Mac and optionally on GitHub.</dd></div>
-      <div><dt><span class="lamp blue"></span>Keys, replies &amp; slash</dt><dd>Enter, Esc, 1–3, arrows, y/n for permission prompts, photo replies, and a <code>/</code> picker for the agent's slash commands and skills.</dd></div>
-      <div><dt><span class="lamp green"></span>Actions &amp; PR viewer</dt><dd>Ask an agent to ship, rebase, share, merge or destroy. Read the PR as GitHub renders it, with zoomable images, also on private repos. Merge the PR yourself when the checks are green and all work is pushed, or see what it waits for.</dd></div>
-      <div><dt><span class="lamp amber"></span>Loops &amp; cleanup</dt><dd>Check the prompt, last result, cost and next run. Run a template once in any repo. Change a loop's schedule, model and limits for one repo, or a template for all of them, or pause a loop. Clean up merged worktrees across all repos.</dd></div>
-      <div><dt><span class="lamp green"></span>Merged PRs feed</dt><dd>See your newest merged PRs across every repo, so work that auto-merged while you were away is always easy to find.</dd></div>
-      <div><dt><span class="lamp green"></span>Share sheet &amp; Siri</dt><dd>Share screenshots, text or a link to Hagos on iPhone or iPad. Check the suggested repo before starting work. Siri Shortcuts work too.</dd></div>
-      <div><dt><span class="lamp blue"></span>Digest, Ask &amp; Smoke</dt><dd>Read the morning summary with PR screenshots, ask questions about your code, and inspect post-deploy Smoke results.</dd></div>
-      <div><dt><span class="lamp amber"></span>Whole fleet</dt><dd>Watch screens, reply with photos, and start or destroy agents on any machine in your fleet.</dd></div>
+      <div><dt><span class="lamp green"></span>Actions &amp; slash</dt><dd>Ask an agent to ship, rebase, share, merge or destroy. The <code>/</code> button lists its slash commands and skills.</dd></div>
+      <div><dt><span class="lamp amber"></span>Templates &amp; cleanup</dt><dd>Run a loop template once in any repo, or edit it for all of them. Clean up merged worktrees across all repos.</dd></div>
+      <div><dt><span class="lamp green"></span>Digest, Ask &amp; Smoke</dt><dd>Read the morning summary with PR screenshots, ask questions about your code, and inspect post-deploy Smoke results.</dd></div>
+      <div><dt><span class="lamp amber"></span>Whole fleet</dt><dd>Read chats and screens, reply with photos, and start or destroy agents on any machine in your fleet.</dd></div>
     </dl>
 
     <div class="alert"><span class="lamp green"></span><div><b>Only on your tailnet, only for you.</b> The phone app runs behind <code>tailscale serve</code>, never on the public internet. Only your own Tailscale user gets in, and it can only do the things above. Never a shell.</div></div>
@@ -1397,13 +1453,13 @@ Removed <span class="c-d">.worktrees/eng-123</span> and branch <span class="c-p"
   </div>
 </section>
 
-<section id="workflows">
+<section id="loops">
   <div class="wrap">
-    <span class="plate">Workflows, loops and fleet</span>
+    <span class="plate">Loops, plugins and fleet</span>
     <h2>Work that runs while you sleep</h2>
     <p class="sub">Schedule prompts, wire up plugins for every trigger, scale across machines that spin up on demand, and wake up to a summary of what shipped.</p>
     <div class="duo">
-      <div class="box">
+      <div class="box wide">
         <span class="plate" style="align-self:flex-start">Loops</span>
         <h3>Run prompts on a schedule</h3>
         <p>Each run gets a fresh worktree, remembers earlier runs and merged or closed PRs, and destroys itself when there is nothing to do. Add a <code>check</code> command to skip idle runs at zero token cost, start parallel runs with <code>hagos loop run triage 3</code> (each claims its own issue), or turn repeated prompts into loops with <code>hagos loop suggest</code>.</p>
@@ -1422,17 +1478,25 @@ effort      = <span class="s">"high"</span>
 prompt_file = <span class="s">"loops/security-audit.md"</span>
 max_waiting = <span class="n">1</span>   <span class="c"># never two audit PRs open</span></pre>
 <pre class="code"><span class="p">$</span> hagos loop list
-<span class="c">LOOP      SCHEDULE         NEXT    RUNS       TODAY  LAST RESULT</span>
-triage    every 2h         in 42m  1 open PR  $1.20  <span class="s">pr</span>: race in webhook retry, #415
-security  at 02:00 on sat  in 2d   -          -      <span class="n">nothing</span>: no new auth paths</pre>
+<span class="c">LOOP      REPO   SCHEDULE         NEXT    RUNS       TODAY  7 DAYS  LAST RESULT</span>
+triage    myapp  every 2h         in 42m  1 open PR  $1.20  $7.85   <span class="s">pr</span>: race in webhook retry, #415
+security  myapp  at 02:00 on sat  in 16h  -          -      $2.10   <span class="n">nothing</span>: no new auth paths</pre>
       </div>
-      <div class="box">
+      <div class="box wide">
         <span class="plate" style="align-self:flex-start">Fleet, pools &amp; queue</span>
         <h3>Run across machines</h3>
         <p>Add Linux VMs with <code>machine add</code>, or let short-lived machines join themselves with <code>machine invite</code>. When every machine is full, work queues up and auto-scaling pools (Hetzner, Fly, Modal, Docker) boot new machines and tear them down when idle. Work is backed up to origin so <code>hagos resume</code> picks up even if a VM disappears, and <code>account</code> keeps work repos on work machines.</p>
+<div class="codes">
+<div>
 <pre class="code"><span class="p">$</span> hagos machine add dev@vm-1 --group hetzner
 <span class="p">$</span> hagos --on hetzner ENG-123
 <span class="c">→ vm-2 (3/8 agents, load 1.2)</span></pre>
+<pre class="code"><span class="c"># [machines.local] max_working = 3</span>
+<span class="p">$</span> hagos <span class="s">"add dark mode"</span>
+Queued as #4 (3 ahead of it).
+The watch service starts it
+when there is room.</pre>
+</div>
 <pre class="code"><span class="c"># [pools.hetzner] boots VMs when queued work waits</span>
 <span class="p">$</span> hagos list
 <span class="c">MACHINE    NAME       STATUS   REVIEW      COST</span>
@@ -1440,10 +1504,7 @@ local      fix-auth   blocked  needed      $3.10
 vm-1       eng-123    working  2 findings  $0.42
 hetzner-1  eng-131    working  -           $0.18
 vm-2       sentry-4x  done     clean       $1.75</pre>
-<pre class="code"><span class="c"># [machines.local] max_working = 3</span>
-<span class="p">$</span> hagos <span class="s">"add dark mode"</span>
-Queued as #4 (3 ahead of it). The watch service
-starts it when there is room.</pre>
+</div>
       </div>
       <div class="box wide">
         <span class="plate" style="align-self:flex-start">13 built-in plugins</span>
@@ -1462,30 +1523,6 @@ starts it when there is room.</pre>
           <div class="wf-item"><span class="lamp green"></span><span><b>Digest, Ask, Whiteboard &amp; ntfy.</b> Morning summaries with PR screenshots, read-only codebase Q&amp;A, architecture diagrams, and away-mode push alerts.</span></div>
         </div>
       </div>
-      <div class="box">
-        <span class="plate" style="align-self:flex-start">Variants</span>
-        <h3>Try 3 directions side by side</h3>
-        <p>Give the same task to 2–5 agents, each told to take a different approach. While they work they stay local (no push, no PR). When all finish, Hagos starts their apps side by side on <code>variants.&lt;repo&gt;.local</code>. Pick one with a note; the rest are archived and removed.</p>
-<pre class="code"><span class="p">$</span> hagos variants 3 <span class="s">"redesign the pricing page"</span>
-Queued 3 variants of "redesign the pricing page" as redesign-the-pricing-page (#5 #6 #7). The watch service starts them when there is room.
-When all are done, Hagos starts their apps and tells you; pick one on <span class="s">https://variants.myapp.local/redesign-the-pricing-page</span>
-They work with autonomy = local (no push, no PR) until you pick one. hagos variants shows how far they are.
-
-<span class="p">$</span> hagos variants pick redesign-the-pricing-page 2 <span class="s">"add annual toggle, then ship"</span>
-Removing redesign-the-pricing-page-v1
-Removing redesign-the-pricing-page-v3
-Kept redesign-the-pricing-page-v2, and sent your note to claude there.</pre>
-      </div>
-      <div class="box">
-        <span class="plate" style="align-self:flex-start">Cross-repo fanout</span>
-        <h3>One diff, every matching repo</h3>
-        <p>Solved a pattern in one repo? Fan it out to the rest. Hagos queues an agent in each target repo with the original task and its diff as the example, grouped as children so <code>hagos list</code> and <code>hagos wait</code> track them together.</p>
-<pre class="code"><span class="p">$</span> hagos fanout eng-123 --repos billing,mobile,docs
-Queued 3 starts with the change of eng-123 (#8 #9 #10):
-billing, mobile, docs. The watch service starts them when there is room.
-hagos list shows them under eng-123;
-hagos wait --label parent=eng-123 waits for all of them.</pre>
-      </div>
       <div class="box wide">
         <span class="plate" style="align-self:flex-start">Digest &amp; Stats</span>
         <h3>What changed, and whether it held</h3>
@@ -1498,14 +1535,14 @@ days = [<span class="s">"mon"</span>, <span class="s">"tue"</span>, <span class=
 <span class="p">$</span> hagos digest
 Fri 13 Nov 07:00, 12 changes in 3 repos (since Thu 12 Nov 07:00)
 
-<span class="k">**Checkout idempotency, Safari auth and three dependency fixes landed.**</span>
+<span class="k">**You keep your cart when you log in, and webhooks run once.**</span>
 
 <span class="k">## myapp</span>
-- **Checkout refunds (#412)**: added Stripe idempotency keys and fixed double-applied discounts.
-- **Safari session refresh (#408)**: refreshes tokens 60s early and dedupes concurrent 401 retries.
+- **Cart (#410)**: the cart follows you when you log in on a new device.
+- **Dates (#407)**: the new date picker works with the keyboard.
 
 <span class="k">## billing</span>
-- **Webhook retries (#89)**: fanned out idempotency handling from myapp#412.
+- **Webhooks (#89)**: a retry can no longer charge an order twice.
 
 <span class="k">**Often fixed later (last 30 days), so maybe draft PRs only:**</span>
 
@@ -1759,19 +1796,23 @@ function onView(el, fn, threshold = .3) {
   io.observe(el);
 }
 
-// Both previews use the same dashboard. In the first one ENG-123
-// arrives with the workspace, before the reviewer has any findings.
-const hero = $("#heroPhone");
-hero.append($("#phone .pa").cloneNode(true));
-hero.querySelector(".sheet").remove();
-hero.querySelector(".findings").remove();
-hero.querySelector(".arrival time").textContent = "Just now";
-function showArrival(started) {
-  hero.querySelector(".arrival").hidden = !started;
-  hero.querySelector(".total").textContent = started ? 4 : 3;
-  hero.querySelectorAll(".running").forEach(n => n.textContent = started ? 2 : 1);
+// The status bar over each phone screen, and the lock screen's clock and buttons.
+{
+  const status = time => `<div class="status"><span>${time}</span><svg aria-hidden="true"><use href="#i-status"/></svg></div>`;
+  const clock = `<div class="time"><div class="dt">Friday 13 November</div><div class="tm">9:41</div></div>`;
+  const buttons = `<div class="bars" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M7 2h10v3H7zm0 4h10l-2 5v9a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2v-9zm5 6a1.4 1.4 0 1 0 0 2.8 1.4 1.4 0 0 0 0-2.8"/></svg>
+    <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M4 6h3l2-3h6l2 3h3a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2m8 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10"/><circle cx="12" cy="13" r="3.5"/></svg>
+  </div>`;
+  $$(".phone .scr").forEach(screen => {
+    if (screen.matches(".lock")) {
+      screen.insertAdjacentHTML("afterbegin", status("") + clock);
+      screen.insertAdjacentHTML("beforeend", buttons);
+    } else {
+      screen.insertAdjacentHTML("beforeend", status("9:41"));
+    }
+  });
 }
-showArrival(false);
 
 // two screens: the terminal starts an agent, and Herdr's sidebar and the phone pick it up.
 onView($("#screens .stage"), async () => {
@@ -1793,7 +1834,7 @@ onView($("#screens .stage"), async () => {
   const side = $("#heroSide");
   for (;;) {
     side.querySelectorAll(".new").forEach(n => n.remove());
-    showArrival(false);
+    $("#heroPhone").classList.remove("arrived");
     await sleep(500);
     await play(term, lines, {});
     const ws = document.createElement("div");
@@ -1801,11 +1842,66 @@ onView($("#screens .stage"), async () => {
     ws.innerHTML = `<span class="d working"></span>eng-123`;
     side.append(ws);
     await sleep(500);
-    showArrival(true);
+    $("#heroPhone").classList.add("arrived");
     if (calm) return;
     await sleep(6500);
   }
 }, .25);
+
+// Typical workflows: pick one, and it goes through its steps once, until you
+// point at it or pick a step yourself. On a small screen the picture opens
+// under its step, so there it waits for you.
+{
+  const flows = $$(".flow"), tabs = $$(".flow-tabs button");
+  const wide = matchMedia("(min-width: 1001px)");
+  let walk = {};
+
+  function openStep(flow, i) {
+    [...flow.children].forEach((li, k) => {
+      li.classList.toggle("on", k === i);
+      li.querySelector("button").setAttribute("aria-expanded", k === i);
+    });
+  }
+
+  async function walkThrough(flow) {
+    walk.stop = true;
+    const mine = walk = {};
+    if (calm) return;
+    for (let i = 1; i < flow.children.length; i++) {
+      await sleep(4500);
+      if (mine.stop || !wide.matches) return;
+      openStep(flow, i);
+    }
+  }
+
+  flows.forEach(flow => {
+    // The line from each step to the next: straight on the same side, a
+    // curve when the work changes hands.
+    const steps = [...flow.children], side = li => li.matches(".you") ? 0 : 100;
+    steps.slice(0, -1).forEach((li, i) => {
+      const from = side(li), to = side(steps[i + 1]);
+      li.querySelector("button").insertAdjacentHTML("afterbegin", `<svg class="rail" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M${from} 0C${from} 60 ${to} 40 ${to} 100"/></svg>`);
+    });
+
+    flow.addEventListener("pointerenter", () => walk.stop = true);
+    flow.addEventListener("focusin", () => walk.stop = true);
+    flow.addEventListener("click", e => {
+      const li = e.target.closest("button")?.parentElement;
+      if (!li) return;
+      walk.stop = true;
+      openStep(flow, steps.indexOf(li));
+      if (!wide.matches) li.scrollIntoView({ block: "nearest" });
+    });
+  });
+
+  tabs.forEach((tab, i) => tab.addEventListener("click", () => {
+    tabs.forEach(t => t.setAttribute("aria-pressed", t === tab));
+    flows.forEach((flow, k) => flow.hidden = k !== i);
+    openStep(flows[i], 0);
+    walkThrough(flows[i]);
+  }));
+  onView(flows[0], () => { if (!walk.stop && !flows[0].hidden) walkThrough(flows[0]); });
+}
 
 // how it works: pick a task, watch the steps.
 const TASKS = [
@@ -1872,7 +1968,8 @@ const SHOW = {
       ["", 20],
       [`Cost at API prices, all sessions in each worktree: $6.15 total`, 300],
       ["$ hagos next", 200],
-      [`→ fix-auth <span class="c-b">needs you</span>: Bash command: pnpm test src/auth`, 100],
+      [`fix-auth <span class="c-b">needs your input</span> · Refresh tokens`, 60],
+      [`1 more waiting. Run hagos next again for the next one.`, 100],
     ],
     h: "Every agent, every repo",
     p: "One row per running agent, with what it works on, its review state, what it cost and which ports it listens on right now.",
@@ -2052,41 +2149,20 @@ onView($("#talkTerm"), () => {
   play($("#talkTerm"), [...lines.map(l => [l, l.startsWith('<span class="you">') ? 500 : 260]), () => token.stop = true], token);
 });
 
-// phone: the pen opens the New work sheet, a task types in, Build closes it,
-// the 1 key gets pressed and a notification drops in. In E Ink the sheet stays open.
-onView($("#phone"), async () => {
-  const sheet = $("#phone .sheet"), box = $("#phone .task"), fab = $("#phone .fab"), build = $("#phone .build");
-  const key = $("#key1"), notes = $("#notes"), ink = $("#eink");
-  const tasks = ["ENG-140", "https://sentry.io/issues/4821…", "Make the empty state friendlier", "#52"];
-  if (calm) return;
-  const press = async el => { el.classList.add("hit"); await sleep(220); el.classList.remove("hit"); };
-  const themes = $("#phone .themes");
-  themes.addEventListener("change", () => {
-    if (ink.checked) { box.textContent = tasks[0]; sheet.classList.add("open"); }
-  });
-  for (let n = 0; ; n++) {
-    if (ink.checked) await new Promise(resolve => themes.addEventListener("change", resolve, { once: true }));
-    sheet.classList.remove("open");
-    await sleep(1400);
-    if (ink.checked) continue;
-    box.textContent = "";
-    await press(fab);
-    sheet.classList.add("open");
-    await sleep(500);
-    const t = tasks[n % tasks.length];
-    for (let i = 1; i <= t.length && !ink.checked; i++) { box.textContent = t.slice(0, i); await sleep(55); }
-    await sleep(1100);
-    if (ink.checked) continue;
-    await press(build);
-    if (ink.checked) continue;
-    sheet.classList.remove("open");
-    await sleep(600);
-    await press(key);
-    const first = notes.firstElementChild;
-    first.classList.remove("in"); void first.offsetWidth; first.classList.add("in");
-    await sleep(2400);
-  }
-}, .15);
+// phone: the theme changes all pictures, and the arrows scroll the strip.
+{
+  const strip = $(".strip"), themes = $(".themes");
+  const setTheme = () => {
+    const theme = themes.querySelector(":checked").id;
+    $$(".strip [data-shot]").forEach(img => img.src = `shots/${img.dataset.shot}-${theme}.webp`);
+  };
+  themes.addEventListener("change", setTheme);
+  setTheme(); // a reload can keep the theme you picked
+  $$(".strip-nav button").forEach((b, i) => b.addEventListener("click", () => {
+    const step = strip.querySelector("figure:nth-child(2)").offsetLeft - strip.querySelector("figure").offsetLeft;
+    strip.scrollBy({ left: (i ? 2 : -2) * step, behavior: calm ? "auto" : "smooth" });
+  }));
+}
 </script>
 <script defer data-website-id="5f2637b9-ebd8-4b02-a935-50bb683381f6" src="/analytics.js"></script>
 </body>
