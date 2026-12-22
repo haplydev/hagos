@@ -111,6 +111,12 @@ phone-shots:
 	@test -x "$(CHROME)" || { echo "Chrome not found at $(CHROME); set CHROME to your Chrome binary"; exit 1; }
 	CHROME="$(CHROME)" node assets/phone-shots/shoot.mjs
 
+# The App Store's screenshots (ios/fastlane/screenshots), made the same way,
+# with a frame and a caption. The metadata lane uploads them.
+store-shots:
+	@test -x "$(CHROME)" || { echo "Chrome not found at $(CHROME); set CHROME to your Chrome binary"; exit 1; }
+	CHROME="$(CHROME)" node assets/phone-shots/store.mjs
+
 # The Mac app (mac/): a menu bar app for new work, replies and status. It
 # goes to ~/Applications/Hagos.app. Needs Swift with the macOS 26 SDK or newer
 # (Xcode or the Command Line Tools; mac/sdk.sh picks the SDK).
@@ -136,4 +142,4 @@ ios-test:
 icons:
 	CHROME="$(CHROME)" assets/icons.sh
 
-.PHONY: install dist release-extras release-app release-snapshot sync test check fmt og-image phone-shots icons mac mac-test ios ios-test
+.PHONY: install dist release-extras release-app release-snapshot sync test check fmt og-image phone-shots store-shots icons mac mac-test ios ios-test

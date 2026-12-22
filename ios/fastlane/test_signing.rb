@@ -66,7 +66,10 @@ raise "Forced renewal could replace a shared certificate" unless calls.first[:re
 uploads = []
 lanes.define_singleton_method(:upload_to_app_store) do |**options|
   # Unknown or wrongly typed options fail here as they would in deliver.
-  FastlaneCore::Configuration.create(Deliver::Options.available_options, options.reject { |k, _| k == :api_key })
+  # Actions run from ios/, and some options check that their file is there.
+  Dir.chdir("..") do
+    FastlaneCore::Configuration.create(Deliver::Options.available_options, options.reject { |k, _| k == :api_key })
+  end
   uploads << options
 end
 ENV["APP_STORE_CONNECT_P8_PATH"] = "/unused.p8"
@@ -77,14 +80,28 @@ Dir.chdir("fastlane") do
   build = project[/CURRENT_PROJECT_VERSION = (.+);/, 1]
   lanes.runner.execute(:metadata, :ios)
   lanes.runner.execute(:review, :ios)
-  meta, review = uploads
-  raise "Expected two uploads, got #{uploads.size}" unless uploads.size == 2
+  lanes.runner.execute(:metadata, :ios, { version: "9.8.7" })
+  meta, review, early = uploads
+  raise "Expected three uploads, got #{uploads.size}" unless uploads.size == 3
+  raise "metadata did not take the version it got" unless early[:app_version] == "9.8.7" && early[:submit_for_review] == false
+
+  begin
+    lanes.runner.execute(:metadata, :ios, { version: "next" })
+  rescue FastlaneCore::Interface::FastlaneError => e
+    raise unless e.message.include?("not like 1.2.3")
+  else
+    raise "metadata took a version that is not one"
+  end
+
   raise "Unexpected version #{meta[:app_version]}" unless meta[:app_version] == version && review[:app_version] == version
   raise "metadata must not pick or submit a build" unless meta[:build_number].nil? && meta[:submit_for_review] == false
   raise "review must submit build #{build}" unless review[:build_number] == build && review[:submit_for_review] == true
   raise "A release must wait for a person" unless uploads.all? { |u| u[:automatic_release] == false && u[:skip_binary_upload] }
   shots = !Dir.glob("screenshots/*/*.{png,jpg,jpeg}").empty?
   raise "Screenshots step does not match fastlane/screenshots" unless uploads.all? { |u| u[:skip_screenshots] == !shots }
+
+  JSON.parse(File.read("rating.json"))
+  raise "metadata/copyright.txt is empty" if File.read("metadata/copyright.txt").strip.empty?
   %w[name subtitle description keywords privacy_url support_url].each do |field|
     text = File.read("metadata/en-US/#{field}.txt").strip
     raise "metadata/en-US/#{field}.txt is empty" if text.empty?
