@@ -309,7 +309,7 @@ max_per_hour = 10     # the most agents it starts in an hour; the default
 | The same on an issue an agent works on | The comment goes to that agent. When it is busy, the bot tries again for a day |
 | `@my-bot` on a PR | Nothing starts, and you get a notification. Comments on an agent's PR go to it with `hagos feedback` |
 
-- **Who may ask.** Only you (`gh`'s login), unless `allow` or `allow_write` lets in more. For an assignment it counts who made it. Other people get no answer. What they wrote goes to the watch log only as "may not start work".
+- **Who may ask.** Only you (`gh`'s login), unless `allow` or `allow_write` lets in more. For an assignment it counts who made it, and for a text someone else edited, both people. Other people get no answer. What they wrote goes to the watch log only as "may not start work".
 - **What counts as a mention.** The name as a word of its own. Not in code, in quoted lines or in HTML comments, and not in what an agent posted as you (`<!-- hagos:reply -->`).
 - **Only what comes after it starts.** What people asked before the plugin's first round starts nothing. A Mac that slept catches up when it wakes.
 - **Once.** Each comment and assignment starts once, also after an edit or a restart. An issue assigned and mentioned at the same time gets one agent. An issue with work in a worktree or in the queue gets no second one, also not from [inbox](#inbox).

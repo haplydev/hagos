@@ -241,6 +241,7 @@ type issue struct {
 	URL       string    `json:"url"`
 	CreatedAt time.Time `json:"createdAt"`
 	Author    *actor    `json:"author"` // nil for a deleted account
+	Editor    *actor    `json:"editor"` // who changed Body last; nil for nobody
 	Assignees struct {
 		Nodes []actor `json:"nodes"`
 	} `json:"assignees"`
@@ -266,6 +267,7 @@ type comment struct {
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"createdAt"`
 	Author    *actor    `json:"author"`
+	Editor    *actor    `json:"editor"`
 }
 
 const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
@@ -276,16 +278,17 @@ const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
       ... on Issue {
         id fullDatabaseId number title body state url createdAt
         author { login }
+        editor { login }
         assignees(first: 20) { nodes { login } }
         timelineItems(last: 20, itemTypes: [ASSIGNED_EVENT]) {
           nodes { ... on AssignedEvent { id createdAt actor { login } assignee { ... on User { login } } } }
         }
-        comments(last: 100) { nodes { id fullDatabaseId url body createdAt author { login } } }
+        comments(last: 100) { nodes { id fullDatabaseId url body createdAt author { login } editor { login } } }
       }
       ... on PullRequest {
         id fullDatabaseId number title state url createdAt
         author { login }
-        comments(last: 100) { nodes { id fullDatabaseId url body createdAt author { login } } }
+        comments(last: 100) { nodes { id fullDatabaseId url body createdAt author { login } editor { login } } }
       }
     }
   }

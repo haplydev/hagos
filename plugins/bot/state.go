@@ -36,8 +36,15 @@ type state struct {
 }
 
 type started struct {
-	Issue string    `json:"issue"` // lower-case owner/name#N
-	At    time.Time `json:"at"`
+	Issue   string    `json:"issue"`   // lower-case owner/name#N
+	Request string    `json:"request"` // its ID
+	At      time.Time `json:"at"`
+}
+
+// failed tells whether event heard that it could not start.
+func (s started) failed() bool {
+	req, err := loadRequest(s.Request)
+	return err == nil && req != nil && slices.Contains(req.Told, toldFailed)
 }
 
 // ask is one thing someone asked the bot: a comment or an issue text with a
@@ -47,6 +54,7 @@ type ask struct {
 	Issue  string    `json:"issue"` // owner/name#N, as GitHub writes it
 	Title  string    `json:"title"`
 	Author string    `json:"author"`
+	Editor string    `json:"editor,omitempty"` // who changed the text last, when that is someone else
 	At     time.Time `json:"at"`
 	URL    string    `json:"url"`
 	Text   string    `json:"text,omitempty"` // what they wrote; "" for an assignment
@@ -147,9 +155,14 @@ type request struct {
 	Split   bool   `json:"split,omitempty"`
 	Comment bool   `json:"comment,omitempty"` // the repo's autonomy lets the bot comment
 	Asks    []ask  `json:"asks"`
-	// Told is the answers event has given (rocket, failed).
+	// Told is the answers event has given.
 	Told []string `json:"told,omitempty"`
 }
+
+const (
+	toldReady  = "ready"
+	toldFailed = "failed"
+)
 
 // requestURLPrefix is the link a start line has. Hagos asks resolve about
 // it. hagos.invalid cannot exist, so nobody else's link looks like it.

@@ -48,10 +48,10 @@ func handleEvent(ctx context.Context, w *world, cfg config, in io.Reader, log io
 		return err // not ours, or too old
 	}
 
-	content, answer := rocket, "rocket"
+	content, answer := rocket, toldReady
 	switch {
 	case ev.Type == "failed":
-		content, answer = confused, "failed"
+		content, answer = confused, toldFailed
 	case ev.Type == "pr" && !req.Split, ev.Type == "done" && req.Split:
 	default:
 		return nil

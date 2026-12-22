@@ -471,6 +471,23 @@ func TestWhoMayAsk(t *testing.T) {
 	}
 }
 
+func TestCommentSomeoneElseEdited(t *testing.T) {
+	for editor, want := range map[string]int{"hanse": 1, "alice": 1, "mallory": 0} {
+		t.Run(editor, func(t *testing.T) {
+			const cfg = `{"login": "my-bot", "allow": ["alice"]}`
+			f := newFake(t)
+			is := f.issue(12)
+			f.first(cfg)
+
+			f.says(12, 77, "hanse", "@my-bot fix this")
+			is.Comments.Nodes[0].Editor = &actor{editor}
+			if starts, _, _ := f.round(cfg); len(starts) != want {
+				t.Errorf("starts = %+v, want %d", starts, want)
+			}
+		})
+	}
+}
+
 func TestAnAgentsCommentIsNoRequest(t *testing.T) {
 	f := newFake(t)
 	f.issue(12)
@@ -507,6 +524,7 @@ func TestRefusals(t *testing.T) {
 		{"a split without autonomy", botConfig, "draft", "@my-bot split", false, "needs `pr`", true},
 		{"closed", botConfig, "pr", "@my-bot fix", true, "issue is closed", true},
 		{"closed, and may not comment", botConfig, "local", "@my-bot fix", true, "issue is closed", false},
+		{"not one of repos, and may not comment", `{"login": "my-bot", "repos": ["other"]}`, "local", "@my-bot fix", false, "not set up", false},
 		{"not one of repos", `{"login": "my-bot", "repos": ["other"]}`, "pr", "@my-bot fix", false, "not set up", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -871,6 +889,19 @@ func TestFailedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.wantPosts("CONFUSED C_77")
+}
+
+func TestAskAgainRightAfterAFailedStart(t *testing.T) {
+	f := newFake(t)
+	if err := answered(t, f, "@my-bot fix", `{"type":"failed","start":"https://hagos.invalid/bot/c77"}`); err != nil {
+		t.Fatal(err)
+	}
+
+	f.now = f.now.Add(time.Minute)
+	f.says(12, 78, "hanse", "@my-bot try again")
+	if starts, _, log := f.round(botConfig); len(starts) != 1 {
+		t.Errorf("starts = %+v\n%s", starts, log)
+	}
 }
 
 func TestEventTriesAgainOnlyWhenItHelps(t *testing.T) {

@@ -232,6 +232,10 @@ func (r *round) read(ctx context.Context, t thread) error {
 		}
 
 		ok, err := r.allowed(ctx, ownerName, a.Author)
+		if ok && a.Editor != "" {
+			// Who can push can edit your comments: then the words are theirs.
+			ok, err = r.allowed(ctx, ownerName, a.Editor)
+		}
 		if err != nil {
 			return err
 		}
@@ -257,6 +261,8 @@ func (a ask) what() string {
 	switch {
 	case a.Text == "":
 		return "@" + a.Author + " assigned it to the bot"
+	case a.Editor != "":
+		return "@" + a.Author + " mentioned the bot, in words @" + a.Editor + " edited"
 	case a.Split:
 		return "@" + a.Author + " asked for a split"
 	}
@@ -272,20 +278,23 @@ func asksIn(is *issue, ownerName, login string) []ask {
 	isBot := func(a *actor) bool { return a != nil && strings.EqualFold(a.Login, login) }
 
 	var asks []ask
-	add := func(id, node, url, body string, author *actor, at time.Time) {
+	add := func(id, node, url, body string, author, editor *actor, at time.Time) {
 		rest, ok := mentions(body, login)
 		if !ok || author == nil || isBot(author) || strings.Contains(body, replyMark) {
 			return
 		}
 		a := base
 		a.ID, a.Node, a.URL, a.Text, a.Author, a.At, a.Split = id, node, url, body, author.Login, at, isSplit(rest)
+		if editor != nil && !strings.EqualFold(editor.Login, author.Login) {
+			a.Editor = editor.Login
+		}
 		asks = append(asks, a)
 	}
 	if is.Type == "Issue" {
-		add("i"+is.ID, is.Node, is.URL, is.Body, is.Author, is.CreatedAt)
+		add("i"+is.ID, is.Node, is.URL, is.Body, is.Author, is.Editor, is.CreatedAt)
 	}
 	for _, c := range is.Comments.Nodes {
-		add("c"+c.ID, c.Node, c.URL, c.Body, c.Author, c.CreatedAt)
+		add("c"+c.ID, c.Node, c.URL, c.Body, c.Author, c.Editor, c.CreatedAt)
 	}
 
 	if slices.ContainsFunc(is.Assignees.Nodes, func(a actor) bool { return isBot(&a) }) {
@@ -373,7 +382,7 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 
 	switch {
 	case !known || !r.cfg.watches(x, gh):
-		return r.refuse(ctx, asks, true, "I can't work in this repo: it is not set up on the machine that runs me.")
+		return r.refuse(ctx, asks, !known || x.allows("draft"), "I can't work in this repo: it is not set up on the machine that runs me.")
 	case last.Closed:
 		return r.refuse(ctx, asks, x.allows("draft"), "This issue is closed. Open it again, then ask me in a new comment.")
 	case first.Split && !x.allows("pr"):
@@ -390,7 +399,7 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 		return r.handOver(ctx, asks, has.Worktree)
 	case has.Queued:
 		return r.wait(asks, "the work on it is in the queue")
-	case slices.ContainsFunc(r.st.Starts, func(s started) bool { return s.Issue == key && now.Sub(s.At) < starting }):
+	case slices.ContainsFunc(r.st.Starts, func(s started) bool { return s.Issue == key && now.Sub(s.At) < starting && !s.failed() }):
 		return r.wait(asks, "the work on it is starting")
 	}
 	return r.start(ctx, asks, x)
@@ -494,7 +503,7 @@ func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 	}
 	r.st.drop(asks)
 	r.st.Full = false
-	r.st.Starts = append(r.st.Starts, started{Issue: strings.ToLower(first.Issue), At: now})
+	r.st.Starts = append(r.st.Starts, started{Issue: strings.ToLower(first.Issue), Request: req.ID, At: now})
 	if err := r.st.save(); err != nil {
 		return err
 	}
