@@ -43,11 +43,18 @@ func TestMessages(t *testing.T) {
 	}
 	agents := []mux.Agent{
 		{PaneID: "w1:p1", Kind: "claude", AgentStatus: "done", Cwd: dir, TerminalID: "term_a", CompletionSeq: 3},
-		{PaneID: "w2:p1", Kind: "codex", AgentStatus: "working", Cwd: dir},
+		{PaneID: "w2:p1", Kind: "codex", AgentStatus: "done", Cwd: dir, TerminalID: "term_b", CompletionSeq: 1},
+		{PaneID: "w3:p1", Kind: "claude", AgentStatus: "done", Cwd: dir, TerminalID: "term_c", CompletionSeq: 2},
+		{PaneID: "w4:p1", Kind: "claude", AgentStatus: "done", Cwd: dir, TerminalID: "term_d", CompletionSeq: 5},
 	}
 	rm := New(Deps{Mux: screenMux{agents: &agents}, Messages: func(ag mux.Agent) ([]Message, int, bool) {
-		if ag.Kind == "codex" {
+		switch ag.PaneID {
+		case "w2:p1":
 			return nil, 0, false
+		case "w3:p1":
+			return nil, 0, true // no log yet
+		case "w4:p1":
+			return []Message{{From: "agent", Text: "Done."}, {From: "you", Text: "and the docs?"}}, 0, true
 		}
 		return []Message{
 			{From: "you", Text: PhotoPrompt("like this", []string{".hagos/uploads/a.png"})},
@@ -78,11 +85,19 @@ func TestMessages(t *testing.T) {
 	}
 
 	code, out = get("w2:p1")
-	if code != http.StatusOK || out["unsupported"] != true || out["status"] != "working" {
+	if code != http.StatusOK || out["unsupported"] != true || out["status"] != "done" {
 		t.Errorf("codex: %d %v, want unsupported", code, out)
 	}
 	if list, ok := out["messages"].([]any); !ok || len(list) != 0 {
 		t.Errorf("codex messages = %v, want []", out["messages"])
+	}
+
+	// Chat shows no reply of these, so the app must not mark one as seen:
+	// Codex (above), no log yet, and your message after the agent's last.
+	for _, pane := range []string{"w2:p1", "w3:p1", "w4:p1"} {
+		if _, out := get(pane); out["reply"] != nil {
+			t.Errorf("%s: reply %v, want none: Chat does not show it", pane, out["reply"])
+		}
 	}
 
 	if code, _ := get("w9:p1"); code != http.StatusNotFound {

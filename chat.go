@@ -38,8 +38,10 @@ type chatLog struct {
 	end   int64  // read up to here
 	tail  []byte // the last bytes before end
 	first string // the first prompt: tells a reviewer's log
-	msgs  []phone.Message
-	more  int // older messages left out of msgs
+	// author: first was checked, and it is not a reviewer's log.
+	author bool
+	msgs   []phone.Message
+	more   int // older messages left out of msgs
 	// lastID is the id of the agent's last message, so that its next
 	// block joins it.
 	lastID string
@@ -56,8 +58,10 @@ var (
 
 // chatMessages are the messages in the newest session log of the agent of
 // kind in dir that has any, skipping reviewers' logs (isReviewerSession).
-// readable is false when Hagos can not read kind's logs (Codex).
-func chatMessages(kind, dir, review string) (msgs []phone.Message, more int, readable bool) {
+// review gives the repo's reviewMark. It is slow (it reads the repo's
+// config), so it is only called for a log not checked before, and at most
+// once. readable is false when Hagos can not read kind's logs (Codex).
+func chatMessages(kind, dir string, review func() string) (msgs []phone.Message, more int, readable bool) {
 	hooks := hooksFor(kind)
 	if hooks.logs == nil || hooks.chat == nil {
 		return nil, 0, false
@@ -77,16 +81,23 @@ func chatMessages(kind, dir, review string) (msgs []phone.Message, more int, rea
 		clear(chatReviews)
 	}
 
+	mark, marked := "", false
 	tried := 0
 	for _, path := range newestLogs(hooks.logs(dir, false), time.Time{}) {
 		if chatReviews[path] {
 			continue
 		}
 		c := readChat(path, hooks.chat)
-		if c.first != "" && isReviewerSession(c.first, review, dir) {
-			chatReviews[path] = true
-			delete(chatLogs, path)
-			continue
+		if c.first != "" && !c.author {
+			if !marked {
+				mark, marked = review(), true
+			}
+			if isReviewerSession(c.first, mark, dir) {
+				chatReviews[path] = true
+				delete(chatLogs, path)
+				continue
+			}
+			c.author = true
 		}
 		if len(c.msgs) > 0 {
 			return slices.Clone(c.msgs), c.more, true

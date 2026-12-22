@@ -334,7 +334,14 @@ export function Terminal({
   useSeen(pane, chat, active && !under && mode === 'chat');
 
   const view = mode === 'chat' ? chat : screen;
-  const stopped = gone || view.error?.status === 404;
+  // The hub and its machines answer 404 "that agent is gone" for an agent
+  // that stopped. A machine with an older Hagos has no GET messages, and
+  // answers 404 or 405 with other words: Chat says so, the agent goes on.
+  const noChat =
+    mode === 'chat' &&
+    [404, 405].includes(chat.error?.status ?? 0) &&
+    !chat.error!.message.includes('agent is gone');
+  const stopped = gone || (view.error?.status === 404 && !noChat);
   const status = view.data?.status || agent?.status || 'unknown';
 
   // keep: the tab you chose. The notes in Chat open Terminal only for now.
@@ -431,6 +438,8 @@ export function Terminal({
         <ChatView
           pane={pane}
           chat={chat.data}
+          missing={noChat ? chat.error!.message : undefined}
+          machine={agent?.machine}
           loading={!stopped}
           status={status}
           stick={stick}
@@ -448,7 +457,7 @@ export function Terminal({
           zoom={setZoom}
         />
       )}
-      {view.error && !stopped && (
+      {view.error && !stopped && !noChat && (
         <button id="note" onClick={() => view.refresh()}>
           {view.error.message} · Retrying
         </button>

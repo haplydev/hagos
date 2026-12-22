@@ -49,6 +49,9 @@ func chatLine(role, id, text string) string {
 	return fmt.Sprintf(`{"type":%q,"timestamp":"2026-12-22T10:00:00Z","message":{"id":%q,"role":%q,"content":[{"type":"text","text":%q}]}}`+"\n", role, id, role, text)
 }
 
+// noMark is a repo whose review prompt is too short to tell.
+func noMark() string { return "" }
+
 func chatTexts(msgs []phone.Message) string {
 	var out []string
 	for _, m := range msgs {
@@ -61,7 +64,14 @@ func chatTexts(msgs []phone.Message) string {
 // log that is not a reviewer's, without the harness's own notes.
 func TestChatMessages(t *testing.T) {
 	wt, logDir := chatEnv(t)
-	review := reviewMark(config.Default())
+	// The repo's review prompt, which the hub's config does not have.
+	cfg := config.Default()
+	cfg.Prompts = map[string]string{"review": "Check this branch carefully: {branch}"}
+	looked := 0
+	review := func() string {
+		looked++
+		return reviewMark(cfg)
+	}
 
 	if msgs, _, readable := chatMessages("codex", wt, review); readable || msgs != nil {
 		t.Errorf("codex: %v %v, want not readable", msgs, readable)
@@ -83,10 +93,14 @@ func TestChatMessages(t *testing.T) {
 		`{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"}}`+"\n"+
 		chatLine("user", "", "<command-name>/cost</command-name>")+
 		chatLine("user", "", "thanks"))
-	// Newer, but a reviewer's, and one with no messages yet.
+	// Newer, but reviewers' (one from a prompt file, one with the repo's
+	// review prompt typed), and one with no messages yet.
 	writeChatLog(t, filepath.Join(logDir, "review.jsonl"), 0, ""+
 		chatLine("user", "", "Your task is in .hagos/prompt-review-eng-1-0a1b2c3d.md. Read it and do what it says.")+
 		chatLine("assistant", "r1", "No findings."))
+	writeChatLog(t, filepath.Join(logDir, "typed-review.jsonl"), 0, ""+
+		chatLine("user", "", "Check this branch carefully: you/eng-1")+
+		chatLine("assistant", "r2", "Two findings."))
 	writeChatLog(t, filepath.Join(logDir, "empty.jsonl"), 0, `{"type":"summary","summary":"x"}`+"\n")
 
 	msgs, more, readable := chatMessages("claude", wt, review)
@@ -96,6 +110,13 @@ func TestChatMessages(t *testing.T) {
 	}
 	if !msgs[0].At.IsZero() || !msgs[1].At.Equal(time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)) {
 		t.Errorf("times = %v, %v; want none, then the log's", msgs[0].At, msgs[1].At)
+	}
+
+	// The next poll knows which logs are whose: the repo's config is not
+	// read again.
+	chatMessages("claude", wt, review)
+	if looked != 1 {
+		t.Errorf("the review mark was looked up %d times, want once", looked)
 	}
 
 	// Many review rounds since: their logs are read once, and the author's
@@ -110,8 +131,8 @@ func TestChatMessages(t *testing.T) {
 	chatMu.Lock()
 	reviews, kept := len(chatReviews), chatLogs[filepath.Join(logDir, "review.jsonl")]
 	chatMu.Unlock()
-	if reviews != chatTried+3 || kept != nil {
-		t.Errorf("%d reviewers' logs remembered, want %d, and their messages not kept (%v)", reviews, chatTried+3, kept)
+	if reviews != chatTried+4 || kept != nil {
+		t.Errorf("%d reviewers' logs remembered, want %d, and their messages not kept (%v)", reviews, chatTried+4, kept)
 	}
 
 	// The slice is the caller's: changing it changes nothing kept.
@@ -131,7 +152,7 @@ func TestChatMessagesGrow(t *testing.T) {
 	writeChatLog(t, path, time.Minute, first)
 	read := func() string {
 		t.Helper()
-		msgs, _, _ := chatMessages("claude", wt, "")
+		msgs, _, _ := chatMessages("claude", wt, noMark)
 		return chatTexts(msgs)
 	}
 
@@ -210,7 +231,7 @@ func TestChatMessagesLimits(t *testing.T) {
 	log.WriteString(chatLine("assistant", "m1", "and these are left out"))
 	writeChatLog(t, filepath.Join(logDir, "s1.jsonl"), 0, log.String())
 
-	msgs, more, _ := chatMessages("claude", wt, "")
+	msgs, more, _ := chatMessages("claude", wt, noMark)
 	if len(msgs) != chatMax || more != 6 || msgs[0].Text != "prompt 6" {
 		t.Fatalf("%d messages, %d more, first %q; want %d, 6, prompt 6", len(msgs), more, msgs[0].Text, chatMax)
 	}
@@ -239,7 +260,7 @@ func TestChatMessagesAgy(t *testing.T) {
 		`{"step_index":3,"type":"PLANNER_RESPONSE","created_at":"2026-12-22T10:00:09Z","content":"Fixed."}`,
 	}, nil)
 
-	msgs, _, readable := chatMessages("agy", wt, "")
+	msgs, _, readable := chatMessages("agy", wt, noMark)
 	want := "you: fix the totals | agent: Let me check the totals. | agent: Fixed."
 	if got := chatTexts(msgs); got != want || !readable {
 		t.Errorf("messages = %q, %v; want %q", got, readable, want)

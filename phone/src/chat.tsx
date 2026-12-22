@@ -168,6 +168,8 @@ const Bubble = memo(function Bubble({
 export function ChatView({
   pane,
   chat,
+  missing,
+  machine,
   loading,
   status,
   stick,
@@ -177,6 +179,10 @@ export function ChatView({
 }: {
   pane: string;
   chat?: Chat;
+  // Why the hub has no messages for this agent, when it does not know
+  // GET messages (an older Hagos on the agent's machine).
+  missing?: string;
+  machine?: string;
   loading: boolean;
   status: string;
   stick: boolean;
@@ -196,14 +202,26 @@ export function ChatView({
   // The thread's size changes too when the working dots come and go.
   useStickToEnd(view, stick, messages, thread);
 
+  const show = (
+    <button className="link" onClick={terminal}>
+      <LuTerminal /> Show the terminal
+    </button>
+  );
   let body: ReactNode;
-  if (chat?.unsupported) {
+  if (missing !== undefined) {
     body = (
       <p className="placeholder">
-        Hagos can’t read this agent’s messages.{' '}
-        <button className="link" onClick={terminal}>
-          <LuTerminal /> Show the terminal
-        </button>
+        Can’t show this agent’s messages: {missing}
+        {machine &&
+          ` If ${machine} runs an older Hagos, run hagos machine sync ${machine} on the Mac.`}
+        {show}
+      </p>
+    );
+  } else if (chat?.unsupported) {
+    body = (
+      <p className="placeholder">
+        Hagos can’t read this agent’s messages.
+        {show}
       </p>
     );
   } else if (!messages) {
@@ -248,7 +266,7 @@ export function ChatView({
       >
         <div className="thread" ref={thread}>
           {body}
-          {status === 'working' && !chat?.unsupported && (
+          {status === 'working' && !chat?.unsupported && !missing && (
             <div className="typing" role="status" aria-label="Working">
               <span />
               <span />

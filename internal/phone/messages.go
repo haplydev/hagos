@@ -25,7 +25,8 @@ type Message struct {
 // handleMessages answers {"status", "messages", "more"}: the agent's
 // messages, oldest first, and how many older ones were left out.
 // "unsupported" is true when Hagos can not read the logs of the agent's
-// harness (Codex). "reply" is as in GET screen.
+// harness (Codex). "reply" is as in GET screen, but only when the last
+// message is the agent's, so Chat shows the reply the app marks as seen.
 func (rm *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	ag, ok := rm.agentFor(r.PathValue("pane"))
 	if !ok {
@@ -62,7 +63,8 @@ func (rm *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	if !readable {
 		ans["unsupported"] = true
 	}
-	if reply := ag.Reply(); ag.AgentStatus == "done" && reply != "" {
+	answered := readable && len(msgs) > 0 && msgs[len(msgs)-1].From == "agent"
+	if reply := ag.Reply(); ag.AgentStatus == "done" && reply != "" && answered {
 		ans["reply"] = reply
 	}
 	writeJSON(w, ans)

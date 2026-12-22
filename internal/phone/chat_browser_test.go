@@ -16,11 +16,15 @@ let chatAnswer = {status: "done", reply: "term_a:7", more: 3, messages: [
   "<img src=x onerror=window.pwned=6>",
   null,
 ]};
+// An error answer for GET messages, when set: {status, text}.
+let chatFail;
+agent.machine = "vm-1";
 const stubFetch = window.fetch;
 window.fetch = async (path, opts) => {
   if (path.endsWith("/screen")) asked.screen++;
   if (path.endsWith("/messages")) {
     asked.messages++;
+    if (chatFail) return new Response(chatFail.text, {status: chatFail.status});
     return new Response(JSON.stringify(chatAnswer));
   }
   return stubFetch(path, opts);
@@ -94,5 +98,21 @@ func TestChatTab(t *testing.T) {
     location.hash = agent;
     await until(() => $("#messages .bubble.agent")?.textContent === "On it.", "Chat when opened again");
     check($(".typing"), "no working dots");
+
+    // A machine with an older Hagos has no GET messages: Chat says so, and
+    // the agent is not taken for stopped.
+    const sub = () => $("#agentView .sub").textContent;
+    chatFail = {status: 404, text: "404 page not found\n"};
+    await until(() => $("#messages .placeholder")?.textContent.includes("run hagos machine sync vm-1 on the Mac"), "the older Hagos note");
+    check(!sub().includes("stopped") && !$("#msg").disabled && !$("#note") && !$(".typing"), "an older machine made the agent look stopped: " + sub());
+    chatFail = {status: 405, text: "Method Not Allowed"};
+    await wait(2600);
+    await until(() => $("#messages .placeholder")?.textContent.includes("Method Not Allowed"), "the note for a 405");
+    check(!sub().includes("stopped"), "a 405 made the agent look stopped");
+
+    // The hub's own 404 for an agent that is gone stops it.
+    chatFail = {status: 404, text: "that agent is gone\n"};
+    await wait(2600);
+    await until(() => sub() === "This agent has stopped." && $("#msg").disabled, "a gone agent stopped");
 `+mobileEnd, "--window-size=390,844")
 }
