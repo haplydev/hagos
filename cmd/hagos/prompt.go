@@ -279,7 +279,9 @@ type logMessage struct {
 // Claude Code writes {"type":"assistant","message":{...}}, one line per
 // content block with the same message id; Pi writes
 // {"type":"message","message":{...}}. Both have message.role and
-// message.content, and a timestamp. A log it can not open has no messages.
+// message.content, and a timestamp. Other records can have a message too:
+// Claude Code's api-request-blob is a copy of what it sent to the API. A log
+// it can not open has no messages.
 func readLog(path string, f func(logMessage)) {
 	readLogFrom(path, 0, f)
 }
@@ -291,6 +293,7 @@ func readLogFrom(path string, from int64, f func(logMessage)) int64 {
 	return readLogLines(path, from, func(line []byte) {
 		if bytes.Contains(line, []byte(`"assistant"`)) || bytes.Contains(line, []byte(`"user"`)) {
 			var e struct {
+				Type      string `json:"type"`
 				Sidechain bool   `json:"isSidechain"`
 				Meta      bool   `json:"isMeta"`
 				Summary   bool   `json:"isCompactSummary"`
@@ -301,7 +304,7 @@ func readLogFrom(path string, from int64, f func(logMessage)) int64 {
 					Content json.RawMessage `json:"content"`
 				} `json:"message"`
 			}
-			if json.Unmarshal(line, &e) == nil {
+			if json.Unmarshal(line, &e) == nil && slices.Contains([]string{"user", "assistant", "message"}, e.Type) {
 				if text := contentText(e.Message.Content); text != "" && !e.Sidechain {
 					at, _ := time.Parse(time.RFC3339, e.Timestamp)
 					f(logMessage{role: e.Message.Role, id: e.Message.ID, text: text, meta: e.Meta || e.Summary, at: at})

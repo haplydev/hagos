@@ -160,6 +160,9 @@ func (rm *Server) handlePR(w http.ResponseWriter, r *http.Request) {
 // as in hagos upload's old links, which name a commit.
 var repoFileLink = regexp.MustCompile(`\b(src|href)="https://(?:github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)|raw\.githubusercontent\.com/([\w.-]+/[\w.-]+))/([^/"?#]+)/([^"?#]+)(?:\?raw=true)?"`)
 
+// repoFileURL is the same link on its own.
+var repoFileURL = regexp.MustCompile(`^https://(?:github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)|raw\.githubusercontent\.com/([\w.-]+/[\w.-]+))/([^/"?#]+)/([^"?#]+)(?:\?raw=true)?$`)
+
 // ProxyRepoFiles points the links to images in repo slug at base, which
 // serves them from the Mac. Other links stay as they are.
 func ProxyRepoFiles(body, slug, base string) string {
@@ -210,7 +213,11 @@ func (rm *Server) handlePRFile(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ref, path := r.URL.Query().Get("ref"), r.URL.Query().Get("path")
+	sendRepoFile(w, r, slug, r.URL.Query().Get("ref"), r.URL.Query().Get("path"))
+}
+
+// sendRepoFile sends the image path at ref in the repo slug on GitHub.
+func sendRepoFile(w http.ResponseWriter, r *http.Request, slug, ref, path string) {
 	if ref == "" || path == "" || strings.HasPrefix(path, "/") || strings.Contains("/"+path+"/", "/../") {
 		http.Error(w, "send ?ref=&path=", http.StatusBadRequest)
 		return

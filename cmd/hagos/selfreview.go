@@ -56,11 +56,14 @@ Last, after your last commit, write {self_review_file}: one short line per point
 
 Also add to {learned_file} what you had to find out about this repo that the next agent should know (how to run or test something, where a thing lives, a trap you fell in), one line each. Leave out what CLAUDE.md, AGENTS.md or the README already say. Nothing new: add nothing. Do not commit it.`
 
+// selfReviewNote is how selfReviewTaskNote starts (see splitTask).
+const selfReviewNote = "Reviewers often find these problems in agents' changes."
+
 // selfReviewTaskNote goes at the end of the task prompt: the bar to work
 // to, not only to check at the end. ship tells whether the agent is told
 // to run hagos ship, which asks for the self review.
 func selfReviewTaskNote(ship bool) string {
-	note := "\n\nReviewers often find these problems in agents' changes. Work to this list from the start, not only at the end"
+	note := "\n\n" + selfReviewNote + " Work to this list from the start, not only at the end"
 	if ship {
 		note += "; before the PR opens, hagos ship asks you to check your change against it again"
 	}

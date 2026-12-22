@@ -154,3 +154,101 @@ func TestChatProgress(t *testing.T) {
     await until(() => !details.open && !$("#latest"), "back at the answer");
 `+mobileEnd, "--window-size=390,844")
 }
+
+// Prompts Hagos wrote are cards, and the task is your bubble with Hagos'
+// notes folded. What a card holds stays inert, and a kind the app does not
+// know is a plain bubble.
+func TestChatCards(t *testing.T) {
+	testMobilePage(t, mobileStub+chatStub, mobileHelpers+`
+    localStorage.setItem("agentMode", "chat");
+    const pr = "https://github.com/you/myapp/pull/412";
+    chatAnswer = {status: "working", messages: [
+      {from: "you", text: "Fix **it**\n\nCommit messages must not", shots: ["a.png"], card: {kind: "task", text: "Fix **it**"}},
+      {from: "agent", text: "Done."},
+      {from: "you", text: "People left comments", card: {kind: "feedback", url: pr, base: "main", more: 2, items: [
+        {title: "src/a.ts:3 <img src=x onerror=window.pwned=1>", text: "Why twice? ".repeat(60), url: "javascript:window.pwned=2"},
+        {title: "Comment by @bob", text: "short", url: pr + "#issuecomment-1"},
+        null, "x", {title: {t: 1}, text: 7},
+      ]}},
+      {from: "you", text: "A reviewer looked", card: {kind: "review", items: [{title: "Off by one", severity: "high", where: "a.go:1"}]}},
+      {from: "you", text: "from a newer Hagos", card: {kind: "constructor"}},
+      {from: "you", text: "odd", card: "x"},
+      {from: "agent", text: "not a card", card: {kind: "review"}},
+    ]};
+    location.hash = "#a/" + encodeURIComponent("w1:p1@mac");
+    await until(() => $(".promptCard"), "cards");
+
+    const task = $(".bubble.you");
+    check(task.querySelector(".text").textContent === "Fix it" && task.querySelector(".shots img"), "task: " + task.innerHTML);
+    const notes = task.querySelector("details");
+    check(!notes.open && notes.textContent === "Instructions from HagosCommit messages must not", "notes: " + notes.textContent);
+
+    const cards = [...document.querySelectorAll(".promptCard")];
+    check(cards.map(c => c.querySelector("h3").textContent).join() === "5 PR comments and merge conflicts with main · #412,1 review finding", "titles: " + cards.map(c => c.querySelector("h3").textContent));
+    const links = [...cards[0].querySelectorAll("a")].map(a => a.getAttribute("href"));
+    check(links.join() === pr + "," + pr + "#issuecomment-1", "links: " + links);
+    check(cards[0].querySelector("h4").textContent.includes("<img src=x"), "a title is not text");
+    check(cards[0].querySelector("li.cut").textContent === "2 more are not shown.", "no count of the rest");
+    check(cards[0].querySelector("details").textContent.endsWith("People left comments"), "no instructions");
+    check(cards[1].querySelector(".severity.high") && cards[1].querySelector(".where").textContent === "a.go:1", "finding: " + cards[1].innerHTML);
+    check(window.pwned === undefined && !$("#messages [onerror]"), "pwned " + window.pwned);
+
+    // A long comment opens in place.
+    check(cards[0].querySelectorAll("li button").length === 1, "which comments fold");
+    await click(".promptCard li button");
+    check(!cards[0].querySelector(".short") && cards[0].querySelector("li button").textContent === "Show less", "not all of the comment");
+
+    const plain = [...document.querySelectorAll(".bubble > .text")].map(b => b.textContent);
+    check(plain.join() === "Fix it,Done.,from a newer Hagos,odd,not a card", "bubbles: " + plain);
+`+mobileEnd, "--window-size=390,844")
+}
+
+// Pictures, video, tables and links in a message. What is on another site
+// waits for a tap, so a message can not tell that site anything by itself.
+func TestChatMedia(t *testing.T) {
+	testMobilePage(t, mobileStub+chatStub+`<script>
+const fetched = [];
+const chatFetch = window.fetch;
+window.fetch = async (path, opts) => {
+  if (!path.includes("/media?")) return chatFetch(path, opts);
+  fetched.push(path);
+  return path.includes("dead") ? new Response("gone", {status: 502}) : new Response(new Blob(["x"], {type: "video/mp4"}));
+};
+</script>`, mobileHelpers+`
+    localStorage.setItem("agentMode", "chat");
+    const asset = "https://github.com/user-attachments/assets/";
+    const hub = src => "api/agents/w1%3Ap1%40mac/media?src=" + encodeURIComponent(src);
+    chatAnswer = {status: "idle", messages: [
+      {from: "agent", text: "Look: ![the page](" + asset + "0a1b) and\n<img width=\"9\" alt=\"b\" src=\"" + asset + "0c\" />\n![shot](.hagos/shot.png)"},
+      {from: "agent", text: "![x](https://evil.dev/x.png?secret) ![js](javascript:window.pwned=1) ![d](data:text/html,x.png) [docs](https://ok.dev/a) [bad](javascript:window.pwned=2)"},
+      {from: "agent", text: asset + "beef\n" + asset + "dead"},
+      {from: "agent", text: "Before\n| A | B |\n|---|:-:|\n| **1** | a\\|b |\n| <img src=x onerror=window.pwned=3> |\nAfter | not | a table"},
+      {from: "agent", text: "`+"```"+`\n| A |\n|---|\n![x](a.png)\n`+"```"+`"},
+    ]};
+    location.hash = "#a/" + encodeURIComponent("w1:p1@mac");
+    await until(() => $("#messages table"), "a table");
+    const [pics, others, files, table, code] = document.querySelectorAll(".bubble");
+
+    // Before anything loads or fails.
+    const srcs = html => [...html.matchAll(/<img[^>]* src="([^"]*)"/g)].map(m => m[1]);
+    check(srcs(pics.innerHTML).join() === [asset + "0a1b", asset + "0c", ".hagos/shot.png"].map(hub).join(), "pictures: " + pics.innerHTML);
+    check(!others.querySelector("img") && others.querySelector(".showMedia").textContent === "Show x from evil.dev", "another site: " + others.innerHTML);
+    check([...others.querySelectorAll("a")].map(a => a.href + a.textContent).join() === "https://ok.dev/adocs", "links: " + others.innerHTML);
+    check(others.textContent.includes("![js](javascript:window.pwned=1)") && others.textContent.includes("[bad](javascript:"), "a bad link is not text: " + others.textContent);
+    await click(".bubble .showMedia");
+    await until(() => !others.querySelector(".showMedia"), "the picture after a tap");
+
+    check(!fetched.length, "an attachment loaded without a tap");
+    const [video, dead] = files.querySelectorAll(".showMedia");
+    video.click();
+    dead.click();
+    await until(() => files.querySelector("video") && files.querySelector(".noMedia"), "a video, and a note for the one that is gone");
+    check(files.querySelector("video").src.startsWith("blob:") && files.querySelector(".noMedia a").href === asset + "dead", "files: " + files.innerHTML);
+    check(fetched.join() === hub(asset + "beef") + "," + hub(asset + "dead"), "fetched: " + fetched);
+
+    check([...table.querySelectorAll("th,td")].map(c => c.textContent).join() === "A,B,1,a|b,<img src=x onerror=window.pwned=3>,", "cells: " + table.innerHTML);
+    check(table.querySelector("td strong") && table.textContent.startsWith("Before") && table.textContent.endsWith("After | not | a table"), "around the table: " + table.textContent);
+    check(code.querySelector("pre code").textContent === "| A |\n|---|\n![x](a.png)" && !code.querySelector("table,img,.media"), "code: " + code.innerHTML);
+    check(window.pwned === undefined, "pwned " + window.pwned);
+`+mobileEnd, "--window-size=390,844")
+}

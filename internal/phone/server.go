@@ -287,6 +287,7 @@ func (rm *Server) Mux() *http.ServeMux {
 	m.HandleFunc("GET /api/agents/{pane}/messages", rm.onMachine(rm.handleMessages, fixed("messages")))
 	m.HandleFunc("GET /api/agents/{pane}/pr", rm.onMachine(rm.handlePR, fixed("pr")))
 	m.HandleFunc("GET /api/agents/{pane}/pr/file", rm.onMachine(rm.handlePRFile, fixed("pr/file")))
+	m.HandleFunc("GET /api/agents/{pane}/media", rm.onMachine(rm.handleMedia, fixed("media")))
 	if rm.deps.MergeLook != nil && rm.deps.Merge != nil {
 		m.HandleFunc("GET /api/agents/{pane}/merge", rm.onMachine(rm.handleMergeState, fixed("merge")))
 		m.HandleFunc("POST /api/agents/{pane}/merge", rm.onMachine(rm.handleMerge, fixed("merge")))

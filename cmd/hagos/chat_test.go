@@ -27,8 +27,10 @@ func chatEnv(t *testing.T) (wt, logDir string) {
 
 	wt = filepath.Join(home, "dev", "myapp", ".worktrees", "eng-1")
 	logDir = usage.ClaudeLogDir(wt)
-	if err := os.MkdirAll(logDir, 0o755); err != nil {
-		t.Fatal(err)
+	for _, dir := range []string{wt, logDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	return wt, logDir
 }
@@ -90,6 +92,8 @@ func TestChatMessages(t *testing.T) {
 	writeChatLog(t, filepath.Join(logDir, "old.jsonl"), time.Hour, chatLine("user", "", "an old session"))
 	writeChatLog(t, filepath.Join(logDir, "s1.jsonl"), time.Minute, ""+
 		`{"type":"user","message":{"role":"user","content":"fix the login<system-reminder>notes</system-reminder>"}}`+"\n"+
+		`{"type":"api-request-blob","hash":"1","message":{"role":"user","content":"fix the login"}}`+"\n"+
+		`{"type":"api-request-blob","hash":"2","message":{"role":"user","content":[{"type":"tool_result","content":"ok"},{"type":"text","text":"Tool loaded."}]}}`+"\n"+
 		chatLine("assistant", "m1", "Looking.")+
 		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","name":"Bash"}]}}`+"\n"+
 		chatLine("assistant", "m1", "Found it.")+

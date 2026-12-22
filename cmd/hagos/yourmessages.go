@@ -77,9 +77,38 @@ func agyLogPrompts(path string) []logPrompt {
 // systemReminder is a note Claude Code adds to a message you typed.
 var systemReminder = regexp.MustCompile(`(?s)<system-reminder>.*?</system-reminder>`)
 
+// pasteOpen starts text that Claude Code logs as pasted. A prompt that
+// Herdr types counts as pasted when it is long.
+var pasteOpen = regexp.MustCompile(`<pasted_content id="([^"\n]*)">\n?`)
+
+// unwrapPastes is text without the tags Claude Code puts around what was
+// pasted: <pasted_content id="5fd2">, a line break, the text, a line break
+// and </pasted_content id="5fd2">. A tag without its end stays.
+func unwrapPastes(text string) string {
+	var b strings.Builder
+	for {
+		m := pasteOpen.FindStringSubmatchIndex(text)
+		if m == nil {
+			break
+		}
+		end := `</pasted_content id="` + text[m[2]:m[3]] + `">`
+		pasted, rest, ok := strings.Cut(text[m[1]:], end)
+		if !ok {
+			b.WriteString(text[:m[1]])
+			text = text[m[1]:]
+			continue
+		}
+		b.WriteString(text[:m[0]])
+		b.WriteString(strings.TrimSuffix(pasted, "\n"))
+		text = rest
+	}
+	b.WriteString(text)
+	return b.String()
+}
+
 // typedText is the part of a prompt you typed, or "" when the harness wrote
 // all of it: a note that a background task is done, or that you stopped
-// the agent.
+// the agent. It has no tags around what you pasted.
 func typedText(text string) string {
 	text = strings.TrimSpace(systemReminder.ReplaceAllString(text, ""))
 	for _, p := range []string{"<task-notification>", "<task-id>", "[Request interrupted by user"} {
@@ -87,7 +116,7 @@ func typedText(text string) string {
 			return ""
 		}
 	}
-	return text
+	return strings.TrimSpace(unwrapPastes(text))
 }
 
 // yourMessages are the messages you wrote to the agent of worktree, oldest

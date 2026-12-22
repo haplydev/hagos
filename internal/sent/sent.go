@@ -125,6 +125,18 @@ func Hashes(worktree string) map[string]bool {
 	return out
 }
 
+// Sources says which part of Hagos sent each prompt in worktree's list
+// (FromStart, ...), by the prompt's hash.
+func Sources(worktree string) map[string]string {
+	out := map[string]string{}
+	each(worktree, func(e Entry) {
+		if e.SHA256 != "" {
+			out[e.SHA256] = e.From
+		}
+	})
+	return out
+}
+
 // each calls f with each entry in worktree's list, in order. Lines that are
 // not an entry are skipped.
 func each(worktree string, f func(Entry)) {

@@ -49,6 +49,7 @@ func TestMessages(t *testing.T) {
 		{PaneID: "w5:p1", Kind: "codex", AgentStatus: "done", Cwd: dir, TerminalID: "term_e", CompletionSeq: 4},
 	}
 	finished := false
+	cached := []string{"gone.png", "a.png"}
 	rm := New(Deps{Mux: screenMux{agents: &agents}, Messages: func(ag mux.Agent) ([]Message, int, bool) {
 		switch ag.PaneID {
 		case "w2:p1":
@@ -65,6 +66,7 @@ func TestMessages(t *testing.T) {
 			return []Message{{From: "agent", Text: "Done."}, {From: "you", Text: "and the docs?"}}, 0, true
 		}
 		return []Message{
+			{From: "you", Text: "task and notes", Shots: cached, Card: &Card{Kind: CardTask, Text: "task"}},
 			{From: "you", Text: PhotoPrompt("like this", []string{".hagos/uploads/a.png"})},
 			{From: "you", Text: PhotoPrompt("", []string{".hagos/uploads/a.png", ".hagos/uploads/gone.png"})},
 			{From: "agent", Text: PhotoPrompt("not yours", []string{".hagos/uploads/a.png"})},
@@ -84,12 +86,17 @@ func TestMessages(t *testing.T) {
 		t.Fatalf("claude: %d %v", code, out)
 	}
 	msgs, _ := json.Marshal(out["messages"])
-	want := `[{"from":"you","shots":["a.png"],"text":"like this"},` +
+	// A card keeps its text, and only the photos that are there.
+	want := `[{"card":{"kind":"task","text":"task"},"from":"you","shots":["a.png"],"text":"task and notes"},` +
+		`{"from":"you","shots":["a.png"],"text":"like this"},` +
 		// One photo is gone: the note stays, so you see what was sent.
 		`{"from":"you","text":"Photos from the phone, look at them: .hagos/uploads/a.png .hagos/uploads/gone.png"},` +
 		`{"from":"agent","text":"not yours (Photo from the phone, look at it: .hagos/uploads/a.png)"}]`
 	if string(msgs) != want {
 		t.Errorf("messages = %s\nwant %s", msgs, want)
+	}
+	if !slices.Equal(cached, []string{"gone.png", "a.png"}) {
+		t.Errorf("the cached photo names changed: %q", cached)
 	}
 
 	code, out = get("w2:p1")
