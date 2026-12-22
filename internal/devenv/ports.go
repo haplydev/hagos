@@ -296,7 +296,7 @@ func parseLsofCwds(out []byte) map[string]string {
 	return cwds
 }
 
-// listeners finds the processes listening on TCP ports and their working
+// Listeners finds the processes listening on TCP ports and their working
 // folders. netstat finds the listeners quickly; lsof then only looks up the
 // working folders of those processes. partial is true when the list may
 // leave out other users' and root's listeners.
