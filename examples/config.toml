@@ -67,7 +67,7 @@
 #
 # [machines.vm-1]                 # hagos machine add writes this. Use [machines.local] for this machine
 # target = "me@vm-1"              # the ssh target (default: the one `herdr machine list` has for this label)
-# session = "work"                # the herdr session there (default: the default one)
+# session = "work"                # the herdr session there (default: without target, the one `herdr machine list` has; else the default one)
 # group = "hetzner"               # --on hetzner picks the least busy of the group
 # account = "personal"            # the Claude account it uses; machine sync gives it that account's tokens
 # max_agents = 8                  # all agents, including idle and done
@@ -100,7 +100,7 @@
 # ship = "draft"                  # true (default: a ready PR), draft, or false (a report, no PR)
 # backoff = true                  # run less often while runs find nothing
 # check = "gh issue list --label bug --json number --jq length | grep -qv '^0$'"  # before each run, in the primary checkout: not exit 0 (or over 1m) skips it
-# on = true                       # turns on a loop from <repo>/hagos.toml; false turns one off
+# on = true                       # default true for a loop with a table in this file, also when <repo>/hagos.toml defines it; false turns it off
 #
 # Four of the plugins, each turned on by its table. docs/plugins.md has all of them, with all keys.
 #
@@ -128,7 +128,7 @@
 # PORT = 3000
 #
 # [prompts]                       # your own text for a prompt. Next to its own placeholders, a prompt can use the ones at
-#                                 # the top of this file: new work all of them; review, self_review and pr not {n} and ports
+#                                 # the top of this file: new work all of them; review, self_review, pr and board not {n} and ports
 #                                 # - new work: linear, sentry, github, issue (Linear or Sentry), link, or a plugin's name
 #                                 #   like slack: {id}, {notes}. github also {issue_command}, a plugin also {context_file}
 #                                 # - prompt (work you describe yourself): {notes}, which it must have
