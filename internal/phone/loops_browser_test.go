@@ -139,6 +139,7 @@ window.fetch = async (path,opts) => {
     check(!$("#edit-model"),"the model of codex stays with claude-code");
     await input("#edit-harness","codex");
     check($("#edit-model").value==="","the dropped model came back");
+    check($("#edit-model option").textContent==="Default (opus)","codex is the repo's harness: "+$("#edit-model option").textContent);
     await click("#editSheet .close");
     await until(()=>!$("#editSheet"),"editor closed");
 

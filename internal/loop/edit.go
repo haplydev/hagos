@@ -496,17 +496,22 @@ func EditTemplate(name string, values Values) (string, error) {
 	return fmt.Sprintf("Saved %s: %s", config.Tilde(path), l.Schedule()), nil
 }
 
-// RemoveTemplate deletes template name, unless a loop in defs reads it:
-// its runs would have no prompt.
-func RemoveTemplate(name string, defs []Def) (string, error) {
+// RemoveTemplate deletes template name, unless a loop reads it: its runs
+// would have no prompt. defs lists the loops; it runs after the lock, so a
+// loop added just before counts.
+func RemoveTemplate(name string, defs func() ([]Def, []error)) (string, error) {
 	if err := CheckName(name); err != nil {
 		return "", err
 	}
-	if users := TemplateUsers(name, defs); len(users) > 0 {
-		return "", fmt.Errorf("%s uses template %s: remove that loop first", strings.Join(users, ", "), name)
-	}
 	homeMu.Lock()
 	defer homeMu.Unlock()
+	all, errs := defs()
+	if len(errs) > 0 {
+		return "", fmt.Errorf("cannot tell if a loop uses template %s, so it stays: %w", name, errors.Join(errs...))
+	}
+	if users := TemplateUsers(name, all); len(users) > 0 {
+		return "", fmt.Errorf("%s uses template %s: remove that loop first", strings.Join(users, ", "), name)
+	}
 	path := TemplatePath(name)
 	if err := os.Remove(path); err != nil {
 		if os.IsNotExist(err) {

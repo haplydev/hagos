@@ -2,6 +2,7 @@ package loop
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,6 +109,7 @@ func TestEditKeys(t *testing.T) {
 	if l.Harness != "codex" || l.Model != "opus" || l.Ship != "draft" || l.Backoff || l.MaxWaiting != 1 || l.Check != "true" {
 		t.Errorf("set: %+v\n%s", l, read(path))
 	}
+
 	if _, err := Edit(r, "ux", values(t, `{"ship": false, "model": "gpt-5", "check": ""}`)); err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +124,7 @@ func TestEditKeys(t *testing.T) {
 	if read(path) != before || read(path+".bak") != bak {
 		t.Errorf("not put back:\n%s\n.bak:\n%s", read(path), read(path+".bak"))
 	}
+
 	if _, err := Edit(r, "ux", values(t, `{"prompt": "Mine."}`)); err == nil || !strings.Contains(err.Error(), "ux.md") {
 		t.Errorf("prompt over a prompt file: %v", err)
 	}
@@ -262,19 +265,27 @@ func TestRemoveTemplate(t *testing.T) {
 		t.Errorf("users = %v", users)
 	}
 
-	if _, err := RemoveTemplate("ux", defs); err == nil || !strings.Contains(err.Error(), "app/ux") {
+	list := func(defs []Def, errs ...error) func() ([]Def, []error) {
+		return func() ([]Def, []error) { return defs, errs }
+	}
+
+	if _, err := RemoveTemplate("ux", list(defs)); err == nil || !strings.Contains(err.Error(), "app/ux") {
 		t.Errorf("in use: %v", err)
 	}
-	if _, err := os.Stat(TemplatePath("ux")); err != nil {
-		t.Fatal("removed a template in use")
+	if _, err := RemoveTemplate("ux", list(nil, errors.New("other: bad config"))); err == nil || !strings.Contains(err.Error(), "other: bad config") {
+		t.Errorf("a repo that does not load: %v", err)
 	}
-	if _, err := RemoveTemplate("ux", nil); err != nil {
+	if _, err := os.Stat(TemplatePath("ux")); err != nil {
+		t.Fatal("removed a template that may be in use")
+	}
+
+	if _, err := RemoveTemplate("ux", list(nil)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(TemplatePath("ux")); !os.IsNotExist(err) {
 		t.Error("not removed")
 	}
-	if _, err := RemoveTemplate("ux", nil); err == nil || !strings.Contains(err.Error(), "no template") {
+	if _, err := RemoveTemplate("ux", list(nil)); err == nil || !strings.Contains(err.Error(), "no template") {
 		t.Errorf("twice: %v", err)
 	}
 }

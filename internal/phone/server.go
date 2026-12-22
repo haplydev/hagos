@@ -741,7 +741,11 @@ func (rm *Server) handleTemplateEdit(w http.ResponseWriter, r *http.Request) {
 
 // handleTemplateRemove deletes a template that no loop uses.
 func (rm *Server) handleTemplateRemove(w http.ResponseWriter, r *http.Request) {
-	msg, err := loop.RemoveTemplate(r.PathValue("name"), rm.templateDefs())
+	msg, err := loop.RemoveTemplate(r.PathValue("name"), func() ([]loop.Def, []error) {
+		rm.loopsMu.Lock()
+		defer rm.loopsMu.Unlock()
+		return rm.finder.Defs(nil)
+	})
 	rm.templateChanged()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

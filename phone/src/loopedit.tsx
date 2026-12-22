@@ -239,14 +239,13 @@ function EditForm({
   }
 
   // The harness the loop runs with, for its models and efforts.
-  const harness =
-    form.harness || text(inh.harness) || s.repo_harness || state.harness;
+  const inhHarness = text(inh.harness) || s.repo_harness || state.harness;
+  const harness = form.harness || inhHarness;
   const { models = [], efforts = [] } = state.choices?.[harness] || {};
   // A model or effort the new harness does not have would not work with
   // it: it goes.
   function pickHarness(_: Plain, value: string) {
-    const h = value || text(inh.harness) || s.repo_harness || state.harness;
-    const c = state.choices?.[h];
+    const c = state.choices?.[value || inhHarness];
     setForm((f) => ({
       ...f,
       harness: value,
@@ -277,6 +276,8 @@ function EditForm({
       )}
     </Select>
   );
+  // The model and effort it inherits are for the harness it inherits.
+  const ownHarness = harness !== inhHarness;
   const same = (items: string[]) => items.map((i): [string, string] => [i, i]);
   const or = (v: unknown, none: string) =>
     text(v) ? `Default (${text(v)})` : none;
@@ -359,12 +360,17 @@ function EditForm({
             same(state.kinds),
           )}
         {(!!models.length || !!form.model) &&
-          pick('model', 'Model', or(inh.model, 'Default model'), same(models))}
+          pick(
+            'model',
+            'Model',
+            or(ownHarness ? undefined : inh.model, 'Default model'),
+            same(models),
+          )}
         {(!!efforts.length || !!form.effort) &&
           pick(
             'effort',
             'Effort',
-            or(inh.effort, 'Default effort'),
+            or(ownHarness ? undefined : inh.effort, 'Default effort'),
             same(efforts),
           )}
         {(!!state.machines.length || !!form.machine) &&
