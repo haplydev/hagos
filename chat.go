@@ -18,10 +18,11 @@ import (
 // is read on from where the last read stopped.
 
 const (
-	chatMax     = 200  // messages the app gets: the newest
-	chatTextMax = 8000 // characters of one message the app gets: its start
-	chatTried   = 8    // newest logs looked at for one with messages
-	chatLogsMax = 24   // logs kept read
+	chatMax        = 200  // messages the app gets: the newest
+	chatTextMax    = 8000 // characters of one message the app gets: its start
+	chatTried      = 8    // newest logs read for one with messages, reviewers' not counted
+	chatReviewsMax = 500  // reviewers' logs remembered
+	chatLogsMax    = 24   // logs kept read
 	// chatKeep is how long a log stays read after the app last asked for
 	// it. A log that is gone (the worktree was removed) goes then too.
 	chatKeep = 10 * time.Minute
@@ -48,6 +49,9 @@ type chatLog struct {
 var (
 	chatMu   sync.Mutex
 	chatLogs = map[string]*chatLog{}
+	// chatReviews are the logs found to be a reviewer's. They stay one, so
+	// they are not read again.
+	chatReviews = map[string]bool{}
 )
 
 // chatMessages are the messages in the newest session log of the agent of
@@ -69,13 +73,27 @@ func chatMessages(kind, dir, review string) (msgs []phone.Message, more int, rea
 			delete(chatLogs, p)
 		}
 	}
-	logs := newestLogs(hooks.logs(dir, false), time.Time{})
-	for _, path := range logs[:min(len(logs), chatTried)] {
-		c := readChat(path, hooks.chat)
-		if len(c.msgs) == 0 || isReviewerSession(c.first, review, dir) {
+	if len(chatReviews) > chatReviewsMax {
+		clear(chatReviews)
+	}
+
+	tried := 0
+	for _, path := range newestLogs(hooks.logs(dir, false), time.Time{}) {
+		if chatReviews[path] {
 			continue
 		}
-		return slices.Clone(c.msgs), c.more, true
+		c := readChat(path, hooks.chat)
+		if c.first != "" && isReviewerSession(c.first, review, dir) {
+			chatReviews[path] = true
+			delete(chatLogs, path)
+			continue
+		}
+		if len(c.msgs) > 0 {
+			return slices.Clone(c.msgs), c.more, true
+		}
+		if tried++; tried == chatTried {
+			break
+		}
 	}
 	return nil, 0, true
 }

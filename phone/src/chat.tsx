@@ -195,6 +195,7 @@ export function ChatView({
     Number.isSafeInteger(chat?.more) && chat!.more! > 0 ? chat!.more! : 0;
   // The thread's size changes too when the working dots come and go.
   useStickToEnd(view, stick, messages, thread);
+
   let body: ReactNode;
   if (chat?.unsupported) {
     body = (

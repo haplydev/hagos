@@ -21,7 +21,7 @@ func chatEnv(t *testing.T) (wt, logDir string) {
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	chatMu.Lock()
-	chatLogs = map[string]*chatLog{}
+	chatLogs, chatReviews = map[string]*chatLog{}, map[string]bool{}
 	chatMu.Unlock()
 
 	wt = filepath.Join(home, "dev", "myapp", ".worktrees", "eng-1")
@@ -96,6 +96,22 @@ func TestChatMessages(t *testing.T) {
 	}
 	if !msgs[0].At.IsZero() || !msgs[1].At.Equal(time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)) {
 		t.Errorf("times = %v, %v; want none, then the log's", msgs[0].At, msgs[1].At)
+	}
+
+	// Many review rounds since: their logs are read once, and the author's
+	// log is still found.
+	for i := range chatTried + 2 {
+		writeChatLog(t, filepath.Join(logDir, fmt.Sprintf("review-%d.jsonl", i)), 0,
+			chatLine("user", "", fmt.Sprintf("Your task is in .hagos/prompt-review-eng-1-%08d.md. Read it and do what it says.", i)))
+	}
+	if again, _, _ := chatMessages("claude", wt, review); chatTexts(again) != want {
+		t.Errorf("after %d reviews = %q", chatTried+2, chatTexts(again))
+	}
+	chatMu.Lock()
+	reviews, kept := len(chatReviews), chatLogs[filepath.Join(logDir, "review.jsonl")]
+	chatMu.Unlock()
+	if reviews != chatTried+3 || kept != nil {
+		t.Errorf("%d reviewers' logs remembered, want %d, and their messages not kept (%v)", reviews, chatTried+3, kept)
 	}
 
 	// The slice is the caller's: changing it changes nothing kept.
@@ -212,7 +228,7 @@ func TestChatMessagesAgy(t *testing.T) {
 	wt := filepath.Join(home, "dev", "app")
 	os.MkdirAll(wt, 0o755)
 	chatMu.Lock()
-	chatLogs = map[string]*chatLog{}
+	chatLogs, chatReviews = map[string]*chatLog{}, map[string]bool{}
 	chatMu.Unlock()
 
 	writeAgyConv(t, home, "conv-1", wt, "Totals", time.Now(), []string{

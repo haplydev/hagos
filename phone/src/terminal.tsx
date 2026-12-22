@@ -301,6 +301,7 @@ export function Terminal({
   const [zoom, setZoom] = useState<Picture>();
   const [stick, setStick] = useState(true);
   const active = useVisible() && !gone;
+
   const screen = useAgentPoll(
     screens,
     pane,
@@ -331,6 +332,7 @@ export function Terminal({
   );
   useSeen(pane, screen, active && !under && mode === 'terminal');
   useSeen(pane, chat, active && !under && mode === 'chat');
+
   const view = mode === 'chat' ? chat : screen;
   const stopped = gone || view.error?.status === 404;
   const status = view.data?.status || agent?.status || 'unknown';
