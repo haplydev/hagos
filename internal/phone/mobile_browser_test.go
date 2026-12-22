@@ -642,7 +642,7 @@ window.fetch = (path, opts) => {
 
     // 6. A removal that fails says why, and checks again.
     removals[0].answer("nothing to remove any more", 409);
-    await until(() => $("#cleanSheet .failure")?.textContent.includes("nothing to remove any more"), "failed removal");
+    await until(() => text().includes("nothing to remove any more"), "failed removal");
     await until(() => checks.length === 5, "check after a failed removal");
     check(!$("#cleanGo"), "old plan can still be removed");
     checks[4]({remove: [], keep: [live]});
@@ -658,6 +658,16 @@ window.fetch = (path, opts) => {
     removals[1].answer({message: "Removing 1 worktree(s)."});
     await until(() => !$("#cleanSheet"), "sheet to close");
     await until(() => document.body.textContent.includes("Removing 1 worktree(s)."), "toast");
+
+    // 8. The reason of a failed removal shows also when another page opened.
+    await open();
+    await until(() => checks.length === 7, "check before another page");
+    checks[6]({remove: [old], keep: []});
+    await click("#cleanGo");
+    location.hash = "#issues";
+    await until(() => $("#issuesView") && !$("#cleanSheet"), "another page");
+    removals[2].answer("the disk is full", 500);
+    await until(() => document.body.textContent.includes("the disk is full"), "reason on another page");
 ` + mobileEnd
 	testMobilePage(t, stub, check, "--window-size=390,844", "--force-prefers-reduced-motion")
 }

@@ -23,9 +23,10 @@ const lines = (items: Item[]) =>
 // say so. The check asks about every worktree, so it can take many seconds.
 export function CleanSheet({ close }: { close: () => void }) {
   const { refresh } = useHub();
-  const { toast } = useUI();
+  const { toast, fail } = useUI();
   const visible = useVisible();
-  const action = useAction();
+  // An error is a toast: it also shows when another page took the sheet away.
+  const action = useAction(fail);
 
   // The hub runs one clean up at a time, and answers 409 to the next. That can
   // be a check from a sheet you just closed, so wait for it.
@@ -50,7 +51,6 @@ export function CleanSheet({ close }: { close: () => void }) {
 
   return (
     <Sheet id="cleanSheet" title="Clean up" onClose={close} busy={action.busy}>
-      <Failure text={action.error} />
       {checking ? (
         <p className="line" role="status">
           <LuLoaderCircle className="spin" />
