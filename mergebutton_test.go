@@ -30,7 +30,8 @@ type buttonEnv struct {
 	tg   *target
 	run  func(string, ...string)
 	head string
-	dir  string // of the files the fake gh uses
+	pr   *pullRequest // as the watch or gh pr list gives it
+	dir  string       // of the files the fake gh uses
 }
 
 func newButtonEnv(t *testing.T) *buttonEnv {
@@ -46,7 +47,8 @@ func newButtonEnv(t *testing.T) *buttonEnv {
 		t.Fatal(err)
 	}
 
-	e := &buttonEnv{a: a, mux: m, tg: tg, run: run, dir: t.TempDir()}
+	e := &buttonEnv{a: a, mux: m, tg: tg, run: run, dir: t.TempDir(),
+		pr: &pullRequest{URL: buttonURL, State: "OPEN", Author: prAuthor{Login: "me"}}}
 	e.head = strings.TrimSpace(gitOut(t, wt, "rev-parse", "HEAD"))
 	gh := `#!/bin/sh
 cd "` + e.dir + `"
@@ -102,7 +104,7 @@ func (e *buttonEnv) pull(t *testing.T, change map[string]any) {
 
 func (e *buttonEnv) look(t *testing.T) *phone.MergeState {
 	t.Helper()
-	st, err := e.a.mergeLook(e.tg, &pullRequest{URL: buttonURL, State: "OPEN"})
+	st, err := e.a.mergeLook(e.tg, e.pr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +112,7 @@ func (e *buttonEnv) look(t *testing.T) *phone.MergeState {
 }
 
 func (e *buttonEnv) merge() (phone.MergeResult, error) {
-	return e.a.mergeByHand(e.tg, &pullRequest{URL: buttonURL, State: "OPEN"}, e.head)
+	return e.a.mergeByHand(e.tg, e.pr, e.head)
 }
 
 func (e *buttonEnv) merges(t *testing.T) string {
@@ -159,6 +161,10 @@ func TestMergeButtonGitHub(t *testing.T) {
 		{"queued", map[string]any{"isInMergeQueue": true}, []string{"It is in GitHub's merge queue."}},
 		{"two reasons", map[string]any{"mergeStateStatus": "DIRTY", "rollup": "FAILURE", "checks": failed},
 			[]string{"1 check failed: test (ubuntu).", "The PR has merge conflicts."}},
+		{"approval while checks run", map[string]any{"mergeStateStatus": "BLOCKED", "rollup": "PENDING", "reviewDecision": "REVIEW_REQUIRED"},
+			[]string{"Checks are still running.", "The PR needs an approving review."}},
+		{"approval while GitHub looks", map[string]any{"mergeStateStatus": "UNKNOWN", "reviewDecision": "REVIEW_REQUIRED"},
+			[]string{"The PR needs an approving review."}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e.pull(t, c.change)
@@ -270,7 +276,7 @@ func TestMergeByHand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := e.a.mergeByHand(e.tg, &pullRequest{URL: buttonURL}, strings.Repeat("a", 40)); err == nil || !strings.Contains(err.Error(), "new commits since you looked") {
+	if _, err := e.a.mergeByHand(e.tg, e.pr, strings.Repeat("a", 40)); err == nil || !strings.Contains(err.Error(), "new commits since you looked") {
 		t.Errorf("merged a commit you did not see: %v", err)
 	}
 	if calls := e.merges(t); calls != "" {
@@ -432,5 +438,18 @@ func TestMergeButtonWaitsForComments(t *testing.T) {
 	}
 	if got := reasons(e.look(t)); got != "The agent has not had all PR comments." {
 		t.Errorf("with auto_pr_feedback: %q", got)
+	}
+
+	// The watch sends no agent the comments on a colleague's PR, so to wait
+	// for that would never end.
+	e.pr.Author.Login = "colleague"
+	if got := reasons(e.look(t)); got != "" {
+		t.Errorf("a colleague's PR: %q", got)
+	}
+
+	// When gh does not say who you are, it can be your own PR.
+	stubViewer(t, "", errors.New("no login"))
+	if got := reasons(e.look(t)); got != "The agent has not had all PR comments." {
+		t.Errorf("not known whose PR: %q", got)
 	}
 }

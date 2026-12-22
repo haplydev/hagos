@@ -41,6 +41,12 @@ func (a *app) mergeLook(t *target, pr *pullRequest) (*phone.MergeState, error) {
 	}
 
 	feedbackOn := t.cfg.PRFeedbackOn()
+	// The watch sends no agent the comments on another person's PR
+	// (watchSkips), so waiting for that would never end.
+	if other, err := someoneElses(t.path, pr.Author); other && err == nil {
+		feedbackOn = false
+	}
+
 	pull, err := fetchPullFeedback(t.path, pr.URL, feedbackFields{comments: feedbackOn, checks: true, merge: true})
 	if err != nil {
 		return nil, err

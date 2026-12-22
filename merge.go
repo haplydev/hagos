@@ -177,11 +177,19 @@ func (f mergeFacts) githubBlockers(checksTold bool) []mergeBlock {
 		}
 	}
 
+	// The button lists every reason, so you can ask for a review while the
+	// checks still run. GitHub only says this when its rules need one.
+	if f.needChecks && !clean && f.pull.ReviewDecision == "REVIEW_REQUIRED" {
+		return append(out, needsReview)
+	}
+
 	if clean || len(out) > 0 || checksTold || f.pull.IsDraft {
 		return out
 	}
 	return []mergeBlock{f.pull.unexplainedBlock(state)}
 }
+
+var needsReview = mergeBlock{reason: "the PR needs an approving review", next: "Ask someone to review it on GitHub.", after: githubBlockDelay}
 
 // unexplainedBlock is why GitHub does not merge a PR with green checks and
 // no conflicts, as far as we can tell. Bots may still approve or resolve
@@ -194,7 +202,7 @@ func (p *ghPullFeedback) unexplainedBlock(state string) mergeBlock {
 		b.reason = "GitHub cannot merge it yet (it is still checking)"
 		b.next = "Wait a moment. If it stays like this, look at the PR on GitHub."
 	case p.ReviewDecision == "REVIEW_REQUIRED":
-		b.reason, b.next = "the PR needs an approving review", "Ask someone to review it on GitHub."
+		return needsReview
 	case p.ReviewDecision == "CHANGES_REQUESTED":
 		b.reason, b.next = "a reviewer asked for changes", "Ask the agent to make them, then ask for a new review."
 	case open > 0:
