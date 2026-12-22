@@ -51,7 +51,8 @@
   .sideEdge:is(.dragging, :focus-visible):before {
     opacity: 1;
   }
-  /* Darker, as with keys there is no pointer that shows where you are. */
+  /* Stronger in light and dark, as with keys there is no pointer that shows
+     where you are. */
   .sideEdge:focus-visible:before {
     background: var(--faint);
   }
