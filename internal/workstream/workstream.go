@@ -41,6 +41,7 @@ type Repo struct {
 	Name   string `json:"name"`             // its folder name
 	Path   string `json:"path,omitempty"`   // its main checkout here; "" when only another machine has it
 	GitHub string `json:"github,omitempty"` // owner/name of its origin
+	Root   string `json:"root,omitempty"`   // its first commit, which stays when the repo gets another name
 }
 
 // Same tells whether r and o are the same repo.
@@ -62,6 +63,12 @@ type Workstream struct {
 	Went    time.Time `json:"went,omitzero"`   // when you said go
 	Paused  time.Time `json:"paused,omitzero"` // since when nothing new starts
 	Ended   time.Time `json:"ended,omitzero"`
+
+	// Dropped are the repos Hagos suggested and you did not take, and the
+	// ones that were taken off the list.
+	Dropped []Repo `json:"dropped,omitempty"`
+	// Forgotten keeps it out of the suggestions for new workstreams.
+	Forgotten bool `json:"forgotten,omitempty"`
 
 	// Autonomy is the most its pieces may do; "" leaves it to each repo.
 	Autonomy string `json:"autonomy,omitempty"`
@@ -129,8 +136,47 @@ func (w *Workstream) Add(repos ...Repo) []Repo {
 			w.Repos = append(w.Repos, r)
 			added = append(added, r)
 		}
+		w.Dropped = slices.DeleteFunc(w.Dropped, r.Same)
 	}
 	return added
+}
+
+// Drop takes the repos off the list, and remembers that.
+func (w *Workstream) Drop(repos ...Repo) {
+	for _, r := range repos {
+		w.Repos = slices.DeleteFunc(w.Repos, r.Same)
+		if !slices.ContainsFunc(w.Dropped, r.Same) {
+			w.Dropped = append(w.Dropped, r)
+		}
+	}
+}
+
+// Used tells which repos the work was in, and which it did not need: the
+// dropped ones, and once it ended the ones on its list where no work came out
+// of. One that ended with no work at all says nothing about its list.
+func (w Workstream) Used() (used, unused []Repo) {
+	unused = slices.Clone(w.Dropped)
+	if w.Ended.IsZero() {
+		return w.Repos, unused
+	}
+
+	worked := map[string]bool{}
+	for _, p := range w.Pieces {
+		if p.Open || (p.Status != "closed" && p.Status != "failed") {
+			worked[p.Repo] = true
+		}
+	}
+	if len(worked) == 0 {
+		return nil, unused
+	}
+	for _, r := range w.Repos {
+		if worked[r.Name] {
+			used = append(used, r)
+		} else {
+			unused = append(unused, r)
+		}
+	}
+	return used, unused
 }
 
 // RepoName is the folder name of the repo that an event calls repo: its

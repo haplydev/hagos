@@ -159,12 +159,15 @@ Usage:
                                    variants.<repo>.local, to pick one.
                                    variants [list] | open [set] |
                                    pick <set> <n> ["note"]
-  hagos workstream "goal" --repos a,b
+  hagos workstream "goal" [--repos a,b]
                                    one goal in more repos (ws for short): a
                                    lead agent writes a plan, and starts an
                                    agent in each repo once you say go to it
                                    (--go: at once; -c autonomy=pr: the most
-                                   its work may do)
+                                   its work may do). Without --repos you get
+                                   a list with the likely repos ticked;
+                                   --like NAME takes the repos of another
+                                   workstream
   hagos workstream [list]       the workstreams: how many pieces are done,
                                    the cost, and what each waits for (--all:
                                    also the ones that ended; -o json).
@@ -176,7 +179,8 @@ Usage:
                                    resume [name] stops new work, and end
                                    [name] ends it (--force: also with work
                                    still open). add, rm and adopt take
-                                   --workstream NAME when more than one runs
+                                   --workstream NAME when more than one runs.
+                                   forget <name>: suggest no repos from it
   hagos hooks token             the token a deploy tool sends to the watch
                                    service's POST /hooks/deploy; made the
                                    first time (--new: a new one)
@@ -301,7 +305,7 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow bool
-	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo                                                        string
+	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, like                                                  string
 	args, attach                                                                                                                                                                                            []string
 	labels                                                                                                                                                                                                  map[string]string
 	set                                                                                                                                                                                                     map[string]any // -c
@@ -394,6 +398,8 @@ func parseArgs(argv []string) (options, error) {
 			o.goNow = true
 		case "--workstream":
 			o.workstream, err = value()
+		case "--like": // hagos workstream
+			o.like, err = value()
 		case "--workstream-info": // set for a workstream's piece: what it is told (streamInfo)
 			o.streamInfo, err = value()
 		case "--new":

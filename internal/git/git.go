@@ -232,6 +232,17 @@ func RepoSlug(primary string) string {
 	return GitHubSlug(origin)
 }
 
+// RootCommit is the first commit of the repo's checked out branch, or "". It
+// is the same after the repo gets another name or folder. A fork has the same
+// one.
+func RootCommit(primary string) string {
+	out, err := RunCtx(primary, "rev-list", "--max-parents=0", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return out[strings.LastIndex(out, "\n")+1:] // with more than one, the oldest is last
+}
+
 // GHError is the first line gh printed on stderr, or the error.
 func GHError(err error) string {
 	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && len(ee.Stderr) > 0 {

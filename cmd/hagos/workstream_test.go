@@ -261,8 +261,8 @@ func TestWorkstreamStart(t *testing.T) {
 	}
 
 	// The same goal again is another workstream, with a name of its own.
-	st.must(goal)
-	if w2 := st.get(w.Name + "-2"); w2.Lead == w.Lead || len(w2.Repos) != 0 || w2.Autonomy != "" {
+	st.must(goal, "--repos", "ui")
+	if w2 := st.get(w.Name + "-2"); w2.Lead == w.Lead || workstream.Names(w2.Repos) != "ui" || w2.Autonomy != "" {
 		t.Errorf("second: %+v", w2)
 	}
 	if env := st.h.envs["claude"]; env[autonomyEnv] != "" {
@@ -292,7 +292,7 @@ func TestWorkstreamStartFails(t *testing.T) {
 	st := newStreamTest(t)
 	st.h.startErr = errors.New("no such agent")
 
-	out, err := st.run("move the login to the new service", "-b", "login")
+	out, err := st.run("move the login to the new service", "-b", "login", "--repos", "shop")
 	if !errors.Is(err, st.h.startErr) || strings.Contains(err.Error(), "is left at") {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -312,7 +312,7 @@ func TestWorkstreamStartFails(t *testing.T) {
 	}
 
 	st.h.startErr, st.h.wss = nil, nil
-	st.must("move the login to the new service", "-b", "login")
+	st.must("move the login to the new service", "-b", "login", "--repos", "shop")
 }
 
 func TestWorkstreamStartRefuses(t *testing.T) {
@@ -324,7 +324,7 @@ func TestWorkstreamStartRefuses(t *testing.T) {
 	st.refused("does not take --here", "a new thing", "--here")
 	st.refused("--repos", "a new thing", "--repo", "shop")
 	st.refused("runs on this machine", "a new thing", "--on", "vm-1")
-	st.refused("max_children = 0", "a new thing", "-c", "max_children=0")
+	st.refused("max_children = 0", "a new thing", "--repos", "shop", "-c", "max_children=0")
 	st.refused("does not take --go", "list", "--go")
 	st.refused("no workstreams now", "show")
 
@@ -399,7 +399,9 @@ func TestWorkstreamGo(t *testing.T) {
 // nothing, and the lead is told when it is done.
 func TestWorkstreamGoByYou(t *testing.T) {
 	st := newStreamTest(t)
-	st.must("pay with vipps everywhere", "-b", "vipps")
+	fzf := st.fzf()
+	st.must("pay with vipps everywhere", "-b", "vipps") // with no ticks
+	fzf.gone()
 	w := st.get("vipps")
 
 	st.write(w, planFile, "Do things.\nconfidence: 2/5\n", time.Now())
@@ -657,7 +659,7 @@ func TestWorkstreamAdopt(t *testing.T) {
 		t.Errorf("a lead started again is told:\n%s", p)
 	}
 
-	st.must("fix the search", "-b", "search")
+	st.must("fix the search", "-b", "search", "--repos", "shop")
 	st.refused("is in the workstream vipps", "adopt", "eng-1", "--workstream", "search")
 	st.refused("the lead of a workstream", "adopt", "vipps", "--workstream", "search")
 	st.refused("more than one workstream: vipps, search", "pause")
