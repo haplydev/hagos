@@ -98,7 +98,8 @@ func childArgs(argv []string, o options) ([]string, error) {
 // adoptedBy is the workstream that took over the work this agent does, as
 // long as it runs. The agent started before that, so its env does not say it
 // has a parent. It may stand in another folder, so its worktree is found by
-// what its env does say.
+// what its env does say: in the repos of the workstreams, which may be outside
+// repos_dirs, and in all known repos.
 func adoptedBy() string {
 	me := parentName()
 	if me == "" {
@@ -113,13 +114,28 @@ func adoptedBy() string {
 		return "" // the usual case, without a look at all repos
 	}
 
+	var primaries []string
+	add := func(path string) {
+		if path != "" && !slices.Contains(primaries, path) { // "": only another machine has it
+			primaries = append(primaries, path)
+		}
+	}
+	for _, w := range running {
+		for _, r := range w.Repos {
+			add(r.Path)
+		}
+	}
 	cfg, _ := config.Load(nil)
-	repo := config.Getenv(worktreeRepoEnv) // "" in an agent an older Hagos started
 	for _, kr := range config.KnownRepos(cfg) {
-		if repo != "" && git.OwnerName(kr.Path) != repo {
+		add(kr.Path)
+	}
+
+	repo := config.Getenv(worktreeRepoEnv) // "" in an agent an older Hagos started
+	for _, primary := range primaries {
+		if repo != "" && git.OwnerName(primary) != repo {
 			continue
 		}
-		wts, _ := (&git.Repo{Primary: kr.Path}).Worktrees()
+		wts, _ := (&git.Repo{Primary: primary}).Worktrees()
 		for _, wt := range wts {
 			if filepath.Base(wt.Path) != me {
 				continue

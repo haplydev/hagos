@@ -515,7 +515,8 @@ func (fw *Watch) update(m Machine, via string, ev NodeEvent) {
 	st.Event, st.HerdrDown, st.Err, st.At = ev, false, "", time.Now()
 	if ev.Rows != nil {
 		// Kept for when it is offline (list shows its last rows) and for
-		// completion; only when they changed, not on every line.
+		// completion; written only when they changed, not on every line.
+		// The file's time is always when rows came last.
 		rows := make([]ListRow, len(*ev.Rows))
 		for i, r := range *ev.Rows {
 			r.Machine = m.Name
@@ -524,6 +525,9 @@ func (fw *Watch) update(m Machine, via string, ev NodeEvent) {
 		if data, err := json.Marshal(rows); err == nil && string(data) != st.rows {
 			st.rows = string(data)
 			SaveRows(m.Name, rows)
+		} else if err == nil {
+			// Not SaveRows when the file is gone: the machine was removed.
+			_ = os.Chtimes(RowsCachePath(m.Name), st.At, st.At)
 		}
 	}
 }

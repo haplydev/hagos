@@ -217,3 +217,51 @@ func TestViewWithoutRows(t *testing.T) {
 		t.Errorf("herdr down: %+v", v[0])
 	}
 }
+
+// The time of the kept rows is when the machine last sent rows, also when
+// they are the same ones. A line without rows does not change it.
+func TestKeptRowsTime(t *testing.T) {
+	shortState(t)
+	fw := NewWatch()
+	m := Machine{Name: "vm-1", Target: "vm-1"}
+	fw.state["vm-1"] = &MachineState{Machine: m}
+	rows := NodeEvent{Protocol: ProtocolVersion, Rows: &[]ListRow{{Name: "a"}}}
+	fw.update(m, "ssh", rows)
+
+	old := time.Now().Add(-time.Hour)
+	isNew := func(ev NodeEvent) bool {
+		t.Helper()
+		if err := os.Chtimes(RowsCachePath("vm-1"), old, old); err != nil {
+			t.Fatal(err)
+		}
+		fw.update(m, "ssh", ev)
+
+		fi, err := os.Stat(RowsCachePath("vm-1"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.ModTime().After(old.Add(time.Minute))
+	}
+	if !isNew(rows) {
+		t.Error("the same rows again: the time is still the old one")
+	}
+	if isNew(NodeEvent{Protocol: ProtocolVersion, Error: "herdr: connection refused"}) {
+		t.Error("herdr down: a new time without rows")
+	}
+	if isNew(NodeEvent{Protocol: ProtocolVersion}) {
+		t.Error("an older Hagos: a new time without rows")
+	}
+	if got := CachedRows("vm-1"); len(got) != 1 || got[0].Name != "a" {
+		t.Errorf("rows: %+v", got)
+	}
+
+	// A machine taken out of the fleet: its last lines do not bring the file
+	// back.
+	if err := os.Remove(RowsCachePath("vm-1")); err != nil {
+		t.Fatal(err)
+	}
+	fw.update(m, "ssh", rows)
+	if _, err := os.Stat(RowsCachePath("vm-1")); !os.IsNotExist(err) {
+		t.Errorf("the file is back: %v", err)
+	}
+}

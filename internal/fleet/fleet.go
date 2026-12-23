@@ -731,7 +731,8 @@ func FetchRows(ctx context.Context, m Machine) ([]ListRow, error) {
 	return rows, nil
 }
 
-// RowsCachePath returns the cached list rows file path for machine.
+// RowsCachePath returns the cached list rows file path for machine. The
+// file's time is when the machine last sent rows, also the same ones again.
 func RowsCachePath(machine string) string {
 	return filepath.Join(config.StateDir(), "fleet", config.Slugify(machine, 60)+".json")
 }
