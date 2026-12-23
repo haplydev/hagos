@@ -70,6 +70,9 @@ func TestMain(m *testing.M) {
 	// A merged event reads the PR's text on GitHub; tests that want one
 	// set their own.
 	lookupPRBody = func(string, int) (string, error) { return "", errNoGitHubInTests }
+	// This machine may be busy while the tests run: that must not hold back
+	// what they start.
+	fleet.LoadAverage = func() float64 { return 0 }
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.RemoveAll(home)

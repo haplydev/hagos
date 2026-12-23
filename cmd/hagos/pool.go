@@ -232,7 +232,7 @@ func (pr *poolRunner) make(pool string, p config.PoolConfig, test bool) (string,
 		logf("pool %s: no tokens stored for account %s, so its machines get none from here (hagos machine tokens %s)", pool, p.Account, p.Account)
 	}
 	token, in, err := fleet.NewInvite(fleet.Invite{
-		Uses: 1, Pool: pool, Group: pool, Account: p.Account, MaxAgents: p.MaxAgents, MaxWorking: p.MaxWorking,
+		Uses: 1, Pool: pool, Group: pool, Account: p.Account, MaxAgents: p.MaxAgents, MaxWorking: p.MaxWorking, MaxLoad: p.MaxLoad,
 		Repos: p.Repos, Forget: int(poolForget / time.Second), Tokens: tokens,
 	}, p.BootTime())
 	if err != nil {

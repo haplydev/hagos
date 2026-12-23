@@ -26,7 +26,7 @@ import (
 
 const inviteUsage = `usage:
   hagos machine invite [--group G] [--account A [--tokens]] [--max-agents N] [--max-working N]
-                          [--repos a,b] [--uses N|any] [--ttl 1h] [--forget 10m]
+                          [--max-load N] [--repos a,b] [--uses N|any] [--ttl 1h] [--forget 10m]
                                               let machines join by themselves; --tokens
                                               gives them the account's tokens
   hagos machine invite list                the invites that still count
@@ -69,7 +69,7 @@ func parseInviteArgs(args []string) (inviteOptions, error) {
 		case "--tokens":
 			o.invite.Tokens = true
 			continue
-		case "--group", "--account", "--max-agents", "--max-working", "--repos", "--uses", "--ttl", "--forget":
+		case "--group", "--account", "--max-agents", "--max-working", "--max-load", "--repos", "--uses", "--ttl", "--forget":
 		default:
 			return o, errors.New(inviteUsage)
 		}
@@ -100,6 +100,15 @@ func parseInviteArgs(args []string) (inviteOptions, error) {
 			o.invite.MaxAgents, err = count(0)
 		case "--max-working":
 			o.invite.MaxWorking, err = count(0)
+		case "--max-load":
+			var load float64
+			if load, err = strconv.ParseFloat(v, 64); err == nil {
+				err = config.CheckMaxLoad(load)
+			}
+			if err != nil {
+				return o, fmt.Errorf("--max-load: %w", err)
+			}
+			o.invite.MaxLoad = &load
 		case "--repos":
 			o.invite.Repos = slices.DeleteFunc(strings.Split(v, ","), func(s string) bool { return strings.TrimSpace(s) == "" })
 		case "--uses":

@@ -245,7 +245,9 @@ func TestFakeFleet(t *testing.T) {
 
 	t.Run("placement", func(t *testing.T) {
 		c := cfg
-		c.Machines = map[string]config.MachineConfig{"vm-1": {Group: "hetzner"}, "vm-2": {Group: "hetzner"}}
+		// The machines run the real Hagos, which reads the real load.
+		var noLimit float64
+		c.Machines = map[string]config.MachineConfig{"vm-1": {Group: "hetzner", MaxLoad: &noLimit}, "vm-2": {Group: "hetzner", MaxLoad: &noLimit}}
 		a := &app{cfg: c, h: mux.Herdr{}}
 		m, err := testPlace(a, "hetzner", "myapp", config.Config{})
 		if err != nil || m.Name != "vm-1" {

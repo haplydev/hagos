@@ -111,7 +111,8 @@ Usage:
                                    prompts you started again this week, and
                                    suggest <id> makes one a loop
   hagos queue [list]            new work that waits for room (max_agents,
-                                   max_working); the watch service starts it,
+                                   max_working, max_load); the watch service
+                                   starts it,
                                    oldest first; start <n> starts one now,
                                    rm <n> drops it (rm --all: all of them)
   hagos draft <text>            write down an idea for later: no agent, no
@@ -292,8 +293,9 @@ Options:
   --keep-branch       (destroy) keep the git branch
   --session NAME      herdr session to use (or HAGOS_HERDR_SESSION)
   --now               start even when the machine is full (max_agents,
-                      max_working), instead of putting the work in the queue
-  --on MACHINE        run on one machine (or local), even when full.
+                      max_working) or busy (max_load), instead of putting
+                      the work in the queue
+  --on MACHINE        run on one machine (or local), even when full or busy.
                       For new work, a group, pool or any lets Hagos pick
                       a machine with room. Without --on, new work tries
                       default_machine first (default local).

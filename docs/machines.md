@@ -17,11 +17,11 @@ It also writes `[machines.<label>]` with its ssh `target` to your config: a mach
 
 ## Where work goes
 
-Hagos tries `default_machine` first for new work. The default is `local`, this machine. If the default is full, offline or cannot take the repo, Hagos tries the rest of the fleet.
+Hagos tries `default_machine` first for new work. The default is `local`, this machine. If the default is full, busy, offline or cannot take the repo, Hagos tries the rest of the fleet.
 
 Set `default_machine` globally or per repo. To choose for one task, use `--on`.
 
-- `--on vm-1` or `--on local` picks that machine even when full.
+- `--on vm-1` or `--on local` picks that machine even when full or busy.
 - `--on hetzner` stays in that group or pool and respects its limits, even with just one machine.
 - `--on any` considers the whole fleet, including this machine.
 
@@ -29,7 +29,9 @@ When comparing machines, Hagos puts those with `sleeps = true` last, then ranks 
 
 `max_agents` counts all agents, `max_working` only those working. Machines reserve room one start at a time across all hubs. Reservations count toward both limits and expire after 5 minutes if unused.
 
-Work goes in the [queue](loops-and-queue.md#queue) if Hagos finds no room and at least one eligible machine is full. It also queues if `--on` names an empty pool. To skip both limits while letting Hagos choose, pass `--now` without `--detach`.
+These two are upper limits. A machine whose load per CPU is over `max_load` (default 2) is busy, and gets no new work even when it is under both. The hub uses the load it last heard from the machine, at most about 30 seconds old. `max_load = 0` turns this off.
+
+Work goes in the [queue](loops-and-queue.md#queue) if Hagos finds no room and at least one eligible machine is full or busy. It also queues if `--on` names an empty pool. To skip all three limits while letting Hagos choose, pass `--now` without `--detach`.
 
 Even with `--on` or `--now`, a machine must match the repo's `account` if set. Use `repos = ["myapp"]` to limit a machine to one repo. In this hub's `config.toml`, only the local machine can take `camino`.
 
@@ -102,7 +104,7 @@ A pool makes machines when work waits and no machine has room, and deletes them 
 
 ```toml
 [machines.local]
-max_agents = 4                # work waits only when this machine has a limit
+max_agents = 4                # work waits when this machine is full, or busy (max_load)
 
 [pools.hetzner]
 create  = "~/.config/hagos/pools/hetzner.sh create"
@@ -112,11 +114,11 @@ max_agents = 2                # per machine
 idle    = "15m"               # default 15m
 boot    = "15m"               # how long create and join may take (default 15m)
 account = "personal"
-# repos = ["myapp"]           # only for these repos; max_working works too
+# repos = ["myapp"]           # only for these repos; max_working and max_load work too
 # test = ["06:00"]            # a self-test each day: make, check and delete a machine
 ```
 
-When queued work finds no room and a pool may take it (`--on` not given, `any`, or the pool's name; the repo's `account`; the pool's `repos`), the hub's watch service makes a one-use invite and runs `create` with `HAGOS_NAME` (a new name like `hetzner-k3x9a2`), `HAGOS_HUB` (the hub's tailnet address and port) and `HAGOS_JOIN_TOKEN` in the environment. The machine boots, joins (`--name $HAGOS_NAME`) and is a member in the group named like the pool, with the pool's account, limits and `--forget 10m`, and the account's tokens when the hub has them (`hagos machine tokens personal`). The queue starts the work there, and clones the repo there first without asking. It makes one machine per `max_agents` (or `max_working`) waiting items, up to `max`; a pool with no limit per machine makes one. `--on hetzner` sends work to the pool's machines, and waits in the queue until one has room. `hagos queue` says what the pools do (`pool hetzner: 1 machine on the way`, or why `create` failed), and a failed `create` is tried again after 2 minutes. `max` should follow how much your Claude account may run at once, not your cloud budget.
+When queued work finds no room and a pool may take it (`--on` not given, `any`, or the pool's name; the repo's `account`; the pool's `repos`), the hub's watch service makes a one-use invite and runs `create` with `HAGOS_NAME` (a new name like `hetzner-k3x9a2`), `HAGOS_HUB` (the hub's tailnet address and port) and `HAGOS_JOIN_TOKEN` in the environment. The machine boots, joins (`--name $HAGOS_NAME`) and is a member in the group named like the pool, with the pool's account, limits and `--forget 10m`, and the account's tokens when the hub has them (`hagos machine tokens personal`). The queue starts the work there, and clones the repo there first without asking. It makes one machine per `max_agents` (or `max_working`) waiting items, up to `max`; a pool with no `max_agents` or `max_working` makes one. A busy hub (`max_load`) counts as no room too, so it can make a pool start a machine. The load of a pool machine counts only once it has an agent: before that it is its own setup. `--on hetzner` sends work to the pool's machines, and waits in the queue until one has room. `hagos queue` says what the pools do (`pool hetzner: 1 machine on the way`, or why `create` failed), and a failed `create` is tried again after 2 minutes. `max` should follow how much your Claude account may run at once, not your cloud budget.
 
 A pool machine with no agents and no worktrees for `idle` is asked if it has given room for a start (every start there takes such a claim, also with `--on`); when it has not, it is taken out of the fleet and gets `destroy`, with `HAGOS_NAME`. A worktree keeps the machine, also when its agent is done, so no work is lost: `hagos destroy` (or gc) frees it. A start whose setup fails there (`prepare`, say) removes its worktree at once, as it has no work yet and nobody looks at it. So do one that did not join and come online within `boot`, one that left the fleet (forgotten after 10 minutes away, or `machine remove`), and one whose `create` failed, as it may be half made. So `destroy` must also work when the machine is not there. A `destroy` that fails is tried again, and after 5 tries you get a notification to delete it by hand. Before an idle machine is deleted, the hub fetches its agents' session logs (see [Transcripts](workflow.md#transcripts)); while that fails, the delete waits, 3 times at most. What the pools made is in `~/.local/state/hagos/fleet/pools.json`, with the pool's `destroy`, `idle` and `boot`, so a watch service that starts again still deletes it, and so does a pool you take out of the config: its machines go once they are idle. The commands run in your login shell, as a terminal would, so they find `hcloud`, `fly`, `uv` or `docker`. Pools are only read from the hub's own `config.toml`, as `[pools.<name>]` tables: not from a repo's `hagos.toml`, and the config the hub gives its machines leaves them out.
 

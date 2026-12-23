@@ -46,6 +46,7 @@ type Invite struct {
 	Account    string    `json:"account,omitempty"`
 	MaxAgents  int       `json:"max_agents,omitempty"`
 	MaxWorking int       `json:"max_working,omitempty"`
+	MaxLoad    *float64  `json:"max_load,omitempty"` // nil: the default
 	Repos      []string  `json:"repos,omitempty"`
 	Uses       int       `json:"uses"`             // how many machines may still join; -1: no limit
 	Forget     int       `json:"forget_seconds"`   // forget a member that was away this long; 0: never
@@ -69,6 +70,7 @@ type Member struct {
 	Account    string    `json:"account,omitempty"`
 	MaxAgents  int       `json:"max_agents,omitempty"`
 	MaxWorking int       `json:"max_working,omitempty"`
+	MaxLoad    *float64  `json:"max_load,omitempty"` // nil: the default
 	Repos      []string  `json:"repos,omitempty"`
 	Forget     int       `json:"forget_seconds"`
 	Tokens     bool      `json:"tokens,omitempty"` // it gets the tokens of Account from the hub
@@ -82,7 +84,7 @@ type Member struct {
 // Machine is m as the rest of the fleet code knows machines.
 func (m Member) Machine() Machine {
 	return Machine{Name: m.Name, Target: m.Target, Member: true, NodeID: m.ID, Pool: m.Pool, Tunnel: m.Tunnel, Cfg: config.MachineConfig{
-		Group: m.Group, Account: m.Account, MaxAgents: m.MaxAgents, MaxWorking: m.MaxWorking, Repos: m.Repos, Target: m.Target,
+		Group: m.Group, Account: m.Account, MaxAgents: m.MaxAgents, MaxWorking: m.MaxWorking, MaxLoad: m.MaxLoad, Repos: m.Repos, Target: m.Target,
 	}}
 }
 
@@ -622,8 +624,8 @@ func Join(caller Caller, ip string, req JoinRequest, taken []string, now time.Ti
 }
 
 func (m *Member) setFrom(in Invite) {
-	m.Invite, m.Group, m.Account, m.MaxAgents, m.MaxWorking, m.Repos, m.Forget, m.Tokens, m.Pool =
-		in.ID, in.Group, in.Account, in.MaxAgents, in.MaxWorking, in.Repos, in.Forget, in.Tokens, in.Pool
+	m.Invite, m.Group, m.Account, m.MaxAgents, m.MaxWorking, m.MaxLoad, m.Repos, m.Forget, m.Tokens, m.Pool =
+		in.ID, in.Group, in.Account, in.MaxAgents, in.MaxWorking, in.MaxLoad, in.Repos, in.Forget, in.Tokens, in.Pool
 }
 
 // Leave takes the member that is tailnet node id out, and gives its name

@@ -312,8 +312,8 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 		return err
 	}
 	lm := fleet.LocalMachine(a.cfg)
-	if c := (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}); !a.o.now && !a.o.dryRun && c.Full() {
-		return fmt.Errorf("this machine is full (%s), and the lead must run here. Start it anyway with --now", c.Describe())
+	if c := (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}); !a.o.now && !a.o.dryRun && c.NoRoom() != "" {
+		return fmt.Errorf("this machine is %s, and the lead must run here (%s). Start it anyway with --now", c.NoRoom(), c.Describe())
 	}
 	repos, dropped, err := a.startRepos(db, goal)
 	if err != nil {

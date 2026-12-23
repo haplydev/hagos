@@ -21,14 +21,14 @@ func TestPoolConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const good = "[pools.hetzner]\ncreate = \"make-vm\"\ndestroy = \"rm-vm\"\nmax = 20\nidle = \"5m\"\naccount = \"personal\"\nmax_agents = 2\n"
+	const good = "[pools.hetzner]\ncreate = \"make-vm\"\ndestroy = \"rm-vm\"\nmax = 20\nidle = \"5m\"\naccount = \"personal\"\nmax_agents = 2\nmax_load = 1.5\n"
 	write("config.toml", good)
 	cfg, err := Load(&git.Repo{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := cfg.Pools["hetzner"]
-	if p.Create != "make-vm" || p.Max != 20 || p.IdleTime() != 5*time.Minute || p.BootTime() != PoolBoot || p.MaxAgents != 2 {
+	if p.Create != "make-vm" || p.Max != 20 || p.IdleTime() != 5*time.Minute || p.BootTime() != PoolBoot || p.MaxAgents != 2 || p.MaxLoad == nil || *p.MaxLoad != 1.5 {
 		t.Errorf("pool = %+v", p)
 	}
 
@@ -46,6 +46,7 @@ func TestPoolConfig(t *testing.T) {
 		{"[pools.x]\ncreate = \"c\"\ndestroy = \"d\"\n", "max"},
 		{"[pools.x]\ncreate = \"c\"\ndestroy = \"d\"\nmax = 1\nidle = \"30s\"\n", "at least 2m"},
 		{"[pools.x]\ncreate = \"c\"\ndestroy = \"d\"\nmax = 1\nboot = \"soon\"\n", "boot"},
+		{"[pools.x]\ncreate = \"c\"\ndestroy = \"d\"\nmax = 1\nmax_load = -1\n", "pools.x: max_load"},
 		{"[pools.Big]\ncreate = \"c\"\ndestroy = \"d\"\nmax = 1\n", "lower case"},
 		{"[pools.any]\ncreate = \"c\"\ndestroy = \"d\"\nmax = 1\n", "not local, any or all"},
 		{"[pools.x]\ncreate = \"c\"\ndestroy = \"d\"\nmax = 1\ncolour = 1\n", "colour"},

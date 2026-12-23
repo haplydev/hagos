@@ -114,7 +114,7 @@ func TestQueueListMultilineTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := captureStdout(t, func() {
-		if err := (&app{}).queueList(); err != nil {
+		if err := (&app{h: agentsMux{}}).queueList(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -135,7 +135,7 @@ func TestQueuePluginRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &app{o: o, resolved: &resolved{Plugin: "lessons", URL: link, Title: "rules and checks from earlier work"}}
+	a := &app{o: o, h: agentsMux{}, resolved: &resolved{Plugin: "lessons", URL: link, Title: "rules and checks from earlier work"}}
 
 	if err := a.enqueue(argv, "app", "", &fleet.NoRoomError{Msg: "full"}); err != nil {
 		t.Fatal(err)
@@ -327,18 +327,36 @@ func TestLoopRunsWithoutLimit(t *testing.T) {
 	}
 	syncLoopQueue(wants, nil)
 
-	// No max_agents or max_working: every due run goes at once, and other
-	// work is not held back for a minute.
+	// No max_agents or max_working: one run goes each minute, so the load
+	// can show what it does, and other work is not held back.
 	qr := &queueRunner{a: &app{h: agentsMux{}}}
+	qr.startNext()
+	items := testQueue(t).Items
+	if !items[0].Go || items[1].Go || items[1].Waits != "loop runs start one a minute" {
+		t.Errorf("first pass: %+v, %+v", items[0], items[1])
+	}
+	if !qr.lastStart.IsZero() {
+		t.Error("letting a loop run go without a limit holds back the next start")
+	}
+	qr.lastLoop = time.Now().Add(-queueSettle)
+	qr.startNext()
+	if it := testQueue(t).Items[1]; !it.Go || it.Waits != "" {
+		t.Errorf("a minute later: %+v", it)
+	}
+
+	// No max_load either: they all go at once, also on a busy machine.
+	_ = updateQueue(func(st *queueState) { st.Items = nil })
+	syncLoopQueue(wants, nil)
+	writeHomeConfig(t, "[machines.local]\nmax_load = 0\n")
+	setLoad(t, 50)
+	qr = &queueRunner{a: &app{h: agentsMux{}}}
 	qr.startNext()
 	for _, it := range testQueue(t).Items {
 		if !it.Go {
-			t.Errorf("%s waits without a limit", it.Loop)
+			t.Errorf("%s waits without any limit", it.Loop)
 		}
 	}
-	if !qr.lastStart.IsZero() {
-		t.Error("letting loop runs go without a limit holds back the next start")
-	}
+	setLoad(t, 0)
 
 	// With a limit, one at a time.
 	_ = updateQueue(func(st *queueState) { st.Items = nil })
@@ -434,6 +452,135 @@ func TestQueueStartsWithoutLimit(t *testing.T) {
 	qr.startNext()
 	if n := starts(log); n != 1 {
 		t.Errorf("with max_working: %d starts within the minute, want 1", n)
+	}
+}
+
+// setLoad makes this machine's load n per CPU until the test ends.
+func setLoad(t *testing.T, n float64) {
+	t.Helper()
+	old := fleet.LoadAverage
+	t.Cleanup(func() { fleet.LoadAverage = old })
+	fleet.LoadAverage = func() float64 { return n * float64(fleet.NumCPU()) }
+}
+
+// A busy machine starts nothing from the queue, with or without max_agents
+// and max_working, and the queue says why.
+func TestQueueWaitsForLoad(t *testing.T) {
+	for name, conf := range map[string]string{
+		"no limits":  "",
+		"max_agents": "[machines.local]\nmax_agents = 10\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := fakeStarts(t)
+			writeHomeConfig(t, conf)
+			if err := updateQueue(func(st *queueState) {
+				st.Last = 3
+				st.Items = []*queueItem{
+					{ID: 1, Repo: "myapp", Loop: "myapp/ux", Task: "loop ux"},
+					{ID: 2, Repo: "myapp", Task: "one", Args: []string{"--", "one"}},
+					{ID: 3, Repo: "myapp", Task: "two", Args: []string{"--", "two"}, Waits: "for its turn"},
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			a := &app{h: agentsMux{}}
+			qr := &queueRunner{a: a}
+
+			setLoad(t, 2.1)
+			qr.startNext()
+			if data, _ := os.ReadFile(log); len(data) > 0 {
+				t.Errorf("a busy machine started %s", data)
+			}
+			items := testQueue(t).Items
+			for _, it := range items[:2] {
+				if it.Go || !strings.HasPrefix(it.Waits, "mac is busy: its load is over max_load (2 per CPU") {
+					t.Errorf("#%d on a busy machine: %+v", it.ID, it)
+				}
+			}
+			if items[2].Waits != "for its turn" {
+				t.Errorf("another reason was lost: %q", items[2].Waits)
+			}
+			out := captureStdout(t, func() {
+				if err := a.queueList(); err != nil {
+					t.Error(err)
+				}
+			})
+			if !strings.Contains(out, "is busy: its load is over max_load") {
+				t.Errorf("hagos queue does not say the machine is busy:\n%s", out)
+			}
+
+			// The load goes down: the work starts, and nothing says busy.
+			setLoad(t, 1)
+			for range 3 {
+				qr.lastStart, qr.lastLoop = time.Time{}, time.Time{}
+				qr.startNext()
+				for _, it := range testQueue(t).Items {
+					if strings.Contains(it.Waits, "busy") {
+						t.Errorf("#%d says busy on a calm machine", it.ID)
+					}
+				}
+			}
+			items = testQueue(t).Items
+			if data, _ := os.ReadFile(log); strings.Count(string(data), "\n") != 2 || len(items) != 1 || !items[0].Go {
+				t.Errorf("on a calm machine: starts %q, left %+v", data, items)
+			}
+		})
+	}
+}
+
+// With other machines, the queue says on each item which machine is busy.
+func TestQueueWaitsForLoadInFleet(t *testing.T) {
+	log := fakeStarts(t)
+	t.Setenv("HAGOS_SSH", filepath.Join(t.TempDir(), "no-ssh")) // vm-1 does not answer
+	writeHomeConfig(t, "[machines.vm-1]\ntarget = \"vm-1\"\n")
+	if err := updateQueue(func(st *queueState) {
+		st.Last = 2
+		st.Items = []*queueItem{
+			{ID: 1, Task: "one", Args: []string{"--", "one"}},
+			{ID: 2, Task: "two", Args: []string{"--", "two"}},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	setLoad(t, 3)
+
+	(&queueRunner{a: &app{h: agentsMux{}}}).startNext()
+
+	if data, _ := os.ReadFile(log); len(data) > 0 {
+		t.Errorf("a busy machine started %s", data)
+	}
+	for _, it := range testQueue(t).Items {
+		if !strings.HasPrefix(it.Waits, "mac is busy") {
+			t.Errorf("#%d waits: %q", it.ID, it.Waits)
+		}
+	}
+}
+
+// New work on a busy machine goes in the queue, also with no max_agents and
+// max_working. --now and --on local start it anyway.
+func TestPlaceBusyGoesToQueue(t *testing.T) {
+	t.Setenv("HAGOS_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINES", "[]")
+	cfg := config.Config{ReposDirs: []string{t.TempDir()}}
+	a := &app{cfg: cfg, h: agentsMux{}}
+	setLoad(t, 3)
+
+	var nr *fleet.NoRoomError
+	if _, err := testPlace(a, "", "", cfg); !errors.As(err, &nr) || !strings.HasPrefix(nr.Busy, "mac is busy") {
+		t.Errorf("place on a busy machine = %v, want a NoRoomError that says so", err)
+	}
+	if m, err := testPlace(a, "local", "", cfg); err != nil || !m.Local {
+		t.Errorf("place --on local = %v, %v; want this machine", m.Name, err)
+	}
+	a.o.now = true
+	if m, err := testPlace(a, "", "", cfg); err != nil || !m.Local {
+		t.Errorf("place --now = %v, %v; want this machine", m.Name, err)
+	}
+
+	a.o.now = false
+	setLoad(t, 2)
+	if m, err := testPlace(a, "", "", cfg); err != nil || !m.Local {
+		t.Errorf("place at max_load = %v, %v; want this machine", m.Name, err)
 	}
 }
 

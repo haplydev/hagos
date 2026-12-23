@@ -840,6 +840,46 @@ func (c Candidate) Full() bool {
 	return (mc.MaxAgents > 0 && c.Info.Agents >= mc.MaxAgents) || (mc.MaxWorking > 0 && c.Info.Working >= mc.MaxWorking)
 }
 
+// Busy reports whether c's load per CPU is over its max_load. The load is a
+// 1-minute average, so it knows nothing of a start a moment ago.
+func (c Candidate) Busy() bool {
+	limit := c.Machine.Cfg.LoadLimit()
+	if limit == 0 || c.Info == nil || c.Info.CPUs <= 0 {
+		return false
+	}
+	if c.Machine.Pool != "" && c.Info.Agents == 0 {
+		// A pool made it for the work. What it is busy with now is its own
+		// setup, and a pool must not pay for one more machine for that.
+		return false
+	}
+	return c.Info.Load/float64(c.Info.CPUs) > limit
+}
+
+// NoRoom says why c takes no new work now: it is full or busy. "" when it
+// has room. The text has no numbers that change by the second, so it can be
+// kept with the work that waits.
+func (c Candidate) NoRoom() string {
+	switch {
+	case c.Full():
+		return "full"
+	case c.Busy():
+		return fmt.Sprintf("busy: its load is %s (%g per CPU, %s)", OverMaxLoad, c.Machine.Cfg.LoadLimit(), config.Plural(c.Info.CPUs, "CPU"))
+	}
+	return ""
+}
+
+// BusyNote is NoRoom with the machine's name when only the load is why, else
+// "": how full a machine is, hagos queue shows with its numbers.
+func (c Candidate) BusyNote() string {
+	if c.Full() || !c.Busy() {
+		return ""
+	}
+	return c.Machine.Name + " is " + c.NoRoom()
+}
+
+// OverMaxLoad is in every text that says a machine is busy.
+const OverMaxLoad = "over max_load"
+
 // CountWorking counts agents currently in the "working" state.
 func CountWorking(agents []mux.Agent) int {
 	n := 0
@@ -852,8 +892,12 @@ func CountWorking(agents []mux.Agent) int {
 }
 
 // NoRoomError says no machine can take new work because the ones that may
-// are full (max_agents). Such work goes in the queue.
-type NoRoomError struct{ Msg string }
+// are full (max_agents, max_working) or busy (max_load). Such work goes in
+// the queue.
+type NoRoomError struct {
+	Msg  string
+	Busy string // the machines that are busy, and why (BusyNote); "" when none is
+}
 
 func (e *NoRoomError) Error() string { return e.Msg }
 
@@ -942,8 +986,9 @@ type Placement struct {
 // Place picks the machine for new work. The common case, work on this
 // machine, asks no other machine anything. Other machines are picked from
 // what the watch service knows (else they are asked), and then asked for
-// room when they have limits: one that says it is full is skipped for the
-// next.
+// room when they have max_agents or max_working: one that says it is full is
+// skipped for the next. A machine that is over its max_load is skipped
+// before that, going by what is known of its load.
 func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	localInfo := o.LocalInfo
 	if localInfo == nil {
@@ -953,7 +998,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	pinned := o.Spec != ""
 	spec := config.FirstNonEmpty(o.Spec, o.RepoCfg.DefaultMachine, "local")
 	anyFull, anyDown := false, false
-	var skipped []string
+	var skipped, busy []string
 	saidFull := map[string]bool{} // asked for room, and full
 
 	// claim asks c for room when it has limits; "" claim and no error when
@@ -997,7 +1042,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	if !pinned && (spec == "local" || spec == LocalName()) {
 		// The usual case asks no other machine anything.
 		lm := LocalMachine(cfg)
-		if Accepts(lm, repo, o.RepoCfg) == "" && (!lm.Cfg.Limited() || o.Now || !(Candidate{Machine: lm, Info: localInfo()}).Full()) {
+		if Accepts(lm, repo, o.RepoCfg) == "" && (o.Now || (Candidate{Machine: lm, Info: localInfo()}).NoRoom() == "") {
 			id, err := claim(lm)
 			if err == nil {
 				return Placement{Machine: lm, Claim: id}, nil
@@ -1073,9 +1118,12 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 				skipped = append(skipped, res.Err.Error())
 			case repo != "" && !c.Info.HasRepo(repo) && c.Machine.Pool == "": // a pool's machine gets it
 				skipped = append(skipped, fmt.Sprintf("%s does not have %s", c.Machine.Name, repo))
-			case c.Full() && !o.Now: // --now: start anyway
+			case !o.Now && c.NoRoom() != "": // --now: start anyway
 				anyFull = true
-				skipped = append(skipped, c.Describe()+" is full")
+				skipped = append(skipped, c.Describe()+" is "+c.NoRoom())
+				if note := c.BusyNote(); note != "" {
+					busy = append(busy, note)
+				}
 			default:
 				ok = append(ok, c)
 			}
@@ -1118,7 +1166,7 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	msg := fmt.Sprintf("no machine can take this work:\n  %s", strings.Join(config.Uniq(skipped), "\n  "))
 	switch {
 	case anyFull:
-		return Placement{}, &NoRoomError{Msg: msg}
+		return Placement{}, &NoRoomError{Msg: msg, Busy: strings.Join(config.Uniq(busy), "; ")}
 	case anyDown:
 		return Placement{}, &DownError{Msg: msg}
 	}
@@ -1229,21 +1277,34 @@ func OlderBuild(a, b string) bool {
 // NumCPU returns the number of logical CPUs usable by the current process.
 func NumCPU() int { return runtime.NumCPU() }
 
-// LoadAverage is the 1-minute load average.
-func LoadAverage() float64 {
+// LoadAverage is the 1-minute load average, or 0 when it cannot be read.
+// Tests set their own: the load of the machine they run on must not decide
+// what they do.
+var LoadAverage = readLoad
+
+func readLoad() float64 {
 	if runtime.GOOS == "linux" {
 		data, err := os.ReadFile("/proc/loadavg")
 		if err != nil {
 			return 0
 		}
-		f, _ := strconv.ParseFloat(strings.Fields(string(data))[0], 64)
-		return f
+		return firstNumber(string(data))
 	}
-	out, err := exec.Command("sysctl", "-n", "vm.loadavg").Output()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sysctl", "-n", "vm.loadavg")
+	cmd.Env = append(os.Environ(), "LC_ALL=C") // else a Norwegian Mac says 2,10
+	out, err := cmd.Output()
 	if err != nil {
 		return 0
 	}
-	fields := strings.Fields(strings.Trim(strings.TrimSpace(string(out)), "{}"))
+	return firstNumber(strings.Trim(strings.TrimSpace(string(out)), "{}"))
+}
+
+// firstNumber reads the first number of "2.10 1.95 1.80", or 0.
+func firstNumber(s string) float64 {
+	fields := strings.Fields(s)
 	if len(fields) == 0 {
 		return 0
 	}

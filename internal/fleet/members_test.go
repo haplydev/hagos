@@ -44,7 +44,8 @@ func joinCode(err error) int {
 func TestJoin(t *testing.T) {
 	membersHome(t)
 	now := time.Now()
-	token := mustInvite(t, Invite{Group: "pool", Account: "personal", MaxAgents: 2, Uses: 2, Forget: 600}, time.Hour)
+	maxLoad := 1.5
+	token := mustInvite(t, Invite{Group: "pool", Account: "personal", MaxAgents: 2, MaxLoad: &maxLoad, Uses: 2, Forget: 600}, time.Hour)
 	if data, _ := os.ReadFile(invitesPath()); strings.Contains(string(data), token) {
 		t.Fatal("the token itself is kept on disk")
 	}
@@ -87,7 +88,7 @@ func TestJoin(t *testing.T) {
 	cfg := config.Config{Machines: map[string]config.MachineConfig{"vm-1": {Target: "dev@vm-1"}}}
 	ms := Machines(cfg)
 	if len(ms) != 4 || ms[2].Name != "box-1" || !ms[2].Member || ms[2].Target != "dev@100.64.0.11" ||
-		ms[2].Cfg.Group != "pool" || ms[2].Cfg.Account != "personal" || ms[2].Cfg.MaxAgents != 2 {
+		ms[2].Cfg.Group != "pool" || ms[2].Cfg.Account != "personal" || ms[2].Cfg.MaxAgents != 2 || ms[2].Cfg.LoadLimit() != 1.5 {
 		t.Fatalf("machines = %+v", ms)
 	}
 	if group, err := MachinesFor(cfg, "pool"); err != nil || len(group) != 2 {

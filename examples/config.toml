@@ -72,7 +72,8 @@
 # account = "personal"            # the Claude account it uses; machine sync gives it that account's tokens
 # max_agents = 8                  # all agents, including idle and done
 # max_working = 3                 # only agents at work
-#                                 # --on vm-1 skips both limits. So does --now unless you use --detach.
+# max_load = 1.5                  # no new work while the load per CPU is over this, also under the two above (default 2; 0: off)
+#                                 # --on vm-1 skips all three. So does --now unless you use --detach.
 # sleeps = true                   # a laptop: picked last
 # repos = ["myapp"]               # the repos it takes (default: all it has)
 #
@@ -80,7 +81,7 @@
 # create = "~/.config/hagos/pools/hetzner.sh create"   # see examples/pools/
 # destroy = "~/.config/hagos/pools/hetzner.sh destroy" # must also work when the machine is not there
 # max = 4                         # machines at once: what the account may run, not the cloud budget
-# max_agents = 2                  # per machine; max_working and repos work as for [machines.<label>]
+# max_agents = 2                  # per machine; max_working, max_load and repos work as for [machines.<label>]
 # idle = "15m"                    # no agents and no worktrees this long: destroy (default 15m)
 # boot = "15m"                    # not joined and online by then: destroy (default 15m)
 # account = "personal"            # its machines get this account's tokens
