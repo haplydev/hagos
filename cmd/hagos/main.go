@@ -870,7 +870,7 @@ func run(argv []string) error {
 	}
 	// --here is this checkout, so this machine.
 	if !fleet.IsNode() && (!o.here || o.on != "") {
-		p, err := a.place(o.on, a.r.Name, a.cfg)
+		p, err := a.placeStart(&task)
 		if nr := (*fleet.NoRoomError)(nil); errors.As(err, &nr) && !o.dryRun {
 			return a.enqueue(argv, a.r.Name, a.r.Primary, nr)
 		}
@@ -928,20 +928,22 @@ func (a *app) branchName() string {
 	return a.cfg.BranchPrefix + a.o.branch
 }
 
+// branchFor is the branch a start of task gets: the one -b names, the one an
+// earlier start of the same issue has, or a new one.
+func (a *app) branchFor(task Task, now time.Time) string {
+	if branch := a.branchName(); branch != "" {
+		return branch
+	}
+	return a.freeBranch(a.cfg.BranchPrefix+task.Branch(now), a.cfg.WorktreeRoot(a.r), task.reopenBranch())
+}
+
 // launch creates (or reuses) a worktree for the task and starts the agent in it.
 func (a *app) launch(task Task) error {
 	task.lookupTitle(a.r.Primary)
-	want := a.branchName()
-	if want == "" {
-		want = a.cfg.BranchPrefix + task.Branch(time.Now())
-	}
-	reopen := a.o.branch != "" || task.reopenBranch()
+	now := time.Now()
 	root := a.cfg.WorktreeRoot(a.r)
 	pick := func() (branch, slug, label string) {
-		branch = want
-		if a.o.branch == "" {
-			branch = a.freeBranch(want, root, reopen)
-		}
+		branch = a.branchFor(task, now)
 		short := branch[strings.LastIndex(branch, "/")+1:]
 		return branch, config.Slugify(short, 60), task.Label(short)
 	}

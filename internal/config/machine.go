@@ -27,6 +27,11 @@ type MachineConfig struct {
 // Limited tells whether the machine has max_agents or max_working.
 func (mc MachineConfig) Limited() bool { return mc.MaxAgents > 0 || mc.MaxWorking > 0 }
 
+// Paced tells whether the queue starts one thing a minute on the machine: it
+// has a limit, and a new agent does not count for max_working or max_load at
+// once.
+func (mc MachineConfig) Paced() bool { return mc.Limited() || mc.LoadLimit() > 0 }
+
 // LoadLimit is the load per CPU over which the machine gets no new work (0:
 // no limit).
 func (mc MachineConfig) LoadLimit() float64 {

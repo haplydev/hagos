@@ -21,7 +21,7 @@ Hagos tries `default_machine` first for new work. The default is `local`, this m
 
 Set `default_machine` globally or per repo. To choose for one task, use `--on`.
 
-- `--on vm-1` or `--on local` picks that machine even when full or busy.
+- `--on vm-1` or `--on local` picks that machine even when full or busy, also with `--detach`.
 - `--on hetzner` stays in that group or pool and respects its limits, even with just one machine.
 - `--on any` considers the whole fleet, including this machine.
 

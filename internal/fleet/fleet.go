@@ -971,6 +971,11 @@ type PlaceOpts struct {
 	Version string        // this Hagos'
 	// LocalInfo is this machine's room now.
 	LocalInfo func() *NodeInfo
+	// Here tells whether the work has a worktree on this machine already
+	// (open), and whether an agent is in it (running). It is asked only when
+	// this machine has no room. Open work starts here also when the machine
+	// is busy. When it runs, nothing new starts, so no limit matters.
+	Here func() (open, running bool)
 	// TakeLocal asks this machine for room under its start lock (TakeRoom).
 	// nil: LocalInfo decides alone.
 	TakeLocal func(Limits) (ClaimAnswer, error)
@@ -1042,12 +1047,24 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 	if !pinned && (spec == "local" || spec == LocalName()) {
 		// The usual case asks no other machine anything.
 		lm := LocalMachine(cfg)
-		if Accepts(lm, repo, o.RepoCfg) == "" && (o.Now || (Candidate{Machine: lm, Info: localInfo()}).NoRoom() == "") {
-			id, err := claim(lm)
-			if err == nil {
-				return Placement{Machine: lm, Claim: id}, nil
+		if Accepts(lm, repo, o.RepoCfg) == "" {
+			here := Candidate{Machine: lm, Info: localInfo()}
+			room := o.Now || here.NoRoom() == ""
+			if !room && o.Here != nil {
+				open, running := o.Here()
+				if running {
+					return Placement{Machine: lm}, nil
+				}
+				room = open && !here.Full()
 			}
-			skipped = append(skipped, err.Error())
+
+			if room {
+				id, err := claim(lm)
+				if err == nil {
+					return Placement{Machine: lm, Claim: id}, nil
+				}
+				skipped = append(skipped, err.Error())
+			}
 		}
 	}
 	ms, err := MachinesFor(cfg, spec)

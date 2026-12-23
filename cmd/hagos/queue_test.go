@@ -328,17 +328,15 @@ func TestLoopRunsWithoutLimit(t *testing.T) {
 	syncLoopQueue(wants, nil)
 
 	// No max_agents or max_working: one run goes each minute, so the load
-	// can show what it does, and other work is not held back.
+	// can show what it does.
 	qr := &queueRunner{a: &app{h: agentsMux{}}}
 	qr.startNext()
+	qr.startNext()
 	items := testQueue(t).Items
-	if !items[0].Go || items[1].Go || items[1].Waits != "loop runs start one a minute" {
-		t.Errorf("first pass: %+v, %+v", items[0], items[1])
+	if !items[0].Go || items[1].Go {
+		t.Errorf("first minute: %+v, %+v", items[0], items[1])
 	}
-	if !qr.lastStart.IsZero() {
-		t.Error("letting a loop run go without a limit holds back the next start")
-	}
-	qr.lastLoop = time.Now().Add(-queueSettle)
+	qr.lastStart = time.Now().Add(-queueSettle)
 	qr.startNext()
 	if it := testQueue(t).Items[1]; !it.Go || it.Waits != "" {
 		t.Errorf("a minute later: %+v", it)
@@ -422,9 +420,11 @@ func TestQueueStartsWithoutLimit(t *testing.T) {
 		return strings.Count(string(data), "\n")
 	}
 
-	// No limit: one pass starts them all, and nothing holds back the next.
+	// No limit, also not max_load: one pass starts them all, and nothing
+	// holds back the next.
 	log := fakeStarts(t)
 	queueTwo()
+	writeHomeConfig(t, "[machines.local]\nmax_load = 0\n")
 	qr := &queueRunner{a: &app{h: agentsMux{}}}
 	qr.startNext()
 	if n, left := starts(log), len(testQueue(t).Items); n != 2 || left != 0 {
@@ -437,21 +437,71 @@ func TestQueueStartsWithoutLimit(t *testing.T) {
 		t.Errorf("the start did not get its job id: %s", data)
 	}
 
-	// With a limit: one, and then a wait.
-	_ = os.Remove(log)
-	queueTwo()
-	writeHomeConfig(t, "[machines.local]\nmax_working = 2\n")
-	qr = &queueRunner{a: &app{h: agentsMux{}}}
-	qr.startNext()
-	if n, left := starts(log), len(testQueue(t).Items); n != 1 || left != 1 {
-		t.Errorf("with max_working: %d starts, %d left in the queue; want 1 and 1", n, left)
+	// With a limit, also only the default max_load: one, and then a wait.
+	for name, conf := range map[string]string{
+		"max_working": "[machines.local]\nmax_working = 2\nmax_load = 0\n",
+		"max_load":    "",
+	} {
+		_ = os.Remove(log)
+		queueTwo()
+		writeHomeConfig(t, conf)
+		qr = &queueRunner{a: &app{h: agentsMux{}}}
+		qr.startNext()
+		if n, left := starts(log), len(testQueue(t).Items); n != 1 || left != 1 {
+			t.Errorf("with %s: %d starts, %d left in the queue; want 1 and 1", name, n, left)
+		}
+		qr.startNext()
+		if n := starts(log); n != 1 {
+			t.Errorf("with %s: %d starts within the minute, want 1", name, n)
+		}
+		qr.lastStart = time.Now().Add(-queueSettle)
+		qr.startNext()
+		if n := starts(log); n != 2 {
+			t.Errorf("with %s: %d starts a minute later, want 2", name, n)
+		}
 	}
-	if qr.lastStart.IsZero() {
-		t.Error("a start with max_working does not hold back the next start")
-	}
-	qr.startNext()
-	if n := starts(log); n != 1 {
-		t.Errorf("with max_working: %d starts within the minute, want 1", n)
+}
+
+// Work that names this machine (--detach --on local) skips the limits, and
+// the rest goes on waiting. So do variants, which only run here.
+func TestQueueStartsNamedWorkWhenBusy(t *testing.T) {
+	for name, conf := range map[string]string{
+		"busy":             "",
+		"full":             "[machines.local]\nmax_agents = 1\nmax_load = 0\n",
+		"busy, in a fleet": "[machines.vm-1]\ntarget = \"vm-1\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := fakeStarts(t)
+			t.Setenv("HAGOS_SSH", filepath.Join(t.TempDir(), "no-ssh")) // vm-1 does not answer
+			writeHomeConfig(t, conf)
+			if err := updateQueue(func(st *queueState) {
+				st.Last = 4
+				st.Items = []*queueItem{
+					{ID: 1, Task: "one", Args: []string{"--", "one"}},
+					{ID: 2, Task: "two", On: "local", Args: []string{"--", "two"}},
+					{ID: 3, Task: "three", Args: []string{"--", "three"}},
+					{ID: 4, Task: "variant 1/2", On: "local", Labels: map[string]string{variantsLabel: "x"}, Args: []string{"--label", variantsLabel + "=x", "--", "four"}},
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			setLoad(t, 3)
+
+			qr := &queueRunner{a: &app{h: agentsMux{agents: []mux.Agent{{Name: "x"}}}}}
+			for range 2 {
+				qr.lastStart, qr.lastFleet = time.Time{}, time.Time{}
+				qr.startNext()
+			}
+
+			if data, _ := os.ReadFile(log); strings.Count(string(data), "\n") != 1 || !strings.Contains(string(data), "-- two") {
+				t.Errorf("started %q, want only two", data)
+			}
+			for _, it := range testQueue(t).Items {
+				if busy := strings.HasPrefix(it.Waits, "mac is busy"); busy != (name != "full") {
+					t.Errorf("#%d waits: %q", it.ID, it.Waits)
+				}
+			}
+		})
 	}
 }
 
@@ -512,7 +562,7 @@ func TestQueueWaitsForLoad(t *testing.T) {
 			// The load goes down: the work starts, and nothing says busy.
 			setLoad(t, 1)
 			for range 3 {
-				qr.lastStart, qr.lastLoop = time.Time{}, time.Time{}
+				qr.lastStart = time.Time{}
 				qr.startNext()
 				for _, it := range testQueue(t).Items {
 					if strings.Contains(it.Waits, "busy") {
@@ -581,6 +631,67 @@ func TestPlaceBusyGoesToQueue(t *testing.T) {
 	setLoad(t, 2)
 	if m, err := testPlace(a, "", "", cfg); err != nil || !m.Local {
 		t.Errorf("place at max_load = %v, %v; want this machine", m.Name, err)
+	}
+}
+
+// Work that has a worktree here is opened also on a busy machine, not put in
+// the queue. When its agent is there, max_agents does not matter either.
+func TestPlaceStartOpensWorktreeHere(t *testing.T) {
+	primary, wt, run := worktreeConfigEnv(t)
+	run(wt, "branch", "-m", "you/eng-123")
+	run(wt, "branch", "you/old")
+	run(primary, "checkout", "-q", "-b", "you/main")
+	t.Setenv("HAGOS_MACHINE", "mac")
+	t.Setenv("HAGOS_MACHINES", "[]")
+	r, err := git.Find(wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setLoad(t, 3)
+
+	other := []mux.Agent{{Name: "x", WorkspaceID: "w2"}}
+	inIt := []mux.Agent{{Name: "x", WorkspaceID: "w1"}}
+	for name, c := range map[string]struct {
+		args      []string
+		agents    []mux.Agent
+		maxAgents int
+		starts    bool
+	}{
+		"-b, no agent in it":                 {[]string{"-b", "you/eng-123"}, other, 0, true},
+		"-b, its agent is there":             {[]string{"-b", "you/eng-123"}, inIt, 0, true},
+		"the issue again":                    {[]string{"ENG-123"}, inIt, 0, true},
+		"full, no agent in it":               {[]string{"ENG-123"}, other, 1, false},
+		"full, its agent is there":           {[]string{"ENG-123"}, inIt, 1, true},
+		"another branch":                     {[]string{"-b", "you/new"}, inIt, 0, false},
+		"another issue":                      {[]string{"ENG-124"}, inIt, 0, false},
+		"a prompt is always new":             {[]string{"eng 123"}, inIt, 0, false},
+		"launch refuses the primary at once": {[]string{"-b", "main"}, inIt, 0, true},
+		"a branch with no worktree":          {[]string{"-b", "you/old"}, inIt, 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := startOptions(t, c.args...)
+			cfg, err := o.startConfig(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.BranchPrefix = "you/"
+			cfg.ReposDirs = []string{filepath.Dir(primary)}
+			cfg.Machines = map[string]config.MachineConfig{"local": {MaxAgents: c.maxAgents}}
+			ws := mux.Workspace{WorkspaceID: "w1", Worktree: &mux.WorkspaceWorktree{CheckoutPath: wt}}
+			a := &app{o: o, r: r, cfg: cfg, h: &variantsMux{agents: c.agents, wss: []mux.Workspace{ws}}}
+			task := parseTask(o.args, "", cfg)
+
+			p, err := a.placeStart(&task)
+			fleet.ReleaseClaim(p.Machine, p.Claim)
+
+			var nr *fleet.NoRoomError
+			switch {
+			case c.starts && (err != nil || !p.Machine.Local):
+				t.Errorf("place = %q, %v; want this machine", p.Machine.Name, err)
+			case !c.starts && !errors.As(err, &nr):
+				t.Errorf("place = %q, %v; want a NoRoomError", p.Machine.Name, err)
+			}
+		})
 	}
 }
 

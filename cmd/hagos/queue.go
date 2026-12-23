@@ -578,10 +578,10 @@ func (a *app) queueList() error {
 	switch why := here.NoRoom(); {
 	case why != "":
 		fmt.Printf("This machine: %s is %s.\n", here.Describe(), why)
-	case here.Machine.Cfg.Limited():
-		fmt.Printf("This machine: %s.\n", here.Describe())
+	case here.Machine.Cfg.Paced():
+		fmt.Printf("This machine: %s. The queue starts one a minute.\n", here.Describe())
 	case len(fleet.RemoteMachines(a.cfg)) == 0:
-		fmt.Println("This machine has no max_agents or max_working and is not busy, so the watch service starts these soon.")
+		fmt.Println("This machine has no max_agents, max_working or max_load, so the watch service starts these right away.")
 	}
 	if !watchServiceRunning() {
 		fmt.Println("! The watch service is not running, so nothing starts them (hagos watch --install).")
@@ -657,7 +657,6 @@ type queueRunner struct {
 	busy      atomic.Bool
 	lastFleet time.Time
 	lastStart time.Time
-	lastLoop  time.Time // when a loop run went last on a machine without max_agents and max_working
 	errMu     sync.Mutex
 	lastErr   string      // the error logged last, so it is not logged every tick
 	pools     *poolRunner // makes machines for work that finds no room; nil: none
@@ -706,12 +705,18 @@ func (qr *queueRunner) startNext() {
 
 	lm := fleet.LocalMachine(global)
 	here := fleet.Candidate{Machine: lm, Info: &fleet.NodeInfo{Load: fleet.LoadAverage(), CPUs: fleet.NumCPU()}}
-	if !lm.Cfg.Limited() {
+	if !lm.Cfg.Paced() {
+		// No limit here, also not max_load: loop runs go at once, all of
+		// them, as before the queue. The waits below are for limits.
 		st, err := qr.load()
 		if err != nil {
 			return
 		}
-		qr.loopsWithoutLimit(st.Items, here)
+		for _, it := range st.Items {
+			if it.Loop != "" && it.waiting() {
+				qr.letGo(it, false)
+			}
+		}
 	}
 
 	if time.Since(qr.lastStart) < queueSettle {
@@ -727,20 +732,23 @@ func (qr *queueRunner) startNext() {
 	if qr.pools != nil {
 		pools = qr.pools.poolsIn(global, loaded)
 	}
-	if len(fleet.RemoteMachines(global)) > 0 || len(pools) > 0 {
+	alone := len(fleet.RemoteMachines(global)) == 0 && len(pools) == 0
+	if !alone {
 		// Asking every machine is slow; room does not come that often.
 		if time.Since(qr.lastFleet) < queueFleetCheck {
 			return
 		}
 		qr.lastFleet = time.Now()
 	} else {
-		// All work waits for this machine, so what it says goes for all.
+		// All work waits for this machine, so what it says goes for all but
+		// the work you gave it by name (--on local): that skips the limits.
 		st, err := qr.load()
 		if err != nil {
 			return
 		}
-		qr.noteBusy(st.Items, here.BusyNote())
-		if here.NoRoom() != "" {
+		qr.noteHere(st.Items, here)
+		named := func(it *queueItem) bool { return it.waiting() && it.named(lm) }
+		if here.NoRoom() != "" && !slices.ContainsFunc(st.Items, named) {
 			return
 		}
 	}
@@ -758,6 +766,17 @@ func (qr *queueRunner) startNext() {
 	}
 	qr.pieces.a = &app{h: a.h, r: a.r, cfg: global, o: a.o} // the machines as the config has them now
 	qr.pieces.newPass()
+	// stop ends the pass after a start. The rest was not looked at now, so an
+	// old note about a busy machine may be wrong.
+	stop := func(rest []*queueItem) {
+		if alone {
+			qr.noteHere(rest, here)
+			return
+		}
+		for _, it := range rest {
+			qr.noteBusy(it, "")
+		}
+	}
 	for i, it := range st.Items {
 		if it.stuck(now) {
 			qr.fail(it, "its start was cut off; look for it in hagos list before you start it again", "")
@@ -768,16 +787,17 @@ func (qr *queueRunner) startNext() {
 		}
 		if it.Loop != "" {
 			// A loop runs on this machine: other machines and pools do not
-			// matter. Without max_agents and max_working it had its turn
-			// above.
-			if !lm.Cfg.Limited() {
-				continue
-			}
+			// matter.
 			qr.wait(it, here.BusyNote())
 			if here.NoRoom() == "" && qr.letGo(it, true) {
-				qr.noteBusy(st.Items[i+1:], "")
+				stop(st.Items[i+1:])
 				return
 			}
+			continue
+		}
+
+		if lm.Is(it.On) && !it.named(lm) && here.NoRoom() != "" {
+			qr.wait(it, here.BusyNote()) // a variant
 			continue
 		}
 
@@ -787,7 +807,7 @@ func (qr *queueRunner) startNext() {
 				want[no.pool]++
 				waitsFor[it.ID] = no.pool
 			} else {
-				qr.noteBusy([]*queueItem{it}, no.busy)
+				qr.noteBusy(it, no.busy)
 			}
 			continue
 		}
@@ -829,8 +849,8 @@ func (qr *queueRunner) startNext() {
 			if qr.start(it, p) {
 				qr.pieces.start(it, p.Machine)
 			}
-			if p.Machine.Cfg.Limited() {
-				qr.noteBusy(st.Items[i+1:], "") // not looked at now, so an old note may be wrong
+			if p.Machine.Cfg.Paced() {
+				stop(st.Items[i+1:])
 				return
 			}
 		}
@@ -846,44 +866,37 @@ func (qr *queueRunner) startNext() {
 	}
 }
 
-// loopsWithoutLimit gives due loop runs their turn on a machine with no
-// max_agents and no max_working (here). They do not wait for other work, only
-// while the machine is busy. One goes each minute, as the load does not show
-// at once what a run does; with max_load = 0 they all go together.
-func (qr *queueRunner) loopsWithoutLimit(items []*queueItem, here fleet.Candidate) {
+// named tells whether you named m for the work (--on), so it starts there
+// also when m is full or busy. Variants name this machine too, but only as
+// they can run nowhere else: they wait for room.
+func (it *queueItem) named(m fleet.Machine) bool {
+	return m.Is(it.On) && it.labels()[variantsLabel] == ""
+}
+
+// noteHere notes on the work that waits that this machine (here) is busy, or
+// takes that note away when it is not. Work that names this machine does not
+// wait for that.
+func (qr *queueRunner) noteHere(items []*queueItem, here fleet.Candidate) {
 	for _, it := range items {
-		if it.Loop == "" || !it.waiting() {
-			continue
+		note := here.BusyNote()
+		if it.named(here.Machine) {
+			note = ""
 		}
-
-		if note := here.BusyNote(); note != "" {
-			qr.wait(it, note)
-			continue
-		}
-		if here.Machine.Cfg.LoadLimit() > 0 && time.Since(qr.lastLoop) < queueSettle {
-			qr.wait(it, "loop runs start one a minute")
-			continue
-		}
-
-		if qr.letGo(it, false) {
-			qr.lastLoop = time.Now()
-		}
+		qr.noteBusy(it, note)
 	}
 }
 
-// noteBusy notes on the work that waits that the load of a machine is why
+// noteBusy notes on it, when it waits, that the load of a machine is why
 // (busy, a BusyNote), or takes that note away again (""). Another reason,
 // like a piece that waits for its turn, stays.
-func (qr *queueRunner) noteBusy(items []*queueItem, busy string) {
-	for _, it := range items {
-		if it.waiting() && (it.Waits == "" || strings.Contains(it.Waits, fleet.OverMaxLoad)) {
-			qr.wait(it, busy)
-		}
+func (qr *queueRunner) noteBusy(it *queueItem, busy string) {
+	if it.waiting() && (it.Waits == "" || strings.Contains(it.Waits, fleet.OverMaxLoad)) {
+		qr.wait(it, busy)
 	}
 }
 
 // letGo gives a loop run its turn: the loop runner starts it. settle holds
-// back the next start a minute, for max_working.
+// back the next start a minute, for max_working and max_load.
 func (qr *queueRunner) letGo(it *queueItem, settle bool) bool {
 	ok := false
 	_ = updateQueue(func(st *queueState) {
@@ -969,13 +982,13 @@ func (qr *queueRunner) start(it *queueItem, p fleet.Placement) bool {
 	args = append(args, it.freshStream()...)
 	// A new agent is not working yet, so it does not count for a limit:
 	// the next start waits. A machine without a limit needs no wait.
-	if m.Cfg.Limited() {
+	if m.Cfg.Paced() {
 		qr.lastStart = time.Now()
 	}
 	summary := oneLine(it.displayTask())
 	fmt.Printf("%s  queue: starting #%d on %s: %s\n", time.Now().Format("15:04:05"), it.ID, m.Name, summary)
 	out, err := config.HagosInShell(args).CombinedOutput()
-	if m.Cfg.Limited() {
+	if m.Cfg.Paced() {
 		qr.lastStart = time.Now() // the agent starts working after Hagos returns
 	}
 	if err != nil {
