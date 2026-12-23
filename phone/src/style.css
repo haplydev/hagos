@@ -1472,7 +1472,8 @@ button.primary:disabled {
 .bubble.last {
   margin-bottom: 10px;
 }
-.bubble code {
+.bubble code,
+.promptCard code {
   font:
     0.87em ui-monospace,
     SFMono-Regular,
@@ -1486,7 +1487,8 @@ button.primary:disabled {
 .bubble.you pre {
   background: #0000001a;
 }
-.bubble pre {
+.bubble pre,
+.promptCard pre {
   margin: 6px 0;
   padding: 8px 10px;
   border-radius: 10px;
@@ -1499,16 +1501,84 @@ button.primary:disabled {
     Menlo,
     monospace;
 }
-.bubble pre code {
+.bubble pre code,
+.promptCard pre code {
   padding: 0;
   background: none;
 }
-.bubble a {
+.bubble a,
+.promptCard .text a {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-.bubble.agent a {
+.bubble.agent a,
+.promptCard .text a {
   color: var(--accent);
+}
+/* Pictures, video and tables in a message (media.tsx, richtext.tsx). */
+.thread .media {
+  display: block;
+  max-width: 100%;
+  margin: 6px 0;
+  padding: 0;
+  cursor: zoom-in;
+}
+.thread .media img,
+.thread video {
+  display: block;
+  max-width: 100%;
+  max-height: 340px;
+  border-radius: 10px;
+}
+.thread video,
+.thread audio {
+  width: 100%;
+  margin: 6px 0;
+}
+.thread .showMedia {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  max-width: 100%;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  font-size: 14px;
+  text-align: left;
+}
+.thread .showMedia svg {
+  flex: none;
+}
+.thread .noMedia {
+  color: var(--faint);
+}
+.bubble.you .noMedia {
+  color: inherit;
+}
+.bubble.you .showMedia {
+  border-color: #24190450;
+}
+.thread .table {
+  max-width: 100%;
+  margin: 6px 0;
+  overflow-x: auto;
+}
+.thread table {
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.thread th,
+.thread td {
+  min-width: 56px;
+  max-width: 260px;
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
 }
 .bubble .shots {
   display: flex;
@@ -1528,8 +1598,7 @@ button.primary:disabled {
   color: #241904b0;
   text-align: right;
 }
-/* Completed Codex turns keep the updates beside a timeline. */
-.updates summary {
+.fold summary {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -1542,12 +1611,134 @@ button.primary:disabled {
   cursor: pointer;
   list-style: none;
 }
-.updates summary::-webkit-details-marker {
+.fold summary::-webkit-details-marker {
   display: none;
 }
-.updates[open] summary svg {
+.fold[open] summary svg {
   transform: rotate(90deg);
 }
+.fold summary svg {
+  flex: none;
+}
+.bubble.you .fold {
+  margin-top: 4px;
+  border-top: 1px solid #24190426;
+}
+.bubble.you .fold summary {
+  margin-bottom: -6px;
+  color: #241904c4;
+}
+.bubble.you .fold .text {
+  margin: 6px 0;
+  font-size: 14px;
+}
+/* A prompt Hagos wrote: neither your words nor the agent's. */
+.promptCard {
+  margin: 6px 0 12px;
+  padding: 12px 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  font-size: 15px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+  animation: appear 0.2s;
+}
+.promptCard > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.promptCard > header svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--dim);
+}
+.promptCard h3 {
+  flex: 1;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+.promptCard time,
+.promptCard .cut {
+  flex: none;
+  font-size: 11.5px;
+  line-height: 21px;
+  color: var(--faint);
+}
+.promptCard .lead {
+  margin: 4px 0 0;
+  color: var(--dim);
+}
+.promptCard .text {
+  white-space: pre-wrap;
+}
+.promptCard ol {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.promptCard li {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.promptCard h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.promptCard h4 a {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+.promptCard .severity {
+  margin-right: 7px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.promptCard .severity.high {
+  color: var(--bad);
+}
+.promptCard .severity.medium {
+  color: var(--blocked);
+}
+.promptCard .where {
+  margin-top: 1px;
+  font:
+    12px/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  color: var(--dim);
+}
+.promptCard li .text {
+  margin-top: 4px;
+}
+.promptCard .short {
+  max-height: 7.1em;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 60%, transparent);
+  mask-image: linear-gradient(#000 60%, transparent);
+}
+.promptCard .link {
+  min-height: 36px;
+  color: var(--accent);
+}
+.promptCard .fold {
+  border-top: 1px solid var(--line);
+}
+.promptCard > header + .fold,
+.promptCard > .lead + .fold {
+  margin-top: 10px;
+}
+.promptCard .fold .text {
+  padding-bottom: 12px;
+  font-size: 14px;
+  color: var(--dim);
+}
+/* Completed Codex turns keep the updates beside a timeline. */
 .updates .bubble.agent {
   margin: 0 0 0 8px;
   padding: 3px 0 12px 14px;
@@ -1886,7 +2077,8 @@ body:has(dialog[open]) #home {
   #screen {
     font-size: 14px;
   }
-  .bubble {
+  .bubble,
+  .promptCard {
     font-size: 16px;
   }
 }

@@ -154,11 +154,16 @@ func (rm *Server) handlePR(w http.ResponseWriter, r *http.Request) {
 		HTML: ProxyRepoFiles(n.BodyHTML, slug, "api/agents/"+url.PathEscape(pane)+"/pr/file")})
 }
 
-// repoFileLink is a src or href with a link to a file in a repo on GitHub:
+// repoFile is a link to a file in a repo on GitHub:
 // github.com/o/r/blob/<ref>/<path>?raw=true, .../raw/<ref>/<path>, or
 // raw.githubusercontent.com/o/r/<ref>/<path>. The ref is one path segment,
 // as in hagos upload's old links, which name a commit.
-var repoFileLink = regexp.MustCompile(`\b(src|href)="https://(?:github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)|raw\.githubusercontent\.com/([\w.-]+/[\w.-]+))/([^/"?#]+)/([^"?#]+)(?:\?raw=true)?"`)
+const repoFile = `https://(?:github\.com/([\w.-]+/[\w.-]+)/(?:blob|raw)|raw\.githubusercontent\.com/([\w.-]+/[\w.-]+))/([^/"?#]+)/([^"?#]+)(?:\?raw=true)?`
+
+var (
+	repoFileLink = regexp.MustCompile(`\b(src|href)="` + repoFile + `"`)
+	repoFileURL  = regexp.MustCompile(`^` + repoFile + `$`)
+)
 
 // ProxyRepoFiles points the links to images in repo slug at base, which
 // serves them from the Mac. Other links stay as they are.
@@ -198,6 +203,12 @@ const fileCSP = "default-src 'none'; img-src 'self'; media-src 'self'; style-src
 
 var commitRef = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// repoFileArgs are the arguments of gh api for a file in a repo on GitHub.
+func repoFileArgs(slug, ref, path string) []string {
+	return []string{"-H", "Accept: application/vnd.github.raw",
+		fmt.Sprintf("repos/%s/contents/%s?%s", slug, EscapePath(path), url.Values{"ref": {ref}}.Encode())}
+}
+
 // handlePRFile sends an image from the agent's repo, ?ref=&path=, as
 // ProxyRepoFiles links to it.
 func (rm *Server) handlePRFile(w http.ResponseWriter, r *http.Request) {
@@ -221,8 +232,7 @@ func (rm *Server) handlePRFile(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	endpoint := fmt.Sprintf("repos/%s/contents/%s?%s", slug, EscapePath(path), url.Values{"ref": {ref}}.Encode())
-	data, err := exec.CommandContext(ctx, "gh", "api", "-H", "Accept: application/vnd.github.raw", endpoint).Output()
+	data, err := exec.CommandContext(ctx, "gh", append([]string{"api"}, repoFileArgs(slug, ref, path)...)...).Output()
 	if err != nil {
 		http.Error(w, "could not get the file from GitHub: "+git.GHError(err), http.StatusBadGateway)
 		return

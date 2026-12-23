@@ -40,6 +40,7 @@ type chatLog struct {
 	first string // the first prompt: tells a reviewer's log
 	// author: first was checked, and it is not a reviewer's log.
 	author bool
+	dir    string // the agent's folder, for the files its prompts name
 	msgs   []phone.Message
 	more   int // older messages left out of msgs
 	// lastID is the id of the agent's last message, so that its next
@@ -47,6 +48,9 @@ type chatLog struct {
 	lastID string
 	// Codex record formats seen for the last message, even across polls.
 	formats []string
+	// sources is what the worktree's sent.jsonl says about each prompt,
+	// read at most once per read of the log.
+	sources map[string]string
 	used    time.Time
 }
 
@@ -99,7 +103,7 @@ func chatMessages(kind, dir string, review func() string) (msgs []phone.Message,
 		if chatReviews[path] {
 			continue
 		}
-		c := readChat(path, hooks.chat)
+		c := readChat(path, dir, hooks.chat)
 		if c.first != "" && !c.author && !marked {
 			// review runs git: the other agents' chats do not wait for it.
 			// The deferred Lock holds also when review panics.
@@ -109,7 +113,7 @@ func chatMessages(kind, dir string, review func() string) (msgs []phone.Message,
 				mark = review()
 			}()
 			marked = true
-			c = readChat(path, hooks.chat) // it may have changed meanwhile
+			c = readChat(path, dir, hooks.chat) // it may have changed meanwhile
 		}
 		if c.first != "" && !c.author {
 			if isReviewerSession(c.first, mark, dir) {
@@ -130,8 +134,9 @@ func chatMessages(kind, dir string, review func() string) (msgs []phone.Message,
 }
 
 // readChat reads path on from where the last read of it stopped, or all
-// of it when it is new to us or was written again. Call with chatMu held.
-func readChat(path string, read func(string, int64, func(logMessage)) int64) *chatLog {
+// of it when it is new to us or was written again. dir is the agent's
+// folder. Call with chatMu held.
+func readChat(path, dir string, read func(string, int64, func(logMessage)) int64) *chatLog {
 	info, err := os.Stat(path)
 	if err != nil {
 		delete(chatLogs, path)
@@ -144,9 +149,10 @@ func readChat(path string, read func(string, int64, func(logMessage)) int64) *ch
 		return c
 	}
 	if c == nil || !c.grew(path, info.Size()) {
-		c = &chatLog{}
+		c = &chatLog{dir: dir}
 		chatLogs[path] = c
 	}
+	c.sources = nil
 	c.end = read(path, c.end, c.add)
 	c.size, c.mod, c.used = info.Size(), info.ModTime(), time.Now()
 	c.tail = readTail(path, c.end)
@@ -204,7 +210,9 @@ func (c *chatLog) add(m logMessage) {
 		}
 		c.lastID = ""
 		if text := typedText(m.text); text != "" {
-			c.push(phone.Message{From: "you", Text: text, At: m.at}, m.format)
+			msg := phone.Message{From: "you", Text: text, At: m.at}
+			c.addCard(&msg)
+			c.push(msg, m.format)
 		}
 	case "assistant":
 		if n := len(c.msgs); n > 0 && m.id != "" && m.id == c.lastID {

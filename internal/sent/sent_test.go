@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -35,6 +36,9 @@ func TestRecordAndHashes(t *testing.T) {
 	}
 	if err := Record(wt, FromPhone, "ship it"); err != nil {
 		t.Fatal(err)
+	}
+	if from := Sources(wt); len(from) != 2 || from[Hash("ship it")] != FromPhone {
+		t.Errorf("Sources = %v", from)
 	}
 	got := Hashes(wt)
 	// herdr and the harness may change line breaks and spaces.
@@ -118,6 +122,32 @@ func TestHashesSkipsJunk(t *testing.T) {
 	got := Hashes(wt)
 	if len(got) != 2 || !got[Hash("one")] || !got[Hash("two")] {
 		t.Errorf("Hashes = %v, want one and two", got)
+	}
+}
+
+// The agent can put a pipe there: opening it would hang all chats.
+func TestPipeDoesNotHang(t *testing.T) {
+	wt := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(filepath.Join(wt, File), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		Sources(wt)
+		done <- Record(wt, FromPrompt, "one")
+	}()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Record says it wrote to a pipe")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("hangs on a pipe")
 	}
 }
 

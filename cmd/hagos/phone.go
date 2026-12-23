@@ -256,13 +256,16 @@ func execTunnelHagos(ctx context.Context, args []string, env map[string]string, 
 	return 0, nil
 }
 
+// attachNoteStart is how attachNote starts (see splitTask).
+const attachNoteStart = "These files belong to the task. Look at them first: "
+
 // attachNote is what a new agent's prompt says about the --attach files.
 func (a *app) attachNote(dir string) string {
 	rels := phone.AttachFiles(dir, a.o.attach)
 	if len(rels) == 0 {
 		return ""
 	}
-	return "\n\nThese files belong to the task. Look at them first: " + strings.Join(rels, ", ")
+	return "\n\n" + attachNoteStart + strings.Join(rels, ", ")
 }
 
 // hagos phone puts the phone app on your tailnet; hagos phone off

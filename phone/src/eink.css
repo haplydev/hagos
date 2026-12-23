@@ -135,9 +135,17 @@
   .typing {
     background: white;
   }
-  .bubble {
+  .bubble,
+  .promptCard {
     border: 1px solid black;
     font-size: 17px;
+  }
+  .bubble.you .fold summary {
+    color: black;
+  }
+  .promptCard .short {
+    -webkit-mask-image: none;
+    mask-image: none;
   }
   .bubble.you {
     background: var(--soft);

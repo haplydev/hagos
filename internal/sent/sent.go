@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -72,6 +73,9 @@ func Record(worktree, from, text string) error {
 		if err := root.MkdirAll(filepath.Dir(File), 0o755); err != nil {
 			return err
 		}
+		if err := regular(root); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 		// os.Root on macOS sometimes says "no such file" when two make
 		// the file at once (Go 1.27); a second try finds it.
 		var f *os.File
@@ -117,18 +121,41 @@ func Last(worktree string) time.Time {
 // list; lines that are not an entry are skipped.
 func Hashes(worktree string) map[string]bool {
 	out := map[string]bool{}
+	for hash := range Sources(worktree) {
+		out[hash] = true
+	}
+	return out
+}
+
+// Sources says which part of Hagos sent each prompt in worktree's list
+// (FromStart, ...), by the prompt's hash.
+func Sources(worktree string) map[string]string {
+	out := map[string]string{}
 	each(worktree, func(e Entry) {
 		if e.SHA256 != "" {
-			out[e.SHA256] = true
+			out[e.SHA256] = e.From
 		}
 	})
 	return out
+}
+
+// regular says why the list can not be opened. The agent can write in that
+// folder, and opening a pipe hangs until someone opens its other end.
+func regular(root *os.Root) error {
+	info, err := root.Stat(File)
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a file", File)
+	}
+	return err
 }
 
 // each calls f with each entry in worktree's list, in order. Lines that are
 // not an entry are skipped.
 func each(worktree string, f func(Entry)) {
 	_ = git.InRoot(worktree, func(root *os.Root) error {
+		if err := regular(root); err != nil {
+			return err
+		}
 		file, err := root.Open(File)
 		if err != nil {
 			return err

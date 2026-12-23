@@ -1,13 +1,18 @@
 import { memo, useMemo, useRef, type ReactNode } from 'react';
-import { LuChevronRight, LuTerminal } from 'react-icons/lu';
+import { LuTerminal } from 'react-icons/lu';
 
-import { agentPath, uploadName, webURL } from './model';
+import { MediaContext } from './media';
+import { agentPath, uploadName } from './model';
+import { Fold, PromptCard, cardOf, type Card } from './promptcard';
 import { type Picture } from './reader';
+import { richText } from './richtext';
 import { Latest, atEnd, useStickToEnd } from './ui';
 
 // The Chat tab of the agent page: what you and the agent said to each
 // other, as bubbles, from GET messages. The hub reads it from the agent's
 // session log, without tool calls. The Terminal tab shows the rest.
+// Prompts Hagos wrote are cards (promptcard.tsx), and the task an agent
+// started with is your bubble, with Hagos' own notes folded under it.
 
 export interface Message {
   from: 'you' | 'agent';
@@ -17,6 +22,7 @@ export interface Message {
   // An update from the agent while it works on its answer.
   progress?: boolean;
   shots?: string[];
+  card?: Card;
 }
 export interface Chat {
   messages: Message[];
@@ -26,64 +32,6 @@ export interface Chat {
   unsupported?: boolean;
   status?: string;
   reply?: string;
-}
-
-// Markdown the bubbles show: headings, `code`, **bold** and web links.
-// Anything else stays as the text it is.
-const inlineRe =
-  /^#{1,6} +([^\n]+)$|`([^`\n]+)`|\*\*([^*\n]+)\*\*|(https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]])/gm;
-const fenceRe = /```[^\n]*\n([\s\S]*?)(?:\n```|$)/g;
-
-function inline(text: string, key: string) {
-  const out: ReactNode[] = [];
-  let last = 0;
-  for (const m of text.matchAll(inlineRe)) {
-    if (m.index > last) {
-      out.push(text.slice(last, m.index));
-    }
-    const k = `${key}.${m.index}`;
-    const href = webURL(m[4]);
-    if (m[1] !== undefined || m[3] !== undefined) {
-      out.push(<strong key={k}>{m[1] ?? m[3]}</strong>);
-    } else if (m[2] !== undefined) {
-      out.push(<code key={k}>{m[2]}</code>);
-    } else if (href) {
-      out.push(
-        <a key={k} href={href} target="_blank" rel="noopener noreferrer">
-          {href}
-        </a>,
-      );
-    } else {
-      out.push(m[0]);
-    }
-    last = m.index + m[0].length;
-  }
-  if (last < text.length) {
-    out.push(text.slice(last));
-  }
-  return out;
-}
-
-// The text of a message as React nodes, so markup in it stays text.
-export function richText(text: string) {
-  const out: ReactNode[] = [];
-  let last = 0;
-  for (const m of text.matchAll(fenceRe)) {
-    out.push(
-      ...inline(text.slice(last, m.index).replace(/\n$/, ''), `${last}`),
-    );
-    out.push(
-      <pre key={`code${m.index}`}>
-        <code>{m[1]}</code>
-      </pre>,
-    );
-    last = m.index + m[0].length;
-    if (text[last] === '\n') {
-      last++;
-    }
-  }
-  out.push(...inline(text.slice(last), `${last}`));
-  return out;
 }
 
 const clock = new Intl.DateTimeFormat(undefined, {
@@ -131,13 +79,35 @@ const Bubble = memo(function Bubble({
   last,
   pane,
   zoom,
+  setStick,
 }: {
   message: Message;
   last: boolean;
   pane: string;
   zoom: (picture: Picture) => void;
+  setStick: (stick: boolean) => void;
 }) {
-  const text = typeof m.text === 'string' ? m.text : '';
+  const all = typeof m.text === 'string' ? m.text : '';
+  const card = m.from === 'you' ? cardOf(m.card) : undefined;
+  if (card && card.kind !== 'task') {
+    return (
+      <PromptCard
+        card={card}
+        text={all}
+        truncated={m.truncated}
+        at={m.at}
+        time={when(m.at)}
+        setStick={setStick}
+      />
+    );
+  }
+
+  // The hub sends the whole prompt, which starts with what you asked for.
+  const text = card ? (card.text ?? '') : all;
+  const notes = all.startsWith(text) ? all.slice(text.length).trim() : all;
+  const cut = m.truncated && (
+    <div className="cut">Cut short. The terminal may have the rest.</div>
+  );
   const shots = pictures(m);
   const time = last ? when(m.at) : '';
   return (
@@ -159,8 +129,13 @@ const Bubble = memo(function Bubble({
         </div>
       )}
       {text && <div className="text">{richText(text)}</div>}
-      {m.truncated && (
-        <div className="cut">Cut short. The terminal may have the rest.</div>
+      {notes ? (
+        <Fold label="Instructions from Hagos" setStick={setStick}>
+          <div className="text">{richText(notes)}</div>
+          {cut}
+        </Fold>
+      ) : (
+        cut
       )}
       {time && <time dateTime={m.at}>{time}</time>}
     </div>
@@ -201,6 +176,7 @@ export function ChatView({
   );
   const more =
     Number.isSafeInteger(chat?.more) && chat!.more! > 0 ? chat!.more! : 0;
+  const media = useMemo(() => ({ pane, zoom }), [pane, zoom]);
   // The thread's size changes too when the working dots come and go.
   useStickToEnd(view, stick, messages, thread);
 
@@ -248,6 +224,7 @@ export function ChatView({
           last={progress || m.from !== next?.from}
           pane={pane}
           zoom={zoom}
+          setStick={setStick}
         />
       );
       if (!progress) {
@@ -260,24 +237,18 @@ export function ChatView({
         rows.push(...updates);
       } else if (next.progress !== true) {
         rows.push(
-          <details
+          <Fold
             key={`updates-${more + i}`}
             className="updates"
-            onToggle={() => {
-              if (view.current) {
-                setStick(atEnd(view.current));
-              }
-            }}
-          >
-            {/* Keep the summary in place while the thread grows. */}
-            <summary onClick={() => setStick(false)}>
-              <LuChevronRight />
-              {updates.length === 1
+            label={
+              updates.length === 1
                 ? '1 progress update'
-                : `${updates.length} progress updates`}
-            </summary>
+                : `${updates.length} progress updates`
+            }
+            setStick={setStick}
+          >
             {updates}
-          </details>,
+          </Fold>,
         );
       } else {
         continue;
@@ -310,7 +281,7 @@ export function ChatView({
         onScroll={(e) => setStick(atEnd(e.currentTarget))}
       >
         <div className="thread" ref={thread}>
-          {body}
+          <MediaContext value={media}>{body}</MediaContext>
           {status === 'working' && !chat?.unsupported && !missing && (
             <div className="typing" role="status" aria-label="Working">
               <span />

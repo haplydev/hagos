@@ -52,7 +52,7 @@ func TestYourMessages(t *testing.T) {
 
 	task := "Your task is in .hagos/prompt-eng-1-abcd1234.md. Read it and do what it says."
 	selfReview := "Before branch you/eng-1 goes out as a pull request, review your own change.\n\nRead the whole diff."
-	for _, p := range []struct{ from, text string }{{sent.FromStart, task}, {sent.FromSelfReview, selfReview}, {sent.FromPhone, "ship it"}} {
+	for _, p := range []struct{ from, text string }{{sent.FromStart, task}, {sent.FromSelfReview, selfReview}, {sent.FromPhone, "ship it"}, {sent.FromPhone, "Ship it as a draft"}} {
 		if err := sent.Record(wt, p.from, p.text); err != nil {
 			t.Fatal(err)
 		}
@@ -70,6 +70,9 @@ func TestYourMessages(t *testing.T) {
 		// Sent by Hagos, with other line breaks than it sent.
 		claudeUser("2026-12-01T10:09:00Z", "Before branch you/eng-1 goes out as a pull request, review your own change. Read the whole diff."),
 		claudeUser("2026-12-01T10:10:00Z", "ship it"),
+		// Claude Code takes a long prompt from Herdr for a paste.
+		claudeUser("2026-12-01T10:10:30Z", pasted("Ship it as a draft")),
+		claudeUser("2026-12-01T10:10:40Z", pasted("use the\nold colours")),
 		// Claude Code adds a note to a typed message.
 		`{"type":"user","timestamp":"2026-12-01T10:11:00Z","message":{"role":"user","content":[{"type":"text","text":"don't touch the migrations"},{"type":"text","text":"<system-reminder>\nA note.\n</system-reminder>"}]}}`,
 		claudeUser("2026-12-01T10:12:00Z", "Ship it"), // you typed it: not what the phone sent
@@ -93,6 +96,7 @@ func TestYourMessages(t *testing.T) {
 	msgs, more := yourMessages("claude", wt, review)
 	want := []string{
 		"no, use the store package, not raw SQL",
+		"use the\nold colours",
 		"don't touch the migrations",
 		"Ship it",
 		"start over with a smaller change",
