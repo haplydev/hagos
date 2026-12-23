@@ -50,8 +50,8 @@ func (s started) failed() bool {
 // ask is one thing someone asked the bot: a comment or an issue text with a
 // mention, or an assignment.
 type ask struct {
-	ID     string    `json:"id"`    // c<comment>, i<issue> or a<assignment>
-	Issue  string    `json:"issue"` // owner/name#N, as GitHub writes it
+	ID     string    `json:"id"`    // c<comment>, r<review>, t<comment on a line>, i<issue> or a<assignment>
+	Issue  string    `json:"issue"` // owner/name#N of the issue or PR, as GitHub writes it
 	Title  string    `json:"title"`
 	Author string    `json:"author"`
 	Editor string    `json:"editor,omitempty"` // who changed the text last, when that is someone else
@@ -61,11 +61,24 @@ type ask struct {
 	Split  bool      `json:"split,omitempty"`
 	Closed bool      `json:"closed,omitempty"` // the issue was closed when it was read
 
+	PR       *pull `json:"pr,omitempty"`       // nil for an issue
+	Review   bool  `json:"review,omitempty"`   // the word review alone
+	Resolved bool  `json:"resolved,omitempty"` // its review thread was resolved
+
 	Node      string `json:"node"`       // what the bot reacts to
 	IssueNode string `json:"issue_node"` // where it comments
 
 	Found time.Time `json:"found"`         // when the bot saw it
 	Why   string    `json:"why,omitempty"` // why it waits, as it was logged
+}
+
+// pull is the PR an ask is on.
+type pull struct {
+	Author string `json:"author"`
+	Bot    bool   `json:"bot,omitempty"` // an app opened it, like Renovate
+	Branch string `json:"branch"`
+	Draft  bool   `json:"draft,omitempty"`
+	Fork   bool   `json:"fork,omitempty"`
 }
 
 const (
@@ -153,6 +166,8 @@ type request struct {
 	Issue   string `json:"issue"`
 	Repo    string `json:"repo"` // the name Hagos knows it by
 	Split   bool   `json:"split,omitempty"`
+	PR      bool   `json:"pr,omitempty"`      // Issue is a PR, and the work is on its branch
+	Ship    bool   `json:"ship,omitempty"`    // for a PR: the agent pushes to it
 	Comment bool   `json:"comment,omitempty"` // the repo's autonomy lets the bot comment
 	Asks    []ask  `json:"asks"`
 	// Told is the answers event has given.

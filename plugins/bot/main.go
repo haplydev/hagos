@@ -1,6 +1,7 @@
 // Command hagos-bot is the hagos plugin that starts work from a GitHub
 // user of your own. Assign an issue to that user, or write @<login> in a
-// comment, and an agent starts on the issue, as if you typed owner/name#N.
+// comment, and an agent starts on the issue, as if you typed owner/name#N. A
+// comment on a PR goes to the PR's agent, or starts one on its branch.
 // The bot answers on GitHub with reactions, and with a comment when it can't
 // do what you ask. It reads the bot's notifications once a minute with the
 // bot's own gh login. It talks to Hagos as docs/plugins-plan.md says, and

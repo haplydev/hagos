@@ -28,7 +28,13 @@ const (
 	checkWindow = 24 * time.Hour
 )
 
-const closedText = "This issue is closed. Open it again, then ask me in a new comment."
+// closedText is the answer to asks on an issue or PR that is closed.
+func closedText(a ask) string {
+	if a.PR != nil {
+		return "This PR is merged or closed. Ask me on an issue, or in a new comment when the PR is open again."
+	}
+	return "This issue is closed. Open it again, then ask me in a new comment."
+}
 
 var errOutput = errors.New("Hagos stopped reading")
 
@@ -38,6 +44,8 @@ type start struct {
 	Key    string            `json:"key"`
 	Repo   string            `json:"repo"`
 	Ship   bool              `json:"ship,omitempty"`
+	Branch string            `json:"branch,omitempty"` // a PR's own branch
+	Base   string            `json:"base,omitempty"`
 	Labels map[string]string `json:"labels"`
 }
 
@@ -247,11 +255,6 @@ func (r *round) read(ctx context.Context, t thread) error {
 		switch {
 		case !ok:
 			r.logf("%s: %s, but may not start work (allow, allow_write)", a.Issue, a.what())
-		case is.Type == "PullRequest":
-			r.logf("%s: %s, but the bot takes only issues, not PRs", a.Issue, a.what())
-			if err := r.notify(a.Issue+": nothing started", "@"+r.cfg.Login+" takes only issues, not PRs yet. hagos feedback gives the comments on a PR to its agent."); err != nil {
-				return err
-			}
 		default:
 			a.Found = r.w.now()
 			r.st.Pending = append(r.st.Pending, a)
@@ -275,31 +278,45 @@ func (a ask) what() string {
 }
 
 // asksIn finds what people ask the bot in an issue or a PR: a mention in
-// the issue's own text or in a comment, and the newest assignment to the
-// bot while it is still assigned. Not in a PR's text: ship writes that. Not
-// what the bot or an agent wrote.
+// the issue's own text, in a comment or in a PR's review, and the newest
+// assignment to the bot while it is still assigned. Not in a PR's text: ship
+// writes that. Not what the bot or an agent wrote.
 func asksIn(is *issue, ownerName, login string) []ask {
 	base := ask{Issue: fmt.Sprintf("%s#%d", ownerName, is.Number), Title: is.Title, IssueNode: is.Node, Closed: is.State != "OPEN"}
+	if is.Type == "PullRequest" {
+		base.PR = &pull{Branch: is.Branch, Draft: is.Draft, Fork: is.Fork, Bot: is.AuthorKind != nil && is.AuthorKind.Type == "Bot"}
+		if is.Author != nil {
+			base.PR.Author = is.Author.Login
+		}
+	}
 	isBot := func(a *actor) bool { return a != nil && strings.EqualFold(a.Login, login) }
 
 	var asks []ask
-	add := func(id, node, url, body string, author, editor *actor, at time.Time) {
+	add := func(id, node, url, body string, author, editor *actor, at time.Time, resolved bool) {
 		rest, ok := mentions(body, login)
 		if !ok || author == nil || isBot(author) || strings.Contains(body, replyMark) {
 			return
 		}
 		a := base
-		a.ID, a.Node, a.URL, a.Text, a.Author, a.At, a.Split = id, node, url, body, author.Login, at, isSplit(rest)
+		a.ID, a.Node, a.URL, a.Text, a.Author, a.At, a.Resolved = id, node, url, body, author.Login, at, resolved
+		a.Split, a.Review = isWord(rest, "split"), a.PR != nil && isWord(rest, "review")
 		if editor != nil && !strings.EqualFold(editor.Login, author.Login) {
 			a.Editor = editor.Login
 		}
 		asks = append(asks, a)
 	}
 	if is.Type == "Issue" {
-		add("i"+is.ID, is.Node, is.URL, is.Body, is.Author, is.Editor, is.CreatedAt)
+		add("i"+is.ID, is.Node, is.URL, is.Body, is.Author, is.Editor, is.CreatedAt, false)
 	}
-	for _, c := range is.Comments.Nodes {
-		add("c"+c.ID, c.Node, c.URL, c.Body, c.Author, c.Editor, c.CreatedAt)
+	said := func(kind string, comments []comment, resolved bool) {
+		for _, c := range comments {
+			add(kind+c.ID, c.Node, c.URL, c.Body, c.Author, c.Editor, c.CreatedAt, resolved)
+		}
+	}
+	said("c", is.Comments.Nodes, false)
+	said("r", is.Reviews.Nodes, false)
+	for _, t := range is.ReviewThreads.Nodes {
+		said("t", t.Comments.Nodes, t.Resolved)
 	}
 
 	if slices.ContainsFunc(is.Assignees.Nodes, func(a actor) bool { return isBot(&a) }) {
@@ -319,15 +336,8 @@ func asksIn(is *issue, ownerName, login string) []ask {
 // allowed tells whether login may start work in the repo: you, the people
 // in allow, and with allow_write who can push.
 func (r *round) allowed(ctx context.Context, ownerName, login string) (bool, error) {
-	if r.you == "" {
-		you, err := r.w.viewer(ctx)
-		if err != nil {
-			return false, fmt.Errorf("who you are: %w", err)
-		}
-		if strings.EqualFold(you, r.cfg.Login) {
-			return false, fmt.Errorf("gh is logged in as the bot, not as you: gh auth switch --hostname github.com --user <your login>")
-		}
-		r.you = you
+	if err := r.findYou(ctx); err != nil {
+		return false, err
 	}
 	if strings.EqualFold(login, r.you) || slices.ContainsFunc(r.cfg.Allow, func(a string) bool { return strings.EqualFold(a, login) }) {
 		return true, nil
@@ -336,6 +346,22 @@ func (r *round) allowed(ctx context.Context, ownerName, login string) (bool, err
 		return false, nil
 	}
 	return r.w.mayPush(ctx, ownerName, login)
+}
+
+// findYou sets r.you, once a round.
+func (r *round) findYou(ctx context.Context) error {
+	if r.you != "" {
+		return nil
+	}
+	you, err := r.w.viewer(ctx)
+	if err != nil {
+		return fmt.Errorf("who you are: %w", err)
+	}
+	if strings.EqualFold(you, r.cfg.Login) {
+		return fmt.Errorf("gh is logged in as the bot, not as you: gh auth switch --hostname github.com --user <your login>")
+	}
+	r.you = you
+	return nil
 }
 
 // answer starts, hands over or refuses what waits.
@@ -389,25 +415,89 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 	case !known || !r.cfg.watches(x, gh):
 		return r.refuse(ctx, asks, !known || x.allows("draft"), "I can't work in this repo: it is not set up on the machine that runs me.")
 	case last.Closed:
-		return r.refuse(ctx, asks, x.allows("draft"), closedText)
-	case first.Split && !x.allows("pr"):
+		return r.refuse(ctx, asks, x.allows("draft"), closedText(last))
+	case first.PR == nil && first.Split && !x.allows("pr"):
 		return r.refuse(ctx, asks, x.allows("draft"), "A split opens issues here, and the `autonomy` of this repo does not allow that. It needs `pr`.")
 	case now.Sub(first.Found) > giveUp:
 		return r.refuse(ctx, asks, x.allows("draft"), "I could not get to this in a day. Ask me again in a new comment.")
-	case first.Split:
+	case first.PR == nil && first.Split:
 		return r.start(ctx, asks, x)
 	}
 
 	has := works[key]
+	if last.PR != nil {
+		var err error
+		if asks, err = r.takePR(ctx, asks, x); err != nil || len(asks) == 0 {
+			return err
+		}
+		if has == (work{}) {
+			has = works[branchKey(gh, last.PR.Branch)]
+		}
+	}
+
 	switch {
-	case has.Worktree != "":
+	case has.Worktree != "" && last.PR != nil && !has.NoAgent:
+		return r.handOverPR(ctx, asks, x, has.Worktree)
+	case has.Worktree != "" && last.PR == nil:
 		return r.handOver(ctx, asks, has.Worktree)
 	case has.Queued:
 		return r.wait(asks, "the work on it is in the queue")
 	case slices.ContainsFunc(r.st.Starts, func(s started) bool { return s.Issue == key && now.Sub(s.At) < starting && !s.failed() }):
 		return r.wait(asks, "the work on it is starting")
 	}
+	if need := "pr"; last.PR != nil && *r.cfg.Ship {
+		// As hagos ship has it: under draft, agents push only to draft PRs.
+		if last.PR.Draft {
+			need = "draft"
+		}
+		if !x.allows(need) {
+			return r.refuse(ctx, asks, x.allows("draft"), "The `autonomy` of this repo does not let agents push to this PR. It needs `"+need+"`.")
+		}
+	}
 	return r.start(ctx, asks, x)
+}
+
+// takePR refuses the asks on a PR that no agent can do, and gives the rest.
+// It has the rules of hagos ship and hagos feedback: agents push only to your
+// PRs and bots', and read only what people who can push wrote.
+func (r *round) takePR(ctx context.Context, asks []ask, x repo) ([]ask, error) {
+	if err := r.findYou(ctx); err != nil {
+		return nil, r.wait(asks, err.Error())
+	}
+	pr := asks[len(asks)-1].PR
+	switch {
+	case pr.Fork:
+		return nil, r.refuse(ctx, asks, x.allows("draft"), "This PR comes from a fork, and agents can't push to its branch.")
+	case !pr.Bot && !strings.EqualFold(pr.Author, r.you):
+		return nil, r.refuse(ctx, asks, x.allows("draft"), "Someone else opened this PR, and agents don't push to other people's PRs.")
+	}
+
+	ownerName, _, _ := strings.Cut(asks[0].Issue, "#")
+	var rest []ask
+	for _, a := range asks {
+		why := ""
+		may, err := r.w.mayPush(ctx, ownerName, a.Author)
+		switch {
+		case err != nil:
+			if err := r.wait([]ask{a}, "may @"+a.Author+" push: "+err.Error()); err != nil {
+				return nil, err
+			}
+			continue
+		case !may:
+			why = "On a PR, I only take requests from people who can push to this repo."
+		case a.Split:
+			why = "I can only split issues. On a PR, tell me what to change."
+		case a.Review:
+			why = "I don't review PRs. Tell me what to change."
+		default:
+			rest = append(rest, a)
+			continue
+		}
+		if err := r.refuse(ctx, []ask{a}, x.allows("draft"), why); err != nil {
+			return nil, err
+		}
+	}
+	return rest, nil
 }
 
 // wait leaves the asks for the next round, and logs why when that is new.
@@ -490,10 +580,10 @@ func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 		number, _ := strconv.Atoi(n)
 		is, _, err := r.bot.issue(ctx, ownerName, number)
 		if err != nil {
-			return r.wait(asks, "is the issue still open: "+err.Error())
+			return r.wait(asks, "is it still open: "+err.Error())
 		}
 		if is.State != "OPEN" {
-			return r.refuse(ctx, asks, x.allows("draft"), closedText)
+			return r.refuse(ctx, asks, x.allows("draft"), closedText(first))
 		}
 	}
 
@@ -501,7 +591,11 @@ func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 	s := start{Start: requestURLPrefix + req.ID, Key: strings.ToLower(first.Issue) + " " + req.ID, Repo: x.Name,
 		Ship: *r.cfg.Ship && !first.Split, Labels: map[string]string{labelKey: first.Issue}}
 	what := "an agent"
-	if first.Split {
+	if pr := asks[len(asks)-1].PR; pr != nil {
+		req.PR, req.Ship = true, *r.cfg.Ship
+		s.Branch, s.Base = pr.Branch, "origin/"+pr.Branch
+		what = "an agent on its branch"
+	} else if first.Split {
 		s.Labels = map[string]string{labelKey + "-split": first.Issue}
 		what = "an agent that splits it"
 	}
@@ -533,8 +627,43 @@ func (r *round) start(ctx context.Context, asks []ask, x repo) error {
 
 // handOver gives the asks to the agent that works on the issue already.
 func (r *round) handOver(ctx context.Context, asks []ask, worktree string) error {
-	first := asks[0]
 	said := slices.DeleteFunc(slices.Clone(asks), func(a ask) bool { return a.Text == "" })
+	if len(said) == 0 {
+		return r.tell(ctx, asks, worktree)
+	}
+	// Not on stdin: a machine behind the tunnel does not get that.
+	return r.tell(ctx, asks, worktree, "prompt", worktree, followUp(said))
+}
+
+// handOverPR lets the PR's agent get the asks as any PR comment, with hagos
+// feedback: then auto_pr_feedback does not send them too, and the agent's
+// answers go to the right place.
+func (r *round) handOverPR(ctx context.Context, asks []ask, x repo, worktree string) error {
+	var open, resolved []ask
+	for _, a := range asks {
+		if a.Resolved {
+			resolved = append(resolved, a)
+		} else {
+			open = append(open, a)
+		}
+	}
+
+	if len(resolved) > 0 {
+		// hagos feedback leaves these out.
+		if err := r.refuse(ctx, resolved, x.allows("draft"), "This thread is resolved, and agents don't read those. Ask me in a new comment on the PR."); err != nil {
+			return err
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	return r.tell(ctx, open, worktree, "feedback", worktree)
+}
+
+// tell runs the hagos command that gives the asks to the agent in worktree
+// (none when there is nothing to say).
+func (r *round) tell(ctx context.Context, asks []ask, worktree string, command ...string) error {
+	first := asks[0]
 	if r.dryRun {
 		r.logf("%s: %s; would tell the agent in %s", first.Issue, first.what(), worktree)
 		return nil
@@ -548,10 +677,9 @@ func (r *round) handOver(ctx context.Context, asks []ask, worktree string) error
 		r.st.Pending = before
 		return err
 	}
-	if len(said) > 0 {
-		// Not on stdin: a machine behind the tunnel does not get that. Not
-		// cut off when the watch stops: then nobody knows if it was sent.
-		if _, err := r.w.run(context.WithoutCancel(ctx), "", hagos(), "prompt", worktree, followUp(said)); err != nil {
+	if len(command) > 0 {
+		// Not cut off when the watch stops: then nobody knows if it was sent.
+		if _, err := r.w.run(context.WithoutCancel(ctx), "", hagos(), command...); err != nil {
 			r.st.Pending = before
 			return errors.Join(r.wait(asks, err.Error()), r.st.save())
 		}

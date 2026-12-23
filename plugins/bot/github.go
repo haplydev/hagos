@@ -251,6 +251,31 @@ type issue struct {
 	Comments struct {
 		Nodes []comment `json:"nodes"`
 	} `json:"comments"`
+
+	// Only for a PR.
+	Branch     string     `json:"headRefName"`
+	Draft      bool       `json:"isDraft"`
+	Fork       bool       `json:"isCrossRepository"`
+	AuthorKind *actorKind `json:"authorKind"`
+	Reviews    struct {
+		Nodes []comment `json:"nodes"`
+	} `json:"reviews"`
+	ReviewThreads struct {
+		Nodes []reviewThread `json:"nodes"`
+	} `json:"reviewThreads"`
+}
+
+// actorKind is what an actor is: User, or Bot for an app like Renovate.
+type actorKind struct {
+	Type string `json:"__typename"`
+}
+
+// reviewThread is the comments on one place in a PR's code.
+type reviewThread struct {
+	Resolved bool `json:"isResolved"`
+	Comments struct {
+		Nodes []comment `json:"nodes"`
+	} `json:"comments"`
 }
 
 type assignment struct {
@@ -287,15 +312,20 @@ const issueQuery = `query($owner: String!, $name: String!, $number: Int!) {
       }
       ... on PullRequest {
         id fullDatabaseId number title state url createdAt
+        headRefName isDraft isCrossRepository
         author { login }
+        authorKind: author { __typename }
         comments(last: 100) { nodes { id fullDatabaseId url body createdAt author { login } editor { login } } }
+        reviews(last: 50) { nodes { id fullDatabaseId url body createdAt author { login } editor { login } } }
+        reviewThreads(last: 100) { nodes { isResolved
+          comments(last: 20) { nodes { id fullDatabaseId url body createdAt author { login } editor { login } } } } }
       }
     }
   }
 }`
 
-// issue reads an issue or a PR in one call, with its last 100 comments:
-// the bot looks once a minute, so new ones are among them. repo is its
+// issue reads an issue or a PR in one call, with its last 100 comments (and
+// a PR's last reviews, and the last comments on its lines): the bot looks once a minute, so new ones are among them. repo is its
 // owner/name as GitHub writes it now (it may have moved).
 func (c *client) issue(ctx context.Context, ownerName string, number int) (is *issue, repo string, err error) {
 	owner, name, _ := strings.Cut(ownerName, "/")

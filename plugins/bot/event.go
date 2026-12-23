@@ -34,7 +34,7 @@ func (ev event) requestID() string {
 }
 
 // handleEvent answers on GitHub for work the bot started: 🚀 when there is a
-// PR (or a split is done), 😕 and a comment when it could not start.
+// PR (or a split, or the agent's turn on a PR, is done), 😕 and a comment when it could not start.
 //
 // The task comes from a file in the worktree, which the agent can write. So
 // it answers only where the watch kept a request, never where a link says.
@@ -52,7 +52,7 @@ func handleEvent(ctx context.Context, w *world, cfg config, in io.Reader, log io
 	switch {
 	case ev.Type == "failed":
 		content, answer = confused, toldFailed
-	case ev.Type == "pr" && !req.Split, ev.Type == "done" && req.Split:
+	case ev.Type == "pr" && !req.Split && !req.PR, ev.Type == "done" && (req.Split || req.PR):
 	default:
 		return nil
 	}
