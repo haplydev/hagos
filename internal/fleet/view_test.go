@@ -204,6 +204,31 @@ func TestHubAnswersFromView(t *testing.T) {
 			t.Errorf("both busy: %v", err)
 		}
 
+		// Work with a worktree on this machine, which is busy too: --on g
+		// stays in the group, but with g as the default it opens here.
+		asks, work := 0, opts
+		work.LocalInfo = func() *NodeInfo { return &NodeInfo{Repos: room(0).Repos, Load: 9, CPUs: 1} }
+		work.Here = func() (open, running bool) { asks++; return true, false }
+		if p, err := Place(cfg, work); !errors.As(err, &nr) || asks != 0 {
+			t.Errorf("--on g with a worktree here: %+v %v, asked %d times", p, err, asks)
+		}
+		for _, def := range []string{"g", "any", "local"} {
+			asks = 0
+			work.Spec, work.RepoCfg.DefaultMachine = "", def
+			if p, err := Place(cfg, work); err != nil || !p.Machine.Local || asks != 1 {
+				t.Errorf("default_machine %s with a worktree here: %+v %v, asked %d times", def, p, err, asks)
+			}
+		}
+
+		// One with room goes first, when it is the default.
+		asks = 0
+		work.RepoCfg.DefaultMachine = "g"
+		load("vm-2", 1, 0)
+		if p, err := Place(cfg, work); err != nil || p.Machine.Name != "vm-2" || asks != 0 {
+			t.Errorf("vm-2 has room again: %+v %v, asked %d times", p, err, asks)
+		}
+		load("vm-2", 1, 7)
+
 		opts.Now = true
 		if p, err := Place(cfg, opts); err != nil || p.Machine.Name != "vm-1" {
 			t.Errorf("--now: %+v %v", p, err)

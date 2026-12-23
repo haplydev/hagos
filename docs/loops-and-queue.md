@@ -40,7 +40,7 @@ A piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) can al
 
 Naming a machine with `--on vm-1` or `--on local` skips all three limits, also with `--detach`. With [a group, a pool or `--on any`](machines.md#where-work-goes), Hagos still checks for room. A [pool](machines.md#pools-machines-made-for-the-queue) can make a machine for waiting work.
 
-Work that has a worktree on this machine already (`hagos eng-123` again, without `--detach`) opens there also when the machine is busy. When its agent is still there, it opens when the machine is full too.
+Work that has a worktree on this machine already (`hagos eng-123` again, without `--detach`) opens there also when the machine is busy. When its agent is still there, it opens when the machine is full too. With another `default_machine` (`any`, a group), machines with room go first.
 
 **Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and waits for room on its machine. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` and `max_working` and with `max_load = 0`, runs wait for nothing: they all start together, about 10 seconds after they are due.
 

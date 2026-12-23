@@ -973,8 +973,10 @@ type PlaceOpts struct {
 	LocalInfo func() *NodeInfo
 	// Here tells whether the work has a worktree on this machine already
 	// (open), and whether an agent is in it (running). It is asked only when
-	// this machine has no room. Open work starts here also when the machine
-	// is busy. When it runs, nothing new starts, so no limit matters.
+	// this machine has no room, and with a default machine that is not this
+	// one, only when no other has room either. Open work starts here also
+	// when the machine is busy. When it runs, nothing new starts, so no limit
+	// matters.
 	Here func() (open, running bool)
 	// TakeLocal asks this machine for room under its start lock (TakeRoom).
 	// nil: LocalInfo decides alone.
@@ -1044,26 +1046,44 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 		return ans.ID, nil
 	}
 
+	// openHere gives this machine, which has no room for new work, to work
+	// that has a worktree here already (o.Here). It asks once.
+	asked := false
+	openHere := func() (Placement, bool) {
+		lm := LocalMachine(cfg)
+		if asked || o.Here == nil || Accepts(lm, repo, o.RepoCfg) != "" {
+			return Placement{}, false
+		}
+		asked = true
+
+		open, running := o.Here()
+		if running {
+			return Placement{Machine: lm}, true
+		}
+		if !open || (Candidate{Machine: lm, Info: localInfo()}).Full() {
+			return Placement{}, false
+		}
+
+		id, err := claim(lm)
+		if err != nil {
+			skipped = append(skipped, err.Error())
+			return Placement{}, false
+		}
+		return Placement{Machine: lm, Claim: id}, true
+	}
+
 	if !pinned && (spec == "local" || spec == LocalName()) {
 		// The usual case asks no other machine anything.
 		lm := LocalMachine(cfg)
 		if Accepts(lm, repo, o.RepoCfg) == "" {
-			here := Candidate{Machine: lm, Info: localInfo()}
-			room := o.Now || here.NoRoom() == ""
-			if !room && o.Here != nil {
-				open, running := o.Here()
-				if running {
-					return Placement{Machine: lm}, nil
-				}
-				room = open && !here.Full()
-			}
-
-			if room {
+			if o.Now || (Candidate{Machine: lm, Info: localInfo()}).NoRoom() == "" {
 				id, err := claim(lm)
 				if err == nil {
 					return Placement{Machine: lm, Claim: id}, nil
 				}
 				skipped = append(skipped, err.Error())
+			} else if p, ok := openHere(); ok {
+				return p, nil
 			}
 		}
 	}
@@ -1173,6 +1193,13 @@ func Place(cfg config.Config, o PlaceOpts) (Placement, error) {
 		}
 		fmt.Fprintf(os.Stderr, "→ %s\n", chosen.Describe())
 		return *best, nil
+	}
+	if anyFull && !pinned {
+		// No other machine has room, so the default did not matter.
+		if p, ok := openHere(); ok {
+			fmt.Fprintf(os.Stderr, "→ %s, where it has a worktree\n", p.Machine.Name)
+			return p, nil
+		}
 	}
 	if _, isPool := cfg.Pools[spec]; isPool && pinned {
 		// Its machines are full, down or not made yet: the queue makes

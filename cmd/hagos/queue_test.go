@@ -655,18 +655,25 @@ func TestPlaceStartOpensWorktreeHere(t *testing.T) {
 		args      []string
 		agents    []mux.Agent
 		maxAgents int
+		def       string // default_machine
 		starts    bool
 	}{
-		"-b, no agent in it":                 {[]string{"-b", "you/eng-123"}, other, 0, true},
-		"-b, its agent is there":             {[]string{"-b", "you/eng-123"}, inIt, 0, true},
-		"the issue again":                    {[]string{"ENG-123"}, inIt, 0, true},
-		"full, no agent in it":               {[]string{"ENG-123"}, other, 1, false},
-		"full, its agent is there":           {[]string{"ENG-123"}, inIt, 1, true},
-		"another branch":                     {[]string{"-b", "you/new"}, inIt, 0, false},
-		"another issue":                      {[]string{"ENG-124"}, inIt, 0, false},
-		"a prompt is always new":             {[]string{"eng 123"}, inIt, 0, false},
-		"launch refuses the primary at once": {[]string{"-b", "main"}, inIt, 0, true},
-		"a branch with no worktree":          {[]string{"-b", "you/old"}, inIt, 0, false},
+		"-b, no agent in it":                 {[]string{"-b", "you/eng-123"}, other, 0, "", true},
+		"-b, its agent is there":             {[]string{"-b", "you/eng-123"}, inIt, 0, "", true},
+		"the issue again":                    {[]string{"ENG-123"}, inIt, 0, "", true},
+		"full, no agent in it":               {[]string{"ENG-123"}, other, 1, "", false},
+		"full, its agent is there":           {[]string{"ENG-123"}, inIt, 1, "", true},
+		"another branch":                     {[]string{"-b", "you/new"}, inIt, 0, "", false},
+		"another issue":                      {[]string{"ENG-124"}, inIt, 0, "", false},
+		"a prompt is always new":             {[]string{"eng 123"}, inIt, 0, "", false},
+		"launch refuses the primary at once": {[]string{"-b", "main"}, inIt, 0, "", true},
+		"a branch with no worktree":          {[]string{"-b", "you/old"}, inIt, 0, "", false},
+		"default any, no agent in it":        {[]string{"ENG-123"}, other, 0, "any", true},
+		"default any, its agent is there":    {[]string{"ENG-123"}, inIt, 1, "any", true},
+		"default any, full, no agent in it":  {[]string{"ENG-123"}, other, 1, "any", false},
+		"default any, another issue":         {[]string{"ENG-124"}, inIt, 0, "any", false},
+		"default is our group":               {[]string{"ENG-123"}, other, 0, "macs", true},
+		"default is another group":           {[]string{"ENG-123"}, other, 0, "vms", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o := startOptions(t, c.args...)
@@ -676,7 +683,12 @@ func TestPlaceStartOpensWorktreeHere(t *testing.T) {
 			}
 			cfg.BranchPrefix = "you/"
 			cfg.ReposDirs = []string{filepath.Dir(primary)}
-			cfg.Machines = map[string]config.MachineConfig{"local": {MaxAgents: c.maxAgents}}
+			cfg.Machines = map[string]config.MachineConfig{"local": {MaxAgents: c.maxAgents, Group: "macs"}}
+			cfg.DefaultMachine = c.def
+			if c.def != "" { // a machine that does not answer
+				t.Setenv("HAGOS_SSH", filepath.Join(t.TempDir(), "no-ssh"))
+				cfg.Machines["vm-1"] = config.MachineConfig{Target: "vm-1", Group: "vms"}
+			}
 			ws := mux.Workspace{WorkspaceID: "w1", Worktree: &mux.WorkspaceWorktree{CheckoutPath: wt}}
 			a := &app{o: o, r: r, cfg: cfg, h: &variantsMux{agents: c.agents, wss: []mux.Workspace{ws}}}
 			task := parseTask(o.args, "", cfg)
