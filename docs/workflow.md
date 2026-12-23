@@ -172,7 +172,13 @@ hagos fanout eng-123 --repos 'fetch,forms,devmoods/json-rpc'
 When a goal needs work in more repos ("customers can pay with Vipps": the API, the shop, the deploy repo), `hagos workstream` (or `hagos ws`) gives it one agent you talk to, the lead:
 
 ```sh
-hagos ws "customers can pay with Vipps" --repos shop,deploy
+hagos ws "customers can pay with Vipps in shop"
+```
+
+```
+  [x] shop      named in the goal
+  [x] deploy    with shop in "Preview deploys" (Dec 3)
+  [ ] ui        not used in "Preview deploys" (Dec 3)
 ```
 
 - **The lead** plans and coordinates, and writes no code. It works in a folder of its own: a worktree of a small git repo Hagos makes in `~/.local/state/hagos/workstreams/`. So `hagos go`, `prompt` and `list` have it like other work. It runs on this machine. `-H`, `-m`, `-e`, `--attach` and `-b <name>` are for the lead. Claude Code gets a rule there that lets it read the repos Hagos knows without asking; it gives no right to write in them, and does not let it open `.env` files and keys (a search over a whole folder can still find what is in them).
@@ -191,6 +197,14 @@ hagos ws "customers can pay with Vipps" --repos shop,deploy
   - When the other PR is closed without a merge, or its worktree goes before the merge, the waiting piece is marked as failed. You and the lead are told why.
   - Hagos refuses what would wait for ever: a piece that is gone without a merge, a repo without an origin on GitHub, or `=deployed` for a repo that never had a deploy to production through the hook.
   - After a rollback, a piece that has not started waits again. When a repo has more than one deployed `app`, it is enough that one of them has the PR.
+- **Which repos.** Without `--repos` you get a list of all repos on this machine, the likely ones on top with the reason. Type to find one, space ticks, Enter starts. With no ticks the lead's plan says which repos.
+  - Ticked: repos the goal names (by name, `owner/name`, a GitHub link or an issue ID), the repo you are in, and the ones that were with them in an earlier workstream, or in one with almost the same goal.
+  - Not ticked: a repo you took out the last time, or that got no work before the workstream ended. The newest workstream counts.
+  - Agents that started work in other repos the last 180 days count too. A repo they needed only once is on top, but not ticked. The same for repos with the same folder name, when the goal has only that name: the list shows them as `owner/name`, or by path.
+  - A repo that has another name, owner or folder now is found by its first commit. One that is not in `hagos repos` any more is not shown.
+  - `--repos shop,deploy` skips the list, and takes repos only another machine has too. `--like <workstream>` takes the repos of another one, also one that ended. `hagos ws forget <workstream>` suggests nothing from it any more.
+  - Without a terminal, or from an agent, Hagos takes the ticked ones and prints them, and what it leaves out because more repos have the name. When there are none it stops and asks for `--repos`. `--go` always needs `--repos` or `--like` there.
+  - The list is in `fzf`. Without it, or with an old one, you type numbers.
 - **The repo list.** The lead starts work only in repos on the list. `hagos ws add ui` and `ws rm deploy` change it, and `rm` refuses while the repo has an open piece. You get a notification when the lead adds one.
 - **The watch service wakes the lead.** The lead ends its turn when there is nothing to do, and costs nothing while it waits. Hagos writes to it when a piece is done or waits for an answer, could not start, or was removed, and when a PR is merged, closed or deployed. What happens close together goes as one message, when nothing new has come for a minute and the lead is idle. A piece that works again, or that a reviewer reads, is told when that is done. What the pieces wrote (their report and last reply) is in a file, `.hagos/news-<time>.md`, marked as information and not orders.
   - When a piece shows a permission or login question, only you can answer it. You get the notification, and the lead is told that it waits for you.
