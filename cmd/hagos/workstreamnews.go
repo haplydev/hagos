@@ -138,11 +138,16 @@ type pieceStatus func(w worktreeState) (status string, reviewing bool)
 
 // digest makes one item per thing that still matters: only the last stop of
 // each piece, and none when its PR or its worktree ended after it. Failed
-// checks count while they are as they were then.
+// checks count while they are as they were then, and only the last time.
 func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]worktreeState, status pieceStatus) []newsItem {
-	last := map[string]string{} // piece → the event that says how it is now
+	last := map[string]string{}       // piece → the event that says how it is now
+	lastChecks := map[string]string{} // and the last one of its checks
 	for _, ev := range evs {
-		if ev.Type != "failed" && ev.Type != "deployed" && ev.Type != "checks_failed" {
+		switch ev.Type {
+		case "failed", "deployed":
+		case "checks_failed":
+			lastChecks[newsPiece(ev)] = ev.ID
+		default:
 			last[newsPiece(ev)] = ev.ID
 		}
 	}
@@ -159,8 +164,8 @@ func digest(w workstream.Workstream, evs []pluginEvent, worktrees map[string]wor
 			it.stop(status)
 		case "checks_failed":
 			it.state = newsWorktree(ev, worktrees)
-			if !checksAsTold(it) {
-				continue // a new commit, a rerun that passed, or the PR ended
+			if lastChecks[newsPiece(ev)] != ev.ID || !checksAsTold(it) {
+				continue // failed again, a new commit, a rerun that passed, or the PR ended
 			}
 			if now, _ := pieceStatusNow(*it.state, status); now == "working" {
 				it.held = "it works again"
