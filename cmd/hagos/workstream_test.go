@@ -663,6 +663,59 @@ func TestWorkstreamAdopt(t *testing.T) {
 	st.refused("more than one workstream: vipps, search", "pause")
 }
 
+// Work in a repo outside repos_dirs can be adopted too, as Herdr shows it.
+// Its agent starts no agents either.
+func TestWorkstreamAdoptOutsideReposDirs(t *testing.T) {
+	st := newStreamTest(t)
+	st.must("pay with vipps everywhere", "-b", "vipps", "--repos", "shop", "--go")
+
+	outside, _ := filepath.EvalSymlinks(t.TempDir())
+	primary := filepath.Join(outside, "tools")
+	wt := filepath.Join(primary, ".worktrees", "eng-9")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main", primary},
+		{"-C", primary, "commit", "-q", "--allow-empty", "-m", "init"},
+		{"-C", primary, "worktree", "add", "-q", "-b", "you/eng-9", wt},
+	} {
+		if _, err := git.Run(outside, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.h.add(wt, "idle")
+
+	// Another machine has a repo with this name, so the list has it already,
+	// without a path here.
+	db, err := workstream.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workstream.Update(db, "vipps", func(w *workstream.Workstream) error {
+		w.Add(workstream.Repo{Name: "tools"})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	st.must("adopt", "eng-9")
+	if repos := st.get("vipps").Repos; len(repos) != 2 || repos[1].Path != primary {
+		t.Errorf("repos: %+v", repos)
+	}
+
+	t.Setenv(agentEnvVar, "1")
+	t.Setenv("HAGOS_WORKTREE", "eng-9")
+	argv := []string{"--repo", "shop", "more work"}
+	for _, repo := range []string{git.OwnerName(primary), ""} { // "": an agent an older Hagos started
+		t.Setenv(worktreeRepoEnv, repo)
+
+		for _, dir := range []string{wt, t.TempDir()} {
+			t.Chdir(dir)
+			if _, err := childArgs(argv, startOptions(t, argv...)); err == nil || !strings.Contains(err.Error(), "a piece of the workstream vipps") {
+				t.Errorf("a start from %s with repo %q: %v", dir, repo, err)
+			}
+		}
+	}
+}
+
 // Adopted work gets the workstream's autonomy when that is lower.
 func TestWorkstreamAdoptAutonomy(t *testing.T) {
 	st := newStreamTest(t)
@@ -734,7 +787,8 @@ func TestPieceRoomElsewhere(t *testing.T) {
 	waits("both are gone", "")
 
 	// A machine that went offline sends no rows: its piece counts, however
-	// long ago it started. Rows without the piece end that.
+	// long ago it started. Rows without the piece end that, also when they
+	// are the same rows as before.
 	room.start(item, vm)
 	waits("a third", "")
 	room.start(item, vm)
@@ -747,7 +801,37 @@ func TestPieceRoomElsewhere(t *testing.T) {
 		t.Fatal(err)
 	}
 	waits("offline since", "vipps has 2 pieces open")
-	fleet.SaveRows("vm-1", nil)
+
+	sameRows := filepath.Join(t.TempDir(), "ssh")
+	line, _ := json.Marshal(fleet.NodeEvent{Protocol: fleet.ProtocolVersion, Rows: &[]fleet.ListRow{}})
+	if err := os.WriteFile(sameRows, []byte("#!/bin/sh\nwhile echo '"+string(line)+"'; do sleep 0.1; done\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HAGOS_SSH", sameRows)
+
+	watch := fleet.NewWatch()
+	t.Cleanup(watch.Stop)
+	watch.Sync([]fleet.Machine{{Name: "vm-1", Target: "vm-1"}})
+
+	rowsNewer := func(when string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			if fi, err := os.Stat(fleet.RowsCachePath("vm-1")); err == nil && fi.ModTime().After(old.Add(time.Minute)) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the time of the rows did not change", when)
+			}
+		}
+	}
+
+	rowsNewer("the first rows")
+	if err := os.Chtimes(fleet.RowsCachePath("vm-1"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	rowsNewer("the same rows again")
+
+	watch.Stop()
 	waits("back, without them", "")
 
 	// A machine that is taken out of the fleet has no pieces.

@@ -787,6 +787,13 @@ func (a *app) workstreamAdopt(db *sql.DB, w workstream.Workstream, names []strin
 	var added []workstream.Repo
 	if w, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
 		added = w.Add(repo)
+		// One that was on the list by name only, from another machine, is
+		// here too: adoptedBy finds the work by the path.
+		for i, r := range w.Repos {
+			if r.Path == "" && r.Same(repo) {
+				w.Repos[i] = repo
+			}
+		}
 		return nil
 	}); err != nil {
 		return err
