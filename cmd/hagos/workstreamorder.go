@@ -402,7 +402,7 @@ func (o *orderWatch) now(db *sql.DB, after []startAfter, queue []*queueItem) (wa
 		note := ""
 		switch {
 		case !c.Merged:
-			note = c.queueNote(queue)
+			note = c.lookInQueue(queue)
 		case c.State == afterMerged:
 			continue
 		default:
@@ -423,16 +423,25 @@ func (o *orderWatch) now(db *sql.DB, after []startAfter, queue []*queueItem) (wa
 	return untilText(parts), ""
 }
 
-// queueNote says how a piece is that has not started yet.
-func (c *startAfter) queueNote(queue []*queueItem) string {
+// lookInQueue says how a piece is that has not started yet, and names it by
+// its number now: one that went back in the queue has a new one.
+func (c *startAfter) lookInQueue(queue []*queueItem) (note string) {
 	if c.Worktree != "" {
 		return ""
 	}
-	i := slices.IndexFunc(queue, func(it *queueItem) bool { return it.Job == c.Job })
-	switch {
-	case i < 0:
+
+	var it *queueItem
+	for _, q := range queue { // the last: the old one may not be gone yet
+		if q.Job == c.Job {
+			it = q
+		}
+	}
+	if it == nil {
 		return " (it left the queue, and Hagos has not seen its worktree yet)"
-	case queue[i].Failed != "":
+	}
+
+	c.Piece = pieceLabel(workstream.Piece{Queue: it.ID, Repo: c.Repo})
+	if it.Failed != "" {
 		return " (it could not start)"
 	}
 	return ""

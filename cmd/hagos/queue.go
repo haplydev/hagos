@@ -628,7 +628,7 @@ func (a *app) queueStartNow(id int) error {
 	if err := updateQueue(func(st *queueState) {
 		// A stuck start (Ctrl-C during queue start) may be started again.
 		if found := st.find(id); found != nil && (found.status() != "starting" || found.stuck(time.Now())) {
-			found.Starting, found.Failed = time.Now(), ""
+			found.Starting, found.Failed, found.Waits = time.Now(), "", ""
 			it = found
 		}
 	}); err != nil {

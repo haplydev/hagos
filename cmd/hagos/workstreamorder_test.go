@@ -429,6 +429,7 @@ func TestQueuedAgainKeepsItsJob(t *testing.T) {
 	ot.row("shop", "button", "working")
 	ot.row("shop", "keys", "working")
 	first := ot.after("button=merged")
+	ot.after("1=merged")
 
 	ot.asLead(func() {
 		args := append([]string{"--now", "--repo", "ui", "--job", first.Job}, first.Args...)
@@ -438,8 +439,30 @@ func TestQueuedAgainKeepsItsJob(t *testing.T) {
 	})
 
 	items := testQueue(t).Items
-	if len(items) != 2 || items[1].Job != first.Job {
-		t.Errorf("queued again: %+v, want the job %s", *items[len(items)-1], first.Job)
+	if len(items) != 3 || items[2].Job != first.Job {
+		t.Fatalf("queued again: %+v, want the job %s", *items[len(items)-1], first.Job)
+	}
+
+	// queue start then takes the old one out. The other names the new one.
+	if err := updateQueue(func(st *queueState) { st.remove(1) }); err != nil {
+		t.Fatal(err)
+	}
+	ot.pass()
+	if it := testQueue(t).find(2); it == nil || it.Waits != "until queued #3 (ui) is merged" {
+		t.Errorf("the piece behind it: %+v", it)
+	}
+}
+
+// One you start by hand waits for nothing any more, so hagos wait counts it.
+func TestQueueStartByHandClearsTheWait(t *testing.T) {
+	ot := newOrderTest(t)
+	ot.row("shop", "button", "working")
+	ot.after("button=merged")
+
+	// The start runs this test binary, which does not know --now and fails.
+	captureStdout(t, func() { _ = (&app{h: ot.h}).queueStartNow(1) })
+	if it := testQueue(t).Items[0]; it.Waits != "" || it.Failed == "" {
+		t.Errorf("waits %q, failed %q", it.Waits, it.Failed)
 	}
 }
 
