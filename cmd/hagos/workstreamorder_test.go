@@ -467,7 +467,7 @@ func TestQueueStartByHandClearsTheWait(t *testing.T) {
 }
 
 // The queue looks at a copy, so a piece can be started by hand before it writes
-// down why it waits.
+// down why it waits, or gives it up.
 func TestQueueWaitAfterAStartByHand(t *testing.T) {
 	ot := newOrderTest(t)
 	ot.row("shop", "button", "working")
@@ -480,9 +480,18 @@ func TestQueueWaitAfterAStartByHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	ot.qr.wait(seen, "until something else")
+	captureStdout(t, func() { ot.qr.giveUp(seen, "the other PR was closed") })
 
-	if it := testQueue(t).Items[0]; it.Waits != "" {
-		t.Errorf("it starts, and waits %q", it.Waits)
+	if it := testQueue(t).Items[0]; it.Waits != "" || it.Failed != "" || it.Starting.IsZero() {
+		t.Errorf("it starts: %+v", it)
+	}
+
+	evs, err := readEventLog(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(evs, func(ev pluginEvent) bool { return ev.Type == "failed" }) {
+		t.Error("the lead is told that it could not start")
 	}
 }
 

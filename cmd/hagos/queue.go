@@ -881,7 +881,7 @@ func (qr *queueRunner) checkOrder() map[string]bool {
 		why, never := qr.order.waits(it, st.Items)
 		switch {
 		case never != "":
-			qr.fail(it, fmt.Sprintf("%s. hagos queue start %d starts it anyway, hagos queue rm %d drops it", never, it.ID, it.ID), "")
+			qr.giveUp(it, fmt.Sprintf("%s. hagos queue start %d starts it anyway, hagos queue rm %d drops it", never, it.ID, it.ID))
 		case why != "":
 			qr.wait(it, why)
 		default:
@@ -892,6 +892,20 @@ func (qr *queueRunner) checkOrder() map[string]bool {
 		}
 	}
 	return turn
+}
+
+// giveUp fails a piece whose turn never comes, unless you started it by hand
+// meanwhile. The check is not in fail: that also gets work that is starting.
+func (qr *queueRunner) giveUp(it *queueItem, why string) {
+	waits := false
+	_ = updateQueue(func(st *queueState) {
+		if found := st.find(it.ID); found != nil && found.waiting() {
+			found.Failed, waits = why, true
+		}
+	})
+	if waits {
+		qr.fail(it, why, "")
+	}
 }
 
 // letGo gives a loop run its turn: the loop runner starts it. settle holds
