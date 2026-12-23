@@ -43,6 +43,7 @@ type repoGuess struct {
 	name   string // its folder name, and more when another repo has the same
 	ticked bool
 	why    string // "" when Hagos knows nothing about it for this goal
+	unsure bool   // the goal names it, or another one with the same name
 }
 
 var errGoWhere = errors.New("--go lets the lead start work at once, so say where: --repos a,b")
@@ -188,7 +189,10 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 		}
 	}
 	for _, i := range unsure {
-		add(i, false, "named in the goal, but another repo has the same name")
+		if !known[i] {
+			add(i, false, "named in the goal, but another repo has the same name")
+			maybe[len(maybe)-1].unsure = true
+		}
 	}
 
 	for i, kr := range book.repos {
@@ -391,14 +395,20 @@ func (b *repoBook) byName(name string) []int {
 	return out
 }
 
-// label is the name of repo i in the list: with its owner, or as its path,
-// when another repo has the same.
+// label is the name of repo i in the list. When another repo has the same
+// it is owner/name, and the path for one without, or with two clones of it.
 func (b *repoBook) label(i int) string {
-	kr := b.repos[i]
-	if len(b.byName(kr.Name)) == 1 {
+	kr, slug := b.repos[i], b.slugs[i]
+	same := b.byName(kr.Name)
+	if len(same) == 1 {
 		return kr.Name
 	}
-	return config.FirstNonEmpty(b.slugs[i], config.Tilde(kr.Path))
+
+	clone := slices.ContainsFunc(same, func(j int) bool { return j != i && strings.EqualFold(b.slugs[j], slug) })
+	if slug == "" || clone {
+		return config.Tilde(kr.Path)
+	}
+	return slug
 }
 
 func (b *repoBook) findAll(repos []workstream.Repo) []int {
@@ -484,11 +494,20 @@ func (b *repoBook) namedIn(goal string) (named, unsure []int) {
 func (a *app) pickRepos(goal string, guesses []repoGuess) ([]int, error) {
 	if !attended() {
 		var picked []int
+		var unsure []string
 		for i, g := range guesses {
 			if g.ticked {
 				picked = append(picked, i)
 				fmt.Printf("takes %s: %s\n", g.name, g.why)
+			} else if g.unsure {
+				unsure = append(unsure, g.name)
 			}
+		}
+		if len(picked) == 0 && len(unsure) > 0 {
+			return nil, fmt.Errorf("which repos? The goal has a name that more than one has: %s. Say which with --repos", strings.Join(unsure, ", "))
+		}
+		for _, name := range unsure {
+			fmt.Printf("leaves out %s: named in the goal, but another repo has the same name (say which with --repos)\n", name)
 		}
 		if len(picked) == 0 {
 			return nil, errors.New(`which repos? Nothing in the goal or in earlier work says it. Name them: hagos workstream "goal" --repos a,b`)

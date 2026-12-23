@@ -237,7 +237,19 @@ func TestGuessSameName(t *testing.T) {
 	st.wantGuess("fix shop and ui", "", "[x] shop: named in the goal", "[ ] other/ui: "+why, "[ ] acme/ui: "+why)
 	st.wantGuess("fix acme/ui", "", "[x] acme/ui: named in the goal")
 	st.wantGuess("fix ui", "other/ui", "[x] other/ui: you are in it", "[ ] acme/ui: "+why)
-	st.refused("which repos?", "fix the ui")
+
+	// Without a terminal it says what it leaves out, and what to give.
+	st.refused("more than one has: other/ui, acme/ui. Say which with --repos", "fix the ui")
+	out := st.must("fix shop and ui", "-b", "both")
+	if w := st.get("both"); workstream.Names(w.Repos) != "shop" || !strings.Contains(out, "leaves out acme/ui: ") || !strings.Contains(out, "leaves out other/ui: ") {
+		t.Errorf("%+v\n%s", w, out)
+	}
+	st.must("fix the ui", "-b", "one", "--repos", "acme/ui")
+	if w := st.get("one"); w.Repos[0].Path != filepath.Join(st.repos, "ui") {
+		t.Errorf("--repos acme/ui: %+v", w.Repos)
+	}
+	st.must("forget", "both")
+	st.must("forget", "one")
 
 	// An old name that fits both is no answer.
 	book := newRepoBook([]config.KnownRepo{{Name: "ui", Path: filepath.Join(st.repos, "ui")}, {Name: "ui", Path: filepath.Join(st.repos, "other", "ui")}})
@@ -246,6 +258,15 @@ func TestGuessSameName(t *testing.T) {
 	}
 	if i := book.find(workstream.Repo{Name: "ui", GitHub: "other/ui"}); i != 1 {
 		t.Errorf("found number %d by owner/name", i)
+	}
+
+	// Two clones of one repo have the same owner/name too.
+	st.git("other/ui", "remote", "set-url", "origin", "git@github.com:acme/ui.git")
+	first, second := filepath.Join(st.repos, "other", "ui"), filepath.Join(st.repos, "ui")
+	st.wantGuess("fix the ui", "", "[ ] "+first+": "+why, "[ ] "+second+": "+why)
+	st.must("fix the ui", "-b", "clone", "--repos", second)
+	if w := st.get("clone"); w.Repos[0].Path != second {
+		t.Errorf("--repos with a path: %+v", w.Repos)
 	}
 }
 
