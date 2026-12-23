@@ -193,7 +193,7 @@ hagos ws "customers can pay with Vipps in shop"
   ```
 
   The work stays in the queue until the other piece is merged, or until its PR is live in `production`, as the [deploy hook](deploys.md) says. A deploy to another env does not count. Repeat it to wait for more pieces. The piece is named as in `hagos ws show`: its worktree, its number when it is in the queue itself, or its repo when that has one piece only.
-  - `hagos queue` and `ws show` say what a piece waits for. `hagos queue start <n>` starts it anyway.
+  - `hagos queue` and `ws show` say what a piece waits for. `hagos queue start <n>` starts it anyway. `hagos wait` does not wait for it, and says so.
   - When the other PR is closed without a merge, or its worktree goes before the merge, the waiting piece is marked as failed. You and the lead are told why.
   - Hagos refuses what would wait for ever: a piece that is gone without a merge, a repo without an origin on GitHub, or `=deployed` for a repo that never had a deploy to production through the hook.
   - After a rollback, a piece that has not started waits again. When a repo has more than one deployed `app`, it is enough that one of them has the PR.

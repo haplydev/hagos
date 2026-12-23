@@ -322,7 +322,9 @@ func (a *app) newQueueItem(argv []string, repo, primary string) *queueItem {
 		it.Title = printable(oneLine(r.Title))
 	}
 	if a.o.labels[workstreamLabel] != "" {
-		it.Job = newJobID()
+		// One that goes back in the queue (hagos queue start by the lead, at
+		// the limit) keeps its id: others may wait for it.
+		it.Job = config.FirstNonEmpty(a.o.job, newJobID())
 	}
 	if it.After, it.AfterRead = a.after, a.afterRead; len(it.After) > 0 {
 		it.Waits = a.afterWaits

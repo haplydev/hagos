@@ -421,3 +421,47 @@ func TestStartAfterEnded(t *testing.T) {
 		t.Error("nothing waits, and the PRs are still followed")
 	}
 }
+
+// The lead starts a queued piece by hand at the limit, so it goes back in the
+// queue. It keeps its id, as another piece waits for it.
+func TestQueuedAgainKeepsItsJob(t *testing.T) {
+	ot := newOrderTest(t)
+	ot.row("shop", "button", "working")
+	ot.row("shop", "keys", "working")
+	first := ot.after("button=merged")
+
+	ot.asLead(func() {
+		args := append([]string{"--now", "--repo", "ui", "--job", first.Job}, first.Args...)
+		if _, queued, err := ot.start(args...); err != nil || !queued {
+			t.Fatalf("at the limit: queued %v, %v", queued, err)
+		}
+	})
+
+	items := testQueue(t).Items
+	if len(items) != 2 || items[1].Job != first.Job {
+		t.Errorf("queued again: %+v, want the job %s", *items[len(items)-1], first.Job)
+	}
+}
+
+// hagos wait does not wait for a piece that waits for a merge: that can take
+// days.
+func TestWaitLeavesOrderedPieces(t *testing.T) {
+	ot := newOrderTest(t)
+	ot.row("shop", "button", "done")
+	ot.after("button=merged")
+
+	wait := func() (string, error) {
+		var err error
+		o := startOptions(t, "wait", "--label", "workstream=vipps", "--timeout", "1ms")
+		out := captureStdout(t, func() { err = (&app{o: o, h: ot.h}).waitCmd(nil) })
+		return out, err
+	}
+	if out, err := wait(); err != nil || !strings.Contains(out, "button") {
+		t.Errorf("the other piece is done: %v\n%s", err, out)
+	}
+
+	ot.rows = nil
+	if _, err := wait(); err != nil {
+		t.Errorf("only the waiting piece is left: %v", err)
+	}
+}
