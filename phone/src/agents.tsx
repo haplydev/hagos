@@ -451,8 +451,8 @@ export function Agents() {
   const shownStreams = [...streams.values()].filter(
     ({ stream: w, agents: list, found }) =>
       list.length > 0 ||
-      (filter === 'all' ? !term || found : false) ||
-      (filter === 'blocked' && !!w.go && (!term || found)),
+      ((filter === 'all' || (filter === 'blocked' && w.go)) &&
+        (!term || found)),
   );
   if (['all', 'loops'].includes(filter)) {
     for (const l of loops) {

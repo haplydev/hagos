@@ -132,6 +132,10 @@ func TestPhoneWorkstreams(t *testing.T) {
 	if st.phoneStream().Go {
 		t.Error("asks for your go while the lead still writes")
 	}
+	st.agentStatus("blocked")
+	if s := st.phoneStream(); s.Go || s.Waits != "you: the lead asks something" {
+		t.Errorf("the lead asks first: %+v", s)
+	}
 	st.agentStatus("idle")
 	st.must("go")
 
@@ -149,15 +153,18 @@ func TestPhoneWorkstreams(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+
 	button, _ := git.Find(filepath.Join(shop, ".worktrees", "button"))
 	keys, _ := git.Find(filepath.Join(shop, ".worktrees", "keys"))
 	st.h.add(button.Checkout, "working")
+
 	seen := eventState{At: time.Now(), Worktrees: map[string]worktreeState{
 		fleet.LocalName() + "|" + keys.Checkout: {Branch: "you/keys", PR: 7, PRURL: "https://github.com/acme/shop/pull/7", PRState: "MERGED"},
 	}}
 	if err := saveEventState(seen); err != nil {
 		t.Fatal(err)
 	}
+
 	conf := filepath.Join(config.ConfigHome(), "config.toml")
 	data, err := os.ReadFile(conf)
 	if err != nil {
@@ -166,6 +173,7 @@ func TestPhoneWorkstreams(t *testing.T) {
 	if err := os.WriteFile(conf, append(data, "\n[machines.vm-1]\ntarget = \"vm-1\"\n"...), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
 	there := piece("vipps", "ui", "icon", "idle")
 	there.Pane = "w2:p1"
 	fleet.SaveRows("vm-1", []fleet.ListRow{there})
@@ -175,6 +183,7 @@ func TestPhoneWorkstreams(t *testing.T) {
 	for _, p := range s.Pieces {
 		byName[p.Name] = p
 	}
+
 	if len(s.Pieces) != 3 || s.Done != 1 || s.Go || strings.Join(s.Repos, " ") != "shop ui" {
 		t.Errorf("active: %+v", s)
 	}
