@@ -59,9 +59,17 @@ type queueItem struct {
 
 	// Work started with --detach: the id the caller got, which the started
 	// and failed events have as task.job, and its --label marks.
+	// A piece of a workstream always has an id, so another can wait for it.
 	Job    string            `json:"job,omitempty"`
 	Labels map[string]string `json:"labels,omitempty"`
+
+	// A piece of a workstream: what it waits for (workstreamorder.go), and
+	// how far in the event log that is looked up.
+	After     []startAfter `json:"after,omitempty"`
+	AfterRead int64        `json:"after_read,omitempty"`
 }
+
+func newJobID() string { return "j" + strconv.FormatInt(time.Now().UnixNano(), 36) }
 
 type queueState struct {
 	Last  int          `json:"last"` // the last ID handed out
@@ -270,10 +278,10 @@ func queueArgs(argv []string) []string {
 			return append(out, argv[i:]...)
 		case a == "--now", a == "--detach":
 			continue
-		case slices.Contains([]string{"--on", "--session", "--repo", "-r", "-o", "--output", "--job"}, a):
+		case slices.Contains([]string{"--on", "--session", "--repo", "-r", "-o", "--output", "--job", "--start-after"}, a):
 			i++
 			continue
-		case hasValue && slices.Contains([]string{"--on", "--session", "--repo", "--output", "--job"}, name):
+		case hasValue && slices.Contains([]string{"--on", "--session", "--repo", "--output", "--job", "--start-after"}, name):
 			continue
 		case strings.HasPrefix(a, "-o") && !strings.HasPrefix(a, "--"): // -ojson
 			continue
@@ -313,7 +321,35 @@ func (a *app) newQueueItem(argv []string, repo, primary string) *queueItem {
 	if r := a.resolved; r != nil && strings.HasPrefix(r.URL, pluginRunPrefix) {
 		it.Title = printable(oneLine(r.Title))
 	}
+	if a.o.labels[workstreamLabel] != "" {
+		it.Job = newJobID()
+	}
+	if it.After, it.AfterRead = a.after, a.afterRead; len(it.After) > 0 {
+		it.Waits = a.afterWaits
+	}
 	return it
+}
+
+// addToQueue gives it a number and puts it last. ahead is how many wait
+// before it.
+func addToQueue(it *queueItem) (ahead int, err error) {
+	err = updateQueue(func(st *queueState) {
+		st.Last++
+		it.ID = st.Last
+		for _, o := range st.Items {
+			if o.Failed == "" {
+				ahead++
+			}
+		}
+		st.Items = append(st.Items, it)
+	})
+	return ahead, err
+}
+
+func warnNoWatch() {
+	if !watchServiceRunning() {
+		fmt.Fprintln(os.Stderr, "warning: the watch service is not running, so nothing starts it (hagos watch --install)")
+	}
 }
 
 // displayTask shows a plugin's internal run link like hagos list, keeping
@@ -342,18 +378,8 @@ func (it *queueItem) displayTask() string {
 // enqueue puts new work that found no room in the queue.
 func (a *app) enqueue(argv []string, repo, primary string, why *fleet.NoRoomError) error {
 	it := a.newQueueItem(argv, repo, primary)
-
-	ahead := 0
-	if err := updateQueue(func(st *queueState) {
-		st.Last++
-		it.ID = st.Last
-		for _, o := range st.Items {
-			if o.Failed == "" {
-				ahead++
-			}
-		}
-		st.Items = append(st.Items, it)
-	}); err != nil {
+	ahead, err := addToQueue(it)
+	if err != nil {
 		return err
 	}
 	_, reasons, _ := strings.Cut(why.Msg, "\n")
@@ -364,9 +390,7 @@ func (a *app) enqueue(argv []string, repo, primary string, why *fleet.NoRoomErro
 	}
 	fmt.Printf("Queued as #%d (%s). The watch service starts it when there is room.\n", it.ID, where)
 	fmt.Printf("hagos queue lists the queue; hagos queue start %d starts it now.\n", it.ID)
-	if !watchServiceRunning() {
-		fmt.Fprintln(os.Stderr, "warning: the watch service is not running, so nothing starts it (hagos watch --install)")
-	}
+	warnNoWatch()
 	return nil
 }
 
@@ -397,19 +421,19 @@ func (a *app) detach(argv []string, repo, primary string) error {
 	}
 
 	it := a.newQueueItem(argv, repo, primary)
-	it.Job, it.Labels = "j"+strconv.FormatInt(time.Now().UnixNano(), 36), a.o.labels
+	it.Job, it.Labels = newJobID(), a.o.labels
 
-	if err := updateQueue(func(st *queueState) {
-		st.Last++
-		it.ID = st.Last
-		st.Items = append(st.Items, it)
-	}); err != nil {
+	if _, err := addToQueue(it); err != nil {
 		return err
 	}
 	if a.o.output == "json" {
 		return json.NewEncoder(os.Stdout).Encode(detachOutput{ID: it.Job, Queue: it.ID, Status: "queued", Repo: repo, Task: it.Task, Labels: it.Labels})
 	}
-	fmt.Printf("Queued as #%d (job %s). The watch service starts it within about 10 seconds when there is room.\n", it.ID, it.Job)
+	if len(it.After) > 0 {
+		fmt.Printf("Queued as #%d (job %s). It waits %s.\n", it.ID, it.Job, it.Waits)
+	} else {
+		fmt.Printf("Queued as #%d (job %s). The watch service starts it within about 10 seconds when there is room.\n", it.ID, it.Job)
+	}
 	fmt.Println("hagos queue lists what waits; hagos events shows how the start went.")
 	return nil
 }
@@ -450,7 +474,8 @@ func (a *app) queueCmd(args []string) error {
 				return err
 			}
 		}
-		var missing, loops []string
+		var missing, loops, left []string
+		var gone []*queueItem
 		err := updateQueue(func(st *queueState) {
 			if a.o.all {
 				for _, it := range st.Items {
@@ -467,10 +492,19 @@ func (a *app) queueCmd(args []string) error {
 					loops = append(loops, it.Loop)
 				}
 				st.remove(id)
+				gone = append(gone, it)
+			}
+			for _, it := range gone {
+				for _, w := range st.waitingFor(it.Job) {
+					left = append(left, fmt.Sprintf("#%d waits for #%d, which is gone now. hagos queue start %d starts it anyway, hagos queue rm %d drops it.", w.ID, it.ID, w.ID, w.ID))
+				}
 			}
 		})
 		if err != nil {
 			return err
+		}
+		for _, line := range left {
+			fmt.Println(line)
 		}
 		// A loop run taken out of the queue is skipped; else the loop
 		// runner puts it back.
@@ -576,7 +610,7 @@ func (a *app) queueList() error {
 	lm := fleet.LocalMachine(a.cfg)
 	if lm.Cfg.Limited() {
 		fmt.Printf("This machine: %s.\n", (fleet.Candidate{Machine: lm, Info: fleet.LocalInfo(a.cfg, a.h, version)}).Describe())
-	} else if len(fleet.RemoteMachines(a.cfg)) == 0 {
+	} else if len(fleet.RemoteMachines(a.cfg)) == 0 && slices.ContainsFunc(st.Items, func(it *queueItem) bool { return !strings.HasPrefix(it.Waits, untilPrefix) }) {
 		fmt.Println("This machine has no max_agents or max_working, so the watch service starts these right away.")
 	}
 	if !watchServiceRunning() {
@@ -657,6 +691,7 @@ type queueRunner struct {
 	lastErr   string      // the error logged last, so it is not logged every tick
 	pools     *poolRunner // makes machines for work that finds no room; nil: none
 	pieces    pieceRoom   // which pieces of a workstream may start
+	order     orderWatch  // which of them wait for another one
 }
 
 func (qr *queueRunner) tick() {
@@ -691,6 +726,7 @@ func (qr *queueRunner) load() (*queueState, error) {
 // you to look at.
 func (qr *queueRunner) startNext() {
 	a := qr.a
+	turn := qr.checkOrder()
 	// The config as it is now: a.cfg is the one the watch service started
 	// with, and a pool or machine added since must take work too.
 	global, err := config.Load(&git.Repo{})
@@ -752,6 +788,9 @@ func (qr *queueRunner) startNext() {
 		}
 		if !it.waiting() {
 			continue
+		}
+		if len(it.After) > 0 && !turn[it.Job] {
+			continue // before the look for room: a pool makes no machine for it
 		}
 		if key := it.Repo + "|" + it.On; noRoom[key] {
 			if pool := noRoomPool[key]; pool != "" {
@@ -820,6 +859,37 @@ func (qr *queueRunner) startNext() {
 			}
 		}
 	}
+}
+
+// checkOrder looks at the pieces that wait for others, also when there is no
+// room now: hagos queue says what they wait for. It gives the jobs of the ones
+// whose turn it is, and fails the ones that never can start. One that came in
+// the queue after this look is not in there, so it waits for the next.
+func (qr *queueRunner) checkOrder() map[string]bool {
+	st, err := qr.load()
+	if err != nil {
+		return nil // startNext cannot read it either
+	}
+
+	turn := map[string]bool{}
+	for _, it := range st.Items {
+		if len(it.After) == 0 || !it.waiting() {
+			continue
+		}
+		why, never := qr.order.waits(it, st.Items)
+		switch {
+		case never != "":
+			qr.fail(it, never, "")
+		case why != "":
+			qr.wait(it, why)
+		default:
+			turn[it.Job] = true
+			if strings.HasPrefix(it.Waits, untilPrefix) {
+				qr.wait(it, "") // now only for room
+			}
+		}
+	}
+	return turn
 }
 
 // letGo gives a loop run its turn: the loop runner starts it. settle holds

@@ -277,6 +277,7 @@ _hagos() {
     '(--ask)--work[start work, also for a question]' \
     '*-c[a config option for this worktree]:key=value:' \
     '*--label[a mark of your own on the work]:key=value:' \
+    '*--start-after[the lead of a workstream: wait in the queue for another piece]:piece=merged or piece=deployed:' \
     '1::->command' \
     '*:: :->args' && return
 

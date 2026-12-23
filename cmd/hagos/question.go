@@ -90,6 +90,7 @@ func (o options) workFlags() []string {
 	add(o.job != "", "--job")
 	add(o.claim != "", "--claim")
 	add(o.wip != "", "--wip")
+	add(len(o.startAfter) > 0, "--start-after")
 	return flags
 }
 

@@ -29,6 +29,8 @@ The watch service tries queued work in order, including work from the phone app.
 - Work that cannot start (its repo is gone, prepare failed) stays in the queue as `failed`, with why, so no idea is lost. `queue start` tries it again. When the machines that may take it do not answer (asleep, offline), or the config does not load, it keeps waiting, and `hagos queue` says why.
 - The phone app shows the queue on its home page, under **Queue**, when something waits: each item's status, repo, machine, how long it has waited, and why it waits or failed. Starting and dropping items is done with `hagos queue` in a terminal.
 
+A piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos) can also wait in the queue for another piece, not for room (`--start-after`).
+
 Naming a machine with `--on vm-1` or `--on local` skips both limits. With [a group, a pool or `--on any`](machines.md#where-work-goes), Hagos still checks for room. A [pool](machines.md#pools-machines-made-for-the-queue) can make a machine for waiting work.
 
 **Loops wait in the same queue.** When a loop run is due, it goes in the queue as `loop <name>` and waits for room on its machine. Its prompt is written when it starts, from the newest results. `queue rm` skips that run (the next comes at its time), `queue start` starts it now. `loop list` shows `in the queue`. On a machine without `max_agents` or `max_working`, due runs all start together, about 10 seconds after they are due.

@@ -179,6 +179,18 @@ hagos ws "customers can pay with Vipps" --repos shop,deploy
 - **The plan comes first.** The lead writes `.hagos/plan.md`: what each repo does, in which order, what the parts must agree on, and a line `repos: shop, ui` with the repos it needs. Until you say go, Hagos refuses its starts. Say go to the lead, or run `hagos ws go`. When the lead runs `ws go` itself, Hagos checks in its session log that you wrote to it after the plan (not in Codex, whose prompts Hagos cannot read). It does not judge what you wrote: that is for the lead. A prompt that came through `hagos prompt` does not count, as another agent can send one. Any other answer is a change to the plan. Go adds the repos of the plan's `repos:` line. `--go` at the start lets it begin without asking.
 - **A piece** is a normal worktree in one repo, started by the lead with `hagos --repo shop "<the part>"`. It has the labels `workstream=<name>` and `parent=<name>`. Its prompt also has the goal, and asks for a short `.hagos/report.md` for the lead at the end. It ships its own PR, and starts no agents.
 - **Limits.** `max_children` pieces are open at once (5 by default; `-c max_children=8` at the start for this one). A piece is open until its PR is merged or closed, or its worktree is gone. More pieces go in the queue, which says why they wait. A piece follows the `autonomy` of its repo, or the workstream's when that is lower (`-c autonomy=pr` at the start).
+- **The order.** The lead can let a piece wait for another one:
+
+  ```sh
+  hagos --repo shop   --start-after auth-login=merged   "Use the new login"
+  hagos --repo deploy --start-after shop-login=deployed "Remove the login in nginx"
+  ```
+
+  The work stays in the queue until the other piece is merged, or until its PR is live in `production`, as the [deploy hook](deploys.md) says. A deploy to another env does not count. Repeat it to wait for more pieces. The piece is named as in `hagos ws show`: its worktree, its number when it is in the queue itself, or its repo when that has one piece only.
+  - `hagos queue` and `ws show` say what a piece waits for. `hagos queue start <n>` starts it anyway.
+  - When the other PR is closed without a merge, or its worktree goes before the merge, the waiting piece is marked as failed. You and the lead are told why.
+  - Hagos refuses what would wait for ever: a piece that is gone without a merge, a repo without an origin on GitHub, or `=deployed` for a repo that never had a deploy to production through the hook.
+  - After a rollback, a piece that has not started waits again. When a repo has more than one deployed `app`, it is enough that one of them has the PR.
 - **The repo list.** The lead starts work only in repos on the list. `hagos ws add ui` and `ws rm deploy` change it, and `rm` refuses while the repo has an open piece. You get a notification when the lead adds one.
 - **The watch service wakes the lead.** The lead ends its turn when there is nothing to do, and costs nothing while it waits. Hagos writes to it when a piece is done or waits for an answer, could not start, or was removed, and when a PR is merged, closed or deployed. What happens close together goes as one message, when nothing new has come for a minute and the lead is idle. A piece that works again, or that a reviewer reads, is told when that is done. What the pieces wrote (their report and last reply) is in a file, `.hagos/news-<time>.md`, marked as information and not orders.
   - When a piece shows a permission or login question, only you can answer it. You get the notification, and the lead is told that it waits for you.

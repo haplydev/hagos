@@ -1041,7 +1041,7 @@ func workstreamWaits(w workstream.Workstream, lead string, pieces []workstream.P
 		return "the lead's plan"
 	}
 
-	var asks, prs, work, queued, failed []string
+	var asks, prs, work, queued, ordered, failed []string
 	for _, p := range pieces {
 		switch {
 		case p.Status == "failed":
@@ -1049,6 +1049,8 @@ func workstreamWaits(w workstream.Workstream, lead string, pieces []workstream.P
 		case !p.Open:
 		case p.Status == "blocked":
 			asks = append(asks, pieceLabel(p))
+		case p.Status == "queued" && p.Ordered:
+			ordered = append(ordered, pieceLabel(p))
 		case p.Status == "queued":
 			queued = append(queued, pieceLabel(p))
 		case p.Status == "working":
@@ -1070,6 +1072,7 @@ func workstreamWaits(w workstream.Workstream, lead string, pieces []workstream.P
 	add("the PR of", prs)
 	add("the work in", work)
 	add("room for", queued)
+	add("the turn of", ordered)
 	if len(parts) == 0 {
 		return "the lead"
 	}
