@@ -321,15 +321,14 @@ const gcEmpty = "no agent, and nothing was done in it"
 
 // loopGCReason is why the worktree of a loop run is finished, or why it stays
 // although it looks finished. Both are "" when work goes on. reason is what
-// gcReason said, which only knows the branch that is checked out: the run's PR
-// may be on another one.
+// gcReason said, which only knows the branch that is checked out: the run can
+// have a PR from another one.
 func loopGCReason(t *target, run *loop.Run, reason string) (finished, stays string) {
+	branchDone := reason != "" && reason != gcEmpty // its PR ended, or origin deleted it
 	switch {
 	case run.Unread():
 		return "", "a loop report you have not read (hagos loop show)"
-	case reason != "" && reason != gcEmpty:
-		return reason, "" // the branch's own PR ended, or origin deleted it
-	case ownCommits(t):
+	case !branchDone && ownCommits(t):
 		// Work, also after a report: you asked its agent for more.
 		if reason == "" && run.Report() {
 			return "", "a loop report you have read, but it has commits that are not merged"
@@ -337,23 +336,33 @@ func loopGCReason(t *target, run *loop.Run, reason string) (finished, stays stri
 		return reason, ""
 	}
 
-	// Nothing on this branch. Ask GitHub about the run's PR now: what the
+	// It looks finished. Ask GitHub about the run's other PRs that Hagos
+	// knows: the one the loop follows and the one ship last wrote. What the
 	// loop knows can be some minutes old, or older when the loop is off.
-	if url := cmp.Or(shippedPR(t.path), run.PR); url != "" {
+	for _, url := range slices.Compact([]string{shippedPR(t.path), run.PR}) {
 		number, _ := strconv.Atoi(path.Base(url))
+		if url == "" || strings.HasPrefix(reason, fmt.Sprintf("PR #%d ", number)) {
+			continue // none, or the one that ended
+		}
+
 		state, err := loopPRState(t.path, url)
 		if err != nil {
 			return "", fmt.Sprintf("Hagos cannot tell if PR #%d is still open: %s", number, strings.Join(strings.Fields(err.Error()), " "))
 		}
-		if finished = prEndReason(number, state); finished == "" {
+		ended := prEndReason(number, state)
+		if ended == "" {
 			return "", fmt.Sprintf("PR #%d is still open, from another branch", number)
 		}
-		return finished, ""
+		finished = cmp.Or(finished, ended)
 	}
-	if run.Report() {
+
+	switch {
+	case branchDone:
+		return reason, ""
+	case finished == "" && run.Report():
 		return "a loop report you have read", ""
 	}
-	return reason, ""
+	return cmp.Or(finished, reason), ""
 }
 
 // ownCommits says if a worktree has commits that are not in what it started

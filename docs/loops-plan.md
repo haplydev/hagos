@@ -104,7 +104,7 @@ You have read it when you:
 
 The notification when the run is done has the report's first line in it.
 
-A read report run is free to remove: `gc` removes it (even with its agent idle), and so does the watch service a day after you read it. A run with commits of its own or a PR is not only a report, for example when you asked its agent to build what it found. It stays until its PR is merged or closed, like other work, also when the PR is on another branch than the run started on. An unread report counts against `max_waiting`, so a daily report you never read stops at 3 instead of filling up the disk.
+A read report run is free to remove: `gc` removes it (even with its agent idle), and so does the watch service a day after you read it. A run with commits of its own or a PR is not only a report, for example when you asked its agent to build what it found. It stays until its PR is merged or closed, like other work, also when the PR is on another branch than the run started on. A run can have two PRs, one from its own branch and one its agent shipped from another: `gc` waits until both have ended. An unread report counts against `max_waiting`, so a daily report you never read stops at 3 instead of filling up the disk.
 
 ## Full or free
 

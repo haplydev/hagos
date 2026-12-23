@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -236,21 +237,23 @@ func TestAutoGCUnattended(t *testing.T) {
 	}
 }
 
-// fakePRs puts a gh on PATH (a gitOnlyPath) that knows one PR, by its branch
-// and by its URL. With state "", it cannot reach GitHub.
-func fakePRs(t *testing.T, branch, url, state string) {
+// fakePR is a PR that fakePRs knows.
+type fakePR struct{ branch, url, state string }
+
+// fakePRs puts a gh on PATH (a gitOnlyPath) that knows these PRs, by their
+// branch and by their URL. Without any, it cannot reach GitHub.
+func fakePRs(t *testing.T, prs ...fakePR) {
 	t.Helper()
-	script := "#!/bin/sh\nexit 1\n"
-	if state != "" {
-		script = fmt.Sprintf(`#!/bin/sh
-case " $* " in
-*" --head %s "*) echo '[{"number":381,"url":%q,"state":%q}]' ;;
-*" pr list "*) echo '[]' ;;
-*" pr view %s "*) echo '{"state":%q,"title":"More"}' ;;
-*) exit 1 ;;
-esac
-`, branch, url, state, url, state)
+	script := "#!/bin/sh\ncase \" $* \" in\n"
+	for _, pr := range prs {
+		script += fmt.Sprintf("*' --head %s '*) echo '[{\"number\":%s,\"url\":%q,\"state\":%q}]' ;;\n", pr.branch, path.Base(pr.url), pr.url, pr.state)
+		script += fmt.Sprintf("*' pr view %s '*) echo '{\"state\":%q,\"title\":\"More\"}' ;;\n", pr.url, pr.state)
 	}
+	if len(prs) > 0 {
+		script += "*' pr list '*) echo '[]' ;;\n"
+	}
+	script += "*) exit 1 ;;\nesac\n"
+
 	if err := os.WriteFile(filepath.Join(os.Getenv("PATH"), "gh"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +311,11 @@ func TestAutoGCWorkAfterReport(t *testing.T) {
 			if tt.back {
 				run(wt, "checkout", "-q", "you/loop-ux")
 			}
-			fakePRs(t, "you/more", url, tt.state)
+			if tt.state == "" {
+				fakePRs(t)
+			} else {
+				fakePRs(t, fakePR{"you/more", url, tt.state})
+			}
 
 			remove, keep := a.gcPlan(gcScope{keepUnseen: true})
 			switch {
@@ -319,6 +326,67 @@ func TestAutoGCWorkAfterReport(t *testing.T) {
 			}
 			if tt.pushed && !loopHasWork(wt) {
 				t.Error("the day-after cleanup sees only a report")
+			}
+
+			captureStdout(t, func() { a.autoGCLocked(nil) })
+			if there := config.DirExists(wt); there != (tt.removed == "") {
+				t.Errorf("after auto gc, worktree there: %v", there)
+			}
+		})
+	}
+}
+
+// A run can have two PRs: one from its own branch, and one its agent shipped
+// from another. When one has ended, the worktree waits for the other, also
+// right after the merge.
+func TestAutoGCSecondPR(t *testing.T) {
+	const own, second = "https://github.com/o/repo/pull/12", "https://github.com/o/repo/pull/381"
+	for _, tt := range []struct {
+		name          string
+		ownState      string
+		secondState   string // "" when GitHub does not answer about it
+		onSecond      bool   // the second PR's branch is checked out
+		removed, kept string
+	}{
+		{name: "second open", ownState: "MERGED", secondState: "OPEN", kept: "PR #381 is still open"},
+		{name: "second unknown", ownState: "MERGED", kept: "cannot tell if PR #381 is still open"},
+		{name: "both merged", ownState: "MERGED", secondState: "MERGED", removed: "PR #12 merged"},
+		{name: "own open, on the second branch", ownState: "OPEN", secondState: "MERGED", onSecond: true, kept: "PR #12 is still open"},
+		{name: "both ended, on the second branch", ownState: "CLOSED", secondState: "MERGED", onSecond: true, removed: "PR #381 merged"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			a, _, _, wt, run := autoGCEnv(t, "herdr") // on you/feat, pushed
+			run(wt, "checkout", "-q", "-b", "you/more")
+			run(wt, "commit", "-q", "--allow-empty", "-m", "More work")
+			run(wt, "push", "-q", "-u", "origin", "you/more")
+			r, err := git.Find(wt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			recordPRSent(&target{repo: r, path: wt}, prSent{URL: second, Text: "x"})
+
+			branch, pr := "you/more", ghPR{Number: 381, State: tt.secondState}
+			if !tt.onSecond {
+				run(wt, "checkout", "-q", "you/feat")
+				branch, pr = "you/feat", ghPR{Number: 12, State: tt.ownState}
+			}
+			loop.Update(func(st *loop.State) {
+				st.Loops["repo/ux"] = &loop.Entry{Runs: []*loop.Run{{Branch: "you/feat", Path: wt, PR: own, PROpen: tt.ownState == "OPEN"}}}
+			})
+			prs := []fakePR{{"you/feat", own, tt.ownState}}
+			if tt.secondState != "" {
+				prs = append(prs, fakePR{"you/more", second, tt.secondState})
+			}
+			fakePRs(t, prs...)
+
+			for _, ended := range []map[string]endedPR{nil, {wt: {pr, branch}}} { // hourly, and right after the merge
+				remove, keep := a.gcPlan(gcScope{ended: ended, keepUnseen: true})
+				switch {
+				case tt.removed != "" && (len(remove) != 1 || remove[0].reason != tt.removed || len(keep) != 0):
+					t.Errorf("ended %v: remove %v, keep %v; want removed: %s", ended, remove, keep, tt.removed)
+				case tt.removed == "" && (len(remove) != 0 || len(keep) != 1 || !strings.Contains(keep[0].reason, tt.kept)):
+					t.Errorf("ended %v: remove %v, keep %v; want kept: %s", ended, remove, keep, tt.kept)
+				}
 			}
 
 			captureStdout(t, func() { a.autoGCLocked(nil) })
@@ -367,7 +435,7 @@ func TestLoopPROnAnotherBranch(t *testing.T) {
 	a, _, _, wt, run := autoGCEnv(t, "herdr")
 	const url = "https://github.com/o/repo/pull/381"
 	run(wt, "checkout", "-q", "-b", "you/more")
-	fakePRs(t, "you/more", url, "OPEN")
+	fakePRs(t, fakePR{"you/more", url, "OPEN"})
 
 	if pr := a.loopPR(wt, "you/feat"); pr != nil {
 		t.Errorf("follows a PR ship did not open: %+v", pr)
@@ -386,19 +454,19 @@ func TestLoopPROnAnotherBranch(t *testing.T) {
 	// see that, or the run counts against max_waiting until its worktree goes.
 	for _, branch := range []string{"you/feat", "you/third"} {
 		run(wt, "checkout", "-q", "-B", branch)
-		fakePRs(t, "you/more", url, "MERGED")
+		fakePRs(t, fakePR{"you/more", url, "MERGED"})
 		if pr := a.loopPR(wt, "you/feat"); pr == nil || pr.URL != url || pr.State != "MERGED" {
 			t.Errorf("on %s: PR = %+v, want %s merged", branch, pr, url)
 		}
 
-		fakePRs(t, "you/more", url, "")
+		fakePRs(t)
 		if pr := a.loopPR(wt, "you/feat"); pr != nil {
 			t.Errorf("on %s: PR = %+v while GitHub cannot be reached", branch, pr)
 		}
 	}
 
 	// The PR of the branch it started on goes first.
-	fakePRs(t, "you/feat", "https://github.com/o/repo/pull/12", "OPEN")
+	fakePRs(t, fakePR{"you/feat", "https://github.com/o/repo/pull/12", "OPEN"})
 	if pr := a.loopPR(wt, "you/feat"); pr == nil || !strings.HasSuffix(pr.URL, "/12") {
 		t.Errorf("PR = %+v, want #12", pr)
 	}
