@@ -275,7 +275,7 @@ func newsWaits(v workstreamView) string {
 	case v.Agent == "idle" || v.Agent == "done":
 		return "sent when no more has come for a minute"
 	}
-	return "no lead runs: hagos --repo workstreams -b " + v.Name
+	return noLeadWaits(v.Workstream)
 }
 
 // --- the watch service ---
@@ -454,7 +454,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	}
 
 	if lead == nil {
-		return n.noLead(db, w, ready, now)
+		return n.noLead(db, l, w, ready, now)
 	}
 	idle := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
 	if !idle || now.Sub(l.since[lead.PaneID+"|"+lead.Kind]) < authorSettle {
@@ -466,8 +466,8 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		return err
 	}
 	return n.save(db, w.Name, func(w *workstream.Workstream) {
-		w.Read, w.Later, w.NoLead = max(w.Read, read), later, false
-		w.Rounds = done.rounds
+		w.Read, w.Later, w.Rounds = max(w.Read, read), later, done.rounds
+		w.LeadBack()
 		if done.told {
 			w.Told = now
 		}
@@ -495,22 +495,6 @@ func (n *newsWatcher) unread(w workstream.Workstream, now time.Time) ([]pluginEv
 		n.clean[w.Name] = eventNanos(evs[len(evs)-1].ID)
 	}
 	return news, nil
-}
-
-// noLead tells you once that news wait and no agent leads w.
-func (n *newsWatcher) noLead(db *sql.DB, w workstream.Workstream, ready []newsItem, now time.Time) error {
-	if n.gone[w.Name].IsZero() {
-		n.gone[w.Name] = now
-	}
-	if w.NoLead || now.Sub(n.gone[w.Name]) < noLeadAfter {
-		return nil
-	}
-	if err := n.save(db, w.Name, func(w *workstream.Workstream) { w.NoLead = true }); err != nil {
-		return err
-	}
-	n.notify(w, w.Name+": news, and no lead runs",
-		fmt.Sprintf("%s. Start the lead again: hagos --repo workstreams -b %s", newsShort(ready), w.Name))
-	return nil
 }
 
 func (n *newsWatcher) notify(w workstream.Workstream, title, body string) {

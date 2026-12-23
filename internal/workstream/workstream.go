@@ -80,12 +80,22 @@ type Workstream struct {
 	Pieces []Piece `json:"pieces,omitempty"`
 
 	// What the watch service told the lead of its pieces.
-	Told   time.Time        `json:"told,omitzero"`     // the last time
-	Read   int64            `json:"read,omitempty"`    // how far in the event log; 0 when it has not looked yet
-	Later  []string         `json:"later,omitempty"`   // events up to Read that the lead was not told yet
-	Rounds map[string]Round `json:"rounds,omitempty"`  // by piece
-	NoLead bool             `json:"no_lead,omitempty"` // you were told that news wait and no lead runs
+	Told   time.Time        `json:"told,omitzero"`    // the last time
+	Read   int64            `json:"read,omitempty"`   // how far in the event log; 0 when it has not looked yet
+	Later  []string         `json:"later,omitempty"`  // events up to Read that the lead was not told yet
+	Rounds map[string]Round `json:"rounds,omitempty"` // by piece
+
+	// LeadArgs are the -H, -m and -e its lead was started with, for a new one.
+	LeadArgs []string `json:"lead_args,omitempty"`
+	// What the watch service did when there were news and no lead ran. All of
+	// it is empty again when a lead gets them (LeadBack).
+	LeadStarts int    `json:"lead_starts,omitempty"` // times it started one
+	LeadError  string `json:"lead_error,omitempty"`  // why the last start failed
+	LeadSaid   string `json:"lead_said,omitempty"`   // the reason you were told that none starts
 }
+
+// LeadBack forgets the starts of a lead: one is there, or may be tried again.
+func (w *Workstream) LeadBack() { w.LeadStarts, w.LeadError, w.LeadSaid = 0, "", "" }
 
 // Round counts how often the lead was told that a piece stopped, with no new
 // commit in between.
