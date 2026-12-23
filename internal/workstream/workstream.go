@@ -52,6 +52,11 @@ func (r Repo) Same(o Repo) bool {
 	return r.Name == o.Name
 }
 
+// Called tells whether name is r's folder name, or its owner/name on GitHub.
+func (r Repo) Called(name string) bool {
+	return r.Name == name || (r.GitHub != "" && strings.EqualFold(r.GitHub, name))
+}
+
 // Workstream is one goal with its repos. The database has it as JSON, so a
 // new field needs no migration.
 type Workstream struct {

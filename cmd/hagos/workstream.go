@@ -357,7 +357,14 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	if cfg.MaxChildren <= 0 {
 		return errors.New("the lead could start no work: max_children = 0 (set it in config.toml, or give -c max_children=5)")
 	}
-	cfg.Files = map[string]string{leadSettingsFile: leadSettings(config.WorkRepos(a.cfg))}
+	readable := []string{}
+	for _, kr := range config.WorkRepos(a.cfg) {
+		readable = append(readable, kr.Path)
+	}
+	if a.from != nil { // it may be outside repos_dirs
+		readable = append(readable, a.from.repo.Primary, a.from.path)
+	}
+	cfg.Files = map[string]string{leadSettingsFile: leadSettings(readable)}
 
 	w := workstream.Workstream{Goal: goal, Created: time.Now(), Autonomy: level, MaxPieces: cfg.MaxChildren, LeadArgs: a.o.leadArgs()}
 	w.Read = w.Created.UnixNano()
@@ -561,14 +568,17 @@ func ensureLeadsRepo() (*git.Repo, error) {
 // leadSettingsFile is where Claude Code reads a folder's own settings.
 const leadSettingsFile = ".claude/settings.local.json"
 
-// leadSettings let Claude Code read your repos from the lead's folder
-// without a question for each file. Reading only: it changes nothing there.
+// leadSettings let Claude Code read the folders of your repos from the lead's
+// folder without a question for each file. Reading only: it changes nothing there.
 // Files that mostly hold secrets stay closed. That is no wall: a search over
 // a whole folder (grep -r) still finds what is in them.
-func leadSettings(repos []config.KnownRepo) string {
+func leadSettings(folders []string) string {
 	allow := []string{}
-	for _, kr := range repos {
-		allow = append(allow, "Read(/"+filepath.ToSlash(kr.Path)+"/**)") // "//" is the root of the disk
+	for _, dir := range folders {
+		rule := "Read(/" + filepath.ToSlash(dir) + "/**)" // "//" is the root of the disk
+		if !slices.Contains(allow, rule) {
+			allow = append(allow, rule)
+		}
 	}
 	deny := []string{}
 	for _, name := range []string{".env", ".env.*", "*.pem", "*.key", "*.p8"} {
@@ -660,6 +670,11 @@ func (a *app) sayGo(db *sql.DB, w workstream.Workstream, seen time.Time) (goDone
 		if !ok && len(w.Repos) == 0 {
 			return none, fmt.Errorf("the plan does not say which repos it needs: it must have a line like \"repos: shop, ui\" (%s)", planFile)
 		}
+		// One that is on the list needs no lookup, and may be outside
+		// repos_dirs, where that does not find it (adopt, --from).
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return slices.ContainsFunc(w.Repos, func(r workstream.Repo) bool { return r.Called(name) })
+		})
 		var err error
 		if repos, err = a.workstreamRepos(names); err != nil {
 			return none, fmt.Errorf("the plan's repos: %w", err)
@@ -803,9 +818,7 @@ func (a *app) workstreamAdd(db *sql.DB, w workstream.Workstream, names []string)
 func (a *app) workstreamRemove(db *sql.DB, w workstream.Workstream, names []string) error {
 	var gone []workstream.Repo
 	for _, name := range names {
-		i := slices.IndexFunc(w.Repos, func(r workstream.Repo) bool {
-			return r.Name == name || (r.GitHub != "" && strings.EqualFold(r.GitHub, name))
-		})
+		i := slices.IndexFunc(w.Repos, func(r workstream.Repo) bool { return r.Called(name) })
 		if i < 0 {
 			return fmt.Errorf("%s is not on the list of %s (%s)", name, w.Name, config.OrDash(workstream.Names(w.Repos)))
 		}

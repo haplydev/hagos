@@ -851,6 +851,22 @@ func TestWorkstreamFromOutsideReposDirs(t *testing.T) {
 	if w := st.get("new"); workstream.Names(w.Repos) != "tools" || !strings.Contains(out, "takes tools: eng-9 is in it\n") {
 		t.Errorf("repos %+v, output:\n%s", w.Repos, out)
 	}
+
+	// The lead may read the work, and its plan may name the repo.
+	w := st.get("new")
+	settings, err := os.ReadFile(filepath.Join(w.Lead, leadSettingsFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(settings), `"Read(/`+primary+`/**)"`) {
+		t.Errorf("settings: %s", settings)
+	}
+
+	st.write(w, planFile, "Do it.\n\nrepos: tools, shop\nconfidence: 4/5\n", time.Now())
+	st.must("go")
+	if w := st.get("new"); workstream.Names(w.Repos) != "tools, shop" || w.Status() != workstream.Active {
+		t.Errorf("after go: %s, %+v", w.Status(), w.Repos)
+	}
 }
 
 // An agent may give its own work, which it then reads about in the output,
