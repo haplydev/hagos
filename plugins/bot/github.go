@@ -253,18 +253,21 @@ type issue struct {
 	} `json:"comments"`
 
 	// Only for a PR.
-	Branch     string `json:"headRefName"`
-	Draft      bool   `json:"isDraft"`
-	Fork       bool   `json:"isCrossRepository"`
-	AuthorKind *struct {
-		Type string `json:"__typename"` // Bot for an app, like Renovate
-	} `json:"authorKind"`
-	Reviews struct {
+	Branch     string     `json:"headRefName"`
+	Draft      bool       `json:"isDraft"`
+	Fork       bool       `json:"isCrossRepository"`
+	AuthorKind *actorKind `json:"authorKind"`
+	Reviews    struct {
 		Nodes []comment `json:"nodes"`
 	} `json:"reviews"`
 	ReviewThreads struct {
 		Nodes []reviewThread `json:"nodes"`
 	} `json:"reviewThreads"`
+}
+
+// actorKind is what an actor is: User, or Bot for an app like Renovate.
+type actorKind struct {
+	Type string `json:"__typename"`
 }
 
 // reviewThread is the comments on one place in a PR's code.

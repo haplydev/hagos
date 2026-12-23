@@ -278,9 +278,9 @@ func (a ask) what() string {
 }
 
 // asksIn finds what people ask the bot in an issue or a PR: a mention in
-// the issue's own text, in a comment or in a PR's review, and the newest assignment to the
-// bot while it is still assigned. Not in a PR's text: ship writes that. Not
-// what the bot or an agent wrote.
+// the issue's own text, in a comment or in a PR's review, and the newest
+// assignment to the bot while it is still assigned. Not in a PR's text: ship
+// writes that. Not what the bot or an agent wrote.
 func asksIn(is *issue, ownerName, login string) []ask {
 	base := ask{Issue: fmt.Sprintf("%s#%d", ownerName, is.Number), Title: is.Title, IssueNode: is.Node, Closed: is.State != "OPEN"}
 	if is.Type == "PullRequest" {
@@ -639,17 +639,25 @@ func (r *round) handOver(ctx context.Context, asks []ask, worktree string) error
 // feedback: then auto_pr_feedback does not send them too, and the agent's
 // answers go to the right place.
 func (r *round) handOverPR(ctx context.Context, asks []ask, x repo, worktree string) error {
-	resolved := func(a ask) bool { return a.Resolved }
-	if done := slices.DeleteFunc(slices.Clone(asks), func(a ask) bool { return !resolved(a) }); len(done) > 0 {
+	var open, resolved []ask
+	for _, a := range asks {
+		if a.Resolved {
+			resolved = append(resolved, a)
+		} else {
+			open = append(open, a)
+		}
+	}
+
+	if len(resolved) > 0 {
 		// hagos feedback leaves these out.
-		if err := r.refuse(ctx, done, x.allows("draft"), "This thread is resolved, and agents don't read those. Ask me in a new comment on the PR."); err != nil {
+		if err := r.refuse(ctx, resolved, x.allows("draft"), "This thread is resolved, and agents don't read those. Ask me in a new comment on the PR."); err != nil {
 			return err
 		}
 	}
-	if asks = slices.DeleteFunc(slices.Clone(asks), resolved); len(asks) == 0 {
+	if len(open) == 0 {
 		return nil
 	}
-	return r.tell(ctx, asks, worktree, "feedback", worktree)
+	return r.tell(ctx, open, worktree, "feedback", worktree)
 }
 
 // tell runs the hagos command that gives the asks to the agent in worktree

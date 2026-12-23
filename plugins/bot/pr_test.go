@@ -77,9 +77,7 @@ func TestPRWorkWithoutShipDoesNotPush(t *testing.T) {
 func TestMentionOnABotsPR(t *testing.T) {
 	f := newFake(t)
 	pr := f.pull(20, "renovate")
-	pr.AuthorKind = &struct {
-		Type string `json:"__typename"`
-	}{"Bot"}
+	pr.AuthorKind = &actorKind{"Bot"}
 	f.first(botConfig)
 
 	f.says(20, 77, "hanse", "@my-bot fix the build")
@@ -107,9 +105,10 @@ func TestMentionInAReview(t *testing.T) {
 
 func TestPRsAgentGetsTheCommentAsFeedback(t *testing.T) {
 	for name, list := range map[string]string{
-		"by the PR":          prWorktree,
-		"by the branch":      strings.Replace(prWorktree, `,"pr":{"number":20,"state":"open"}`, "", 1),
-		"on a fleet machine": strings.Replace(prWorktree, `"pane":"w1:p2"`, `"machine":"vm-1"`, 1),
+		"by the PR":                       prWorktree,
+		"by the branch":                   strings.Replace(prWorktree, `,"pr":{"number":20,"state":"open"}`, "", 1),
+		"after an older PR on the branch": strings.Replace(prWorktree, `"number":20,"state":"open"`, `"number":19,"state":"merged"`, 1),
+		"on a fleet machine":              strings.Replace(prWorktree, `"pane":"w1:p2"`, `"machine":"vm-1"`, 1),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)

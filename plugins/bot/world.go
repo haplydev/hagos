@@ -202,9 +202,9 @@ const labelKey = "bot"
 // branchKey is the key in works for a branch of the repo gh (owner/name).
 func branchKey(gh, branch string) string { return strings.ToLower(gh) + " " + branch }
 
-// works is the issues and PRs (lower-case owner/name#N) and the branches
-// (branchKey) that have a worktree whose PR is not merged or closed, or wait
-// in the queue. A new worktree has its branch before Hagos knows its PR.
+// works is the issues and PRs (lower-case owner/name#N) that have a worktree
+// whose PR is not merged or closed, or wait in the queue. Also the branches
+// (branchKey), whatever PR Hagos last saw there: it may not know a new one yet.
 func (w *world) works(ctx context.Context) (map[string]work, error) {
 	busy := map[string]work{}
 	if err := w.queued(ctx, busy); err != nil {
@@ -235,8 +235,7 @@ func (w *world) works(ctx context.Context) (map[string]work, error) {
 		return nil, fmt.Errorf("hagos list -o json: %w", err)
 	}
 	for _, r := range rows {
-		over := r.PR != nil && (strings.EqualFold(r.PR.State, "merged") || strings.EqualFold(r.PR.State, "closed"))
-		if !r.IsWorktree || over {
+		if !r.IsWorktree {
 			continue
 		}
 		name := r.Name
@@ -244,23 +243,27 @@ func (w *world) works(ctx context.Context) (map[string]work, error) {
 			name += "@" + r.Machine
 		}
 		here := work{Worktree: name, NoAgent: r.Machine == "" && r.Pane == ""}
+		if r.GitHub != "" {
+			busy[branchKey(r.GitHub, r.Branch)] = here
+		}
+
+		if r.PR != nil && (strings.EqualFold(r.PR.State, "merged") || strings.EqualFold(r.PR.State, "closed")) {
+			continue
+		}
 		if r.Task != nil && r.Task.Kind == "github" {
 			if key := issueKey(r.Task.ID, r.GitHub); key != "" {
 				busy[key] = here
 			}
 		}
-		if r.GitHub != "" {
-			busy[branchKey(r.GitHub, r.Branch)] = here
-			if r.PR != nil {
-				busy[issueKey(fmt.Sprintf("#%d", r.PR.Number), r.GitHub)] = here
-			}
+		if r.PR != nil && r.GitHub != "" {
+			busy[issueKey(fmt.Sprintf("#%d", r.PR.Number), r.GitHub)] = here
 		}
 	}
 	return busy, nil
 }
 
-// queued adds the issues and branches that wait in Hagos' queue to busy. One that could
-// not start is no work: you may ask again.
+// queued adds the issues and branches that wait in Hagos' queue to busy. One
+// that could not start is no work: you may ask again.
 func (w *world) queued(ctx context.Context, busy map[string]work) error {
 	out, err := w.run(ctx, "", hagos(), "queue", "list", "-o", "json")
 	if err != nil {
