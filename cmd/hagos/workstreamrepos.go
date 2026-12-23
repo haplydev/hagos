@@ -557,13 +557,18 @@ func (a *app) pickRepos(goal string, guesses []repoGuess) ([]int, error) {
 				unsure = append(unsure, g.name)
 			}
 		}
-		if len(picked) == 0 && len(unsure) > 0 {
+		if a.from != nil && !slices.ContainsFunc(guesses, func(g repoGuess) bool { return config.SamePath(g.repo.Path, a.from.repo.Primary) }) {
+			// Outside repos_dirs, so not in the list. workstreamStart adds it.
+			fmt.Printf("takes %s: %s is in it\n", a.from.repo.Name, filepath.Base(a.from.path))
+		}
+		none := len(picked) == 0 && a.from == nil
+		if none && len(unsure) > 0 {
 			return nil, fmt.Errorf("which repos? The goal has a name that more than one has: %s. Say which with --repos", strings.Join(unsure, ", "))
 		}
 		for _, name := range unsure {
 			fmt.Printf("leaves out %s: named in the goal, but another repo has the same name (say which with --repos)\n", name)
 		}
-		if len(picked) == 0 {
+		if none {
 			return nil, errors.New(`which repos? Nothing in the goal or in earlier work says it. Name them: hagos workstream "goal" --repos a,b`)
 		}
 		return picked, nil

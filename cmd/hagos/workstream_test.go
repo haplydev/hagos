@@ -809,6 +809,50 @@ func TestWorkstreamFromHalfway(t *testing.T) {
 	}
 }
 
+// An agent may not adopt, so it is told to ask you.
+func TestWorkstreamFromHalfwayByItsAgent(t *testing.T) {
+	st := newStreamTest(t)
+	wt := st.worktree("ui", "eng-1")
+	if err := os.MkdirAll(filepath.Join(wt, streamFile, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(agentEnvVar, "1")
+	t.Setenv("HAGOS_WORKTREE", "eng-1")
+
+	st.refused("Ask the user to run: hagos workstream adopt '"+wt+"' --workstream new", "a new thing", "-b", "new", "--repos", "shop", "--from", "eng-1")
+}
+
+// The repo of the work may be outside repos_dirs, so not in the list. It
+// still says where to work.
+func TestWorkstreamFromOutsideReposDirs(t *testing.T) {
+	st := newStreamTest(t)
+	old := interactive
+	interactive = func() bool { return false }
+	t.Cleanup(func() { interactive = old })
+
+	outside, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	primary := filepath.Join(outside, "tools")
+	wt := filepath.Join(primary, ".worktrees", "eng-9")
+	for _, args := range [][]string{
+		{"init", "-q", "-b", "main", primary},
+		{"-C", primary, "commit", "-q", "--allow-empty", "-m", "init"},
+		{"-C", primary, "worktree", "add", "-q", "-b", "you/eng-9", wt},
+	} {
+		if _, err := git.Run(outside, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.h.add(wt, "idle")
+
+	out := st.must("a new thing", "-b", "new", "--from", "eng-9")
+	if w := st.get("new"); workstream.Names(w.Repos) != "tools" || !strings.Contains(out, "takes tools: eng-9 is in it\n") {
+		t.Errorf("repos %+v, output:\n%s", w.Repos, out)
+	}
+}
+
 // An agent may give its own work, which it then reads about in the output,
 // and no other work.
 func TestWorkstreamFromByItsAgent(t *testing.T) {

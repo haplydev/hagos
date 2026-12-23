@@ -412,7 +412,11 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 		// Only now, so a lead that could not start leaves the work as it
 		// was. The lead has it in its prompt.
 		if _, err := a.adopt(db, w, a.from.path); err != nil {
-			return fmt.Errorf("the lead of %s runs, but %s is not in it yet: %w\nTry again: hagos workstream adopt %s --workstream %s", w.Name, a.from.pieceLabel(), err, config.ShellQuote(a.from.path), w.Name)
+			retry := "Try again"
+			if parentName() != "" {
+				retry = "Ask the user to run" // an agent may not adopt
+			}
+			return fmt.Errorf("the lead of %s runs, but %s is not in it yet: %w\n%s: hagos workstream adopt %s --workstream %s", w.Name, a.from.pieceLabel(), err, retry, config.ShellQuote(a.from.path), w.Name)
 		}
 	}
 	if !watchServiceRunning() {
