@@ -703,6 +703,7 @@ func (qr *queueRunner) startNext() {
 	if !loaded {
 		global = a.cfg // half edited: as it was
 	}
+
 	lm := fleet.LocalMachine(global)
 	here := fleet.Candidate{Machine: lm, Info: &fleet.NodeInfo{Load: fleet.LoadAverage(), CPUs: fleet.NumCPU()}}
 	if !lm.Cfg.Limited() {
@@ -712,6 +713,7 @@ func (qr *queueRunner) startNext() {
 		}
 		qr.loopsWithoutLimit(st.Items, here)
 	}
+
 	if time.Since(qr.lastStart) < queueSettle {
 		return
 	}
@@ -743,11 +745,13 @@ func (qr *queueRunner) startNext() {
 		}
 	}
 	now := time.Now()
-	noRoom := map[string]bool{}       // repo and --on that found no room in this pass
-	noRoomPool := map[string]string{} // and the pool that may make a machine for them
-	noRoomBusy := map[string]string{} // and the machines that are busy, when that is why
-	want := map[string]int{}          // by pool: the work that waits for it
-	waitsFor := map[int]string{}      // by item: the pool it waits for
+	type refusal struct {
+		pool string // the pool that may make a machine for the work
+		busy string // the machines that are busy, when that is why
+	}
+	noRoom := map[string]refusal{} // repo and --on that found no room in this pass
+	want := map[string]int{}       // by pool: the work that waits for it
+	waitsFor := map[int]string{}   // by item: the pool it waits for
 	st, err := qr.load()
 	if err != nil {
 		return
@@ -776,12 +780,14 @@ func (qr *queueRunner) startNext() {
 			}
 			continue
 		}
-		if key := it.Repo + "|" + it.On; noRoom[key] {
-			if pool := noRoomPool[key]; pool != "" {
-				want[pool]++
-				waitsFor[it.ID] = pool
+
+		key := it.Repo + "|" + it.On
+		if no, ok := noRoom[key]; ok {
+			if no.pool != "" {
+				want[no.pool]++
+				waitsFor[it.ID] = no.pool
 			} else {
-				qr.noteBusy([]*queueItem{it}, noRoomBusy[key])
+				qr.noteBusy([]*queueItem{it}, no.busy)
 			}
 			continue
 		}
@@ -813,12 +819,10 @@ func (qr *queueRunner) startNext() {
 			} else {
 				qr.wait(it, nr.Busy)
 			}
-			noRoom[it.Repo+"|"+it.On] = true // the next may fit elsewhere
-			noRoomPool[it.Repo+"|"+it.On] = pool
-			noRoomBusy[it.Repo+"|"+it.On] = nr.Busy
+			noRoom[key] = refusal{pool: pool, busy: nr.Busy} // the next may fit elsewhere
 		case errors.As(err, &de):
 			qr.wait(it, de.Msg) // asleep or offline machines come back
-			noRoom[it.Repo+"|"+it.On] = true
+			noRoom[key] = refusal{}
 		case err != nil:
 			qr.fail(it, err.Error(), "")
 		default:

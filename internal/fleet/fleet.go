@@ -868,8 +868,8 @@ func (c Candidate) NoRoom() string {
 	return ""
 }
 
-// BusyNote is NoRoom with the machine's name when only the load is why, else
-// "": how full a machine is, hagos queue shows with its numbers.
+// BusyNote is what the queue notes on work that waits for c because of its
+// load, else "". A full machine needs no note: hagos queue shows its numbers.
 func (c Candidate) BusyNote() string {
 	if c.Full() || !c.Busy() {
 		return ""
