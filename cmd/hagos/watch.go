@@ -207,6 +207,7 @@ func (a *app) watch() error {
 	fw.Start(a.cfg)
 	rn := fleet.NewRemoteNotifier(fleet.NotifyCallbacks{
 		AgentEvent: agentEvent,
+		Quiet:      func(wt fleet.RemoteWorktree) bool { return leadHears(wt.Task) },
 		Phone:      phone.NotifyAgent,
 		EmitNotify: func(title, body string) {
 			emitEvent(pluginEvent{Type: "notify", Title: title, Body: body})
@@ -339,12 +340,17 @@ func (a *app) watch() error {
 					typ, path, kind := fleet.AgentEventType(old.status, ag.AgentStatus), w.Worktree.CheckoutPath, ag.Kind
 					goSafe("agent event", func() { a.localAgentEvent(typ, path, kind) })
 				}
+				name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
+				if w, ok := byWS[ag.WorkspaceID]; ok && w.Worktree != nil && !reviewTabs[ag.TabID] &&
+					quietDone(old.status, ag.AgentStatus, w.Worktree.CheckoutPath) {
+					logf("%s %s: its lead is told, not you", name, title)
+					continue
+				}
 				// herdr marks the focused pane even when nobody looks at herdr, so
 				// only skip when the terminal is also the app in front.
 				if ag.Focused && terminalInFront() {
 					continue
 				}
-				name := config.FirstNonEmpty(labels[ag.WorkspaceID], ag.Name)
 				body := describeAgent(ag) + " · " + ag.Kind
 				fmt.Printf("%s  %s %s (%s)\n", time.Now().Format("15:04:05"), name, title, body)
 				// A blocked reviewer can be answered only on the desktop.

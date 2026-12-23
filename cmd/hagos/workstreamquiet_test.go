@@ -1,0 +1,290 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/haplydev/hagos/internal/fleet"
+	"github.com/haplydev/hagos/internal/git"
+	"github.com/haplydev/hagos/internal/usage"
+	"github.com/haplydev/hagos/internal/workstream"
+)
+
+// replies makes text the last reply of the agent in wt.
+func (nt *newsTest) replies(wt worktreeState, text string) {
+	nt.t.Helper()
+	said, _ := json.Marshal(text)
+	log := `{"type":"user","message":{"role":"user","content":"go"}}` + "\n" +
+		`{"type":"assistant","message":{"id":"m1","role":"assistant","content":[{"type":"text","text":` + string(said) + `}]}}` + "\n"
+
+	dir := usage.ClaudeLogDir(wt.Path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		nt.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "s1.jsonl"), []byte(log), 0o644); err != nil {
+		nt.t.Fatal(err)
+	}
+}
+
+// later lets d go by since the lead was told of its pieces.
+func (nt *newsTest) later(d time.Duration) {
+	nt.update(func(w *workstream.Workstream) {
+		for key, r := range w.Rounds {
+			r.At = r.At.Add(-d)
+			w.Rounds[key] = r
+		}
+	})
+}
+
+func (nt *newsTest) wantTold(when string, want ...string) {
+	nt.t.Helper()
+	if len(nt.told) != len(want) {
+		nt.t.Fatalf("%s: you were told %q, want %d", when, nt.told, len(want))
+	}
+	for i, part := range want {
+		if !strings.Contains(nt.told[i], part) {
+			nt.t.Errorf("%s: you were told %q, want %q in it", when, nt.told[i], part)
+		}
+	}
+	nt.told = nil
+}
+
+func TestQuietDone(t *testing.T) {
+	nt := newNewsTest(t)
+	piece := nt.piece("shop", "button", "idle").Path
+	lead := nt.get("vipps").Lead
+
+	if !quietDone("working", "done", piece) || !quietDone("working", "idle", piece) {
+		t.Error("a piece that is done is told to the lead, and you get it too")
+	}
+	if quietDone("working", "blocked", piece) {
+		t.Error("only you can answer a dialog, and you do not get it")
+	}
+	if quietDone("working", "done", lead) || quietDone("working", "done", t.TempDir()) {
+		t.Error("the lead itself, or other work, is quiet")
+	}
+
+	nt.must("pause", "vipps")
+	if quietDone("working", "done", piece) {
+		t.Error("paused: nobody is told")
+	}
+	nt.must("resume", "vipps")
+	nt.update(func(w *workstream.Workstream) { w.Ended = time.Now() })
+	if quietDone("working", "done", piece) {
+		t.Error("ended: nobody is told")
+	}
+	if leadHears(&fleet.EventTask{Labels: map[string]string{workstreamLabel: "none"}}) {
+		t.Error("a workstream that is not here")
+	}
+}
+
+func TestQuestion(t *testing.T) {
+	pr := pluginEvent{PR: &eventPR{Number: 1}}
+	for _, c := range []struct {
+		name string
+		it   newsItem
+		saw  pieceNow
+		want string
+	}{
+		{"at the end", newsItem{ev: pr}, pieceNow{reply: "Done.\n\nWhich color\ndo you want?"}, "Which color do you want?"},
+		{"before the choices", newsItem{ev: pr}, pieceNow{reply: "Which **one?**\n\n1. red\n\n2. blue\n"}, "Which **one?**"},
+		{"long ago", newsItem{ev: pr}, pieceNow{reply: "Why was it red? See below.\n\nA\n\nB\n\nC"}, ""},
+		{"a link", newsItem{ev: pr}, pieceNow{reply: "It is on https://x.test/?a=1 now."}, ""},
+		{"no question", newsItem{ev: pr}, pieceNow{reply: "All is done."}, ""},
+		{"done with a PR, not readable", newsItem{ev: pr}, pieceNow{}, ""},
+		{"no PR, not readable", newsItem{}, pieceNow{}, "it stopped with no PR, and Hagos cannot read its last reply"},
+		{"a plan", newsItem{plan: true}, pieceNow{reply: "x"}, "it wrote a plan, and waits for an answer to it"},
+		{"a plan on another machine", newsItem{}, pieceNow{plan: true, reply: "x"}, "it wrote a plan, and waits for an answer to it"},
+		{"a dialog", newsItem{yours: true}, pieceNow{reply: "Ok?"}, ""},
+		{"codes for the terminal", newsItem{}, pieceNow{reply: "Red\x1b[31m?"}, "Red[31m?"},
+	} {
+		if got := question(c.it, c.saw); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+
+	if got := question(newsItem{}, pieceNow{reply: strings.Repeat("ø", 5000) + "?"}); len([]rune(got)) > questionLen {
+		t.Errorf("a long one has %d characters", len([]rune(got)))
+	}
+}
+
+func TestUnanswered(t *testing.T) {
+	nt := newNewsTest(t)
+	shop, ui := nt.piece("shop", "button", "idle"), nt.piece("ui", "icon", "idle")
+	nt.replies(shop, "Red or blue?")
+	nt.replies(ui, "The icon is there.")
+	nt.happened("done", shop, 2*time.Minute)
+	nt.happened("done", ui, 2*time.Minute)
+	nt.one("both are done")
+
+	nt.later(answerWait - time.Minute)
+	nt.quiet("too early")
+	nt.wantTold("too early")
+
+	nt.later(time.Minute)
+	nt.restart()
+	nt.quiet("10 minutes")
+	nt.wantTold("10 minutes", "vipps: a piece waits for an answer: button (shop): Red or blue? (the lead has not answered in 10 minutes)")
+
+	nt.later(time.Hour)
+	nt.restart()
+	nt.quiet("an hour")
+	nt.wantTold("an hour: once is enough")
+}
+
+// Each of these ends the question, so you do not get it.
+func TestAnswered(t *testing.T) {
+	for name, answer := range map[string]func(nt *newsTest, wt worktreeState){
+		"it works again":           func(nt *newsTest, _ worktreeState) { nt.status("button", "working") },
+		"it stopped again":         func(nt *newsTest, wt worktreeState) { nt.happened("done", wt, 10*time.Second) },
+		"its PR was merged":        func(nt *newsTest, wt worktreeState) { nt.happened("merged", wt, 10*time.Second, withPR(4)) },
+		"it waits in a dialog now": func(nt *newsTest, _ worktreeState) { nt.status("button", "blocked") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			nt := newNewsTest(t)
+			shop := nt.piece("shop", "button", "idle")
+			nt.replies(shop, "Red or blue?")
+			nt.happened("done", shop, 2*time.Minute)
+			nt.one("done")
+
+			// The next event comes after what the lead has read.
+			nt.update(func(w *workstream.Workstream) { w.Read = time.Now().Add(-time.Minute).UnixNano() })
+			answer(nt, shop)
+			nt.later(answerWait)
+			nt.quiet("answered")
+			nt.wantTold("answered")
+
+			nt.status("button", "idle")
+			nt.tick()
+			nt.wantTold("and later")
+		})
+	}
+}
+
+// A review of the piece goes first, and so does a pause of the lead's news:
+// it was told of the question before that.
+func TestUnansweredReviewAndPause(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	nt.replies(shop, "Red or blue?")
+	nt.happened("done", shop, 2*time.Minute)
+	nt.one("done")
+
+	nt.later(answerWait)
+	saveAuto(shop.Path, autoState{Pending: true})
+	nt.quiet("in review")
+	nt.wantTold("in review")
+
+	saveAuto(shop.Path, autoState{})
+	nt.must("pause", "vipps")
+	nt.quiet("paused")
+	nt.wantTold("paused", "Red or blue?")
+}
+
+// The piece is on another branch now, so the watch does not find it by what
+// it was. The question is not lost.
+func TestUnansweredOtherBranch(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	nt.replies(shop, "Red or blue?")
+	nt.happened("done", shop, 2*time.Minute)
+	nt.one("done")
+
+	shop.Branch = "you/other"
+	nt.trees[shop.key()] = shop
+	nt.later(answerWait)
+	nt.quiet("on another branch")
+	nt.wantTold("on another branch", "button (shop): Red or blue?")
+}
+
+// A plan is answered as a question is.
+func TestUnansweredPlan(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	if err := git.WriteIn(shop.Path, planFile, []byte("Make it red.\nconfidence: 4/5\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(time.Minute) // after its last commit
+	if err := os.Chtimes(filepath.Join(shop.Path, planFile), at, at); err != nil {
+		t.Fatal(err)
+	}
+
+	nt.happened("done", shop, 2*time.Minute)
+	nt.one("done")
+	nt.later(answerWait)
+	nt.quiet("no answer")
+	nt.wantTold("no answer", "button (shop): it wrote a plan")
+}
+
+// The lead works for long, so it does not know of the question yet.
+func TestLeadBusy(t *testing.T) {
+	nt := newNewsTest(t)
+	shop, ui := nt.piece("shop", "button", "idle"), nt.piece("ui", "icon", "idle")
+	nt.replies(shop, "Red or blue?")
+	nt.replies(ui, "Round or square?")
+	nt.status("vipps", "working")
+	nt.happened("done", shop, 9*time.Minute)
+	nt.quiet("too early")
+	nt.wantTold("too early")
+
+	nt.happened("done", ui, 11*time.Minute)
+	nt.quiet("the lead works")
+	nt.wantTold("the lead works", "icon (ui): Round or square? (the lead still works on something else)")
+	nt.restart()
+	nt.quiet("again")
+	nt.wantTold("again")
+
+	// The lead gets both as before. You get only the one you did not have.
+	nt.status("vipps", "idle")
+	if got := nt.one("the lead is idle"); !strings.Contains(got, "icon (ui): done") || !strings.Contains(got, "button (shop): done") {
+		t.Errorf("the message:\n%s", got)
+	}
+	nt.later(answerWait)
+	nt.quiet("no answer")
+	nt.wantTold("no answer", "button (shop): Red or blue?")
+}
+
+func TestLeadWaitsForYou(t *testing.T) {
+	nt := newNewsTest(t)
+	shop, ui := nt.piece("shop", "button", "idle"), nt.piece("ui", "icon", "idle")
+	nt.replies(shop, "Red or blue?")
+	nt.replies(ui, "The icon is there.")
+	nt.happened("done", shop, 11*time.Minute)
+	nt.happened("done", ui, 11*time.Minute)
+
+	nt.status("vipps", "blocked")
+	nt.quiet("the lead waits")
+	nt.wantTold("the lead waits", "button (shop): Red or blue? (the lead waits for you too)")
+}
+
+// When it cannot save that you got a question, you get it once all the same.
+func TestUnansweredNotSaved(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	nt.replies(shop, "Red or blue?")
+	nt.happened("done", shop, 2*time.Minute)
+	nt.one("done")
+	nt.later(answerWait)
+
+	db, err := workstream.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER full BEFORE UPDATE ON workstreams BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	nt.quiet("the save fails")
+	nt.quiet("it still fails")
+	nt.wantTold("the save fails", "Red or blue?")
+
+	if _, err := db.Exec(`DROP TRIGGER full`); err != nil {
+		t.Fatal(err)
+	}
+	nt.quiet("it is saved")
+	nt.quiet("after it")
+	nt.wantTold("after it")
+}

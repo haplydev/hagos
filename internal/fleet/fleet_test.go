@@ -360,6 +360,43 @@ func TestRemoteNotifierStuck(t *testing.T) {
 	}
 }
 
+// A done agent whose lead is told gives you nothing, on no channel. The event
+// still comes, as that is how the lead is told.
+func TestRemoteNotifierQuiet(t *testing.T) {
+	var got, events []string
+	away := false
+	rn := NewRemoteNotifier(NotifyCallbacks{
+		AgentEvent: func(typ, _ string, wt RemoteWorktree, _ string) { events = append(events, wt.Name+" "+typ) },
+		Quiet:      func(wt RemoteWorktree) bool { return wt.Task != nil },
+		Phone:      func(_, _, title, _ string) { got = append(got, "phone: "+title) },
+		EmitNotify: func(title, _ string) { got = append(got, "plugins: "+title) },
+		Notify:     func(title, _, _, _ string) { got = append(got, "mac: "+title) },
+		UserAway:   func() bool { return away },
+	})
+	list := []RemoteWorktree{{Name: "piece", Path: "/w/piece", Task: &EventTask{}}, {Name: "yours", Path: "/w/yours"}}
+	tick := func(piece, yours string) {
+		rn.Tick([]MachineState{{Machine: Machine{Name: "vm-1"}, Online: true, Event: NodeEvent{Worktrees: &list, Agents: []RemoteAgent{
+			{Pane: "p1", Name: "piece", Path: "/w/piece", Kind: "claude", Status: piece},
+			{Pane: "p2", Name: "yours", Path: "/w/yours", Kind: "claude", Status: yours},
+		}}}})
+	}
+
+	tick("working", "working")
+	tick("done", "done")
+	away = true
+	tick("working", "working")
+	tick("done", "working")
+	tick("blocked", "working")
+
+	want := []string{"phone: yours@vm-1 is done", "mac: yours@vm-1 is done", "phone: piece@vm-1 needs your input", "plugins: piece@vm-1 needs your input"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("notifications = %q, want %q", got, want)
+	}
+	if want := []string{"piece done", "yours done", "piece done", "piece blocked"}; !reflect.DeepEqual(events, want) {
+		t.Errorf("events = %q, want %q", events, want)
+	}
+}
+
 func TestPlaceOnPool(t *testing.T) {
 	t.Setenv("HAGOS_MACHINES", "[]")
 	t.Setenv("HAGOS_PROTOCOL", "")

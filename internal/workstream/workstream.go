@@ -103,6 +103,12 @@ type Round struct {
 	N      int       `json:"n"`
 	Commit string    `json:"commit,omitempty"`
 	At     time.Time `json:"at"` // the last time
+
+	// Question is what the piece asked then, until it goes on or you got it.
+	Question string `json:"question,omitempty"`
+	// Checked is the stop (its event) where you got the question while the
+	// lead was busy, or where it asked nothing: not looked at again.
+	Checked string `json:"checked,omitempty"`
 }
 
 // Piece is one part of the work: an agent in one repo.
