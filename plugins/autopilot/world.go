@@ -80,6 +80,16 @@ func (t *task) startedBy() string {
 	return ""
 }
 
+// piece is the workstream the work is a piece of, or "". Its lead hears when
+// the agent stops, and answers: with an answer from here too, the agent would
+// get two.
+func (t *task) piece() string {
+	if t == nil {
+		return ""
+	}
+	return t.Labels["workstream"]
+}
+
 type pr struct {
 	Number int    `json:"number"`
 	URL    string `json:"url,omitempty"`

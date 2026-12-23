@@ -71,6 +71,21 @@ type Workstream struct {
 	// Pieces are the pieces as they were when it ended. Before that they
 	// are the work with its label.
 	Pieces []Piece `json:"pieces,omitempty"`
+
+	// What the watch service told the lead of its pieces.
+	Told   time.Time        `json:"told,omitzero"`     // the last time
+	Read   int64            `json:"read,omitempty"`    // how far in the event log; 0 when it has not looked yet
+	Later  []string         `json:"later,omitempty"`   // events up to Read that the lead was not told yet
+	Rounds map[string]Round `json:"rounds,omitempty"`  // by piece
+	NoLead bool             `json:"no_lead,omitempty"` // you were told that news wait and no lead runs
+}
+
+// Round counts how often the lead was told that a piece stopped, with no new
+// commit in between.
+type Round struct {
+	N      int       `json:"n"`
+	Commit string    `json:"commit,omitempty"`
+	At     time.Time `json:"at"` // the last time
 }
 
 // Piece is one part of the work: an agent in one repo.

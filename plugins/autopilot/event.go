@@ -91,6 +91,9 @@ func handleEvent(ctx context.Context, w *world, cfg config, r io.Reader, log io.
 	if by == "" && !cfg.Own {
 		return nil // your own work: you answer it (own = true changes that)
 	}
+	if ws := ev.Task.piece(); ws != "" {
+		return skip("it is a piece of the workstream %s, and the lead answers", ws)
+	}
 	name, err := ev.target()
 	if err != nil {
 		return skip("%v", err)
@@ -189,6 +192,10 @@ func check(ctx context.Context, w *world, cfg config, name string, out io.Writer
 		if !cfg.Own {
 			by += " (autopilot leaves it alone; own = true changes that)"
 		}
+	}
+	if ws := in.Task.piece(); ws != "" {
+		fmt.Fprintf(out, "work by: %s\nanswer:  none, it is a piece of the workstream %s, and the lead answers\n", by, ws)
+		return nil
 	}
 	if in.waitsOnPlan() {
 		return checkPlan(ctx, w, cfg, in, by, out)

@@ -153,7 +153,7 @@ plan = true                          # judge the plans of plan_gate work; the de
 min_confidence = 4                   # a go-ahead only at confidence: 4/5 or more; the default
 ```
 
-- Only work a loop or a plugin started (the labels `loop=` and `plugin=`, or a link a plugin read), unless `own = true`. Never in a repo with `autonomy = "local"`: a person answers there.
+- Only work a loop or a plugin started (the labels `loop=` and `plugin=`, or a link a plugin read), unless `own = true`. Never in a repo with `autonomy = "local"`: a person answers there. Never a piece of a [workstream](workflow.md#workstreams-one-goal-in-more-repos): its lead answers it.
 - The model says yes only to a go-ahead the task already gives: not when something failed, a choice is left ("Redis or Postgres?"), something is missing, the task says not to open a PR, or the agent asks for something risky. When in doubt, no.
 - `max` counts per start: work that starts again on the same branch (Renovate does that) counts from 0.
 - It judges each reply once: `done` also comes when you look at the agent. A stop older than 15 minutes is left alone, and so is an agent that works again or waits in a dialog (`blocked`: a prompt cannot answer that).

@@ -325,6 +325,7 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 	cfg.Files = map[string]string{leadSettingsFile: leadSettings(config.WorkRepos(a.cfg))}
 
 	w := workstream.Workstream{Goal: goal, Created: time.Now(), Autonomy: level, MaxPieces: cfg.MaxChildren}
+	w.Read = w.Created.UnixNano()
 	w.Add(repos...)
 	if a.o.goNow {
 		w.Went = w.Created
@@ -364,6 +365,9 @@ func (a *app) workstreamStart(db *sql.DB, goal string) error {
 		fmt.Printf("The lead starts work without asking. hagos workstream show %s says how it goes.\n", w.Name)
 	} else {
 		fmt.Printf("The lead writes a plan first and starts nothing before you say go: to the lead, or with hagos workstream go %s\n", w.Name)
+	}
+	if !watchServiceRunning() {
+		fmt.Fprintln(os.Stderr, "warning: the watch service is not running, so nothing tells the lead when a piece is done (hagos watch --install)")
 	}
 	return nil
 }
@@ -886,7 +890,7 @@ func (a *app) workstreamPause(db *sql.DB, w workstream.Workstream) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s is paused: no new work starts. What runs goes on. hagos workstream resume %s goes on.\n", w.Name, w.Name)
+	fmt.Printf("%s is paused: no new work starts, and the lead is not told what happens. What runs goes on. hagos workstream resume %s goes on.\n", w.Name, w.Name)
 	return nil
 }
 
@@ -933,6 +937,7 @@ func (a *app) workstreamEnd(db *sql.DB, w workstream.Workstream) error {
 		if w, err = workstream.Update(db, w.Name, func(w *workstream.Workstream) error {
 			if w.Ended.IsZero() {
 				w.Ended, w.Pieces = time.Now(), pieces
+				w.Later, w.Rounds = nil, nil
 			}
 			return nil
 		}); err != nil {
@@ -991,6 +996,7 @@ type workstreamView struct {
 	Agent   string             `json:"lead_status,omitempty"` // the lead's agent: working, idle, blocked, ...
 	Plan    *infoPlan          `json:"plan,omitempty"`        // show only
 	Notes   string             `json:"notes,omitempty"`       // show only: workstream.md
+	News    []string           `json:"news,omitempty"`        // show only: what the lead was not told yet
 }
 
 func (a *app) viewWorkstream(w workstream.Workstream, look *workLook) workstreamView {
@@ -1138,6 +1144,13 @@ func (a *app) workstreamShow(w workstream.Workstream) error {
 		return err
 	}
 	v := a.viewWorkstream(w, look)
+	for _, it := range look.waitingNews(w) {
+		line := it.line()
+		if it.held != "" {
+			line += " (" + it.held + ")"
+		}
+		v.News = append(v.News, line)
+	}
 
 	// The lead's own files: in its folder, or in the archive once it ended.
 	if config.DirExists(w.Lead) {
@@ -1160,6 +1173,15 @@ func (a *app) workstreamShow(w workstream.Workstream) error {
 		fmt.Fprintf(tw, "waits for\t%s\n", v.Waits)
 	}
 	fmt.Fprintf(tw, "lead\t%s\n", config.OrDash(v.Agent))
+	if !v.Told.IsZero() {
+		fmt.Fprintf(tw, "last told\t%s\n", v.Told.Local().Format("Jan 2 15:04"))
+	}
+	if len(v.News) > 0 {
+		fmt.Fprintf(tw, "not told yet\t%s\n", newsWaits(v))
+		for _, line := range v.News {
+			fmt.Fprintf(tw, "\t- %s\n", line)
+		}
+	}
 	fmt.Fprintf(tw, "repos\t%s\n", config.OrDash(workstream.Names(v.Repos)))
 	fmt.Fprintf(tw, "cost\t%s\n", usd(v.CostUSD))
 	if err := tw.Flush(); err != nil {

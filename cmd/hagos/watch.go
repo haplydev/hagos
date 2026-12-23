@@ -432,6 +432,8 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	// where to pick.
 	every(ctx, "variants", slow, with(newVariantsWatcher(a).tick))
 	every(ctx, "events", slow, func() { eventsWatch.tick(a.cfg, fw.Snapshot()) })
+	// What happened to the pieces of a workstream goes to its lead.
+	every(ctx, "workstreams", slow, with(newNewsWatcher(a, fw.Snapshot).tick))
 	every(ctx, "PR feedback", feedbackTick*watchInterval, with(func(l *watchLook) {
 		a.prFeedback(l.wss, last.Load) // it reads on its own goroutine
 	}))

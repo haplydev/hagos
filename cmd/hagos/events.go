@@ -608,9 +608,10 @@ func (ew *eventWatcher) check(states []fleet.MachineState, local []fleet.RemoteW
 	}
 
 	// Asking GitHub costs calls, so only when a plugin wants to know (a
-	// deployed event needs the merged PRs), deploys come in, or auto gc:
-	// then only for its worktrees, and it gives no PR events.
-	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load()
+	// deployed event needs the merged PRs), deploys come in, a workstream
+	// runs (its lead is told of merged PRs), or auto gc: then only for its
+	// worktrees, and it gives no PR events.
+	wantPRs := events.wanted("pr", "merged", "closed", "deployed") || deploysUsed.Load() || streamsRun()
 	var looked map[string]time.Time // when GitHub was asked about each repo
 	start := time.Now()
 	switch {
