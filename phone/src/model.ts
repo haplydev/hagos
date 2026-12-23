@@ -36,6 +36,8 @@ export interface Workstream {
   leadCommand?: string;
   // Hagos starts one by itself when something happens to a piece.
   leadReturns?: boolean;
+  // Something has happened, and a new lead waits for room on the machine.
+  leadFull?: boolean;
 }
 export interface Piece {
   // Its worktree. None while it is queued.

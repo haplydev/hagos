@@ -25,6 +25,7 @@ type Workstream struct {
 
 	LeadCommand string `json:"leadCommand"`           // starts its lead again, in a terminal
 	LeadReturns bool   `json:"leadReturns,omitempty"` // Hagos starts one by itself when there are news
+	LeadFull    bool   `json:"leadFull,omitempty"`    // there are news, and a new lead waits for room on this machine
 }
 
 // WorkPiece is one part of a workstream: an agent in one repo.

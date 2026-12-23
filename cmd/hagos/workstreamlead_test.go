@@ -186,11 +186,15 @@ func TestNewLeadFails(t *testing.T) {
 func TestNewLeadLeaves(t *testing.T) {
 	lt := newLeadTest(t)
 	lt.comes = false
+	lt.maxAgents(2)
 
-	for range leadStartsMax + 1 {
+	for range leadStartsMax {
 		lt.waited("no agent came", noLeadAfter)
+		lt.claims("it may still come", 1)
 	}
+	lt.waited("no agent came", noLeadAfter)
 	lt.started("no agent came", leadStartsMax)
+	lt.claims("Hagos gave up", 0)
 	if len(lt.told) != 1 || !strings.Contains(lt.told[0], "gone before it was told") {
 		t.Errorf("you were told %q", lt.told)
 	}
@@ -237,6 +241,14 @@ func TestNewLeadFullMachine(t *testing.T) {
 	if out := lt.must("show", "vipps"); !strings.Contains(out, "this machine is full") {
 		t.Errorf("show:\n%s", out)
 	}
+	if s := lt.phoneStream(); !s.LeadFull || !strings.Contains(s.LeadCommand, "--on local") {
+		t.Errorf("the phone app: %+v", s)
+	}
+	lt.update(func(w *workstream.Workstream) { w.Paused = time.Now() })
+	if s := lt.phoneStream(); s.LeadFull || s.LeadReturns {
+		t.Errorf("the phone app says that a paused one gets a lead: %+v", s)
+	}
+	lt.update(func(w *workstream.Workstream) { w.Paused = time.Time{} })
 
 	// There is room, but the start fails: that it was full is over.
 	lt.maxAgents(2)
@@ -297,13 +309,17 @@ func TestNewLeadsRoomForOne(t *testing.T) {
 
 func TestNewLeadNoFolder(t *testing.T) {
 	lt := newLeadTest(t)
+	lt.maxAgents(2)
+	lt.comes = false
+	lt.waited("a lead that does not come", noLeadAfter)
 	if err := os.RemoveAll(lt.get("vipps").Lead); err != nil {
 		t.Fatal(err)
 	}
 
 	lt.waited("no folder", noLeadAfter)
 	lt.waited("still no folder", noLeadAfter)
-	lt.started("no folder", 0)
+	lt.started("no folder", 1)
+	lt.claims("no folder", 0)
 	if len(lt.told) != 1 || !strings.Contains(lt.told[0], "hagos workstream end vipps") {
 		t.Errorf("you were told %q, want it once", lt.told)
 	}

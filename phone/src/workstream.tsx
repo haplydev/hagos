@@ -243,8 +243,10 @@ export function WorkstreamPage({
                   {!lead && (
                     <p className="row noLead">
                       The lead’s agent has stopped.{' '}
-                      {stream.leadReturns &&
-                        'Hagos starts it again when something happens to a piece. '}
+                      {stream.leadFull
+                        ? 'The Mac is full. Hagos starts it again when there is room. '
+                        : stream.leadReturns &&
+                          'Hagos starts it again when something happens to a piece. '}
                       To start it {stream.leadReturns ? 'now' : 'again'}, run
                       this on the Mac:{' '}
                       <code>

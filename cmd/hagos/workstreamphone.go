@@ -129,7 +129,7 @@ func (a *app) phoneWorkstreams() ([]phone.Workstream, error) {
 			Name: w.Name, Goal: config.Truncate(oneLine(w.Goal), phoneTextMax), Status: v.Status, Waits: v.Waits,
 			Go: waitsForGo(w, v.Agent), Done: donePieces(v.Pieces),
 			Pieces: []phone.WorkPiece{}, Repos: []string{},
-			LeadCommand: leadCommand(w, w.LeadSaid == leadFull), LeadReturns: leadReturns(w),
+			LeadCommand: leadCommand(w, w.LeadSaid == leadFull), LeadReturns: leadReturns(w), LeadFull: leadReturns(w) && w.LeadSaid == leadFull,
 		}
 		for _, p := range v.Pieces {
 			s.Pieces = append(s.Pieces, phone.WorkPiece{

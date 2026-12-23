@@ -102,6 +102,7 @@ func (n *newsWatcher) noLead(db *sql.DB, w workstream.Workstream, ready []newsIt
 	if gone < noLeadAfter {
 		return nil
 	}
+	n.freeRoom(w.Name) // of a lead that did not come
 
 	if !config.DirExists(w.Lead) {
 		return n.sayNoLead(db, w, leadNoFolder, fmt.Sprintf("%s. The lead's folder is gone (%s), so none can start. End the workstream: hagos workstream end %s",
@@ -112,7 +113,6 @@ func (n *newsWatcher) noLead(db *sql.DB, w workstream.Workstream, ready []newsIt
 			newsShort(ready), w.LeadStarts, leadFailure(w), leadCommand(w, false)))
 	}
 
-	n.freeRoom(w.Name) // of a lead that did not come
 	full, err := n.takeRoom(w.Name)
 	if err != nil {
 		return err
