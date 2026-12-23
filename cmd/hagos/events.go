@@ -111,9 +111,11 @@ type pluginEvent struct {
 const eventFindingsMax = 20
 
 const (
-	eventTimeout  = 30 * time.Second
-	eventMaxAge   = 24 * time.Hour // an event not sent by then is dropped
-	eventsSeenTTL = 24 * time.Hour // older state is not compared with: it would be old news
+	eventTimeout = 30 * time.Second
+	eventMaxAge  = 24 * time.Hour // an event not sent by then is dropped
+	// Older state is not compared with: it would be old news. Except for the
+	// pieces of workstreams that have not ended (oldPieces).
+	eventsSeenTTL = 24 * time.Hour
 	prLookEvery   = time.Minute
 	// A review file this young may still be written, so it is no news yet.
 	reviewSettle = 20 * time.Second

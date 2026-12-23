@@ -18,7 +18,7 @@ Where the build differs from the plan below:
 - **Events: a repo that cannot be read is not gone.** `node events` also sends `unreadRepos` (a config this Hagos cannot read, a git error): their worktrees keep their last state, with no `destroyed`. A worktree that shows up with a PR already open gets only `started`, not `pr`.
 - **Events: the task is known from the first look.** `launch` writes `.hagos/task.json` right after `git worktree add`, before `prepare`.
 - **The Slack plugin answers only in threads `resolve` read** (`threads.json` in its state folder), since the task comes from a file the agent can write. It answers once per PR and type, whatever the event ID.
-- **Events: old state is no news.** `events.json` older than a day (events were off, or the Mac slept long) is not compared with: the watch only notes what it sees, as the first time.
+- **Events: old state is no news.** `events.json` older than a day (events were off, or the Mac slept long) is not compared with: the watch only notes what it sees, as the first time. Except for the pieces of [workstreams](workflow.md#workstreams-one-goal-in-more-repos) that have not ended: their `merged`, `closed` and `destroyed` events still come, however late, and plugins get them too.
 
 ## What a plugin is
 
