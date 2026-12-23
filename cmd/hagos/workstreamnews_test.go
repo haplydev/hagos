@@ -22,6 +22,7 @@ type newsTest struct {
 	*streamTest
 	n     *newsWatcher
 	trees map[string]worktreeState // as the watch saw them last
+	slept time.Duration            // since then
 }
 
 func newNewsTest(t *testing.T) *newsTest {
@@ -56,7 +57,7 @@ func (nt *newsTest) update(f func(*workstream.Workstream)) {
 // tick is one look of the watch service, and gives the prompts it sent.
 func (nt *newsTest) tick() []string {
 	nt.t.Helper()
-	if err := saveEventState(eventState{At: time.Now(), Worktrees: nt.trees}); err != nil {
+	if err := saveEventState(eventState{At: time.Now().Add(-nt.slept), Worktrees: nt.trees}); err != nil {
 		nt.t.Fatal(err)
 	}
 	l := &watchLook{wss: nt.h.wss, agents: slices.Clone(nt.h.agents), since: map[string]time.Time{}, at: time.Now()}
@@ -264,6 +265,29 @@ func TestNewsHeld(t *testing.T) {
 	nt.quiet("again")
 }
 
+// After a long sleep the watch does not know the worktrees until it has looked
+// again. Without them a piece that works again would count as done.
+func TestNewsAfterSleep(t *testing.T) {
+	nt := newNewsTest(t)
+	nt.happened("done", nt.piece("shop", "button", "idle"), 2*time.Minute)
+
+	nt.slept = 2 * eventsSeenTTL
+	nt.quiet("the worktrees are not known")
+	nt.slept = 0
+	nt.one("they are known")
+}
+
+// An event it cannot judge now, as the log cannot be read, is not lost.
+func TestNewsHistoryFails(t *testing.T) {
+	w := workstream.Workstream{Name: "vipps", Repos: []workstream.Repo{{Name: "shop", GitHub: "acme/shop"}}}
+	ev := pluginEvent{ID: newEventID(), Type: "deployed", Repo: "acme/shop", PRs: []eventPR{{Number: 4}}}
+	broken := errors.New("disk I/O error")
+
+	if _, err := newsFor(w, []pluginEvent{ev}, func() ([]pluginEvent, error) { return nil, broken }); !errors.Is(err, broken) {
+		t.Errorf("newsFor: %v", err)
+	}
+}
+
 func TestNewsKinds(t *testing.T) {
 	nt := newNewsTest(t)
 	shop, ui := nt.piece("shop", "button", "idle"), nt.piece("ui", "icon", "idle")
@@ -306,7 +330,10 @@ func TestNewsFailedStart(t *testing.T) {
 		t.Fatalf("the log: %v, %v", evs, err)
 	}
 	w := nt.get("vipps")
-	news := newsFor(w, evs, func() []pluginEvent { return evs })
+	news, err := newsFor(w, evs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	items := digest(w, news, nil, nil)
 	if len(items) != 1 || items[0].line() != "shop: a piece could not start" {
 		t.Fatalf("news: %+v", items)
@@ -382,6 +409,9 @@ func TestNewsNoLead(t *testing.T) {
 	nt.one("a lead again")
 	if nt.get("vipps").NoLead {
 		t.Error("the next time no lead runs is not told")
+	}
+	if !nt.n.gone["vipps"].IsZero() {
+		t.Error("a lead that starts again later gets no time for it")
 	}
 }
 

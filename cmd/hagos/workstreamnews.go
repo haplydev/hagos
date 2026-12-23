@@ -62,16 +62,20 @@ func newsPiece(ev pluginEvent) string {
 
 // newsFor are the events of evs that w's lead was not told yet. history gives
 // all events since w started; it is asked only when an event needs it.
-func newsFor(w workstream.Workstream, evs []pluginEvent, history func() []pluginEvent) []pluginEvent {
+func newsFor(w workstream.Workstream, evs []pluginEvent, history func() ([]pluginEvent, error)) ([]pluginEvent, error) {
 	mine := map[string]string{workstreamLabel: w.Name}
 	prs, ended := map[string]bool{}, map[string]bool{}
 	looked := false
-	lookBack := func() {
+	lookBack := func() error {
 		if looked {
-			return
+			return nil
+		}
+		all, err := history()
+		if err != nil {
+			return err
 		}
 		looked = true
-		for _, ev := range history() {
+		for _, ev := range all {
 			if !hasLabels(ev.Task, mine) {
 				continue
 			}
@@ -82,6 +86,7 @@ func newsFor(w workstream.Workstream, evs []pluginEvent, history func() []plugin
 				ended[newsPiece(ev)] = true
 			}
 		}
+		return nil
 	}
 
 	var out []pluginEvent
@@ -95,18 +100,23 @@ func newsFor(w workstream.Workstream, evs []pluginEvent, history func() []plugin
 				out = append(out, ev)
 			}
 		case "destroyed":
-			// After its PR ended it is only the cleanup.
-			if hasLabels(ev.Task, mine) {
-				if lookBack(); !ended[newsPiece(ev)] {
-					out = append(out, ev)
-				}
+			if !hasLabels(ev.Task, mine) {
+				continue
+			}
+			if err := lookBack(); err != nil {
+				return nil, err
+			}
+			if !ended[newsPiece(ev)] { // else it is only the cleanup
+				out = append(out, ev)
 			}
 		case "deployed":
 			// It is about a repo, so it has no labels: its PRs tell.
 			if !slices.ContainsFunc(w.Repos, func(r workstream.Repo) bool { return r.GitHub != "" && strings.EqualFold(r.GitHub, ev.Repo) }) {
 				continue
 			}
-			lookBack()
+			if err := lookBack(); err != nil {
+				return nil, err
+			}
 			ev.PRs = slices.DeleteFunc(slices.Clone(ev.PRs), func(p eventPR) bool {
 				return !prs[fmt.Sprintf("%s#%d", strings.ToLower(ev.Repo), p.Number)]
 			})
@@ -115,7 +125,7 @@ func newsFor(w workstream.Workstream, evs []pluginEvent, history func() []plugin
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // pieceStatus gives the status of the agent in a worktree now ("" when it is
@@ -238,7 +248,7 @@ func (l *workLook) waitingNews(w workstream.Workstream) []newsItem {
 		return nil // the watch service has not looked at it yet, or never will
 	}
 	seen, _ := loadEventState()
-	evs := newsFor(w, l.events, func() []pluginEvent { return l.events })
+	evs, _ := newsFor(w, l.events, func() ([]pluginEvent, error) { return l.events, nil })
 	return digest(w, evs, seen.Worktrees, func(wt worktreeState) (string, bool) {
 		for _, r := range l.rows {
 			if config.FirstNonEmpty(r.Machine, fleet.LocalName()) == wt.Machine && config.SamePath(r.Path, wt.Path) {
@@ -363,11 +373,16 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	if w.Status() != workstream.Active {
 		return nil // it waits for your go, or for resume
 	}
+	lead := l.lead(w)
+	if lead != nil {
+		delete(n.gone, w.Name)
+	}
 
 	evs, err := n.unread(w, now)
 	if err != nil || len(evs) == 0 {
 		return err
 	}
+
 	read := w.Read
 	var fresh []time.Time
 	for _, ev := range evs {
@@ -380,7 +395,11 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		return nil
 	}
 
-	seen, _ := loadEventState()
+	seen, ok := loadEventState()
+	if !ok {
+		return nil // after a long sleep: until the watch has looked at the worktrees again
+	}
+
 	var ready []newsItem
 	var later []string
 	for _, it := range digest(w, evs, seen.Worktrees, l.pieceStatus(n.machines())) {
@@ -394,24 +413,22 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 		return nil
 	}
 
-	lead := l.lead(w)
 	if lead == nil {
 		return n.noLead(db, w, ready, now)
 	}
-	delete(n.gone, w.Name)
 	idle := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
 	if !idle || now.Sub(l.since[lead.PaneID+"|"+lead.Kind]) < authorSettle {
 		return nil
 	}
 
-	sent, err := n.send(db, w, ready)
-	if err != nil || sent == nil {
+	done, err := n.send(db, w, ready)
+	if err != nil || done == nil {
 		return err
 	}
 	return n.save(db, w.Name, func(w *workstream.Workstream) {
 		w.Read, w.Later, w.NoLead = max(w.Read, read), later, false
-		w.Rounds = sent.rounds
-		if sent.told {
+		w.Rounds = done.rounds
+		if done.told {
 			w.Told = now
 		}
 	})
@@ -430,10 +447,10 @@ func (n *newsWatcher) unread(w workstream.Workstream, now time.Time) ([]pluginEv
 	settled := now.Add(-newsSettle).UnixNano()
 	evs = slices.DeleteFunc(evs, func(ev pluginEvent) bool { return eventNanos(ev.ID) > settled })
 
-	news := newsFor(w, evs, func() []pluginEvent {
-		all, _ := readEventLog(w.Created.UnixNano())
-		return all
-	})
+	news, err := newsFor(w, evs, func() ([]pluginEvent, error) { return readEventLog(w.Created.UnixNano()) })
+	if err != nil {
+		return nil, err
+	}
 	if len(news) == 0 && len(evs) > 0 {
 		n.clean[w.Name] = eventNanos(evs[len(evs)-1].ID)
 	}
@@ -492,7 +509,7 @@ func (n *newsWatcher) send(db *sql.DB, w workstream.Workstream, ready []newsItem
 			delete(done.rounds, key)
 		case "done", "blocked":
 			round := done.rounds[key]
-			saw = n.a.pieceNow(it, round.At)
+			saw = n.a.askPiece(it, round.At)
 			if saw.commit != round.Commit {
 				round.N = 0
 			}
@@ -606,9 +623,9 @@ type pieceNow struct {
 	note   string // about the report, in our words
 }
 
-// pieceNow reads it from the worktree, or asks the machine it is on. told is
+// askPiece reads it from the worktree, or asks the machine it is on. told is
 // when the lead heard of the piece the last time.
-func (a *app) pieceNow(it newsItem, told time.Time) pieceNow {
+func (a *app) askPiece(it newsItem, told time.Time) pieceNow {
 	wt := it.state
 	if wt == nil {
 		return pieceNow{note: "Its worktree is not there now."}
