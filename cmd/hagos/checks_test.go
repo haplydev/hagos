@@ -5,21 +5,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/mux"
 	"github.com/haplydev/hagos/internal/sent"
 )
 
-// Run a real watch round against a linked worktree, with gh and the agents
-// replaced. Emptying the cache simulates the next minute (or a restart).
-func TestWatchFailedChecks(t *testing.T) {
-	_, wt, _ := worktreeConfigEnv(t)
-	const enabled = "auto_pr_feedback = false\nauto_fix_checks = true\n"
-	bin := gitOnlyPath(t)
-	const gh = `#!/bin/sh
+// failedChecksGH is a gh with an open PR 7 whose checks failed, or passed with
+// CHECKS=SUCCESS.
+const failedChecksGH = `#!/bin/sh
 head=$(git rev-parse HEAD)
 case "$1 $2" in
   "pr list") echo '[{"url":"https://github.com/o/r/pull/7","state":"'"$PR_STATE"'","headRefOid":"'"$head"'","author":{"login":"me"}}]' ;;
@@ -28,16 +26,23 @@ case "$1 $2" in
     echo '{"data":{"repository":{"pullRequest":{
     "state":"OPEN","headRefName":"you/feat","headRefOid":"'"$head"'","author":{"login":"me"},
     "commits":{"nodes":[{"commit":{"oid":"'"$head"'","statusCheckRollup":{"contexts":{"nodes":[
-      {"name":"Linux","status":"COMPLETED","conclusion":"FAILURE","url":"https://github.com/o/r/runs/42"},
+      {"name":"Linux","status":"COMPLETED","conclusion":"'"${CHECKS:-FAILURE}"'","url":"https://github.com/o/r/runs/42"},
       {"name":"macOS","status":"COMPLETED","conclusion":"SUCCESS"},
       {"name":"old","status":"COMPLETED","conclusion":"CANCELLED"},
-      {"context":"external","state":"ERROR","targetUrl":"https://ci.example/test"}
+      {"context":"external","state":"'"${CHECKS:-ERROR}"'","targetUrl":"https://ci.example/test"}
     ]}}}}]}
   }}}}' ;;
   *) exit 1 ;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(gh), 0o755); err != nil {
+
+// Run a real watch round against a linked worktree, with gh and the agents
+// replaced. Emptying the cache simulates the next minute (or a restart).
+func TestWatchFailedChecks(t *testing.T) {
+	_, wt, _ := worktreeConfigEnv(t)
+	const enabled = "auto_pr_feedback = false\nauto_fix_checks = true\n"
+	bin := gitOnlyPath(t)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(failedChecksGH), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
@@ -183,7 +188,8 @@ func TestCheckPrompt(t *testing.T) {
 func TestCheckNoticesPerReason(t *testing.T) {
 	_, wt, _ := worktreeConfigEnv(t)
 	t.Setenv("PATH", gitOnlyPath(t))
-	tg := &target{path: wt}
+	tg := &target{path: wt, branch: "you/feat"}
+	tg.cfg.AutoFixChecks = true
 	a := &app{}
 	c := &prCheck{url: "https://github.com/o/r/pull/7", pull: &ghPullFeedback{HeadRefOid: "other"}}
 	notice := func(author *mux.Agent, settled bool, want string) {
@@ -220,7 +226,8 @@ func (m *checkMux) AgentPrompt(target, text string) error {
 func TestCheckFixLimit(t *testing.T) {
 	_, wt, run := worktreeConfigEnv(t)
 	t.Setenv("PATH", gitOnlyPath(t))
-	tg := &target{path: wt}
+	tg := &target{path: wt, branch: "you/feat"}
+	tg.cfg.AutoFixChecks = true
 	h := &checkMux{promptMux: newPromptMux("idle")}
 	a := &app{h: h}
 	c := &prCheck{url: "https://github.com/o/r/pull/1", pull: &ghPullFeedback{}}
@@ -264,13 +271,148 @@ func TestCheckFixLimit(t *testing.T) {
 	if out := captureStdout(t, round); !strings.Contains(out, "Stopped after") || len(h.prompts) != maxCheckFixes {
 		t.Errorf("missing limit or notice: %s, %d prompts", out, len(h.prompts))
 	}
+	first := stuckChecks().of(wt, "you/feat")
 	newHead()
 	if out := captureStdout(t, round); out != "" || len(h.prompts) != maxCheckFixes {
 		t.Errorf("limit did not hold across pushes: %s, %d prompts", out, len(h.prompts))
+	}
+	if again := stuckChecks().of(wt, "you/feat"); first == nil || again == nil || again.Reason != checksLimit || again.Commit != c.pull.HeadRefOid || !again.At.After(first.At) {
+		t.Errorf("a lead hears of each commit: %+v, then %+v", first, again)
 	}
 	c.url = "https://github.com/o/r/pull/2"
 	round()
 	if len(h.prompts) != maxCheckFixes+1 {
 		t.Error("another PR should get its own attempts")
+	}
+}
+
+// The checks of a piece are looked at also when auto_fix_checks is off. Its
+// agent gets nothing, and what failed is kept for the lead.
+func TestWatchPieceChecks(t *testing.T) {
+	_, wt, _ := worktreeConfigEnv(t)
+	bin := gitOnlyPath(t)
+	if err := os.WriteFile(filepath.Join(bin, "gh"), []byte(failedChecksGH), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("PR_STATE", "OPEN")
+	stubViewer(t, "me", nil)
+	writeSettings(t, wt, "auto_pr_feedback = false\nauto_fix_checks = false\n")
+
+	h := newPromptMux("done")
+	a := &app{h: h}
+	w := mux.Workspace{WorkspaceID: "w1", Worktree: &mux.WorkspaceWorktree{CheckoutPath: wt, IsLinked: true}}
+	tick := func() *fleet.WorktreeChecks {
+		t.Helper()
+		delete(feedbackChecks, wt)
+		agents, _ := h.Agents()
+		out := captureStdout(t, func() {
+			a.prFeedback([]mux.Workspace{w}, func() *watchLook {
+				return &watchLook{at: time.Now(), agents: agents, reviewTabs: map[string]bool{"t2": true}}
+			})
+			feedbackRunning.Lock() // wait for the watch's goroutine
+			defer feedbackRunning.Unlock()
+		})
+		if out != "" || len(h.prompts) != 0 {
+			t.Fatalf("printed %q, sent %q", out, h.prompts)
+		}
+		return stuckChecks().of(wt, "you/feat")
+	}
+
+	if got := tick(); got != nil {
+		t.Fatalf("not a piece, and its checks were looked at: %+v", got)
+	}
+
+	task := `{"kind":"text","labels":{"workstream":"vipps"}}`
+	if err := os.MkdirAll(filepath.Join(wt, ".hagos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, taskJSONFile), []byte(task), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h.author.AgentStatus = "blocked"
+	if got := tick(); got != nil {
+		t.Fatalf("its agent waits for you: %+v", got)
+	}
+	h.author.AgentStatus = "done"
+	got := tick()
+	if got == nil || got.Reason != checksNotSent || got.Commit != strings.TrimSpace(gitOut(t, wt, "rev-parse", "HEAD")) ||
+		got.URL != "https://github.com/o/r/pull/7/checks" || !slices.Equal(got.Failed, []string{"Linux", "external"}) {
+		t.Fatalf("kept %+v", got)
+	}
+	if again := tick(); again == nil || !again.At.Equal(got.At) {
+		t.Errorf("the same failure is new again: %+v", again)
+	}
+
+	t.Setenv("CHECKS", "SUCCESS")
+	if got := tick(); got != nil {
+		t.Errorf("they pass now: %+v", got)
+	}
+}
+
+// What is kept for the lead goes when the agent gets the checks, and comes
+// back when they could not be sent.
+func TestStuckChecksWhileTheAgentTries(t *testing.T) {
+	_, wt, _ := worktreeConfigEnv(t)
+	t.Setenv("PATH", gitOnlyPath(t))
+	tg := &target{path: wt, branch: "you/feat"}
+	tg.cfg.AutoFixChecks = true
+	h := &checkMux{promptMux: newPromptMux("idle"), err: errors.New("pane gone")}
+	a := &app{h: h}
+	head := strings.TrimSpace(gitOut(t, wt, "rev-parse", "HEAD"))
+	c := &prCheck{url: "https://github.com/o/r/pull/1", pull: &ghPullFeedback{HeadRefOid: head}}
+	look := func(author *mux.Agent) (*fleet.WorktreeChecks, error) {
+		_ = os.Remove(filepath.Join(wt, sent.File))
+		var err error
+		captureStdout(t, func() { err = a.fixFailedChecks(tg, "feat", c, author, author != nil, nil) })
+		return stuckChecks().of(wt, "you/feat"), err
+	}
+
+	if got, err := look(nil); err != nil || got == nil || got.Reason != checksNoAuthor {
+		t.Fatalf("no agent: %+v, %v", got, err)
+	}
+	if got, err := look(&h.author); !errors.Is(err, h.err) || got == nil || got.Reason != checksNoAuthor {
+		t.Fatalf("not sent: %+v, %v", got, err)
+	}
+	h.err = nil
+	if got, err := look(&h.author); err != nil || got != nil {
+		t.Fatalf("the agent has them: %+v, %v", got, err)
+	}
+	if got, err := look(&h.author); err != nil || got == nil || got.Reason != checksSent {
+		t.Fatalf("it had them, and they still fail: %+v, %v", got, err)
+	}
+
+	if stuckChecks().of(wt, "you/other") != nil || stuckChecks().of(t.TempDir(), "you/feat") != nil {
+		t.Error("they are of another branch or worktree")
+	}
+	if err := notStuck(c.url, "new", false); err != nil || stuckChecks().of(wt, "you/feat") != nil {
+		t.Errorf("a new commit: %v", err)
+	}
+	if st, err := loadCheckFixes(c.url); err != nil || len(st.Heads) != 1 {
+		t.Errorf("the count is gone: %+v, %v", st, err)
+	}
+}
+
+// You are told of a piece's failed checks only when its lead is not.
+func TestPieceChecksQuiet(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	tg := &target{path: shop.Path, branch: shop.Branch}
+	tg.cfg.AutoFixChecks = true
+	notice := func(head string) string {
+		c := &prCheck{url: "https://github.com/acme/shop/pull/4", pull: &ghPullFeedback{HeadRefOid: head}}
+		return captureStdout(t, func() {
+			if err := (&app{}).fixFailedChecks(tg, "button", c, nil, false, nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	if out := notice("a"); !strings.Contains(out, "its lead is told, not you") || strings.Contains(out, "need you") {
+		t.Errorf("the lead hears of it: %q", out)
+	}
+	nt.must("pause", "vipps")
+	if out := notice("b"); !strings.Contains(out, "failed PR checks need you") {
+		t.Errorf("paused, so the lead hears nothing: %q", out)
 	}
 }

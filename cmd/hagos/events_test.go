@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -319,6 +320,10 @@ func TestTaskJSONAndLocalWorktrees(t *testing.T) {
 	cfg := config.Default()
 	cfg.RepoPaths = []string{primary}
 	cfg.ReposDirs = nil
+	if err := (checkFixes{PR: "https://github.com/o/myapp/pull/1", Stuck: &checksStuck{Worktree: wt, Branch: "you/feat",
+		Commit: "abc", Reason: checksSent}}).save(); err != nil {
+		t.Fatal(err)
+	}
 	worktreeCache.at = time.Time{}
 	wts, unread := localWorktrees(cfg)
 	if len(wts) != 1 || len(unread) != 0 {
@@ -326,6 +331,9 @@ func TestTaskJSONAndLocalWorktrees(t *testing.T) {
 	}
 	if w := wts[0]; w.Name != "feat" || w.Repo != "repo" || w.GitHub != "o/myapp" || w.Primary != r.Primary || w.Branch != "you/feat" || w.Task == nil || w.Task.Plugin != "slack" {
 		t.Errorf("worktree = %+v", w)
+	}
+	if c := wts[0].Checks; c == nil || c.Commit != "abc" || c.Reason != checksSent {
+		t.Errorf("its failed checks = %+v", c)
 	}
 
 	// A config it cannot read: the repo is unread, its worktrees not gone.
@@ -477,5 +485,78 @@ func TestPullOnMergeOff(t *testing.T) {
 	os.Remove(filepath.Join(mine, "hagos.toml"))
 	if moved, err := pullBranch(mine, "main"); !moved || err != nil || run(mine, "rev-parse", "main") != run(other, "rev-parse", "HEAD") {
 		t.Errorf("moved=%v err=%v: main is not pulled", moved, err)
+	}
+}
+
+// Checks that fail with nobody to fix them give one event, also from another
+// machine, and what is kept about the PR goes when it is merged.
+func TestChecksFailedEvent(t *testing.T) {
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	url := "https://github.com/o/r/pull/7"
+	state := "OPEN"
+	stubPRs(t, func(_ string, branches []string) (map[string]ghPR, error) {
+		return map[string]ghPR{"you/a": {Number: 7, URL: url, State: state}, "you/b": {}}, nil
+	})
+	events.set(map[string][]string{"fake": {"merged"}}) // so GitHub is asked
+	t.Cleanup(func() { events.set(map[string][]string{}) })
+
+	wt := fleet.RemoteWorktree{Name: "a", Path: "/w/a", Primary: "/r/r", Repo: "r", GitHub: "o/r", Branch: "you/a"}
+	look := func(local, there fleet.RemoteWorktree) []pluginEvent {
+		t.Helper()
+		all, err := readEventLog(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := []fleet.RemoteWorktree{there}
+		newEventWatcher().check([]fleet.MachineState{{Machine: fleet.Machine{Name: "vm-1"}, Online: true, Event: fleet.NodeEvent{Worktrees: &list}}},
+			[]fleet.RemoteWorktree{local}, nil)
+		now, err := readEventLog(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return now[len(all):]
+	}
+
+	there := wt
+	there.Branch = "you/b"
+	look(wt, there)
+	failed := wt
+	failed.Checks = &fleet.WorktreeChecks{At: time.Now(), URL: url + "/checks", Commit: "abc", Reason: checksLimit, Failed: []string{"Linux"}}
+	thereFailed := there
+	thereFailed.Checks = &fleet.WorktreeChecks{At: time.Now(), Commit: "def", Reason: checksSent}
+
+	evs := look(failed, thereFailed)
+	if eventTypes(evs) != "checks_failed:a checks_failed:a" {
+		t.Fatalf("events: %q", eventTypes(evs))
+	}
+	for _, ev := range evs {
+		switch ev.Machine {
+		case "vm-1":
+			if ev.Checks.Commit != "def" || ev.Checks.Failed == nil {
+				t.Errorf("vm-1: %+v", ev.Checks)
+			}
+		default:
+			if ev.PR == nil || ev.PR.Number != 7 || ev.Checks.Reason != checksLimit || !slices.Equal(ev.Checks.Failed, []string{"Linux"}) ||
+				!strings.Contains(ev.describe(), "the checks of PR #7 still fail") {
+				t.Errorf("here: %+v, %+v, %q", ev.PR, ev.Checks, ev.describe())
+			}
+		}
+	}
+	if evs := look(failed, thereFailed); len(evs) != 0 {
+		t.Errorf("again: %q", eventTypes(evs))
+	}
+	if evs := look(wt, there); len(evs) != 0 {
+		t.Errorf("they pass: %q", eventTypes(evs))
+	}
+
+	if err := (checkFixes{PR: url}).save(); err != nil {
+		t.Fatal(err)
+	}
+	state = "MERGED"
+	if evs := look(wt, there); eventTypes(evs) != "merged:a" {
+		t.Fatalf("merged: %q", eventTypes(evs))
+	}
+	if _, err := os.Stat(checkFixesFile(url)); !os.IsNotExist(err) {
+		t.Errorf("the PR was merged, and its file is still there: %v", err)
 	}
 }

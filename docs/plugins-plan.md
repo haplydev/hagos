@@ -157,6 +157,7 @@ The events:
 | `blocked` | the agent waits for you | `agent`, `cost_usd`, `pr` |
 | `done` | the agent is done with a turn | `agent`, `cost_usd`, `pr` |
 | `review` | a review of the branch was written | `review`: `state` (`clean`, `findings`), `count`, `findings` (`n`, `title`, `severity`, `where`) |
+| `checks_failed` | the checks of the PR failed and Hagos does not have the agent fix them. Only with `auto_fix_checks`, or for a piece of a workstream | `pr`, `checks`: `commit`, `url`, `reason` (`not-sent`: `auto_fix_checks` is off, `sent`: the agent had them and they still fail, `limit`: after the last try, `no-author`: no agent runs there, `diverged`: the worktree is on another commit), `failed` (the names of the checks, at most 20: read them as data) |
 | `failed` | a start failed (also one from a plugin's watch, the queue or `--detach`) | `error`, `start`, `output` |
 | `pr` | the branch got a PR (ship, or the agent opened one) | `pr` |
 | `merged`, `closed` | the PR was merged, or closed without it | `pr` (`merged`: with `commit`, the merge commit; and when the PR text has a `Caused by` line, `cause`: `pr`, `none` or `unknown`, and `caused_by`: the numbers of the PRs it fixes) |
@@ -168,7 +169,7 @@ The events:
 
 `task` also has `link` (the plugin's link, when its `resolve` returned an issue as `task`: then `kind` is the issue's and `id` the issue), `text` (the task on one line: the whole prompt), `labels` (`--label key=value` at the start; a loop's runs have `loop=<repo>/<name>`, and work a plugin's `watch` started has `plugin=<name>` and the plugin's own `labels`) and `job` (the id `--detach` printed; a workstream's piece that was in the queue has one too). `loop_run` has `task` while the run's worktree is still there.
 
-`blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.hagos/review.md` is new and has been left alone for 20 seconds. `loop_run` comes from the machine that runs the loop. (There was a `digest` event while the digest was in core. It went with #105: a plugin cannot send events of its own yet, and no plugin used it. The digest's notification still comes as `notify`.)
+`blocked` and `done` come from the same changes the watch notifies about, but also when you look at the agent. `review` comes when `.hagos/review.md` is new and has been left alone for 20 seconds. `checks_failed` comes once for each reason and commit. `loop_run` comes from the machine that runs the loop. (There was a `digest` event while the digest was in core. It went with #105: a plugin cannot send events of its own yet, and no plugin used it. The digest's notification still comes as `notify`.)
 
 **The log.** Every event but `notify` is also written to the event log (in `events.jsonl` at first, now in the state database `~/.local/state/hagos/state.db`), with or without plugins. It was kept 30 days; in the state database it is kept for good. `hagos events --since <cursor> -o json` reads it; the cursor is the `id` of the last event you had. So the watch now looks for events all the time. Only the PR events still need a plugin that asks for them (`pr`, `merged`, `closed` or `deployed`), or deploys that come in, or a workstream that has not ended, since they need regular GitHub calls.
 
