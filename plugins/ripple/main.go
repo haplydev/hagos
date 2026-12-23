@@ -2,8 +2,8 @@
 // change over to the apps that use it. It looks for new versions of the npm
 // packages you name, finds the repos whose projects use them, and
 // starts one agent per app to upgrade, read what changed, and fix what
-// breaks. It talks to Hagos as docs/plugins-plan.md says, and does not
-// import Hagos.
+// breaks. It talks to Hagos as docs/plugins-plan.md says, and shares only
+// internal/manifest with it, which reads package.json files.
 package main
 
 import (

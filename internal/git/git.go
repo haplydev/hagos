@@ -46,6 +46,22 @@ func RunCtx(dir string, args ...string) (string, error) {
 	return s, nil
 }
 
+// Output runs git in dir with stdin and gives its stdout as it is, for output
+// a program reads. It stops when ctx is done, or after Timeout.
+func Output(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Stdin = strings.NewReader(stdin)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %s", args[0], GHError(err))
+	}
+	return string(out), nil
+}
+
 // Repo describes where we are: the checkout we run in and the primary
 // checkout that owns all worktrees.
 type Repo struct {

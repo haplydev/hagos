@@ -36,6 +36,7 @@ That is all. Everything else is files.
 | `pr-relays/<sha256>.json` | bots' PR comments held as answers to strangers, so they stay held when the stranger deletes the call; keyed by a hash of the PR URL | watch, `hagos feedback`, `hagos ship` | `pr-relays.lock` (flock), atomic write, 0600. Removed with `pr-checks/` on a confirmed merge or close. |
 | `cost-cache.json` | cost per agent log | CLI, watch | atomic write; last writer wins |
 | `usage-cache.json` (9.7 MB) | tokens per agent log | `hagos usage` | read and written whole each time |
+| `repo-packages.json` | the npm packages each repo makes and uses, and the commit they were read at, for the list of `hagos ws` | watch, `hagos ws` | atomic write; last writer wins. A repo that is gone is left out at the next write |
 | `claude-limits.json`, `agy-limits.json`, `usage-off` | usage limits | usage proxy | files |
 | `rex-windows.json`, `rex-agents` | Rex panes | CLI, watch | `rex-windows.lock` |
 | `resolved/*.json` | cached plugin resolves | CLI | atomic write |

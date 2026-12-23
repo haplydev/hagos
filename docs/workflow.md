@@ -178,7 +178,8 @@ hagos ws "customers can pay with Vipps in shop"
 ```
   [x] shop      named in the goal
   [x] deploy    with shop in "Preview deploys" (Dec 3)
-  [ ] ui        not used in "Preview deploys" (Dec 3)
+  [ ] admin     not used in "Preview deploys" (Dec 3)
+  [ ] ui        shop uses it
 ```
 
 - **The lead** plans and coordinates, and writes no code. It works in a folder of its own: a worktree of a small git repo Hagos makes in `~/.local/state/hagos/workstreams/`. So `hagos go`, `prompt` and `list` have it like other work. It runs on this machine. `-H`, `-m`, `-e`, `--attach` and `-b <name>` are for the lead. Claude Code gets a rule there that lets it read the repos Hagos knows without asking; it gives no right to write in them, and does not let it open `.env` files and keys (a search over a whole folder can still find what is in them).
@@ -201,6 +202,7 @@ hagos ws "customers can pay with Vipps in shop"
   - Ticked: repos the goal names (by name, `owner/name`, a GitHub link or an issue ID), the repo you are in, and the ones that were with them in an earlier workstream, or in one with almost the same goal.
   - Not ticked: a repo you took out the last time, or that got no work before the workstream ended. The newest workstream counts.
   - Agents that started work in other repos the last 180 days count too. A repo they needed only once is on top, but not ticked. The same for repos with the same folder name, when the goal has only that name: the list shows them as `owner/name`, or by path.
+  - Repos that use each other are on top too, not ticked: the ones whose npm packages a ticked repo has in a `package.json`, and the apps of a library you name or are in, when they are 5 or fewer. Packages marked `private` do not count. Hagos reads origin's default branch as of the last fetch, or the checkout when the repo has no origin. The watch service does it once an hour, so the list opens at once; without it, the list reads again what is older than a day. Only npm for now, not Go modules or others.
   - A repo that has another name, owner or folder now is found by its first commit. One that is not in `hagos repos` any more is not shown.
   - `--repos shop,deploy` skips the list, and takes repos only another machine has too. `--like <workstream>` takes the repos of another one, also one that ended. `hagos ws forget <workstream>` suggests nothing from it any more.
   - Without a terminal, or from an agent, Hagos takes the ticked ones and prints them, and what it leaves out because more repos have the name. When there are none it stops and asks for `--repos`. `--go` always needs `--repos` or `--like` there.

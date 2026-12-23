@@ -445,6 +445,13 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 	// A machine the hub forgets when it is away pushes its work to origin.
 	every(ctx, "wip", wipTick, (&wipWatch{}).tick)
 	every(ctx, "left shares", slow, (&leftShares{}).tick)
+	// Which repos use each other, for the list of hagos workstream.
+	packages := &packagesWatch{a: a}
+	goSafe("repo packages", func() {
+		tick := func() { packages.tick(ctx) }
+		runSafe("repo packages", tick)
+		every(ctx, "repo packages", packagesTick, tick)
+	})
 	// Every agent session log, kept for good: this machine's, and on a
 	// hub its machines'. The first sync runs right away; it copies all.
 	local := transcriptLog{}
