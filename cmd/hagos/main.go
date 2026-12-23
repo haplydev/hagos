@@ -47,7 +47,8 @@ const cliUsage = `hagos - manage coding agents from task to pull request
 Usage:
   hagos [options] [ISSUE | URL | PROMPT...]
   hagos list [-o wide]          running agents, and this repo's worktrees
-                                   (-o json: for programs)
+                                   (-o json: for programs; with --fleet also
+                                   the other machines' rows)
   hagos repos                   the repos Hagos finds: agents, worktrees,
                                    autonomy and config of each
                                    (-o json: name, path and autonomy, for programs)
@@ -314,6 +315,7 @@ for one worktree (see https://github.com/haplydev/hagos/blob/main/docs/configura
 type options struct {
 	here, focus, dryRun, noSetup, force, keepBranch, install, uninstall, noOpen, blocks, fix, send, show, local, yes, draft, all, trust, untrust, help, version, now, wait, detach, renew, ask, work, goNow bool
 	branch, base, harness, model, effort, session, forceKind, repo, repos, output, on, ship, since, job, claim, wip, timeout, workstream, streamInfo, like, from                                            string
+	fleet                                                                                                                                                                                                   bool // list: the other machines' rows too
 	args, attach, startAfter                                                                                                                                                                                []string
 	labels                                                                                                                                                                                                  map[string]string
 	set                                                                                                                                                                                                     map[string]any // -c
@@ -384,6 +386,8 @@ func parseArgs(argv []string) (options, error) {
 			o.ship = "false"
 		case "--all":
 			o.all = true
+		case "--fleet": // hagos list -o json
+			o.fleet = true
 		case "--local":
 			o.local = true
 		case "-y", "--yes":
@@ -576,6 +580,9 @@ func run(argv []string) error {
 		return err
 	}
 	if err := o.checkStartAfter(); err != nil {
+		return err
+	}
+	if err := o.checkFleet(); err != nil {
 		return err
 	}
 	// A question gets an answer, not a worktree (question.go).
@@ -1319,19 +1326,17 @@ func (a *app) reuse(task Task, branch, label, path string) error {
 		return err
 	}
 	ws := opened.Workspace.WorkspaceID
-	agents, _ := a.h.Agents()
-	for _, ag := range agents {
-		if ag.WorkspaceID == ws {
-			fmt.Printf("%s already has agent %s (%s) in workspace %s\n", branch, ag.Name, ag.AgentStatus, ws)
-			if len(a.o.set) > 0 {
-				fmt.Println("Saved the -c options for it")
-			}
-			if a.o.focus {
-				return a.h.Focus(ws, ag.TabID)
-			}
-			fmt.Printf("Jump in with: hagos go %s\n", fleet.HubName(filepath.Base(path)))
-			return nil
+	// Not a reviewer: its tab stays open after the author's is gone.
+	if ag := a.authorAgent(&target{ws: ws}, ""); ag != nil {
+		fmt.Printf("%s already has agent %s (%s) in workspace %s\n", branch, ag.Name, ag.AgentStatus, ws)
+		if len(a.o.set) > 0 {
+			fmt.Println("Saved the -c options for it")
 		}
+		if a.o.focus {
+			return a.h.Focus(ws, ag.TabID)
+		}
+		fmt.Printf("Jump in with: hagos go %s\n", fleet.HubName(filepath.Base(path)))
+		return nil
 	}
 
 	envFile := devenv.ReadEnv(filepath.Join(path, a.cfg.EnvFile))

@@ -365,7 +365,7 @@ _hagos() {
             '--keep-branch[keep the git branch]' \
             '1:worktree:_hag_names' ;;
         list|ls)
-          _arguments $common '--all[worktrees of all repos]' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns" json\:"for scripts"))' ;;
+          _arguments $common '--all[worktrees of all repos]' '--fleet[(json) the other machines too]' '*--label[only work with this label]:key=value:' '(-o --output)'{-o,--output}'[output format]:format:((wide\:"all columns" json\:"for scripts"))' ;;
         machine|machines)
           _arguments '1:action:((list\:"the machines" add\:"set a machine up" invite\:"let machines join by themselves" sync\:"push Hagos, config and tokens" remove\:"take a machine out" tokens\:"tokens for an account" test\:"make, check and delete a pool machine"))' '*:machine:_hag_machines' ;;
         doctor)

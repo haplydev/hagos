@@ -189,7 +189,7 @@ func (f *fake) run(_ context.Context, dir, name string, args ...string) (string,
 		return "https://github.com/hanse/other\n", nil
 	case line == "hagos repos -o json":
 		return fmt.Sprintf(`{"repos":[{"name":"app","path":"/r/app","autonomy":%q},{"name":"other","path":"/r/other","autonomy":"pr"}]}`, f.autonomy), nil
-	case line == "hagos list -o json --all":
+	case line == "hagos list -o json --all --fleet":
 		return f.list, nil
 	case line == "hagos queue list -o json":
 		return f.queue, nil

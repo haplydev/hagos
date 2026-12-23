@@ -351,26 +351,17 @@ func (a *app) openHere(task *Task) *git.Worktree {
 }
 
 // hasAgent tells whether an agent is in the worktree at path, as reuse sees
-// it.
+// it: a reviewer is none.
 func (a *app) hasAgent(path string) bool {
 	wss, err := a.h.Workspaces()
 	if err != nil {
 		return false
 	}
-	agents, err := a.h.Agents()
-	if err != nil {
-		return false
-	}
 
-	for _, w := range wss {
-		if w.Worktree == nil || !config.SamePath(w.Worktree.CheckoutPath, path) {
-			continue
-		}
-		if slices.ContainsFunc(agents, func(ag mux.Agent) bool { return ag.WorkspaceID == w.WorkspaceID }) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(wss, func(w mux.Workspace) bool {
+		return w.Worktree != nil && config.SamePath(w.Worktree.CheckoutPath, path) &&
+			a.authorAgent(&target{ws: w.WorkspaceID}, "") != nil
+	})
 }
 
 // sendAttachments hands the --attach files to m, which keeps them until the

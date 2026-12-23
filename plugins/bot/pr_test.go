@@ -28,7 +28,7 @@ func (f *fake) saysOnLine(n, id int, who, body string, resolved bool) {
 	f.touched(n)
 }
 
-const prWorktree = `[{"name":"fix-list","pane":"w1:p2","github":"hanse/app","is_worktree":true,"branch":"fix-list","task":{"kind":"prompt"},"pr":{"number":20,"state":"open"}}]`
+const prWorktree = `[{"name":"fix-list","repo":"app","pane":"w1:p2","github":"hanse/app","is_worktree":true,"branch":"fix-list","task":{"kind":"prompt"},"pr":{"number":20,"state":"open"}}]`
 
 func TestMentionOnAPRStartsWorkOnItsBranch(t *testing.T) {
 	f := newFake(t)
@@ -50,7 +50,7 @@ func TestMentionOnAPRStartsWorkOnItsBranch(t *testing.T) {
 	if r.Task != "" || r.Title != "PR #20 Crash on empty list" || !strings.Contains(r.Context, "@my-bot fix the test") {
 		t.Errorf("resolved = %+v", r)
 	}
-	for _, want := range []string{"https://github.com/hanse/app/pull/20", "First run `hagos feedback`", "{context_file}"} {
+	for _, want := range []string{"https://github.com/hanse/app/pull/20", "First run `hagos feedback`", "git pull --ff-only origin", "{context_file}"} {
 		if !strings.Contains(r.Prompt, want) {
 			t.Errorf("no %q in the prompt:\n%s", want, r.Prompt)
 		}
@@ -128,7 +128,7 @@ func TestPRsAgentGetsTheCommentAsFeedback(t *testing.T) {
 				f.now = f.now.Add(time.Minute)
 				f.round(botConfig)
 			}
-			want := "fix-list"
+			want := "app/fix-list"
 			if strings.Contains(list, "vm-1") {
 				want += "@vm-1"
 			}
@@ -157,6 +157,27 @@ func TestPRWorktreeWithoutAnAgentGetsANewOne(t *testing.T) {
 	f.says(20, 78, "hanse", "@my-bot and the docs")
 	if starts, _, log := f.round(botConfig); len(starts) != 0 || !strings.Contains(log, "is starting") {
 		t.Errorf("starts = %+v, log = %s", starts, log)
+	}
+}
+
+// When a machine of the fleet can't say what it has, a start could be a
+// second agent on the branch.
+func TestPRWaitsWhileTheWorkIsNotKnown(t *testing.T) {
+	f := newFake(t)
+	f.pull(20, "hanse")
+	f.list = "not JSON"
+	f.first(botConfig)
+
+	f.says(20, 77, "hanse", "@my-bot fix the test")
+	if starts, _, log, err := f.roundErr(botConfig); err == nil || len(starts) != 0 || !strings.Contains(log, "does not say if there is work") {
+		t.Fatalf("starts = %+v, err = %v, log = %s", starts, err, log)
+	}
+	f.wantPosts()
+
+	f.now = f.now.Add(25 * time.Hour)
+	_, _, _, _ = f.roundErr(botConfig)
+	if len(f.posts) != 2 || !strings.Contains(f.posts[1], "in a day") {
+		t.Errorf("posts = %q", f.posts)
 	}
 }
 

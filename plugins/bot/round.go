@@ -373,9 +373,9 @@ func (r *round) answer(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	works, err := r.w.works(ctx)
-	if err != nil {
-		return fmt.Errorf("which issues have work: %w", err) // better wait than start a second agent
+	works, worksErr := r.w.works(ctx)
+	if worksErr != nil {
+		works, worksErr = nil, fmt.Errorf("which issues and PRs have work: %w", worksErr)
 	}
 
 	for _, asks := range groups(r.st.Pending) {
@@ -386,7 +386,7 @@ func (r *round) answer(ctx context.Context) error {
 			return err
 		}
 	}
-	return r.save()
+	return errors.Join(r.save(), worksErr)
 }
 
 // groups puts the asks on one issue together: assigned and mentioned at
@@ -404,6 +404,8 @@ func groups(pending []ask) [][]ask {
 	return out
 }
 
+// answerOne answers the asks on one issue or PR. works is nil when that is
+// not known: then it is better to wait than to start a second agent.
 func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo, works map[string]work) error {
 	now := r.w.now()
 	first, last := asks[0], asks[len(asks)-1]
@@ -424,6 +426,9 @@ func (r *round) answerOne(ctx context.Context, asks []ask, repos map[string]repo
 		return r.start(ctx, asks, x)
 	}
 
+	if works == nil {
+		return r.wait(asks, "Hagos does not say if there is work on it already")
+	}
 	has := works[key]
 	if last.PR != nil {
 		var err error

@@ -191,7 +191,7 @@ func (w *world) github(ctx context.Context, dir string) string {
 
 // work is what goes on for an issue or a PR.
 type work struct {
-	Worktree string // its name, with @machine when it is on another one
+	Worktree string // repo/name, with @machine when it is on another one
 	NoAgent  bool   // the worktree is on this machine, and no agent runs in it
 	Queued   bool   // it waits in the queue
 }
@@ -203,21 +203,23 @@ const labelKey = "bot"
 func branchKey(gh, branch string) string { return strings.ToLower(gh) + " " + branch }
 
 // works is the issues and PRs (lower-case owner/name#N) that have a worktree
-// whose PR is not merged or closed, or wait in the queue. Also the branches
-// (branchKey), whatever PR Hagos last saw there: it may not know a new one yet.
+// whose PR is not merged or closed, on any machine, or wait in the queue. Also
+// the branches (branchKey), whatever PR Hagos last saw there: it may not know a
+// new one yet.
 func (w *world) works(ctx context.Context) (map[string]work, error) {
 	busy := map[string]work{}
 	if err := w.queued(ctx, busy); err != nil {
 		return nil, err
 	}
 
-	out, err := w.run(ctx, "", hagos(), "list", "-o", "json", "--all")
+	out, err := w.run(ctx, "", hagos(), "list", "-o", "json", "--all", "--fleet")
 	if err != nil {
 		return nil, err
 	}
 	var rows []struct {
 		Name       string `json:"name"`
-		Machine    string `json:"machine"`
+		Machine    string `json:"machine"` // "" for this one
+		Repo       string `json:"repo"`
 		Pane       string `json:"pane"` // the agent's; "" when none runs
 		Branch     string `json:"branch"`
 		GitHub     string `json:"github"`
@@ -238,7 +240,12 @@ func (w *world) works(ctx context.Context) (map[string]work, error) {
 		if !r.IsWorktree {
 			continue
 		}
+		// The name alone may be in more repos: Renovate has the same branch
+		// names in all of them.
 		name := r.Name
+		if r.Repo != "" && r.Repo != "-" {
+			name = r.Repo + "/" + name
+		}
 		if r.Machine != "" {
 			name += "@" + r.Machine
 		}
