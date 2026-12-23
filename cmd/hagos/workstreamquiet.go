@@ -34,9 +34,10 @@ func leadHears(task *fleet.EventTask) bool {
 		return false
 	}
 
-	// Before the watch has looked at it (Read), what happens is no news.
+	// Before the watch has looked at it (Read), what happens is no news. When
+	// no lead could be started (LeadSaid), nobody else hears of it.
 	w, err := workstream.Get(db, task.Labels[workstreamLabel])
-	return err == nil && w.Status() == workstream.Active && w.Read != 0
+	return err == nil && w.Status() == workstream.Active && w.Read != 0 && w.LeadSaid == ""
 }
 
 // asksRE finds a sentence that ends with "?". A URL with a query is none.
@@ -51,6 +52,8 @@ func question(it newsItem, saw pieceNow) string {
 		return "" // you got a notification of that already
 	case it.plan || saw.plan:
 		return "it wrote a plan, and waits for an answer to it"
+	case saw.away:
+		return "it stopped, and Hagos could not ask its machine what it said"
 	case saw.reply == "" && it.ev.PR == nil:
 		return "it stopped with no PR, and Hagos cannot read its last reply"
 	}
@@ -177,20 +180,42 @@ func (n *newsWatcher) unanswered(db *sql.DB, l *watchLook, w *workstream.Workstr
 	return err
 }
 
+// waitingSince has since when each stop (its event) waits for a lead that
+// cannot be told.
+type waitingSince map[string]time.Time
+
 // leadBusy gives you the questions that wait because the lead of w cannot be
-// told now: it works, or waits for you itself.
+// told now: it works, or waits for you itself. The time counts from when the
+// lead could have had them: a review before that is no wait for the lead.
 func (n *newsWatcher) leadBusy(db *sql.DB, w workstream.Workstream, ready []newsItem, leadStatus string, now time.Time) error {
 	rounds := map[string]workstream.Round{}
 	maps.Copy(rounds, w.Rounds)
+	before, waits := n.busy[w.Name], waitingSince{}
+	n.busy[w.Name] = waits // without the ones that are no news any more
+
 	var late []lateQuestion
 	for _, it := range ready {
 		key := newsPiece(it.ev)
 		round := rounds[key]
-		if !it.stopped() || it.yours || round.Checked == it.ev.ID || now.Sub(time.Unix(0, eventNanos(it.ev.ID))) < answerWait {
+		if !it.stopped() || it.yours || round.Checked == it.ev.ID {
 			continue
 		}
 
-		if q := question(it, n.a.askPiece(it, round.At)); q != "" {
+		since, ok := before[it.ev.ID]
+		if !ok {
+			since = now
+		}
+		waits[it.ev.ID] = since
+		if now.Sub(since) < answerWait {
+			continue
+		}
+
+		saw := n.a.askPiece(it, round.At)
+		if saw.away {
+			waits[it.ev.ID] = now // ask again, but not at each look: it can take long
+			continue
+		}
+		if q := question(it, saw); q != "" {
 			late = append(late, lateQuestion{it.ev, q})
 		}
 		round.Checked = it.ev.ID

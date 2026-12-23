@@ -271,10 +271,10 @@ func (b *eventBus) wakeup(name string) chan struct{} {
 
 // emitEvent writes ev to the event log, and puts it in the queue of each
 // plugin that asked for its type. Outside the watch service no plugin has
-// asked, and it only goes to the log.
-func emitEvent(ev pluginEvent) { events.emit(ev) }
+// asked, and it only goes to the log. It tells whether ev is in the log.
+func emitEvent(ev pluginEvent) (logged bool) { return events.emit(ev) }
 
-func (b *eventBus) emit(ev pluginEvent) {
+func (b *eventBus) emit(ev pluginEvent) (logged bool) {
 	if ev.ID == "" {
 		ev.ID = newEventID()
 	}
@@ -283,7 +283,7 @@ func (b *eventBus) emit(ev pluginEvent) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	logEvent(ev)
+	logged = logEvent(ev)
 	for _, name := range config.SortedKeys(b.wants) {
 		if !slices.Contains(b.wants[name], ev.Type) {
 			continue
@@ -299,6 +299,7 @@ func (b *eventBus) emit(ev pluginEvent) {
 		default:
 		}
 	}
+	return logged
 }
 
 // first is the oldest event waiting for the plugin.
@@ -472,8 +473,9 @@ func (w worktreeState) event(typ string) pluginEvent {
 }
 
 // agentEvent says that the agent in a worktree Hagos made now waits for
-// you (blocked), or is done with its turn (done). kind is the agent's.
-func agentEvent(typ, machine string, wt fleet.RemoteWorktree, kind string) {
+// you (blocked), or is done with its turn (done). kind is the agent's. It
+// tells whether the event is in the log.
+func agentEvent(typ, machine string, wt fleet.RemoteWorktree, kind string) (logged bool) {
 	ev := worktreeState{Machine: machine, RemoteWorktree: wt}.event(typ)
 	if o, ok := loadEventState(); ok {
 		// The PR the watch last saw, so the plugin knows what the work is.
@@ -482,7 +484,7 @@ func agentEvent(typ, machine string, wt fleet.RemoteWorktree, kind string) {
 		}
 	}
 	ev.Agent, ev.CostUSD = kind, wt.CostUSD
-	emitEvent(ev)
+	return emitEvent(ev)
 }
 
 // eventState is what the watch saw last, kept in events.json so a restart

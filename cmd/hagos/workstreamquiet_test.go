@@ -2,12 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/haplydev/hagos/internal/config"
 	"github.com/haplydev/hagos/internal/fleet"
 	"github.com/haplydev/hagos/internal/git"
 	"github.com/haplydev/hagos/internal/usage"
@@ -38,6 +40,13 @@ func (nt *newsTest) later(d time.Duration) {
 			w.Rounds[key] = r
 		}
 	})
+}
+
+// leadBusyFor lets d go by since the lead could not be told of the stops.
+func (nt *newsTest) leadBusyFor(d time.Duration) {
+	for id, since := range nt.n.busy["vipps"] {
+		nt.n.busy["vipps"][id] = since.Add(-d)
+	}
 }
 
 func (nt *newsTest) wantTold(when string, want ...string) {
@@ -111,6 +120,18 @@ func TestLocalAgentEventTask(t *testing.T) {
 	if task := nt.app().localAgentEvent("done", t.TempDir(), "claude"); task != nil {
 		t.Errorf("a folder that is no worktree gave the task %+v", task)
 	}
+
+	db, err := eventLogDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER full_log BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	captureStdout(t, func() { task = nt.app().localAgentEvent("done", shop.Path, "claude") })
+	if task != nil {
+		t.Errorf("an event that is not in the log gave the task %+v", task)
+	}
 }
 
 func TestQuestion(t *testing.T) {
@@ -130,6 +151,7 @@ func TestQuestion(t *testing.T) {
 		{"no PR, not readable", newsItem{}, pieceNow{}, "it stopped with no PR, and Hagos cannot read its last reply"},
 		{"a plan", newsItem{plan: true}, pieceNow{reply: "x"}, "it wrote a plan, and waits for an answer to it"},
 		{"a plan on another machine", newsItem{}, pieceNow{plan: true, reply: "x"}, "it wrote a plan, and waits for an answer to it"},
+		{"its machine is away", newsItem{ev: pr}, pieceNow{away: true}, "it stopped, and Hagos could not ask its machine what it said"},
 		{"a dialog", newsItem{yours: true}, pieceNow{reply: "Ok?"}, ""},
 		{"codes for the terminal", newsItem{}, pieceNow{reply: "Red\x1b[31m?"}, "Red[31m?"},
 	} {
@@ -259,11 +281,16 @@ func TestLeadBusy(t *testing.T) {
 	nt.replies(shop, "Red or blue?")
 	nt.replies(ui, "Round or square?")
 	nt.status("vipps", "working")
-	nt.happened("done", shop, 9*time.Minute)
+
+	nt.happened("done", ui, 2*time.Minute)
+	nt.quiet("the first look")
+	nt.leadBusyFor(answerWait - time.Minute)
 	nt.quiet("too early")
 	nt.wantTold("too early")
 
-	nt.happened("done", ui, 11*time.Minute)
+	nt.happened("done", shop, 90*time.Second)
+	nt.quiet("one more")
+	nt.leadBusyFor(time.Minute)
 	nt.quiet("the lead works")
 	nt.wantTold("the lead works", "icon (ui): Round or square? (the lead still works on something else)")
 	nt.restart()
@@ -285,12 +312,98 @@ func TestLeadWaitsForYou(t *testing.T) {
 	shop, ui := nt.piece("shop", "button", "idle"), nt.piece("ui", "icon", "idle")
 	nt.replies(shop, "Red or blue?")
 	nt.replies(ui, "The icon is there.")
-	nt.happened("done", shop, 11*time.Minute)
-	nt.happened("done", ui, 11*time.Minute)
+	nt.happened("done", shop, 2*time.Minute)
+	nt.happened("done", ui, 2*time.Minute)
 
 	nt.status("vipps", "blocked")
+	nt.quiet("the first look")
+	nt.leadBusyFor(answerWait)
 	nt.quiet("the lead waits")
 	nt.wantTold("the lead waits", "button (shop): Red or blue? (the lead waits for you too)")
+}
+
+// The time a review took is not time the lead was busy.
+func TestLeadBusyAfterReview(t *testing.T) {
+	nt := newNewsTest(t)
+	shop := nt.piece("shop", "button", "idle")
+	nt.replies(shop, "Red or blue?")
+	nt.status("vipps", "working")
+	nt.happened("done", shop, 20*time.Minute)
+	nt.quiet("before the review")
+	nt.leadBusyFor(answerWait)
+
+	saveAuto(shop.Path, autoState{Pending: true})
+	nt.quiet("in review")
+	saveAuto(shop.Path, autoState{})
+	nt.quiet("just after the review")
+	nt.wantTold("just after the review")
+
+	nt.leadBusyFor(answerWait)
+	nt.quiet("10 minutes after it")
+	nt.wantTold("10 minutes after it", "Red or blue?")
+}
+
+// A machine that does not answer has not said that the piece asks nothing.
+func TestLeadBusyMachineAway(t *testing.T) {
+	nt := newNewsTest(t)
+	wt := worktreeState{Machine: "vm-1", Name: "button", Path: "/w/button", Repo: "shop", GitHub: "acme/shop",
+		Branch: "you/button", PR: 7, Task: &fleet.EventTask{Labels: map[string]string{workstreamLabel: "vipps"}}}
+	nt.trees[wt.key()] = wt
+
+	asked, fails := 0, true
+	old := remoteInfo
+	t.Cleanup(func() { remoteInfo = old })
+	remoteInfo = func(*app, string, string) (*worktreeInfo, error) {
+		asked++
+		if fails {
+			return nil, errors.New("ssh: timeout")
+		}
+		return &worktreeInfo{LastReply: &infoReply{Text: "Red or blue?"}}, nil
+	}
+
+	nt.status("vipps", "working")
+	nt.happened("done", wt, 2*time.Minute)
+	nt.quiet("the first look")
+	nt.leadBusyFor(answerWait)
+	nt.quiet("it is away")
+	nt.quiet("the next look")
+	if asked != 1 {
+		t.Errorf("asked %d times in two looks, want once", asked)
+	}
+	nt.wantTold("it is away")
+
+	fails = false
+	nt.leadBusyFor(answerWait)
+	nt.quiet("it is back")
+	nt.wantTold("it is back", "button@vm-1 (shop): Red or blue?")
+}
+
+// Two starts of a lead failed, and you were told so. A piece that stops after
+// that is not quiet, as no lead hears of it. With a lead that got the news it is.
+func TestNotQuietWithoutLead(t *testing.T) {
+	lt := newLeadTest(t)
+	lt.failing = errors.New("no login")
+	second := lt.piece("ui", "icon", "idle").Task
+	if !leadHears(second) {
+		t.Error("a lead may still start")
+	}
+
+	for range leadStartsMax + 1 {
+		lt.waited("a start fails", noLeadAfter)
+	}
+	if w := lt.get("vipps"); w.LeadSaid != leadFailed {
+		t.Fatalf("you were told %q, for the reason %q", lt.told, w.LeadSaid)
+	}
+	if leadHears(second) {
+		t.Error("no lead can start, and the second piece is quiet")
+	}
+
+	lt.launch([]string{"--repo", config.LeadsRepo(), "--on", "local", "-b", "vipps", "--", "go on"})
+	lt.status("vipps", "idle")
+	lt.one("you started one")
+	if !leadHears(second) {
+		t.Error("a lead got the news, and the second piece is not quiet")
+	}
 }
 
 // When it cannot save that you got a question, you get it once all the same.

@@ -482,7 +482,7 @@ func (a *app) watchParts(ctx context.Context, last *atomic.Pointer[watchLook], r
 
 // localAgentEvent sends the blocked or done event of an agent on this
 // machine, when it is in a worktree Hagos made. It gives the task the event
-// has, or nil when it sent none.
+// has, or nil when none is in the log.
 func (a *app) localAgentEvent(typ, path, kind string) *fleet.EventTask {
 	if typ == "" {
 		return nil
@@ -499,7 +499,9 @@ func (a *app) localAgentEvent(typ, path, kind string) *fleet.EventTask {
 		wt.CostUSD = config.RoundUSD(usd)
 	}
 	costs.Save()
-	agentEvent(typ, fleet.LocalName(), wt, kind)
+	if !agentEvent(typ, fleet.LocalName(), wt, kind) {
+		return nil
+	}
 	return wt.Task
 }
 

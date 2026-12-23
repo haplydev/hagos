@@ -240,9 +240,12 @@ func TestRemoteNotifier(t *testing.T) {
 func TestRemoteNotifierFastAgent(t *testing.T) {
 	var got, events []string
 	rn := NewRemoteNotifier(NotifyCallbacks{
-		Notify:     func(title, body, sound, agent string) { got = append(got, title) },
-		UserAway:   func() bool { return false },
-		AgentEvent: func(typ, machine string, wt RemoteWorktree, kind string) { events = append(events, typ+":"+wt.Name) },
+		Notify:   func(title, body, sound, agent string) { got = append(got, title) },
+		UserAway: func() bool { return false },
+		AgentEvent: func(typ, machine string, wt RemoteWorktree, kind string) bool {
+			events = append(events, typ+":"+wt.Name)
+			return true
+		},
 	})
 	vm := Machine{Name: "vm-1"}
 	old := RemoteWorktree{Name: "old", Path: "/w/old", Started: time.Now().Add(-time.Hour)}
@@ -364,9 +367,12 @@ func TestRemoteNotifierStuck(t *testing.T) {
 // still comes, as that is how the lead is told.
 func TestRemoteNotifierQuiet(t *testing.T) {
 	var got, events []string
-	away := false
+	away, logged, stuck := false, true, ""
 	rn := NewRemoteNotifier(NotifyCallbacks{
-		AgentEvent: func(typ, _ string, wt RemoteWorktree, _ string) { events = append(events, wt.Name+" "+typ) },
+		AgentEvent: func(typ, _ string, wt RemoteWorktree, _ string) bool {
+			events = append(events, wt.Name+" "+typ)
+			return logged
+		},
 		Quiet:      func(wt RemoteWorktree) bool { return wt.Task != nil },
 		Phone:      func(_, _, title, _ string) { got = append(got, "phone: "+title) },
 		EmitNotify: func(title, _ string) { got = append(got, "plugins: "+title) },
@@ -376,7 +382,7 @@ func TestRemoteNotifierQuiet(t *testing.T) {
 	list := []RemoteWorktree{{Name: "piece", Path: "/w/piece", Task: &EventTask{}}, {Name: "yours", Path: "/w/yours"}}
 	tick := func(piece, yours string) {
 		rn.Tick([]MachineState{{Machine: Machine{Name: "vm-1"}, Online: true, Event: NodeEvent{Worktrees: &list, Agents: []RemoteAgent{
-			{Pane: "p1", Name: "piece", Path: "/w/piece", Kind: "claude", Status: piece},
+			{Pane: "p1", Name: "piece", Path: "/w/piece", Kind: "claude", Status: piece, Stuck: stuck},
 			{Pane: "p2", Name: "yours", Path: "/w/yours", Kind: "claude", Status: yours},
 		}}}})
 	}
@@ -394,6 +400,20 @@ func TestRemoteNotifierQuiet(t *testing.T) {
 	}
 	if want := []string{"piece done", "yours done", "piece done", "piece blocked"}; !reflect.DeepEqual(events, want) {
 		t.Errorf("events = %q, want %q", events, want)
+	}
+
+	// Its lead does not hear of it, or it is stuck on a pool's machine.
+	got, away = nil, false
+	logged = false
+	tick("working", "working")
+	tick("done", "working")
+	logged, stuck = true, "Go is not installed."
+	tick("working", "working")
+	tick("done", "working")
+
+	want = []string{"phone: piece@vm-1 is done", "mac: piece@vm-1 is done", "phone: piece@vm-1 is stuck", "mac: piece@vm-1 is stuck"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("not in the log, and stuck: notifications = %q, want %q", got, want)
 	}
 }
 

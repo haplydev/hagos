@@ -353,12 +353,13 @@ type newsWatcher struct {
 	clean   map[string]int64        // workstream → nothing for it in the log up to here
 	unsaved map[string]streamChange // sent, but not saved: saved before anything else is sent
 	gone    map[string]time.Time    // since when no lead runs
+	busy    map[string]waitingSince // the stops its lead cannot be told now
 	said    map[string]string       // the last problem logged
 }
 
 func newNewsWatcher(a *app, machines func() []fleet.MachineState) *newsWatcher {
 	return &newsWatcher{a: a, machines: machines, clean: map[string]int64{}, unsaved: map[string]streamChange{},
-		gone: map[string]time.Time{}, said: map[string]string{}}
+		gone: map[string]time.Time{}, busy: map[string]waitingSince{}, said: map[string]string{}}
 }
 
 // problem logs why the news of a workstream wait, when that is new.
@@ -393,6 +394,7 @@ func (n *newsWatcher) tick(l *watchLook) {
 	ended := func(name string) bool { return !running[name] }
 	maps.DeleteFunc(n.clean, func(name string, _ int64) bool { return ended(name) })
 	maps.DeleteFunc(n.unsaved, func(name string, _ streamChange) bool { return ended(name) })
+	maps.DeleteFunc(n.busy, func(name string, _ waitingSince) bool { return ended(name) })
 	maps.DeleteFunc(n.gone, func(name string, _ time.Time) bool { return ended(name) })
 	maps.DeleteFunc(n.said, func(name, _ string) bool { return ended(name) && name != "(all)" })
 }
@@ -465,6 +467,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	for _, it := range digest(w, evs, seen.Worktrees, l.pieceStatus(n.machines())) {
 		if it.held != "" {
 			later = append(later, it.ev.ID)
+			delete(n.busy[w.Name], it.ev.ID) // it waits for this, not for the lead
 			continue
 		}
 		ready = append(ready, it)
@@ -488,6 +491,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	if err != nil || done == nil {
 		return err
 	}
+	delete(n.busy, w.Name)
 	return n.save(db, w.Name, func(w *workstream.Workstream) {
 		w.Read, w.Later, w.Rounds = max(w.Read, read), later, done.rounds
 		w.LeadBack()
@@ -672,6 +676,7 @@ type pieceNow struct {
 	reply  string // its agent's last reply
 	note   string // about the report, in our words
 	plan   bool   // on another machine: it waits for an answer to its plan
+	away   bool   // on another machine that did not answer
 }
 
 // askPiece reads it from the worktree, or asks the machine it is on. told is
@@ -685,7 +690,7 @@ func (a *app) askPiece(it newsItem, told time.Time) pieceNow {
 		in, err := remoteInfo(a, wt.Machine, wt.Path)
 		if err != nil {
 			logf("workstream: how %s is: %v", it.who, err)
-			return pieceNow{note: fmt.Sprintf("Hagos could not ask %s how it is. `hagos info %s@%s -o json` has its last reply.", wt.Machine, wt.Name, wt.Machine)}
+			return pieceNow{away: true, note: fmt.Sprintf("Hagos could not ask %s how it is. `hagos info %s@%s -o json` has its last reply.", wt.Machine, wt.Name, wt.Machine)}
 		}
 		out := pieceNow{note: fmt.Sprintf("If it wrote a report (`%s`), that is on %s: ask the piece what you need to know.", reportFile, wt.Machine)}
 		if len(in.Work.Commits) > 0 {
