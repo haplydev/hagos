@@ -22,6 +22,9 @@ type Workstream struct {
 	Done   int         `json:"done"`            // pieces with nothing left to do
 	Pieces []WorkPiece `json:"pieces"`
 	Repos  []string    `json:"repos"` // where the lead may start work
+
+	LeadCommand string `json:"leadCommand"`           // starts its lead again, in a terminal
+	LeadReturns bool   `json:"leadReturns,omitempty"` // Hagos starts one by itself when there are news
 }
 
 // WorkPiece is one part of a workstream: an agent in one repo.

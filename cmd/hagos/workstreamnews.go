@@ -354,12 +354,13 @@ type newsWatcher struct {
 	unsaved map[string]streamChange // sent, but not saved: saved before anything else is sent
 	gone    map[string]time.Time    // since when no lead runs
 	busy    map[string]waitingSince // the stops its lead cannot be told now
+	rooms   map[string]string       // the claim for a lead that starts
 	said    map[string]string       // the last problem logged
 }
 
 func newNewsWatcher(a *app, machines func() []fleet.MachineState) *newsWatcher {
 	return &newsWatcher{a: a, machines: machines, clean: map[string]int64{}, unsaved: map[string]streamChange{},
-		gone: map[string]time.Time{}, busy: map[string]waitingSince{}, said: map[string]string{}}
+		gone: map[string]time.Time{}, busy: map[string]waitingSince{}, rooms: map[string]string{}, said: map[string]string{}}
 }
 
 // problem logs why the news of a workstream wait, when that is new.
@@ -392,6 +393,11 @@ func (n *newsWatcher) tick(l *watchLook) {
 		}
 	}
 	ended := func(name string) bool { return !running[name] }
+	for name := range n.rooms {
+		if ended(name) {
+			n.freeRoom(name)
+		}
+	}
 	maps.DeleteFunc(n.clean, func(name string, _ int64) bool { return ended(name) })
 	maps.DeleteFunc(n.unsaved, func(name string, _ streamChange) bool { return ended(name) })
 	maps.DeleteFunc(n.busy, func(name string, _ waitingSince) bool { return ended(name) })
@@ -440,6 +446,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	lead := l.lead(w)
 	if lead != nil {
 		delete(n.gone, w.Name)
+		n.freeRoom(w.Name)
 	}
 	if len(evs) == 0 {
 		return nil
@@ -477,7 +484,7 @@ func (n *newsWatcher) tell(db *sql.DB, l *watchLook, w workstream.Workstream) er
 	}
 
 	if lead == nil {
-		return n.noLead(db, l, w, ready, now)
+		return n.noLead(db, w, ready, now)
 	}
 	idle := lead.AgentStatus == "idle" || lead.AgentStatus == "done"
 	if !idle {

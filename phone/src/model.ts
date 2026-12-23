@@ -32,6 +32,10 @@ export interface Workstream {
   done: number;
   pieces: Piece[];
   repos: string[];
+  // Starts its lead again, in a terminal. An older hub does not send it.
+  leadCommand?: string;
+  // Hagos starts one by itself when something happens to a piece.
+  leadReturns?: boolean;
 }
 export interface Piece {
   // Its worktree. None while it is queued.

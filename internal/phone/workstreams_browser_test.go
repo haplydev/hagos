@@ -99,6 +99,11 @@ window.fetch=async(path,opts)=>{
     // The lead stopped: say how to start it again.
     state.agents.shift();
     await again("how to start the lead",()=>$(".noLead")?.textContent.includes("hagos --repo workstreams -b "+ws));
+    check(!$(".noLead").textContent.includes("Hagos starts it"),"an older hub starts no lead");
+    stream.leadCommand="hagos --repo workstreams -b "+ws+" -H 'codex'"; stream.leadReturns=true;
+    await again("that it comes back",()=>$(".noLead").textContent.includes("Hagos starts it again when"));
+    check($(".noLead code").textContent===stream.leadCommand,"the command: "+$(".noLead code").textContent);
+    check($("#workstreamView .scroll").scrollWidth<=$("#workstreamView .scroll").clientWidth+1,"the command overflows");
 
     await click("#workstreamBack");
     await until(()=>!$("#workstreamView"),"back");
