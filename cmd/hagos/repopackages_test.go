@@ -84,7 +84,8 @@ func TestGuessFromPackages(t *testing.T) {
 	st.wantGuess("fix ui", "", "[x] ui: named in the goal", "[ ] lint: ui uses it")
 }
 
-// Without a terminal only the ticked ones are taken.
+// Without a terminal only the ticked ones are taken, so the packages are not
+// read. The list in fzf has them.
 func TestPackagesAreNotTaken(t *testing.T) {
 	st := newStreamTest(t)
 	st.packageJSON("ui", `{"name":"@acme/ui"}`)
@@ -93,6 +94,16 @@ func TestPackagesAreNotTaken(t *testing.T) {
 	out := st.must("fix shop", "-b", "new")
 	if w := st.get("new"); len(w.Repos) != 1 || strings.Contains(out, "takes ui") {
 		t.Errorf("%+v\n%s", w, out)
+	}
+	if _, err := os.Stat(packagesFile()); err == nil {
+		t.Error("read the packages for a list nobody sees")
+	}
+
+	fzf := st.fzf()
+	fzf.write("ticks", "shop")
+	st.must("fix shop again", "-b", "seen")
+	if list := fzf.read("list"); !strings.Contains(list, "\tshop uses it\n") {
+		t.Errorf("the list:\n%s", list)
 	}
 }
 

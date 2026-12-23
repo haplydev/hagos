@@ -71,7 +71,7 @@ func (a *app) startRepos(db *sql.DB, goal string) (repos, dropped []workstream.R
 	if a.o.goNow && !attended() {
 		return nil, nil, errGoWhere // nobody has seen the guess
 	}
-	guesses, err := a.guessRepos(db, goal)
+	guesses, err := a.guessRepos(db, goal, attended())
 	if err != nil {
 		return nil, nil, err
 	}
@@ -125,7 +125,9 @@ func (a *app) reposLike(db *sql.DB, name string) ([]workstream.Repo, error) {
 // --- the guess ---
 
 // guessRepos are all repos Hagos knows, the likely ones first and ticked.
-func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
+// packages also puts the repos that use each other on top. They are never
+// ticked, so only a list that someone sees needs them.
+func (a *app) guessRepos(db *sql.DB, goal string, packages bool) ([]repoGuess, error) {
 	book := newRepoBook(config.WorkRepos(a.cfg))
 	past, err := pastWorks(db, book, time.Now())
 	if err != nil {
@@ -200,7 +202,7 @@ func (a *app) guessRepos(db *sql.DB, goal string) ([]repoGuess, error) {
 		}
 	}
 
-	if len(on) > 0 {
+	if packages && len(on) > 0 {
 		uses := book.uses(packagesNow(book.repos))
 
 		for _, i := range on {
