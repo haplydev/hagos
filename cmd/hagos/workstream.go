@@ -542,17 +542,52 @@ func planRepos(text string) ([]string, bool) {
 	return names, true
 }
 
-// workstreamGo is your yes to the plan. The lead runs it when you told it
-// so, and Hagos checks that you wrote to the lead after the plan.
+// workstreamGo is hagos workstream go: your yes to the plan.
 func (a *app) workstreamGo(db *sql.DB, w workstream.Workstream) error {
+	done, err := a.sayGo(db, w, time.Time{})
+	if err != nil {
+		return err
+	}
+	w = done.w
+	if len(done.added) > 0 {
+		a.reposAdded(w, done.added)
+	}
+	if done.again {
+		fmt.Printf("%s has your go already. Repos: %s\n", w.Name, workstream.Names(w.Repos))
+		return nil
+	}
+	fmt.Printf("%s may start work in: %s\n", w.Name, workstream.Names(w.Repos))
+	a.tellLead(w, leadGoNote)
+	return nil
+}
+
+// leadGoNote tells the lead of a go it did not run itself.
+const leadGoNote = "The user said go to the plan, with hagos workstream go, so you need not run it. Start the first pieces."
+
+// goDone is what a go did.
+type goDone struct {
+	w     workstream.Workstream // as it is now
+	added []workstream.Repo     // the plan's repos that were not on the list
+	again bool                  // it had your go already
+}
+
+// sayGo is your yes to the plan. The lead runs it when you told it so, and
+// Hagos checks that you wrote to the lead after the plan. seen, when it is
+// not zero, is when the plan you looked at was written: a newer one needs a
+// new look.
+func (a *app) sayGo(db *sql.DB, w workstream.Workstream, seen time.Time) (goDone, error) {
+	none := goDone{}
 	switch w.Status() {
 	case workstream.Ended:
-		return fmt.Errorf("%s has ended", w.Name)
+		return none, fmt.Errorf("%s has ended", w.Name)
 	case workstream.Paused:
-		return fmt.Errorf("%s is paused; hagos workstream resume %s goes on", w.Name, w.Name)
+		return none, fmt.Errorf("%s is paused; hagos workstream resume %s goes on", w.Name, w.Name)
 	}
 
 	plan := readPlan(w.Lead)
+	if !seen.IsZero() && (plan == nil || !plan.At.Equal(seen)) {
+		return none, errors.New("the lead changed the plan just now. Read it again before you say go")
+	}
 	var repos []workstream.Repo
 	switch {
 	case plan != nil:
@@ -561,22 +596,22 @@ func (a *app) workstreamGo(db *sql.DB, w workstream.Workstream) error {
 		// a terminal.
 		if w.Status() == workstream.Planning {
 			if err := a.leadWasTold(w, plan.At, "the plan"); err != nil {
-				return err
+				return none, err
 			}
 		}
 		names, ok := planRepos(plan.Text)
 		if !ok && len(w.Repos) == 0 {
-			return fmt.Errorf("the plan does not say which repos it needs: it must have a line like \"repos: shop, ui\" (%s)", planFile)
+			return none, fmt.Errorf("the plan does not say which repos it needs: it must have a line like \"repos: shop, ui\" (%s)", planFile)
 		}
 		var err error
 		if repos, err = a.workstreamRepos(names); err != nil {
-			return fmt.Errorf("the plan's repos: %w", err)
+			return none, fmt.Errorf("the plan's repos: %w", err)
 		}
 	case w.Status() == workstream.Active: // --go at the start, and no plan yet
 	case leadName() != "" || !a.o.force:
-		return fmt.Errorf("%s has no plan yet (%s). To let the lead start work without one: hagos workstream go %s --force", w.Name, planFile, w.Name)
+		return none, fmt.Errorf("%s has no plan yet (%s). To let the lead start work without one: hagos workstream go %s --force", w.Name, planFile, w.Name)
 	case len(w.Repos) == 0:
-		return fmt.Errorf("%s has no repos yet: hagos workstream add <repo> --workstream %s", w.Name, w.Name)
+		return none, fmt.Errorf("%s has no repos yet: hagos workstream add <repo> --workstream %s", w.Name, w.Name)
 	}
 
 	was := w.Status()
@@ -592,18 +627,9 @@ func (a *app) workstreamGo(db *sql.DB, w workstream.Workstream) error {
 		return nil
 	})
 	if err != nil {
-		return err
+		return none, err
 	}
-	if len(added) > 0 {
-		a.reposAdded(w, added)
-	}
-	if was == workstream.Active {
-		fmt.Printf("%s has your go already. Repos: %s\n", w.Name, workstream.Names(w.Repos))
-		return nil
-	}
-	fmt.Printf("%s may start work in: %s\n", w.Name, workstream.Names(w.Repos))
-	a.tellLead(w, "The user said go to the plan, with hagos workstream go, so you need not run it. Start the first pieces.")
-	return nil
+	return goDone{w: w, added: added, again: was == workstream.Active}, nil
 }
 
 // leadWasTold refuses a step of the lead that needs your word: you must have
@@ -660,17 +686,23 @@ func (a *app) tellLead(w workstream.Workstream, text string) {
 	if leadName() != "" {
 		return
 	}
-	t, err := a.resolve(w.Lead)
-	if err == nil {
-		author := a.authorAgent(t, "")
-		if err = a.cannotPrompt(t, author, "tell it"); err == nil {
-			_ = sent.Record(t.path, sent.FromPrompt, text)
-			err = a.h.AgentPrompt(author.PaneID, text)
-		}
-	}
-	if err != nil {
+	if err := a.promptLead(w, text); err != nil {
 		fmt.Printf("The lead does not know yet: %v\n", err)
 	}
+}
+
+// promptLead sends text to the lead's agent, or says why it cannot now.
+func (a *app) promptLead(w workstream.Workstream, text string) error {
+	t, err := a.resolve(w.Lead)
+	if err != nil {
+		return err
+	}
+	author := a.authorAgent(t, "")
+	if err := a.cannotPrompt(t, author, "tell it"); err != nil {
+		return err
+	}
+	_ = sent.Record(t.path, sent.FromPrompt, text)
+	return a.h.AgentPrompt(author.PaneID, text)
 }
 
 // --- the repo list ---
@@ -989,10 +1021,10 @@ func workstreamWaits(w workstream.Workstream, lead string, pieces []workstream.P
 	if lead == "blocked" {
 		return "you: the lead asks something"
 	}
+	if waitsForGo(w, lead) {
+		return "you: your go to the plan"
+	}
 	if w.Status() == workstream.Planning {
-		if lead != "working" && readPlan(w.Lead) != nil {
-			return "you: your go to the plan"
-		}
 		return "the lead's plan"
 	}
 
@@ -1031,6 +1063,24 @@ func workstreamWaits(w workstream.Workstream, lead string, pieces []workstream.P
 	return strings.Join(parts, "; ")
 }
 
+// waitsForGo tells whether the lead has a plan and waits for your yes. lead is
+// its agent's status: one that works may still change the plan.
+func waitsForGo(w workstream.Workstream, lead string) bool {
+	return w.Status() == workstream.Planning && lead != "working" && lead != "blocked" && readPlan(w.Lead) != nil
+}
+
+// donePieces counts the pieces with nothing left to do. A start that failed
+// is not done.
+func donePieces(pieces []workstream.Piece) int {
+	n := 0
+	for _, p := range pieces {
+		if !p.Open && p.Status != "failed" {
+			n++
+		}
+	}
+	return n
+}
+
 func usd(n float64) string {
 	if n == 0 {
 		return "-"
@@ -1066,13 +1116,7 @@ func (a *app) workstreamList(db *sql.DB) error {
 	tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "NAME\tSTATUS\tDONE\tCOST\tWAITS FOR\tGOAL")
 	for _, v := range views {
-		done := 0
-		for _, p := range v.Pieces {
-			if !p.Open && p.Status != "failed" {
-				done++
-			}
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%d of %d\t%s\t%s\t%s\n", v.Name, v.Status, done, len(v.Pieces), usd(v.CostUSD),
+		fmt.Fprintf(tw, "%s\t%s\t%d of %d\t%s\t%s\t%s\n", v.Name, v.Status, donePieces(v.Pieces), len(v.Pieces), usd(v.CostUSD),
 			config.OrDash(config.Truncate(v.Waits, 60)), config.Truncate(oneLine(v.Goal), 60))
 	}
 	return tw.Flush()

@@ -141,6 +141,16 @@ func newPhoneServer(a *app, remotes func() []fleet.Machine, hooks http.Handler) 
 		Remotes:      remotes,
 		Machines:     pa.machineRows,
 		Queue:        phoneQueue,
+		StreamOf:     streamOf,
+		Workstreams: func() ([]phone.Workstream, error) {
+			// Pieces can be on a machine added since the start.
+			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneWorkstreams()
+		},
+		WorkstreamPlan: phoneWorkstreamPlan,
+		WorkstreamGo: func(name string, plan time.Time) (string, error) {
+			// The plan can name a repo added since the start.
+			return (&app{o: pa.o, cfg: pa.freshConfig(), h: pa.h}).phoneWorkstreamGo(name, plan)
+		},
 		Usage: func() []usage.PlanLimits {
 			_, limits := usage.Collect(usage.DefaultSources(), usage.CachePath())
 			return limits

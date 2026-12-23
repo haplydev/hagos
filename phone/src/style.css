@@ -1473,7 +1473,7 @@ button.primary:disabled {
   margin-bottom: 10px;
 }
 .bubble code,
-.promptCard code {
+:is(.promptCard, .planText) code {
   font:
     0.87em ui-monospace,
     SFMono-Regular,
@@ -1488,7 +1488,7 @@ button.primary:disabled {
   background: #0000001a;
 }
 .bubble pre,
-.promptCard pre {
+:is(.promptCard, .planText) pre {
   margin: 6px 0;
   padding: 8px 10px;
   border-radius: 10px;
@@ -1502,40 +1502,40 @@ button.primary:disabled {
     monospace;
 }
 .bubble pre code,
-.promptCard pre code {
+:is(.promptCard, .planText) pre code {
   padding: 0;
   background: none;
 }
 .bubble a,
-.promptCard .text a {
+:is(.promptCard .text, .planText) a {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .bubble.agent a,
-.promptCard .text a {
+:is(.promptCard .text, .planText) a {
   color: var(--accent);
 }
 /* Pictures, video and tables in a message (media.tsx, richtext.tsx). */
-.thread .media {
+:is(.thread, .planText) .media {
   display: block;
   max-width: 100%;
   margin: 6px 0;
   padding: 0;
   cursor: zoom-in;
 }
-.thread .media img,
-.thread video {
+:is(.thread, .planText) .media img,
+:is(.thread, .planText) video {
   display: block;
   max-width: 100%;
   max-height: 340px;
   border-radius: 10px;
 }
-.thread video,
-.thread audio {
+:is(.thread, .planText) video,
+:is(.thread, .planText) audio {
   width: 100%;
   margin: 6px 0;
 }
-.thread .showMedia {
+:is(.thread, .planText) .showMedia {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1548,10 +1548,10 @@ button.primary:disabled {
   font-size: 14px;
   text-align: left;
 }
-.thread .showMedia svg {
+:is(.thread, .planText) .showMedia svg {
   flex: none;
 }
-.thread .noMedia {
+:is(.thread, .planText) .noMedia {
   color: var(--faint);
 }
 .bubble.you .noMedia {
@@ -1560,18 +1560,18 @@ button.primary:disabled {
 .bubble.you .showMedia {
   border-color: #24190450;
 }
-.thread .table {
+:is(.thread, .planText) .table {
   max-width: 100%;
   margin: 6px 0;
   overflow-x: auto;
 }
-.thread table {
+:is(.thread, .planText) table {
   border-collapse: collapse;
   font-size: 13.5px;
   line-height: 1.4;
 }
-.thread th,
-.thread td {
+:is(.thread, .planText) th,
+:is(.thread, .planText) td {
   min-width: 56px;
   max-width: 260px;
   padding: 5px 9px;
@@ -2070,8 +2070,11 @@ body:has(dialog[open]) #home {
     margin-left: 25px;
     font-size: 15px;
   }
-  .agent .meta,
-  .agent .branch {
+  /* No icon in front of its name. */
+  .piece .desc {
+    margin-left: 0;
+  }
+  :is(.agent, .stream > a) :is(.meta, .branch) {
     margin-left: 25px;
   }
   #screen {
@@ -2293,4 +2296,80 @@ body:has(dialog[open]) #home {
   justify-self: center;
   color: var(--bad);
   font-size: 14px;
+}
+/* Workstreams: a card each in the list, and their page (workstream.tsx). */
+.stream {
+  margin-bottom: 10px;
+}
+.stream .line {
+  align-items: flex-start;
+}
+.stream .line > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--dim);
+}
+.stream > .toggle {
+  width: 100%;
+  padding: 0 16px;
+  font-size: 14px;
+}
+.needsGo {
+  color: var(--blocked);
+}
+.goal {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.plan {
+  padding: 14px 16px 16px;
+}
+.planText {
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+}
+#workstreamView .hint,
+.noLead {
+  margin: 12px 0 0;
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.noLead {
+  display: block;
+  margin: 0;
+}
+.planFold {
+  margin-top: 24px;
+}
+.planFold summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.planFold[open] summary {
+  margin-bottom: 10px;
+}
+.planActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 18px;
+  margin-top: 12px;
+}
+.planActions .link {
+  color: var(--accent);
+}
+.piece .why {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--dim);
+  overflow-wrap: anywhere;
 }

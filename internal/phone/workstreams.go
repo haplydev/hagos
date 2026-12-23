@@ -1,0 +1,118 @@
+package phone
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+)
+
+// The workstreams (hagos workstream): a row each in GET /api/state, what the
+// lead wrote at GET /api/workstreams/{name}, and your go to its plan with
+// POST /api/workstreams/{name}/go.
+
+// Workstream is one goal with its pieces. The agents in it are in the agents
+// of GET /api/state, with its name.
+type Workstream struct {
+	Name   string      `json:"name"`
+	Goal   string      `json:"goal"`
+	Status string      `json:"status"`          // planning, active, paused
+	Waits  string      `json:"waits,omitempty"` // what it waits for, for people
+	Go     bool        `json:"go,omitempty"`    // it waits for your go to the plan
+	Done   int         `json:"done"`            // pieces with nothing left to do
+	Pieces []WorkPiece `json:"pieces"`
+	Repos  []string    `json:"repos"` // where the lead may start work
+}
+
+// WorkPiece is one part of a workstream: an agent in one repo.
+type WorkPiece struct {
+	Name    string `json:"name,omitempty"` // its worktree; "" while it is queued
+	Repo    string `json:"repo"`
+	Machine string `json:"machine,omitempty"` // "": this one
+	Pane    string `json:"pane,omitempty"`    // its agent in GET /api/state
+	Task    string `json:"task,omitempty"`
+	Status  string `json:"status"`          // the agent's status, queued, failed, merged, closed or removed
+	Queue   int    `json:"queue,omitempty"` // its number in the queue
+	Waits   string `json:"waits,omitempty"` // queued: why; failed: what went wrong
+	PR      string `json:"pr,omitempty"`
+	PRState string `json:"prState,omitempty"` // open, merged, closed
+}
+
+// WorkstreamPlan is what the lead wrote: GET /api/workstreams/{name}.
+type WorkstreamPlan struct {
+	Status    string    `json:"status"` // as in Workstream, or ended
+	Plan      string    `json:"plan,omitempty"`
+	Truncated bool      `json:"truncated,omitempty"` // Plan is only its start
+	At        time.Time `json:"at,omitzero"`         // when the plan was written; POST go sends it back
+	Notes     string    `json:"notes,omitempty"`     // the order, the decisions, what is next
+}
+
+// ErrNoWorkstream is for a name no workstream has.
+var ErrNoWorkstream = errors.New("no such workstream")
+
+// streamsTTL is how long the workstreams are kept: finding their pieces
+// looks at all worktrees and the archive, and the app asks every 4 seconds.
+const streamsTTL = 10 * time.Second
+
+type streamsReply struct {
+	items []Workstream
+	err   string
+}
+
+// workstreams are the workstreams for GET /api/state, and the error when
+// they could not be read, so the app says so.
+func (rm *Server) workstreams() streamsReply {
+	if rm.deps.Workstreams == nil {
+		return streamsReply{items: []Workstream{}}
+	}
+	return rm.streams.get(streamsTTL, rm.fetchWorkstreams)
+}
+
+func (rm *Server) fetchWorkstreams() streamsReply {
+	items, err := rm.deps.Workstreams()
+	if err != nil {
+		return streamsReply{items: []Workstream{}, err: "Could not read the workstreams: " + err.Error()}
+	}
+	if items == nil {
+		items = []Workstream{}
+	}
+	return streamsReply{items: items}
+}
+
+func (rm *Server) handleWorkstream(w http.ResponseWriter, r *http.Request) {
+	p, err := rm.deps.WorkstreamPlan(r.PathValue("name"))
+	if err != nil {
+		workstreamError(w, err)
+		return
+	}
+	writeJSON(w, p)
+}
+
+// handleWorkstreamGo is your go to the plan, {"plan": "..."} with "at" as GET
+// gave it, so you never say go to a plan you did not see.
+func (rm *Server) handleWorkstreamGo(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Plan time.Time `json:"plan"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Plan.IsZero() {
+		http.Error(w, `send {"plan": "..."} with "at" from GET workstreams`, http.StatusBadRequest)
+		return
+	}
+
+	msg, err := rm.deps.WorkstreamGo(r.PathValue("name"), body.Plan)
+	if err != nil {
+		workstreamError(w, err)
+		return
+	}
+	rm.streams.renew(rm.fetchWorkstreams) // the next poll shows it
+	writeJSON(w, map[string]string{"message": msg})
+}
+
+func workstreamError(w http.ResponseWriter, err error) {
+	code := http.StatusConflict
+	if errors.Is(err, ErrNoWorkstream) {
+		code = http.StatusNotFound
+	}
+	http.Error(w, err.Error(), code)
+}

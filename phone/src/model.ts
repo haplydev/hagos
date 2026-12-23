@@ -16,6 +16,44 @@ export interface Agent {
   main?: boolean;
   started?: string;
   issue?: string;
+  // The workstream it works in, also one that ended, and whether it leads it.
+  workstream?: string;
+  lead?: boolean;
+}
+// A workstream (hagos workstream): one goal, a lead agent, and a piece of the
+// work in each repo.
+export interface Workstream {
+  name: string;
+  goal: string;
+  status: string;
+  waits?: string;
+  // It waits for your go to the plan.
+  go?: boolean;
+  done: number;
+  pieces: Piece[];
+  repos: string[];
+}
+export interface Piece {
+  // Its worktree. None while it is queued.
+  name?: string;
+  repo: string;
+  machine?: string;
+  pane?: string;
+  task?: string;
+  // The agent's status, queued, failed, merged, closed or removed.
+  status: string;
+  queue?: number;
+  waits?: string;
+  pr?: string;
+  prState?: string;
+}
+// What the lead wrote (GET workstreams/{name}).
+export interface WorkstreamPlan {
+  status: string;
+  plan?: string;
+  truncated?: boolean;
+  at?: string;
+  notes?: string;
 }
 export function needsYou(a: Agent) {
   return a.status === 'blocked' || !!a.mergeWait;
@@ -107,6 +145,8 @@ export interface Hub {
   jobs: Job[];
   queue: QueueItem[];
   queueError?: string;
+  workstreams: Workstream[];
+  streamsError?: string;
   drafts: Draft[];
   pages: { plugin: string; title: string; href: string }[];
   repos: string[];
@@ -208,6 +248,10 @@ export const agentPath = (pane: string) =>
   `api/agents/${encodeURIComponent(pane)}`;
 
 export const agentLink = (pane: string) => `#a/${encodeURIComponent(pane)}`;
+
+export const workstreamLink = (name: string) =>
+  `#w/${encodeURIComponent(name)}`;
+
 export const store = {
   get(key: string) {
     try {

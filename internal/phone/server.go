@@ -127,6 +127,18 @@ type Deps struct {
 	// Queue is the queue (hagos queue), oldest first, for GET /api/state.
 	// nil: no queue.
 	Queue func() ([]QueueItem, error)
+	// StreamOf is the workstream (hagos workstream) that work with task is
+	// in, and whether it is the lead. "": none.
+	StreamOf func(task *fleet.EventTask) (name string, lead bool)
+	// Workstreams are the ones that have not ended, oldest first, for GET
+	// /api/state. nil: none.
+	Workstreams func() ([]Workstream, error)
+	// WorkstreamPlan reads what the lead of a workstream wrote, and
+	// WorkstreamGo is your yes to its plan, as you saw it: the one written
+	// at plan (workstreams.go). Both give ErrNoWorkstream for a name
+	// nobody has.
+	WorkstreamPlan func(name string) (WorkstreamPlan, error)
+	WorkstreamGo   func(name string, plan time.Time) (string, error)
 	// Usage reads this machine's plan limits, as hagos usage shows them,
 	// for GET /api/usage. nil: none.
 	Usage func() []usage.PlanLimits
@@ -177,6 +189,7 @@ type Server struct {
 
 	machines kept[[]MachineRow] // GET /api/machines
 	usage    kept[UsageReply]   // GET /api/usage
+	streams  kept[streamsReply] // the workstreams in GET /api/state
 
 	// The open issues of each repo, for the overview (issues.go).
 	countsMu   sync.Mutex
@@ -328,6 +341,10 @@ func (rm *Server) Mux() *http.ServeMux {
 	}
 	m.HandleFunc("GET /api/machines", rm.handleMachines)
 	m.HandleFunc("GET /api/usage", rm.handleUsage)
+	if rm.deps.WorkstreamPlan != nil && rm.deps.WorkstreamGo != nil {
+		m.HandleFunc("GET /api/workstreams/{name}", rm.handleWorkstream)
+		m.HandleFunc("POST /api/workstreams/{name}/go", rm.handleWorkstreamGo)
+	}
 	m.HandleFunc("GET /api/merged", rm.handleMerged)
 	m.HandleFunc("GET /api/issues", rm.handleIssues)
 	m.HandleFunc("GET /api/issues/counts", rm.handleIssueCounts)
@@ -516,10 +533,12 @@ type Agent struct {
 	PRNumber    int        `json:"prNumber,omitempty"`
 	PRStatus    string     `json:"prStatus,omitempty"` // see PRStatus
 	MergeWait   *MergeWait `json:"mergeWait,omitempty"`
-	Main        bool       `json:"main,omitempty"`    // runs in the repo's main checkout, so no destroy
-	Started     string     `json:"started,omitempty"` // when the agent started, RFC 3339
-	Issue       string     `json:"issue,omitempty"`   // the GitHub issue it was started on: #30 or owner/name#30
-	Machine     string     `json:"machine,omitempty"` // another machine it runs on; Pane is then pane@machine
+	Main        bool       `json:"main,omitempty"`       // runs in the repo's main checkout, so no destroy
+	Started     string     `json:"started,omitempty"`    // when the agent started, RFC 3339
+	Issue       string     `json:"issue,omitempty"`      // the GitHub issue it was started on: #30 or owner/name#30
+	Machine     string     `json:"machine,omitempty"`    // another machine it runs on; Pane is then pane@machine
+	Workstream  string     `json:"workstream,omitempty"` // the workstream it works in, also one that ended
+	Lead        bool       `json:"lead,omitempty"`       // it leads Workstream
 }
 
 func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
@@ -558,6 +577,7 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 	loops, templates := rm.loopState()
 	queue, queueErr := rm.queueState()
+	streams := rm.workstreams()
 	writeJSON(w, map[string]any{
 		"agents":        agents,
 		"repos":         rm.repoNames(),
@@ -573,6 +593,8 @@ func (rm *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"loopTemplates": templates,
 		"queue":         queue,             // work that waits for room, oldest first
 		"queueError":    queueErr,          // why the queue could not be read; "" when it could
+		"workstreams":   streams.items,     // goals in more repos that have not ended, oldest first
+		"streamsError":  streams.err,       // why they could not be read; "" when they could
 		"pages":         pages,             // the phone shows a link to each
 		"machines":      rm.machineNames(), // where new work can go; none: only here
 	})
@@ -1186,8 +1208,12 @@ func (rm *Server) agents() ([]Agent, error) {
 					p.Started = t.Format(time.RFC3339)
 				}
 				if rm.deps.ReadTaskJSON != nil {
-					if t := rm.deps.ReadTaskJSON(r.Checkout); t != nil && t.Kind == "github" {
+					t := rm.deps.ReadTaskJSON(r.Checkout)
+					if t != nil && t.Kind == "github" {
 						p.Issue = t.ID
+					}
+					if t != nil && rm.deps.StreamOf != nil {
+						p.Workstream, p.Lead = rm.deps.StreamOf(t)
 					}
 				}
 				if rm.deps.ReviewState != nil {

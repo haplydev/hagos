@@ -132,7 +132,7 @@
   .side .card {
     border-radius: 16px;
   }
-  .side .agent {
+  .side :is(.agent, .stream > :is(a, .toggle)) {
     padding: 12px 14px;
   }
   .side .agentName {
@@ -143,17 +143,17 @@
     font-size: 13.5px;
     -webkit-line-clamp: 1;
   }
-  .side .agent :is(.meta, .branch) {
+  .side :is(.agent, .stream > a) :is(.meta, .branch) {
     margin-left: 23px;
     margin-top: 5px;
   }
-  .side .agent .chevron {
+  .side :is(.agent, .stream > a) .chevron {
     display: none;
   }
   .side :is(.loopActions button svg, .templates .option .link svg) {
     display: none;
   }
-  .side .agent[aria-current] {
+  .side :is(.agent, .stream > a)[aria-current] {
     background: var(--selected);
   }
 
